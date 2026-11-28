@@ -37,7 +37,7 @@ import { consoleTarget, createRemoteBridge, type RemoteBridge } from "./remote-b
 import { createShellNetwork } from "./shell-network.js";
 import { createDesktopLogger, describeError, type DesktopLogger } from "./logging.js";
 import { createDesktopThemeSynchronizer } from "./desktop-theme-sync.js";
-import { createDesktopUpdateSynchronizer } from "./desktop-update-sync.js";
+import { createDesktopUpdateSynchronizer, createSupervisedConsoleUpdateSubscription } from "./desktop-update-sync.js";
 import { createDesktopWindowCommandSynchronizer, createFullscreenController, type FullscreenController } from "./desktop-window-command.js";
 import { installApplicationMenu } from "./menu.js";
 import { resolveDesktopResourcePaths } from "./resource-paths.js";
@@ -363,22 +363,17 @@ async function boot(): Promise<void> {
    * 여기서는 그때 채워질 자리만 잡는다.
    */
   let applyDelegatedUpdate: ((version: string) => void) | null = null;
-  const updateSynchronizer = createDesktopUpdateSynchronizer({
+  const supervisedConsoleUpdates = createSupervisedConsoleUpdateSubscription(createDesktopUpdateSynchronizer({
     fetch: consoleFetch,
     applyUpdate: (version) => applyDelegatedUpdate?.(version),
-  });
+  }));
   /**
-   * 이 구독은 **이 셸이 감독하는 설치본**에 대한 것이다. 창이 남의 콘솔을 보고 있다고 해서
-   * 그 콘솔의 업데이트 요청을 이 기계가 수행해서는 안 된다 — 그러면 원격 호스트가 눌린
-   * 업데이트에 이쪽 앱이 재시작되고, 정작 그 호스트는 갱신되지 않는다.
+   * 이 구독은 **이 셸이 감독하는 설치본**에 대한 것이다. 그래서 창이 어느 콘솔을 보든 집 콘솔에 붙어 있다.
+   * 원격에서 집 콘솔의 업데이트를 누르는 사람은 이 창 앞에 없다. 창이 남의 콘솔을 보고 있어도
+   * 그 요청은 수행돼야 한다. 반대로 창이 서 있는 남의 콘솔의 요청은 듣지 않는다. 그 요청에
+   * 이쪽 앱이 재시작되면 정작 그 호스트는 갱신되지 않는다.
    */
-  const subscribeSupervisedConsoleUpdates = async (origin: string): Promise<void> => {
-    if (origin !== localConsoleOrigin) {
-      updateSynchronizer.stop();
-      return;
-    }
-    await updateSynchronizer.start(origin);
-  };
+  const followSupervisedConsoleUpdates = (): Promise<void> => supervisedConsoleUpdates.follow(localConsoleOrigin);
   /**
    * 셸 자신의 갱신 명령은 반대다 — 창이 어느 콘솔을 보고 있든 그 화면의 사용자가 이 기계의 앱을
    * 갱신하려는 것이므로, 원격 콘솔에서도 듣는다. 수행 대상은 언제나 이 앱 하나뿐이다.
@@ -871,7 +866,8 @@ async function boot(): Promise<void> {
     return (await wslConsoles.managedBrowsers()).find((connection) => connection.origin === origin) ?? null;
   };
   /**
-   * 창이 서 있는 콘솔을 셸의 배관이 따라간다 — 테마, 감독하는 설치본의 갱신, 셸 갱신 명령, 창 명령, 브라우저 표면.
+   * 창이 서 있는 콘솔을 셸의 배관이 따라간다 — 테마, 셸 갱신 명령, 창 명령, 브라우저 표면.
+   * 감독하는 설치본의 갱신 구독만은 따라가지 않고 집 콘솔에 남는다(followSupervisedConsoleUpdates).
    * 매니지드 콘솔의 브라우저 엔진은 창이 다른 콘솔을 봐도 멈추지 않는다.
    * `stillCurrent`가 거짓이 되면 멈춘다: 원격이 오류 문서에 착지해 집으로 되돌아가는 동안, 늦게 끝난 원격 쪽 동기화가
    * 집으로 옮겨 간 배관을 다시 원격으로 끌고 가지 않게 한다.
@@ -880,7 +876,7 @@ async function boot(): Promise<void> {
     if (!stillCurrent()) return;
     await synchronizeThemeAt(origin);
     if (!stillCurrent()) return;
-    await subscribeSupervisedConsoleUpdates(origin);
+    await followSupervisedConsoleUpdates();
     await subscribeShellUpdates(origin);
     await listenWindowCommands(origin, restart);
     if (!stillCurrent()) return;
@@ -1081,6 +1077,8 @@ async function boot(): Promise<void> {
         const origin = new URL(url).origin;
         // A Console that starts again may publish another port: the home origin follows it before the window does.
         localConsoleOrigin = origin;
+        // The update subscription follows home even when the window stays on another Console.
+        await followSupervisedConsoleUpdates();
         // A window that stood on another Console stays there; its list shows this one again.
         await syncManagedBrowsers(policy?.currentConsoleOrigin() ?? origin);
         if (follow) await bridge.open(origin);
@@ -1213,7 +1211,7 @@ async function boot(): Promise<void> {
           : null;
         createdWindow.base.once("closed", () => {
           themeSynchronizer.stop();
-          updateSynchronizer.stop();
+          supervisedConsoleUpdates.stop();
           browserViewer?.stop();
           browserHost.stopAll();
           consoleFullscreen?.stop();
