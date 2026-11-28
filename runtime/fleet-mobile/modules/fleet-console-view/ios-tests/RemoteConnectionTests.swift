@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import XCTest
 @testable import FleetConsoleCore
 
@@ -143,4 +144,48 @@ private final class CountingByteInput: ByteInput {
   }
 
   func setReadTimeout(milliseconds: Int?) {}
+}
+
+// 꺼진 콘솔로의 심리스 전환(연결 거부 즉시 실패). 소켓 두 건은 macOS의 실제 NWConnection을 쓴다.
+final class PinnedSocketRefusalTests: XCTestCase {
+  func testRefusedOrUnreachableCoversOnlyRefusalAndUnreachableHosts() {
+    for code in [POSIXErrorCode.ECONNREFUSED, .EHOSTUNREACH, .EHOSTDOWN, .ENETUNREACH] {
+      XCTAssertTrue(PinnedSocket.isRefusedOrUnreachable(.posix(code)), "\(code)")
+    }
+    for code in [POSIXErrorCode.ETIMEDOUT, .ENETDOWN, .ECONNRESET] {
+      XCTAssertFalse(PinnedSocket.isRefusedOrUnreachable(.posix(code)), "\(code)")
+    }
+    XCTAssertFalse(PinnedSocket.isRefusedOrUnreachable(.dns(-65554)))
+  }
+
+  /// 리스너가 없는 루프백 포트. 실제 NWConnection이 거부를 .waiting으로 받는 경로를 그대로 탄다.
+  private func closedLoopbackTarget() -> PersistedTarget {
+    let port = LoopbackIdentity.reserve().port
+    return PersistedTarget(
+      origin: "https://127.0.0.1:\(port)", hostname: "127.0.0.1", port: port, label: "Console",
+      fingerprint: String(repeating: "A", count: 64),
+      loopback: LoopbackIdentity(host: "127.0.0.1", port: 40001))
+  }
+
+  private func elapsedMs(_ body: () throws -> Void) -> (Int, ConnectionFailure?) {
+    let started = DispatchTime.now()
+    var failure: ConnectionFailure?
+    do { try body() } catch let error as ConnectionFailure { failure = error } catch { XCTFail("\(error)") }
+    return (Int((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000), failure)
+  }
+
+  func testSeamlessPreflightFailsAtOnceWhenTheConsoleRefuses() {
+    let connection = RemoteConnection(cookies: FleetCookieJar(store: InMemoryKeyValueStore()))
+    let (ms, failure) = elapsedMs { try connection.preflight(closedLoopbackTarget(), failFastOnRefusal: true) }
+    XCTAssertEqual(failure?.code, "remote_link_unreachable")
+    XCTAssertLessThan(ms, 2_000)
+  }
+
+  func testDefaultPreflightStillWaitsForTheDeadlineWhenTheConsoleRefuses() {
+    // 페어링·재연결 경로(기본값)는 바뀌지 않는다: 거부돼도 RemoteConnection.timeoutMs까지 기다린다.
+    let connection = RemoteConnection(cookies: FleetCookieJar(store: InMemoryKeyValueStore()))
+    let (ms, failure) = elapsedMs { try connection.preflight(closedLoopbackTarget()) }
+    XCTAssertEqual(failure?.code, "remote_link_unreachable")
+    XCTAssertGreaterThanOrEqual(ms, RemoteConnection.timeoutMs - 250)
+  }
 }
