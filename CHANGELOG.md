@@ -5,6 +5,30 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.321.0] - 2026-11-28
+
+### fleet-console
+
+#### Changed
+- The Objectives board is now an experiment that starts off; turn it on in Settings > Experiments to bring back its sidebar entry, Cmd+B shortcut and mobile home entry.
+
+#### Fixed
+- After a long disconnect, Console reconnects on its own within about 10 seconds of the host coming back, instead of waiting up to 30 seconds or needing Reconnect.
+- On a phone, a brief remote disconnect no longer flashes connection warnings at the top of the screen while Fleet reconnects on its own; the notice and Reconnect appear only when the connection stays down or you tap something that needs it.
+- When you watch a Computer Use preview from another device, it now says the host window is minimized on Windows instead of reporting that no new preview has arrived.
+- On Windows, a minimized window no longer briefly flips back to looking on-screen in the preview when the Computer Use helper answers slowly.
+- On a phone, the browser Back button from a taskforce returns to Home instead of leaving Fleet.
+
+### fleet-desktop
+
+#### Changed
+- The Fleet Browser space grid no longer lists commodore spaces with no open tabs, unless you are viewing that space, an agent is working in it, or it needs your action.
+
+### fleet-mobile
+
+#### Added
+- See commodores from every paired Console in one list on the home screen, and tap one to jump straight to that Console's conversation without a reconnect screen.
+
 ## [1.320.0] - 2026-11-27
 
 ### fleet-console
