@@ -811,7 +811,7 @@ function CommodoreComposerBody({ t, theaterId, active, running = false, phone, t
   }, [focusRequest, phone, sending, clear.busy]);
   const finishSentDraft = (sentKeys: readonly string[], sentRevision: number, discardSent: boolean, sentQuoteKeys: readonly string[] = []) => {
     const current = draft.read();
-    draft.attachments.releaseSent(sentKeys, discardSent);
+    draft.attachments.releaseSent(sentKeys, { discard: discardSent, keepDraftMarkers: current.textRevision !== sentRevision });
     draft.quotes.releaseSent(sentQuoteKeys);
     draft.update({
       ...(current.textRevision === sentRevision ? { text: "", references: [] } : {}),

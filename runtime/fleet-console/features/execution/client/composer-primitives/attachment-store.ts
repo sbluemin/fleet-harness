@@ -89,8 +89,8 @@ export interface ComposerAttachments {
   replaceFromSlot(items: readonly ComposerAttachmentDraftItem[], rejection?: string | null): void;
   /** 지금 칩과, 슬롯에만 남아 있는 칩까지 미리보기·서버 파일을 거둔다. */
   discardAll(extra?: readonly ComposerAttachmentDraftItem[]): void;
-  /** 보낸 칩의 미리보기를 회수한다. `discard`면 서버 파일도 지운다(보내지 않고 초안을 버리는 길). */
-  releaseSent(keys: readonly string[], discard?: boolean): void;
+  /** 보낸 칩을 회수한다. `discard`면 서버 파일도 지우고, `keepDraftMarkers`면 전송 중 수정된 본문의 번호를 유지한다. */
+  releaseSent(keys: readonly string[], options?: { readonly discard?: boolean; readonly keepDraftMarkers?: boolean }): void;
   /**
    * 전송이 `attachment_not_found`로 거절되면 그 전송에 실린 칩(`submittedIds`)만 걷는다.
    * 서버가 이미 회수했으므로 discard는 부르지 않는다. 전송 중 새로 붙은 칩, 진행 중 칩, 초안 문면은 건드리지 않는다.
@@ -153,7 +153,7 @@ export function createComposerAttachments(
   let items: MutableItem[] = [];
   let notice: ComposerAttachmentNotice | null = null;
   let disposed = false;
-  /** 다음 칩의 표시 번호 — 되감지 않는다. 전송 중 이어 쓴 본문의 옛 표시가 새 칩과 겹치지 않게 한다(보낼 때만 1부터 다시 매긴다). */
+  /** 다음 칩의 표시 번호 — 같은 초안 안에서는 되감지 않아 남은 본문의 옛 표시가 새 칩과 겹치지 않는다. */
   let nextMarker = 1;
   const listeners = new Set<() => void>();
   const canceled = new Set<string>();
@@ -270,6 +270,7 @@ export function createComposerAttachments(
         if (item.uploading) canceled.add(item.key);
       }
       items = [];
+      nextMarker = 1;
       emit();
       return kept;
     },
@@ -328,10 +329,11 @@ export function createComposerAttachments(
       for (const item of items) drop(item.previewUrl, item.id, item.key, item.uploading);
       for (const item of extra) drop(item.previewUrl, item.id, null, false);
       items = [];
+      nextMarker = 1;
       notice = null;
       emit();
     },
-    releaseSent: (keys, discardIds = false) => {
+    releaseSent: (keys, { discard: discardIds, keepDraftMarkers } = {}) => {
       const keySet = new Set(keys);
       for (const item of items) {
         if (!keySet.has(item.key)) continue;
@@ -340,6 +342,7 @@ export function createComposerAttachments(
         if (discardIds && item.id !== null) discard(item.id);
       }
       items = items.filter((item) => !keySet.has(item.key));
+      if (items.length === 0 && !keepDraftMarkers) nextMarker = 1;
       emit();
     },
     commitEdit: async (key, file) => {

@@ -460,7 +460,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       const result = await actions.send(groupTarget, composeQuotedPrompt(resolveComposerImageMarkers(sentText, draft.attachments.read()).trim(), composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined);
       // 일부만 닿았어도 보낸 말이다 — 보낸 스냅샷만 걷고, 기다리는 동안 새로 쓴 말은 남긴다.
       const current = draft.read();
-      draft.attachments.releaseSent(sentKeys);
+      draft.attachments.releaseSent(sentKeys, { keepDraftMarkers: current.textRevision !== sentRevision });
       quoteStore.releaseSent(sentQuotes.map((quote) => quote.key));
       draft.update({
         ...(current.textRevision === sentRevision ? { text: "" } : {}),
