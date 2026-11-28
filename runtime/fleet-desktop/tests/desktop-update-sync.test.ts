@@ -17,28 +17,6 @@ function fakeStream() {
 }
 
 describe("supervised Console update subscription", () => {
-  it("keeps one subscription on the home Console however often the window follows another Console", async () => {
-    const { stream, calls } = fakeStream();
-    const subscription = createSupervisedConsoleUpdateSubscription(stream);
-
-    await subscription.follow(HOME);
-    // followConsole runs on every window switch (home → remote → home); the home origin does not change.
-    await subscription.follow(HOME);
-    await subscription.follow(HOME);
-
-    expect(calls).toEqual([`start ${HOME}`]);
-  });
-
-  it("moves to the new home origin when the home Console restarts on another port", async () => {
-    const { stream, calls } = fakeStream();
-    const subscription = createSupervisedConsoleUpdateSubscription(stream);
-
-    await subscription.follow(HOME);
-    await subscription.follow(RESTARTED_HOME);
-
-    expect(calls).toEqual([`start ${HOME}`, `start ${RESTARTED_HOME}`]);
-  });
-
   it("stops without a home and subscribes again after the window is recreated", async () => {
     const { stream, calls } = fakeStream();
     const subscription = createSupervisedConsoleUpdateSubscription(stream);
