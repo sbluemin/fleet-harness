@@ -362,13 +362,13 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       let launch = {
         guard self.isCurrent(id) else { return }
         self.emit("connecting", label: candidate.label, origin: candidate.origin, seamless: seamless)
-        self.worker.async { self.runCandidate(id, candidate, token) }
+        self.worker.async { self.runCandidate(id, candidate, token, seamless: seamless) }
       }
       if self.staging == nil { launch() } else { self.destroyStaging(launch) }
     }
   }
 
-  private func runCandidate(_ id: Int64, _ candidate: PersistedTarget, _ token: String?) {
+  private func runCandidate(_ id: Int64, _ candidate: PersistedTarget, _ token: String?, seamless: Bool) {
     var gateway: LoopbackGateway?
     var cookieSnapshot: FleetCookieSnapshot?
     var candidateTouchedCookies = false
@@ -380,7 +380,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     do {
       guard isCurrent(id) else { return }
       FleetLog.stage("preflight")
-      try connection.preflight(candidate)
+      // 페이지발 전환은 꺼진 콘솔을 바로 실패로 본다(현 콘솔 유지·토스트는 reportAttemptFailure 그대로).
+      try connection.preflight(candidate, failFastOnRefusal: seamless)
       guard isCurrent(id) else { return }
       FleetLog.stage("cookie-snapshot")
       cookieSnapshot = try cookies.snapshot(candidate.origin, candidate.port)

@@ -22,8 +22,10 @@ public final class RemoteConnection {
 
   // MARK: - Public surface (Kotlin과 동일)
 
-  public func preflight(_ target: PersistedTarget) throws {
-    let socket = try openPinnedSocket(target)
+  /// failFastOnRefusal은 페이지가 시작한 심리스 전환만 켠다: 연결 거부·호스트 도달 불가를 8초 마감까지
+  /// 기다리지 않고 바로 remote_link_unreachable로 확정한다. 페어링·재연결은 기본값(false)으로 기존 마감을 쓴다.
+  public func preflight(_ target: PersistedTarget, failFastOnRefusal: Bool = false) throws {
+    let socket = try PinnedSocket.connect(target, failFastOnRefusal: failFastOnRefusal)
     socket.close()
   }
 
@@ -244,7 +246,7 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     func get() -> CertificateError? { lock.lock(); defer { lock.unlock() }; return value }
   }
 
-  static func connect(_ target: PersistedTarget) throws -> PinnedSocket {
+  static func connect(_ target: PersistedTarget, failFastOnRefusal: Bool = false) throws -> PinnedSocket {
     let tls = NWProtocolTLS.Options()
     let options = tls.securityProtocolOptions
     sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
@@ -256,7 +258,7 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     // ALPN을 제공하지 않으므로 업스트림은 HTTP/2를 선택할 수 없다.
 
     let socket = PinnedSocket(target: target, tls: tls)
-    try socket.start(target)
+    try socket.start(target, failFastOnRefusal: failFastOnRefusal)
     return socket
   }
 
@@ -293,7 +295,14 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     connection = NWConnection(host: host, port: port, using: parameters)
   }
 
-  private func start(_ target: PersistedTarget) throws {
+  /// 연결 거부·도달 불가. NWConnection은 이것을 .failed가 아니라 .waiting으로 알리고 경로가 바뀔 때까지
+  /// 재시도하므로, 기본 경로에선 마감까지 기다리게 된다.
+  static func isRefusedOrUnreachable(_ error: NWError) -> Bool {
+    guard case .posix(let code) = error else { return false }
+    return [.ECONNREFUSED, .EHOSTUNREACH, .EHOSTDOWN, .ENETUNREACH].contains(code)
+  }
+
+  private func start(_ target: PersistedTarget, failFastOnRefusal: Bool) throws {
     let ready = DispatchSemaphore(value: 0)
     let state = FailureBox()
     connection.stateUpdateHandler = { [verifyFailure] update in
@@ -304,6 +313,10 @@ public final class PinnedSocket: ByteInput, ByteOutput {
         // verify 블록이 기록한 실패가 있으면 그것이 원인이다.
         if state.get() == nil, let certificate = verifyFailure.get() { state.set(certificate) }
         else if state.get() == nil { state.set(CertificateError("__transport__")) }
+        ready.signal()
+      case .waiting(let error) where failFastOnRefusal && PinnedSocket.isRefusedOrUnreachable(error):
+        // 심리스 전환만: 꺼진 콘솔을 마감까지 기다리지 않는다. 다른 .waiting과 기본 경로는 아래로 흘러 기존 마감을 쓴다.
+        if state.get() == nil { state.set(CertificateError("__transport__")) }
         ready.signal()
       default:
         break
