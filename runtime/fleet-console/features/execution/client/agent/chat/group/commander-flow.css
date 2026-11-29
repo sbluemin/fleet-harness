@@ -72,12 +72,8 @@
 }
 
 @keyframes commander-flow-node-breath {
-  0%, 100% {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--positive) 26%, transparent), var(--shadow-soft);
-  }
-  50% {
-    box-shadow: 0 0 0 3px var(--positive-glow), var(--shadow-soft);
-  }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 
 .commander-flow-loop {
@@ -384,7 +380,31 @@
 
 .commander-flow-node.is-live {
   border-color: color-mix(in oklab, var(--positive) 56%, var(--hairline));
-  animation: commander-flow-node-breath 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .commander-flow-node.is-live {
+    box-shadow: var(--shadow-soft);
+  }
+
+  .commander-flow-node.is-live::before,
+  .commander-flow-node.is-live::after {
+    content: "";
+    position: absolute;
+    inset: -1px; /* 절대 배치 기준인 padding box를 1px 테두리까지 복원한다. */
+    border-radius: inherit;
+    pointer-events: none;
+    animation: commander-flow-node-breath 2.2s ease-in-out infinite;
+  }
+
+  .commander-flow-node.is-live::before {
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--positive) 26%, transparent);
+    animation-delay: -1.1s;
+  }
+
+  .commander-flow-node.is-live::after {
+    box-shadow: 0 0 0 3px var(--positive-glow);
+  }
 }
 
 .commander-flow-node.is-error {
@@ -871,8 +891,7 @@
 @media (prefers-reduced-motion: reduce) {
   .commander-flow-loop,
   .commander-flow-status-dot.is-live,
-  .commander-flow-wire-flow,
-  .commander-flow-node.is-live {
+  .commander-flow-wire-flow {
     animation: none;
   }
   .commander-flow-packet {
