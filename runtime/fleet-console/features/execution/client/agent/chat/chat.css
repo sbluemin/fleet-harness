@@ -4245,18 +4245,29 @@
 
 :root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-ask-input { background: var(--m-surface); }
 
-[data-mobile-surface] .agent-chat-ask-dot { display: none; }
-
-[data-mobile-surface] .agent-chat-ask-badge::before {
-  content: "";
+[data-mobile-surface] .agent-chat-ask-badge .agent-chat-ask-dot {
+  position: relative;
   flex: none;
   box-sizing: border-box;
   width: 12px;
   height: 12px;
   border: 1.5px solid var(--m-awaiting);
-  border-radius: var(--radius-pill);
   background: radial-gradient(circle, var(--m-awaiting) 0 2px, transparent 2.5px);
+  animation: none;
+}
+
+/* 점의 모양은 그대로 두고 바깥 링만 합성으로 맥동한다. */
+[data-mobile-surface] .agent-chat-ask-badge .agent-chat-ask-dot::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  border-radius: inherit;
   box-shadow: 0 0 0 3px var(--m-awaiting-glow);
+  pointer-events: none;
   animation: agent-mobile-await 1.8s ease-in-out infinite;
 }
 
@@ -4269,13 +4280,7 @@
 }
 
 @keyframes agent-mobile-await {
-  0%,
-  100% {
-    box-shadow: 0 0 0 3px var(--m-awaiting-glow);
-  }
-  50% {
-    box-shadow: 0 0 0 3px transparent;
-  }
+  50% { opacity: 0; }
 }
 
 /* 플러그인 기록(SDK `ctx.chat.Transcript`) — 같은 턴 렌더러를 담는 쪽의 스크롤 안 흐름에 세운다. 패널 본문이 아니므로
