@@ -8,7 +8,7 @@ import {
 } from "@fleet-console/protocol/desktop";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedBrowserConnection } from "../src/browser-connection.js";
-import { computerUseHelperChildEnv, createComputerUseHost } from "../src/computer-use-host.js";
+import { computerUseHelperConfiguration, createComputerUseHost } from "../src/computer-use-host.js";
 
 const HOME = { key: "home", origin: "http://127.0.0.1:4679", token: "test-lock", ownerId: "test-owner", accessPath: "loopback" } satisfies ManagedBrowserConnection;
 const WSL = { ...HOME, key: "wsl:ubuntu", origin: "http://127.0.0.1:4680", token: "wsl-lock", accessPath: "wsl" } satisfies ManagedBrowserConnection;
@@ -35,9 +35,13 @@ function harness(overrides: { readonly status?: number; readonly onPost?: (body:
   });
   const host = createComputerUseHost({
     platform: "win32", hostLabel: () => "test-windows", log, spawn: launch,
-    helper: { executable: "C:/packaged/fleet-computer-use.exe", platformVersion: 1, env: computerUseHelperChildEnv({
-      SystemRoot: "C:/Windows", NODE_OPTIONS: "ignored", FLEET_CONSOLE_DATA_DIR: "ignored", TEST_TOKEN: "ignored",
-    }) },
+    helper: computerUseHelperConfiguration({
+      Path: "C:/sidecar/bin;C:/Windows/System32", APPDATA: "C:/user/AppData/Roaming", SystemRoot: "C:/Windows",
+      GH_TOKEN: "user-test-token", NODE_OPTIONS: "ignored", ELECTRON_RUN_AS_NODE: "ignored",
+      FLEET_CONSOLE_OWNER_ID: "ignored", fleet_console_lock_token: "ignored", FLEET_CONSOLE_LOCK_FILE: "ignored",
+      FLEET_MOD_TOKEN: "ignored", FLEET_COMPACT_HOOK_TOKEN: "ignored",
+      FLEET_COMPUTER_USE_HELPER: process.execPath, FLEET_COMPUTER_USE_PLATFORM_VERSION: "1", FLEET_COMPUTER_USE_FAULT: "ignored",
+    }, false),
     fetch: async (input, init) => {
       const url = new URL(String(input));
       const headers = new Headers(init?.headers);
@@ -67,9 +71,19 @@ function harness(overrides: { readonly status?: number; readonly onPost?: (body:
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe("Desktop-owned computer use", () => {
+  it("takes fault injection only from the Desktop process in development", () => {
+    vi.stubEnv("FLEET_COMPUTER_USE_FAULT", "self_check");
+    const serviceEnv = { FLEET_COMPUTER_USE_FAULT: "hang" };
+    expect(computerUseHelperConfiguration(serviceEnv, false).env).toEqual({});
+    expect(computerUseHelperConfiguration(serviceEnv, true).env).toEqual({ FLEET_COMPUTER_USE_FAULT: "self_check" });
+  });
+
   it("uses proved WSL and home connections, relays ordered bytes, and fixes spawn parameters", async () => {
     let completeHello!: () => void;
     let completeFirstEvent!: () => void;
@@ -101,7 +115,9 @@ describe("Desktop-owned computer use", () => {
     completeHello();
     await settle();
     expect(h.launch.mock.calls).toEqual([[], ["--platform"], ["--paste-lease"]].map((args) => [
-      "C:/packaged/fleet-computer-use.exe", args, { windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: { SystemRoot: "C:/Windows" } },
+      process.execPath, args, { windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: {
+        Path: "C:/sidecar/bin;C:/Windows/System32", APPDATA: "C:/user/AppData/Roaming", SystemRoot: "C:/Windows", GH_TOKEN: "user-test-token",
+      } },
     ]));
     const child = h.children[1]!;
     const stdin: Buffer[] = [];

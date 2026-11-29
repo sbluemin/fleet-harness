@@ -14,6 +14,7 @@ import {
 import { browserJsonHeaders, managedBrowserHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
 import { isLoopbackConsoleOrigin } from "./console-links.js";
 import { consumeDesktopSse, parseDesktopSseFrame } from "./desktop-event-stream.js";
+import { sanitizeComputerUseHelperEnvironment } from "./environment.js";
 
 const MODE_ARGS: Record<DesktopComputerUseMode, readonly string[]> = {
   session: [], platform: ["--platform"], "paste-lease": ["--paste-lease"],
@@ -30,12 +31,7 @@ interface HelperConfiguration {
   readonly env: NodeJS.ProcessEnv;
 }
 
-export function computerUseHelperChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const allowed = new Set(["HOME", "USERPROFILE", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]);
-  return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && allowed.has(key.toUpperCase())));
-}
-
-/** Read the same build-owned values as the old Console sidecar; don't pass its env to the helper. */
+/** Match the old home-sidecar launch environment without sharing Fleet control keys or credentials. */
 export function computerUseHelperConfiguration(serviceEnv: NodeJS.ProcessEnv, development: boolean): HelperConfiguration {
   let executable = serviceEnv.FLEET_COMPUTER_USE_HELPER;
   try {
@@ -43,7 +39,7 @@ export function computerUseHelperConfiguration(serviceEnv: NodeJS.ProcessEnv, de
     else accessSync(executable, constants.X_OK);
   } catch { executable = undefined; }
   const version = Number(serviceEnv.FLEET_COMPUTER_USE_PLATFORM_VERSION);
-  const env = computerUseHelperChildEnv();
+  const env = sanitizeComputerUseHelperEnvironment(serviceEnv);
   // Preserve the development launcher's native self-check fault injection, never a Console-supplied value.
   if (development && process.env.FLEET_COMPUTER_USE_FAULT) env.FLEET_COMPUTER_USE_FAULT = process.env.FLEET_COMPUTER_USE_FAULT;
   return { executable, platformVersion: executable && Number.isSafeInteger(version) && version > 0 ? version : null, env };

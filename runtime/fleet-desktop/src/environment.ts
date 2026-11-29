@@ -306,6 +306,25 @@ export function sanitizeEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return next;
 }
 
+// Console의 stripConsoleInternalEnv 목록 중 Fleet 제어 네임스페이스 밖에 있는 훅 키.
+const CONSOLE_HOOK_ENV_KEYS = new Set([
+  "FLEET_MOD_TOKEN",
+  "FLEET_MOD_BASE_URL",
+  "FLEET_COMPACT_HOOK_TOKEN",
+  "FLEET_COMPACT_BASE_URL",
+  "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS",
+]);
+
+/** Windows에서 헬퍼가 여는 앱도 이 환경을 상속한다. 홈 사이드카의 일반 환경은 유지한다. */
+export function sanitizeComputerUseHelperEnvironment(serviceEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env = sanitizeEnvironment(serviceEnv);
+  for (const key of Object.keys(env)) {
+    const name = key.toUpperCase();
+    if (/^FLEET_(?:CONSOLE|DESKTOP|COMPUTER_USE)_/u.test(name) || CONSOLE_HOOK_ENV_KEYS.has(name)) delete env[key];
+  }
+  return env;
+}
+
 function createPackagedServiceEnvironment(sanitized: NodeJS.ProcessEnv, loginShellPath: string | undefined, platform: NodeJS.Platform, homeDirectory: string): NodeJS.ProcessEnv {
   const fallbackEnvironment = prependPathEntries(sanitized, desktopExecutableSearchPaths(homeDirectory, sanitized, platform), { platform });
   if (platform !== "darwin" || loginShellPath === undefined) return fallbackEnvironment;
