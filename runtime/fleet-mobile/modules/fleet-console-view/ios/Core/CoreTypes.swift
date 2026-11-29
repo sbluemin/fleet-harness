@@ -66,6 +66,11 @@ public struct PersistedTarget: Equatable, Codable, Sendable {
     self.loopback = loopback
   }
 
+  /// 이름만 바꾼 사본.
+  public func relabeled(_ label: String) -> PersistedTarget {
+    PersistedTarget(origin: origin, hostname: hostname, port: port, label: label, fingerprint: fingerprint, loopback: loopback)
+  }
+
   public var consoleUrl: String { "\(origin)/console/" }
   public var joinUrl: String { "\(origin)/api/v1/join" }
   public var readinessUrl: String { "\(origin)/api/v1/status" }

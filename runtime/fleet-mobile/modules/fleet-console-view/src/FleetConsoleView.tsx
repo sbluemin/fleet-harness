@@ -67,6 +67,8 @@ export interface FleetConsoleViewHandle {
   submitAccessLink(link: string): void;
   connectTo(origin: string): void;
   removeTarget(origin: string): void;
+  /** The person's own name for a saved console; resolves false when native refuses it (blank, over 48, gone). */
+  renameTarget(origin: string, label: string): Promise<boolean>;
   listTargets(): Promise<FleetConsoleTarget[]>;
   navigateBack(): Promise<boolean>;
 }
@@ -80,6 +82,8 @@ interface NativeFleetConsoleViewHandle {
   submitAccessLink(link: string): void;
   connectTo(origin: string): void;
   removeTarget(origin: string): void;
+  /** The person's own name for a saved console; resolves false when native refuses it (blank, over 48, gone). */
+  renameTarget(origin: string, label: string): Promise<boolean>;
   listTargets(): Promise<FleetConsoleTarget[]>;
   navigateBack(): Promise<boolean>;
 }
@@ -101,6 +105,9 @@ export const FleetConsoleView = forwardRef<FleetConsoleViewHandle, FleetConsoleV
     submitAccessLink(link: string): void { nativeRef.current?.submitAccessLink(link); },
     connectTo(origin: string): void { nativeRef.current?.connectTo(origin); },
     removeTarget(origin: string): void { nativeRef.current?.removeTarget(origin); },
+    async renameTarget(origin: string, label: string): Promise<boolean> {
+      return (await nativeRef.current?.renameTarget(origin, label)) ?? false;
+    },
     async listTargets(): Promise<FleetConsoleTarget[]> {
       return (await nativeRef.current?.listTargets()) ?? [];
     },

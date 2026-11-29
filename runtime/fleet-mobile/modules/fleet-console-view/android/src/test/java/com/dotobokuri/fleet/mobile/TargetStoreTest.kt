@@ -59,6 +59,55 @@ class TargetStoreTest {
   }
 
   @Test
+  fun renameKeepsPlaceIdAndActiveAndSurvivesARestart() {
+    preferences().edit().clear().commit()
+    val deck = store()
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, "One"))
+    deck.upsert(target("https://two.example:1002", "two.example", 1002, "Two"))
+    val ids = deck.list().map { it.id }
+    assertEquals("Desk Mac", deck.rename("https://one.example:1001", "  Desk   Mac \u200B ")?.label)
+    assertEquals(ids, deck.list().map { it.id })
+    assertEquals("https://two.example:1002", deck.active()?.origin)
+    // A fresh store instance reads what a relaunched app would.
+    val reopened = store()
+    assertEquals("Desk Mac", reopened.find("https://one.example:1001")?.label)
+    assertTrue(reopened.find("https://one.example:1001")!!.renamed)
+    assertFalse(reopened.find("https://two.example:1002")!!.renamed)
+  }
+
+  @Test
+  fun renameRefusesBlankTooLongAndUnknownConsoles() {
+    preferences().edit().clear().commit()
+    val deck = store()
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, "One"))
+    assertNull(deck.rename("https://one.example:1001", "   "))
+    assertNull(deck.rename("https://one.example:1001", "가".repeat(49)))
+    assertNull(deck.rename("https://gone.example:1003", "Gone"))
+    assertEquals("One", deck.find("https://one.example:1001")?.label)
+    assertEquals(48, deck.rename("https://one.example:1001", "가".repeat(48))?.label?.length)
+  }
+
+  @Test
+  fun reAddingTheSameAddressKeepsTheNameThePersonChose() {
+    preferences().edit().clear().commit()
+    val deck = store()
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, "One"))
+    deck.upsert(target("https://two.example:1002", "two.example", 1002, "Two"))
+    deck.rename("https://one.example:1001", "Desk")
+    assertTrue(deck.upsert(target("https://one.example:1001", "one.example", 1001, "From link", 'C')))
+    assertEquals("Desk", deck.find("https://one.example:1001")?.label)
+    assertEquals("C".repeat(64), deck.find("https://one.example:1001")?.fingerprint)
+    assertEquals("https://one.example:1001", deck.active()?.origin)
+    // A console never renamed still follows the link's name.
+    deck.upsert(target("https://two.example:1002", "two.example", 1002, "Two from link"))
+    assertEquals("Two from link", deck.find("https://two.example:1002")?.label)
+    // Removed and added again is a new console, named by its link.
+    deck.remove("https://one.example:1001")
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, "Fresh"))
+    assertEquals("Fresh", deck.find("https://one.example:1001")?.label)
+  }
+
+  @Test
   fun removeClearsActiveOnlyForTheRemovedOrigin() {
     preferences().edit().clear().commit()
     val deck = store()

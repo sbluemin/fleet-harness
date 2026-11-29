@@ -12,7 +12,10 @@ export interface ShellStrings {
   readonly chipLost: string;
   readonly lostHint: string;
   readonly remove: string;
-  readonly keep: string;
+  readonly rename: string;
+  readonly renameLead: string;
+  readonly nameLabel: string;
+  readonly save: string;
   readonly menuFor: (name: string) => string;
   readonly addConsole: string;
   readonly consoleSheet: string;
@@ -53,7 +56,10 @@ const KO: ShellStrings = {
   chipLost: "페어링 끊김",
   lostHint: "그 Console에서 새 접속 링크를 열면 다시 연결돼요.",
   remove: "제거",
-  keep: "유지",
+  rename: "이름 변경",
+  renameLead: "이 기기에서만 보이는 이름이에요. 같은 Console을 다시 추가해도 이 이름은 그대로예요.",
+  nameLabel: "Console 이름",
+  save: "저장",
   menuFor: (name) => `${name} 메뉴`,
   addConsole: "Console 추가",
   consoleSheet: "Console",
@@ -117,7 +123,10 @@ const EN: ShellStrings = {
   chipLost: "Pairing lost",
   lostHint: "Open a new access link from this console to pair again.",
   remove: "Remove",
-  keep: "Keep",
+  rename: "Rename",
+  renameLead: "Only this device sees this name. Adding the same console again keeps it.",
+  nameLabel: "Console name",
+  save: "Save",
   menuFor: (name) => `${name} menu`,
   addConsole: "Add console",
   consoleSheet: "Console",

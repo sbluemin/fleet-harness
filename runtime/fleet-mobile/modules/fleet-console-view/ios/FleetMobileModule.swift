@@ -16,6 +16,9 @@ public final class FleetMobileModule: Module {
       AsyncFunction("submitAccessLink") { (view: FleetConsoleView, link: String) in view.submitAccessLink(link) }
       AsyncFunction("connectTo") { (view: FleetConsoleView, origin: String) in view.connectTo(origin) }
       AsyncFunction("removeTarget") { (view: FleetConsoleView, origin: String) in view.removeTarget(origin) }
+      AsyncFunction("renameTarget") { (view: FleetConsoleView, origin: String, label: String, promise: Promise) in
+        view.renameTarget(origin, label) { promise.resolve($0) }
+      }
       AsyncFunction("listTargets") { (view: FleetConsoleView) -> [[String: Any]] in view.listTargets() }
       AsyncFunction("navigateBack") { (view: FleetConsoleView) -> Bool in view.navigateBack() }
       AsyncFunction("getAppearance") { (view: FleetConsoleView) -> [String: Any] in view.getAppearance() }

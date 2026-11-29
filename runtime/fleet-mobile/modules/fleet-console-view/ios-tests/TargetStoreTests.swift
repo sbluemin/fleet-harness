@@ -74,6 +74,53 @@ final class TargetStoreTests: XCTestCase {
     XCTAssertEqual(TargetStore(store: kv).active()?.origin, "https://one.example:1001")
   }
 
+  func testRenameKeepsPlaceIdAndActiveAndSurvivesARestart() throws {
+    let kv = InMemoryKeyValueStore()
+    var counter = 0
+    let deck = TargetStore(store: kv) { counter += 1; return "id-\(counter)" }
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
+    deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two"))
+    let renamed = try XCTUnwrap(deck.rename("https://one.example:1001", to: "  Desk   Mac \u{200B} "))
+    XCTAssertEqual(renamed.label, "Desk Mac")
+    XCTAssertEqual(deck.records().map(\.id), ["id-1", "id-2"])
+    XCTAssertEqual(deck.active()?.origin, "https://two.example:1002")
+    XCTAssertEqual(deck.records().first?.renamed, true)
+    XCTAssertEqual(deck.records().last?.renamed, false)
+    // 앱을 다시 띄워도(새 저장소 인스턴스) 이름이 남는다.
+    let reopened = TargetStore(store: kv)
+    XCTAssertEqual(reopened.find("https://one.example:1001")?.label, "Desk Mac")
+    XCTAssertEqual(reopened.records().first?.renamed, true)
+  }
+
+  func testRenameRefusesBlankTooLongAndUnknownConsoles() {
+    let (deck, _) = makeStore()
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
+    XCTAssertNil(deck.rename("https://one.example:1001", to: "   "))
+    XCTAssertNil(deck.rename("https://one.example:1001", to: String(repeating: "가", count: 49)))
+    XCTAssertNil(deck.rename("https://gone.example:1003", to: "Gone"))
+    XCTAssertEqual(deck.find("https://one.example:1001")?.label, "One")
+    XCTAssertEqual(deck.rename("https://one.example:1001", to: String(repeating: "가", count: 48))?.label.count, 48)
+  }
+
+  func testReAddingTheSameAddressKeepsTheNameThePersonChose() {
+    let (deck, _) = makeStore()
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
+    deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two"))
+    deck.rename("https://one.example:1001", to: "Desk")
+    // 새 링크는 지문·루프백을 바꾸고 활성으로 만들지만, 사람이 정한 이름은 덮지 않는다.
+    XCTAssertTrue(deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "From link", fp: "C")))
+    XCTAssertEqual(deck.find("https://one.example:1001")?.label, "Desk")
+    XCTAssertEqual(deck.find("https://one.example:1001")?.fingerprint, String(repeating: "C", count: 64))
+    XCTAssertEqual(deck.active()?.origin, "https://one.example:1001")
+    // 이름을 바꾼 적 없는 Console은 지금처럼 링크의 이름을 따른다.
+    deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two from link"))
+    XCTAssertEqual(deck.find("https://two.example:1002")?.label, "Two from link")
+    // 지웠다가 다시 추가하면 새 Console이므로 링크의 이름을 쓴다.
+    deck.remove("https://one.example:1001")
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "Fresh"))
+    XCTAssertEqual(deck.find("https://one.example:1001")?.label, "Fresh")
+  }
+
   func testRemoveClearsActiveOnlyForTheRemovedOrigin() {
     let kv = InMemoryKeyValueStore()
     let deck = TargetStore(store: kv)

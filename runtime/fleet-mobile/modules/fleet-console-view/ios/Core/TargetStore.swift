@@ -41,6 +41,13 @@ public final class UserDefaultsKeyValueStore: KeyValueStore {
 public struct ConsoleRecord: Equatable {
   public let id: String
   public let target: PersistedTarget
+  /// 사람이 이 기기에서 이름을 바꿨다. 같은 주소를 다시 추가해도 링크의 이름이 이 이름을 덮지 않는다.
+  public let renamed: Bool
+  public init(id: String, target: PersistedTarget, renamed: Bool = false) {
+    self.id = id
+    self.target = target
+    self.renamed = renamed
+  }
 }
 
 public final class TargetStore {
@@ -69,17 +76,39 @@ public final class TargetStore {
 
   /// 동기 커밋으로 화면/로컬오리진/영속 메타데이터가 어긋나지 않게 한다. 이미 있는 대상은 제자리에서
   /// 바뀌고 id를 지킨다 — 전환할 때마다 순서가 움직이면 페이지의 콘솔 목록이 누를 때마다 재배열된다.
+  /// 사람이 바꾼 이름은 지킨다: 같은 주소를 다시 추가해도 지문·루프백만 새것으로 바뀌고 이름은 그대로다.
   @discardableResult
   public func upsert(_ target: PersistedTarget) -> Bool {
     guard Self.isValid(target) else { return false }
     let current = state()
     var records = current.records
     if let index = records.firstIndex(where: { $0.target.origin == target.origin }) {
-      records[index] = ConsoleRecord(id: records[index].id, target: target)
+      let existing = records[index]
+      let kept = existing.renamed ? target.relabeled(existing.target.label) : target
+      records[index] = ConsoleRecord(id: existing.id, target: kept, renamed: existing.renamed)
     } else {
       records.append(ConsoleRecord(id: freshId(excluding: Set(records.map(\.id))), target: target))
     }
     return write(State(active: target.origin, records: records))
+  }
+
+  /// 사람이 정한 이름. 앞뒤 공백을 걷어 내고, 비었거나 48자(UTF-16)를 넘으면 거부한다. 바뀐 대상을 돌려준다.
+  @discardableResult
+  public func rename(_ origin: String, to label: String) -> PersistedTarget? {
+    let name = Self.cleanLabel(label)
+    guard let name else { return nil }
+    let current = state()
+    guard let index = current.records.firstIndex(where: { $0.target.origin == origin }) else { return nil }
+    var records = current.records
+    let renamed = records[index].target.relabeled(name)
+    records[index] = ConsoleRecord(id: records[index].id, target: renamed, renamed: true)
+    return write(State(active: current.active, records: records)) ? renamed : nil
+  }
+
+  /// 저장 가능한 이름이면 다듬은 값을, 아니면 nil.
+  public static func cleanLabel(_ label: String) -> String? {
+    let name = AccessLink.cleanLabel(label)
+    return name.isEmpty || name.utf16.count > 48 ? nil : name
   }
 
   @discardableResult
@@ -120,14 +149,14 @@ public final class TargetStore {
     // id가 없는(이 필드 이전에 저장된) 대상과 형식이 어긋난 id는 새 무작위 id를 받고, 곧바로 저장해
     // 다음 읽기부터 같은 id가 나오게 한다.
     guard parsed.records.contains(where: { $0.id == nil }) else {
-      return State(active: parsed.active, records: parsed.records.map { ConsoleRecord(id: $0.id!, target: $0.target) })
+      return State(active: parsed.active, records: parsed.records.map { ConsoleRecord(id: $0.id!, target: $0.target, renamed: $0.renamed) })
     }
     var taken = Set(parsed.records.compactMap(\.id))
     let records = parsed.records.map { entry -> ConsoleRecord in
-      if let id = entry.id { return ConsoleRecord(id: id, target: entry.target) }
+      if let id = entry.id { return ConsoleRecord(id: id, target: entry.target, renamed: entry.renamed) }
       let id = freshId(excluding: taken)
       taken.insert(id)
-      return ConsoleRecord(id: id, target: entry.target)
+      return ConsoleRecord(id: id, target: entry.target, renamed: entry.renamed)
     }
     let migrated = State(active: parsed.active, records: records)
     write(migrated)
@@ -146,7 +175,7 @@ public final class TargetStore {
     !id.isEmpty && id.utf8.count <= 64 && id.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D }
   }
 
-  private struct ParsedEntry { let id: String?; let target: PersistedTarget }
+  private struct ParsedEntry { let id: String?; let target: PersistedTarget; let renamed: Bool }
   private struct ParsedState { let active: String?; let records: [ParsedEntry] }
 
   private static func readState(_ raw: String) -> ParsedState? {
@@ -161,7 +190,7 @@ public final class TargetStore {
       guard let target = readTarget(item), isValid(target), !entries.contains(where: { $0.target.origin == target.origin }) else { continue }
       let stored = (item["id"] as? String).flatMap { isValidId($0) && !ids.contains($0) ? $0 : nil }
       if let stored { ids.insert(stored) }
-      entries.append(ParsedEntry(id: stored, target: target))
+      entries.append(ParsedEntry(id: stored, target: target, renamed: item["renamed"] as? Bool ?? false))
     }
     let activeName = object["active"] as? String
     let active = (activeName != nil && entries.contains { $0.target.origin == activeName }) ? activeName : nil
@@ -187,11 +216,13 @@ public final class TargetStore {
   private func write(_ state: State) -> Bool {
     let targets: [[String: Any]] = state.records.map { record in
       let t = record.target
-      return [
+      var entry: [String: Any] = [
         "id": record.id,
         "origin": t.origin, "hostname": t.hostname, "port": t.port, "label": t.label,
         "fingerprint": t.fingerprint, "localHost": t.loopback.host, "localPort": t.loopback.port,
       ]
+      if record.renamed { entry["renamed"] = true }
+      return entry
     }
     var object: [String: Any] = ["targets": targets]
     if let active = state.active { object["active"] = active }

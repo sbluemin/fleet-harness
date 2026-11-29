@@ -23,6 +23,7 @@ import { CheckMark, GridMark, KebabMark, Monogram, PlusMark, QrMark, StatusGlyph
 import { PALETTE, SCANNER, monogramFor, toneFor } from "./shell/palette";
 import type { Palette } from "./shell/palette";
 import { shellStrings } from "./shell/strings";
+import { NAME_LIMIT, cleanName } from "./shell/names";
 
 type ShellState = "waiting" | "connecting" | "connected" | "error";
 type Screen = "landing" | "console" | "scanner";
@@ -50,6 +51,8 @@ export default function App(): React.JSX.Element {
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [targetLabel, setTargetLabel] = useState<string | null>(null);
   const [targetOrigin, setTargetOrigin] = useState<string | null>(null);
+  const targetOriginRef = useRef<string | null>(targetOrigin);
+  targetOriginRef.current = targetOrigin;
   const [invalidLinkError, setInvalidLinkError] = useState(false);
   const [canReturnToConsole, setCanReturnToConsole] = useState(false);
   const [screen, setScreen] = useState<Screen>("console");
@@ -62,6 +65,9 @@ export default function App(): React.JSX.Element {
   const [addOpen, setAddOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState("");
   const [armRemove, setArmRemove] = useState<string | null>(null);
+  // The console being renamed and the name typed so far; the sheet is open while it is set.
+  const [renaming, setRenaming] = useState<FleetConsoleTarget | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
   const [insets, setInsets] = useState<WindowInsets>(NO_INSETS);
   const [scanError, setScanError] = useState<string | null>(null);
   const [permission, requestPermission] = useCameraPermissions();
@@ -303,6 +309,30 @@ export default function App(): React.JSX.Element {
     refreshTargets();
   }, [refreshTargets]);
 
+  const startRename = useCallback((target: FleetConsoleTarget): void => {
+    setArmRemove(null);
+    setNameDraft(target.label);
+    setRenaming(target);
+  }, []);
+
+  const closeRename = useCallback((): void => {
+    setRenaming(null);
+  }, []);
+
+  // Native trims and checks the name again; the sheet only offers Save for a name it would keep.
+  const nameReady = cleanName(nameDraft) !== null && cleanName(nameDraft) !== renaming?.label;
+  const saveRename = useCallback((): void => {
+    const target = renaming;
+    const name = cleanName(nameDraft);
+    if (!target || name === null) return;
+    setRenaming(null);
+    if (name === target.label) return;
+    // The row and the connecting screen show the new name at once; native answers with what it stored.
+    setTargets((previous) => previous.map((entry) => entry.origin === target.origin ? { ...entry, label: name } : entry));
+    setTargetLabel((label) => targetOriginRef.current === target.origin ? name : label);
+    consoleRef.current?.renameTarget(target.origin, name).then(refreshTargets, refreshTargets);
+  }, [renaming, nameDraft, refreshTargets]);
+
   /**
    * Both intake paths end here. A scanned link and a pasted one are the same string, and the native
    * parser is the only thing that decides whether it is trustworthy — the camera earns no shortcut.
@@ -376,6 +406,10 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     const onBack = (): boolean => {
+      if (renaming) {
+        closeRename();
+        return true;
+      }
       if (addOpen) {
         closeAdd();
         return true;
@@ -413,7 +447,7 @@ export default function App(): React.JSX.Element {
     };
     const subscription = BackHandler.addEventListener("hardwareBackPress", onBack);
     return () => subscription.remove();
-  }, [addOpen, closeAdd, consolesOpen, armRemove, screen, state, showAllConsoles]);
+  }, [renaming, closeRename, addOpen, closeAdd, consolesOpen, armRemove, screen, state, showAllConsoles]);
 
   const connectionOverlayVisible = screen === "console" && state !== "connected";
   // 랜딩·스캐너처럼 Console을 덮는 전체 화면이 떠 있으면 뒤 WebView를 스크린 리더에서 숨긴다.
@@ -539,6 +573,7 @@ export default function App(): React.JSX.Element {
                     onOpen={openConsole}
                     onArm={setArmRemove}
                     onRemove={removeConsole}
+                    onRename={startRename}
                   />
                 ))}
               </View>
@@ -694,6 +729,40 @@ export default function App(): React.JSX.Element {
           value={linkDraft}
         />
       </BottomSheet>
+      <BottomSheet
+        open={renaming !== null}
+        onClose={closeRename}
+        title={strings.rename}
+        closeLabel={strings.close}
+        palette={palette}
+        insetBottom={insets.bottom}
+        still={still}
+        footer={(
+          <>
+            <Pill2 palette={palette} label={strings.cancel} onPress={closeRename} />
+            <Pill2 palette={palette} label={strings.save} variant="inverse" disabled={!nameReady} onPress={saveRename} />
+          </>
+        )}
+      >
+        <Text style={styles.sheetLead}>{strings.renameLead}</Text>
+        {renaming ? (
+          <TextInput
+            accessibilityLabel={strings.nameLabel}
+            autoFocus
+            keyboardAppearance={palette.scheme}
+            maxLength={NAME_LIMIT}
+            onChangeText={setNameDraft}
+            onSubmitEditing={saveRename}
+            placeholder={renaming.label}
+            placeholderTextColor={palette.textMuted}
+            returnKeyType="done"
+            selectTextOnFocus
+            selectionColor={palette.text}
+            style={styles.field}
+            value={nameDraft}
+          />
+        ) : null}
+      </BottomSheet>
     </View>
   );
 }
@@ -766,7 +835,7 @@ function ScanButton({ label, onPress, inverse, styles }: {
 
 /**
  * The card's ⋮ (R1 circle 36). It owns its press face, so the face starts clear every time the button
- * comes back after the inline remove/keep row closes; the face is also cleared the moment it opens that row.
+ * comes back after the inline rename/remove/cancel row closes; the face is also cleared the moment it opens that row.
  */
 function KebabButton({ label, palette, styles, onPress }: {
   readonly label: string;
@@ -790,7 +859,7 @@ function KebabButton({ label, palette, styles, onPress }: {
   );
 }
 
-function ConsoleRow({ target, first, last, connectedNow, pairingLost, armed, palette, strings, styles, onOpen, onArm, onRemove }: {
+function ConsoleRow({ target, first, last, connectedNow, pairingLost, armed, palette, strings, styles, onOpen, onArm, onRemove, onRename }: {
   readonly target: FleetConsoleTarget;
   readonly first: boolean;
   readonly last: boolean;
@@ -803,11 +872,12 @@ function ConsoleRow({ target, first, last, connectedNow, pairingLost, armed, pal
   readonly onOpen: (origin: string) => void;
   readonly onArm: (origin: string | null) => void;
   readonly onRemove: (origin: string) => void;
+  readonly onRename: (target: FleetConsoleTarget) => void;
 }): React.JSX.Element {
   // The whole row takes the pressed face (R2), as the web group row does, not just the tappable part.
   const press = usePressFace();
   return (
-    <View style={[styles.row, first && styles.rowFirst, last && styles.rowLast]}>
+    <View style={[styles.row, armed && styles.rowArmed, first && styles.rowFirst, last && styles.rowLast]}>
       <PressLayer face={press.face} color={palette.selected} peak={1} shape={[styles.rowShape, first && styles.rowFirst, last && styles.rowLast]} />
       <Pressable
         accessibilityRole="button"
@@ -832,9 +902,10 @@ function ConsoleRow({ target, first, last, connectedNow, pairingLost, armed, pal
         </View>
       </Pressable>
       {armed ? (
-        <View style={styles.rowActions}>
+        <View style={[styles.rowActions, styles.rowActionsArmed]}>
+          <Pill2 palette={palette} label={strings.rename} onPress={() => onRename(target)} />
           <Pill2 palette={palette} label={strings.remove} variant="danger" onPress={() => onRemove(target.origin)} />
-          <Pill2 palette={palette} label={strings.keep} onPress={() => onArm(null)} />
+          <Pill2 palette={palette} label={strings.cancel} onPress={() => onArm(null)} />
         </View>
       ) : (
         <View style={styles.rowActions}>
@@ -931,6 +1002,9 @@ function paint(p: Palette) {
     rowAddress: { color: p.textMuted, fontSize: 15, lineHeight: 21, marginTop: 1, fontVariant: ["tabular-nums"] },
     rowHint: { color: p.danger, fontSize: 13, lineHeight: 18, marginTop: 1 },
     rowActions: { flexDirection: "row", alignItems: "center", gap: 12 },
+    // Open, the menu takes its own line under the name so three actions never squeeze the name away.
+    rowArmed: { flexWrap: "wrap", paddingBottom: 12 },
+    rowActionsArmed: { width: "100%", justifyContent: "flex-end", gap: 8, paddingLeft: 16 },
     chip: { height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: p.chip, flexDirection: "row", alignItems: "center", gap: 6 },
     chipLabel: { color: p.text, fontSize: 13, lineHeight: 18 },
     kebab: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
