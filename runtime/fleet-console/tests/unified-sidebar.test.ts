@@ -7,6 +7,7 @@ import {
   UNIFIED_CREATE_ALIAS_MAX,
   UNIFIED_SIDEBAR_HOME,
   applyUnifiedSidebarCommand,
+  isConsoleSectionState,
   isUnifiedSidebarLayout,
   parseConsoleSectionCommand,
   projectUnifiedSidebar,
@@ -191,5 +192,20 @@ describe("unified sidebar contract", () => {
     ] as const;
     expect(unifiedEntryForRow(entries, state.rows[0]!)?.id).toBe("entry-a");
     expect(unifiedEntryForRow(entries, state.rows[1]!)?.id).toBe("entry-b");
+  });
+});
+
+describe("console section state", () => {
+  /** A start refused because Desktop could not judge the slot keeps the failure every page knows and adds a flag. */
+  it("carries an undecided start refusal as an additive flag on the known failure", () => {
+    const state = (managed: Record<string, unknown>) => ({
+      v: 1, expanded: true,
+      entries: [{ id: "managed:wsl:one", kind: "local", label: "Ubuntu", address: "wsl", version: null, active: false, home: false, status: null, path: "wsl", lifecycle: "stopped", managed }],
+    });
+    expect(isConsoleSectionState(state({ failure: "other-owner", unverified: true }))).toBe(true);
+    expect(isConsoleSectionState(state({ failure: "other-owner" }))).toBe(true);
+    expect(isConsoleSectionState(state({ failure: "other-owner", unverified: false }))).toBe(false);
+    // A new failure value would make a page from before it drop the whole section, so none travels.
+    expect(isConsoleSectionState(state({ failure: "unverified" }))).toBe(false);
   });
 });

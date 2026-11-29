@@ -116,7 +116,7 @@ export function ManageConsoleCard({ target }: { readonly target: string }) {
               <dt>Console</dt><dd>{t("chrome.consoles.updateVersions", entry.managed.update.console)}</dd>
             </dl>
           </div> : null}
-          {entry.managed?.failure ? <p className="add-host-error" role="alert">{t(FAILURE[entry.managed.failure])}</p> : null}
+          {entry.managed?.failure ? <p className="add-host-error" role="alert">{t(entry.managed.unverified ? "chrome.consoles.failure.unverified" : FAILURE[entry.managed.failure])}</p> : null}
           {confirming ? <div className="manage-console-confirm">
             <p className="add-host-lede">{t(confirming === "restart" ? "chrome.consoles.restartConfirm" : confirming === "stop" ? "chrome.consoles.stopConfirm" : confirming === "update" ? "chrome.consoles.updateConfirm" : "chrome.consoles.takeoverConfirm")}</p>
             <div className="add-host-actions">
