@@ -1332,7 +1332,7 @@ const ATLAS_GRANULE = 64;
 const ATLAS_SHRINK_AFTER_MS = 2000;
 /** 간격으로 쉬는 아바타만 남았을 때 타이머로 재우고, 목표 시각보다 이만큼 일찍 깨워 rAF 콜백 지연을 흡수한다. */
 const WAKE_EARLY_MS = 4;
-/** 남은 시간이 이보다 짧으면 타이머 없이 rAF 로 이어 간다(60Hz 한 프레임 남짓). */
+/** 부드러운 모드 박자: 남은 시간이 이보다 짧으면 타이머 없이 rAF 로 이어 간다(60Hz 한 프레임 남짓). */
 const RAF_CHAIN_MS = 20;
 
 let engine: SharedEngine | null = null;
@@ -1341,6 +1341,13 @@ let rafId: number | null = null;
 let timerId: ReturnType<typeof setTimeout> | null = null;
 /** 타이머가 깨운 목표 시각(rAF 타임스탬프 기준). 그 타이머가 청한 프레임에서 한 번 쓰고 비운다. */
 let wakeTarget: number | null = null;
+/** rAF 를 바로 이어 청한 프레임의 타임스탬프 — 다음 프레임과의 간격으로 vsync 주기를 잰다. */
+let chainedFrom: number | null = null;
+/**
+ * 지금까지 본 가장 짧은 연속 프레임 간격(= vsync 주기 추정). 모르면 null. 실제보다 길게 잡지 않으므로(최솟값) 이 안쪽에서 이어
+ * 청한 rAF 는 늘 그릴 것이 있다. 주사율이 낮아지면 짧게 남은 값은 이어 가기를 줄일 뿐 헛걸음을 만들지 않는다.
+ */
+let vsyncMs: number | null = null;
 let startTime = 0;
 let fuzzSetting = DEFAULT_AVATAR_FUZZ;
 let fuzzPreview: number | null = null;
@@ -1774,6 +1781,7 @@ function stopLoop(): void {
   }
   rafId = null;
   wakeTarget = null;
+  chainedFrom = null;
   clearWakeTimer();
 }
 
@@ -1784,20 +1792,43 @@ function requestFrame(): void {
   }
 }
 
+/** 다음 프레임을 바로 이어 청한다. 그 프레임에서 두 타임스탬프의 간격으로 vsync 주기를 잰다. */
+function chainFrame(frameTime: number): void {
+  if (rafId !== null) return;
+  requestFrame();
+  if (rafId !== null) chainedFrom = frameTime;
+}
+
+/** 다음 그릴 때까지 남은 시간(프레임 타임스탬프 기준). `gate` 는 rAF 로 이어 갈 때, `target` 은 타이머로 깨울 때 쓴다. */
+interface NextDue {
+  gate: number;
+  target: number;
+}
+
 /**
- * 다음 그릴 때까지 루프를 재운다. `gateMs` 는 rAF 로 이어 갈 때 다음 그릴 프레임까지, `targetMs` 는 타이머로 깨울 목표까지
- * 남은 시간이다(둘 다 프레임 타임스탬프 `frameTime` 기준). Infinity 면 깨울 일이 생길 때(scheduleLoop)까지 잔다.
+ * 다음 그릴 때까지 루프를 재운다. `plain` 은 부드러운 모드 박자(타임스탬프만 보는) 아바타, `anchored` 는 가벼운 모션 예산
+ * 등급이다. Infinity 면 깨울 일이 생길 때(scheduleLoop)까지 잔다.
+ *
+ * 예산 등급은 다음 그릴 시각이 바로 다음 vsync 안쪽일 때만 rAF 를 잇고, 아니면 타이머로 잔다. 고정 여유(RAF_CHAIN_MS)로 이으면
+ * 120Hz 에서는 그 사이 vsync 마다 그릴 것 없는 프레임이 끼어든다(30fps 묶음 둘이 16ms 떨어지면 묶음마다 한 번씩 헛걸음).
  */
-function sleepFor(gateMs: number, targetMs: number, frameTime: number): void {
-  if (!Number.isFinite(gateMs)) return;
+function sleepFor(plain: NextDue, anchored: NextDue, frameTime: number): void {
+  if (!Number.isFinite(plain.gate) && !Number.isFinite(anchored.gate)) return;
   // 남은 시간은 지금 시각으로 잰다 — 지난 vsync 타임스탬프로 불린 프레임에서는 타임스탬프 기준 거리가 실제보다 짧다.
   // rAF 타임스탬프와 performance.now() 는 같은 시계다.
   const wallNow = typeof performance !== "undefined" ? Math.max(frameTime, performance.now()) : frameTime;
-  if (frameTime + gateMs - wallNow <= RAF_CHAIN_MS) {
-    requestFrame();
+  if (Number.isFinite(plain.gate) && frameTime + plain.gate - wallNow <= RAF_CHAIN_MS) {
+    chainFrame(frameTime);
     return;
   }
-  const target = frameTime + targetMs;
+  // 이어 청한 프레임의 타임스탬프는 frameTime 에서 vsync 한 칸 뒤다 — 그때 gate 를 넘으면 그 프레임은 반드시 그린다. vsync 주기를
+  // 아직 모르면 예전 여유로 한 번 이어 주기를 잰다(처음 한 번은 헛걸음할 수 있다).
+  const anchoredChain = vsyncMs !== null ? anchored.gate <= vsyncMs : frameTime + anchored.gate - wallNow <= RAF_CHAIN_MS;
+  if (Number.isFinite(anchored.gate) && anchoredChain) {
+    chainFrame(frameTime);
+    return;
+  }
+  const target = frameTime + Math.min(plain.target, anchored.target);
   clearWakeTimer();
   timerId = setTimeout(() => {
     timerId = null;
@@ -1811,6 +1842,11 @@ function tick(now: number): void {
   rafId = null;
   const woken = wakeTarget;
   wakeTarget = null;
+  if (chainedFrom !== null) {
+    const gap = now - chainedFrom;
+    if (gap > 2 && gap < 50) vsyncMs = vsyncMs === null ? gap : Math.min(vsyncMs, gap);
+    chainedFrom = null;
+  }
   renderStats.frames += 1;
   if (typeof document !== "undefined" && document.hidden) return;
   if (mounted.size === 0) return;
@@ -1834,8 +1870,8 @@ function tick(now: number): void {
     else jobs.set(key, { key, res, params, targets: [entry] });
   };
 
-  let nextGateMs = Number.POSITIVE_INFINITY;
-  let nextTargetMs = Number.POSITIVE_INFINITY;
+  const plain: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
+  const anchored: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
 
   for (const entry of mounted.values()) {
     if (!entry.visible) continue;
@@ -1854,21 +1890,22 @@ function tick(now: number): void {
     // 타이머가 깨운 프레임은 목표 시각에 닿은 것으로 본다(지난 vsync 타임스탬프로 불려도 헛걸음하지 않게).
     const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
     const sinceLast = entryNow - entry.lastRenderedAt;
+    const next = pacing.anchored ? anchored : plain;
     // 아래 남은 시간은 모두 프레임 타임스탬프(now) 기준으로 바꿔 sleepFor 에 넘긴다.
     if (pacing.gate > 0 && sinceLast < pacing.gate) {
-      nextGateMs = Math.min(nextGateMs, pacing.gate - sinceLast + (entryNow - now));
-      nextTargetMs = Math.min(nextTargetMs, pacing.period - sinceLast + (entryNow - now));
+      next.gate = Math.min(next.gate, pacing.gate - sinceLast + (entryNow - now));
+      next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
       continue;
     }
     enqueue(entry, false, elapsedSec);
     entry.lastRenderedAt = entryNow;
     entry.staticKey = null;
-    nextGateMs = Math.min(nextGateMs, pacing.gate + (entryNow - now));
-    nextTargetMs = Math.min(nextTargetMs, pacing.period + (entryNow - now));
+    next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
+    next.target = Math.min(next.target, pacing.period + (entryNow - now));
   }
 
   if (jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
-  sleepFor(nextGateMs, nextTargetMs, now);
+  sleepFor(plain, anchored, now);
 }
 
 function scheduleLoop(): void {

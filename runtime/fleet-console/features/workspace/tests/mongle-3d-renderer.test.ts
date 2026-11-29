@@ -72,6 +72,26 @@ async function setup(): Promise<Harness> {
   };
 }
 
+/**
+ * Chrome 같은 vsync 로 렌더 루프를 돌린다. 1ms 씩 시계를 밀며, 쉬던 컴포지터(이번 vsync 에 아직 프레임을 안 냄)에 청한 rAF 는
+ * 곧바로 지난 vsync 타임스탬프로 부르고, 이미 낸 뒤라면 다음 vsync 에 부른다. `mounts` 는 [시각(ms), 할 일] 이다.
+ */
+function runVsync(h: Harness, hz: number, totalMs: number, mounts: readonly (readonly [number, () => void])[] = []): void {
+  const period = 1000 / hz;
+  let lastFrameVsync = -1;
+  const pending = [...mounts];
+  for (let step = 0; step < totalMs; step += 1) {
+    vi.advanceTimersByTime(1);
+    const wall = performance.now();
+    while (pending.length > 0 && (pending[0]?.[0] ?? Infinity) <= wall) pending.shift()?.[1]();
+    const vsync = Math.floor(wall / period);
+    if (h.rafQueue.length > 0 && lastFrameVsync < vsync) {
+      lastFrameVsync = vsync;
+      h.flush(vsync * period);
+    }
+  }
+}
+
 const spec = (overrides: Partial<Mongle3DSpec>): Mongle3DSpec => ({
   baseId: 3,
   shape: "tteok",
@@ -180,4 +200,36 @@ describe("mongle 3D renderer engine", () => {
     // 30fps 아바타는 그릴 때마다 타이머 한 번과 rAF 한두 번으로 깬다 — 매 프레임 깨면 125번이다.
     expect(stats.frames).toBeLessThanOrEqual(70);
   });
+
+  for (const hz of [120, 60]) {
+    it(`가벼운 모션 ${hz}Hz 에서 그릴 것이 없는 프레임에 깨지 않는다`, async () => {
+      const h = await setup();
+      h.dataset.stateMotion = "stepped";
+      const targets: { kind: "active" | "idle"; draws: unknown[][] }[] = [];
+      const mountAt = (at: number, kind: "active" | "idle", baseId: number) => [at, () => {
+        const target = h.canvas();
+        targets.push({ kind, draws: target.draws });
+        h.renderer.mountMongle3DCanvas(target.canvas, spec(kind === "active" ? { baseId, state: baseId % 2 ? "running" : "awaiting" } : { baseId, state: "idle", size: 20 }));
+      }] as const;
+      vi.advanceTimersByTime(1000);
+      // 실제 화면처럼 작업 중·호출 5개가 두 묶음(약 16ms 차이)으로, 대기 4개가 세 위상으로 선다.
+      const mounts = [mountAt(1003, "active", 1), mountAt(1003, "active", 2), mountAt(1003, "active", 3), mountAt(1019, "active", 4), mountAt(1019, "active", 5),
+        mountAt(1003, "idle", 6), mountAt(1050, "idle", 7), mountAt(1050, "idle", 8), mountAt(1071, "idle", 9)];
+      runVsync(h, hz, 1000, mounts);
+      const before = h.renderer.readMongleRenderStats();
+      const drawsBefore = targets.map((t) => t.draws.length);
+      runVsync(h, hz, 2000);
+      const after = h.renderer.readMongleRenderStats();
+      const perSec = (key: keyof typeof after) => (after[key] - before[key]) / 2;
+      targets.forEach((target, i) => {
+        const fps = (target.draws.length - (drawsBefore[i] ?? 0)) / 2;
+        if (target.kind === "active") expect(fps).toBeCloseTo(30, 0);
+        else expect(fps).toBeCloseTo(10, 0);
+      });
+      // 고치기 전 120Hz: frames 120 · timer 0 · snapshots 70 — 묶음 사이 vsync 마다 그릴 것 없이 깼다.
+      expect(perSec("frames")).toBeLessThanOrEqual(perSec("snapshots") + 1);
+      // 다음 그릴 시각이 바로 다음 vsync 이면(60Hz) 타이머 없이 잇고, 두 칸 이상 떨어지면(120Hz) 그릴 때마다 타이머 한 번이다.
+      expect(perSec("timerWakes")).toBeLessThanOrEqual(hz === 60 ? 1 : perSec("snapshots"));
+    });
+  }
 });
