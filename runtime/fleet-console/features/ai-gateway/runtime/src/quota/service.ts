@@ -343,6 +343,8 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
     const previous = lastGood.get(id);
     const plan = result.plan ?? previous?.plan;
     const method = result.method ?? previous?.method;
+    // 잔액은 사용량 응답 안에 같이 오므로 이번 값이 우선이고, 없을 때만 이전 값을 잇는다.
+    const creditBalance = result.creditBalance ?? previous?.creditBalance;
     const kept = previous === undefined ? null : withoutLapsed({
       ...previous,
       status: "ok",
@@ -360,6 +362,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         fetchedAt: at,
         ...(plan ? { plan } : {}),
         ...(method ? { method } : {}),
+        ...(creditBalance ? { creditBalance } : {}),
       };
     }
     const value: ProviderSuccess = {
@@ -370,6 +373,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       ...(method ? { method } : {}),
       ...(kept?.cycleDays !== undefined ? { cycleDays: kept.cycleDays } : {}),
       ...(kept?.credits ? { credits: kept.credits } : {}),
+      ...(creditBalance ? { creditBalance } : {}),
     };
     remember(id, value, at);
     return value;

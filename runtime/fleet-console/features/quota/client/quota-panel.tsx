@@ -4,7 +4,7 @@ import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
-import type { ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow, ResetCredits } from "@fleet-console/ai-gateway";
+import type { CreditBalance, ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow, ResetCredits } from "@fleet-console/ai-gateway";
 import { isLoginProvider, isProviderId, LOGIN_PROVIDERS, PROVIDER_ORDER_DEFAULT, sameProviderOrder, type LoginProvider, type ProviderId } from "../shared/provider-order.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
@@ -249,6 +249,19 @@ function resetCaption(resetsAt: number, now: number, locale: ConsoleLocale, t: T
  */
 export function visibleCredits(credits: ResetCredits | undefined): ResetCredits | null {
   return credits !== undefined && credits.available > 0 ? credits : null;
+}
+
+/**
+ * 크레딧 잔액 칩 문구. 잔액은 십진 문자열로 오므로 표시할 때만 숫자로 바꾸고 소수 둘째 자리까지 보인다.
+ * 숫자로 읽을 수 없는 값은 원문 그대로 둔다.
+ */
+export function creditBalanceText(balance: CreditBalance, locale: ConsoleLocale, t: T): string {
+  if (balance.unlimited || balance.balance === undefined) return t("quota.creditBalance.unlimited");
+  const value = Number(balance.balance);
+  const n = Number.isFinite(value)
+    ? new Intl.NumberFormat(locale === "ko" ? "ko-KR" : "en-US", { maximumFractionDigits: 2 }).format(value)
+    : balance.balance;
+  return t("quota.creditBalance", { n });
 }
 
 const SEVERITY_RANK: Readonly<Record<MeterSeverity, number>> = {
@@ -692,14 +705,25 @@ function ProviderCard({
       )) : null}
       {(provider.status === "ok" || provider.status === "stale") ? (() => {
         const credits = visibleCredits(provider.credits);
-        if (!credits) return null;
+        const balance = provider.creditBalance;
+        if (!credits && !balance) return null;
         return (
           <div className="quota-credits">
-            <span className="quota-credits__chip">
-              <ResetGlyph />
-              {t("quota.credits", { n: credits.available })}
+            <span className="quota-credits__chips">
+              {balance ? (
+                <span className="quota-credits__chip quota-credits__chip--balance" data-credit-balance={balance.unlimited ? "unlimited" : "balance"}>
+                  {creditBalanceText(balance, locale, t)}
+                </span>
+              ) : null}
+              {credits ? (
+                <span className="quota-credits__chip">
+                  <ResetGlyph />
+                  {t("quota.credits", { n: credits.available })}
+                </span>
+              ) : null}
             </span>
-            {credits.nextExpiresAt !== undefined ? <small>{t("quota.credits.expiry", { t: formatCountdown(credits.nextExpiresAt, now) })}</small> : null}
+            {balance?.overageLimitReached ? <small className="quota-credits__overage">{t("quota.creditBalance.overage")}</small> : null}
+            {credits?.nextExpiresAt !== undefined ? <small>{t("quota.credits.expiry", { t: formatCountdown(credits.nextExpiresAt, now) })}</small> : null}
           </div>
         );
       })() : null}

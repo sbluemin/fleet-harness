@@ -75,6 +75,19 @@ export interface ResetCredits {
 }
 
 /**
+ * 계정의 사용 크레딧 잔액(Codex `wham/usage`의 `credits`). 한도 초기화권(`ResetCredits`)과 다른 값이다.
+ * 잔액은 업스트림이 준 십진 문자열 그대로 나른다 — 부동소수로 바꾸는 일은 표시하는 쪽의 몫이다.
+ * 표시 전용이다: routing은 이 값을 보지 않는다.
+ */
+export interface CreditBalance {
+  readonly unlimited: boolean;
+  /** 남은 크레딧. `unlimited`이면 없다. */
+  readonly balance?: string;
+  /** 크레딧 초과 사용 한도에 닿았다. */
+  readonly overageLimitReached?: true;
+}
+
+/**
  * Money a provider is billed in, as far as Fleet can measure it.
  *
  * 금액은 부동소수 누적을 하지 않는다 — 원장이 정수(pico-USD)로 세고, 경계를 넘을 때만
@@ -131,6 +144,7 @@ export interface ProviderDto {
   readonly cycleDays?: number;
   readonly windows?: readonly QuotaWindow[];
   readonly credits?: ResetCredits;
+  readonly creditBalance?: CreditBalance;
   /** 지출을 금액으로만 아는 공급자(Gemini·Anthropic API 키)의 이번 주 누적. 창이 아니다. */
   readonly spend?: ProviderSpend;
   /** 마지막 거절(402·429, Anthropic은 400 포함). 성공 사용량이 오면 사라진다. */
@@ -163,6 +177,7 @@ export interface ProviderSuccess {
   readonly cycleDays?: number;
   readonly windows: readonly QuotaWindow[];
   readonly credits?: ResetCredits;
+  readonly creditBalance?: CreditBalance;
   readonly fetchedAt: number;
 }
 
