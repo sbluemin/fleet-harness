@@ -333,11 +333,17 @@ export function buildDispatchTimeline(
 
     flushBoard();
 
-    // 사람에게 물음(ask) + 뒤따르는 사람이 답함(ask-answered)을 하나의 Q&A 카드로 묶는다.
+    // 사람에게 물음(ask) + 같은 askId 의 뒤따르는 사람이 답함(ask-answered)만 하나의 Q&A 카드로 묶는다.
     if (entry.kind === "board-action" && isAskAction(entry)) {
       if (entry.actionKey === "ask") {
         const next = entries[index + 1];
-        const pairedAnswer = next?.kind === "board-action" && next.actionKey === "ask-answered" ? next : null;
+        const pairedAnswer =
+          next?.kind === "board-action" &&
+          next.actionKey === "ask-answered" &&
+          Boolean(entry.correlationId) &&
+          next.correlationId === entry.correlationId
+            ? next
+            : null;
         if (pairedAnswer) index += 1;
         const targetId = entry.target?.id?.trim() || entry.objectiveId.trim() || null;
         const targetTitle = entry.target?.label !== undefined ? resolveLocalizedText(entry.target.label, locale).trim() || null : null;

@@ -294,13 +294,13 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         const status = askStatusWord(t, entry.askId, asks);
         const target = objectiveTarget(t, index, entry.objective?.id, entry.objective?.title);
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
-          action: t("commodore.board.ask.logged"), actionKey: "ask", target, ...(status ? { status: { text: status } } : {}),
+          action: t("commodore.board.ask.logged"), actionKey: "ask", correlationId: entry.askId, target, ...(status ? { status: { text: status } } : {}),
           text: [entry.reason, ...entry.questions.map((question, index) => questionLine(t, question, entry.questions.length > 1 ? index + 1 : 0))].join("\n\n") });
         break;
       }
       case "ask-answered":
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: human, objectiveId: "",
-          action: t("commodore.board.ask.answered"), actionKey: "ask-answered", target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
+          action: t("commodore.board.ask.answered"), actionKey: "ask-answered", correlationId: entry.askId, target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
         break;
       case "wake":
       case "compacted":

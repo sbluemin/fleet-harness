@@ -4376,7 +4376,10 @@ it("projects Commodore board actions into inline dispatch flows without leaking 
     { seq: 6, at: 50_000, kind: "tool", name: "objective", ok: false, action: "steer", objectiveId: "obj-2", error: "held_for_person" },
     { seq: 7, at: 55_000, kind: "ask", askId: "ask-1", reason: "범위 확인", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "모바일도 표시할까요?", options: ["예", "아니오"], multiSelect: false }] },
     { seq: 8, at: 60_000, kind: "ask-answered", askId: "ask-1", answers: [{ question: "모바일도 표시할까요?", selected: ["예"], text: "7일 전부터" }] },
-    { seq: 9, at: 65_000, kind: "error", code: "rate_limited", retryAt: 95_000 },
+    { seq: 9, at: 61_000, kind: "ask", askId: "ask-a", reason: "첫 번째 질문", objective: { id: "obj-1", title: "창을 닫은 macOS 앱도 원격 콘솔 업데이트 수행" }, questions: [{ text: "A 질문?", options: ["예"], multiSelect: false }] },
+    { seq: 10, at: 62_000, kind: "ask", askId: "ask-b", reason: "두 번째 질문", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "B 질문?", options: ["예"], multiSelect: false }] },
+    { seq: 11, at: 63_000, kind: "ask-answered", askId: "ask-a", answers: [{ question: "A 질문?", selected: ["예"], text: "A에 대한 답" }] },
+    { seq: 12, at: 65_000, kind: "error", code: "rate_limited", retryAt: 95_000 },
   ];
 
   const entries = commodoreConversationEntries(t, "c1", transcript, [], boardObjectives, undefined, null, "보리");
@@ -4408,9 +4411,13 @@ it("projects Commodore board actions into inline dispatch flows without leaking 
   expect(secondGroup.forceOpen).toBe(true);
   expect(secondGroup.defaultExpanded).toBe(true);
 
-  // 자문 쌍(consult + consult-reply), 질문/답변 쌍(ask + ask-answered), 경고 노트(alert-note)가 구조화된다.
+  // 자문 쌍(consult + consult-reply), 같은 askId 질문/답변 쌍(ask-1), 경고 노트(alert-note)가 구조화되고,
+  // 동시 열린 질문(ask-a, ask-b) 뒤의 ask-a 답변은 ask-b 카드에 잘못 합쳐지지 않고 분리 유지된다.
   const exchanges = timeline.filter((item) => item.kind === "exchange");
   expect(exchanges.some((item) => item.exchange.kind === "consult" && item.exchange.questionText === "실패한 루프도 접을까요?" && item.exchange.replyText === "오류가 있으면 접지 마세요.")).toBe(true);
-  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.length === 2 && item.exchange.answerText?.includes("7일 전부터"))).toBe(true);
-  expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c9")).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c7,c8" && item.exchange.answerText?.includes("7일 전부터"))).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c9" && item.exchange.answerEntry === null)).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c10" && item.exchange.answerEntry === null)).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c11" && item.exchange.askEntry === null && item.exchange.answerText?.includes("A에 대한 답"))).toBe(true);
+  expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c12")).toBe(true);
 });

@@ -65,12 +65,11 @@
   font-size: var(--t-xs);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
 }
 
 .dispatch-flow-ribbon:hover {
-  border-color: var(--hairline-strong);
-  background: var(--surface-capsule);
+  background: var(--wash-hover);
   color: var(--text-primary);
 }
 
@@ -243,12 +242,11 @@
   font: inherit;
   font-size: var(--t-2xs);
   cursor: pointer;
-  transition: color var(--duration-fast), border-color var(--duration-fast), background var(--duration-fast);
+  transition: color var(--duration-fast), background var(--duration-fast);
 }
 
 .dispatch-flow-collapse:hover {
   color: var(--text-primary);
-  border-color: var(--hairline-strong);
   background: var(--control-rest-hover);
 }
 
@@ -368,11 +366,6 @@
   border: 1px solid var(--hairline);
   background: var(--surface-capsule);
   min-width: 0;
-  transition: border-color var(--duration-fast) var(--ease-glide);
-}
-
-.dispatch-flow-node:hover {
-  border-color: var(--hairline-strong);
 }
 
 .dispatch-flow-node.is-fail {
@@ -497,12 +490,11 @@ button.dispatch-flow-node-target:focus-visible {
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--duration-fast), border-color var(--duration-fast), background var(--duration-fast);
+  transition: color var(--duration-fast), background var(--duration-fast);
 }
 
 .dispatch-flow-open:hover {
   color: var(--text-primary);
-  border-color: var(--hairline-strong);
   background: var(--control-rest-hover);
 }
 
@@ -543,7 +535,7 @@ button.dispatch-flow-node-target:focus-visible {
   font: inherit;
   font-size: var(--t-xs);
   white-space: nowrap;
-  transition: border-color var(--duration-fast), background var(--duration-fast), color var(--duration-fast);
+  transition: background var(--duration-fast), color var(--duration-fast);
 }
 
 button.dispatch-flow-step {
@@ -552,7 +544,6 @@ button.dispatch-flow-step {
 }
 
 button.dispatch-flow-step:hover {
-  border-color: var(--hairline-strong);
   background: var(--control-rest-hover);
 }
 
@@ -562,8 +553,7 @@ button.dispatch-flow-step:focus-visible {
 }
 
 .dispatch-flow-step.is-selected {
-  border-color: var(--text-primary);
-  background: var(--surface-row-selected);
+  background: var(--wash-selected);
   color: var(--text-primary);
 }
 
