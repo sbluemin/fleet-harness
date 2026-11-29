@@ -166,12 +166,15 @@ export class WslConsoleManager {
    * Each registered Console as one look judges it, for the Fleet Browser and Computer Use hosts (`managed-connections.ts`):
    * `proven` when it is this Desktop's and running, `unverified` when this look could not judge it, and no entry when it
    * was seen stopped, removed, another owner's, or ending. A stopped distribution is not observed: reading its files would
-   * start it. Throws when `wsl.exe` cannot list distributions, so the caller knows that none of them was judged.
+   * start it. Throws when `wsl.exe` could not list distributions, so the caller knows that none of them was judged.
    * Callers refresh the hosts from `onChange` (start, stop, restart, update, takeOver, remove, and watch).
    */
   async managedBrowserLookup(): Promise<readonly ManagedLookupEntry[]> {
     if (this.records.length === 0) return [];
-    const running = new Set((await this.options.host.distros()).filter((distro) => distro.running).map((distro) => distro.name));
+    // An empty list is an answer; a list wsl.exe could not give is not, and must not read as every distribution stopped.
+    const listed = await this.options.host.listDistros();
+    if (listed === null) throw new Error("wsl_list_failed");
+    const running = new Set(listed.filter((distro) => distro.running).map((distro) => distro.name));
     const entries: ManagedLookupEntry[] = [];
     for (const record of this.records) {
       if (!running.has(record.distro)) continue;
