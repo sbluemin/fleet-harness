@@ -21,6 +21,7 @@ const goodPlist = JSON.stringify({
   CFBundleShortVersionString: "0.2.0",
   CFBundleVersion: "2",
   MinimumOSVersion: "15.1",
+  DTSDKName: "iphoneos27.2",
   NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true },
   CFBundleURLTypes: [{ CFBundleURLName: "com.dotobokuri.fleet.mobile.join", CFBundleURLSchemes: ["fleet"] }],
   NSCameraUsageDescription: "Fleet uses the camera only to read a Console access link from a QR code.",
@@ -68,6 +69,24 @@ describe("iOS Info.plist contract", () => {
     expect(() => verifyReleaseInfoPlist(inspectInfoPlist(JSON.stringify(plist)))).toThrow(
       /ITSAppUsesNonExemptEncryption/,
     );
+  });
+
+  // ITMS-90725: 2027년 4월부터 iOS 27 SDK 미만 빌드는 업로드가 거부된다. 그 전엔 경고 메일뿐이라 여기서 막는다.
+  it.each([
+    ["an iOS 26 SDK build", "iphoneos26.0"],
+    ["a simulator SDK build", "iphonesimulator27.2"],
+    ["a plist without DTSDKName", undefined],
+  ])("rejects %s", (_label, sdkName) => {
+    const plist = JSON.parse(goodPlist);
+    if (sdkName === undefined) delete plist.DTSDKName;
+    else plist.DTSDKName = sdkName;
+    expect(() => verifyReleaseInfoPlist(inspectInfoPlist(JSON.stringify(plist)))).toThrow(/ITMS-90725/);
+  });
+
+  it("accepts a later iOS SDK major", () => {
+    const plist = JSON.parse(goodPlist);
+    plist.DTSDKName = "iphoneos28.0";
+    expect(() => verifyReleaseInfoPlist(inspectInfoPlist(JSON.stringify(plist)))).not.toThrow();
   });
 
   it("rejects a wrong bundle id", () => {
