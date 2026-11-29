@@ -19,6 +19,7 @@ import {
   type FlowLoop,
   type FlowNode,
 } from "./commander-flow-model.js";
+import { FlowPacket } from "./commander-flow-packet.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { SpeakerMark, SpeakerName, speakerKey, speakerNameStyle, speakerTone } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
@@ -449,22 +450,16 @@ function N8nFlowBoard({
           {loop.edges.map((edge) => (
             <React.Fragment key={edge.id}>
               <path d={edge.path} className={`commander-flow-wire is-${edge.status}`} />
-              {edge.status === "live" ? (
-                <>
-                  <path d={edge.path} className="commander-flow-wire-flow" />
-                  <circle r="3.2" className="commander-flow-packet">
-                    <animateMotion dur="1.7s" repeatCount="indefinite" path={edge.path} />
-                  </circle>
-                </>
-              ) : null}
-              {edge.status === "await" ? (
-                <circle r="2.8" className="commander-flow-packet is-await">
-                  <animateMotion dur="2.4s" repeatCount="indefinite" path={edge.path} />
-                </circle>
-              ) : null}
+              {edge.status === "live" ? <path d={edge.path} className="commander-flow-wire-flow" /> : null}
             </React.Fragment>
           ))}
         </svg>
+
+        {loop.edges.map((edge) => (
+          edge.status === "live" || edge.status === "await"
+            ? <FlowPacket key={`${edge.id}:packet`} path={edge.path} status={edge.status} />
+            : null
+        ))}
 
         {loop.nodes.map((node) => {
           const isLive = node.status === "live";
