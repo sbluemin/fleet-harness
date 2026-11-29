@@ -11,7 +11,7 @@ import { getT } from "../../i18n/index.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
-import type { ConversationSpeaker, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
+import type { ConversationParticipant, ConversationSpeaker, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import {
   buildCommanderFlow,
   type FlowEdge,
@@ -20,7 +20,7 @@ import {
   type FlowNode,
 } from "./commander-flow-model.js";
 import { getGroupT } from "./group-chat-i18n.js";
-import { SpeakerMark, SpeakerName, speakerKey } from "./speaker-mark.js";
+import { SpeakerMark, SpeakerName, speakerKey, speakerNameStyle, speakerTone } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
 import "./group-chat.css";
@@ -185,12 +185,14 @@ export function CommanderFlowConversation({
     }
   }, [onOpenLedger]);
 
+  const showOutcomeMark = React.useMemo(() => showsSpeakerMarks(snapshot.participants), [snapshot.participants]);
+
   return (
     <div ref={rootRef} className="group-chat commander-flow" style={accent} onClick={onCodeCopyClick}>
       <span className="agent-chat-sr-only" aria-live="polite" aria-atomic="true">{codeCopyAnnouncement}</span>
       <div
         ref={logRef}
-        className="commander-flow-log"
+        className="group-chat-log commander-flow-log"
         role="log"
         aria-label={t("group.flow.aria")}
         aria-busy={snapshot.loading}
@@ -205,7 +207,7 @@ export function CommanderFlowConversation({
           nearBottomRef.current = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
         }}
       >
-        <div className="commander-flow-column">
+        <div className="group-chat-column commander-flow-column">
           {snapshot.truncated ? <p className="commander-flow-notice">{t("group.truncated")}</p> : null}
           {snapshot.unavailableObjectiveIds.length > 0 ? (
             <p className="commander-flow-notice">
@@ -229,6 +231,7 @@ export function CommanderFlowConversation({
                 variant={variant}
                 isOpen={isOpen}
                 canCollapse={!forcedOpen}
+                showOutcomeMark={showOutcomeMark}
                 language={language}
                 inspector={activeInspector}
                 onToggle={() => toggleLoop(loop.id, isOpen)}
@@ -273,6 +276,7 @@ function FlowLoopSection({
   variant,
   isOpen,
   canCollapse,
+  showOutcomeMark,
   language,
   inspector,
   onToggle,
@@ -287,6 +291,7 @@ function FlowLoopSection({
   readonly variant: "canvas" | "thread";
   readonly isOpen: boolean;
   readonly canCollapse: boolean;
+  readonly showOutcomeMark: boolean;
   readonly language: ConsoleLocale | undefined;
   readonly inspector: InspectedItem | null;
   readonly onToggle: () => void;
@@ -395,7 +400,7 @@ function FlowLoopSection({
       )}
 
       {loop.triggerMessage?.attachments?.length ? (
-        <div className="commander-flow-outcome">
+        <div className="commander-flow-trigger-attachments">
           <ChatDispatchAttachments attachments={loop.triggerMessage.attachments} language={language ?? "en"} />
         </div>
       ) : null}
@@ -411,6 +416,7 @@ function FlowLoopSection({
       {loop.outcome ? (
         <FlowOutcomeBlock
           entry={loop.outcome}
+          showMark={showOutcomeMark}
           language={language}
           onOpenLedger={onOpenLedger}
           onOpenUISend={onOpenUISend}
@@ -629,14 +635,27 @@ function FlowErrorCard({
   );
 }
 
+/** 사람 말고 상대가 둘 이상이면 말풍선 옆 아바타를 세우고, 혼자(구성원 없는 지휘관)이면 사령관 1:1 채팅처럼 이름만 둔다. */
+function showsSpeakerMarks(participants: readonly ConversationParticipant[]): boolean {
+  let agents = 0;
+  for (const participant of participants) {
+    if (participant.speaker.kind === "human") continue;
+    agents += 1;
+    if (agents > 1) return true;
+  }
+  return false;
+}
+
 function FlowOutcomeBlock({
   entry,
+  showMark,
   language,
   onOpenLedger,
   onOpenUISend,
   onOpenUIDraft,
 }: {
   readonly entry: Extract<GroupTimelineSnapshot["entries"][number], { kind: "message" }>;
+  readonly showMark: boolean;
   readonly language: ConsoleLocale | undefined;
   readonly onOpenLedger?: (objectiveId: string) => void;
   readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
@@ -647,41 +666,70 @@ function FlowOutcomeBlock({
   const openui = speaker.kind === "commander" || speaker.kind === "commodore";
   const reply = React.useMemo(() => (onOpenUISend ? (text: string) => onOpenUISend(text, speaker) : undefined), [onOpenUISend, speaker]);
   const draft = React.useMemo(() => (onOpenUIDraft ? (text: string) => onOpenUIDraft(text, speaker) : undefined), [onOpenUIDraft, speaker]);
+  const rowTone = speakerTone(speaker);
+  const open = speaker.objectiveId && onOpenLedger ? () => onOpenLedger(speaker.objectiveId!) : undefined;
+  const label = open ? t("group.speaker.openLedger", { name: speaker.name }) : undefined;
+  const mark = <SpeakerMark speaker={speaker} state={entry.streaming ? "running" : "idle"} />;
+  const name = open ? (
+    <button
+      type="button"
+      className="group-chat-speaker-hit is-name group-chat-agent-name"
+      data-ledger-speaker={speaker.kind}
+      aria-label={label}
+      title={label}
+      onClick={open}
+    >
+      <SpeakerName speaker={speaker} avatarTone />
+    </button>
+  ) : (
+    <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone />
+  );
 
   return (
-    <div className="commander-flow-outcome" data-entry-id={entry.id}>
-      <div className="commander-flow-outcome-head">
-        <SpeakerMark speaker={speaker} size="sm" state={entry.streaming ? "running" : "idle"} />
-        {speaker.objectiveId && onOpenLedger ? (
-          <button
-            type="button"
-            className="group-chat-speaker-hit is-name"
-            onClick={() => onOpenLedger(speaker.objectiveId!)}
-          >
-            <SpeakerName speaker={speaker} avatarTone />
-          </button>
-        ) : (
-          <SpeakerName speaker={speaker} avatarTone />
-        )}
-        <span className="commander-flow-outcome-tag">· {t("group.flow.outcome")}</span>
-      </div>
-      <div className="commander-flow-outcome-body">
-        {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
-        {entry.text.trim().length === 0
-          ? (entry.streaming ? <span className="agent-chat-live-text">{t("group.streaming")}</span> : null)
-          : (
-            <StreamedMarkdown
-              text={entry.text}
-              streaming={entry.streaming}
-              preserveStreamingDom
-              className="agent-chat-answer-body markdown-body group-chat-md"
-              language={language}
-              siteLinks
-              openui={openui}
-              {...(openui && reply ? { onOpenUISend: reply } : {})}
-              {...(openui && draft ? { onOpenUIDraft: draft } : {})}
-            />
-          )}
+    <div
+      className={`group-chat-agent commander-flow-outcome${showMark ? "" : " is-solo"}`}
+      data-entry-id={entry.id}
+      data-speaker-tone={rowTone ?? undefined}
+      style={speakerNameStyle(rowTone)}
+    >
+      {showMark ? (
+        <span className="group-chat-agent-mark">
+          {open ? (
+            <button
+              type="button"
+              className="group-chat-speaker-hit is-mark"
+              tabIndex={-1}
+              aria-hidden="true"
+              title={label}
+              onClick={open}
+            >
+              {mark}
+            </button>
+          ) : mark}
+        </span>
+      ) : null}
+      <div className="group-chat-agent-box">
+        {name}
+        <div className="group-chat-bubble is-agent is-markdown">
+          <div className="group-chat-bubble-body">
+            {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
+            {entry.text.trim().length === 0
+              ? (entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}</span> : null)
+              : (
+                <StreamedMarkdown
+                  text={entry.text}
+                  streaming={entry.streaming}
+                  preserveStreamingDom
+                  className="agent-chat-answer-body markdown-body group-chat-md"
+                  language={language}
+                  siteLinks
+                  openui={openui}
+                  {...(openui && reply ? { onOpenUISend: reply } : {})}
+                  {...(openui && draft ? { onOpenUIDraft: draft } : {})}
+                />
+              )}
+          </div>
+        </div>
       </div>
     </div>
   );
