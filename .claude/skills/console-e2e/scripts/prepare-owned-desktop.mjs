@@ -216,6 +216,7 @@ function launchCommand(plan, opts, choice) {
 }
 
 function main() {
+  if (process.platform === 'win32') refuse('local Windows Desktop preparation is unsupported');
   const opts = parse(process.argv.slice(2));
   const worktree = checkWorktree(opts.rawWorktree);
   if (!opts.dryRun && !process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID && !process.env.CLAUDE_CODE_SESSION_ID) {

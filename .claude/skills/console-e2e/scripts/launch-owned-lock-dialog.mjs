@@ -296,6 +296,7 @@ function recordSentinel(opts) {
 }
 
 function main() {
+  if (process.platform === 'win32') throw new Error('local Windows Desktop lock dialog is unsupported');
   const opts = parse(process.argv.slice(2));
   if (opts.record) {
     recordSentinel(opts);
