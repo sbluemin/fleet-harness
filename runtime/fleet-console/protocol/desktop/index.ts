@@ -12,6 +12,7 @@ import {
   type ViewerCaptureQuality,
 } from "./browser-remote.js";
 export * from "./browser-remote.js";
+export * from "./computer-use-relay.js";
 
 export const DESKTOP_COMPUTER_CAPTURE_PATH = "/api/v1/desktop/computer-capture";
 export interface DesktopComputerCaptureTarget {

@@ -7,6 +7,7 @@ import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
 import { z } from "zod";
 import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
 import type { ComputerUseService } from "./computer-use.js";
+import type { ComputerUseHostState } from "../runtime/platform.js";
 import { gateResult, renderSessionEnd, textResult } from "./computer-use-render.js";
 import { computerUseFeedbackTool } from "./computer-use-tools.js";
 import type { createFeedbackStore, FeedbackFields } from "../../feedback/store.js";
@@ -81,7 +82,7 @@ export function objectiveIdFromSessionLabel(label: string | undefined): string {
   return value.startsWith("chat:") ? value.slice(5) : value;
 }
 
-type ComputerUseRefusal = "experiment_disabled" | "objectiveRecord_not_authorized" | "plugin_not_authorized" | "caller_unresolved" | "declined_by_user" | "no_response";
+type ComputerUseRefusal = "experiment_disabled" | "objectiveRecord_not_authorized" | "plugin_not_authorized" | "caller_unresolved" | "declined_by_user" | "no_response" | "desktop_required" | "desktop_update_required";
 
 const REFUSAL_REMEDY = {
   experiment_disabled: { actor: "user", surface: "settings", path: ["Settings", "Experiments", "Computer Use"] },
@@ -90,7 +91,11 @@ const REFUSAL_REMEDY = {
   caller_unresolved: { actor: "none", surface: "none", path: [] },
   declined_by_user: { actor: "user", surface: "objectiveRecord_panel", path: ["Objective panel", "Computer Use request"] },
   no_response: { actor: "user", surface: "objectiveRecord_panel", path: ["Objective panel", "Computer Use request"] },
+  desktop_required: { actor: "user", surface: "none", path: [] },
+  desktop_update_required: { actor: "user", surface: "none", path: [] },
 } as const satisfies Record<ComputerUseRefusal, { readonly actor: string; readonly surface: string; readonly path: readonly string[] }>;
+
+const DESKTOP_HOST_INSTRUCTION = "Relay the message to the user. Retry only after they complete that step. Do not try another route to their desktop for this request.";
 
 const REFUSAL_INSTRUCTION: Record<ComputerUseRefusal, string> = {
   experiment_disabled: "Computer Use is turned off for this Console, so the host refused this call. This is not a transient failure. Do not retry and do not look for another route to the user's computer. Ask the user to turn on Settings > Experiments > Computer Use, then stop and wait for them. Once they do, repeat this exact call: it succeeds with no restart and no reconnection.",
@@ -99,6 +104,9 @@ const REFUSAL_INSTRUCTION: Record<ComputerUseRefusal, string> = {
   caller_unresolved: "This session is not bound to a Console Objective, so Computer Use can never answer it. Do not retry and do not ask the user to change a setting — nothing they can turn on fixes this. Continue without the computer.",
   declined_by_user: "The person declined this Computer Use request in the Objective panel. Do not request Computer Use again in this turn and do not look for another route to the user's computer. Continue the task without the computer, and tell the person what you could not do.",
   no_response: "Nobody answered the Computer Use request in the Objective panel within four minutes, so the host refused this call. Do not keep calling Computer Use tools in this turn. Continue without the computer, and tell the person they can allow it from the panel card the next time you ask.",
+  // 관리 Desktop 연결 문제는 권한 거절이 아니다 — 사람이 할 일은 message가 말하고, 지시는 두 사유가 같다(문구 자문 b2eae033).
+  desktop_required: DESKTOP_HOST_INSTRUCTION,
+  desktop_update_required: DESKTOP_HOST_INSTRUCTION,
 };
 
 const REFUSAL_MESSAGE: Record<ComputerUseRefusal, Record<"en" | "ko", string>> = {
@@ -126,11 +134,19 @@ const REFUSAL_MESSAGE: Record<ComputerUseRefusal, Record<"en" | "ko", string>> =
     en: "The Computer Use request got no answer, so it was declined. It continues without the computer.",
     ko: "컴퓨터 사용 요청에 답이 없어 거절로 처리했습니다. 컴퓨터 없이 계속합니다.",
   },
+  desktop_required: {
+    en: "The Computer Use connection is down. Reconnect the Fleet Desktop that manages this Console.",
+    ko: "컴퓨터 사용 연결이 끊겼습니다. 이 Console을 관리하는 Fleet Desktop을 다시 연결해 주세요.",
+  },
+  desktop_update_required: {
+    en: "The Fleet Desktop managing this Console is connected but is not providing Computer Use. Update Fleet Desktop.",
+    ko: "이 Console을 관리하는 Fleet Desktop은 연결되어 있지만 컴퓨터 사용을 제공하지 않습니다. Fleet Desktop을 업데이트해 주세요.",
+  },
 };
 
 function refuse(reason: ComputerUseRefusal, objectiveId: string | null, language: "en" | "ko") {
   // 거절·무응답과 메뉴가 없는 목표 미허용 fallback은 이번 턴에서 다시 두드릴 길이 아니다.
-  const actionable = reason === "experiment_disabled" || reason === "plugin_not_authorized";
+  const actionable = reason === "experiment_disabled" || reason === "plugin_not_authorized" || reason === "desktop_required" || reason === "desktop_update_required";
   return { content: [{ type: "text" as const, text: JSON.stringify({
     error: "computer_use_not_authorized", reason,
     retryable: actionable, retryAfter: actionable ? "user_action" : "never",
@@ -156,6 +172,24 @@ function computerUseDenial(deps: ComputerUseMcpDeps, sessionLabel: string | unde
   if (deps.experimentEnabled?.() !== true) return { reason: "experiment_disabled", objectiveId: objectiveRecord.id, language };
   if (!flag) return { reason: "objectiveRecord_not_authorized", objectiveId: objectiveRecord.id, language };
   return null;
+}
+
+/**
+ * 헬퍼를 띄울 관리 Desktop이 지금 없다. 비관리 Console은 지원하지 않는 것으로 앞에서 걸러진다.
+ * 끊긴 동안에도 도구는 남겨 두고 호출만 거절한다 — Desktop이 다시 붙으면 재연결 없이 다음 호출부터 쓴다.
+ */
+function desktopRefusal(deps: ComputerUseMcpDeps, language: "en" | "ko") {
+  const status = deps.service.host().status;
+  if (status === "manager_disconnected") return refuse("desktop_required", null, language);
+  if (status === "desktop_outdated") return refuse("desktop_update_required", null, language);
+  return null;
+}
+
+/** 피드백 기록의 OS. 헬퍼는 관리 Desktop 기기에서 돌므로 Console의 OS가 아니라 그 Desktop의 것을 적는다. */
+function feedbackOs(host: ComputerUseHostState, helperOs: string | undefined): string {
+  const platform = host.platform ?? process.platform;
+  if (helperOs) return `${platform === "win32" ? "Windows" : platform === "darwin" ? "macOS" : platform} ${helperOs}`;
+  return host.platform ? `${host.platform} ${host.osRelease ?? "unknown"}` : `${process.platform} ${systemRelease()}`;
 }
 
 function denyComputerUse(deps: ComputerUseMcpDeps, sessionLabel: string | undefined) {
@@ -239,7 +273,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
     try {
       const { id, occurrences } = await deps.feedback.store.submit(parsed.data as FeedbackFields, {
         actor, sessionKey, objectiveId, fleetVersion: deps.feedback.fleetVersion,
-        helperVersion: helper?.helperVersion, os: helper?.os ? `${process.platform === "win32" ? "Windows" : "macOS"} ${helper.os}` : `${process.platform} ${systemRelease()}`,
+        helperVersion: helper?.helperVersion, os: feedbackOs(deps.service.host(), helper?.os),
         recentCalls: deps.service.recentCalls(sessionKey),
       });
       return textResult(occurrences === 1 ? `filed ${id}` : `updated ${id} (occurrences ${occurrences})`);
@@ -351,6 +385,8 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         registry.registerAgentTool({ ...spec, ...(deps.requests ? { description: spec.description + OBJECTIVE_REQUEST_NOTE } : {}), execute: async (args, context) => {
           if (!context.sessionLabel || controller.signal.aborted) return { content: [{ type: "text", text: "Computer Use session or arguments unavailable" }], isError: true };
           if (!deps.service.status().supported) return gateResult("computer_use_platform_unsupported");
+          const offline = desktopRefusal(deps, deps.language?.() ?? "en");
+          if (offline) return offline;
           // 허용은 도구 호출마다 다시 읽는다 — Objective 토글과 실험 끄기는 재연결 없이 다음 호출부터 듣는다.
           // Objective의 허용을 받지 않았으면 패널에서 사람의 답을 기다린다.
           const denied = await holdComputerUse(deps, context.sessionLabel, spec.id, AbortSignal.any([controller.signal, ...(context.signal ? [context.signal] : [])]));
@@ -453,6 +489,8 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         return defineTool(spec.id, spec.description, schema as unknown as Record<string, unknown>, async (args) => {
           if (closed || controller.signal.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
           if (!deps.service.status().supported) return gateResult("computer_use_platform_unsupported");
+          const offline = desktopRefusal(deps, language());
+          if (offline) return offline;
           // 허용은 도구 호출마다 다시 읽는다 — 플러그인 소유자의 허용과 실험 끄기는 재연결 없이 다음 호출부터 듣는다.
           if (deps.experimentEnabled?.() !== true) return refuse("experiment_disabled", null, language());
           if (!options.enabled()) return refuse("plugin_not_authorized", null, language());

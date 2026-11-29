@@ -31,7 +31,10 @@ function noticeFor(status: ReadStatus) {
   if (status === "pending") return "checking";
   if (status === "remote") return "remote";
   if (status === "failed") return "connectionFailed";
+  // 헬퍼는 이 Console을 관리하는 Desktop이 띄운다. 비관리·끊김·옛 Desktop을 먼저 가른다.
+  if (status.host === "unmanaged") return "unmanaged";
   if (!status.supported) return "unsupported";
+  if (status.host === "manager_disconnected") return "managerDisconnected";
   if (!status.helperAvailable) return "missing";
   // Windows에는 TCC가 없어 권한 안내 행이 서지 않는다.
   if (status.os === "win32") return status.selfCheckFailed ? "selfCheckFailed" : null;
@@ -71,7 +74,8 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
     finally { setRequesting(false); }
   };
   const title = t("settings.computerUse.title");
-  const switchControl = <SettingsToggle checked={key !== "unsupported" && enabled} busy={saving} disabled={locked} ariaLabel={title} onChange={onChange} />;
+  const checked = key !== "unsupported" && key !== "unmanaged" && enabled;
+  const switchControl = <SettingsToggle checked={checked} busy={saving} disabled={locked} ariaLabel={title} onChange={onChange} />;
   const actionClass = mobile ? "settings-mobile-textlink" : "fc-settings-reset";
   const notice = key ? <>
     {permissionMissing && typeof status === "object"
@@ -90,7 +94,7 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
   const remotePreviewTitle = t("settings.computerUse.remotePreview");
   const remotePreviewLocked = status === "remote";
   const remotePreviewControl = <SettingsToggle checked={remotePreview} busy={saving} disabled={saving || remotePreviewLocked} ariaLabel={remotePreviewTitle} onChange={onRemotePreviewChange} />;
-  const showRemotePreview = enabled && key !== "unsupported";
+  const showRemotePreview = checked;
   if (mobile) return <>
     <SettingsRow label={title} hint={t(helpKey)} helpTip={notice && <span className="fc-settings-row__hint" role="status">{notice}</span>} icon={<MobileIcon name="layout" />} disabled={locked}>{switchControl}</SettingsRow>
     {showRemotePreview ? <SettingsRow label={remotePreviewTitle} hint={t(remotePreviewHelpKey)} icon={<MobileIcon name="layout" />} disabled={remotePreviewLocked}>{remotePreviewControl}</SettingsRow> : null}

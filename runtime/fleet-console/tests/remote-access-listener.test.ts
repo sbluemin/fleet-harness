@@ -116,8 +116,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     });
     vi.spyOn(fleetHelper, "createFleetComputerUsePlatform").mockReturnValue({
       supported: () => true,
+      host: () => ({ status: "connected", platform: "darwin", osRelease: "25.5.0", hostLabel: null }),
       inspectInstallation: async () => true,
-      createClient: () => new fleetHelper.FleetHelperClient({ childEnv: () => ({}), spawnProcess: spawnHelper }, process.execPath),
+      createClient: () => new fleetHelper.FleetHelperClient(spawnHelper),
       readPermissions: async () => ({ accessibility: true, screenRecording: true }),
       windowState: async () => windowState, captureStill: async () => null, resolveApp: async () => ({ error: "exact_target_required" }),
       openApp: async () => ({ requestDispatched: false, windowReady: false }), openPrivacySettings: async () => false,

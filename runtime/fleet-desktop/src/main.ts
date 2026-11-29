@@ -51,6 +51,7 @@ import { createConsoleRelaunchController, createDisabledNativeUpdateActions, cre
 import { createShellUpdateCommandSynchronizer, createShellUpdatePublisher, createShellUpdater, type ShellUpdater } from "./shell-update.js";
 import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher, type DesktopTitleBarOverlay } from "./title-bar-overlay-refresh.js";
 import { installComputerCapture, openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
+import { computerUseHelperConfiguration, createComputerUseHost } from "./computer-use-host.js";
 import { createBrowserSurface, createMainPageHost, type SurfaceControl } from "./browser-surface.js";
 import { createBrowserPasswordPageAgent, type PasswordPrompt } from "./browser-password-page.js";
 import { createBrowserActions } from "./browser-actions.js";
@@ -235,6 +236,7 @@ async function boot(): Promise<void> {
     try { window?.consoleContents.focus(); } catch { /* 닫힌 창. */ }
   };
   let policy: ReturnType<typeof applyWindowPolicy> | null = null;
+  let cancelComputerCapture: (() => void) | null = null;
   let localConsoleOrigin: string | null = null;
   // 창이 지금 보고 있는 콘솔. 셸 갱신 상태는 이 주소에 게시하고 명령도 이 주소에서 듣는다 —
   // 원격 콘솔을 보고 있어도 이 앱은 이 기계의 앱이므로, 그 화면에서도 같은 줄이 서야 한다.
@@ -255,6 +257,16 @@ async function boot(): Promise<void> {
   });
   const remotePins = shellNetwork.pins;
   const consoleFetch = shellNetwork.fetch;
+  const browserPlatform: DesktopBrowserPlatform | undefined = process.platform === "darwin" || process.platform === "win32" || process.platform === "linux" ? process.platform : undefined;
+  const browserHostLabel = (): string => os.hostname().replace(/\.local$/iu, "").replace(/[\u0000-\u001f\u007f]/gu, "").trim().slice(0, 200);
+  const computerUseHelper = computerUseHelperConfiguration(environment.serviceEnv, !isPackaged);
+  const computerUseHost = browserPlatform ? createComputerUseHost({
+    platform: browserPlatform, hostLabel: browserHostLabel, helper: computerUseHelper, log: (message) => logger.info(message),
+  }) : null;
+  const managedCaptureOrigin = (): string | null => {
+    const origin = policy?.currentConsoleOrigin();
+    return origin && computerUseHost?.managesOrigin(origin) ? origin : null;
+  };
   let overlayRefresher: TitleBarOverlayRefresher | null = null;
   /**
    * 줌·모니터가 바뀌면 네이티브 크롬의 기하를 다시 맞춘다. Windows는 캡션 버튼 스트립의
@@ -409,15 +421,15 @@ async function boot(): Promise<void> {
     fetch: consoleFetch,
     perform: (command, spaceId) => {
       if (command === "request-accessibility-permission") {
-        // Computer Use는 로컬 기계만 조작한다 — 원격 콘솔을 보고 있는 창은 이 기계의 권한 안내를 띄우지 않는다.
-        if (policy?.currentConsoleOrigin() === localConsoleOrigin && localConsoleOrigin !== null) requestAccessibilityPermission((message) => logger.info(message));
-        else logger.info("computer capture accessibility request ignored: remote console");
+        // 관리 중인 홈·WSL 콘솔에서 온 활성 창 명령만 이 기기의 권한을 요청할 수 있다.
+        if (windowCommandOrigin !== null && managedCaptureOrigin() === windowCommandOrigin) requestAccessibilityPermission((message) => logger.info(message));
+        else logger.info("computer capture accessibility request ignored: unmanaged or inactive console");
         return;
       }
       if (command === "open-screen-recording-settings") {
         // 화면 기록 설정만 연다. OS 권한 안내를 띄우지 않고, 원격 콘솔을 보고 있는 창은 이 기계의 설정을 열지 않는다.
-        if (policy?.currentConsoleOrigin() === localConsoleOrigin && localConsoleOrigin !== null) openScreenRecordingSettings((message) => logger.info(message));
-        else logger.info("computer capture screen recording settings ignored: remote console");
+        if (windowCommandOrigin !== null && managedCaptureOrigin() === windowCommandOrigin) openScreenRecordingSettings((message) => logger.info(message));
+        else logger.info("computer capture screen recording settings ignored: unmanaged or inactive console");
         return;
       }
       // 막 적재된 화면이 첫 목록을 칠했다 — 붙잡아 둔 옛 화면을 걷는다. 이 스트림이 듣는 콘솔의 알림만 온다.
@@ -571,8 +583,6 @@ async function boot(): Promise<void> {
   const desktopState = createDesktopState(path.join(app.getPath("userData"), "desktop-state.json"));
   const chromeViewPreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, webviewTag: false, allowRunningInsecureContent: false } as const;
   let chromeProgram: string | null = null;
-  const browserPlatform: DesktopBrowserPlatform | undefined = process.platform === "darwin" || process.platform === "win32" || process.platform === "linux" ? process.platform : undefined;
-  const browserHostLabel = (): string => os.hostname().replace(/\.local$/iu, "");
   // 분리 창의 캡션 띠와 표면의 주소줄이 같은 줌을 보게 한다 — 주소줄 띠는 이 줌에 비례한다.
   const consoleZoomFactor = (): number => window && !window.isDestroyed() ? window.consoleContents.getZoomFactor() : 1;
   const browserActions = createBrowserActions({
@@ -838,10 +848,12 @@ async function boot(): Promise<void> {
   }),
   });
   let browserSyncTimer: ReturnType<typeof setInterval> | null = null;
+  let managedSyncGeneration = 0;
+  let appliedManagedSyncGeneration = 0;
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (shownOrigin: string | null): Promise<void> => {
-    const open = (): boolean => window !== null && !window.isDestroyed();
-    if (!open()) return;
+    const generation = ++managedSyncGeneration;
+    const open = (): boolean => generation === appliedManagedSyncGeneration && window !== null && !window.isDestroyed();
     const next: ManagedBrowserConnection[] = [];
     try {
       const home = await supervisor.managedBrowser();
@@ -850,13 +862,16 @@ async function boot(): Promise<void> {
     } catch (error) {
       logger.error(`managed browser lookup failed: ${describeError(error)}`);
     }
+    if (generation < appliedManagedSyncGeneration) return;
+    appliedManagedSyncGeneration = generation;
+    computerUseHost?.sync(next);
     if (!open()) return;
     // 표면의 주인은 하나다. 창이 관리 Console(또는 아무 Console 도 아닌 곳)로 가면 보기 전용 셸을 먼저 닫고 나서 관리 세션이 표면을 세운다.
     const unmanaged = shownOrigin !== null && !next.some((connection) => connection.origin === shownOrigin) ? shownOrigin : null;
     if (unmanaged === null) browserViewer?.follow(null);
     await browserHost.sync(next, shownOrigin, open);
     // 창이 이 Desktop 이 관리하지 않는 Console 을 보고 있으면 그 Console 의 브라우저는 보기 전용 셸로만 열린다.
-    browserViewer?.follow(open() && browserHost.shownOrigin() === null ? unmanaged : null);
+    if (open()) browserViewer?.follow(browserHost.shownOrigin() === null ? unmanaged : null);
   };
   const managedConnectionFor = async (origin: string): Promise<ManagedBrowserConnection | null> => {
     if (isRemoteConsoleOrigin(origin)) return null;
@@ -1210,6 +1225,8 @@ async function boot(): Promise<void> {
           })
           : null;
         createdWindow.base.once("closed", () => {
+          cancelComputerCapture?.();
+          cancelComputerCapture = null;
           themeSynchronizer.stop();
           supervisedConsoleUpdates.stop();
           browserViewer?.stop();
@@ -1239,8 +1256,9 @@ async function boot(): Promise<void> {
           confirmRemoteLocalFonts: async (origin) => !createdWindow.isDestroyed()
             && (await withOwnModal(createdWindow.base, () => dialog.showMessageBox(createdWindow.base, localFontsConsentDialog(origin)))).response === 1,
         });
-        installComputerCapture(createdWindow.consoleContents, () => policy?.currentConsoleOrigin() === localConsoleOrigin ? localConsoleOrigin : null, (message) => logger.info(message),
-          environment.serviceEnv.FLEET_COMPUTER_USE_PLATFORM_VERSION === "1" ? environment.serviceEnv.FLEET_COMPUTER_USE_HELPER : undefined);
+        cancelComputerCapture = installComputerCapture(createdWindow.consoleContents, managedCaptureOrigin, (message) => logger.info(message),
+          computerUseHelper.platformVersion === 1 && computerUseHelper.executable
+            ? { executable: computerUseHelper.executable, env: computerUseHelper.env } : undefined);
         consoleSection.attach(createdWindow.consoleContents);
         bridge.attach(createdWindow.consoleContents);
         // 붙잡아 둔 옛 화면 아래의 렌더러가 죽었다 — 판만 남기지 않는다.
@@ -1327,13 +1345,14 @@ async function boot(): Promise<void> {
   }, () => farewell.run(async () => {
     if (browserSyncTimer) clearInterval(browserSyncTimer);
     browserSyncTimer = null;
+    cancelComputerCapture?.();
     browserViewer?.stop();
     browserHost.stopAll();
     remoteShell.cleanupAll();
     bridge.dispose();
     wslConsoles?.unwatch();
     // Quit ends the WSL Consoles this Desktop manages together with its own, each through its stop request.
-    await Promise.all([supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
+    await Promise.all([computerUseHost?.stop(), supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
   }));
   const consoleRelaunch = isPackaged
     ? createConsoleRelaunchController({
