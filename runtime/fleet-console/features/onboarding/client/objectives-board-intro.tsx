@@ -192,7 +192,7 @@ export function ObjectivesBoardIntroCard({ titleId }: FeatureCardContentProps): 
   const locale: ConsoleLocale = useConsoleLocale();
   const copy = boardCopy(locale);
   const osReduced = useOsReducedMotion();
-  const settingReduced = useGlobalSettingsStore().state?.reduceMotion === true;
+  const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
 
   const [items, setItems] = useState<readonly MiniObjective[]>(INITIAL_ITEMS);

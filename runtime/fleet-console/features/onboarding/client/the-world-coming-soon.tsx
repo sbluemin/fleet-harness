@@ -753,7 +753,7 @@ export function TheWorldComingSoonCard({ titleId }: FeatureCardContentProps): Re
   const locale: ConsoleLocale = useConsoleLocale();
   const copy = worldCopy(locale);
   const osReduced = useOsReducedMotion();
-  const settingReduced = useGlobalSettingsStore().state?.reduceMotion === true;
+  const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
 
   const canvasRef = useRef<HTMLCanvasElement>(null);

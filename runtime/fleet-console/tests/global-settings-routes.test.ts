@@ -303,6 +303,34 @@ describe("global settings routes", () => {
     expect(harness.writes[0]?.body).toMatchObject({ state: { avatarFuzz: 0.35 } });
   });
 
+  it("migrates reduceMotion/calmAvatars into lightMotion and writes only lightMotion", async () => {
+    const cases: ReadonlyArray<readonly [ConsoleGeneralSettings, boolean]> = [
+      [{}, false],
+      [{ reduceMotion: true }, true],
+      [{ calmAvatars: true }, true],
+      [{ reduceMotion: false, calmAvatars: false }, false],
+      [{ reduceMotion: true, lightMotion: false }, false],
+      [{ calmAvatars: false, lightMotion: true }, true],
+    ];
+    for (const [general, expected] of cases) {
+      const harness = createRouterHarness({ general });
+      await harness.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+      expect(harness.writes[0]?.body).toMatchObject({ lightMotion: expected });
+      expect(harness.writes[0]?.body).not.toHaveProperty("reduceMotion");
+      expect(harness.writes[0]?.body).not.toHaveProperty("calmAvatars");
+    }
+
+    const rejected = createRouterHarness({ general: { lightMotion: true }, body: { lightMotion: "yes" } });
+    await rejected.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_light_motion" } });
+
+    // 이전 값이 켜져 있어도 새로 끄면 lightMotion=false가 이긴다.
+    const harness = createRouterHarness({ general: { reduceMotion: true, calmAvatars: true }, body: { lightMotion: false } });
+    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(harness.currentGeneral()?.lightMotion).toBe(false);
+    expect(harness.writes[0]?.body).toMatchObject({ state: { lightMotion: false } });
+  });
+
   it("PUT /global-settings rejects unauthorized requests with 401", async () => {
     const harness = createRouterHarness({ authorized: false, body: { theme: "dark" } });
     await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });

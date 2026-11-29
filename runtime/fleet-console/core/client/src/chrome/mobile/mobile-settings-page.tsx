@@ -368,10 +368,10 @@ function buildMobileSettingsGroups({ state, savingFields, appearance, version, u
     else if (where === "agent") agent.push(sectionRow(section, iconFor(section.sectionTitle)));
     else if (where === "use") use.push(sectionRow(section, iconFor(section.sectionTitle)));
   }
-  // 「움직임 줄이기」는 겉모습 섹션을 숨겨도 폰에서 뜻이 있다 — 화면 묶음 끝의 토글 행(D42).
+  // 「가벼운 모션」은 겉모습 섹션을 숨겨도 폰에서 뜻이 있다 — 화면 묶음 끝의 토글 행(D42).
   display.push({
-    id: "reduce-motion", title: t("settings.motion.reduce" as CoreMessageKey), value: null, icon: <MobileIcon name="spark" />,
-    toggle: { checked: state?.reduceMotion === true, busy: savingFields.has("reduceMotion"), disabled: state === null, hint: t("settings.motion.reduceHelp" as CoreMessageKey), onChange: (next) => { void setGlobalSettingsField("reduceMotion", next); } },
+    id: "reduce-motion", title: t("settings.motion.light" as CoreMessageKey), value: null, icon: <MobileIcon name="spark" />,
+    toggle: { checked: state?.lightMotion === true, busy: savingFields.has("lightMotion"), disabled: state === null, hint: t("settings.motion.lightHelp" as CoreMessageKey), onChange: (next) => { void setGlobalSettingsField("lightMotion", next); } },
   });
   agent.push({ id: "advanced", title: t("settings.core.advanced.label"), value: null, icon: <MobileIcon name="gate" /> });
   use.push(

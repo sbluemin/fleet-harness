@@ -108,9 +108,11 @@ export interface ConsoleGeneralSettings {
    * 부재는 꺼짐(한 번 클릭으로 열기)이다 — 손에 익은 동작을 바꾸는 선호라 켜는 쪽이 사람의 선택이어야 한다.
    */
   readonly sideBarDoubleClickOpen?: boolean;
-  /** 무한 모션을 100ms 단계로 낮춘다. 기본은 꺼짐이며 OS 감속 모션의 정지와는 별개다. */
+  /** 가벼운 모션 — 작업 중·사람을 부르는 아바타만 부드럽게 움직이고 나머지 반복 모션은 쉰다. 기본은 꺼짐이며 OS 감속 모션의 정지와는 별개다. */
+  readonly lightMotion?: boolean;
+  /** @deprecated lightMotion 이전 저장값 — 읽기만 한다(lightMotion 부재 시 이전 규칙의 입력). 새로 쓰지 않는다. */
   readonly reduceMotion?: boolean;
-  /** 몽글 아바타를 차분하게 — 사람을 부르는 상태(답을 기다림·결정 요청·오류)만 움직인다. 부재는 꺼짐(몽글)이다. */
+  /** @deprecated lightMotion 이전 저장값 — 읽기만 한다(lightMotion 부재 시 이전 규칙의 입력). 새로 쓰지 않는다. */
   readonly calmAvatars?: boolean;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 부재는 기본값(1.05)이다. */
   readonly avatarFuzz?: number;
@@ -402,6 +404,7 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
   const uiFont = sanitizeUiFontSettings(value.uiFont);
   const fonts = readFontSettings(value.fonts);
   const sideBarDoubleClickOpen = typeof value.sideBarDoubleClickOpen === "boolean" ? value.sideBarDoubleClickOpen : undefined;
+  const lightMotion = typeof value.lightMotion === "boolean" ? value.lightMotion : undefined;
   const reduceMotion = typeof value.reduceMotion === "boolean" ? value.reduceMotion : undefined;
   const calmAvatars = typeof value.calmAvatars === "boolean" ? value.calmAvatars : undefined;
   const avatarFuzz = sanitizeAvatarFuzz(value.avatarFuzz);
@@ -426,6 +429,7 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
     ...(seenFeatureTours !== undefined ? { seenFeatureTours } : {}),
     ...(theme !== undefined ? { theme } : {}),
     ...(sideBarDoubleClickOpen !== undefined ? { sideBarDoubleClickOpen } : {}),
+    ...(lightMotion !== undefined ? { lightMotion } : {}),
     ...(reduceMotion !== undefined ? { reduceMotion } : {}),
     ...(calmAvatars !== undefined ? { calmAvatars } : {}),
     ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
@@ -590,8 +594,7 @@ interface GlobalSettingsBody {
   readonly seenFeatureTours?: unknown;
   readonly theme?: unknown;
   readonly sideBarDoubleClickOpen?: unknown;
-  readonly reduceMotion?: unknown;
-  readonly calmAvatars?: unknown;
+  readonly lightMotion?: unknown;
   readonly avatarFuzz?: unknown;
   readonly commodoreComposerChipsExpanded?: unknown;
   readonly commanderSort?: unknown;
@@ -727,12 +730,8 @@ async function mutateGlobalSettings(
     deps.writeJson(res, 400, { error: "invalid_side_bar_double_click_open" });
     return;
   }
-  if (body.reduceMotion !== undefined && typeof body.reduceMotion !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_reduce_motion" });
-    return;
-  }
-  if (body.calmAvatars !== undefined && typeof body.calmAvatars !== "boolean") {
-    deps.writeJson(res, 400, { error: "invalid_calm_avatars" });
+  if (body.lightMotion !== undefined && typeof body.lightMotion !== "boolean") {
+    deps.writeJson(res, 400, { error: "invalid_light_motion" });
     return;
   }
   const avatarFuzz = body.avatarFuzz === undefined ? undefined : sanitizeAvatarFuzz(body.avatarFuzz);
@@ -837,8 +836,7 @@ async function mutateGlobalSettings(
       ...(body.seenFeatureTours !== undefined ? { seenFeatureTours: sanitizeSeenFeatureTours(body.seenFeatureTours) ?? [] } : {}),
       ...(theme !== undefined ? { theme } : {}),
       ...(typeof body.sideBarDoubleClickOpen === "boolean" ? { sideBarDoubleClickOpen: body.sideBarDoubleClickOpen } : {}),
-      ...(typeof body.reduceMotion === "boolean" ? { reduceMotion: body.reduceMotion } : {}),
-      ...(typeof body.calmAvatars === "boolean" ? { calmAvatars: body.calmAvatars } : {}),
+      ...(typeof body.lightMotion === "boolean" ? { lightMotion: body.lightMotion } : {}),
       ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
       ...(typeof body.commodoreComposerChipsExpanded === "boolean" ? { commodoreComposerChipsExpanded: body.commodoreComposerChipsExpanded } : {}),
       ...(commanderSort !== undefined ? { commanderSort } : {}),
@@ -908,6 +906,11 @@ function withRemoteAccessVisibility(state: GlobalSettingsState, req: http.Incomi
   return rest as GlobalSettingsState;
 }
 
+/** 저장된 lightMotion이 우선이다. 없으면 이전 두 옵션(움직임 줄이기·아바타 차분하게) 중 하나라도 켜져 있었을 때 켠다. */
+export function resolveLightMotion(general: Pick<ConsoleGeneralSettings, "lightMotion" | "reduceMotion" | "calmAvatars">): boolean {
+  return general.lightMotion ?? (general.reduceMotion === true || general.calmAvatars === true);
+}
+
 function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
   const general = data.general ?? {};
   return {
@@ -918,8 +921,7 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     seenFeatureTours: general.seenFeatureTours ?? [],
     theme: general.theme ?? "dark",
     sideBarDoubleClickOpen: general.sideBarDoubleClickOpen ?? false,
-    reduceMotion: general.reduceMotion ?? false,
-    calmAvatars: general.calmAvatars ?? false,
+    lightMotion: resolveLightMotion(general),
     avatarFuzz: sanitizeAvatarFuzz(general.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
     // 키 없음·손상 값은 접힘이다 — 이 선호를 저장한 적 없는 화면은 칩을 물러 두고 시작한다.
     commodoreComposerChipsExpanded: general.commodoreComposerChipsExpanded === true,

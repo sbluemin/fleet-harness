@@ -93,7 +93,7 @@ export function QuakerPromotionCard({ titleId }: FeatureCardContentProps): React
   const locale: ConsoleLocale = useConsoleLocale();
   const copy = promotionCopy(locale);
   const osReduced = useOsReducedMotion();
-  const settingReduced = useGlobalSettingsStore().state?.reduceMotion === true;
+  const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
   const [replayKey, setReplayKey] = useState(0);
 
