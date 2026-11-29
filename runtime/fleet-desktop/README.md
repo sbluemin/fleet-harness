@@ -64,7 +64,9 @@ macOS 개발 실행은 `pnpm desktop` 또는 `pnpm --filter @dotobokuri/fleet-de
 
 ## Computer Use
 
-The macOS app ships Fleet's Swift helper inside `Contents/Helpers/Fleet Computer Use.app`. Console starts the helper directly under the desktop app's responsibility and checks Accessibility, Screen Recording, and background input before sending actions. If the self-check fails, observation remains available but app control pauses.
+The Desktop main process starts the Computer Use helper for each Console it manages (the home Console and, on Windows, each managed WSL Console) and relays the helper's standard input and output to that Console over a lock-token channel; Console speaks the helper protocol but never starts the helper. Desktop chooses the helper arguments and environment, never connects this channel to a remote or unmanaged Console, and ends a Console's helpers when its channel drops, it stops being managed, or Desktop quits.
+
+The macOS app ships Fleet's Swift helper inside `Contents/Helpers/Fleet Computer Use.app`. Console checks Accessibility, Screen Recording, and background input through the helper before sending actions. If the self-check fails, observation remains available but app control pauses.
 
 The Windows app ships a self-contained .NET helper at `helpers/fleet-computer-use/fleet-computer-use.exe` next to `Fleet Console.exe`, with a `computer-use-platform-version` marker in the same folder; users need no .NET install. Windows has no per-app permission prompts, so the helper's self-check covers an interactive desktop, UI Automation, window capture, and an input probe that must not move the pointer or change the foreground window. Building the Windows desktop app (`pnpm --filter @dotobokuri/fleet-desktop build`) uses the .NET 10 SDK on `PATH`; without it the helper build is skipped with a warning (Computer Use stays unavailable), unless `FLEET_REQUIRE_COMPUTER_USE_HELPER=1` is set, as the release workflow does, in which case the build fails. `verify:package` always requires the helper in a Windows package. Linux does not support Computer Use.
 
