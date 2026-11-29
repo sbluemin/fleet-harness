@@ -8,6 +8,7 @@ import { classifyConsoleManagement, type ConsoleManagedLifecycle, type ConsoleMa
 
 import type { ConsoleRuntimeUpdate } from "@fleet-console/protocol/desktop/console-section";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
+import type { ManagedLookupEntry } from "./managed-connections.js";
 import { isNewerConsoleVersion } from "./runtime/release-check.js";
 import { downloadVerifiedNodeArchive, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import type { WslHost, WslRunResult } from "./wsl-host.js";
@@ -106,6 +107,11 @@ interface Observed {
   readonly origin: string | null;
   readonly version: string | null;
   readonly lock: ConsoleLockFilePayload | null;
+  /**
+   * This look could not judge the Console: the lock could not be read, the health probe got no answer, or the
+   * distribution did not say whether the lock's pid lives. A refused listener or a lock that is gone is a judgment.
+   */
+  readonly unverified?: true;
 }
 
 const STOPPED: Observed = { management: "this-desktop", lifecycle: "stopped", identityProven: false, origin: null, version: null, lock: null };
@@ -151,22 +157,36 @@ export class WslConsoleManager {
     return (await this.list()).filter((view) => view.origin !== null && view.identityProven).map((view) => view.origin!);
   }
 
-  /**
-   * Proven running Consoles this Desktop manages, for the browser engine.
-   * A stopped distribution is not observed: reading its files would start it.
-   * Callers refresh the browser host from `onChange` (start, stop, restart, update, takeOver, remove, and watch).
-   */
+  /** Proven running Consoles this Desktop manages. */
   async managedBrowsers(): Promise<readonly ManagedBrowserConnection[]> {
+    return (await this.managedBrowserLookup()).flatMap((entry) => entry.kind === "proven" ? [entry.connection] : []);
+  }
+
+  /**
+   * Each registered Console as one look judges it, for the Fleet Browser and Computer Use hosts (`managed-connections.ts`):
+   * `proven` when it is this Desktop's and running, `unverified` when this look could not judge it, and no entry when it
+   * was seen stopped, removed, another owner's, or ending. A stopped distribution is not observed: reading its files would
+   * start it. Throws when `wsl.exe` could not list distributions, so the caller knows that none of them was judged.
+   * Callers refresh the hosts from `onChange` (start, stop, restart, update, takeOver, remove, and watch).
+   */
+  async managedBrowserLookup(): Promise<readonly ManagedLookupEntry[]> {
     if (this.records.length === 0) return [];
-    const running = new Set((await this.options.host.distros()).filter((distro) => distro.running).map((distro) => distro.name));
-    const connections: ManagedBrowserConnection[] = [];
+    // An empty list is an answer; a list wsl.exe could not give is not, and must not read as every distribution stopped.
+    const listed = await this.options.host.listDistros();
+    if (listed === null) throw new Error("wsl_list_failed");
+    const running = new Set(listed.filter((distro) => distro.running).map((distro) => distro.name));
+    const entries: ManagedLookupEntry[] = [];
     for (const record of this.records) {
       if (!running.has(record.distro)) continue;
-      const seen = await this.observe(record).catch(() => unknown());
-      if (seen.management !== "this-desktop" || !seen.identityProven || seen.lifecycle !== "running" || !seen.origin || !seen.lock) continue;
-      connections.push({ key: `wsl:${record.id}`, origin: seen.origin, token: seen.lock.token, ownerId: this.options.ownerId, accessPath: "wsl" });
+      const key = wslConnectionKey(record.id);
+      const seen = await this.observe(record).catch(() => unread());
+      if (seen.management === "this-desktop" && seen.identityProven && seen.lifecycle === "running" && seen.origin && seen.lock) {
+        entries.push({ kind: "proven", connection: { key, origin: seen.origin, token: seen.lock.token, ownerId: this.options.ownerId, accessPath: "wsl" } });
+      } else if (seen.unverified && (seen.lock === null || seen.management === "this-desktop")) {
+        entries.push({ kind: "unverified", key, token: seen.lock?.token ?? null });
+      }
     }
-    return connections;
+    return entries;
   }
 
   async list(): Promise<readonly WslConsoleView[]> {
@@ -600,6 +620,8 @@ echo installed
   private async observeLock(record: WslConsoleRecord, lockFile: string): Promise<Observed> {
     const seen = observeConsoleLockFile(this.options.host.windowsPath(record.distro, lockFile));
     if (seen.kind === "absent") return STOPPED;
+    // A lock that could not be read says nothing either way; a symlink, another user's lock, or an untrusted one is a judgment.
+    if (seen.kind === "unknown") return unread();
     if (seen.kind !== "owner" || seen.untrusted !== null) return unknown();
     const lock = seen.instance.payload;
     const management = classifyConsoleManagement(lock.owner, this.options.ownerId);
@@ -610,11 +632,15 @@ echo installed
     const probe = await this.health.probe({ pid: lock.pid, endpoint: lock.endpoint, token: lock.token }, { timeoutMs: this.options.probeTimeoutMs ?? 2_500 });
     if (probe.healthy && probe.health?.pid === lock.pid) return { management, lifecycle: mine ? "running" : null, identityProven: true, origin, version, lock };
     if (probe.starting) return { management, lifecycle: mine ? "starting" : null, identityProven: false, origin: null, version, lock };
-    // The lock's pid is a Linux pid: only the distribution can say whether its writer still lives.
-    const alive = (await this.options.host.sh(record.distro, record.user, `[ -d /proc/${lock.pid} ] && echo alive || echo gone`, 10_000)).stdout.includes("alive");
+    // The lock's pid is a Linux pid: only the distribution can say whether its writer still lives, and a check that did
+    // not answer is not its answer.
+    const liveness = await this.options.host.sh(record.distro, record.user, `[ -d /proc/${lock.pid} ] && echo alive || echo gone`, 10_000).catch(() => null);
+    const answer = liveness?.code === 0 ? liveness.stdout.trim() : "";
     // An ended Console's lock is left for the Console that starts next to reclaim; nobody else removes it.
-    if (!alive) return { ...STOPPED, lock };
-    return { management, lifecycle: mine ? "stopping" : null, identityProven: false, origin: null, version, lock };
+    if (answer === "gone") return { ...STOPPED, lock };
+    const stopping: Observed = { management, lifecycle: mine ? "stopping" : null, identityProven: false, origin: null, version, lock };
+    // A refused listener behind a live pid is a Console cleaning up. No answer in time, another answer, or an unread pid judges nothing.
+    return answer === "alive" && probe.refused ? stopping : { ...stopping, unverified: true };
   }
 
   private async requestStop(record: WslConsoleRecord, lock: ConsoleLockFilePayload): Promise<void> {
@@ -789,6 +815,20 @@ echo launched
 
 function unknown(): Observed {
   return { management: "unknown", lifecycle: null, identityProven: false, origin: null, version: null, lock: null };
+}
+
+/** A look that failed before it judged anything. */
+function unread(): Observed {
+  return { ...unknown(), unverified: true };
+}
+
+/** The managed-connection key of a registered WSL Console. */
+export function wslConnectionKey(id: string): string {
+  return `wsl:${id}`;
+}
+
+export function isWslConnectionKey(key: string): boolean {
+  return key.startsWith("wsl:");
 }
 
 function isRecord(value: unknown): value is WslConsoleRecord {

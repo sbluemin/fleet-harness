@@ -7,7 +7,7 @@ import { DESKTOP_RESOURCE_ROOT_MARKER, isDesktopResourceRootMarkerValid } from "
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WslConsoleManager } from "../src/wsl-console-manager.js";
-import type { WslHost } from "../src/wsl-host.js";
+import { createWslHost, type WslDistro, type WslHost } from "../src/wsl-host.js";
 import { tarStream, type TarEntry } from "./tar-stream.js";
 
 // Node archives are "downloaded" by name only; each test hands in what its archives hold.
@@ -15,6 +15,9 @@ vi.mock("../src/runtime/node-bootstrap.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/runtime/node-bootstrap.js")>(),
   downloadVerifiedNodeArchive: vi.fn(async ({ target }: { target: { archive: string } }) => ({ path: target.archive, content: Buffer.alloc(0) })),
 }));
+
+/** A host whose `wsl.exe` lists what `read` returns. */
+const listing = (read: () => readonly WslDistro[]): Pick<WslHost, "distros" | "listDistros"> => ({ distros: async () => read(), listDistros: async () => read() });
 
 describe("WSL console manager", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -33,7 +36,7 @@ describe("WSL console manager", () => {
     let running = false;
     const sh = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
     const windowsPath = vi.fn(() => lockFile);
-    const host: WslHost = { distros: async () => [{ name: "Ubuntu", running, version: 2 }], sh, pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })), windowsPath };
+    const host: WslHost = { ...listing(() => [{ name: "Ubuntu", running, version: 2 }]), sh, pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })), windowsPath };
     const requests: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => {
       requests.push(`${init?.method ?? "GET"} ${new URL(String(url)).pathname}`);
@@ -79,6 +82,120 @@ describe("WSL console manager", () => {
     }
   });
 
+  /**
+   * What the Fleet Browser and Computer Use hosts are told: a look that could not judge the Console is `unverified`, never
+   * "not managed", while a Console seen stopped, ending, or another owner's has no entry.
+   */
+  it("tells a Console it could not judge from one it saw end", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-lookup-"));
+    const slot = path.join(root, "slot");
+    fs.mkdirSync(slot, { mode: 0o700 });
+    const lockFile = path.join(slot, "console.lock");
+    const registryFile = path.join(root, "wsl-consoles.json");
+    fs.writeFileSync(registryFile, JSON.stringify({ v: 1, consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: "/home/me", arch: "x64" }] }));
+    let list: "running" | "stopped" | "fails" = "running";
+    let health: "answers" | "silent" | "refused" = "answers";
+    let liveness: "alive" | "gone" | "fails" | "throws" = "alive";
+    // As the real host answers: `distros` turns a failed listing into none, `listDistros` into null.
+    const listed = () => (list === "fails" ? null : [{ name: "Ubuntu", running: list === "running", version: 1 as const }]);
+    const host: WslHost = {
+      distros: async () => listed() ?? [],
+      listDistros: async () => listed(),
+      sh: vi.fn(async () => {
+        if (liveness === "throws") throw new Error("wsl_timeout");
+        return liveness === "fails" ? { code: 1, stdout: "", stderr: "Catastrophic failure" } : { code: 0, stdout: `${liveness}\n`, stderr: "" };
+      }),
+      pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+      windowsPath: () => lockFile,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (health === "refused") throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+      if (health === "silent") return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+      return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
+    }));
+    const publish = (owner = "this-desktop"): void => fs.writeFileSync(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: "secret", version: "1.2.3", owner: { kind: "desktop", id: owner, protocolVersion: 1 } }), { mode: 0o600 });
+    const manager = new WslConsoleManager({
+      host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
+      packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }), consoleTarball: async () => "",
+      log: { info: () => undefined, error: () => undefined }, probeTimeoutMs: 20,
+    });
+    const undecided = [{ kind: "unverified", key: "wsl:one", token: "secret" }];
+    try {
+      publish();
+      expect(await manager.managedBrowserLookup()).toEqual([{ kind: "proven", connection: { key: "wsl:one", origin: "http://127.0.0.1:4310", token: "secret", ownerId: "this-desktop", accessPath: "wsl" } }]);
+
+      // Could not judge: `wsl.exe` could not list, the health endpoint did not answer in time, or the distribution did
+      // not say whether the lock's pid lives.
+      list = "fails";
+      await expect(manager.managedBrowserLookup()).rejects.toThrow("wsl_list_failed");
+      list = "running";
+      health = "silent";
+      expect(await manager.managedBrowserLookup()).toEqual(undecided);
+      health = "refused";
+      liveness = "fails";
+      expect(await manager.managedBrowserLookup()).toEqual(undecided);
+      liveness = "throws";
+      expect(await manager.managedBrowserLookup()).toEqual(undecided);
+      // A lock that cannot be read names no token.
+      fs.rmSync(lockFile);
+      fs.mkdirSync(lockFile);
+      expect(await manager.managedBrowserLookup()).toEqual([{ kind: "unverified", key: "wsl:one", token: null }]);
+      fs.rmdirSync(lockFile);
+
+      // Seen to end: a refused listener behind a live pid is stopping, a gone pid has stopped, and so has a removed lock
+      // or a stopped distribution. Another Desktop's Console is not this Desktop's even when it does not answer.
+      publish();
+      liveness = "alive";
+      expect(await manager.managedBrowserLookup()).toEqual([]);
+      liveness = "gone";
+      expect(await manager.managedBrowserLookup()).toEqual([]);
+      fs.rmSync(lockFile);
+      expect(await manager.managedBrowserLookup()).toEqual([]);
+      publish("another-desktop");
+      health = "silent";
+      liveness = "alive";
+      expect(await manager.managedBrowserLookup()).toEqual([]);
+      publish();
+      list = "stopped";
+      expect(await manager.managedBrowserLookup()).toEqual([]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /** The real host's failure mapping, not only a fake: a listing `wsl.exe` could not give is never read as every distribution stopped. */
+  it("reads a wsl.exe that could not list as undecided through the real host", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-list-"));
+    const registryFile = path.join(root, "wsl-consoles.json");
+    fs.writeFileSync(registryFile, JSON.stringify({ v: 1, consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: "/home/me", arch: "x64" }] }));
+    const manager = (host: WslHost) => new WslConsoleManager({
+      host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
+      packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }), consoleTarball: async () => "",
+      log: { info: () => undefined, error: () => undefined },
+    });
+    try {
+      // wsl.exe cannot be started at all.
+      const missing = createWslHost("win32", { SystemRoot: path.join(root, "no-windows") })!;
+      await expect(missing.listDistros()).resolves.toBeNull();
+      await expect(missing.distros()).resolves.toEqual([]);
+      await expect(manager(missing).managedBrowserLookup()).rejects.toThrow("wsl_list_failed");
+      // Every other caller keeps reading a failed listing as no distributions.
+      await expect(manager(missing).list()).resolves.toMatchObject([{ distro: "Ubuntu", lifecycle: "stopped" }]);
+      await expect(manager(missing).distros()).resolves.toEqual([]);
+      if (process.platform === "win32") {
+        // wsl.exe runs and exits non-zero: a Node binary standing in for it rejects `--list --verbose`.
+        const system = path.join(root, "windows", "System32");
+        fs.mkdirSync(system, { recursive: true });
+        try { fs.linkSync(process.execPath, path.join(system, "wsl.exe")); } catch { fs.copyFileSync(process.execPath, path.join(system, "wsl.exe")); }
+        const failing = createWslHost("win32", { SystemRoot: path.join(root, "windows") })!;
+        await expect(failing.listDistros()).resolves.toBeNull();
+        await expect(manager(failing).managedBrowserLookup()).rejects.toThrow("wsl_list_failed");
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   /** The explicit update path protects ownership and keeps failures visible without silently restarting or updating. */
   it("offers only newer owned runtimes and stops only after download and transfer succeed", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-update-"));
@@ -103,7 +220,7 @@ describe("WSL console manager", () => {
     const versionsReady = new Promise<void>((resolve) => { resolveVersions = resolve; });
     const target = vi.fn(async () => { await targetReady; return { version: "1.3.0", tarball: async () => { if (downloadFails) throw new Error("download"); return "verified.tgz"; } }; });
     const host: WslHost = {
-      distros: async () => [{ name: "Ubuntu", running: true, version: 2 }], windowsPath: () => lockFile,
+      ...listing(() => [{ name: "Ubuntu", running: true, version: 2 }]), windowsPath: () => lockFile,
       pipe: vi.fn(async () => ({ code: transferFails ? 1 : 0, stdout: "", stderr: "transfer" })),
       sh: vi.fn(async (_distro, _user, script) => {
         if (script.includes("nohup setsid")) { launches++; if (!withholdLock) publish(); return { code: 0, stdout: "launched", stderr: "" }; }
@@ -203,7 +320,7 @@ describe("WSL console manager", () => {
       setTimeout(() => fs.writeFileSync(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: "secret", version: "1.2.3", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }), { mode: 0o600 }), 60);
       return { code: 0, stdout: "launched\n", stderr: "" };
     });
-    const host: WslHost = { distros: async () => [{ name: "Ubuntu", running: true, version: 2 }], sh, pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })), windowsPath: () => lockFile };
+    const host: WslHost = { ...listing(() => [{ name: "Ubuntu", running: true, version: 2 }]), sh, pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })), windowsPath: () => lockFile };
     const stops: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => {
       if (init?.method !== "POST") return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
@@ -255,7 +372,7 @@ describe("WSL console manager", () => {
     let launches = 0;
     let updating = false;
     const host: WslHost = {
-      distros: async () => [{ name: "Ubuntu", running: true, version: 2 }], windowsPath: () => lockFile,
+      ...listing(() => [{ name: "Ubuntu", running: true, version: 2 }]), windowsPath: () => lockFile,
       pipe: vi.fn(async (_distro, _user, input) => { if ("file" in input) write(`${runtime}/console/.incoming.tgz`, ""); return { code: 0, stdout: "", stderr: "" }; }),
       sh: vi.fn(async (_distro, _user, script) => {
         if (script.includes("nohup setsid")) { launches++; if (updating) publish(); return { code: 0, stdout: "launched", stderr: "" }; }
@@ -334,7 +451,7 @@ describe("WSL console manager", () => {
       return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
     };
     const host: WslHost = {
-      distros: async () => [{ name: "Ubuntu", running: true, version: 2 }], windowsPath: () => lockFile,
+      ...listing(() => [{ name: "Ubuntu", running: true, version: 2 }]), windowsPath: () => lockFile,
       pipe: vi.fn(async (_distro, _user, source, command) => {
         commands.push(command);
         if ("file" in source) return run(command, "");

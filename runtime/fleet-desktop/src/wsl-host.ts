@@ -27,7 +27,10 @@ export type WslPipeSource =
   | { readonly archive: string; readonly exclude?: string };
 
 export interface WslHost {
+  /** The distributions `wsl.exe` lists; none when it could not list them. */
   distros(): Promise<readonly WslDistro[]>;
+  /** Like `distros`, but null when `wsl.exe` could not list them (an error, a non-zero exit, or no answer in time). */
+  listDistros(): Promise<readonly WslDistro[] | null>;
   /** Runs a POSIX sh script, handed over on stdin so no quoting crosses `wsl.exe`. Starts a stopped distribution. */
   sh(distro: string, user: string | null, script: string, timeoutMs?: number): Promise<WslRunResult>;
   /** Pipes a Windows-side file into `command` inside the distribution. `command` travels as an argument and must be free of quotes. */
@@ -101,11 +104,14 @@ export function createWslHost(platform: NodeJS.Platform = process.platform, env:
     });
   }
 
+  async function listDistros(): Promise<readonly WslDistro[] | null> {
+    const listed = await run(["--list", "--verbose"], {}, LIST_TIMEOUT_MS, "utf16le");
+    return listed.code === 0 ? parseWslDistroList(listed.stdout) : null;
+  }
+
   return {
-    async distros() {
-      const listed = await run(["--list", "--verbose"], {}, LIST_TIMEOUT_MS, "utf16le");
-      return listed.code === 0 ? parseWslDistroList(listed.stdout) : [];
-    },
+    listDistros,
+    distros: async () => (await listDistros()) ?? [],
     sh: (distro, user, script, timeoutMs = DEFAULT_TIMEOUT_MS) => run([...target(distro, user), "-e", "sh", "-s"], { text: script }, timeoutMs),
     pipe(distro, user, source, command, timeoutMs = DEFAULT_TIMEOUT_MS) {
       if (!QUOTE_FREE.test(command)) throw new Error("wsl_command_invalid");
