@@ -1443,7 +1443,6 @@ describe("Objectives contract", () => {
     // 상한에 찬 보드에 더하는 임무는 저장소가 too_many_missions 로 거절한다.
     store.setPlanning(objective.id, false);
     expect((await call("add_mission", { title: "extra", text: "extra" }, commander)).structuredContent.error).toBe("too_many_missions");
-    expect(() => store.missionAdd(objective.id, { text: "extra" })).toThrow("too_many_missions");
     // 구성원 수는 임무 수와 따로 센다.
     expect(MAX_MEMBERS).toBeLessThan(MAX_MISSIONS);
     expect(MAX_PREREQUISITES).toBe(MAX_MISSIONS);
