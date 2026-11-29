@@ -10,7 +10,8 @@ import * as React from "react";
  * 합성 스레드가 움직임을 맡는다.
  *
  * animateMotion의 기본 calcMode는 paced(경로 길이에 대해 일정한 속도)다. 그래서 키프레임은
- * 곡선 위에서 같은 호 길이 간격으로 뽑고, 선형으로 잇는다.
+ * 곡선 위에서 같은 호 길이 간격으로 뽑고, 선형으로 잇는다. 부드러운 모드의 겉모습(크기·색·속도·겹침)은
+ * 예전과 같고, 가벼운 모션에서만 다른 무한 모션처럼 100ms 칸으로 끊는다(가벼운 모션 11%→8%).
  */
 
 interface Point {
@@ -98,7 +99,26 @@ export function FlowPacket({ path, status }: { readonly path: string; readonly s
     el.style.transform = String(keyframes[0]?.transform ?? "");
     if (typeof el.animate !== "function") return undefined;
     const animation = el.animate(keyframes, { duration, iterations: Infinity, easing: "linear" });
-    return () => animation.cancel();
+    // 가벼운 모션(data-state-motion="stepped")은 CSS 무한 모션을 100ms 칸으로 끊는다(state-motion.ts).
+    // 그 규칙은 CSSAnimation만 덮으므로 이 WAAPI 패킷은 같은 칸 규칙을 여기서 따른다.
+    const root = document.documentElement;
+    const ticks = Math.max(1, Math.round(duration / 100));
+    const follow = () => {
+      if (root.dataset.stateMotion === "stepped") {
+        if (animation.effect?.getTiming().easing !== "linear") return;
+        animation.effect?.updateTiming({ duration: ticks * 100, easing: `steps(${ticks}, end)` });
+        if (animation.startTime !== null) animation.startTime = Math.round(Number(animation.startTime) / 100) * 100;
+      } else if (animation.effect?.getTiming().easing !== "linear") {
+        animation.effect?.updateTiming({ duration, easing: "linear" });
+      }
+    };
+    follow();
+    const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(follow);
+    observer?.observe(root, { attributes: true, attributeFilter: ["data-state-motion"] });
+    return () => {
+      observer?.disconnect();
+      animation.cancel();
+    };
   }, [path, duration]);
 
   return <span ref={ref} className={`commander-flow-packet${status === "await" ? " is-await" : ""}`} aria-hidden="true" />;
