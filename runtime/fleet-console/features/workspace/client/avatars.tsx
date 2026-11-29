@@ -6,6 +6,7 @@ import { useViewportFit } from "@fleet-console/ui/react";
 import { commodoreAvatarKey, commodoreIdOfAvatarKey, isPromotedBaseId, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "../shared/avatars.js";
 import { claimMongleLooks, drawMongleBase, resolveMongleLook, setMongleLook, useAvatarBook, useMongleLook } from "./avatar-events.js";
 import { MongleAvatar } from "./components/mongle-avatar.js";
+import type { MonglePlacement } from "./components/mongle-3d-renderer.js";
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 import { MongleAvatarPicker, type MongleAvatarPickerLabels, type MongleAvatarPreviewState } from "./components/mongle-avatar-picker.js";
 import { IDENTITY_TONES, type IdentityTone } from "../shared/identity-tones.js";
@@ -153,7 +154,7 @@ export function ObjectiveAvatar({ objectiveRecord, state, size, label, role, dec
   return <MongleAvatar base={look.base} tone={look.tone} role={role ?? objectiveRecordAvatarRole(objectiveRecord)} state={state} activity={activity} size={size} label={label} decorative={decorative} className={className} />;
 }
 
-export function KeyedAvatar({ avatarKey, role, state, activityObjectiveId, size, label, decorative, className, figure }: {
+export function KeyedAvatar({ avatarKey, role, state, activityObjectiveId, size, label, decorative, className, figure, placement }: {
   readonly avatarKey: string;
   readonly role: MongleRole;
   readonly state: MongleState;
@@ -165,12 +166,14 @@ export function KeyedAvatar({ avatarKey, role, state, activityObjectiveId, size,
   readonly className?: string;
   /** 진급 사령관을 견장·날개 윗부분과 날개짓까지 그린다 — 큰 자리 전용. */
   readonly figure?: boolean;
+  /** 대화 기록 표식이면 `transcript` — `MongleAvatar` 의 같은 속성으로 넘긴다. */
+  readonly placement?: MonglePlacement;
 }) {
   const look = useMongleLook(avatarKey);
   const objectiveActivity = useObjectiveMongleActivity(state === "running" ? activityObjectiveId : null);
   // 사령관은 Objective이 아니라 키에서 UUID를 꺼내 턴의 계열을 읽는다 — `CommodoreAvatar`와 같은 연기다.
   const commodoreActivity = useCommodoreMongleActivity(state === "running" && role === "commodore" ? commodoreIdOfAvatarKey(avatarKey) : null);
-  return <MongleAvatar base={look.base} tone={look.tone} role={role} state={state} activity={objectiveActivity ?? commodoreActivity} size={size} label={label} decorative={decorative} className={className} figure={figure} />;
+  return <MongleAvatar base={look.base} tone={look.tone} role={role} state={state} activity={objectiveActivity ?? commodoreActivity} size={size} label={label} decorative={decorative} className={className} figure={figure} placement={placement} />;
 }
 
 function usePickerLabels(): MongleAvatarPickerLabels {
