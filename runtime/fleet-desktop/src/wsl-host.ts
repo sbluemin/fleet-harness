@@ -16,15 +16,22 @@ export interface WslDistro {
 
 export interface WslRunResult { readonly code: number | null; readonly stdout: string; readonly stderr: string; }
 
+/**
+ * What `pipe` feeds a command. A `file` goes in as it is. An `archive` is read by Windows `tar.exe`, because a minimal
+ * distribution has no xz: with `member`, only that member's contents arrive; otherwise a plain tar stream of the
+ * archive arrives, without the `exclude` member when one is named.
+ */
+export type WslPipeSource =
+  | { readonly file: string }
+  | { readonly archive: string; readonly member: string }
+  | { readonly archive: string; readonly exclude?: string };
+
 export interface WslHost {
   distros(): Promise<readonly WslDistro[]>;
   /** Runs a POSIX sh script, handed over on stdin so no quoting crosses `wsl.exe`. Starts a stopped distribution. */
   sh(distro: string, user: string | null, script: string, timeoutMs?: number): Promise<WslRunResult>;
-  /**
-   * Pipes a Windows-side file into `command` inside the distribution. An `archive` is re-emitted as a plain tar stream
-   * first, because a minimal distribution has no xz. `command` travels as an argument and must be free of quotes.
-   */
-  pipe(distro: string, user: string, source: { readonly file: string } | { readonly archive: string }, command: string, timeoutMs?: number): Promise<WslRunResult>;
+  /** Pipes a Windows-side file into `command` inside the distribution. `command` travels as an argument and must be free of quotes. */
+  pipe(distro: string, user: string, source: WslPipeSource, command: string, timeoutMs?: number): Promise<WslRunResult>;
   /** The Windows path of a file inside a running distribution. Touching it starts a stopped distribution. */
   windowsPath(distro: string, linuxPath: string): string;
 }
@@ -51,6 +58,12 @@ export function parseWslDistroList(output: string): readonly WslDistro[] {
   return distros;
 }
 
+/** Windows `tar.exe` (bsdtar) arguments that write what {@link WslPipeSource} promises to stdout. */
+export function archiveArguments(source: { readonly archive: string; readonly member?: string; readonly exclude?: string }): string[] {
+  if (source.member !== undefined) return ["-xOf", source.archive, source.member];
+  return ["-cf", "-", ...(source.exclude === undefined ? [] : ["--exclude", source.exclude]), `@${source.archive}`];
+}
+
 export function createWslHost(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): WslHost | null {
   if (platform !== "win32") return null;
   const system = path.win32.join(env.SystemRoot ?? env.WINDIR ?? "C:\\Windows", "System32");
@@ -61,10 +74,10 @@ export function createWslHost(platform: NodeJS.Platform = process.platform, env:
     return ["-d", distro, ...(user === null ? [] : ["-u", user])];
   };
 
-  function run(args: readonly string[], input: { readonly text?: string; readonly file?: string; readonly archive?: string }, timeoutMs: number, encoding: BufferEncoding = "utf8"): Promise<WslRunResult> {
+  function run(args: readonly string[], input: { readonly text?: string } | WslPipeSource, timeoutMs: number, encoding: BufferEncoding = "utf8"): Promise<WslRunResult> {
     return new Promise((resolve) => {
       const child = spawn(wsl, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-      const feeder = input.archive ? spawn(tar, ["-cf", "-", `@${input.archive}`], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }) : null;
+      const feeder = "archive" in input ? spawn(tar, archiveArguments(input), { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }) : null;
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       let settled = false;
@@ -83,8 +96,8 @@ export function createWslHost(platform: NodeJS.Platform = process.platform, env:
       child.on("close", (code) => finish(code));
       child.stdin.on("error", () => { /* The command ended before it read everything; its exit code tells. */ });
       if (feeder) feeder.stdout.pipe(child.stdin);
-      else if (input.file) createReadStream(input.file).on("error", () => child.stdin.end()).pipe(child.stdin);
-      else child.stdin.end(input.text ?? "");
+      else if ("file" in input) createReadStream(input.file).on("error", () => child.stdin.end()).pipe(child.stdin);
+      else child.stdin.end(("text" in input ? input.text : undefined) ?? "");
     });
   }
 
