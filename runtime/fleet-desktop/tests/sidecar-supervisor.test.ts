@@ -83,6 +83,33 @@ describe("sidecar supervisor", () => {
     expect(kill.mock.calls.every(([, signal]) => signal === 0)).toBe(true);
   });
 
+  /** What the Fleet Browser and Computer Use hosts are told about the home Console: an undecided look is not an ended one. */
+  it("tells a home Console it could not judge from one it saw end", async () => {
+    let health: "answers" | "proves-nothing" | "refused" = "answers";
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (health === "refused") throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+      if (health === "proves-nothing") return new Response(null, { status: 500 });
+      return new Response(JSON.stringify({ pid: process.pid }), { status: 200 });
+    }));
+    const kill = vi.spyOn(process, "kill");
+    const instance = supervisor();
+    writeLock(lockPayload({ pid: process.pid, port: 4310 }));
+    await expect(instance.managedBrowserLookup()).resolves.toEqual([{ kind: "proven", connection: { key: "home", origin: "http://127.0.0.1:4310", token: "secret", ownerId: "owner-1", accessPath: "loopback" } }]);
+    // Its live pid still holds the lock, and its health gave no proof: undecided, with the token the lock carries.
+    health = "proves-nothing";
+    await expect(instance.managedBrowserLookup()).resolves.toEqual([{ kind: "unverified", key: "home", token: "secret" }]);
+    await expect(instance.managedBrowser()).resolves.toBeNull();
+    // Seen to end: a refused listener is a Console cleaning up, a removed lock a stopped one, another owner's is not this Desktop's.
+    health = "refused";
+    await expect(instance.managedBrowserLookup()).resolves.toEqual([]);
+    health = "proves-nothing";
+    fs.rmSync(lockFile);
+    await expect(instance.managedBrowserLookup()).resolves.toEqual([]);
+    writeLock(lockPayload({ pid: process.pid, port: 4310, owner: { kind: "cli", id: "other", protocolVersion: 1 } }));
+    await expect(instance.managedBrowserLookup()).resolves.toEqual([]);
+    expect(kill.mock.calls.every(([, signal]) => signal === 0)).toBe(true);
+  });
+
   it("rejects a healthy CLI-owned daemon without resolving, pairing, or signaling it", async () => {
     writeLock(lockPayload({ pid: process.pid, port: 4310, owner: { kind: "cli", id: "other", protocolVersion: 1 } }));
     const fetchFor = vi.fn(async (_url: string | URL) => new Response(JSON.stringify({ pid: process.pid }), { status: 200 }));

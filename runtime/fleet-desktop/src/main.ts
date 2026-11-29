@@ -27,7 +27,7 @@ import { createLaunchController, type RuntimeEntryState } from "./launch-control
 import { createDesktopNotifier } from "./desktop-notices.js";
 import { createHostPickerView } from "./host-picker-view.js";
 import { createConsoleSectionController } from "./console-section-controller.js";
-import { WslConsoleManager } from "./wsl-console-manager.js";
+import { isWslConnectionKey, WslConsoleManager } from "./wsl-console-manager.js";
 import { createWslHost } from "./wsl-host.js";
 import { CONSOLE_SIDEBAR_CAPABILITY, CONSOLE_DIRECTORY_CAPABILITY, CONSOLE_ROSTER_CAPABILITY, CONSOLE_ROSTER_SEAMLESS_CAPABILITY, CONSOLE_UNIFIED_SIDEBAR_CAPABILITY, CONSOLE_WSL_CAPABILITY } from "@fleet-console/protocol/desktop/console-section";
 import { findAccessLinkArgument, FLEET_PROTOCOL, isConsoleOrigin, isFleetProtocolLink, isRemoteConsoleOrigin } from "./console-links.js";
@@ -45,7 +45,8 @@ import { createConsoleInstallerDependencies, installConsole, reconcileConsoleIns
 import { bootstrapNodeRuntime, isManagedNodeRuntimeValid, reconcileNodeRuntime, satisfiesNodeEngine, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import { createReleaseChecker, downloadVerifiedConsoleTarball, selectPackagedConsoleProcurement } from "./runtime/release-check.js";
 import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
-import { SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
+import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
+import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
 import { createConsoleRelaunchController, createDisabledNativeUpdateActions, createNoopConsoleRelaunchController, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdateCommandSynchronizer, createShellUpdatePublisher, createShellUpdater, type ShellUpdater } from "./shell-update.js";
@@ -850,20 +851,26 @@ async function boot(): Promise<void> {
   let browserSyncTimer: ReturnType<typeof setInterval> | null = null;
   let managedSyncGeneration = 0;
   let appliedManagedSyncGeneration = 0;
+  // 브라우저 엔진과 컴퓨터 사용 헬퍼가 함께 따르는 하나의 판단. 판단하지 못한 조회는 마지막 증명으로 잠시 버티고, 관리가 끝난 것을 본 조회는 곧바로 끊는다.
+  const managedConnections = createManagedConnections();
+  const lookupManaged = async (owns: (key: string) => boolean, lookup: () => Promise<readonly ManagedLookupEntry[]>): Promise<ManagedLookupResult> => {
+    try {
+      return { owns, entries: await lookup() };
+    } catch (error) {
+      logger.error(`managed browser lookup failed: ${describeError(error)}`);
+      return { owns, entries: "failed" };
+    }
+  };
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (shownOrigin: string | null): Promise<void> => {
     const generation = ++managedSyncGeneration;
     const open = (): boolean => generation === appliedManagedSyncGeneration && window !== null && !window.isDestroyed();
-    const next: ManagedBrowserConnection[] = [];
-    try {
-      const home = await supervisor.managedBrowser();
-      if (home) next.push(home);
-      if (wslConsoles) next.push(...await wslConsoles.managedBrowsers());
-    } catch (error) {
-      logger.error(`managed browser lookup failed: ${describeError(error)}`);
-    }
+    const results = [await lookupManaged((key) => key === HOME_CONNECTION_KEY, () => supervisor.managedBrowserLookup())];
+    if (wslConsoles) results.push(await lookupManaged(isWslConnectionKey, () => wslConsoles.managedBrowserLookup()));
     if (generation < appliedManagedSyncGeneration) return;
     appliedManagedSyncGeneration = generation;
+    const { connections: next, kept } = managedConnections.settle(results);
+    if (kept.length > 0) logger.info(`managed connections kept on their last proof: ${kept.join(", ")}`);
     computerUseHost?.sync(next);
     if (!open()) return;
     // 표면의 주인은 하나다. 창이 관리 Console(또는 아무 Console 도 아닌 곳)로 가면 보기 전용 셸을 먼저 닫고 나서 관리 세션이 표면을 세운다.

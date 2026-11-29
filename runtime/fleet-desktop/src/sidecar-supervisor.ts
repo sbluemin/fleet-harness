@@ -24,6 +24,7 @@ import {
 } from "@fleet-console/lifecycle";
 import { isCompatibleDesktopOwner, type ConsoleOwnerMetadata } from "@fleet-console/protocol/desktop";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
+import type { ManagedLookupEntry } from "./managed-connections.js";
 import {
   CONSOLE_EXIT_RECORD_VERSION,
   CONSOLE_SERVE_EXIT_LOCK_HELD,
@@ -111,6 +112,9 @@ export type SidecarLockConflictCode = "cli_daemon_requires_confirmation" | "cons
 export class SidecarLockConflictError extends Error {
   constructor(code: SidecarLockConflictCode, readonly diagnostic: SidecarLockDiagnostic) { super(code); }
 }
+
+/** The managed-connection key of the home Console. */
+export const HOME_CONNECTION_KEY = "home";
 
 interface LockPayload extends ConsoleLockFilePayload { readonly owner?: ConsoleOwnerMetadata; }
 interface StoredLock { readonly bytes: Buffer; readonly lock: LockPayload; }
@@ -377,22 +381,35 @@ export class SidecarSupervisor {
     return (await this.readManaged()).state;
   }
   /**
-   * The proven running Console this Desktop manages, for the browser engine.
+   * The proven running Console this Desktop manages.
    * Null before start, after stop, or when another owner holds the slot.
    */
   async managedBrowser(): Promise<ManagedBrowserConnection | null> {
-    const { state, lock } = await this.readManaged();
-    if (state.management !== "this-desktop" || state.lifecycle !== "running" || !state.identityProven || lock === null) return null;
-    if (!this.isOwned(lock)) return null;
-    let origin: string;
-    try { origin = new URL(lock.endpoint).origin; } catch { return null; }
-    if (!origin || origin === "null") return null;
-    return { key: "home", origin, token: lock.token, ownerId: this.options.ownerId, accessPath: "loopback" };
+    const [entry] = await this.managedBrowserLookup();
+    return entry?.kind === "proven" ? entry.connection : null;
   }
-  private async readManaged(): Promise<{ readonly state: SidecarManagedState; readonly lock: LockPayload | null }> {
+  /**
+   * The home Console as one look judges it, for the Fleet Browser and Computer Use hosts (`managed-connections.ts`):
+   * `proven` when it is this Desktop's and running, `unverified` when this look could not judge it (a lock that cannot be
+   * read, or this Desktop's live lock whose health got no answer), and nothing when it was seen stopped, ending, or
+   * another owner's.
+   */
+  async managedBrowserLookup(): Promise<readonly ManagedLookupEntry[]> {
+    const { state, lock, unverified } = await this.readManaged();
+    if (unverified) return [{ kind: "unverified", key: HOME_CONNECTION_KEY, token: unverified.token }];
+    if (state.management !== "this-desktop" || state.lifecycle !== "running" || !state.identityProven || lock === null) return [];
+    if (!this.isOwned(lock)) return [];
+    let origin: string;
+    try { origin = new URL(lock.endpoint).origin; } catch { return []; }
+    if (!origin || origin === "null") return [];
+    return [{ kind: "proven", connection: { key: HOME_CONNECTION_KEY, origin, token: lock.token, ownerId: this.options.ownerId, accessPath: "loopback" } }];
+  }
+  private async readManaged(): Promise<{ readonly state: SidecarManagedState; readonly lock: LockPayload | null; readonly unverified?: { readonly token: string | null } }> {
     const plain = (state: SidecarManagedState) => ({ state, lock: null as LockPayload | null });
     const read = await this.readLockSettled();
     if (read.kind === "absent") return plain({ management: "this-desktop", lifecycle: "stopped", identityProven: false });
+    // A lock that could not be read judges nothing; a refused or untrusted one is a judgment.
+    if (read.kind === "blocked" && read.code === "console_lock_ownerless") return { ...plain({ management: "unknown", lifecycle: null, identityProven: false }), unverified: { token: null } };
     if (read.kind !== "trusted") return plain(read.kind === "untrusted" && !read.alive
       ? { management: "this-desktop", lifecycle: "stopped", identityProven: false }
       : { management: "unknown", lifecycle: null, identityProven: false });
@@ -408,8 +425,10 @@ export class SidecarSupervisor {
     if (observed.state === "stopping" || observed.state === "releasing") return plain({ management, lifecycle: "stopping", identityProven: own });
     // The proof adoption uses: this Desktop's unreaped child, or an authenticated health answer from the lock's pid.
     if (observed.state !== "replaced" && (own || this.answersFor(observed.probe, lock.pid))) return { state: { management, lifecycle: "running", identityProven: true }, lock };
-    // Unverified or replaced: the owner record alone proves nothing, so nothing is offered.
-    return plain({ management, lifecycle: null, identityProven: false });
+    // Unverified or replaced: the owner record alone proves nothing, so nothing is offered. Only an unverified instance —
+    // the same lock still held by a live pid that neither answered nor refused — leaves the look undecided.
+    const undecided = plain({ management, lifecycle: null, identityProven: false });
+    return observed.state === "unverified" ? { ...undecided, unverified: { token: lock.token } } : undecided;
   }
   /**
    * Stops the Console this Desktop manages and starts one again. The stop is the Quit stop: it signals only a Console

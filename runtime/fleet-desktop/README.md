@@ -64,7 +64,7 @@ macOS 개발 실행은 `pnpm desktop` 또는 `pnpm --filter @dotobokuri/fleet-de
 
 ## Computer Use
 
-The Desktop main process starts the Computer Use helper for each Console it manages (the home Console and, on Windows, each managed WSL Console) and relays the helper's standard input and output to that Console over a lock-token channel; Console speaks the helper protocol but never starts the helper. Desktop chooses the helper arguments and environment, never connects this channel to a remote or unmanaged Console, and ends a Console's helpers when its channel drops, it stops being managed, or Desktop quits.
+The Desktop main process starts the Computer Use helper for each Console it manages (the home Console and, on Windows, each managed WSL Console) and relays the helper's standard input and output to that Console over a lock-token channel; Console speaks the helper protocol but never starts the helper. Desktop chooses the helper arguments and environment, never connects this channel to a remote or unmanaged Console, and ends a Console's helpers when its channel drops, a look sees it stop being managed or none has proved it for longer than a short grace (`docs/console-lifecycle-contract.md`, Hosting follows the last proof), or Desktop quits.
 
 The macOS app ships Fleet's Swift helper inside `Contents/Helpers/Fleet Computer Use.app`. Console checks Accessibility, Screen Recording, and background input through the helper before sending actions. If the self-check fails, observation remains available but app control pauses.
 
