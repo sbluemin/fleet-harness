@@ -15,7 +15,8 @@ import type { IdentityTone } from "../../shared/identity-tones.js";
  *
  * 일반 몽글(1–15)은 사령관에게 Plush Vivid, 지휘관·구성원에게 Fleet Pastel 팔레트를 역할에 따라 자동 적용하고
  * 미니멀 눈으로 그리며, 진급 퀘이커 사령관(토리·보리·도리)은 Fleet Pastel 팔레트 + 제독 모자·견장·날개짓을
- * 하나의 공유 오프스크린 WebGL2 컨텍스트로 렌더링해 각 아바타 캔버스에 복사한다.
+ * 하나의 공유 오프스크린 WebGL2 컨텍스트로 렌더링해 각 아바타 캔버스에 복사한다. 한 프레임에 그릴 모습은 아틀라스에
+ * 모아 그리고(같은 모습은 한 번만) 묶음마다 스냅숏 한 번으로 나눠 붙이며, 그릴 것이 없으면 루프를 재운다.
  * 뷰포트 밖(IntersectionObserver)·숨은 탭·OS 감속 모션·「아바타 차분하게」·비포커스 감속을 모두 존중해
  * 목록에 아바타가 수십 개 서 있어도 GPU 비용을 낮게 유지한다.
  */
@@ -113,6 +114,7 @@ uniform int   uMini;      // 1 = mini tier (<=12px, simple squish without props/
 uniform int   uStatic;    // 1 = frozen resting pose (reduced-motion / calm / static idle)
 uniform int   uLightBg;   // 1 = light theme ambient lift
 uniform vec3  uBaseCol;
+uniform vec2  uFragOffset; // atlas slot -> legacy 320px canvas pixel coords (keeps fur jitter identical)
 
 mat2 rot2(float a) {
   float c = cos(a), s = sin(a);
@@ -1126,7 +1128,7 @@ void main() {
     gNLoc = normalize(gNLoc);
     vec3 L1 = normalize(vec3(-0.62, 0.82, 0.80));
     vec3 L3 = normalize(vec3( 0.48, 0.70,-0.80));
-    float jitter = hash12(gl_FragCoord.xy);
+    float jitter = hash12(gl_FragCoord.xy + uFragOffset);
 
     float span = (hitMat >= 0.0) ? min(0.09, furLen * 1.25) : 0.26;
     float t0 = (hitMat >= 0.0) ? max(tStart, tHit - span) : max(tStart, minPlushT - span * 0.5);
@@ -1215,6 +1217,7 @@ interface Uniforms {
   readonly uStatic: WebGLUniformLocation | null;
   readonly uLightBg: WebGLUniformLocation | null;
   readonly uBaseCol: WebGLUniformLocation | null;
+  readonly uFragOffset: WebGLUniformLocation | null;
 }
 
 interface MountedAvatar {
@@ -1223,17 +1226,85 @@ interface MountedAvatar {
   visible: boolean;
   lastRenderedAt: number;
   staticKey: string | null;
+  ctx: CanvasRenderingContext2D | null | undefined;
 }
 
+type GlSurface = HTMLCanvasElement | OffscreenCanvas;
+
 interface SharedEngine {
-  glCanvas: HTMLCanvasElement;
+  surface: GlSurface;
   gl: WebGL2RenderingContext;
   uniforms: Uniforms;
+  /** OffscreenCanvas 면 한 묶음을 `transferToImageBitmap()` 한 번으로 떠서 모든 아바타 캔버스에 나눠 붙인다. */
+  bitmapSnapshot: boolean;
+  /** 아틀라스가 필요한 크기보다 크게 남아 있기 시작한 시각 — 잠깐의 큰 묶음 뒤에 바로 줄였다 늘리는 재할당을 막는다. */
+  oversizedSince: number | null;
 }
+
+/** 한 번 그린 모습 — 같은 모습(사양+시각+해상도)의 아바타는 이 결과 하나를 함께 복사한다. */
+interface DrawJob {
+  readonly key: string;
+  readonly res: number;
+  readonly params: DrawParams;
+  readonly targets: MountedAvatar[];
+}
+
+interface DrawParams {
+  readonly time: number;
+  readonly tempo: number;
+  readonly phase: number;
+  readonly fuzz: number;
+  readonly shape: number;
+  readonly quaker: number;
+  readonly state: number;
+  readonly activity: number;
+  readonly role: number;
+  readonly mini: number;
+  readonly frozen: number;
+  readonly lightBg: number;
+  readonly color: Rgb;
+}
+
+export interface AtlasSlot {
+  /** 입력 배열에서의 위치. */
+  readonly index: number;
+  /** 아틀라스 좌상단 기준 픽셀 좌표(2D 캔버스 좌표계). */
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface AtlasBatch {
+  readonly width: number;
+  readonly height: number;
+  readonly slots: readonly AtlasSlot[];
+}
+
+/** 개발용 계측 — 누적 횟수다. 두 시점의 차이를 경과 시간으로 나눠 초당 횟수를 낸다. */
+export interface MongleRenderStats {
+  /** rAF 콜백으로 렌더 루프가 깨어난 횟수. */
+  frames: number;
+  /** 잠든 루프를 다음 그릴 시각에 맞춰 타이머가 깨운 횟수(이어서 rAF 한 번을 요청한다). */
+  timerWakes: number;
+  /** 셰이더 호출(drawArrays) 횟수 — 같은 모습은 한 번만 센다. */
+  draws: number;
+  /** 같은 모습을 다시 그리지 않고 공유한 아바타 수. */
+  sharedDraws: number;
+  /** WebGL 아틀라스 스냅숏(묶음) 횟수 — OffscreenCanvas 에서는 transferToImageBitmap 횟수와 같다. */
+  snapshots: number;
+  /** 아바타 2D 캔버스로의 drawImage 횟수. */
+  copies: number;
+}
+
+const ATLAS_MAX_SIZE = 1024;
+const ATLAS_GRANULE = 64;
+const ATLAS_SHRINK_AFTER_MS = 2000;
+/** 간격으로 쉬는 아바타만 남았을 때 타이머로 재우고, 다음 그릴 시각보다 이만큼 일찍 깨워 rAF 박자에 그리게 한다. */
+const WAKE_EARLY_MS = 12;
 
 let engine: SharedEngine | null = null;
 let engineUnavailable = false;
 let rafId: number | null = null;
+let timerId: ReturnType<typeof setTimeout> | null = null;
 let startTime = 0;
 let fuzzSetting = DEFAULT_AVATAR_FUZZ;
 let fuzzPreview: number | null = null;
@@ -1241,6 +1312,23 @@ let documentObserved = false;
 let intersectionObserver: IntersectionObserver | null = null;
 let osReducedMotion = false;
 const mounted = new Map<HTMLCanvasElement, MountedAvatar>();
+
+const renderStats: MongleRenderStats = {
+  frames: 0,
+  timerWakes: 0,
+  draws: 0,
+  sharedDraws: 0,
+  snapshots: 0,
+  copies: 0,
+};
+if (typeof globalThis !== "undefined") {
+  (globalThis as { __fleetMongleRenderStats?: MongleRenderStats }).__fleetMongleRenderStats = renderStats;
+}
+
+/** 계측 값의 복사본. 실측은 `globalThis.__fleetMongleRenderStats` 를 두 번 읽어 차이를 낸다. */
+export function readMongleRenderStats(): MongleRenderStats {
+  return { ...renderStats };
+}
 
 function clampFuzz(value: number): number {
   return Math.max(MIN_AVATAR_FUZZ, Math.min(MAX_AVATAR_FUZZ, value));
@@ -1289,6 +1377,12 @@ function isMotionFrozenFor(spec: Mongle3DSpec): boolean {
   if (spec.staticIdle && spec.state === "idle") return true;
   if (isCalmMotion() && !CALLING_STATES.has(spec.state)) return true;
   return false;
+}
+
+/** 움직이는 아바타를 다시 그리기까지 쉬는 간격(ms). 0 이면 매 rAF 프레임 그린다. */
+function frameIntervalFor(spec: Mongle3DSpec, stepped: boolean): number {
+  if (stepped) return STEPPED_FRAME_INTERVAL_MS;
+  return spec.state === "idle" && spec.size < 36 ? SMALL_IDLE_FRAME_INTERVAL_MS : 0;
 }
 
 function ensureDocumentObservers(): void {
@@ -1348,25 +1442,41 @@ function compileShader(gl: WebGL2RenderingContext, type: number, src: string): W
   return shader;
 }
 
+const GL_ATTRIBUTES = {
+  alpha: true,
+  antialias: false,
+  premultipliedAlpha: false,
+  powerPreference: "low-power",
+} as const;
+
+/**
+ * 공용 WebGL 표면. OffscreenCanvas 를 쓸 수 있으면 묶음마다 비트맵 한 장으로 넘겨받아(복사 없이 버퍼를 넘김)
+ * 아바타 캔버스마다 WebGL 스냅숏을 다시 뜨지 않게 하고, 없으면 예전처럼 DOM 캔버스에서 바로 복사한다.
+ */
+function createSurface(): { surface: GlSurface; gl: WebGL2RenderingContext; bitmapSnapshot: boolean } | null {
+  if (typeof OffscreenCanvas !== "undefined" && typeof OffscreenCanvas.prototype.transferToImageBitmap === "function") {
+    const surface = new OffscreenCanvas(ATLAS_GRANULE, ATLAS_GRANULE);
+    const gl = surface.getContext("webgl2", { ...GL_ATTRIBUTES, preserveDrawingBuffer: false }) as WebGL2RenderingContext | null;
+    if (gl) return { surface, gl, bitmapSnapshot: true };
+  }
+  const surface = document.createElement("canvas");
+  surface.width = ATLAS_GRANULE;
+  surface.height = ATLAS_GRANULE;
+  const gl = surface.getContext("webgl2", { ...GL_ATTRIBUTES, preserveDrawingBuffer: true });
+  if (gl) return { surface, gl, bitmapSnapshot: false };
+  return null;
+}
+
 function initEngine(): SharedEngine | null {
   if (engine) return engine;
   if (engineUnavailable || typeof document === "undefined") return null;
 
-  const glCanvas = document.createElement("canvas");
-  glCanvas.width = MAX_GL_SIZE;
-  glCanvas.height = MAX_GL_SIZE;
-
-  const gl = glCanvas.getContext("webgl2", {
-    alpha: true,
-    antialias: false,
-    premultipliedAlpha: false,
-    preserveDrawingBuffer: true,
-    powerPreference: "low-power",
-  });
-  if (!gl) {
+  const created = createSurface();
+  if (!created) {
     engineUnavailable = true;
     return null;
   }
+  const { surface, gl, bitmapSnapshot } = created;
 
   const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
   const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
@@ -1401,12 +1511,12 @@ function initEngine(): SharedEngine | null {
   gl.enable(gl.SCISSOR_TEST);
   gl.clearColor(0, 0, 0, 0);
 
-  glCanvas.addEventListener("webglcontextlost", (event) => {
+  surface.addEventListener("webglcontextlost", (event: Event) => {
     event.preventDefault();
     engine = null;
     stopLoop();
   });
-  glCanvas.addEventListener("webglcontextrestored", () => {
+  surface.addEventListener("webglcontextrestored", () => {
     engine = null;
     invalidateAllStatic();
   });
@@ -1427,9 +1537,10 @@ function initEngine(): SharedEngine | null {
     uStatic: gl.getUniformLocation(program, "uStatic"),
     uLightBg: gl.getUniformLocation(program, "uLightBg"),
     uBaseCol: gl.getUniformLocation(program, "uBaseCol"),
+    uFragOffset: gl.getUniformLocation(program, "uFragOffset"),
   };
 
-  engine = { glCanvas, gl, uniforms };
+  engine = { surface, gl, uniforms, bitmapSnapshot, oversizedSince: null };
   if (startTime === 0) startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
   return engine;
 }
@@ -1442,55 +1553,177 @@ function resolveCanvasResolution(size: number): number {
   return Math.min(Math.max(target, 144), MAX_GL_SIZE);
 }
 
-function drawEntry(activeEngine: SharedEngine, entry: MountedAvatar, elapsedSec: number, lightBg: boolean, fuzz: number): void {
-  const { gl, glCanvas, uniforms } = activeEngine;
-  const { canvas, spec } = entry;
-  const res = resolveCanvasResolution(spec.size);
+function resolveDrawParams(spec: Mongle3DSpec, frozen: boolean, time: number, lightBg: boolean, fuzz: number): DrawParams {
+  return {
+    time,
+    tempo: spec.tempo,
+    phase: spec.baseId * 1.73,
+    fuzz,
+    shape: spec.quaker ? 10 : SHAPE_CODE[spec.shape],
+    quaker: spec.quaker ? QUAKER_CODE[spec.quaker] : 0,
+    state: STATE_CODE[spec.state],
+    activity: spec.activity ? ACTIVITY_CODE[spec.activity] : 0,
+    role: spec.hideBadge && spec.role === "commodore" ? 2 : ROLE_CODE[spec.role],
+    mini: spec.mini ? 1 : 0,
+    frozen: frozen ? 1 : 0,
+    lightBg: lightBg ? 1 : 0,
+    color: spec.quaker
+      ? QUAKER_PASTEL_TONES[spec.quaker]
+      : spec.role === "commodore"
+        ? PLUSH_VIVID_TONES[spec.tone]
+        : FLEET_PASTEL_TONES[spec.tone],
+  };
+}
 
+/** 셰이더에 넘기는 값 전부와 해상도로 만든 열쇠 — 같으면 픽셀이 같으므로 한 번만 그린다. */
+function drawKey(res: number, p: DrawParams): string {
+  return `${res}|${p.time}|${p.tempo}|${p.phase}|${p.fuzz}|${p.shape}|${p.quaker}|${p.state}|${p.activity}|${p.role}|${p.mini}|${p.frozen}|${p.lightBg}|${p.color.join(",")}`;
+}
+
+/**
+ * 이번 프레임에 그릴 해상도들을 아틀라스 묶음으로 배치한다(큰 것부터 선반 채우기). 한 묶음이 `maxSize` 를 넘으면
+ * 다음 묶음으로 넘긴다. 각 묶음은 WebGL 스냅숏 한 번으로 아바타 캔버스들에 복사된다.
+ */
+export function planAtlasBatches(resolutions: readonly number[], maxSize: number = ATLAS_MAX_SIZE): AtlasBatch[] {
+  const order = resolutions.map((_, index) => index).sort((a, b) => (resolutions[b] ?? 0) - (resolutions[a] ?? 0) || a - b);
+  const batches: { width: number; height: number; slots: AtlasSlot[] }[] = [];
+  let current: { width: number; height: number; slots: AtlasSlot[] } | null = null;
+  let x = 0;
+  let y = 0;
+  let rowHeight = 0;
+  for (const index of order) {
+    const res = Math.min(resolutions[index] ?? 0, maxSize);
+    if (current && x + res > maxSize) {
+      y += rowHeight;
+      x = 0;
+      rowHeight = 0;
+    }
+    if (!current || y + res > maxSize) {
+      current = { width: 0, height: 0, slots: [] };
+      batches.push(current);
+      x = 0;
+      y = 0;
+      rowHeight = 0;
+    }
+    current.slots.push({ index, x, y });
+    x += res;
+    rowHeight = Math.max(rowHeight, res);
+    current.width = Math.max(current.width, x);
+    current.height = Math.max(current.height, y + rowHeight);
+  }
+  return batches;
+}
+
+function ceilToGranule(value: number): number {
+  return Math.min(ATLAS_MAX_SIZE, Math.max(ATLAS_GRANULE, Math.ceil(value / ATLAS_GRANULE) * ATLAS_GRANULE));
+}
+
+/** 아틀라스 표면 크기를 맞춘다. 키우는 건 바로, 줄이는 건 넉넉한 상태가 잠시 이어진 뒤에만 한다. */
+function fitSurface(activeEngine: SharedEngine, width: number, height: number, now: number): void {
+  const { surface } = activeEngine;
+  const needW = ceilToGranule(width);
+  const needH = ceilToGranule(height);
+  if (surface.width < needW || surface.height < needH) {
+    surface.width = Math.max(surface.width, needW);
+    surface.height = Math.max(surface.height, needH);
+    activeEngine.oversizedSince = null;
+    return;
+  }
+  if (surface.width * surface.height > 4 * needW * needH) {
+    if (activeEngine.oversizedSince === null) {
+      activeEngine.oversizedSince = now;
+    } else if (now - activeEngine.oversizedSince >= ATLAS_SHRINK_AFTER_MS) {
+      surface.width = needW;
+      surface.height = needH;
+      activeEngine.oversizedSince = null;
+    }
+    return;
+  }
+  activeEngine.oversizedSince = null;
+}
+
+function applyUniforms(gl: WebGL2RenderingContext, uniforms: Uniforms, p: DrawParams): void {
+  gl.uniform1f(uniforms.uTime, p.time);
+  gl.uniform1f(uniforms.uTempo, p.tempo);
+  gl.uniform1f(uniforms.uPhase, p.phase);
+  gl.uniform1f(uniforms.uFuzz, p.fuzz);
+  gl.uniform1f(uniforms.uYaw, -0.24);
+  gl.uniform1f(uniforms.uPitch, 0.06);
+  gl.uniform1i(uniforms.uShape, p.shape);
+  gl.uniform1i(uniforms.uQuaker, p.quaker);
+  gl.uniform1i(uniforms.uState, p.state);
+  gl.uniform1i(uniforms.uActivity, p.activity);
+  gl.uniform1i(uniforms.uRole, p.role);
+  gl.uniform1i(uniforms.uMini, p.mini);
+  gl.uniform1i(uniforms.uStatic, p.frozen);
+  gl.uniform1i(uniforms.uLightBg, p.lightBg);
+  gl.uniform3f(uniforms.uBaseCol, p.color[0], p.color[1], p.color[2]);
+}
+
+function copyToTarget(entry: MountedAvatar, source: CanvasImageSource, x: number, y: number, res: number): void {
+  const { canvas } = entry;
   if (canvas.width !== res || canvas.height !== res) {
     canvas.width = res;
     canvas.height = res;
   }
-
-  const vpY = MAX_GL_SIZE - res;
-  gl.viewport(0, vpY, res, res);
-  gl.scissor(0, vpY, res, res);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-
-  const color: Rgb = spec.quaker
-    ? QUAKER_PASTEL_TONES[spec.quaker]
-    : spec.role === "commodore"
-      ? PLUSH_VIVID_TONES[spec.tone]
-      : FLEET_PASTEL_TONES[spec.tone];
-  const frozen = isMotionFrozenFor(spec);
-  const effectiveRole = spec.hideBadge && spec.role === "commodore" ? 2 : ROLE_CODE[spec.role];
-
-  gl.uniform1f(uniforms.uTime, elapsedSec);
-  gl.uniform1f(uniforms.uTempo, spec.tempo);
-  gl.uniform1f(uniforms.uPhase, spec.baseId * 1.73);
-  gl.uniform1f(uniforms.uFuzz, fuzz);
-  gl.uniform1f(uniforms.uYaw, -0.24);
-  gl.uniform1f(uniforms.uPitch, 0.06);
-  gl.uniform1i(uniforms.uShape, spec.quaker ? 10 : SHAPE_CODE[spec.shape]);
-  gl.uniform1i(uniforms.uQuaker, spec.quaker ? QUAKER_CODE[spec.quaker] : 0);
-  gl.uniform1i(uniforms.uState, STATE_CODE[spec.state]);
-  gl.uniform1i(uniforms.uActivity, spec.activity ? ACTIVITY_CODE[spec.activity] : 0);
-  gl.uniform1i(uniforms.uRole, effectiveRole);
-  gl.uniform1i(uniforms.uMini, spec.mini ? 1 : 0);
-  gl.uniform1i(uniforms.uStatic, frozen ? 1 : 0);
-  gl.uniform1i(uniforms.uLightBg, lightBg ? 1 : 0);
-  gl.uniform3f(uniforms.uBaseCol, color[0], color[1], color[2]);
-
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-  const ctx = canvas.getContext("2d");
+  if (entry.ctx === undefined) entry.ctx = canvas.getContext("2d");
+  const ctx = entry.ctx;
   if (!ctx) return;
   ctx.clearRect(0, 0, res, res);
-  ctx.drawImage(glCanvas, 0, 0, res, res, 0, 0, res, res);
+  ctx.drawImage(source, x, y, res, res, 0, 0, res, res);
+  renderStats.copies += 1;
+}
+
+/** 이번 프레임의 모습들을 아틀라스에 모아 그린 뒤, 묶음마다 스냅숏 한 번으로 아바타 캔버스에 나눠 붙인다. */
+function renderJobs(activeEngine: SharedEngine, jobs: readonly DrawJob[], now: number): void {
+  const { gl, uniforms } = activeEngine;
+  for (const batch of planAtlasBatches(jobs.map((job) => job.res))) {
+    fitSurface(activeEngine, batch.width, batch.height, now);
+    const surfaceHeight = activeEngine.surface.height;
+    for (const slot of batch.slots) {
+      const job = jobs[slot.index];
+      if (!job) continue;
+      const vpY = surfaceHeight - slot.y - job.res;
+      gl.viewport(slot.x, vpY, job.res, job.res);
+      gl.scissor(slot.x, vpY, job.res, job.res);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      applyUniforms(gl, uniforms, job.params);
+      // 예전 단일 캔버스(좌하단 원점, 320px)에서와 똑같은 gl_FragCoord 로 털 지터를 계산해 픽셀을 그대로 둔다.
+      gl.uniform2f(uniforms.uFragOffset, -slot.x, MAX_GL_SIZE - job.res - vpY);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      renderStats.draws += 1;
+      renderStats.sharedDraws += job.targets.length - 1;
+    }
+
+    renderStats.snapshots += 1;
+    if (activeEngine.bitmapSnapshot) {
+      const bitmap = (activeEngine.surface as OffscreenCanvas).transferToImageBitmap();
+      try {
+        copyBatch(batch, jobs, bitmap);
+      } finally {
+        bitmap.close();
+      }
+    } else {
+      copyBatch(batch, jobs, activeEngine.surface as HTMLCanvasElement);
+    }
+  }
+}
+
+function copyBatch(batch: AtlasBatch, jobs: readonly DrawJob[], source: CanvasImageSource): void {
+  for (const slot of batch.slots) {
+    const job = jobs[slot.index];
+    if (!job) continue;
+    for (const target of job.targets) copyToTarget(target, source, slot.x, slot.y, job.res);
+  }
 }
 
 function staticSignature(spec: Mongle3DSpec, lightBg: boolean, fuzz: number): string {
   return `${spec.baseId}:${spec.shape}:${spec.tone}:${spec.quaker ?? ""}:${spec.role}:${spec.state}:${spec.activity ?? ""}:${spec.size}:${spec.mini ? 1 : 0}:${spec.hideBadge ? 1 : 0}:${lightBg ? 1 : 0}:${fuzz.toFixed(2)}`;
+}
+
+function clearWakeTimer(): void {
+  if (timerId !== null) clearTimeout(timerId);
+  timerId = null;
 }
 
 function stopLoop(): void {
@@ -1498,10 +1731,34 @@ function stopLoop(): void {
     cancelAnimationFrame(rafId);
   }
   rafId = null;
+  clearWakeTimer();
+}
+
+function requestFrame(): void {
+  if (rafId !== null) return;
+  if (typeof requestAnimationFrame === "function") {
+    rafId = requestAnimationFrame(tick);
+  }
+}
+
+/** 다음 그릴 때까지 남은 시간만큼 루프를 재운다. Infinity 면 깨울 일이 생길 때(scheduleLoop)까지 잔다. */
+function sleepFor(delayMs: number): void {
+  if (!Number.isFinite(delayMs)) return;
+  if (delayMs <= WAKE_EARLY_MS) {
+    requestFrame();
+    return;
+  }
+  clearWakeTimer();
+  timerId = setTimeout(() => {
+    timerId = null;
+    renderStats.timerWakes += 1;
+    requestFrame();
+  }, delayMs - WAKE_EARLY_MS);
 }
 
 function tick(now: number): void {
   rafId = null;
+  renderStats.frames += 1;
   if (typeof document !== "undefined" && document.hidden) return;
   if (mounted.size === 0) return;
 
@@ -1513,7 +1770,17 @@ function tick(now: number): void {
   const fuzz = currentAvatarFuzz();
   const stepped = isSteppedMotion();
 
-  let needsNextFrame = false;
+  const jobs = new Map<string, DrawJob>();
+  const enqueue = (entry: MountedAvatar, frozen: boolean, time: number) => {
+    const res = resolveCanvasResolution(entry.spec.size);
+    const params = resolveDrawParams(entry.spec, frozen, time, lightBg, fuzz);
+    const key = drawKey(res, params);
+    const job = jobs.get(key);
+    if (job) job.targets.push(entry);
+    else jobs.set(key, { key, res, params, targets: [entry] });
+  };
+
+  let nextDueMs = Number.POSITIVE_INFINITY;
 
   for (const entry of mounted.values()) {
     if (!entry.visible) continue;
@@ -1521,35 +1788,34 @@ function tick(now: number): void {
     if (frozen) {
       const key = staticSignature(entry.spec, lightBg, fuzz);
       if (entry.staticKey !== key) {
-        drawEntry(activeEngine, entry, 0, lightBg, fuzz);
+        enqueue(entry, true, 0);
         entry.staticKey = key;
         entry.lastRenderedAt = now;
       }
       continue;
     }
 
-    needsNextFrame = true;
-    const interval = stepped
-      ? STEPPED_FRAME_INTERVAL_MS
-      : (entry.spec.state === "idle" && entry.spec.size < 36 ? SMALL_IDLE_FRAME_INTERVAL_MS : 0);
-
-    if (interval > 0 && now - entry.lastRenderedAt < interval) continue;
-    drawEntry(activeEngine, entry, elapsedSec, lightBg, fuzz);
+    const interval = frameIntervalFor(entry.spec, stepped);
+    const sinceLast = now - entry.lastRenderedAt;
+    if (interval > 0 && sinceLast < interval) {
+      nextDueMs = Math.min(nextDueMs, interval - sinceLast);
+      continue;
+    }
+    enqueue(entry, false, elapsedSec);
     entry.lastRenderedAt = now;
     entry.staticKey = null;
+    nextDueMs = Math.min(nextDueMs, interval);
   }
 
-  if (needsNextFrame && typeof requestAnimationFrame === "function") {
-    rafId = requestAnimationFrame(tick);
-  }
+  if (jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
+  sleepFor(nextDueMs);
 }
 
 function scheduleLoop(): void {
   if (typeof document !== "undefined" && document.hidden) return;
   if (mounted.size === 0 || rafId !== null) return;
-  if (typeof requestAnimationFrame === "function") {
-    rafId = requestAnimationFrame(tick);
-  }
+  clearWakeTimer();
+  requestFrame();
 }
 
 /** 캔버스를 공용 3D 플러시 렌더러에 등록하거나 사양을 갱신한다. */
@@ -1561,6 +1827,7 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     visible: true,
     lastRenderedAt: 0,
     staticKey: null,
+    ctx: undefined,
   };
   mounted.set(canvas, entry);
   intersectionObserver?.observe(canvas);
