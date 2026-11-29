@@ -324,12 +324,27 @@
   stroke-dasharray: 3 4;
 }
 
+/* 패킷은 SVG 밖의 HTML 점이다. 보드 원점(0,0)에 두고 transform 키프레임으로 와이어 경로를
+   따라간다(commander-flow-packet.tsx) — 합성 스레드가 움직여 메인 스레드 프레임을 부르지 않는다.
+   크기·색은 예전 SVG 원(r 3.2, await r 2.8)과 같다. SVG 뒤·노드 앞이라 겹침 순서도 같다. */
 .commander-flow-packet {
-  fill: var(--positive);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 6.4px;
+  height: 6.4px;
+  margin: -3.2px 0 0 -3.2px;
+  border-radius: 50%;
+  background: var(--positive);
+  pointer-events: none;
+  forced-color-adjust: none;
 }
 
 .commander-flow-packet.is-await {
-  fill: var(--aurora);
+  width: 5.6px;
+  height: 5.6px;
+  margin: -2.8px 0 0 -2.8px;
+  background: var(--aurora);
 }
 
 /* ── n8n 노드 카드 (균일 1px 전체 둘레, 왼쪽 띠 없음) ──────────────────── */
