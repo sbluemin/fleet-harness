@@ -328,8 +328,9 @@ describe("WSL console manager", () => {
     let launches = 0;
     let updating = false;
     const commands: string[] = [];
+    // The distribution's environment may carry Node options of its own; the unpacking Node must not inherit them.
     const run = (command: string, input: Buffer | string) => {
-      const ran = spawnSync("/bin/sh", ["-c", command], { input, encoding: "utf8", env: { PATH: `${root}/tools:${process.env.PATH}` } });
+      const ran = spawnSync("/bin/sh", ["-c", command], { input, encoding: "utf8", env: { PATH: `${root}/tools:${process.env.PATH}`, NODE_OPTIONS: "--require=/fleet-missing-preload.cjs" } });
       return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
     };
     const host: WslHost = {
@@ -375,8 +376,8 @@ describe("WSL console manager", () => {
       await expect(manager.update("one")).resolves.toBeTypeOf("string");
       placed("22.1.0");
       expect(commands.filter((command) => command.includes(".fleet-untar.cjs ")).map((command) => command.replace(/\.runtime-staging-[0-9a-f-]+/gu, "<stage>"))).toEqual([
-        `${runtime}/node.staging/bin/node ${runtime}/node.staging/.fleet-untar.cjs ${runtime}/node.staging && rm -f ${runtime}/node.staging/.fleet-untar.cjs`,
-        `${runtime}/<stage>/node/bin/node ${runtime}/<stage>/node/.fleet-untar.cjs ${runtime}/<stage>/node && rm -f ${runtime}/<stage>/node/.fleet-untar.cjs`,
+        `env -i ${runtime}/node.staging/bin/node ${runtime}/node.staging/.fleet-untar.cjs ${runtime}/node.staging && rm -f ${runtime}/node.staging/.fleet-untar.cjs`,
+        `env -i ${runtime}/<stage>/node/bin/node ${runtime}/<stage>/node/.fleet-untar.cjs ${runtime}/<stage>/node && rm -f ${runtime}/<stage>/node/.fleet-untar.cjs`,
       ]);
       expect(commands.filter((command) => /\btar\s+-/u.test(command))).toEqual([]);
     } finally {

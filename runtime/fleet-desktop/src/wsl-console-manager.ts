@@ -700,7 +700,8 @@ ${WSL_NODE_UNTAR_SOURCE}FLEET_UNTAR
     if (prepared.code !== 0) return prepared;
     const binary = await host.pipe(record.distro, record.user, { archive, member: `${top}/bin/node` }, `cat > ${directory}/bin/node && chmod 755 ${directory}/bin/node`, TRANSFER_TIMEOUT_MS);
     if (binary.code !== 0) return binary;
-    return host.pipe(record.distro, record.user, { archive, exclude: `${top}/bin/node` }, `${directory}/bin/node ${untar} ${directory} && rm -f ${untar}`, TRANSFER_TIMEOUT_MS);
+    // Like every installer command, the unpacking Node inherits nothing (NODE_OPTIONS and the like) from the distribution.
+    return host.pipe(record.distro, record.user, { archive, exclude: `${top}/bin/node` }, `env -i ${directory}/bin/node ${untar} ${directory} && rm -f ${untar}`, TRANSFER_TIMEOUT_MS);
   }
 
   /** Installs what is missing of the managed runtime. Files are downloaded and verified on Windows, then handed in. */
