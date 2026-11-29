@@ -37,14 +37,38 @@ internal class TargetStore(context: Context) {
 
   fun find(origin: String): PersistedTarget? = state().targets.firstOrNull { it.origin == origin }
 
-  /** Commit synchronously so visible target, local origin, and durable metadata cannot diverge. */
+  /**
+   * Commit synchronously so visible target, local origin, and durable metadata cannot diverge. A name the person
+   * chose survives: re-adding the same address refreshes fingerprint and loopback but keeps that name.
+   */
   fun upsert(target: PersistedTarget): Boolean = synchronized(preferences) {
     if (!isValid(target)) return false
     val current = state()
     val index = current.targets.indexOfFirst { it.origin == target.origin }
     val next = current.targets.toMutableList()
-    if (index >= 0) next[index] = target.copy(id = next[index].id) else next.add(target)
+    if (index >= 0) {
+      val existing = next[index]
+      next[index] = target.copy(
+        id = existing.id,
+        label = if (existing.renamed) existing.label else target.label,
+        renamed = existing.renamed,
+      )
+    } else {
+      next.add(target)
+    }
     write(State(target.origin, next))
+  }
+
+  /** The person's own name: trimmed, never blank, at most 48 UTF-16 units. Returns the renamed target. */
+  fun rename(origin: String, label: String): PersistedTarget? = synchronized(preferences) {
+    val name = cleanLabel(label) ?: return null
+    val current = state()
+    val index = current.targets.indexOfFirst { it.origin == origin }
+    if (index < 0) return null
+    val next = current.targets.toMutableList()
+    val renamed = next[index].copy(label = name, renamed = true)
+    next[index] = renamed
+    if (write(State(current.active, next))) renamed else null
   }
 
   fun remove(origin: String): Boolean = synchronized(preferences) {
@@ -110,6 +134,7 @@ internal class TargetStore(context: Context) {
     fingerprint = value.getString("fingerprint"),
     loopback = LoopbackIdentity(value.getString("localHost"), value.getInt("localPort")),
     id = (value.opt("id") as? String)?.takeIf(MobileConsoles::validId) ?: java.util.UUID.randomUUID().toString(),
+    renamed = value.optBoolean("renamed", false),
   )
 
   private fun write(state: State): Boolean {
@@ -124,7 +149,8 @@ internal class TargetStore(context: Context) {
           .put("fingerprint", target.fingerprint)
           .put("localHost", target.loopback.host)
           .put("localPort", target.loopback.port)
-          .put("id", target.id),
+          .put("id", target.id)
+          .apply { if (target.renamed) put("renamed", true) },
       )
     }
     val value = JSONObject().put("targets", targets)
@@ -161,6 +187,9 @@ internal class TargetStore(context: Context) {
   companion object {
     private const val KEY = "targets-v3"
     private const val LEGACY_KEY = "target-v2"
+
+    /** A storable name after trimming, or null when it is blank or longer than 48 UTF-16 units. */
+    internal fun cleanLabel(label: String): String? = AccessLink.cleanLabel(label).takeIf { it.isNotEmpty() && it.length <= 48 }
 
     internal fun selectIdentity(
       candidate: AccessTarget,

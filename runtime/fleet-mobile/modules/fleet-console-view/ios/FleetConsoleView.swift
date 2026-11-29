@@ -20,7 +20,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
 
   private final class StagedLoad {
     let attemptId: Int64
-    let target: PersistedTarget
+    /// 이름 변경만 이 값을 바꾼다 — origin·지문·루프백은 시도 내내 그대로다.
+    var target: PersistedTarget
     let gateway: LoopbackGateway
     let cookieSnapshot: FleetCookieSnapshot
     let view: WKWebView
@@ -282,6 +283,20 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       self.cookies.clear(removed.origin)
       _ = removed
       self.republishConsoles()
+    }
+  }
+
+  /// 사람이 정한 이름으로 바꾼다. 연결·스테이징 중인 대상이면 화면의 이름과 페이지에 알린 이름도 함께 바꾼다.
+  /// 저장소와 화면 상태를 다른 명령처럼 메인 스레드에서 함께 바꾸고, 끝나면 결과를 알린다.
+  public func renameTarget(_ origin: String, _ label: String, done: @escaping (Bool) -> Void) {
+    main {
+      guard let renamed = self.targetStore.rename(origin, to: label) else { done(false); return }
+      if self.activeTarget?.origin == origin { self.activeTarget = self.activeTarget?.relabeled(renamed.label) }
+      if let load = self.activeLoad, load.target.origin == origin { load.target = load.target.relabeled(renamed.label) }
+      if let staged = self.staging, staged.target.origin == origin { staged.target = staged.target.relabeled(renamed.label) }
+      self.republishAppearance()
+      self.republishConsoles()
+      done(true)
     }
   }
 
@@ -802,6 +817,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     attemptInFlight = false
     FleetLog.stage("commit")
     guard targetStore.upsert(staged.target) else { failStaged(staged, "remote_target_persist_failed"); return }
+    // 사람이 바꾼 이름은 upsert가 지킨다. 화면과 페이지에도 저장된 이름이 가게 한다.
+    if let stored = targetStore.find(staged.target.origin), stored.label != staged.target.label { staged.target = staged.target.relabeled(stored.label) }
     let previousView = activeView
     let previousGateway = activeGateway
     activeTarget = staged.target

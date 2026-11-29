@@ -29,6 +29,8 @@ internal data class PersistedTarget(
   val fingerprint: String,
   val loopback: LoopbackIdentity,
   val id: String = java.util.UUID.randomUUID().toString(),
+  /** The person renamed this console on this device; re-adding the same address keeps that name. */
+  val renamed: Boolean = false,
 ) {
   val consoleUrl: String get() = "$origin/console/"
   val joinUrl: String get() = "$origin/api/v1/join"
@@ -86,11 +88,13 @@ internal object AccessLink {
 
   fun normalizeFingerprint(value: String): String = value.replace(Regex("[^0-9a-fA-F]"), "").uppercase()
 
-  private fun sanitizeLabel(value: String): String = value
+  /** Link names and names the person types get the same cleanup; the length cap is the caller's. */
+  fun cleanLabel(value: String): String = value
     .replace(hiddenLabelChars, "")
     .replace(labelWhitespace, " ")
     .trim()
-    .take(48)
+
+  private fun sanitizeLabel(value: String): String = cleanLabel(value).take(48)
 
   private fun parseEndpoint(value: String): Endpoint {
     val uri = try { URI(value) } catch (_: Exception) { invalid() }

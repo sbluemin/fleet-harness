@@ -337,6 +337,19 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     }
   }
 
+  /** Rename on the main thread like every other command, then tell the open page and answer the shell. */
+  fun renameTarget(origin: String, label: String, promise: Promise) {
+    main.post {
+      val renamed = targetStore.rename(origin, label) ?: run {
+        promise.resolve(false)
+        return@post
+      }
+      activeTarget?.takeIf { it.origin == origin }?.let { activeTarget = it.copy(label = renamed.label, renamed = true) }
+      republishAppearance(announceConsoles = true)
+      promise.resolve(true)
+    }
+  }
+
   fun listTargets(): List<Map<String, Any>> {
     val activeOrigin = activeTarget?.origin
     return targetStore.list().map { target ->
@@ -949,7 +962,9 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     seamless.finish(staged.attemptId)
     obsoleteRoster(staged.target)
     rosters.remove(staged.target.id)
-    activeTarget = staged.target
+    // A name the person chose survives the upsert; the shell and the page get that stored name.
+    val stored = targetStore.find(staged.target.origin)
+    activeTarget = if (stored != null && stored.label != staged.target.label) staged.target.copy(label = stored.label, renamed = stored.renamed) else staged.target
     activeGateway = staged.gateway
     activeView = staged.view
     activeAppearanceChannelReady = staged.appearanceChannelReady
@@ -968,7 +983,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     if (previousGateway !== staged.gateway) previousGateway?.close()
     val recovered = lostPageOrigin == staged.target.origin
     lostPageOrigin = null
-    emit("connected", label = staged.target.label, origin = staged.target.origin, recovered = recovered)
+    emit("connected", label = activeTarget?.label ?: staged.target.label, origin = staged.target.origin, recovered = recovered)
     requestRosters()
   }
 

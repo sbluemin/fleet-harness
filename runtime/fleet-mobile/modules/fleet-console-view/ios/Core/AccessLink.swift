@@ -66,6 +66,12 @@ public enum AccessLink {
 
   // MARK: - Label sanitization
 
+  /// 링크 이름과 사람이 정한 이름이 같은 정리를 거친다: 숨은 문자 제거, 공백 축약, trim. 길이 캡은 호출자 몫.
+  static func cleanLabel(_ value: String) -> String {
+    let stripped = String(value.unicodeScalars.filter { !isHiddenLabelChar($0) })
+    return collapseWhitespace(stripped).trimmingCharacters(in: .whitespaces)
+  }
+
   private static func sanitizeLabel(_ value: String) -> String {
     // hiddenLabelChars = [\0-\x1f\x7f-​-‏  ‪-‮⁦-⁩]
     let stripped = String(value.unicodeScalars.filter { !isHiddenLabelChar($0) })

@@ -42,6 +42,10 @@ class FleetMobileModule : Module() {
         view.removeTarget(origin)
       }
 
+      AsyncFunction("renameTarget") { view: FleetConsoleView, origin: String, label: String, promise: Promise ->
+        view.renameTarget(origin, label, promise)
+      }
+
       AsyncFunction("listTargets") { view: FleetConsoleView ->
         view.listTargets()
       }
