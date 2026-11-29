@@ -27,7 +27,7 @@ import { createLaunchController, type RuntimeEntryState } from "./launch-control
 import { createDesktopNotifier } from "./desktop-notices.js";
 import { createHostPickerView } from "./host-picker-view.js";
 import { createConsoleSectionController } from "./console-section-controller.js";
-import { isWslConnectionKey, WslConsoleManager } from "./wsl-console-manager.js";
+import { isWslConnectionKey, WslConsoleManager, wslConsoleDetail } from "./wsl-console-manager.js";
 import { createWslHost } from "./wsl-host.js";
 import { CONSOLE_SIDEBAR_CAPABILITY, CONSOLE_DIRECTORY_CAPABILITY, CONSOLE_ROSTER_CAPABILITY, CONSOLE_ROSTER_SEAMLESS_CAPABILITY, CONSOLE_UNIFIED_SIDEBAR_CAPABILITY, CONSOLE_WSL_CAPABILITY } from "@fleet-console/protocol/desktop/console-section";
 import { findAccessLinkArgument, FLEET_PROTOCOL, isConsoleOrigin, isFleetProtocolLink, isRemoteConsoleOrigin } from "./console-links.js";
@@ -1123,7 +1123,7 @@ async function boot(): Promise<void> {
         list: async () => (await wslConsoles.list()).map((view) => ({
           key: view.key, label: view.distro, origin: view.origin, version: view.version, path: "wsl" as const,
           state: { management: view.management, lifecycle: view.lifecycle, identityProven: view.identityProven },
-          detail: { ...(view.installing ? { installing: true as const } : {}), ...(view.failure ? { failure: view.failure } : {}), ...(view.takeover ? { takeover: true as const } : {}), ...(view.update ? { update: view.update } : {}), ...(view.updating ? { updating: true as const } : {}) },
+          detail: wslConsoleDetail(view),
         })),
         run: (key, action) => action === "start" ? wslConsoles.start(key) : action === "restart" ? wslConsoles.restart(key) : wslConsoles.stop(key).then(() => null),
         takeOver: (key) => wslConsoles.takeOver(key),

@@ -6,7 +6,7 @@ import path from "node:path";
 import { DESKTOP_RESOURCE_ROOT_MARKER, isDesktopResourceRootMarkerValid } from "@fleet-console/protocol/desktop";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { WslConsoleManager } from "../src/wsl-console-manager.js";
+import { WslConsoleManager, wslConsoleDetail } from "../src/wsl-console-manager.js";
 import { createWslHost, type WslDistro, type WslHost } from "../src/wsl-host.js";
 import { tarStream, type TarEntry } from "./tar-stream.js";
 
@@ -136,6 +136,21 @@ describe("WSL console manager", () => {
       expect(await manager.managedBrowserLookup()).toEqual(undecided);
       liveness = "throws";
       expect(await manager.managedBrowserLookup()).toEqual(undecided);
+      // Starting then starts nothing beside it (I1), and says it could not tell rather than that another owner holds the slot.
+      const launches = () => vi.mocked(host.sh).mock.calls.filter(([, , script]) => !script.includes("/proc/"));
+      await expect(manager.start("one")).rejects.toThrow("wsl_console_unverified");
+      const [refused] = await manager.list();
+      expect(refused).toMatchObject({ failure: "unverified" });
+      // On the wire it stays the failure a page from before it knows, with the additive flag a current page reads.
+      expect(wslConsoleDetail(refused!)).toEqual({ failure: "other-owner", unverified: true });
+      liveness = "fails";
+      await expect(manager.start("one")).rejects.toThrow("wsl_console_unverified");
+      health = "silent";
+      liveness = "alive";
+      await expect(manager.start("one")).rejects.toThrow("wsl_console_unverified");
+      expect(launches()).toEqual([]);
+      expect(host.pipe).not.toHaveBeenCalled();
+      health = "refused";
       // A lock that cannot be read names no token.
       fs.rmSync(lockFile);
       fs.mkdirSync(lockFile);
@@ -155,6 +170,13 @@ describe("WSL console manager", () => {
       health = "silent";
       liveness = "alive";
       expect(await manager.managedBrowserLookup()).toEqual([]);
+      // Another Desktop's Console seen alive but closing its listener is a judgment: that owner holds the slot.
+      health = "refused";
+      await expect(manager.start("one")).rejects.toThrow("wsl_console_other_owner");
+      const [held] = await manager.list();
+      expect(held).toMatchObject({ failure: "other-owner" });
+      expect(wslConsoleDetail(held!)).toEqual({ failure: "other-owner" });
+      expect(launches()).toEqual([]);
       publish();
       list = "stopped";
       expect(await manager.managedBrowserLookup()).toEqual([]);

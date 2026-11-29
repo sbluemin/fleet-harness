@@ -48,6 +48,12 @@ export interface ConsoleSectionEntry {
 export interface ConsoleManagedDetail {
   readonly installing?: true;
   readonly failure?: ConsoleManagedFailure;
+  /**
+   * With `failure: "other-owner"`: the start was refused because this Desktop could not tell whether a Console holds the
+   * slot, not because it saw one, so another try may succeed. Additive: a page from before it reads the failure alone, as
+   * it always has, and a shell from before it never sends it.
+   */
+  readonly unverified?: true;
   readonly takeover?: true;
   readonly removable?: true;
   /** Installed and target runtime versions, only while this Desktop proves ownership. */
@@ -346,7 +352,7 @@ export function isConsoleSectionState(value: unknown): value is ConsoleSectionSt
     && (entry.path === undefined || oneOf(CONSOLE_ACCESS_PATHS, entry.path))
     && (entry.lifecycle === undefined || entry.lifecycle === null || oneOf(CONSOLE_MANAGED_LIFECYCLES, entry.lifecycle))
     && (entry.actions === undefined || (Array.isArray(entry.actions) && entry.actions.length <= CONSOLE_LIFECYCLE_ACTIONS.length && entry.actions.every(isConsoleLifecycleAction)))
-    && (entry.managed === undefined || (object(entry.managed) && flag(entry.managed.installing) && flag(entry.managed.takeover) && flag(entry.managed.removable) && flag(entry.managed.updating)
+    && (entry.managed === undefined || (object(entry.managed) && flag(entry.managed.installing) && flag(entry.managed.takeover) && flag(entry.managed.removable) && flag(entry.managed.updating) && flag(entry.managed.unverified)
       && (entry.managed.update === undefined || (object(entry.managed.update) && [entry.managed.update.node, entry.managed.update.console].every((part: unknown) => object(part) && clean(part.installed, 64) && clean(part.target, 64))))
       && (entry.managed.failure === undefined || oneOf(CONSOLE_MANAGED_FAILURES, entry.managed.failure)))));
 }

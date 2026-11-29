@@ -6,7 +6,7 @@ import { createConsoleHealthClient, observeConsoleLockFile, requestConsoleStop, 
 import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV, DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, resolveCanonicalStableConsolePaths } from "@fleet-console/protocol/desktop";
 import { classifyConsoleManagement, type ConsoleManagedLifecycle, type ConsoleManagementRelation } from "@fleet-console/protocol/lifecycle/management";
 
-import type { ConsoleRuntimeUpdate } from "@fleet-console/protocol/desktop/console-section";
+import type { ConsoleManagedDetail, ConsoleRuntimeUpdate } from "@fleet-console/protocol/desktop/console-section";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
 import type { ManagedLookupEntry } from "./managed-connections.js";
 import { isNewerConsoleVersion } from "./runtime/release-check.js";
@@ -32,7 +32,8 @@ export interface WslConsoleRecord {
   readonly arch: "x64" | "arm64";
 }
 
-export type WslConsoleFailure = "build-tools" | "download" | "install" | "start" | "other-owner" | "stop";
+/** `unverified`: a start was refused because this look could not tell whether a Console holds the slot; another try may judge it. */
+export type WslConsoleFailure = "build-tools" | "download" | "install" | "start" | "other-owner" | "unverified" | "stop";
 
 export interface WslConsoleView {
   readonly key: string;
@@ -280,8 +281,9 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     return this.exclusive(record, "starting", async () => {
       const before = await this.observe(record);
       if (before.management === "this-desktop" && before.lifecycle === "running" && before.origin) return before.origin;
-      // Another owner's Console holds the slot. It is neither stopped nor started beside.
-      if (before.lifecycle !== "stopped") throw this.fail(record, "other-owner");
+      // Another owner's Console holds the slot, or this look could not tell whether one does. Either way it is neither
+      // stopped nor started beside; only the reason differs, since a look that judged nothing may judge on the next try.
+      if (before.lifecycle !== "stopped") throw this.fail(record, before.unverified ? "unverified" : "other-owner");
       await this.ensureRuntime(record);
       return this.launch(record);
     });
@@ -820,6 +822,20 @@ function unknown(): Observed {
 /** A look that failed before it judged anything. */
 function unread(): Observed {
   return { ...unknown(), unverified: true };
+}
+
+/**
+ * What the Console section shows about a WSL Console. A start refused because the look could not judge travels as the
+ * `other-owner` failure it always was plus the additive `unverified`, so a page from before it still reads a failure it knows.
+ */
+export function wslConsoleDetail(view: WslConsoleView): ConsoleManagedDetail {
+  return {
+    ...(view.installing ? { installing: true as const } : {}),
+    ...(view.failure === "unverified" ? { failure: "other-owner" as const, unverified: true as const } : view.failure ? { failure: view.failure } : {}),
+    ...(view.takeover ? { takeover: true as const } : {}),
+    ...(view.update ? { update: view.update } : {}),
+    ...(view.updating ? { updating: true as const } : {}),
+  };
 }
 
 /** The managed-connection key of a registered WSL Console. */
