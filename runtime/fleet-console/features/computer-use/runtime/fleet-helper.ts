@@ -57,6 +57,8 @@ export interface ComputerUseHelperHost {
   spawn: SpawnHelper;
 }
 
+const WINDOWS_AUMID = /^[A-Za-z0-9][A-Za-z0-9._-]*_[a-z0-9]{13}![A-Za-z0-9._-]+$/;
+
 /** hello가 이 Console이 말하는 중계·헬퍼 판과 맞고 헬퍼가 있다고 했는가. */
 function helperReady(hello: DesktopComputerUseHello | null): boolean {
   return hello !== null && hello.relayVersion === DESKTOP_COMPUTER_USE_RELAY_VERSION && hello.helper.available
@@ -70,6 +72,8 @@ export function createFleetComputerUsePlatform(desktop: ComputerUseHelperHost): 
   };
   // 헬퍼가 돌려준 경로는 Console이 아니라 관리 Desktop의 OS 경로다(WSL Console + Windows Desktop).
   const isAbsolute = (value: string) => (desktop.host().platform === "win32" ? path.win32 : path.posix).isAbsolute(value);
+  // Windows 스토어 앱은 경로가 아니라 AppUserModelID(패키지 패밀리 이름!앱 ID)로 연다. 헬퍼 AppLauncher의 형식과 같다.
+  const isLaunchTarget = (value: string) => isAbsolute(value) || (desktop.host().platform === "win32" && WINDOWS_AUMID.test(value));
   // 옛 헬퍼 판정은 그 Desktop의 헬퍼에 대한 것이다. 다른 hello(업데이트된 Desktop)가 오면 다시 묻는다.
   let legacyWindowState = false;
   let windowStateHello: DesktopComputerUseHello | null = null;
@@ -121,7 +125,7 @@ export function createFleetComputerUsePlatform(desktop: ComputerUseHelperHost): 
     },
     async resolveApp(target, signal) {
       const result = await callPlatform(spawn, "resolveApp", { target }, 3000, signal);
-      if (typeof result?.app === "string" && isAbsolute(result.app)) return { app: result.app };
+      if (typeof result?.app === "string" && isLaunchTarget(result.app)) return { app: result.app };
       const error = result?.error;
       if (error === "exact_target_required" || error === "unambiguous_target_required" || error === "installed_target_required") return { error };
       throw new FleetHelperError("computer_use_open_failed");

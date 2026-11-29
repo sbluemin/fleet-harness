@@ -201,6 +201,8 @@ describe("Computer Use Desktop relay", () => {
     expect(relay.host().status).toBe("connected");
     expect((await platform.createClient().start()).protocol).toBe(1);
     expect(changes).toHaveBeenCalled();
+    // AppUserModelID는 Windows 형식이다. macOS 헬퍼가 그런 값을 돌려줘도 열지 않는다.
+    await expect(platform.resolveApp("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", new AbortController().signal)).rejects.toMatchObject({ code: "computer_use_open_failed" });
   });
 
   it("runs a WSL Console against its Windows managing Desktop: Windows tools, Windows paths, disconnected refusal", async () => {
@@ -228,6 +230,10 @@ describe("Computer Use Desktop relay", () => {
     const platform = createFleetComputerUsePlatform(relay);
     expect(await platform.resolveApp("C:\\Windows\\System32\\notepad.exe", new AbortController().signal)).toEqual({ app: "C:\\Windows\\System32\\notepad.exe" });
     await expect(platform.resolveApp("notepad.exe", new AbortController().signal)).rejects.toMatchObject({ code: "computer_use_open_failed" });
+    // 스토어 앱은 헬퍼가 AppUserModelID로 돌려주고, 그대로 openApp에 넘긴다.
+    expect(await platform.resolveApp("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", new AbortController().signal)).toEqual({ app: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App" });
+    await expect(platform.resolveApp("Microsoft.WindowsNotepad!App", new AbortController().signal)).rejects.toMatchObject({ code: "computer_use_open_failed" });
+    await expect(platform.resolveApp("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App /x", new AbortController().signal)).rejects.toMatchObject({ code: "computer_use_open_failed" });
   });
 
   it("calls a managing Desktop outdated only after its browser channel stays up past the grace without a hello", async () => {
