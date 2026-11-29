@@ -183,9 +183,8 @@ export interface GlobalSettingsState {
   readonly theme: ThemeId;
   /** 사이드바에서 Objective 을 더블클릭해야 여는지 — 켜면 한 번 클릭은 선택만 한다. 기본은 꺼짐. */
   readonly sideBarDoubleClickOpen: boolean;
-  readonly reduceMotion: boolean;
-  /** 몽글 아바타를 차분하게 — 사람을 부르는 상태만 움직인다. 구서버 응답에는 없고, 그때는 꺼짐이다. */
-  readonly calmAvatars: boolean;
+  /** 가벼운 모션 — 작업 중·사람을 부르는 아바타만 부드럽게 움직이고 나머지 반복 모션은 쉰다. 구서버 응답에는 이전 두 옵션만 있어 둘 중 하나라도 켜졌으면 켠다. */
+  readonly lightMotion: boolean;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 구서버 응답에는 없고, 그때는 기본값(1.05)이다. */
   readonly avatarFuzz: number;
   /** 입력 캡슐의 사령관·지휘관 설정 칩 줄을 펼쳐 둘지. 구서버 응답에는 없고, 그때는 접힘(false)이다. */

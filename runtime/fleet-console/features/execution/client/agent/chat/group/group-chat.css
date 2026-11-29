@@ -80,7 +80,7 @@
 .group-chat-mark.is-lg { width: 32px; height: 32px; border-radius: var(--radius-md); font-size: var(--t-md); }
 .group-chat-mark svg { width: 13px; height: 13px; }
 .group-chat-mark.is-sm svg { width: 10px; height: 10px; }
-/* 대화 속 대기 아바타의 정지는 3D 렌더러(`mongle-avatar.tsx`)가 `group-chat-mark` 클래스를 읽어 처리한다. */
+/* 대화 속 대기 아바타의 정지는 발화자 표식(`speaker-mark.tsx`)이 넘기는 `placement="transcript"` 로 3D 렌더러가 처리한다. */
 .cluster-member-glyph.is-neutral {
   border-color: var(--hairline-strong);
   background: var(--control-rest);

@@ -83,7 +83,7 @@ export function SpeakerMark({ speaker, size = "md", state = "idle", acting = fal
   if (key) {
     const role: MongleRole = speaker.kind === "commodore" ? "commodore" : speaker.kind === "member" ? "member" : "commander";
     const activityObjectiveId = acting && speaker.kind !== "commodore" ? speaker.objectiveId : null;
-    return <KeyedAvatar avatarKey={key} role={role} state={state} activityObjectiveId={activityObjectiveId} size={MARK_PX[size]} label={speaker.name} decorative className={sizeClass.trim()} />;
+    return <KeyedAvatar avatarKey={key} role={role} state={state} activityObjectiveId={activityObjectiveId} size={MARK_PX[size]} label={speaker.name} decorative className={sizeClass.trim()} placement="transcript" />;
   }
   const letter = Array.from(speaker.name.trim())[0] ?? "?";
   const tone = speakerTone(speaker);

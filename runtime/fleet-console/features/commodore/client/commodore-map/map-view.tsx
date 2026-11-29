@@ -181,7 +181,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   );
   const trackRaf = useRef(0);
   const trackTail = useRef(0);
-  const reduced = osReduced || getGlobalSettingsStoreState().state?.reduceMotion === true || settings.state?.reduceMotion === true;
+  const reduced = osReduced || getGlobalSettingsStoreState().state?.lightMotion === true || settings.state?.lightMotion === true;
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
 

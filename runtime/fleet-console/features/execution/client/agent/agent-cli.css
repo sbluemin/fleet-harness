@@ -874,7 +874,20 @@
 
 .agent-status-glyph.is-awaiting {
   border-color: var(--m-awaiting);
+}
+
+/* 바깥 링만 합성으로 맥동하고 원과 가운데 점은 고정한다. */
+.agent-status-glyph.is-awaiting::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  border-radius: inherit;
   box-shadow: 0 0 0 3px var(--m-awaiting-glow);
+  pointer-events: none;
   animation: agent-status-await 1.8s ease-in-out infinite;
 }
 
@@ -890,13 +903,7 @@
 }
 
 @keyframes agent-status-await {
-  0%,
-  100% {
-    box-shadow: 0 0 0 3px var(--m-awaiting-glow);
-  }
-  50% {
-    box-shadow: 0 0 0 3px transparent;
-  }
+  50% { opacity: 0; }
 }
 
 /* ── 모바일 허용 요청 카드(impl-spec S-28·D25) — 입력창 바로 위, 입력과 간격 8. */
