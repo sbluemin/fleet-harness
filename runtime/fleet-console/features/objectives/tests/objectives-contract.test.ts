@@ -1444,7 +1444,8 @@ describe("Objectives contract", () => {
     store.setPlanning(objective.id, false);
     expect((await call("add_mission", { title: "extra", text: "extra" }, commander)).structuredContent.error).toBe("too_many_missions");
     // 구성원 수는 임무 수와 따로 센다.
-    expect(MAX_MEMBERS).toBeLessThan(MAX_MISSIONS);
+    // 상한 값은 사람이 정했다 — 임무 50, 구성원 40.
+    expect([MAX_MISSIONS, MAX_MEMBERS]).toEqual([50, 40]);
     expect(MAX_PREREQUISITES).toBe(MAX_MISSIONS);
     expect((await call("enlist", { members: Array.from({ length: MAX_MEMBERS + 1 }, (_, index) => ({ role: `r${index}` })) }, commander)).structuredContent).toMatchObject({ error: "invalid_arguments" });
   });
