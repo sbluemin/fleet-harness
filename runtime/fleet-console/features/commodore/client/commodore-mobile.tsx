@@ -554,6 +554,7 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
           empty={t("commodore.log.empty")}
           older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
           openBoardAction={openBoardAction}
+          boardActionFlow
           openLedger={openLedger}
           references={references} openUIOpen={openUIOpen}
           cards={<CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={onFail} />}

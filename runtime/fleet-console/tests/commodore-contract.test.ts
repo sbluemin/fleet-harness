@@ -4327,3 +4327,90 @@ it("strips inline Markdown syntax from Commodore sidebar previews while preservi
     text: "![](https://example.com/empty.png)\n```ts\nconst x = 1;\n```",
   })).toBeNull();
 });
+
+it("projects Commodore board actions into inline dispatch flows without leaking neighbor reasons onto failed or mismatched calls", async () => {
+  const { commodoreConversationEntries } = await import("../features/commodore/client/commodore-chat.js");
+  const { buildDispatchTimeline } = await import("../features/execution/client/agent/chat/group/dispatch-flow-model.js");
+  const { getT } = await import("../features/commodore/client/i18n/index.js");
+  const t = getT("ko");
+
+  const boardObjectives = [
+    {
+      id: "obj-1",
+      title: "창을 닫은 macOS 앱도 원격 콘솔 업데이트 수행",
+      createdAt: 1_000,
+      done: null,
+      removed: null,
+      decisions: [],
+      actions: [
+        { id: "a1", at: 10_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved" },
+        { id: "a2", at: 15_000, by: { kind: "commodore", commodoreId: "c1", why: "격리 앱만 실행하도록 결정" }, kind: "decision" },
+        { id: "a3", at: 26_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "commence" },
+      ],
+      consults: [
+        {
+          id: "con-1",
+          at: 40_000,
+          question: "실패한 루프도 접을까요?",
+          reply: { at: 42_000, text: "오류가 있으면 접지 마세요." },
+        },
+      ],
+    },
+    {
+      id: "obj-2",
+      title: "원격 페어링 TLS 만료 경고 보완",
+      createdAt: 2_000,
+      done: null,
+      removed: null,
+      decisions: [],
+      actions: [],
+    },
+  ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+
+  const transcript: CommodoreTranscriptEntry[] = [
+    { seq: 1, at: 10_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
+    { seq: 2, at: 15_000, kind: "tool", name: "objective", ok: true, action: "decision_update", objectiveId: "obj-1" },
+    { seq: 3, at: 20_000, kind: "tool", name: "objective", ok: false, action: "commence", objectiveId: "obj-1", error: "objective_busy" },
+    { seq: 4, at: 26_000, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1" },
+    { seq: 5, at: 30_000, kind: "text", text: "목표를 출범시켰어요." },
+    { seq: 6, at: 50_000, kind: "tool", name: "objective", ok: false, action: "steer", objectiveId: "obj-2", error: "held_for_person" },
+    { seq: 7, at: 55_000, kind: "ask", askId: "ask-1", reason: "범위 확인", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "모바일도 표시할까요?", options: ["예", "아니오"], multiSelect: false }] },
+    { seq: 8, at: 60_000, kind: "ask-answered", askId: "ask-1", answers: [{ question: "모바일도 표시할까요?", selected: ["예"], text: "7일 전부터" }] },
+    { seq: 9, at: 65_000, kind: "error", code: "rate_limited", retryAt: 95_000 },
+  ];
+
+  const entries = commodoreConversationEntries(t, "c1", transcript, [], boardObjectives, undefined, null, "보리");
+  // 실패한 commence(c3)와 성공한 commence(c4) 모두 5초 전 decision_update의 why를 잘못 상속하지 않아야 한다.
+  const c2 = entries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
+  const c3 = entries.find((entry) => entry.id === "c3" && entry.kind === "board-action");
+  const c4 = entries.find((entry) => entry.id === "c4" && entry.kind === "board-action");
+  expect(c2?.kind === "board-action" ? c2.text : "").toBe("격리 앱만 실행하도록 결정");
+  expect(c3?.kind === "board-action" ? c3.text : "").toBe("");
+  expect(c4?.kind === "board-action" ? c4.text : "").toBe("");
+
+  const timeline = buildDispatchTimeline(entries, "ko", false);
+  const groups = timeline.filter((item) => item.kind === "dispatch-group");
+  expect(groups).toHaveLength(2);
+
+  // 첫 번째 그룹: 4단계가 obj-1 하나로 묶이고, c3 실패는 6초 뒤 c4 성공으로 recoveredErrors로 분류되며 자동 접힌다.
+  const firstGroup = groups[0]!.group;
+  expect(firstGroup.targets).toHaveLength(1);
+  expect(firstGroup.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c3", "c4"]);
+  expect(firstGroup.unrecoveredErrors).toHaveLength(0);
+  expect(firstGroup.recoveredErrors).toHaveLength(1);
+  expect(firstGroup.recoveredErrors[0]!.recoveredAfterMs).toBe(6_000);
+  expect(firstGroup.forceOpen).toBe(false);
+  expect(firstGroup.defaultExpanded).toBe(false);
+
+  // 두 번째 그룹: 복구되지 않은 held_for_person 실패가 있어 절대 접히지 않는다.
+  const secondGroup = groups[1]!.group;
+  expect(secondGroup.unrecoveredErrors).toHaveLength(1);
+  expect(secondGroup.forceOpen).toBe(true);
+  expect(secondGroup.defaultExpanded).toBe(true);
+
+  // 자문 쌍(consult + consult-reply), 질문/답변 쌍(ask + ask-answered), 경고 노트(alert-note)가 구조화된다.
+  const exchanges = timeline.filter((item) => item.kind === "exchange");
+  expect(exchanges.some((item) => item.exchange.kind === "consult" && item.exchange.questionText === "실패한 루프도 접을까요?" && item.exchange.replyText === "오류가 있으면 접지 마세요.")).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.length === 2 && item.exchange.answerText?.includes("7일 전부터"))).toBe(true);
+  expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c9")).toBe(true);
+});

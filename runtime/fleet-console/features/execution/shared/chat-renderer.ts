@@ -154,6 +154,8 @@ export interface AgentConversationProps {
   readonly openLedger?: ((speaker: ConversationSpeaker) => void) | null;
   /** A board-action line's link (`label`) and what it opens. Without it the line only unfolds its reason. */
   readonly openBoardAction?: { readonly label: string; readonly open: (entry: Extract<GroupTimelineEntry, { kind: "board-action" }>) => void } | null;
+  /** Group consecutive board actions, consultations, and asks into an inline Outer-Loop dispatch flow instead of flat center log lines. */
+  readonly boardActionFlow?: boolean;
   /** After the latest entries, inside the scrolling log and above the working line. Follows the bottom while the person is there. */
   readonly cards?: ReactNode;
   /**

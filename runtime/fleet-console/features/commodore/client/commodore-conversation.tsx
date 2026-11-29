@@ -529,6 +529,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
             older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
             reveal={revealEntry}
             openBoardAction={openBoardAction}
+            boardActionFlow
             openLedger={openLedger}
             references={references} openUIOpen={openUIOpen}
             cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={fail} />}

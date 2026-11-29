@@ -255,7 +255,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         if (entry.action === "consult_answer" && entry.ok !== false) break;
         const target = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
-          action: actionWord(t, entry.action), target,
+          action: actionWord(t, entry.action), actionKey: entry.action, target,
           ...(entry.ok === false ? { status: { text: errorWord(t, entry.error ?? "failed"), failed: true as const } } : {}),
           text: actionReason(theaterId, objectives, entry) ?? "" });
         break;
@@ -294,13 +294,13 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         const status = askStatusWord(t, entry.askId, asks);
         const target = objectiveTarget(t, index, entry.objective?.id, entry.objective?.title);
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
-          action: t("commodore.board.ask.logged"), target, ...(status ? { status: { text: status } } : {}),
+          action: t("commodore.board.ask.logged"), actionKey: "ask", target, ...(status ? { status: { text: status } } : {}),
           text: [entry.reason, ...entry.questions.map((question, index) => questionLine(t, question, entry.questions.length > 1 ? index + 1 : 0))].join("\n\n") });
         break;
       }
       case "ask-answered":
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: human, objectiveId: "",
-          action: t("commodore.board.ask.answered"), target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
+          action: t("commodore.board.ask.answered"), actionKey: "ask-answered", target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
         break;
       case "wake":
       case "compacted":
@@ -422,18 +422,65 @@ export function formatContextTokens(tokens: number): string {
   return thousands < 10 ? `${thousands.toFixed(1)}k` : `${Math.round(thousands)}k`;
 }
 
+/** 도구 action 낱말과 보드 행위 kind 의 대응표 — 다른 행위나 실패 호출이 이웃 행위의 `why` 를 잘못 물려받지 않게 거른다. */
+const TOOL_ACTION_BOARD_KINDS: Readonly<Record<string, readonly string[]>> = {
+  commence: ["commence"],
+  plan: ["plan"],
+  steer: ["steer"],
+  complete: ["complete"],
+  reopen: ["reopen"],
+  extend: ["extend"],
+  criteria_approve: ["criteria-approved"],
+  criteria_reject: ["criteria-rejected"],
+  criteria: ["criteria-approved", "criteria-rejected"],
+  hand_off: ["hand-off"],
+  hand_to_person: ["hand-off"],
+  decision_update: ["decision"],
+  followup: ["followup-selected"],
+  followup_retry: ["followup-selected"],
+  discard: ["followup-discarded"],
+  followup_discard: ["followup-discarded"],
+  followup_abandon: ["followup-discarded"],
+  edit: ["edit"],
+  edit_title: ["edit"],
+  edit_brief: ["edit"],
+  edit_due: ["edit"],
+  mission_add: ["edit"],
+  mission_patch: ["edit", "mission-reopened"],
+  mission_remove: ["edit"],
+  criterion_add: ["edit"],
+  criterion_patch: ["edit"],
+  criterion_remove: ["edit"],
+  member: ["edit"],
+  add: [],
+  remove: [],
+  merge: [],
+  restore: [],
+  archive: [],
+  purge: [],
+  stop: [],
+  compact: [],
+  message: [],
+  create: [],
+};
+
 /**
- * 행위 줄을 펼치면 서는 이유 — 보드가 그 행위에 남긴 사령관의 「왜」. 같은 목표에서 이 사령관이 한 행위 중 시각이 가장 가까운 것(1분 안).
- * 도구의 action 낱말과 보드의 행위 kind 는 같지 않을 수 있어(edit_brief → edit) kind 로 거르지 않는다. 결정 응답은 결정 기록에서 찾는다.
+ * 행위 줄을 펼치면 서는 이유 — 보드가 그 행위에 남긴 사령관의 「왜」. 같은 목표에서 이 사령관이 한 같은 계열 행위 중
+ * 시각이 가장 가까운 것(1분 안). 실패한 도구 호출(`ok === false`)은 보드에 기록되지 않았으므로 이웃 행위의 이유를 빌리지 않는다.
  */
 function actionReason(theaterId: string, objectives: readonly Objective[], tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): string | undefined {
+  if (tool.ok === false) return undefined;
   const objective = tool.objectiveId ? objectives.find((candidate) => candidate.id === tool.objectiveId) : undefined;
   if (!objective) return undefined;
   const mine = (by: unknown): by is { readonly kind: "commodore"; readonly commodoreId: string; readonly why?: string } =>
     typeof by === "object" && by !== null && (by as { kind?: unknown }).kind === "commodore" && (by as { commodoreId?: unknown }).commodoreId === theaterId;
+  if (tool.action === "add") {
+    return mine(objective.addedBy) ? objective.addedBy.why?.trim() || undefined : undefined;
+  }
+  const allowedKinds = tool.action && Object.hasOwn(TOOL_ACTION_BOARD_KINDS, tool.action) ? TOOL_ACTION_BOARD_KINDS[tool.action] : undefined;
   const candidates = tool.action === "answer"
     ? objective.decisions.flatMap((decision) => (mine(decision.by) ? [{ at: decision.at, why: decision.by.why }] : []))
-    : (objective.actions ?? []).flatMap((action) => (mine(action.by) ? [{ at: action.at, why: action.by.why }] : []));
+    : (objective.actions ?? []).flatMap((action) => (mine(action.by) && (allowedKinds === undefined || allowedKinds.includes(action.kind)) ? [{ at: action.at, why: action.by.why }] : []));
   let best: { readonly at: number; readonly why?: string | undefined } | undefined;
   for (const candidate of candidates) {
     const distance = Math.abs(candidate.at - tool.at);
