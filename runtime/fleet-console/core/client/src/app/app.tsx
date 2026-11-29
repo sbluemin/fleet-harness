@@ -76,16 +76,9 @@ const UNDO_NOTICE_AUTO_DISMISS_MS = 8_000;
 
 export function App() {
   const settings = useGlobalSettingsStore();
-  const reduceMotion = settings.state?.reduceMotion === true;
+  const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
-  useEffect(() => observeStateMotion({ reduceMotion, lowerUnfocusedFrameRate }), [reduceMotion, lowerUnfocusedFrameRate]);
-  // 몽글 아바타의 「차분」 — 문서 뿌리 한 곳에 싣고, 3D 렌더러가 읽는다.
-  const calmAvatars = settings.state?.calmAvatars === true;
-  useEffect(() => {
-    const root = document.documentElement;
-    if (calmAvatars) root.dataset.avatarMotion = "calm";
-    else delete root.dataset.avatarMotion;
-  }, [calmAvatars]);
+  useEffect(() => observeStateMotion({ reduceMotion: lightMotion, lowerUnfocusedFrameRate }), [lightMotion, lowerUnfocusedFrameRate]);
   // 3D 아바타 솜결 강도 — 서버 설정이 바뀌면 공용 3D 렌더러에 즉시 반영한다.
   const avatarFuzz = settings.state?.avatarFuzz ?? DEFAULT_AVATAR_FUZZ;
   useEffect(() => {

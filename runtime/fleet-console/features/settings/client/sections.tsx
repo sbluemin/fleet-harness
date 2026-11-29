@@ -176,7 +176,7 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       id: "appearance",
       group: "setup",
       label: t("settings.core.appearance.label"),
-      entries: [t("settings.theme.title"), t("settings.theme.label"), t("settings.avatar.title"), t("settings.avatar.fuzz"), t("settings.fonts.title"), t("settings.fonts.ui"), t("settings.fonts.content"), t("settings.fonts.code"), t("settings.fonts.advanced"), t("settings.motion.reduce"), t("settings.motion.unfocused"), t("settings.motion.taskforceBubbleColor"), t("settings.core.appearance.keywords")],
+      entries: [t("settings.theme.title"), t("settings.theme.label"), t("settings.avatar.title"), t("settings.avatar.fuzz"), t("settings.fonts.title"), t("settings.fonts.ui"), t("settings.fonts.content"), t("settings.fonts.code"), t("settings.fonts.advanced"), t("settings.motion.light"), t("settings.motion.unfocused"), t("settings.motion.taskforceBubbleColor"), t("settings.core.appearance.keywords")],
     },
     {
       id: "language",
@@ -409,20 +409,11 @@ export function ThemeCard({
           <div className="global-settings-row">
             <div className="global-settings-row-text">
               <p className="global-settings-resp-title">
-                {t("settings.motion.reduce")}
-                <SettingsHelp title={t("settings.motion.reduce")}>{t("settings.motion.reduceHelp")}</SettingsHelp>
+                {t("settings.motion.light")}
+                <SettingsHelp title={t("settings.motion.light")}>{t("settings.motion.lightHelp")}</SettingsHelp>
               </p>
             </div>
-            <SettingsToggle checked={state?.reduceMotion === true} disabled={state === null} busy={saving.has("reduceMotion")} ariaLabel={t("settings.motion.reduce")} onChange={(value) => { void setGlobalSettingsField("reduceMotion", value); }} />
-          </div>
-          <div className="global-settings-row">
-            <div className="global-settings-row-text">
-              <p className="global-settings-resp-title">
-                {t("settings.motion.calmAvatars")}
-                <SettingsHelp title={t("settings.motion.calmAvatars")}>{t("settings.motion.calmAvatarsHelp")}</SettingsHelp>
-              </p>
-            </div>
-            <SettingsToggle checked={state?.calmAvatars === true} disabled={state === null} busy={saving.has("calmAvatars")} ariaLabel={t("settings.motion.calmAvatars")} onChange={(value) => { void setGlobalSettingsField("calmAvatars", value); }} />
+            <SettingsToggle checked={state?.lightMotion === true} disabled={state === null} busy={saving.has("lightMotion")} ariaLabel={t("settings.motion.light")} onChange={(value) => { void setGlobalSettingsField("lightMotion", value); }} />
           </div>
           <div className="global-settings-row">
             <div className="global-settings-row-text">
