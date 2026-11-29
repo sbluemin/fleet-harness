@@ -22,7 +22,7 @@ interface Point {
 type Cubic = readonly [Point, Point, Point, Point];
 
 /** commander-flow-model의 cubicPath가 만드는 `M x y C x y, x y, x y` 한 구간만 읽는다. */
-export function parseCubicPath(path: string): Cubic | null {
+function parseCubicPath(path: string): Cubic | null {
   const match = /^\s*M\s*(-?[\d.]+)[\s,]+(-?[\d.]+)\s*C\s*(-?[\d.]+)[\s,]+(-?[\d.]+)[\s,]+(-?[\d.]+)[\s,]+(-?[\d.]+)[\s,]+(-?[\d.]+)[\s,]+(-?[\d.]+)\s*$/i.exec(path);
   if (!match) return null;
   const [x0, y0, x1, y1, x2, y2, x3, y3] = match.slice(1).map(Number) as [number, number, number, number, number, number, number, number];
@@ -45,7 +45,7 @@ function cubicAt([p0, p1, p2, p3]: Cubic, t: number): Point {
 const ARC_SAMPLES = 256;
 
 /** 경로를 같은 호 길이로 나눈 점들. 점 사이를 선형으로 이으면 paced 이동과 같은 속도가 된다. */
-export function pacedPathPoints(path: string): readonly Point[] | null {
+function pacedPathPoints(path: string): readonly Point[] | null {
   const curve = parseCubicPath(path);
   if (!curve) return null;
   const pts: Point[] = [];
@@ -81,7 +81,7 @@ function round(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-export function packetKeyframes(path: string): Keyframe[] | null {
+function packetKeyframes(path: string): Keyframe[] | null {
   const points = pacedPathPoints(path);
   if (!points) return null;
   return points.map((pt) => ({ transform: `translate(${round(pt.x)}px, ${round(pt.y)}px)` }));
