@@ -84,13 +84,13 @@ const spec = (overrides: Partial<Mongle3DSpec>): Mongle3DSpec => ({
   tempo: 1,
   mini: false,
   hideBadge: false,
-  staticIdle: false,
+  placement: "live",
   ...overrides,
 });
 
 describe("mongle 3D renderer engine", () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -131,34 +131,53 @@ describe("mongle 3D renderer engine", () => {
   it("그릴 것이 없으면 루프가 잠들고, 사양이 바뀌면 다시 깬다", async () => {
     const h = await setup();
     const mark = h.canvas();
-    h.renderer.mountMongle3DCanvas(mark.canvas, spec({ state: "idle", staticIdle: true, size: 22 }));
+    h.renderer.mountMongle3DCanvas(mark.canvas, spec({ state: "idle", placement: "transcript", size: 22 }));
     h.flush(1000);
     expect(h.renderer.readMongleRenderStats().draws).toBe(1);
     expect(h.rafQueue).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0);
 
-    h.renderer.updateMongle3DCanvas(mark.canvas, spec({ state: "running", staticIdle: true, size: 22 }));
+    h.renderer.updateMongle3DCanvas(mark.canvas, spec({ state: "running", placement: "transcript", size: 22 }));
     expect(h.rafQueue).toHaveLength(1);
     h.flush(1100);
     expect(h.renderer.readMongleRenderStats().draws).toBe(2);
     expect(h.rafQueue).toHaveLength(1);
   });
 
-  it("간격을 두고 그리는 아바타만 있으면 매 프레임 깨지 않고 타이머로 쉬었다가 그린다", async () => {
+  it("가벼운 모션에서는 작업 중·호출 아바타를 초당 30번, 살아 있는 자리의 대기 아바타를 초당 10번 그리고 대화 표식은 세운 채 매 프레임 깨지 않는다", async () => {
     const h = await setup();
     h.dataset.stateMotion = "stepped";
-    h.renderer.mountMongle3DCanvas(h.canvas().canvas, spec({}));
+    const working = h.canvas();
+    const calling = h.canvas();
+    const sidebarIdle = h.canvas();
+    const transcriptIdle = h.canvas();
+    const transcriptDone = h.canvas();
+    h.renderer.mountMongle3DCanvas(working.canvas, spec({ activity: "edit" }));
+    h.renderer.mountMongle3DCanvas(calling.canvas, spec({ state: "decision", baseId: 9, placement: "transcript", size: 22 }));
+    h.renderer.mountMongle3DCanvas(sidebarIdle.canvas, spec({ state: "idle", baseId: 5, size: 20 }));
+    h.renderer.mountMongle3DCanvas(transcriptIdle.canvas, spec({ state: "idle", baseId: 5, placement: "transcript", size: 22 }));
+    h.renderer.mountMongle3DCanvas(transcriptDone.canvas, spec({ state: "done", baseId: 2, placement: "transcript", size: 22 }));
 
-    const frameMs = 1000 / 120;
-    for (let frame = 0; frame < 120; frame += 1) {
+    // 가짜 타이머 시계가 소수 ms 를 반올림해 프레임 시각과 어긋나지 않도록 정수 프레임(8ms, 125Hz)으로 1초를 돈다.
+    const frameMs = 8;
+    vi.advanceTimersByTime(1000);
+    for (let frame = 0; frame < 125; frame += 1) {
+      // 타이머는 프레임 사이에 울린다 — 이번 프레임을 그린 뒤 다음 프레임까지 시계를 민다.
+      h.flush(performance.now());
       vi.advanceTimersByTime(frameMs);
-      h.flush(1000 + frame * frameMs);
     }
 
+    for (const target of [working, calling]) {
+      expect(target.draws.length).toBeGreaterThanOrEqual(29);
+      expect(target.draws.length).toBeLessThanOrEqual(32);
+    }
+    expect(sidebarIdle.draws.length).toBeGreaterThanOrEqual(9);
+    expect(sidebarIdle.draws.length).toBeLessThanOrEqual(11);
+    expect(transcriptIdle.draws).toHaveLength(1);
+    expect(transcriptDone.draws).toHaveLength(1);
     const stats = h.renderer.readMongleRenderStats();
-    expect(stats.draws).toBeGreaterThanOrEqual(9);
-    expect(stats.draws).toBeLessThanOrEqual(11);
-    expect(stats.frames).toBeLessThanOrEqual(stats.draws * 3);
-    expect(stats.timerWakes).toBeGreaterThanOrEqual(stats.draws - 1);
+    expect(stats.copiesFrozen).toBe(2);
+    // 30fps 아바타는 그릴 때마다 타이머 한 번과 rAF 한두 번으로 깬다 — 매 프레임 깨면 125번이다.
+    expect(stats.frames).toBeLessThanOrEqual(70);
   });
 });

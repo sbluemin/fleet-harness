@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 
 import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "../../shared/avatars.js";
 import type { IdentityTone } from "../../shared/identity-tones.js";
-import { mountMongle3DCanvas, updateMongle3DCanvas, type Mongle3DSpec } from "./mongle-3d-renderer.js";
+import { mountMongle3DCanvas, updateMongle3DCanvas, type Mongle3DSpec, type MonglePlacement } from "./mongle-3d-renderer.js";
 
 /**
  * 몽글 아바타 — 사령관·지휘관·구성원·Objective 을 3D 플러시 볼류메트릭 셰이더로 그린다.
@@ -116,6 +116,11 @@ interface MongleAvatarProps {
   readonly figure?: boolean;
   /** 태스크포스 묶음처럼 사령관 별 배지를 숨겨야 하는 자리. */
   readonly hideBadge?: boolean;
+  /**
+   * 선 자리. 대화 기록 줄마다 반복되는 발화자 표식은 `transcript` — 쉬는 동안 정지하고, 가벼운 모션에서는 작업 중·호출이
+   * 아니면 정지한다. 기본은 지금 상태를 보여 주는 살아 있는 자리(`live`)다.
+   */
+  readonly placement?: MonglePlacement;
 }
 
 export function MongleAvatar({
@@ -129,6 +134,7 @@ export function MongleAvatar({
   decorative = false,
   className,
   hideBadge = false,
+  placement = "live",
 }: MongleAvatarProps) {
   const preset = mongleBase(base);
   const tier = mongleTier(size);
@@ -136,7 +142,6 @@ export function MongleAvatar({
   const quaker = preset.quaker ?? null;
   const acting = useSettledActivity(state === "running", tier === "mini" || quaker !== null ? null : activity, tempo);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const staticIdle = className?.split(/\s+/u).includes("group-chat-mark") === true;
 
   const spec = useMemo<Mongle3DSpec>(() => ({
     baseId: preset.id,
@@ -150,8 +155,8 @@ export function MongleAvatar({
     tempo,
     mini: tier === "mini",
     hideBadge,
-    staticIdle,
-  }), [acting, hideBadge, preset.id, preset.shape, preset.tone, quaker, role, size, state, staticIdle, tempo, tier, tone]);
+    placement,
+  }), [acting, hideBadge, placement, preset.id, preset.shape, preset.tone, quaker, role, size, state, tempo, tier, tone]);
 
   const specRef = useRef(spec);
   specRef.current = spec;

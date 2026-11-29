@@ -17,13 +17,29 @@ import type { IdentityTone } from "../../shared/identity-tones.js";
  * 미니멀 눈으로 그리며, 진급 퀘이커 사령관(토리·보리·도리)은 Fleet Pastel 팔레트 + 제독 모자·견장·날개짓을
  * 하나의 공유 오프스크린 WebGL2 컨텍스트로 렌더링해 각 아바타 캔버스에 복사한다. 한 프레임에 그릴 모습은 아틀라스에
  * 모아 그리고(같은 모습은 한 번만) 묶음마다 스냅숏 한 번으로 나눠 붙이며, 그릴 것이 없으면 루프를 재운다.
- * 뷰포트 밖(IntersectionObserver)·숨은 탭·OS 감속 모션·「아바타 차분하게」·비포커스 감속을 모두 존중해
- * 목록에 아바타가 수십 개 서 있어도 GPU 비용을 낮게 유지한다.
+ * 뷰포트 밖(IntersectionObserver)·숨은 탭·OS 감속 모션을 존중하고, 가벼운 모션(`data-state-motion="stepped"`, 비포커스
+ * 감속 포함)에서는 그리기 예산을 나눈다 — 작업 중·사람 호출 아바타는 활동별 모션을 초당 30번, 살아 있는 자리의 나머지는
+ * 숨쉬기를 초당 10번 안팎으로 그리고, 대화 기록 표식은 세운다. 목록에 아바타가 수십 개 서 있어도 GPU 비용을 낮게 유지한다.
  */
 
 const MAX_GL_SIZE = 320;
-const STEPPED_FRAME_INTERVAL_MS = 100;
-const SMALL_IDLE_FRAME_INTERVAL_MS = 34;
+/**
+ * 그리기 박자. `gate` 는 rAF 가 이어질 때 그릴지 고르는 최소 간격, `period` 는 타이머로 재울 때 깨울 목표 간격이다.
+ * 가벼운 모션 등급은 gate 를 목표(30·10fps)보다 몇 ms 짧게 잡아 60·120Hz rAF 의 2·4번째(6·12번째) 프레임에 정확히 그리게 하고 —
+ * 딱 맞추면 타임스탬프 흔들림으로 한 프레임씩 밀려 20fps·8fps 로 떨어진다 — 타이머로 깬 프레임은 목표 시각에 닿은 것으로
+ * 본다(`anchored`). Chrome 은 쉬던 컴포지터에 rAF 를 청하면 지난 vsync 타임스탬프로 곧바로 부르므로, 타임스탬프만 보면 깬
+ * 프레임이 늘 헛걸음한다. 부드러운 모드의 작은 대기 아바타는 예전 박자(타임스탬프가 34ms 를 넘긴 첫 프레임)를 그대로 지킨다.
+ */
+interface FramePacing {
+  readonly gate: number;
+  readonly period: number;
+  readonly anchored: boolean;
+}
+
+const EVERY_FRAME: FramePacing = { gate: 0, period: 0, anchored: false };
+const STEPPED_ACTIVE_PACING: FramePacing = { gate: 1000 / 30 - 4, period: 1000 / 30, anchored: true };
+const STEPPED_IDLE_PACING: FramePacing = { gate: 100 - 4, period: 100, anchored: true };
+const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 34, anchored: false };
 
 type Rgb = readonly [number, number, number];
 
@@ -111,7 +127,7 @@ uniform int   uState;     // 0=idle,1=run,2=await,3=dec,4=rev,5=unseen,6=done,7=
 uniform int   uActivity;  // 0=def,1=think,2=read,3=edit,4=run,5=fetch,6=delegate,7=text,8=compact,9=background
 uniform int   uRole;      // 0=commodore, 1=commander, 2=member
 uniform int   uMini;      // 1 = mini tier (<=12px, simple squish without props/badges)
-uniform int   uStatic;    // 1 = frozen resting pose (reduced-motion / calm / static idle)
+uniform int   uStatic;    // 1 = frozen resting pose (reduced-motion / still transcript marker)
 uniform int   uLightBg;   // 1 = light theme ambient lift
 uniform vec3  uBaseCol;
 uniform vec2  uFragOffset; // atlas slot -> legacy 320px canvas pixel coords (keeps fur jitter identical)
@@ -1198,8 +1214,17 @@ export interface Mongle3DSpec {
   readonly tempo: number;
   readonly mini: boolean;
   readonly hideBadge: boolean;
-  readonly staticIdle: boolean;
+  /**
+   * 아바타가 선 자리. `live` 는 사이드바·머리 칩처럼 지금 상태를 보여 주는 자리, `transcript` 는 대화 기록 줄마다 반복되는
+   * 발화자 표식이다. 대화 표식은 쉬는 동안 늘 정지하고, 가벼운 모션에서는 작업 중·호출이 아니면 정지한다.
+   */
+  readonly placement: MonglePlacement;
 }
+
+export type MonglePlacement = "live" | "transcript";
+
+/** 그리기 예산 등급 — 계측 카운터가 등급별 복사 횟수를 센다. */
+type BudgetTier = "active" | "idle" | "frozen";
 
 interface Uniforms {
   readonly uTime: WebGLUniformLocation | null;
@@ -1227,6 +1252,7 @@ interface MountedAvatar {
   lastRenderedAt: number;
   staticKey: string | null;
   ctx: CanvasRenderingContext2D | null | undefined;
+  tier: BudgetTier;
 }
 
 type GlSurface = HTMLCanvasElement | OffscreenCanvas;
@@ -1293,18 +1319,28 @@ export interface MongleRenderStats {
   snapshots: number;
   /** 아바타 2D 캔버스로의 drawImage 횟수. */
   copies: number;
+  /** copies 중 작업 중·사람 호출(running·awaiting·decision·review·error) 아바타 몫. */
+  copiesActive: number;
+  /** copies 중 그 밖에 움직이는(숨쉬는) 아바타 몫. */
+  copiesIdle: number;
+  /** copies 중 정지 자세를 (상태·테마가 바뀌어) 다시 그린 몫. */
+  copiesFrozen: number;
 }
 
 const ATLAS_MAX_SIZE = 1024;
 const ATLAS_GRANULE = 64;
 const ATLAS_SHRINK_AFTER_MS = 2000;
-/** 간격으로 쉬는 아바타만 남았을 때 타이머로 재우고, 다음 그릴 시각보다 이만큼 일찍 깨워 rAF 박자에 그리게 한다. */
-const WAKE_EARLY_MS = 12;
+/** 간격으로 쉬는 아바타만 남았을 때 타이머로 재우고, 목표 시각보다 이만큼 일찍 깨워 rAF 콜백 지연을 흡수한다. */
+const WAKE_EARLY_MS = 4;
+/** 남은 시간이 이보다 짧으면 타이머 없이 rAF 로 이어 간다(60Hz 한 프레임 남짓). */
+const RAF_CHAIN_MS = 20;
 
 let engine: SharedEngine | null = null;
 let engineUnavailable = false;
 let rafId: number | null = null;
 let timerId: ReturnType<typeof setTimeout> | null = null;
+/** 타이머가 깨운 목표 시각(rAF 타임스탬프 기준). 그 타이머가 청한 프레임에서 한 번 쓰고 비운다. */
+let wakeTarget: number | null = null;
 let startTime = 0;
 let fuzzSetting = DEFAULT_AVATAR_FUZZ;
 let fuzzPreview: number | null = null;
@@ -1320,6 +1356,9 @@ const renderStats: MongleRenderStats = {
   sharedDraws: 0,
   snapshots: 0,
   copies: 0,
+  copiesActive: 0,
+  copiesIdle: 0,
+  copiesFrozen: 0,
 };
 if (typeof globalThis !== "undefined") {
   (globalThis as { __fleetMongleRenderStats?: MongleRenderStats }).__fleetMongleRenderStats = renderStats;
@@ -1363,26 +1402,26 @@ function isLightTheme(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.theme === "light";
 }
 
-function isCalmMotion(): boolean {
-  return typeof document !== "undefined" && document.documentElement.dataset.avatarMotion === "calm";
-}
-
 function isSteppedMotion(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.stateMotion === "stepped";
 }
 
-function isMotionFrozenFor(spec: Mongle3DSpec): boolean {
+/** 작업 중이거나 사람을 부르는 아바타 — 가벼운 모션에서도 활동별 모션을 초당 30번 그린다. */
+function isActiveSpec(spec: Mongle3DSpec): boolean {
+  return spec.state === "running" || CALLING_STATES.has(spec.state);
+}
+
+function isMotionFrozenFor(spec: Mongle3DSpec, stepped: boolean): boolean {
   if (osReducedMotion) return true;
   if (spec.state === "fresh") return true;
-  if (spec.staticIdle && spec.state === "idle") return true;
-  if (isCalmMotion() && !CALLING_STATES.has(spec.state)) return true;
+  if (spec.placement === "transcript" && (spec.state === "idle" || (stepped && !isActiveSpec(spec)))) return true;
   return false;
 }
 
-/** 움직이는 아바타를 다시 그리기까지 쉬는 간격(ms). 0 이면 매 rAF 프레임 그린다. */
-function frameIntervalFor(spec: Mongle3DSpec, stepped: boolean): number {
-  if (stepped) return STEPPED_FRAME_INTERVAL_MS;
-  return spec.state === "idle" && spec.size < 36 ? SMALL_IDLE_FRAME_INTERVAL_MS : 0;
+/** 움직이는 아바타의 그리기 박자. gate 0 이면 매 rAF 프레임 그린다. */
+function framePacingFor(spec: Mongle3DSpec, stepped: boolean): FramePacing {
+  if (stepped) return isActiveSpec(spec) ? STEPPED_ACTIVE_PACING : STEPPED_IDLE_PACING;
+  return spec.state === "idle" && spec.size < 36 ? SMALL_IDLE_PACING : EVERY_FRAME;
 }
 
 function ensureDocumentObservers(): void {
@@ -1408,7 +1447,7 @@ function ensureDocumentObservers(): void {
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-avatar-motion", "data-state-motion"],
+      attributeFilter: ["data-theme", "data-state-motion"],
     });
   }
 
@@ -1672,6 +1711,9 @@ function copyToTarget(entry: MountedAvatar, source: CanvasImageSource, x: number
   ctx.clearRect(0, 0, res, res);
   ctx.drawImage(source, x, y, res, res, 0, 0, res, res);
   renderStats.copies += 1;
+  if (entry.tier === "active") renderStats.copiesActive += 1;
+  else if (entry.tier === "idle") renderStats.copiesIdle += 1;
+  else renderStats.copiesFrozen += 1;
 }
 
 /** 이번 프레임의 모습들을 아틀라스에 모아 그린 뒤, 묶음마다 스냅숏 한 번으로 아바타 캔버스에 나눠 붙인다. */
@@ -1731,6 +1773,7 @@ function stopLoop(): void {
     cancelAnimationFrame(rafId);
   }
   rafId = null;
+  wakeTarget = null;
   clearWakeTimer();
 }
 
@@ -1741,23 +1784,33 @@ function requestFrame(): void {
   }
 }
 
-/** 다음 그릴 때까지 남은 시간만큼 루프를 재운다. Infinity 면 깨울 일이 생길 때(scheduleLoop)까지 잔다. */
-function sleepFor(delayMs: number): void {
-  if (!Number.isFinite(delayMs)) return;
-  if (delayMs <= WAKE_EARLY_MS) {
+/**
+ * 다음 그릴 때까지 루프를 재운다. `gateMs` 는 rAF 로 이어 갈 때 다음 그릴 프레임까지, `targetMs` 는 타이머로 깨울 목표까지
+ * 남은 시간이다(둘 다 프레임 타임스탬프 `frameTime` 기준). Infinity 면 깨울 일이 생길 때(scheduleLoop)까지 잔다.
+ */
+function sleepFor(gateMs: number, targetMs: number, frameTime: number): void {
+  if (!Number.isFinite(gateMs)) return;
+  // 남은 시간은 지금 시각으로 잰다 — 지난 vsync 타임스탬프로 불린 프레임에서는 타임스탬프 기준 거리가 실제보다 짧다.
+  // rAF 타임스탬프와 performance.now() 는 같은 시계다.
+  const wallNow = typeof performance !== "undefined" ? Math.max(frameTime, performance.now()) : frameTime;
+  if (frameTime + gateMs - wallNow <= RAF_CHAIN_MS) {
     requestFrame();
     return;
   }
+  const target = frameTime + targetMs;
   clearWakeTimer();
   timerId = setTimeout(() => {
     timerId = null;
     renderStats.timerWakes += 1;
+    wakeTarget = target;
     requestFrame();
-  }, delayMs - WAKE_EARLY_MS);
+  }, Math.max(0, target - WAKE_EARLY_MS - wallNow));
 }
 
 function tick(now: number): void {
   rafId = null;
+  const woken = wakeTarget;
+  wakeTarget = null;
   renderStats.frames += 1;
   if (typeof document !== "undefined" && document.hidden) return;
   if (mounted.size === 0) return;
@@ -1772,6 +1825,7 @@ function tick(now: number): void {
 
   const jobs = new Map<string, DrawJob>();
   const enqueue = (entry: MountedAvatar, frozen: boolean, time: number) => {
+    entry.tier = frozen ? "frozen" : isActiveSpec(entry.spec) ? "active" : "idle";
     const res = resolveCanvasResolution(entry.spec.size);
     const params = resolveDrawParams(entry.spec, frozen, time, lightBg, fuzz);
     const key = drawKey(res, params);
@@ -1780,11 +1834,12 @@ function tick(now: number): void {
     else jobs.set(key, { key, res, params, targets: [entry] });
   };
 
-  let nextDueMs = Number.POSITIVE_INFINITY;
+  let nextGateMs = Number.POSITIVE_INFINITY;
+  let nextTargetMs = Number.POSITIVE_INFINITY;
 
   for (const entry of mounted.values()) {
     if (!entry.visible) continue;
-    const frozen = isMotionFrozenFor(entry.spec);
+    const frozen = isMotionFrozenFor(entry.spec, stepped);
     if (frozen) {
       const key = staticSignature(entry.spec, lightBg, fuzz);
       if (entry.staticKey !== key) {
@@ -1795,20 +1850,25 @@ function tick(now: number): void {
       continue;
     }
 
-    const interval = frameIntervalFor(entry.spec, stepped);
-    const sinceLast = now - entry.lastRenderedAt;
-    if (interval > 0 && sinceLast < interval) {
-      nextDueMs = Math.min(nextDueMs, interval - sinceLast);
+    const pacing = framePacingFor(entry.spec, stepped);
+    // 타이머가 깨운 프레임은 목표 시각에 닿은 것으로 본다(지난 vsync 타임스탬프로 불려도 헛걸음하지 않게).
+    const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
+    const sinceLast = entryNow - entry.lastRenderedAt;
+    // 아래 남은 시간은 모두 프레임 타임스탬프(now) 기준으로 바꿔 sleepFor 에 넘긴다.
+    if (pacing.gate > 0 && sinceLast < pacing.gate) {
+      nextGateMs = Math.min(nextGateMs, pacing.gate - sinceLast + (entryNow - now));
+      nextTargetMs = Math.min(nextTargetMs, pacing.period - sinceLast + (entryNow - now));
       continue;
     }
     enqueue(entry, false, elapsedSec);
-    entry.lastRenderedAt = now;
+    entry.lastRenderedAt = entryNow;
     entry.staticKey = null;
-    nextDueMs = Math.min(nextDueMs, interval);
+    nextGateMs = Math.min(nextGateMs, pacing.gate + (entryNow - now));
+    nextTargetMs = Math.min(nextTargetMs, pacing.period + (entryNow - now));
   }
 
   if (jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
-  sleepFor(nextDueMs);
+  sleepFor(nextGateMs, nextTargetMs, now);
 }
 
 function scheduleLoop(): void {
@@ -1828,6 +1888,7 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     lastRenderedAt: 0,
     staticKey: null,
     ctx: undefined,
+    tier: "idle",
   };
   mounted.set(canvas, entry);
   intersectionObserver?.observe(canvas);
