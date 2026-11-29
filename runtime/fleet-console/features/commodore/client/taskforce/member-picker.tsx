@@ -40,7 +40,9 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
   const activeId = filtered.length ? `${baseId}-option-${filtered[clamped]!.id}` : undefined;
 
   // 자리는 실측으로 정한다 — 카드 폭은 고정, 높이는 후보 수에 따라 달라진다.
-  useLayoutEffect(() => {
+  // 모바일 시트가 스크롤되면 트리거가 움직이므로 같은 측정을 다시 돌린다(아래 onScroll).
+  const place = useRef<() => void>(() => {});
+  place.current = () => {
     if (!anchor) return;
     const card = rootRef.current;
     if (!card) return;
@@ -56,8 +58,12 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
       : above >= VIEWPORT_MARGIN
         ? above
         : Math.max(VIEWPORT_MARGIN, window.innerHeight - height - VIEWPORT_MARGIN);
-    setStyle({ left, top: Math.round(top) });
-  }, [anchor, filtered.length]);
+    const rounded = Math.round(top);
+    // 스크롤 중에는 React 커밋을 기다리지 않고 같은 프레임에 자리를 옮긴다 — state는 다음 렌더가 같은 값으로 맞춘다.
+    if (style) { card.style.left = `${left}px`; card.style.top = `${rounded}px`; }
+    setStyle((prev) => prev?.left === left && prev?.top === rounded ? prev : { left, top: rounded });
+  };
+  useLayoutEffect(() => { place.current(); }, [anchor, filtered.length]);
 
   // 첫 렌더는 숨김 자리(style 미정)라 focus가 무시된다 — 위치가 정해져 보이게 된 뒤에 둔다.
   useEffect(() => {
@@ -83,16 +89,28 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
     };
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && rootRef.current?.contains(event.target)) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-host-surface=\"mobile-sheet\"]")) {
+        // 시트 안 스크롤은 닫지 않고 트리거를 따라간다 — 트리거가 스크롤 영역 밖으로 나가면 닫는다.
+        if (!anchor.isConnected) { close.current(); return; }
+        if (!target.contains(anchor)) return;
+        const viewport = target.getBoundingClientRect();
+        const rect = anchor.getBoundingClientRect();
+        if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) { close.current(); return; }
+        place.current();
+        return;
+      }
       close.current();
     };
+    const onResize = () => close.current();
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("resize", close.current);
+    window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("resize", close.current);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [anchor]);
