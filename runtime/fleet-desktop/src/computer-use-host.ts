@@ -167,7 +167,7 @@ async function runChannel(
   const channel = randomUUID();
   const headers = managedBrowserHeaders(connection);
   const fetchFor = options.fetch ?? globalThis.fetch;
-  const spawnHelper = options.spawn ?? spawn;
+  const spawnHelper: SpawnHelper = options.spawn ?? ((file, args, spawnOptions) => spawn(file, args, { ...spawnOptions, windowsHide: true }));
   const children = new Map<string, RunningHelper>();
   const beforeHello: Exclude<DesktopComputerUseCommand, { op: "ready" }>[] = [];
   let beforeHelloChars = 0;
