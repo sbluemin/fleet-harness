@@ -45,12 +45,23 @@
 .approval-entry.is-urgent { --approval-pulse: var(--warn); --approval-tempo: 0.55; }
 .approval-entry.is-arrive:not(.is-idle) .approval-bell { animation: approval-swing 0.9s cubic-bezier(.36, .07, .19, .97); }
 .approval-entry:not(.is-idle) .approval-count {
+  position: relative;
   background: var(--approval-pulse);
+}
+.approval-entry:not(.is-idle) .approval-count::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 10px 2px color-mix(in oklch, var(--approval-pulse) 55%, transparent);
+  pointer-events: none;
+  opacity: 0;
   animation: approval-glow calc(3.2s * var(--approval-tempo)) ease-in-out infinite;
 }
 .approval-entry.is-arrive:not(.is-idle) .approval-count {
-  animation: approval-badge 0.5s cubic-bezier(.2, 1.6, .4, 1), approval-glow calc(3.2s * var(--approval-tempo)) ease-in-out 0.5s infinite;
+  animation: approval-badge 0.5s cubic-bezier(.2, 1.6, .4, 1);
 }
+.approval-entry.is-arrive:not(.is-idle) .approval-count::before { animation-delay: 0.5s; }
 @keyframes approval-swing {
   0% { transform: rotate(0); }
   15% { transform: rotate(16deg); }
@@ -65,8 +76,7 @@
   100% { transform: scale(1); }
 }
 @keyframes approval-glow {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--approval-pulse) 0%, transparent); }
-  50% { box-shadow: 0 0 10px 2px color-mix(in oklch, var(--approval-pulse) 55%, transparent); }
+  50% { opacity: 1; }
 }
 .approval-entry-sep { width: 0.5px; height: 14px; background: var(--hairline-strong); }
 .approval-entry-urgent { display: inline-flex; align-items: center; gap: 6px; color: var(--text-primary); font-weight: var(--weight-medium); }
@@ -174,6 +184,7 @@
 @media (prefers-reduced-motion: reduce) {
   .approval-entry .approval-bell,
   .approval-entry .approval-count,
+  .approval-entry .approval-count::before,
   .approval-surface.is-anchored { animation: none !important; }
   .approval-entry:not(.is-idle) .approval-count { box-shadow: 0 0 8px 1px color-mix(in oklch, var(--approval-pulse) 50%, transparent); }
 }

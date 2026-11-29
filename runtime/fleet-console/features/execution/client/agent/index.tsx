@@ -373,7 +373,9 @@ function ObjectiveUseBadge({ active, kind, label }: { active: boolean; kind: "co
   }, [active]);
   if (!present && !active) return null;
   return <span className={`agent-control-badge is-${kind}${active ? "" : " is-leaving"}`} role="img" aria-label={label} title={label}>
-    {kind === "browser" ? <CaptionBrowserUseGlyph /> : <CaptionComputerUseGlyph />}
+    <span className="agent-control-badge-glyph">
+      {kind === "browser" ? <CaptionBrowserUseGlyph /> : <CaptionComputerUseGlyph />}
+    </span>
   </span>;
 }
 
