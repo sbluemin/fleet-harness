@@ -5,6 +5,44 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.322.0] - 2026-11-29
+
+### fleet-console
+
+#### Added
+- See your Codex (ChatGPT) credit balance, or that credits are unlimited, alongside Codex usage limits on desktop and phone.
+
+#### Changed
+- Commodore conversations now group objective board actions into interactive inline dispatch flows that collapse completed runs into single-line ribbons while keeping failures, retries, consultations, and questions readable without truncation on desktop and mobile.
+- When the Fleet Desktop that manages this Console is closed or disconnected, Computer Use shows that it is not connected and resumes when Fleet Desktop reconnects.
+- Merge Reduce motion and Calm avatars into a single Light motion setting that keeps working and attention-calling avatars moving smoothly while other looping motion rests to save GPU.
+- Lower Console's idle GPU and CPU use from animated avatars and looping effects without changing how they look.
+- The objective dialog now shows the full brief as soon as it opens, without pressing "Show more"; you can still collapse it.
+- An objective can now hold up to 50 missions instead of 40, so a large plan is no longer cut off at 40 missions.
+
+#### Fixed
+- Failed or unrelated Commodore board tool calls no longer display a nearby board action's decision reason.
+- Opening a commodore with many past consultations is faster: consultation lines now follow the loaded conversation history instead of piling up above its first line, and older ones appear as you load earlier history.
+- On Windows, Computer Use can now open Store apps such as Notepad by the app ID it lists, instead of failing to open them.
+
+### fleet-desktop
+
+#### Changed
+- Computer Use now runs through the Fleet Desktop that manages a Console, so a WSL Console managed by Fleet Desktop on Windows can turn on Computer Use and control this Windows computer.
+
+#### Fixed
+- Fleet Browser tabs on a Console that Fleet Desktop manages, including a WSL Console, no longer close and reopen in the middle of an agent's work when Desktop briefly can't check that Console, for example when `wsl.exe` fails once. They still close as soon as the Console stops.
+- A Console update started from your phone or another device now installs even while the Desktop window is showing a different console.
+- A WSL Console now installs and starts in a WSL 1 distribution whose own `tar` cannot unpack files there, such as Ubuntu 26.04; it used to fail at "Installing".
+
+### fleet-mobile
+
+#### Added
+- Rename a saved console from its menu in the console list; adding the same console again keeps the name you chose.
+
+#### Fixed
+- On iPhone and iPad, tapping a commodore from a Console that is turned off now says right away that it couldn't switch, instead of showing "Opening..." for about 8 seconds.
+
 ## [1.321.0] - 2026-11-28
 
 ### fleet-console
