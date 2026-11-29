@@ -52,7 +52,14 @@ export type { ObjectiveResult, PrObservation } from "./results.js";
 
 export const MAX_TITLE = 120;
 export const MAX_NOTE = 20_000;
-export const MAX_MISSIONS = 40;
+/** 목표 하나의 임무 수 상한 — 큰 목표의 편성을 막지 않을 만큼 넉넉하되, 보드·목표 팝업·지휘관 보드 읽기가 버티는 범위로 잰 값이다. */
+export const MAX_MISSIONS = 200;
+/** 임무 하나의 선행 수 상한 — 한 임무가 나머지 모든 임무를 기다릴 수 있으므로 임무 수 상한과 같다. */
+export const MAX_PREREQUISITES = MAX_MISSIONS;
+/** 목표 하나의 구성원(명단) 수 상한 — 임무 수와 뜻이 다르다. 임무 여럿을 한 구성원이 맡는다. */
+export const MAX_MEMBERS = 40;
+/** 구성원 역할 이름의 길이 상한(글자 수). */
+export const MAX_ROLE = 40;
 export const MAX_MISSION_TEXT = 200;
 /** 임무 이름 — 보드에 서는 짧은 이름. 이름이 없는 임무는 상세(text) 앞부분을 이 길이로 줄여 이름으로 쓴다. */
 export const MAX_MISSION_TITLE = 30;
@@ -1164,7 +1171,7 @@ export const patchObjectiveSchema = z.object({
 
 export const memberLaunchSchema = z.object({ mode: z.literal("model"), model: z.string().trim().min(1).max(128), effort: z.string().max(32).optional() }).strict();
 export interface MemberProposal { readonly model: string; readonly effort?: string }
-export const memberAddSchema = z.object({ role: z.string().trim().min(1).max(40), brief: z.string().max(300).optional(), launch: memberLaunchSchema.optional(), subagents: z.boolean().optional() }).strict();
+export const memberAddSchema = z.object({ role: z.string().trim().min(1).max(MAX_ROLE), brief: z.string().max(300).optional(), launch: memberLaunchSchema.optional(), subagents: z.boolean().optional() }).strict();
 export const memberPatchSchema = z.object({ role: memberAddSchema.shape.role.optional(), brief: z.string().max(300).nullable().optional(), launch: memberLaunchSchema.nullable().optional(), subagents: z.boolean().optional() }).strict();
 const criterionText = z.string().trim().min(1).max(MAX_CRITERION_TEXT);
 
@@ -1178,13 +1185,13 @@ export const criterionProposalSchema = z.union([
 ]);
 export type CriterionProposalInput = z.output<typeof criterionProposalSchema>;
 
-export const missionAddSchema = z.object({ title: missionTitleSchema.optional(), text: missionTextSchema, prerequisites: z.array(ids).max(MAX_MISSIONS).optional(), why: z.record(ids, z.string().max(300)).optional(), member: ids.nullable().optional() }).strict();
+export const missionAddSchema = z.object({ title: missionTitleSchema.optional(), text: missionTextSchema, prerequisites: z.array(ids).max(MAX_PREREQUISITES).optional(), why: z.record(ids, z.string().max(300)).optional(), member: ids.nullable().optional() }).strict();
 export const missionPatchSchema = z.object({
   /** null 이면 이름을 지워 상세 앞부분으로 돌아간다. */
   title: missionTitleSchema.nullable().optional(),
   text: missionTextSchema.optional(),
   done: z.boolean().optional(),
-  prerequisites: z.array(ids).max(MAX_MISSIONS).optional(),
+  prerequisites: z.array(ids).max(MAX_PREREQUISITES).optional(),
   why: z.record(ids, z.string().max(300)).optional(),
   /** null 이면 지휘관 직접. */
   member: ids.nullable().optional(),
@@ -1196,12 +1203,12 @@ export const planSchema = z.object({
     title: missionTitleSchema.optional(),
     text: missionTextSchema,
     // n 은 이 plan 의 missions 안 1-based 번호, missionId 는 이미 있는(완료·배정된) 임무 — 새 임무가 기존 임무 뒤에 설 수 있다.
-    prerequisites: z.array(z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(300).optional() })).max(MAX_MISSIONS).optional(),
+    prerequisites: z.array(z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(300).optional() })).max(MAX_PREREQUISITES).optional(),
     /** 구성원 id 또는 역할 이름. 없으면 지휘관 직접. */
     member: ids.optional(),
   })).min(1).max(MAX_MISSIONS).optional(),
   /** 지휘관이 짠 구성원 — candidates로 확인한 모델을 launch에 저장한다. */
-  members: z.array(memberAddSchema.pick({ role: true, brief: true, launch: true })).max(MAX_MISSIONS).optional(),
+  members: z.array(memberAddSchema.pick({ role: true, brief: true, launch: true })).max(MAX_MEMBERS).optional(),
   criteria: z.array(criterionProposalSchema).max(MAX_CRITERIA).optional(),
 }).strict();
 

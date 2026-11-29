@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 
 import { DISPLAY_QUIET_MS, describeQuietMission, objectiveUnderway, quietElapsed, quietSince } from "../shared/signals.js";
-import { commanderMode, extensionOf, missionReady, missionTitle, unseenRecords, MAX_MISSION_TEXT, MAX_MISSION_TITLE, type CommanderMode, type ObjectiveCriterion, type ObjectiveCriterionProposal, type ObjectiveMember, type MissionRecord, type Objective, type ObjectiveMission } from "../shared/types.js";
+import { commanderMode, extensionOf, missionReady, missionTitle, unseenRecords, MAX_MISSION_TEXT, MAX_MISSION_TITLE, MAX_ROLE, type CommanderMode, type ObjectiveCriterion, type ObjectiveCriterionProposal, type ObjectiveMember, type MissionRecord, type Objective, type ObjectiveMission } from "../shared/types.js";
 import { DecisionList } from "./decisions.js";
 import { Retrospective } from "./retrospective.js";
 import { ExtensionChip, ExtensionDivider, ExtensionHistory } from "./extensions.js";
@@ -399,7 +399,7 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
             <span className="objectives-member-name">
               {/* 너비는 글자 수가 아니라 실제 글자 폭으로 — 숨은 복제(data-value)가 칸을 잡는다(한글처럼 넓은 글자도 잘리지 않게). */}
               <span key={`role:${member.role}`} className="objectives-member-role-fit" data-value={member.role}>
-                <input className="objectives-member-role" aria-label={t("objectives.members.roleAria", { n: index + 1 })} defaultValue={member.role} readOnly={!touchable} maxLength={40} size={1}
+                <input className="objectives-member-role" aria-label={t("objectives.members.roleAria", { n: index + 1 })} defaultValue={member.role} readOnly={!touchable} maxLength={MAX_ROLE} size={1}
                   onInput={(event) => { event.currentTarget.parentElement!.dataset.value = event.currentTarget.value; }}
                   onKeyDown={inlineKeys(member.role)} onBlur={(event) => { const value = event.target.value.trim(); if (value && value !== member.role) void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { role: value } }); else { event.target.value = member.role; event.target.parentElement!.dataset.value = member.role; } }} />
               </span>
@@ -468,7 +468,7 @@ function NewMemberAssign({ t, onCreate }: { t: T; onCreate: (role: string) => Pr
   const [role, setRole] = useState("");
   const creatingRef = useRef(false);
   if (!creating) return <button type="button" className="objectives-popup-text-button objectives-assign-create" onClick={() => setCreating(true)}>{t("objectives.members.new")}</button>;
-  return <div className="objectives-assign-new"><input autoFocus maxLength={40} aria-label={t("objectives.members.new")} placeholder={t("objectives.members.rolePlaceholder")} value={role} onChange={(event) => setRole(event.target.value)} onKeyDown={(event) => {
+  return <div className="objectives-assign-new"><input autoFocus maxLength={MAX_ROLE} aria-label={t("objectives.members.new")} placeholder={t("objectives.members.rolePlaceholder")} value={role} onChange={(event) => setRole(event.target.value)} onKeyDown={(event) => {
     if (event.key === "Escape") { event.stopPropagation(); setCreating(false); setRole(""); return; }
     if (submitKey(event) && role.trim() && !creatingRef.current) { creatingRef.current = true; void onCreate(role.trim()).then((created) => { if (created) { setCreating(false); setRole(""); } }).finally(() => { creatingRef.current = false; }); }
   }} /><span>{t("objectives.members.newHint")}</span></div>;

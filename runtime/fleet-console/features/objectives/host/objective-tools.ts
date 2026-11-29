@@ -13,7 +13,7 @@ import { EvidenceError, readSharedEvidence } from "./evidence.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
-import { criterionProposalSchema, MAX_MISSIONS, MAX_MISSION_TITLE, missionTextSchema, missionTitleSchema, MAX_SHORT_INPUT, followupBodySchema, followupReviseSchema, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, retrospectiveSchema, type Objective, type ObjectiveMission } from "../shared/types.js";
+import { criterionProposalSchema, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_MISSION_TITLE, missionTextSchema, missionTitleSchema, MAX_SHORT_INPUT, followupBodySchema, followupReviseSchema, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, retrospectiveSchema, type Objective, type ObjectiveMission } from "../shared/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 
 /**
@@ -34,7 +34,7 @@ const prerequisiteRef = z.object({ n: z.number().int().min(1).optional(), missio
 const memberReference = z.string().trim().min(1).max(128);
 /** 구성원 한 명의 편성 — 역할·짧은 소개. model 은 선택 입력이고, 없으면 라우팅이다. */
 const rosterMember = z.object({
-  role: z.string().trim().min(1).max(40),
+  role: z.string().trim().min(1).max(MAX_ROLE),
   brief: z.string().max(MAX_SHORT_INPUT).optional(),
   model: z.string().trim().min(1).max(128).optional(),
   effort: z.string().trim().min(1).max(32).optional(),
@@ -255,8 +255,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
 
   // 임무가 있으면 편성이다. 기준만이면 임무·명단을 받지 않는다. 둘 다 없거나 명단만이면 거절한다.
   const planArgs = z.object({
-    missions: z.array(z.object({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(MAX_SHORT_INPUT).optional() })).optional(), member: memberReference.optional() }).strict()).min(1).max(40).optional(),
-    members: z.array(rosterMember).max(40).optional(),
+    missions: z.array(z.object({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(MAX_SHORT_INPUT).optional() })).max(MAX_PREREQUISITES).optional(), member: memberReference.optional() }).strict()).min(1).max(MAX_MISSIONS).optional(),
+    members: z.array(rosterMember).max(MAX_MEMBERS).optional(),
     criteria: z.array(criterionProposalSchema).max(MAX_CRITERIA).optional(),
   }).strict().check((ctx) => {
     const value = ctx.value;
@@ -336,7 +336,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
           } } : {}) });
       }),
     commanderTool("add_mission", `Add a mission — title, text, prerequisites (each an n or missionId on the board, with optional why), and optionally its member by roster id or role; none means the Commander. A mission added without prerequisites is ready at once. The returned n is its number until the Commander's next read. ${BOARD_REFERENCES}`,
-      z.object({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(prerequisiteRef).max(40).optional(), member: memberReference.optional() }).strict(),
+      z.object({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(prerequisiteRef).max(MAX_PREREQUISITES).optional(), member: memberReference.optional() }).strict(),
       (args, objective) => {
         const prerequisites = prerequisitesOf(objective, args.prerequisites ?? []);
         const known = numbered.get(objective.id);
@@ -348,7 +348,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         return text({ ok: true, missionId: mission.id, n: known.length + 1, ...storedMission(objective.id, mission.id) });
       }),
     commanderTool("place_mission", "Replace an open mission's prerequisites ([] makes it ready), and optionally set its member (null means the Commander). A member the person chose stays, and missions the person added stay unready until placed.",
-      z.object({ ...missionRef, prerequisites: z.array(z.union([z.number().int().min(1), prerequisiteRef])).max(40), member: memberReference.nullable().optional() }).strict(),
+      z.object({ ...missionRef, prerequisites: z.array(z.union([z.number().int().min(1), prerequisiteRef])).max(MAX_PREREQUISITES), member: memberReference.nullable().optional() }).strict(),
       (args, objective) => {
         const target = missionOf(objective, args);
         if (target.done) return refuse("mission_done");
@@ -370,13 +370,13 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         return text({ ok: true, consultId: placed.consultation.id });
       }),
     commanderTool("enlist", `Add members to the roster, each a role and an optional brief. A new member has no session until mustered. The person's launch selections are protected; do not enlist a replacement to bypass them — use consult_ask instead.`,
-      z.object({ members: z.array(rosterMember).min(1).max(MAX_MISSIONS) }).strict(),
+      z.object({ members: z.array(rosterMember).min(1).max(MAX_MEMBERS) }).strict(),
       async ({ members }, before, _caller, context) => {
         // 모델 제안을 모두 확인한 뒤에 더한다 — 한 명이라도 거절되면 아무도 더하지 않는다.
         const roster = await rosterOf(members, context.signal);
         const objective = find(before.id);
         // 한 명씩 저장하므로 상한을 넘길 요청은 아무도 더하기 전에 거절한다 — 일부만 남은 채 실패로 답하지 않는다.
-        if (objective.members.length + members.length > MAX_MISSIONS) return refuse("too_many_members");
+        if (objective.members.length + members.length > MAX_MEMBERS) return refuse("too_many_members");
         const existing = new Set(objective.members.map((member) => member.id));
         let current = objective;
         for (const member of roster) current = store.memberAdd(objective.id, member, "commander");
