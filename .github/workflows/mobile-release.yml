@@ -99,21 +99,17 @@ jobs:
     # FLEET_MOBILE_DISTRIBUTION과 대칭). 변수가 없으면 잡 전체를 건너뛰어, 시크릿 등록 전에도
     # 브랜치가 막히지 않는다.
     if: ${{ vars.FLEET_MOBILE_IOS_DISTRIBUTION == 'true' }}
-    runs-on: macos-15
+    # iOS 27 SDK(Xcode 27)는 macos-15/macos-26 이미지에 없고 xcode-27 이미지에만 있다. App Store
+    # Connect는 2027년 4월부터 iOS 27 SDK 미만 빌드의 업로드를 거부한다(ITMS-90725).
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.ref }}
-      # Expo 57의 SwiftPM 'apple' 패키지는 Swift 6.2(Xcode 26.x)를 요구한다. 가장 낮은 26.x를
-      # 고른다(mobile-ios-verify.yml과 동일 근거).
-      - name: Select an Expo-compatible Xcode (lowest 26.x, Swift 6.2)
-        run: |
-          target=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | head -1)
-          if [ -z "$target" ]; then target=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1); fi
-          if [ -z "$target" ]; then echo "::error::No Xcode found on the runner" >&2; exit 1; fi
-          echo "DEVELOPER_DIR=$target/Contents/Developer" >> "$GITHUB_ENV"
-          sudo xcode-select -s "$target/Contents/Developer"
-          xcodebuild -version
+      # 가장 높은 정식 Xcode 27+를 고르고, 없으면 이전 SDK로 폴백하지 않고 실패한다
+      # (mobile-ios-verify.yml과 같은 스크립트).
+      - name: Select Xcode 27+ (iOS 27 SDK)
+        run: runtime/fleet-mobile/scripts/select-xcode.sh
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

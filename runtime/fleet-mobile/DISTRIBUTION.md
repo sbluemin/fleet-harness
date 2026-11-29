@@ -190,8 +190,11 @@ Gitignore already excludes `*.p12`, `*.mobileprovision`, and `AuthKey_*.p8`; nev
 ### Running it
 
 The iOS distribution job lives in `.github/workflows/mobile-release.yml` (`distribute-ios`). It runs
-on `macos-15`, selects an Expo-compatible Xcode (26.x / Swift 6.2, which the
-`patches/expo-modules-jsi@57.0.4.patch` makes buildable), materializes the certificate into a
+on the `xcode-27` runner image, selects the newest release Xcode 27+ with
+`scripts/select-xcode.sh` (App Store Connect rejects uploads built with an SDK older than iOS 27
+from April 2027, ITMS-90725; the script fails rather than fall back to an older Xcode, and
+`verify-ios-release.mjs` re-checks the IPA's `DTSDKName`; `patches/expo-modules-jsi@57.0.4.patch`
+keeps Expo 57 buildable on the newer Swift compiler), materializes the certificate into a
 throwaway keychain and the profile into place, runs `ios:build:release` then `ios:distribute`, and
 wipes the signing material on exit.
 

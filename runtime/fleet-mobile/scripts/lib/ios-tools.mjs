@@ -10,6 +10,10 @@ import { fail, run } from "./android-tools.mjs";
 export const BUNDLE_ID = "com.dotobokuri.fleet.mobile";
 export const DEPLOYMENT_TARGET = "15.1";
 export const IOS_MANIFEST_SCHEMA_VERSION = 1;
+// App Store Connect는 2027년 4월부터 iOS 27 SDK(Xcode 27) 미만으로 빌드된 업로드를 거부한다
+// (ITMS-90725). 그 전에는 업로드가 성공하고 경고 메일만 오므로, 워크플로가 초록불인 채로
+// 낡은 SDK 빌드가 나간다. 업로드 전에 IPA 자체에서 막는다.
+export const MIN_IOS_SDK_MAJOR = 27;
 
 // 배포 서명 자재는 저장소가 아니라 환경에서만 읽는다(Android 키스토어 규칙과 동형).
 export const RELEASE_SIGNING_ENV = Object.freeze({
@@ -88,6 +92,7 @@ export function inspectInfoPlist(json) {
     versionName: plist.CFBundleShortVersionString,
     buildNumber: plist.CFBundleVersion,
     minimumOSVersion: plist.MinimumOSVersion,
+    sdkName: plist.DTSDKName,
     allowsArbitraryLoads: ats.NSAllowsArbitraryLoads === true,
     urlSchemes: [...new Set(schemes)],
     // Fleet은 카메라만 쓴다. 마이크·위치 등 추가 사용 설명 키가 있으면 초과로 본다.
@@ -114,6 +119,13 @@ export function inspectCodesign({ entitlementsPlistJson, verboseOutput }) {
 
 export function verifyReleaseInfoPlist(fields) {
   if (fields.bundleId !== BUNDLE_ID) fail(`Unexpected iOS bundle id: ${fields.bundleId ?? "missing"}`);
+  // DTSDKName은 Xcode가 빌드에 쓴 SDK를 기록한다(예: iphoneos27.2). 시뮬레이터 SDK나 낡은 SDK면 거부한다.
+  const sdkMajor = Number(/^iphoneos(\d+)(?:\.\d+)*$/.exec(fields.sdkName ?? "")?.[1]);
+  if (!(sdkMajor >= MIN_IOS_SDK_MAJOR)) {
+    fail(
+      `IPA was built with the ${fields.sdkName ?? "unknown"} SDK; App Store Connect requires iphoneos${MIN_IOS_SDK_MAJOR}+ (ITMS-90725) — select Xcode ${MIN_IOS_SDK_MAJOR}+`,
+    );
+  }
   if (fields.allowsArbitraryLoads) fail("Fleet Mobile must not allow arbitrary ATS loads");
   // fleet://join URL 타입은 정확히 그것 하나여야 한다.
   const schemes = [...fields.urlSchemes].sort();

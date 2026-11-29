@@ -29,7 +29,9 @@ concurrency:
 jobs:
   swift-tests:
     name: Swift unit tests (SPM)
-    runs-on: macos-14
+    # macos-14 러너는 폐지돼 잡이 0초에 취소된다("macos-14-arm64-us-default is not supported").
+    # 앱과 같은 툴체인에서 돌도록 시뮬레이터 빌드와 같은 이미지를 쓴다.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       # Package.swift가 없으면 순수 로직 Swift 테스트가 없다. 없음을 알리고 통과하면 검증
@@ -44,30 +46,16 @@ jobs:
 
   simulator-build:
     name: Simulator build (unsigned)
-    # React Native 0.86은 Xcode >= 16.1을 요구한다. macos-14 이미지의 기본 Xcode(15.4)로는
-    # pod install이 거부되므로 최신 이미지를 쓰고 설치된 가장 높은 Xcode를 선택한다.
-    runs-on: macos-15
+    # 배포 잡(mobile-release.yml distribute-ios)과 같은 이미지·같은 Xcode 선택으로 빌드해야
+    # 여기의 초록불이 TestFlight 빌드의 초록불을 뜻한다. iOS 27 SDK는 xcode-27 이미지에만 있다.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-      # Expo SDK 57의 SwiftPM 'apple' 패키지는 Swift tools 6.2.0(= Xcode 26.x)을 요구한다.
-      # 그러나 Xcode 26.3의 최신 Swift 컴파일러는 expo-modules-jsi를 깨뜨린다(type-inference
-      # ambiguity). 그래서 6.2를 제공하면서도 그 회귀를 피하도록 가장 낮은 26.x를 고른다.
-      # (16.x는 'apple' 패키지의 6.2 요구를 만족하지 못한다.)
-      - name: Select an Expo-compatible Xcode (lowest 26.x, Swift 6.2)
-        run: |
-          echo "Available Xcodes:"; ls -d /Applications/Xcode_*.app 2>/dev/null || true
-          target=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | head -1)
-          if [ -z "$target" ]; then
-            echo "::warning::No Xcode 26.x found; falling back to the newest available"
-            target=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
-          fi
-          if [ -z "$target" ]; then
-            echo "::error::No Xcode found on the runner" >&2
-            exit 1
-          fi
-          echo "Selecting $target"
-          sudo xcode-select -s "$target/Contents/Developer"
-          xcodebuild -version
+      # App Store Connect는 2027년 4월부터 iOS 27 SDK 미만 빌드를 거부한다(ITMS-90725). 가장 높은
+      # 정식 Xcode 27+를 고르고, 없으면 폴백하지 않고 실패한다. Expo 57의 Swift 6.2+ 비호환은
+      # patches/expo-modules-jsi@57.0.4.patch가 해결한다.
+      - name: Select Xcode 27+ (iOS 27 SDK)
+        run: runtime/fleet-mobile/scripts/select-xcode.sh
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -170,7 +158,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      # 빌드된 시뮬레이터 앱을 그대로 내려받을 수 있게 올린다. Xcode 26 툴체인을 설치할 수
+      # 빌드된 시뮬레이터 앱을 그대로 내려받을 수 있게 올린다. Xcode 27 툴체인을 설치할 수
       # 없는 Mac(회사/공용 기기)에서도 `xcrun simctl install`로 실행해 볼 수 있는 경로다 —
       # 배포 타깃이 iOS 15.1이라 최신 시뮬레이터 런타임이 없어도 돈다. Release로 빌드해야
       # JS 번들이 앱 안에 들어가 Metro 없이 실행된다.
