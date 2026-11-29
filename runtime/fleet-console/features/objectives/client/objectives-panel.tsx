@@ -902,13 +902,13 @@ function BriefSection({ objective, t, language, touchable, readOnly = false, cal
   useEffect(() => { setNote(objective.note); }, [objective.note]);
   const attachments = useAttachmentUpload(objective, t);
   const [dropping, setDropping] = useState(false);
-  // 브리핑 — 쉴 때 3줄, 넘치면 「더 보기」. 쓰는 동안(초점)은 다 보인다(360px 뒤로는 안에서 스크롤).
+  // 브리핑 — 열면 처음부터 다 펼쳐져 끝까지 읽힌다(팝업이 스크롤). 넘치면 「접기」로 3줄에 접는다. 쓰는 동안은 360px 뒤로 안에서 스크롤.
   const noteRef = useRef<HTMLTextAreaElement | null>(null);
   const readRef = useRef<HTMLDivElement | null>(null);
   const wasEditing = useRef(false);
   const briefCaret = useRef<number | null>(null);
   const [noteFocus, setNoteFocus] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(true);
   const [noteOverflow, setNoteOverflow] = useState(false);
   const [briefEditing, setBriefEditing] = useState(false);
   const noteClamped = !noteOpen && !noteFocus;
@@ -945,8 +945,8 @@ function BriefSection({ objective, t, language, touchable, readOnly = false, cal
     element.style.maxHeight = "none";
     element.style.overflow = "visible";
     const full = element.scrollHeight;
-    element.style.maxHeight = `${Math.ceil(Math.min(full, clamped ? clampAt : 360))}px`;
-    element.style.overflow = clamped ? "hidden" : "auto";
+    element.style.maxHeight = clamped ? `${Math.ceil(Math.min(full, clampAt))}px` : "none";
+    element.style.overflow = clamped ? "hidden" : "visible";
     setNoteOverflow(full > clampAt + 1);
   }, [noteOpen]);
   useLayoutEffect(() => {
