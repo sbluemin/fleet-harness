@@ -493,7 +493,8 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
   const [pending, setPending] = useState<CommodorePendingMessage | null>(null);
   const index = useCommodoreObjectiveIndex(commodoreId);
   const name = useCommodoreName(commodoreId, t);
-  const consultationCutoff = commodoreConsultationCutoff(view, clearedAt);
+  // 자문 줄도 읽은 기록 쪽을 따른다 — 이전 쪽의 자문은 위로 올려 그 쪽을 읽을 때 함께 선다.
+  const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded: loaded });
   const confirmed = useMemo(() => commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, asks, index.finished, name, consultationCutoff), [t, commodoreId, entries, board.objectives, asks, index.finished, name, consultationCutoff]);
   const items = useMemo<readonly AgentConversationEntry[]>(() => {
     const base = commodoreConversationLiveEntries(t, entries, live, confirmed, name, commodoreId);

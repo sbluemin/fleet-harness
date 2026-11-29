@@ -4328,6 +4328,65 @@ it("strips inline Markdown syntax from Commodore sidebar previews while preservi
   })).toBeNull();
 });
 
+it("pages consultation lines with the loaded transcript window instead of piling every older consultation above its first line", async () => {
+  const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../features/commodore/client/commodore-chat.js");
+  const { getT } = await import("../features/commodore/client/i18n/index.js");
+  const t = getT("en");
+  const objective = {
+    id: "obj-c",
+    title: "Consult Objective",
+    consults: [
+      { id: "old", at: 1_000, question: "Old question?", reply: { text: "Old advice", at: 1_500 } },
+      // 질문은 읽은 쪽 앞, 답은 읽은 쪽 안 — 각 줄은 자기 시각으로 판단한다.
+      { id: "edge", at: 4_000, question: "Edge question?", reply: { text: "Edge advice", at: 5_200 } },
+      { id: "same", at: 5_000, question: "Same-time question?", reply: { text: "Same-time advice", at: 6_500 } },
+      { id: "new", at: 7_000, question: "New question?", reply: { text: "New advice", at: 7_500 } },
+    ],
+  } as unknown as Parameters<typeof commodoreConversationEntries>[4][number];
+  const latestPage: CommodoreTranscriptEntry[] = [
+    { seq: 30, at: 5_000, kind: "message", text: "Latest page starts here." },
+    { seq: 31, at: 6_000, kind: "text", text: "Reply in the latest page." },
+    { seq: 32, at: 8_000, kind: "text", text: "Last line." },
+  ];
+  const olderPage: CommodoreTranscriptEntry[] = [
+    { seq: 10, at: 500, kind: "message", text: "Oldest line." },
+    { seq: 11, at: 2_000, kind: "text", text: "Older reply." },
+  ];
+  const view = { state: {} };
+  const consultIds = (entries: readonly CommodoreTranscriptEntry[], cutoff: number | null) =>
+    commodoreConversationEntries(t, "t1", entries, [], [objective], undefined, null, "Commodore", cutoff)
+      .map((entry) => entry.id).filter((id) => id.startsWith("consult:"));
+
+  // 기록이 아직 오지 않았으면 자문도 세우지 않는다(불러오는 동안 지난 자문 전체가 서지 않게).
+  expect(commodoreConsultationCutoff(view, null, { entries: [], hasMore: false, transcriptLoaded: false })).toBe(Number.POSITIVE_INFINITY);
+  expect(consultIds([], commodoreConsultationCutoff(view, null, { entries: [], hasMore: false, transcriptLoaded: false }))).toEqual([]);
+
+  // 이전 쪽이 남아 있으면 읽은 쪽의 첫 줄(5,000)부터의 자문 줄만 선다. 같은 시각은 보인다.
+  const paged = commodoreConsultationCutoff(view, null, { entries: latestPage, hasMore: true, transcriptLoaded: true });
+  expect(consultIds(latestPage, paged)).toEqual([
+    "consult:obj-c:same:ask", "consult:obj-c:edge:reply", "consult:obj-c:same:reply", "consult:obj-c:new:ask", "consult:obj-c:new:reply",
+  ]);
+
+  // 위로 올려 이전 쪽을 다 읽으면(hasMore=false) 그 구간의 자문이 시각 자리에 함께 선다.
+  const all = [...olderPage, ...latestPage];
+  const full = commodoreConsultationCutoff(view, null, { entries: all, hasMore: false, transcriptLoaded: true });
+  expect(full).toBeNull();
+  const merged = commodoreConversationEntries(t, "t1", all, [], [objective], undefined, null, "Commodore", full).map((entry) => entry.id);
+  expect(merged.indexOf("consult:obj-c:old:ask")).toBeGreaterThan(merged.indexOf("c10"));
+  expect(merged.indexOf("consult:obj-c:old:reply")).toBeLessThan(merged.indexOf("c11"));
+  expect(merged.indexOf("consult:obj-c:edge:ask")).toBeGreaterThan(merged.indexOf("c11"));
+  expect(merged.indexOf("consult:obj-c:edge:ask")).toBeLessThan(merged.indexOf("c30"));
+
+  // '대화 비우기' 경계가 읽은 쪽보다 늦으면 그 경계가 그대로 이긴다.
+  expect(commodoreConsultationCutoff(view, 6_000, { entries: latestPage, hasMore: true, transcriptLoaded: true })).toBe(6_000);
+  expect(consultIds(latestPage, commodoreConsultationCutoff(view, 6_000, { entries: latestPage, hasMore: true, transcriptLoaded: true })))
+    .toEqual(["consult:obj-c:same:reply", "consult:obj-c:new:ask", "consult:obj-c:new:reply"]);
+  // 비우기 경계가 더 이르면 읽은 쪽의 첫 줄이 경계다.
+  expect(commodoreConsultationCutoff(view, 100, { entries: latestPage, hasMore: true, transcriptLoaded: true })).toBe(4_999);
+  // 상태가 아직 읽히지 않았으면 쪽과 무관하게 가린다.
+  expect(commodoreConsultationCutoff(null, null, { entries: all, hasMore: false, transcriptLoaded: true })).toBe(Number.POSITIVE_INFINITY);
+});
+
 it("projects Commodore board actions into inline dispatch flows without leaking neighbor reasons onto failed or mismatched calls", async () => {
   const { commodoreConversationEntries } = await import("../features/commodore/client/commodore-chat.js");
   const { buildDispatchTimeline } = await import("../features/execution/client/agent/chat/group/dispatch-flow-model.js");
