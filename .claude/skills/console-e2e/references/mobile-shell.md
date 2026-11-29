@@ -8,6 +8,11 @@ When a counter or state (an attempt count, a retry flag) looks like the cause, l
 
 ## 0. Pick names and run the preflight
 
+While planning native verification, run `node <worktree>/runtime/fleet-mobile/scripts/mobile-preflight.mjs --platform android` or the same command with `--platform ios`, for each target you need (`--json` is optional). For Android, `ANDROID_SDK_ROOT` must name an existing SDK and `ANDROID_HOME`, if set, must match. The preflight is read-only and starts nothing. Exit `0` means the required checks passed; exit `20` means they did not (read the `FAIL` lines, or the argument error). A `fix` is a diagnostic hint, not authorization to install or change the host.
+
+- **Mac, Android emulator screen needed:** Before installing SDK components or a system image, or creating an AVD, run `sysctl -n kern.hv_support`. On a successful query, `0` means stop this host's accelerated-emulator path and report the Android screen as unverified; `1` means the host reports support. A failed query or any other value leaves support unknown, not unavailable. If the SDK's `emulator` is already installed, `emulator -accel-check` is a supplementary diagnostic; don't install it just to check. Neither signal nor a passing toolchain preflight proves the emulator will boot. Unit tests, APK builds, and iOS or browser results are separate evidence, not Android screen verification.
+- **Local iOS app build only:** Check `pod --version` before starting the build that calls `pod install`. If it fails, report the local build prerequisite as blocked; success only shows that CocoaPods runs. Skip this check if you're testing an already-built app.
+
 Choose one unique `RUN` id and keep its values for the whole run: Console data root `$E2E_DIR`, your AVD name, your emulator port (an even number 5554–5680 that no listed emulator uses), and so on. Everything below is addressed by these values, never by "the running emulator".
 
 **Shell variables do not survive between tool calls.** Put them in one env file and `source` it at the start of every step:
@@ -21,10 +26,11 @@ export JAVA_HOME="<jdk path from the preflight>"      # avdmanager/sdkmanager ne
 export PATH="$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$PATH"
 EOF
 source "$ENVF"
-node <worktree>/runtime/fleet-mobile/scripts/mobile-preflight.mjs [--platform android|ios] [--json]
 ```
 
-Record the preflight's `adb server` state (running or not running) in the report; cleanup depends on it. The preflight is read-only and starts nothing. Exit `0` means every required check passed; `20` means a `FAIL` line names what is missing and prints its fix. Its verdicts come from the build scripts' own functions (`scripts/lib/android-tools.mjs`, `ios-tools.mjs`), so a pass means `android:build:debug` will accept the toolchain. JDK: the build scripts use Android Studio's bundled JDK on macOS and ignore `JAVA_HOME` outside CI (override with `FLEET_ANDROID_JAVA_HOME`); `avdmanager` and `sdkmanager` do the opposite and need `JAVA_HOME`, which the `jdk-cmdline-tools` note spells out. The `NOTE … in-use` lines list adb devices, running emulators, and booted simulators: they belong to someone else. Do not use, restart, or kill them.
+Immediately before boot, rerun the target preflight to recheck `in-use`; check it again before cleanup (see [step 5](#5-stay-apart-from-other-sessions)). For Android record the adb server's state from the pre-boot check (running, not running, or unknown) in your report before using adb yourself; [step 6](#6-clean-up-success-or-failure) uses it for cleanup. The `NOTE … in-use` lines list adb devices, running emulators, and booted simulators: they belong to someone else. Do not use, restart, or kill them.
+
+The toolchain checks reuse the build scripts' own functions (`scripts/lib/android-tools.mjs`, `ios-tools.mjs`), so a pass means `android:build:debug` will accept the toolchain, not that the build succeeds. JDK: the build scripts use Android Studio's bundled JDK on macOS and ignore `JAVA_HOME` outside CI (override with `FLEET_ANDROID_JAVA_HOME`); `avdmanager` and `sdkmanager` do the opposite and need `JAVA_HOME`, which the `jdk-cmdline-tools` note spells out.
 
 If `ios/xcode-license` or `ios/xcode-first-launch` is `FAIL`, stop before starting work and send a decision request to the commander or person for host setup. Agents do not accept the Xcode license or run `sudo` to install first-launch components; an unaccepted license can also block `xcodebuild`, `simctl`, and `/usr/bin/git` with exit `69`.
 
