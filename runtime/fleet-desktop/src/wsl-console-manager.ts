@@ -10,7 +10,8 @@ import type { ConsoleRuntimeUpdate } from "@fleet-console/protocol/desktop/conso
 import type { ManagedBrowserConnection } from "./browser-connection.js";
 import { isNewerConsoleVersion } from "./runtime/release-check.js";
 import { downloadVerifiedNodeArchive, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
-import type { WslHost } from "./wsl-host.js";
+import type { WslHost, WslRunResult } from "./wsl-host.js";
+import { WSL_NODE_UNTAR_SOURCE } from "./wsl-node-untar.js";
 
 /**
  * The WSL Consoles this Desktop manages (docs/console-lifecycle-contract.md, "WSL Consoles").
@@ -360,22 +361,22 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
       const changeConsole = isNewerConsoleVersion(update.console.target, update.console.installed);
       const { runtime } = this.layout(record);
       const stage = `${runtime}/.runtime-staging-${randomUUID()}`;
-      let archive: string | null = null;
+      let archive: { readonly path: string; readonly name: string } | null = null;
       let tarball: string | null = null;
       try {
         if (changeNode) {
           const manifest = this.options.nodeManifest();
           const nodeTarget = manifest.targets[`linux-${record.arch}`];
           if (!nodeTarget) throw new Error("wsl_node_target_missing");
-          archive = (await downloadVerifiedNodeArchive({ directory: this.options.cacheDirectory, manifest, target: nodeTarget })).path;
+          archive = { path: (await downloadVerifiedNodeArchive({ directory: this.options.cacheDirectory, manifest, target: nodeTarget })).path, name: nodeTarget.archive };
         }
         if (changeConsole) tarball = await target.tarball();
       } catch (error) { this.options.log.error(`wsl update download: ${String(error)}`); throw this.fail(record, "download"); }
       let promoted = false;
       try {
         if (archive) {
-          const placed = await this.options.host.pipe(record.distro, record.user, { archive }, `mkdir -p ${stage}/node && tar -xf - -C ${stage}/node --strip-components=1`, TRANSFER_TIMEOUT_MS);
-          if (placed.code !== 0) throw this.fail(record, "install");
+          const placed = await this.placeNode(record, archive.path, archive.name, `${stage}/node`);
+          if (placed.code !== 0) { this.options.log.error(`wsl update node ${record.distro}: ${placed.stderr.slice(-400)}`); throw this.fail(record, "install"); }
         }
         if (tarball) {
           const handed = await this.options.host.pipe(record.distro, record.user, { file: tarball }, `mkdir -p ${stage} && cat > ${stage}/console.tgz`, TRANSFER_TIMEOUT_MS);
@@ -680,6 +681,28 @@ fi
     if (restored.code !== 0) { this.options.log.error(`wsl console marker ${record.distro}: ${restored.stderr.slice(-400)}`); throw this.fail(record, "install"); }
   }
 
+  /**
+   * Unpacks a verified Node archive into `directory`, replacing it, with no help from the distribution's tar
+   * (wsl-node-untar.ts): `bin/node` goes in alone, then that Node unpacks the rest of the archive around it.
+   */
+  private async placeNode(record: WslConsoleRecord, archive: string, archiveName: string, directory: string): Promise<WslRunResult> {
+    const top = /^(node-v\d+\.\d+\.\d+-linux-(?:x64|arm64))\.tar\.(?:xz|gz)$/u.exec(archiveName)?.[1];
+    if (!top || !LINUX_PATH.test(directory)) return { code: 1, stdout: "", stderr: `wsl_node_archive_unexpected: ${archiveName}` };
+    const untar = `${directory}/.fleet-untar.cjs`;
+    const host = this.options.host;
+    const prepared = await host.sh(record.distro, record.user, `
+set -eu
+rm -rf "${directory}"
+mkdir -p "${directory}/bin"
+cat > "${untar}" <<'FLEET_UNTAR'
+${WSL_NODE_UNTAR_SOURCE}FLEET_UNTAR
+`, 20_000);
+    if (prepared.code !== 0) return prepared;
+    const binary = await host.pipe(record.distro, record.user, { archive, member: `${top}/bin/node` }, `cat > ${directory}/bin/node && chmod 755 ${directory}/bin/node`, TRANSFER_TIMEOUT_MS);
+    if (binary.code !== 0) return binary;
+    return host.pipe(record.distro, record.user, { archive, exclude: `${top}/bin/node` }, `${directory}/bin/node ${untar} ${directory} && rm -f ${untar}`, TRANSFER_TIMEOUT_MS);
+  }
+
   /** Installs what is missing of the managed runtime. Files are downloaded and verified on Windows, then handed in. */
   private async ensureRuntime(record: WslConsoleRecord): Promise<void> {
     await this.recover(record, { cleanup: true });
@@ -699,7 +722,7 @@ fi
       let archive: string;
       try { archive = (await downloadVerifiedNodeArchive({ directory: this.options.cacheDirectory, manifest, target })).path; } catch (error) { this.options.log.error(`wsl node download: ${String(error)}`); throw this.fail(record, "download"); }
       const staged = `${runtime}/node.staging`;
-      const handed = await this.options.host.pipe(record.distro, record.user, { archive }, `rm -rf ${staged} && mkdir -p ${staged} && tar -xf - -C ${staged} --strip-components=1`, TRANSFER_TIMEOUT_MS);
+      const handed = await this.placeNode(record, archive, target.archive, staged);
       const placed = handed.code !== 0 ? handed : await this.options.host.sh(record.distro, record.user, `set -eu; [ -x ${staged}/bin/node ]; if [ -d ${runtime}/node ]; then mv ${runtime}/node ${staged}.old; fi; if mv ${staged} ${runtime}/node; then rm -rf ${staged}.old; else [ ! -d ${staged}.old ] || mv ${staged}.old ${runtime}/node; exit 1; fi`, 20_000);
       if (placed.code !== 0) { this.options.log.error(`wsl node install ${record.distro}: ${placed.stderr.slice(-400)}`); throw this.fail(record, "install"); }
     }

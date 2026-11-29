@@ -8,6 +8,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WslConsoleManager } from "../src/wsl-console-manager.js";
 import type { WslHost } from "../src/wsl-host.js";
+import { tarStream, type TarEntry } from "./tar-stream.js";
+
+// Node archives are "downloaded" by name only; each test hands in what its archives hold.
+vi.mock("../src/runtime/node-bootstrap.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/runtime/node-bootstrap.js")>(),
+  downloadVerifiedNodeArchive: vi.fn(async ({ target }: { target: { archive: string } }) => ({ path: target.archive, content: Buffer.alloc(0) })),
+}));
 
 describe("WSL console manager", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -284,6 +291,94 @@ describe("WSL console manager", () => {
       expect(launches).toBe(3);
       expect(fs.existsSync(`${pkg}/kept.txt`)).toBe(false);
       expect(accepted()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+  /**
+   * A distribution's own tar cannot be trusted to unpack Node (Ubuntu 26.04's GNU tar fails on WSL 1), so neither the
+   * first install nor a confirmed Node update uses it: `bin/node` goes in alone and unpacks the rest. The generated
+   * scripts and pipe commands run for real here; only `wsl.exe` and Windows `tar.exe` are played by the test.
+   */
+  it.skipIf(process.platform === "win32")("installs and updates Node with the Node it hands in, never the distribution's tar", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-node-"));
+    const name = "@dotobokuri/fleet-console";
+    const runtime = `${root}/home/.fleet/desktop/runtime`;
+    const lockFile = `${root}/console.lock`;
+    const write = (file: string, body: string, mode = 0o644) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, body, { mode }); };
+    for (const tool of ["python3", "make", "g++"]) write(`${root}/tools/${tool}`, "#!/bin/sh\n", 0o755);
+    const publish = () => write(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: "secret", version: "1.0.0", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }), 0o600);
+    const registryFile = `${root}/registry.json`;
+    write(registryFile, JSON.stringify({ consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: `${root}/home`, arch: "x64" }] }));
+    // What a Node archive holds: a `bin/node` that answers the version probes and is otherwise the real Node, and an npm.
+    const archive = (version: string): readonly TarEntry[] => {
+      const top = `node-v${version}-linux-x64`;
+      return [
+        { name: `${top}/`, type: "dir" },
+        { name: `${top}/bin/`, type: "dir" },
+        { name: `${top}/bin/node`, mode: 0o755, data: `#!/bin/sh\ncase "$1" in -v) echo v${version}; exit 0;; -p) echo 1.0.0; exit 0;; -e) exit 0;; esac\nexec "${process.execPath}" "$@"\n` },
+        { name: `${top}/bin/npm`, mode: 0o755, data: `#!/bin/sh\n[ "$1" = install ] || exit 0\nmkdir -p "$3/node_modules/${name}/dist" && : > "$3/node_modules/${name}/dist/cli.mjs"\n` },
+        { name: `${top}/bin/npx`, type: "symlink", link: "../lib/node_modules/npm/bin/npx-cli.js" },
+        { name: `${top}/lib/node_modules/npm/bin/npx-cli.js`, data: "npx" },
+        { name: `${top}/lib/node_modules/${"n".repeat(120)}/index.js`, long: "pax", data: version },
+      ];
+    };
+    let nodeVersion = "22.0.0";
+    let launches = 0;
+    let updating = false;
+    const commands: string[] = [];
+    const run = (command: string, input: Buffer | string) => {
+      const ran = spawnSync("/bin/sh", ["-c", command], { input, encoding: "utf8", env: { PATH: `${root}/tools:${process.env.PATH}` } });
+      return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
+    };
+    const host: WslHost = {
+      distros: async () => [{ name: "Ubuntu", running: true, version: 2 }], windowsPath: () => lockFile,
+      pipe: vi.fn(async (_distro, _user, source, command) => {
+        commands.push(command);
+        if ("file" in source) return run(command, "");
+        // Windows tar.exe: `member` writes that member's contents, otherwise a plain stream without `exclude`.
+        const entries = archive(/^node-v(.+)-linux-x64\.tar\.xz$/u.exec(source.archive)![1]!);
+        if ("member" in source) return run(command, Buffer.from(entries.find((entry) => entry.name === source.member)!.data!));
+        return run(command, tarStream(entries.filter((entry) => entry.name !== source.exclude)));
+      }),
+      sh: vi.fn(async (_distro, _user, script) => {
+        if (script.includes("nohup setsid")) { launches++; if (updating) publish(); return { code: 0, stdout: "launched", stderr: "" }; }
+        commands.push(script);
+        return run(script, "");
+      }),
+    };
+    vi.stubGlobal("fetch", vi.fn(async (_url, init?: RequestInit) => {
+      if (init?.method === "POST") { fs.rmSync(lockFile, { force: true }); return new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 }); }
+      return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
+    }));
+    const manager = new WslConsoleManager({
+      host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: false,
+      packageName: name, nodeManifest: () => ({ version: nodeVersion, source: "", targets: { "linux-x64": { archive: `node-v${nodeVersion}-linux-x64.tar.xz`, sha256: "" } } }), consoleTarball: async () => "x.tgz",
+      consoleTarget: async () => ({ version: "1.0.0", tarball: async () => "x.tgz" }), log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
+    });
+    const placed = (version: string) => {
+      expect(fs.readFileSync(`${runtime}/node/lib/node_modules/${"n".repeat(120)}/index.js`, "utf8")).toBe(version);
+      expect(fs.statSync(`${runtime}/node/bin/node`).mode & 0o777).toBe(0o755);
+      expect(fs.readlinkSync(`${runtime}/node/bin/npx`)).toBe("../lib/node_modules/npm/bin/npx-cli.js");
+      expect(fs.existsSync(`${runtime}/node/.fleet-untar.cjs`)).toBe(false);
+    };
+    try {
+      // First install: the Console is installed with the placed Node (the start itself times out, as no lock appears).
+      await expect(manager.start("one")).rejects.toThrow("wsl_console_start");
+      expect(launches).toBe(1);
+      placed("22.0.0");
+      // A confirmed Node update stages the new Node the same way and promotes it.
+      publish();
+      updating = true;
+      nodeVersion = "22.1.0";
+      await expect(manager.update("one")).resolves.toBeTypeOf("string");
+      placed("22.1.0");
+      expect(commands.filter((command) => command.includes(".fleet-untar.cjs ")).map((command) => command.replace(/\.runtime-staging-[0-9a-f-]+/gu, "<stage>"))).toEqual([
+        `${runtime}/node.staging/bin/node ${runtime}/node.staging/.fleet-untar.cjs ${runtime}/node.staging && rm -f ${runtime}/node.staging/.fleet-untar.cjs`,
+        `${runtime}/<stage>/node/bin/node ${runtime}/<stage>/node/.fleet-untar.cjs ${runtime}/<stage>/node && rm -f ${runtime}/<stage>/node/.fleet-untar.cjs`,
+      ]);
+      expect(commands.filter((command) => /\btar\s+-/u.test(command))).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
       fs.rmSync(root, { recursive: true, force: true });
