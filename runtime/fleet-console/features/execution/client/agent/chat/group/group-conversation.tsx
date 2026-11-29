@@ -17,6 +17,8 @@ import { getT } from "../../i18n/index.js";
 import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
+import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock } from "./dispatch-flow.js";
+import { buildDispatchTimeline, type DispatchTimelineItem } from "./dispatch-flow-model.js";
 import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, type RelayOpener } from "./group-relay.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LedgerTargetContext, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
@@ -107,6 +109,8 @@ export interface GroupConversationProps {
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
   /** 말풍선 옆 표식 — 주지 않으면 명부의 에이전트 수로 정한다. 전언 줄에만 서는 상대가 명부에 있는 1:1 대화는 false 를 준다. */
   readonly speakerMarks?: boolean;
+  /** 사령관 1:1 대화 등에서 연속 보드 행위·자문·질문을 중앙 텍스트 로그 대신 인라인 디스패치 플로우로 묶어 표시한다. */
+  readonly boardActionFlow?: boolean;
 }
 
 /** 사령관 기록을 그 행위의 자리로 여는 요청 — 임무 14의 `BoardActionRecordRequest` 와 같은 필드. */
@@ -124,7 +128,7 @@ const SCROLL_KEYS: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "PageU
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenNameplate, nameplateLabel, onOpenCommodoreRecord, cards, composer, composerTopEnd, composerTopEntries = false, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks }: GroupConversationProps) {
+export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenNameplate, nameplateLabel, onOpenCommodoreRecord, cards, composer, composerTopEnd, composerTopEntries = false, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -252,7 +256,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const revealed = React.useRef<number | null>(null);
   React.useEffect(() => {
     if (!reveal || revealed.current === reveal.nonce) return;
-    const target = Array.from(logRef.current?.querySelectorAll<HTMLElement>("[data-entry-id]") ?? []).find((node) => node.dataset.entryId === reveal.entryId);
+    const nodes = Array.from(logRef.current?.querySelectorAll<HTMLElement>("[data-entry-id], [data-entry-ids]") ?? []);
+    const target =
+      nodes.find((node) => node.dataset.entryId === reveal.entryId)
+      ?? nodes.find((node) => node.dataset.entryIds?.split(" ").includes(reveal.entryId));
     if (!target) return;
     revealed.current = reveal.nonce;
     // 부드러운 이동의 첫 사건은 아직 바닥 60px 안이라, 따라가기가 다시 켜지고 다음 사건이 바닥으로 되돌린다.
@@ -278,9 +285,12 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     return () => window.clearTimeout(timer);
   }, [reveal, growth, setFollowing]);
 
-  // 그룹 루트는 진행 칩과 말풍선 머리 보고로 접고, 플러그인 소유 대화는 원장 줄을 그대로 세운다.
-  const items = React.useMemo(() => fold ? foldTimeline(entries, snapshot.participants, snapshot.rootObjectiveId) : entries.map((entry): TimelineItem => ({ kind: "entry", entry })), [entries, fold, snapshot.participants, snapshot.rootObjectiveId]);
-  // 칩은 말풍선 묶음을 끊는 자리(null)다. 시각 줄은 칩도 그 자리의 첫 말로 센다.
+  // 그룹 루트는 진행 칩과 말풍선 머리 보고로 접고, 사령관 1:1 대화(`boardActionFlow`)는 연속 보드 행위·자문·질문을 인라인 디스패치 플로우로 묶는다.
+  const items = React.useMemo<readonly (TimelineItem | DispatchTimelineItem)[]>(() => {
+    if (boardActionFlow) return buildDispatchTimeline(entries, language ?? "en", snapshot.working.length > 0);
+    return fold ? foldTimeline(entries, snapshot.participants, snapshot.rootObjectiveId) : entries.map((entry): TimelineItem => ({ kind: "entry", entry }));
+  }, [boardActionFlow, entries, language, snapshot.working.length, fold, snapshot.participants, snapshot.rootObjectiveId]);
+  // 칩·플로우 블록은 말풍선 묶음을 끊는 자리(null)다. 시각 줄은 그 자리의 첫 항목(anchor)으로 센다.
   const flow = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : null), [items]);
   const anchors = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : item.anchor), [items]);
   // 발화자마다 가장 최근 말풍선 묶음의 꼬리 — 그 표식만 발화자의 지금 상태를 보인다(지난 묶음은 쉼).
@@ -373,6 +383,43 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                 </React.Fragment>
               );
             }
+            if (item.kind === "dispatch-group") {
+              return (
+                <React.Fragment key={item.id}>
+                  {time}
+                  <DispatchFlowBlock
+                    group={item.group}
+                    language={language}
+                    onOpenRecord={onOpenCommodoreRecord}
+                    openLabel={boardActionLabel}
+                    revealedEntryId={reveal?.entryId ?? null}
+                  />
+                </React.Fragment>
+              );
+            }
+            if (item.kind === "exchange") {
+              return (
+                <React.Fragment key={item.id}>
+                  {time}
+                  <DispatchExchangeCard
+                    exchange={item.exchange}
+                    language={language}
+                    onOpenRelay={relay.open}
+                    onOpenRecord={onOpenCommodoreRecord}
+                    openLabel={boardActionLabel}
+                    revealedEntryId={reveal?.entryId ?? null}
+                  />
+                </React.Fragment>
+              );
+            }
+            if (item.kind === "alert-note") {
+              return (
+                <React.Fragment key={item.id}>
+                  {time}
+                  <DispatchAlertNote entry={item.entry} language={language} />
+                </React.Fragment>
+              );
+            }
             return (
               <React.Fragment key={item.entry.id}>
                 {time}
@@ -391,7 +438,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                   boardActionLabel={boardActionLabel}
                   capped={fold}
                   deferLayout={fold && items.length >= DEFER_LAYOUT_MIN_ITEMS && index < items.length - EAGER_TAIL_ITEMS}
-                  report={item.report}
+                  report={"report" in item ? item.report : undefined}
                   showMark={showMark}
                   onOpenRelay={relay.open}
                   onOpenUISend={onOpenUISend}

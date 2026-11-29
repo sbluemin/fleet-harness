@@ -1,0 +1,922 @@
+/* 사령관 1:1 대화 인라인 디스패치 플로우(Outer-Loop Flow).
+   지휘관 Inner Loop Flow(commander-flow.css)와 같은 토큰·표면 문법을 공유한다:
+   - 색·활자·굵기·반경은 theme.css 토큰만 소비한다.
+   - 왼쪽 띠(border-left)는 쓰지 않고 균일한 1px 전체 둘레와 정숙한 면 틴트로 상태를 구분한다.
+   - 오류와 재시도 사유는 모바일을 포함해 절대 잘리지 않도록 줄바꿈을 허용한다. */
+
+@keyframes dispatch-flow-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dispatch-flow-wire {
+  from { stroke-dashoffset: 18; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes dispatch-flow-dot {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+.dispatch-flow {
+  align-self: flex-start;
+  width: 100%;
+  max-width: min(96%, 680px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  container: dispatch-flow / inline-size;
+  animation: dispatch-flow-enter var(--duration-fast) var(--ease-glide) both;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow {
+  max-width: 100%;
+}
+
+.dispatch-flow.is-revealed .dispatch-flow-ribbon,
+.dispatch-flow.is-revealed .dispatch-flow-canvas,
+.dispatch-exchange.is-revealed,
+.dispatch-alert.is-revealed {
+  animation: group-chat-reveal 1.4s ease-out;
+}
+
+/* ── 접힌 1줄 미니 플로우 리본 ─────────────────────────────────────────── */
+
+.dispatch-flow-ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+}
+
+.dispatch-flow-ribbon:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.dispatch-flow-ribbon:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.dispatch-flow-ribbon-chain {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.dispatch-flow-ribbon-arrow {
+  flex: none;
+  color: var(--hairline-strong);
+}
+
+:root[data-theme="light"] .dispatch-flow-ribbon-arrow {
+  color: var(--text-tertiary);
+}
+
+.dispatch-flow-ribbon-nodes {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dispatch-flow-ribbon-node {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 2px var(--space-2) 2px var(--space-1);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.dispatch-flow-ribbon-mark {
+  flex: none;
+  display: inline-flex;
+}
+
+.dispatch-flow-ribbon-mark > * {
+  width: 16px;
+  height: 16px;
+}
+
+.dispatch-flow-ribbon-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dispatch-flow-ribbon-state {
+  flex: none;
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+}
+
+.dispatch-flow-ribbon-state.is-done { color: var(--positive-ink); }
+.dispatch-flow-ribbon-state.is-active { color: var(--aurora-ink); }
+.dispatch-flow-ribbon-state.is-warn { color: var(--warn-ink); }
+.dispatch-flow-ribbon-state.is-fail { color: var(--coral-ink); }
+
+.dispatch-flow-ribbon-more {
+  flex: none;
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+
+.dispatch-flow-ribbon-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dispatch-flow-ribbon-retry {
+  color: var(--warn-ink);
+  font-weight: var(--weight-medium);
+}
+
+.dispatch-flow-ribbon-chev {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+/* ── 펼친 인라인 디스패치 플로우 캔버스 ────────────────────────────────── */
+
+.dispatch-flow-canvas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline);
+  background:
+    radial-gradient(circle, color-mix(in oklab, var(--text-tertiary) 14%, transparent) 1px, transparent 1px),
+    var(--surface-panel);
+  background-size: 16px 16px;
+  transition: border-color var(--duration-fast) var(--ease-glide);
+}
+
+.dispatch-flow-canvas.is-live {
+  border-color: color-mix(in oklab, var(--aurora) 48%, var(--hairline));
+}
+
+.dispatch-flow-canvas.has-error {
+  border-color: color-mix(in oklab, var(--coral) 55%, var(--hairline));
+}
+
+.dispatch-flow-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+
+.dispatch-flow-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.dispatch-flow-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--aurora);
+  flex: none;
+  animation: dispatch-flow-dot 1.5s ease-in-out infinite;
+}
+
+.dispatch-flow-head-time {
+  color: var(--text-tertiary);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+.dispatch-flow-collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--surface-capsule);
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--t-2xs);
+  cursor: pointer;
+  transition: color var(--duration-fast), background var(--duration-fast);
+}
+
+.dispatch-flow-collapse:hover {
+  color: var(--text-primary);
+  background: var(--control-rest-hover);
+}
+
+.dispatch-flow-collapse:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.dispatch-flow-collapse-chev {
+  width: 11px;
+  height: 11px;
+  display: block;
+  transform: rotate(180deg);
+}
+
+/* ── 허브 → 베지어 와이어 → 목표 노드 그래프 ──────────────────────────── */
+
+.dispatch-flow-graph {
+  display: grid;
+  grid-template-columns: auto 44px minmax(0, 1fr);
+  align-items: center;
+}
+
+.dispatch-flow-hub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 72px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-capsule);
+  text-align: center;
+}
+
+.dispatch-flow-hub.is-live {
+  border-color: var(--aurora);
+  box-shadow: 0 0 0 3px var(--aurora-glow);
+}
+
+.dispatch-flow-hub-name {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--role-commodore-ink);
+  white-space: nowrap;
+}
+
+.dispatch-flow-hub-sub {
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dispatch-flow-wires {
+  width: 44px;
+  height: 100%;
+  min-height: 62px;
+  overflow: visible;
+  display: block;
+}
+
+.dispatch-flow-wire {
+  fill: none;
+  stroke: var(--hairline-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.dispatch-flow-wire.is-done {
+  stroke: color-mix(in oklab, var(--positive) 68%, var(--hairline-strong));
+}
+
+.dispatch-flow-wire.is-active {
+  stroke: color-mix(in oklab, var(--aurora) 62%, var(--hairline-strong));
+}
+
+.dispatch-flow-wire.is-live {
+  stroke: var(--aurora);
+  stroke-dasharray: 5 4;
+  animation: dispatch-flow-wire 1.2s linear infinite;
+}
+
+.dispatch-flow-wire.is-warn {
+  stroke: color-mix(in oklab, var(--warn) 72%, var(--hairline-strong));
+}
+
+.dispatch-flow-wire.is-fail {
+  stroke: var(--coral);
+  stroke-dasharray: 4 3;
+}
+
+.dispatch-flow-wire-dot {
+  fill: var(--hairline-strong);
+}
+
+.dispatch-flow-wire-dot.is-done { fill: var(--positive); }
+.dispatch-flow-wire-dot.is-active,
+.dispatch-flow-wire-dot.is-live { fill: var(--aurora); }
+.dispatch-flow-wire-dot.is-warn { fill: var(--warn); }
+.dispatch-flow-wire-dot.is-fail { fill: var(--coral); }
+
+.dispatch-flow-targets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dispatch-flow-node {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-capsule);
+  min-width: 0;
+}
+
+.dispatch-flow-node.is-fail {
+  border-color: color-mix(in oklab, var(--coral) 55%, var(--hairline));
+  background: color-mix(in oklab, var(--coral-glow) 30%, var(--surface-capsule));
+}
+
+.dispatch-flow-node.is-live {
+  border-color: color-mix(in oklab, var(--aurora) 52%, var(--hairline));
+}
+
+.dispatch-flow-node-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.dispatch-flow-node-target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 160px;
+  text-align: left;
+  font: inherit;
+  color: var(--text-primary);
+  border-radius: var(--radius-xs);
+}
+
+button.dispatch-flow-node-target {
+  cursor: pointer;
+  padding: 2px var(--space-1);
+  margin: -2px calc(-1 * var(--space-1));
+  transition: background var(--duration-fast);
+}
+
+button.dispatch-flow-node-target:hover {
+  background: var(--control-wash-hover);
+}
+
+button.dispatch-flow-node-target:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.dispatch-flow-node-mark {
+  flex: none;
+  display: inline-flex;
+}
+
+.dispatch-flow-node-mark > * {
+  width: 18px;
+  height: 18px;
+}
+
+.dispatch-flow-node-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.dispatch-flow-node-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.dispatch-flow-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+.dispatch-flow-state.is-done {
+  color: var(--positive-ink);
+  background: var(--positive-glow);
+  border-color: color-mix(in oklab, var(--positive) 36%, transparent);
+}
+
+.dispatch-flow-state.is-active,
+.dispatch-flow-state.is-live {
+  color: var(--aurora-ink);
+  background: var(--aurora-glow);
+  border-color: color-mix(in oklab, var(--aurora) 40%, transparent);
+}
+
+.dispatch-flow-state.is-warn {
+  color: var(--warn-ink);
+  background: var(--warn-glow);
+  border-color: color-mix(in oklab, var(--warn) 38%, transparent);
+}
+
+.dispatch-flow-state.is-fail {
+  color: var(--coral-ink);
+  background: var(--coral-glow);
+  border-color: color-mix(in oklab, var(--coral) 45%, transparent);
+}
+
+.dispatch-flow-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast), background var(--duration-fast);
+}
+
+.dispatch-flow-open:hover {
+  color: var(--text-primary);
+  background: var(--control-rest-hover);
+}
+
+.dispatch-flow-open:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+/* ── 단계 칩 시퀀스 ────────────────────────────────────────────────────── */
+
+.dispatch-flow-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.dispatch-flow-step-arrow {
+  flex: none;
+  font-size: var(--t-2xs);
+  color: var(--hairline-strong);
+  user-select: none;
+}
+
+:root[data-theme="light"] .dispatch-flow-step-arrow {
+  color: var(--text-tertiary);
+}
+
+.dispatch-flow-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+button.dispatch-flow-step {
+  cursor: pointer;
+  color: var(--text-primary);
+}
+
+button.dispatch-flow-step:hover {
+  background: var(--control-rest-hover);
+}
+
+button.dispatch-flow-step:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.dispatch-flow-step.is-selected {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+}
+
+.dispatch-flow-step.is-done {
+  color: var(--positive-ink);
+  border-color: color-mix(in oklab, var(--positive) 34%, var(--hairline));
+}
+
+.dispatch-flow-step.is-active {
+  color: var(--text-primary);
+}
+
+.dispatch-flow-step.is-warn {
+  color: var(--warn-ink);
+  border-color: color-mix(in oklab, var(--warn) 38%, var(--hairline));
+}
+
+.dispatch-flow-step.is-fail {
+  color: var(--coral-ink);
+  background: var(--coral-glow);
+  border-color: color-mix(in oklab, var(--coral) 45%, transparent);
+}
+
+.dispatch-flow-step-status {
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+
+/* ── 판단 근거 인라인 인스펙터 ─────────────────────────────────────────── */
+
+.dispatch-flow-reason {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-capsule);
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  animation: dispatch-flow-enter var(--duration-fast) var(--ease-glide);
+}
+
+.dispatch-flow-reason-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.dispatch-flow-reason-time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 비절단 오류 / 재시도 / 경고 알림 카드 (왼쪽 띠 없음) ──────────────── */
+
+.dispatch-alert {
+  align-self: flex-start;
+  width: 100%;
+  max-width: min(96%, 680px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklab, var(--coral) 48%, var(--hairline));
+  background: var(--coral-glow);
+  font-size: var(--t-xs);
+}
+
+.dispatch-flow-canvas .dispatch-alert {
+  max-width: 100%;
+}
+
+:root[data-view-mode="mobile"] .dispatch-alert {
+  max-width: 100%;
+}
+
+.dispatch-alert.is-warn {
+  border-color: color-mix(in oklab, var(--warn) 40%, var(--hairline));
+  background: color-mix(in oklab, var(--warn-glow) 65%, var(--surface-capsule));
+}
+
+.dispatch-alert-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.dispatch-alert-title {
+  font-weight: var(--weight-bold);
+  color: var(--coral-ink);
+  overflow-wrap: anywhere;
+}
+
+.dispatch-alert.is-warn .dispatch-alert-title {
+  color: var(--warn-ink);
+}
+
+.dispatch-alert-meta {
+  font-size: var(--t-2xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dispatch-alert-body {
+  color: var(--text-primary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* ── 자문 · 동료 사령관 연락 · 확인 질문 카드 ─────────────────────────── */
+
+.dispatch-exchange {
+  align-self: flex-start;
+  width: 100%;
+  max-width: min(96%, 680px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-panel);
+  font-size: var(--t-xs);
+  animation: dispatch-flow-enter var(--duration-fast) var(--ease-glide) both;
+}
+
+:root[data-view-mode="mobile"] .dispatch-exchange {
+  max-width: 100%;
+}
+
+.dispatch-exchange.has-error {
+  border-color: color-mix(in oklab, var(--coral) 50%, var(--hairline));
+}
+
+.dispatch-exchange-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.dispatch-exchange-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  flex-wrap: wrap;
+}
+
+.dispatch-exchange-sep {
+  color: var(--text-tertiary);
+}
+
+.dispatch-exchange-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.dispatch-exchange-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dispatch-exchange-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.dispatch-exchange-reply {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-capsule);
+  color: var(--text-primary);
+}
+
+.dispatch-exchange-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── 좁은 폭 / 모바일 수직 스택 적응 ───────────────────────────────────── */
+
+@container dispatch-flow (max-width: 520px) {
+  .dispatch-flow-ribbon {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    border-radius: var(--radius-lg);
+  }
+  .dispatch-flow-ribbon-chain {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: start;
+    column-gap: var(--space-1);
+    overflow: visible;
+  }
+  .dispatch-flow-ribbon-nodes {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+    overflow: visible;
+  }
+  .dispatch-flow-ribbon-nodes > .dispatch-flow-ribbon-arrow {
+    display: none;
+  }
+  .dispatch-flow-ribbon-node {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    max-width: 100%;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-md);
+  }
+  .dispatch-flow-ribbon-title {
+    flex: 1 1 auto;
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+  .dispatch-flow-ribbon-state {
+    white-space: nowrap;
+  }
+  .dispatch-flow-ribbon-meta {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .dispatch-flow-ribbon-chev {
+    margin-left: auto;
+  }
+  .dispatch-flow-graph {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  .dispatch-flow-hub {
+    flex-direction: row;
+    justify-content: flex-start;
+    padding: var(--space-1) var(--space-2);
+  }
+  .dispatch-flow-wires {
+    display: none;
+  }
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-graph {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-hub {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: var(--space-1) var(--space-2);
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-wires {
+  display: none;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  border-radius: var(--radius-lg);
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-chain {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--space-1);
+  overflow: visible;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-nodes {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  overflow: visible;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-nodes > .dispatch-flow-ribbon-arrow {
+  display: none;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-node {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-title {
+  flex: 1 1 auto;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-state {
+  white-space: nowrap;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-meta {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-chev {
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dispatch-flow,
+  .dispatch-flow-reason,
+  .dispatch-exchange,
+  .dispatch-flow-wire.is-live,
+  .dispatch-flow-live-dot {
+    animation: none;
+  }
+  .dispatch-flow-ribbon,
+  .dispatch-flow-canvas,
+  .dispatch-flow-collapse,
+  .dispatch-flow-node,
+  .dispatch-flow-open,
+  .dispatch-flow-step {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .dispatch-flow-ribbon:focus-visible,
+  .dispatch-flow-collapse:focus-visible,
+  button.dispatch-flow-node-target:focus-visible,
+  .dispatch-flow-open:focus-visible,
+  button.dispatch-flow-step:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
