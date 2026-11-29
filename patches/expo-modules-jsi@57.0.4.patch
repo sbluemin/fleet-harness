@@ -40,6 +40,22 @@ index ef4624d..352d3d3 100644
 @@ -5 +5 @@ public final class JavaScriptPropNameID: JavaScriptType {
 -  private weak let runtime: JavaScriptRuntime?
 +  nonisolated(unsafe) private weak var runtime: JavaScriptRuntime?
+diff --git a/apple/Sources/ExpoModulesJSI/Runtime/JavaScriptRuntime.swift b/apple/Sources/ExpoModulesJSI/Runtime/JavaScriptRuntime.swift
+index f0f3b88..7b7679e 100644
+--- a/apple/Sources/ExpoModulesJSI/Runtime/JavaScriptRuntime.swift
++++ b/apple/Sources/ExpoModulesJSI/Runtime/JavaScriptRuntime.swift
+@@ -65 +65 @@ open class JavaScriptRuntime: Equatable, Identifiable, @unchecked Sendable {
+-    self.scheduler = expo.RuntimeScheduler()
++    self.scheduler = expo.RuntimeScheduler.create()
+@@ -76 +76 @@ open class JavaScriptRuntime: Equatable, Identifiable, @unchecked Sendable {
+-    self.scheduler = expo.RuntimeScheduler()
++    self.scheduler = expo.RuntimeScheduler.create()
+@@ -88 +88 @@ open class JavaScriptRuntime: Equatable, Identifiable, @unchecked Sendable {
+-    self.scheduler = expo.RuntimeScheduler()
++    self.scheduler = expo.RuntimeScheduler.create()
+@@ -115 +115 @@ open class JavaScriptRuntime: Equatable, Identifiable, @unchecked Sendable {
+-    self.scheduler = expo.RuntimeScheduler(scheduler, fn)
++    self.scheduler = expo.RuntimeScheduler.create(scheduler, fn)
 diff --git a/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptArray.swift b/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptArray.swift
 index 049acbb..89ea289 100644
 --- a/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptArray.swift
@@ -110,3 +126,36 @@ index 9fffe5e..8cc1f18 100644
 @@ -8 +8 @@ public struct JavaScriptWeakObject: JavaScriptType, ~Copyable {
 -  internal weak let runtime: JavaScriptRuntime?
 +  internal weak var runtime: JavaScriptRuntime?
+diff --git a/apple/Sources/ExpoModulesJSI-Cxx/include/RuntimeScheduler.h b/apple/Sources/ExpoModulesJSI-Cxx/include/RuntimeScheduler.h
+index 957527c..8e1a46c 100644
+--- a/apple/Sources/ExpoModulesJSI-Cxx/include/RuntimeScheduler.h
++++ b/apple/Sources/ExpoModulesJSI-Cxx/include/RuntimeScheduler.h
+@@ -46,0 +47,5 @@ private:
++  RuntimeScheduler(void *scheduler, ScheduleFn fn) noexcept
++      : nativeScheduler(scheduler), scheduleFn(fn) {}
++
++  RuntimeScheduler() noexcept {}
++
+@@ -47,0 +53,5 @@ public:
++  // Swift creates instances through the static `create` functions rather than the constructors.
++  // Annotating the constructors with `SWIFT_RETURNS_RETAINED` silences the Swift 6.4 "cannot infer
++  // ownership" warning, but Swift 6.2 rejects that annotation on a constructor as an error. Static
++  // functions returning a shared reference accept the annotation on every Swift version.
++
+@@ -49 +59 @@ public:
+-   Constructs a scheduler bound to a host-provided native RuntimeScheduler.
++   Creates a scheduler bound to a host-provided native RuntimeScheduler.
+@@ -53,2 +63,3 @@ public:
+-  RuntimeScheduler(void *scheduler, ScheduleFn fn) noexcept
+-      : nativeScheduler(scheduler), scheduleFn(fn) {}
++  static RuntimeScheduler *create(void *scheduler, ScheduleFn fn) noexcept SWIFT_RETURNS_RETAINED {
++    return new RuntimeScheduler(scheduler, fn);
++  }
+@@ -57 +68 @@ public:
+-   Constructs a no-op scheduler. Scheduled tasks run synchronously on the
++   Creates a no-op scheduler. Scheduled tasks run synchronously on the
+@@ -61 +72,3 @@ public:
+-  RuntimeScheduler() {}
++  static RuntimeScheduler *create() noexcept SWIFT_RETURNS_RETAINED {
++    return new RuntimeScheduler();
++  }
