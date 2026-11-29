@@ -52,8 +52,12 @@ export type { ObjectiveResult, PrObservation } from "./results.js";
 
 export const MAX_TITLE = 120;
 export const MAX_NOTE = 20_000;
-/** 목표 하나의 임무 수 상한 — 큰 목표의 편성을 막지 않을 만큼 넉넉하되, 보드·목표 팝업·지휘관 보드 읽기가 버티는 범위로 잰 값이다. */
-export const MAX_MISSIONS = 200;
+/**
+ * 목표 하나의 임무 수 상한. 보드·목표 팝업은 200개까지 버티지만(열기 0.2초, 가로 6.5화면), 지휘관의 보드 읽기가 먼저 한계에 닿는다.
+ * 실제 큰 목표의 임무 길이로 잰 objective_read 가 100개에서 약 1.4만, 200개에서 약 2.9만 토큰이라 MCP 도구 출력 기본 한도(2.5만)를 넘는다.
+ * 그래서 100으로 둔다(2026-11 실측, 그 전 상한 40).
+ */
+export const MAX_MISSIONS = 100;
 /** 임무 하나의 선행 수 상한 — 한 임무가 나머지 모든 임무를 기다릴 수 있으므로 임무 수 상한과 같다. */
 export const MAX_PREREQUISITES = MAX_MISSIONS;
 /** 목표 하나의 구성원(명단) 수 상한 — 임무 수와 뜻이 다르다. 임무 여럿을 한 구성원이 맡는다. */
