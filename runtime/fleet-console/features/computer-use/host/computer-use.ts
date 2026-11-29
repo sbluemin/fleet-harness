@@ -1,7 +1,7 @@
 import { marked } from "marked";
 import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { FleetHelperError, type FleetHelperClient, type Frame, type HelperElement, type HelperWindow, type SnapshotWindow } from "../runtime/fleet-helper.js";
-import type { ClipboardLease, ClipboardRestoration, ComputerUseCaptureFailure, ComputerUsePermissions, ComputerUsePlatform, ComputerUseResult, ComputerUseWindowIdentity, ComputerUseWindowState } from "../runtime/platform.js";
+import type { ClipboardLease, ClipboardRestoration, ComputerUseCaptureFailure, ComputerUseHostState, ComputerUsePermissions, ComputerUsePlatform, ComputerUseResult, ComputerUseWindowIdentity, ComputerUseWindowState } from "../runtime/platform.js";
 import { COMPUTER_USE_PERMISSIONS, type ComputerUseOs, type ComputerUsePermission, type ComputerUseSettingsStatus } from "../shared/status.js";
 import { computerUseTools, computerUseToolsFor } from "./computer-use-tools.js";
 import { dragPoint, InvalidComputerUseParameters, isElementId, parseDeviceInput, type Action, type ActionArgs, type DeviceTool, type OpenArgs, type Point, type StateArgs, type VerifyArgs } from "./computer-use-input.js";
@@ -97,15 +97,16 @@ export class ComputerUseService {
   constructor(private readonly deps: {
     readonly enabled: () => boolean;
     readonly platform: ComputerUsePlatform;
-    /** 문구·도구 설명을 고르는 호스트 OS. 없으면 macOS. */
-    readonly os?: ComputerUseOs;
     readonly diagnostic?: (event: ComputerUseDiagnostic) => void;
     readonly onFailure?: (kind: string, error: unknown) => void;
     readonly onCaptureTarget?: (target: (ComputerUseWindowIdentity & { owner: string }) | null) => void;
     readonly onActiveOwnerChange?: (owner: string | null) => void;
   }) {}
 
-  private get os(): ComputerUseOs { return this.deps.os ?? "darwin"; }
+  /** 문구·도구 설명을 고르는 OS. 헬퍼가 도는 관리 Desktop의 OS이고, 모르면 macOS로 읽는다. */
+  private get os(): ComputerUseOs { return this.deps.platform.host().platform === "win32" ? "win32" : "darwin"; }
+  /** 헬퍼를 띄우는 관리 Desktop의 연결. */
+  host(): ComputerUseHostState { return this.deps.platform.host(); }
 
   status(): ComputerUseStatus {
     const supported = this.deps.platform.supported();
@@ -139,7 +140,7 @@ export class ComputerUseService {
     }
     const missingPermissions = permissions ? COMPUTER_USE_PERMISSIONS.filter((permission) => !permissions[permission]) : null;
     const permissionHolder = permissions?.holder ?? hello?.permissionHolder ?? null;
-    return { enabled, supported, helperAvailable, missingPermissions, permissionHolder, selfCheckFailed: enabled && helperAvailable && this.selfCheckFailed, ...(this.os === "win32" ? { os: this.os } : {}) };
+    return { enabled, supported, helperAvailable, missingPermissions, permissionHolder, selfCheckFailed: enabled && helperAvailable && this.selfCheckFailed, ...(this.os === "win32" ? { os: this.os } : {}), host: this.host().status };
   }
   async captureWindowState(target: ComputerUseWindowIdentity): Promise<ComputerUseWindowState> {
     return this.deps.enabled() ? this.deps.platform.windowState(target) : { identity: "mismatch", onscreen: false };

@@ -1,11 +1,8 @@
-import type { ChildProcess } from "node:child_process";
 import { isRecord } from "./platform.js";
-import type { ClipboardLease, ClipboardRestoration } from "./platform.js";
+import type { ClipboardLease, ClipboardRestoration, SpawnHelper } from "./platform.js";
 
 export const COMPUTER_USE_PLATFORM_VERSION = 1;
 const MAX_REPLY_BYTES = 4096;
-
-type Spawn = (args: readonly string[]) => ChildProcess;
 
 function frame(request: object, limit: number): Buffer {
   const body = Buffer.from(JSON.stringify({ ...request, version: COMPUTER_USE_PLATFORM_VERSION }));
@@ -14,12 +11,12 @@ function frame(request: object, limit: number): Buffer {
 }
 
 /** Neither stderr nor failed reply data can enter errors or diagnostics. */
-function exchange(spawn: Spawn, mode: "--platform" | "--paste-lease", bytes: Buffer, handlers: {
+function exchange(spawn: SpawnHelper, mode: "platform" | "paste-lease", bytes: Buffer, handlers: {
   reply(row: Record<string, unknown>): void;
   close(exitCode: number | null): void;
   fail(): void;
 }, maxReplyBytes = MAX_REPLY_BYTES) {
-  const child = spawn([mode]);
+  const child = spawn(mode);
   let received = 0;
   let output = "";
   let closed = false;
@@ -54,12 +51,12 @@ function exchange(spawn: Spawn, mode: "--platform" | "--paste-lease", bytes: Buf
       } catch { handlers.fail(); return; }
     }
   });
-  if (mode === "--platform") child.stdin?.end(bytes);
+  if (mode === "platform") child.stdin?.end(bytes);
   else child.stdin?.write(bytes);
   return finish;
 }
 
-export async function callPlatform(spawn: Spawn, method: string, params: object, timeout: number, signal?: AbortSignal, options?: { maxReplyBytes?: number; onUnsupported?: () => void }): Promise<Record<string, unknown> | null> {
+export async function callPlatform(spawn: SpawnHelper, method: string, params: object, timeout: number, signal?: AbortSignal, options?: { maxReplyBytes?: number; onUnsupported?: () => void }): Promise<Record<string, unknown> | null> {
   if (signal?.aborted) return null;
   try {
     const bytes = frame({ method, params }, 65_536);
@@ -72,7 +69,7 @@ export async function callPlatform(spawn: Spawn, method: string, params: object,
         resolve(value);
       };
       const fail = () => { stop(0); settle(null); };
-      const stop = exchange(spawn, "--platform", bytes, {
+      const stop = exchange(spawn, "platform", bytes, {
         reply: (row) => {
           if (!received && row.ok === false && row.error === "unknown_method") options?.onUnsupported?.();
           if (received || row.ok !== true || !isRecord(row.result)) { fail(); return; }
@@ -90,7 +87,7 @@ export async function callPlatform(spawn: Spawn, method: string, params: object,
   } catch { return null; }
 }
 
-export async function prepareClipboardLease(spawn: Spawn, payload: { readonly text: string; readonly html?: string }, signal: AbortSignal): Promise<ClipboardLease> {
+export async function prepareClipboardLease(spawn: SpawnHelper, payload: { readonly text: string; readonly html?: string }, signal: AbortSignal): Promise<ClipboardLease> {
   const unavailable = () => new Error("computer_use_clipboard_prepare_failed");
   if (signal.aborted) throw unavailable();
   const bytes = frame(payload, 2_000_000);
@@ -108,7 +105,7 @@ export async function prepareClipboardLease(spawn: Spawn, payload: { readonly te
     stop(5000);
     ready(false);
   };
-  const stop = exchange(spawn, "--paste-lease", bytes, {
+  const stop = exchange(spawn, "paste-lease", bytes, {
     reply: (row) => {
       if (!started && !finishing && row.ready === true) {
         started = true;

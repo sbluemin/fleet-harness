@@ -24,7 +24,7 @@ const hint: Record<string, string> = {
   invalid_name: "Use an action name exactly as listed for this element by computer_state.",
   invalid_params: "Check the documented parameters for this call.",
   self_check_failed: "No input sent to the target. Stop and tell the user; file the code once if not already reported.",
-  helper_missing: "The Fleet Computer Use helper is not available in this Console installation.",
+  helper_missing: "The Computer Use helper is unavailable on this Console's managing Fleet Desktop.",
   timeout: "The helper did not answer in time.",
   internal: "The Fleet Computer Use helper could not complete the request.",
   clipboard_prepare_failed: "The clipboard could not be prepared.",

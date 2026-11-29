@@ -1,10 +1,8 @@
-import { access, stat } from "node:fs/promises";
-import { constants } from "node:fs";
-import { isAbsolute } from "node:path";
-import { isRecord, permissionHolderName, type ComputerUsePlatform } from "./platform.js";
+import path from "node:path";
+import { DESKTOP_COMPUTER_USE_RELAY_VERSION, type DesktopComputerUseHello } from "@fleet-console/protocol/desktop";
+import { isRecord, permissionHolderName, type ComputerUseHostState, type ComputerUsePlatform, type HelperProcess, type SpawnHelper } from "./platform.js";
 import { callPlatform, COMPUTER_USE_PLATFORM_VERSION, prepareClipboardLease } from "./platform-helper.js";
 import { REMOTE_PREVIEW_MAX_BYTES, REMOTE_PREVIEW_MAX_WIDTH } from "../shared/remote-preview.js";
-import type { ChildProcess } from "node:child_process";
 
 export interface Frame { x: number; y: number; w: number; h: number }
 export interface HelperWindow {
@@ -48,32 +46,44 @@ interface Replies { focus: HelperFocus; hello: HelperHello; recheck: HelperSelfC
 export class FleetHelperError extends Error {
   constructor(readonly code: string, readonly uncertain = false, readonly details?: Record<string, unknown>) { super(code); }
 }
-interface Runtime {
-  childEnv(): NodeJS.ProcessEnv;
-  spawnProcess(request: { command: string; args: readonly string[]; env: NodeJS.ProcessEnv }): ChildProcess;
+/**
+ * 헬퍼를 띄우는 관리 Desktop. Console은 헬퍼 경로·env·인자를 모른다 — 모드만 고르고, 표준 입출력은 중계받는다.
+ * 비관리 Console의 `host().status`는 `unmanaged`이고 그때는 지원하지 않는 것으로 본다.
+ */
+export interface ComputerUseHelperHost {
+  host(): ComputerUseHostState;
+  /** 살아 있는 채널의 hello. 끊겼거나 아직 오지 않았으면 null. */
+  hello(): DesktopComputerUseHello | null;
+  spawn: SpawnHelper;
 }
 
-export function createFleetComputerUsePlatform(runtime: Runtime, config: {
-  readonly supported: boolean;
-  readonly command?: string;
-  readonly platformVersion?: string;
-}): ComputerUsePlatform {
-  const executable = config.supported && config.command && isAbsolute(config.command) &&
-    config.platformVersion === String(COMPUTER_USE_PLATFORM_VERSION) ? config.command : undefined;
-  const spawn = (args: readonly string[]) => {
-    if (!executable) throw new FleetHelperError("helper_missing");
-    return runtime.spawnProcess({ command: executable, args, env: runtime.childEnv() });
+/** hello가 이 Console이 말하는 중계·헬퍼 판과 맞고 헬퍼가 있다고 했는가. */
+function helperReady(hello: DesktopComputerUseHello | null): boolean {
+  return hello !== null && hello.relayVersion === DESKTOP_COMPUTER_USE_RELAY_VERSION && hello.helper.available
+    && hello.helper.platformVersion === COMPUTER_USE_PLATFORM_VERSION;
+}
+
+export function createFleetComputerUsePlatform(desktop: ComputerUseHelperHost): ComputerUsePlatform {
+  const spawn: SpawnHelper = (mode) => {
+    if (!helperReady(desktop.hello())) throw new FleetHelperError("helper_missing");
+    return desktop.spawn(mode);
   };
+  // 헬퍼가 돌려준 경로는 Console이 아니라 관리 Desktop의 OS 경로다(WSL Console + Windows Desktop).
+  const isAbsolute = (value: string) => (desktop.host().platform === "win32" ? path.win32 : path.posix).isAbsolute(value);
+  // 옛 헬퍼 판정은 그 Desktop의 헬퍼에 대한 것이다. 다른 hello(업데이트된 Desktop)가 오면 다시 묻는다.
   let legacyWindowState = false;
+  let windowStateHello: DesktopComputerUseHello | null = null;
   return {
-    supported: () => config.supported,
-    async inspectInstallation() {
-      if (!executable) return false;
-      try { await access(executable, constants.X_OK); return (await stat(executable)).isFile(); } catch { return false; }
+    // 관리 Desktop이 macOS·Windows로 알려졌거나 그렇게 예상될 때. 끊긴 동안에도 지원으로 두고 호출은 연결 안 됨으로 거절한다.
+    supported: () => {
+      const { status, platform } = desktop.host();
+      return status !== "unmanaged" && (platform === "darwin" || platform === "win32");
     },
+    host: () => desktop.host(),
+    async inspectInstallation() { return helperReady(desktop.hello()); },
     createClient: () => {
-      if (!executable) throw new FleetHelperError("helper_missing");
-      return new FleetHelperClient(runtime, executable);
+      if (!helperReady(desktop.hello())) throw new FleetHelperError("helper_missing");
+      return new FleetHelperClient(spawn);
     },
     async readPermissions() {
       const result = await callPlatform(spawn, "readPermissions", {}, 3000);
@@ -83,6 +93,8 @@ export function createFleetComputerUsePlatform(runtime: Runtime, config: {
     },
     async windowState({ pid, windowId, processStartedAt }) {
       const params = { pid, windowId, processStartedAt };
+      const hello = desktop.hello();
+      if (hello !== windowStateHello) { windowStateHello = hello; legacyWindowState = false; }
       if (!legacyWindowState) {
         const result = await callPlatform(spawn, "windowState", params, 3000, undefined, {
           onUnsupported: () => { legacyWindowState = true; },
@@ -135,7 +147,6 @@ const MAX_LINE = 48 * 1024 * 1024;
 type Pending = { resolve: (value: object) => void; reject: (error: FleetHelperError) => void; timer: ReturnType<typeof setTimeout>; input: boolean };
 
 export class FleetHelperClient {
-  private readonly child;
   private readonly pending = new Map<number, Pending>();
   private readonly exited: Promise<void>;
   private closed = false;
@@ -144,8 +155,10 @@ export class FleetHelperClient {
   private buffer = "";
   hello: HelperHello | null = null;
 
-  constructor(runtime: Runtime, command: string, private readonly timeoutMs = REQUEST_TIMEOUT) {
-    const child = this.child = runtime.spawnProcess({ command, args: [], env: runtime.childEnv() });
+  private readonly child: HelperProcess;
+
+  constructor(spawn: SpawnHelper, private readonly timeoutMs = REQUEST_TIMEOUT) {
+    const child = this.child = spawn("session");
     this.exited = new Promise((resolve) => {
       child.once("close", () => { this.disconnect(); resolve(); });
     });
