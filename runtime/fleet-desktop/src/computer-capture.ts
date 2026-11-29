@@ -3,13 +3,14 @@ import { desktopCapturer, shell, systemPreferences, type WebContents } from "ele
 import { DESKTOP_COMPUTER_CAPTURE_PATH, DESKTOP_SCREEN_PERMISSION_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, isDesktopComputerCaptureTarget, type DesktopComputerCaptureTarget, type DesktopScreenPermissionReason, type DesktopScreenPermissionSnapshot } from "@fleet-console/protocol/desktop";
 
 type WindowVerification = "matches" | "mismatch" | "unknown";
+interface WindowVerifier { readonly executable: string; readonly env: NodeJS.ProcessEnv }
 
-function verifyWindow(executable: string | undefined, target: DesktopComputerCaptureTarget): Promise<WindowVerification> {
-  if (!executable) return Promise.resolve("unknown");
+function verifyWindow(verifier: WindowVerifier | undefined, target: DesktopComputerCaptureTarget, signal: AbortSignal): Promise<WindowVerification> {
+  if (!verifier || signal.aborted) return Promise.resolve("unknown");
   return new Promise<WindowVerification>((resolve) => {
     const { pid, windowId, processStartedAt } = target;
     const body = Buffer.from(JSON.stringify({ version: 1, method: "verifyWindowIdentity", params: { pid, windowId, processStartedAt } }));
-    const child = execFile(executable, ["--platform"], { timeout: 3000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true }, (error, stdout) => {
+    const child = execFile(verifier.executable, ["--platform"], { env: verifier.env, signal, timeout: 3000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true }, (error, stdout) => {
       if (!error) {
         try {
           const result = JSON.parse(stdout);
@@ -42,14 +43,14 @@ function screenRecordingReason(): DesktopScreenPermissionReason | null {
 }
 
 /** 캡처를 거절하기 전에 사유를 남겨, 렌더러가 실패를 본 뒤에는 이미 읽을 수 있게 한다. 실패해도 캡처 판단은 그대로다. */
-async function publishScreenPermission(origin: string, reason: DesktopScreenPermissionReason | null): Promise<boolean> {
+async function publishScreenPermission(origin: string, reason: DesktopScreenPermissionReason | null, signal: AbortSignal): Promise<boolean> {
   const body: DesktopScreenPermissionSnapshot = { reason };
   try {
     const response = await fetch(`${origin}${DESKTOP_SCREEN_PERMISSION_PATH}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Origin: origin, "User-Agent": DESKTOP_SCREEN_PERMISSION_REPORT_AGENT },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]), redirect: "error",
     });
     return response.ok;
   } catch {
@@ -77,8 +78,8 @@ const ACCESSIBILITY_REQUEST_INTERVAL_MS = 5_000;
 let lastAccessibilityRequestAt = 0;
 
 /**
- * 화면공유 창 식별에 필요한 손쉬운 사용 권한을 이 앱 이름으로 묻는다. Console은 이 앱이 띄운 자식이라 TCC가 그 자식(osascript)의
- * AX 호출을 이 앱의 허용으로 판정한다. 이미 신뢰받으면 안내 없이 true다. 사람이 미리보기에서 누른 요청만 이 길로 온다.
+ * 화면공유 창 식별에 필요한 손쉬운 사용 권한을 Desktop에서 묻는다. 이미 신뢰받으면 안내 없이 true다.
+ * 사람이 관리 Console의 미리보기에서 누른 요청만 이 길로 온다.
  */
 export function requestAccessibilityPermission(log: (message: string) => void, now = Date.now()): void {
   if (process.platform !== "darwin") { log("computer capture accessibility request ignored: platform"); return; }
@@ -90,20 +91,28 @@ export function requestAccessibilityPermission(log: (message: string) => void, n
 }
 
 /** Console가 관찰 시 확보한 창 ID와 프로세스 수명을 검증한다. 제목으로 다른 창을 찾지 않는다. */
-export function installComputerCapture(contents: WebContents, localOrigin: () => string | null, log: (message: string) => void, verifierExecutable?: string): void {
+export function installComputerCapture(contents: WebContents, managedOrigin: () => string | null, log: (message: string) => void, verifier?: WindowVerifier): () => void {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   contents.session.setDisplayMediaRequestHandler((request, callback) => {
     let answered = false;
     const respond: typeof callback = (streams) => { answered = true; callback(streams); };
     void (async () => {
-      const origin = localOrigin();
-      // 거절보다 먼저 남긴다. 렌더러의 getDisplayMedia 거부는 이 핸들러가 답을 낸 뒤에야 온다.
-      if (origin) {
-        const published = await publishScreenPermission(origin, screenRecordingReason());
-        if (!published) log("computer capture screen permission unpublished");
+      const origin = managedOrigin();
+      const frame = request.frame;
+      const sameFrame = () => !signal.aborted && frame !== null && request.frame === frame && frame === contents.mainFrame;
+      if (!origin || (request.securityOrigin !== origin && request.securityOrigin !== `${origin}/`) || !sameFrame()
+          || !request.videoRequested || request.audioRequested) {
+        log("computer capture rejected: request scope"); respond({}); return;
       }
-      if (!origin || request.frame !== contents.mainFrame || !request.videoRequested || request.audioRequested) { log("computer capture rejected: request scope"); respond({}); return; }
+      const stillCurrent = () => managedOrigin() === origin && sameFrame();
+      // The renderer reads the permission reason after getDisplayMedia rejects.
+      if (!await publishScreenPermission(origin, screenRecordingReason(), signal)) log("computer capture screen permission unpublished");
       const readTarget = async () => {
-        const response = await fetch(`${origin}${DESKTOP_COMPUTER_CAPTURE_PATH}`, { signal: AbortSignal.timeout(3000) });
+        if (!stillCurrent()) return null;
+        const response = await fetch(`${origin}${DESKTOP_COMPUTER_CAPTURE_PATH}`, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]), redirect: "error",
+        });
         if (!response.ok) return null;
         const body = await response.json() as { target?: unknown };
         return isDesktopComputerCaptureTarget(body.target) ? body.target : null;
@@ -117,7 +126,8 @@ export function installComputerCapture(contents: WebContents, localOrigin: () =>
       const verifiesIdentity = process.platform === "darwin" || process.platform === "win32";
       if (process.platform !== "darwin" && !source) { log(`computer capture rejected: exact window source unavailable, screen permission=${screenAccess()}`); respond({}); return; }
       const matchesWindow = async () => {
-        const verification = await verifyWindow(verifierExecutable, target);
+        if (!stillCurrent()) return false;
+        const verification = await verifyWindow(verifier, target, signal);
         if (verification === "matches") return true;
         const reason = verification === "mismatch" ? "window owner changed or closed" : "window verification unavailable";
         log(`computer capture rejected: ${reason}, screen permission=${screenAccess()}`);
@@ -125,10 +135,12 @@ export function installComputerCapture(contents: WebContents, localOrigin: () =>
       };
       if (verifiesIdentity && !await matchesWindow()) { respond({}); return; }
       const current = await readTarget();
-      if (current?.id !== target.id || localOrigin() !== origin) { log("computer capture rejected: selection changed"); respond({}); return; }
+      if (current?.id !== target.id || !stillCurrent()) { log("computer capture rejected: selection changed"); respond({}); return; }
       if (verifiesIdentity && !await matchesWindow()) { respond({}); return; }
+      if (!stillCurrent()) { respond({}); return; }
       log(`computer capture source selected window=${target.windowId} listed=${source ? "yes" : "no"}, screen permission=${screenAccess()}`);
       respond({ video: { id: `window:${target.windowId}:0`, name: target.title } });
     })().catch((error: unknown) => { log(`computer capture failed: ${error instanceof Error ? error.message : typeof error === "string" ? error : "unknown"}, screen permission=${screenAccess()}`); if (!answered) respond({}); });
   }, { useSystemPicker: false });
+  return () => lifetime.abort();
 }

@@ -1,0 +1,219 @@
+import type { ChildProcessByStdio, SpawnOptions } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import {
+  DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_COMPUTER_USE_EVENT, DESKTOP_COMPUTER_USE_EVENTS_PATH,
+  DESKTOP_COMPUTER_USE_HEARTBEAT_MS, DESKTOP_COMPUTER_USE_MAX_PROCESSES, DESKTOP_COMPUTER_USE_RELAY_PATH,
+  isDesktopComputerUseRelayBody, type DesktopComputerUseRelayBody,
+} from "@fleet-console/protocol/desktop";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ManagedBrowserConnection } from "../src/browser-connection.js";
+import { computerUseHelperChildEnv, createComputerUseHost } from "../src/computer-use-host.js";
+
+const HOME = { key: "home", origin: "http://127.0.0.1:4679", token: "test-lock", ownerId: "test-owner", accessPath: "loopback" } satisfies ManagedBrowserConnection;
+const WSL = { ...HOME, key: "wsl:ubuntu", origin: "http://127.0.0.1:4680", token: "wsl-lock", accessPath: "wsl" } satisfies ManagedBrowserConnection;
+const REMOTE = { ...HOME, key: "viewer", origin: "https://remote.example:4681" };
+const UNMANAGED = { ...HOME, key: "unmanaged", origin: "http://127.0.0.1:4682" };
+
+class FakeHelper extends EventEmitter {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly kill = vi.fn(() => true);
+}
+
+function harness(overrides: { readonly status?: number; readonly onPost?: (body: DesktopComputerUseRelayBody) => Promise<Response> } = {}) {
+  const channels: { id: string; origin: string; send: (body: unknown) => void; finish: () => void; heartbeat: () => void }[] = [];
+  const posted: DesktopComputerUseRelayBody[] = [];
+  const requests: { origin: string; token: string | null; owner: string | null; redirect: RequestInit["redirect"] }[] = [];
+  const children: FakeHelper[] = [];
+  const log = vi.fn();
+  const launch = vi.fn((_file: string, _args: readonly string[], _options: SpawnOptions) => {
+    const child = new FakeHelper();
+    children.push(child);
+    queueMicrotask(() => child.emit("spawn"));
+    return child as unknown as ChildProcessByStdio<PassThrough, PassThrough, null>;
+  });
+  const host = createComputerUseHost({
+    platform: "win32", hostLabel: () => "test-windows", log, spawn: launch,
+    helper: { executable: "C:/packaged/fleet-computer-use.exe", platformVersion: 1, env: computerUseHelperChildEnv({
+      SystemRoot: "C:/Windows", NODE_OPTIONS: "ignored", FLEET_CONSOLE_DATA_DIR: "ignored", TEST_TOKEN: "ignored",
+    }) },
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init?.headers);
+      requests.push({ origin: url.origin, token: headers.get("Authorization"), owner: headers.get(DESKTOP_BROWSER_OWNER_HEADER), redirect: init?.redirect });
+      if (url.pathname === DESKTOP_COMPUTER_USE_RELAY_PATH) {
+        const parsed: unknown = JSON.parse(String(init?.body));
+        if (!isDesktopComputerUseRelayBody(parsed)) throw new Error("invalid relay body");
+        posted.push(parsed);
+        return overrides.onPost?.(parsed) ?? new Response(null, { status: 204 });
+      }
+      expect(url.pathname).toBe(DESKTOP_COMPUTER_USE_EVENTS_PATH);
+      if (overrides.status) return new Response(null, { status: overrides.status });
+      const id = url.searchParams.get("channel")!;
+      const stream = new ReadableStream<Uint8Array>({ start(controller) {
+        const write = (text: string) => controller.enqueue(new TextEncoder().encode(text));
+        channels.push({ id, origin: url.origin, send: (body) => {
+          write(`event: ${DESKTOP_COMPUTER_USE_EVENT}\r\ndata: ${JSON.stringify(body)}\r\n\r`);
+          write("\n");
+        }, finish: () => controller.close(), heartbeat: () => write(": keepalive\n\n") });
+      } });
+      return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+    },
+  });
+  return { host, channels, requests, posted, children, launch, log, events: () => posted.flatMap((body) => "events" in body ? body.events : []) };
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe("Desktop-owned computer use", () => {
+  it("uses proved WSL and home connections, relays ordered bytes, and fixes spawn parameters", async () => {
+    let completeHello!: () => void;
+    let completeFirstEvent!: () => void;
+    const heldHello = new Promise<Response>((resolve) => { completeHello = () => resolve(new Response(null, { status: 204 })); });
+    const heldFirstEvent = new Promise<Response>((resolve) => { completeFirstEvent = () => resolve(new Response(null, { status: 204 })); });
+    const h = harness({ onPost: async (body) => {
+      if ("hello" in body && body.hello.accessPath === "wsl") return heldHello;
+      if ("events" in body && body.events.some((event) => event.op === "spawned" && event.process === "first")) return heldFirstEvent;
+      return new Response(null, { status: 204 });
+    } });
+    h.host.sync([HOME, WSL, REMOTE]);
+    expect(h.requests.map(({ origin }) => origin)).toEqual([HOME.origin, WSL.origin]);
+    expect(h.host.managesOrigin(WSL.origin)).toBe(true);
+    expect(h.host.managesOrigin(REMOTE.origin)).toBe(false);
+    expect(h.host.managesOrigin(UNMANAGED.origin)).toBe(false);
+    const wsl = h.channels[1]!;
+    wsl.send({ op: "ready", channel: wsl.id });
+    await settle();
+    expect(h.posted).toEqual([{ channel: wsl.id, hello: {
+      relayVersion: 1, platform: "win32", osRelease: expect.any(String), hostLabel: "test-windows", accessPath: "wsl",
+      helper: { available: true, platformVersion: 1 },
+    } }]);
+    wsl.send({ op: "spawn", process: "invalid", mode: "--not-a-mode" });
+    wsl.send({ op: "spawn", process: "first", mode: "session", args: ["ignored"], env: { TEST_TOKEN: "ignored" }, command: "ignored.exe" });
+    wsl.send({ op: "spawn", process: "second", mode: "platform" });
+    wsl.send({ op: "spawn", process: "third", mode: "paste-lease" });
+    await settle();
+    expect(h.launch).not.toHaveBeenCalled();
+    completeHello();
+    await settle();
+    expect(h.launch.mock.calls).toEqual([[], ["--platform"], ["--paste-lease"]].map((args) => [
+      "C:/packaged/fleet-computer-use.exe", args, { windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: { SystemRoot: "C:/Windows" } },
+    ]));
+    const child = h.children[1]!;
+    const stdin: Buffer[] = [];
+    child.stdin.on("data", (bytes: Buffer) => stdin.push(bytes));
+    const received = Buffer.from([0xff, 0x00, 0xe2, 0x80]);
+    const returned = Buffer.from([0x02, 0x01, 0xff]);
+    wsl.send({ op: "stdin", process: "second", data: received.toString("base64") });
+    wsl.send({ op: "stdin-end", process: "second" });
+    child.stdout.write(returned);
+    await settle();
+    child.emit("close", 7);
+    expect(Buffer.concat(stdin)).toEqual(received);
+    expect(child.stdin.writableEnded).toBe(true);
+    expect(h.events()).toEqual([{ op: "spawned", process: "first" }]); // Later events cannot overtake the held POST.
+    completeFirstEvent();
+    await settle();
+    expect(h.events()).toEqual([
+      { op: "spawned", process: "first" }, { op: "spawned", process: "second" }, { op: "spawned", process: "third" },
+      { op: "stdout", process: "second", data: returned.toString("base64") }, { op: "exit", process: "second", code: 7 },
+    ]);
+    expect(h.requests.filter(({ origin }) => origin === WSL.origin).every(({ token, owner, redirect }) =>
+      token === "Bearer wsl-lock" && owner === "test-owner" && redirect === "error")).toBe(true);
+    wsl.send({ op: "kill", process: "first" });
+    await settle();
+    expect(h.children[0]!.kill).toHaveBeenCalledWith("SIGKILL");
+    const lease = h.children[2]!;
+    const stopped = h.host.stop();
+    expect(lease.stdin.destroyed).toBe(true);
+    expect(lease.kill).not.toHaveBeenCalled();
+    lease.emit("close", 0);
+    await stopped;
+  });
+
+  it("caps simultaneous helpers, kills them as the stream ends, and replaces revoked credentials", async () => {
+    const h = harness();
+    h.host.sync([]); // The supervisor has not proved the home Console yet.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.requests).toHaveLength(0);
+    h.host.sync([HOME]);
+    const first = h.channels[0]!;
+    first.send({ op: "ready", channel: first.id });
+    for (let i = 0; i <= DESKTOP_COMPUTER_USE_MAX_PROCESSES; i++) first.send({ op: "spawn", process: `p${i}`, mode: "session" });
+    await settle();
+    expect(h.children).toHaveLength(DESKTOP_COMPUTER_USE_MAX_PROCESSES);
+    expect(h.events()).toContainEqual({ op: "error", process: `p${DESKTOP_COMPUTER_USE_MAX_PROCESSES}`, reason: "too_many_processes" });
+    first.finish();
+    await settle();
+    expect(h.children.every(({ kill }) => kill.mock.calls.length === 1)).toBe(true);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(h.channels).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const second = h.channels[1]!;
+    expect(second.id).not.toBe(first.id);
+    second.send({ op: "ready", channel: second.id });
+    second.send({ op: "spawn", process: "session", mode: "session" });
+    await settle();
+    const prior = h.children.at(-1)!;
+    h.host.sync([{ ...HOME, token: "replacement-lock" }]);
+    expect(prior.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(h.requests.at(-1)?.token).toBe("Bearer replacement-lock");
+    const third = h.channels[2]!;
+    third.send({ op: "ready", channel: third.id });
+    third.send({ op: "spawn", process: "session", mode: "session" });
+    await settle();
+    const current = h.children.at(-1)!;
+    h.host.sync([]);
+    expect(current.kill).toHaveBeenCalledWith("SIGKILL");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.channels).toHaveLength(3);
+    await h.host.stop();
+  });
+
+  it("backs off slowly on legacy 404 responses without repeatedly logging", async () => {
+    const h = harness({ status: 404 });
+    h.host.sync([HOME]);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(h.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(h.requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.requests).toHaveLength(3);
+    h.host.sync([{ ...HOME, token: "new-lock" }]);
+    expect(h.requests.at(-1)?.token).toBe("Bearer new-lock");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.requests.filter(({ token }) => token === "Bearer test-lock")).toHaveLength(3);
+    expect(h.log).toHaveBeenCalledTimes(1);
+    await h.host.stop();
+  });
+
+  it("honors heartbeat comments, then expires a silent channel and bounds a stuck clipboard release", async () => {
+    const h = harness();
+    h.host.sync([HOME]);
+    const stream = h.channels[0]!;
+    stream.send({ op: "ready", channel: stream.id });
+    stream.send({ op: "spawn", process: "one", mode: "session" });
+    stream.send({ op: "spawn", process: "lease", mode: "paste-lease" });
+    await settle();
+    const [child, lease] = h.children as [FakeHelper, FakeHelper];
+    await vi.advanceTimersByTimeAsync(2 * DESKTOP_COMPUTER_USE_HEARTBEAT_MS);
+    stream.heartbeat();
+    await settle();
+    await vi.advanceTimersByTimeAsync(3 * DESKTOP_COMPUTER_USE_HEARTBEAT_MS - 1);
+    expect(child.kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(lease.stdin.destroyed).toBe(true);
+    expect(lease.kill).not.toHaveBeenCalled();
+    const stopped = h.host.stop();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await stopped;
+    expect(lease.kill).toHaveBeenCalledWith("SIGKILL");
+  });
+});

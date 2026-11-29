@@ -88,28 +88,10 @@ export function createDesktopEventStream<T>(deps: DesktopEventStreamDeps<T>): De
   async function consumeEvents(signal: AbortSignal, url: string): Promise<void> {
     const response = await fetchFor(url, { headers: { Accept: "text/event-stream", Origin: new URL(url).origin, ...extraHeaders() }, signal });
     if (!response.ok || !response.body) throw new Error("desktop_event_stream_unavailable");
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffered = "";
-    try {
-      while (true) {
-        const result = await reader.read();
-        if (result.done) return;
-        buffered += decoder.decode(result.value, { stream: true });
-        const frames = buffered.split(/\r?\n\r?\n/u);
-        buffered = frames.pop() ?? "";
-        if (buffered.length > deps.maxFrameChars || frames.some((frame) => frame.length > deps.maxFrameChars)) {
-          await reader.cancel().catch(() => undefined);
-          throw new DesktopSseProtocolError("desktop_sse_frame_too_large");
-        }
-        for (const frame of frames) {
-          const snapshot = parseDesktopSseFrame(frame, deps.eventName, deps.parseSnapshot);
-          if (snapshot !== null) deps.apply(snapshot);
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    await consumeDesktopSse(response.body, signal, deps.maxFrameChars, (frame) => {
+      const snapshot = parseDesktopSseFrame(frame, deps.eventName, deps.parseSnapshot);
+      if (snapshot !== null) deps.apply(snapshot);
+    });
   }
 
   async function loadInitialSnapshot(origin: string): Promise<SnapshotEndpointStatus> {
@@ -139,6 +121,52 @@ export function createDesktopEventStream<T>(deps: DesktopEventStreamDeps<T>): De
     },
     stop,
   };
+}
+
+/** `onActivity` includes SSE comments (heartbeats), which are not delivered as protocol events. */
+export async function consumeDesktopSse(
+  body: ReadableStream<Uint8Array>, signal: AbortSignal, maxFrameChars: number,
+  onFrame: (frame: string) => void, onActivity?: () => void,
+): Promise<void> {
+  const reader = body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  const decoder = new TextDecoder();
+  const separator = /\r?\n\r?\n/gu;
+  // Keep only a separator-sized suffix between chunks, so a large frame is scanned once.
+  let tail = "";
+  let parts: string[] = [];
+  let size = 0;
+  const append = (part: string) => {
+    size += part.length;
+    if (size > maxFrameChars) throw new DesktopSseProtocolError("desktop_sse_frame_too_large");
+    if (part) parts.push(part);
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    while (!signal.aborted) {
+      const result = await reader.read();
+      if (result.done || signal.aborted) break;
+      if (result.value.length) onActivity?.();
+      const text = tail + decoder.decode(result.value, { stream: true });
+      separator.lastIndex = 0;
+      let offset = 0;
+      for (let match; (match = separator.exec(text)) !== null;) {
+        append(text.slice(offset, match.index));
+        onFrame(parts.join(""));
+        if (signal.aborted) return;
+        parts = [];
+        size = 0;
+        offset = separator.lastIndex;
+      }
+      const split = Math.max(offset, text.length - 3);
+      append(text.slice(offset, split));
+      tail = text.slice(split);
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
 }
 
 export function parseDesktopSseFrame<T>(frame: string, eventName: string, parseSnapshot: (value: unknown) => T | null): T | null {
