@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { readOwnedRunReceipt } from './e2e-resources.mjs';
+
+// Public registry only: two freshly registered fixtures, explicit receipts, no Desktop.
+test('Windows registry: independent runs, refusal and reviewed disposal', { skip: process.platform !== 'win32' }, t => {
+  const previous = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+  process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = 'registry-only-synthetic-session';
+  t.after(() => { if (previous === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID; else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previous; });
+  const base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'registry-only-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const repo = path.join(base, 'repo'), receipts = path.join(base, 'receipts'), fleet = path.join(repo, '.fleet');
+  fs.mkdirSync(receipts); execFileSync('git', ['init', '-q', repo]); fs.mkdirSync(fleet);
+  const evidence = path.join(receipts, 'proof'); fs.writeFileSync(evidence, 'self-owned synthetic fixture, no runtime started');
+  const subject = { id: 'subject', root: path.join(fleet, 'e2e-subject'), receipt: path.join(receipts, 'subject.json') };
+  const control = { id: 'control', root: path.join(fleet, 'e2e-control'), receipt: path.join(receipts, 'control.json') };
+  const cli = (r, command, ...rest) => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./e2e-resources.mjs', import.meta.url)), command,
+      '--objective', r.id, '--receipt', r.receipt, ...rest], { encoding: 'utf8' });
+    assert.equal(result.error, undefined); assert.notEqual(result.status, null, result.stderr);
+    return { exit: result.status, doc: JSON.parse(result.stdout) };
+  };
+  const apply = (r, ...rest) => cli(r, 'reclaim', '--apply', '--evidence', evidence, ...rest);
+  const item = result => result.doc.results[0].resources[0];
+  const assertData = (file, data) => assert.equal(fs.readFileSync(file, 'utf8'), data);
+  const readBytes = p => fs.readFileSync(p);
+  for (const r of [subject, control]) {
+    const init = cli(r, 'init', '--run-dir', r.root); assert.equal(init.exit, 0, JSON.stringify(init.doc)); assert.equal(init.doc.runDir, r.root);
+  }
+  const slots = r => [r.receipt, path.join(r.root, 'owner'), path.join(r.root, '.e2e-run.json')];
+  const snapshot = r => slots(r).map(p => [fs.lstatSync(p, { bigint: true }).ino, readBytes(p)]);
+  const originalControl = snapshot(control);
+  const runDir = subject.root, receipt = subject.receipt, objective = subject.id;
+  const owned = readOwnedRunReceipt(receipt, { objective, runDir }); assert.match(owned.sid, /^S-1-/);
+  assert.equal(owned.platform, 'win32'); assert.throws(() => readOwnedRunReceipt(receipt, { objective, runDir, creator: 'another-session' }));
+  assert.notEqual(apply({ ...subject, id: control.id }).exit, 0);
+  const copy = path.join(receipts, 'copied'); fs.copyFileSync(receipt, copy);
+  assert.throws(() => readOwnedRunReceipt(copy, { objective, runDir }), { code: 'receipt_invalid' });
+  const owner = path.join(runDir, 'owner'); fs.renameSync(owner, `${owner}.original`); fs.copyFileSync(`${owner}.original`, owner);
+  assert.equal(item(apply(subject)).reason, 'owner_mismatch'); fs.unlinkSync(owner); fs.renameSync(`${owner}.original`, owner);
+  fs.renameSync(runDir, `${runDir}.original`); fs.mkdirSync(runDir);
+  assert.equal(item(apply(subject)).reason, 'path_replaced'); assert.deepEqual(fs.readdirSync(runDir), []);
+  fs.rmdirSync(runDir); fs.renameSync(`${runDir}.original`, runDir);
+  const external = path.join(base, 'unrelated'), desktop = path.join(runDir, 'desktop'), file = path.join(desktop, 'entry');
+  fs.mkdirSync(external); const sentinel = path.join(external, 'safe'); fs.writeFileSync(sentinel, 'untouched');
+  fs.symlinkSync(external, desktop, 'junction'); assert.notEqual(apply(subject).exit, 0); fs.rmdirSync(desktop);
+  fs.mkdirSync(desktop); fs.linkSync(sentinel, file); assert.notEqual(apply(subject).exit, 0); fs.unlinkSync(file);
+  fs.writeFileSync(file, 'private');
+  const aclTool = path.join(process.env.SystemRoot, 'System32', 'icacls.exe'); execFileSync(aclTool, [file, '/grant', '*S-1-1-0:(R)']);
+  assert.notEqual(apply(subject).exit, 0); assertData(file, 'private'); execFileSync(aclTool, [file, '/remove:g', '*S-1-1-0']);
+  fs.writeFileSync(`${file}:other`, 'unreviewed'); assert.notEqual(apply(subject).exit, 0);
+  assertData(`${file}:other`, 'unreviewed'); fs.unlinkSync(`${file}:other`);
+  const dead = spawnSync(process.execPath, ['-e', '']).pid;
+  const orphan = path.join(runDir, `.e2e-active.${dead}`); fs.writeFileSync(orphan, 'unsettled');
+  assert.equal(item(apply(subject)).reason, 'wrapper_exit_unverified'); assertData(orphan, 'unsettled'); fs.unlinkSync(orphan);
+  const active = path.join(runDir, `.e2e-active.${process.pid}`); fs.writeFileSync(active, 'active');
+  const claim = path.join(runDir, '.e2e-reclaiming'); fs.writeFileSync(claim, 'claim');
+  assert.equal(item(apply(subject)).reason, 'reclaim_in_progress'); assertData(active, 'active'); fs.unlinkSync(claim);
+  assert.equal(item(apply(subject)).reason, 'wrapper_active'); fs.unlinkSync(active);
+  const inventory = () => item(cli(subject, 'list')).inventory;
+  const before = snapshot(subject), listed = cli(subject, 'list'), digest = item(listed).inventory.stateDigest; assert.match(digest, /^[a-f0-9]{64}$/);
+  const plan = cli(subject, 'reclaim'); assert.equal(plan.doc.mode, 'plan'); assert.ok(item(plan).plan.stateNeedsDisposition);
+  assert.deepEqual(snapshot(subject), before); assertData(file, 'private'); assert.equal(inventory().stateDigest, digest);
+  assert.equal(apply(subject).exit, 1); assertData(file, 'private'); fs.writeFileSync(file, 'review again');
+  const accepted = d => ['--accept-state', d, '--accept-ref', 'fixture owner reviewed exact synthetic state'];
+  assert.equal(item(apply(subject, ...accepted(digest))).reason, 'state_changed'); assertData(file, 'review again');
+  const unknown = path.join(runDir, 'unknown'); fs.writeFileSync(unknown, 'keep');
+  assert.equal(item(apply(subject, ...accepted(inventory().stateDigest))).reason, 'unrecognized_content'); assertData(unknown, 'keep'); fs.unlinkSync(unknown);
+  const fresh = inventory().stateDigest; assert.notEqual(fresh, digest); const closed = apply(subject, ...accepted(fresh));
+  assert.equal(closed.exit, 0); assert.equal(fs.existsSync(runDir), false); assert.equal(JSON.stringify(closed.doc).includes(owned.nonce), false);
+  const check = cli(subject, 'check'); assert.equal(check.exit, 0); assert.equal(check.doc.complete, true);
+  assert.deepEqual(snapshot(control), originalControl); assertData(sentinel, 'untouched');
+  assert.equal(apply(control).exit, 0); assert.equal(cli(control, 'check').exit, 0);
+  t.diagnostic(`subject: init=0 list=${listed.exit} plan=${plan.exit}(${item(plan).reason}) apply(reviewed)=${closed.exit} check=${check.exit}; control unchanged, then apply/check=0/0`);
+});

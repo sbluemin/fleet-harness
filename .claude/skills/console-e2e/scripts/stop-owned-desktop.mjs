@@ -17,6 +17,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const POLL_INTERVAL_MS = 500;
 const POLL_TIMEOUT_MS = 20_000;
@@ -92,6 +93,10 @@ async function cdpAnswers(port) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
+  if (process.platform === 'win32') {
+    console.error('local Windows Desktop stop is unsupported; nothing was signalled');
+    return 20;
+  }
   const [rawWorktree, ...rest] = process.argv.slice(2);
   if (!rawWorktree) {
     console.error('usage: stop-owned-desktop.mjs <worktree> [--console-dir <dir>] [--cdp-port <n>] [--dry-run] [--force]');
@@ -166,7 +171,14 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// A Windows drive path is not a file: URL. Dispatch the refusal for the entrypoint,
+// never when the selection helpers are imported. Leave POSIX dispatch unchanged.
+export function isStopEntrypoint(meta) {
+  if (process.platform === 'win32') return meta.main ?? (!!process.argv[1] && pathToFileURL(process.argv[1]).href === meta.url);
+  return meta.url === `file://${process.argv[1]}`;
+}
+
+if (isStopEntrypoint(import.meta)) {
   main().then(
     (code) => process.exit(code),
     (error) => {

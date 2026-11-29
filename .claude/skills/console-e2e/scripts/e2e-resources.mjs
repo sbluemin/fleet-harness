@@ -16,6 +16,7 @@
  * Authority is the conjunction of independent checks, never one of them:
  *   1. The receipt (outside the run directory, mode 0600) and the marker inside it carry the same random nonce, and the
  *      directory still has the recorded realpath, device, inode, and uid, with no symlink in any path component.
+ *      Windows instead uses the current token SID, private DACL, pinned non-reparse NTFS path components, and registered file IDs.
  *   2. The call names the objective the receipt records. The objective id is a selector, not a credential.
  *   3. Nothing is running: no live, unreadable, in-publication, or update-owned Console lock, and no active wrapper-run
  *      command (`<run-dir>/.e2e-active.<pid>`). A reclaim first takes `<run-dir>/.e2e-reclaiming`, which the wrapper
@@ -47,6 +48,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callerHash } from './isolated-env.mjs';
+import { WindowsRunError, withWindowsFiles } from './windows-run-files.mjs';
 
 const SCHEMA = 1;
 const MARKER = '.e2e-run.json';
@@ -65,6 +67,9 @@ const HOME_PROTECTED = ['.fleet', '.claude', '.codex', '.agent-browser', '.confi
 // What the wrapper and the documented fixtures create directly under a run directory. `tmp`, `pathbin` and `home` are
 // classified entry by entry below; the rest of TOP_DIRS is Console, agent, or fixture state.
 const TOP_DIRS = new Set(['root', 'console', 'desktop', 'claude', 'claude-tmp', 'pathbin', 'fake-claude', 'update-fixture', 'ios-build']);
+// Windows Desktop writes only in these state trees, tmp and the owned HOME. A POSIX
+// wrapper log or PATH entry at a Windows run root is not attributable by spelling alone.
+const WINDOWS_STATE_DIRS = new Set(['root', 'console', 'desktop', 'claude', 'claude-tmp', 'fake-claude']);
 const TOP_FILES = new Set(['serve.log', 'owned-process.json', 'link.txt', 'emulator.log', 'away-cookies.json']);
 // Entries a shell, pnpm, node, or tsx leaves in the owned HOME. Anything else there may be a person's file.
 const HOME_NAMES = new Set(['.zsh_history', '.zsh_sessions', '.bash_history', '.bash_sessions', '.node_repl_history', '.lesshst',
@@ -86,8 +91,25 @@ class CliError extends Error {
 
 const UID = typeof process.getuid === 'function' ? process.getuid() : null;
 
-function requireUid() {
-  if (UID === null || process.platform === 'win32') throw new CliError('unsupported_platform', 'e2e-resources runs on macOS and Linux only');
+// Windows stats attest to a private SID/DACL on a pinned, non-reparse NTFS object.
+let win = null;
+const privateStats = new WeakSet();
+function platformScope(fn) {
+  if (process.platform !== 'win32') return fn();
+  try {
+    return withWindowsFiles(scope => {
+      const previous = win; win = scope;
+      try { return fn(); } finally { win = previous; }
+    });
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    if (error instanceof WindowsRunError) throw new CliError(error.code, error.message);
+    throw new CliError('windows_identity_unverified', 'the Windows filesystem operation could not be verified');
+  }
+}
+function owned(stat) { return win ? privateStats.has(stat) : Number(stat.uid) === UID; }
+function requireIdentity() {
+  if (UID === null && !win) throw new CliError('unsupported_platform', 'OS identity unavailable');
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -106,6 +128,11 @@ function realOrNull(p) {
 }
 
 function lstatOrNull(p, options) {
+  if (win) {
+    const stat = win.stat(p, options);
+    if (stat) privateStats.add(stat);
+    return stat;
+  }
   try {
     return fs.lstatSync(p, options);
   } catch (error) {
@@ -116,7 +143,8 @@ function lstatOrNull(p, options) {
 
 function inside(child, parent) {
   const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const outside = win ? rel === '..' || rel.startsWith(`..${path.sep}`) : rel.startsWith('..');
+  return rel === '' || (!outside && !path.isAbsolute(rel));
 }
 
 function sha256File(file) {
@@ -169,7 +197,7 @@ function ancestorProblem({ fleetDir, mainDir }) {
   const fleetStat = lstatOrNull(fleetDir);
   if (fleetStat === null) return 'absent';
   if (fleetStat.isSymbolicLink() || !fleetStat.isDirectory()) return 'symlink_component';
-  if (fleetStat.uid !== UID) return 'foreign_owner';
+  if (!owned(fleetStat)) return 'foreign_owner';
   if (realOrNull(fleetDir) !== fleetDir || realOrNull(mainDir) !== mainDir) return 'symlink_component';
   const realHome = realOrNull(os.homedir());
   if (realHome && HOME_PROTECTED.some((entry) => inside(fleetDir, path.join(realHome, entry)))) return 'outside_allowed_root';
@@ -188,7 +216,7 @@ function validateReceiptShape(value) {
   if (typeof value.runId !== 'string' || !/^[0-9a-f]{32}$/.test(value.runId)) throw bad('runId');
   if (typeof value.nonce !== 'string' || !/^[0-9a-f]{64}$/.test(value.nonce)) throw bad('nonce');
   if (typeof value.createdAt !== 'string' || Number.isNaN(Date.parse(value.createdAt))) throw bad('createdAt');
-  if (value.uid !== UID) throw bad('uid');
+  if (win ? (value.platform !== 'win32' || value.sid !== win.native.sid) : value.uid !== UID) throw bad('owner identity');
   if (typeof value.creator !== 'string' || !/^[0-9a-f]{16}$/.test(value.creator)) throw bad('creator');
   const dir = value.runDir;
   if (!dir || typeof dir.path !== 'string' || !/^\d+$/.test(String(dir.dev)) || !/^\d+$/.test(String(dir.ino))) throw bad('runDir');
@@ -212,8 +240,13 @@ function checkReceiptLocation(file) {
   const dirStat = lstatOrNull(dir);
   if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) throw new CliError('receipt_invalid', 'receipt directory must be an existing real directory');
   if (realOrNull(dir) !== dir) throw new CliError('receipt_invalid', 'receipt path has a symlink component');
-  if (dirStat.uid !== UID) throw new CliError('receipt_permissions', 'receipt directory is owned by another user');
-  if ((dirStat.mode & 0o022) !== 0) throw new CliError('receipt_permissions', 'receipt directory must not be group- or world-writable');
+  if (!owned(dirStat)) throw new CliError('receipt_permissions', 'receipt directory is owned by another user');
+  if (!win && (dirStat.mode & 0o022) !== 0) throw new CliError('receipt_permissions', 'receipt directory must not be group- or world-writable');
+}
+
+function sameWindowsObject(file, identity) {
+  const record = win.open(file, true);
+  return record.dev === identity?.dev && record.ino === identity?.ino;
 }
 
 function readReceipt(file) {
@@ -221,8 +254,8 @@ function readReceipt(file) {
   const stat = lstatOrNull(file);
   if (!stat) throw new CliError('receipt_missing', 'receipt does not exist');
   if (stat.isSymbolicLink() || !stat.isFile()) throw new CliError('receipt_invalid', 'receipt must be a regular file');
-  if (stat.uid !== UID) throw new CliError('receipt_permissions', 'receipt is owned by another user');
-  if ((stat.mode & 0o077) !== 0) throw new CliError('receipt_permissions', 'receipt must be mode 0600');
+  if (!owned(stat)) throw new CliError('receipt_permissions', 'receipt is owned by another user');
+  if (!win && (stat.mode & 0o077) !== 0) throw new CliError('receipt_permissions', 'receipt must be mode 0600');
   if (stat.size > RECEIPT_MAX_BYTES) throw new CliError('receipt_invalid', 'receipt is too large');
   let parsed;
   try {
@@ -230,22 +263,29 @@ function readReceipt(file) {
   } catch {
     throw new CliError('receipt_invalid', 'receipt is not valid JSON');
   }
-  return validateReceiptShape(parsed);
+  const receipt = validateReceiptShape(parsed);
+  if (win && (inside(file, runLayout(receipt.runDir.path).fleetDir) || receipt.controls?.file?.path !== file || !sameWindowsObject(file, receipt.controls.file))) throw new CliError('receipt_invalid', 'the external receipt file is not the registered object');
+  return receipt;
 }
 
 /** Verify an open run for a fixture controller; does not identify a process or authorize OS input. */
 export function readOwnedRunReceipt(file, { objective, runDir, creator = callerHash() }) {
-  requireUid();
+  return platformScope(() => checkedOpenReceipt(file, objective, runDir, creator));
+}
+function checkedOpenReceipt(file, objective, runDir, creator) {
+  requireIdentity();
   const receipt = readReceipt(file);
   if (receipt.objective !== objective || receipt.runDir.path !== runDir || receipt.creator !== creator) {
     throw new CliError('receipt_mismatch', 'receipt does not match the objective, run path and creating session');
   }
   const observed = observeRun(receipt, { identityOnly: true });
   if (observed.status !== 'owned') throw new CliError(observed.reason, observed.detail);
+  if (win && lstatOrNull(path.join(runDir, FLAG))) throw new CliError('reclaim_in_progress', 'run is held by reclaim');
   return receipt;
 }
 
 function writeReceiptReplacing(file, receipt) {
+  if (win) return win.replace(file, `${JSON.stringify(receipt, null, 2)}\n`);
   const temp = `${file}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
   fs.writeFileSync(temp, `${JSON.stringify(receipt, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   try {
@@ -266,6 +306,10 @@ function nonceMatches(a, b) {
 // Observation
 
 function pidState(pid) {
+  if (win) {
+    // Observation only: a missing pid never retires a Windows active/claim marker.
+    try { process.kill(pid, 0); return 'alive'; } catch (error) { return error.code === 'ESRCH' ? 'dead' : 'unknown'; }
+  }
   try {
     const out = execFileSync('ps', ['-p', String(pid), '-o', 'pid='], { encoding: 'utf8', env: { PATH: '/bin:/usr/bin', LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'] });
     return out.split(/\s+/).includes(String(pid)) ? 'alive' : 'dead';
@@ -276,12 +320,15 @@ function pidState(pid) {
 
 function updateActive(consoleDir) {
   let raw;
+  const file = path.join(consoleDir, 'update-progress.json');
+  if (win && !lstatOrNull(file)) return false;
   try {
-    raw = JSON.parse(fs.readFileSync(path.join(consoleDir, 'update-progress.json'), 'utf8'));
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
-    return false;
+    return Boolean(win);
   }
   if (!raw || typeof raw !== 'object' || !UPDATE_RUNNING_PHASES.has(raw.phase)) return false;
+  if (win) return true; // No PID-only retirement of an update owned by a Windows runtime.
   if (Number.isSafeInteger(raw.workerPid) && raw.workerPid > 0) return pidState(raw.workerPid) !== 'dead';
   const updatedAt = typeof raw.updatedAt === 'string' ? Date.parse(raw.updatedAt) : Number.NaN;
   return !(Number.isFinite(updatedAt) && Date.now() - updatedAt > UPDATE_STALE_MS);
@@ -295,7 +342,7 @@ function observeLock(runDir) {
   const consoleDir = path.join(runDir, 'console');
   const dirStat = lstatOrNull(consoleDir);
   if (!dirStat) return { state: 'none' };
-  if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || dirStat.uid !== UID) return { state: 'unsafe', block: 'lock_unsafe' };
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || !owned(dirStat)) return { state: 'unsafe', block: 'lock_unsafe' };
   let names;
   try {
     names = fs.readdirSync(consoleDir);
@@ -306,7 +353,7 @@ function observeLock(runDir) {
   const lockStat = lstatOrNull(lockFile);
   let result = { state: 'none' };
   if (lockStat) {
-    if (lockStat.isSymbolicLink() || !lockStat.isFile() || lockStat.uid !== UID) return { state: 'unsafe', block: 'lock_unsafe' };
+    if (lockStat.isSymbolicLink() || !lockStat.isFile() || !owned(lockStat)) return { state: 'unsafe', block: 'lock_unsafe' };
     let bytes;
     try {
       bytes = fs.readFileSync(lockFile);
@@ -322,6 +369,7 @@ function observeLock(runDir) {
     }
     if (pid === null) return { state: 'unreadable', block: 'lock_unreadable' };
     const digest = createHash('sha256').update(bytes).digest('hex');
+    if (win) return { state: 'unsettled', block: 'lock_pending', digest };
     const alive = pidState(pid);
     if (alive !== 'dead') return { state: alive === 'alive' ? 'live' : 'unknown', block: 'live_lock', digest };
     result = { state: 'dead', digest };
@@ -330,7 +378,7 @@ function observeLock(runDir) {
     if (!name.startsWith('.console.lock.')) continue;
     const rest = name.slice('.console.lock.'.length);
     const staged = /^c?tmp-(\d+)-/.exec(rest);
-    if (staged ? pidState(Number(staged[1])) !== 'dead' : true) return { state: 'pending', block: 'lock_pending', digest: result.digest };
+    if (win || !staged || pidState(Number(staged[1])) !== 'dead') return { state: 'pending', block: 'lock_pending', digest: result.digest };
   }
   if (updateActive(consoleDir)) return { state: 'update', block: 'update_active', digest: result.digest };
   return result;
@@ -356,7 +404,8 @@ function scan(root, runDir, runDev, budget) {
     const current = stack.pop();
     let stat;
     try {
-      stat = fs.lstatSync(current, { bigint: true });
+      stat = win ? lstatOrNull(current, { bigint: true }) : fs.lstatSync(current, { bigint: true });
+      if (!stat) continue;
     } catch (error) {
       if (error.code === 'ENOENT') continue;
       issues.push({ path: current, reason: 'unreadable' });
@@ -368,7 +417,7 @@ function scan(root, runDir, runDev, budget) {
       issues.push({ path: current, reason: 'too_many_entries' });
       break;
     }
-    if (Number(stat.uid) !== UID) {
+    if (!owned(stat)) {
       issues.push({ path: current, reason: 'foreign_owner' });
       continue;
     }
@@ -431,8 +480,8 @@ function inventory(runDir, runDev, { flagNonce, runId }) {
   };
   const readSmallJson = (file) => {
     try {
-      const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.uid !== UID || stat.size > 4096) return null;
+      const stat = lstatOrNull(file);
+      if (!stat?.isFile() || !owned(stat) || stat.size > 4096) return null;
       return JSON.parse(fs.readFileSync(file, 'utf8'));
     } catch {
       return null;
@@ -442,13 +491,13 @@ function inventory(runDir, runDev, { flagNonce, runId }) {
     const full = path.join(runDir, name);
     const stat = lstatOrNull(full);
     if (!stat) continue;
-    const plainFile = stat.isFile() && !stat.isSymbolicLink() && stat.uid === UID;
+    const plainFile = stat.isFile() && !stat.isSymbolicLink() && owned(stat);
     if (name === MARKER || name === OWNER) {
       out.control.push(full);
     } else if (name === FLAG) {
       const flag = readSmallJson(full);
       if (flag && flag.nonce === flagNonce) out.control.push(full);
-      else if (flag && Number.isInteger(flag.pid) && pidState(flag.pid) === 'dead') out.stale.push(full);
+      else if (!win && flag && Number.isInteger(flag.pid) && pidState(flag.pid) === 'dead') out.stale.push(full);
       else if (plainFile) out.flagBusy = true;
       else out.unrecognized.push(full);
     } else if (ACTIVE.test(name)) {
@@ -474,7 +523,7 @@ function inventory(runDir, runDev, { flagNonce, runId }) {
         else take(childPath, `home/${child}`, 'state');
       }
       out.emptyDirs.push(full);
-    } else if ((name === 'tmp' || name === 'pathbin') && stat.isDirectory() && !stat.isSymbolicLink()) {
+    } else if ((name === 'tmp' || (!win && name === 'pathbin')) && stat.isDirectory() && !stat.isSymbolicLink()) {
       let children;
       try {
         children = fs.readdirSync(full).sort();
@@ -490,16 +539,16 @@ function inventory(runDir, runDev, { flagNonce, runId }) {
         const entry = take(childPath, `${name}/${child}`, 'state');
         if (!entry) continue;
         const allowed = name === 'tmp' ? ['dir', 'socket'] : ['dir', 'symlink'];
-        if (shaped && [...entry.types].every((type) => allowed.includes(type))) {
+        if (!win && shaped && [...entry.types].every((type) => allowed.includes(type))) {
           out.state.pop();
           entry.kind = 'attributed';
           out.attributed.push(entry);
         }
       }
       out.emptyDirs.push(full);
-    } else if (TOP_FILES.has(name) && plainFile) {
+    } else if (!win && TOP_FILES.has(name) && plainFile) {
       take(full, name, 'attributed');
-    } else if (TOP_DIRS.has(name) && stat.isDirectory() && !stat.isSymbolicLink()) {
+    } else if ((win ? WINDOWS_STATE_DIRS : TOP_DIRS).has(name) && stat.isDirectory() && !stat.isSymbolicLink()) {
       take(full, name, 'state');
     } else {
       out.unrecognized.push(full);
@@ -535,12 +584,13 @@ function observeRun(receipt, { deep, accept = null, flagNonce = null, identityOn
   if (String(stat.dev) !== String(receipt.runDir.dev) || String(stat.ino) !== String(receipt.runDir.ino)) {
     return state('blocked', 'path_replaced', 'a different directory now sits at the recorded path (device/inode differ); it was not touched', { reclaimable: false });
   }
-  if (Number(stat.uid) !== UID) return state('blocked', 'foreign_owner', 'the run directory is owned by another user', { reclaimable: false });
+  if (!owned(stat)) return state('blocked', 'foreign_owner', 'the run directory is owned by another user', { reclaimable: false });
   if (realOrNull(runDir) !== runDir) return state('blocked', 'symlink_component', 'the run directory path has a symlink component', { reclaimable: false });
 
   const marker = lstatOrNull(path.join(runDir, MARKER));
+  if (win && marker && !sameWindowsObject(path.join(runDir, MARKER), receipt.controls.marker)) return state('blocked', 'marker_mismatch', 'the registered marker was replaced', { reclaimable: false });
   let markerOk = false;
-  if (marker && marker.isFile() && !marker.isSymbolicLink() && marker.uid === UID && marker.size < 4096) {
+  if (marker && marker.isFile() && !marker.isSymbolicLink() && owned(marker) && marker.size < 4096) {
     try {
       const body = JSON.parse(fs.readFileSync(path.join(runDir, MARKER), 'utf8'));
       markerOk = body && body.schema === SCHEMA && body.runId === receipt.runId && typeof body.nonce === 'string' && nonceMatches(body.nonce, receipt.nonce);
@@ -561,8 +611,9 @@ function observeRun(receipt, { deep, accept = null, flagNonce = null, identityOn
   }
   const owner = lstatOrNull(path.join(runDir, OWNER));
   if (owner) {
+    if (win && !sameWindowsObject(path.join(runDir, OWNER), receipt.controls.owner)) return state('blocked', 'owner_mismatch', 'the registered owner record was replaced', { reclaimable: false });
     let ownerOk = false;
-    if (owner.isFile() && !owner.isSymbolicLink() && owner.uid === UID && owner.size < 256) {
+    if (owner.isFile() && !owner.isSymbolicLink() && owned(owner) && owner.size < 256) {
       try {
         ownerOk = fs.readFileSync(path.join(runDir, OWNER), 'utf8').trim() === receipt.creator;
       } catch {
@@ -572,10 +623,18 @@ function observeRun(receipt, { deep, accept = null, flagNonce = null, identityOn
     if (!ownerOk) return state('blocked', 'owner_mismatch', 'the directory belongs to another session; it was not touched', { reclaimable: false });
   }
 
+  if (win && !closing && !owner) return state('blocked', 'owner_mismatch', 'the open Windows run must still have its owner', { reclaimable: false });
   if (identityOnly) {
     return !closing && owner && !receipt.closing
       ? state('owned', 'identity_verified', '')
       : state('blocked', 'owner_or_marker_unavailable', 'the open run must have both its owner and marker');
+  }
+  // Never walk a live Desktop profile, or try to read files the runtime has open.
+  if (win) {
+    const names = fs.readdirSync(runDir);
+    if (names.includes(FLAG) && !flagNonce) return state('blocked', 'reclaim_in_progress', 'a reclaim claim remains', { reclaimable: false });
+    const active = names.find(name => ACTIVE.test(name));
+    if (active) return state('blocked', pidState(Number(ACTIVE.exec(active)[1])) === 'dead' ? 'wrapper_exit_unverified' : 'wrapper_active', 'the owning session must settle its active record', { reclaimable: false });
   }
   const lock = observeLock(runDir);
   const items = inventory(runDir, stat.dev, { flagNonce, runId: receipt.runId });
@@ -623,10 +682,10 @@ function observeRun(receipt, { deep, accept = null, flagNonce = null, identityOn
     stateNeedsDisposition: items.state.length > 0,
   };
   if (items.unsafe.length > 0) {
-    return state('blocked', 'unsafe_entry', 'entries on another filesystem, owned by another user, special, or unreadable are kept; what is attributable can still be reclaimed', { reclaimable: 'partial', remaining: [...new Set(remaining)], plan, ...common });
+    return state('blocked', 'unsafe_entry', win ? 'an unsafe Windows entry blocks disposal of the run' : 'entries on another filesystem, owned by another user, special, or unreadable are kept; what is attributable can still be reclaimed', { reclaimable: win ? false : 'partial', remaining: [...new Set(remaining)], plan, ...common });
   }
   if (items.unrecognized.length > 0) {
-    return state('blocked', 'unrecognized_content', 'entries this tool does not recognise may be a person\'s data and are never removed here; resolve them by hand', { reclaimable: 'partial', remaining: [...new Set(remaining)], plan, ...common });
+    return state('blocked', 'unrecognized_content', 'entries this tool does not recognise may be a person\'s data and are never removed here; resolve them by hand', { reclaimable: win ? false : 'partial', remaining: [...new Set(remaining)], plan, ...common });
   }
   if (!accepted) {
     const reason = accept === null ? 'unattributed_state' : items.truncated && accept === items.stateDigest ? 'listing_truncated' : 'state_changed';
@@ -649,7 +708,7 @@ function checkEvidence(file, runDir) {
   if (!isCanonicalAbsolute(file)) throw new CliError('evidence_invalid', '--evidence must be a canonical absolute path');
   const stat = lstatOrNull(file);
   if (!stat || stat.isSymbolicLink() || !stat.isFile()) throw new CliError('evidence_invalid', '--evidence must be an existing regular file');
-  if (stat.uid !== UID) throw new CliError('evidence_invalid', '--evidence is owned by another user');
+  if (!owned(stat)) throw new CliError('evidence_invalid', '--evidence is owned by another user');
   if (stat.size === 0) throw new CliError('evidence_invalid', '--evidence is empty');
   if (realOrNull(file) !== file) throw new CliError('evidence_invalid', '--evidence path has a symlink component');
   if (inside(file, runDir)) throw new CliError('evidence_invalid', '--evidence must be outside the run it covers');
@@ -657,8 +716,14 @@ function checkEvidence(file, runDir) {
   return { path: file, bytes, sha256 };
 }
 
-function removeEntry(target) {
+function removeEntry(target, lines) {
   try {
+    if (win) {
+      // Remove only rows of the just-verified listing, deepest first. A new/unreviewed
+      // child makes disposition of its non-empty parent fail.
+      for (const file of (lines ?? [target]).toSorted((a, b) => b.length - a.length)) win.remove(file);
+      return null;
+    }
     fs.rmSync(target, { recursive: true, force: false });
     return null;
   } catch (error) {
@@ -671,15 +736,20 @@ function removeEntry(target) {
  * anything is judged. A wrapper-run command records `.e2e-active.<pid>` and re-reads this claim, so one of the two always sees
  * the other. A claim whose process is gone is stale and is replaced.
  */
+function createPrivateFile(file, text) {
+  if (win) return win.create(file, text);
+  else fs.writeFileSync(file, text, { flag: 'wx', mode: 0o600 });
+}
+
 function takeFlag(runDir) {
   const file = path.join(runDir, FLAG);
   const nonce = randomBytes(16).toString('hex');
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      fs.writeFileSync(file, `${JSON.stringify({ schema: SCHEMA, pid: process.pid, nonce })}\n`, { flag: 'wx', mode: 0o600 });
+      createPrivateFile(file, `${JSON.stringify({ schema: SCHEMA, pid: process.pid, nonce })}\n`);
       return nonce;
     } catch (error) {
-      if (error.code !== 'EEXIST') return null;
+      if (win || error.code !== 'EEXIST') return null;
       let held = null;
       try { held = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
       if (!held || !Number.isInteger(held.pid) || pidState(held.pid) !== 'dead') return null;
@@ -692,7 +762,10 @@ function takeFlag(runDir) {
 function releaseFlag(runDir, nonce) {
   const file = path.join(runDir, FLAG);
   try {
-    if (JSON.parse(fs.readFileSync(file, 'utf8')).nonce === nonce) fs.rmSync(file, { force: true });
+    if (win && !lstatOrNull(file)) return;
+    if (JSON.parse(fs.readFileSync(file, 'utf8')).nonce === nonce) {
+      if (win) win.remove(file); else fs.rmSync(file, { force: true });
+    }
   } catch {
     // Already gone or not ours.
   }
@@ -704,6 +777,7 @@ function recheck(receipt, lockDigest, flagNonce) {
   const stat = lstatOrNull(runDir, { bigint: true });
   if (!stat || stat.isSymbolicLink() || !stat.isDirectory() || String(stat.dev) !== String(receipt.runDir.dev) || String(stat.ino) !== String(receipt.runDir.ino)) return 'path_replaced';
   try {
+    if (win && !lstatOrNull(path.join(runDir, FLAG))) return 'reclaim_in_progress';
     if (JSON.parse(fs.readFileSync(path.join(runDir, FLAG), 'utf8')).nonce !== flagNonce) return 'reclaim_in_progress';
   } catch {
     return 'reclaim_in_progress';
@@ -761,7 +835,7 @@ function applyReclaim(receipt, receiptFile, evidence, accept, acceptRef) {
             continue;
           }
         }
-        const code = removeEntry(target.path);
+        const code = removeEntry(target.path, win && target.lines ? target.lines.map(([rel]) => path.join(runDir, rel)) : undefined);
         if (code) failed.push({ path: path.relative(runDir, target.path), code });
         else removed.push(path.relative(runDir, target.path));
       }
@@ -777,7 +851,7 @@ function applyReclaim(receipt, receiptFile, evidence, accept, acceptRef) {
             abandoned = abandoned ?? 'state_changed';
             break;
           }
-          const code = removeEntry(target.path);
+          const code = removeEntry(target.path, win && target.lines ? target.lines.map(([rel]) => path.join(runDir, rel)) : undefined);
           if (code) failed.push({ path: path.relative(runDir, target.path), code });
           else removed.push(path.relative(runDir, target.path));
         }
@@ -785,7 +859,7 @@ function applyReclaim(receipt, receiptFile, evidence, accept, acceptRef) {
       if (!guard()) {
         for (const dir of items.emptyDirs) {
           try {
-            fs.rmdirSync(dir);
+            if (win) win.remove(dir); else fs.rmdirSync(dir);
             removed.push(path.relative(runDir, dir));
           } catch {
             // Not empty (kept entries) or already gone.
@@ -810,7 +884,7 @@ function applyReclaim(receipt, receiptFile, evidence, accept, acceptRef) {
         else {
           finished = true;
           try {
-            fs.rmdirSync(runDir);
+            if (win) win.remove(runDir); else fs.rmdirSync(runDir);
           } catch (error) {
             if (error.code !== 'ENOENT') failed.push({ path: '.', code: error.code ?? 'error' });
           }
@@ -905,7 +979,7 @@ function parseArgs(argv) {
 }
 
 function commandInit(options) {
-  requireUid();
+  requireIdentity();
   const identity = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID;
   if (!identity) throw new CliError('no_caller_identity', 'refusing to create a run without a Fleet or Claude Code session id');
   const runDir = options.runDir;
@@ -922,18 +996,22 @@ function commandInit(options) {
   const socket = path.join(runDir, 'tmp', `tsx-${UID}`, '9999999.pipe');
   if (sunPath && Buffer.byteLength(socket) > sunPath) throw new CliError('path_too_long', `run directory is too long for the wrapper's tsx socket (${Buffer.byteLength(socket)} > ${sunPath} bytes)`);
 
-  fs.mkdirSync(runDir, { mode: 0o700 }); // Not recursive: EEXIST means someone else created it first.
-  const stat = fs.lstatSync(runDir, { bigint: true });
+  if (win) { win.requireInheritance(layout.fleetDir, 'dir'); win.requireInheritance(path.dirname(receiptFile), 'file'); }
+  if (win) win.create(runDir); else fs.mkdirSync(runDir, { mode: 0o700 }); // Not recursive: EEXIST means someone else created it first.
+  const stat = lstatOrNull(runDir, { bigint: true });
+  if (win) win.requireInheritance(runDir, 'file');
   const created = { path: runDir, dev: String(stat.dev), ino: String(stat.ino) };
   const nonce = randomBytes(32).toString('hex');
   const runId = randomBytes(16).toString('hex');
   const creator = callerHash();
   try {
-    fs.writeFileSync(path.join(runDir, MARKER), `${JSON.stringify({ schema: SCHEMA, runId, nonce })}\n`, { flag: 'wx', mode: 0o600 });
-    fs.writeFileSync(path.join(runDir, OWNER), `${creator}\n`, { flag: 'wx', mode: 0o600 });
-    const receipt = { schema: SCHEMA, kind: 'e2e-run', objective: options.objective, runId, nonce, createdAt: new Date().toISOString(), uid: UID, creator, runDir: created };
-    fs.writeFileSync(receiptFile, `${JSON.stringify(receipt, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    const marker = createPrivateFile(path.join(runDir, MARKER), `${JSON.stringify({ schema: SCHEMA, runId, nonce })}\n`);
+    const owner = createPrivateFile(path.join(runDir, OWNER), `${creator}\n`);
+    const receipt = { schema: SCHEMA, kind: 'e2e-run', objective: options.objective, runId, nonce, createdAt: new Date().toISOString(), ...(win ? { platform: 'win32', sid: win.native.sid } : { uid: UID }), creator, runDir: created };
+    if (win) win.create(receiptFile, file => `${JSON.stringify({ ...receipt, controls: { file, marker, owner } }, null, 2)}\n`);
+    else createPrivateFile(receiptFile, `${JSON.stringify(receipt, null, 2)}\n`);
   } catch (error) {
+    if (win) throw new CliError('init_failed', 'registration incomplete; uncertain paths were left alone');
     // Only the directory this call just created, and only while it is still that directory and holds only what it wrote.
     const now = lstatOrNull(runDir, { bigint: true });
     if (now && String(now.ino) === created.ino && String(now.dev) === created.dev) {
@@ -985,29 +1063,37 @@ function summarize(results) {
 
 function processReceipt(command, options, receiptFile) {
   try {
-    requireUid();
-    const receipt = readReceipt(receiptFile);
-    if (receipt.objective !== options.objective) throw new CliError('objective_mismatch', 'the receipt belongs to another objective; nothing was read further or changed');
-    let observed;
-    if (command === 'preserve') {
-      observed = commandPreserve(receipt, receiptFile, options);
-    } else if (command === 'reclaim' && options.apply) {
-      const evidence = checkEvidence(options.evidence, receipt.runDir.path);
-      observed = applyReclaim(receipt, receiptFile, evidence, options.acceptState ?? null, options.acceptRef ?? null);
-      observed.evidence = { path: evidence.path, bytes: evidence.bytes, sha256: evidence.sha256, note: 'recorded, not permission to remove data this tool does not recognise' };
-    } else {
-      observed = observeRun(receipt, { deep: command === 'list', accept: null });
-    }
-    const out = view(receipt, observed, command);
-    out.receipt = receiptFile;
-    out.objective = receipt.objective;
-    if (observed.actions) out.resources[0].actions = observed.actions;
-    if (observed.evidence) out.resources[0].evidence = observed.evidence;
-    return out;
+    return platformScope(() => {
+      if (win && (command === 'preserve' || options.apply)) win.writableReceipt = receiptFile;
+      return inspectReceipt(command, options, receiptFile);
+    });
   } catch (error) {
     if (error instanceof CliError) return { receipt: receiptFile, error: { code: error.code, message: error.message } };
     throw error;
   }
+}
+
+function inspectReceipt(command, options, receiptFile) {
+  requireIdentity();
+  const receipt = readReceipt(receiptFile);
+  if (receipt.objective !== options.objective) throw new CliError('objective_mismatch', 'the receipt belongs to another objective; nothing was read further or changed');
+  let observed;
+  if (command === 'preserve') {
+    observed = commandPreserve(receipt, receiptFile, options);
+  } else if (command === 'reclaim' && options.apply) {
+    const evidence = checkEvidence(options.evidence, receipt.runDir.path);
+    if (win) win.disposalRoot = receipt.runDir.path;
+    observed = applyReclaim(receipt, receiptFile, evidence, options.acceptState ?? null, options.acceptRef ?? null);
+    observed.evidence = { path: evidence.path, bytes: evidence.bytes, sha256: evidence.sha256, note: 'recorded, not permission to remove data this tool does not recognise' };
+  } else {
+    observed = observeRun(receipt, { deep: command === 'list', accept: null });
+  }
+  const out = view(receipt, observed, command);
+  out.receipt = receiptFile;
+  out.objective = receipt.objective;
+  if (observed.actions) out.resources[0].actions = observed.actions;
+  if (observed.evidence) out.resources[0].evidence = observed.evidence;
+  return out;
 }
 
 function commandPreserve(receipt, receiptFile, options) {
@@ -1038,7 +1124,7 @@ export function run(argv) {
   const { command, options } = parsed;
   if (command === 'init') {
     try {
-      return { exit: 0, document: { schemaVersion: SCHEMA, command, ...commandInit(options) } };
+      return { exit: 0, document: { schemaVersion: SCHEMA, command, ...platformScope(() => commandInit(options)) } };
     } catch (error) {
       if (error instanceof CliError) return { exit: 2, document: { schemaVersion: SCHEMA, command, error: { code: error.code, message: error.message } } };
       throw error;

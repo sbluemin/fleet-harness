@@ -249,6 +249,7 @@ function consoleLock(consoleDir, rows) {
 }
 
 function main() {
+  if (process.platform === 'win32') throw new Error('local Windows Desktop preflight is unsupported');
   const opts = options(process.argv.slice(2));
   const psOutput = exec('/bin/ps', ['-eo', 'pid,ppid,command']);
   const found = selectOwnedDesktop(psOutput, opts.worktree);

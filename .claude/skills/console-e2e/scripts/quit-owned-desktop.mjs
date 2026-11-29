@@ -22,7 +22,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { mainCheckoutOf, selectOwnedDesktop } from './stop-owned-desktop.mjs';
+import { isStopEntrypoint, mainCheckoutOf, selectOwnedDesktop } from './stop-owned-desktop.mjs';
 
 const POLL_INTERVAL_MS = 500;
 const POLL_TIMEOUT_MS = 20_000;
@@ -166,6 +166,10 @@ async function evaluateQuit(port, pid) {
 }
 
 async function main() {
+  if (process.platform === 'win32') {
+    console.error('local Windows Desktop quit is unsupported; no quit was requested');
+    return 20;
+  }
   let opts;
   try {
     opts = parse(process.argv.slice(2));
@@ -208,7 +212,7 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isStopEntrypoint(import.meta)) {
   main().then(
     (code) => process.exit(code),
     (error) => {
