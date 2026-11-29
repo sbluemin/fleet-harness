@@ -25,6 +25,7 @@ import {
   MAX_FOLLOWUP_BATCHES,
   MAX_FOLLOWUP_DISCARDED,
   MAX_RECORDS,
+  MAX_MEMBERS,
   MAX_MISSIONS,
   MAX_NOTE,
   REMOVED_RETENTION_MS,
@@ -1691,7 +1692,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     }),
 
     memberAdd: (objectiveId, input, by) => update(objectiveId, (stored) => {
-      if ((stored.members?.length ?? 0) >= MAX_MISSIONS) throw new ObjectiveStoreError("too_many_members");
+      if ((stored.members?.length ?? 0) >= MAX_MEMBERS) throw new ObjectiveStoreError("too_many_members");
       const launch = canonicalStoredLaunch(input.launch);
       return { ...stored, members: [...(stored.members ?? []), { id: randomUUID(), role: input.role.trim(), ...(input.brief ? { brief: input.brief } : {}), ...(launch ? { launch } : {}), launchBy: by === "commander" || input.launch === undefined ? "commander" : "human", ...(input.subagents === true ? { subagents: true as const } : {}), by }] };
     }),

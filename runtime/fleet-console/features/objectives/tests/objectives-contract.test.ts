@@ -23,7 +23,7 @@ import { createLaunchService, recipientReplyTool } from "../host/launch.js";
 import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
-import { extensionOf, MAX_FOLLOWUPS, MAX_TITLE, type Objective, type ObjectiveEvent } from "../shared/types.js";
+import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_TITLE, type Objective, type ObjectiveEvent } from "../shared/types.js";
 import { RESULT_LIMITS, type ObjectiveResult } from "../shared/results.js";
 import { createGhPrLookup, createPrStatusService } from "../host/pr-status.js";
 import { readLaunchVariantGroups } from "../shared/records/launch-variants.js";
@@ -1426,6 +1426,36 @@ describe("Objectives contract", () => {
     expect([objectiveRecords.get(objective.id)!.groupId, store.find(objective.id)!.groupId]).toEqual(["g-done", "g-done"]);
     expect(objectiveRecords.get(worker)!.groupId).toBeUndefined();
     await expect(launch.regroup(objective.id, "nope")).rejects.toThrow(ObjectiveStoreError);
+  });
+
+  it("caps missions, prerequisites and members with separate limits and accepts boards larger than the old 40", async () => {
+    const { store, call, launch } = harness(() => "http://console.invalid");
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Large", groupId: null });
+    await launch.requestPlan(objective.id);
+    const commander = objective.id;
+    store.setPlanning(objective.id, true);
+    const lineup = (count: number) => Array.from({ length: count }, (_, index) => ({ title: `m${index + 1}`, text: `mission ${index + 1}`, ...(index ? { prerequisites: Array.from({ length: index }, (_unused, n) => ({ n: n + 1 })) } : {}) }));
+    // 계획은 임무 상한 넘는 편성을 스키마에서 거절하고, 상한까지는 받는다 — 마지막 임무가 앞선 모든 임무를 선행으로 가져도 된다.
+    expect((await call("plan", { missions: lineup(MAX_MISSIONS + 1) }, commander)).structuredContent).toMatchObject({ error: "invalid_arguments" });
+    expect((await call("plan", { missions: lineup(MAX_MISSIONS) }, commander)).isError).toBe(false);
+    expect(store.find(objective.id)!.missions).toHaveLength(MAX_MISSIONS);
+    expect(store.find(objective.id)!.missions.at(-1)!.prerequisites).toHaveLength(MAX_MISSIONS - 1);
+    // 상한에 찬 보드에 더하는 임무는 저장소가 too_many_missions 로 거절한다.
+    store.setPlanning(objective.id, false);
+    expect((await call("add_mission", { title: "extra", text: "extra" }, commander)).structuredContent.error).toBe("too_many_missions");
+    // 구성원 수는 임무 수와 따로 센다.
+    expect(MAX_MEMBERS).toBeLessThan(MAX_MISSIONS);
+    expect(MAX_PREREQUISITES).toBe(MAX_MISSIONS);
+    expect((await call("enlist", { members: Array.from({ length: MAX_MEMBERS + 1 }, (_, index) => ({ role: `r${index}` })) }, commander)).structuredContent).toMatchObject({ error: "invalid_arguments" });
+  });
+
+  it("accepts more than 40 missions through add_mission one at a time", async () => {
+    const { store, call, launch } = harness(() => "http://console.invalid");
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Growing", groupId: null });
+    await launch.requestPlan(objective.id);
+    store.setPlanning(objective.id, false);
+    for (let index = 0; index < 41; index += 1) expect((await call("add_mission", { title: `a${index}`, text: `added ${index}` }, objective.id)).isError).toBe(false);
+    expect(store.find(objective.id)!.missions).toHaveLength(41);
   });
 
   it("lets only the objective's own Commander write, gives members read-only access and outsiders none, and keeps planning and the person's missions and assignments intact", async () => {
