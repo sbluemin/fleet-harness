@@ -1,6 +1,6 @@
 import { createDurableJsonStore } from "@fleet-console/infra";
 
-import type { CredentialMethod, ProviderSuccess, QuotaWindow, ResetCredits, WindowId } from "./types.js";
+import type { CreditBalance, CredentialMethod, ProviderSuccess, QuotaWindow, ResetCredits, WindowId } from "./types.js";
 import { isQuotaScope, titleCase } from "./windows.js";
 
 /**
@@ -99,6 +99,17 @@ function sanitizeCredits(value: unknown): ResetCredits | undefined {
   return { available, ...(nextExpiresAt !== undefined ? { nextExpiresAt } : {}) };
 }
 
+function sanitizeCreditBalance(value: unknown): CreditBalance | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const overage = raw.overageLimitReached === true ? { overageLimitReached: true as const } : {};
+  if (raw.unlimited === true) return { unlimited: true, ...overage };
+  if (raw.unlimited !== false || typeof raw.balance !== "string" || !/^-?[0-9]{1,24}(?:\.[0-9]{1,12})?$/.test(raw.balance)) {
+    return undefined;
+  }
+  return { unlimited: false, balance: raw.balance, ...overage };
+}
+
 function sanitizeSuccess(value: unknown): ProviderSuccess | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -111,6 +122,7 @@ function sanitizeSuccess(value: unknown): ProviderSuccess | undefined {
   const method: CredentialMethod | undefined = record.method === "keychain" || record.method === "file" ? record.method : undefined;
   const cycleDays = safeTime(record.cycleDays);
   const credits = sanitizeCredits(record.credits);
+  const creditBalance = sanitizeCreditBalance(record.creditBalance);
   return {
     status: "ok",
     fetchedAt,
@@ -119,6 +131,7 @@ function sanitizeSuccess(value: unknown): ProviderSuccess | undefined {
     ...(method ? { method } : {}),
     ...(cycleDays !== undefined && cycleDays > 0 ? { cycleDays } : {}),
     ...(credits ? { credits } : {}),
+    ...(creditBalance ? { creditBalance } : {}),
   };
 }
 

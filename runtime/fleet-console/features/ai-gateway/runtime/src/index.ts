@@ -19,6 +19,7 @@ export type {
   QuotaWindowAmounts,
   QuotaWindow,
   ResetCredits,
+  CreditBalance,
   ProviderSpend,
   ProviderBlock,
   ProviderDto,

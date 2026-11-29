@@ -1,4 +1,4 @@
-import type { ProviderResult, QuotaWindow, ResetCredits } from "../../quota/types.js";
+import type { CreditBalance, ProviderResult, QuotaWindow, ResetCredits } from "../../quota/types.js";
 import {
   MAX_CREDIT_ENTRIES,
   array,
@@ -55,15 +55,40 @@ function formatCodexPlan(value: unknown): string | undefined {
   }
 }
 
-export function parseCodexUsage(payload: unknown): { readonly windows: readonly QuotaWindow[]; readonly plan?: string } {
+const DECIMAL = /^-?[0-9]{1,24}(?:\.[0-9]{1,12})?$/;
+
+/**
+ * `wham/usage`의 `credits` 블록. 무제한이면 잔액 없이 `unlimited`만, 크레딧이 있으면 잔액을
+ * 십진 문자열 그대로 싣는다. 크레딧이 없는 계정(`has_credits: false`)은 표시할 것이 없으므로 없다.
+ */
+export function parseCodexCreditBalance(source: unknown): CreditBalance | undefined {
+  const credits = object(source);
+  if (!credits) return undefined;
+  const overage = credits.overage_limit_reached === true ? { overageLimitReached: true as const } : {};
+  if (credits.unlimited === true) return { unlimited: true, ...overage };
+  if (credits.has_credits !== true) return undefined;
+  const raw = typeof credits.balance === "number" && Number.isFinite(credits.balance)
+    ? String(credits.balance)
+    : typeof credits.balance === "string" ? credits.balance.trim() : undefined;
+  if (raw === undefined || !DECIMAL.test(raw)) return undefined;
+  return { unlimited: false, balance: raw, ...overage };
+}
+
+export function parseCodexUsage(payload: unknown): {
+  readonly windows: readonly QuotaWindow[];
+  readonly plan?: string;
+  readonly creditBalance?: CreditBalance;
+} {
   const root = object(payload) ?? {};
   const rateLimit = object(root.rate_limit) ?? {};
+  const creditBalance = parseCodexCreditBalance(root.credits);
   return {
     windows: [
       codexWindow(rateLimit.primary_window, "session"),
       codexWindow(rateLimit.secondary_window, "weekly"),
     ].filter((row): row is QuotaWindow => row !== null),
     plan: formatCodexPlan(root.plan_type),
+    ...(creditBalance ? { creditBalance } : {}),
   };
 }
 
@@ -113,6 +138,7 @@ export async function fetchCodexUsage(credentials: CodexUsageCredentials, deps: 
       plan: usage.plan,
       windows: usage.windows,
       ...(credits ? { credits } : {}),
+      ...(usage.creditBalance ? { creditBalance: usage.creditBalance } : {}),
       fetchedAt: (deps.now ?? Date.now)(),
     };
   } catch (error) {

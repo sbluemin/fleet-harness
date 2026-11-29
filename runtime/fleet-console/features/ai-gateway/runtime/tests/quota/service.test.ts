@@ -687,3 +687,40 @@ describe("gemini quota provider", () => {
     expect(fetchGemini).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("Codex credit balance in the quota service", () => {
+  it("keeps the balance through stale reads and a last-good restart", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "quota-credit-balance-"));
+    const filePath = path.join(directory, "quota-last-good.json");
+    let now = 1_000_000;
+    let fail = false;
+    const open = () => createQuotaService({
+      now: () => now,
+      isClaudeConnected: async () => false,
+      fetchClaude: async () => ({ status: "signed_out" }),
+      fetchCodex: async (): Promise<ProviderResult> => {
+        if (fail) throw new Error("offline");
+        return {
+          status: "ok",
+          fetchedAt: now,
+          windows: [{ id: "weekly", usedPercent: 20, resetsAt: now + 86_400_000 }],
+          creditBalance: { unlimited: false, balance: "54000.25" },
+        };
+      },
+      lastGoodStore: createQuotaLastGoodStore({ filePath }),
+    });
+    try {
+      const service = open();
+      expect((await service.getSummary()).providers.codex.creditBalance).toEqual({ unlimited: false, balance: "54000.25" });
+      fail = true;
+      now += QUOTA_CACHE_TTL_MS + 1;
+      const stale = (await service.getSummary()).providers.codex;
+      expect(stale).toMatchObject({ status: "stale", creditBalance: { unlimited: false, balance: "54000.25" } });
+      const restarted = open();
+      now += QUOTA_CACHE_TTL_MS + 1;
+      expect((await restarted.getSummary()).providers.codex.creditBalance).toEqual({ unlimited: false, balance: "54000.25" });
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});

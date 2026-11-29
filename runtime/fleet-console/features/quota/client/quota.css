@@ -477,11 +477,21 @@
   white-space: nowrap;
 }
 
+.quota-credits__chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
 .quota-credits small {
   color: var(--text-tertiary);
   font-family: var(--font-ui);
   font-size: var(--t-sm);
   white-space: nowrap;
+}
+
+.quota-credits .quota-credits__overage {
+  color: var(--warn);
 }
 
 .quota-connect-card p {
