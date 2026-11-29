@@ -354,7 +354,8 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   const screenTheaterId = theaterId ?? "";
   const index = useCommodoreObjectiveIndex(commodoreId);
   const name = useCommodoreName(commodoreId, t);
-  const consultationCutoff = commodoreConsultationCutoff(view, clearedAt);
+  // 자문 줄도 읽은 기록 쪽을 따른다 — 이전 쪽의 자문은 위로 올려 그 쪽을 읽을 때 함께 선다.
+  const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const confirmed = useMemo(() => commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, name, consultationCutoff), [t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, name, consultationCutoff]);
   const items = useMemo(() => commodoreConversationLiveEntries(t, entries, live, confirmed, name, commodoreId), [t, entries, live, confirmed, name, commodoreId]);
   // 사령관이 턴을 도는 동안 진행 줄이 서고, 최신 말풍선의 몽글도 작업 중 얼굴이다.

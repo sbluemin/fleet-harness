@@ -333,16 +333,29 @@ export function commodoreCliFailure(entries: readonly CommodoreTranscriptEntry[]
 /**
  * 사령관 대화의 자문 표시 경계 — 상태가 아직 읽히지 않았으면(`view === null && clearedAt === null`) 불러오는 동안 지난 자문이
  * 잠깐 번쩍이지 않게 `Infinity` 로 가리고, 읽힌 뒤에는 저장된 비우기 시각(없으면 `null`)을 그대로 돌려준다.
+ *
+ * `page` 를 주면 자문도 대화 기록과 같은 쪽을 따른다 — 기록이 아직 오지 않았으면 가리고, 더 이전 쪽이 남아 있으면(`hasMore`)
+ * 불러온 첫 줄보다 이른 자문은 가린다. 그 자문은 위로 올려 그 구간의 기록을 불러올 때 함께 선다. 경계는 배타(`at > cutoff`)라
+ * 첫 줄과 같은 시각의 자문은 보인다.
  */
-export function commodoreConsultationCutoff(view: { readonly state: { readonly transcriptClearedAt?: number | undefined } } | null, clearedAt: number | null): number | null {
-  if (clearedAt !== null) return clearedAt;
-  if (view !== null) return view.state.transcriptClearedAt ?? null;
-  return Number.POSITIVE_INFINITY;
+export function commodoreConsultationCutoff(
+  view: { readonly state: { readonly transcriptClearedAt?: number | undefined } } | null,
+  clearedAt: number | null,
+  page?: { readonly entries: readonly { readonly at: number }[]; readonly hasMore: boolean; readonly transcriptLoaded: boolean },
+): number | null {
+  const cleared = clearedAt !== null ? clearedAt : view !== null ? view.state.transcriptClearedAt ?? null : Number.POSITIVE_INFINITY;
+  if (!page) return cleared;
+  if (!page.transcriptLoaded) return Number.POSITIVE_INFINITY;
+  if (!page.hasMore) return cleared;
+  const first = page.entries[0];
+  if (!first) return Number.POSITIVE_INFINITY;
+  return cleared === null ? first.at - 1 : Math.max(cleared, first.at - 1);
 }
 
 /**
  * 지휘관이 이 사령관에게 구한 자문 — 질문·답은 전언 줄(`자문 요청`/`자문 답변`)로 각자의 시각 자리에 끼우고, 본문은 슬라이드 창에서 읽는다.
  * 기록 줄이 아니라 보드의 자문 기록이 원천이다(깨움 줄은 대화에 서지 않는다). `clearedAt` 이 있으면 그 시각 이하의 줄만 사령관 대화에서 숨긴다(보드 기록은 그대로다).
+ * 화면은 `commodoreConsultationCutoff` 에 읽은 쪽을 넘겨, 비우기 경계와 읽은 쪽의 첫 줄 중 늦은 쪽을 이 경계로 준다.
  */
 function withConsultations(t: T, out: readonly AgentConversationEntry[], commodore: ConversationSpeaker, live: readonly Objective[], finished: readonly Objective[] | null, clearedAt: number | null = null): readonly AgentConversationEntry[] {
   const seen = new Set<string>();
