@@ -1,5 +1,30 @@
-import type { ComputerUsePermission } from "../shared/status.js";
+import type { Readable, Writable } from "node:stream";
+import type { DesktopComputerUseMode, DesktopComputerUsePlatform } from "@fleet-console/protocol/desktop";
+import type { ComputerUseHostStatus, ComputerUsePermission } from "../shared/status.js";
 import type { FleetHelperClient } from "./fleet-helper.js";
+
+/**
+ * 헬퍼 프로세스 한 개. 헬퍼는 관리 Desktop이 띄우고, Console은 그 표준 입출력만 중계받는다.
+ * `ChildProcess`가 그대로 맞는 좁은 모양이라 테스트는 실제 자식 프로세스를 넘길 수 있다.
+ */
+export interface HelperProcess {
+  readonly stdin: Writable | null;
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
+  kill(signal?: NodeJS.Signals): boolean;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  once(event: "close", listener: (code: number | null) => void): unknown;
+}
+export type SpawnHelper = (mode: DesktopComputerUseMode) => HelperProcess;
+
+/** 헬퍼를 띄우는 관리 Desktop의 지금 상태. 브라우저 `BrowserExecutionHost`와 같은 판정이다. */
+export interface ComputerUseHostState {
+  readonly status: ComputerUseHostStatus;
+  /** 관리 Desktop의 OS. 지금 연결이 없으면 마지막 hello, 그것도 없으면 예상값. 비관리면 null. */
+  readonly platform: DesktopComputerUsePlatform | null;
+  readonly osRelease: string | null;
+  readonly hostLabel: string | null;
+}
 
 export interface ComputerUseWindowIdentity {
   readonly pid: number;
@@ -46,6 +71,7 @@ export interface ClipboardLease { finish(): Promise<ClipboardRestoration> }
 
 export interface ComputerUsePlatform {
   supported(): boolean;
+  host(): ComputerUseHostState;
   inspectInstallation(): Promise<boolean>;
   createClient(): FleetHelperClient;
   readPermissions(): Promise<ComputerUsePermissions | null>;

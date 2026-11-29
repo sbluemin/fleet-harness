@@ -33,6 +33,8 @@ import path from "node:path";
 import type { Duplex } from "node:stream";
 import { createBrowserDesktopRouter } from "../../../features/browser/host/desktop-routes.js";
 import { createComputerUseRouter } from "../../../features/computer-use/host/routes.js";
+import { createComputerUseDesktopRouter } from "../../../features/computer-use/host/desktop-routes.js";
+import { createComputerUseRelayHub } from "../../../features/computer-use/host/desktop-relay.js";
 import { RemotePreviewHub, createRemotePreviewRouter, receivesRemotePreviewState, receivesRemotePreviewViewers, toRemotePreviewTarget } from "../../../features/computer-use/host/remote-preview.js";
 import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "../../../features/computer-use/shared/remote-preview.js";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
@@ -58,6 +60,7 @@ import { createConsoleControl } from "../../../features/execution/host/console-c
 import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-mcp.js";
 
 import { createFleetComputerUsePlatform } from "../../../features/computer-use/runtime/fleet-helper.js";
+import { DESKTOP_COMPUTER_USE_EVENTS_PATH, DESKTOP_COMPUTER_USE_RELAY_PATH } from "@fleet-console/protocol/desktop";
 import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, DESKTOP_WINDOW_COMMAND_EVENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopWindowCommand } from "@fleet-console/protocol/desktop";
 import { createOwnedProcessRegistry, pruneConsoleExitRecords, type OwnedProcessRegistry } from "@fleet-console/lifecycle";
 import { createApprovalCore } from "@fleet-console/approval";
@@ -77,7 +80,6 @@ import { bindComputerUseApprovals } from "../../../features/computer-use/host/ap
 import { createUseContext } from "../../../features/execution/host/use-context.js";
 import type { ObjectiveRecord } from "../../../features/objectives/host/records/objective-records-domain.js";
 import { createObjectiveRecordsStore, createObjectiveRecordsRouter, createSanitizedOpDto } from "../../../features/objectives/host/records/objective-records-domain.js";
-import { stripConsoleInternalEnv } from "../../../features/execution/host/terminal/launch-env.js";
 import { CONTROL_CHANGED_EVENT, CONTROL_HOLDER_EVENT_CHANNEL, CONTROL_RECLAIMED_EVENT, controlChangedSnapshot, controlReclaimedSnapshot, type ControlHolderSnapshot, type ControlReclaimedReason } from "../../../features/remote-access/host/access-control-contract.js";
 import { parseAccessLink, sanitizeAccessLabel } from "../../../features/remote-access/host/access-link.js";
 import { createAccessRegistry, createLoopbackListenerIdentity, listenerAuthority, listenerOrigin, readPairingCookie, readSessionCookie, resolveListenerIdentity, type AccessAudience, type AccessClass, type ListenerIdentity } from "../../../features/remote-access/host/auth.js";
@@ -454,6 +456,8 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: DESKTOP_BROWSER_PATH, summary: "Read native browser views for the single managing Desktop. Remote listeners and other shells are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
   { method: "GET", path: DESKTOP_BROWSER_EVENTS_PATH, summary: "Stream native browser view snapshots to the managing Desktop only.", category: "Desktop", gate: "lock-token", transport: "sse" },
   { method: "POST", path: DESKTOP_BROWSER_RELAY_PATH, summary: "Return CDP results, events, and view sizes from the managing Desktop's native browser views.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "GET", path: DESKTOP_COMPUTER_USE_EVENTS_PATH, summary: "Stream Computer Use helper commands (spawn, stdin, kill) to the managing Desktop only. The Desktop owns the helper process.", category: "Desktop", gate: "lock-token", transport: "sse" },
+  { method: "POST", path: DESKTOP_COMPUTER_USE_RELAY_PATH, summary: "Return the managing Desktop hello and Computer Use helper output and exits for the live channel; other channels are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
   { method: "POST", path: DESKTOP_BROWSER_FRAME_PATH, summary: "Replace the single latest JPEG frame for one watched browser view. Only the managing Desktop may upload.", category: "Desktop", gate: "lock-token", transport: "http" },
   { method: "GET", path: DESKTOP_BROWSER_VIEWER_PATH, summary: "Read the Fleet Browser projection (spaces, tabs, control, prompts, execution host) for a Desktop shell that does not manage this Console. Remote control is marked only for a qualified remote Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "GET", path: DESKTOP_BROWSER_VIEWER_EVENTS_PATH, summary: "Stream the Fleet Browser projection, including control, pointer, dialog, and prompt changes, to a Desktop shell that does not manage this Console.", category: "Console Execution", gate: "origin-write", transport: "sse" },
@@ -876,15 +880,18 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const COMPUTER_CAPTURE_STATE_EVENT = "computer-capture:state";
   let computerCaptureWatch: ReturnType<typeof setTimeout> | null = null;
   let lastComputerCaptureSnapshot: string | null = null;
-  const computerUsePlatform = createFleetComputerUsePlatform({
-    childEnv: () => stripConsoleInternalEnv(process.env),
-    spawnProcess: (request) => ownedProcesses.spawn(request),
-  }, {
-    // Keep the existing unsupported-vs-missing Settings distinction. Actual native availability is the helper ABI.
-    supported: process.platform === "darwin" || process.platform === "win32",
-    command: process.env.FLEET_COMPUTER_USE_HELPER,
-    platformVersion: process.env.FLEET_COMPUTER_USE_PLATFORM_VERSION,
+  /**
+   * 컴퓨터 사용 헬퍼는 이 Console을 관리하는 Desktop이 띄운다. Console은 헬퍼 경로 env를 읽지 않고 직접 띄우지 않는다.
+   * 조작되는 기기는 언제나 그 Desktop의 기기다 — 홈은 같은 기기, WSL Console은 그 Windows 기기다.
+   * hello가 오기 전의 예상 OS: linux Console을 관리하는 Desktop은 WSL을 연 Windows다(리눅스 Desktop이면 hello가 바로잡는다).
+   */
+  const computerUseRelay = createComputerUseRelayHub({
+    managed: desktop !== null && desktop.owner.kind === "desktop",
+    expectedPlatform: process.platform === "darwin" || process.platform === "win32" ? process.platform : process.platform === "linux" ? "win32" : null,
+    browserConnected: () => desktopEngine.connected && desktopEngine.currentHost === "manager",
   });
+  featureCleanupCallbacks.add(() => computerUseRelay.dispose());
+  const computerUsePlatform = createFleetComputerUsePlatform(computerUseRelay);
   const computerUse = new ComputerUseService({
     onCaptureTarget: (target) => {
       const objectiveId = target ? computerUseMcp.objectiveIdForOwner(target.owner) : null;
@@ -914,12 +921,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       watchComputerCapture(computerCaptureTarget?.offscreen === null);
     },
     platform: computerUsePlatform,
-    os: process.platform === "win32" ? "win32" : "darwin",
     onFailure: recordFailure,
     diagnostic: (event) => (event.outcome === "unknown" || (event.outcome === "error" && event.error !== "computer_use_app_closed") ? process.stderr : process.stdout).write(`[fleet-computer-use] ${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`),
     enabled: () => readExperimentSettings({ load: consoleSettingsStore.readSnapshot }).computerUse,
     onActiveOwnerChange: () => scheduleObjectiveUseBroadcast(),
   });
+  // 관리 Desktop이 끊기면 그 기기의 헬퍼는 이미 죽었다. 잡고 있던 기기를 놓아 캡처·사용 표식도 함께 걷는다.
+  computerUseRelay.onChange(() => { if (computerUseRelay.hello() === null && computerUse.activeOwner() !== null) computerUse.stopDetached(); });
   // 패널 안 허용 요청 — 컴퓨터 사용 브로커. 메모리 전용이라 재시작하면 비어 있다.
   // 컴퓨터 사용 허용의 기록은 승인 코어다. 브로커는 그 장부가 생긴 뒤에야 붙잡힌 호출을 넘긴다.
   let computerLedger: ComputerUseLedger | null = null;
@@ -1751,6 +1759,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     isWriteAdmitted, isExactConsoleOrigin, writeJson, readJsonBody, readUrl, withSecurityHeaders,
   }));
   routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({ computerUse, isLoopbackListener, isExactConsoleOrigin, writeJson }));
+  routeRegistry.register("/api/v1/desktop/computer-use", createComputerUseDesktopRouter({ relay: computerUseRelay, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData }));
   routeRegistry.register("/api/v1/desktop", async (context) => {
     if (await desktopBrowserRouter(context)) return true;
     if (await desktopShellUpdateRouter(context)) return true;

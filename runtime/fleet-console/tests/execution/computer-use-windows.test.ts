@@ -7,7 +7,7 @@ import { FleetHelperError, type HelperWindow } from "../../features/computer-use
 
 const window: HelperWindow = { pid: 5, windowId: 10, processStartedAt: 100, startedAtSource: "launch", app: "Notepad", bundleId: "notepad.exe", bundlePath: "C:\Windows\notepad.exe", title: "Untitled", frame: { x: 0, y: 0, w: 100, h: 100 }, front: false, hidden: false, minimized: false, onCurrentSpace: false, engine: "winui" };
 const text = (result: { content: readonly { text?: unknown }[] }) => String(result.content[0]?.text);
-const service = (os?: "win32" | "darwin") => new ComputerUseService({ enabled: () => true, ...(os ? { os } : {}), platform: {} as never });
+const service = (os?: "win32" | "darwin") => new ComputerUseService({ enabled: () => true, platform: { host: () => ({ status: "connected", platform: os ?? null, osRelease: null, hostLabel: null }) } as never });
 
 describe("Computer Use on Windows", () => {
   it("keeps the macOS tool list and gives Windows the same names with its own schema differences", () => {

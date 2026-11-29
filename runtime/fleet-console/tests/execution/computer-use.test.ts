@@ -11,6 +11,8 @@ import type { DeviceTool } from "../../features/computer-use/host/computer-use-i
 import { computerUseFeedbackTool, computerUseTools } from "../../features/computer-use/host/computer-use-tools.js";
 import { FleetHelperClient, createFleetComputerUsePlatform, type HelperWindow } from "../../features/computer-use/runtime/fleet-helper.js";
 import { createComputerUseRouter } from "../../features/computer-use/host/routes.js";
+import { createComputerUseRelayHub } from "../../features/computer-use/host/desktop-relay.js";
+import type { DesktopComputerUseHello, DesktopComputerUseMode, DesktopComputerUsePlatform } from "@fleet-console/protocol/desktop";
 import type { ComputerUsePermissions } from "../../features/computer-use/runtime/platform.js";
 import { createComputerUseMcpHost } from "../../features/computer-use/host/mcp.js";
 import { bindComputerUseApprovals } from "../../features/computer-use/host/approval.js";
@@ -30,6 +32,7 @@ process.on('message', (message) => {
   process.stdout.write(line.slice(0, 8));
   process.stdout.write(line.slice(8));
 });`;
+const desktopHello = (platform: DesktopComputerUsePlatform): DesktopComputerUseHello => ({ relayVersion: 1, platform, osRelease: "1", hostLabel: "host", accessPath: "loopback", helper: { available: true, platformVersion: 1 } });
 type Request = { id: number; method: string; params: Record<string, unknown> };
 type FakeResponse = Record<string, unknown>;
 const sample = { pid: 5, windowId: 10, processStartedAt: 100, app: "Test", bundleId: "example.fixture", bundlePath: "/test/Fixture.app", title: "Test window", frame: { x: 250, y: 300, w: 100, h: 100 }, front: false, hidden: false, minimized: false, onCurrentSpace: true, engine: "appkit" } satisfies HelperWindow;
@@ -76,7 +79,7 @@ function setup(installed = true) {
       default: return {};
     }
   });
-  const spawnProcess = vi.fn(() => {
+  const spawnHelper = vi.fn((_mode: DesktopComputerUseMode) => {
     const child = spawn(process.execPath, ["-e", fixture], { stdio: ["pipe", "pipe", "pipe", "ipc"] });
     children.push(child);
     child.on("message", (msg: Request) => {
@@ -87,7 +90,7 @@ function setup(installed = true) {
     });
     return child;
   });
-  const runtime = { spawnProcess, childEnv: () => ({}) };
+  const runtime = { spawn: spawnHelper };
   const onCaptureTarget = vi.fn();
   const finish = vi.fn(async () => "preserved_newer_contents" as const);
   const preparePaste = vi.fn(async () => ({ finish }));
@@ -97,8 +100,8 @@ function setup(installed = true) {
   const service = new ComputerUseService({
     enabled: () => enabled, onCaptureTarget, diagnostic,
     platform: {
-      supported: () => true, inspectInstallation: async () => installed,
-      createClient: () => new FleetHelperClient(runtime, "/signed/fleet-computer-use"),
+      supported: () => true, host: () => ({ status: "connected", platform: "darwin", osRelease: "25.5.0", hostLabel: null }), inspectInstallation: async () => installed,
+      createClient: () => new FleetHelperClient(runtime.spawn),
       preparePaste, readPermissions, openPrivacySettings,
       windowState: async () => ({ identity: "matches", onscreen: true }), captureStill: async () => null, resolveApp: async (target) => ({ app: target }),
       openApp: async () => ({ requestDispatched: true, windowReady: true }),
@@ -134,10 +137,10 @@ describe("Fleet Computer Use", () => {
     expect(text(await f.invoke("computer_session", { op: "status" }))).toContain("helper not started");
     f.enable(false);
     expect(text(await f.invoke("computer_apps", {}))).toContain("computer_use_disabled");
-    expect(f.runtime.spawnProcess).not.toHaveBeenCalled();
+    expect(f.runtime.spawn).not.toHaveBeenCalled();
     f.enable(true);
     expect(text(await f.invoke("computer_apps", {}))).toContain('w1 "Test window"');
-    expect(f.runtime.spawnProcess).toHaveBeenCalledWith({ command: "/signed/fleet-computer-use", args: [], env: {} });
+    expect(f.runtime.spawn).toHaveBeenCalledWith("session");
     expect(text(await f.invoke("computer_session", { op: "status" }))).toBe("status: enabled · helper ready · permissions ok · idle");
     const observation = await f.invoke("computer_state", { window: "w1" });
     expect(observation.content).toHaveLength(1);
@@ -150,30 +153,43 @@ describe("Fleet Computer Use", () => {
     expect(f.onCaptureTarget).toHaveBeenLastCalledWith(null);
   });
 
-  it.each(["win32", "linux"] as const)("keeps a saved opt-in but exposes no Computer Use MCP on %s", async (platform) => {
-    const spawnProcess = vi.fn(() => { throw new Error("must not spawn"); });
-    const service = new ComputerUseService({ enabled: () => true, platform: createFleetComputerUsePlatform({ childEnv: () => ({}), spawnProcess }, { command: "/not/used", supported: false }) });
+  it.each([
+    ["an unmanaged Console", { managed: false, expectedPlatform: "darwin" }, null, "unmanaged"],
+    ["a Linux managing Desktop", { managed: true, expectedPlatform: "win32" }, "linux", "connected"],
+  ] as const)("keeps a saved opt-in but exposes no Computer Use MCP for %s", async (_name, options, platform, hostStatus) => {
+    const relay = createComputerUseRelayHub(options);
+    if (platform) { relay.attach("c1", { send: () => undefined, close: () => undefined }); relay.receive({ channel: "c1", hello: desktopHello(platform) }); }
+    const spawnHelper = vi.spyOn(relay, "spawn");
+    const service = new ComputerUseService({ enabled: () => true, platform: createFleetComputerUsePlatform(relay) });
     services.push(service);
     const host = createComputerUseMcpHost({ service, experimentEnabled: () => true });
     try {
-      expect(await service.readStatus()).toEqual({ supported: false, enabled: false, helperAvailable: false, missingPermissions: null, permissionHolder: null, selfCheckFailed: false });
+      expect(await service.readStatus()).toEqual({ supported: false, enabled: false, helperAvailable: false, missingPermissions: null, permissionHolder: null, selfCheckFailed: false, host: hostStatus });
       expect(host.connect().issueSessionToken({ label: "objective", cwd: process.cwd() })).toEqual([]);
       expect(host.connectPlugin({ enabled: () => true })).toBeNull();
       expect(host.connectPlugin({ enabled: () => true, resident: true })).toBeNull();
       expect(text(await service.execute("computer_session", { op: "status" }, "objective"))).toContain("computer_use_platform_unsupported");
-      expect(spawnProcess).not.toHaveBeenCalled();
-    } finally { await host.dispose(); }
+      expect(spawnHelper).not.toHaveBeenCalled();
+    } finally { await host.dispose(); relay.dispose(); }
   });
 
-  it("treats an executable from an older Desktop as the existing missing-helper state", async () => {
-    const spawnProcess = vi.fn(() => { throw new Error("must not spawn"); });
-    for (const platformVersion of [undefined, "2"]) {
-      const service = new ComputerUseService({ enabled: () => true, platform: createFleetComputerUsePlatform({ childEnv: () => ({}), spawnProcess }, { command: process.execPath, supported: true, platformVersion }) });
-      expect(await service.readStatus()).toMatchObject({ supported: true, enabled: true, helperAvailable: false, missingPermissions: null });
+  it("treats an older managing Desktop helper or relay as the existing missing-helper state", async () => {
+    for (const hello of [
+      { ...desktopHello("darwin"), helper: { available: false, platformVersion: null } },
+      { ...desktopHello("darwin"), helper: { available: true, platformVersion: 2 } },
+      { ...desktopHello("darwin"), relayVersion: 2 },
+    ]) {
+      const relay = createComputerUseRelayHub({ managed: true, expectedPlatform: "darwin" });
+      relay.attach("c1", { send: () => undefined, close: () => undefined });
+      relay.receive({ channel: "c1", hello });
+      const spawnHelper = vi.spyOn(relay, "spawn");
+      const service = new ComputerUseService({ enabled: () => true, platform: createFleetComputerUsePlatform(relay) });
+      expect(await service.readStatus()).toMatchObject({ supported: true, enabled: true, helperAvailable: false, missingPermissions: null, host: "connected" });
       expect(text(await service.execute("computer_apps", {}, "objective"))).toContain("helper_missing");
       await service.stop();
+      expect(spawnHelper).not.toHaveBeenCalled();
+      relay.dispose();
     }
-    expect(spawnProcess).not.toHaveBeenCalled();
   });
 
   it("reports helper availability and the permission holder without starting the helper", async () => {
@@ -186,10 +202,10 @@ describe("Fleet Computer Use", () => {
       await router({ req: { method } as never, res: {} as never, pathname });
       return writeJson.mock.calls[0]?.slice(1);
     };
-    expect(await request(absent.service, "GET", "/api/v1/computer-use")).toEqual([200, { supported: true, enabled: true, helperAvailable: false, missingPermissions: null, permissionHolder: null, selfCheckFailed: false }]);
-    expect(await request(f.service, "GET", "/api/v1/computer-use")).toEqual([200, { supported: true, enabled: true, helperAvailable: true, missingPermissions: ["screenRecording"], permissionHolder: "Fleet Console Dev", selfCheckFailed: false }]);
-    expect(absent.runtime.spawnProcess).not.toHaveBeenCalled();
-    expect(f.runtime.spawnProcess).not.toHaveBeenCalled();
+    expect(await request(absent.service, "GET", "/api/v1/computer-use")).toEqual([200, { supported: true, enabled: true, helperAvailable: false, missingPermissions: null, permissionHolder: null, selfCheckFailed: false, host: "connected" }]);
+    expect(await request(f.service, "GET", "/api/v1/computer-use")).toEqual([200, { supported: true, enabled: true, helperAvailable: true, missingPermissions: ["screenRecording"], permissionHolder: "Fleet Console Dev", selfCheckFailed: false, host: "connected" }]);
+    expect(absent.runtime.spawn).not.toHaveBeenCalled();
+    expect(f.runtime.spawn).not.toHaveBeenCalled();
   });
 
   it("requests missing permissions from the settings button, then opens only the missing pane within the interval", async () => {
@@ -222,7 +238,7 @@ describe("Fleet Computer Use", () => {
       expect(f.calls("requestPermissions")).toEqual([{ permissions: ["screenRecording"] }, { permissions: ["accessibility"] }]);
       expect(f.calls("shutdown")).toHaveLength(2);
     } finally { vi.restoreAllMocks(); }
-    expect(absent.runtime.spawnProcess).not.toHaveBeenCalled();
+    expect(absent.runtime.spawn).not.toHaveBeenCalled();
   });
 
   it("asks macOS for every missing permission once on first use and names the app TCC judges", async () => {
@@ -278,7 +294,7 @@ describe("Fleet Computer Use", () => {
       expect(f.calls("requestPermissions")).toHaveLength(1);
       expect(await press()).toEqual([200, { opened: true }]);
       expect(f.calls("requestPermissions")).toEqual([{ permissions: ["accessibility", "screenRecording"] }, { permissions: ["screenRecording"] }]);
-      expect(f.runtime.spawnProcess).toHaveBeenCalledTimes(1);
+      expect(f.runtime.spawn).toHaveBeenCalledTimes(1);
       // 아무도 쓰지 않으면 유휴 타이머(5분)에 내려가고, 캡처·소유자 표시는 빈 채로 남는다.
       await vi.advanceTimersByTimeAsync(5 * 60_000);
       await f.service.waitForRelease();
@@ -287,9 +303,9 @@ describe("Fleet Computer Use", () => {
       expect(f.service.activeOwner()).toBeNull();
       // 넘겨받은 헬퍼가 있는 동안 에이전트가 시작하면 새로 띄우지 않고 그 헬퍼를 이어 쓴다.
       expect(await press()).toEqual([200, { opened: true }]);
-      expect(f.runtime.spawnProcess).toHaveBeenCalledTimes(2);
+      expect(f.runtime.spawn).toHaveBeenCalledTimes(2);
       await f.invoke("computer_apps", {});
-      expect(f.runtime.spawnProcess).toHaveBeenCalledTimes(2);
+      expect(f.runtime.spawn).toHaveBeenCalledTimes(2);
       expect(f.calls("hello")).toHaveLength(2);
       expect(f.calls("shutdown")).toHaveLength(1);
     } finally { vi.useRealTimers(); }
@@ -372,11 +388,11 @@ describe("Fleet Computer Use", () => {
     await f.invoke("computer_apps", {});
     expect(text(await f.action({ action: "key", key: "Tab" }))).toContain("not sent: permission_required");
     expect(await f.service.readStatus()).toMatchObject({ missingPermissions: ["accessibility"], selfCheckFailed: false });
-    expect(f.runtime.spawnProcess).toHaveBeenCalledTimes(1);
+    expect(f.runtime.spawn).toHaveBeenCalledTimes(1);
     f.grant({ accessibility: true, screenRecording: true });
     f.readPermissions.mockResolvedValue({ accessibility: true, screenRecording: true });
     const listed = text(await f.invoke("computer_apps", {}));
-    expect(f.runtime.spawnProcess).toHaveBeenCalledTimes(2);
+    expect(f.runtime.spawn).toHaveBeenCalledTimes(2);
     expect(f.calls("hello")).toHaveLength(2);
     const window = /^w\d+/.exec(listed)![0];
     expect(window).not.toBe("w1");
@@ -384,7 +400,7 @@ describe("Fleet Computer Use", () => {
     expect(text(await f.invoke("computer_action", { window, action: "click", target: "e1", reason: "test" }))).toContain("via ax: sent");
     expect(f.calls("act")).toHaveLength(1);
     await f.invoke("computer_apps", {});
-    expect(f.runtime.spawnProcess).toHaveBeenCalledTimes(2);
+    expect(f.runtime.spawn).toHaveBeenCalledTimes(2);
   });
 
   it("controls a minimized window in place but only views a window on another Space", async () => {
@@ -429,7 +445,7 @@ describe("Fleet Computer Use", () => {
     await f.service.stop();
     expect(await f.service.readStatus()).toMatchObject({ enabled: true, selfCheckFailed: true });
     f.check(true);
-    const client = new FleetHelperClient(f.runtime, "/signed/fleet-computer-use", 200);
+    const client = new FleetHelperClient(f.runtime.spawn, 200);
     await client.start();
     let release!: () => void;
     f.replies.mockImplementationOnce(async () => { await new Promise<void>((resolve) => { release = resolve; }); return { windows: [] }; });
@@ -468,7 +484,7 @@ describe("Fleet Computer Use", () => {
       [{ action: "type", text: "x".repeat(201), foreground: true }, "at most 200 characters"],
     ] as const;
     for (const [args, error] of cases) expect(text(await f.action(args))).toMatch(new RegExp(`not sent: .*${error}`));
-    expect(f.runtime.spawnProcess).not.toHaveBeenCalled();
+    expect(f.runtime.spawn).not.toHaveBeenCalled();
   });
 
   it("quotes untrusted lines and keeps window, element, and latest-image provenance", async () => {
@@ -597,7 +613,7 @@ describe("Fleet Computer Use", () => {
     const f = setup();
     const verify = (expect: unknown[]) => f.invoke("computer_verify", { window: "w1", expect });
     expect(text(await verify([{}]))).toContain("not sent: invalid_params");
-    expect(f.runtime.spawnProcess).not.toHaveBeenCalled();
+    expect(f.runtime.spawn).not.toHaveBeenCalled();
     await f.invoke("computer_apps", {});
     await f.invoke("computer_state", { window: "w1" });
     expect(text(await verify([{ target: "e9", exists: false }]))).toBe("unknown: #1 e9 is stale");
@@ -625,7 +641,7 @@ describe("Fleet Computer Use", () => {
       expect(list).toEqual(computerUseTools.map((t) => ({ ...t, description: `${t.description} Desktop calls may wait up to 4 min for device access in the Objective panel.` })));
       for (const op of ["status", "end"]) expect(text(await call(token, "computer_session", { op }))).toContain("declined_by_user");
       expect(requests.hold).toHaveBeenCalledTimes(2);
-      expect(f.runtime.spawnProcess).not.toHaveBeenCalled();
+      expect(f.runtime.spawn).not.toHaveBeenCalled();
       record.computerUse = allowed;
       expect((await call(token, "computer_apps")).isError).toBe(false);
       connection.releaseSessionToken("a");
@@ -652,7 +668,7 @@ describe("Fleet Computer Use", () => {
       expect(list.at(-1)).toEqual(computerUseFeedbackTool);
       const fields = { tool: "computer_action", kind: "failure", summary: "Separate device issue" };
       expect(text(await call(token, "report_feedback", fields))).toBe("filed CU-20261122-0001");
-      expect(f.runtime.spawnProcess).not.toHaveBeenCalled();
+      expect(f.runtime.spawn).not.toHaveBeenCalled();
       expect(requests.hold).not.toHaveBeenCalled();
       record.computerUse = allowed;
       await call(token, "computer_session", { op: "status" });
@@ -683,7 +699,7 @@ describe("Fleet Computer Use", () => {
       const listed = (await client.listTools()).tools.map(({ name, description, inputSchema: { $schema: _sdkDialect, ...inputSchema } }) => ({ name, description, inputSchema }));
       expect(listed).toEqual(computerUseTools);
       expect(JSON.stringify((await client.callTool({ name: "computer_apps", arguments: {} })).content)).toContain("plugin_not_authorized");
-      expect(f.runtime.spawnProcess).not.toHaveBeenCalled();
+      expect(f.runtime.spawn).not.toHaveBeenCalled();
       enabled = true;
       expect((await client.callTool({ name: "computer_apps", arguments: {} })).isError).not.toBe(true);
     } finally { await client.close(); await host.dispose(); }
@@ -703,7 +719,7 @@ describe("Fleet Computer Use", () => {
     try {
       expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(computerUseTools.map(({ name }) => name));
       expect(JSON.stringify((await client.callTool({ name: "computer_apps", arguments: {} })).content)).toContain("experiment_disabled");
-      expect(f.runtime.spawnProcess).not.toHaveBeenCalled();
+      expect(f.runtime.spawn).not.toHaveBeenCalled();
       experiment = true; f.enable(true);
       expect((await client.callTool({ name: "computer_apps", arguments: {} })).isError).not.toBe(true);
       const owner = f.service.activeOwner()!;
