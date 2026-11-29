@@ -12,31 +12,18 @@
   --agent-chat-font: var(--font-code);
 }
 
-.commander-flow-log {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-gutter: stable both-edges;
-  margin-bottom: calc(-1 * var(--m-dock-h, 0px));
-  /* 오른쪽 floating Context Rail 과 겹치지 않도록 데스크톱 우측 여백을 확보한다. */
-  padding: calc(var(--space-4) + var(--conversation-overlay-top, 0px)) clamp(var(--space-6), 6cqi, 72px) calc(var(--space-3) + var(--m-dock-h, 0px)) clamp(var(--space-4), 4cqi, 48px);
-  scroll-padding-bottom: var(--m-dock-h, 0px);
+/* 데스크톱 지휘관 플로우 — 사령관 채팅(commodore.css)과 동일하게 가운데 칸을 Fit 으로 채우고,
+   우측 부유 Context Rail(58px + 여백)과 겹치지 않도록 오른쪽 안쪽 여백만 확보한다. */
+:root:not([data-view-mode="mobile"]) .commander-flow-log {
+  padding-right: max(84px, clamp(var(--space-4), 4cqi, 48px));
 }
 
-:root[data-view-mode="mobile"] .commander-flow-log {
-  padding-inline: var(--space-4);
+:root:not([data-view-mode="mobile"]) .group-ledger-split .commander-flow-log {
+  padding-right: clamp(var(--space-4), 4cqi, 48px);
 }
 
 .commander-flow-column {
-  display: flex;
-  flex-direction: column;
   gap: var(--space-5);
-  width: 100%;
-  max-width: 920px;
-  margin: 0 auto;
-  font-family: var(--font-ui);
-  font-size: var(--font-body-size);
-  color: var(--text-primary);
 }
 
 .commander-flow-empty,
@@ -695,32 +682,24 @@
   color: var(--coral-ink);
 }
 
-/* ── 최종 결과 착지 (말풍선 없는 정숙한 에디토리얼 본문) ───────────────── */
+/* ── 최종 응답 말풍선 (기존 말풍선 형태 + 사령관 채팅과 동일한 가로폭 Fit) ─ */
 
-.commander-flow-outcome {
+.commander-flow-trigger-attachments {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-}
-
-.commander-flow-outcome-head {
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-2);
-  font-size: var(--t-sm);
 }
 
-.commander-flow-outcome-tag {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
+.commander-flow-outcome > .group-chat-agent-box {
+  align-items: flex-start;
 }
 
-.commander-flow-outcome-body {
-  font-size: var(--font-body-size);
-  line-height: 1.65;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
+.commander-flow-outcome .group-chat-bubble {
+  width: fit-content;
+}
+
+.commander-flow-outcome .group-chat-bubble:has(.markdown-body table, .openui) {
+  width: 100%;
 }
 
 /* ── 모바일 폴백: Quiet Thread (수직 1px 척추선, 왼쪽 띠 없음) ─────────── */
