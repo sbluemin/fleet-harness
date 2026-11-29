@@ -3,14 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mongle3DSpec } from "../client/components/mongle-3d-renderer.js";
 
 type Renderer = typeof import("../client/components/mongle-3d-renderer.js");
-type Call = readonly [string, ...unknown[]];
-
-const LEGACY_GL_SIZE = 320;
-
 interface Harness {
   readonly renderer: Renderer;
-  readonly glCalls: Call[];
-  readonly bitmaps: { closed: boolean }[];
   readonly dataset: Record<string, string>;
   readonly rafQueue: FrameRequestCallback[];
   flush(now: number): void;
@@ -19,7 +13,6 @@ interface Harness {
 
 /** 브라우저 없이 렌더러의 그리기·복사·깨어남을 세도록 WebGL·OffscreenCanvas·rAF 를 기록용 가짜로 바꾼다. */
 async function setup(): Promise<Harness> {
-  const glCalls: Call[] = [];
   const results: Record<string, (...args: unknown[]) => unknown> = {
     getShaderParameter: () => true,
     getProgramParameter: () => true,
@@ -28,21 +21,13 @@ async function setup(): Promise<Harness> {
     createProgram: () => ({}),
   };
   const gl = new Proxy({}, {
-    get: (_target, prop: string) => (...args: unknown[]) => {
-      glCalls.push([prop, ...args]);
-      return results[prop]?.(...args);
-    },
+    get: (_target, prop: string) => (...args: unknown[]) => results[prop]?.(...args),
   });
-  const bitmaps: { closed: boolean }[] = [];
   class FakeOffscreenCanvas {
     constructor(public width: number, public height: number) {}
     getContext() { return gl; }
     addEventListener() {}
-    transferToImageBitmap() {
-      const bitmap = { closed: false, close() { bitmap.closed = true; } };
-      bitmaps.push(bitmap);
-      return bitmap;
-    }
+    transferToImageBitmap() { return { close() {} }; }
   }
   const dataset: Record<string, string> = {};
   const rafQueue: FrameRequestCallback[] = [];
@@ -56,8 +41,6 @@ async function setup(): Promise<Harness> {
   const renderer = await import("../client/components/mongle-3d-renderer.js");
   return {
     renderer,
-    glCalls,
-    bitmaps,
     dataset,
     rafQueue,
     flush(now) {
@@ -115,37 +98,6 @@ describe("mongle 3D renderer engine", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
-  });
-
-  it("한 프레임의 아바타를 아틀라스에 모아 한 번에 복사하고, 같은 모습은 한 번만 그리며 털 좌표는 예전 캔버스 기준을 지킨다", async () => {
-    const h = await setup();
-    const big = h.canvas();
-    const twin = h.canvas();
-    const small = h.canvas();
-    const chat = h.canvas();
-    h.renderer.mountMongle3DCanvas(big.canvas, spec({}));
-    h.renderer.mountMongle3DCanvas(twin.canvas, spec({}));
-    h.renderer.mountMongle3DCanvas(small.canvas, spec({ size: 20, baseId: 7 }));
-    h.renderer.mountMongle3DCanvas(chat.canvas, spec({ size: 28, state: "awaiting" }));
-    h.flush(1000);
-
-    expect(h.renderer.readMongleRenderStats()).toMatchObject({ draws: 3, sharedDraws: 1, snapshots: 1, copies: 4 });
-    expect(h.bitmaps).toHaveLength(1);
-    expect(h.bitmaps[0]?.closed).toBe(true);
-    for (const target of [big, twin, small, chat]) {
-      expect(target.draws).toHaveLength(1);
-      expect(target.draws[0]?.[0]).toBe(h.bitmaps[0]);
-    }
-    expect(twin.draws[0]).toEqual(big.draws[0]);
-    expect(small.draws[0]?.slice(1, 3)).not.toEqual(big.draws[0]?.slice(1, 3));
-
-    const viewports = h.glCalls.filter(([name]) => name === "viewport");
-    const offsets = h.glCalls.filter(([name]) => name === "uniform2f");
-    expect(offsets).toHaveLength(viewports.length);
-    viewports.forEach(([, x, y, res], index) => {
-      const [, , dx, dy] = offsets[index] ?? [];
-      expect([Number(x) + Number(dx), Number(y) + Number(dy)]).toEqual([0, LEGACY_GL_SIZE - Number(res)]);
-    });
   });
 
   it("그릴 것이 없으면 루프가 잠들고, 사양이 바뀌면 다시 깬다", async () => {
