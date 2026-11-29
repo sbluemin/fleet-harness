@@ -877,7 +877,7 @@ function ConsoleRow({ target, first, last, connectedNow, pairingLost, armed, pal
   // The whole row takes the pressed face (R2), as the web group row does, not just the tappable part.
   const press = usePressFace();
   return (
-    <View style={[styles.row, first && styles.rowFirst, last && styles.rowLast]}>
+    <View style={[styles.row, armed && styles.rowArmed, first && styles.rowFirst, last && styles.rowLast]}>
       <PressLayer face={press.face} color={palette.selected} peak={1} shape={[styles.rowShape, first && styles.rowFirst, last && styles.rowLast]} />
       <Pressable
         accessibilityRole="button"
@@ -1002,7 +1002,9 @@ function paint(p: Palette) {
     rowAddress: { color: p.textMuted, fontSize: 15, lineHeight: 21, marginTop: 1, fontVariant: ["tabular-nums"] },
     rowHint: { color: p.danger, fontSize: 13, lineHeight: 18, marginTop: 1 },
     rowActions: { flexDirection: "row", alignItems: "center", gap: 12 },
-    rowActionsArmed: { gap: 6 },
+    // Open, the menu takes its own line under the name so three actions never squeeze the name away.
+    rowArmed: { flexWrap: "wrap", paddingBottom: 12 },
+    rowActionsArmed: { width: "100%", justifyContent: "flex-end", gap: 8, paddingLeft: 16 },
     chip: { height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: p.chip, flexDirection: "row", alignItems: "center", gap: 6 },
     chipLabel: { color: p.text, fontSize: 13, lineHeight: 18 },
     kebab: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
