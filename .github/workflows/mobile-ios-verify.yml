@@ -182,6 +182,20 @@ jobs:
           path: ${{ runner.temp }}/fleet-simulator-app.zip
           retention-days: 14
 
+      # 시뮬레이터 build의 초록불은 TestFlight 빌드의 초록불이 아니다. 릴리스(ios-promote.mjs)는
+      # 기기용 archive를 하고, Xcode 27의 archive는 build가 넘기는 오류도 실패로 본다 — 중첩
+      # xcodebuild -quiet가 경고만 남은 SwiftCompile을 "exit code 0 but produced no further
+      # output" error로 찍으면 build는 BUILD SUCCEEDED, archive는 ARCHIVE FAILED다(v1.322.0).
+      # 그래서 릴리스와 같은 인자로 서명 없이 archive까지 해 본다. 서명·업로드만 빠진다.
+      - name: Archive for devices without signing (release path)
+        working-directory: runtime/fleet-mobile/ios
+        run: |
+          workspace=$(ls -d *.xcworkspace | head -n 1)
+          scheme="${workspace%.xcworkspace}"
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Fleet.xcarchive" \
+            archive CODE_SIGNING_ALLOWED=NO
+
   js-contract:
     name: fleet-mobile typecheck and tests
     runs-on: ubuntu-latest
