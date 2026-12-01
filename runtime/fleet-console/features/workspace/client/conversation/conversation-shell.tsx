@@ -40,7 +40,7 @@ import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../browse
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
 import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
-import { desktopPickerAnchor, desktopPickerUrl, isDesktopShell, PICKER_SURFACE_OPEN, useDesktopHomeOrigin } from "../../../../core/client/src/integration/desktop-shell.js";
+import { desktopPickerAnchor, desktopPickerUrl, isDesktopShell, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
 import { setChatReadingWidthDefault } from "../../../execution/client/terminal/shared/terminal-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
@@ -705,7 +705,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   useConversationWorkbenchHost(conversationKey, toolEntryIds);
   const layout = useWorkbenchLayout();
   const focusedTileId = useWorkbenchFocusedTileId();
-  const browserOpen = useBrowserSurface() !== null;
+  const browserSurface = useBrowserSurface();
+  const browserOpen = browserSurface !== null;
   const viewport = useViewportSize();
   const [regionSize, setRegionSize] = useState<{ readonly width: number; readonly height: number } | null>(null);
   const regionObserverRef = useRef<ResizeObserver | null>(null);
@@ -767,6 +768,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const [stageElement, setStageElement] = useState<HTMLElement | null>(null);
   const { theWorld } = useFeatureRegistry();
   const worldActive = useSyncExternalStore(theWorld.subscribeActive, theWorld.isActive, theWorld.isActive);
+  useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
   const hasCommodores = useCommodoreList().length > 0;
   useConversationSidebarCompact(stageElement, viewport, insets.right);

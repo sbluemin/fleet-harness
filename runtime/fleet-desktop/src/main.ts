@@ -70,7 +70,7 @@ import { type DesktopShellWindow } from "./shell-window.js";
 import { applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
 import { keepWindowEnabled, withOwnModal } from "./native-modal-guard.js";
 import { createSwitchHold } from "./switch-hold.js";
-import { createThemeMemory } from "./theme-memory.js";
+import { createThemeMemory, opaqueTitleBarOverlay } from "./theme-memory.js";
 import { createDesktopState, zoomFactorForLevel } from "./desktop-state.js";
 import { resolveInitialWindow, trackWindowState } from "./window-state.js";
 
@@ -345,10 +345,18 @@ async function boot(): Promise<void> {
     fetch: consoleFetch,
     applyTheme: (snapshot) => {
       // 이 필드를 싣지 않는 Console이면 무엇을 칠할지 모른다 — 창과 종료 인사 모두 기본 판으로 돌아간다.
+      const prevEntry = entryPalette;
       entryPalette = snapshot.entry;
-      browserRetheme?.();
-      companionOverlay = snapshot.titleBarOverlay;
-      companionOverlayRefresher?.applyOverlay(companionOverlay);
+      if (JSON.stringify(prevEntry) !== JSON.stringify(entryPalette)) browserRetheme?.();
+      const nextCompanionOverlay = opaqueTitleBarOverlay(snapshot);
+      if (
+        companionOverlay.color !== nextCompanionOverlay.color
+        || companionOverlay.symbolColor !== nextCompanionOverlay.symbolColor
+        || companionOverlay.height !== nextCompanionOverlay.height
+      ) {
+        companionOverlay = nextCompanionOverlay;
+        companionOverlayRefresher?.applyOverlay(companionOverlay);
+      }
       if (snapshot.entry && themeOrigin !== null && themeOrigin === localConsoleOrigin) themeMemory.save(snapshot);
       if (!window || window.isDestroyed()) return;
       const canvas = snapshot.entry?.canvas ?? CANVAS_FAR_BACKGROUND_COLOR;

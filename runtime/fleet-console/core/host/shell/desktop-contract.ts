@@ -326,7 +326,10 @@ export interface DesktopThemeSnapshot {
 
 export const DESKTOP_THEME_PATH = "/api/v1/desktop/theme";
 export const DESKTOP_THEME_EVENTS_PATH = "/api/v1/desktop/theme/events";
+export const DESKTOP_THEME_OVERLAY_PATH = "/api/v1/desktop/theme/overlay";
 export const DESKTOP_THEME_EVENT = "desktop:theme";
+/** '더 월드'처럼 전체 캔버스가 맨 위까지 차는 동안 Windows 캡션 버튼 바탕만 비울 때 쓰는 투명 색(#rrggbbaa). */
+export const TRANSPARENT_TITLE_BAR_OVERLAY_COLOR = "#00000000";
 
 /** 대화 중심 화면의 맨 위 줄 높이 — 클라이언트 `--conversation-top-row: 52px`(conversation.css)와 같다. */
 const CONVERSATION_TOP_ROW = 52;
@@ -383,19 +386,42 @@ const DESKTOP_ENTRY_PALETTES: Readonly<Record<ConsoleThemeId, DesktopEntryPalett
   },
 };
 
-export function desktopThemeSnapshot(theme: ConsoleThemeId, fonts: ConsoleFontSettings = DEFAULT_FONTS): DesktopThemeSnapshot {
+export interface DesktopThemeSnapshotOptions {
+  /** true면 캡션 버튼 바탕만 투명(#00000000)으로 보내고 기호 색·높이·진입 팔레트는 테마 값을 유지한다. */
+  readonly transparentOverlay?: boolean;
+}
+
+export function desktopThemeSnapshot(
+  theme: ConsoleThemeId,
+  fonts: ConsoleFontSettings = DEFAULT_FONTS,
+  options?: DesktopThemeSnapshotOptions,
+): DesktopThemeSnapshot {
   const entry = DESKTOP_ENTRY_PALETTES[theme];
-  const overlay = DESKTOP_CONVERSATION_OVERLAYS[theme];
+  const baseOverlay = DESKTOP_CONVERSATION_OVERLAYS[theme];
+  const overlay = options?.transparentOverlay
+    ? { ...baseOverlay, color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR }
+    : { ...baseOverlay };
   const chrome: DesktopChromeGeometry = { band: CONVERSATION_TOP_ROW };
-  return { theme, titleBarOverlay: { ...overlay }, chrome, entry: { ...entry, tokens: { ...entry.tokens }, ...(entry.browser ? { browser: { ...entry.browser } } : {}), fonts: { ui: { family: fontFamilyForAxis(fonts, "ui"), size: fonts.ui.size }, content: { family: fontFamilyForAxis(fonts, "content"), size: fonts.content.size }, code: { family: fontFamilyForAxis(fonts, "code"), size: fonts.code.size } } } };
+  return { theme, titleBarOverlay: overlay, chrome, entry: { ...entry, tokens: { ...entry.tokens }, ...(entry.browser ? { browser: { ...entry.browser } } : {}), fonts: { ui: { family: fontFamilyForAxis(fonts, "ui"), size: fonts.ui.size }, content: { family: fontFamilyForAxis(fonts, "content"), size: fonts.content.size }, code: { family: fontFamilyForAxis(fonts, "code"), size: fonts.code.size } } } };
+}
+
+export function isDesktopThemeOverlayRequest(value: unknown): value is { readonly transparent: boolean } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  const keys = Object.keys(entry);
+  return keys.length === 1 && keys[0] === "transparent" && typeof entry.transparent === "boolean";
 }
 
 interface DesktopThemeRouteDeps {
   readonly getTheme: () => ConsoleThemeId;
   readonly getFonts?: () => ConsoleFontSettings;
+  readonly isTransparentOverlay?: (req: http.IncomingMessage) => boolean;
+  readonly setTransparentOverlay?: (req: http.IncomingMessage, transparent: boolean) => void;
+  readonly readJsonBody?: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly isAuthorized: (req: http.IncomingMessage) => boolean;
-  readonly subscribe: (res: http.ServerResponse, snapshot: DesktopThemeSnapshot) => void;
+  readonly subscribe: (req: http.IncomingMessage, res: http.ServerResponse, snapshot: DesktopThemeSnapshot) => void;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
+  readonly writeNoContent?: (res: http.ServerResponse) => void;
 }
 
 interface DesktopThemeRouteContext {
@@ -421,10 +447,41 @@ export const DESKTOP_THEME_API_CATALOG: readonly ApiCatalogEntry[] = [
     gate: "origin-strict",
     transport: "sse",
   },
+  {
+    method: "PUT",
+    path: DESKTOP_THEME_OVERLAY_PATH,
+    summary: "Toggle transparent background for this window's Desktop title bar overlay while a full-bleed surface is open.",
+    category: "Desktop",
+    gate: "origin-strict",
+    transport: "http",
+  },
 ];
 
-export function createDesktopThemeRouter(deps: DesktopThemeRouteDeps): (context: DesktopThemeRouteContext) => boolean {
-  return ({ req, res, pathname }) => {
+export function createDesktopThemeRouter(deps: DesktopThemeRouteDeps): (context: DesktopThemeRouteContext) => Promise<boolean> {
+  return async ({ req, res, pathname }) => {
+    if (pathname === DESKTOP_THEME_OVERLAY_PATH) {
+      if (req.method !== "PUT") {
+        deps.writeJson(res, 405, { error: "Method not allowed" });
+        return true;
+      }
+      if (!deps.isAuthorized(req)) {
+        deps.writeJson(res, 401, { error: "unauthorized" });
+        return true;
+      }
+      const body = deps.readJsonBody ? await deps.readJsonBody<unknown>(req) : null;
+      if (!isDesktopThemeOverlayRequest(body)) {
+        deps.writeJson(res, 400, { error: "invalid_desktop_theme_overlay" });
+        return true;
+      }
+      deps.setTransparentOverlay?.(req, body.transparent);
+      if (deps.writeNoContent) {
+        deps.writeNoContent(res);
+      } else {
+        res.writeHead(204);
+        res.end();
+      }
+      return true;
+    }
     if (pathname !== DESKTOP_THEME_PATH && pathname !== DESKTOP_THEME_EVENTS_PATH) return false;
     if (req.method !== "GET") {
       deps.writeJson(res, 405, { error: "Method not allowed" });
@@ -434,12 +491,14 @@ export function createDesktopThemeRouter(deps: DesktopThemeRouteDeps): (context:
       deps.writeJson(res, 401, { error: "unauthorized" });
       return true;
     }
-    const snapshot = desktopThemeSnapshot(deps.getTheme(), deps.getFonts?.());
+    const snapshot = desktopThemeSnapshot(deps.getTheme(), deps.getFonts?.(), {
+      transparentOverlay: deps.isTransparentOverlay?.(req) ?? false,
+    });
     if (pathname === DESKTOP_THEME_PATH) {
       deps.writeJson(res, 200, snapshot);
       return true;
     }
-    deps.subscribe(res, snapshot);
+    deps.subscribe(req, res, snapshot);
     return true;
   };
 }
