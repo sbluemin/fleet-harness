@@ -1,6 +1,12 @@
+// @vitest-environment jsdom
+
+import { act, createElement, Fragment } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SystemPromptSettingsState } from "../../features/settings/client/execution-settings.js";
+import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../features/execution/client/objective-records.js";
+import { getT as getPoolT } from "../../features/commodore/client/i18n/index.js";
+import type { SystemPromptSettingsState, SystemPromptSettingsUpdate } from "../../features/settings/client/execution-settings.js";
 
 const BASE: SystemPromptSettingsState = {
   aiGateway: null,
@@ -83,5 +89,92 @@ describe("terminal settings save lifecycle", () => {
     await cancelled;
     expect(store.getSystemPromptSettingsStoreState().loading).toBe(false);
     expect(store.getSystemPromptSettingsStoreState().state?.wireLogEnabled).toBe(true);
+  });
+
+  it("keeps ACP activation and model selection separate across failed checks, roster refresh, and stale settings reads", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("prefers-reduced-motion"), addEventListener() {}, removeEventListener() {} }));
+    const model = { id: "antigravity--synthetic", name: "Synthetic ACP model", contextWindow: null, fast: false, description: null, effort: null };
+    const catalog = { providers: [{ id: "antigravity" as const, models: [model] }] };
+    let server = BASE;
+    let nextGet: ((signal: AbortSignal | null | undefined) => Promise<Response>) | undefined;
+    let resumeGet!: (response: Response) => void;
+    let attempts = 0;
+    const writes: SystemPromptSettingsUpdate[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/model-auth/state" && !init?.method) return new Response(JSON.stringify({ providers: [] }));
+      if (url !== "/api/v1/agent/settings") throw new Error(`Unexpected request: ${url}`);
+      if (init?.method !== "PUT") {
+        const get = nextGet;
+        nextGet = undefined;
+        return get ? get(init?.signal) : response(server);
+      }
+      const update = JSON.parse(init.body as string) as SystemPromptSettingsUpdate;
+      writes.push(update);
+      if ("antigravityAcpEnabled" in update) {
+        const enabled = update.antigravityAcpEnabled;
+        const status = enabled ? (++attempts === 1 ? "unavailable" : "checking") : "off";
+        server = { ...server, antigravityAcp: { enabled, status }, aiGatewayCatalog: BASE.aiGatewayCatalog };
+      } else if ("aiGateway" in update) {
+        server = { ...server, aiGateway: update.aiGateway };
+      } else {
+        throw new Error("Unexpected settings field");
+      }
+      return response(server);
+    }));
+
+    const store = await import("../../features/settings/client/execution-settings.js");
+    const { AiGatewayCompactCard } = await import("../../features/ai-gateway/client/gateway-models-card.js");
+    const { RoutingPoolPanel, useRoutingPoolData } = await import("../../features/commodore/client/commodore-routing-pool.js");
+    const noRoleModels = [] as const;
+    const t = getPoolT("en");
+    const noOp = () => undefined;
+    const Pool = () => createElement(RoutingPoolPanel, { pool: useRoutingPoolData(noRoleModels, t), t, showHelp: false, onCloseHelp: noOp, onOpenQuota: noOp });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const toggle = () => host.querySelector<HTMLInputElement>('input[aria-label="Antigravity ACP"]');
+    const add = () => [...host.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === t("commodore.pool.addAria", { name: model.name }));
+    const changed = () => window.dispatchEvent(new Event(OBJECTIVE_CATALOG_CHANGED_EVENT));
+    try {
+      await act(async () => { root.render(createElement(Fragment, null, createElement(AiGatewayCompactCard), createElement(Pool))); });
+      expect(toggle()).toBeNull(); // An older host did not expose a writable opt-in.
+      server = { ...BASE, antigravityAcp: { enabled: false, status: "off" } };
+      await act(async () => { changed(); });
+      expect(toggle()?.checked).toBe(false);
+
+      const oldState = server;
+      nextGet = () => new Promise((resolve) => { resumeGet = resolve; });
+      let stale!: Promise<void>;
+      await act(async () => { stale = store.loadSystemPromptSettings(); });
+      await act(async () => { toggle()!.click(); });
+      await act(async () => { resumeGet(response(oldState)); await stale; });
+      expect(toggle()?.checked).toBe(true);
+      expect(store.getSystemPromptSettingsStoreState().state?.antigravityAcp?.status).toBe("unavailable");
+      const row = toggle()!.closest(".ai-gateway-login-row")!;
+      expect(row.querySelectorAll("input")).toHaveLength(1);
+      expect(row.querySelector("button")).toBeNull();
+      expect(add()).toBeUndefined();
+
+      await act(async () => { toggle()!.click(); });
+      await act(async () => { toggle()!.click(); });
+      expect(writes).toEqual([{ antigravityAcpEnabled: true }, { antigravityAcpEnabled: false }, { antigravityAcpEnabled: true }]);
+      expect(add()).toBeUndefined();
+      server = { ...server, antigravityAcp: { enabled: true, status: "ready" }, aiGatewayCatalog: catalog };
+      await act(async () => { changed(); });
+      expect(add()).toBeDefined(); // An empty role roster must not prevent adding the first ACP model.
+      const group = add()!.closest(".commodore-pool-pgroup")!;
+      expect(group.querySelector("button[aria-pressed]")).toBeNull();
+      await act(async () => { add()!.click(); });
+      expect(writes.at(-1)).toEqual({ aiGateway: { models: [{ id: model.id }] } });
+      expect(group.querySelector("button[aria-pressed]")).toBeNull();
+      const chip = () => host.querySelector(`[data-pool-id="${model.id}"]`);
+      expect(chip()?.textContent).toContain(t("commodore.pool.acpUnconfirmed"));
+      await act(async () => { toggle()!.click(); });
+      expect(writes.at(-1)).toEqual({ antigravityAcpEnabled: false });
+      expect(chip()?.textContent).toContain(t("commodore.pool.acpOff"));
+      expect(store.getSystemPromptSettingsStoreState().state?.aiGateway?.models).toEqual([{ id: model.id }]);
+    } finally {
+      await act(async () => { root.unmount(); });
+    }
   });
 });

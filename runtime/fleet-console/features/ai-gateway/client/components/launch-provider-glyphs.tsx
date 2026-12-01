@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 // Shared provider marks for launch menus and model coordinates. Host chrome and
 // plugins both import this module so the bands cannot restyle apart.
 
-export type LaunchProviderGlyphId = "claude" | "anthropic" | "codex" | "xai" | "muse-code" | "opencode" | "gemini";
+export type LaunchProviderGlyphId = (typeof LAUNCH_PROVIDER_ORDER)[number];
 
 /**
  * Optional intrinsic size for a provider mark.
@@ -19,8 +19,7 @@ export type LaunchProviderGlyphSize = {
 
 type LaunchProviderGlyphProps = { readonly size?: LaunchProviderGlyphSize };
 
-const LAUNCH_PROVIDER_IDS = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini"] as const;
-const LAUNCH_PROVIDER_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini"];
+export const LAUNCH_PROVIDER_ORDER = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"] as const;
 const LAUNCH_PROVIDER_CAPTIONS: Readonly<Record<LaunchProviderGlyphId, string>> = {
   claude: "Claude",
   anthropic: "Anthropic",
@@ -29,11 +28,12 @@ const LAUNCH_PROVIDER_CAPTIONS: Readonly<Record<LaunchProviderGlyphId, string>> 
   "muse-code": "Muse Code",
   opencode: "OpenCode Go",
   gemini: "Gemini",
+  antigravity: "Antigravity ACP",
 };
 const CLAUDE_GATEWAY_MODEL_PREFIX = "claude-gateway--";
 
 export function isLaunchProviderGlyphId(value: string): value is LaunchProviderGlyphId {
-  return (LAUNCH_PROVIDER_IDS as readonly string[]).includes(value);
+  return (LAUNCH_PROVIDER_ORDER as readonly string[]).includes(value);
 }
 
 export function launchProviderCaption(provider: LaunchProviderGlyphId): string {
@@ -137,6 +137,15 @@ function GeminiGlyph({ size }: LaunchProviderGlyphProps) {
   );
 }
 
+function AntigravityGlyph({ size }: LaunchProviderGlyphProps) {
+  // 공급자 식별용 A 레터마크. Gemini API의 별과 구분한다.
+  return (
+    <svg viewBox="0 0 24 24" {...size} aria-hidden="true">
+      <path d="M4 19 12 5l8 14M8 14h8" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function launchProviderGlyph(provider: LaunchProviderGlyphId, size?: LaunchProviderGlyphSize): ReactNode {
   if (provider === "claude") return <ClaudeGlyph size={size} />;
   if (provider === "anthropic") return <AnthropicGlyph size={size} />;
@@ -144,6 +153,7 @@ export function launchProviderGlyph(provider: LaunchProviderGlyphId, size?: Laun
   if (provider === "muse-code") return <MuseCodeGlyph size={size} />;
   if (provider === "opencode") return <OpencodeGlyph size={size} />;
   if (provider === "gemini") return <GeminiGlyph size={size} />;
+  if (provider === "antigravity") return <AntigravityGlyph size={size} />;
   return <CodexGlyph size={size} />;
 }
 

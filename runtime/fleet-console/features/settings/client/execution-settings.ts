@@ -19,6 +19,12 @@ export interface AiGatewaySettings {
 }
 
 export type AiGatewayProviderId = "anthropic" | "codex" | "xai" | "claude" | "muse-code" | "opencode" | "gemini";
+export type AiGatewayCatalogProviderId = AiGatewayProviderId | "antigravity";
+
+export interface AntigravityAcpSettings {
+  readonly enabled: boolean;
+  readonly status: "off" | "checking" | "ready" | "unavailable";
+}
 
 /** Absent / null is Auto. `"early"` / `"late"` are 88 / 97. A number is Custom 70–99. */
 export type CompactCeiling = "early" | "late" | number;
@@ -37,7 +43,7 @@ export interface AiGatewayCatalogModel {
 }
 
 export interface AiGatewayCatalogProvider {
-  readonly id: AiGatewayProviderId;
+  readonly id: AiGatewayCatalogProviderId;
   readonly models: readonly AiGatewayCatalogModel[];
 }
 
@@ -57,16 +63,18 @@ export interface SystemPromptSettingsState {
   readonly wireLogEnabled: boolean;
   readonly compactCeiling: CompactCeiling | null;
   readonly xaiEndpoint: XaiEndpointPreference;
-  /** 퇴역한 공급자 키. 서버가 더 이상 내보내지 않으며, 읽힘은 꺼짐과 같다. */
   /** 공급자 로그인 상태. null·부재는 아직 모름이라 로그인 필요로 보지 않는다. */
   readonly aiGatewayLogin: Readonly<Partial<Record<AiGatewayProviderId, string | null>>>;
+  /** 구버전 호스트는 ACP 제어를 싣지 않는다. */
+  readonly antigravityAcp?: AntigravityAcpSettings;
 }
 
 export type SystemPromptSettingsUpdate =
   | { readonly aiGateway: AiGatewaySettings | null }
   | { readonly wireLogEnabled: boolean }
   | { readonly compactCeiling: CompactCeiling | null }
-  | { readonly xaiEndpoint: XaiEndpointPreference };
+  | { readonly xaiEndpoint: XaiEndpointPreference }
+  | { readonly antigravityAcpEnabled: boolean };
 
 class TerminalSettingsApiError extends Error {
   readonly status: number;
@@ -93,7 +101,7 @@ export async function saveSystemPromptSettings(settings: SystemPromptSettingsUpd
   });
   await assertOk(response);
   const state = assertSystemPromptSettingsState(await response.json(), response.status);
-  if ("aiGateway" in settings) {
+  if ("aiGateway" in settings || "antigravityAcpEnabled" in settings) {
     window.dispatchEvent(new Event(OBJECTIVE_CATALOG_CHANGED_EVENT));
   }
   return state;
@@ -129,7 +137,14 @@ function assertSystemPromptSettingsState(value: unknown, status: number): System
     compactCeiling: payload.compactCeiling,
     xaiEndpoint: payload.xaiEndpoint,
     aiGatewayLogin: isAiGatewayLogin(payload.aiGatewayLogin) ? payload.aiGatewayLogin : {},
+    ...(isAntigravityAcpSettings(payload.antigravityAcp) ? { antigravityAcp: payload.antigravityAcp } : {}),
   };
+}
+
+function isAntigravityAcpSettings(value: unknown): value is AntigravityAcpSettings {
+  if (!value || typeof value !== "object") return false;
+  const { enabled, status } = value as Partial<AntigravityAcpSettings>;
+  return typeof enabled === "boolean" && (status === "off" || status === "checking" || status === "ready" || status === "unavailable");
 }
 
 function isAiGatewayLogin(value: unknown): value is SystemPromptSettingsState["aiGatewayLogin"] {
@@ -158,7 +173,8 @@ import * as React from "react";
 
 
 // aiGatewayCatalog는 서버 소유 읽기 전용 투영이라 저장 필드에서 제외한다.
-export type SystemPromptSettingsField = "aiGateway" | "wireLogEnabled" | "compactCeiling" | "xaiEndpoint";
+export type SystemPromptSettingsField = "aiGateway" | "wireLogEnabled" | "compactCeiling" | "xaiEndpoint" | "antigravityAcp";
+type SettingsFieldValue<Field extends SystemPromptSettingsField> = Exclude<SystemPromptSettingsState[Field], undefined>;
 
 interface SystemPromptSettingsStoreState {
   readonly loading: boolean;
@@ -186,6 +202,16 @@ const failedFields = new Map<SystemPromptSettingsField, string>();
  * 서버에 보낼 이유가 없으므로 필드당 마지막 의도 하나만 남긴다.
  */
 const pendingValues = new Map<SystemPromptSettingsField, unknown>();
+let catalogRefreshPending = false;
+
+function refreshCatalogSettings(): void {
+  if (savingFields.size > 0) {
+    catalogRefreshPending = true;
+    return;
+  }
+  catalogRefreshPending = false;
+  void readSystemPromptSettings(undefined, false);
+}
 
 export function useSystemPromptSettingsStore(): SystemPromptSettingsStoreState {
   return React.useSyncExternalStore(subscribe, getSystemPromptSettingsStoreState, getSystemPromptSettingsStoreState);
@@ -196,21 +222,31 @@ export function getSystemPromptSettingsStoreState(): SystemPromptSettingsStoreSt
 }
 
 export function subscribe(listener: Listener): () => void {
+  if (listeners.size === 0 && typeof window !== "undefined") {
+    window.addEventListener(OBJECTIVE_CATALOG_CHANGED_EVENT, refreshCatalogSettings);
+  }
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0 && typeof window !== "undefined") {
+      window.removeEventListener(OBJECTIVE_CATALOG_CHANGED_EVENT, refreshCatalogSettings);
+    }
   };
 }
 
-export async function loadSystemPromptSettings(signal?: AbortSignal): Promise<void> {
+export function loadSystemPromptSettings(signal?: AbortSignal): Promise<void> {
+  return readSystemPromptSettings(signal, true);
+}
+
+async function readSystemPromptSettings(signal: AbortSignal | undefined, clearSaveErrors: boolean): Promise<void> {
   if (signal?.aborted || savingFields.size > 0) return;
   const generation = ++loadGeneration;
   setSnapshot({ loading: true });
   try {
     const state = await fetchSystemPromptSettings(signal);
     if (signal?.aborted || generation !== loadGeneration) return;
-    failedFields.clear();
-    setSnapshot({ state, error: null });
+    if (clearSaveErrors) failedFields.clear();
+    setSnapshot({ state, error: currentError() });
   } catch (error) {
     if (signal?.aborted || generation !== loadGeneration) return;
     setSnapshot({ error: toErrorMessage(error) });
@@ -221,10 +257,10 @@ export async function loadSystemPromptSettings(signal?: AbortSignal): Promise<vo
 
 export async function setSystemPromptSettingsField<Field extends SystemPromptSettingsField>(
   field: Field,
-  value: SystemPromptSettingsState[Field],
+  value: SettingsFieldValue<Field>,
 ): Promise<boolean> {
   const current = snapshot.state;
-  if (!current) return false;
+  if (!current || (field === "antigravityAcp" && !current.antigravityAcp)) return false;
   loadGeneration += 1;
   // 낙관 갱신은 조건 없이 즉시 선다 — 저장이 도는 중이어도 화면은 방금 누른 것을 보여 준다.
   setSnapshot({ state: { ...current, [field]: value }, loading: false, error: currentError() });
@@ -240,7 +276,7 @@ export async function setSystemPromptSettingsField<Field extends SystemPromptSet
   failedFields.delete(field);
   setSnapshot({});
 
-  let sending: SystemPromptSettingsState[Field] | undefined = value;
+  let sending: SettingsFieldValue<Field> | undefined = value;
   let ok = true;
   while (sending !== undefined) {
     const update = toSettingsUpdate(field, { ...snapshot.state!, [field]: sending });
@@ -250,7 +286,16 @@ export async function setSystemPromptSettingsField<Field extends SystemPromptSet
       // 전체 응답은 다른 필드의 낙관값과 카탈로그를 되감는다. 저장한 필드만 확정하되,
       // 그 사이 새 의도가 들어왔으면 서버가 확인해 준 이전 값으로 화면을 되돌리지 않는다.
       if (!pendingValues.has(field)) {
-        setSnapshot({ state: { ...snapshot.state!, [field]: state[field] }, error: currentError() });
+        const latest = snapshot.state!;
+        // ACP 상태와 발견 모델은 같은 응답에서 확정하되 다른 공급자 카탈로그나 풀 선택을 되감지 않는다.
+        const aiGatewayCatalog = field === "antigravityAcp" ? {
+          ...latest.aiGatewayCatalog,
+          providers: [
+            ...latest.aiGatewayCatalog.providers.filter((provider) => provider.id !== "antigravity"),
+            ...state.aiGatewayCatalog.providers.filter((provider) => provider.id === "antigravity"),
+          ],
+        } : latest.aiGatewayCatalog;
+        setSnapshot({ state: { ...latest, [field]: state[field], aiGatewayCatalog }, error: currentError() });
       }
     } catch (error) {
       ok = false;
@@ -259,12 +304,13 @@ export async function setSystemPromptSettingsField<Field extends SystemPromptSet
       setSnapshot({ state: { ...snapshot.state!, [field]: rollback }, error: currentError() });
       break;
     }
-    sending = pendingValues.has(field) ? pendingValues.get(field) as SystemPromptSettingsState[Field] : undefined;
+    sending = pendingValues.has(field) ? pendingValues.get(field) as SettingsFieldValue<Field> : undefined;
     pendingValues.delete(field);
   }
 
   savingFields.delete(field);
   setSnapshot({});
+  if (catalogRefreshPending && savingFields.size === 0) refreshCatalogSettings();
   return ok;
 }
 
@@ -278,6 +324,9 @@ function toSettingsUpdate(field: SystemPromptSettingsField, state: SystemPromptS
   }
   if (field === "xaiEndpoint") {
     return { xaiEndpoint: state.xaiEndpoint };
+  }
+  if (field === "antigravityAcp") {
+    return { antigravityAcpEnabled: state.antigravityAcp!.enabled };
   }
   // 후미에 아무 필드나 저장하는 폴백을 두면, 분기를 빠뜨린 새 필드가 조용히 **다른 설정**을
   // 저장한다. 필드를 더하고 분기를 빠뜨리면 이 줄이 컴파일에서 막는다.

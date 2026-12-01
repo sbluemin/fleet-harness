@@ -5,18 +5,18 @@ import { getViewModeSnapshot } from "../../../core/client/src/integration/view-m
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
-import { SettingsGroup, SettingsSegments } from "../../settings/client/preferences-context.js";
+import { SettingsGroup, SettingsSegments, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { closeSettingsModal } from "../../settings/client/settings-door.js";
 import {
   loadSystemPromptSettings,
   setSystemPromptSettingsField,
   useSystemPromptSettingsStore,
-  type AiGatewayCatalogProvider,
   type AiGatewayProviderId,
+  type AntigravityAcpSettings,
   type XaiEndpointPreference,
 } from "../../settings/client/execution-settings.js";
 import { loadModelAuth, signInModel, signOutModel, useModelAuthStore, type ModelAuthProviderState } from "./model-auth.js";
-import { launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "./components/launch-provider-glyphs.js";
+import { LAUNCH_PROVIDER_ORDER, launchProviderCaption, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "./components/launch-provider-glyphs.js";
 
 const PROVIDER_LABEL = {
   anthropic: "terminal.settings.aiGatewayProviderAnthropic",
@@ -41,9 +41,6 @@ const PROVIDER_TRANSPORT = {
   opencode: "terminal.settings.aiGatewayTransportApiKey",
   gemini: "terminal.settings.aiGatewayTransportApiKey",
 } as const;
-
-/** 공급자 표시 순서: Claude가 맨 앞, 나머지 구독·CLI 공급자는 카탈로그 순서. */
-const LAUNCH_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini"];
 
 /**
  * 공급자 표시 순서: Claude가 맨 앞, 나머지 구독·CLI 공급자는 카탈로그 순서.
@@ -85,7 +82,7 @@ function poolProviders(models: readonly { readonly id: string }[] | undefined): 
     const provider = launchProviderFromModelId(entry.id);
     if (provider) seen.add(provider);
   }
-  return LAUNCH_ORDER.filter((id) => seen.has(id));
+  return LAUNCH_PROVIDER_ORDER.filter((id) => seen.has(id));
 }
 
 const ROUTING_POOL_OPEN_EVENT = "fleet:open-routing-pool";
@@ -134,15 +131,16 @@ export function AiGatewayCompactCard(): React.ReactElement {
       <SettingsGroup ariaLabel={t("terminal.settings.aiGatewayProviders")} title={t("terminal.settings.aiGatewayProviders")}>
         {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
         {auth.error ? <p className="global-settings-error" role="alert">{auth.error}</p> : null}
-        {providers.map((provider) => (
+        {providers.map(({ id }) => id === "antigravity" ? null : (
           <ProviderLoginRow
-            key={provider.id}
-            provider={provider}
-            status={state.aiGatewayLogin[provider.id] ?? null}
-            keyAuth={keyAuthOf(provider.id)}
-            busy={auth.busyProvider === provider.id}
+            key={id}
+            provider={id}
+            status={state.aiGatewayLogin[id] ?? null}
+            keyAuth={keyAuthOf(id)}
+            busy={auth.busyProvider === id}
           />
         ))}
+        {state.antigravityAcp ? <AntigravityAcpRow state={state.antigravityAcp} busy={settings.savingFields.has("antigravityAcp")} /> : null}
       </SettingsGroup>
       <SettingsGroup ariaLabel={t("terminal.settings.aiGatewayRoutingPool")}>
         <div className="ai-gateway-pool-row">
@@ -160,25 +158,54 @@ export function AiGatewayCompactCard(): React.ReactElement {
   );
 }
 
+function AntigravityAcpRow({ state, busy }: { readonly state: AntigravityAcpSettings; readonly busy: boolean }): React.ReactElement {
+  const t = getT(useTerminalLocale(), useMobileSettingsHost() !== null);
+  const name = launchProviderCaption("antigravity");
+  const status = t(({
+    off: "terminal.settings.antigravityAcpOff",
+    checking: "terminal.settings.antigravityAcpChecking",
+    ready: "terminal.settings.antigravityAcpReady",
+    unavailable: "terminal.settings.antigravityAcpUnavailable",
+  } as const)[state.status]);
+  return (
+    <div className="ai-gateway-login-row">
+      <ProviderMark provider="antigravity" />
+      <span className="ai-gateway-provider-heading">
+        <span className="ai-gateway-provider-name">{name}</span>
+        <span className="ai-gateway-transport">{t("terminal.settings.antigravityAcpLimits")}</span>
+      </span>
+      <span className="ai-gateway-login-control">
+        <span className={`ai-gateway-login${state.status === "unavailable" ? " is-needed" : state.status === "ready" ? "" : " is-unknown"}`} role="status">{status}</span>
+        <SettingsToggle
+          ariaLabel={name}
+          checked={state.enabled}
+          busy={busy}
+          onChange={(enabled) => { void setSystemPromptSettingsField("antigravityAcp", { enabled, status: enabled ? "checking" : "off" }); }}
+        />
+      </span>
+    </div>
+  );
+}
+
 function ProviderLoginRow({ provider, status, keyAuth, busy }: {
-  readonly provider: AiGatewayCatalogProvider;
+  readonly provider: AiGatewayProviderId;
   readonly status: string | null;
   /** API 키로 로그인하는 공급자의 키 상태. 있으면 사용량 패널 대신 이 줄이 키를 받는다. */
   readonly keyAuth: ModelAuthProviderState | undefined;
   readonly busy: boolean;
 }): React.ReactElement {
   const t = getT(useTerminalLocale(), useMobileSettingsHost() !== null);
-  const name = t(PROVIDER_LABEL[provider.id]);
-  const kind = gatewayLoginKind(provider.id, status);
+  const name = t(PROVIDER_LABEL[provider]);
+  const kind = gatewayLoginKind(provider, status);
   return (
     <div className="ai-gateway-login-row">
-      <ProviderMark provider={provider.id} />
+      <ProviderMark provider={provider} />
       <span className="ai-gateway-provider-heading">
         <span className="ai-gateway-provider-name">{name}</span>
-        <span className="ai-gateway-transport">{t(PROVIDER_TRANSPORT[provider.id])}</span>
+        <span className="ai-gateway-transport">{t(PROVIDER_TRANSPORT[provider])}</span>
       </span>
       <span className="ai-gateway-login-control">
-        {provider.id === "xai" ? <XaiEndpointSegments /> : null}
+        {provider === "xai" ? <XaiEndpointSegments /> : null}
         {keyAuth ? (
           <ApiKeyLoginControl credential={keyAuth} name={name} busy={busy} />
         ) : kind === "unlinked" ? (

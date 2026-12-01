@@ -7,7 +7,7 @@ import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
-import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { LAUNCH_PROVIDER_ORDER, launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { prettyModelId } from "../../ai-gateway/client/components/model-coordinate-picker.js";
 import { canonicalModelId, findRosterRow, type ModelRoster } from "../../ai-gateway/shared/models.js";
 import { formatResetInstant, meterSeverity } from "../../quota/client/quota-panel.js";
@@ -20,6 +20,7 @@ import {
   useSystemPromptSettingsStore,
   type AiGatewayCatalogModel,
   type AiGatewayCatalogProvider,
+  type AiGatewayCatalogProviderId,
   type AiGatewayModelSelection,
   type AiGatewayProviderId,
   type AiGatewaySettings,
@@ -29,7 +30,6 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 
 type T = Translate<CommodoreMessageKey>;
 
-const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini"];
 const BASE_EFFORTS = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
@@ -58,17 +58,22 @@ function shortModelSubtitle(modelId: string, t: T, fallback: string | null): str
   return key ? t(key) : fallback;
 }
 
-export type PoolModelStatusKind = "ok" | "wait" | "rest";
+export type PoolModelStatusKind = "ok" | "wait" | "rest" | "unknown";
 
-export interface PoolModelStatus {
-  readonly kind: PoolModelStatusKind;
-  readonly resetAtText?: string | null;
-  readonly headroom: number;
-}
+export type PoolModelStatus =
+  | { readonly kind: Exclude<PoolModelStatusKind, "unknown">; readonly resetAtText?: string | null; readonly headroom: number }
+  | { readonly kind: "unknown"; readonly headroom: null; readonly availability: "off" | "checking" | "unavailable" | "unconfirmed" };
+
+const ACP_AVAILABILITY_TEXT = {
+  off: "commodore.pool.acpOff",
+  checking: "commodore.pool.acpChecking",
+  unavailable: "commodore.pool.acpUnavailable",
+  unconfirmed: "commodore.pool.acpUnconfirmed",
+} as const;
 
 export interface PoolEntryView {
   readonly entry: AiGatewayModelSelection;
-  readonly provider: AiGatewayProviderId;
+  readonly provider: AiGatewayCatalogProviderId;
   readonly name: string;
   readonly ladder: readonly string[];
   readonly fastSupported: boolean;
@@ -131,8 +136,8 @@ function modelQuotaStatus(
 }
 
 function orderCatalogProviders(providers: readonly AiGatewayCatalogProvider[]): readonly AiGatewayCatalogProvider[] {
-  const rank = (id: string) => {
-    const index = LAUNCH_PROVIDER_ORDER.indexOf(id as AiGatewayProviderId);
+  const rank = (id: AiGatewayCatalogProviderId) => {
+    const index = LAUNCH_PROVIDER_ORDER.indexOf(id);
     return index >= 0 ? index : LAUNCH_PROVIDER_ORDER.length;
   };
   return [...providers].sort((left, right) => rank(left.id) - rank(right.id));
@@ -145,14 +150,14 @@ export interface RoutingPoolData {
   readonly error: string | null;
   readonly providers: readonly AiGatewayCatalogProvider[];
   readonly entries: readonly PoolEntryView[];
-  readonly poolProviders: readonly { readonly id: AiGatewayProviderId; readonly waiting: boolean; readonly count: number; readonly waitingCount: number; readonly restingCount: number }[];
+  readonly poolProviders: readonly { readonly id: AiGatewayCatalogProviderId; readonly waiting: boolean; readonly count: number; readonly waitingCount: number; readonly restingCount: number }[];
   readonly usableCount: number;
   /** 역할별 추천 기준 점수. 옛 서버처럼 카탈로그가 싣지 않으면 null이고, 그때 점수 안내는 서지 않는다. */
   readonly thresholds: AiGatewayRoleThresholds | null;
   readonly intelligenceIndex: { readonly name: string; readonly observedAt: string } | null;
   readonly priority: readonly AiGatewayProviderId[];
-  /** 공급자가 지금 선택기 로스터에 나오는지(로그인됨, 또는 상태를 아직 모름). */
-  readonly providerVisible: (providerId: AiGatewayProviderId) => boolean;
+  /** Claude-proxy는 선택기 로스터, ACP는 호스트의 발견 상태를 따른다. */
+  readonly providerVisible: (providerId: AiGatewayCatalogProviderId) => boolean;
   readonly signature: string;
   readonly chipAria: (t: T) => string;
   readonly addModel: (provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel) => void;
@@ -205,42 +210,47 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     }
     return ids;
   }, [launchRoster]);
+  const acpStatus = state?.antigravityAcp;
+  const acpReady = acpStatus?.enabled === true && acpStatus.status === "ready";
   const providerVisible = useCallback(
-    (providerId: AiGatewayProviderId): boolean => rosterProviders === null || rosterProviders.has(providerId),
-    [rosterProviders],
+    (providerId: AiGatewayCatalogProviderId): boolean => providerId === "antigravity"
+      ? acpReady
+      : rosterProviders === null || rosterProviders.has(providerId),
+    [acpReady, rosterProviders],
   );
 
   const entries = useMemo<readonly PoolEntryView[]>(() => {
     return enabled.map((entry) => {
       const found = catalogByModelId.get(entry.id);
-      const provider = (found?.provider.id ?? launchProviderFromModelId(entry.id) ?? "claude") as AiGatewayProviderId;
+      const provider = found?.provider.id ?? launchProviderFromModelId(entry.id) ?? "claude";
       const rosterRow = findRosterRow(launchRoster, entry.id);
       const name = found?.model.name ?? rosterRow?.label ?? prettyModelId(entry.id);
       const ladder = found?.model.effort?.levels ?? [];
       const fastSupported = found?.model.fast === true || rosterRow?.fastSupported === true;
       const ultrafastSupported = found?.model.ultrafast === true || rosterRow?.ultrafastSupported === true;
-      const status = modelQuotaStatus(
-        providerVisible(provider),
-        quotaSnapshot.data?.providers[provider],
-        rosterRow?.quotaScopes,
-        locale,
-      );
+      // 발견은 사용량 데이터가 아니다. ACP는 quota 여유나 로그인 상태를 추정하지 않는다.
+      const status: PoolModelStatus = provider === "antigravity" ? {
+        kind: "unknown",
+        headroom: null,
+        availability: !acpStatus ? "unconfirmed" : !acpStatus.enabled ? "off" : acpStatus.status === "checking"
+          ? "checking" : acpStatus.status === "ready" && found ? "unconfirmed" : "unavailable",
+      } : modelQuotaStatus(providerVisible(provider), quotaSnapshot.data?.providers[provider], rosterRow?.quotaScopes, locale);
       const scores: IntelligenceScores = found?.model.intelligence ?? {};
       const chosen = entry.efforts ?? ladder;
       const exposed = ladder.filter((level) => chosen.includes(level));
       const lead = thresholds ? qualifying(scores, exposed, thresholds.lead) : null;
       return { entry, provider, name, ladder, fastSupported, ultrafastSupported, status, scores, exposed, lead };
     });
-  }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds]);
+  }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds, acpStatus]);
 
   const poolProviders = useMemo(() => {
-    const result: Array<{ readonly id: AiGatewayProviderId; readonly waiting: boolean; readonly count: number; readonly waitingCount: number; readonly restingCount: number }> = [];
+    const result: Array<RoutingPoolData["poolProviders"][number]> = [];
     for (const providerId of LAUNCH_PROVIDER_ORDER) {
       const matching = entries.filter((item) => item.provider === providerId);
       if (matching.length === 0) continue;
       const waitingCount = matching.filter((item) => item.status.kind === "wait").length;
       const restingCount = matching.filter((item) => item.status.kind === "rest").length;
-      const waiting = matching.every((item) => item.status.kind !== "ok");
+      const waiting = matching.every((item) => item.status.kind === "wait" || item.status.kind === "rest" || (item.status.kind === "unknown" && item.status.availability !== "unconfirmed"));
       result.push({ id: providerId, waiting, count: matching.length, waitingCount, restingCount });
     }
     return result;
@@ -248,7 +258,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
 
   const usableCount = useMemo(() => entries.filter((item) => item.status.kind === "ok").length, [entries]);
 
-  const enabledProviderSet = useMemo(() => new Set(poolProviders.map((item) => item.id)), [poolProviders]);
+  const enabledProviderSet = useMemo(() => new Set(poolProviders.flatMap(({ id }) => id === "antigravity" ? [] : [id])), [poolProviders]);
   const priority = useMemo(
     () => (selection.providerPriority ?? []).filter((id): id is AiGatewayProviderId => enabledProviderSet.has(id)),
     [selection.providerPriority, enabledProviderSet],
@@ -279,15 +289,16 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     };
     const remaining = currentModels.filter((item) => item.id !== modelId);
     const found = catalogByModelId.get(modelId);
-    const providerId = (found?.provider.id ?? launchProviderFromModelId(modelId) ?? "claude") as AiGatewayProviderId;
+    const providerId = found?.provider.id ?? launchProviderFromModelId(modelId) ?? "claude";
+    const priorityProvider = providerId === "antigravity" ? null : providerId;
     const stillHasProvider = remaining.some((item) => {
       const p = catalogByModelId.get(item.id)?.provider.id ?? launchProviderFromModelId(item.id);
       return p === providerId;
     });
-    const currentPriority = (latestSelection.providerPriority ?? []).filter((id): id is AiGatewayProviderId => true);
-    const priorityIndex = currentPriority.indexOf(providerId);
+    const currentPriority = latestSelection.providerPriority ?? [];
+    const priorityIndex = priorityProvider === null ? -1 : currentPriority.indexOf(priorityProvider);
     const dropPriority = !stillHasProvider && priorityIndex >= 0;
-    const nextPriority = dropPriority ? currentPriority.filter((id) => id !== providerId) : undefined;
+    const nextPriority = dropPriority ? currentPriority.filter((id) => id !== priorityProvider) : undefined;
     saveModels(remaining, nextPriority);
 
     if (onUndo && translate) {
@@ -300,10 +311,10 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
           const nextModels = [...(latest?.models ?? [])].filter((item) => aiGatewayModelFamilyKey(item.id) !== familyKey);
           nextModels.splice(Math.max(0, Math.min(removedIndex, nextModels.length)), 0, removedEntry);
           let nextOrder: readonly AiGatewayProviderId[] | undefined;
-          if (dropPriority) {
+          if (dropPriority && priorityProvider !== null) {
             const order = [...(latest?.providerPriority ?? [])];
-            if (!order.includes(providerId)) {
-              order.splice(Math.max(0, Math.min(priorityIndex < 0 ? order.length : priorityIndex, order.length)), 0, providerId);
+            if (!order.includes(priorityProvider)) {
+              order.splice(Math.max(0, Math.min(priorityIndex, order.length)), 0, priorityProvider);
             }
             nextOrder = order;
           }
@@ -406,7 +417,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
  * 사령관·지휘관 칩과 동일한 박스 없는 ProviderMark를 겹쳐 그린다.
  */
 export function RoutingPoolGlyphStack({ providers, animatePop = false }: {
-  readonly providers: readonly { readonly id: AiGatewayProviderId; readonly waiting?: boolean }[];
+  readonly providers: readonly { readonly id: AiGatewayCatalogProviderId; readonly waiting?: boolean }[];
   readonly animatePop?: boolean;
 }) {
   const shown = providers.slice(0, providers.length > 3 ? 2 : 3);
@@ -547,7 +558,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenQuota, 
   }
 
   const tokens = query.trim().toLowerCase().split(/\s+/).filter((token) => token.length > 0);
-  const matchesModel = (providerId: AiGatewayProviderId, model: AiGatewayCatalogModel) => {
+  const matchesModel = (providerId: AiGatewayCatalogProviderId, model: AiGatewayCatalogModel) => {
     if (tokens.length === 0) return true;
     const haystack = `${providerId} ${launchProviderCaption(providerId)} ${model.name} ${model.id}`.toLowerCase();
     return tokens.every((token) => haystack.includes(token));
@@ -578,11 +589,9 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenQuota, 
         ) : null}
         {pool.entries.map((item) => {
           const isExpanded = expandedId === item.entry.id;
-          const stText = item.status.kind === "wait"
-            ? t("commodore.pool.stateWaiting")
-            : item.status.kind === "rest"
-              ? t("commodore.pool.stateResting")
-              : "";
+          const stText = item.status.kind === "unknown" ? t(ACP_AVAILABILITY_TEXT[item.status.availability])
+            : item.status.kind === "wait" ? t("commodore.pool.stateWaiting")
+            : item.status.kind === "rest" ? t("commodore.pool.stateResting") : "";
           const leadText = item.lead ? t("commodore.intel.chipLead", { effort: effortWord(item.lead.effort), n: item.lead.score }) : "";
           const title = [`${item.name} · ${stText || t("commodore.pool.ready")}`, leadText].filter(Boolean).join("\n");
           const chipClass = `commodore-pool-pchip${item.status.kind === "wait" ? " is-waiting" : item.status.kind === "rest" ? " is-resting" : ""}${isExpanded ? " is-expanded" : ""}`;
@@ -599,7 +608,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenQuota, 
                 <span className="commodore-pool-pchip-nm">{item.name}</span>
                 {stText ? <span className="commodore-pool-pchip-st">{stText}</span> : null}
                 {item.lead ? <RankMark role="lead" className="commodore-pool-pchip-rank" /> : null}
-                <span className={`commodore-pool-sdot is-${item.status.kind}`} aria-hidden="true" />
+                <span className={`commodore-pool-sdot is-${item.status.kind === "unknown" ? "wait" : item.status.kind}`} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -656,20 +665,22 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenQuota, 
         {catalogGroups.map((group) => {
           const rows = group.models.filter((model) => matchesModel(group.id, model));
           if (rows.length === 0) return null;
+          const priorityProvider = group.id === "antigravity" ? null : group.id;
           const inPool = pool.entries.some((item) => item.provider === group.id);
-          const priorityIndex = pool.priority.indexOf(group.id);
+          const priorityIndex = priorityProvider === null ? -1 : pool.priority.indexOf(priorityProvider);
           return (
             <div key={group.id} className="commodore-pool-pgroup">
               <div className="commodore-pool-pgroup-head">
                 <span className="commodore-composer-group-caption">{launchProviderCaption(group.id)}</span>
-                {inPool ? (
+                {group.id === "antigravity" ? <span className="commodore-pool-detail-muted">{t("commodore.pool.acpLimits")}</span> : null}
+                {inPool && priorityProvider !== null ? (
                   <button
                     type="button"
                     className="commodore-pool-pin"
                     aria-pressed={priorityIndex >= 0}
                     disabled={pool.saving}
                     title={t("commodore.pool.pinHint")}
-                    onClick={() => pool.togglePriority(group.id)}
+                    onClick={() => pool.togglePriority(priorityProvider)}
                   >
                     {priorityIndex >= 0 ? <span className="commodore-pool-pin-n">{priorityIndex + 1}</span> : null}
                     {t("commodore.pool.pin")}
@@ -735,6 +746,12 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
   const exposed = view.entry.efforts ?? view.ladder;
   return (
     <div className="commodore-pool-detail">
+      {view.status.kind === "unknown" ? (
+        <div className="commodore-pool-state-line">
+          <span className="commodore-pool-sdot is-wait" aria-hidden="true" />
+          <span>{t(ACP_AVAILABILITY_TEXT[view.status.availability])} · {t("commodore.pool.acpLimits")}</span>
+        </div>
+      ) : null}
       {view.status.kind === "wait" ? (
         <div className="commodore-pool-state-line">
           <span className="commodore-pool-sdot is-wait" aria-hidden="true" />
@@ -892,10 +909,10 @@ function PoolIntelligence({ t, entries, leadThreshold, showSpread }: {
 
 interface SampleExplainerItem {
   readonly id: string;
-  readonly provider: AiGatewayProviderId;
+  readonly provider: AiGatewayCatalogProviderId;
   readonly name: string;
   readonly ladder: readonly string[];
-  readonly statusKind: PoolModelStatusKind;
+  readonly statusKind: Exclude<PoolModelStatusKind, "unknown">;
   readonly headroom: number;
 }
 
@@ -909,19 +926,18 @@ function RoutingPoolExplainer({ t, entries }: {
   readonly t: T;
   readonly entries: readonly PoolEntryView[];
 }) {
-  const isSample = entries.length === 0;
-  const items = useMemo<readonly SampleExplainerItem[]>(() => {
-    if (isSample) return SAMPLE_EXPLAINER_ITEMS;
-    return entries.slice(0, 6).map((item) => ({
-      id: item.entry.id,
-      provider: item.provider,
-      name: item.name,
-      ladder: item.ladder,
-      statusKind: item.status.kind,
-      headroom: item.status.headroom,
-    }));
-  }, [entries, isSample]);
-  const overflow = isSample ? 0 : Math.max(0, entries.length - 6);
+  // 한도를 알 수 없는 ACP 모델은 잔여량 시뮬레이션에 넣지 않는다.
+  const measured = useMemo(() => entries.flatMap((item): SampleExplainerItem[] => item.status.kind === "unknown" ? [] : [{
+    id: item.entry.id,
+    provider: item.provider,
+    name: item.name,
+    ladder: item.ladder,
+    statusKind: item.status.kind,
+    headroom: item.status.headroom,
+  }]), [entries]);
+  const isSample = measured.length === 0;
+  const items = isSample ? SAMPLE_EXPLAINER_ITEMS : measured.slice(0, 6);
+  const overflow = Math.max(0, measured.length - 6);
 
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(() => !prefersReducedMotion());
