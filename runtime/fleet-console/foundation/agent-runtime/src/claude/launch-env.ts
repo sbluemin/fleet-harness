@@ -69,6 +69,8 @@ export function claudeGatewayLaunchEnv(
   // 압축 창은 settings `modelSettings`로 간다. 이 env는 settings보다 우선하므로(2.1.319 실측)
   // Fleet이 넣은 값도, 사용자 셸에서 상속된 값도 남기면 그 설정이 조용히 무시된다.
   delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+  // Match the Claude CLI launch default; keep an explicitly configured value.
+  env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH ??= "1";
   // 자체 bearer를 주입하지 않는다. 주입하면 Claude Code가 claude.ai OAuth 대신 그것을 보내고,
   // 게이트웨이의 sk-ant-* 호출자 게이트를 통과할 자격증명이 사라진다.
   delete env.ANTHROPIC_AUTH_TOKEN;

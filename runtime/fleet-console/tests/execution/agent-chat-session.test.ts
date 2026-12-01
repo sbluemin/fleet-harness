@@ -498,8 +498,15 @@ describe("AgentChatRegistry", () => {
     const launches = [[served("fleet-objectives")], [served("fleet-objectives"), served("fleet-computer-use")]];
     const resolveFleetMcpServers = vi.fn(async () => launches.shift()!);
     const releaseFleetMcpServers = vi.fn();
+    let blockSubagents = true;
+    const resolveAdditionalDisallowedTools = vi.fn(() => blockSubagents ? ["Agent", "Task"] : []);
     const registry = new AgentChatRegistry(factory);
-    const session = await registry.ensure("op-1", () => ({ ...seedFor(transcriptPath), resolveFleetMcpServers, releaseFleetMcpServers }));
+    const session = await registry.ensure("op-1", () => ({ ...seedFor(transcriptPath), resolveFleetMcpServers, releaseFleetMcpServers, resolveAdditionalDisallowedTools }));
+    await session.prepare();
+    expect(openSession.mock.calls[0]?.[0]).toMatchObject({ disallowedTools: ["Agent", "Task"] });
+    blockSubagents = false;
+    await session.prepare();
+    expect(resolveAdditionalDisallowedTools).toHaveBeenCalledTimes(1);
     const events: AgentChatJournalEvent[] = [];
     session.subscribe((entry) => events.push(entry));
 
@@ -511,6 +518,8 @@ describe("AgentChatRegistry", () => {
     session.send("second");
     await drainTurn(registry, "op-1");
     expect(openSession).toHaveBeenCalledTimes(2);
+    expect(openSession.mock.calls[1]?.[0]).not.toHaveProperty("disallowedTools");
+    expect(resolveAdditionalDisallowedTools).toHaveBeenCalledTimes(2);
     expect(releaseFleetMcpServers).toHaveBeenCalledTimes(1);
     expect(resolveFleetMcpServers).toHaveBeenCalledTimes(2);
     const servedNames = (call: number) => ((openSession.mock.calls[call]![0] as { servedMcpServers?: { name: string }[] }).servedMcpServers ?? []).map((server) => server.name);

@@ -17,6 +17,8 @@ export interface CommodoreSystemPromptService {
   /** Whether new Claude Code sessions of this Commodore load Claude Code's base system prompt. Default on. */
   readonly basePromptEnabled: (commodoreId: string | undefined) => boolean;
   readonly setBasePromptEnabled: (commodoreId: string, enabled: boolean) => boolean;
+  readonly subagentsKept: (commodoreId: string | undefined) => boolean;
+  readonly keepSubagents: (commodoreId: string, kept: boolean) => boolean;
   readonly purge: (theaterId: string) => void;
   readonly migrate: (owners: readonly { readonly commodoreId: string; readonly theaterIds: readonly string[] }[]) => void;
 }
@@ -26,6 +28,17 @@ export function createCommodoreSystemPromptService(options: AgentOptionsService,
   return {
     exists,
     basePromptEnabled: (id) => !id || !exists(id) || claudeCodeBasePromptEnabled(options.load().claudeCodeCommodoreSystemPrompts?.[id]),
+    subagentsKept: (id) => !!id && exists(id) && options.load().claudeCodeCommodoreSubagents?.[id] === true,
+    keepSubagents(id, kept) {
+      if (!exists(id)) throw new Error("commodore_not_found");
+      const updated = options.update((current) => {
+        const { claudeCodeCommodoreSubagents: previous, ...rest } = current;
+        const allowed: Record<string, true> = { ...previous };
+        if (kept) allowed[id] = true; else delete allowed[id];
+        return Object.keys(allowed).length ? { ...rest, claudeCodeCommodoreSubagents: allowed } : rest;
+      });
+      return updated.claudeCodeCommodoreSubagents?.[id] === true;
+    },
     setBasePromptEnabled(id, enabled) {
       if (!exists(id)) throw new Error("commodore_not_found");
       const updated = options.update((current) => {

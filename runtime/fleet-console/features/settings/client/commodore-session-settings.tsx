@@ -70,6 +70,14 @@ export function useCommodoreBasePrompt(commodoreId: string): CommodoreToggleCont
   );
 }
 
+export function useCommanderSubagents(commodoreId: string): CommodoreToggleController {
+  return useCommodoreToggle(
+    commodoreId,
+    async (id, signal) => (await requestCommodoreSetting<{ subagentsKept: boolean }>("commodore-subagents", id, undefined, signal)).subagentsKept,
+    async (id, next) => (await requestCommodoreSetting<{ subagentsKept: boolean }>("commodore-subagents", id, { subagentsKept: next })).subagentsKept,
+  );
+}
+
 function CommodoreToggleRow({ controller, mobile, label, ariaLabel, onHint, offHint, loadFailed, saveFailed }: {
   readonly controller: CommodoreToggleController;
   readonly mobile: boolean;
@@ -106,6 +114,22 @@ export function CommodoreBasePromptSection({ controller, mobile = false }: { rea
       onHint={t("sidebar.commodore.basePrompt.onHint")}
       offHint={t("sidebar.commodore.basePrompt.offHint")}
       loadFailed={t("sidebar.commodore.basePrompt.loadFailed")}
+      saveFailed={t("sidebar.commodore.setting.saveFailed")}
+    />
+  );
+}
+
+export function CommanderSubagentsSection({ controller, mobile = false }: { readonly controller: CommodoreToggleController; readonly mobile?: boolean }) {
+  const t = useT(mobile);
+  return (
+    <CommodoreToggleRow
+      controller={controller}
+      mobile={mobile}
+      label={t("sidebar.commodore.commanderSubagents.toggle")}
+      ariaLabel={t("sidebar.commodore.commanderSubagents.toggle")}
+      onHint={t("sidebar.commodore.commanderSubagents.allowedHint")}
+      offHint={t("sidebar.commodore.commanderSubagents.blockedHint")}
+      loadFailed={t("sidebar.commodore.commanderSubagents.loadFailed")}
       saveFailed={t("sidebar.commodore.setting.saveFailed")}
     />
   );

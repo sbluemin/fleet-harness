@@ -69,7 +69,10 @@ function createClaudeFamilyCliDefinition(
         // prefixArgs는 이 프로필의 args로 접혀 들어간다 — shim 경유 여부를 아는 것은 이 지점이 마지막이다.
         ...(commandLineLimit === undefined ? {} : { commandLineLimit }),
         cwd: profileOptions.cwd,
-        env: createChildEnv(profileOptions.env, {}),
+        env: createChildEnv(profileOptions.env, {
+          // Match the Claude SDK launch default; depth 1 leaves Agent to the top-level session.
+          CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: profileOptions.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH ?? "1",
+        }),
         id: options.id,
         label: options.label,
         messagePolicy: {

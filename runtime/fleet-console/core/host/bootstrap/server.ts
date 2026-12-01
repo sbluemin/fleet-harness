@@ -3178,7 +3178,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             const clean = (code: string, run: () => void) => { try { run(); } catch (error) { warnings.push(code); recordFailure(code, error); } };
             clean("commodore_settings_cleanup_failed", () => consoleSettingsStore.update((current) => {
               const agent = { ...current.agent };
-              for (const key of ["claudeCodeCommodoreSystemPrompts", "commodoreSettingsMigrated"] as const) {
+              for (const key of ["claudeCodeCommodoreSystemPrompts", "claudeCodeCommodoreSubagents", "commodoreSettingsMigrated"] as const) {
                 const values = Object.fromEntries(Object.entries(agent[key] ?? {}).filter(([entryId]) => entryId !== id));
                 if (Object.keys(values).length) Object.assign(agent, { [key]: values }); else delete agent[key];
               }

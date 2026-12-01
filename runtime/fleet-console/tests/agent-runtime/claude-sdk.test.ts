@@ -114,6 +114,23 @@ it("relays explicit skill and memory policy while aligning the child memory envi
   }
 });
 
+it("forwards native launch denies without hooks and defaults Claude spawn depth to one", async () => {
+  for (const override of [undefined, "0"]) {
+    const sdk = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA],
+      env: override === undefined ? {} : { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: override } });
+    try {
+      const session = await sdk.openSession({ model: LUNA, resume: "transcript-id", disallowedTools: ["AskUserQuestion", "Agent", "Task"] });
+      const options = runVendorSession.mock.calls.at(-1)?.[0].options;
+      expect(options).toMatchObject({
+        resume: "transcript-id", disallowedTools: ["AskUserQuestion", "Agent", "Task"],
+        env: { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: override ?? "1" },
+      });
+      expect(options).not.toHaveProperty("hooks");
+      session.close();
+    } finally { await sdk.dispose(); }
+  }
+});
+
 describe("fail-closed refusals", () => {
 
   it("refuses a second concurrent turn on one instance", async () => {

@@ -1744,6 +1744,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         },
         cancelComputerUse: () => { computerUseMcp?.cancelSession(mcpTokenLabel); browserMcp?.cancelSession(mcpTokenLabel); },
         ...(chatModelSpeed ? { modelSpeed: chatModelSpeed } : {}),
+        // Read at SDK launch (including a new child on resume), not when the resident chat is created.
+        resolveAdditionalDisallowedTools: () => {
+          if (node.parentObjectiveId) return ["Agent", "Task"];
+          if (ctx.isCommanderSession?.(node.id) && !deps.commodoreSystemPrompts?.subagentsKept(node.commodoreId)) return ["Agent", "Task"];
+          return [];
+        },
         // 터미널 런치와 같은 함수에서 같은 옵션으로 받는다 — 두 표면이 한 세션의 두 얼굴이다.
         // 새로 태어나는 세션은 Objective id를 그대로 Claude 세션 id로 못박아, Objective의
         // 좌표와 Claude의 좌표가 태어날 때 하나가 된다. 이어 붙이는 세션은 그 id를 고를 수
