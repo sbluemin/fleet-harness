@@ -69,7 +69,7 @@ const MOVE_RULES: Readonly<Record<string, CommandBoardMoveRule>> = {
   "review->done": { allowed: true, labelKey: "commandBoard.move.reviewToDone.label", promptKey: "commandBoard.move.reviewToDone.prompt" },
   "review->active": { allowed: true, labelKey: "commandBoard.move.reviewToActive.label", promptKey: "commandBoard.move.reviewToActive.prompt" },
   "done->active": { allowed: true, labelKey: "commandBoard.move.doneToActive.label", promptKey: "commandBoard.move.doneToActive.prompt" },
-  "active->fresh": { allowed: true, labelKey: "commandBoard.move.activeToFresh.label", promptKey: "commandBoard.move.activeToFresh.prompt" },
+  "active->fresh": { allowed: false, reasonKey: "commandBoard.move.blocked.activeToFresh" },
   "fresh->done": { allowed: false, reasonKey: "commandBoard.move.blocked.freshToDone" },
   "fresh->review": { allowed: false, reasonKey: "commandBoard.move.blocked.freshToReview" },
   "done->fresh": { allowed: false, reasonKey: "commandBoard.move.blocked.doneToFresh" },
