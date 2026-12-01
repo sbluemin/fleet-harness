@@ -72,8 +72,15 @@ const claudeRequestPolicy: GatewayRequestPolicy = {
   shapeRequest: (request) => request,
 };
 
+// Its declared runtime (`agy acp`) runs these models; the router refuses them before any policy is read.
+const antigravityRequestPolicy: GatewayRequestPolicy = {
+  provider: "antigravity",
+  shapeRequest: (request) => request,
+};
+
 const POLICIES: Readonly<Record<GatewayProvider, GatewayRequestPolicy>> = {
   anthropic: anthropicRequestPolicy,
+  antigravity: antigravityRequestPolicy,
   claude: claudeRequestPolicy,
   codex: codexRequestPolicy,
   gemini: geminiRequestPolicy,
