@@ -156,27 +156,9 @@ interface PendingMoveIntent {
   readonly prompt: string;
 }
 
-/** 1200px 이상이면 우측 피크 드로어, 미만이면 중앙 모달로 자동 전환한다. */
-function useWideInspectorMode(): boolean {
-  const [wide, setWide] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(min-width: 1200px)").matches
-      : true,
-  );
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 1200px)");
-    const sync = () => setWide(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
-  return wide;
-}
-
 /**
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
- * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 반응형 상세·지시 패널(드로어/모달) + 가드레일 드래그 지시.
+ * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 카드 상세·지시 팝업 + 가드레일 드래그 지시.
  */
 export function CommandBoardStage() {
   const t = useT();
@@ -185,7 +167,6 @@ export function CommandBoardStage() {
   const store = useCommandBoardState();
   const archive = useObjectiveArchive();
   const toneOf = useAvatarToneOf();
-  const wideInspector = useWideInspectorMode();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -348,7 +329,7 @@ export function CommandBoardStage() {
     setDispatchingIds((prev) => new Set([...prev, item.id]));
     try {
       await dispatchObjectivePrompt(item.commodoreId, item.id, text);
-      if (!wideInspector) setSelectedCardId(null);
+      setSelectedCardId(null);
       const commName = commodoreMap.get(item.commodoreId)?.name ?? t("sidebar.commodore.fallback");
       showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId });
     } finally {
@@ -361,7 +342,7 @@ export function CommandBoardStage() {
         });
       }, 900);
     }
-  }, [commodoreMap, showToast, t, wideInspector]);
+  }, [commodoreMap, showToast, t]);
 
   const handleQuickAddSubmit = useCallback(async (commodoreId: string, text: string) => {
     await messageCommodore(commodoreId, text);
@@ -427,8 +408,8 @@ export function CommandBoardStage() {
   const handleOpenCard = useCallback((cardId: string, trigger: HTMLElement | null) => {
     lastOpenedCardTriggerRef.current = trigger;
     setPendingMove(null);
-    setSelectedCardId((current) => (wideInspector && current === cardId ? null : cardId));
-  }, [wideInspector]);
+    setSelectedCardId(cardId);
+  }, []);
 
   const selectedCard = selectedCardId ? itemMap.get(selectedCardId) ?? null : null;
   const selectedCommodore = selectedCard ? commodoreMap.get(selectedCard.commodoreId) ?? null : null;
@@ -1089,29 +1070,10 @@ export function CommandBoardStage() {
                 </div>
               ) : null}
             </div>
-
-            {/* 넓은 창(>=1200px): 비차단 우측 피크 드로어 (안 B) */}
-            {wideInspector && selectedCard && selectedCommodore ? (
-              <aside className="command-board-drawer" aria-label={selectedCard.title}>
-                <CommandBoardInspector
-                  key={selectedCard.id}
-                  item={selectedCard}
-                  commodore={selectedCommodore}
-                  tone={toneOf(commodoreAvatarKey(selectedCommodore.id))}
-                  language={language}
-                  onClose={() => {
-                    setSelectedCardId(null);
-                    if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
-                  }}
-                  onDispatch={(text) => handleDispatchCard(selectedCard, text)}
-                  onRequestMove={(to) => triggerMoveIntent(selectedCard.id, to)}
-                />
-              </aside>
-            ) : null}
           </div>
 
-          {/* 좁은 창(<1200px): 중앙 모달 오버레이 (안 A) */}
-          {!wideInspector && selectedCard && selectedCommodore ? (
+          {/* 카드 상세 · 사령관 지시 중앙 모달 팝업 */}
+          {selectedCard && selectedCommodore ? (
             <div
               className="command-board-scrim"
               role="dialog"
@@ -1137,7 +1099,6 @@ export function CommandBoardStage() {
                     if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
                   }}
                   onDispatch={(text) => handleDispatchCard(selectedCard, text)}
-                  onRequestMove={(to) => triggerMoveIntent(selectedCard.id, to)}
                 />
               </div>
             </div>
@@ -1627,7 +1588,7 @@ function InlineQuickAddComposer({
   );
 }
 
-/** 카드 상세 & 사령관 지시 인스펙터 — 넓은 창은 우측 피크 드로어, 좁은 창은 중앙 모달 본문으로 공유. */
+/** 카드 상세 & 사령관 지시 팝업 본문(데스크톱·모바일 모달 공용). */
 function CommandBoardInspector({
   item,
   commodore,
@@ -1637,7 +1598,6 @@ function CommandBoardInspector({
   onClose,
   onOpenObjective,
   onDispatch,
-  onRequestMove,
 }: {
   readonly item: CommandBoardCardItem;
   readonly commodore: CommandBoardCommodore;
@@ -1647,7 +1607,6 @@ function CommandBoardInspector({
   readonly onClose: () => void;
   readonly onOpenObjective?: () => void;
   readonly onDispatch: (text: string) => Promise<void>;
-  readonly onRequestMove?: (to: CommandBoardColumnId) => void;
 }) {
   const t = useT();
   const [draft, setDraft] = useState("");
@@ -1789,31 +1748,6 @@ function CommandBoardInspector({
                 </li>
               ))}
             </ul>
-          </div>
-        ) : null}
-
-        {/* 키보드·터치 접근용 상태 전이 지시 (드래그와 동등한 가드레일 경로) */}
-        {onRequestMove ? (
-          <div className="command-board-inspector-sec">
-            <div className="command-board-inspector-sec-title">{t("commandBoard.inspector.moveSection")}</div>
-            <div className="command-board-inspector-moves">
-              {COMMAND_BOARD_COLUMNS.filter((col) => col.id !== item.column).map((col) => {
-                const rule = resolveCommandBoardMove(item.column, col.id);
-                const allowed = rule?.allowed === true;
-                return (
-                  <button
-                    key={col.id}
-                    type="button"
-                    className="command-board-preset-chip"
-                    disabled={!allowed}
-                    title={!allowed && rule ? t(rule.reasonKey) : undefined}
-                    onClick={() => onRequestMove(col.id)}
-                  >
-                    → {t(col.labelKey)}
-                  </button>
-                );
-              })}
-            </div>
           </div>
         ) : null}
 
