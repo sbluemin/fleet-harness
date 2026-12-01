@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 
 import { compactThresholdTokens, type CompactCeiling } from "@fleet-console/ai-gateway";
-import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, providerSessionRecord, runtimeToolName, type AntigravityHost, type CreateChatSdk, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
+import { createChatSdkFactory, fallbackContextWindow, loadRuntimeHistory, openChatRuntime, providerSessionRecord, runtimeToolName, type AntigravityHost, type CreateChatSdk, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { createChatSdkFactory, type CreateChatSdk };
 /** 세션 정책이 고르는 시스템 프롬프트 탑재 방식 — 정책 핸들이 같은 값을 싣는다. */
@@ -156,6 +156,11 @@ export interface AgentChatSessionSeed {
    * 이어 간다(지난 기록은 런타임이 되돌려 준다).
    */
   readonly savedSession?: RuntimeSessionId;
+  /**
+   * 이 대화가 지난날 쓴 provider 좌표 중 전사록을 남기지 않는 런타임의 것, 오래된 순. 재생이 그 런타임에서 기록만 불러와 화면에
+   * 세운다(`previousTranscriptPaths`의 짝).
+   */
+  readonly previousRuntimeSessions?: readonly RuntimeSessionId[];
   /** 설치된 agy를 띄우는 호스트 몫. 없으면 Antigravity 모델의 세션은 실행기 없음으로 실패한다. */
   readonly antigravity?: AntigravityHost;
   /**
@@ -1029,12 +1034,15 @@ class AgentChatSession {
     this.push({ kind: "replay-start" });
     if (!this.historyShown) {
       // 전사록을 남기지 않는 런타임의 대화 — 그 런타임이 되돌려 주는 기록을 같은 재생 경계 안에 세운다.
-      this.push({ kind: "replay-end", turns: await this.replayRuntimeHistory() });
+      const earlier = await this.replayPreviousRuntimeSessions();
+      this.push({ kind: "replay-end", turns: earlier + await this.replayRuntimeHistory() });
       return;
     }
     const hasPrevious = (this.seed.previousTranscriptPaths?.length ?? 0) > 0;
+    // 전사록을 남기지 않는 런타임의 지난 대화는 그 런타임이 되돌려 주는 기록으로 같은 재생 경계 안에 세운다.
+    const runtimeTurns = await this.replayPreviousRuntimeSessions();
     if (this.seed.origin.kind === "fresh" && !hasPrevious) {
-      this.push({ kind: "replay-end", turns: 0 });
+      this.push({ kind: "replay-end", turns: runtimeTurns });
       return;
     }
     const recipients = new Map<string, string>();
@@ -1077,7 +1085,29 @@ class AgentChatSession {
       replayer.end();
     }
     const turns = replayer.turns();
-    this.push({ kind: "replay-end", turns });
+    this.push({ kind: "replay-end", turns: turns + runtimeTurns });
+  }
+
+  /** 지난 런타임 좌표들의 기록을 차례로 불러와 세운다. 불러오지 못한 좌표는 건너뛴다. 돌려주는 값은 세운 턴 수다. */
+  private async replayPreviousRuntimeSessions(): Promise<number> {
+    let turns = 0;
+    for (const session of this.seed.previousRuntimeSessions ?? []) {
+      if (this.disposed) break;
+      const history = await loadRuntimeHistory(this.seed.antigravity ? { antigravity: this.seed.antigravity } : {}, session, {
+        model: this.coordinates.model,
+        ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
+        cwd: this.seed.cwd,
+        signal: this.lifetime.signal,
+      }).catch(() => null);
+      if (!history?.length) continue;
+      const record = { turns: 0, inTurn: false, done: () => undefined };
+      this.history = record;
+      for (const event of history) this.ingestHistory(event);
+      this.endHistory();
+      this.history = null;
+      turns += record.turns;
+    }
+    return turns;
   }
 
   /**
@@ -3701,4 +3731,28 @@ function modelCapacity(coordinates: ChatCoordinates): number {
   const window = coordinates.contextWindow;
   if (typeof window === "number" && Number.isFinite(window) && window > 0) return window;
   return fallbackContextWindow(coordinates.model);
+}
+
+/**
+ * 런타임이 되돌려 준 지난 대화를 재생 저널 이벤트로 옮긴다 — 휴면 세션 기록 읽기(그룹 대화)가 쓴다. 라이브 재생(`ingestHistory`)과
+ * 같은 규칙이다: 사람 말이 턴을 열고, 다음 사람 말이나 끝에서 턴을 닫는다.
+ */
+export function runtimeHistoryJournal(history: readonly Extract<RuntimeEvent, { kind: "history-message" }>[], cwd?: string): readonly AgentChatStreamEvent[] {
+  const events: AgentChatStreamEvent[] = [];
+  let inTurn = false;
+  for (const event of history) {
+    const raw = typeof event.content === "string" ? event.content
+      : event.content.flatMap((block) => block.kind === "text" ? [block.text] : []).join("\n");
+    const text = maskChatText(event.role === "user" ? raw.replace(/^<fleet-origin\b[^>]*\/>\n/, "") : raw, cwd ? { cwd } : {}).text;
+    if (event.role === "user") {
+      if (inTurn) events.push({ kind: "turn-end", ok: true });
+      events.push(text.length > 0 ? { kind: "dispatch", text } : { kind: "turn-start" });
+      inTurn = true;
+    } else if (text.length > 0) {
+      if (!inTurn) { events.push({ kind: "turn-start" }); inTurn = true; }
+      events.push({ kind: "text", text });
+    }
+  }
+  if (inTurn) events.push({ kind: "turn-end", ok: true });
+  return events;
 }

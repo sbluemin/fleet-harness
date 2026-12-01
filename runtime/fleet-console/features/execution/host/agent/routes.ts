@@ -32,8 +32,8 @@ import { createConsoleObservabilityStore } from "./observability-store.js";
 import { writeAgentSessionEvents } from "./observability-routes.js";
 import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, resolveTranscriptPath, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
-import { antigravityRuntimeHost } from "./runtime-port.js";
-import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
+import { antigravityRuntimeHost, loadRuntimeHistory } from "./runtime-port.js";
+import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, runtimeHistoryJournal, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
 import { maskChatText, neutralizeChatOriginTag, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
 import { resolveConsoleAiGatewayBaseUrl } from "../../../ai-gateway/host/gateway-url.js";
@@ -116,6 +116,9 @@ function resolveClaudeConfigDir(): string {
   const configured = process.env.CLAUDE_CONFIG_DIR;
   return configured && configured.length > 0 ? configured : path.join(os.homedir(), ".claude");
 }
+
+/** 재시작 뒤 화면에 기록을 다시 세우는 지난 런타임 좌표의 상한 — 좌표마다 런타임 프로세스를 한 번 띄운다. */
+const PREVIOUS_RUNTIME_SESSION_LIMIT = 3;
 
 export async function registerAgentRoutes(
   ctx: ConsoleRuntimeContext,
@@ -1544,6 +1547,21 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     const capturePath = providerSession?.transcriptPath;
     const transcriptPath = capturePath ? await resolveTranscriptPath(capturePath) : null;
+    // 전사록을 남기지 않는 런타임의 좌표 — 그 런타임에서 기록만 불러와 같은 모양으로 답한다(채팅 재생과 같은 문).
+    if (!transcriptPath && providerSession?.runtime) {
+      const cwd = confirmedObjectiveCwd(sessionId, node) ?? undefined;
+      const session = readAgentSession(node);
+      const history = cwd ? await loadRuntimeHistory({ antigravity: antigravityHost }, { runtime: providerSession.runtime, id: providerSession.id }, {
+        model: session?.model ?? "", ...(session?.effort ? { effort: session.effort } : {}), cwd,
+      }).catch(() => null) : null;
+      if (!history?.length) {
+        ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
+        return true;
+      }
+      const entries = runtimeHistoryJournal(history, cwd).slice(-CHAT_HISTORY_ENTRY_LIMIT).map((event, index) => ({ seq: index + 1, event }));
+      ctx.host.http.writeJson(res, 200, { entries, truncated: false });
+      return true;
+    }
     if (!transcriptPath) {
       ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
       return true;
@@ -1626,6 +1644,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     const savedSession = providerSession?.runtime && !freshOpenSessions.has(node.id)
       ? { runtime: providerSession.runtime, id: providerSession.id } : undefined;
     if (!transcriptPath && !neverStarted && !providerSession?.runtime) return { ok: false, status: 409, error: "chat_transcript_missing" };
+    // 전사록이 없는 런타임의 지난 좌표 — 재생이 그 런타임에서 기록만 불러온다. 지금 좌표도 새로 여는 표시가 걸려 이어 가지 않으면
+    // 지난 대화다. 좌표마다 런타임을 한 번 띄우므로 최근 몇 개만 싣는다.
+    const previousRuntimeSessions = [
+      ...(existingSession?.previousSessions ?? []).flatMap((prev) => prev.runtime && prev.id ? [{ runtime: prev.runtime, id: prev.id }] : []),
+      ...(providerSession?.runtime && !savedSession ? [{ runtime: providerSession.runtime, id: providerSession.id }] : []),
+    ].slice(-PREVIOUS_RUNTIME_SESSION_LIMIT);
     const sessionOrigin: AgentChatSessionOrigin = transcriptPath
       ? { kind: "resume", transcriptPath }
       : { kind: "fresh" };
@@ -1711,6 +1735,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         origin: sessionOrigin,
         ...(previousTranscriptPaths.length > 0 ? { previousTranscriptPaths } : {}),
         ...(savedSession ? { savedSession } : {}),
+        ...(previousRuntimeSessions.length > 0 ? { previousRuntimeSessions } : {}),
         antigravity: antigravityHost,
         resolveFleetMcpServers: async (target) => {
           const endpoint = await runtime.dedicatedMcpSession.getEndpoint();

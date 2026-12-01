@@ -560,6 +560,41 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
   });
 }
 
+/**
+ * 지난 provider 좌표 하나의 대화 기록만 읽는다 — 모델 턴 없이 그 좌표를 기록과 함께 불러오고(load) 기록이 끝나면 닫는다. 기록을
+ * 되돌려 주는 런타임(capability "load")의 좌표에만 답한다. Claude는 전사록 파일로 재생하므로 여기서는 답하지 않는다. 열지 못했거나
+ * 런타임이 그 좌표를 모르면 `null`이다.
+ */
+export async function loadRuntimeHistory(
+  host: Pick<ChatRuntimeHost, "antigravity">,
+  session: RuntimeSessionId,
+  request: { readonly model: string; readonly effort?: string; readonly cwd: string; readonly signal?: AbortSignal },
+): Promise<readonly Extract<RuntimeEvent, { kind: "history-message" }>[] | null> {
+  if (session.runtime !== "antigravity" || !host.antigravity) return null;
+  const executable = locateAgy(host.antigravity);
+  if (!executable) return null;
+  // 지금 좌표가 다른 런타임의 모델이면 그 런타임의 기본 모델로 연다 — 기록만 읽으므로 모델은 열기 요건일 뿐이다.
+  const native = runtimeNativeModel(catalogId(request.model), request.effort)
+    ?? runtimeNativeModel(GATEWAY_MODELS.find((model) => runtimeOfModel(model.id) === "antigravity")?.id ?? "", undefined);
+  if (!native) return null;
+  await mkdir(host.antigravity.geminiDir, { recursive: true, mode: 0o700 });
+  const port = createAntigravityRuntime({ executable, spawnProcess: host.antigravity.spawnProcess, geminiDir: host.antigravity.geminiDir, env: chatChildEnv(process.env) });
+  if (port.capabilities.load !== true) return null;
+  let opened: RuntimeSession;
+  try {
+    opened = await port.open({ origin: { mode: "load", session }, model: native.model, ...(native.effort === undefined ? {} : { effort: native.effort }), cwd: request.cwd, ...(request.signal ? { signal: request.signal } : {}) });
+  } catch { return null; }
+  const history: Extract<RuntimeEvent, { kind: "history-message" }>[] = [];
+  try {
+    for await (const event of opened.events) {
+      if (event.kind === "history-message") history.push(event);
+      else if (event.kind === "history-end" || event.kind === "session-ended") break;
+    }
+  } catch { /* 읽은 만큼만 돌려준다. */ }
+  finally { await opened.close().catch(() => undefined); }
+  return history;
+}
+
 /** 채팅 세션이 쓰는 그 Claude 홈의 위치 — 터미널 CLI가 쓰는 홈과 같으면 그 좌표 그대로다. */
 function chatClaudeHome(configDir: string): ClaudeHomeLocation {
   const home = userClaudeHome();
