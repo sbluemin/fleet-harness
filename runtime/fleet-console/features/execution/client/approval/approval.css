@@ -4,6 +4,7 @@
 .approval-entry {
   --approval-pulse: var(--aurora);
   --approval-tempo: 1;
+  --approval-state-bg: transparent;
   position: relative;
   font-family: var(--font-ui);
   cursor: pointer;
@@ -13,10 +14,11 @@
   outline: none;
   box-shadow: var(--focus-face);
 }
-.approval-entry.is-urgent { --approval-pulse: var(--warn); --approval-tempo: 0.55; }
-.approval-entry.is-low { --approval-pulse: var(--coral); --approval-tempo: 0.36; }
+.approval-entry.is-waiting { --approval-state-bg: var(--aurora-glow); }
+.approval-entry.is-urgent { --approval-pulse: var(--warn); --approval-tempo: 0.55; --approval-state-bg: var(--warn-glow); }
+.approval-entry.is-low { --approval-pulse: var(--coral); --approval-tempo: 0.36; --approval-state-bg: var(--coral-glow); }
 
-/* 펼친 사이드바(280px+) 행 */
+/* 펼친 사이드바(280px+) 행 — 상태 틴트 위에 호버·열림은 중립 워시(--wash-*)만 겹쳐 얹는다. */
 .approval-entry.is-expanded {
   display: flex;
   flex-direction: column;
@@ -26,7 +28,7 @@
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-md);
-  background: transparent;
+  background: var(--approval-state-bg);
   color: var(--text-secondary);
   font-size: var(--t-md);
   font-weight: var(--weight-medium);
@@ -34,7 +36,7 @@
   overflow: hidden;
 }
 .approval-entry.is-expanded:hover {
-  background: var(--wash-hover);
+  background: linear-gradient(var(--wash-hover), var(--wash-hover)), var(--approval-state-bg);
   color: var(--text-primary);
 }
 .approval-entry.is-expanded.is-active {
@@ -44,33 +46,21 @@
 }
 .approval-entry.is-expanded.is-waiting {
   padding: 7px var(--space-2);
-  background: var(--aurora-glow);
   box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--aurora) 34%, transparent);
   color: var(--text-primary);
   font-weight: var(--weight-bold);
 }
-.approval-entry.is-expanded.is-waiting:hover,
-.approval-entry.is-expanded.is-waiting.is-active {
-  background: color-mix(in oklch, var(--aurora) 19%, transparent);
-}
 .approval-entry.is-expanded.is-urgent {
   padding: 8px var(--space-2) 10px;
-  background: var(--warn-glow);
   box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--warn) 44%, transparent);
   color: var(--text-primary);
   font-weight: var(--weight-bold);
 }
-.approval-entry.is-expanded.is-urgent:hover,
-.approval-entry.is-expanded.is-urgent.is-active {
-  background: color-mix(in oklch, var(--warn) 21%, transparent);
-}
 .approval-entry.is-expanded.is-low {
-  background: var(--coral-glow);
   box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--coral) 52%, transparent);
 }
-.approval-entry.is-expanded.is-low:hover,
-.approval-entry.is-expanded.is-low.is-active {
-  background: color-mix(in oklch, var(--coral) 21%, transparent);
+.approval-entry.is-expanded:not(.is-idle).is-active {
+  background: linear-gradient(var(--wash-selected), var(--wash-selected)), var(--approval-state-bg);
 }
 .approval-entry.is-expanded:focus-visible {
   box-shadow: var(--focus-face);
@@ -186,19 +176,25 @@
   color: var(--text-primary);
 }
 .approval-entry.is-compact.is-waiting {
-  background: var(--aurora-glow);
+  background: var(--approval-state-bg);
   border-color: color-mix(in oklch, var(--aurora) 42%, var(--hairline));
   color: var(--aurora-ink);
 }
 .approval-entry.is-compact.is-urgent {
-  background: var(--warn-glow);
+  background: var(--approval-state-bg);
   border-color: color-mix(in oklch, var(--warn) 55%, var(--hairline));
   color: var(--warn-ink);
 }
 .approval-entry.is-compact.is-low {
-  background: var(--coral-glow);
+  background: var(--approval-state-bg);
   border-color: color-mix(in oklch, var(--coral) 60%, var(--hairline));
   color: var(--coral-ink);
+}
+.approval-entry.is-compact:not(.is-idle):hover {
+  background: linear-gradient(var(--wash-hover), var(--wash-hover)), var(--approval-state-bg);
+}
+.approval-entry.is-compact:not(.is-idle).is-active {
+  background: linear-gradient(var(--wash-selected), var(--wash-selected)), var(--approval-state-bg);
 }
 .approval-compact-ring {
   position: absolute;
