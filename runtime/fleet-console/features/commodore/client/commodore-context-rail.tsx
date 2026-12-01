@@ -70,9 +70,6 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const leadProgress = leadGoal && leadGoal.missions.length > 0
     ? ` (${leadGoal.missions.filter((mission) => mission.done !== null).length}/${leadGoal.missions.length})`
     : "";
-  const goalsValue = activeGoals.length > 0 && activeGoals.length < openGoals.length
-    ? `${activeGoals.length}/${openGoals.length}`
-    : String(openGoals.length);
   const goalsBubbleTitle = openGoals.length > 0 ? t("commodore.edge.goalsCount", { n: openGoals.length }) : t("commodore.tasks.goals");
   const goalsBubbleDetail = leadGoal
     ? t("commodore.edge.goalsRunning", { title: `${leadGoal.title}${leadProgress}` })
@@ -104,7 +101,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       id: "goals",
       label: t("commodore.edge.goalsAria", { summary: goalsBubbleTitle }),
       icon: <GoalsChipGlyph />,
-      value: goalsValue,
+      value: t("commodore.tasks.goals"),
       dot: activeGoals.length > 0,
       bubbleTitle: goalsBubbleTitle,
       bubbleDetail: goalsBubbleDetail,
@@ -155,7 +152,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     id: "routines",
     label: t("commodore.edge.routinesAria", { summary: routinesBubbleTitle }),
     icon: <RoutinesChipGlyph />,
-    value: String(enabledRoutines),
+    value: t("commodore.tasks.routines"),
     dot: enabledRoutines > 0,
     bubbleTitle: routinesBubbleTitle,
     bubbleDetail: routinesBubbleDetail,

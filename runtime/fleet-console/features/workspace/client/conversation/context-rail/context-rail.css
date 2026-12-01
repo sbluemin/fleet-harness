@@ -345,10 +345,10 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   height: 16px;
 }
 .context-rail-extra-val {
-  font-family: var(--font-code);
+  font-family: var(--font-ui);
+  white-space: nowrap;
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 .context-rail-extra-dot {
