@@ -1,20 +1,21 @@
 import path from "node:path";
 
 import { z } from "zod";
-import type { RuntimeOpenRequest, RuntimePort, RuntimeSession, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
+import type { RuntimeOpenRequest, RuntimePort, RuntimeSession, RuntimeSessionId, RuntimeSessionOrigin } from "@fleet-console/agent-runtime/canonical";
 import {
   createClaudeGatewaySdk, createClaudeRuntimePort, createEmbeddedMcpServer, defineTool,
   type ClaudeGatewayExternalMcpServer, type ClaudeGatewayLocalPlugin, type ClaudeGatewayMcpServer, type ClaudeGatewaySdkOptions,
-  type ClaudeGatewayServedMcpServer, type ClaudeProcessSpawner, type ClaudeRuntimeExecution,
+  type ClaudeGatewaySdk, type ClaudeGatewayServedMcpServer, type ClaudeProcessSpawner, type ClaudeRuntimeExecution,
 } from "@fleet-console/agent-runtime/claude";
-import { SDK_CLAUDE_SKILL_OVERRIDES } from "@fleet-console/agent-runtime/fleet";
+import { resolveNativeClaudeModelAlias, SDK_CLAUDE_SKILL_OVERRIDES, type ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 import {
-  CLAUDE_AUTO_COMPACT_RESERVE, claudeAutoCompactTarget, claudeAutoCompactWindowTokens, claudeGatewayModelPolicy,
-  claudeModelAutoCompactWindows, findGatewayModel, GATEWAY_MODELS, type CompactCeiling,
+  CLAUDE_AUTO_COMPACT_RESERVE, CLAUDE_COMPAT_CONTEXT_WINDOW, CLAUDE_DEFAULT_CONTEXT_WINDOW, claudeAutoCompactTarget, claudeAutoCompactWindowTokens,
+  claudeGatewayModelPolicy, claudeModelAutoCompactWindows, findGatewayModel, GATEWAY_MODELS, hasClaudeOneMillionMarker, modelSpeedLaunchEnv,
+  type CompactCeiling, type ModelSpeedChoice,
 } from "@fleet-console/ai-gateway";
 
 import type { AgentToolGroup } from "../../shared/agent.js";
-import { stripConsoleInternalEnv } from "../terminal/launch-env.js";
+import { chatChildEnv, stripConsoleInternalEnv } from "../terminal/launch-env.js";
 
 /**
  * 포트를 고르는 자리. 호출부(채팅·에이전트·상주 세션)는 여기에 **같은 정책 결과**를 넘기고 Canonical 세션만 돌려받는다.
@@ -23,10 +24,8 @@ import { stripConsoleInternalEnv } from "../terminal/launch-env.js";
  * 나오지 않는다. 오늘은 Claude 포트 하나이며, Claude 고유의 구성(SDK 옵션·홈·실행 파일·내장 MCP·권한 모드)도 여기서만 조립한다.
  */
 
-/** Fleet MCP 도구 이름의 표시 관례 — Claude Code가 쓰는 `mcp__<서버>__<도구>`. 모든 런타임의 도구가 같은 이름으로 원장에 선다. */
-export function runtimeToolName(tool: RuntimeTool): string {
-  return tool.source === "mcp" ? `mcp__${tool.server}__${tool.name}` : tool.name;
-}
+/** Fleet MCP 도구 이름의 표시 관례 — `mcp__<서버>__<도구>`. 모든 런타임의 도구가 같은 이름으로 원장에 선다. */
+export { runtimeToolDisplayName as runtimeToolName } from "./chat-events.js";
 
 /**
  * 세션이 런타임에 넘기는 정책 결과. 런타임과 무관하게 같은 묶음이다 — Claude 포트는 그대로 받고, 다른 런타임은 이 자리에서
@@ -175,4 +174,119 @@ function sessionModelAutoCompactWindows(model: string, compactAt: number | undef
   if (override === undefined) return windows;
   for (const key of target.keys) windows[key] = override;
   return windows;
+}
+
+// ── 채팅(지휘관·구성원) ─────────────────────────────────────────────────────────
+
+/**
+ * 테스트가 실 SDK 스폰 없이 레지스트리를 돌리기 위한 주입점. 옵션은 실제 팩토리의 계약을 그대로
+ * 쓴다 — 좁혀 두면 홈 정책처럼 뒤에 붙는 옵션이 주입점을 통과하지 못한다.
+ */
+export type CreateChatSdk = (options: ClaudeGatewaySdkOptions) => Promise<ClaudeGatewaySdk>;
+
+/** The chat SDK factory. With Console's owned-process port, every chat CLI starts in a process group the Console owns. */
+export function createChatSdkFactory(spawnProcess?: ClaudeProcessSpawner): CreateChatSdk {
+  return (options) => createClaudeGatewaySdk({ ...options, modelPolicy: claudeGatewayModelPolicy, ...(spawnProcess ? { spawnProcess } : {}) });
+}
+
+/**
+ * 카탈로그 창이 없는 모델이 실제로 담을 수 있는 문맥 — Claude Code의 두 좌표 중 하나다. 좌표를 정하는 것은 모델 id의 `[1m]`
+ * 마커이고, 그 마커를 붙이는 규칙이 곧 카탈로그 창이 1M에 닿는지 여부다.
+ */
+export function fallbackContextWindow(model: string): number {
+  return hasClaudeOneMillionMarker(model) || resolveNativeClaudeModelAlias(model) !== undefined
+    ? CLAUDE_COMPAT_CONTEXT_WINDOW
+    : CLAUDE_DEFAULT_CONTEXT_WINDOW;
+}
+
+export interface ChatRuntimeRequest {
+  readonly model: string;
+  readonly effort?: string;
+  /** 이 세션의 실제 문맥 창(카탈로그). 없으면 모델 id가 말하는 좌표다. */
+  readonly contextWindow?: number;
+  readonly cwd: string;
+  readonly sessionName?: string;
+  /** 이 세션의 정책 핸들 — 좌표·플러그인 트리·스킬 억제·설정 층·시스템 프롬프트 정책이 한 자리에 실린다. */
+  readonly policy: ClaudeSessionHandle;
+  /** 정책 결과. 실행기를 확인한 뒤에 묻는다 — 발급물(세션 토큰)이 설 수 없는 세션 몫으로 남지 않게. */
+  readonly inputs: () => Promise<RuntimeSessionInputs>;
+  /** 호스트가 더 빼는 도구(정책 핸들의 목록에 더한다). */
+  readonly disallowedTools?: readonly string[];
+  /** 세션이 접히면 여는 중인 자식도 접는다. */
+  readonly signal: AbortSignal;
+}
+
+export interface ChatRuntimeHost {
+  readonly createSdk: CreateChatSdk;
+  readonly baseUrl: string;
+  /** 사용자의 실제 Claude 홈 — 터미널로 띄운 CLI와 같은 트랜스크립트 자리다. */
+  readonly claudeConfigDir: string;
+  readonly compactCeiling?: CompactCeiling | null;
+  readonly modelSpeed?: ModelSpeedChoice;
+  readonly resolveExecutablePath?: () => Promise<string>;
+  /** 세션을 열기 전에 이 실행기가 선다는 것을 확인할 수 없을 때. 저널에 남길 코드를 받는다. */
+  readonly onUnavailable: (code: "chat_cli_unavailable") => void;
+}
+
+/**
+ * 채팅 세션 하나의 자식을 연다. 정책 핸들의 좌표가 열기 방식(새로·이어서·갈라서)을 정한다.
+ *
+ * 실행 파일을 찾지 못하면 `chat_cli_unavailable`을 알리고 던진다 — 그 오류 메시지가 호출자가 다시 분류하지 않게 하는 표식이다.
+ */
+export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntimeRequest): Promise<RuntimeSession> {
+  const executablePath = await host.resolveExecutablePath?.().catch((error: unknown) => {
+    host.onUnavailable("chat_cli_unavailable");
+    throw error;
+  });
+  // 정책 핸들이 SDK 투영을 싣지 않으면(구세대 배선) 좌표 없이 새로 연다.
+  const { sessionId, resume, forkSession, systemPrompt, permissionMode, disallowedTools: policyDenied } = request.policy.sdk?.request ?? {};
+  const disallowedTools = request.disallowedTools?.length ? [...new Set([...(policyDenied ?? []), ...request.disallowedTools])] : policyDenied;
+  const coordinate = (id: string): RuntimeSessionId => ({ runtime: "claude", id });
+  const origin: RuntimeSessionOrigin = resume && forkSession ? { mode: "fork", session: coordinate(resume), ...(sessionId ? { requestedId: coordinate(sessionId) } : {}) }
+    : resume ? { mode: "resume", session: coordinate(resume) }
+      : { mode: "new", ...(sessionId ? { requestedId: coordinate(sessionId) } : {}) };
+  const modelAutoCompactWindows = claudeModelAutoCompactWindows(GATEWAY_MODELS, host.compactCeiling ?? null);
+  const inputs = await request.inputs();
+  const port = createClaudeRuntimePort({
+    execution: { kind: "session" },
+    createSdk: host.createSdk,
+    sdkOptions: {
+      modelPolicy: claudeGatewayModelPolicy,
+      ...(executablePath === undefined ? {} : { executablePath }),
+      baseUrl: host.baseUrl,
+      models: [request.model],
+      // 공유 홈이다 — 이 세션의 트랜스크립트는 터미널이 읽는 그 파일이고, 옮겨 올 사본이 없다.
+      home: { kind: "shared", configDir: host.claudeConfigDir },
+      // 플러그인 트리·스킬 억제·설정 층은 admiral이 확정해 준 그대로 싣는다. 여기서 다시
+      // 조립하면 PTY 런치와 갈리고, 그 차이는 화면 어디에도 드러나지 않는다.
+      ...request.policy.sdk?.options,
+      ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
+      env: {
+        ...chatChildEnv(process.env),
+        ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
+        // 사령관 플러그인 MCP 의 `${VAR}` 키 — 자식이 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
+        ...inputs.env,
+        ...(host.modelSpeed ? modelSpeedLaunchEnv(process.env, host.modelSpeed) : {}),
+      },
+    },
+    session: {
+      ...(permissionMode ? { permissionMode } : {}),
+      ...(systemPrompt ? { systemPrompt } : {}),
+      ...(disallowedTools?.length ? { disallowedTools: [...disallowedTools] } : {}),
+      ...(inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
+      ...(inputs.servedMcpServers?.length ? { servedMcpServers: [...inputs.servedMcpServers] } : {}),
+      // 스트리밍 감각의 근거 — 글자 단위 text_delta를 받으려면 부분 메시지가 필요하다.
+      includePartialMessages: true,
+    },
+    contextWindow: (model) => fallbackContextWindow(model),
+  });
+  return await port.open({
+    origin,
+    model: request.model,
+    ...(request.effort ? { effort: request.effort } : {}),
+    cwd: request.cwd,
+    ...(inputs.additionalDirectories === undefined ? {} : { additionalRoots: [...inputs.additionalDirectories] }),
+    ...(request.sessionName ? { title: request.sessionName } : {}),
+    signal: request.signal,
+  });
 }
