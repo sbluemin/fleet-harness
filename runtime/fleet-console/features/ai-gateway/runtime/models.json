@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-25T00:00:00Z",
+  "updatedAt": "2026-12-01T00:00:00Z",
   "intelligenceIndex": {
     "name": "Artificial Analysis Intelligence Index",
     "observedAt": "2026-11-15",
@@ -345,6 +345,153 @@
               "medium": 55,
               "high": 60,
               "xhigh": 61
+            }
+          }
+        }
+      ]
+    },
+    "antigravity": {
+      "name": "Antigravity",
+      "runtime": "antigravity",
+      "defaultModel": "gemini-4-neon",
+      "source": "Served by the installed Antigravity CLI (`agy acp`, the account the Antigravity app is signed in to), not by the gateway: discovery never advertises these entries and the router refuses them. Lineup from `agy models` on agy 1.5.21 (2026-12-01): its rung ids (`gemini-4-neon-high`, `claude-opus-5-5-medium`) are availableModels spellings, not selectable values. Each entry's modelId is the session/new `configOptions.model` value and its effort levels are that model's `thought_level` options, read from a live session/new and set_config_option on agy 1.5.21 (2026-12-01): Neon and Hydrogen low/medium/high/xhigh, Carbon and both Claude models low/medium/high, the three Orchestrators no thought_level at all. A value outside a model's options is refused with -32602, so these ladders are exactly what the runtime accepts. The Gemini 4 context window is the 1,048,576 `usage_update` size measured on agy 1.5.20; the Claude and Orchestrator windows were not measured and are not declared. Intelligence scores are the same Artificial Analysis records the `gemini` and `claude` providers cite for the same models, limited to the levels agy offers; the Orchestrators have no published score. Usage limits are not read.",
+      "models": [
+        {
+          "modelId": "gemini-4-neon",
+          "name": "Gemini-4-Neon",
+          "description": "General-purpose coding and reasoning model.",
+          "contextWindow": 1048576,
+          "effort": {
+            "supported": true,
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          },
+          "intelligence": {
+            "source": "https://artificialanalysis.ai/models/gemini-4-neon",
+            "observedAt": "2026-11-19",
+            "scores": {
+              "low": 44,
+              "medium": 55,
+              "high": 60,
+              "xhigh": 61
+            }
+          }
+        },
+        {
+          "modelId": "gemini-4-carbon",
+          "name": "Gemini-4-Carbon",
+          "description": "General-purpose coding and reasoning model.",
+          "contextWindow": 1048576,
+          "effort": {
+            "supported": true,
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "intelligence": {
+            "source": "https://artificialanalysis.ai/models/gemini-4-carbon",
+            "observedAt": "2026-11-18",
+            "scores": {
+              "low": 54,
+              "medium": 58,
+              "high": 60
+            }
+          }
+        },
+        {
+          "modelId": "gemini-4-hydrogen",
+          "name": "Gemini-4-Hydrogen",
+          "description": "General-purpose coding and reasoning model.",
+          "contextWindow": 1048576,
+          "effort": {
+            "supported": true,
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          },
+          "intelligence": {
+            "source": "https://artificialanalysis.ai/models/gemini-4-hydrogen",
+            "observedAt": "2026-11-18",
+            "scores": {
+              "low": 27,
+              "medium": 41,
+              "high": 51,
+              "xhigh": 54
+            }
+          }
+        },
+        {
+          "modelId": "gemini-pro-orchestrator-neon",
+          "name": "Orchestrator-Neon",
+          "description": "Antigravity multi-agent orchestrator on Gemini 4 Neon.",
+          "effort": {
+            "supported": false
+          }
+        },
+        {
+          "modelId": "gemini-pro-orchestrator",
+          "name": "Orchestrator-Carbon",
+          "description": "Antigravity multi-agent orchestrator on Gemini 4 Carbon.",
+          "effort": {
+            "supported": false
+          }
+        },
+        {
+          "modelId": "gemini-pro-orchestrator-argon",
+          "name": "Orchestrator-Argon",
+          "description": "Antigravity multi-agent orchestrator on Gemini 4 Argon.",
+          "effort": {
+            "supported": false
+          }
+        },
+        {
+          "modelId": "claude-opus-5-5",
+          "name": "Claude-Opus-5.5",
+          "description": "High-capability reasoning, planning, and coding model.",
+          "effort": {
+            "supported": true,
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "intelligence": {
+            "source": "https://artificialanalysis.ai/models/claude-opus-5-5",
+            "scores": {
+              "low": 35,
+              "medium": 48,
+              "high": 52
+            }
+          }
+        },
+        {
+          "modelId": "claude-sonnet-5-5",
+          "name": "Claude-Sonnet-5.5",
+          "description": "Balanced coding and general agent execution model.",
+          "effort": {
+            "supported": true,
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "intelligence": {
+            "source": "https://artificialanalysis.ai/models/claude-sonnet-5-5",
+            "scores": {
+              "low": 26,
+              "medium": 31,
+              "high": 42
             }
           }
         }

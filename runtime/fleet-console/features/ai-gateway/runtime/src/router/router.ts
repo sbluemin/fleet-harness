@@ -35,6 +35,7 @@ import type { GeminiUsagePort } from "../quota/gemini-usage.js";
 import { XaiResponsesAdapter } from "../upstream/xai/responses/adapter.js";
 import {
   GATEWAY_MODELS,
+  isRuntimeGatewayProvider,
   upstreamModelId,
   withGatewayModelSpeed,
 } from "../models.js";
@@ -364,6 +365,12 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
     }
     if (!target && !harness.relaysUnmatchedModel(requested)) {
       writeClientError(res, 400, "invalid_request_error", `Unknown AI gateway model: ${requested}`);
+      clock?.finish("error", 400);
+      return true;
+    }
+    // 자기 런타임을 선언한 공급자의 모델은 그 런타임이 직접 돌린다. 게이트웨이에는 그 상류가 없다.
+    if (target && isRuntimeGatewayProvider(target.provider)) {
+      writeClientError(res, 400, "invalid_request_error", `AI gateway does not serve this model; its own runtime runs it: ${requested}`);
       clock?.finish("error", 400);
       return true;
     }

@@ -6,7 +6,7 @@ import { GATEWAY_MODEL_SUCCESSORS, recommendedRole, type AiGatewaySpeed } from "
 import type { QuotaScope } from "./quota/types.js";
 import { isQuotaScope, modelQuotaScope } from "./quota/windows.js";
 
-export const GATEWAY_PROVIDERS = ["codex", "xai", "muse-code", "opencode", "gemini", "anthropic", "claude"] as const;
+export const GATEWAY_PROVIDERS = ["codex", "xai", "muse-code", "opencode", "gemini", "antigravity", "anthropic", "claude"] as const;
 export type GatewayProvider = typeof GATEWAY_PROVIDERS[number];
 
 /**
@@ -27,6 +27,16 @@ type RegistryProvider = Exclude<GatewayProvider, typeof NATIVE_PROVIDER | typeof
 const REGISTRY_PROVIDERS = GATEWAY_PROVIDERS.filter(
   (provider): provider is RegistryProvider => provider !== NATIVE_PROVIDER && provider !== DERIVED_PROVIDER,
 );
+/**
+ * Agent runtimes a catalog model can run on — the Canonical contract's `RuntimeId` values. A provider that
+ * declares `runtime` in `models.json` is run by that installed agent CLI directly; every other model runs on
+ * the Claude Agent SDK, natively or through the gateway.
+ */
+export const CATALOG_MODEL_RUNTIMES = ["claude", "antigravity"] as const;
+export type CatalogModelRuntime = typeof CATALOG_MODEL_RUNTIMES[number];
+/** Runtimes a provider can declare: every runtime but the default one. */
+type DeclaredProviderRuntime = Exclude<CatalogModelRuntime, "claude">;
+
 /** Providers whose models.json entries are their own (everything but the derived one). */
 const DECLARING_PROVIDERS: readonly (RegistryProvider | typeof NATIVE_PROVIDER)[] = [...REGISTRY_PROVIDERS, NATIVE_PROVIDER];
 
@@ -95,6 +105,11 @@ const GatewayProviderSchema = z.object({
   name: z.string().min(1),
   /** Served by an installed agent CLI under its own aliases; never advertised by discovery. */
   native: z.literal(true).optional(),
+  /**
+   * The agent runtime that runs this provider's models instead of the Claude Agent SDK. The gateway neither
+   * advertises nor serves them; each entry is exactly what that runtime accepts (model id and effort values).
+   */
+  runtime: z.enum(CATALOG_MODEL_RUNTIMES).exclude(["claude"]).optional(),
   defaultModel: z.string().min(1),
   source: z.string().min(1),
   models: z.array(GatewayModelEntrySchema).min(1),
@@ -131,6 +146,7 @@ const GatewayModelsRegistrySchema = z.object({
     "muse-code": GatewayProviderSchema,
     opencode: GatewayProviderSchema,
     gemini: GatewayProviderSchema,
+    antigravity: GatewayProviderSchema,
     anthropic: GatewayDerivedProviderSchema,
     claude: GatewayProviderSchema,
   }).strict(),
@@ -251,12 +267,70 @@ export const GATEWAY_PROVIDER_NAMES: Readonly<Record<GatewayProvider, string>> =
   anthropic: derivedProvider.name,
 });
 
+/** Registry providers that declare their own agent runtime, and which runtime each declares. */
+const PROVIDER_RUNTIMES: ReadonlyMap<GatewayProvider, DeclaredProviderRuntime> = new Map(
+  REGISTRY_PROVIDERS.flatMap((provider) => {
+    const runtime = registry.providers[provider].runtime;
+    return runtime === undefined ? [] : [[provider, runtime] as const];
+  }),
+);
+
 /**
  * Whether discovery must leave this provider's models out: a native provider is
- * served by its installed CLI under its own aliases, not advertised by the gateway.
+ * served by its installed CLI under its own aliases, and a runtime provider by the
+ * agent runtime it declares — neither is advertised by the gateway.
  */
 export function isNativeGatewayProvider(provider: GatewayProvider): boolean {
-  return provider === NATIVE_PROVIDER;
+  return provider === NATIVE_PROVIDER || PROVIDER_RUNTIMES.has(provider);
+}
+
+/**
+ * Whether the gateway must refuse to serve this provider's models: its declared
+ * runtime runs them, so no upstream route exists for them here.
+ */
+export function isRuntimeGatewayProvider(provider: GatewayProvider): boolean {
+  return PROVIDER_RUNTIMES.has(provider);
+}
+
+/**
+ * The agent runtime that runs a catalog model: the runtime its provider declares,
+ * otherwise `claude` — including for an id the catalog does not know, which keeps
+ * the Claude path's own handling of unknown and legacy ids.
+ */
+export function catalogModelRuntime(modelId: string): CatalogModelRuntime {
+  const model = findGatewayModel(modelId);
+  return (model && PROVIDER_RUNTIMES.get(model.provider)) ?? "claude";
+}
+
+/** The coordinate a declared runtime takes for one catalog model. */
+export interface RuntimeNativeModel {
+  readonly runtime: CatalogModelRuntime;
+  /** The runtime's own model value (`agy` `configOptions.model`, e.g. `gemini-4-neon`). */
+  readonly model: string;
+  /**
+   * The runtime's own effort value (`agy` `thought_level`). A level outside the model's ladder is moved onto
+   * it; absent when the model has no ladder or no effort was given.
+   */
+  readonly effort?: GatewayReasoningEffort;
+}
+
+/**
+ * The native model and effort a declared runtime is launched with, or `undefined` when the model is not one
+ * a declared runtime runs (the Claude path resolves those itself).
+ */
+export function runtimeNativeModel(modelId: string, effort?: string): RuntimeNativeModel | undefined {
+  const model = findGatewayModel(modelId);
+  const runtime = model && PROVIDER_RUNTIMES.get(model.provider);
+  if (!model || !runtime) return undefined;
+  const ladder = model.effort.supported ? model.effort.levels : [];
+  const requested = GATEWAY_REASONING_EFFORTS.find((level) => level === effort);
+  return {
+    runtime,
+    model: upstreamModelId(model),
+    ...(requested === undefined || ladder.length === 0
+      ? {}
+      : { effort: clampReasoningEffort(requested, ladder) as GatewayReasoningEffort }),
+  };
 }
 
 /** A role the registry's thresholds can recommend a model × effort for. */
@@ -766,6 +840,7 @@ function validateRegistry(value: GatewayModelsRegistry): void {
     if (definition.native) {
       throw new Error(`Only ${NATIVE_PROVIDER} can be a native gateway provider: ${provider}`);
     }
+    const runtime = definition.runtime !== undefined;
     const modelIds = new Set<string>();
     for (const model of definition.models) {
       if (model.modelId.includes("--")) {
@@ -775,6 +850,14 @@ function validateRegistry(value: GatewayModelsRegistry): void {
         throw new Error(`Duplicate gateway model id: ${provider}/${model.modelId}`);
       }
       modelIds.add(model.modelId);
+      // A runtime provider's entry is the runtime's own model value; serving fields belong to the gateway's upstream.
+      if (
+        runtime
+        && (model.providerModelId || model.fastSupported || model.ultrafastSupported || model.fastUpstreamId || model.fast
+          || model.quotaScope || model.wire)
+      ) {
+        throw new Error(`Runtime gateway model declares a serving field: ${provider}/${model.modelId}`);
+      }
       if (model.fastSupported && provider !== "codex" && provider !== "xai") {
         throw new Error(`Gateway fast selection is only supported by Codex and xAI: ${provider}/${model.modelId}`);
       }
