@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 
+import { pluginHooks, snapshotPlugin, type AntigravityPluginInput } from "./antigravity-plugins.js";
 import { inside, staysInside } from "./contained-path.js";
 import { CommodoreStoreError } from "./errors.js";
 import {
@@ -132,6 +134,8 @@ interface Registry {
   readonly marketplaces: readonly RegistryMarketplace[];
   /** 실행 명령이 있는 플러그인을 사람이 신뢰한 버전. 버전이 바뀌면 다시 묻는다. */
   readonly trusted: Readonly<Record<string, string>>;
+  /** 명시적인 ACP 검토로 승인한 설치본·실행 항목의 지문. Claude 버전 신뢰를 승격하지 않는다. */
+  readonly antigravityReviewed?: Readonly<Record<string, string>>;
 }
 
 interface CliResult {
@@ -651,7 +655,12 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const readRegistry = (): Registry => {
     const raw = readJson(registryFile);
     if (isRecord(raw) && raw.version === 1 && Array.isArray(raw.marketplaces)) {
-      return { version: 1, marketplaces: raw.marketplaces.filter((row): row is RegistryMarketplace => isRecord(row) && typeof row.name === "string" && segment.test(row.name)), trusted: isRecord(raw.trusted) ? raw.trusted as Record<string, string> : {} };
+      return {
+        version: 1, marketplaces: raw.marketplaces.filter((row): row is RegistryMarketplace => isRecord(row) && typeof row.name === "string" && segment.test(row.name)),
+        trusted: isRecord(raw.trusted) ? raw.trusted as Record<string, string> : {},
+        ...(isRecord(raw.antigravityReviewed) ? { antigravityReviewed: Object.fromEntries(Object.entries(raw.antigravityReviewed)
+          .filter((entry): entry is [string, string] => typeof entry[1] === "string" && /^[a-f0-9]{64}$/.test(entry[1]))) } : {}),
+      };
     }
     return { version: 1, marketplaces: [], trusted: {} };
   };
@@ -1446,7 +1455,81 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     });
   };
 
+  type AntigravityReviewOwner = { readonly id: string; readonly reviewerScope: string };
+  const antigravityReviews = new Map<string, AntigravityReviewOwner & { readonly fingerprint: string; readonly expiresAt: number }>();
+  /** 기존 설치 기록에서만 읽는다. 로컬 manifest가 없는 marketplace 합성 설치본은 아직 싣지 않는다. */
+  const antigravityInstall = (id: string) => {
+    if (!pluginIdSchema.safeParse(id).success) return undefined;
+    const install = installed()[id]?.[0];
+    if (!install?.installPath) return undefined;
+    try {
+      const cache = path.join(home, "plugins", "cache");
+      if (fs.realpathSync(cache) !== path.join(fs.realpathSync(options.root), "claude", "plugins", "cache")) return undefined;
+      const snapshot = snapshotPlugin(cache, install.installPath);
+      const load = (name: string): unknown => {
+        const bytes = snapshot.files.get(name)?.bytes;
+        if (bytes) return JSON.parse(bytes.toString("utf8"));
+        return undefined;
+      };
+      const manifest = load(".claude-plugin/plugin.json");
+      if (!isRecord(manifest)) return undefined;
+      const name = typeof manifest.name === "string" && segment.test(manifest.name) ? manifest.name : splitPluginId(id).plugin;
+      const readDeclared = (file: string) => {
+        try {
+          const full = inside(snapshot.path, file);
+          return full ? load(path.relative(snapshot.path, full).split(path.sep).join("/")) : undefined;
+        } catch { return undefined; }
+      };
+      const mcp = pluginMcpServers(snapshot.path, name, manifest, readDeclared);
+      const version = (typeof manifest.version === "string" ? manifest.version : install.version) ?? "unversioned";
+      let hooks: "none" | "review-required" | "uninspectable" = "none";
+      let runs: NonNullable<PluginCatalogEntry["runs"]> = [];
+      try {
+        const parsed = Object.entries(pluginHooks(snapshot)).flatMap(([event, groups]) => groups.flatMap(group => group.hooks.map(hook => [event, hook.command])));
+        const described = describe(id, snapshot.path);
+        runs = described.runs ?? [];
+        const checked = runs.filter(run => run.kind === "hook").map(run => [run.label, run.command]);
+        if (JSON.stringify(parsed.map(row => JSON.stringify(row)).sort()) !== JSON.stringify(checked.map(row => JSON.stringify(row)).sort())) {
+          hooks = "uninspectable";
+        } else if (checked.length) hooks = "review-required";
+      } catch { hooks = "uninspectable"; }
+      const fingerprint = createHash("sha256").update(JSON.stringify([id, install, snapshot.path, snapshot.digest, version, runs])).digest("hex");
+      return { id, name, snapshot, mcp, version, runs, hooks, fingerprint };
+    } catch { return undefined; }
+  };
+
   return {
+    /** 승인 주체는 인증한 호스트가 준다. 기존 Claude 조회나 버전 신뢰는 ACP 검토 ID를 만들지 않는다. */
+    reviewAntigravityPlugin({ id, reviewerScope }: AntigravityReviewOwner) {
+      const found = antigravityInstall(id);
+      if (!reviewerScope || found?.hooks !== "review-required") throw new CommodoreStoreError("invalid_request");
+      const time = now();
+      for (const [key, value] of antigravityReviews) if (value.expiresAt <= time) antigravityReviews.delete(key);
+      if (antigravityReviews.size >= 256) throw new CommodoreStoreError("limit");
+      const reviewId = randomUUID();
+      antigravityReviews.set(reviewId, { id, reviewerScope, fingerprint: found.fingerprint, expiresAt: time + 5 * 60_000 });
+      return { id, reviewId, version: found.version, runs: found.runs };
+    },
+    approveAntigravityPlugin({ id, reviewerScope, reviewId }: AntigravityReviewOwner & { readonly reviewId: string }): void {
+      const proof = antigravityReviews.get(reviewId);
+      if (!proof || proof.id !== id || proof.reviewerScope !== reviewerScope) throw new CommodoreStoreError("invalid_request");
+      antigravityReviews.delete(reviewId);
+      const found = antigravityInstall(id);
+      if (proof.expiresAt <= now() || found?.hooks !== "review-required" || proof.fingerprint !== found.fingerprint || readRegistry().trusted[id] !== found.version) {
+        throw new CommodoreStoreError("trust_required");
+      }
+      update(registry => ({ ...registry, antigravityReviewed: { ...registry.antigravityReviewed, [id]: found.fingerprint } }));
+    },
+    /** 호출자가 고른 실제 id 순서만 사용한다. 설치·ambient 탐색·키 읽기·신뢰 쓰기를 하지 않는다. */
+    antigravityInputs(ids: readonly string[]): readonly AntigravityPluginInput[] {
+      return [...new Set(ids)].map(id => {
+        const found = antigravityInstall(id);
+        if (!found) return { id, unavailable: true };
+        const registry = readRegistry();
+        const trust = found.hooks === "review-required" && registry.trusted[id] === found.version && registry.antigravityReviewed?.[id] === found.fingerprint ? "approved" : found.hooks;
+        return { id, name: found.name, snapshot: found.snapshot, mcp: found.mcp, trust };
+      });
+    },
     /**
      * 목록을 처음 읽을 때 없는 기본 제공 행을 세운다. 켜진 곳만 받는 중으로 두고 배경에서 등록·갱신한다.
      * Console 기동에서 하지 않는 이유: 화면을 열지 않는 Console(테스트·원격 전용 등)까지 네트워크로 저장소를 받게 되기 때문이다.
@@ -1634,7 +1717,7 @@ export function pluginNameOf(dir: string, fallback: string): string {
  * 플러그인의 MCP 선언 — manifest `mcpServers`(객체 또는 json 경로)와 루트 `.mcp.json`. `${CLAUDE_PLUGIN_ROOT}` 를 펼친다.
  * manifest 는 기본이 그 폴더의 plugin.json 이고, marketplace 항목과 합친 것을 넘길 수도 있다.
  */
-function mcpDeclarations(dir: string, manifest: Record<string, unknown> = manifestOf(dir)): Record<string, Record<string, unknown>> {
+function mcpDeclarations(dir: string, manifest: Record<string, unknown> = manifestOf(dir), readDeclared?: (file: string) => unknown): Record<string, Record<string, unknown>> {
   const servers: Record<string, Record<string, unknown>> = {};
   const absorb = (value: unknown) => {
     const table = isRecord(value) && isRecord(value.mcpServers) ? value.mcpServers : value;
@@ -1642,12 +1725,13 @@ function mcpDeclarations(dir: string, manifest: Record<string, unknown> = manife
     for (const [name, config] of Object.entries(table)) if (isRecord(config) && segment.test(name)) servers[name] = config;
   };
   const readInside = (file: string | null) => file && staysInside(dir, file) ? readJson(file) : undefined;
+  const load = readDeclared ?? ((file: string) => readInside(inside(dir, file)));
   const declared = manifest.mcpServers;
   for (const item of Array.isArray(declared) ? declared : [declared]) {
-    if (typeof item === "string") absorb(readInside(inside(dir, item)));
+    if (typeof item === "string") absorb(load(item));
     else absorb(item);
   }
-  absorb(readInside(path.join(dir, ".mcp.json")));
+  absorb(load(".mcp.json"));
   const expand = (text: string) => text.replaceAll("${CLAUDE_PLUGIN_ROOT}", dir);
   const deep = (value: unknown): unknown => typeof value === "string" ? expand(value) : Array.isArray(value) ? value.map(deep) : isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, deep(item)])) : value;
   return Object.fromEntries(Object.entries(servers).map(([name, config]) => [name, deep(config) as Record<string, unknown>]));
@@ -1666,9 +1750,9 @@ export interface PluginMcpServer {
  * `plugin:<plugin.json name>:<서버>`(CLI 2.1.312 판독)다. `${CLAUDE_PLUGIN_ROOT}`를 펼치고, 동적 헤더 명령은
  * `--mcp-config`에서도 플러그인 로딩 때와 같은 루트 환경·작업 폴더로 실행되도록 감싼다. 쓸 수 없는 선언은 뺀다.
  */
-export function pluginMcpServers(dir: string, pluginName: string, manifest?: Record<string, unknown>): PluginMcpServer[] {
+export function pluginMcpServers(dir: string, pluginName: string, manifest?: Record<string, unknown>, readDeclared?: (file: string) => unknown): PluginMcpServer[] {
   const servers: PluginMcpServer[] = [];
-  for (const [server, config] of Object.entries(mcpDeclarations(dir, manifest))) {
+  for (const [server, config] of Object.entries(mcpDeclarations(dir, manifest, readDeclared))) {
     const name = `plugin:${pluginName}:${server}`;
     const converted = externalMcpServerOf(config, (helper) => pluginHeadersHelper(helper, dir));
     if (converted) servers.push({ server, name, config: converted });
