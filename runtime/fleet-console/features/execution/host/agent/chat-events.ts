@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import type { RuntimeEvent, RuntimeTaskStep, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
 import type { ConsoleActionInput } from "../../shared/control.js";
 
 import { isChatCommandLane, type ChatCommandConsoleTarget } from "./chat-command-policy.js";
@@ -863,6 +864,134 @@ export function chatEventsFromSdkMessage(message: {
   return [];
 }
 
+/**
+ * Canonical 런타임 사건 하나를 이벤트 목록으로 옮긴다 — 라이브 대화의 유일한 문이다. 어느 런타임이 돌리든 같은 규칙을 지난다.
+ *
+ * 서브에이전트 프레임(`parentToolCallId`)은 메인 원장에 세우지 않는다(재생이 isSidechain을 버리는 것과 같다). 텍스트 청크는
+ * 표시용 `text-delta`이고, 블록 전체(`complete`)가 원장의 `text`다 — 블록을 내지 않는 런타임의 청크는 호출자가 모아 낸다.
+ * 도구는 입력이 오기 전의 시작(`tool-start`)과 입력이 완성된 스텝(`tool`)을 가른다.
+ */
+export function chatEventsFromRuntimeEvent(event: RuntimeEvent, options: ChatEventMapOptions = {}): readonly AgentChatStreamEvent[] {
+  switch (event.kind) {
+    case "model-request":
+      return [{ kind: "request-start" }];
+    case "text":
+      if (event.parentToolCallId || event.text.length === 0) return [];
+      return [{ kind: event.complete ? "text" : "text-delta", text: capText(event.text) }];
+    case "tool-start": {
+      if (event.call.parentToolCallId) return [];
+      const name = runtimeToolDisplayName(event.call.tool);
+      return event.input === undefined ? [{ kind: "tool-start", id: event.call.id, name }] : [toolCallEvent(event.call.id, name, event.input, options)];
+    }
+    case "tool-update": {
+      if (event.parentToolCallId || event.input === undefined) return [];
+      const name = options.toolNames?.get(event.callId);
+      return name === undefined ? [] : [toolCallEvent(event.callId, name, event.input, options)];
+    }
+    case "tool-end":
+      if (event.parentToolCallId) return [];
+      return [toolResultEvent(event.callId, event.status !== "success", event.output, options)];
+    case "turn-ended": {
+      const result = event.result;
+      const durationMs = result.durationMs !== undefined && Number.isFinite(result.durationMs) ? { durationMs: result.durationMs } : {};
+      if (result.status === "success") {
+        return [{ kind: "turn-end", ok: true, ...durationMs,
+          ...(result.answer !== undefined && result.answer.trim().length > 0 ? { answer: capText(result.answer) } : {}) }];
+      }
+      const failure = result.status === "cancelled" ? { error: "cancelled" } : {
+        error: result.failure.reason ?? result.failure.code,
+        ...(result.failure.details === undefined ? {} : { error_details: result.failure.details }),
+        ...(result.failure.lastMessage === undefined ? {} : { last_assistant_message: result.failure.lastMessage }),
+        ...(result.failure.apiError === undefined ? {} : { api_error: result.failure.apiError }),
+      };
+      return [{ kind: "turn-end", ok: false, failure, ...durationMs }];
+    }
+    case "compaction":
+      if (event.phase === "started") return [{ kind: "command-progress", phase: "compacting" }];
+      if (event.phase === "failed") {
+        return [{ kind: "command-end", ok: false, ...(event.error !== undefined && event.error.trim().length > 0 ? { summary: capText(event.error) } : {}) }];
+      }
+      if (event.beforeTokens === undefined) return [];
+      return [{ kind: "command-end", ok: true, compact: {
+        before: event.beforeTokens,
+        ...(event.afterTokens === undefined ? {} : { after: event.afterTokens }),
+        ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
+        ...(event.trigger === undefined ? {} : { trigger: event.trigger }),
+      } }];
+    case "context-cleared":
+      return [{ kind: "reset", at: Date.now() }];
+    case "task":
+      return jobEventsFromRuntimeTask(event, options);
+    case "tasks":
+      return [{ kind: "jobs", ids: event.tasks.map((task) => task.taskId) }];
+    default:
+      return [];
+  }
+}
+
+/** Fleet가 도구를 부르는 이름 — MCP 도구는 `mcp__<서버>__<도구>`다. 원장·세션 간 메시지 규칙이 이 이름 위에 있다. */
+export function runtimeToolDisplayName(tool: RuntimeTool): string {
+  return tool.source === "mcp" ? `mcp__${tool.server}__${tool.name}` : tool.name;
+}
+
+/** 단계 트리를 접는 규칙(`foldWorkflowProgress`)이 읽는 행 모양으로 옮긴다. */
+function workflowRows(steps: readonly RuntimeTaskStep[] | undefined): unknown {
+  return steps?.map((step) => step.type === "phase" ? { type: "workflow_phase", title: step.title } : {
+    type: "workflow_agent", phaseTitle: step.phase, label: step.label, state: step.state, tokens: step.tokens,
+    toolCalls: step.toolCalls, durationMs: step.durationMs, resultPreview: step.result, index: step.index, agentId: step.agentId,
+  });
+}
+
+/** 런타임 작업 사건의 워크플로 칸 — 단계 트리와 같은 순서의 CLI index 키와 자식 세션 좌표. */
+export function chatWorkflowAgentSlotsOf(steps: readonly RuntimeTaskStep[] | undefined, options: ChatEventMapOptions = {}): readonly ChatWorkflowAgentSlot[] {
+  return chatWorkflowAgentSlots(workflowRows(steps), options);
+}
+
+function jobEventsFromRuntimeTask(event: Extract<RuntimeEvent, { kind: "task" }>, caller: ChatEventMapOptions): readonly AgentChatStreamEvent[] {
+  const id = event.taskId;
+  if (id.length === 0) return [];
+  const options = jobSurfaceOptions(caller);
+  const usage = {
+    ...(event.usage?.tokens === undefined ? {} : { tokens: event.usage.tokens }),
+    ...(event.usage?.toolCalls === undefined ? {} : { tools: event.usage.toolCalls }),
+    ...(event.usage?.durationMs === undefined ? {} : { durationMs: event.usage.durationMs }),
+  };
+  if (event.phase === "started") {
+    const who = event.agent ?? event.workflow;
+    const toolUseId = event.parentToolCallId;
+    const description = (toolUseId === undefined ? undefined : options.toolTitles?.get(toolUseId)) ?? event.description;
+    return [{
+      kind: "job",
+      id,
+      jobKind: event.taskKind ?? "other",
+      title: description === undefined ? id : safeJobText(description, options, MAX_JOB_TITLE_CHARS),
+      ...(toolUseId !== undefined ? { toolUseId } : {}),
+      ...(who !== undefined ? { who: safeJobText(who, options, MAX_JOB_TITLE_CHARS) } : {}),
+      at: Date.now(),
+    }];
+  }
+  if (event.phase === "updated") {
+    const stages = foldWorkflowProgress(workflowRows(event.steps), options).stages;
+    return [{
+      kind: "job-progress",
+      id,
+      ...(event.description !== undefined ? { note: safeJobText(event.description, options, MAX_JOB_TITLE_CHARS) } : {}),
+      ...usage,
+      ...(event.lastTool !== undefined ? { lastTool: safeJobText(event.lastTool, options, MAX_JOB_AGENT_LABEL_CHARS) } : {}),
+      ...(stages.length > 0 ? { stages } : {}),
+    }];
+  }
+  // 아는 세 결말만 옮긴다. 모르는 결말이면 결말을 주장하지 않는다.
+  const status: AgentChatJobStatus | undefined = event.outcome === "success" ? "completed" : event.outcome === "failed" ? "failed" : event.outcome === "cancelled" ? "stopped" : undefined;
+  return [{
+    kind: "job-end",
+    id,
+    ...(status !== undefined ? { status } : {}),
+    ...(event.summary !== undefined ? { summary: safeJobBody(event.summary, options, MAX_JOB_SUMMARY_CHARS) } : {}),
+    ...usage,
+  }];
+}
+
 // ── 백그라운드 잡 매핑 ────────────────────────────────────────────────────────
 
 const MAX_JOB_TITLE_CHARS = 120;
@@ -1391,17 +1520,7 @@ function eventsFromAssistantContent(content: unknown, options: ChatEventMapOptio
       continue;
     }
     if (block.type === "tool_use" && typeof block.name === "string" && block.name.length > 0) {
-      const change = changeFromToolInput(block.name, block.input, options);
-      const toolDetail = toolInputDetail(block.name, block.input, options);
-      events.push({
-        kind: "tool",
-        name: block.name,
-        detail: summarizeToolInput(block.input, options, block.name),
-        ...(toolDetail ? { toolDetail } : {}),
-        ...(typeof block.id === "string" && block.id.length > 0 ? { id: block.id } : {}),
-        ...(pathIsOutsideCwd(block.input, options.cwd) ? { outside: true } : {}),
-        ...(change ? { change } : {}),
-      });
+      events.push(toolCallEvent(typeof block.id === "string" ? block.id : undefined, block.name, block.input, options));
     }
     // thinking·redacted_thinking은 의도적으로 버린다.
   }
@@ -1415,25 +1534,45 @@ function toolResultsFrom(content: unknown, options: ChatEventMapOptions): readon
   for (const block of content as readonly TranscriptContentBlock[]) {
     if (!block || typeof block !== "object" || block.type !== "tool_result") continue;
     if (typeof block.tool_use_id !== "string" || block.tool_use_id.length === 0) continue;
-    const tool = options.toolNames?.get(block.tool_use_id);
-    const refusal = tool === "SendMessage" && block.is_error !== true ? sessionMessageRefusal(block.content) : null;
-    const ok = block.is_error !== true && refusal === null;
-    // 성공한 전달의 영수증(JSON)은 보낸 본문을 되풀이할 뿐이라 요약도 상세도 싣지 않는다.
-    // 본문으로 말한 거절은 영수증 대신 그 사유 한 줄을 싣는다.
-    const delivered = ok && tool === "SendMessage";
-    const quiet = delivered || (ok && tool !== undefined && (CONTENT_RESULT_TOOLS.has(tool) || WRITE_TOOLS.has(tool)));
-    const toolDetail = delivered ? null
-      : refusal !== null ? (refusal ? { sections: [detailExcerpt(refusal, 1, TOOL_DETAIL_SIDE_BYTES, false, options)] } : null)
-        : toolResultDetail(tool, block.content, options);
-    events.push({
-      kind: "tool-result",
-      id: block.tool_use_id,
-      ok,
-      summary: quiet ? "" : summarizeToolResult(refusal ?? block.content, options),
-      ...(toolDetail ? { toolDetail } : {}),
-    });
+    events.push(toolResultEvent(block.tool_use_id, block.is_error === true, block.content, options));
   }
   return events;
+}
+
+/** 도구 호출 하나의 결말. 원천(전사록·런타임 사건)과 무관하게 같은 요약·상세 규칙을 지난다. */
+function toolResultEvent(id: string, isError: boolean, content: unknown, options: ChatEventMapOptions): AgentChatStreamEvent {
+  const tool = options.toolNames?.get(id);
+  const refusal = tool === "SendMessage" && !isError ? sessionMessageRefusal(content) : null;
+  const ok = !isError && refusal === null;
+  // 성공한 전달의 영수증(JSON)은 보낸 본문을 되풀이할 뿐이라 요약도 상세도 싣지 않는다.
+  // 본문으로 말한 거절은 영수증 대신 그 사유 한 줄을 싣는다.
+  const delivered = ok && tool === "SendMessage";
+  const quiet = delivered || (ok && tool !== undefined && (CONTENT_RESULT_TOOLS.has(tool) || WRITE_TOOLS.has(tool)));
+  const toolDetail = delivered ? null
+    : refusal !== null ? (refusal ? { sections: [detailExcerpt(refusal, 1, TOOL_DETAIL_SIDE_BYTES, false, options)] } : null)
+      : toolResultDetail(tool, content, options);
+  return {
+    kind: "tool-result",
+    id,
+    ok,
+    summary: quiet ? "" : summarizeToolResult(refusal ?? content, options),
+    ...(toolDetail ? { toolDetail } : {}),
+  };
+}
+
+/** 도구 호출 하나의 스텝. 입력이 완성된 호출만 선다. */
+function toolCallEvent(id: string | undefined, name: string, input: unknown, options: ChatEventMapOptions): AgentChatStreamEvent {
+  const change = changeFromToolInput(name, input, options);
+  const toolDetail = toolInputDetail(name, input, options);
+  return {
+    kind: "tool",
+    name,
+    detail: summarizeToolInput(input, options, name),
+    ...(toolDetail ? { toolDetail } : {}),
+    ...(id !== undefined && id.length > 0 ? { id } : {}),
+    ...(pathIsOutsideCwd(input, options.cwd) ? { outside: true } : {}),
+    ...(change ? { change } : {}),
+  };
 }
 
 function readUserText(content: unknown): string | null {
