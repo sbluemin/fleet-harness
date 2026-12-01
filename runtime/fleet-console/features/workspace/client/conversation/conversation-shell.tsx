@@ -21,7 +21,6 @@ import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../../../../core/cl
 export { ConversationSideBarBottom } from "./conversation-dock.js";
 import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from "../../../../core/client/src/chrome/rail/right-rail.js";
 import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
-import { ApprovalCapsule } from "../../../execution/client/approval/panel.js";
 import { closeRailPanel, dismissRailPanel, getRailStoreSnapshot, openRailPanel, presentRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
 import { conversationRailTab, mayAutoOpenConversationRail, useConversationRailMemory } from "./conversation-rail-memory.js";
 import { mountConversationObjectiveTabsHost, registerConversationObjectiveTab, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
@@ -1024,7 +1023,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
       for (const item of items) item.removeAttribute("data-overflow");
       row.removeAttribute("data-clip");
       row.removeAttribute("data-left-relax");
-      // 컨텍스트 단추 — 도구가 다 걷힌 뒤에도 모자랄 때 「⋯」 메뉴로 들어간다(승인 종은 끝까지 남는다).
+      // 컨텍스트 단추 — 도구가 다 걷힌 뒤에도 모자랄 때 「⋯」 메뉴로 들어간다.
       const contextSlot = tools.querySelector<HTMLElement>(".conversation-pill-tools-trail > .conversation-rail-slot");
       contextSlot?.removeAttribute("data-overflow");
       const contextToggle = contextSlot?.querySelector<HTMLButtonElement>(".context-rail-toggle") ?? null;
@@ -1093,7 +1092,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
         // 말줄임한 이름이 읽을 수 없을 만큼 좁아질 때만 표식(아바타)으로 접는다. 표식이 없으면 유일한 단서인 이름은 남긴다.
         if (pill !== null && title !== null && title.getBoundingClientRect().width + 0.01 < Math.min(TITLE_COMPACT_MIN, titleNatural)
           && pill.querySelector(".conversation-pill-details > .conversation-pill-mark, .conversation-pill-details > .conversation-pill-surface-mark") !== null) pill.dataset.compact = "true";
-        // 극단(예약 폭이 큰 좁은 줄) — 아바타만 남고도 들어가지 않으면 「⋯」(걷은 도구·컨텍스트의 메뉴)까지 접고 종만 남긴다. 그래도 안 되면 칩 묶음을
+        // 극단(예약 폭이 큰 좁은 줄) — 아바타만 남고도 들어가지 않으면 「⋯」(걷은 도구·컨텍스트의 메뉴)까지 접는다. 그래도 안 되면 칩 묶음을
         // 지구본·주소줄 몫 앞에서 자른다(겹침보다 잘림이 낫다).
         if (!fits(row, pill, title, true)) {
           tools.dataset.more = "hidden";
@@ -1173,7 +1172,6 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
         ) : null}
       </span>
       {trail !== null && trail !== false ? <span className="conversation-pill-tools-trail">{trail}</span> : null}
-      <ApprovalCapsule />
       {tail !== null && tail !== false ? tail : null}
       <ToolbarTipLayer rootRef={toolsRef} />
     </span>
