@@ -28,6 +28,11 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./canonical": {
+      "types": "./dist/canonical/index.d.ts",
+      "import": "./dist/canonical/index.js",
+      "require": "./dist/canonical/index.cjs"
+    },
     "./claude": {
       "types": "./dist/claude/index.d.ts",
       "import": "./dist/claude/index.js",

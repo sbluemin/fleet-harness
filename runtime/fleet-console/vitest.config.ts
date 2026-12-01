@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
+      "@fleet-console/agent-runtime/canonical": path.join(workspaceRoot, "runtime/fleet-console/foundation/agent-runtime/src/canonical"),
       "@fleet-console/agent-runtime/claude": path.join(workspaceRoot, "runtime/fleet-console/foundation/agent-runtime/src/claude"),
       "@fleet-console/agent-runtime": path.join(workspaceRoot, "runtime/fleet-console/foundation/agent-runtime/src"),
       "@fleet-console/ai-gateway/model-family": path.join(workspaceRoot, "runtime/fleet-console/features/ai-gateway/runtime/src/model-family.ts"),

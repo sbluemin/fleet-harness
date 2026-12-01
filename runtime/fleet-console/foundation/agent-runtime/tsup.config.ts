@@ -6,6 +6,7 @@ export default defineConfig({
     "fleet/index": "src/fleet/index.ts",
     "tools/index": "src/tools/index.ts",
     "mcp/index": "src/mcp/index.ts",
+    "canonical/index": "src/canonical/index.ts",
     "claude/index": "src/claude/index.ts",
   },
   format: ["esm", "cjs"],

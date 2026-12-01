@@ -6,7 +6,7 @@ Owns tool vocabulary, MCP serving, Claude SDK execution mechanics, and shared Fl
 
 - `src/tools/`, `src/mcp/`, and `src/claude/` are substrate. They must not import `src/fleet/`; Fleet identities, prompts, and tool allowlists belong to that policy layer or an injected caller port.
 - `src/fleet/` owns shared launch specifications and policy, not UI, process spawning, host state, or Gateway catalogs. Model discovery is an injected value; Fleet renders no per-model delegation identity.
-- Foundation imports neither feature, core, CLI, nor plugin implementations or contracts. Public entrypoints are `/tools`, `/mcp`, `/claude`, and `/fleet`; do not import another module's source paths.
+- Foundation imports neither feature, core, CLI, nor plugin implementations or contracts. Public entrypoints are `/tools`, `/mcp`, `/canonical`, `/claude`, and `/fleet`; do not import another module's source paths. `/canonical` is the host-only execution contract and must not depend on provider SDK types or Fleet role policy.
 - Each MCP session owns its bearer token, scope, and pending calls. Disposal must not close an injected shared HTTP listener, affect another session, or retain child processes.
 - Whoever hands a child internal MCP sessions and external servers must call `assertInternalMcpTokensNotShared` before spawning. Internal tokens must never reach an external server.
 - `McpServerConfig.toolTimeoutSeconds` is seconds; providers convert units at their boundary.
