@@ -23,6 +23,7 @@ export function readAgentSession(payload: Record<string, unknown> | null | undef
     ...(typeof candidate.disableAutoMemory === "boolean" ? { disableAutoMemory: candidate.disableAutoMemory } : {}),
     ...(readModelSpeed(candidate.modelSpeed) ? { modelSpeed: readModelSpeed(candidate.modelSpeed)! } : {}),
     ...(readString(candidate.id) ? { id: readString(candidate.id)! } : {}),
+    ...(candidate.runtime === "antigravity" ? { runtime: "antigravity" as const } : {}),
     ...(readString(candidate.transcriptPath) ? { transcriptPath: readString(candidate.transcriptPath)! } : {}),
     ...(readString(candidate.source) ? { source: readString(candidate.source)! } : {}),
     ...(readString(candidate.capturedAt) ? { capturedAt: readString(candidate.capturedAt)! } : {}),
@@ -69,7 +70,7 @@ export function readCapturedProviderSession(value: unknown): CapturedProviderSes
 
 export function mergeCapturedAgentSession(
   payload: Record<string, unknown> | null | undefined,
-  captured: Pick<CapturedAgentSession, "id" | "capturedAt" | "transcriptPath" | "source">,
+  captured: Pick<CapturedAgentSession, "id" | "capturedAt" | "transcriptPath" | "source" | "runtime">,
 ): CapturedAgentSession {
   const existing = readAgentSession(payload);
   return {
@@ -80,6 +81,7 @@ export function mergeCapturedAgentSession(
     ...(existing?.disableAutoMemory !== undefined ? { disableAutoMemory: existing.disableAutoMemory } : {}),
     ...(existing?.modelSpeed ? { modelSpeed: existing.modelSpeed } : {}),
     id: captured.id,
+    ...(captured.runtime ? { runtime: captured.runtime } : {}),
     ...(captured.transcriptPath ? { transcriptPath: captured.transcriptPath } : {}),
     ...(captured.source ? { source: captured.source } : {}),
     capturedAt: captured.capturedAt,
