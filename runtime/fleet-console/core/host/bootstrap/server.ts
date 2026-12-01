@@ -3065,7 +3065,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         ...objectiveAntigravity,
         compose(input) {
           if (!commodore) throw new Error("commodore_unavailable");
-          return commodore.composeObjectiveAntigravity(input);
+          return commodore.composeObjectiveAntigravity(input, objectiveAntigravity.staging);
         },
       });
       readSidebarSteps = () => new Map(execution.listSessions().map((session) => [session.sessionId, session.step ?? null]));

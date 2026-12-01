@@ -6,7 +6,7 @@ import { COMMODORE_SIDEBAR_CHANNEL } from "../shared/contracts/sidebar-layout.js
 import os from "node:os";
 import { openClaudeMcpControl } from "@fleet-console/agent-runtime/claude";
 import { createCommodorePluginAuth } from "./plugin-auth.js";
-import { composeObjectiveAntigravityRuntime } from "./objective-antigravity-extensions.js";
+import { composeObjectiveAntigravityRuntime, type ObjectiveAntigravityExtensionsOptions } from "./objective-antigravity-extensions.js";
 import type { ComposeObjectiveRuntime } from "../../execution/host/agent/routes.js";
 import { stripConsoleInternalEnv } from "../../execution/host/terminal/launch-env.js";
 import type { FolderGrantStore } from "../../workspace/host/theaters/theater-domain.js";
@@ -447,9 +447,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     pluginDirs: (commodoreId: string): readonly string[] => plugins.resolve(objectiveIds(commodoreId)).map((plugin) => plugin.path),
     /** 그 플러그인 MCP 선언의 `${VAR}` 키 — 목표 세션에 실리는 id만. 같은 세션의 자식 환경에 얹는다. */
     pluginEnv: (commodoreId: string): Readonly<Record<string, string>> => plugins.pluginEnv(objectiveIds(commodoreId)),
-    composeObjectiveAntigravity: (input: Parameters<ComposeObjectiveRuntime>[0]): ReturnType<ComposeObjectiveRuntime> => {
+    composeObjectiveAntigravity: (input: Parameters<ComposeObjectiveRuntime>[0],
+      staging: Required<Pick<ObjectiveAntigravityExtensionsOptions, "stagingParent" | "admitRoots">>): ReturnType<ComposeObjectiveRuntime> => {
       const home = process.env.HOME;
-      const stagingParent = path.join(deps.paths.consoleDataDir, "objective-antigravity-extensions");
+      const { stagingParent, admitRoots } = staging;
       try { fs.mkdirSync(stagingParent, { mode: 0o700 }); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       return composeObjectiveAntigravityRuntime({
@@ -462,7 +463,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
             globalExcluded: plugins.listGlobalExcluded(), ownExcluded: state.objectiveExcluded,
           } : undefined;
         },
-        plugins, stagingParent,
+        plugins, stagingParent, admitRoots,
         ...(home && path.isAbsolute(home) ? { homeSkillsDirectory: path.join(home, ".gemini", "config", "skills") } : {}),
       });
     },

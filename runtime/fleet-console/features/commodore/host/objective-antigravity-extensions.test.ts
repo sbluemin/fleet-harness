@@ -1,9 +1,15 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createAntigravityRuntime } from "@fleet-console/agent-runtime/antigravity";
 import type { RuntimeEvent, RuntimeMcpLease, RuntimeOpenRequest, RuntimePort, RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { afterEach, expect, it, vi } from "vitest";
+import { createObjectiveAntigravityStaging } from "../../../core/host/bootstrap/objective-antigravity.js";
 import { composeObjectiveAntigravityRuntime, type ObjectiveAntigravityExtensionsOptions } from "./objective-antigravity-extensions.js";
+import { createCommodoreOwnership } from "./ownership.js";
 import { createCommodorePlugins } from "./plugins.js";
 
 const origin = "http://127.0.0.1:42110";
@@ -94,8 +100,65 @@ function fixture() {
     origin: { mode: "new" }, model: { runtime: "antigravity", id: "gemini" }, cwd: scope.cwd,
     policy: { settings: "isolated" }, additionalRoots: [path.join(stagingParent, "existing")],
   };
-  return { scope, deps, stage, home, plugins, request, events, select: (next: typeof selection) => { selection = next; } };
+  return { scope, deps, stage, home, consoleDataDir: stagingParent, plugins, request, events, select: (next: typeof selection) => { selection = next; } };
 }
+
+it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["plugin", "home", "both"] as const)("starts the real ACP adapter with %s staging inside the Console data root", async (kind) => {
+  const f = fixture();
+  const stagingParent = path.join(f.consoleDataDir, "objective-antigravity-extensions");
+  fs.mkdirSync(stagingParent, { mode: 0o700 });
+  const staging = createObjectiveAntigravityStaging(stagingParent);
+  const authorize = vi.fn(staging.admitRoots);
+  const ownership = createCommodoreOwnership({ consoleDataDir: f.consoleDataDir, workspaceHash: () => "theater" });
+  const commodoreId = ownership.create();
+  const { cwd } = ownership.creation(commodoreId);
+  const executable = path.join(f.consoleDataDir, "agy");
+  const log = path.join(f.consoleDataDir, "wire.jsonl");
+  const script = fileURLToPath(new URL("../../../foundation/agent-runtime/tests/fixtures/fake-agy.mjs", import.meta.url));
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  fs.writeFileSync(executable, `#!/bin/sh\nexport FAKE_AGY_WIRE_LOG=${quote(log)}\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`, { mode: 0o700 });
+  const digest = () => createHash("sha256").update(fs.readFileSync(executable)).digest("hex");
+  const pinned = digest();
+  const spawnOwned = vi.fn<Parameters<typeof createAntigravityRuntime>[0]["processes"]["spawnOwned"]>((request) => {
+    expect(request.command).toBe(executable);
+    const child = spawn(executable, [...request.args], { cwd: request.cwd, env: { ...request.env }, stdio: "pipe", detached: true });
+    return Object.assign(child, { killGroup(signal: NodeJS.Signals = "SIGTERM") {
+      return child.pid && child.exitCode === null && child.signalCode === null ? process.kill(-child.pid, signal) : false;
+    } });
+  });
+  const runtime = createAntigravityRuntime({ processes: { spawnOwned }, executablePath: executable,
+    installedVersion: (file) => file === executable && digest() === pinned ? "1.5.20" : undefined,
+    consoleDataDir: f.consoleDataDir, env: { HOME: path.join(f.consoleDataDir, "synthetic-home") }, profile: "objective-project",
+    isManagedWorkspace: ownership.isManagedObjectiveDirectory, isStagedRoot: staging.isStagedRoot,
+  });
+  if (kind === "home") f.select({ global: [], own: [], globalExcluded: [], ownExcluded: [] });
+  const additionalRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-external-workspace-")));
+  temp.push(additionalRoot);
+  const scope = { ...f.scope, commodoreId, cwd };
+  const { port, mcp } = composeObjectiveAntigravityRuntime({ ...f.deps, scope, stagingParent, runtime, admitRoots: authorize,
+    ...(kind === "plugin" ? { homeSkillsDirectory: undefined } : {}),
+  });
+  const request = { ...f.request, cwd, model: { runtime: "antigravity", id: "fake-carbon" }, mcp, additionalRoots: [additionalRoot] } as const;
+  const session = await port.open(request);
+  try {
+    expect(spawnOwned).toHaveBeenCalledTimes(1);
+    const frames = fs.readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const [external, ...staged]: string[] = frames.find(frame => frame.method === "session/new").params.additionalDirectories;
+    expect(external).toBe(additionalRoot);
+    expect(staged).toHaveLength(kind === "both" ? 2 : 1);
+    expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), staged);
+    for (const signal of [undefined, new AbortController().signal, authorize.mock.calls[0]![0]]) {
+      // The directories still exist, but the grant was tied to the completed opening.
+      await expect(runtime.open({ ...request, signal, additionalRoots: staged })).rejects.toMatchObject({ code: "policy-unavailable" });
+    }
+    expect(spawnOwned).toHaveBeenCalledTimes(1);
+    const [first, second] = staged;
+    expect(staged.every(root => root.startsWith(`${stagingParent}${path.sep}`))).toBe(true);
+    if (kind !== "home") expect(fs.existsSync(path.join(first!, ".agents/plugins/alpha/skills/tip/SKILL.md"))).toBe(true);
+    if (kind !== "plugin") expect(fs.readdirSync(path.join((second ?? first)!, ".agents/skills/kept"))).toEqual(["SKILL.md"]);
+  } finally { await session.close(); }
+  expect(fs.readdirSync(stagingParent)).toEqual([]);
+});
 
 it("uses the Claude Objective selection and official home Markdown in scoped roots, then removes them after connection loss", async () => {
   const f = fixture();

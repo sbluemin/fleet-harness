@@ -40,6 +40,8 @@ export interface ObjectiveAntigravityExtensionsOptions {
   readonly readSelection: () => Selection | undefined;
   readonly plugins: Pick<CommodorePlugins, "antigravityInputs">;
   readonly stagingParent: string;
+  /** Authorize only newly staged roots, for the duration of this runtime open. */
+  readonly admitRoots?: (signal: AbortSignal, roots: readonly string[]) => () => void;
   /** Explicit official path only; omitted does not consult HOME or any user settings. */
   readonly homeSkillsDirectory?: string;
   readonly fleetSkillNames?: readonly string[];
@@ -271,8 +273,11 @@ export function composeObjectiveAntigravityRuntime(options: ObjectiveAntigravity
             fleetSkillNames: [...ownNames, ...await namesOfStagedSkills(plugin.additionalRoot)], signal: stagingSignal,
           }, stagingParent);
           stagingSignal.throwIfAborted();
-          const roots = [...request.additionalRoots ?? [], ...[plugin.additionalRoot, home?.additionalDirectory].filter((root): root is string => Boolean(root))];
-          session = await runtime.open({ ...request, additionalRoots: [...new Set(roots)], mcp: { bind: connection.bind }, signal: stagingSignal });
+          const staged = [plugin.additionalRoot, home?.additionalDirectory].filter((root): root is string => Boolean(root));
+          const additionalRoots = [...new Set([...request.additionalRoots ?? [], ...staged])];
+          const revoke = staged.length ? options.admitRoots?.(stagingSignal, staged) : undefined;
+          try { session = await runtime.open({ ...request, additionalRoots, mcp: { bind: connection.bind }, signal: stagingSignal }); }
+          finally { revoke?.(); }
           if (!bound || !tools || credentialCleanup || session.id.runtime !== "antigravity") throw unavailable();
           stagingSignal.throwIfAborted();
           return wrapSession(session, close);

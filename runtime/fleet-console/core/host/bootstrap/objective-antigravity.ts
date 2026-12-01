@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, lstatSync, type BigIntStats } from "node:fs";
+import { constants, lstatSync, realpathSync, type BigIntStats } from "node:fs";
 import { access, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { createAntigravityRuntime } from "@fleet-console/agent-runtime/antigravity";
@@ -46,6 +46,41 @@ async function attest(executable: string, signal: AbortSignal): Promise<string> 
   } finally { await handle.close(); }
 }
 
+/** Keep the staging exception bound to the exact connection and the directories it just produced. */
+export function createObjectiveAntigravityStaging(stagingParent: string) {
+  const openings = new WeakMap<AbortSignal, ReadonlyMap<string, string>>();
+  const privateDirectory = (directory: string): string | undefined => {
+    const info = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
+    const uid = process.getuid?.();
+    return info?.isDirectory() && (info.mode & 0o077n) === 0n && uid !== undefined && info.uid === BigInt(uid)
+      ? `${info.dev}:${info.ino}` : undefined;
+  };
+  return {
+    stagingParent,
+    admitRoots(signal: AbortSignal, roots: readonly string[]): () => void {
+      signal.throwIfAborted();
+      if (openings.has(signal) || !privateDirectory(stagingParent)) {
+        throw new RuntimeError("policy-unavailable", "Cannot admit staged Antigravity extensions for this opening.");
+      }
+      const parent = realpathSync(stagingParent);
+      const grants = new Map<string, string>();
+      for (const root of roots) {
+        const rel = path.relative(parent, root);
+        const identity = rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+          && realpathSync(root) === root && privateDirectory(root);
+        if (!identity) throw new RuntimeError("policy-unavailable", "Cannot admit this staged Antigravity extension root.");
+        grants.set(root, identity);
+      }
+      openings.set(signal, grants);
+      return () => { if (openings.get(signal) === grants) openings.delete(signal); };
+    },
+    isStagedRoot(root: string, signal: AbortSignal): boolean {
+      const identity = !signal.aborted && openings.get(signal)?.get(root);
+      return !!identity && privateDirectory(root) === identity;
+    },
+  };
+}
+
 /** Objective-only host port. Startup and roster reads never hash, launch, or discover a CLI. */
 export function createObjectiveAntigravityHost(input: {
   readonly processes: OwnedProcessPort;
@@ -60,8 +95,10 @@ export function createObjectiveAntigravityHost(input: {
   let flight: Promise<unknown> | undefined;
   let closed = false;
   const lifetime = new AbortController();
+  const staging = createObjectiveAntigravityStaging(path.join(input.consoleDataDir, "objective-antigravity-extensions"));
   const runtime = createAntigravityRuntime({
     ...input, env, ...(executablePath === undefined ? {} : { executablePath }), profile: "objective-project",
+    isStagedRoot: (root, signal) => !closed && staging.isStagedRoot(root, signal),
     installedVersion(resolved) {
       if (closed || verified?.path !== resolved) return undefined;
       try { return identity(lstatSync(resolved, { bigint: true })) === verified.identity ? RELEASE.version : undefined; }
@@ -70,6 +107,7 @@ export function createObjectiveAntigravityHost(input: {
   });
   return {
     runtime,
+    staging,
     readModels: runtime.readConfirmedModels,
     async discoverModels(signal: AbortSignal) {
       if (closed) throw notVerified();
