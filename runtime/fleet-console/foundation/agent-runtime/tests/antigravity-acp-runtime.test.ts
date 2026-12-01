@@ -25,6 +25,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
   let captured: RuntimeEvent[];
   let cancelled: number;
   let released: number;
+  let badEffort: boolean;
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(path.join(tmpdir(), "fleet-fake-runtime-")));
@@ -39,6 +40,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
     captured = [];
     cancelled = 0;
     released = 0;
+    badEffort = false;
     session = undefined;
   });
   afterEach(async () => {
@@ -50,7 +52,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
       processes: { spawnOwned(request) {
         spawned.push(request);
         expect(request.command).toBe(executable); // no real agy can start from this suite
-        const child = spawn(executable, [...request.args], { cwd: request.cwd, env: { ...request.env }, stdio: "pipe", detached: true });
+        const child = spawn(executable, [...request.args], { cwd: request.cwd, env: { ...request.env, ...(badEffort && { FAKE_AGY_BAD_EFFORT: "1" }) }, stdio: "pipe", detached: true });
         return Object.assign(child, { killGroup(signal: NodeJS.Signals = "SIGTERM") {
           return child.pid && child.exitCode === null && child.signalCode === null ? process.kill(-child.pid, signal) : false;
         } });
@@ -195,7 +197,16 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
     rmSync(log);
 
     const models = await port.discoverModels();
-    expect(models.map(entry => entry.model.id)).toEqual(["fake-carbon", "fake-neon"]);
+    expect(models.map(({ model, efforts, defaultEffort }) => [model.id, efforts, defaultEffort])).toEqual([
+      ["fake-carbon", [{ id: "low", label: "low" }, { id: "high", label: "high" }], "high"],
+      ["fake-neon", [{ id: "low", label: "low" }, { id: "high", label: "high" }, { id: "xhigh", label: "Extra high" }], "xhigh"],
+    ]);
+    const snapshot = JSON.parse(JSON.stringify(port.captureModelSnapshot()));
+    const restored = runtime();
+    expect(restored.restoreModelSnapshot({ ...snapshot, models: snapshot.models.map(({ model, label }: { model: unknown; label: string }) => ({ model, label })) })).toBe(false);
+    expect(restored.restoreModelSnapshot({ ...snapshot, models: [{ ...snapshot.models[0], defaultEffort: "unconfirmed" }] })).toBe(false);
+    expect(restored.restoreModelSnapshot(snapshot)).toBe(true);
+    expect(restored.readConfirmedModels()).toEqual(models);
     expect(port.readConfirmedModels()).toBe(models);
     expect(await port.listModels()).toBe(models);
     expect(spawned).toHaveLength(2);
@@ -203,7 +214,8 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
     expect(successful.cwd).toContain("agy-discovery-");
     expect(successful.args).toEqual(["acp", "--gemini-dir", path.join(path.dirname(successful.cwd!), "antigravity-gemini")]);
     expect(successful.env).toEqual({ HOME: home, PATH: "/usr/bin:/bin" });
-    expect(frames().filter(frame => frame.method).map(frame => frame.method)).toEqual(["initialize", "session/new", "session/close"]);
+    expect(frames().filter(frame => frame.method).map(frame => frame.method)).toEqual(["initialize", "session/new", "session/set_config_option", "session/close"]);
+    expect(frames().find(frame => frame.method === "session/set_config_option").params).toMatchObject({ configId: "model", value: "fake-neon" });
     expect(frames().find(frame => frame.method === "session/new").params).toEqual({ cwd: successful.cwd, mcpServers: [] });
     expect(frames()).toContainEqual({ fakeWorkspaceMcp: [false], fakeFleetMcp: false });
     expect(readdirSync(slot)).toEqual([]);
@@ -216,6 +228,15 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
     await expect(port.discoverModels()).rejects.toMatchObject({ code: "unsupported" });
     await expect(port.open(request())).rejects.toMatchObject({ code: "unsupported" });
     expect(spawned).toHaveLength(2);
+  });
+
+  it("does not publish a partial roster if model selection returns an invalid effort default", async () => {
+    const port = runtime();
+    badEffort = true;
+    await expect(port.discoverModels()).rejects.toMatchObject({ code: "unsupported" });
+    expect(port.readConfirmedModels()).toBeUndefined();
+    expect(port.captureModelSnapshot()).toBeUndefined();
+    expect(readdirSync(slot)).toEqual([]);
   });
 
   it("settles one turn for an early end_turn handoff and requests compaction once without inventing completion", async () => {

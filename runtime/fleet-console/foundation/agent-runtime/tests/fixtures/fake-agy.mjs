@@ -21,7 +21,7 @@ let pending;
 let permission;
 let model = "fake-carbon";
 let effort = "high";
-const select = (id, currentValue, values) => ({ id, type: "select", currentValue, options: values.map(value => ({ value, name: value })) });
+const select = (id, currentValue, values) => ({ id, type: "select", currentValue, options: values.map(value => ({ value, name: value === "xhigh" ? "Extra high" : value })) });
 const config = () => [select("model", model, ["fake-carbon", "fake-neon"]), select("thought_level", effort,
   model === "fake-neon" ? ["low", "high", "xhigh"] : ["low", "high"])];
 const write = (...frames) => process.stdout.write(frames.map(frame => JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n").join(""));
@@ -75,9 +75,11 @@ async function handle(req) {
       write(reply(req.id, {}));
       break;
     case "session/set_config_option":
-      if (req.params.configId === "model") { model = req.params.value; effort = "high"; }
+      if (req.params.configId === "model") { model = req.params.value; effort = model === "fake-neon" ? "xhigh" : "high"; }
       else effort = req.params.value;
-      write(reply(req.id, { configOptions: config() }));
+      const options = config();
+      if (process.env.FAKE_AGY_BAD_EFFORT === "1") options[1].currentValue = "not-advertised";
+      write(reply(req.id, { configOptions: options }));
       break;
     case "session/cancel": {
       const old = pending;

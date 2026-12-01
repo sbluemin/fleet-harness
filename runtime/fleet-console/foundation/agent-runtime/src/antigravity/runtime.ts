@@ -265,12 +265,48 @@ async function discoverModelsInScratch(launch: AntigravityRuntimeOptions,
     const opened = await wire.call("session/new", { cwd, mcpServers: [] });
     const sessionId = text(opened.sessionId);
     if (!sessionId) throw disconnected();
-    const configs = array(opened.configOptions).map(object);
-    const select = configs.find(option => option.id === "model" || option.category === "model") ?? {};
-    const modelOptions = choices(select);
+    const invalidConfig = () => new RuntimeError("unsupported", "Antigravity ACP did not confirm the complete model and effort catalogue.");
+    const config = (value: unknown, name: string) => {
+      if (!Array.isArray(value)) throw invalidConfig();
+      const matches = value.map(object).filter(option => option.id === name || option.category === name);
+      if (matches.length > 1) throw invalidConfig();
+      return matches[0];
+    };
+    const selectOptions = (option: Fields, limit: number) => {
+      if (!Array.isArray(option.options) || option.options.length > limit) throw invalidConfig();
+      return option.options.map(value => {
+        const row = object(value);
+        if (typeof row.value !== "string" || !row.value || typeof row.name !== "string" || !row.name) throw invalidConfig();
+        return { id: row.value, label: row.name };
+      });
+    };
+    const select = config(opened.configOptions, "model");
+    const configId = text(select?.id);
+    if (!select || !configId) throw invalidConfig();
+    const modelOptions = selectOptions(select, 128);
+    if (!modelOptions.length || !modelOptions.some(option => option.id === select.currentValue)
+      || new Set(modelOptions.map(option => option.id)).size !== modelOptions.length) throw invalidConfig();
+    const models: RuntimeModel[] = [];
+    let current = opened.configOptions;
+    for (const option of modelOptions) {
+      if (signal.aborted) throw cancelled();
+      if (config(current, "model")?.currentValue !== option.id) {
+        const selected = await wire.call("session/set_config_option", { sessionId, configId, value: option.id });
+        current = selected.configOptions;
+      }
+      const returnedModel = config(current, "model");
+      if (returnedModel?.id !== configId || returnedModel.currentValue !== option.id) throw invalidConfig();
+      const thought = config(current, "thought_level");
+      const efforts = thought ? selectOptions(thought, 32) : [];
+      // Only the provider's value in a fresh session with no thought_level changes.
+      // Do not infer a default from the order of the choices.
+      const defaultEffort = text(thought?.currentValue);
+      if (thought && (!efforts.length || !efforts.some(effort => effort.id === defaultEffort))) throw invalidConfig();
+      models.push({ model: { runtime: id, id: option.id }, label: option.label, efforts,
+        ...(defaultEffort !== undefined && { defaultEffort }) });
+    }
     if (object(caps.sessionCapabilities).close) await wire.call("session/close", { sessionId });
-    if (!modelOptions.length) throw new RuntimeError("unsupported", "Antigravity ACP did not advertise any selectable models.");
-    return Object.freeze(modelOptions.map(option => Object.freeze({ model: Object.freeze({ runtime: id, id: option.id }), label: option.label })));
+    return models;
   } finally {
     signal.removeEventListener("abort", abort);
     wire?.end();
