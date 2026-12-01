@@ -1,5 +1,6 @@
-/* 지휘판(Command Board) — 모든 사령관의 목표를 4열·3종 보기로 조망하고 사령관에게 직접 지시한다.
-   카드는 좌측 색 띠를 쓰지 않고 중립 헤어라인 테두리만 유지한다. 정체성 색은 아바타·사령관 이름 잉크·전송 단추에만 쓴다. */
+/* 목표 보드(Command Board) — 트렐로 스타일 단일 52px 헤더 · 통합 필터 팝오버 · 제목 우선 카드 ·
+   독립 열 스크롤 · 하단 플로팅 독 · 반응형 상세/지시 패널(드로어·모달) · 가드레일 드래그 지시.
+   색은 theme.css 토큰만 소비하며, 신호색은 상태에만, 정체성 톤은 아바타·이름·전송 단추에만 쓴다. */
 
 .command-board {
   position: relative;
@@ -16,55 +17,26 @@
   container-type: inline-size;
 }
 
-/* 콘솔 쉘 맨 위 52px 띠 — 대화 화면의 .conversation-pill-row 와 같은 높이·부유 캡슐 문법.
-   좌우 빈 공간은 Desktop 창 드래그와 Windows 캡션 버튼에 양보하고, 중앙 캡슐만 클릭을 받는다. */
+/* ── 단일 52px 헤더 (좌측 제목 · 중앙 Desktop 창 드래그 안전 여백 · 우측 컨트롤) ── */
 .command-board-shell-bar {
   position: relative;
-  z-index: 6;
+  z-index: 12;
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   height: var(--conversation-top-row, 52px);
   padding: 0 calc(var(--space-4) + var(--conversation-caption-reserve, 0px)) 0 var(--space-4);
+  border-bottom: 1px solid var(--hairline-column);
   box-sizing: border-box;
 }
 
-.command-board-shell-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: 100%;
-  min-width: 0;
-  height: 38px;
-  padding: 0 5px 0 var(--space-3);
-  border: 1px solid var(--surface-rim-strong);
-  border-radius: var(--radius-pill);
-  background: var(--surface-glass-strong);
-  box-shadow: var(--shadow-soft);
-  backdrop-filter: blur(14px);
-  color: var(--text-primary);
-  box-sizing: border-box;
-}
-
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .command-board-shell-pill {
-  background: var(--surface-capsule);
-  border-color: var(--surface-capsule-rim);
-}
-
-:root[data-theme="light"] .command-board-shell-pill {
-  height: 40px;
-  background: var(--surface-round-control);
-  border-color: color-mix(in srgb, var(--ink-pearl) 8%, var(--surface-round-control));
-  backdrop-filter: none;
-}
-
-.command-board-title-group {
+.command-board-header-left {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  padding-right: var(--space-1);
 }
 
 .command-board-shell-mark {
@@ -73,7 +45,7 @@
   width: 18px;
   height: 18px;
   flex: none;
-  color: var(--brass-ink);
+  color: var(--text-primary);
 }
 
 .command-board-shell-mark svg {
@@ -83,80 +55,69 @@
 
 .command-board-title {
   margin: 0;
-  font-size: var(--t-md);
+  font-size: var(--t-base);
   font-weight: var(--weight-bold);
   letter-spacing: -0.01em;
   color: var(--text-primary);
   white-space: nowrap;
 }
 
-.command-board-summary {
-  font-size: var(--t-xs);
-  font-weight: var(--weight-regular);
+.command-board-count {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-@container (max-width: 680px) {
-  .command-board-summary {
-    display: none;
-  }
-}
-
-.command-board-shell-divider {
-  width: 1px;
-  height: 16px;
-  flex: none;
-  background: var(--hairline-strong);
-}
-
-/* 콘솔 쉘 52px 띠 바로 아래 지휘판 컨트롤 바 — 쉘 드래그 영역과 완전히 분리되어 모든 컨트롤이 안정적으로 눌린다. */
-.command-board-controls {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-1) var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--hairline-column);
-}
-
-.command-board[data-command-board-view="matrix"] .command-board-toolbar {
-  width: 100%;
-}
-
-.command-board[data-command-board-view="matrix"] .command-board-primary-btn {
-  margin-left: auto;
-}
-
-.command-board-toolbar {
-  display: flex;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  max-width: 100%;
-}
-
-.command-board-search {
-  position: relative;
+.command-board-header-right {
   display: inline-flex;
   align-items: center;
-  height: 28px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-xs);
-  background: var(--control-field);
-  padding: 0 var(--space-2);
-  gap: var(--space-1);
+  gap: var(--space-2);
+  flex: none;
 }
 
-.command-board-search:focus-within {
-  border-color: var(--hairline-strong);
+.command-board-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex: none;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.command-board-icon-btn.is-compact {
+  width: 24px;
+  height: 24px;
+  background: transparent;
+}
+
+.command-board-icon-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 검색 입력(접이식) */
+.command-board-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--control-field);
 }
 
 .command-board-search svg {
@@ -180,11 +141,332 @@
   color: var(--text-tertiary);
 }
 
+.command-board-search-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.command-board-search-clear:hover {
+  color: var(--text-primary);
+  background: var(--wash-hover);
+}
+
+.command-board-search-clear svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* 필터 팝오버 트리거 & 공통 팝오버 면 */
+.command-board-popover-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.command-board-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast);
+}
+
+.command-board-filter-trigger:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-filter-trigger.is-active {
+  background: var(--wash-selected);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+}
+
+.command-board-filter-trigger svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.command-board-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.command-board-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: 288px;
+  max-width: calc(100vw - 32px);
+  padding: 10px;
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--text-primary);
+  -webkit-app-region: no-drag;
+}
+
+.command-board-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 2px;
+}
+
+.command-board-popover-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.command-board-popover-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.command-board-popover-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-board-popover-section.is-bordered {
+  padding-top: 8px;
+  border-top: 1px solid var(--popover-divider);
+}
+
+.command-board-popover-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.command-board-popover-label {
+  padding: 0 2px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.command-board-popover-meta {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.command-board-popover-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.command-board-popover-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--control-field);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  outline: none;
+  box-sizing: border-box;
+}
+
+.command-board-popover-input:focus {
+  border-color: var(--hairline-strong);
+}
+
+.command-board-popover-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.command-board-popover-list {
+  max-height: 224px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 2px;
+}
+
+.command-board-popover-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.command-board-popover-sec-title {
+  padding: 2px 6px;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.command-board-popover-item {
+  display: flex;
+  align-items: center;
+  gap: var(--popover-row-gap);
+  width: 100%;
+  min-height: var(--popover-row);
+  padding: 0 var(--popover-row-inline);
+  border: 0;
+  border-radius: var(--popover-row-radius);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--popover-font-size);
+  font-weight: var(--weight-regular);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-board-popover-item:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-popover-item.is-active {
+  background: var(--wash-selected);
+}
+
+.command-board-popover-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-popover-item-count {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.command-board-popover-empty {
+  padding: var(--space-3);
+  text-align: center;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.command-board-checkbox {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-on-brass);
+  flex: none;
+}
+
+.command-board-checkbox.is-checked {
+  border-color: var(--brass);
+  background: var(--brass);
+}
+
+.command-board-checkbox svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* 작은 드롭다운 메뉴 팝오버 (완료 열 동작 · 인라인 추가 사령관 선택) */
+.command-board-menu-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  min-width: 176px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: var(--popover-pad);
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: var(--popover-list-gap);
+  -webkit-app-region: no-drag;
+}
+
+.command-board-menu-popover.is-up {
+  left: 0;
+  right: auto;
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.command-board-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--popover-row-gap);
+  width: 100%;
+  min-height: var(--popover-row);
+  padding: 0 var(--popover-row-inline);
+  border: 0;
+  border-radius: var(--popover-row-radius);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-regular);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.command-board-menu-item:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-menu-item.is-active {
+  background: var(--wash-selected);
+  font-weight: var(--weight-medium);
+}
+
 .command-board-filter-btn {
   display: inline-flex;
   align-items: center;
   height: 28px;
-  padding: 0 var(--space-2);
+  padding: 0 10px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
   background: var(--control-rest);
@@ -214,65 +496,10 @@
   color: var(--warn-ink);
 }
 
-.command-board-filter-btn:focus-visible,
-.command-board-seg-btn:focus-visible,
-.command-board-primary-btn:focus-visible,
-.command-board-pill:focus-visible,
-.command-board-col-btn:focus-visible,
-.command-board-link-btn:focus-visible,
-.command-board-preset-chip:focus-visible,
-.command-board-send-btn:focus-visible,
-.command-board-lane-toggle:focus-visible,
-.command-board-matrix-row:focus-visible,
-.command-board-modal-btn:focus-visible,
-.command-board-comm-choice:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.command-board-segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
-.command-board-seg-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 28px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--duration-fast), color var(--duration-fast);
-}
-
-.command-board-seg-btn svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-
-.command-board-seg-btn:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.command-board-seg-btn.is-active {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-}
-
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .command-board-seg-btn.is-active {
-  background: var(--surface-panel);
+.command-board-filter-btn.is-overdue[aria-pressed="true"] {
+  background: var(--coral-glow);
+  border-color: var(--coral);
+  color: var(--coral-ink);
 }
 
 .command-board-primary-btn {
@@ -303,123 +530,149 @@
   opacity: 0.9;
 }
 
-/* 로스터 필터 띠 (컨트롤 바 왼쪽 영역 — 통합 · 사령관별 보기) */
-.command-board-roster {
+/* 활성 필터 요약 칩 띠 (필터가 있을 때만 표시) */
+.command-board-active-filters {
   display: flex;
-  flex: 1 1 280px;
-  min-width: 0;
+  flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
-  overflow-x: auto;
-  scrollbar-width: none;
-  overscroll-behavior-x: contain;
-}
-
-.command-board-roster::-webkit-scrollbar {
-  display: none;
-}
-
-.command-board-mobile .command-board-roster {
-  flex: none;
-  padding: var(--space-2) var(--space-3);
+  gap: 6px;
+  padding: 6px var(--space-4);
   border-bottom: 1px solid var(--hairline-column);
+  background: var(--canvas-abyss);
 }
 
-.command-board-roster-sep {
-  width: 1px;
-  height: 16px;
-  flex: none;
-  margin: 0 var(--space-1);
-  background: var(--hairline);
-}
-
-.command-board-roster-sec {
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
+.command-board-active-label {
+  font-size: var(--t-xs);
   color: var(--text-tertiary);
-  white-space: nowrap;
-  flex: none;
-  padding: 0 var(--space-1);
 }
 
-.command-board-pill {
+.command-board-active-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  height: 28px;
+  gap: 5px;
+  height: 24px;
   padding: 0 var(--space-2);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
   background: var(--control-rest);
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  white-space: nowrap;
-  flex: none;
   cursor: pointer;
 }
 
-.command-board-pill:hover {
+.command-board-active-chip:hover {
   background: var(--wash-hover);
   border-color: var(--hairline-strong);
-  color: var(--text-primary);
 }
 
-.command-board-pill.is-active {
-  background: var(--wash-selected);
-  border-color: var(--hairline-strong);
-  color: var(--text-primary);
+.command-board-active-chip.is-attention {
+  background: var(--warn-glow);
+  border-color: var(--warn);
+  color: var(--warn-ink);
 }
 
-.command-board-pill-count {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
+.command-board-active-chip.is-overdue {
+  background: var(--coral-glow);
+  border-color: var(--coral);
+  color: var(--coral-ink);
 }
 
-.command-board-pill-alert {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--warn);
-  flex: none;
+.command-board-active-chip-x {
+  opacity: 0.7;
 }
 
-/* 통합 4열 보드 */
-.command-board-scroll {
+/* 키보드 포커스 — Fleet 중립 워시 계약(--focus-face) */
+.command-board-icon-btn:focus-visible,
+.command-board-filter-trigger:focus-visible,
+.command-board-filter-btn:focus-visible,
+.command-board-primary-btn:focus-visible,
+.command-board-popover-item:focus-visible,
+.command-board-menu-item:focus-visible,
+.command-board-active-chip:focus-visible,
+.command-board-col-btn:focus-visible,
+.command-board-quick-add-btn:focus-visible,
+.command-board-quick-add-comm:focus-visible,
+.command-board-quick-add-submit:focus-visible,
+.command-board-link-btn:focus-visible,
+.command-board-card:focus-visible,
+.command-board-dock-btn:focus-visible,
+.command-board-preset-chip:focus-visible,
+.command-board-send-btn:focus-visible,
+.command-board-lane-toggle:focus-visible,
+.command-board-modal-btn:focus-visible,
+.command-board-comm-choice:focus-visible,
+.command-board-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+/* ── 본문 래퍼 (캔버스 + 넓은 창 우측 피크 드로어) ── */
+.command-board-body {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  overflow: auto;
-  padding: var(--space-3) var(--space-4) var(--space-4);
+  display: flex;
+  overflow: hidden;
+}
+
+.command-board-stage-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ── 트렐로 4열 칸반 캔버스 (열별 독립 수직 스크롤) ── */
+.command-board-canvas {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--space-3) var(--space-4) 64px;
+  box-sizing: border-box;
 }
 
 .command-board-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(252px, 1fr));
+  grid-template-columns: repeat(4, minmax(244px, 1fr));
   gap: var(--space-3);
+  height: 100%;
   align-items: start;
-  min-height: 100%;
 }
 
 .command-board-col {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  min-height: 360px;
+  max-height: 100%;
   padding: var(--space-2);
-  border: 1px solid var(--hairline-column);
   border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--canvas-side) 68%, var(--canvas-abyss));
+  background: color-mix(in oklch, var(--canvas-side) 86%, var(--canvas-abyss));
+  box-sizing: border-box;
+  transition: box-shadow var(--duration-fast) ease;
+}
+
+.command-board-col.is-drop-valid {
+  box-shadow: inset 0 0 0 1.5px var(--aurora);
+}
+
+.command-board-col.is-drop-invalid {
+  box-shadow: inset 0 0 0 1.5px var(--coral);
 }
 
 .command-board-col-head {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
-  padding: 2px var(--space-1);
+  padding: 2px 6px var(--space-2);
 }
 
 .command-board-col-head-left {
@@ -468,7 +721,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  height: 22px;
+  height: 24px;
   padding: 0 var(--space-2);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
@@ -489,7 +742,7 @@
 }
 
 .command-board-col-btn.is-icon {
-  width: 22px;
+  width: 24px;
   padding: 0;
   border-color: transparent;
   background: transparent;
@@ -501,37 +754,132 @@
 }
 
 .command-board-col-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  flex: 1;
+  padding: 1px 2px 2px;
 }
 
 .command-board-col-empty {
   padding: var(--space-5) var(--space-3);
-  border: 1px dashed var(--hairline);
-  border-radius: var(--radius-md);
   text-align: center;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
+  opacity: 0.78;
 }
 
-.command-board-col-foot {
+/* 시작 전 열 하단 인라인 '+ 목표 추가' */
+.command-board-col-quick-add {
+  flex: none;
+  padding-top: var(--space-2);
+}
+
+.command-board-quick-add-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.command-board-quick-add-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-quick-add-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.command-board-quick-add-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.command-board-quick-add-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--hairline-column);
+}
+
+.command-board-quick-add-comm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 140px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.command-board-quick-add-comm:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-quick-add-comm-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-quick-add-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.command-board-quick-add-submit {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.command-board-quick-add-submit:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: default;
 }
 
 .command-board-link-btn {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 2px var(--space-1);
+  padding: 3px 6px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -554,13 +902,13 @@
   height: 11px;
 }
 
-/* 띠 없는 순수 카드 (좌측 색 띠 없음 · 드래그 없음 · 공유 글리프 3종 + 인라인 사령관 지시 트레이) */
+/* ── 제목 우선 트렐로 스타일 카드 ── */
 .command-board-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  padding: 10px 12px 9px;
+  border: 1px solid color-mix(in oklch, var(--hairline) 72%, transparent);
   border-radius: var(--radius-md);
   background: var(--surface-panel);
   cursor: pointer;
@@ -572,55 +920,64 @@
   background: var(--surface-panel-raised);
 }
 
-.command-board-card.is-expanded {
+.command-board-card.is-selected {
   border-color: var(--hairline-strong);
   background: var(--surface-panel-raised);
-  cursor: default;
 }
 
-.command-board-card.is-dimmed {
-  opacity: 0.24;
+.command-board-card.is-dragging {
+  opacity: 0.42;
 }
 
-.command-board-card.is-done:not(.is-expanded) {
-  opacity: 0.88;
+.command-board-card.is-done:not(.is-selected) {
+  opacity: 0.8;
 }
 
-.command-board-card.is-done.is-dimmed {
-  opacity: 0.2;
-}
-
-.command-board-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1);
-  margin-bottom: var(--space-1);
-}
-
-.command-board-card-owner {
+/* 호버 · 키보드 포커스 시에만 드러나는 우측 상단 퀵 액션 */
+.command-board-card-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-width: 0;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) ease;
 }
 
-.command-board-card-owner-name {
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  color: var(--cb-tone-ink, var(--text-secondary));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.command-board-card:hover .command-board-card-actions,
+.command-board-card:focus-visible .command-board-card-actions,
+.command-board-card-actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
 }
 
-.command-board-card-updated {
-  font-size: var(--t-2xs);
+@media (hover: none) {
+  .command-board-card-actions {
+    display: none;
+  }
+}
+
+.command-board-card-grip {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
   color: var(--text-tertiary);
-  white-space: nowrap;
+  cursor: grab;
 }
 
-/* 좌측 사이드바와 공유하는 3글리프(목표 · 구성원 · 증거)를 카드 우측 상단에 상시 표시 */
+.command-board-card-grip svg {
+  width: 12px;
+  height: 12px;
+}
+
 .command-board-card .commander-row-glyphs {
   display: inline-flex;
   flex: none;
@@ -643,64 +1000,79 @@
   color: var(--text-secondary);
 }
 
-.command-board-card-note {
-  margin-top: var(--space-1);
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  line-height: 1.38;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.command-board-card-foot {
+/* 1줄 정돈 메타 + 우측 하단 단일 사령관 아바타 */
+.command-board-card-meta {
   margin-top: var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.command-board-card-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  min-height: 20px;
+}
+
+.command-board-card-meta-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
 }
 
-.command-board-card-status {
+.command-board-meta-item {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  flex: 1;
+  gap: 3px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.command-board-card-status svg {
+.command-board-meta-item svg {
   width: 12px;
   height: 12px;
   flex: none;
 }
 
-.command-board-card-status-text {
+.command-board-meta-item.is-done {
+  color: var(--positive-ink);
+}
+
+.command-board-live-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--aurora-ink);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.command-board-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--aurora);
+  flex: none;
+}
+
+.command-board-awaiting-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--warn-ink);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.command-board-card-status-text.is-running {
-  color: var(--aurora-ink);
-  font-weight: var(--weight-medium);
-}
-
-.command-board-card-status-text.is-awaiting {
-  color: var(--warn-ink);
-  font-weight: var(--weight-medium);
-}
-
 .command-board-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 2px 6px;
   border-radius: var(--radius-xs);
   background: var(--control-rest);
@@ -712,21 +1084,52 @@
   flex: none;
 }
 
+.command-board-due svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+
 .command-board-due.is-overdue {
   background: var(--coral-glow);
   color: var(--coral-ink);
   font-weight: var(--weight-bold);
 }
 
-.command-board-progress {
-  display: flex;
+.command-board-card-owner {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 5px;
+  flex: none;
 }
 
-.command-board-progress-track {
-  flex: 1;
-  height: 4px;
+.command-board-card-owner-name {
+  max-width: 72px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-board-card-updated {
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.command-board-done-stamp {
+  color: var(--positive-ink);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-board-progress {
+  margin-top: var(--space-2);
+  height: 3px;
   border-radius: var(--radius-pill);
   background: var(--hairline);
   overflow: hidden;
@@ -742,23 +1145,19 @@
   background: var(--positive);
 }
 
-.command-board-progress-num {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 .command-board-review-pill {
-  display: flex;
+  margin-top: 6px;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: var(--space-1) var(--space-2);
+  max-width: 100%;
+  padding: 3px var(--space-2);
   border-radius: var(--radius-xs);
   background: var(--warn-glow);
   color: var(--warn-ink);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
+  box-sizing: border-box;
 }
 
 .command-board-review-dot {
@@ -773,7 +1172,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
   min-width: 0;
 }
 
@@ -790,60 +1188,367 @@
   font-weight: var(--weight-medium);
 }
 
-.command-board-done-mark {
+/* ── 하단 플로팅 보기 독 (보드 · 사령관별 · 검토 대기함) ── */
+.command-board-dock {
+  position: absolute;
+  bottom: var(--space-3);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  color: var(--positive-ink);
-  white-space: nowrap;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
 }
 
-.command-board-done-mark svg {
+.command-board-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.command-board-dock-btn svg {
   width: 13px;
   height: 13px;
+  flex: none;
 }
 
-.command-board-done-stamp {
-  color: var(--text-tertiary);
+.command-board-dock-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
 }
 
-/* 카드 하단 인라인 사령관 지시 트레이 */
-.command-board-tray {
-  margin-top: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--hairline-column);
+.command-board-dock-btn.is-active {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.command-board-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 안 C 가드레일 드래그-투-지시 확인 바 ── */
+.command-board-move-bar {
+  position: absolute;
+  bottom: var(--space-3);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  width: min(560px, calc(100% - 32px));
+  padding: var(--space-3);
+  border: 1px solid var(--aurora);
+  border-radius: var(--dialog-radius);
+  background: var(--popover-face);
+  box-shadow: var(--dialog-surface-shadow);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  box-sizing: border-box;
 }
 
-.command-board-tray-head {
+.command-board-move-bar-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
 }
 
-.command-board-tray-who {
+.command-board-move-bar-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.command-board-move-bar-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-board-move-bar-route {
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  flex: none;
+}
+
+.command-board-move-bar-desc {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  line-height: 1.4;
+}
+
+.command-board-move-bar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.command-board-move-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--control-field);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  outline: none;
+}
+
+/* ── 카드 상세 · 지시 인스펙터 (넓은 창: 우측 드로어 / 좁은 창: 중앙 모달) ── */
+.command-board-drawer {
+  width: 380px;
+  flex: none;
+  border-left: 1px solid var(--hairline-column);
+  background: var(--popover-face);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.command-board-inspector-modal {
+  width: min(540px, 100%);
+  max-height: min(86vh, 720px);
+  border-radius: var(--dialog-radius);
+  background: var(--popover-face);
+  box-shadow: var(--dialog-surface-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.command-board-inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.command-board-inspector-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--hairline-column);
+}
+
+.command-board-inspector-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.command-board-inspector-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--t-xs);
+}
+
+.command-board-inspector-col-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.command-board-inspector-comm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--cb-tone-ink, var(--text-secondary));
+  font-weight: var(--weight-medium);
+}
+
+.command-board-inspector-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.command-board-inspector-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.command-board-inspector-jumps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.command-board-inspector-jumps .commander-row-glyphs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.command-board-inspector-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-board-inspector-sec-title {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.command-board-inspector-brief {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.command-board-inspector-brief.is-empty {
+  color: var(--text-tertiary);
+}
+
+.command-board-inspector-missions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.command-board-inspector-mission {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+}
+
+.command-board-inspector-mission.is-done {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+.command-board-inspector-mission-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  flex: none;
+}
+
+.command-board-inspector-mission.is-done .command-board-inspector-mission-dot {
+  border-color: var(--positive);
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.command-board-inspector-mission-dot svg {
+  width: 9px;
+  height: 9px;
+}
+
+.command-board-inspector-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.command-board-inspector-composer-sec {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline-column);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.command-board-tray-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
   color: var(--cb-tone-ink, var(--text-primary));
-  min-width: 0;
+}
+
+.command-board-tray-who .command-board-card-updated {
+  margin-left: auto;
+  font-weight: var(--weight-regular);
 }
 
 .command-board-presets {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: 6px;
 }
 
 .command-board-preset-chip {
   display: inline-flex;
   align-items: center;
-  padding: 3px var(--space-2);
+  height: 26px;
+  padding: 0 var(--space-2);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
   background: var(--control-rest);
@@ -856,7 +1561,7 @@
   cursor: pointer;
 }
 
-.command-board-preset-chip:hover {
+.command-board-preset-chip:hover:not(:disabled) {
   background: var(--wash-hover);
   border-color: var(--hairline-strong);
   color: var(--text-primary);
@@ -866,6 +1571,11 @@
   background: var(--wash-selected);
   border-color: var(--hairline-strong);
   color: var(--text-primary);
+}
+
+.command-board-preset-chip:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .command-board-composer {
@@ -912,7 +1622,7 @@
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--t-sm);
-  line-height: 1.4;
+  line-height: 1.45;
   resize: none;
   outline: none;
 }
@@ -950,9 +1660,18 @@
   color: var(--coral-ink);
 }
 
-/* 사령관별 가로 스윔레인 (보기 2) */
+/* ── 사령관별 가로 스윔레인 (보기 2 · sticky 헤더 상단 누출 수정) ── */
+.command-board-swim-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 0 var(--space-4) 68px;
+  box-sizing: border-box;
+}
+
 .command-board-swim-wrap {
-  min-width: 960px;
+  min-width: 880px;
 }
 
 .command-board-swim-sticky {
@@ -960,9 +1679,9 @@
   top: 0;
   z-index: 4;
   display: grid;
-  grid-template-columns: repeat(4, minmax(228px, 1fr));
+  grid-template-columns: repeat(4, minmax(210px, 1fr));
   gap: var(--space-2);
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0 var(--space-2);
   border-bottom: 1px solid var(--hairline-column);
   background: var(--canvas-abyss);
 }
@@ -982,9 +1701,8 @@
 }
 
 .command-board-lane {
-  border: 1px solid var(--hairline-column);
   border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--canvas-side) 58%, var(--canvas-abyss));
+  background: color-mix(in oklch, var(--canvas-side) 84%, var(--canvas-abyss));
   overflow: hidden;
 }
 
@@ -994,11 +1712,6 @@
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--hairline-column);
-}
-
-.command-board-lane.is-collapsed .command-board-lane-head {
-  border-bottom: 0;
 }
 
 .command-board-lane-toggle {
@@ -1043,37 +1756,28 @@
   flex: none;
 }
 
-.command-board-lane-counts {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 .command-board-lane-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(228px, 1fr));
+  grid-template-columns: repeat(4, minmax(210px, 1fr));
   gap: var(--space-2);
-  padding: var(--space-2);
+  padding: 0 var(--space-2) var(--space-2);
 }
 
 .command-board-lane-cell {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  min-height: 76px;
+  min-height: 36px;
 }
 
-.command-board-lane-dash {
+.command-board-lane-dot {
   flex: 1;
-  min-height: 60px;
+  min-height: 36px;
   display: grid;
   place-items: center;
-  border: 1px dashed var(--hairline-column);
-  border-radius: var(--radius-md);
-  font-size: var(--t-xs);
+  font-size: var(--t-sm);
   color: var(--text-tertiary);
-  opacity: 0.55;
+  opacity: 0.4;
 }
 
 .command-board-empty-strip {
@@ -1107,162 +1811,59 @@
   font-size: var(--t-xs);
 }
 
-/* 매트릭스 레일 + 집중 보드 (보기 3) */
-.command-board-matrix {
+/* ── 검토 대기함 뷰 (보기 3) ── */
+.command-board-triage-scroll {
   flex: 1;
   min-height: 0;
-  display: flex;
-  overflow: hidden;
-}
-
-.command-board-matrix-rail {
-  width: 228px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  border-right: 1px solid var(--hairline-column);
-  background: color-mix(in oklch, var(--canvas-side) 48%, var(--canvas-abyss));
   overflow-y: auto;
+  padding: var(--space-5) var(--space-4) 72px;
 }
 
-.command-board-matrix-rail.is-collapsed {
-  width: 44px;
-  align-items: center;
-  padding: var(--space-2) 0;
-}
-
-.command-board-matrix-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px var(--space-1) var(--space-1);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
-}
-
-.command-board-matrix-sec {
-  padding: var(--space-2) var(--space-1) 2px;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
-}
-
-.command-board-matrix-row {
+.command-board-triage {
+  max-width: 680px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 5px;
-  width: 100%;
-  padding: 7px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
+  gap: var(--space-3);
+}
+
+.command-board-triage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.command-board-triage-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.command-board-triage-desc {
+  margin: 3px 0 0;
   font-size: var(--t-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.command-board-matrix-row:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.command-board-matrix-row.is-active {
-  background: var(--surface-row-selected);
-  color: var(--text-primary);
-}
-
-.command-board-matrix-row-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.command-board-matrix-name {
-  flex: 1;
-  min-width: 0;
-  font-weight: var(--weight-medium);
-  color: var(--cb-tone-ink, var(--text-primary));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.command-board-matrix-cells {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 3px;
-  font-size: var(--t-2xs);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.command-board-matrix-cell {
-  padding: 2px 0;
-  border-radius: var(--radius-xs);
-  background: var(--control-rest);
   color: var(--text-tertiary);
 }
 
-.command-board-matrix-cell.is-fresh { color: var(--text-secondary); }
-.command-board-matrix-cell.is-active { background: var(--aurora-glow); color: var(--aurora-ink); }
-.command-board-matrix-cell.is-review { background: var(--warn-glow); color: var(--warn-ink); }
-.command-board-matrix-cell.is-done { background: var(--positive-glow); color: var(--positive-ink); }
+.command-board-triage-badge {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
 
-.command-board-matrix-main {
-  flex: 1;
-  min-width: 0;
+.command-board-triage-list {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-}
-
-.command-board-matrix-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--hairline-column);
-  background: color-mix(in oklch, var(--canvas-side) 36%, var(--canvas-abyss));
 }
 
-.command-board-matrix-banner-left {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.command-board-matrix-path {
-  font-family: var(--font-code);
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.command-board-matrix-icon-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  cursor: pointer;
-}
-
-.command-board-matrix-icon-btn:hover { background: var(--wash-hover); }
-.command-board-matrix-icon-btn.is-active { background: var(--surface-row-selected); }
-
-/* 모달 (새 목표 지시 · 완료 일괄 정리 지시) */
+/* ── 모달 (새 목표 지시 · 완료 일괄 정리 · 좁은 창 인스펙터) ── */
 .command-board-scrim {
   position: absolute;
   inset: 0;
@@ -1270,17 +1871,17 @@
   display: grid;
   place-items: center;
   padding: var(--space-4);
-  background: color-mix(in oklch, var(--ink-abyss) 64%, transparent);
-  backdrop-filter: blur(6px);
+  background: var(--dialog-scrim);
+  backdrop-filter: var(--dialog-scrim-backdrop);
+  -webkit-backdrop-filter: var(--dialog-scrim-backdrop);
 }
 
 .command-board-modal {
   width: min(460px, 100%);
   padding: var(--space-4);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--dialog-radius);
   background: var(--popover-face);
-  box-shadow: var(--popover-surface-shadow);
+  box-shadow: var(--dialog-surface-shadow);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -1361,6 +1962,7 @@
   line-height: 1.45;
   resize: vertical;
   outline: none;
+  box-sizing: border-box;
 }
 
 .command-board-modal-textarea:focus {
@@ -1406,10 +2008,10 @@
   cursor: default;
 }
 
-/* 지시 전송 피드백 토스트 */
+/* ── 지시 전송 피드백 토스트 ── */
 .command-board-toast {
   position: absolute;
-  bottom: var(--space-4);
+  bottom: 58px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 35;
@@ -1424,6 +2026,11 @@
   box-shadow: var(--popover-surface-shadow);
   font-size: var(--t-sm);
   color: var(--text-primary);
+}
+
+.command-board-toast.is-warn {
+  border-color: var(--coral);
+  color: var(--coral-ink);
 }
 
 .command-board-toast-btn {
@@ -1453,14 +2060,60 @@
   font-size: var(--t-md);
 }
 
-/* 모바일 지휘판(390px) */
+/* ── 모바일 지휘판(390px) ── */
 .command-board-mobile {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   background: var(--canvas-abyss);
   color: var(--text-primary);
+}
+
+.command-board-roster {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--hairline-column);
+}
+
+.command-board-roster::-webkit-scrollbar {
+  display: none;
+}
+
+.command-board-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.command-board-pill.is-active {
+  background: var(--wash-selected);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+}
+
+.command-board-pill-count {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .command-board-mobile-tabs {
@@ -1506,24 +2159,34 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .command-board-card {
+  .command-board-card,
+  .command-board-card-actions,
+  .command-board-col {
     transition: none;
   }
 }
 
 @media (forced-colors: active) {
+  .command-board-icon-btn:focus-visible,
+  .command-board-filter-trigger:focus-visible,
   .command-board-filter-btn:focus-visible,
-  .command-board-seg-btn:focus-visible,
   .command-board-primary-btn:focus-visible,
-  .command-board-pill:focus-visible,
+  .command-board-popover-item:focus-visible,
+  .command-board-menu-item:focus-visible,
+  .command-board-active-chip:focus-visible,
   .command-board-col-btn:focus-visible,
+  .command-board-quick-add-btn:focus-visible,
+  .command-board-quick-add-comm:focus-visible,
+  .command-board-quick-add-submit:focus-visible,
   .command-board-link-btn:focus-visible,
+  .command-board-card:focus-visible,
+  .command-board-dock-btn:focus-visible,
   .command-board-preset-chip:focus-visible,
   .command-board-send-btn:focus-visible,
   .command-board-lane-toggle:focus-visible,
-  .command-board-matrix-row:focus-visible,
   .command-board-modal-btn:focus-visible,
-  .command-board-comm-choice:focus-visible {
+  .command-board-comm-choice:focus-visible,
+  .command-board-pill:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }

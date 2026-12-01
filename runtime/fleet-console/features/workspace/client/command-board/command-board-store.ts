@@ -7,18 +7,18 @@ import { isCommandBoardEnabled, subscribeCommandBoardEnabled } from "./command-b
 
 /**
  * 지휘판(Command Board) 클라이언트 상태 — 좌측 사이드바 상단 고정 행과 ⌘B, 우측 컨텍스트 레일 딥링크가
- * 함께 여닫는다. 모든 사령관의 목표를 4열(시작 전 · 진행 중 · 검토 대기 · 완료)과 3종 보기(통합 · 사령관별 · 매트릭스)로
+ * 함께 여닫는다. 모든 사령관의 목표를 4열(시작 전 · 진행 중 · 검토 대기 · 완료)과 3종 보기(보드 · 사령관별 · 검토 대기함)로
  * 보여 주며, 사령관·지휘관 대화로 옮겨 가면 자동으로 닫혀 대화가 가운데 칸에 선다.
  */
 
-export type CommandBoardViewMode = "unified" | "commodore" | "matrix";
+export type CommandBoardViewMode = "unified" | "commodore" | "triage";
 
 const VIEW_MODE_KEY = "fleet-console.commandBoard.viewMode";
 
 function readSavedViewMode(): CommandBoardViewMode {
   try {
     const stored = typeof window === "undefined" ? null : window.localStorage.getItem(VIEW_MODE_KEY);
-    return stored === "unified" || stored === "commodore" || stored === "matrix" ? stored : "unified";
+    return stored === "unified" || stored === "commodore" || stored === "triage" ? stored : "unified";
   } catch {
     return "unified";
   }
@@ -36,8 +36,6 @@ export interface CommandBoardStoreState {
   readonly open: boolean;
   readonly viewMode: CommandBoardViewMode;
   readonly selectedCommodores: ReadonlySet<string>;
-  readonly matrixFocusId: string | "ALL";
-  readonly matrixRailCollapsed: boolean;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -46,8 +44,6 @@ let store: CommandBoardStoreState = {
   open: false,
   viewMode: readSavedViewMode(),
   selectedCommodores: EMPTY_SET,
-  matrixFocusId: "ALL",
-  matrixRailCollapsed: false,
 };
 
 const listeners = new Set<() => void>();
@@ -104,11 +100,7 @@ export function openCommandBoard(options?: { readonly commodoreId?: string }): b
   setContextFlyout(null);
   const commodoreId = options?.commodoreId;
   if (commodoreId) {
-    if (store.viewMode === "matrix") {
-      update({ open: true, matrixFocusId: commodoreId, selectedCommodores: EMPTY_SET });
-    } else {
-      update({ open: true, selectedCommodores: new Set([commodoreId]) });
-    }
+    update({ open: true, selectedCommodores: new Set([commodoreId]) });
     return true;
   }
   if (!store.open) update({ open: true });
@@ -151,15 +143,6 @@ export function clearCommandBoardCommodoreFilter(): void {
   update({ selectedCommodores: EMPTY_SET });
 }
 
-export function setCommandBoardMatrixFocus(commodoreId: string | "ALL"): void {
-  if (store.matrixFocusId === commodoreId) return;
-  update({ matrixFocusId: commodoreId });
-}
-
-export function toggleCommandBoardMatrixRail(): void {
-  update({ matrixRailCollapsed: !store.matrixRailCollapsed });
-}
-
 /** 테스트 격리용 초기화. */
 export function __resetCommandBoardStoreForTests(): void {
   lastSurfaceNonce = getConversationSurface()?.nonce ?? 0;
@@ -167,8 +150,6 @@ export function __resetCommandBoardStoreForTests(): void {
     open: false,
     viewMode: "unified",
     selectedCommodores: EMPTY_SET,
-    matrixFocusId: "ALL",
-    matrixRailCollapsed: false,
   };
   emit();
 }
