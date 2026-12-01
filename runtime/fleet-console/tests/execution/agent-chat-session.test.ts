@@ -556,7 +556,7 @@ describe("AgentChatRegistry", () => {
   // 죽은 세션을 붙들고 있으면 사용자는 다시 말할 수 없다. 새 자식은 Fleet MCP를 그때의 허용으로 다시
   // 받는다 — 첫 자식이 받은 목록을 물려 쓰면 그사이 켜거나 끈 실험 도구(Computer Use)가 따라오지 않는다.
   it("opens a fresh session after the child dies and keeps accepting sends", async () => {
-    const transcriptPath = writeTranscript("sid-4", [
+    const transcriptPath = writeTranscript("79b81f62-1de3-5b2d-9559-b9ce9ddefd83", [
       { type: "user", message: { role: "user", content: "first order" } },
     ]);
     const { factory, openSession } = createFakeSdkFactory([
@@ -598,7 +598,7 @@ describe("AgentChatRegistry", () => {
   });
 
   it("dispose waits for an in-flight ensure so no chat session survives it", async () => {
-    const transcriptPath = writeTranscript("sid-7", [
+    const transcriptPath = writeTranscript("0fc5e821-4394-554f-b7fe-37723c6d0e26", [
       { type: "user", message: { role: "user", content: "first order" } },
     ]);
     const sdkDispose = vi.fn(async () => {});
@@ -627,7 +627,7 @@ describe("AgentChatRegistry", () => {
  */
 describe("AgentChatRegistry — background jobs", () => {
   it("shows a workflow agent's actual response model, not the requested pin", async () => {
-    const sessionId = "sess-wf-model";
+    const sessionId = "3bf15e80-0fcd-52f7-a80c-1cc32b7c6ae8";
     const transcriptPath = writeTranscript(sessionId, []);
     const agentId = "a1b2c3d4e5f6a7b8";
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
@@ -759,7 +759,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("replaces a workflow model when the child transcript later names a different one", async () => {
-    const sessionId = "sess-wf-fallback";
+    const sessionId = "be9b1911-6fd1-5d3e-bf56-0cf82d795ab3";
     const transcriptPath = writeTranscript(sessionId, []);
     const agentId = "b1c2d3e4f5a6b7c8";
     const childFile = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1", `agent-${agentId}.jsonl`);
@@ -843,7 +843,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("keeps workflow models by CLI agent index when a later stage inserts a row", async () => {
-    const sessionId = "sess-wf-interleave";
+    const sessionId = "7fcf2a9a-68f5-58b9-9f7e-d79d76fe6957";
     const transcriptPath = writeTranscript(sessionId, []);
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
     mkdirSync(childDir, { recursive: true });
@@ -924,7 +924,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("reads the actual model when the last assistant record is larger than the first tail window", async () => {
-    const sessionId = "sess-wf-huge";
+    const sessionId = "c3e2d523-6b86-578a-97ec-6bc67fdc82cc";
     const transcriptPath = writeTranscript(sessionId, []);
     const agentId = "c1d2e3f4a5b6c7d8";
     const childFile = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1", `agent-${agentId}.jsonl`);
@@ -979,7 +979,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("keeps every agent model in a workflow larger than the job-kind cap", async () => {
-    const sessionId = "sess-wf-wide";
+    const sessionId = "414f797d-3f29-5614-9438-629148b24d4d";
     const transcriptPath = writeTranscript(sessionId, []);
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
     mkdirSync(childDir, { recursive: true });
@@ -1059,7 +1059,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("keeps models when stage titles are absolute paths the abbreviator would collapse", async () => {
-    const sessionId = "sess-wf-paths";
+    const sessionId = "1bedc9fd-6b5e-5e2f-ab9d-88b81f75a54f";
     const transcriptPath = writeTranscript(sessionId, []);
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
     mkdirSync(childDir, { recursive: true });
@@ -1118,14 +1118,14 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("checks acceptProviderSessionId only when session_id first appears or changes", async () => {
-    const transcriptPath = writeTranscript("sess-init", []);
+    const transcriptPath = writeTranscript("cc7ed8fd-314a-5ccc-b0f9-690cef19cab6", []);
     const acceptProviderSessionId = vi.fn(() => true);
     const { factory } = createFakeSdkFactory([{
       messages: [
-        { type: "system", subtype: "init", session_id: "sess-init" },
-        { type: "stream_event", session_id: "sess-init", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hi" } } },
-        { type: "assistant", session_id: "sess-init", message: { content: [{ type: "text", text: "hi" }] } },
-        { type: "result", subtype: "success", session_id: "sess-init", is_error: false, duration_ms: 10 },
+        { type: "system", subtype: "init", session_id: "cc7ed8fd-314a-5ccc-b0f9-690cef19cab6" },
+        { type: "stream_event", session_id: "cc7ed8fd-314a-5ccc-b0f9-690cef19cab6", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hi" } } },
+        { type: "assistant", session_id: "cc7ed8fd-314a-5ccc-b0f9-690cef19cab6", message: { content: [{ type: "text", text: "hi" }] } },
+        { type: "result", subtype: "success", session_id: "cc7ed8fd-314a-5ccc-b0f9-690cef19cab6", is_error: false, duration_ms: 10 },
         { type: "system", subtype: "init", session_id: "sess-next" },
         { type: "assistant", session_id: "sess-next", message: { content: [{ type: "text", text: "ok" }] } },
       ],
@@ -1139,7 +1139,7 @@ describe("AgentChatRegistry — background jobs", () => {
     session.send("run");
     await drainTurn(registry, "op-session-cache");
     expect(acceptProviderSessionId).toHaveBeenCalledTimes(2);
-    expect(acceptProviderSessionId).toHaveBeenNthCalledWith(1, "sess-init");
+    expect(acceptProviderSessionId).toHaveBeenNthCalledWith(1, "cc7ed8fd-314a-5ccc-b0f9-690cef19cab6");
     expect(acceptProviderSessionId).toHaveBeenNthCalledWith(2, "sess-next");
     await registry.disposeAll();
   });
@@ -1171,7 +1171,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
   }
 
   it("interrupts the child and closes the turn as stopped, not failed", async () => {
-    const transcriptPath = writeTranscript("sess-stop", []);
+    const transcriptPath = writeTranscript("8aa11d79-d5f6-5541-97fb-aafeea645b9d", []);
     const { factory, interrupts } = createHangingSdkFactory();
     const registry = new AgentChatRegistry(factory);
     const session = await registry.ensure("op-stop-1", () => seedFor(transcriptPath));
@@ -1202,7 +1202,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
 
   it("refuses when there is no turn to stop", async () => {
     // 끊을 것이 없는데 성공을 돌려주면 화면이 멈춤을 그리고 아무 일도 일어나지 않는다.
-    const transcriptPath = writeTranscript("sess-stop-idle", []);
+    const transcriptPath = writeTranscript("b0a3eeda-9fb1-5c0a-b5ad-04d17fdc41c3", []);
     const { factory } = createHangingSdkFactory();
     const registry = new AgentChatRegistry(factory);
     const session = await registry.ensure("op-stop-3", () => seedFor(transcriptPath));
@@ -1218,7 +1218,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
    * 칩만 지우고 성공을 돌려주면 화면은 거뒀다고 말하고 모델은 그 말을 읽는다.
    */
   it("hands a mid-turn message to the child at once and seats it inside the running turn", async () => {
-    const transcriptPath = writeTranscript("sess-inject", []);
+    const transcriptPath = writeTranscript("b03745a3-40b0-579d-8ac8-f1f7f292bcf9", []);
     const configDir = tempDir("chat-inject-");
     const sends: { readonly text: string; readonly messageId?: string }[] = [];
     let child: ReturnType<typeof fakeSession> | null = null;
@@ -1277,7 +1277,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
    * 나간다. (턴 **도중** 보낸 말은 이와 다르다 — 도는 턴이 곧바로 집어가므로 그 턴의 모델로 답한다.)
    */
   it("defers a mid-turn model change to the turn boundary and applies it before the next message", async () => {
-    const transcriptPath = writeTranscript("sess-coord", []);
+    const transcriptPath = writeTranscript("54ec542c-04ba-5181-8d81-3f91f90f2f58", []);
     const configDir = tempDir("chat-coord-");
     const wire: string[] = [];
     // 자식이 모델 변경에 답하기까지의 창. 이 창 안에 도착한 말이 경합의 주인공이다.
@@ -1363,7 +1363,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
    * 숫자 없는 「완료」로 닫고, 뒤늦은 경계가 같은 줄을 덮어쓴다.
    */
   it("keeps a running compaction live for a view that subscribes mid-compaction", async () => {
-    const transcriptPath = writeTranscript("sess-compact-resub", []);
+    const transcriptPath = writeTranscript("ac61e10a-d9df-5e16-b568-bb0be9fb47a6", []);
     const configDir = tempDir("chat-compact-");
     let child: ReturnType<typeof fakeSession> | null = null;
     const openSession = vi.fn(async () => {
@@ -1411,7 +1411,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
     const stamp = (second: number) => new Date(Date.UTC(2026, 9, 6, 0, 0, second)).toISOString();
     // 실제 CLI 트랜스크립트의 줄 순서다(키만 읽어 확인). 자동 압축은 그것이 끊은 프롬프트 뒤에 경계를 적고
     // 첨부·요약을 거쳐 응답으로 이어지며, `/compact`는 경계·요약이 운반체 줄보다 먼저 적힌다.
-    const transcriptPath = writeTranscript("sess-compact-auto", [
+    const transcriptPath = writeTranscript("2be41fd4-1d25-5ab2-8e08-4e216a250e5b", [
       { type: "user", message: { role: "user", content: "replayed ask" }, timestamp: stamp(0) },
       { type: "system", subtype: "compact_boundary", compactMetadata: { trigger: "auto", preTokens: 150_000, postTokens: 9_000, durationMs: 2_000 }, timestamp: stamp(1) },
       { type: "attachment", attachment: { type: "todo_reminder" }, timestamp: stamp(2) },

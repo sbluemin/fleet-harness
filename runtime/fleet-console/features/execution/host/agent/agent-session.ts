@@ -1,10 +1,11 @@
-import type { RuntimeId, RuntimePort } from "@fleet-console/agent-runtime/canonical";
-import { createCanonicalResident, type ResidentRuntimeMcpBinding } from "./canonical-resident.js";
+import { randomUUID } from "node:crypto";
+import type { RuntimeId, RuntimePort, RuntimeSession } from "@fleet-console/agent-runtime/canonical";
+import { createCanonicalResident, runtimeInput, type ResidentRuntimeMcpBinding } from "./canonical-resident.js";
 import { contextBreakdownOf } from "./context-breakdown.js";
 import { SDK_CLAUDE_SKILL_OVERRIDES } from "@fleet-console/agent-runtime/fleet";
 import { CLAUDE_AUTO_COMPACT_RESERVE, claudeAutoCompactTarget, claudeAutoCompactWindowTokens, claudeGatewayModelPolicy, claudeModelAutoCompactWindows, compactThresholdTokens, findGatewayModel, GATEWAY_MODELS, type CompactCeiling } from "@fleet-console/ai-gateway";
 import path from "node:path";
-import { createClaudeExecutionLoop, createClaudeGatewaySdk, createClaudeResidentLoop, createEmbeddedMcpServer, defineTool, type ClaudeExecutionTurn, type ClaudeGatewayExternalMcpServer, type ClaudeGatewayLocalPlugin, type ClaudeGatewayMcpServer, type ClaudeProcessSpawner, type ClaudeResidentLoop } from "@fleet-console/agent-runtime/claude";
+import { createClaudeExecutionLoop, createClaudeGatewaySdk, createClaudeRuntimePort, createEmbeddedMcpServer, defineTool, type ClaudeExecutionTurn, type ClaudeGatewayExternalMcpServer, type ClaudeGatewayLocalPlugin, type ClaudeGatewayMcpServer, type ClaudeProcessSpawner, type ClaudeGatewayContextUsage, type ClaudeGatewaySdkOptions } from "@fleet-console/agent-runtime/claude";
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions } from "../../shared/agent.js";
 import { z } from "zod";
 import { stripConsoleInternalEnv } from "../terminal/launch-env.js";
@@ -168,13 +169,13 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       const framed = gateway === undefined || !reframes ? event : inGatewayFrame(event, gateway, deps.compactCeiling?.() ?? null, options.compactAt);
       options.onEvent?.(redact(framed) as typeof framed);
     };
-    const createSdk = async () => {
+    const sdkOptions = async (): Promise<ClaudeGatewaySdkOptions> => {
       const env = { ...stripConsoleInternalEnv(process.env), ...options.workspace?.env };
       delete env.FLEET_CONSOLE_SESSION_ID;
       const executablePath = await deps.resolveExecutablePath?.();
       if (resources.resident && (typeof executablePath !== "string" || !executablePath.trim())) throw new Error("agent_cli_unavailable");
       const modelAutoCompactWindows = sessionModelAutoCompactWindows(options.model, options.compactAt, deps.compactCeiling?.() ?? null);
-      return (deps.createSdk ?? createClaudeGatewaySdk)({
+      return {
         baseUrl, models: [options.model], env, modelPolicy: claudeGatewayModelPolicy,
         ...(deps.spawnProcess === undefined ? {} : { spawnProcess: deps.spawnProcess }),
         ...(resources.resident ? { disableBundledSkills: true as const, skillOverrides: SDK_CLAUDE_SKILL_OVERRIDES } : {}),
@@ -183,7 +184,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         ...(resources.resident ? { home: { kind: "persistent" as const, configDir: path.join(scratch, "claude") } } : { tempRoot: scratch }),
         ...(executablePath === undefined ? {} : { executablePath }),
         ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-      });
+      };
     };
     const buildTurn = (): ClaudeExecutionTurn => ({
       model: options.model,
@@ -202,11 +203,64 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       ...(options.maxTurns === undefined ? {} : { maxTurns: options.maxTurns }),
       ...(options.maxBudgetUsd === undefined ? {} : { maxBudgetUsd: options.maxBudgetUsd }),
     });
-    const resident: ClaudeResidentLoop | null = resources.resident
-      ? createClaudeResidentLoop({ createSdk, buildSession: buildTurn, stateFile: path.join(scratch, "session.json"), settlement: options.settlement, onEvent: (event) => emit(event) })
-      : null;
+    const resident = resources.resident ? (() => {
+      let connection: RuntimeSession | undefined;
+      let consume: Promise<void> | undefined;
+      let getContext: (() => Promise<ClaudeGatewayContextUsage | null>) | undefined;
+      let pending: { readonly id: string; finish(): void } | undefined;
+      let sawResult = false;
+      return {
+        async start() {
+          const { model, effort, cwd: _cwd, additionalDirectories, sessionName, systemPrompt: _systemPrompt, ...sessionOptions } = buildTurn();
+          const port = createClaudeRuntimePort({
+            execution: "resident-loop", sdkOptions: await sdkOptions(), createSdk: deps.createSdk,
+            sessionOptions,
+            resident: {
+              stateFile: path.join(scratch, "session.json"), settlement: options.settlement,
+              onControl: (control) => { getContext = control.getContextUsage; },
+              onEvent: (event) => { if (event.kind === "result") sawResult = true; emit(event); },
+            },
+          });
+          connection = await port.open({
+            origin: { mode: "new" }, model: { runtime: "claude", id: model }, cwd,
+            ...(effort ? { effort } : {}), ...(sessionName ? { title: sessionName } : {}),
+            ...(additionalDirectories ? { additionalRoots: additionalDirectories } : {}),
+            instructions: { mode: "replace", text: options.systemPrompt }, signal: lifetime.signal,
+          });
+          const events = connection.events;
+          consume = (async () => {
+            try {
+              for await (const event of events) {
+                if (event.kind === "turn-ended" && event.turnId === pending?.id) {
+                  if (!sawResult && event.result.status === "failed") emit({ kind: "result", isError: true, source: "incomplete" });
+                  pending.finish();
+                  pending = undefined;
+                }
+              }
+            } finally { pending?.finish(); pending = undefined; }
+          })();
+        },
+        async run(input: AgentInput) {
+          if (!connection) throw new Error("agent_session_unavailable");
+          const turn = runtimeInput(randomUUID(), input);
+          sawResult = false;
+          const done = new Promise<void>((finish) => { pending = { id: turn.id, finish }; });
+          try { await connection.send(turn); }
+          catch (error) { pending = undefined; throw error; }
+          await done;
+        },
+        steer(input: AgentInput, id: string) {
+          if (!pending || !connection?.steer) return false;
+          void connection.steer(runtimeInput(id, input)).catch(() => emit({ kind: "input-cancelled", id }));
+          return true;
+        },
+        cancel() { void connection?.interrupt().catch(() => undefined); },
+        async dispose() { await connection?.close(); await consume; },
+        async contextUsage() { return await getContext?.() ?? null; },
+      };
+    })() : null;
     const loop = resident ?? createClaudeExecutionLoop({
-      createSdk,
+      createSdk: async () => (deps.createSdk ?? createClaudeGatewaySdk)(await sdkOptions()),
       buildTurn: () => { turnController = new AbortController(); return buildTurn(); },
       continuation: { kind: options.continuation === "conversation" ? "resume-child" : "oneshot" },
       settlement: options.settlement === "result-required" ? { kind: "result-required", watchdogMs: options.timeoutMs } : { kind: "result" },

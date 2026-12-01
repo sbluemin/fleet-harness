@@ -3,7 +3,7 @@ import { RuntimeError, type RuntimeContextUsage, type RuntimeInput, type Runtime
 import type { AgentEvent, AgentInput } from "../../shared/agent.js";
 import type { InternalAgentSession, InternalSessionOptions } from "./agent-session.js";
 
-function runtimeInput(id: string, input: AgentInput): RuntimeInput {
+export function runtimeInput(id: string, input: AgentInput): RuntimeInput {
   return { id, content: typeof input === "string" ? input : input.map((part) => part.type === "text"
     ? { kind: "text", text: part.text }
     : { kind: "image", mediaType: part.source.media_type, base64: part.source.data }) };

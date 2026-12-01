@@ -9,6 +9,8 @@ import path from "node:path";
 
 import {
   createClaudeGatewaySdk,
+  createClaudeRuntimePort,
+  type ClaudeRuntimeControl,
   type ClaudeGatewayContextUsage,
   type ClaudeGatewayEffort,
   type ClaudeGatewayAgent,
@@ -18,7 +20,6 @@ import {
   type ClaudeGatewaySdkOptions,
   type ClaudeProcessSpawner,
   type ClaudeGatewayServedMcpServer,
-  type ClaudeGatewaySession,
   type ClaudeGatewaySystemPrompt,
 } from "@fleet-console/agent-runtime/claude";
 
@@ -72,30 +73,19 @@ import { chatChildEnv } from "../terminal/launch-env.js";
 import type { CapturedAgentSession } from "./types.js";
 
 /** The host ledger owns one child and one turn settlement lane. SDK observation remains private. */
-interface ChatChild extends Pick<ClaudeGatewaySession, "interrupt" | "stopTask" | "backgroundTasks" | "getContextUsage" | "supportedCommands" | "supportedAgents" | "reloadSkills"> {
-  send(text: string): void | Promise<void>;
-  steer?(text: string, messageId: string): void | Promise<void>;
+interface ChatChild extends ClaudeRuntimeControl {
+  send(text: string): Promise<void>;
+  steer?(text: string, messageId: string): Promise<void>;
   configure(target: ChatCoordinates, previous: ChatCoordinates): Promise<void>;
-  close(): void | Promise<void>;
+  supportedCommands(): Promise<readonly ClaudeGatewayCommand[] | null>;
+  stopTask(taskId: string): Promise<void>;
+  interrupt(): Promise<void>;
+  close(): Promise<void>;
 }
 
-function claudeChatChild(session: ClaudeGatewaySession): ChatChild {
-  return {
-    send: (text) => session.send(text),
-    steer: (text, messageId) => session.send(text, { messageId }),
-    async configure(target, previous) {
-      if (target.model !== previous.model) await session.setModel(target.model);
-      if (target.effort !== previous.effort) await session.applySessionSettings({ effort: target.effort ?? null });
-    },
-    close: () => session.close(),
-    interrupt: () => session.interrupt(),
-    stopTask: (id) => session.stopTask(id),
-    backgroundTasks: (id) => session.backgroundTasks(id),
-    getContextUsage: () => session.getContextUsage(),
-    supportedCommands: () => session.supportedCommands(),
-    supportedAgents: () => session.supportedAgents(),
-    reloadSkills: () => session.reloadSkills(),
-  };
+async function runtimeCommands(session: RuntimeSession): Promise<readonly ClaudeGatewayCommand[] | null> {
+  const commands = await session.listCommands?.();
+  return commands?.map((command) => ({ name: command.name, description: command.description ?? "", argumentHint: command.argumentHint ?? "", aliases: command.aliases ?? [] })) ?? null;
 }
 
 /**
@@ -764,8 +754,6 @@ class AgentChatSession {
   readonly objectiveId: string;
   private readonly seed: AgentChatSessionSeed;
   private readonly createSdk: CreateChatSdk;
-  private sdk: ClaudeGatewaySdk | null = null;
-  private sdkFlight: Promise<ClaudeGatewaySdk> | null = null;
   /** admiral이 확정한 이 세션의 좌표. 세션당 한 번 받아 두고 dispose에서 반납한다. */
   private claudeSession: ClaudeSessionHandle | null = null;
   private claudeSessionFlight: Promise<ClaudeSessionHandle> | null = null;
@@ -1064,7 +1052,7 @@ class AgentChatSession {
 
   /** 호스트 내부의 자원 사실이다. 관측 DTO나 플러그인 상태에는 노출하지 않는다. */
   get hasChild(): boolean {
-    return this.session !== null || this.sessionFlight !== null || this.sdkFlight !== null;
+    return this.session !== null || this.sessionFlight !== null;
   }
 
   async replayTranscript(): Promise<void> {
@@ -1495,7 +1483,7 @@ class AgentChatSession {
       return { ok: true, applied: "unchanged" };
     }
     if (this.turnOpen || this.commandLane !== null || this.settlingStoppedTurn || this.coordinateFlight !== null
-      || (this.session === null && (this.sessionFlight !== null || this.sdkFlight !== null))) {
+      || (this.session === null && (this.sessionFlight !== null))) {
       this.setPendingCoordinates(target);
       return { ok: true, applied: "scheduled" };
     }
@@ -1797,10 +1785,7 @@ class AgentChatSession {
     const session = this.session;
     this.session = null;
     if (session) await Promise.resolve(session.close()).catch(() => undefined);
-    if (this.seed.runtime) await this.sessionFlight?.catch(() => undefined);
-    const sdk = this.sdk;
-    this.sdk = null;
-    if (sdk) await sdk.dispose().catch(() => undefined);
+    await this.sessionFlight?.catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
     // 줄 서 있던 디스패치를 깨운다. 닫을 턴이 없어 closeTurn이 그냥 돌아가는 경로에서도 이들을
     // 남겨 두면 turnFlight가 영영 착지하지 않아 dispose가 그 자리에서 멈춘다.
@@ -2523,60 +2508,33 @@ class AgentChatSession {
     return this.claudeSessionFlight;
   }
 
-  private async ensureSdk(): Promise<ClaudeGatewaySdk> {
-    if (this.sdk) return this.sdk;
-    if (!this.sdkFlight) {
-      this.sdkFlight = (async () => {
-        // 세션 좌표를 확정하지 못하면 정책 훅·도구 좌표·모델 정책이 없는 세션이 된다. 그런 세션을
-        // 조용히 계속 돌리면 같은 Objective을 다르게 연 세션과 능력이 갈리고 그 차이는 화면에
-        // 드러나지 않는다 — 구체 코드를 저널에 남기고 턴을 실패시킨다. 실패한 턴이 무장 해제된
-        // 세션보다 낫다.
-        const claudeSession = await this.resolveClaudeSession()
-          .catch((error: unknown) => {
-            this.push({ kind: "error", code: "chat_session_unavailable" });
-            throw error instanceof Error ? error : new Error("Fleet plugin session unavailable");
-          });
-        try {
-          const executablePath = await this.seed.resolveExecutablePath?.().catch((error: unknown) => {
-            this.push({ kind: "error", code: "chat_cli_unavailable" });
-            throw error;
-          });
-          const modelAutoCompactWindows = claudeModelAutoCompactWindows(GATEWAY_MODELS, this.seed.compactCeiling ?? null);
-          const sdk = await this.createSdk({
+  private async claudeSdkOptions(claudeSession: ClaudeSessionHandle): Promise<ClaudeGatewaySdkOptions> {
+    const executablePath = await this.seed.resolveExecutablePath?.().catch((error: unknown) => {
+      this.push({ kind: "error", code: "chat_cli_unavailable" });
+      throw error;
+    });
+    const modelAutoCompactWindows = claudeModelAutoCompactWindows(GATEWAY_MODELS, this.seed.compactCeiling ?? null);
+    return {
       modelPolicy: claudeGatewayModelPolicy,
-            ...(executablePath === undefined ? {} : { executablePath }),
-            baseUrl: this.seed.baseUrl,
-            models: [this.coordinates.model],
-            // 공유 홈이다 — 이 세션의 트랜스크립트는 터미널이 읽는 그 파일이고, 옮겨 올 사본이 없다.
-            home: { kind: "shared", configDir: this.seed.claudeConfigDir },
-            // 플러그인 트리·스킬 억제·설정 층은 admiral이 확정해 준 그대로 싣는다. 여기서 다시
-            // 조립하면 PTY 런치와 갈리고, 그 차이는 화면 어디에도 드러나지 않는다.
-            ...claudeSession.sdk.options,
-            ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-            env: {
-              ...chatChildEnv(process.env),
-              ...(this.seed.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
-              // 사령관 플러그인 MCP 의 `${VAR}` 키 — 자식이 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
-              ...claudeSession.pluginEnv,
-              ...(this.seed.modelSpeed ? modelSpeedLaunchEnv(process.env, this.seed.modelSpeed) : {}),
-            },
-          });
-          if (this.disposed) {
-            await sdk.dispose().catch(() => undefined);
-            throw new Error("chat session disposed");
-          }
-          this.sdk = sdk;
-          return sdk;
-        } catch (error) {
-          // 트리는 그대로 둔다 — 이 세션의 것이고, 다음 시도가 같은 자리를 다시 쓴다.
-          this.claudeSession = null;
-          throw error;
-        }
-      })().finally(() => {
-        this.sdkFlight = null;
-      });
-    }
-    return this.sdkFlight;
+        ...(executablePath === undefined ? {} : { executablePath }),
+        baseUrl: this.seed.baseUrl,
+        models: [this.coordinates.model],
+        // 공유 홈이다 — 이 세션의 트랜스크립트는 터미널이 읽는 그 파일이고, 옮겨 올 사본이 없다.
+        home: { kind: "shared", configDir: this.seed.claudeConfigDir },
+        // 플러그인 트리·스킬 억제·설정 층은 admiral이 확정해 준 그대로 싣는다. 여기서 다시
+        // 조립하면 PTY 런치와 갈리고, 그 차이는 화면 어디에도 드러나지 않는다.
+        ...claudeSession.sdk.options,
+        ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
+        // 플러그인이 실은 훅은 세션 식별자로 자기 축을 찾는다. 이 자식에게는 그 식별자가
+        // 없어야 한다 — 상속된 값이 남으면 남의 세션 축에 보고한다.
+        env: {
+          ...chatChildEnv(process.env),
+          ...(this.seed.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
+          // 사령관 플러그인 MCP 의 `${VAR}` 키 — 자식이 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
+          ...claudeSession.pluginEnv,
+          ...(this.seed.modelSpeed ? modelSpeedLaunchEnv(process.env, this.seed.modelSpeed) : {}),
+        },
+    };
   }
 
   /**
@@ -2665,10 +2623,7 @@ class AgentChatSession {
       getContextUsage: async () => null, // Occupancy events publish exact, unscaled Canonical coordinates below.
       supportedAgents: async () => [],
       reloadSkills: async () => [],
-      async supportedCommands() {
-        const commands = await session.listCommands?.();
-        return commands?.map((command) => ({ name: command.name, description: command.description ?? "", argumentHint: command.argumentHint ?? "", aliases: command.aliases ?? [] })) ?? null;
-      },
+      supportedCommands: () => runtimeCommands(session),
     };
     this.session = child;
     let finishHistory!: (success: boolean) => void;
@@ -2783,59 +2738,112 @@ class AgentChatSession {
     }
   }
 
+  private async openClaudeChild(): Promise<ChatChild> {
+    await this.runtimeRetirement;
+    if (this.disposed) throw new Error("chat session disposed");
+    const handle = await this.resolveClaudeSession().catch((error: unknown) => {
+      this.push({ kind: "error", code: "chat_session_unavailable" });
+      throw error;
+    });
+    const sdkOptions = await this.claudeSdkOptions(handle);
+    const fleetMcpServers = await this.ensureFleetMcpServers().catch(() => {
+      this.push({ kind: "error", code: "chat_fleet_tools_unavailable" });
+      return [] as readonly ClaudeGatewayServedMcpServer[];
+    });
+    const { sessionId, resume, forkSession, ...sessionOptions } = handle.sdk.request;
+    const additionalDisallowedTools = this.seed.resolveAdditionalDisallowedTools?.() ?? [];
+    if (forkSession) throw new Error("chat_session_unavailable");
+    const coordinate = (id: string): RuntimeSessionId => ({ runtime: "claude", id });
+    const origin: RuntimeSessionOrigin = resume ? { mode: "resume", session: coordinate(resume) }
+      : { mode: "new", ...(sessionId ? { requestedId: coordinate(sessionId) } : {}) };
+    let compatibility: ClaudeRuntimeControl | undefined;
+    let verifiedSessionId: string | null = null;
+    const port = createClaudeRuntimePort({
+      execution: "resident", sdkOptions, createSdk: this.createSdk,
+      sessionOptions: {
+        ...sessionOptions,
+        ...(additionalDisallowedTools.length ? {
+          disallowedTools: [...new Set([...(sessionOptions.disallowedTools ?? []), ...additionalDisallowedTools])],
+        } : {}),
+        ...(this.seed.sessionName ? { sessionName: this.seed.sessionName } : {}),
+        ...(fleetMcpServers.length > 0 ? { servedMcpServers: fleetMcpServers } : {}),
+        canUseTool: (name, input, context) => this.askUser(name, input, context),
+        includePartialMessages: true,
+      },
+      compatibility: {
+        onControl: (control) => { compatibility = control; },
+        onMessage: async (message) => {
+          const seen = await this.observeClaudeMessage(message, verifiedSessionId);
+          if (seen === false) return false;
+          verifiedSessionId = seen;
+        },
+      },
+    });
+    const session = await port.open({
+      origin, model: { runtime: "claude", id: this.coordinates.model },
+      ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
+      cwd: this.seed.cwd,
+      ...(this.seed.additionalDirectories ? { additionalRoots: this.seed.additionalDirectories } : {}),
+      signal: this.runtimeLifetime.signal,
+    });
+    if (this.disposed || !compatibility) { await session.close(); throw new Error("chat session disposed"); }
+    // The compatibility observer is the Claude UI/ledger authority. Canonical settlement gates
+    // admission and configuration, but never writes another Chat turn or replay entry.
+    let turnDone: { id: string; settled: Promise<void>; finish(): void } | undefined;
+    const complete = () => { const current = turnDone; turnDone = undefined; current?.finish(); };
+    const child: ChatChild = {
+      ...compatibility,
+      async send(text) {
+        if (turnDone) await turnDone.settled;
+        const id = randomUUID();
+        let finish!: () => void;
+        const settled = new Promise<void>((resolve) => { finish = resolve; });
+        turnDone = { id, settled, finish };
+        try { await session.send({ id, content: text }); }
+        catch (error) { complete(); throw error; }
+      },
+      steer: (text, id) => session.steer!({ id, content: text }),
+      async configure(target, previous) {
+        if (turnDone) await turnDone.settled;
+        await session.configure!({ model: { runtime: "claude", id: target.model }, ...(target.effort === previous.effort ? {} : { effort: target.effort ?? null }) });
+      },
+      supportedCommands: () => runtimeCommands(session),
+      stopTask: (id) => session.stopTask!(id),
+      interrupt: () => session.interrupt(),
+      close: () => session.close(),
+    };
+    this.session = child;
+    this.readerDone = (async () => {
+      try {
+        for await (const event of session.events) {
+          if (event.kind === "turn-ended" && event.turnId === turnDone?.id) {
+            complete();
+            // A disconnected child or rejected send has no raw result for the compatibility ledger.
+            if (event.result.status === "failed" && this.turnOpen && !this.settlingStoppedTurn) {
+              this.push({ kind: "error", code: event.result.failure.code === "disconnected" ? "chat_session_lost" : "chat_turn_failed" });
+              this.closeTurn({ ok: false });
+            }
+          }
+        }
+      } finally { complete(); this.retireSession(child); }
+    })();
+    this.primeCatalog(child);
+    this.applyPendingCoordinates();
+    return child;
+  }
+
   private async ensureSession(): Promise<ChatChild> {
     if (this.session) return this.session;
     if (!this.sessionFlight) {
       this.sessionFlight = (async () => {
         try {
-          if (this.seed.runtime) return await this.openRuntimeChild(this.seed.runtime);
-          const sdk = await this.ensureSdk();
-          // Fleet 도구를 못 붙이는 것은 세션을 죽일 사유가 아니지만 조용히 넘길 사유도 아니다 —
-          // 도구 없이 도는 세션은 게이트웨이 로스터를 읽지 못한 채 위임을 판단한다.
-          const fleetMcpServers = await this.ensureFleetMcpServers().catch(() => {
-            this.push({ kind: "error", code: "chat_fleet_tools_unavailable" });
-            return [] as readonly ClaudeGatewayServedMcpServer[];
-          });
-          const claudeSession = await this.resolveClaudeSession();
-          const additionalDisallowedTools = this.seed.resolveAdditionalDisallowedTools?.() ?? [];
-          const sdkSession = await sdk.openSession({
-            model: this.coordinates.model,
-            ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
-            ...(fleetMcpServers.length > 0 ? { servedMcpServers: fleetMcpServers } : {}),
-            cwd: this.seed.cwd,
-            ...(this.seed.additionalDirectories === undefined ? {} : { additionalDirectories: this.seed.additionalDirectories }),
-            ...(this.seed.sessionName ? { sessionName: this.seed.sessionName } : {}),
-            // 이어붙일 좌표는 admiral이 세션을 준비할 때 이미 확정했다. 채팅으로 태어난 세션도
-            // 마찬가지다 — 자식이 만든 id를 받아 적는 대신 우리가 못박았으므로, 첫 턴을 기다리지
-            // 않고도 이 세션의 좌표를 안다. 시스템 프롬프트 정책도 같은 자리에서 나온다.
-            ...claudeSession.sdk.request,
-            ...(additionalDisallowedTools.length ? {
-              disallowedTools: [...new Set([...(claudeSession.sdk.request.disallowedTools ?? []), ...additionalDisallowedTools])],
-            } : {}),
-            // 이 콜백은 권한 게이트가 아니다. 모드는 그대로 bypass이고 평범한 도구는 여기서 그냥
-            // 통과한다 — 콜백을 주는 이유는 그래야 자식이 대화형 도구를 갖기 때문이다(실측: 29→32).
-            canUseTool: (name, input, context) => this.askUser(name, input, context),
-            // 스트리밍 감각의 근거 — 글자 단위 text_delta를 받으려면 부분 메시지가 필요하다.
-            includePartialMessages: true,
-          });
-          if (this.disposed) {
-            sdkSession.close();
-            throw new Error("chat session disposed");
-          }
-          const session = claudeChatChild(sdkSession);
-          this.session = session;
-          this.readerDone = this.readSession(session, sdkSession);
-          this.primeCatalog(session);
-          // 여는 사이 고른 좌표는 첫 말보다 먼저 적용한다. 디스패치는 이 비행을 기다린 뒤 보낸다.
-          this.applyPendingCoordinates();
-          return session;
+          return await (this.seed.runtime ? this.openRuntimeChild(this.seed.runtime) : this.openClaudeChild());
         } catch (error) {
+          this.claudeSession = null;
           this.seed.onClaudeSessionFailed?.();
           throw error;
         }
-      })().finally(() => {
-        this.sessionFlight = null;
-      });
+      })().finally(() => { this.sessionFlight = null; });
     }
     return this.sessionFlight;
   }
@@ -3002,68 +3010,57 @@ class AgentChatSession {
    *
    * 여기서 끝나는 것은 턴이 아니라 세션이다 — 자식이 죽거나 우리가 접었을 때만 빠져나온다.
    */
-  private async readSession(session: ChatChild, messages: AsyncIterable<ClaudeGatewayMessage>): Promise<void> {
-    let verifiedSessionId: string | null = null;
-    try {
-      for await (const message of messages) {
-        if (typeof message.session_id === "string" && message.session_id.length > 0) {
-          if (message.session_id !== verifiedSessionId) {
-            if (this.seed.acceptProviderSessionId && !this.seed.acceptProviderSessionId(message.session_id)) {
-              this.push({ kind: "error", code: "session_id_conflict" });
-              break;
-            }
-            verifiedSessionId = message.session_id;
-          }
-          this.latestSessionId = message.session_id;
-          // 아직 심지 않은 좌표가 있으면 심는다. 판정을 "id가 바뀌었는가"로 두면 이어받은 세션의
-          // **첫** 좌표가 영영 심기지 않는다 — 그 id는 처음부터 알고 있었으므로 바뀌지 않는다.
-          if (this.latestSessionId !== this.reportedSessionId) this.syncProviderSessionOnce();
+  private async observeClaudeMessage(message: ClaudeGatewayMessage, verifiedSessionId: string | null): Promise<string | null | false> {
+    if (typeof message.session_id === "string" && message.session_id.length > 0) {
+      if (message.session_id !== verifiedSessionId) {
+        if (this.seed.acceptProviderSessionId && !this.seed.acceptProviderSessionId(message.session_id)) {
+          this.push({ kind: "error", code: "session_id_conflict" });
+          return false;
         }
-        const recipients = await this.trackSentMessages(message);
-        if (this.disposed) break;
-        this.trackHandover(message);
-        // 원장의 답(answer)은 표시용 상한(capText)을 지난다 — 턴 보고에는 SDK result 원문 전체를 싣는다(자르지 않는다).
-        if (message.type === "result" && message["parent_tool_use_id"] == null) {
-          const result = (message as { readonly result?: unknown }).result;
-          this.turnRawAnswer = typeof result === "string" && result.trim().length > 0 ? result : undefined;
-        }
-        if (message.type === "assistant" && message["parent_tool_use_id"] == null) {
-          const apiError = (message as { readonly error?: unknown }).error;
-          if (typeof apiError === "string" && apiError.length > 0) this.turnApiError = apiError;
-        }
-        // result 가 자기 `error` 를 싣지 않으면 그 턴의 API 오류 코드가 실패 결말의 코드다. 성공 결말에는 붙이지 않는다.
-        const apiError = message.type === "result" && message["parent_tool_use_id"] == null && (message as { readonly error?: unknown }).error === undefined
-          ? this.turnApiError : undefined;
-        if (message.type === "result" && message["parent_tool_use_id"] == null) this.turnApiError = undefined;
-        this.rememberSkillNames(message);
-        this.invalidateCatalog(message);
-        this.rememberJobOutput(message);
-        this.rememberJobKinds(message);
-        this.rememberToolTitles(message);
-        this.trackLiveContext(message);
-        const mapOptions: ChatEventMapOptions = {
-          cwd: this.seed.cwd,
-          toolNames: this.toolNames,
-          toolTitles: this.toolTitles,
-        };
-        for (const event of chatEventsFromSdkMessage(message, mapOptions)) {
-          if (event.kind === "job-progress") {
-            this.ingestWorkflowProgress(event, message, mapOptions);
-            continue;
-          }
-          const recipientObjectiveId = event.kind === "tool-result" ? recipients.get(event.id) : undefined;
-          const resolved = recipientObjectiveId && event.kind === "tool-result" ? { ...event, recipientObjectiveId } : event;
-          this.ingest(apiError !== undefined && resolved.kind === "turn-end" && resolved.failure ? { ...resolved, failure: { ...resolved.failure, error: apiError } } : resolved);
-        }
+        verifiedSessionId = message.session_id;
       }
-    } catch {
-      // 자식이 끊겼다. 다음 디스패치가 새 자식을 세우고 마지막 좌표로 이어붙인다.
-      if (!this.disposed) this.push({ kind: "error", code: "chat_session_lost" });
-    } finally {
-      // 끊긴 자식의 오류 코드가 다음 자식의 턴 결말로 넘어가지 않게 한다.
-      this.turnApiError = undefined;
-      this.retireSession(session);
+      this.latestSessionId = message.session_id;
+      // 아직 심지 않은 좌표가 있으면 심는다. 판정을 "id가 바뀌었는가"로 두면 이어받은 세션의
+      // **첫** 좌표가 영영 심기지 않는다 — 그 id는 처음부터 알고 있었으므로 바뀌지 않는다.
+      if (this.latestSessionId !== this.reportedSessionId) this.syncProviderSessionOnce();
     }
+    const recipients = await this.trackSentMessages(message);
+    if (this.disposed) return false;
+    this.trackHandover(message);
+    // 원장의 답(answer)은 표시용 상한(capText)을 지난다 — 턴 보고에는 SDK result 원문 전체를 싣는다(자르지 않는다).
+    if (message.type === "result" && message["parent_tool_use_id"] == null) {
+      const result = (message as { readonly result?: unknown }).result;
+      this.turnRawAnswer = typeof result === "string" && result.trim().length > 0 ? result : undefined;
+    }
+    if (message.type === "assistant" && message["parent_tool_use_id"] == null) {
+      const apiError = (message as { readonly error?: unknown }).error;
+      if (typeof apiError === "string" && apiError.length > 0) this.turnApiError = apiError;
+    }
+    // result 가 자기 `error` 를 싣지 않으면 그 턴의 API 오류 코드가 실패 결말의 코드다. 성공 결말에는 붙이지 않는다.
+    const apiError = message.type === "result" && message["parent_tool_use_id"] == null && (message as { readonly error?: unknown }).error === undefined
+      ? this.turnApiError : undefined;
+    if (message.type === "result" && message["parent_tool_use_id"] == null) this.turnApiError = undefined;
+    this.rememberSkillNames(message);
+    this.invalidateCatalog(message);
+    this.rememberJobOutput(message);
+    this.rememberJobKinds(message);
+    this.rememberToolTitles(message);
+    this.trackLiveContext(message);
+    const mapOptions: ChatEventMapOptions = {
+      cwd: this.seed.cwd,
+      toolNames: this.toolNames,
+      toolTitles: this.toolTitles,
+    };
+    for (const event of chatEventsFromSdkMessage(message, mapOptions)) {
+      if (event.kind === "job-progress") {
+        this.ingestWorkflowProgress(event, message, mapOptions);
+        continue;
+      }
+      const recipientObjectiveId = event.kind === "tool-result" ? recipients.get(event.id) : undefined;
+      const resolved = recipientObjectiveId && event.kind === "tool-result" ? { ...event, recipientObjectiveId } : event;
+      this.ingest(apiError !== undefined && resolved.kind === "turn-end" && resolved.failure ? { ...resolved, failure: { ...resolved.failure, error: apiError } } : resolved);
+    }
+    return verifiedSessionId;
   }
 
   /**
@@ -3504,11 +3501,9 @@ class AgentChatSession {
    * 화면은 오지 않을 결말을 기다리고, 그 조용한 거짓말이 이 원장이 고치려던 바로 그것이다.
    */
   private retireSession(session: ChatChild): void {
+    this.turnApiError = undefined;
     if (this.session === session) {
       this.session = null;
-      const sdk = this.sdk;
-      this.sdk = null;
-      if (sdk) void sdk.dispose().catch(() => undefined);
       // 다음 자식은 그때의 허용으로 Fleet MCP를 다시 받는다 — 실험 스위치(Computer Use 등)는 자식 런치마다
       // 다시 읽힌다. 죽은 자식의 토큰은 여기서 반납해야 같은 라벨로 다시 발급할 수 있다.
       this.fleetMcpServers = null;
@@ -3520,7 +3515,7 @@ class AgentChatSession {
     // 이 Objective은 dispose될 때까지 한 마디도 받지 못한다.
     try {
       const close = Promise.resolve(session.close()).catch(() => undefined);
-      if (this.seed.runtime) this.runtimeRetirement = close;
+      this.runtimeRetirement = close;
     } catch {
       // 이미 접힌 세션을 다시 닫는 것은 무해하다(계약상 멱등).
     }
