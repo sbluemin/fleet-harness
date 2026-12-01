@@ -6,13 +6,13 @@ import { fileURLToPath } from "node:url";
 import type { OwnedChildRequest } from "@fleet-console/process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createAntigravityRuntime } from "../src/antigravity/index.js";
+import { createAntigravityRuntime, supportsAntigravityAcpPlatform } from "../src/antigravity/index.js";
 import type { RuntimeEvent, RuntimeMcpLease, RuntimeOpenRequest, RuntimeSession } from "../src/canonical/index.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-agy.mjs", import.meta.url));
 const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
-describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Antigravity ACP canonical session", () => {
+describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical session", () => {
   let root: string;
   let home: string;
   let slot: string;

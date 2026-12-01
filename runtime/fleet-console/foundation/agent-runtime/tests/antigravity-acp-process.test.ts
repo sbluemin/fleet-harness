@@ -9,11 +9,19 @@ import { fileURLToPath } from "node:url";
 import type { OwnedChildRequest, OwnedProcessPort } from "@fleet-console/process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { startAgyAcp, type AgyAcpLaunch, type AgyAcpProcess } from "../src/antigravity/index.js";
+import { startAgyAcp, supportsAntigravityAcpPlatform, type AgyAcpLaunch, type AgyAcpProcess } from "../src/antigravity/index.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-agy.mjs", import.meta.url));
 
-describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("Antigravity owned ACP process", () => {
+it("admits released macOS and Linux architectures without treating Windows as a POSIX host", () => {
+  for (const platform of ["darwin", "linux"] as const) {
+    for (const arch of ["x64", "arm64"]) expect(supportsAntigravityAcpPlatform(platform, arch)).toBe(true);
+    expect(supportsAntigravityAcpPlatform(platform, "ia32")).toBe(false);
+  }
+  expect(supportsAntigravityAcpPlatform("win32", "x64")).toBe(false);
+});
+
+describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity owned ACP process", () => {
   let root: string;
   let home: string;
   let consoleDataDir: string;

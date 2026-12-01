@@ -46,10 +46,14 @@ export interface VerifiedAgyInstallation {
   readonly identity: string;
 }
 
+/** The released POSIX targets that can use the current uid/mode and owned-group boundary. */
+export function supportsAntigravityAcpPlatform(platform: NodeJS.Platform = process.platform, arch: string = process.arch): boolean {
+  return (platform === "darwin" || platform === "linux") && (arch === "x64" || arch === "arm64");
+}
+
 /** Check on the host without invoking agy. Keep the same file identity through launch. */
 export function verifyAgyInstallation(launch: Pick<AgyAcpLaunch, "env" | "executablePath">): VerifiedAgyInstallation {
-  // The raw substrate is POSIX; the supported product profile is also constrained in runtime.ts.
-  if (process.platform !== "darwin" && process.platform !== "linux") {
+  if (!supportsAntigravityAcpPlatform()) {
     throw new AgyAcpError("unsupported-platform", "Antigravity ACP launch is not available on this platform.");
   }
   const command = resolveExecutable(launch.executablePath, launch.env.PATH);
