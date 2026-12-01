@@ -5,6 +5,18 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.324.0] - 2026-12-01
+
+### fleet-console
+
+#### Fixed
+- Windows에서 시작 시 화면이 검게 멈추거나 사이드바 아바타가 보이지 않고 「더 월드」에 진입하지 못하던 문제를 수정했습니다.
+
+### fleet-desktop
+
+#### Fixed
+- Windows에서 '더 월드'를 열어 둔 동안 창 제어 버튼 뒤의 불투명 배경 상자를 투명하게 비우고, 닫으면 원래 테마 색으로 되돌립니다.
+
 ## [1.323.0] - 2026-12-01
 
 ### fleet-console

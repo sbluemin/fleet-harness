@@ -5,6 +5,18 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.324.0] - 2026-12-01
+
+### fleet-console
+
+#### Fixed
+- Fix Windows startup black-screen freezes, blank sidebar avatars, and failed entry into The World.
+
+### fleet-desktop
+
+#### Fixed
+- Remove the opaque background box behind Windows window controls while The World is open, and restore the theme color when it closes.
+
 ## [1.323.0] - 2026-12-01
 
 ### fleet-console
