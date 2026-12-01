@@ -2353,7 +2353,8 @@ class AgentChatSession {
       name: category.label,
       tokens: window ? window.unproject(category.tokens) : category.tokens,
     }));
-    const total = slices.reduce((sum, slice) => sum + slice.tokens, 0);
+    // 내역을 내지 않는 런타임은 점유 총량만 말한다 — 그때는 그 수가 총량이다.
+    const total = categories.length > 0 ? slices.reduce((sum, slice) => sum + slice.tokens, 0) : usage.usedTokens ?? 0;
     this.lastContextTotal = total;
     const compactAt = usage.compactAtTokens ?? null;
     const memoryFiles = usage.memoryFiles ?? [];
