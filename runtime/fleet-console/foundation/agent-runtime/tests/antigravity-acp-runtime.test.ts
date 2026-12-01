@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,7 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
   let cancelled: number;
   let released: number;
   let badEffort: boolean;
+  let noRestore: boolean;
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(path.join(tmpdir(), "fleet-fake-runtime-")));
@@ -41,6 +43,7 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
     cancelled = 0;
     released = 0;
     badEffort = false;
+    noRestore = false;
     session = undefined;
   });
   afterEach(async () => {
@@ -52,7 +55,7 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
       processes: { spawnOwned(request) {
         spawned.push(request);
         expect(request.command).toBe(executable); // no real agy can start from this suite
-        const child = spawn(executable, [...request.args], { cwd: request.cwd, env: { ...request.env, ...(badEffort && { FAKE_AGY_BAD_EFFORT: "1" }) }, stdio: "pipe", detached: true });
+        const child = spawn(executable, [...request.args], { cwd: request.cwd, env: { ...request.env, ...(badEffort && { FAKE_AGY_BAD_EFFORT: "1" }), ...(noRestore && { FAKE_AGY_NO_RESTORE: "1" }) }, stdio: "pipe", detached: true });
         return Object.assign(child, { killGroup(signal: NodeJS.Signals = "SIGTERM") {
           return child.pid && child.exitCode === null && child.signalCode === null ? process.kill(-child.pid, signal) : false;
         } });
@@ -87,7 +90,7 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
     }
   }
 
-  it("requires host profile approval, isolated settings and a fresh lease, and refuses restore before binding or spawning", async () => {
+  it("requires host profile approval, isolated settings and a fresh lease, before spawning", async () => {
     const port = runtime();
     const mcp = lease();
     const absent = runtime(undefined, false, false);
@@ -104,11 +107,6 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
     await expect(port.open(request({ mcp, additionalRoots: [alias] }))).rejects.toMatchObject({ code: "policy-unavailable" });
     await expect(port.open(request({ mcp, policy: { tools: { mode: "restrict", allowBuiltins: ["read_file"] } } })))
       .rejects.toMatchObject({ code: "policy-unavailable" });
-    for (const mode of ["load", "resume"] as const) {
-      expect(port.capabilities[mode]).toBe("unsupported");
-      await expect(port.open(request({ origin: { mode, session: { runtime: "antigravity", id: "stale-session" } }, mcp })))
-        .rejects.toMatchObject({ code: "unsupported" });
-    }
     await expect(port.open(request({ mcp: { bind: async () => { throw new Error("private binder detail"); } } })))
       .rejects.toMatchObject({ code: "mcp-unavailable" });
     const crossRole = lease([
@@ -126,6 +124,46 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
     expect(released).toBe(2);
     expect(spawned).toEqual([]);
     expect(existsSync(log)).toBe(false);
+  });
+
+  it.each(["load", "resume"] as const)("negotiates %s and uses the freshly supplied MCP connection", async (mode) => {
+    const server = createServer((req, res) => {
+      res.statusCode = req.headers.authorization === "Bearer replacement-fixture" ? 200 : 401;
+      res.end(res.statusCode === 200 ? "new MCP connected" : "stale credentials");
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing fixture TCP address");
+    try {
+      const saved = { runtime: "antigravity", id: "saved-coordinate" } as const;
+      const mcp = lease([{ name: "admiral", transport: "http", rotateOnRestore: true,
+        url: `http://127.0.0.1:${address.port}/mcp/admiral`, headers: { Authorization: "Bearer replacement-fixture" } }]);
+      const active = await open({ origin: { mode, session: saved }, mcp });
+      expect(active.id).toEqual(saved);
+      expect(mcp.bind).toHaveBeenCalledWith(expect.objectContaining({ origin: { mode, session: saved } }));
+      const frame = frames().find(frame => frame.method === `session/${mode}`);
+      expect(frame.params).toMatchObject({ sessionId: saved.id, cwd, mcpServers: [{ name: expect.stringMatching(/^fleet-[a-f0-9]+-0$/) }] });
+      expect(frames().some(frame => frame.method === "session/new")).toBe(false);
+      if (mode === "load") {
+        expect(await next("history-message")).toMatchObject({ role: "user", content: "history prompt" });
+        expect(await next("history-message")).toMatchObject({ role: "assistant", content: "history answer" });
+        await next("history-end");
+        expect(captured.map(event => event.kind)).toEqual(["history-message", "history-message", "history-end"]);
+      }
+      await active.send({ id: "restored-turn", content: "rebound tool" });
+      expect(await next("turn-ended")).toMatchObject({ result: { status: "success", answer: "new MCP connected" } });
+      expect(captured.filter(event => event.kind === "history-end")).toHaveLength(mode === "load" ? 1 : 0);
+      await active.close();
+      expect(released).toBe(1);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  });
+
+  it.each(["load", "resume"] as const)("revokes the partial lease if %s is not negotiated", async (mode) => {
+    noRestore = true;
+    const saved = { runtime: "antigravity", id: "saved-coordinate" } as const;
+    await expect(runtime().open(request({ origin: { mode, session: saved } }))).rejects.toMatchObject({ code: "unsupported" });
+    expect(released).toBe(1);
+    expect(frames().map(frame => frame.method)).toEqual(["initialize"]);
   });
 
   it("passes approved workspace roots without importing personal MCP and mediates permission requests", async () => {

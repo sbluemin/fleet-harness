@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import type { OwnedProcessPort } from "@fleet-console/process";
@@ -16,7 +16,7 @@ import { AcpWire, array, object, text, tokens, type Fields } from "./wire.js";
 
 const id = "antigravity" as const;
 const capabilities: RuntimeCapabilities = Object.freeze({
-  load: "unsupported", resume: "unsupported", "assign-session-id": "unsupported", "replace-instructions": "unsupported",
+  load: "supported", resume: "supported", "assign-session-id": "unsupported", "replace-instructions": "unsupported",
   "no-tools": "unsupported", "structured-output": "unsupported", "turn-limit": "unsupported", "budget-limit": "unsupported",
   "image-input": "unknown", steer: "supported", "model-catalog": "supported", "change-model": "supported",
   "change-effort": "supported", "command-catalog": "supported", "mcp-stdio": "supported", "mcp-http": "supported",
@@ -156,8 +156,6 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
   };
 
   async function open(request: RuntimeOpenRequest, objectiveSubagentsKept?: boolean): Promise<RuntimeSession> {
-    // Never send even a speculative restore: 1.5.20 can reconnect saved MCP endpoints during
-    // load/resume, before we can establish replacement credentials.
     checkRuntimeOpen(id, { ...capabilities, "image-input": "supported", "compact-request": "supported" }, request);
     if (!absolute(request.cwd) || request.additionalRoots?.some(root => !absolute(root))) throw invalid("ACP work roots must be absolute.");
     if (!request.model.id || request.effort === null) throw invalid("ACP requires an explicit model and cannot reset effort to an unknown default.");
@@ -178,7 +176,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
       try { lease = await request.mcp.bind({ runtime: id, origin: request.origin, signal: request.signal ?? new AbortController().signal }); }
       catch { throw mcpFailure(); }
       if (!lease || !Array.isArray(lease.endpoints) || typeof lease.cancelPending !== "function" || typeof lease.release !== "function") throw mcpFailure();
-      const wireMcp = prepareMcp(lease.endpoints);
+      const wireMcp = prepareMcp(lease.endpoints, request.origin.mode !== "new");
       if (request.signal?.aborted) throw cancelled();
       const compactAt = options.compactAtTokens?.(request);
       if (compactAt != null && (!Number.isSafeInteger(compactAt) || compactAt <= 0)) throw invalid("Invalid ACP compaction threshold.");
@@ -336,7 +334,7 @@ function entries(value: Readonly<Record<string, string>> | undefined): { name: s
   return Object.entries(value ?? {}).map(([name, value]) => ({ name, value }));
 }
 
-function prepareMcp(endpoints: readonly RuntimeMcpEndpoint[]): { names: string[]; servers: Fields[]; secrets: string[] } {
+function prepareMcp(endpoints: readonly RuntimeMcpEndpoint[], restoring: boolean): { names: ReadonlyMap<string, string>; servers: Fields[]; secrets: string[] } {
   const names = new Set<string>();
   const auth: { serverName: string; token: string }[] = [];
   const secrets = new Set<string>();
@@ -370,9 +368,18 @@ function prepareMcp(endpoints: readonly RuntimeMcpEndpoint[]): { names: string[]
           && auth.some(item => item.serverName !== endpoint.name && header.value.includes(item.token))))) throw mcpFailure();
     }
   } catch { throw mcpFailure(); }
-  return { names: [...names], secrets: [...secrets].sort((a, b) => b.length - a.length), servers: endpoints.map(endpoint => endpoint.transport === "http"
-    ? { type: "http", name: endpoint.name, url: endpoint.url, headers: entries(endpoint.headers) }
-    : { name: endpoint.name, command: endpoint.command, args: [...(endpoint.args ?? [])], env: entries(endpoint.env) }) };
+  // Some providers also reconnect persisted servers. A fresh wire name cannot collide with
+  // the persisted Fleet descriptor; canonical tool names still use the stable server name.
+  const connection = restoring ? `fleet-${randomUUID().replaceAll("-", "")}` : undefined;
+  const aliases = new Map<string, string>();
+  const servers = endpoints.map((endpoint, index) => {
+    const name = connection && endpoint.rotateOnRestore ? `${connection}-${index}` : endpoint.name;
+    aliases.set(name, endpoint.name);
+    return endpoint.transport === "http"
+      ? { type: "http", name, url: endpoint.url, headers: entries(endpoint.headers) }
+      : { name, command: endpoint.command, args: [...(endpoint.args ?? [])], env: entries(endpoint.env) };
+  });
+  return { names: aliases, servers, secrets: [...secrets].sort((a, b) => b.length - a.length) };
 }
 
 type Event = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "sequence"> : never : never;
@@ -414,6 +421,7 @@ class AcpSession implements RuntimeSession {
   private closing?: Promise<void>;
   private turn?: TurnState;
   private opening = true;
+  private updateBytes = 0;
   private readonly updates: { sessionId: string; update: Fields }[] = [];
   private config: Fields[] = [];
   private models: RuntimeModel[] = [];
@@ -444,16 +452,28 @@ class AcpSession implements RuntimeSession {
       throw new RuntimeError("unsupported", "ACP did not confirm additional work directories.");
     }
     if (this.request.instructions && object(meta.systemPrompt).append !== true) throw new RuntimeError("unsupported", "ACP did not confirm append instructions.");
+    const sessionCaps = object(caps.sessionCapabilities);
+    this.supports.load = caps.loadSession === true ? "supported" : "unsupported";
+    this.supports.resume = sessionCaps.resume && typeof sessionCaps.resume === "object" && !Array.isArray(sessionCaps.resume) ? "supported" : "unsupported";
     this.supports["image-input"] = object(caps.promptCapabilities).image === true ? "supported" : "unsupported";
     const compactRequired = this.request.requires?.includes("compact-request");
     const requires = this.request.requires?.filter(cap => cap !== "compact-request");
     if (requires) requireRuntimeCapabilities(this.supports, ...requires);
-    const opened = await this.wire.call("session/new", {
+    const origin = this.request.origin;
+    const saved = origin.mode === "new" ? undefined : origin.session.id;
+    if (origin.mode !== "new") {
+      requireRuntimeCapabilities(this.supports, origin.mode);
+      if (!saved || this.redact(saved) !== saved) throw invalid("Invalid saved ACP session coordinate.");
+    }
+    let replayBoundary = 0;
+    const opened = await this.wire.call(`session/${origin.mode}`, {
+      ...(saved !== undefined ? { sessionId: saved } : {}),
       cwd: this.request.cwd, ...(extra.length ? { additionalDirectories: extra } : {}), mcpServers: this.mcp.servers,
       ...(this.request.instructions && { _meta: { antigravity: { systemPrompt: { append: this.request.instructions.text } } } }),
-    });
-    const coordinate = text(opened.sessionId);
-    if (!coordinate || this.redact(coordinate) !== coordinate || this.closing) throw disconnected();
+    }, () => { replayBoundary = this.updates.length; });
+    const coordinate = saved ?? text(opened.sessionId);
+    if (!coordinate || this.redact(coordinate) !== coordinate || this.closing
+      || (saved !== undefined && opened.sessionId !== undefined && opened.sessionId !== saved)) throw disconnected();
     this.coordinate = coordinate;
     this.models = array(object(opened.models).availableModels).flatMap(value => {
       const row = object(value);
@@ -461,10 +481,14 @@ class AcpSession implements RuntimeSession {
         ? [{ model: { runtime: id, id: row.modelId }, label: this.redact(row.name) }] : [];
     });
     this.readConfig(opened.configOptions);
+    const startup = this.updates.splice(0);
+    if (origin.mode === "load") this.replay(startup.slice(0, replayBoundary).filter(update => update.sessionId === coordinate));
     if (this.request.title) this.emit({ kind: "title", title: this.redact(this.request.title) });
+    for (const update of startup) if (update.sessionId === coordinate) this.update(update.update);
+    // Opening also buffers config/usage notifications emitted alongside setup. Replay is already sealed.
+    await this.configure(this.request);
     this.opening = false;
     for (const update of this.updates.splice(0)) if (update.sessionId === coordinate) this.update(update.update);
-    await this.configure(this.request);
     if (compactRequired) {
       if (!this.commands && !this.closing) await new Promise<void>(resolve => {
         const timer = setTimeout(() => this.onCommands?.(), deadlineMs);
@@ -475,6 +499,24 @@ class AcpSession implements RuntimeSession {
     }
     this.ensureOpen();
     this.maybeCompact();
+  }
+
+  private replay(updates: readonly { update: Fields }[]): void {
+    let role: "user" | "assistant" | undefined;
+    let chunks: string[] = [];
+    const flush = () => {
+      if (role && chunks.length) this.emit({ kind: "history-message", role, content: this.redact(chunks.join("")) });
+      chunks = [];
+    };
+    for (const { update } of updates) {
+      const next = update.sessionUpdate === "user_message_chunk" ? "user" : update.sessionUpdate === "agent_message_chunk" ? "assistant" : undefined;
+      const content = object(update.content);
+      if (!next || content.type !== "text" || typeof content.text !== "string") continue;
+      if (next !== role) { flush(); role = next; }
+      chunks.push(content.text);
+    }
+    flush();
+    this.emit({ kind: "history-end" });
   }
 
   get events(): AsyncIterable<RuntimeEvent> { return this.readEvents(); }
@@ -761,8 +803,13 @@ class AcpSession implements RuntimeSession {
     } else if (rpcId !== undefined) this.wire.unknown(rpcId);
     else if (method === "session/update" && typeof params.sessionId === "string") {
       if (this.opening) {
-        if (this.updates.length >= 100) { this.wire.end(disconnected()); return; }
-        this.updates.push({ sessionId: params.sessionId, update: object(params.update) });
+        const update = object(params.update);
+        const loads = this.request.origin.mode === "load";
+        if (loads) this.updateBytes += Buffer.byteLength(JSON.stringify(update));
+        if (this.updates.length >= (loads ? 16_384 : 100) || this.updateBytes > 32 * 1024 * 1024) {
+          this.wire.end(disconnected()); return;
+        }
+        this.updates.push({ sessionId: params.sessionId, update });
       } else if (!this.closing && params.sessionId === this.coordinate) this.update(object(params.update));
     }
   }
@@ -913,10 +960,10 @@ function onceOption(options: Fields[], kind: "allow_once" | "reject_once"): stri
 
 const knownBuiltins = new Set(["read_file", "write_file", "run_command"]);
 const toolNamePattern = /^[a-z][a-z0-9_.:-]{0,127}$/i;
-function matchTool(name: string | undefined, servers: readonly string[], objective: boolean): RuntimeTool | undefined {
+function matchTool(name: string | undefined, servers: ReadonlyMap<string, string>, objective: boolean): RuntimeTool | undefined {
   if (!name) return;
-  for (const server of servers) {
-    const prefix = `mcp_${server}_`;
+  for (const [wire, server] of servers) {
+    const prefix = `mcp_${wire}_`;
     if (name.startsWith(prefix) && name.length > prefix.length) return { source: "mcp", server, name: name.slice(prefix.length) };
   }
   // A non-leased MCP namespace is not an ordinary provider tool; host MCP still authorizes each call.

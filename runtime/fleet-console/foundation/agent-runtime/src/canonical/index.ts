@@ -83,7 +83,11 @@ export interface RuntimePolicy {
 }
 
 /** Private adapter inputs. Header/env values may carry MCP credentials, never the model provider's credentials. */
-export type RuntimeMcpEndpoint = { readonly name: string } & (
+export type RuntimeMcpEndpoint = {
+  readonly name: string;
+  /** For host-owned, lease-backed entries, use a distinct provider-side name on restore. */
+  readonly rotateOnRestore?: true;
+} & (
   | { readonly transport: "stdio"; readonly command: string; readonly args?: readonly string[]; readonly env?: Readonly<Record<string, string>> }
   | { readonly transport: "http"; readonly url: string; readonly headers?: Readonly<Record<string, string>> }
 );

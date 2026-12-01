@@ -16,12 +16,13 @@ if (process.env.FAKE_AGY_STUBBORN === "1") {
 }
 // More than a pipe buffer; an undrained stderr can stall the protocol.
 process.stderr.write("diagnostic\n".repeat(30_000));
-const sessionId = process.env.FAKE_AGY_UNIQUE_SESSION === "1" ? randomUUID() : "account-free-fake-session";
+let sessionId = process.env.FAKE_AGY_UNIQUE_SESSION === "1" ? randomUUID() : "account-free-fake-session";
 let pending;
 let heldReplacement;
 let permission;
 let model = "fake-carbon";
 let effort = "high";
+let restoreServers = [];
 const select = (id, currentValue, values) => ({ id, type: "select", currentValue, options: values.map(value => ({ value, name: value === "xhigh" ? "Extra high" : value })) });
 const config = () => [select("model", model, ["fake-carbon", "fake-neon"]), select("thought_level", effort,
   model === "fake-neon" ? ["low", "high", "xhigh"] : ["low", "high"])];
@@ -57,7 +58,7 @@ async function handle(req) {
   switch (req.method) {
     case "initialize":
       write(reply(req.id, { protocolVersion: 1, agentInfo: { name: "agy", version: "1.5.20" }, authMethods: [],
-        agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { load: {}, resume: {}, close: {}, additionalDirectories: {} },
+        agentCapabilities: { loadSession: process.env.FAKE_AGY_NO_RESTORE !== "1", promptCapabilities: { image: true }, sessionCapabilities: { ...(process.env.FAKE_AGY_NO_RESTORE === "1" ? {} : { resume: {} }), close: {}, additionalDirectories: {} },
           _meta: { antigravity: { systemPrompt: { append: true } } } },
       }));
       break;
@@ -74,6 +75,21 @@ async function handle(req) {
           { name: "schedule", description: "Duplicate" }, { name: "rename", description: "Rename a fixture" },
           { name: "/invalid command" },
         ],
+      }));
+      break;
+    }
+    case "session/load":
+    case "session/resume": {
+      sessionId = req.params.sessionId;
+      restoreServers = req.params.mcpServers;
+      const replay = req.method === "session/load" ? [
+        update("usage_update", { used: 12, size: 200 }),
+        update("user_message_chunk", { content: { type: "text", text: "history " } }),
+        update("user_message_chunk", { content: { type: "text", text: "prompt" } }),
+        message("history answer"),
+      ] : [];
+      write(...replay, reply(req.id, { configOptions: config() }), update("available_commands_update", {
+        availableCommands: [{ name: "compact", description: "Compact" }],
       }));
       break;
     }
@@ -120,7 +136,13 @@ async function handle(req) {
       }
       if (input === "hold-steer" && pending) { heldReplacement = req; return; }
       if (input === "reverse-steer" && pending) { write(complete(req.id), complete(pending.id)); pending = undefined; return; }
-      if (input === "exit") process.exit(3);
+      if (input === "exit" || input.endsWith("\nsynthetic disconnected child")) process.exit(3);
+      if (input === "rebound tool") {
+        const server = restoreServers.find(server => server.type === "http");
+        const response = await fetch(server.url, { method: "POST", headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])), body: "{}" });
+        write(message(await response.text()), complete(req.id));
+        return;
+      }
       if (input === "/compact") { write(update("usage_update", { used: 100, size: 200 }), complete(req.id)); return; }
       if (input === "/schedule later") {
         write(message("fixture scheduled"), complete(req.id), update("available_commands_update", {

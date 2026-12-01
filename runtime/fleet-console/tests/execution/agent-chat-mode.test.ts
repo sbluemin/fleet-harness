@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createAntigravityRuntime } from "@fleet-console/agent-runtime/antigravity";
 import type { RuntimeModel, RuntimePort } from "@fleet-console/agent-runtime/canonical";
 import type { ExecutorSessionRequest } from "@fleet-console/agent-runtime/mcp";
@@ -66,12 +67,16 @@ describe("agent chat mode routes", () => {
     const model = "agy/model";
     let catalog: RuntimeModel[] | undefined;
     let sequence = 0;
-    const open = vi.fn<RuntimePort["open"]>(async () => {
+    const open = vi.fn<RuntimePort["open"]>(async ({ origin }) => {
       let end!: () => void;
       const untilClosed = new Promise<void>((resolve) => { end = resolve; });
       return {
-        id: { runtime: "antigravity", id: `private-${++sequence}` }, capabilities: { load: "supported", resume: "supported" },
-        events: { async *[Symbol.asyncIterator]() { await untilClosed; } },
+        id: origin.mode === "new" ? { runtime: "antigravity", id: `private-${++sequence}` } : origin.session,
+        capabilities: { load: "supported", resume: "supported" },
+        events: { async *[Symbol.asyncIterator]() {
+          if (origin.mode === "load") yield { sequence: 1, kind: "history-end" as const };
+          await untilClosed;
+        } },
         send: async () => {}, interrupt: async () => {}, respondToPermission: async () => {}, close: async () => { end(); },
       };
     });
@@ -110,8 +115,9 @@ describe("agent chat mode routes", () => {
     ]);
     await h.consoleControl.prepareChat(owner, commanderId); // The same connected child is still usable.
     await h.restart();
-    await expect(h.consoleControl.prepareChat(owner, commanderId)).rejects.toThrow("chat_runtime_restore_unavailable");
-    expect(open).toHaveBeenCalledTimes(2);
+    await h.consoleControl.prepareChat(owner, commanderId);
+    expect(open).toHaveBeenCalledTimes(3);
+    expect(open.mock.lastCall?.[0].origin).toEqual({ mode: "load", session: { runtime: "antigravity", id: "private-1" } });
     expect(h.openSession).not.toHaveBeenCalled();
   });
   it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["external", "durable"] as const)("carries %s Objective Commander and member turns from Console routes to a fake ACP child", async (layout) => {
@@ -149,7 +155,7 @@ describe("agent chat mode routes", () => {
     expect(h.consoleControl.checkObjectiveAntigravityModel(launch.model)).toBe(true);
     expect(spawnOwned).toHaveBeenCalledTimes(1);
     const readFrames = () => readFileSync(wireLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
-    expect(readFrames().flatMap(frame => frame.method ?? [])).toEqual(["initialize", "session/new", "session/close"]);
+    expect(readFrames().flatMap(frame => frame.method ?? [])).toEqual(["initialize", "session/new", "session/set_config_option", "session/close"]);
     if (objectiveCwd) {
       const alias = path.join(root, "objective-alias");
       const settings = path.join(root, "antigravity-gemini");
@@ -204,14 +210,12 @@ describe("agent chat mode routes", () => {
     if (objectiveCwd) expect(spawnOwned.mock.calls.slice(1).map(([request]) => request.cwd)).toEqual([objectiveCwd, objectiveCwd]);
     expect(h.openSession).not.toHaveBeenCalled();
     await h.restart();
-    for (const objectiveId of [commanderId, memberId]) {
-      await expect(h.consoleControl.prepareChat(owner, objectiveId)).rejects.toThrow("chat_runtime_restore_unavailable");
-    }
-    expect(spawnOwned).toHaveBeenCalledTimes(3);
     for (const child of spawnOwned.mock.results.map(result => result.value)) {
       expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
     }
-    expect(h.issueMcpSession.mock.calls.map(([request]) => request.label)).toEqual([`chat:${commanderId}`, `chat:${memberId}`]);
+    for (const objectiveId of [commanderId, memberId]) await h.consoleControl.prepareChat(owner, objectiveId);
+    expect(spawnOwned).toHaveBeenCalledTimes(5);
+    expect(h.issueMcpSession.mock.calls.map(([request]) => request.label)).toEqual([`chat:${commanderId}`, `chat:${memberId}`, `chat:${commanderId}`, `chat:${memberId}`]);
     expect(h.releaseMcpSession.mock.calls.flat().sort()).toEqual([`chat:${commanderId}`, `chat:${memberId}`].sort());
     const frames = readFrames();
     expect(frames.filter(frame => frame.method === "session/prompt").map(frame => frame.params.prompt[0].text)).toEqual([
@@ -220,7 +224,18 @@ describe("agent chat mode routes", () => {
       "/schedule later", "hold-after-output", "late-steer",
     ]);
     expect(frames.filter(frame => frame.method === "session/new")).toHaveLength(3);
-    expect(frames.some(frame => frame.method === "session/load" || frame.method === "session/resume")).toBe(false);
+    const loads = frames.filter(frame => frame.method === "session/load");
+    expect(loads).toHaveLength(2);
+    expect(loads.map(frame => frame.params.sessionId)).toEqual([commanderId, memberId].map(id => (h.objectiveRecord(id)?.session as { runtimeSession?: { id: string } }).runtimeSession?.id));
+    expect(loads.every(frame => frame.params.mcpServers[0].name.startsWith("fleet-"))).toBe(true);
+    expect(frames.some(frame => frame.method === "session/resume")).toBe(false);
+    await expect(h.consoleControl.request(owner, { kind: "send", objectiveId: commanderId, text: "synthetic disconnected child" })).resolves.toMatchObject({ objectiveId: commanderId });
+    await vi.waitFor(() => expect(spawnOwned.mock.results[3]?.value.exitCode).toBe(3));
+    await h.consoleControl.prepareChat(owner, commanderId);
+    const restore = readFrames().filter(frame => frame.method === "session/resume");
+    expect(restore).toHaveLength(1);
+    expect(restore[0].params.sessionId).toBe(loads[0].params.sessionId);
+    expect(restore[0].params.mcpServers[0].name).not.toBe(loads[0].params.mcpServers[0].name);
   });
   it("routes an opted-in Console message through the existing Chat session and records its result", async () => {
     let autoMemoryEnabled = false;
@@ -782,7 +797,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
   lifecycleCleanups.push(() => consoleControl.dispose());
   let experimentSettings: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS };
   const agentOptionsStub: AgentOptionsService = { load: () => ({}), update: (mutate) => mutate({}) };
-  const issueMcpSession = vi.fn((request: ExecutorSessionRequest) => options.syntheticMcp ? [{ name: "admiral", token: `fixture-only:${request.label}` }] : []);
+  const issueMcpSession = vi.fn((request: ExecutorSessionRequest) => options.syntheticMcp ? [{ name: "admiral", token: `fixture-only:${request.label}:${randomUUID()}` }] : []);
   const releaseMcpSession = vi.fn<(label: string) => void>();
   const bindObjectiveMcp = createObjectiveRuntimeMcpBinder();
   const ctx = {

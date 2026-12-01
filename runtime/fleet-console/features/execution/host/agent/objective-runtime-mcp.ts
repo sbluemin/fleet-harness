@@ -37,7 +37,7 @@ export function createObjectiveRuntimeMcpCredentials(deps: {
         });
         assertInternalMcpTokensNotShared(servers, tokens.map(({ name, token }) => ({ serverName: name, token })));
         return {
-          endpoints: servers.map(({ name, url, headers }) => ({ name, url, transport: "http", headers: Object.fromEntries(headers.map(({ name, value }) => [name, value])) })),
+          endpoints: servers.map(({ name, url, headers }) => ({ name, url, transport: "http", rotateOnRestore: true, headers: Object.fromEntries(headers.map(({ name, value }) => [name, value])) })),
           cancelPending: () => { if (issued) deps.onTurnFinished(request.label); },
           release,
         };
@@ -50,13 +50,14 @@ export type BindObjectiveRuntimeMcp = (input: {
   readonly objectiveId: string;
   readonly label: string;
   readonly cwd: string;
+  readonly isCurrent?: () => boolean;
   readonly credentials: ReturnType<typeof createObjectiveRuntimeMcpCredentials>;
 }) => ResidentRuntimeMcpBinding & Required<Pick<ResidentRuntimeMcpBinding, "beginTurn">>;
 
 /** Make one per Console host. A label stays occupied until its old bearer and grants have been revoked. */
 export function createObjectiveRuntimeMcpBinder(): BindObjectiveRuntimeMcp {
   const activeLabels = new Set<string>();
-  return ({ objectiveId, label, cwd, credentials }) => {
+  return ({ objectiveId, label, cwd, isCurrent, credentials }) => {
     if (!objectiveId || objectiveId.trim() !== objectiveId || label !== `chat:${objectiveId}` || !isAbsolute(cwd)) throw new Error("chat_fleet_scope_invalid");
     let begin: ResidentRuntimeMcpBinding["beginTurn"];
     return {
@@ -67,6 +68,7 @@ export function createObjectiveRuntimeMcpBinder(): BindObjectiveRuntimeMcp {
       async bind({ runtime, signal }: Parameters<RuntimeMcpBinding["bind"]>[0]) {
         if (runtime !== "antigravity") throw new Error("chat_runtime_mismatch");
         signal.throwIfAborted();
+        if (isCurrent?.() === false) throw new Error("chat_fleet_scope_invalid");
         if (activeLabels.has(label)) throw new Error("chat_fleet_lease_already_bound");
         activeLabels.add(label);
         const lifetime = new AbortController();
@@ -93,8 +95,9 @@ export function createObjectiveRuntimeMcpBinder(): BindObjectiveRuntimeMcp {
           try { release(); } catch { /* all revocation steps were attempted */ }
         };
         try {
-          lease = await credentials.issue({ label, cwd, signal: lifetime.signal, acquireToolCallSignal: () => turn?.signal }, signal);
+          lease = await credentials.issue({ label, cwd, signal: lifetime.signal, acquireToolCallSignal: () => isCurrent?.() === false ? undefined : turn?.signal }, signal);
           signal.throwIfAborted();
+          if (isCurrent?.() === false) throw new Error("chat_fleet_scope_invalid");
           signal.addEventListener("abort", onAbort, { once: true });
           begin = () => {
             if (closed || turn) throw new Error("chat_fleet_turn_unavailable");

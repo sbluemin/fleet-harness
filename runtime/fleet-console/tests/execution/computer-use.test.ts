@@ -186,7 +186,8 @@ it("revokes Objective ACP turns through the real loopback dispatchers while pres
     desktopConnection.cancelSession(label);
   } });
   const bind = createObjectiveRuntimeMcpBinder();
-  const input = { objectiveId: "commander", label: "chat:commander", cwd: "/fixture", credentials };
+  let current = true;
+  const input = { objectiveId: "commander", label: "chat:commander", cwd: "/fixture", credentials, isCurrent: () => current };
   const binding = bind(input);
   const memberBinding = bind({ ...input, objectiveId: "member", label: "chat:member" });
   const opening = { runtime: "antigravity", origin: { mode: "new" }, signal: new AbortController().signal } as const;
@@ -295,7 +296,7 @@ it("revokes Objective ACP turns through the real loopback dispatchers while pres
     await f.service.waitForRelease();
 
     const abort = new AbortController();
-    fresh = await binding.bind({ ...opening, signal: abort.signal });
+    fresh = await binding.bind({ ...opening, origin: { mode: "load", session: { runtime: "antigravity", id: "saved-fixture" } }, signal: abort.signal });
     for (const old of first.endpoints) {
       const replacement = endpoint(fresh, old.name);
       expect(replacement.url).toBe(endpoint(first, old.name).url);
@@ -305,7 +306,10 @@ it("revokes Objective ACP turns through the real loopback dispatchers while pres
     binding.beginTurn();
     await first.release();
     expect(text(await call(endpoint(fresh, "fleet-commander"), "board"))).toBe("commander");
+    current = false;
+    expect((await call(endpoint(fresh, "fleet-commander"), "board")).isError).toBe(true);
     abort.abort();
+    await expect(binding.bind(opening)).rejects.toThrow("scope_invalid");
     expect((await rpc(endpoint(fresh, "fleet-commander"), "tools/list")).status).toBe(401);
 
     // The SDK's ordinary pre-existing credential path needs no per-turn scope and keeps Objective authorization.

@@ -132,8 +132,6 @@ export interface AgentChatSessionSeed {
   readonly runtime?: {
     readonly port: RuntimePort;
     readonly savedSession?: RuntimeSessionId;
-    /** Product Objective connections cannot safely rebind stored ACP authority yet. */
-    readonly newOnly?: true;
     /** Same-role Claude permission parity, for provider requests already validated by the port. */
     readonly allowOnce?: true;
     readonly effort?: string;
@@ -2606,7 +2604,6 @@ class AgentChatSession {
     await this.runtimeRetirement;
     if (this.disposed) throw new Error("chat session disposed");
     const saved = this.runtimeSessionId;
-    if (saved && runtime.newOnly) throw new Error("chat_runtime_restore_unavailable");
     const origin: RuntimeSessionOrigin = !saved ? { mode: "new" }
       : this.runtimeHistoryApplied && runtime.port.capabilities.resume === "supported"
         ? { mode: "resume", session: saved } : { mode: "load", session: saved };

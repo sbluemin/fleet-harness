@@ -268,6 +268,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     return records;
   };
+  const hasAcpCoordinateConflict = (objectiveId: string, coordinate: string): boolean =>
+    listAllObjectiveRecords().some(record => record.id !== objectiveId && readAgentSession(record)?.runtimeSession?.id === coordinate);
   const findSessionBindingConflict = (
     targetSessionId: string,
     candidate: { readonly id?: string; readonly transcriptPath?: string },
@@ -1710,6 +1712,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     if (isAntigravity) {
       if (!isObjectiveRole(node)) return { ok: false, status: 409, error: "chat_runtime_role_unsupported" };
       if (!acp || !stored.model) return { ok: false, status: 409, error: "chat_runtime_unavailable" };
+      if (stored.runtimeSession && hasAcpCoordinateConflict(node.id, stored.runtimeSession.id)) return { ok: false, status: 409, error: "session_id_conflict" };
       if (!stored.runtimeSession && !checkAntigravity(toAntigravityModelId(stored.model), stored.effort)) return { ok: false, status: 409, error: "chat_runtime_model_unavailable" };
     }
     const providerSession = isAntigravity ? undefined : readProviderSession(node);
@@ -1800,25 +1803,27 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
       },
     });
     const saveRuntimeSession = (coordinate: RuntimeSessionId): boolean => {
-      if (coordinate.runtime !== "antigravity" || !coordinate.id || listAllObjectiveRecords().some((record) => record.id !== node.id && readAgentSession(record)?.runtimeSession?.id === coordinate.id)) return false;
+      if (coordinate.runtime !== "antigravity" || !coordinate.id || hasAcpCoordinateConflict(node.id, coordinate.id)) return false;
       const current = ctx.host.objectiveRecords.get(node.id);
       const selection = readAgentSession(current);
-      if (!current || !selection || selection.runtime !== "antigravity") return false;
-      if (selection.runtimeSession?.id !== coordinate.id) {
+      if (!current || !selection || selection.runtime !== "antigravity"
+        || (selection.runtimeSession && selection.runtimeSession.id !== coordinate.id)) return false;
+      if (!selection.runtimeSession) {
         ctx.host.objectiveRecords.patch(node.id, { session: { ...(current.session as Record<string, unknown>), runtimeSession: coordinate } });
       }
       return true;
     };
-    const acpBinding = acp ? deps.bindObjectiveRuntimeMcp!({ objectiveId: node.id, label: mcpTokenLabel, cwd, credentials: acpMcp }) : undefined;
+    const isCurrent = () => {
+      const live = ctx.host.objectiveRecords.get(node.id);
+      return !!live && live.commodoreId === node.commodoreId && live.parentObjectiveId === node.parentObjectiveId
+        && readAgentSession(live)?.runtime === "antigravity" && isObjectiveRole(live);
+    };
+    const acpBinding = acp ? deps.bindObjectiveRuntimeMcp!({ objectiveId: node.id, label: mcpTokenLabel, cwd, credentials: acpMcp, isCurrent }) : undefined;
     const acpParts = acp && acpBinding ? (deps.composeObjectiveRuntime?.({
       scope: { objectiveId: node.id, commodoreId: node.commodoreId, cwd, role: node.parentObjectiveId ? "member" : "commander" },
       runtime: acp,
       baseMcp: acpBinding,
-      isCurrent: () => {
-        const live = ctx.host.objectiveRecords.get(node.id);
-        return !!live && live.commodoreId === node.commodoreId && live.parentObjectiveId === node.parentObjectiveId
-          && readAgentSession(live)?.runtime === "antigravity" && isObjectiveRole(live);
-      },
+      isCurrent,
     }) ?? { port: acp, mcp: acpBinding }) : undefined;
     return {
       ok: true,
@@ -1829,7 +1834,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
             ...acpParts.port,
             async open(request) {
               const current = ctx.host.objectiveRecords.get(node.id);
-              if (!current || !isObjectiveRole(current) || readAgentSession(current)?.runtime !== "antigravity"
+              const saved = readAgentSession(current)?.runtimeSession;
+              const restore = request.origin.mode !== "new" ? request.origin.session : undefined;
+              if (!isCurrent() || saved?.id !== restore?.id || (restore && hasAcpCoordinateConflict(node.id, restore.id))
                 || !checkAntigravity(toAntigravityModelId(request.model.id), request.effort ?? undefined)) {
                 throw new RuntimeError("policy-unavailable", "The selected Antigravity model is unavailable for this Objective.");
               }
@@ -1837,7 +1844,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
             },
           },
           savedSession: stored.runtimeSession,
-          newOnly: true as const,
           allowOnce: true as const,
           effort: stored.effort,
           // Personal settings stay isolated. Workspace discovery is selected only by the host factory.
