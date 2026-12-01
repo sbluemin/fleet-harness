@@ -6,6 +6,10 @@ import {
   findGatewayModel,
   resolveGatewayModel,
   type GatewayModel,
+  catalogModelRuntime,
+  runtimeNativeModel,
+  type CatalogModelRuntime,
+  type RuntimeNativeModel,
 } from "../../../models.js";
 import { GATEWAY_MODEL_SUCCESSORS } from "../../../model-family.js";
 import { buildAnthropicModelListPayload } from "../../wire/anthropic-messages/protocol.js";
@@ -88,6 +92,23 @@ export function findClaudeGatewayModel(
     && !hasClaudeOneMillionMarker(toClaudeGatewayModelId(model))
     ? undefined
     : model;
+}
+
+/**
+ * 카탈로그 런타임 판별의 Claude Code 표기 쪽 입구. 라우팅 판정·사령관 좌표는 실행 표기(`claude-gateway--<provider>--<model>[1m]`)로
+ * 오므로, 그 표기도 카탈로그 모델로 읽은 뒤 카탈로그 판별(`models.ts`)에 넘긴다. 카탈로그 밖 id는 그대로 넘겨 카탈로그의 규칙
+ * (모르는 id는 claude)을 따른다.
+ */
+function catalogIdOf(modelId: string): string {
+  return findClaudeGatewayModel(modelId)?.id ?? modelId;
+}
+
+export function catalogModelRuntimeOf(modelId: string): CatalogModelRuntime {
+  return catalogModelRuntime(catalogIdOf(modelId));
+}
+
+export function runtimeNativeModelOf(modelId: string, effort?: string): RuntimeNativeModel | undefined {
+  return runtimeNativeModel(catalogIdOf(modelId), effort);
 }
 
 export type { AnthropicModelEntry, AnthropicModelList };

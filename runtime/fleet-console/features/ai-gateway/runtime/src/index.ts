@@ -85,6 +85,10 @@ export { findClaudeGatewayModel, findClaudeGatewayModel as findGatewayModel } fr
 // (`models.ts`의 `find` 기본값), 파사드가 그대로 두면 접두 붙은 영속 id가 조용히 fallback 모델로
 // 떨어진다 — 호출자는 다른 업스트림으로 요청을 보내고도 그 사실을 모른다.
 export { resolveClaudeGatewayModel as resolveGatewayModel } from "./downstream/harness/claude-code/discovery.js";
+// 런타임 판별도 같은 이유로 관대한 쪽을 내보낸다. 라우팅 판정·사령관 좌표는 Claude Code 실행 표기
+// (`claude-gateway--antigravity--gemini-4-carbon[1m]`)로 오는데, 카탈로그는 그 표기를 모르므로 "claude"로 떨어진다.
+// 파사드가 Claude 표기를 카탈로그 모델로 읽은 뒤 카탈로그 판별을 부른다. 위 `export *`의 동명 항목을 가린다.
+export { catalogModelRuntimeOf as catalogModelRuntime, runtimeNativeModelOf as runtimeNativeModel } from "./downstream/harness/claude-code/discovery.js";
 export * from "./auth/index.js";
 export * from "./oauth/index.js";
 export * from "./settings/index.js";
