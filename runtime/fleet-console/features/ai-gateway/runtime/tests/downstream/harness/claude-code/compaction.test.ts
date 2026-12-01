@@ -3,10 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   CLAUDE_COMPACT_CONTINUATION_MARKER,
   CLAUDE_COMPACT_PROMPT_MARKER,
-  hasClaudeCompactContinuation,
-  isClaudeCompactSummaryRequest,
-  stripClaudeCompactContinuation,
-  stripClaudeCompactPrompt,
+  readClaudeCompactRequest,
+  readClaudeCompactContinuation,
+  stripClaudeCompactBlock,
 } from "../../../../src/index.js";
 
 describe("Claude Code compact request shapes", () => {
@@ -18,35 +17,22 @@ describe("Claude Code compact request shapes", () => {
         role: "user",
         content: [
           { type: "text", text: "boundary" },
-          { type: "text", text: `${CLAUDE_COMPACT_PROMPT_MARKER}\nSummarize the conversation.` },
+          { type: "text", text: `${CLAUDE_COMPACT_PROMPT_MARKER}\n\nYour task is to create a detailed summary of the conversation so far.\n\nREMINDER: Do NOT call any tools.` },
         ],
       },
     ];
-    expect(isClaudeCompactSummaryRequest(messages)).toBe(true);
-    expect(stripClaudeCompactPrompt(messages)).toEqual([
+    const request = readClaudeCompactRequest(messages);
+    expect(request).toEqual({ messageIndex: 2, blockIndex: 1 });
+    expect(stripClaudeCompactBlock(messages, request!)).toEqual([
       messages[0],
       messages[1],
       { role: "user", content: [{ type: "text", text: "boundary" }] },
     ]);
   });
 
-  it("classifies and removes Claude's replacement summary message", () => {
-    const messages = [
-      {
-        role: "user",
-        content: [{ type: "text", text: `${CLAUDE_COMPACT_CONTINUATION_MARKER}\n\nsummary` }],
-      },
-      { role: "assistant", content: [{ type: "text", text: "after compact" }] },
-      { role: "user", content: "continue" },
-    ];
-    expect(hasClaudeCompactContinuation(messages)).toBe(true);
-    expect(stripClaudeCompactContinuation(messages)).toEqual(messages.slice(1));
-  });
-
-  it("does not classify near-match user prose", () => {
-    const messages = [{ role: "user", content: "Please compact this conversation manually." }];
-    expect(isClaudeCompactSummaryRequest(messages)).toBe(false);
-    expect(hasClaudeCompactContinuation(messages)).toBe(false);
-    expect(stripClaudeCompactPrompt(messages)).toEqual(messages);
+  it("does not classify quoted compact prompts or replacement summaries without proof", () => {
+    const messages = [{ role: "user", content: `I saw this message: "${CLAUDE_COMPACT_PROMPT_MARKER}"` }];
+    expect(readClaudeCompactRequest(messages)).toBeUndefined();
+    expect(readClaudeCompactContinuation([{ role: "user", content: `${CLAUDE_COMPACT_CONTINUATION_MARKER}\n\nSummary:\nlegacy` }])).toBeUndefined();
   });
 });

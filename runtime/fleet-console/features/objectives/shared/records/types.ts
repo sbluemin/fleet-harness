@@ -72,44 +72,7 @@ export function readObjectiveLaunch(payload: Record<string, unknown>): Objective
   };
 }
 
-/**
- * 다음 프로세스 기동에 쓸 서브에이전트 정책. 세션 스냅샷(`session.disableSubagents`)과 분리한다.
- * `blocked`는 Agent/Task 강제 차단, `default`는 그 차단을 걷고 전역 정책만 적용한다.
- */
-export type SubagentSpawn = "blocked" | "default";
-
-export function readSubagentSpawn(payload: Record<string, unknown> | null | undefined): SubagentSpawn | null {
-  const value = payload?.subagentSpawn;
-  return value === "blocked" || value === "default" ? value : null;
-}
-
-/**
- * 다음 기동에서 서브에이전트를 강제 차단할지.
- * 명시 정책이 있으면 그것이 이기고, 없을 때만 옛 세션 스냅샷의 `disableSubagents`를 차단으로 읽는다.
- */
-export function subagentSpawnBlocked(payload: Record<string, unknown> | null | undefined): boolean {
-  const policy = readSubagentSpawn(payload);
-  if (policy === "blocked") return true;
-  if (policy === "default") return false;
-  const session = payload?.session;
-  return !!session && typeof session === "object" && !Array.isArray(session) && (session as Record<string, unknown>).disableSubagents === true;
-}
-
-/** 다른 payload 키와 세션 스냅샷은 그대로 두고 다음 기동 정책만 바꾼다. 값이 같으면 같은 객체를 돌려준다. */
-export function withSubagentSpawn(payload: Record<string, unknown>, policy: SubagentSpawn): Record<string, unknown> {
-  if (payload.subagentSpawn === policy) return payload;
-  return { ...payload, subagentSpawn: policy };
-}
-
-/**
- * 기동 성공·실패가 진입 때 잡아 둔 payload로 세션을 다시 써도, 그 사이 바뀐 다음 기동 정책은 지금 payload의 값만 남긴다.
- * 지금 payload에 정책이 없으면 스냅샷이 가지고 있던 정책도 되살리지 않는다.
- */
-export function retainSubagentSpawn(written: Record<string, unknown>, live: Record<string, unknown> | null | undefined): Record<string, unknown> {
-  return retainLaunchPolicy(written, live, "subagentSpawn");
-}
-
-function retainLaunchPolicy(written: Record<string, unknown>, live: Record<string, unknown> | null | undefined, key: "subagentSpawn" | "userQuestions"): Record<string, unknown> {
+function retainLaunchPolicy(written: Record<string, unknown>, live: Record<string, unknown> | null | undefined, key: "userQuestions"): Record<string, unknown> {
   const policy = live?.[key];
   if (policy === "blocked" || policy === "default") return written[key] === policy ? written : { ...written, [key]: policy };
   if (!(key in written)) return written;
@@ -135,7 +98,7 @@ export function withUserQuestions(payload: Record<string, unknown>, policy: User
   return { ...payload, userQuestions: policy };
 }
 
-/** @deprecated `UserQuestions` 참고. `retainSubagentSpawn`과 같은 규칙으로 그 값을 옮긴다. */
+/** @deprecated `UserQuestions` 참고. 기존 값을 옮긴다. */
 export function retainUserQuestions(written: Record<string, unknown>, live: Record<string, unknown> | null | undefined): Record<string, unknown> {
   return retainLaunchPolicy(written, live, "userQuestions");
 }

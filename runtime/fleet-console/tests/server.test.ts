@@ -265,7 +265,7 @@ describe("console terminal observability", () => {
       const settings = JSON.parse(fs.readFileSync(path.join(directory, "settings.json"), "utf8"));
       expect(settings.commodoreOrder).toEqual([keptOwner]);
       expect(settings.commodoreSidebar).toEqual({ sections: [{ id: activeId, name: "Kept section", collapsed: true }], membership: { [keptOwner]: activeId }, unsectionedCollapsed: false });
-      expect(settings.agent.claudeCodeCommodoreSubagents).toEqual({ [keptOwner]: true });
+      expect(settings.agent.claudeCodeCommodoreSubagents).toBeUndefined();
       const avatars = JSON.parse(fs.readFileSync(path.join(directory, "avatars.json"), "utf8")).avatars;
       expect(Object.keys(avatars).sort()).toEqual([`objective:${keptId}`, `theater:commodore:${keptOwner}`].sort());
       expect(Object.keys(JSON.parse(fs.readFileSync(path.join(directory, "conversation-workbench.json"), "utf8")).layouts)).toEqual([`session:commodore:commodore:${keptOwner}`]);
@@ -889,13 +889,13 @@ describe("console static and terminal ticket boundary", () => {
     expect(serialized).not.toContain("providerTitle");
   });
 
-  it("scopes live subagent permission to Commanders and preserves member policy across the durable state boundary", async () => {
-    const sdkHooks: import("@fleet-console/agent-runtime/claude").ClaudeGatewayHostHooks[] = [];
+  it("ignores retired subagent controls when starting restored sessions", async () => {
+    const requests: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySessionRequest[] = [];
     (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySdkOptions) => {
-      if (options.hooks) sdkHooks.push(options.hooks);
       return {
         configDir: os.tmpdir(), models: options.models, dispose: async () => {},
-        openSession: async () => {
+        openSession: async (request: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySessionRequest) => {
+          requests.push(request);
           let wake: (() => void) | undefined;
           let closed = false;
           return {
@@ -950,7 +950,7 @@ describe("console static and terminal ticket boundary", () => {
           ...storage.board.list(ownerId)[0]!,
           rank: 0,
           note: "",
-          members: [{ id: "member-1", role: "Bravo", by: "human", subagents: true }],
+          members: [{ id: "member-1", role: "Bravo", by: "human" }],
           missions: [],
         });
         const commodoreId = storage.board.owners()[0]!.commodoreId;
@@ -961,54 +961,22 @@ describe("console static and terminal ticket boundary", () => {
       },
     });
     const origin = new URL(fixture.endpoint).origin;
-    const response = await fetch(`${origin}/api/v1/objectives/member/patch`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", origin },
-      body: JSON.stringify({ objectiveId: "commander-1", memberId: "member-1", patch: { subagents: false } }),
-    });
-    expect(response.status).toBe(200);
     const ownerRoot = path.join(fixture.fleetDataDir, "console", "commodore");
     const ownerId = fs.readdirSync(ownerRoot).find((id) => fs.existsSync(path.join(ownerRoot, id, "objectives/commander-1/objective.json")))!;
-    const settingsFile = path.join(fixture.fleetDataDir, "console", "settings.json");
-    const agentOptions = () => JSON.parse(fs.readFileSync(settingsFile, "utf8")).agent;
-    expect(agentOptions().claudeCodeCommodoreSubagents).toEqual({ [ownerId]: true });
-    const sessionHooks = new Map<string, import("@fleet-console/agent-runtime/claude").ClaudeGatewayHostHooks>();
-    const agentCall = async (sessionId: string) => {
-      let hooks = sessionHooks.get(sessionId);
-      if (!hooks) {
-        const count = sdkHooks.length;
-        const catalog = await fetch(`${origin}/api/v1/agent/sessions/${sessionId}/chat-catalog`, { headers: { origin } });
-        expect(catalog.status).toBe(200);
-        await vi.waitFor(() => expect(sdkHooks.length).toBeGreaterThan(count));
-        hooks = sdkHooks[count]!;
-        sessionHooks.set(sessionId, hooks);
-      }
-      expect(hooks.preToolUse).toBeTypeOf("function");
-      const decision = await hooks.preToolUse!({ sessionId, toolUseId: "guard-probe", toolName: "Agent", toolInput: {} });
-      return { reason: decision?.denyReason ?? null };
-    };
-    const setAllowed = async (subagentsKept: boolean) => {
-      const response = await fetch(`${origin}/api/v1/agent/commodore-subagents?commodoreId=${ownerId}`, {
-        method: "PUT", headers: { "Content-Type": "application/json", origin }, body: JSON.stringify({ subagentsKept }),
-      });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ commodoreId: ownerId, subagentsKept });
-    };
-    expect(await agentCall("commander-1")).toEqual({ reason: null });
-    await setAllowed(false);
-    expect(agentOptions().claudeCodeCommodoreSubagents).toBeUndefined();
-    expect(await agentCall("commander-1")).toEqual({ reason: expect.any(String) });
-    // 구성원 기동 정책은 별도 방어다. hook은 사령관 설정으로 구성원을 막지 않는다.
-    expect(await agentCall("member-1")).toEqual({ reason: null });
-    await setAllowed(true);
-    expect(agentOptions().claudeCodeCommodoreSubagents).toEqual({ [ownerId]: true });
-    expect(await agentCall("commander-1")).toEqual({ reason: null });
-    expect(await agentCall("member-1")).toEqual({ reason: null });
-    const saved = JSON.parse(fs.readFileSync(path.join(ownerRoot, ownerId, "objectives/commander-1/objective.json"), "utf8"));
-    expect(saved.sessions).toEqual([expect.objectContaining({ id: "member-1", subagentSpawn: "blocked" })]);
-    expect(saved.members).toEqual([expect.objectContaining({ id: "member-1" })]);
+    expect((await fetch(`${origin}/api/v1/agent/commodore-subagents?commodoreId=${ownerId}`, { headers: { origin } })).status).toBe(404);
+    for (const sessionId of ["commander-1", "member-1"]) {
+      const catalog = await fetch(`${origin}/api/v1/agent/sessions/${sessionId}/chat-catalog`, { headers: { origin } });
+      expect(catalog.status).toBe(200);
+    }
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.disallowedTools ?? []).not.toContain("Agent");
+      expect(request.disallowedTools ?? []).not.toContain("Task");
+      expect(request.disallowedTools).toContain("AskUserQuestion");
+    }
     const sessionIds = async () => ((await getJson(`${origin}/api/v1/agent/sessions`)) as { sessions: { sessionId: string }[] }).sessions.map((session) => session.sessionId).sort();
     const sessionsBefore = await sessionIds();
+    const saved = JSON.parse(fs.readFileSync(path.join(ownerRoot, ownerId, "objectives/commander-1/objective.json"), "utf8"));
     const ownerless = await fetch(`${origin}/api/v1/agent/sessions`, {
       method: "POST", headers: { "Content-Type": "application/json", origin }, body: JSON.stringify({ theaterId, cliId: "claude" }),
     });

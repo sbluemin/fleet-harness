@@ -51,7 +51,7 @@ import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
 import { createLaunchPromptNamespace } from "../../../features/execution/host/agent/launch-prompt-namespace.js";
 import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
 import { readLaunchVariantGroups } from "../../../features/objectives/shared/records/launch-variants.js";
-import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL, OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, withSubagentSpawn, type ObjectiveLaunchChangedEvent } from "../../../features/objectives/shared/records/types.js";
+import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL, OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "../../../features/objectives/shared/records/types.js";
 import { resolveExperimentSettings, type ConsoleExperimentSettings } from "../../../features/settings/shared/experiments.js";
 import { readConsoleQuotaSnapshot } from "../../../features/ai-gateway/host/gateway-loadout.js";
 import { COMMANDER_MODELS_INSTRUCTIONS, createGatewayModelsTool, FLEET_AI_GATEWAY_MCP_SERVER } from "../../../features/ai-gateway/host/models-tool.js";
@@ -1344,16 +1344,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     observe: (objectiveId) => consoleControl.observe(objectiveId),
     subscribeTurnEnds: (listener) => consoleControl.subscribeTurnEnds({ kind: "plugin", pluginId }, listener),
-    // 다음 기동 정책만 남긴다. 세션 스냅샷을 고치거나 떠 있는 프로세스를 중단하지 않는다.
-    // 플러그인 objectiveRecords.patch와 같은 영속 경로를 탄다. 저장소 patch만 호출하면 재시작 뒤 정책이 사라진다.
-    setSubagentSpawn: (objectiveId, policy) => {
-      if (policy !== "blocked" && policy !== "default") return;
-      const node = objectiveRecords.get(objectiveId);
-      if (!node) return;
-      const next = withSubagentSpawn(node, policy);
-      if (next === node) return;
-      consoleFeaturePorts.objectiveRecords.patch(objectiveId, { ...(next) });
-    },
     // 떠 있는 채팅의 모델·강도 — 채팅 화면의 메뉴와 같은 길. 적용되면 실행 호스트가 세션 좌표(payload)를 고친다.
     setCoordinates: (objectiveId, input) => consoleControl.coordinates({ kind: "plugin", pluginId }, objectiveId, input),
     coordinates: (objectiveId) => consoleControl.readCoordinates(objectiveId),
@@ -3188,7 +3178,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             const clean = (code: string, run: () => void) => { try { run(); } catch (error) { warnings.push(code); recordFailure(code, error); } };
             clean("commodore_settings_cleanup_failed", () => consoleSettingsStore.update((current) => {
               const agent = { ...current.agent };
-              for (const key of ["claudeCodeCommodoreSystemPrompts", "claudeCodeCommodoreSubagents", "commodoreSettingsMigrated"] as const) {
+              for (const key of ["claudeCodeCommodoreSystemPrompts", "commodoreSettingsMigrated"] as const) {
                 const values = Object.fromEntries(Object.entries(agent[key] ?? {}).filter(([entryId]) => entryId !== id));
                 if (Object.keys(values).length) Object.assign(agent, { [key]: values }); else delete agent[key];
               }

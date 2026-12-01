@@ -3,7 +3,7 @@
 // ../seed-onboarding.mts is, so the TypeScript sources resolve:
 //
 //   pnpm --dir <worktree>/runtime/fleet-console exec tsx --tsconfig <worktree>/.claude/skills/console-e2e/scripts/seed/offline.tsconfig.json <worktree>/.claude/skills/console-e2e/scripts/seed/offline.mts \
-//     --dir <FLEET_CONSOLE_DATA_DIR> --states '<json: [{alias, autoMemory, basePrompt, subagents}]>'
+//     --dir <FLEET_CONSOLE_DATA_DIR> --states '<json: [{alias, autoMemory, basePrompt}]>'
 //
 // Values are "on" | "off" | "unset". "unset" runs none of the product's setters, so the stored key stays absent (what a
 // commodore saved before the option existed looks like). The product's Console-start hooks that store auto memory false and
@@ -18,10 +18,10 @@ const load = (path: string) => import(pathToFileURL(join(consoleSrc, path)).href
 const args = process.argv.slice(2);
 const option = (name: string) => args[args.indexOf(name) + 1];
 const dir = option("--dir");
-const states = JSON.parse(option("--states") ?? "[]") as { alias: string; autoMemory: string; basePrompt: string; subagents: string }[];
+const states = JSON.parse(option("--states") ?? "[]") as { alias: string; autoMemory: string; basePrompt: string }[];
 if (!dir || !states.length) throw new Error("--dir and --states are required");
 if (existsSync(join(dir, "console.lock"))) throw new Error(`${dir} has a console.lock: offline seeding is only for a data dir whose Console has not started`);
-for (const state of states) for (const key of ["autoMemory", "basePrompt", "subagents"] as const) {
+for (const state of states) for (const key of ["autoMemory", "basePrompt"] as const) {
   if (!["on", "off", "unset"].includes(state[key])) throw new Error(`${key} must be on, off or unset`);
 }
 
@@ -45,14 +45,13 @@ for (const state of states) {
   // Auto memory: the store ignores `true` while the field is absent, so "on" is the product's own false -> true transition.
   if (state.autoMemory !== "unset") { store.setAutoMemoryEnabled(id, false); if (state.autoMemory === "on") store.setAutoMemoryEnabled(id, true); }
   if (state.basePrompt !== "unset") prompts.setBasePromptEnabled(id, state.basePrompt === "on");
-  if (state.subagents !== "unset") prompts.keepSubagents(id, state.subagents === "on");
   // Read back through the product's own readers. `stored` is what is on disk (absent is not "never saved": setting a default deletes the key);
   // `effective` is the product's interpretation. "on"/"off" requests are not raw true/false keys.
   const agent = options.load();
   out.push({
     commodoreId: id, alias: state.alias,
-    stored: { autoMemoryEnabled: store.read(id)?.autoMemoryEnabled ?? "absent", systemPromptMode: agent.claudeCodeCommodoreSystemPrompts?.[id]?.mode ?? "absent", subagentsKey: agent.claudeCodeCommodoreSubagents?.[id] ?? "absent", migrated: agent.commodoreSettingsMigrated?.[id] === true },
-    effective: { autoMemory: store.read(id)?.autoMemoryEnabled !== false, basePrompt: prompts.basePromptEnabled(id), subagents: prompts.subagentsKept(id) },
+    stored: { autoMemoryEnabled: store.read(id)?.autoMemoryEnabled ?? "absent", systemPromptMode: agent.claudeCodeCommodoreSystemPrompts?.[id]?.mode ?? "absent", migrated: agent.commodoreSettingsMigrated?.[id] === true },
+    effective: { autoMemory: store.read(id)?.autoMemoryEnabled !== false, basePrompt: prompts.basePromptEnabled(id) },
   });
 }
 console.log(JSON.stringify(out));

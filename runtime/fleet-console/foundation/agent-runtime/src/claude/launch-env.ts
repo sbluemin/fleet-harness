@@ -69,12 +69,6 @@ export function claudeGatewayLaunchEnv(
   // 압축 창은 settings `modelSettings`로 간다. 이 env는 settings보다 우선하므로(2.1.319 실측)
   // Fleet이 넣은 값도, 사용자 셸에서 상속된 값도 남기면 그 설정이 조용히 무시된다.
   delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
-  // 위임은 한 단으로 끝난다. 1이면 세션 자신(depth 0)만 Agent를 부를 수 있고, 그 아래
-  // 서브에이전트에게는 Agent 도구가 실리지 않는다 — 호출 후 거절이 아니라 목록에서 사라진다.
-  // Admiral의 PTY 자식(`fleet-admiral/src/agent-cli/claude/factory.ts`)에 같은 값이 있고,
-  // 이 파일 머리말이 말하는 "두 곳을 함께 고친다"의 한쪽이 여기다.
-  env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH ??= "1";
-
   // 자체 bearer를 주입하지 않는다. 주입하면 Claude Code가 claude.ai OAuth 대신 그것을 보내고,
   // 게이트웨이의 sk-ant-* 호출자 게이트를 통과할 자격증명이 사라진다.
   delete env.ANTHROPIC_AUTH_TOKEN;

@@ -58,7 +58,7 @@ describe("deferred deletion coordinator", () => {
 
   it("purges retired Theater settings without deleting the owning Commodore settings", async () => {
     const harness = createHarness();
-    let data: AgentOptionsData = { claudeCodeTheaterSystemPrompts: { [THEATER.id]: { mode: "off", body: "private instructions" } }, claudeCodeTheaterSubagents: { [THEATER.id]: true } };
+    let data: AgentOptionsData = { claudeCodeTheaterSystemPrompts: { [THEATER.id]: { mode: "off", body: "private instructions" } } };
     const prompts = createCommodoreSystemPromptService({ load: () => data, update: (mutate) => (data = mutate(data)) }, (id) => id === "c1");
     prompts.migrate([{ commodoreId: "c1", theaterIds: [THEATER.id] }]);
     harness.beforePurge.value = (_nodes, tombstone) => { if (tombstone.kind === "theater") prompts.purge(tombstone.targetId); };
@@ -71,8 +71,6 @@ describe("deferred deletion coordinator", () => {
     harness.clock.value = again.expiresAt;
     harness.coordinator.sweepExpired();
     expect(data.claudeCodeTheaterSystemPrompts).toBeUndefined();
-    expect(data.claudeCodeTheaterSubagents).toBeUndefined();
-    expect(prompts.subagentsKept("c1")).toBe(true);
     expect(data.claudeCodeCommodoreSystemPrompts?.c1).toEqual({ mode: "off", body: "private instructions" });
   });
 

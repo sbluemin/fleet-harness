@@ -1,5 +1,5 @@
 import { CONTEXT_RESERVED_NAME, CONTEXT_UNSPENT, skillRowsOf } from "./context-breakdown.js";
-import { claudeGatewayModelPolicy, claudeModelAutoCompactWindows, FLEET_EXECUTION_VIRTUAL_MODEL, GATEWAY_MODELS, GATEWAY_TIER_EFFORT, modelSpeedLaunchEnv, routingTierFor, type DelegationIntent, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
+import { claudeGatewayModelPolicy, claudeModelAutoCompactWindows, GATEWAY_MODELS, modelSpeedLaunchEnv, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
 import { randomUUID } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
@@ -8,13 +8,8 @@ import path from "node:path";
 
 import {
   createClaudeGatewaySdk,
-  type ClaudeGatewayCompactEvent,
   type ClaudeGatewayContextUsage,
   type ClaudeGatewayEffort,
-  type ClaudeGatewayHostHooks,
-  type ClaudeGatewayPreToolUseDecision,
-  type ClaudeGatewayPreToolUseInput,
-  type ClaudeGatewayTaskEvent,
   type ClaudeGatewayAgent,
   type ClaudeGatewayCommand,
   type ClaudeGatewayMessage,
@@ -68,7 +63,7 @@ import {
   type ChatOrigin,
 } from "./chat-events.js";
 import { createChatStepReporter, type ChatStepReporter } from "./chat-step.js";
-import { FLEET_EXECUTION_AGENT_TYPE, FLEET_EXECUTION_CONTRACT, FLEET_HARNESS_VERSION, type ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
+import type { ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 
 import { classifyChatCommand, isClassifiedChatCommand } from "./chat-command-policy.js";
 import { resolveChatLaunchEffort } from "./launch.js";
@@ -209,29 +204,10 @@ export interface AgentChatSessionSeed {
   readonly onTurnSettled?: () => void;
   readonly onTurnEnd?: (output: import("../../shared/control.js").ConsoleObjectiveObservation["output"]) => void;
   /**
-   * 턴이 닫힐 때 transcript의 마지막 cwd로 위치 보고를 보정한다. 실행별 hook 바인딩이
-   * 있으면 그 바인딩을 통해 보고하고, 없는 호출자는 이 콜백을 쓴다.
+   * 턴이 닫힐 때 transcript의 마지막 cwd를 보고한다.
    * 절대 경로는 여기서 호스트 추적기로만 들어가고 브라우저로는 투영만 나간다.
    */
   readonly onCwdChanged?: (cwd: string) => void;
-  /**
-   * 위임 호출의 가드. Console이 정한 사유를 돌려주면 그 호출은 실행되지 않는다.
-   * 생략하면 가드가 없는 세션이다 — 판정은 이 세션의 Objective 축을 아는 호스트 몫이다.
-   */
-  readonly guardDelegatedCall?: (input: ClaudeGatewayPreToolUseInput) => string | null;
-  /** 호출 전 판정의 의도. 자식 실행 id가 확인될 때까지 장부에 남는다. */
-  readonly recordDelegationIntent?: (intent: DelegationIntent) => void;
-  /** `system/task_*` 고지. 도구 호출 id를 실행 id에 잇고 실행 종료를 표시한다. */
-  readonly bindDelegationTask?: (event: ClaudeGatewayTaskEvent) => void;
-  /** 이 세션이 접힐 때 그 세션(SDK 세션 id)의 위임 기록·배정을 걷는다. */
-  readonly releaseDelegationSession?: (providerSessionId: string) => void;
-  /** 압축 이벤트. 생략하면 이 세션은 압축 사건을 기록하지 않는다. */
-  readonly recordCompactEvent?: (event: ClaudeGatewayCompactEvent) => void;
-  /**
-   * 호출 시점에 위임 가능한 후보가 있는지 부작용 없이 확인한다. 후보가 없으면 원래 도구 입력을
-   * 그대로 둔다. 후보가 있으면 가상 모델을 싣고 실제 배정은 요청 시점에 게이트웨이가 정한다.
-   */
-  readonly routeDelegatedModels?: (request: import("@fleet-console/ai-gateway").GatewayAssignmentRequest) => boolean;
   /**
    * 활동축이 이 세션의 보고를 받을 수 있는지 묻기만 한다 — 아무것도 쓰지 않는다.
    * 쓰는 프로브는 진행 중 턴을 유휴로 뒤집고 그 전이를 방송해, 첫 턴이 도는 중에 들어온
@@ -750,9 +726,6 @@ class AgentChatSession {
   private readonly seed: AgentChatSessionSeed;
   private readonly createSdk: CreateChatSdk;
   private sdk: ClaudeGatewaySdk | null = null;
-  /** 자식이 실제로 쓰는 SDK 세션 id들. `/clear`·재생성으로 id가 바뀌면 이전 기록을 걷는다. */
-  private readonly providerSessionIds = new Set<string>();
-  private liveProviderSessionId: string | null = null;
   private sdkFlight: Promise<ClaudeGatewaySdk> | null = null;
   /** admiral이 확정한 이 세션의 좌표. 세션당 한 번 받아 두고 dispose에서 반납한다. */
   private claudeSession: ClaudeSessionHandle | null = null;
@@ -1781,10 +1754,6 @@ class AgentChatSession {
     session?.close();
     const sdk = this.sdk;
     this.sdk = null;
-    const releasedSessions = new Set(this.providerSessionIds);
-    const handleSessionId = this.claudeSession?.sessionId;
-    if (handleSessionId !== undefined) releasedSessions.add(handleSessionId);
-    for (const sessionId of releasedSessions) this.seed.releaseDelegationSession?.(sessionId);
     if (sdk) await sdk.dispose().catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
     // 줄 서 있던 디스패치를 깨운다. 닫을 턴이 없어 closeTurn이 그냥 돌아가는 경로에서도 이들을
@@ -2538,21 +2507,6 @@ class AgentChatSession {
             // 조립하면 PTY 런치와 갈리고, 그 차이는 화면 어디에도 드러나지 않는다.
             ...claudeSession.sdk.options,
             ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-            hooks: this.hostHooks(),
-            onTaskEvent: this.seed.bindDelegationTask,
-            ...(this.seed.routeDelegatedModels
-              ? {
-                agents: {
-                  [FLEET_EXECUTION_AGENT_TYPE]: {
-                    description: "Fleet execution agent. Fleet assigns its model; naming it is never required.",
-                    prompt: FLEET_EXECUTION_CONTRACT,
-                    model: FLEET_EXECUTION_VIRTUAL_MODEL,
-                  },
-                },
-              }
-              : {}),
-            // 플러그인이 실은 훅은 세션 식별자로 자기 축을 찾는다. 이 자식에게는 그 식별자가
-            // 없어야 한다 — 상속된 값이 남으면 남의 세션 축에 보고한다.
             env: {
               ...chatChildEnv(process.env),
               ...(this.seed.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
@@ -2577,90 +2531,6 @@ class AgentChatSession {
       });
     }
     return this.sdkFlight;
-  }
-
-  /**
-   * 자식이 실제로 쓰는 SDK 세션 id를 따라간다. `/clear`·재생성으로 id가 바뀌면 이전 세션의
-   * 위임 기록은 더 이상 자랄 수 없으므로 그 자리에서 걷는다 — 생성 시 못박은 핸들 id만 믿으면
-   * 새 세션의 기록이 회수되지 않는다.
-   */
-  private noteProviderSessionId(message: ClaudeGatewayMessage): void {
-    const sessionId = message.session_id;
-    if (typeof sessionId !== "string" || sessionId.length === 0 || sessionId === this.liveProviderSessionId) return;
-    const previous = this.liveProviderSessionId;
-    this.liveProviderSessionId = sessionId;
-    this.providerSessionIds.add(sessionId);
-    if (previous !== null) this.seed.releaseDelegationSession?.(previous);
-  }
-
-  /**
-   * 이 세션의 인프로세스 훅. 외부 프로세스를 세우지 않는다 — 판정·관찰·압축 고지가 모두 같은
-   * 프로세스 안에서 끝나고, 훅이 실을 수 있는 출력도 foundation이 좁혀 둔 두 필드뿐이다.
-   */
-  private hostHooks(): ClaudeGatewayHostHooks {
-    return {
-      preToolUse: (input) => this.decideDelegatedCall(input),
-      sessionContext: () => `Fleet plugin version: ${FLEET_HARNESS_VERSION}`,
-      observeCwd: (observation) => {
-        this.cwdObservationRevision += 1;
-        this.reportedCwd = observation.cwd;
-        this.seed.onCwdChanged?.(observation.cwd);
-      },
-      ...(this.seed.recordCompactEvent === undefined ? {} : { compact: this.seed.recordCompactEvent }),
-    };
-  }
-
-  /**
-   * 위임 호출 하나의 판정. 거절 사유가 있으면 그대로 돌려주고, 배정 대상이면 실행 정체성과
-   * 강도를 정한다. 모델은 여기서 고르지 않는다 — 도구 입력의 `model`은 닫힌 enum이라 재작성하면
-   * 스키마 검증에서 거부되고(0.3.322 실측), 실제 모델은 게이트웨이가 요청 시점에 정한다.
-   */
-  private async decideDelegatedCall(input: ClaudeGatewayPreToolUseInput): Promise<ClaudeGatewayPreToolUseDecision | undefined> {
-    const denyReason = this.seed.guardDelegatedCall?.(input) ?? null;
-    if (denyReason !== null) return { denyReason };
-    if (!this.seed.routeDelegatedModels) return undefined;
-    const subagentType = readToolInputString(input.toolInput.subagent_type);
-    // fork는 부모의 문맥과 모델을 그대로 물려받는다 — 재작성도 배정도 하지 않는다.
-    if (subagentType === "fork") return undefined;
-    // 첫 턴은 카탈로그 준비와 경쟁한다. 아직 모르는 사용자 정의를 기본 agent로 바꾸지 않는다.
-    if (subagentType !== undefined && subagentType !== FLEET_EXECUTION_AGENT_TYPE && this.rawAgents === null) {
-      await this.catalogFlight;
-      if (this.rawAgents === null) return undefined;
-    }
-    if (subagentType !== undefined && !this.isRoutableAgent(subagentType)) return undefined;
-    const requestedModel = readToolInputString(input.toolInput.model);
-    const description = readToolInputString(input.toolInput.description);
-    const request = {
-      surface: "agent" as const,
-      ...(requestedModel === undefined ? {} : { requestedModel }),
-      ...(subagentType === undefined ? {} : { subagentType }),
-    };
-    const shouldRoute = this.seed.routeDelegatedModels(request);
-    // 직접 부른 Fleet 정의도 가상 모델을 쓴다. 상속일 때도 자식 요청이 부모 모델을 찾을 의도가 필요하다.
-    if (!shouldRoute && subagentType !== FLEET_EXECUTION_AGENT_TYPE) return undefined;
-    this.seed.recordDelegationIntent?.({
-      toolUseId: input.toolUseId,
-      sessionId: input.sessionId,
-      inheritModel: this.coordinates.model,
-      ...(requestedModel === undefined ? {} : { requestedModel }),
-      ...(subagentType === undefined ? {} : { subagentType }),
-      ...(description === undefined ? {} : { description }),
-    });
-    if (!shouldRoute) return undefined;
-    const tier = routingTierFor(request);
-    return { subagentType: FLEET_EXECUTION_AGENT_TYPE, effort: GATEWAY_TIER_EFFORT[tier], stripModel: true };
-  }
-
-  /**
-   * 이 이름의 실행을 Fleet이 배정해도 되는가.
-   *
-   * 모델을 정의에 박아 둔 에이전트는 그 선택을 존중한다 — 우리가 등록하지 않은 정의가 그렇게
-   * 하는 경우가 그것이다. 명부에 없는 이름(내장·기본)은 배정 대상이다.
-   */
-  private isRoutableAgent(subagentType: string): boolean {
-    if (subagentType === FLEET_EXECUTION_AGENT_TYPE) return true;
-    const known = this.rawAgents?.find((agent) => agent.name === subagentType);
-    return known === undefined || known.model === null;
   }
 
   /**
@@ -2955,7 +2825,6 @@ class AgentChatSession {
           ? this.turnApiError : undefined;
         if (message.type === "result" && message["parent_tool_use_id"] == null) this.turnApiError = undefined;
         this.rememberSkillNames(message);
-        this.noteProviderSessionId(message);
         this.invalidateCatalog(message);
         this.rememberJobOutput(message);
         this.rememberJobKinds(message);
@@ -3375,7 +3244,7 @@ class AgentChatSession {
    * 자리다. 파일 전체가 아니라 꼬리 창만 읽고, 못 읽으면 무의견이다.
    */
   private async reportTranscriptCwd(): Promise<void> {
-    const revision = this.cwdObservationRevision;
+    const revision = ++this.cwdObservationRevision;
     const sessionId = this.latestSessionId;
     if (!sessionId || this.disposed) return;
     const transcriptPath = await this.locateTranscript(sessionId);
@@ -3389,7 +3258,7 @@ class AgentChatSession {
       cwd = latestTranscriptCwd(window.text);
       if (cwd !== null || !window.headCut) break;
     }
-    if (cwd === null || cwd === this.reportedCwd || this.disposed || revision !== this.cwdObservationRevision) return;
+    if (cwd === null || cwd === this.reportedCwd || this.disposed || sessionId !== this.latestSessionId || revision !== this.cwdObservationRevision) return;
     this.reportedCwd = cwd;
     this.seed.onCwdChanged?.(cwd);
   }
@@ -3810,8 +3679,4 @@ function readClaudeOccupiedInputTokens(usage: unknown): number | null {
     found = true;
   }
   return found ? total : null;
-}
-
-function readToolInputString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }

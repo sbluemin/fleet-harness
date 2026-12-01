@@ -15,7 +15,7 @@ export interface AiGatewayLaunchBinding {
  * Chat Mode 세션을 열 때 넘기는 좌표 — admiral의 세션 옵션 가운데 채팅이 실제로 읽어 넘기는 것만 고른다.
  * CLI 식별자와 도구 목록은 여기서 정책으로 채운다. 옵션에 필드가 늘어도 채팅이 넘기기 전까지는 받지 않는다.
  */
-export type ChatSessionPreparationDeps = Pick<PrepareClaudeSessionOptions, "cwd" | "origin" | "pluginDirs" | "pluginEnv" | "claudeCodeSystemPrompt" | "claudeCodeDisabledAgents" | "disableAutoMemory"> & {
+export type ChatSessionPreparationDeps = Pick<PrepareClaudeSessionOptions, "cwd" | "origin" | "pluginDirs" | "pluginEnv" | "claudeCodeSystemPrompt" | "disableAutoMemory"> & {
   /** 목표 세션(지휘관·구성원)이면 피어 도구를 더 뺀다. */
   readonly objectiveMessaging?: boolean;
 };
@@ -59,7 +59,6 @@ export async function prepareChatClaudeSession(
     ...(deps.pluginEnv ? { pluginEnv: deps.pluginEnv } : {}),
     origin: deps.origin,
     ...(deps.claudeCodeSystemPrompt ? { claudeCodeSystemPrompt: deps.claudeCodeSystemPrompt } : {}),
-    ...(deps.claudeCodeDisabledAgents ? { claudeCodeDisabledAgents: deps.claudeCodeDisabledAgents } : {}),
     ...(deps.disableAutoMemory !== undefined ? { disableAutoMemory: deps.disableAutoMemory } : {}),
     claudeCodeDisabledTools: consoleDisabledTools(deps.objectiveMessaging),
   });

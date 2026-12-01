@@ -41,17 +41,11 @@ export interface ClaudeCodeTheaterSystemPrompt {
 
 export interface AgentOptionsData {
   readonly claudeCodeCommodoreSystemPrompts?: Readonly<Record<string, ClaudeCodeTheaterSystemPrompt>>;
-  readonly claudeCodeCommodoreSubagents?: Readonly<Record<string, true>>;
   /** A completed migration includes an intentional default, so clearing a setting cannot resurrect it. */
   readonly commodoreSettingsMigrated?: Readonly<Record<string, true>>;
   /** Registered Theater IDs are validated by the Console host, not this storage schema. */
   readonly claudeCodeTheaterSystemPrompts?: Readonly<Record<string, ClaudeCodeTheaterSystemPrompt>>;
-  /**
-   * Registered Theaters whose Claude Code sessions keep their subagents instead of having the host
-   * replace them. Replacement is the default, so only the opt-out is stored. The Console host
-   * validates Theater IDs, as for system prompts.
-   */
-  readonly claudeCodeTheaterSubagents?: Readonly<Record<string, true>>;
+
 }
 
 /**
@@ -73,10 +67,8 @@ export function sanitizeAgentOptionsData(value: unknown): AgentOptionsValidation
 
   const fields = {
     claudeCodeTheaterSystemPrompts: sanitizeTheaterSystemPrompts(value.claudeCodeTheaterSystemPrompts),
-    claudeCodeTheaterSubagents: sanitizeTheaterSubagents(value.claudeCodeTheaterSubagents),
     claudeCodeCommodoreSystemPrompts: sanitizeTheaterSystemPrompts(value.claudeCodeCommodoreSystemPrompts),
-    claudeCodeCommodoreSubagents: sanitizeTheaterSubagents(value.claudeCodeCommodoreSubagents),
-    commodoreSettingsMigrated: sanitizeTheaterSubagents(value.commodoreSettingsMigrated),
+    commodoreSettingsMigrated: sanitizeTrueRecord(value.commodoreSettingsMigrated),
   };
   const data: AgentOptionsData = Object.fromEntries(Object.entries(fields).filter(([, entry]) => entry !== undefined));
   const changed = Object.keys(value).some((key) => !(key in fields)) ||
@@ -127,7 +119,7 @@ function sanitizeClaudeCodeCustomSystemPrompt(value: unknown): string | undefine
   return normalized.length > MAX_CLAUDE_CODE_CUSTOM_SYSTEM_PROMPT_CHARS ? undefined : normalized;
 }
 
-function sanitizeTheaterSubagents(value: unknown): Readonly<Record<string, true>> | undefined {
+function sanitizeTrueRecord(value: unknown): Readonly<Record<string, true>> | undefined {
   if (!isRecord(value)) return undefined;
   const entries = Object.entries(value).filter(([id, kept]) => id && id.length <= 128 && kept === true);
   return entries.length ? Object.fromEntries(entries) as Record<string, true> : undefined;

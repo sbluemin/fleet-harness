@@ -118,9 +118,7 @@ describe("Claude Codex compaction routing", () => {
     const router = createAiGatewayRouter({
       readAuth, fetch: fetchMock,
       compactionStore: {
-        path: "unused", recordPreCompact() {}, recordPostCompact() {}, clearPending() {}, writeReady() {}, clear() {},
-        readReady: () => undefined,
-        readPending: () => ({ trigger: "auto", customInstructions: "", updatedAt: Date.now() }),
+        writeCheckpoint: () => true, readCheckpoint: () => undefined, readRetry: () => undefined,
       },
     });
     const run = async (messages?: ReadonlyArray<Record<string, unknown>>) => {
@@ -148,7 +146,7 @@ describe("Claude Codex compaction routing", () => {
       const summary = response();
       await router.handle(ctx({ res: summary, token: ANTHROPIC_CRED,
         metadata: { user_id: JSON.stringify({ session_id: "4d7c1b52-3f7e-4f0a-9d55-2b8f6a1c0e91" }) },
-        messages: [{ role: "user", content: `${CLAUDE_COMPACT_PROMPT_MARKER} Summarize.` }],
+        messages: [{ role: "user", content: "Earlier context" }, { role: "assistant", content: "Understood" }, { role: "user", content: `${CLAUDE_COMPACT_PROMPT_MARKER}\n\nYour task is to create a detailed summary of the conversation so far.\n\nREMINDER: Do NOT call any tools.` }],
       }));
       expectOverflow(summary);
       mode = "late";
@@ -224,51 +222,50 @@ describe("Claude Codex compaction routing", () => {
     const router = createAiGatewayRouter({ readAuth, fetch: fetchMock, compactionStore });
     const sessionId = "4d7c1b52-3f7e-4f0a-9d55-2b8f6a1c0e91";
     const metadata = { user_id: JSON.stringify({ session_id: sessionId }) };
-    // 압축 사건은 이제 인프로세스 콜백이 저장소에 직접 기록한다 — 퇴역한 HTTP 경로를 거치지 않는다.
-    const hook = async (event: Record<string, unknown>) => {
-      if (event.hook_event_name === "PreCompact") {
-        compactionStore.recordPreCompact({
-          sessionId,
-          trigger: event.trigger === "manual" ? "manual" : "auto",
-          customInstructions: typeof event.custom_instructions === "string" ? event.custom_instructions : "",
-        });
-      } else {
-        compactionStore.recordPostCompact({
-          sessionId,
-          summary: typeof event.compact_summary === "string" ? event.compact_summary : "",
-        });
-      }
-    };
+    // 요청과 이어진 대화 본문만 보며 SDK 훅이 필요 없다.
+    const prompt = `${CLAUDE_COMPACT_PROMPT_MARKER}\n\nYour task is to create a detailed summary of the conversation so far.\n\nAdditional Instructions:\nPreserve CANARY-1.\n\nREMINDER: Do NOT call any tools.`;
+    const messages = [
+      { role: "user", content: "Remember CANARY-1" },
+      { role: "assistant", content: "STORED" },
+      { role: "user", content: prompt },
+    ];
     try {
-      await hook({ hook_event_name: "PreCompact" });
       const compact = response();
       await router.handle(ctx({
         res: compact,
         token: ANTHROPIC_CRED,
         metadata,
-        messages: [
-          { role: "user", content: "Remember CANARY-1" },
-          { role: "assistant", content: "STORED" },
-          { role: "user", content: `${CLAUDE_COMPACT_PROMPT_MARKER} Summarize.` },
-        ],
+        messages,
       }));
       expect(compact.status).toBe(200);
-      await hook({ hook_event_name: "PostCompact", compact_summary: "summary" });
+      const proof = compact.body.match(/\[Fleet Codex checkpoint: [a-f0-9-]+\]/)?.[0];
+      expect(proof).toBeDefined();
+      expect(bodies[0]?.instructions).toContain("Preserve CANARY-1.");
+      const retry = response();
+      await router.handle(ctx({ res: retry, token: ANTHROPIC_CRED, metadata, messages }));
+      expect(retry.body).toContain(proof);
+      expect(bodies).toHaveLength(2);
 
+      const nextMessages = [{ role: "user", content: [
+        { type: "text", text: `${CLAUDE_COMPACT_CONTINUATION_MARKER} The summary below covers the earlier portion of the conversation.\n\nSummary:\nsummary\n\n${proof}\n\nIf you need specific details from before compaction, consult the transcript.` },
+        { type: "text", text: "Reply RECALL" },
+      ] }];
       const next = response();
-      await router.handle(ctx({
-        res: next,
-        token: ANTHROPIC_CRED,
-        metadata,
-        messages: [
-          { role: "user", content: `${CLAUDE_COMPACT_CONTINUATION_MARKER} summary` },
-          { role: "user", content: "Reply RECALL" },
-        ],
-      }));
+      await router.handle(ctx({ res: next, token: ANTHROPIC_CRED, metadata, messages: nextMessages }));
       expect(next.status).toBe(200);
       expect(next.body).toContain("RECALLED");
       expect(bodies).toHaveLength(3);
       expect(bodies[2]!.input[0]).toEqual({ type: "compaction", encrypted_content: "opaque-checkpoint" });
+      expect(JSON.stringify(bodies[2]?.input)).toContain("Reply RECALL");
+      expect(JSON.stringify(bodies[2]?.input)).not.toContain("Fleet Codex checkpoint");
+
+      const unrelated = response();
+      await router.handle(ctx({ res: unrelated, token: ANTHROPIC_CRED,
+        metadata: { user_id: JSON.stringify({ session_id: "another-session" }) }, messages: nextMessages,
+      }));
+      expect(unrelated.status).toBe(200);
+      expect(JSON.stringify(bodies[3]?.input)).not.toContain("opaque-checkpoint");
+      expect(JSON.stringify(bodies[3]?.input)).toContain("Summary:");
     } finally {
       router.dispose();
       fs.rmSync(directory, { recursive: true, force: true });
@@ -608,31 +605,6 @@ describe("delegation assignment", () => {
     expect(res.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(ensureClaudeNativeModels).toHaveBeenCalledTimes(1);
-
-    // 위임 훅은 CLI alias 해석을 거치지 않는다. 배정 ID를 그대로 보내도 API ID와 1M 헤더가 맞아야 한다.
-    const decision = decideGatewayRoutingAssignment(
-      { surface: "agent", requestedModel: "opus" },
-      { delegationModels: [requireGatewayModel("claude--opus-1m")] },
-    );
-    expect(decision.model).toBe("opus[1m]");
-    const nativeRouter = createAiGatewayRouter({ resolveExecutionModel: async () => ({ modelId: "claude-opus-5-5" }), fetch: vi.fn<typeof fetch>(async (_url, init) => {
-      expect(JSON.parse(String(init?.body)).model).toBe("claude-opus-5-5");
-      const headers = new Headers(init?.headers);
-      expect(headers.get("authorization")).toBe(`Bearer ${ANTHROPIC_CRED}`);
-      expect(headers.get("anthropic-beta")).toContain("context-1m-2025-08-07");
-      return new Response("{}", { status: 200 });
-    }) });
-    const delegated = response();
-    await nativeRouter.handle(ctx({ res: delegated, token: ANTHROPIC_CRED, model: decision.model!, messages: [{ role: "user", content: "hello" }] }));
-    expect(delegated.status).toBe(200);
-    // 후보가 없으면 지휘관의 버전 고정 native 모델을 상속한다. 가상 id가 upstream으로 새면 안 된다.
-    const inherited = response();
-    await nativeRouter.handle(ctx({ res: inherited, token: ANTHROPIC_CRED,
-      model: "claude-gateway--fleet--execute",
-      headers: { "x-claude-code-session-id": "parent", "x-claude-code-agent-id": "child", "anthropic-beta": "context-1m-2025-08-07" },
-      messages: [{ role: "user", content: "hello" }],
-    }));
-    expect(inherited.status).toBe(200);
 
     // Verify /v1/models excludes native Claude aliases (no duplicate advertisement)
     const discovery = buildAnthropicModelList(GATEWAY_MODELS);
@@ -1786,7 +1758,6 @@ describe("Anthropic API key routing", () => {
       // 구독 모델(네이티브 claude)은 키를 모른다 — 저장된 키가 있어도 호출자 자격만 간다.
       const native = new Headers();
       const nativeRouter = createAiGatewayRouter({
-        resolveExecutionModel: async () => ({ modelId: "claude-opus-5-5" }),
         readAnthropicApiKey: async () => "sk-ant-api03-stored",
         fetch: vi.fn<typeof fetch>(async (_url, init) => {
           new Headers(init?.headers).forEach((value, key) => native.set(key, value));
@@ -1794,7 +1765,7 @@ describe("Anthropic API key routing", () => {
         }),
       });
       try {
-        await nativeRouter.handle(ctx({ res: response(), token: ANTHROPIC_CRED, model: "claude-gateway--fleet--execute", headers: { "x-claude-code-session-id": "parent", "x-claude-code-agent-id": "child" } }));
+        await nativeRouter.handle(ctx({ res: response(), token: ANTHROPIC_CRED, model: "claude-opus-5-5" }));
         expect(native.get("authorization")).toBe(`Bearer ${ANTHROPIC_CRED}`);
         expect(native.get("x-api-key")).toBeNull();
       } finally {

@@ -5,7 +5,6 @@ import { useT } from "../../../core/client/src/i18n/index.js";
 import "./commodore-session-settings.css";
 
 export interface CommodoreBasePromptState { readonly commodoreId: string; readonly basePromptEnabled: boolean }
-export interface CommodoreSubagentsState { readonly commodoreId: string; readonly subagentsKept: boolean }
 
 async function requestCommodoreSetting<T>(route: string, commodoreId: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/v1/agent/${route}?commodoreId=${encodeURIComponent(commodoreId)}`, {
@@ -18,8 +17,6 @@ async function requestCommodoreSetting<T>(route: string, commodoreId: string, bo
 }
 const fetchCommodoreBasePrompt = (commodoreId: string, signal?: AbortSignal): Promise<CommodoreBasePromptState> => requestCommodoreSetting("commodore-system-prompt", commodoreId, undefined, signal);
 const saveCommodoreBasePrompt = (commodoreId: string, basePromptEnabled: boolean, signal?: AbortSignal): Promise<CommodoreBasePromptState> => requestCommodoreSetting("commodore-system-prompt", commodoreId, { basePromptEnabled }, signal);
-const fetchCommodoreSubagents = (commodoreId: string, signal?: AbortSignal): Promise<CommodoreSubagentsState> => requestCommodoreSetting("commodore-subagents", commodoreId, undefined, signal);
-const saveCommodoreSubagents = (commodoreId: string, subagentsKept: boolean, signal?: AbortSignal): Promise<CommodoreSubagentsState> => requestCommodoreSetting("commodore-subagents", commodoreId, { subagentsKept }, signal);
 
 type CommodoreToggleState = "loading" | "ready" | "saving" | "loadFailed" | "saveFailed";
 
@@ -73,15 +70,6 @@ export function useCommodoreBasePrompt(commodoreId: string): CommodoreToggleCont
   );
 }
 
-/** 접힌 요약과 스위치가 같은 허용값·저장 상태를 공유한다. */
-export function useCommanderSubagents(commodoreId: string): CommodoreToggleController {
-  return useCommodoreToggle(
-    commodoreId,
-    async (id, signal) => (await fetchCommodoreSubagents(id, signal)).subagentsKept,
-    async (id, next) => (await saveCommodoreSubagents(id, next)).subagentsKept,
-  );
-}
-
 function CommodoreToggleRow({ controller, mobile, label, ariaLabel, onHint, offHint, loadFailed, saveFailed }: {
   readonly controller: CommodoreToggleController;
   readonly mobile: boolean;
@@ -118,23 +106,6 @@ export function CommodoreBasePromptSection({ controller, mobile = false }: { rea
       onHint={t("sidebar.commodore.basePrompt.onHint")}
       offHint={t("sidebar.commodore.basePrompt.offHint")}
       loadFailed={t("sidebar.commodore.basePrompt.loadFailed")}
-      saveFailed={t("sidebar.commodore.setting.saveFailed")}
-    />
-  );
-}
-
-/** 지휘관 허용만 바꾼다. 구성원 정책과 분리된 설정임을 같은 줄의 설명으로 알린다. */
-export function CommanderSubagentsSection({ controller, mobile = false }: { readonly controller: CommodoreToggleController; readonly mobile?: boolean }) {
-  const t = useT(mobile);
-  return (
-    <CommodoreToggleRow
-      controller={controller}
-      mobile={mobile}
-      label={t("sidebar.commodore.commanderSubagents.toggle")}
-      ariaLabel={t("sidebar.commodore.commanderSubagents.ariaLabel")}
-      onHint={t("sidebar.commodore.commanderSubagents.allowedHint")}
-      offHint={t("sidebar.commodore.commanderSubagents.blockedHint")}
-      loadFailed={t("sidebar.commodore.commanderSubagents.loadFailed")}
       saveFailed={t("sidebar.commodore.setting.saveFailed")}
     />
   );

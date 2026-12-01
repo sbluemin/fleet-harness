@@ -48,7 +48,6 @@ export interface InjectAgentCliProfileOptions {
    * 이 세션에서 끌 Claude Code 내장 서브에이전트 이름들. 생략·빈 목록이면 전부 남는다.
    * argv와 SDK 두 표면에 같은 규칙으로 실린다(`session.ts`).
    */
-  readonly claudeCodeDisabledAgents?: readonly string[];
   /** 이 세션에서 뺄 도구 이름들. 서브에이전트 규칙과 합쳐 두 표면에 실린다(`session.ts`). */
   readonly claudeCodeDisabledTools?: readonly string[];
   /** 명시한 auto-memory 정책(true=끔, false=켬)을 argv·SDK와 자식 환경에 함께 싣는다(`session.ts`). */
@@ -139,7 +138,6 @@ export async function injectAgentCliProfile(
         ? { kind: "external" }
         : options.origin ?? { kind: "new" },
       ...(options.claudeCodeSystemPrompt ? { claudeCodeSystemPrompt: options.claudeCodeSystemPrompt } : {}),
-      ...(options.claudeCodeDisabledAgents ? { claudeCodeDisabledAgents: options.claudeCodeDisabledAgents } : {}),
       ...(options.claudeCodeDisabledTools ? { claudeCodeDisabledTools: options.claudeCodeDisabledTools } : {}),
       ...(options.disableAutoMemory !== undefined ? { disableAutoMemory: options.disableAutoMemory } : {}),
       ...(options.pluginDirs?.length ? { pluginDirs: options.pluginDirs } : {}),
@@ -161,7 +159,6 @@ export async function injectAgentCliProfile(
       ...(session.skillOverrides ? { skillOverrides: session.skillOverrides } : {}),
       sessionCoordinate: session.coordinate,
       ...(options.claudeCodeSystemPrompt ? { claudeCodeSystemPrompt: options.claudeCodeSystemPrompt } : {}),
-      ...(session.claudeCodeDisabledAgents ? { claudeCodeDisabledAgents: session.claudeCodeDisabledAgents } : {}),
       ...(session.claudeCodeDisabledTools ? { claudeCodeDisabledTools: session.claudeCodeDisabledTools } : {}),
       ...(session.disableAutoMemory !== undefined ? { disableAutoMemory: session.disableAutoMemory } : {}),
     };

@@ -5,16 +5,15 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-import { ALL_SUBAGENTS, buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, GATEWAY_DISABLED_CLAUDE_SKILLS, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, parseAgentCliId, resolveNativeClaudeModelAlias, sanitizeLaunchPrompt, sanitizePtyMessageText, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
-import { writeGatewayModelCacheForHome, type DelegationIntentLedger } from "@fleet-console/ai-gateway";
-import type { ClaudeGatewayCompactEvent } from "@fleet-console/agent-runtime/claude";
+import { buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, GATEWAY_DISABLED_CLAUDE_SKILLS, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, parseAgentCliId, resolveNativeClaudeModelAlias, sanitizeLaunchPrompt, sanitizePtyMessageText, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
+import { writeGatewayModelCacheForHome } from "@fleet-console/ai-gateway";
 import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { ensureWorkspaceDirectory, withDirectoryLock, type AgentOptionsService } from "@fleet-console/infra";
 import type { ConsoleCaller, ConsoleCoordinatesResult } from "../../shared/control.js";
 import { sessionRuntime } from "../../../objectives/shared/records/activity.js";
 import { createConsoleTerminalObserver } from "./console-terminal.js";
 import { ConsoleControlError } from "../console-control.js";
-import { readObjectiveLaunch, retainSubagentSpawn, subagentSpawnBlocked, withSubagentSpawn, type ObjectiveGeometry, type ObjectiveLaunchKind, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "../../../objectives/shared/records/types.js";
+import { readObjectiveLaunch, type ObjectiveGeometry, type ObjectiveLaunchKind, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "../../../objectives/shared/records/types.js";
 import { registerRouter } from "../context.js";
 import type { ConsoleRuntimeContext } from "../context.js";
 import { PRIOR_WRITER_EXIT_WAIT_MS, readTicketChannel } from "../terminal/index.js";
@@ -72,10 +71,6 @@ interface AgentRouteDeps {
   /** 그 플러그인 MCP 선언의 `${VAR}`에 채울 키 — 같은 세션의 자식 환경에 얹는다. */
   readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;
   readonly aiGateway?: AiGatewayLaunchBinding;
-  readonly delegationIntents?: DelegationIntentLedger;
-  readonly canRouteDelegation?: (request: import("@fleet-console/ai-gateway").GatewayAssignmentRequest) => boolean;
-  readonly releaseExecutionSession?: (sessionId: string) => void;
-  readonly recordCompactEvent?: (event: ClaudeGatewayCompactEvent) => void;
   readonly readAiGatewaySettings?: () => AiGatewayStoredSettings;
   /** 공급자 로그인 상태. 없으면 미상으로 보아 카탈로그 전체를 고를 수 있다. */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
@@ -719,7 +714,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         assertCurrent();
         const source = readObjectiveLaunchSource(caller);
         if (!source) throw new ConsoleControlError("invalid_launch_source");
-        await createSession(cwd, input.theaterId!, CLAUDE_HARNESS_ID, reply, { ...launchOptions, launchedBy: source, commodoreId: input.commodoreId, ...(input.text ? { prompt: spawnPrompt(input.text) } : {}), ...(input.display ? { displayPrompt: input.display } : {}), ...(input.displayFormat ? { displayFormat: input.displayFormat } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}), ...(input.title ? { title: input.title } : {}), ...(input.disableSubagents ? { disableSubagents: true } : {}), ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.parentObjectiveId ? { parentObjectiveId: input.parentObjectiveId, childSessionId: input.childSessionId } : {}), ...(input.dormant ? { dormant: true } : {}), ...(input.newObjectiveId && caller.kind === "plugin" ? { newObjectiveId: input.newObjectiveId } : {}), assertCurrent, onSettled: settled });
+        await createSession(cwd, input.theaterId!, CLAUDE_HARNESS_ID, reply, { ...launchOptions, launchedBy: source, commodoreId: input.commodoreId, ...(input.text ? { prompt: spawnPrompt(input.text) } : {}), ...(input.display ? { displayPrompt: input.display } : {}), ...(input.displayFormat ? { displayFormat: input.displayFormat } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}), ...(input.title ? { title: input.title } : {}), ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.parentObjectiveId ? { parentObjectiveId: input.parentObjectiveId, childSessionId: input.childSessionId } : {}), ...(input.dormant ? { dormant: true } : {}), ...(input.newObjectiveId && caller.kind === "plugin" ? { newObjectiveId: input.newObjectiveId } : {}), assertCurrent, onSettled: settled });
         if (!response || response.status !== 200) throw new ConsoleControlError(response?.value?.error ?? "execution_unavailable");
         // 계보는 생성 payload에 들어가 launch 스냅샷보다 먼저 내구화된다.
         const launchedId = response.value.sessionId as string;
@@ -1112,7 +1107,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     theaterId: string,
     cliId: AgentCliId,
     reply: (status: number, value: unknown) => void,
-    launchOptions: { readonly launchedBy?: NonNullable<ReturnType<typeof readObjectiveLaunchSource>>; readonly sourceObjectiveId?: string; readonly commodoreId?: string; readonly model?: string; readonly effort?: string; readonly prompt?: string; readonly displayPrompt?: string; readonly displayFormat?: "markdown" | "text"; readonly sessionName?: string; readonly title?: string; readonly disableSubagents?: boolean; readonly disableAutoMemory?: boolean; readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" }; readonly parentObjectiveId?: string; readonly childSessionId?: string; readonly attachmentIds?: readonly string[]; readonly dormant?: true; readonly newObjectiveId?: string; readonly geometry?: ObjectiveGeometry; readonly assertCurrent?: () => void; readonly onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void } = {},
+    launchOptions: { readonly launchedBy?: NonNullable<ReturnType<typeof readObjectiveLaunchSource>>; readonly sourceObjectiveId?: string; readonly commodoreId?: string; readonly model?: string; readonly effort?: string; readonly prompt?: string; readonly displayPrompt?: string; readonly displayFormat?: "markdown" | "text"; readonly sessionName?: string; readonly title?: string; readonly disableAutoMemory?: boolean; readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" }; readonly parentObjectiveId?: string; readonly childSessionId?: string; readonly attachmentIds?: readonly string[]; readonly dormant?: true; readonly newObjectiveId?: string; readonly geometry?: ObjectiveGeometry; readonly assertCurrent?: () => void; readonly onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void } = {},
   ): Promise<void> {
     // 보드가 먼저 만든 지휘관(newObjectiveId)은 pending에 저장한 값만 쓴다(legacy 생략도 보존).
     // 직접 생성은 첫 await 이전에 사령관 설정 또는 부모의 고정값을 스냅샷으로 잡는다.
@@ -1153,7 +1148,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
       // 호출자가 제목을 들고 왔으면 사람이 붙인 이름으로 태어난다 — 자동 작명이 덮지 않고, rename 사건도 나지 않는다.
       const titled = launchOptions.title ? observability.renameTerminalSession(sessionId, launchOptions.title) : null;
       const namedSession = titled ?? named?.session ?? session;
-      const bornPayload = {
+      const payload = {
         ...toObjectivePayload(undefined, cwd, namedSession),
         ...(launchOptions.launchedBy ? { launchedBy: launchOptions.launchedBy } : {}),
         session: {
@@ -1161,7 +1156,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           ...(launchOptions.model ? { model: launchOptions.model } : {}),
           ...(launchOptions.effort ? { effort: launchOptions.effort } : {}),
           ...(launchOptions.sessionName ? { sessionName: launchOptions.sessionName } : {}),
-          ...(launchOptions.disableSubagents ? { disableSubagents: true } : {}),
           // 태어날 때의 auto-memory 정책은 세션 스냅샷에 남아 재개·재기동·모델 변경이 그대로 따른다.
           ...(launchOptions.disableAutoMemory !== undefined ? { disableAutoMemory: launchOptions.disableAutoMemory } : {}),
           // 사람이 그 모델에 고른 속도도 같은 스냅샷이다 — 그 모델 id에 묶여 채팅 중 모델을 바꿔도 다른 모델로 새지 않는다.
@@ -1169,7 +1163,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         },
         ...(launchOptions.dormant ? { dormantBorn: true } : {}),
       };
-      const payload = launchOptions.disableSubagents ? withSubagentSpawn(bornPayload, "blocked") : bornPayload;
       if (launchOptions.parentObjectiveId && launchOptions.childSessionId) {
         if (!ctx.host.objectiveRecords.createChild) throw new ConsoleControlError("capability_unavailable");
         ctx.host.objectiveRecords.createChild({ parentObjectiveId: launchOptions.parentObjectiveId, childSessionId: session.sessionId, ...payload });
@@ -1671,7 +1664,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     // 싣는, 서로 뒤집힌 표현이라 호스트가 각자 사상하면 한쪽만 따라온다.
     const additionalDirectories = ctx.host.paths.resolveObjectiveAdditionalDirectories?.(node.id);
     const chatBasePromptEnabled = deps.commodoreSystemPrompts?.basePromptEnabled(node.commodoreId) ?? true;
-    const chatClaudeCodeDisabledAgents = subagentSpawnBlocked(node) ? [ALL_SUBAGENTS] : [];
     const chatDisableAutoMemory = readAgentSession(node)?.disableAutoMemory;
     const chatModelSpeed = readAgentSession(node)?.modelSpeed;
     const mcpTokenLabel = `chat:${node.id}`;
@@ -1688,26 +1680,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           return resolution.resolved.bin;
         },
         baseUrl: gatewayBaseUrl,
-        guardDelegatedCall: () => {
-          const current = ctx.host.objectiveRecords.get(node.id);
-          if (!current) return "This Objective has closed. This Agent call did not run.";
-          if (ctx.isCommanderSession?.(node.id) && (subagentSpawnBlocked(current) || !deps.commodoreSystemPrompts?.subagentsKept(current.commodoreId))) {
-            return "Subagents are disabled for this Commander. This Agent call did not run.";
-          }
-          return null;
-        },
-        recordDelegationIntent: deps.delegationIntents?.record,
-        bindDelegationTask: (event) => {
-          if (event.kind === "started" && event.toolUseId !== undefined) {
-            deps.delegationIntents?.bind({ sessionId: event.sessionId, toolUseId: event.toolUseId, taskId: event.taskId });
-          } else if (event.kind !== "started") {
-            deps.delegationIntents?.noteTaskRunEnded({ sessionId: event.sessionId, taskId: event.taskId, ...(event.runId === undefined ? {} : { runId: event.runId }) });
-          }
-        },
-        releaseDelegationSession: deps.releaseExecutionSession,
-        recordCompactEvent: deps.recordCompactEvent,
-        ...(deps.delegationIntents !== undefined && deps.canRouteDelegation !== undefined
-          ? { routeDelegatedModels: deps.canRouteDelegation } : {}),
         model: launchModel,
         // 자식은 창이 500k인 모델도 자기 200k 좌표로 재고, 그 좌표를 물어보는 모든 표면에 그대로
         // 말한다. 실제 창과 투영에 쓰인 압축 정책을 함께 실어야 세션이 그것을 되돌릴 수 있다.
@@ -1784,7 +1756,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           return prepareChatClaudeSession({
             cwd,
             ...(chatBasePromptEnabled ? {} : { claudeCodeSystemPrompt: "off" as const }),
-            claudeCodeDisabledAgents: chatClaudeCodeDisabledAgents,
             ...(chatDisableAutoMemory !== undefined ? { disableAutoMemory: chatDisableAutoMemory } : {}),
             ...(node.parentObjectiveId || ctx.isCommanderSession?.(node.id) ? { objectiveMessaging: true as const } : {}),
             ...(node.commodoreId && deps.commodorePluginDirs ? { pluginDirs: deps.commodorePluginDirs(node.commodoreId) } : {}),

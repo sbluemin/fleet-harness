@@ -119,53 +119,73 @@ interface ClaudeCompactMessageLike {
   readonly content: unknown;
 }
 
-export function isClaudeCompactSummaryRequest(
-  messages: readonly ClaudeCompactMessageLike[],
-): boolean {
-  return messages.some((message) => message.role === "user"
-    && messageTextIncludes(message.content, CLAUDE_COMPACT_PROMPT_MARKER));
+interface CompactBlock {
+  readonly messageIndex: number;
+  readonly blockIndex: number;
 }
 
-export function hasClaudeCompactContinuation(
-  messages: readonly ClaudeCompactMessageLike[],
-): boolean {
-  return messages.some((message) => message.role === "user"
-    && messageTextIncludes(message.content, CLAUDE_COMPACT_CONTINUATION_MARKER));
+const SUMMARY_TASK = "Your task is to create a detailed summary of the conversation so far";
+const CUSTOM_INSTRUCTIONS = "\n\nAdditional Instructions:\n";
+const COMPACT_REMINDER = "\n\nREMINDER: Do NOT call any tools.";
+const CHECKPOINT_SUFFIX = /\n\n\[Fleet Codex checkpoint: ([a-f0-9-]{36})\]$/;
+
+/** Claude Code sends the compact prompt as the last, separate user block for both triggers. */
+export function readClaudeCompactRequest(messages: readonly ClaudeCompactMessageLike[]): (CompactBlock & {
+  readonly customInstructions?: string;
+}) | undefined {
+  const messageIndex = messages.length - 1;
+  const last = messages[messageIndex];
+  if (last?.role !== "user") return undefined;
+  const blocks = textBlocks(last.content);
+  const blockIndex = blocks.length - 1;
+  const text = blocks[blockIndex];
+  if (!text?.startsWith(`${CLAUDE_COMPACT_PROMPT_MARKER}\n\n`) || !text.includes(SUMMARY_TASK)) return undefined;
+  const reminderAt = text.lastIndexOf(COMPACT_REMINDER);
+  if (reminderAt === -1) return undefined;
+  // The prompt itself quotes “Additional Instructions”; only the standalone suffix is user input.
+  const beforeReminder = text.slice(0, reminderAt);
+  const instructionsAt = beforeReminder.indexOf(CUSTOM_INSTRUCTIONS);
+  const customInstructions = instructionsAt === -1 ? undefined : beforeReminder.slice(instructionsAt + CUSTOM_INSTRUCTIONS.length).trim();
+  return { messageIndex, blockIndex, ...(customInstructions ? { customInstructions } : {}) };
 }
 
-/** Remove only Claude's private compact instruction block; preserve the conversation it follows. */
-export function stripClaudeCompactPrompt<M extends ClaudeCompactMessageLike>(messages: readonly M[]): M[] {
-  return stripClaudeMessageBlocks(messages, CLAUDE_COMPACT_PROMPT_MARKER);
+/** The client returns the gateway's summary verbatim in its own replacement-history block. */
+export function readClaudeCompactContinuation(messages: readonly ClaudeCompactMessageLike[]): (CompactBlock & {
+  readonly id: string;
+  readonly summary: string;
+}) | undefined {
+  const first = messages[0];
+  if (first?.role !== "user") return undefined;
+  for (const [blockIndex, text] of textBlocks(first.content).entries()) {
+    if (!text?.startsWith(CLAUDE_COMPACT_CONTINUATION_MARKER)) continue;
+    const start = text.indexOf("\nSummary:\n");
+    const end = text.lastIndexOf("\n\nIf you need specific details from before compaction");
+    if (start === -1 || end <= start) continue;
+    const summary = text.slice(start + "\nSummary:\n".length, end);
+    const proof = CHECKPOINT_SUFFIX.exec(summary);
+    if (proof) return { messageIndex: 0, blockIndex, id: proof[1]!, summary: summary.slice(0, proof.index) };
+  }
+  return undefined;
 }
 
-/** Remove Claude's plaintext replacement summary before replaying the provider's opaque checkpoint. */
-export function stripClaudeCompactContinuation<M extends ClaudeCompactMessageLike>(messages: readonly M[]): M[] {
-  return stripClaudeMessageBlocks(messages, CLAUDE_COMPACT_CONTINUATION_MARKER);
+/** Keep the checkpoint proof inside the summary Claude Code retains, never in the encrypted bytes. */
+export function formatClaudeCompactReply(summary: string, checkpointId: string): string {
+  return `<summary>\n${summary}\n\n[Fleet Codex checkpoint: ${checkpointId}]\n</summary>`;
 }
 
-function stripClaudeMessageBlocks<M extends ClaudeCompactMessageLike>(
-  messages: readonly M[],
-  marker: string,
-): M[] {
-  return messages.flatMap((message) => {
-    if (message.role !== "user") return [message];
-    if (typeof message.content === "string") return message.content.includes(marker) ? [] : [message];
-    if (!Array.isArray(message.content)) return [message];
-    const content = message.content.filter((block) => !(
-      isRecord(block)
-      && block.type === "text"
-      && typeof block.text === "string"
-      && block.text.includes(marker)
-    ));
-    return content.length === 0 ? [] : [{ ...message, content } as M];
+export function stripClaudeCompactBlock<M extends ClaudeCompactMessageLike>(messages: readonly M[], location: CompactBlock): M[] {
+  return messages.flatMap((message, index) => {
+    if (index !== location.messageIndex) return [message];
+    if (!Array.isArray(message.content)) return [];
+    const content = message.content.filter((_block, blockIndex) => blockIndex !== location.blockIndex);
+    return content.length ? [{ ...message, content } as M] : [];
   });
 }
 
-function messageTextIncludes(content: unknown, marker: string): boolean {
-  if (typeof content === "string") return content.includes(marker);
-  return Array.isArray(content) && content.some((block) => (
-    isRecord(block) && block.type === "text" && typeof block.text === "string" && block.text.includes(marker)
-  ));
+function textBlocks(content: unknown): readonly (string | undefined)[] {
+  if (typeof content === "string") return [content];
+  return Array.isArray(content) ? content.map((block) =>
+    isRecord(block) && block.type === "text" && typeof block.text === "string" ? block.text : undefined) : [];
 }
 
 /** Tokens of the real provider window at which Claude Code should compact. */
