@@ -146,8 +146,7 @@ async function openClaudeRuntime(options: ClaudeRuntimeOptions, request: Runtime
   const noTools = policy?.tools?.mode === "none";
   const allowed = policy?.tools?.mode === "restrict" ? policy.tools.allowBuiltins : undefined;
   if (noTools && (Object.keys(legacy?.mcpServers ?? {}).length || legacy?.servedMcpServers?.length ||
-      Object.keys(legacy?.externalMcpServers ?? {}).length || legacy?.plugins?.length || legacy?.canUseTool ||
-      Object.keys(options.sdkOptions.agents ?? {}).length)) throw POLICY_FAILURE();
+      Object.keys(legacy?.externalMcpServers ?? {}).length || legacy?.plugins?.length || legacy?.canUseTool)) throw POLICY_FAILURE();
   if (allowed && (legacy?.servedMcpServers?.length || Object.keys(legacy?.externalMcpServers ?? {}).length ||
       legacy?.plugins?.length || request.mcp || (options.sdkOptions.allowAmbientMcpServers && policy?.ambientMcp !== "deny"))) throw POLICY_FAILURE();
 
