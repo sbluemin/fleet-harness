@@ -1,4 +1,5 @@
-import type { RuntimeEvent, RuntimeMcpBinding, RuntimePolicy, RuntimePort, RuntimeSession, RuntimeSessionId, RuntimeSessionOrigin } from "@fleet-console/agent-runtime/canonical";
+import type { ResidentRuntimeMcpBinding } from "./canonical-resident.js";
+import type { RuntimeEvent, RuntimePolicy, RuntimePort, RuntimeSession, RuntimeSessionId, RuntimeSessionOrigin } from "@fleet-console/agent-runtime/canonical";
 import { CONTEXT_RESERVED_NAME, CONTEXT_UNSPENT, skillRowsOf } from "./context-breakdown.js";
 import { claudeGatewayModelPolicy, claudeModelAutoCompactWindows, GATEWAY_MODELS, modelSpeedLaunchEnv, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
@@ -133,7 +134,7 @@ export interface AgentChatSessionSeed {
     readonly effort?: string;
     readonly instructions?: string;
     readonly policy: RuntimePolicy;
-    readonly mcp: RuntimeMcpBinding;
+    readonly mcp: ResidentRuntimeMcpBinding;
     saveSession(id: RuntimeSessionId): boolean;
   };
   readonly additionalDirectories?: readonly string[];
@@ -2606,15 +2607,26 @@ class AgentChatSession {
       throw new Error("chat_session_unavailable");
     }
     this.runtimeSessionId = session.id;
+    let toolTurn: ReturnType<NonNullable<ResidentRuntimeMcpBinding["beginTurn"]>> | undefined;
+    const finishTools = (cancel: boolean) => {
+      const previous = toolTurn;
+      toolTurn = undefined;
+      if (cancel) previous?.cancel();
+      else previous?.settle();
+    };
     const child: ChatChild = {
-      send: (text) => session.send({ id: randomUUID(), content: text }),
+      async send(text) {
+        toolTurn = runtime.mcp.beginTurn?.();
+        try { await session.send({ id: randomUUID(), content: text }); }
+        catch (error) { finishTools(true); throw error; }
+      },
       ...(session.steer ? { steer: (text: string, id: string) => session.steer!({ id, content: text }) } : {}),
       async configure(target) {
         if (!session.configure) throw new Error("chat_coordinates_unsupported");
         await session.configure({ model: { runtime: runtime.port.id, id: target.model }, effort: target.launchEffort });
       },
-      interrupt: () => session.interrupt(),
-      close: () => session.close(),
+      interrupt: async () => { finishTools(true); await session.interrupt(); },
+      close: async () => { finishTools(true); await session.close(); },
       async stopTask(id) {
         if (!session.stopTask) throw new Error("chat_task_stop_unsupported");
         await session.stopTask(id);
@@ -2628,7 +2640,7 @@ class AgentChatSession {
     this.session = child;
     let finishHistory!: (success: boolean) => void;
     const history = new Promise<boolean>((resolve) => { finishHistory = resolve; });
-    this.readerDone = this.readRuntimeSession(child, session, origin.mode === "load", finishHistory);
+    this.readerDone = this.readRuntimeSession(child, session, origin.mode === "load", finishHistory, finishTools);
     this.primeCatalog(child);
     if (origin.mode === "load" && !await history) throw new Error("chat_replay_unavailable");
     if (this.session !== child || this.disposed) throw new Error("chat_session_unavailable");
@@ -2636,7 +2648,7 @@ class AgentChatSession {
     return child;
   }
 
-  private async readRuntimeSession(child: ChatChild, session: RuntimeSession, loads: boolean, finishHistory: (success: boolean) => void): Promise<void> {
+  private async readRuntimeSession(child: ChatChild, session: RuntimeSession, loads: boolean, finishHistory: (success: boolean) => void, finishTools: (cancel: boolean) => void): Promise<void> {
     let previous = -1;
     let replaying = loads;
     const showHistory = loads && !this.runtimeHistoryApplied;
@@ -2702,6 +2714,7 @@ class AgentChatSession {
             void session.respondToPermission(event.request.id, { decision: "deny" }).catch(() => undefined);
             break;
           case "turn-ended": {
+            finishTools(event.result.status === "cancelled");
             this.runtimeHistoryApplied = true;
             if (liveText && !this.settlingStoppedTurn) this.ingest({ kind: "text", text: safe(liveText) });
             liveText = "";

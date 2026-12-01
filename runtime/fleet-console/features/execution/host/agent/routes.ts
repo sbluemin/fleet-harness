@@ -1,3 +1,4 @@
+import type { ResidentRuntimeMcpBinding } from "./canonical-resident.js";
 import type { RuntimeMcpBinding, RuntimePort, RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
 import { runtimeModelIdSchema, type RuntimeId } from "../../shared/role-model.js";
 import { readObjectiveLaunchSource } from "../../../objectives/shared/records/launch-source.js";
@@ -63,8 +64,15 @@ export interface AgentExecutionActions {
 }
 
 interface AgentRouteDeps {
-  /** Injected by Console composition. Never resolve or start Antigravity through the CLI/terminal path. */
+  /** Inject only when the installed runtime can enforce these role policies without hooks. */
   readonly antigravityRuntime?: RuntimePort;
+  /** Required for ACP: credentials alone do not establish turn-scoped handler cancellation. */
+  readonly bindObjectiveRuntimeMcp?: (input: {
+    readonly objectiveId: string;
+    readonly label: string;
+    readonly cwd: string;
+    readonly credentials: RuntimeMcpBinding;
+  }) => ResidentRuntimeMcpBinding & Required<Pick<ResidentRuntimeMcpBinding, "beginTurn">>;
   readonly organize?: AgentOrganizeActions;
   readonly agentOptionsService: AgentOptionsService;
   readonly commodoreSystemPrompts?: CommodoreSystemPromptService;
@@ -803,7 +811,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     if (path === "/runtime-models") {
       if (req.method !== "GET") return methodNotAllowed(res);
       const port = deps.antigravityRuntime;
-      const models = port?.id === "antigravity" ? await port.listModels?.().catch(() => undefined) : undefined;
+      const models = port?.id === "antigravity" && deps.bindObjectiveRuntimeMcp ? await port.listModels?.().catch(() => undefined) : undefined;
       ctx.host.http.writeJson(res, 200, { models: (models ?? []).slice(0, 128).flatMap((row) => row.model.runtime === "antigravity" && runtimeModelIdSchema.safeParse(row.model.id).success
         ? [{ runtime: "antigravity", model: row.model.id, label: row.label.slice(0, 128) }]
         : []) });
@@ -1003,7 +1011,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     const model = body?.model;
     const effort = body?.effort;
     if (body?.runtime === "antigravity") {
-      if (!deps.antigravityRuntime || deps.antigravityRuntime.id !== "antigravity") {
+      if (deps.antigravityRuntime?.id !== "antigravity" || !deps.bindObjectiveRuntimeMcp) {
         reply(409, { error: "chat_runtime_unavailable" });
         return false;
       }
@@ -1656,7 +1664,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     const stored = readAgentSession(node)!;
     const isAntigravity = stored.runtime === "antigravity";
-    const acp = isAntigravity ? deps.antigravityRuntime : undefined;
+    const acp = isAntigravity && deps.bindObjectiveRuntimeMcp ? deps.antigravityRuntime : undefined;
     if (isAntigravity && (acp?.id !== "antigravity" || !stored.model)) return { ok: false, status: 409, error: "chat_runtime_unavailable" };
     const providerSession = isAntigravity ? undefined : readProviderSession(node);
     if (providerSession && findDuplicateBindingOwner(node.id, { id: providerSession.id, transcriptPath: providerSession.transcriptPath })) {
@@ -1736,14 +1744,29 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     const mcpTokenLabel = `chat:${node.id}`;
     let freshConsumed = false;
     const acpMcp: RuntimeMcpBinding = {
-      async bind({ runtime: runtimeId }) {
+      async bind({ runtime: runtimeId, signal }) {
         if (runtimeId !== "antigravity") throw new Error("chat_runtime_mismatch");
-        const label = `${mcpTokenLabel}:${crypto.randomUUID()}`;
-        const cancelPending = () => { computerUseMcp?.cancelSession(label); browserMcp?.cancelSession(label); };
-        const release = () => { cancelPending(); runtime.dedicatedMcpSession.releaseSessionToken(label); };
+        // The label identifies the Objective to its existing role gates. The bearer, not the
+        // label, changes on every connection. Do not let an old release touch a later lease.
+        const label = mcpTokenLabel;
+        const calls = new AbortController();
+        let released = false;
+        let issued = false;
+        const cancelPending = () => {
+          if (!released) { computerUseMcp?.cancelSession(label); browserMcp?.cancelSession(label); }
+        };
+        const release = () => {
+          if (released) return;
+          cancelPending();
+          released = true;
+          calls.abort();
+          if (issued) runtime.dedicatedMcpSession.releaseSessionToken(label);
+        };
         try {
           const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
-          const tokens = await runtime.dedicatedMcpSession.issueSessionToken({ cwd, includeTool: isHostSessionToolAllowed, label });
+          signal.throwIfAborted();
+          issued = true;
+          const tokens = await runtime.dedicatedMcpSession.issueSessionToken({ cwd, includeTool: isHostSessionToolAllowed, label, signal: calls.signal });
           const endpoints = tokens.map(({ name, token }) => {
             const server = endpoint.servers.find((entry) => entry.name === name);
             if (!server) throw new Error("chat_fleet_tools_unavailable");
@@ -1781,7 +1804,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
               return { decision: "allow-once" as const };
             },
           } },
-          mcp: acpMcp,
+          mcp: deps.bindObjectiveRuntimeMcp!({ objectiveId: node.id, label: mcpTokenLabel, cwd, credentials: acpMcp }),
           saveSession: saveRuntimeSession,
         } } : {}),
         ...(additionalDirectories === undefined ? {} : { additionalDirectories }),

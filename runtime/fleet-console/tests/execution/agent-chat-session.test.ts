@@ -309,10 +309,11 @@ describe("AgentChatRegistry — Canonical runtime", () => {
     const seed = (savedSession?: RuntimeSessionId): AgentChatSessionSeed => ({
       ...freshSeedFor(home), model: "claude-gateway--opaque/agy-id", onTurnEnd: ends,
       runtime: { port, savedSession, policy: { settings: "isolated" },
-        mcp: { bind: async () => ({ endpoints: [], cancelPending() {}, release() {} }) },
+        mcp: { bind: async () => ({ endpoints: [], cancelPending() {}, release() {} }), beginTurn: () => ({ settle: finishTools, cancel() {} }) },
         saveSession: (value) => { captured = value; return true; } },
     });
     const ends = vi.fn();
+    const finishTools = vi.fn();
     const first = makeRegistry();
     try {
       const chat = await first.ensure("runtime-objective", () => seed());
@@ -332,6 +333,7 @@ describe("AgentChatRegistry — Canonical runtime", () => {
       await drainTurn(restored, "runtime-objective");
       expect(opened[1]).toMatchObject({ origin: { mode: "load", session: saved } });
       expect(ends).toHaveBeenCalledTimes(1);
+      expect(finishTools).toHaveBeenCalledTimes(2);
       expect(events.map(({ event }) => event).filter((event) => event.kind === "text")).toEqual([{ kind: "text", text: "old answer" }, { kind: "text", text: "fresh answer" }]);
       expect(JSON.stringify(events)).not.toContain(saved.id);
       expect(createSdk).not.toHaveBeenCalled();

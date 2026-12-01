@@ -16,7 +16,7 @@ export { CLAUDE_AUTO_COMPACT_RESERVE };
 
 export interface AgentSessionHostDeps {
   readonly antigravityRuntime?: RuntimePort;
-  readonly bindResidentRuntimeMcp?: (options: InternalSessionOptions) => ResidentRuntimeMcpBinding;
+  readonly bindResidentRuntimeMcp?: (options: InternalSessionOptions) => ResidentRuntimeMcpBinding & Required<Pick<ResidentRuntimeMcpBinding, "beginTurn">>;
 
   readonly baseUrl: () => string | null;
   /** 컴퓨터 사용 서버. 없는 호스트(테스트·실험 없는 구성)나 실험이 꺼진 동안에는 `tools.computerUse` 요청이 조용히 빠진다. */
