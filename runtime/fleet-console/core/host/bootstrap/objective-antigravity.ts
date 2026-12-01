@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, unlinkSync, type BigIntStats } from "node:fs";
 import path from "node:path";
-import { createAntigravityRuntime, parseAntigravityModelSnapshot, verifyAgyHome, type AntigravityModelSnapshot } from "@fleet-console/agent-runtime/antigravity";
+import { createAntigravityRuntime, parseAntigravityModelSnapshot, supportsAntigravityAcpPlatform, verifyAgyHome, type AntigravityModelSnapshot } from "@fleet-console/agent-runtime/antigravity";
 import { RuntimeError } from "@fleet-console/agent-runtime/canonical";
 import { writeAtomicSync } from "@fleet-console/infra/fs-store";
 import type { OwnedProcessPort } from "@fleet-console/process";
@@ -97,7 +97,7 @@ export function createObjectiveAntigravityHost(input: {
   readonly isManagedWorkspace?: (cwd: string) => boolean;
   readonly env: Readonly<NodeJS.ProcessEnv>;
 }) {
-  if (process.platform !== "darwin" || process.arch !== "arm64") return undefined;
+  if (!supportsAntigravityAcpPlatform()) return undefined;
   const env = { ...input.env };
   const executablePath = env.FLEET_ANTIGRAVITY_EXECUTABLE;
   let flight: Promise<void> | undefined;

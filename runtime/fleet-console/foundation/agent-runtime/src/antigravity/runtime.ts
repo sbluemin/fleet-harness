@@ -11,7 +11,7 @@ import {
 } from "../canonical/index.js";
 import { assertInternalMcpTokensNotShared } from "../mcp/index.js";
 import { parseAntigravityModelSnapshot, type AntigravityModelSnapshot } from "./model-snapshot.js";
-import { AgyAcpError, startVerifiedAgyAcp, verifyAgyHome, verifyAgyInstallation, type AgyAcpLaunch, type AgyAcpProcess } from "./process.js";
+import { AgyAcpError, startVerifiedAgyAcp, supportsAntigravityAcpPlatform, verifyAgyHome, verifyAgyInstallation, type AgyAcpLaunch, type AgyAcpProcess } from "./process.js";
 import { AcpWire, array, object, text, tokens, type Fields } from "./wire.js";
 
 const id = "antigravity" as const;
@@ -73,8 +73,8 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
 
   function launchContext() {
     if (profile !== "objective-project") throw new RuntimeError("policy-unavailable", "This host has not approved Antigravity ACP for Objective workspaces.");
-    if (process.platform !== "darwin" || process.arch !== "arm64") {
-      throw new RuntimeError("unsupported", "Antigravity ACP's project profile requires macOS on Apple silicon.");
+    if (!supportsAntigravityAcpPlatform()) {
+      throw new RuntimeError("unsupported", "Antigravity ACP requires a supported macOS or Linux installation.");
     }
     try {
       const installed = verifyAgyInstallation(launch);
