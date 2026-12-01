@@ -9,6 +9,18 @@ import {
   type QuakerMorph,
 } from "../../shared/avatars.js";
 import type { IdentityTone } from "../../shared/identity-tones.js";
+import {
+  MONGLE_ACTIVITY_CODE as ACTIVITY_CODE,
+  MONGLE_BODY_GLSL,
+  MONGLE_ROLE_CODE as ROLE_CODE,
+  MONGLE_SDF_MATH_GLSL,
+  MONGLE_SHAPE_CODE as SHAPE_CODE,
+  MONGLE_STATE_CODE as STATE_CODE,
+  PLUSH_VIVID_TONES,
+  QUAKER_MORPH_CODE as QUAKER_CODE,
+  QUAKER_PASTEL_TONES,
+  type MongleRgb as Rgb,
+} from "../../shared/mongle-3d-glsl.js";
 
 /**
  * 3D 플러시 아바타 공용 WebGL2 렌더러.
@@ -40,20 +52,7 @@ const EVERY_FRAME: FramePacing = { gate: 0, period: 0, anchored: false };
 const STEPPED_ACTIVE_PACING: FramePacing = { gate: 1000 / 30 - 4, period: 1000 / 30, anchored: true };
 const STEPPED_IDLE_PACING: FramePacing = { gate: 100 - 4, period: 100, anchored: true };
 const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 34, anchored: false };
-
-type Rgb = readonly [number, number, number];
-
-/** 일반 몽글 사령관(1–15) — Plush Vivid 팔레트. */
-const PLUSH_VIVID_TONES: Readonly<Record<IdentityTone, Rgb>> = {
-  crimson:  [0.96, 0.24, 0.30],
-  amber:    [0.99, 0.67, 0.14],
-  moss:     [0.10, 0.84, 0.36],
-  teal:     [0.10, 0.80, 0.76],
-  cerulean: [0.14, 0.68, 0.99],
-  indigo:   [0.40, 0.42, 0.99],
-  plum:     [0.94, 0.30, 0.82],
-  rose:     [0.99, 0.36, 0.64],
-};
+const POSE_TRANSITION_MS = 380;
 
 /** 일반 몽글 지휘관·구성원(1–15) 및 진급 퀘이커(토리·보리·도리) — Fleet Pastel 팔레트. */
 const FLEET_PASTEL_TONES: Readonly<Record<IdentityTone, Rgb>> = {
@@ -65,36 +64,6 @@ const FLEET_PASTEL_TONES: Readonly<Record<IdentityTone, Rgb>> = {
   indigo:   [0.68, 0.69, 0.92],
   plum:     [0.84, 0.68, 0.87],
   rose:     [0.92, 0.66, 0.76],
-};
-
-/** 진급 퀘이커(토리·보리·도리) 시그니처 색 — Fleet Pastel 유지. */
-const QUAKER_PASTEL_TONES: Readonly<Record<QuakerMorph, Rgb>> = {
-  tori: FLEET_PASTEL_TONES.moss,
-  bori: FLEET_PASTEL_TONES.crimson,
-  dori: FLEET_PASTEL_TONES.cerulean,
-};
-
-const SHAPE_CODE: Readonly<Record<MongleShape, number>> = {
-  bang: 0, gureum: 1, tteok: 2, kong: 3, mul: 4,
-  kkot: 5, dol: 6, sat: 7, egg: 8, mandu: 9,
-};
-
-const QUAKER_CODE: Readonly<Record<QuakerMorph, number>> = {
-  tori: 1, bori: 2, dori: 3,
-};
-
-const STATE_CODE: Readonly<Record<MongleState, number>> = {
-  idle: 0, running: 1, awaiting: 2, decision: 3, review: 4,
-  unseen: 5, done: 6, ended: 7, error: 8, fresh: 9,
-};
-
-const ACTIVITY_CODE: Readonly<Record<MongleActivity, number>> = {
-  think: 1, read: 2, edit: 3, run: 4, fetch: 5,
-  delegate: 6, text: 7, compact: 8, background: 9,
-};
-
-const ROLE_CODE: Readonly<Record<MongleRole, number>> = {
-  commodore: 0, commander: 1, member: 2,
 };
 
 const CALLING_STATES: ReadonlySet<MongleState> = new Set(["awaiting", "decision", "review", "error"]);
@@ -125,6 +94,9 @@ uniform int   uShape;     // 0..9 mongle shapes, 10 = quaker
 uniform int   uQuaker;    // 0=none, 1=tori, 2=bori, 3=dori
 uniform int   uState;     // 0=idle,1=run,2=await,3=dec,4=rev,5=unseen,6=done,7=ended,8=err,9=fresh
 uniform int   uActivity;  // 0=def,1=think,2=read,3=edit,4=run,5=fetch,6=delegate,7=text,8=compact,9=background
+uniform int   uPrevState;
+uniform int   uPrevActivity;
+uniform float uTransBlend; // 0..1 상태/활동 전이 보간 진행도
 uniform int   uRole;      // 0=commodore, 1=commander, 2=member
 uniform int   uMini;      // 1 = mini tier (<=12px, simple squish without props/badges)
 uniform int   uStatic;    // 1 = frozen resting pose (reduced-motion / still transcript marker)
@@ -132,102 +104,7 @@ uniform int   uLightBg;   // 1 = light theme ambient lift
 uniform vec3  uBaseCol;
 uniform vec2  uFragOffset; // atlas slot -> legacy 320px canvas pixel coords (keeps fur jitter identical)
 
-mat2 rot2(float a) {
-  float c = cos(a), s = sin(a);
-  return mat2(c, -s, s, c);
-}
-
-float hash13(vec3 p3) {
-  p3 = fract(p3 * 0.1031);
-  p3 += dot(p3, p3.zyx + 31.32);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-float noise3(vec3 x) {
-  vec3 i = floor(x);
-  vec3 f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(hash13(i + vec3(0.0,0.0,0.0)), hash13(i + vec3(1.0,0.0,0.0)), f.x),
-        mix(hash13(i + vec3(0.0,1.0,0.0)), hash13(i + vec3(1.0,1.0,0.0)), f.x), f.y),
-    mix(mix(hash13(i + vec3(0.0,0.0,1.0)), hash13(i + vec3(1.0,0.0,1.0)), f.x),
-        mix(hash13(i + vec3(0.0,1.0,1.0)), hash13(i + vec3(1.0,1.0,1.0)), f.x), f.y),
-    f.z
-  );
-}
-
-float smin(float a, float b, float k) {
-  float h = max(k - abs(a - b), 0.0) / k;
-  return min(a, b) - h * h * k * 0.25;
-}
-
-float sdSphere(vec3 p, float r) { return length(p) - r; }
-
-float sdEllipsoid(vec3 p, vec3 r) {
-  float k0 = length(p / r);
-  float k1 = length(p / (r * r));
-  return k0 * (k0 - 1.0) / max(k1, 1e-5);
-}
-
-float sdRoundBox(vec3 p, vec3 b, float r) {
-  vec3 q = abs(p) - b;
-  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
-}
-
-float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
-  vec3 pa = p - a, ba = b - a;
-  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
-  return length(pa - ba * h) - r;
-}
-
-float sdRoundCone(vec3 p, vec3 a, vec3 b, float r1, float r2) {
-  vec3 ba = b - a;
-  float l2 = dot(ba, ba);
-  float rr = r1 - r2;
-  float a2 = l2 - rr * rr;
-  float il2 = 1.0 / max(l2, 1e-5);
-  vec3 pa = p - a;
-  float y = dot(pa, ba);
-  float z = y - l2;
-  vec3 d = pa * l2 - ba * y;
-  float x2 = dot(d, d);
-  float y2 = y * y * l2;
-  float z2 = z * z * l2;
-  float k = sign(rr) * rr * rr * x2;
-  if (sign(z) * a2 * z2 > k) return sqrt(x2 + z2) * il2 - r2;
-  if (sign(y) * a2 * y2 < k) return sqrt(x2 + y2) * il2 - r1;
-  return (sqrt(max(x2 * a2 * il2, 0.0)) + y * rr) * il2 - r1;
-}
-
-float sdSeg2(vec2 p, vec2 a, vec2 b) {
-  vec2 pa = p - a, ba = b - a;
-  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
-  return length(pa - ba * h);
-}
-
-float sdRoundedBox2(vec2 p, vec2 b, float r) {
-  vec2 q = abs(p) - b + r;
-  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-}
-
-float sdStar5_2D(vec2 p, float r, float rf) {
-  const vec2 k1 = vec2(0.809016994375, -0.587785252292);
-  const vec2 k2 = vec2(-k1.x, k1.y);
-  p.x = abs(p.x);
-  p -= 2.0 * max(dot(k1, p), 0.0) * k1;
-  p -= 2.0 * max(dot(k2, p), 0.0) * k2;
-  p.x = abs(p.x);
-  p.y -= r;
-  vec2 ba = rf * vec2(-k1.y, k1.x) - vec2(0.0, 1.0);
-  float h = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
-  return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
-}
+${MONGLE_SDF_MATH_GLSL}
 
 struct AnimRig {
   vec3  offset;
@@ -243,7 +120,23 @@ struct AnimRig {
   float wingFlap;
 };
 
-AnimRig computeAnim() {
+AnimRig mixAnimRig(AnimRig a, AnimRig b, float k) {
+  AnimRig r;
+  r.offset = mix(a.offset, b.offset, k);
+  r.scale = mix(a.scale, b.scale, k);
+  r.roll = mix(a.roll, b.roll, k);
+  r.yawAdd = mix(a.yawAdd, b.yawAdd, k);
+  r.pitchAdd = mix(a.pitchAdd, b.pitchAdd, k);
+  r.eyeShift = mix(a.eyeShift, b.eyeShift, k);
+  r.eyeBlink = mix(a.eyeBlink, b.eyeBlink, k);
+  r.floorGlow = mix(a.floorGlow, b.floorGlow, k);
+  r.floorScale = mix(a.floorScale, b.floorScale, k);
+  r.floorShiftX = mix(a.floorShiftX, b.floorShiftX, k);
+  r.wingFlap = mix(a.wingFlap, b.wingFlap, k);
+  return r;
+}
+
+AnimRig computeAnimFor(int state, int activity, float t) {
   AnimRig r;
   r.offset = vec3(0.0);
   r.scale = vec3(1.0);
@@ -259,53 +152,51 @@ AnimRig computeAnim() {
 
   if (uStatic == 1) {
     // 정지 자세 — 움직임을 꺼도 상태와 활동의 실루엣은 읽힌다.
-    if (uState == 1) {
-      if (uActivity == 1) r.eyeShift = vec2(-0.04, 0.04);
-      else if (uActivity == 2) r.eyeShift = vec2(0.0, -0.04);
-      else if (uActivity == 3) { r.eyeShift = vec2(-0.03, -0.04); r.eyeBlink = 0.8; }
-      else if (uActivity == 4) r.scale = vec3(1.05, 0.93, 1.02);
-      else if (uActivity == 5) r.eyeShift = vec2(0.04, 0.025);
-      else if (uActivity == 6) r.eyeShift = vec2(0.045, 0.0);
-      else if (uActivity == 7) r.eyeBlink = 0.76;
-      else if (uActivity == 8) { r.scale = vec3(0.90, 1.08, 0.94); r.eyeBlink = 0.36; }
-      else if (uActivity == 9) r.eyeBlink = 0.56;
-    } else if (uState == 2) {
+    if (state == 1) {
+      if (activity == 1) r.eyeShift = vec2(-0.04, 0.04);
+      else if (activity == 2) r.eyeShift = vec2(0.0, -0.04);
+      else if (activity == 3) { r.eyeShift = vec2(-0.03, -0.04); r.eyeBlink = 0.8; }
+      else if (activity == 4) r.scale = vec3(1.05, 0.93, 1.02);
+      else if (activity == 5) r.eyeShift = vec2(0.04, 0.025);
+      else if (activity == 6) r.eyeShift = vec2(0.045, 0.0);
+      else if (activity == 7) r.eyeBlink = 0.76;
+      else if (activity == 8) { r.scale = vec3(0.90, 1.08, 0.94); r.eyeBlink = 0.36; }
+      else if (activity == 9) r.eyeBlink = 0.56;
+    } else if (state == 2) {
       r.eyeShift = vec2(0.0, 0.04);
       r.floorGlow = 0.85;
-    } else if (uState == 3) {
+    } else if (state == 3) {
       r.roll = -0.14;
       r.eyeShift = vec2(-0.04, 0.0);
       r.floorGlow = 0.85;
       r.floorShiftX = -0.10;
-    } else if (uState == 4) {
+    } else if (state == 4) {
       r.scale = vec3(0.95, 1.07, 1.0);
       r.offset.y = 0.04;
       r.floorGlow = 0.92;
       r.floorScale = 1.15;
-    } else if (uState == 6 || uState == 7) {
+    } else if (state == 6 || state == 7) {
       r.scale = vec3(1.06, 0.92, 1.03);
       r.offset.y = -0.05;
     }
     return r;
   }
 
-  float t = (uTime + uPhase) / max(uTempo, 0.5);
-
   if (uQuaker > 0) {
-    float wAmp = (uState == 1 || uState == 2) ? 0.30 : (uState == 7 || uState == 9 ? 0.03 : 0.14);
-    float wSpd = (uState == 1 || uState == 2) ? 6.8 : 3.2;
+    float wAmp = (state == 1 || state == 2) ? 0.30 : (state == 7 || state == 9 ? 0.03 : 0.14);
+    float wSpd = (state == 1 || state == 2) ? 6.8 : 3.2;
     r.wingFlap = sin(t * wSpd) * wAmp;
   }
 
   if (uMini == 1) {
-    if (uState == 1) {
+    if (state == 1) {
       float b = sin(t * 4.4);
       r.scale = vec3(1.0 + b * 0.06, 1.0 - b * 0.07, 1.0 + b * 0.04);
     }
     return r;
   }
 
-  if (uState == 0) {
+  if (state == 0) {
     float breath = sin(t * 2.1);
     r.scale = vec3(1.0 + breath * 0.022, 1.0 - breath * 0.024, 1.0 + breath * 0.015);
     r.offset.y = sin(t * 1.45) * 0.030;
@@ -316,9 +207,9 @@ AnimRig computeAnim() {
       float bp = sin((bt - 0.92) / 0.06 * 3.14159);
       r.eyeBlink = mix(1.0, 0.10, bp);
     }
-  } else if (uState == 1) {
+  } else if (state == 1) {
     r.roll = sin(t * 1.65) * 0.065;
-    if (uActivity == 0) {
+    if (activity == 0) {
       float cyc = fract(t / 3.8);
       if (cyc < 0.72) {
         float b = sin(cyc / 0.72 * 3.14159 * 4.0);
@@ -333,48 +224,48 @@ AnimRig computeAnim() {
       r.eyeShift = vec2(sin(t * 1.7) * 0.045, cos(t * 1.1) * 0.015);
       float bt = fract(t / 4.2);
       if (bt > 0.92 && bt < 0.98) r.eyeBlink = 0.12;
-    } else if (uActivity == 1) {
+    } else if (activity == 1) {
       float w = sin(t * 2.2);
       r.roll = -0.14 + w * 0.06;
       r.pitchAdd = -0.06;
       r.scale = vec3(1.0 + w * 0.025, 1.0 - w * 0.025, 1.0);
       r.eyeShift = vec2(sin(t * 1.5) * 0.045, 0.045);
-    } else if (uActivity == 2) {
+    } else if (activity == 2) {
       float scan = sin(t * 2.6);
       r.pitchAdd = 0.08 + sin(t * 5.2) * 0.025;
       r.scale = vec3(1.02, 0.98, 1.0);
       r.eyeShift = vec2(scan * 0.055, -0.04);
-    } else if (uActivity == 3) {
+    } else if (activity == 3) {
       float w = sin(t * 7.8);
       r.scale = vec3(1.0 + w * 0.075, 1.0 - w * 0.085, 1.0 + w * 0.04);
       r.offset.y = max(0.0, -w) * 0.045;
       r.eyeShift = vec2(-0.02, -0.035);
       r.eyeBlink = 0.82;
-    } else if (uActivity == 4) {
+    } else if (activity == 4) {
       float p = fract(t * 0.85);
       float j = sin(p * 3.14159);
       float sq = sin(p * 6.28318);
       r.offset.y = pow(j, 0.85) * 0.22;
       r.scale = vec3(1.0 - sq * 0.09, 1.0 + sq * 0.10, 1.0 - sq * 0.06);
       r.eyeBlink = (p < 0.18 || p > 0.82) ? 0.45 : 1.0;
-    } else if (uActivity == 5) {
+    } else if (activity == 5) {
       float sc = sin(t * 2.6);
       r.offset.x = sc * 0.11;
       r.yawAdd = sc * 0.22;
       r.scale = vec3(0.97, 1.04, 1.0);
       r.eyeShift = vec2(sc * 0.055, 0.025);
-    } else if (uActivity == 6) {
+    } else if (activity == 6) {
       float w = sin(t * 4.2);
       r.offset.y = max(0.0, w) * 0.09;
       r.scale = vec3(1.0 - w * 0.05, 1.0 + w * 0.06, 1.0);
       r.yawAdd = 0.14;
       r.eyeShift = vec2(0.045, 0.01);
-    } else if (uActivity == 7) {
+    } else if (activity == 7) {
       float talk = abs(sin(t * 5.8));
       r.offset.y = talk * 0.065;
       r.scale = vec3(1.0 - talk * 0.035, 1.0 + talk * 0.045, 1.0);
       r.eyeBlink = 0.78;
-    } else if (uActivity == 8) {
+    } else if (activity == 8) {
       float sq = 0.5 + 0.5 * sin(t * 3.8);
       r.scale = vec3(mix(1.05, 0.84, sq), mix(0.95, 1.12, sq), mix(1.02, 0.90, sq));
       r.roll = sin(t * 1.9) * 0.16;
@@ -385,7 +276,7 @@ AnimRig computeAnim() {
       r.scale = vec3(1.0 + bg * 0.045, 1.0 - bg * 0.05, 1.0 + bg * 0.02);
       r.eyeBlink = 0.56;
     }
-  } else if (uState == 2) {
+  } else if (state == 2) {
     float cyc = fract(t / 2.2);
     float hop = 0.0;
     if (cyc < 0.22) hop = sin(cyc / 0.22 * 3.14159);
@@ -395,34 +286,34 @@ AnimRig computeAnim() {
     r.eyeShift = vec2(0.0, 0.04);
     r.floorGlow = 0.95 - hop * 0.45;
     r.floorScale = 1.05 - hop * 0.30;
-  } else if (uState == 3) {
+  } else if (state == 3) {
     float sw = sin(t * 2.0);
     r.roll = sw * 0.19;
     r.yawAdd = sw * 0.12;
     r.eyeShift = vec2(sw * 0.04, 0.01);
     r.floorGlow = 0.85;
     r.floorShiftX = -sw * 0.12;
-  } else if (uState == 4) {
+  } else if (state == 4) {
     float pr = 0.5 + 0.5 * sin(t * 2.1);
     r.scale = vec3(mix(1.03, 0.93, pr), mix(0.96, 1.09, pr), 1.0);
     r.offset.y = pr * 0.07;
     r.floorGlow = mix(0.65, 1.0, pr);
     r.floorScale = mix(0.95, 1.22, pr);
-  } else if (uState == 5) {
+  } else if (state == 5) {
     float b = sin(t * 2.5);
     r.offset.y = b * 0.045 + 0.02;
     r.scale = vec3(1.0 - b * 0.025, 1.0 + b * 0.03, 1.0);
     r.roll = sin(t * 1.4) * 0.05;
-  } else if (uState == 6) {
+  } else if (state == 6) {
     float b = sin(t * 1.5);
     r.scale = vec3(1.07 + b * 0.015, 0.91 - b * 0.015, 1.04);
     r.offset.y = -0.05;
-  } else if (uState == 7) {
+  } else if (state == 7) {
     float sl = sin(t * 1.15);
     r.scale = vec3(1.05 + sl * 0.03, 0.92 - sl * 0.03, 1.03);
     r.offset.y = -0.06;
     r.pitchAdd = 0.08;
-  } else if (uState == 8) {
+  } else if (state == 8) {
     float cyc = fract(t / 2.6);
     if (cyc < 0.22) {
       r.offset.x = sin(cyc * 95.0) * 0.055 * (1.0 - cyc / 0.22);
@@ -434,90 +325,17 @@ AnimRig computeAnim() {
   return r;
 }
 
-float sdMongleBody(vec3 p, int shp) {
-  if (shp == 0) {
-    vec3 q = p;
-    q.y += 0.035 * (1.0 - smoothstep(-0.55, 0.35, q.y));
-    return sdEllipsoid(q, vec3(0.68, 0.62, 0.54));
-  } else if (shp == 1) {
-    float d = sdSphere(p - vec3(0.0, 0.22, 0.0), 0.42);
-    d = smin(d, sdSphere(p - vec3(-0.36, -0.08, 0.02), 0.39), 0.22);
-    d = smin(d, sdSphere(p - vec3( 0.36, -0.08, 0.02), 0.39), 0.22);
-    d = smin(d, sdSphere(p - vec3(0.0, -0.18, 0.04), 0.40), 0.22);
-    d = smin(d, sdSphere(p - vec3(0.0,  0.00,-0.12), 0.38), 0.24);
-    return d;
-  } else if (shp == 2) {
-    vec3 q = p;
-    float bulge = 0.045 * cos(clamp(q.x * 2.2, -1.5, 1.5)) * cos(clamp(q.y * 2.2, -1.5, 1.5));
-    return sdRoundBox(q, vec3(0.39, 0.36, 0.21), 0.27) - bulge;
-  } else if (shp == 3) {
-    vec3 q = p;
-    q.xy = rot2(-0.18) * q.xy;
-    q.y -= 0.14 * q.x * q.x;
-    q.z *= 1.18;
-    return sdCapsule(q, vec3(-0.26, 0.0, 0.0), vec3(0.26, 0.0, 0.0), 0.43) * 0.85;
-  } else if (shp == 4) {
-    float d1 = sdEllipsoid(p - vec3(0.0, -0.16, 0.0), vec3(0.62, 0.48, 0.50));
-    float d2 = sdRoundCone(p, vec3(0.0, -0.12, 0.0), vec3(0.0, 0.62, 0.0), 0.44, 0.10);
-    return smin(d1, d2, 0.28);
-  } else if (shp == 5) {
-    float d = sdEllipsoid(p, vec3(0.46, 0.46, 0.37));
-    for (int i = 0; i < 5; i++) {
-      float a = 1.5707963 + float(i) * 1.2566371;
-      vec3 c = vec3(cos(a) * 0.37, sin(a) * 0.37, 0.0);
-      float pet = sdEllipsoid(p - c, vec3(0.33, 0.33, 0.31));
-      d = smin(d, pet, 0.18);
-    }
-    return d;
-  } else if (shp == 6) {
-    vec3 q = p;
-    q.xy = rot2(-0.22) * q.xy;
-    q.y += 0.04 * sin(q.x * 2.5);
-    return sdEllipsoid(q, vec3(0.73, 0.54, 0.47));
-  } else if (shp == 7) {
-    float d = sdEllipsoid(p, vec3(0.50, 0.50, 0.38));
-    for (int i = 0; i < 6; i++) {
-      float a = 1.5707963 + float(i) * 1.0471975;
-      vec3 c = vec3(cos(a) * 0.44, sin(a) * 0.44, 0.0);
-      float lobe = sdEllipsoid(p - c, vec3(0.26, 0.26, 0.28));
-      d = smin(d, lobe, 0.15);
-    }
-    return d;
-  } else if (shp == 8) {
-    float tap = mix(1.12, 0.78, smoothstep(-0.68, 0.68, p.y));
-    vec3 q = vec3(p.x / tap, p.y, p.z / tap);
-    return sdEllipsoid(q, vec3(0.56, 0.69, 0.50)) * 0.78;
-  } else if (shp == 9) {
-    float base = sdRoundBox(p - vec3(0.0, -0.23, 0.0), vec3(0.45, 0.15, 0.28), 0.22);
-    float dome = sdEllipsoid(p - vec3(0.0,  0.03, 0.0), vec3(0.61, 0.54, 0.47));
-    float pleat = sdEllipsoid(p - vec3(0.0, 0.54, 0.0), vec3(0.22, 0.10, 0.11));
-    return smin(smin(base, dome, 0.24), pleat, 0.12);
-  } else {
-    vec3 pq = p - vec3(0.0, 0.08, 0.0);
-    float head = sdSphere(pq - vec3(0.0, -0.05, 0.0), 0.50);
-    float chL  = sdSphere(pq - vec3(-0.22, -0.21, 0.13), 0.27);
-    float chR  = sdSphere(pq - vec3( 0.22, -0.21, 0.13), 0.27);
-    float bust = sdEllipsoid(pq - vec3(0.0, -0.54, -0.03), vec3(0.42, 0.32, 0.36));
-    float d = smin(head, smin(chL, chR, 0.16), 0.18);
-    d = smin(d, bust, 0.16);
-    return d;
+AnimRig computeAnim() {
+  float t = (uTime + uPhase) / max(uTempo, 0.5);
+  AnimRig currRig = computeAnimFor(uState, uActivity, t);
+  if (uStatic == 1 || uTransBlend >= 0.999 || (uPrevState == uState && uPrevActivity == uActivity)) {
+    return currRig;
   }
+  AnimRig prevRig = computeAnimFor(uPrevState, uPrevActivity, t);
+  return mixAnimRig(prevRig, currRig, smoothstep(0.0, 1.0, clamp(uTransBlend, 0.0, 1.0)));
 }
 
-float shapeCrownY(int shp) {
-  if (shp == 0) return 0.62;
-  if (shp == 1) return 0.64;
-  if (shp == 2) return 0.63;
-  if (shp == 3) return 0.50;
-  if (shp == 4) return 0.68;
-  if (shp == 5) return 0.69;
-  if (shp == 6) return 0.55;
-  if (shp == 7) return 0.69;
-  if (shp == 8) return 0.69;
-  return 0.61;
-}
-
-vec2 opU(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
+${MONGLE_BODY_GLSL}
 
 vec3 toLocal(vec3 p, AnimRig rig) {
   vec3 q = p - rig.offset;
@@ -543,6 +361,125 @@ float sdPlushOnly(vec3 p, AnimRig rig) {
     d = min(d, min(dwL, dwR));
   }
   return d;
+}
+
+float thoughtBubbleScale(float cyc, float inA, float inB, float outA, float outB, float bounceAmp) {
+  if (cyc < inA || cyc > outB) return 0.0;
+  float popIn = smoothstep(inA, inB, cyc);
+  float elastic = popIn + sin(popIn * 3.1415926) * bounceAmp * (1.0 - smoothstep(inB, inB + 0.09, cyc));
+  float shrinkOut = 1.0 - smoothstep(outA, outB, cyc);
+  return max(0.0, elastic * shrinkOut);
+}
+
+vec2 mapActivityProps(vec2 res, vec3 q, float sMin, float t, int state, int activity, float propScale) {
+  if (state != 1 || activity == 0 || propScale <= 0.02) return res;
+  float ps = clamp(propScale, 0.02, 1.2);
+  if (activity == 1) {
+    // 생각 중 말풍선 1→2→3 점진적 생성 루프 (약 2.4초 주기, uStatic==1일 땐 3개 정지 표시)
+    float cyc = fract(t * 0.42);
+    float b1 = (uStatic == 1) ? 1.0 : thoughtBubbleScale(cyc, 0.02, 0.15, 0.80, 0.92, 0.22);
+    float b2 = (uStatic == 1) ? 1.0 : thoughtBubbleScale(cyc, 0.20, 0.34, 0.83, 0.95, 0.24);
+    float b3 = (uStatic == 1) ? 1.0 : thoughtBubbleScale(cyc, 0.38, 0.54, 0.86, 0.98, 0.28);
+    float s1 = b1 * ps;
+    float s2 = b2 * ps;
+    float s3 = b3 * ps;
+    float pulse = (uStatic == 1) ? 0.0 : sin(t * 3.8) * 0.022;
+    float cloudBounce = (uStatic == 1) ? 0.0 : sin(clamp((cyc - 0.38) / 0.16, 0.0, 1.0) * 3.1415926) * 0.032;
+    float dBub = 1e5;
+    if (s1 > 0.02) dBub = min(dBub, sdSphere(q - vec3(0.46, 0.42 + pulse, 0.24), 0.048 * s1));
+    if (s2 > 0.02) dBub = min(dBub, sdSphere(q - vec3(0.58, 0.56 + pulse * 1.4, 0.22), 0.072 * s2));
+    if (s3 > 0.02) dBub = min(dBub, sdSphere(q - vec3(0.74, 0.72 + pulse * 1.8 + cloudBounce, 0.20), 0.105 * s3));
+    if (dBub < 1e4) res = opU(res, vec2(dBub * sMin, 3.0));
+    float tap = (uStatic == 1) ? 0.0 : abs(sin(t * 4.5)) * 0.045;
+    float hand = sdSphere(q - vec3(-0.22, -0.34 + tap, 0.48), 0.11 * ps);
+    res = opU(res, vec2(hand * sMin, 7.0));
+  } else if (activity == 2) {
+    vec3 bp = (q - vec3(0.0, -0.38, 0.56)) / ps;
+    bp.yz = rot2(0.32) * bp.yz;
+    vec3 pL = bp - vec3(-0.18, 0.0, 0.02); pL.xz = rot2(-0.28) * pL.xz;
+    vec3 pR = bp - vec3( 0.18, 0.0, 0.02); pR.xz = rot2( 0.28) * pR.xz;
+    float book = min(sdRoundBox(pL, vec3(0.17, 0.135, 0.02), 0.015),
+                     sdRoundBox(pR, vec3(0.17, 0.135, 0.02), 0.015)) * ps;
+    res = opU(res, vec2(book * sMin, 3.0));
+    float hL = sdSphere(q - vec3(-0.35, -0.42, 0.56), 0.10 * ps);
+    float flip = (uStatic == 1) ? 0.0 : max(0.0, sin(t * 2.8)) * 0.09;
+    float hR = sdSphere(q - vec3( 0.35, -0.42 + flip, 0.56), 0.10 * ps);
+    res = opU(res, vec2(min(hL, hR) * sMin, 7.0));
+  } else if (activity == 3) {
+    vec3 np = (q - vec3(-0.30, -0.42, 0.54)) / ps;
+    np.yz = rot2(0.22) * np.yz;
+    float pad = sdRoundBox(np, vec3(0.19, 0.135, 0.022), 0.016) * ps;
+    res = opU(res, vec2(pad * sMin, 3.0));
+    vec3 sc = (uStatic == 1) ? vec3(0.0) : vec3(sin(t * 14.0) * 0.05, cos(t * 11.0) * 0.035, 0.0);
+    vec3 pp = (q - (vec3(0.18, -0.30, 0.58) + sc)) / ps;
+    pp.xy = rot2(-0.72) * pp.xy;
+    float pencil = sdCapsule(pp, vec3(-0.23, 0.0, 0.0), vec3(0.23, 0.0, 0.0), 0.046) * ps;
+    res = opU(res, vec2(pencil * sMin, 6.0));
+    float hand = sdSphere(q - (vec3(0.26, -0.25, 0.56) + sc * 0.8), 0.10 * ps);
+    res = opU(res, vec2(hand * sMin, 7.0));
+  } else if (activity == 4) {
+    float lift = (uStatic == 1) ? 0.04 : sin(t * 5.2) * 0.12;
+    float hL = sdSphere(q - vec3(-0.74, 0.08 + lift, 0.18), 0.12 * ps);
+    float hR = sdSphere(q - vec3( 0.74, 0.08 + lift, 0.18), 0.12 * ps);
+    res = opU(res, vec2(min(hL, hR) * sMin, 7.0));
+  } else if (activity == 5) {
+    vec3 tp = (q - vec3(0.46, 0.04, 0.44)) / ps;
+    tp.xy = rot2(0.32 + ((uStatic == 1) ? 0.0 : sin(t * 2.6) * 0.25)) * tp.xy;
+    float tube = sdRoundCone(tp, vec3(-0.18, 0.0, 0.0), vec3(0.28, 0.0, 0.0), 0.055, 0.095) * ps;
+    float lens = sdEllipsoid(tp - vec3(0.29, 0.0, 0.0), vec3(0.03, 0.09, 0.09)) * ps;
+    res = opU(res, vec2(tube * sMin, 5.0));
+    res = opU(res, vec2(lens * sMin, 3.0));
+    float hand = sdSphere(q - vec3(0.44, -0.10, 0.45), 0.105 * ps);
+    res = opU(res, vec2(hand * sMin, 7.0));
+  } else if (activity == 6) {
+    vec3 wp = (q - vec3(0.66, 0.26, 0.22)) / ps;
+    wp.xy = rot2((uStatic == 1) ? 0.18 : sin(t * 6.5) * 0.35) * wp.xy;
+    float hand = sdSphere(wp - vec3(0.05, 0.08, 0.0), 0.125) * ps;
+    res = opU(res, vec2(hand * sMin, 7.0));
+  } else if (activity == 7) {
+    vec3 sp = (q - vec3(0.56, 0.62 + ((uStatic == 1) ? 0.0 : sin(t * 4.2) * 0.03), 0.24)) / ps;
+    float bub = sdRoundBox(sp, vec3(0.18, 0.10, 0.04), 0.09);
+    float tail = sdSphere(sp - vec3(-0.12, -0.14, 0.0), 0.055);
+    res = opU(res, vec2(smin(bub, tail, 0.05) * ps * sMin, 3.0));
+    float gL = (uStatic == 1) ? 0.0 : max(0.0, sin(t * 5.8)) * 0.14;
+    float gR = (uStatic == 1) ? 0.0 : max(0.0, -sin(t * 5.8)) * 0.14;
+    float hL = sdSphere(q - vec3(-0.62, -0.22 + gL, 0.32), 0.11 * ps);
+    float hR = sdSphere(q - vec3( 0.62, -0.22 + gR, 0.32), 0.11 * ps);
+    res = opU(res, vec2(min(hL, hR) * sMin, 7.0));
+  } else if (activity == 8) {
+    float sq = (uStatic == 1) ? 0.65 : (0.5 + 0.5 * sin(t * 3.8));
+    float hx = mix(0.76, 0.58, sq);
+    float hL = sdSphere(q - vec3(-hx, -0.05, 0.22), 0.12 * ps);
+    float hR = sdSphere(q - vec3( hx, -0.05, 0.22), 0.12 * ps);
+    res = opU(res, vec2(min(hL, hR) * sMin, 7.0));
+  }
+  return res;
+}
+
+vec2 mapStateBadge(vec2 res, vec3 p, float t, int state, float propScale) {
+  if (propScale <= 0.02) return res;
+  float ps = clamp(propScale, 0.02, 1.2);
+  if (state == 5) {
+    vec3 sp = (p - vec3(0.68, 0.62 + ((uStatic == 1) ? 0.0 : sin(t * 3.0) * 0.04), 0.25)) / ps;
+    sp.xz = rot2((uStatic == 1) ? 0.2 : t * 1.4) * sp.xz;
+    float pulse = (uStatic == 1) ? 1.0 : (0.85 + 0.20 * sin(t * 3.6));
+    sp /= pulse;
+    float s1 = sdEllipsoid(sp, vec3(0.16, 0.048, 0.055));
+    float s2 = sdEllipsoid(sp, vec3(0.048, 0.16, 0.055));
+    float s3 = sdEllipsoid(sp, vec3(0.055, 0.055, 0.12));
+    res = opU(res, vec2(smin(min(s1, s2), s3, 0.03) * pulse * ps, 8.0));
+  } else if (state == 8) {
+    vec3 dp = (p - vec3(0.66, 0.56 - ((uStatic == 1) ? 0.0 : abs(sin(t * 2.5)) * 0.07), 0.26)) / ps;
+    float drop = sdRoundCone(dp, vec3(0.0, -0.06, 0.0), vec3(0.0, 0.14, 0.0), 0.095, 0.018) * ps;
+    res = opU(res, vec2(drop, 9.0));
+  } else if (state == 7) {
+    vec3 zp = (p - vec3(0.64, 0.56 + ((uStatic == 1) ? 0.0 : sin(t * 1.4) * 0.05), 0.25)) / ps;
+    float z1 = sdCapsule(zp, vec3(-0.09,  0.09, 0.0), vec3( 0.09,  0.09, 0.0), 0.028);
+    float z2 = sdCapsule(zp, vec3( 0.09,  0.09, 0.0), vec3(-0.09, -0.09, 0.0), 0.028);
+    float z3 = sdCapsule(zp, vec3(-0.09, -0.09, 0.0), vec3( 0.09, -0.09, 0.0), 0.028);
+    res = opU(res, vec2(min(z1, min(z2, z3)) * ps, 10.0));
+  }
+  return res;
 }
 
 vec2 mapScene(vec3 p, AnimRig rig) {
@@ -618,99 +555,24 @@ vec2 mapScene(vec3 p, AnimRig rig) {
       res = opU(res, vec2(bulb * sMin, 6.0));
     }
 
-    if (uState == 1) {
-      if (uActivity == 1) {
-        float pulse = (uStatic == 1) ? 0.0 : sin(t * 3.8) * 0.025;
-        float d1 = sdSphere(q - vec3(0.46, 0.42 + pulse, 0.24), 0.048);
-        float d2 = sdSphere(q - vec3(0.58, 0.56 + pulse * 1.4, 0.22), 0.072);
-        float d3 = sdSphere(q - vec3(0.74, 0.72 + pulse * 1.8, 0.20), 0.105);
-        res = opU(res, vec2(min(d1, min(d2, d3)) * sMin, 3.0));
-        float tap = (uStatic == 1) ? 0.0 : abs(sin(t * 4.5)) * 0.045;
-        float hand = sdSphere(q - vec3(-0.22, -0.34 + tap, 0.48), 0.11);
-        res = opU(res, vec2(hand * sMin, 7.0));
-      } else if (uActivity == 2) {
-        vec3 bp = q - vec3(0.0, -0.38, 0.56);
-        bp.yz = rot2(0.32) * bp.yz;
-        vec3 pL = bp - vec3(-0.18, 0.0, 0.02); pL.xz = rot2(-0.28) * pL.xz;
-        vec3 pR = bp - vec3( 0.18, 0.0, 0.02); pR.xz = rot2( 0.28) * pR.xz;
-        float book = min(sdRoundBox(pL, vec3(0.17, 0.135, 0.02), 0.015),
-                         sdRoundBox(pR, vec3(0.17, 0.135, 0.02), 0.015));
-        res = opU(res, vec2(book * sMin, 3.0));
-        float hL = sdSphere(q - vec3(-0.35, -0.42, 0.56), 0.10);
-        float flip = (uStatic == 1) ? 0.0 : max(0.0, sin(t * 2.8)) * 0.09;
-        float hR = sdSphere(q - vec3( 0.35, -0.42 + flip, 0.56), 0.10);
-        res = opU(res, vec2(min(hL, hR) * sMin, 7.0));
-      } else if (uActivity == 3) {
-        vec3 np = q - vec3(-0.30, -0.42, 0.54);
-        np.yz = rot2(0.22) * np.yz;
-        float pad = sdRoundBox(np, vec3(0.19, 0.135, 0.022), 0.016);
-        res = opU(res, vec2(pad * sMin, 3.0));
-        vec3 sc = (uStatic == 1) ? vec3(0.0) : vec3(sin(t * 14.0) * 0.05, cos(t * 11.0) * 0.035, 0.0);
-        vec3 pp = q - (vec3(0.18, -0.30, 0.58) + sc);
-        pp.xy = rot2(-0.72) * pp.xy;
-        float pencil = sdCapsule(pp, vec3(-0.23, 0.0, 0.0), vec3(0.23, 0.0, 0.0), 0.046);
-        res = opU(res, vec2(pencil * sMin, 6.0));
-        float hand = sdSphere(q - (vec3(0.26, -0.25, 0.56) + sc * 0.8), 0.10);
-        res = opU(res, vec2(hand * sMin, 7.0));
-      } else if (uActivity == 4) {
-        float lift = (uStatic == 1) ? 0.04 : sin(t * 5.2) * 0.12;
-        float hL = sdSphere(q - vec3(-0.74, 0.08 + lift, 0.18), 0.12);
-        float hR = sdSphere(q - vec3( 0.74, 0.08 + lift, 0.18), 0.12);
-        res = opU(res, vec2(min(hL, hR) * sMin, 7.0));
-      } else if (uActivity == 5) {
-        vec3 tp = q - vec3(0.46, 0.04, 0.44);
-        tp.xy = rot2(0.32 + ((uStatic == 1) ? 0.0 : sin(t * 2.6) * 0.25)) * tp.xy;
-        float tube = sdRoundCone(tp, vec3(-0.18, 0.0, 0.0), vec3(0.28, 0.0, 0.0), 0.055, 0.095);
-        float lens = sdEllipsoid(tp - vec3(0.29, 0.0, 0.0), vec3(0.03, 0.09, 0.09));
-        res = opU(res, vec2(tube * sMin, 5.0));
-        res = opU(res, vec2(lens * sMin, 3.0));
-        float hand = sdSphere(q - vec3(0.44, -0.10, 0.45), 0.105);
-        res = opU(res, vec2(hand * sMin, 7.0));
-      } else if (uActivity == 6) {
-        vec3 wp = q - vec3(0.66, 0.26, 0.22);
-        wp.xy = rot2((uStatic == 1) ? 0.18 : sin(t * 6.5) * 0.35) * wp.xy;
-        float hand = sdSphere(wp - vec3(0.05, 0.08, 0.0), 0.125);
-        res = opU(res, vec2(hand * sMin, 7.0));
-      } else if (uActivity == 7) {
-        vec3 sp = q - vec3(0.56, 0.62 + ((uStatic == 1) ? 0.0 : sin(t * 4.2) * 0.03), 0.24);
-        float bub = sdRoundBox(sp, vec3(0.18, 0.10, 0.04), 0.09);
-        float tail = sdSphere(sp - vec3(-0.12, -0.14, 0.0), 0.055);
-        res = opU(res, vec2(smin(bub, tail, 0.05) * sMin, 3.0));
-        float gL = (uStatic == 1) ? 0.0 : max(0.0, sin(t * 5.8)) * 0.14;
-        float gR = (uStatic == 1) ? 0.0 : max(0.0, -sin(t * 5.8)) * 0.14;
-        float hL = sdSphere(q - vec3(-0.62, -0.22 + gL, 0.32), 0.11);
-        float hR = sdSphere(q - vec3( 0.62, -0.22 + gR, 0.32), 0.11);
-        res = opU(res, vec2(min(hL, hR) * sMin, 7.0));
-      } else if (uActivity == 8) {
-        float sq = (uStatic == 1) ? 0.65 : (0.5 + 0.5 * sin(t * 3.8));
-        float hx = mix(0.76, 0.58, sq);
-        float hL = sdSphere(q - vec3(-hx, -0.05, 0.22), 0.12);
-        float hR = sdSphere(q - vec3( hx, -0.05, 0.22), 0.12);
-        res = opU(res, vec2(min(hL, hR) * sMin, 7.0));
-      }
+    if (uStatic == 1 || uTransBlend >= 0.999 || (uPrevState == uState && uPrevActivity == uActivity)) {
+      res = mapActivityProps(res, q, sMin, t, uState, uActivity, 1.0);
+    } else {
+      float tb = smoothstep(0.0, 1.0, clamp(uTransBlend, 0.0, 1.0));
+      float scaleOut = 1.0 - smoothstep(0.0, 0.65, tb);
+      float scaleIn = smoothstep(0.25, 1.0, tb);
+      res = mapActivityProps(res, q, sMin, t, uPrevState, uPrevActivity, scaleOut);
+      res = mapActivityProps(res, q, sMin, t, uState, uActivity, scaleIn);
     }
   }
 
   if (uMini == 0) {
-    if (uState == 5) {
-      vec3 sp = p - vec3(0.68, 0.62 + ((uStatic == 1) ? 0.0 : sin(t * 3.0) * 0.04), 0.25);
-      sp.xz = rot2((uStatic == 1) ? 0.2 : t * 1.4) * sp.xz;
-      float pulse = (uStatic == 1) ? 1.0 : (0.85 + 0.20 * sin(t * 3.6));
-      sp /= pulse;
-      float s1 = sdEllipsoid(sp, vec3(0.16, 0.048, 0.055));
-      float s2 = sdEllipsoid(sp, vec3(0.048, 0.16, 0.055));
-      float s3 = sdEllipsoid(sp, vec3(0.055, 0.055, 0.12));
-      res = opU(res, vec2(smin(min(s1, s2), s3, 0.03) * pulse, 8.0));
-    } else if (uState == 8) {
-      vec3 dp = p - vec3(0.66, 0.56 - ((uStatic == 1) ? 0.0 : abs(sin(t * 2.5)) * 0.07), 0.26);
-      float drop = sdRoundCone(dp, vec3(0.0, -0.06, 0.0), vec3(0.0, 0.14, 0.0), 0.095, 0.018);
-      res = opU(res, vec2(drop, 9.0));
-    } else if (uState == 7) {
-      vec3 zp = p - vec3(0.64, 0.56 + ((uStatic == 1) ? 0.0 : sin(t * 1.4) * 0.05), 0.25);
-      float z1 = sdCapsule(zp, vec3(-0.09,  0.09, 0.0), vec3( 0.09,  0.09, 0.0), 0.028);
-      float z2 = sdCapsule(zp, vec3( 0.09,  0.09, 0.0), vec3(-0.09, -0.09, 0.0), 0.028);
-      float z3 = sdCapsule(zp, vec3(-0.09, -0.09, 0.0), vec3( 0.09, -0.09, 0.0), 0.028);
-      res = opU(res, vec2(min(z1, min(z2, z3)), 10.0));
+    if (uStatic == 1 || uTransBlend >= 0.999 || uPrevState == uState) {
+      res = mapStateBadge(res, p, t, uState, 1.0);
+    } else {
+      float tb = smoothstep(0.0, 1.0, clamp(uTransBlend, 0.0, 1.0));
+      res = mapStateBadge(res, p, t, uPrevState, 1.0 - smoothstep(0.0, 0.65, tb));
+      res = mapStateBadge(res, p, t, uState, smoothstep(0.25, 1.0, tb));
     }
   }
 
@@ -1237,6 +1099,9 @@ interface Uniforms {
   readonly uQuaker: WebGLUniformLocation | null;
   readonly uState: WebGLUniformLocation | null;
   readonly uActivity: WebGLUniformLocation | null;
+  readonly uPrevState: WebGLUniformLocation | null;
+  readonly uPrevActivity: WebGLUniformLocation | null;
+  readonly uTransBlend: WebGLUniformLocation | null;
   readonly uRole: WebGLUniformLocation | null;
   readonly uMini: WebGLUniformLocation | null;
   readonly uStatic: WebGLUniformLocation | null;
@@ -1253,6 +1118,10 @@ interface MountedAvatar {
   staticKey: string | null;
   ctx: CanvasRenderingContext2D | null | undefined;
   tier: BudgetTier;
+  prevState: MongleState;
+  prevActivity: MongleActivity | null;
+  transProgress: number;
+  transStartedAt: number;
 }
 
 type GlSurface = HTMLCanvasElement | OffscreenCanvas;
@@ -1284,6 +1153,9 @@ interface DrawParams {
   readonly quaker: number;
   readonly state: number;
   readonly activity: number;
+  readonly prevState: number;
+  readonly prevActivity: number;
+  readonly transBlend: number;
   readonly role: number;
   readonly mini: number;
   readonly frozen: number;
@@ -1578,6 +1450,9 @@ function initEngine(): SharedEngine | null {
     uQuaker: gl.getUniformLocation(program, "uQuaker"),
     uState: gl.getUniformLocation(program, "uState"),
     uActivity: gl.getUniformLocation(program, "uActivity"),
+    uPrevState: gl.getUniformLocation(program, "uPrevState"),
+    uPrevActivity: gl.getUniformLocation(program, "uPrevActivity"),
+    uTransBlend: gl.getUniformLocation(program, "uTransBlend"),
     uRole: gl.getUniformLocation(program, "uRole"),
     uMini: gl.getUniformLocation(program, "uMini"),
     uStatic: gl.getUniformLocation(program, "uStatic"),
@@ -1599,7 +1474,17 @@ function resolveCanvasResolution(size: number): number {
   return Math.min(Math.max(target, 144), MAX_GL_SIZE);
 }
 
-function resolveDrawParams(spec: Mongle3DSpec, frozen: boolean, time: number, lightBg: boolean, fuzz: number): DrawParams {
+function resolveDrawParams(
+  entry: MountedAvatar,
+  frozen: boolean,
+  time: number,
+  lightBg: boolean,
+  fuzz: number,
+): DrawParams {
+  const { spec } = entry;
+  const stateCode = STATE_CODE[spec.state];
+  const activityCode = spec.activity ? ACTIVITY_CODE[spec.activity] : 0;
+  const transBlend = frozen ? 1 : entry.transProgress;
   return {
     time,
     tempo: spec.tempo,
@@ -1607,8 +1492,11 @@ function resolveDrawParams(spec: Mongle3DSpec, frozen: boolean, time: number, li
     fuzz,
     shape: spec.quaker ? 10 : SHAPE_CODE[spec.shape],
     quaker: spec.quaker ? QUAKER_CODE[spec.quaker] : 0,
-    state: STATE_CODE[spec.state],
-    activity: spec.activity ? ACTIVITY_CODE[spec.activity] : 0,
+    state: stateCode,
+    activity: activityCode,
+    prevState: transBlend >= 1 ? stateCode : STATE_CODE[entry.prevState],
+    prevActivity: transBlend >= 1 ? activityCode : (entry.prevActivity ? ACTIVITY_CODE[entry.prevActivity] : 0),
+    transBlend,
     role: spec.hideBadge && spec.role === "commodore" ? 2 : ROLE_CODE[spec.role],
     mini: spec.mini ? 1 : 0,
     frozen: frozen ? 1 : 0,
@@ -1623,7 +1511,7 @@ function resolveDrawParams(spec: Mongle3DSpec, frozen: boolean, time: number, li
 
 /** 셰이더에 넘기는 값 전부와 해상도로 만든 열쇠 — 같으면 픽셀이 같으므로 한 번만 그린다. */
 function drawKey(res: number, p: DrawParams): string {
-  return `${res}|${p.time}|${p.tempo}|${p.phase}|${p.fuzz}|${p.shape}|${p.quaker}|${p.state}|${p.activity}|${p.role}|${p.mini}|${p.frozen}|${p.lightBg}|${p.color.join(",")}`;
+  return `${res}|${p.time}|${p.tempo}|${p.phase}|${p.fuzz}|${p.shape}|${p.quaker}|${p.state}|${p.activity}|${p.prevState}|${p.prevActivity}|${p.transBlend}|${p.role}|${p.mini}|${p.frozen}|${p.lightBg}|${p.color.join(",")}`;
 }
 
 /**
@@ -1699,6 +1587,9 @@ function applyUniforms(gl: WebGL2RenderingContext, uniforms: Uniforms, p: DrawPa
   gl.uniform1i(uniforms.uQuaker, p.quaker);
   gl.uniform1i(uniforms.uState, p.state);
   gl.uniform1i(uniforms.uActivity, p.activity);
+  gl.uniform1i(uniforms.uPrevState, p.prevState);
+  gl.uniform1i(uniforms.uPrevActivity, p.prevActivity);
+  gl.uniform1f(uniforms.uTransBlend, p.transBlend);
   gl.uniform1i(uniforms.uRole, p.role);
   gl.uniform1i(uniforms.uMini, p.mini);
   gl.uniform1i(uniforms.uStatic, p.frozen);
@@ -1863,7 +1754,7 @@ function tick(now: number): void {
   const enqueue = (entry: MountedAvatar, frozen: boolean, time: number) => {
     entry.tier = frozen ? "frozen" : isActiveSpec(entry.spec) ? "active" : "idle";
     const res = resolveCanvasResolution(entry.spec.size);
-    const params = resolveDrawParams(entry.spec, frozen, time, lightBg, fuzz);
+    const params = resolveDrawParams(entry, frozen, time, lightBg, fuzz);
     const key = drawKey(res, params);
     const job = jobs.get(key);
     if (job) job.targets.push(entry);
@@ -1877,6 +1768,9 @@ function tick(now: number): void {
     if (!entry.visible) continue;
     const frozen = isMotionFrozenFor(entry.spec, stepped);
     if (frozen) {
+      entry.prevState = entry.spec.state;
+      entry.prevActivity = entry.spec.activity;
+      entry.transProgress = 1;
       const key = staticSignature(entry.spec, lightBg, fuzz);
       if (entry.staticKey !== key) {
         enqueue(entry, true, 0);
@@ -1886,7 +1780,17 @@ function tick(now: number): void {
       continue;
     }
 
-    const pacing = framePacingFor(entry.spec, stepped);
+    if (entry.transProgress < 1) {
+      const nextProgress = Math.min(1, Math.max(0, (now - entry.transStartedAt) / POSE_TRANSITION_MS));
+      entry.transProgress = nextProgress;
+      if (nextProgress >= 1) {
+        entry.prevState = entry.spec.state;
+        entry.prevActivity = entry.spec.activity;
+      }
+    }
+
+    const transitioning = entry.transProgress < 1;
+    const pacing = !stepped && transitioning ? EVERY_FRAME : framePacingFor(entry.spec, stepped);
     // 타이머가 깨운 프레임은 목표 시각에 닿은 것으로 본다(지난 vsync 타임스탬프로 불려도 헛걸음하지 않게).
     const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
     const sinceLast = entryNow - entry.lastRenderedAt;
@@ -1926,6 +1830,10 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     staticKey: null,
     ctx: undefined,
     tier: "idle",
+    prevState: spec.state,
+    prevActivity: spec.activity,
+    transProgress: 1,
+    transStartedAt: 0,
   };
   mounted.set(canvas, entry);
   intersectionObserver?.observe(canvas);
@@ -1940,6 +1848,19 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
 export function updateMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpec): void {
   const entry = mounted.get(canvas);
   if (!entry) return;
+  const poseChanged = entry.spec.state !== spec.state || entry.spec.activity !== spec.activity;
+  if (poseChanged) {
+    if (isMotionFrozenFor(spec, isSteppedMotion())) {
+      entry.prevState = spec.state;
+      entry.prevActivity = spec.activity;
+      entry.transProgress = 1;
+    } else {
+      entry.prevState = entry.spec.state;
+      entry.prevActivity = entry.spec.activity;
+      entry.transProgress = 0;
+      entry.transStartedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    }
+  }
   entry.spec = spec;
   entry.staticKey = null;
   scheduleLoop();

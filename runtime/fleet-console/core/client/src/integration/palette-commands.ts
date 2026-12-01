@@ -55,7 +55,7 @@ export type PaletteGlyphId =
   | "theater" | "theater-add" | "taskforce-new"
   | "objective-open" | "objective-resume" | "objective-archive" | "objective-rename" | "objective-group"
   | "view-status-axis"
-  | "rail-entry" | "console-rail" | "console-band" | "console-theme" | "console-settings" | "console-shortcuts" | "console-whats-new" | "console-commissioning" | "console-undo";
+  | "rail-entry" | "console-rail" | "console-band" | "console-theme" | "console-settings" | "console-shortcuts" | "console-whats-new" | "console-commissioning" | "console-undo" | "console-the-world";
 
 export type PaletteCommandAction =
   | { readonly kind: "undo-close" }
@@ -67,6 +67,7 @@ export type PaletteCommandAction =
   | { readonly kind: "archive-objectiveRecord"; readonly objectiveId: string }
   | { readonly kind: "open-archive" }
   | { readonly kind: "open-command-board" }
+  | { readonly kind: "toggle-the-world" }
   | { readonly kind: "open-rail-panel"; readonly panelId: string; readonly surfaceId?: string }
   | { readonly kind: "switch-theme"; readonly theme: ThemeId }
   | { readonly kind: "open-settings" }
@@ -141,6 +142,7 @@ export function buildPaletteCommands(
     readonly undoKind?: "archive" | "deletion" | null;
     readonly theaterSections?: readonly PaletteTheaterSectionInfo[];
     readonly commodore?: ConsoleCommodoreSummary | null;
+    readonly theWorldEnabled?: boolean;
   },
 ): readonly PaletteCommandEntry[] {
   const commands: PaletteCommandEntry[] = [];
@@ -165,6 +167,18 @@ export function buildPaletteCommands(
     push({ commandId: "undo-close", label: t(undoKey), aliasLabel: alias(undoKey), action: { kind: "undo-close" }, group: "console", glyph: "console-undo", shortcut: "console.undo-close" });
   }
   if (isCommandBoardEnabled()) push({ commandId: "open-command-board", label: t("palette.openCommandBoard"), aliasLabel: alias("palette.openCommandBoard"), action: { kind: "open-command-board" }, group: "console", glyph: "view-status-axis", shortcut: "console.command-board" });
+  const theWorldEnabled = options?.theWorldEnabled ?? (getGlobalSettingsStoreState().state?.experiments.theWorld === true);
+  if (theWorldEnabled) {
+    push({
+      commandId: "open-the-world",
+      label: t("palette.openTheWorld"),
+      aliasLabel: alias("palette.openTheWorld"),
+      extraAliases: ["the world", "3d", "meadow", "village", "더 월드", "초원", "마을"],
+      action: { kind: "toggle-the-world" },
+      group: "console",
+      glyph: "console-the-world",
+    });
+  }
   push({ commandId: "open-archive", label: t("palette.openArchive"), aliasLabel: alias("palette.openArchive"), action: { kind: "open-archive" }, group: "console", glyph: "objective-archive" });
   // 현재 Objective — 이 구역만이 Objective을 가리키는 명령을 가진다. 다른 Objective의 동작은
   // 검색 결과 행의 동작 띠가 맡는다(Objective마다 재개·닫기 쌍을 늘어놓던 옛 홈은 첫 화면을

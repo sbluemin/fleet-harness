@@ -1,0 +1,953 @@
+import type { ConsoleLocale } from "@fleet-console/i18n";
+import { memo, useEffect, useRef, useState, type FormEvent } from "react";
+
+import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import type {
+  WorldActorSpec,
+  WorldDevelopmentTier,
+  WorldDistrictSpec,
+  WorldTheaterStatus,
+  WorldVillageBiome,
+  WorldVillageEmblem,
+  WorldVillageLandmark,
+  WorldVillageSpec,
+} from "../../shared/world-types.js";
+import { playDistrictHover, playDistrictSelect, playFlagPlant } from "../engine/world-audio.js";
+import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import {
+  clearDispatchFlag,
+  cycleDistrictStyleVariant,
+  placeDispatchFlag,
+  setDistrictNote,
+  setOperationFlag,
+  setVillageBiome,
+  setVillageEmblem,
+  setVillageLandmark,
+  togglePinnedDestination,
+  useOperationFlag,
+  usePinnedDestinations,
+  useWorldStore,
+  type WorldOperationFlag,
+  type WorldOperationFlagDeployInput,
+} from "../world-store.js";
+import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+
+export type { WorldOperationFlagDeployInput };
+
+export interface WorldDistrictLinkedObjective {
+  readonly id: string;
+  readonly title: string;
+  readonly status?: string | undefined;
+}
+
+export interface WorldDistrictInspectorProps {
+  readonly district: WorldDistrictSpec;
+  readonly village: WorldVillageSpec | null;
+  readonly commodoreActor: WorldActorSpec | null;
+  readonly linkedObjectives: readonly WorldDistrictLinkedObjective[];
+  readonly locale: ConsoleLocale | undefined;
+  readonly refreshing?: boolean | undefined;
+  readonly hasDispatchFlag?: boolean | undefined;
+  readonly districtNote?: string | undefined;
+  readonly onClose: () => void;
+  readonly onRefreshMetrics: () => void;
+  readonly onMentionCommodore: (actorId: string, districtLabel?: string) => void;
+  readonly onTeleportToDistrict: (x: number, z: number, label: string) => void;
+  readonly onSelectDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
+  readonly onOpenDialogue: (actorId: string) => void;
+  readonly onFocusCommodore: (actorId: string) => void;
+  readonly onOpenObjective: (commodoreActorId: string, objectiveId: string) => void;
+  readonly onPlantDispatchFlag?: ((district: WorldDistrictSpec) => void) | undefined;
+  readonly onClearDispatchFlag?: ((districtId: string) => void) | undefined;
+  readonly onSelectVillageBiome?: ((commodoreId: string, biome: WorldVillageBiome) => void) | undefined;
+  readonly onChangeNote?: ((districtId: string, note: string) => void) | undefined;
+  readonly operationFlag?: WorldOperationFlag | null | undefined;
+  readonly onDeployOperationFlag?: ((input: WorldOperationFlagDeployInput) => void) | undefined;
+  readonly onClearOperationFlag?: (() => void) | undefined;
+  readonly onStatusBanner?: ((msg: string) => void) | undefined;
+}
+
+const VILLAGE_BIOMES: readonly {
+  readonly id: WorldVillageBiome;
+  readonly key: TheWorldMessageKey;
+  readonly icon: WorldIconName;
+  readonly tone: WorldIconTone;
+}[] = [
+  { id: "meadow", key: "theWorld.biome.meadow", icon: "leaf", tone: "moss" },
+  { id: "sakura", key: "theWorld.biome.sakura", icon: "sakura", tone: "rose" },
+  { id: "citadel", key: "theWorld.biome.citadel", icon: "crown", tone: "cerulean" },
+  { id: "autumn", key: "theWorld.biome.autumn", icon: "fire", tone: "amber" },
+  { id: "snow", key: "theWorld.biome.snow", icon: "snow", tone: "teal" },
+];
+
+interface VillageThemePreset {
+  readonly id: string;
+  readonly labelKey: TheWorldMessageKey;
+  readonly icon: WorldIconName;
+  readonly tone: WorldIconTone;
+  readonly biome: WorldVillageBiome;
+  readonly landmark: WorldVillageLandmark;
+  readonly emblem: WorldVillageEmblem;
+  readonly requiredStamps: number;
+}
+
+const VILLAGE_THEME_PRESETS: readonly VillageThemePreset[] = [
+  {
+    id: "winter-starry",
+    labelKey: "theWorld.themePreset.winterStarry",
+    icon: "snow",
+    tone: "teal",
+    biome: "snow",
+    landmark: "clocktower",
+    emblem: "star",
+    requiredStamps: 0,
+  },
+  {
+    id: "sakura-market",
+    labelKey: "theWorld.themePreset.sakuraMarket",
+    icon: "sakura",
+    tone: "rose",
+    biome: "sakura",
+    landmark: "pavilion",
+    emblem: "compass",
+    requiredStamps: 0,
+  },
+  {
+    id: "autumn-harvest",
+    labelKey: "theWorld.themePreset.autumnHarvest",
+    icon: "fire",
+    tone: "amber",
+    biome: "autumn",
+    landmark: "campfire-lounge",
+    emblem: "book",
+    requiredStamps: 1,
+  },
+  {
+    id: "starlight-citadel",
+    labelKey: "theWorld.themePreset.starlightCitadel",
+    icon: "crown",
+    tone: "cerulean",
+    biome: "citadel",
+    landmark: "trophy",
+    emblem: "crown",
+    requiredStamps: 2,
+  },
+];
+
+const TIER_NAME_KEYS: Readonly<Record<WorldDevelopmentTier, TheWorldMessageKey>> = {
+  0: "theWorld.tier.0.name",
+  1: "theWorld.tier.1.name",
+  2: "theWorld.tier.2.name",
+  3: "theWorld.tier.3.name",
+  4: "theWorld.tier.4.name",
+  5: "theWorld.tier.5.name",
+};
+
+const STATUS_KEYS: Readonly<Record<WorldTheaterStatus, TheWorldMessageKey>> = {
+  available: "theWorld.district.statusAvailable",
+  missing: "theWorld.district.statusMissing",
+  unreadable: "theWorld.district.statusUnreadable",
+};
+
+const DISTRICT_STYLE_KEYS: Readonly<Record<1 | 2 | 3 | 4 | 5, readonly [TheWorldMessageKey, TheWorldMessageKey, TheWorldMessageKey]>> = {
+  1: ["theWorld.district.style.1.0", "theWorld.district.style.1.1", "theWorld.district.style.1.2"],
+  2: ["theWorld.district.style.2.0", "theWorld.district.style.2.1", "theWorld.district.style.2.2"],
+  3: ["theWorld.district.style.3.0", "theWorld.district.style.3.1", "theWorld.district.style.3.2"],
+  4: ["theWorld.district.style.4.0", "theWorld.district.style.4.1", "theWorld.district.style.4.2"],
+  5: ["theWorld.district.style.5.0", "theWorld.district.style.5.1", "theWorld.district.style.5.2"],
+};
+
+const TIER_STEPS: readonly WorldDevelopmentTier[] = [1, 2, 3, 4, 5];
+
+function formatNumber(n: number): string {
+  return n.toLocaleString();
+}
+
+/**
+ * 다크 크리스탈 스타일 「구역 정보 카드 (District Inspector)」.
+ *
+ * - 상단 핵심 정보 우선 배치: 규모(파일/폴더/Tier) · 연결된 목표 · 제독 메모 · 작전 깃발.
+ * - 장식용 마을 테마 바이옴은 하단 접이식 섹션으로 정리.
+ * - 보안 불변식: 원시 파일시스템 절대경로(`path`)는 절대 표시하지 않고
+ *   `label` · `status` · 짧은 `theaterId` 뱃지만 노출한다.
+ */
+export const WorldDistrictInspector = memo(function WorldDistrictInspector({
+  district,
+  village,
+  commodoreActor,
+  linkedObjectives,
+  locale,
+  refreshing = false,
+  hasDispatchFlag = false,
+  districtNote = "",
+  onClose,
+  onRefreshMetrics,
+  onMentionCommodore,
+  onTeleportToDistrict,
+  onSelectDistrict,
+  onFocusCommodore,
+  onOpenObjective,
+  onPlantDispatchFlag,
+  onClearDispatchFlag,
+  onSelectVillageBiome,
+  onChangeNote,
+  operationFlag: operationFlagProp,
+  onDeployOperationFlag,
+  onClearOperationFlag,
+  onStatusBanner,
+}: WorldDistrictInspectorProps) {
+  const t = getWorldT(locale);
+  const worldStore = useWorldStore();
+  const pinnedDestinations = usePinnedDestinations();
+  const districtPinKey = `d:${district.id}`;
+  const isDistrictPinned = pinnedDestinations.includes(districtPinKey);
+  const unlockedStampCount = worldStore.unlockedStamps.length;
+  const storeOpFlag = useOperationFlag();
+  const activeOpFlag = operationFlagProp !== undefined ? operationFlagProp : storeOpFlag;
+  const isOpFlagHere = Boolean(
+    activeOpFlag
+    && (activeOpFlag.districtId === district.id
+      || (!activeOpFlag.districtId && village && activeOpFlag.villageId === village.id)),
+  );
+  const commodoreActorId = commodoreActor?.id ?? `commodore:${district.commodoreId}`;
+  const tierName = t(TIER_NAME_KEYS[district.tier]);
+  const nextTier = district.tier < 5 ? ((district.tier + 1) as WorldDevelopmentTier) : null;
+  const nextTierName = nextTier !== null ? t(TIER_NAME_KEYS[nextTier]) : "";
+  const statusLabel = t(STATUS_KEYS[district.status]);
+  const shortTheaterId = district.theaterId.slice(0, 8);
+  const progressPct = Math.round(Math.max(0, Math.min(1, district.progress01)) * 100);
+  const isScanning = refreshing || (!district.metricsLoaded && district.status === "available");
+  const activeBiome: WorldVillageBiome = village?.biome ?? "meadow";
+  const activeBiomeMeta = VILLAGE_BIOMES.find((b) => b.id === activeBiome) ?? VILLAGE_BIOMES[0]!;
+  const [noteDraft, setNoteDraft] = useState(districtNote);
+  const [opFlagFormOpen, setOpFlagFormOpen] = useState(false);
+  const [opFlagDirective, setOpFlagDirective] = useState("");
+  const [biomeExpanded, setBiomeExpanded] = useState(false);
+  const biomeSectionRef = useRef<HTMLDivElement | null>(null);
+  const activeDistrictPillRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!biomeExpanded) return;
+    biomeSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [biomeExpanded]);
+
+  useEffect(() => {
+    setNoteDraft(districtNote);
+  }, [district.id, districtNote]);
+
+  useEffect(() => {
+    setOpFlagFormOpen(false);
+    setOpFlagDirective("");
+  }, [district.id]);
+
+  useEffect(() => {
+    activeDistrictPillRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [district.id]);
+
+  const siblingDistricts = village?.districts ?? [];
+  const showSiblingStrip = Boolean(village && onSelectDistrict && siblingDistricts.length >= 2);
+
+  useEffect(() => {
+    if (!showSiblingStrip || !village || !onSelectDistrict) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      if (event.target instanceof HTMLElement) {
+        const tag = event.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) {
+          return;
+        }
+      }
+      const idx = siblingDistricts.findIndex((item) => item.id === district.id);
+      if (idx < 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      const next = siblingDistricts[(idx + delta + siblingDistricts.length) % siblingDistricts.length]!;
+      playDistrictHover();
+      onSelectDistrict(next, village);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [district.id, onSelectDistrict, showSiblingStrip, siblingDistricts, village]);
+
+  const commitNote = (nextValue: string) => {
+    const trimmed = nextValue.trim();
+    if (onChangeNote) {
+      onChangeNote(district.id, trimmed);
+    } else {
+      setDistrictNote(district.id, trimmed);
+    }
+  };
+
+  const handleNoteSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    commitNote(noteDraft);
+  };
+
+  const handleSelectBiome = (biome: WorldVillageBiome) => {
+    playDistrictHover();
+    if (onSelectVillageBiome) {
+      onSelectVillageBiome(district.commodoreId, biome);
+    } else {
+      setVillageBiome(district.commodoreId, biome);
+    }
+  };
+
+  const hasFlagHere = isOpFlagHere || hasDispatchFlag;
+
+  const handleDeployUnifiedFlag = (rawDirective: string) => {
+    const directive = rawDirective.trim();
+    const payload: WorldOperationFlagDeployInput = {
+      villageId: village?.id ?? `village:${district.commodoreId}`,
+      districtId: district.id,
+      commodoreId: district.commodoreId,
+      commodoreName: district.commodoreName,
+      label: district.label,
+      directive,
+      x: district.x,
+      z: district.z,
+    };
+    playFlagPlant();
+    if (onDeployOperationFlag) {
+      onDeployOperationFlag(payload);
+    } else {
+      setOperationFlag({
+        ...payload,
+        id: `opflag:${Date.now()}`,
+        createdAt: Date.now(),
+      });
+    }
+    if (onPlantDispatchFlag) onPlantDispatchFlag(district);
+    else placeDispatchFlag(district.id, directive || district.label);
+    setOpFlagDirective("");
+    setOpFlagFormOpen(false);
+  };
+
+  const handleClearUnifiedFlag = () => {
+    if (isOpFlagHere) {
+      if (onClearOperationFlag) onClearOperationFlag();
+      else setOperationFlag(null);
+    }
+    if (hasDispatchFlag) {
+      if (onClearDispatchFlag) onClearDispatchFlag(district.id);
+      else clearDispatchFlag(district.id);
+    }
+  };
+
+  return (
+    <aside
+      className="the-world-district-card"
+      role="dialog"
+      aria-label={t("theWorld.district.inspectorAria", { name: district.label })}
+      data-tone={district.tone}
+      onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+    >
+      <div className="the-world-crest" aria-hidden="true" />
+
+      <header className="the-world-district-head">
+        <div className="the-world-district-title-col">
+          <div className="the-world-district-title-row">
+            <span className="the-world-tone-dot" data-tone={district.tone} />
+            <h2 className="the-world-district-name" title={district.label}>
+              {district.label}
+            </h2>
+            <span className="the-world-district-tier-pill" data-tone={district.tone}>
+              {t("theWorld.tier.badge", { tier: district.tier })}
+            </span>
+          </div>
+          <div className="the-world-district-subrow">
+            <span className="the-world-district-id-chip">#{shortTheaterId}</span>
+            <span className={`the-world-district-status is-${district.status}`}>
+              {district.status !== "available" ? <WorldIcon name="warning" size={11} tone="warn" /> : null}
+              <span>{statusLabel}</span>
+            </span>
+            <span className="the-world-district-tier-name">{tierName}</span>
+            {hasFlagHere ? (
+              <span className="the-world-district-flag-chip">
+                <WorldIcon name="flag" size={10} tone="amber" />
+                <span>{t("theWorld.district.flagActive")}</span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="the-world-district-head-actions">
+          <button
+            type="button"
+            className={`the-world-chat-icon-btn${isDistrictPinned ? " is-pinned" : ""}`}
+            aria-label={t(
+              isDistrictPinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
+              { name: district.label },
+            )}
+            aria-pressed={isDistrictPinned}
+            title={t(
+              isDistrictPinned ? "theWorld.fastTravel.unpinAria" : "theWorld.fastTravel.pinAria",
+              { name: district.label },
+            )}
+            onClick={() => {
+              playDistrictSelect();
+              const pinned = togglePinnedDestination(districtPinKey);
+              onStatusBanner?.(
+                t(pinned ? "theWorld.fastTravel.pinnedToast" : "theWorld.fastTravel.unpinnedToast", {
+                  name: village ? `${village.label} · ${district.label}` : district.label,
+                }),
+              );
+            }}
+          >
+            <WorldIcon name="pin" size={14} tone={isDistrictPinned ? "amber" : "inherit"} />
+          </button>
+          <button
+            type="button"
+            className="the-world-chat-icon-btn"
+            aria-label={t("theWorld.district.teleportAria", { name: district.label })}
+            title={t("theWorld.district.actionTeleport")}
+            onClick={() => onTeleportToDistrict(district.x, district.z, district.label)}
+          >
+            <WorldIcon name="compass" size={14} tone="cerulean" />
+          </button>
+          <button
+            type="button"
+            className={`the-world-chat-icon-btn${isScanning ? " is-spinning" : ""}`}
+            aria-label={t("theWorld.district.refreshAria")}
+            title={t("theWorld.district.refreshTitle")}
+            onClick={onRefreshMetrics}
+          >
+            <WorldIcon name="retry" size={14} tone="cerulean" />
+          </button>
+          <button
+            type="button"
+            className="the-world-chat-icon-btn"
+            aria-label={t("theWorld.district.closeAria")}
+            onClick={onClose}
+          >
+            <WorldIcon name="close" size={14} />
+          </button>
+        </div>
+      </header>
+
+      {showSiblingStrip && village && onSelectDistrict ? (
+        <nav
+          className="the-world-district-switch-strip"
+          aria-label={t("theWorld.district.switchStripAria", { village: village.label })}
+        >
+          {siblingDistricts.map((item) => {
+            const isCurrent = item.id === district.id;
+            const itemStatus = item.hasError
+              ? "error"
+              : item.needsAttention
+                ? "attention"
+                : item.activeWorkStep
+                  ? "working"
+                  : "idle";
+            return (
+              <button
+                key={item.id}
+                ref={isCurrent ? activeDistrictPillRef : undefined}
+                type="button"
+                className={`the-world-district-switch-pill${isCurrent ? " is-active" : ""}`}
+                data-tone={item.tone}
+                aria-current={isCurrent ? "true" : undefined}
+                aria-label={t("theWorld.district.switchToAria", { name: item.label, tier: item.tier })}
+                onClick={() => {
+                  if (isCurrent) return;
+                  playDistrictHover();
+                  onSelectDistrict(item, village);
+                }}
+              >
+                <span className="the-world-tone-dot" data-tone={item.tone} />
+                <span className="the-world-district-switch-name">{item.label}</span>
+                <span className="the-world-district-switch-tier">T{item.tier}</span>
+                {itemStatus !== "idle" ? (
+                  <span className={`the-world-drawer-switch-dot is-${itemStatus}`} aria-hidden="true" />
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
+
+      <div className="the-world-district-body">
+        {/* 담당 사령관 & 소속 마을 요약 칩 */}
+        <button
+          type="button"
+          className="the-world-district-owner"
+          aria-label={t("theWorld.district.commodoreAria", { name: district.commodoreName })}
+          onClick={() => onFocusCommodore(commodoreActorId)}
+        >
+          {commodoreActor ? (
+            <MongleAvatar
+              base={commodoreActor.baseId}
+              tone={commodoreActor.tone}
+              role={commodoreActor.role}
+              state={commodoreActor.state}
+              activity={commodoreActor.activity}
+              size={24}
+              label={commodoreActor.name}
+              decorative
+            />
+          ) : (
+            <span className="the-world-district-owner-fallback">
+              <WorldIcon name="commodore" size={14} tone="amber" />
+            </span>
+          )}
+          <div className="the-world-district-owner-meta">
+            <span className="the-world-district-owner-name">{district.commodoreName}</span>
+            {village ? (
+              <span className="the-world-district-owner-sub">
+                {t("theWorld.village.signSubtitle", {
+                  tier: village.overallTier,
+                  count: village.districts.length,
+                })}
+              </span>
+            ) : null}
+          </div>
+          <WorldIcon name="approach" size={13} tone="cerulean" />
+        </button>
+
+        {/* 1) 규모(파일 · 폴더 · 총 항목) 3열 카드 — 최상단 운영 지표 */}
+        <div className="the-world-district-metrics">
+          <div className="the-world-district-metric-tile">
+            <span className="the-world-district-metric-label">{t("theWorld.district.filesLabel")}</span>
+            <span className="the-world-district-metric-value">
+              {isScanning && !district.metricsLoaded ? "…" : formatNumber(district.fileCount)}
+            </span>
+          </div>
+          <div className="the-world-district-metric-tile">
+            <span className="the-world-district-metric-label">{t("theWorld.district.dirsLabel")}</span>
+            <span className="the-world-district-metric-value">
+              {isScanning && !district.metricsLoaded ? "…" : formatNumber(district.dirCount)}
+            </span>
+          </div>
+          <div className="the-world-district-metric-tile is-emphasis">
+            <span className="the-world-district-metric-label">{t("theWorld.district.totalLabel")}</span>
+            <span className="the-world-district-metric-value">
+              {isScanning && !district.metricsLoaded
+                ? "…"
+                : `${formatNumber(district.totalEntries)}${district.truncated ? "+" : ""}`}
+            </span>
+          </div>
+        </div>
+
+        {/* 2) Tier 발전도 5단계 게이지 */}
+        <div className="the-world-district-progress-block">
+          <div className="the-world-district-progress-head">
+            <span className="the-world-district-section-label">{t("theWorld.district.progressLabel")}</span>
+            <span className="the-world-district-progress-pct">{progressPct}%</span>
+          </div>
+          <div className="the-world-district-tier-track" aria-hidden="true">
+            {TIER_STEPS.map((step) => {
+              const filled = district.tier >= step;
+              const isCurrent = district.tier === step - 1;
+              return (
+                <span
+                  key={step}
+                  className={`the-world-district-tier-seg${filled ? " is-filled" : ""}${isCurrent ? " is-next" : ""}`}
+                  data-tone={district.tone}
+                >
+                  {isCurrent && progressPct > 0 ? (
+                    <span
+                      className="the-world-district-tier-seg-fill"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  ) : null}
+                </span>
+              );
+            })}
+          </div>
+          <div className="the-world-district-progress-caption">
+            {isScanning && !district.metricsLoaded
+              ? t("theWorld.district.metricsLoading")
+              : nextTier !== null
+                ? t("theWorld.district.nextTierRemaining", {
+                  count: formatNumber(district.remainingToNext),
+                  nextTier,
+                  nextName: nextTierName,
+                })
+                : t("theWorld.district.maxTierReached")}
+          </div>
+          {district.truncated ? (
+            <div className="the-world-district-truncated-note">
+              {t("theWorld.district.truncatedNote")}
+            </div>
+          ) : null}
+          {district.tier >= 1 ? (() => {
+            const variantIdx = district.styleVariant ?? 0;
+            const styleKey = DISTRICT_STYLE_KEYS[district.tier as 1 | 2 | 3 | 4 | 5][variantIdx];
+            return (
+              <div className="the-world-district-style-row">
+                <span className="the-world-district-style-meta">
+                  <WorldIcon name="sparkle" size={11} tone="amber" />
+                  <span className="the-world-district-style-label">{t("theWorld.district.styleLabel")}</span>
+                  <strong className="the-world-district-style-name">{t(styleKey)}</strong>
+                  <span className="the-world-district-style-count">{variantIdx + 1}/3</span>
+                </span>
+                <button
+                  type="button"
+                  className="the-world-district-style-btn"
+                  aria-label={t("theWorld.district.styleRerollAria", { name: district.label })}
+                  onClick={() => {
+                    playDistrictSelect();
+                    cycleDistrictStyleVariant(district.id, variantIdx);
+                  }}
+                >
+                  <WorldIcon name="retry" size={11} tone="cerulean" />
+                  <span>{t("theWorld.district.styleReroll")}</span>
+                </button>
+              </div>
+            );
+          })() : null}
+        </div>
+
+        {/* 3) 연결된 목표 목록 (상단 우선 배치) */}
+        <div className="the-world-district-objectives">
+          <div className="the-world-district-objectives-head">
+            <span className="the-world-district-section-label">{t("theWorld.district.objectivesHeading")}</span>
+            <span className="the-world-district-objectives-count">{linkedObjectives.length}</span>
+          </div>
+          {linkedObjectives.length === 0 ? (
+            <div className="the-world-district-objectives-empty">
+              {t("theWorld.district.objectivesEmpty")}
+            </div>
+          ) : (
+            <div className="the-world-district-objectives-list">
+              {linkedObjectives.map((obj) => (
+                <button
+                  key={obj.id}
+                  type="button"
+                  className="the-world-district-objective-chip"
+                  aria-label={t("theWorld.district.objectiveAria", { title: obj.title })}
+                  onClick={() => onOpenObjective(commodoreActorId, obj.id)}
+                >
+                  <WorldIcon name="questMap" size={12} tone="moss" />
+                  <span className="the-world-district-objective-title">{obj.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 4) 제독 메모 (인라인 저장 — localStorage 영속 + 3D 노란 메모핀 연동) */}
+        <form className="the-world-district-note-block" onSubmit={handleNoteSubmit}>
+          <span className="the-world-district-note-head">
+            <WorldIcon name="note" size={11} tone="amber" />
+            <span className="the-world-district-section-label">{t("theWorld.district.noteLabel")}</span>
+          </span>
+          <div className="the-world-district-note-row">
+            <input
+              type="text"
+              className="the-world-district-note-input"
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                  e.preventDefault();
+                  return;
+                }
+                if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              placeholder={t("theWorld.district.notePlaceholder")}
+              aria-label={t("theWorld.district.noteInputAria", { name: district.label })}
+              maxLength={240}
+            />
+            <button
+              type="submit"
+              className="the-world-district-note-btn is-save"
+              disabled={noteDraft.trim() === districtNote.trim()}
+            >
+              {t("theWorld.district.noteSave")}
+            </button>
+            {districtNote || noteDraft ? (
+              <button
+                type="button"
+                className="the-world-district-note-btn"
+                onClick={() => {
+                  setNoteDraft("");
+                  commitNote("");
+                }}
+              >
+                {t("theWorld.district.noteClear")}
+              </button>
+            ) : null}
+          </div>
+        </form>
+
+        {/* 5) 통합 작전 깃발 블록 (고유 aria-label 분리) */}
+        <div className="the-world-district-opflag-block">
+          {hasFlagHere ? (
+            <div className="the-world-district-opflag-active">
+              <div className="the-world-district-opflag-info">
+                <WorldIcon name="flag" size={13} tone="amber" />
+                <div className="the-world-district-opflag-copy">
+                  <span className="the-world-district-opflag-kicker">
+                    {t("theWorld.district.opFlagActive")}
+                  </span>
+                  <span className="the-world-district-opflag-text">
+                    {activeOpFlag?.directive || district.label}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="the-world-district-note-btn is-opflag-clear"
+                onClick={handleClearUnifiedFlag}
+              >
+                {t("theWorld.district.opFlagClear")}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="the-world-district-opflag-row">
+                <button
+                  type="button"
+                  className={`the-world-district-opflag-trigger${opFlagFormOpen ? " is-active" : ""}`}
+                  aria-label={t("theWorld.district.plantFlagOrderAria", { name: district.label })}
+                  aria-expanded={opFlagFormOpen}
+                  onClick={() => setOpFlagFormOpen((prev) => !prev)}
+                >
+                  <WorldIcon name="flag" size={13} tone="amber" />
+                  <span>{t("theWorld.district.plantFlagOrder")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="the-world-district-note-btn is-save"
+                  aria-label={t("theWorld.district.plantFlagQuickAria", { name: district.label })}
+                  onClick={() => handleDeployUnifiedFlag("")}
+                >
+                  {t("theWorld.district.plantFlagQuick")}
+                </button>
+              </div>
+              {opFlagFormOpen ? (
+                <form
+                  className="the-world-opflag-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleDeployUnifiedFlag(opFlagDirective);
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="the-world-district-note-input"
+                    value={opFlagDirective}
+                    maxLength={240}
+                    placeholder={t("theWorld.district.opFlagPlaceholder")}
+                    aria-label={t("theWorld.district.plantFlagOrderAria", { name: district.label })}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                        e.preventDefault();
+                        return;
+                      }
+                      if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                        setOpFlagFormOpen(false);
+                      }
+                    }}
+                    onChange={(e) => setOpFlagDirective(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="the-world-district-note-btn is-save"
+                  >
+                    {t("theWorld.district.opFlagDeploy")}
+                  </button>
+                </form>
+              ) : null}
+            </>
+          )}
+        </div>
+
+        {/* 6) 마을 테마 바이옴 — 하단 접이식 섹션 */}
+        {village ? (
+          <div ref={biomeSectionRef} className="the-world-district-biome-block the-world-district-biome-collapsible">
+            <button
+              type="button"
+              className="the-world-district-biome-toggle"
+              aria-expanded={biomeExpanded}
+              aria-label={t("theWorld.district.biomeToggleAria")}
+              onClick={() => {
+                playDistrictHover();
+                setBiomeExpanded((prev) => !prev);
+              }}
+            >
+              <span className="the-world-district-biome-toggle-left">
+                <WorldIcon name={activeBiomeMeta.icon} size={12} tone={activeBiomeMeta.tone} />
+                <span className="the-world-district-section-label">{t("theWorld.biome.pickerLabel")}</span>
+              </span>
+              <span className="the-world-district-biome-toggle-right">
+                <span className="the-world-district-biome-current">{t(activeBiomeMeta.key)}</span>
+                <span className="the-world-tools-caret" aria-hidden="true">{biomeExpanded ? "▴" : "▾"}</span>
+              </span>
+            </button>
+
+            {biomeExpanded ? (
+              <>
+                {/* 큐레이션 마을 테마 프리셋 (바이옴 + 랜드마크 + 문장 1클릭 일괄 적용) */}
+                <div className="the-world-village-custom-group">
+                  <span className="the-world-district-section-label">{t("theWorld.themePreset.heading")}</span>
+                  <div
+                    className="the-world-theme-preset-grid"
+                    role="group"
+                    aria-label={t("theWorld.themePreset.groupAria")}
+                  >
+                    {VILLAGE_THEME_PRESETS.map((preset) => {
+                      const active =
+                        activeBiome === preset.biome
+                        && (village.landmark ?? "default") === preset.landmark
+                        && (village.emblem ?? "star") === preset.emblem;
+                      const unlocked =
+                        unlockedStampCount >= preset.requiredStamps
+                        || village.completedObjectiveCount >= preset.requiredStamps;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={`the-world-theme-preset-btn${active ? " is-active" : ""}${!unlocked ? " is-locked" : ""}`}
+                          aria-pressed={active}
+                          disabled={!unlocked}
+                          title={!unlocked
+                            ? t("theWorld.themePreset.lockedHint", { count: preset.requiredStamps })
+                            : t(preset.labelKey)}
+                          onClick={() => {
+                            if (!unlocked) return;
+                            playDistrictSelect();
+                            handleSelectBiome(preset.biome);
+                            setVillageLandmark(village.commodoreId, preset.landmark);
+                            setVillageEmblem(village.commodoreId, preset.emblem);
+                          }}
+                        >
+                          <WorldIcon name={preset.icon} size={12} tone={active ? "amber" : preset.tone} />
+                          <span className="the-world-theme-preset-name">{t(preset.labelKey)}</span>
+                          {!unlocked ? (
+                            <span className="the-world-theme-preset-lock">
+                              {t("theWorld.themePreset.stampReq", { count: preset.requiredStamps })}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div
+                  className="the-world-district-biome-pills the-world-biome-picker"
+                  role="group"
+                  aria-label={t("theWorld.biome.groupAria")}
+                >
+                  {VILLAGE_BIOMES.map((item) => {
+                    const active = activeBiome === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`the-world-district-biome-pill${active ? " is-active" : ""}`}
+                        aria-pressed={active}
+                        onClick={() => handleSelectBiome(item.id)}
+                      >
+                        <WorldIcon name={item.icon} size={12} tone={active ? "amber" : item.tone} />
+                        <span>{t(item.key)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* (#4) 마을 중앙 랜드마크 선택 */}
+                <div className="the-world-village-custom-group">
+                  <span className="the-world-district-section-label">{t("theWorld.village.landmarkLabel")}</span>
+                  <div
+                    className="the-world-district-biome-pills"
+                    role="group"
+                    aria-label={t("theWorld.village.landmarkGroupAria")}
+                  >
+                    {(
+                      [
+                        { id: "default", key: "theWorld.village.landmark.default", icon: "compass" },
+                        { id: "fountain", key: "theWorld.village.landmark.fountain", icon: "sparkle" },
+                        { id: "pavilion", key: "theWorld.village.landmark.pavilion", icon: "sakura" },
+                        { id: "clocktower", key: "theWorld.village.landmark.clocktower", icon: "clock" },
+                        { id: "campfire-lounge", key: "theWorld.village.landmark.campfire-lounge", icon: "fire" },
+                        { id: "trophy", key: "theWorld.village.landmark.trophy", icon: "trophy" },
+                      ] as readonly { readonly id: WorldVillageLandmark; readonly key: TheWorldMessageKey; readonly icon: WorldIconName }[]
+                    ).map((lm) => {
+                      const active = (village.landmark ?? "default") === lm.id;
+                      return (
+                        <button
+                          key={lm.id}
+                          type="button"
+                          className={`the-world-district-biome-pill${active ? " is-active" : ""}`}
+                          aria-pressed={active}
+                          onClick={() => {
+                            playDistrictSelect();
+                            setVillageLandmark(village.commodoreId, lm.id);
+                          }}
+                        >
+                          <WorldIcon name={lm.icon} size={11} tone={active ? "amber" : "cerulean"} />
+                          <span>{t(lm.key)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* (#4) 마을 성문 문장(Emblem) 선택 */}
+                <div className="the-world-village-custom-group">
+                  <span className="the-world-district-section-label">{t("theWorld.village.emblemLabel")}</span>
+                  <div
+                    className="the-world-district-biome-pills"
+                    role="group"
+                    aria-label={t("theWorld.village.emblemGroupAria")}
+                  >
+                    {(
+                      [
+                        { id: "star", key: "theWorld.village.emblem.star", icon: "sparkle" },
+                        { id: "compass", key: "theWorld.village.emblem.compass", icon: "compass" },
+                        { id: "sword", key: "theWorld.village.emblem.sword", icon: "flag" },
+                        { id: "book", key: "theWorld.village.emblem.book", icon: "scroll" },
+                        { id: "gear", key: "theWorld.village.emblem.gear", icon: "settings" },
+                        { id: "crown", key: "theWorld.village.emblem.crown", icon: "crown" },
+                      ] as readonly { readonly id: WorldVillageEmblem; readonly key: TheWorldMessageKey; readonly icon: WorldIconName }[]
+                    ).map((em) => {
+                      const active = (village.emblem ?? "star") === em.id;
+                      return (
+                        <button
+                          key={em.id}
+                          type="button"
+                          className={`the-world-district-biome-pill${active ? " is-active" : ""}`}
+                          aria-pressed={active}
+                          onClick={() => {
+                            playDistrictSelect();
+                            setVillageEmblem(village.commodoreId, em.id);
+                          }}
+                        >
+                          <WorldIcon name={em.icon} size={11} tone={active ? "amber" : "moss"} />
+                          <span>{t(em.key)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* 하단 액션 바: 담당 사령관에게 지시하기 */}
+      <footer className="the-world-district-actions">
+        <button
+          type="button"
+          className="the-world-district-action is-primary"
+          data-tone={district.tone}
+          aria-label={t("theWorld.district.mentionAria", { name: district.commodoreName })}
+          onClick={() => onMentionCommodore(commodoreActorId, district.label)}
+        >
+          <WorldIcon name="chat" size={13} tone="amber" />
+          <span>{t("theWorld.district.actionOrder")}</span>
+        </button>
+      </footer>
+    </aside>
+  );
+});

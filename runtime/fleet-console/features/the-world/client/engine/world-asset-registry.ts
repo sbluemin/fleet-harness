@@ -1,0 +1,1288 @@
+import {
+  AnimationClip,
+  AnimationMixer,
+  Box3,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  Euler,
+  Group,
+  InstancedMesh,
+  Material,
+  Matrix3,
+  Matrix4,
+  Mesh,
+  MeshStandardMaterial,
+  Object3D,
+  Quaternion,
+  Texture,
+  Vector3,
+} from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
+
+import { disposeObjectTree as disposeNonSharedTree, markSharedGeometry, markSharedMaterial } from "./instanced-buckets.js";
+
+/**
+ * Blender `.glb` 드롭인 3D 에셋 레지스트리 (인스탠싱 · 지붕 틴팅 · 야간 창문 발광 · 지오메트리 추출).
+ *
+ * `features/the-world/client/assets/models/<slot>.glb` 경로에 파일을 넣어두면
+ * Vite가 빌드/서빙 시 자동으로 URL을 매핑하고, `GLTFLoader`로 1회 로드한 뒤
+ * 각 구조물·나무·잔디·구역 건물의 프로시저럴 폴백을 자동으로 대체한다.
+ *
+ * 머티리얼/노드 규약:
+ * - `RoofTint*`: 밝은 중립 베이스 → `roofTintHex` / `colorTintHex`로 런타임 사령관 톤 틴팅
+ * - `WindowGlow*`: `setNightFactor(nightFactor)` 호출 시 야간 호박색 발광 자동 동기화
+ * - `BladePivot` / `blade_pivot`: 풍차 회전 날개 피벗 노드 자동 탐지
+ */
+
+export type WorldModelSlot =
+  | "guild-hall"
+  | "windmill"
+  | "well"
+  | "signpost"
+  | "bridge"
+  | "pavilion"
+  | "lighthouse"
+  | "cottage"
+  | "tree-oak"
+  | "tree-pine"
+  | "tree-blossom"
+  | "tree-maple"
+  | "tree-snow-pine"
+  | "bush"
+  | "bench"
+  | "streetlamp"
+  | "quest-board"
+  | "grass-tuft"
+  | "fishing-dock"
+  | "district-tier0"
+  | "district-tier1"
+  | "district-tier1-b"
+  | "district-tier1-c"
+  | "district-tier2"
+  | "district-tier2-b"
+  | "district-tier2-c"
+  | "district-tier3"
+  | "district-tier3-b"
+  | "district-tier3-c"
+  | "district-tier4"
+  | "district-tier4-b"
+  | "district-tier4-c"
+  | "district-tier5"
+  | "district-tier5-b"
+  | "district-tier5-c"
+  | "village-gate-wood"
+  | "village-gate-stone"
+  | "village-signpost"
+  | "river-rock"
+  | "reeds"
+  | "lilypad"
+  | "flowerbed"
+  | "butterfly"
+  | "koi-fish"
+  | "lantern-arch"
+  | "trophy-statue"
+  | "parade-bell"
+  | "mailbox"
+  | "starlight-pond-rim"
+  | "campfire";
+
+export interface WorldModelInstance {
+  readonly root: Group;
+  readonly anchors: Readonly<Record<string, Vector3>>;
+  readonly bladePivot: Object3D | null;
+  readonly mixer: AnimationMixer | null;
+}
+
+export interface InstancedSlotTransform {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly rotationY?: number | undefined;
+  readonly scale?: number | undefined;
+  readonly scaleX?: number | undefined;
+  readonly scaleY?: number | undefined;
+  readonly scaleZ?: number | undefined;
+  /** `RoofTint` 서브메시에 per-instance `setColorAt` 틴팅을 적용할 색상(선택). */
+  readonly roofTintHex?: number | undefined;
+  /** 레이캐스트 식별용 인스턴스 메타데이터(`districtId`/`theaterId` 등, 선택). */
+  readonly userData?: Record<string, unknown> | undefined;
+}
+
+export interface MountSlotOptions {
+  readonly slot: WorldModelSlot;
+  readonly container: Group;
+  readonly mountFallback: (parent: Group) => void;
+  readonly targetHeight?: number | undefined;
+  readonly scale?: number | undefined;
+  /** `RoofTint` 머티리얼에 적용할 사령관 톤 색상(선택). */
+  readonly roofTintHex?: number | undefined;
+  readonly castShadow?: boolean | undefined;
+  readonly receiveShadow?: boolean | undefined;
+  readonly onMounted?: ((instance: WorldModelInstance) => void) | undefined;
+}
+
+export interface MountInstancedSlotOptions {
+  readonly slot: WorldModelSlot;
+  readonly container: Group;
+  readonly transforms: readonly InstancedSlotTransform[];
+  readonly mountFallback?: ((parent: Group) => void) | undefined;
+  readonly targetHeight?: number | undefined;
+  readonly scale?: number | undefined;
+  /** `true`면 원점 정규화(`-boundsCenterX, -boundsMinY, -boundsCenterZ`)를 생략해 모델 원점을 그대로 유지한다. */
+  readonly preserveOrigin?: boolean | undefined;
+  /** 전체 인스턴스 공통 `RoofTint` 색상(개별 `transform.roofTintHex`가 우선). */
+  readonly colorTintHex?: number | undefined;
+  readonly castShadow?: boolean | undefined;
+  readonly receiveShadow?: boolean | undefined;
+  readonly onMounted?: ((meshes: readonly InstancedMesh[]) => void) | undefined;
+}
+
+export interface LoadSlotGeometryOptions {
+  readonly targetHeight?: number | undefined;
+  readonly scale?: number | undefined;
+}
+
+export interface WorldAssetRegistry {
+  hasCustomModel(slot: WorldModelSlot): boolean;
+  /**
+   * 단일 슬롯에 커스텀 `.glb`가 존재하면 `container` 내부를 자동으로 교체한다.
+   * 로드 전에는 `mountFallback()`이 즉시 표시되므로 빈 화면이 생기지 않는다.
+   */
+  mountSlot(options: MountSlotOptions): void;
+  /**
+   * 다수 인스턴스(나무·관목·사령관 구역 건물 등)를 GLB 서브메시별 `InstancedMesh`로 배칭해
+   * 수십~수백 개 배치에도 Draw Call을 극소화한다.
+   */
+  mountInstancedSlot(options: MountInstancedSlotOptions): void;
+  /**
+   * `grass-tuft.glb` 등 단일/다중 서브메시 GLB에서 정규화된 `BufferGeometry`(`aBladeH` 포함)를
+   * 추출해 기존 바람 셰이더 `InstancedMesh`에 바로 꽂을 수 있게 반환한다.
+   */
+  loadSlotGeometry(slot: WorldModelSlot, options?: LoadSlotGeometryOptions): Promise<BufferGeometry | null>;
+  /** `loadSlotGeometry` 별칭. */
+  loadFirstMeshGeometry(slot: WorldModelSlot, options?: LoadSlotGeometryOptions): Promise<BufferGeometry | null>;
+  /** 로드된 모든 GLB의 `WindowGlow` 머티리얼 야간 발광 강도를 동기화한다. */
+  setNightFactor(nightFactor: number): void;
+  update(dt: number): void;
+  clearActiveMixers(): void;
+  dispose(): void;
+}
+
+const DISCOVERED_URLS = import.meta.glob<string>("../assets/models/*.glb", {
+  eager: true,
+  query: "?url",
+  import: "default",
+});
+
+const SLOT_URL_MAP = new Map<WorldModelSlot, string>();
+for (const [filepath, url] of Object.entries(DISCOVERED_URLS)) {
+  const filename = filepath.split("/").pop() ?? "";
+  const stem = filename.replace(/\.glb$/iu, "") as WorldModelSlot;
+  if (stem && typeof url === "string") {
+    SLOT_URL_MAP.set(stem, url);
+  }
+}
+
+interface TemplateSubMesh {
+  readonly geometry: BufferGeometry;
+  readonly material: Material;
+  /** 바닥 min.y=0, 수평 중심 (0,0) 정규화 전 템플릿 루트 기준 로컬 행렬. */
+  readonly localMatrix: Matrix4;
+  readonly isRoofTint: boolean;
+}
+
+interface LoadedTemplate {
+  readonly scene: Object3D;
+  readonly animations: readonly AnimationClip[];
+  readonly boundsMinY: number;
+  readonly boundsCenterX: number;
+  readonly boundsCenterZ: number;
+  readonly boundsHeight: number;
+  readonly subMeshes: readonly TemplateSubMesh[];
+}
+
+function isRoofTintMaterial(mat: Material | null | undefined): mat is MeshStandardMaterial {
+  return Boolean(mat instanceof MeshStandardMaterial && mat.name.toLowerCase().includes("rooftint"));
+}
+
+function isRoofSurfaceMaterial(mat: Material | null | undefined): mat is MeshStandardMaterial {
+  if (!(mat instanceof MeshStandardMaterial)) return false;
+  const lower = mat.name.toLowerCase();
+  return lower.includes("roof");
+}
+
+function isWindowGlowMaterial(mat: Material | null | undefined): mat is MeshStandardMaterial {
+  if (!(mat instanceof MeshStandardMaterial)) return false;
+  const lower = mat.name.toLowerCase();
+  return lower.includes("windowglow") || lower.includes("lanternglass");
+}
+
+function isBladePivotName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === "bladepivot" || lower === "blade_pivot" || lower === "windmill_blades" || lower === "blades";
+}
+
+function disposeFullTemplate(obj: Object3D): void {
+  const geos = new Set<BufferGeometry>();
+  const mats = new Set<Material>();
+  const textures = new Set<Texture>();
+  obj.traverse((child) => {
+    if (child instanceof Mesh) {
+      if (child.geometry) geos.add(child.geometry);
+      const list = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of list) {
+        if (!m) continue;
+        mats.add(m);
+        for (const value of Object.values(m)) {
+          if (value instanceof Texture) textures.add(value);
+        }
+      }
+    }
+  });
+  for (const t of textures) t.dispose();
+  for (const g of geos) g.dispose();
+  for (const m of mats) m.dispose();
+}
+
+function applyWindowGlowState(mat: MeshStandardMaterial, nightFactor: number): void {
+  const duskLift = Math.max(0, Math.min(1, (nightFactor - 0.08) / 0.78));
+  const smoothGlow = duskLift * duskLift * (3 - 2 * duskLift);
+  mat.emissive.setHex(0xffbe3b);
+  mat.emissiveIntensity = 0.12 + smoothGlow * 2.05;
+}
+
+const GLB_WORLD_NOISE_GLSL = /* glsl */ `
+varying vec3 vWorldPosDetail;
+varying vec3 vWorldNormDetail;
+float twHash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+float twValueNoise3D(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  float n000 = twHash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = twHash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = twHash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = twHash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = twHash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = twHash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = twHash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = twHash31(i + vec3(1.0, 1.0, 1.0));
+  float nx00 = mix(n000, n100, f.x);
+  float nx10 = mix(n010, n110, f.x);
+  float nx01 = mix(n001, n101, f.x);
+  float nx11 = mix(n011, n111, f.x);
+  float nxy0 = mix(nx00, nx10, f.y);
+  float nxy1 = mix(nx01, nx11, f.y);
+  return mix(nxy0, nxy1, f.z);
+}
+`;
+
+const GLB_WORLD_VERTEX_INJECT = /* glsl */ `
+#include <begin_vertex>
+{
+  vec4 wpDetail = vec4( transformed, 1.0 );
+  #ifdef USE_INSTANCING
+    wpDetail = instanceMatrix * wpDetail;
+  #endif
+  wpDetail = modelMatrix * wpDetail;
+  vWorldPosDetail = wpDetail.xyz;
+  vec3 wnDetail = objectNormal;
+  #ifdef USE_INSTANCING
+    wnDetail = mat3( instanceMatrix ) * wnDetail;
+  #endif
+  vWorldNormDetail = normalize( mat3( modelMatrix ) * wnDetail );
+}
+`;
+
+/**
+ * GLB 정적 무광(벽체·석재·목재) 머티리얼에 UV 없이 동작하는 월드 좌표 미세 질감·음영을 주입한다.
+ * 드로우콜 추가 없이 단색 플라스틱 느낌을 없애고 동화풍 회반죽·석조 입체감을 살린다.
+ */
+function applyMatteSurfaceShader(mat: MeshStandardMaterial): void {
+  mat.customProgramCacheKey = () => "the-world-glb-matte-surface-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPosDetail;\nvarying vec3 vWorldNormDetail;")
+      .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        {
+          vec3 wn = normalize(vWorldNormDetail);
+          float nCoarse = twValueNoise3D(vWorldPosDetail * 2.5);
+          float nFine = twValueNoise3D(vWorldPosDetail * 9.2);
+          float grain = (nCoarse * 0.65 + nFine * 0.35 - 0.5) * 0.095;
+          float wallMask = 1.0 - abs(wn.y);
+          float course = (sin(vWorldPosDetail.y * 13.5 + nCoarse * 1.4) * 0.5 + 0.5) * 0.024 * wallMask;
+          float hemi = mix(0.91, 1.05, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
+          diffuseColor.rgb *= (1.0 + grain - course) * hemi;
+        }
+        `,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+/**
+ * `RoofTint` 지붕 머티리얼에 경사면·돔 전용 월드 좌표 기와/널판지 겹침 음영을 주입한다.
+ * 드로우콜 0 증가로 모든 Tier 1~5 지붕과 돔에 입체 기와 결을 부여한다.
+ */
+function applyRoofShingleShader(mat: MeshStandardMaterial): void {
+  mat.customProgramCacheKey = () => "the-world-glb-roof-shingle-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPosDetail;\nvarying vec3 vWorldNormDetail;")
+      .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        {
+          vec3 wn = normalize(vWorldNormDetail);
+          float slopeMask = smoothstep(0.08, 0.30, wn.y) * (1.0 - smoothstep(0.95, 0.995, wn.y));
+          vec2 hDir = wn.xz;
+          float hLen = length(hDir);
+          vec2 tangent = hLen > 0.001 ? vec2(-hDir.y, hDir.x) / hLen : vec2(1.0, 0.0);
+          float rowCoord = vWorldPosDetail.y * 4.5;
+          float rowIdx = floor(rowCoord);
+          float rowFrac = fract(rowCoord);
+          float colCoord = dot(vWorldPosDetail.xz, tangent) * 3.1 + mod(rowIdx, 2.0) * 0.5;
+          float colIdx = floor(colCoord);
+          float colFrac = fract(colCoord);
+          float lipShadow = mix(0.84, 1.04, smoothstep(0.0, 0.18, rowFrac));
+          float colSeam = mix(0.92, 1.0, smoothstep(0.0, 0.08, colFrac) * smoothstep(0.0, 0.08, 1.0 - colFrac));
+          float tileVar = (twHash31(vec3(colIdx, rowIdx, floor((vWorldPosDetail.x + vWorldPosDetail.z) * 0.25))) - 0.5) * 0.11;
+          float shingleFactor = mix(1.0, lipShadow * colSeam * (1.0 + tileVar), slopeMask);
+          float roofHemi = mix(0.91, 1.06, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
+          diffuseColor.rgb *= shingleFactor * roofHemi;
+        }
+        `,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+function extractMergedSlotGeometry(template: LoadedTemplate, options?: LoadSlotGeometryOptions): BufferGeometry | null {
+  if (template.subMeshes.length === 0) return null;
+
+  const baseScale = options?.scale ?? 1;
+  const normScale =
+    options?.targetHeight !== undefined && template.boundsHeight > 0.001
+      ? (options.targetHeight / template.boundsHeight) * baseScale
+      : baseScale;
+
+  const normMat = new Matrix4().makeScale(normScale, normScale, normScale);
+  const translateMat = new Matrix4().makeTranslation(
+    -template.boundsCenterX,
+    -template.boundsMinY,
+    -template.boundsCenterZ,
+  );
+  normMat.multiply(translateMat);
+
+  const mergedPositions: number[] = [];
+  const mergedNormals: number[] = [];
+  const tmpV = new Vector3();
+  const tmpN = new Vector3();
+  const combinedMat = new Matrix4();
+  const normalMat = new Matrix4();
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (const sub of template.subMeshes) {
+    const srcGeo = sub.geometry;
+    const posAttr = srcGeo.getAttribute("position");
+    if (!posAttr) continue;
+    const normAttr = srcGeo.getAttribute("normal");
+    const index = srcGeo.getIndex();
+
+    combinedMat.multiplyMatrices(normMat, sub.localMatrix);
+    normalMat.copy(combinedMat).invert().transpose();
+
+    const pushVertex = (vi: number) => {
+      tmpV.fromBufferAttribute(posAttr, vi).applyMatrix4(combinedMat);
+      mergedPositions.push(tmpV.x, tmpV.y, tmpV.z);
+      if (tmpV.y < minY) minY = tmpV.y;
+      if (tmpV.y > maxY) maxY = tmpV.y;
+
+      if (normAttr) {
+        tmpN.fromBufferAttribute(normAttr, vi).transformDirection(normalMat).normalize();
+        // 잔디 등 초원 자연물 쉐이딩이 자연스럽도록 부드럽게 상향 보정 가능
+        mergedNormals.push(tmpN.x, tmpN.y, tmpN.z);
+      } else {
+        mergedNormals.push(0, 1, 0);
+      }
+    };
+
+    if (index) {
+      for (let i = 0; i < index.count; i += 1) {
+        pushVertex(index.getX(i));
+      }
+    } else {
+      for (let i = 0; i < posAttr.count; i += 1) {
+        pushVertex(i);
+      }
+    }
+  }
+
+  if (mergedPositions.length === 0) return null;
+
+  const vertCount = mergedPositions.length / 3;
+  const bladeH = new Float32Array(vertCount);
+  const spanY = Math.max(0.001, maxY - minY);
+  for (let i = 0; i < vertCount; i += 1) {
+    const py = mergedPositions[i * 3 + 1]!;
+    bladeH[i] = Math.max(0, Math.min(1, (py - minY) / spanY));
+  }
+
+  const out = new BufferGeometry();
+  out.setAttribute("position", new BufferAttribute(new Float32Array(mergedPositions), 3));
+  out.setAttribute("normal", new BufferAttribute(new Float32Array(mergedNormals), 3));
+  out.setAttribute("aBladeH", new BufferAttribute(bladeH, 1));
+  out.computeBoundingSphere();
+  return markSharedGeometry(out);
+}
+
+const WHITE_COLOR = new Color(0xffffff);
+const TMP_COLOR = new Color();
+const TMP_POS = new Vector3();
+const TMP_SCALE = new Vector3();
+const TMP_EULER = new Euler();
+const TMP_QUAT = new Quaternion();
+const TMP_INST_MAT = new Matrix4();
+const TMP_FINAL_MAT = new Matrix4();
+const TMP_NORM_MAT = new Matrix4();
+const TMP_TRANS_MAT = new Matrix4();
+
+export function createWorldAssetRegistry(): WorldAssetRegistry {
+  const loader = new GLTFLoader();
+  const cache = new Map<WorldModelSlot, Promise<LoadedTemplate | null>>();
+  const loadedTemplates: LoadedTemplate[] = [];
+  const extractedGeometries = new Map<string, Promise<BufferGeometry | null>>();
+  const ownedExtractedGeos: BufferGeometry[] = [];
+  const tintedMaterialCache = new Map<string, MeshStandardMaterial>();
+  const windowGlowMaterials = new Set<MeshStandardMaterial>();
+  const activeMixers = new Set<AnimationMixer>();
+  const mergedGeometries: BufferGeometry[] = [];
+  const mergedMatteMaterial = new MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.82,
+    metalness: 0.02,
+    envMapIntensity: 0.78,
+  });
+  applyMatteSurfaceShader(mergedMatteMaterial);
+  markSharedMaterial(mergedMatteMaterial);
+  const mergedMetallicMaterial = new MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.34,
+    metalness: 0.78,
+    envMapIntensity: 0.90,
+  });
+  markSharedMaterial(mergedMetallicMaterial);
+  const IDENTITY_MAT4 = new Matrix4();
+
+  let lastNightFactor = 0;
+  let disposed = false;
+
+  // 프레임 분산 점진적 GLB 마운트 큐 (초기 진입 시 48종 동시 마운트/셰이더 컴파일 프리징 방지)
+  const PRIORITY_PLAZA_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
+    "guild-hall",
+    "windmill",
+    "well",
+    "campfire",
+    "quest-board",
+    "parade-bell",
+    "mailbox",
+    "starlight-pond-rim",
+    "bridge",
+  ]);
+  interface PendingMountTask {
+    readonly priority: number;
+    readonly run: () => void;
+  }
+  const pendingMountQueue: PendingMountTask[] = [];
+  let mountDrainRafId: number | null = null;
+  const MOUNT_FRAME_BUDGET_MS = 4.5;
+  const MAX_MOUNTS_PER_FRAME = 3;
+
+  function scheduleMountDrain(): void {
+    if (disposed || mountDrainRafId !== null || pendingMountQueue.length === 0) return;
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      while (pendingMountQueue.length > 0) {
+        pendingMountQueue.shift()!.run();
+      }
+      return;
+    }
+    mountDrainRafId = window.requestAnimationFrame(() => {
+      mountDrainRafId = null;
+      if (disposed) {
+        pendingMountQueue.length = 0;
+        return;
+      }
+      pendingMountQueue.sort((a, b) => a.priority - b.priority);
+      const start = performance.now();
+      let executed = 0;
+      while (pendingMountQueue.length > 0 && executed < MAX_MOUNTS_PER_FRAME) {
+        const task = pendingMountQueue.shift()!;
+        task.run();
+        executed += 1;
+        if (performance.now() - start >= MOUNT_FRAME_BUDGET_MS) break;
+      }
+      if (pendingMountQueue.length > 0) {
+        scheduleMountDrain();
+      }
+    });
+  }
+
+  function enqueueProgressiveMount(slot: WorldModelSlot, run: () => void): void {
+    if (disposed) return;
+    pendingMountQueue.push({
+      priority: PRIORITY_PLAZA_SLOTS.has(slot) ? 0 : 1,
+      run,
+    });
+    scheduleMountDrain();
+  }
+
+  function classifyMergeBucket(mat: Material, isRoofTint: boolean): "matte" | "metallic" | null {
+    if (isRoofTint || isRoofSurfaceMaterial(mat) || isWindowGlowMaterial(mat)) return null;
+    if (!(mat instanceof MeshStandardMaterial)) return null;
+    if (
+      mat.transparent
+      || mat.alphaTest > 0
+      || mat.polygonOffset
+      || mat.map
+      || mat.normalMap
+      || mat.roughnessMap
+      || mat.metalnessMap
+      || mat.emissiveMap
+      || mat.alphaMap
+      || mat.aoMap
+    ) {
+      return null;
+    }
+    if (mat.emissiveIntensity > 0.01 && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.01) {
+      return null;
+    }
+    if (mat.metalness >= 0.35) return "metallic";
+    // 반짝이는 유리/수면 재질(roughness < 0.35)은 별도 유지해 온실 유리 반사감을 보존한다.
+    if (mat.roughness < 0.35) return null;
+    return "matte";
+  }
+
+  function mergeVertexColorBucket(
+    entries: readonly TemplateSubMesh[],
+    targetMaterial: MeshStandardMaterial,
+  ): TemplateSubMesh {
+    let totalVerts = 0;
+    let totalIndices = 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      const geo = entries[i]!.geometry;
+      const pos = geo.getAttribute("position");
+      if (!pos || pos.count === 0) continue;
+      totalVerts += pos.count;
+      totalIndices += geo.index ? geo.index.count : pos.count;
+    }
+
+    const positions = new Float32Array(totalVerts * 3);
+    const normals = new Float32Array(totalVerts * 3);
+    const colors = new Float32Array(totalVerts * 3);
+    const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+
+    const vPos = new Vector3();
+    const vNorm = new Vector3();
+    const normMat = new Matrix3();
+    let vOffset = 0;
+    let iOffset = 0;
+
+    for (let ei = 0; ei < entries.length; ei += 1) {
+      const entry = entries[ei]!;
+      const geo = entry.geometry;
+      const posAttr = geo.getAttribute("position");
+      if (!posAttr || posAttr.count === 0) continue;
+      let normAttr = geo.getAttribute("normal");
+      if (!normAttr) {
+        geo.computeVertexNormals();
+        normAttr = geo.getAttribute("normal");
+      }
+      const colAttr = geo.getAttribute("color");
+      const mat = entry.material as MeshStandardMaterial;
+      const mr = mat.color.r;
+      const mg = mat.color.g;
+      const mb = mat.color.b;
+      const lm = entry.localMatrix;
+      normMat.getNormalMatrix(lm);
+      const flipWinding = lm.determinant() < 0;
+
+      for (let vi = 0; vi < posAttr.count; vi += 1) {
+        vPos.fromBufferAttribute(posAttr, vi).applyMatrix4(lm);
+        const dst = (vOffset + vi) * 3;
+        positions[dst] = vPos.x;
+        positions[dst + 1] = vPos.y;
+        positions[dst + 2] = vPos.z;
+
+        if (normAttr) {
+          vNorm.fromBufferAttribute(normAttr, vi).applyMatrix3(normMat).normalize();
+        } else {
+          vNorm.set(0, 1, 0);
+        }
+        normals[dst] = vNorm.x;
+        normals[dst + 1] = vNorm.y;
+        normals[dst + 2] = vNorm.z;
+
+        if (colAttr) {
+          colors[dst] = colAttr.getX(vi) * mr;
+          colors[dst + 1] = colAttr.getY(vi) * mg;
+          colors[dst + 2] = colAttr.getZ(vi) * mb;
+        } else {
+          colors[dst] = mr;
+          colors[dst + 1] = mg;
+          colors[dst + 2] = mb;
+        }
+      }
+
+      const idxAttr = geo.index;
+      if (idxAttr) {
+        for (let ii = 0; ii < idxAttr.count; ii += 3) {
+          const a = idxAttr.getX(ii) + vOffset;
+          const b = idxAttr.getX(ii + 1) + vOffset;
+          const c = idxAttr.getX(ii + 2) + vOffset;
+          indices[iOffset] = a;
+          indices[iOffset + 1] = flipWinding ? c : b;
+          indices[iOffset + 2] = flipWinding ? b : c;
+          iOffset += 3;
+        }
+      } else {
+        for (let ii = 0; ii < posAttr.count; ii += 3) {
+          const a = ii + vOffset;
+          const b = ii + 1 + vOffset;
+          const c = ii + 2 + vOffset;
+          indices[iOffset] = a;
+          indices[iOffset + 1] = flipWinding ? c : b;
+          indices[iOffset + 2] = flipWinding ? b : c;
+          iOffset += 3;
+        }
+      }
+      vOffset += posAttr.count;
+    }
+
+    const merged = new BufferGeometry();
+    merged.setAttribute("position", new BufferAttribute(positions, 3));
+    merged.setAttribute("normal", new BufferAttribute(normals, 3));
+    merged.setAttribute("color", new BufferAttribute(colors, 3));
+    merged.setIndex(new BufferAttribute(indices, 1));
+    merged.computeBoundingBox();
+    merged.computeBoundingSphere();
+    markSharedGeometry(merged);
+    mergedGeometries.push(merged);
+
+    return {
+      geometry: merged,
+      material: targetMaterial,
+      localMatrix: IDENTITY_MAT4,
+      isRoofTint: false,
+    };
+  }
+
+  function compactStaticSubMeshes(raw: readonly TemplateSubMesh[]): TemplateSubMesh[] {
+    const matte: TemplateSubMesh[] = [];
+    const metallic: TemplateSubMesh[] = [];
+    const passthrough: TemplateSubMesh[] = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const item = raw[i]!;
+      const bucket = classifyMergeBucket(item.material, item.isRoofTint);
+      if (bucket === "matte") matte.push(item);
+      else if (bucket === "metallic") metallic.push(item);
+      else passthrough.push(item);
+    }
+    const result: TemplateSubMesh[] = [];
+    if (matte.length >= 2) result.push(mergeVertexColorBucket(matte, mergedMatteMaterial));
+    else result.push(...matte);
+    if (metallic.length >= 2) result.push(mergeVertexColorBucket(metallic, mergedMetallicMaterial));
+    else result.push(...metallic);
+    result.push(...passthrough);
+    return result;
+  }
+
+  function getTintedRoofMaterial(baseMat: MeshStandardMaterial, hex: number): MeshStandardMaterial {
+    const key = `${baseMat.uuid}:${hex}`;
+    let cached = tintedMaterialCache.get(key);
+    if (!cached) {
+      cached = baseMat.clone();
+      cached.color.setHex(hex);
+      cached.envMapIntensity = Math.max(cached.envMapIntensity, 0.75);
+      applyRoofShingleShader(cached);
+      markSharedMaterial(cached);
+      tintedMaterialCache.set(key, cached);
+    }
+    return cached;
+  }
+
+  function applySlotGeometryPolish(slot: WorldModelSlot, root: Object3D): void {
+    if (slot !== "district-tier1") return;
+    // Tier 1 캠프 텐트 주변 모닥불·통나무 벤치 파고듦 보정 + 텐트 바닥판 경계 완화
+    const campfireNodes = new Set(["EmberCore", "Part_BarkDark", "Part_StoneDark", "Part_StoneMid"]);
+    root.traverse((child) => {
+      if (campfireNodes.has(child.name)) {
+        child.position.x += 0.38;
+        child.position.z += 0.26;
+      } else if (child.name === "LogBench") {
+        child.position.x += 0.18;
+        child.position.y -= 0.015;
+        child.position.z += 0.44;
+      } else if (child.name === "CampPad") {
+        child.scale.y *= 0.45;
+        child.position.y -= 0.022;
+        if (child instanceof Mesh && child.material instanceof MeshStandardMaterial) {
+          child.material.roughness = 0.96;
+          child.material.color.setHex(0xc7c2b8);
+          child.material.polygonOffset = true;
+          child.material.polygonOffsetFactor = 1;
+          child.material.polygonOffsetUnits = 1;
+        }
+      }
+    });
+  }
+
+  function registerTemplateResources(
+    slot: WorldModelSlot,
+    root: Object3D,
+    hasAnimations: boolean,
+  ): LoadedTemplate {
+    // 정규화 바운드는 원본 텐트/바닥판 기준을 유지해 소품 보정 후에도 스케일·중심이 흔들리지 않게 한다.
+    root.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(root);
+    const size = new Vector3();
+    const center = new Vector3();
+    if (!box.isEmpty()) {
+      box.getSize(size);
+      box.getCenter(center);
+    }
+
+    applySlotGeometryPolish(slot, root);
+    root.updateMatrixWorld(true);
+
+    const rawEntries: { readonly mesh: Mesh; readonly sub: TemplateSubMesh }[] = [];
+    const foundPivot: { node: Object3D | null } = { node: null };
+    const preservedAnchors: { name: string; pos: Vector3 }[] = [];
+
+    root.traverse((child) => {
+      const lower = child.name.toLowerCase();
+      if (lower.endsWith("_anchor") || lower === "smoke_anchor" || lower === "lamp_anchor") {
+        const pos = new Vector3();
+        child.getWorldPosition(pos);
+        preservedAnchors.push({ name: child.name, pos });
+      }
+      if (!foundPivot.node && isBladePivotName(child.name)) {
+        foundPivot.node = child;
+      }
+      if (!(child instanceof Mesh)) return;
+      if (child.geometry) {
+        markSharedGeometry(child.geometry);
+      }
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        markSharedMaterial(mat);
+        if (mat instanceof MeshStandardMaterial) {
+          mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
+          if (isWindowGlowMaterial(mat)) {
+            windowGlowMaterials.add(mat);
+            applyWindowGlowState(mat, lastNightFactor);
+          } else if (isRoofSurfaceMaterial(mat)) {
+            applyRoofShingleShader(mat);
+          }
+        }
+      }
+      // 단일 머티리얼 서브메시(또는 첫 머티리얼)를 인스탠싱 목록에 등록
+      const primaryMat = Array.isArray(child.material) ? child.material[0] : child.material;
+      if (child.geometry && primaryMat) {
+        rawEntries.push({
+          mesh: child,
+          sub: {
+            geometry: child.geometry,
+            material: primaryMat,
+            localMatrix: child.matrixWorld.clone(),
+            isRoofTint: isRoofTintMaterial(primaryMat),
+          },
+        });
+      }
+    });
+
+    const rawSubMeshes: TemplateSubMesh[] = rawEntries.map((e) => e.sub);
+
+    function isDescendantOf(node: Object3D, ancestor: Object3D): boolean {
+      let cur: Object3D | null = node;
+      while (cur) {
+        if (cur === ancestor) return true;
+        cur = cur.parent;
+      }
+      return false;
+    }
+
+    let templateScene: Object3D = root;
+    let subMeshes: readonly TemplateSubMesh[] = rawSubMeshes;
+
+    if (!hasAnimations && rawEntries.length >= 2) {
+      const pivotNode = foundPivot.node;
+      if (pivotNode) {
+        // 풍차 등 `BladePivot` 보유 GLB: 정적 본체와 회전 날개 서브트리를 각각 버텍스 컬러 병합해
+        // 실시간 날개 회전을 100% 보존하면서 드로우콜을 ~70% 절감한다.
+        const pivotWorldInv = pivotNode.matrixWorld.clone().invert();
+        const staticBodyRaw: TemplateSubMesh[] = [];
+        const bladeRaw: TemplateSubMesh[] = [];
+        for (let i = 0; i < rawEntries.length; i += 1) {
+          const entry = rawEntries[i]!;
+          if (isDescendantOf(entry.mesh, pivotNode)) {
+            bladeRaw.push({
+              ...entry.sub,
+              localMatrix: new Matrix4().multiplyMatrices(pivotWorldInv, entry.sub.localMatrix),
+            });
+          } else {
+            staticBodyRaw.push(entry.sub);
+          }
+        }
+
+        const compactedStatic = staticBodyRaw.length >= 2 ? compactStaticSubMeshes(staticBodyRaw) : staticBodyRaw;
+        const compactedBlades = bladeRaw.length >= 2 ? compactStaticSubMeshes(bladeRaw) : bladeRaw;
+
+        if (compactedStatic.length + compactedBlades.length < rawEntries.length) {
+          const compactRoot = new Group();
+          compactRoot.name = `${slot}_compact`;
+          for (let i = 0; i < compactedStatic.length; i += 1) {
+            const sub = compactedStatic[i]!;
+            const mesh = new Mesh(sub.geometry, sub.material);
+            if (sub.localMatrix !== IDENTITY_MAT4) {
+              mesh.applyMatrix4(sub.localMatrix);
+            }
+            compactRoot.add(mesh);
+          }
+
+          const pivotGroup = new Group();
+          pivotGroup.name = pivotNode.name;
+          pivotGroup.applyMatrix4(pivotNode.matrixWorld);
+          for (let i = 0; i < compactedBlades.length; i += 1) {
+            const sub = compactedBlades[i]!;
+            const mesh = new Mesh(sub.geometry, sub.material);
+            if (sub.localMatrix !== IDENTITY_MAT4) {
+              mesh.applyMatrix4(sub.localMatrix);
+            }
+            pivotGroup.add(mesh);
+          }
+          compactRoot.add(pivotGroup);
+
+          for (let i = 0; i < preservedAnchors.length; i += 1) {
+            const a = preservedAnchors[i]!;
+            const anchorNode = new Object3D();
+            anchorNode.name = a.name;
+            anchorNode.position.copy(a.pos);
+            compactRoot.add(anchorNode);
+          }
+
+          const usedGeos = new Set<BufferGeometry>();
+          const usedMats = new Set<Material>();
+          for (const s of compactedStatic) {
+            usedGeos.add(s.geometry);
+            usedMats.add(s.material);
+          }
+          for (const s of compactedBlades) {
+            usedGeos.add(s.geometry);
+            usedMats.add(s.material);
+          }
+          for (let i = 0; i < rawSubMeshes.length; i += 1) {
+            const raw = rawSubMeshes[i]!;
+            if (!usedGeos.has(raw.geometry)) raw.geometry.dispose();
+            if (!usedMats.has(raw.material)) raw.material.dispose();
+          }
+
+          templateScene = compactRoot;
+          subMeshes = [
+            ...compactedStatic,
+            ...compactedBlades.map((sub) => ({
+              ...sub,
+              localMatrix: new Matrix4().multiplyMatrices(pivotNode.matrixWorld, sub.localMatrix),
+            })),
+          ];
+        }
+      } else {
+        // 정적 GLB는 버텍스 컬러 버킷 병합으로 드로우콜을 ~75% 절감한다.
+        const compacted = compactStaticSubMeshes(rawSubMeshes);
+        subMeshes = compacted;
+        if (compacted.length < rawSubMeshes.length) {
+          const compactRoot = new Group();
+          compactRoot.name = `${slot}_compact`;
+          for (let i = 0; i < compacted.length; i += 1) {
+            const sub = compacted[i]!;
+            const mesh = new Mesh(sub.geometry, sub.material);
+            if (sub.localMatrix !== IDENTITY_MAT4) {
+              mesh.applyMatrix4(sub.localMatrix);
+            }
+            compactRoot.add(mesh);
+          }
+          for (let i = 0; i < preservedAnchors.length; i += 1) {
+            const a = preservedAnchors[i]!;
+            const anchorNode = new Object3D();
+            anchorNode.name = a.name;
+            anchorNode.position.copy(a.pos);
+            compactRoot.add(anchorNode);
+          }
+          // 병합된 원본 지오메트리·머티리얼은 더 이상 필요 없으므로 즉시 해제해 GPU 메모리를 절감한다.
+          const usedGeos = new Set(compacted.map((s) => s.geometry));
+          const usedMats = new Set(compacted.map((s) => s.material));
+          for (let i = 0; i < rawSubMeshes.length; i += 1) {
+            const raw = rawSubMeshes[i]!;
+            if (!usedGeos.has(raw.geometry)) {
+              raw.geometry.dispose();
+            }
+            if (!usedMats.has(raw.material)) {
+              raw.material.dispose();
+            }
+          }
+          templateScene = compactRoot;
+        }
+      }
+    }
+
+    return {
+      scene: templateScene,
+      animations: [],
+      boundsMinY: box.isEmpty() ? 0 : box.min.y,
+      boundsCenterX: box.isEmpty() ? 0 : center.x,
+      boundsCenterZ: box.isEmpty() ? 0 : center.z,
+      boundsHeight: size.y,
+      subMeshes,
+    };
+  }
+
+  function loadTemplate(slot: WorldModelSlot): Promise<LoadedTemplate | null> {
+    const existing = cache.get(slot);
+    if (existing) return existing;
+    const url = SLOT_URL_MAP.get(slot);
+    if (!url) return Promise.resolve(null);
+
+    const promise = loader
+      .loadAsync(url)
+      .then((gltf) => {
+        if (disposed) {
+          disposeFullTemplate(gltf.scene);
+          return null;
+        }
+        const anims = gltf.animations ?? [];
+        const registered = registerTemplateResources(slot, gltf.scene, anims.length > 0);
+        const entry: LoadedTemplate = {
+          ...registered,
+          animations: anims,
+        };
+        loadedTemplates.push(entry);
+        return entry;
+      })
+      .catch((error: unknown) => {
+        console.warn(`[the-world] Failed to load custom GLB for slot "${slot}":`, error);
+        return null;
+      });
+
+    cache.set(slot, promise);
+    return promise;
+  }
+
+  function prepareClonedInstance(
+    template: LoadedTemplate,
+    opts: {
+      readonly targetHeight?: number | undefined;
+      readonly scale: number;
+      readonly roofTintHex?: number | undefined;
+      readonly castShadow: boolean;
+      readonly receiveShadow: boolean;
+    },
+  ): WorldModelInstance {
+    const cloned = cloneSkeleton(template.scene);
+    const root = new Group();
+    root.add(cloned);
+
+    let normScale = opts.scale;
+    if (opts.targetHeight !== undefined && template.boundsHeight > 0.001) {
+      normScale = (opts.targetHeight / template.boundsHeight) * opts.scale;
+    }
+    cloned.scale.multiplyScalar(normScale);
+    cloned.position.set(
+      -template.boundsCenterX * normScale,
+      -template.boundsMinY * normScale,
+      -template.boundsCenterZ * normScale,
+    );
+
+    root.updateMatrixWorld(true);
+
+    const anchors: Record<string, Vector3> = {};
+    let bladePivot: Object3D | null = null;
+
+    cloned.traverse((child) => {
+      if (child instanceof Mesh) {
+        child.castShadow = opts.castShadow;
+        child.receiveShadow = opts.receiveShadow;
+        if (opts.roofTintHex !== undefined) {
+          if (Array.isArray(child.material)) {
+            child.material = child.material.map((m) =>
+              isRoofTintMaterial(m) ? getTintedRoofMaterial(m, opts.roofTintHex!) : m,
+            );
+          } else if (isRoofTintMaterial(child.material)) {
+            child.material = getTintedRoofMaterial(child.material, opts.roofTintHex);
+          }
+        }
+      }
+      const lower = child.name.toLowerCase();
+      if (lower.endsWith("_anchor") || lower === "smoke_anchor" || lower === "lamp_anchor") {
+        const world = new Vector3();
+        child.getWorldPosition(world);
+        anchors[lower] = world;
+      }
+      if (!bladePivot && isBladePivotName(child.name)) {
+        bladePivot = child;
+      }
+    });
+
+    let mixer: AnimationMixer | null = null;
+    if (template.animations.length > 0) {
+      mixer = new AnimationMixer(cloned);
+      for (const clip of template.animations) {
+        mixer.clipAction(clip).play();
+      }
+    }
+
+    return { root, anchors, bladePivot, mixer };
+  }
+
+  function buildInstancedMeshes(
+    template: LoadedTemplate,
+    opts: MountInstancedSlotOptions,
+  ): InstancedMesh[] {
+    const count = opts.transforms.length;
+    if (count === 0 || template.subMeshes.length === 0) return [];
+
+    const baseScale = opts.scale ?? 1;
+    const normScale =
+      opts.targetHeight !== undefined && template.boundsHeight > 0.001
+        ? (opts.targetHeight / template.boundsHeight) * baseScale
+        : baseScale;
+    const castShadow = opts.castShadow ?? true;
+    const receiveShadow = opts.receiveShadow ?? true;
+
+    TMP_NORM_MAT.makeScale(normScale, normScale, normScale);
+    if (!opts.preserveOrigin) {
+      TMP_TRANS_MAT.makeTranslation(-template.boundsCenterX, -template.boundsMinY, -template.boundsCenterZ);
+      TMP_NORM_MAT.multiply(TMP_TRANS_MAT);
+    }
+
+    const hasPerInstanceTint = opts.transforms.some((t) => t.roofTintHex !== undefined);
+    const hasInstanceMeta = opts.transforms.some((t) => t.userData !== undefined);
+    const instanceMeta = hasInstanceMeta ? opts.transforms.map((t) => t.userData ?? null) : null;
+    const meshes: InstancedMesh[] = [];
+
+    for (const sub of template.subMeshes) {
+      // 모든 인스턴스가 동일 틴트색만 쓰면 캐시된 틴트 머티리얼로, 인스턴스별 색이 다르면 base 화이트 + setColorAt 사용
+      let mat: Material = sub.material;
+      let useInstanceColor = false;
+      if (sub.isRoofTint && sub.material instanceof MeshStandardMaterial) {
+        if (hasPerInstanceTint) {
+          // instanceColor와 곱해지도록 중립 화이트 베이스(0xffffff)를 캐시해 사용한다.
+          mat = getTintedRoofMaterial(sub.material, 0xffffff);
+          useInstanceColor = true;
+        } else if (opts.colorTintHex !== undefined) {
+          mat = getTintedRoofMaterial(sub.material, opts.colorTintHex);
+        }
+      }
+
+      const inst = new InstancedMesh(sub.geometry, mat, count);
+      inst.castShadow = castShadow;
+      inst.receiveShadow = receiveShadow;
+      inst.userData["slot"] = opts.slot;
+      if (instanceMeta) {
+        inst.userData["instanceMeta"] = instanceMeta;
+      }
+
+      const subNormMat = new Matrix4().multiplyMatrices(TMP_NORM_MAT, sub.localMatrix);
+
+      for (let i = 0; i < count; i += 1) {
+        const tf = opts.transforms[i]!;
+        const s = tf.scale ?? 1;
+        TMP_POS.set(tf.x, tf.y, tf.z);
+        TMP_EULER.set(0, tf.rotationY ?? 0, 0);
+        TMP_QUAT.setFromEuler(TMP_EULER);
+        TMP_SCALE.set((tf.scaleX ?? 1) * s, (tf.scaleY ?? 1) * s, (tf.scaleZ ?? 1) * s);
+        TMP_INST_MAT.compose(TMP_POS, TMP_QUAT, TMP_SCALE);
+        TMP_FINAL_MAT.multiplyMatrices(TMP_INST_MAT, subNormMat);
+        inst.setMatrixAt(i, TMP_FINAL_MAT);
+
+        if (useInstanceColor) {
+          const hex = tf.roofTintHex ?? opts.colorTintHex;
+          if (hex !== undefined) {
+            TMP_COLOR.setHex(hex);
+            inst.setColorAt(i, TMP_COLOR);
+          } else {
+            inst.setColorAt(i, WHITE_COLOR);
+          }
+        }
+      }
+
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      meshes.push(inst);
+    }
+
+    return meshes;
+  }
+
+  function loadSlotGeometry(
+    slot: WorldModelSlot,
+    options?: LoadSlotGeometryOptions,
+  ): Promise<BufferGeometry | null> {
+    if (!SLOT_URL_MAP.has(slot)) return Promise.resolve(null);
+    const key = `${slot}:${options?.targetHeight ?? ""}:${options?.scale ?? 1}`;
+    const existing = extractedGeometries.get(key);
+    if (existing) return existing;
+
+    const promise = loadTemplate(slot).then((template) => {
+      if (disposed || !template) return null;
+      const geo = extractMergedSlotGeometry(template, options);
+      if (geo) ownedExtractedGeos.push(geo);
+      return geo;
+    });
+    extractedGeometries.set(key, promise);
+    return promise;
+  }
+
+  return {
+    hasCustomModel(slot) {
+      return SLOT_URL_MAP.has(slot);
+    },
+    mountSlot({
+      slot,
+      container,
+      mountFallback,
+      targetHeight,
+      scale = 1,
+      roofTintHex,
+      castShadow = true,
+      receiveShadow = true,
+      onMounted,
+    }) {
+      const fallbackGroup = new Group();
+      mountFallback(fallbackGroup);
+      container.add(fallbackGroup);
+
+      if (!SLOT_URL_MAP.has(slot)) return;
+
+      void loadTemplate(slot).then((template) => {
+        if (disposed || !template || !container.parent) return;
+        enqueueProgressiveMount(slot, () => {
+          if (disposed || !container.parent) return;
+          container.remove(fallbackGroup);
+          disposeNonSharedTree(fallbackGroup);
+          const instance = prepareClonedInstance(template, {
+            targetHeight,
+            scale,
+            roofTintHex,
+            castShadow,
+            receiveShadow,
+          });
+          container.add(instance.root);
+          if (instance.mixer) activeMixers.add(instance.mixer);
+          onMounted?.(instance);
+        });
+      });
+    },
+    mountInstancedSlot(opts) {
+      if (opts.transforms.length === 0) return;
+
+      let fallbackGroup: Group | null = null;
+      if (opts.mountFallback) {
+        fallbackGroup = new Group();
+        opts.mountFallback(fallbackGroup);
+        opts.container.add(fallbackGroup);
+      }
+
+      if (!SLOT_URL_MAP.has(opts.slot)) return;
+
+      void loadTemplate(opts.slot).then((template) => {
+        if (disposed || !template || !opts.container.parent) return;
+        enqueueProgressiveMount(opts.slot, () => {
+          if (disposed || !opts.container.parent) return;
+          if (fallbackGroup) {
+            opts.container.remove(fallbackGroup);
+            disposeNonSharedTree(fallbackGroup);
+            fallbackGroup = null;
+          }
+          const meshes = buildInstancedMeshes(template, opts);
+          for (const m of meshes) {
+            opts.container.add(m);
+          }
+          opts.onMounted?.(meshes);
+        });
+      });
+    },
+    loadSlotGeometry,
+    loadFirstMeshGeometry: loadSlotGeometry,
+    setNightFactor(nightFactor) {
+      if (Math.abs(nightFactor - lastNightFactor) < 0.004) return;
+      lastNightFactor = nightFactor;
+      for (const mat of windowGlowMaterials) {
+        applyWindowGlowState(mat, nightFactor);
+      }
+    },
+    update(dt) {
+      for (const mixer of activeMixers) {
+        mixer.update(dt);
+      }
+    },
+    clearActiveMixers() {
+      for (const mixer of activeMixers) {
+        mixer.stopAllAction();
+      }
+      activeMixers.clear();
+    },
+    dispose() {
+      disposed = true;
+      pendingMountQueue.length = 0;
+      if (mountDrainRafId !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(mountDrainRafId);
+        mountDrainRafId = null;
+      }
+      for (const mixer of activeMixers) {
+        mixer.stopAllAction();
+      }
+      activeMixers.clear();
+      windowGlowMaterials.clear();
+      for (const mat of tintedMaterialCache.values()) {
+        mat.dispose();
+      }
+      tintedMaterialCache.clear();
+      for (const geo of mergedGeometries) {
+        geo.dispose();
+      }
+      mergedGeometries.length = 0;
+      mergedMatteMaterial.dispose();
+      mergedMetallicMaterial.dispose();
+      for (const geo of ownedExtractedGeos) {
+        geo.dispose();
+      }
+      ownedExtractedGeos.length = 0;
+      extractedGeometries.clear();
+      for (const tpl of loadedTemplates) {
+        disposeFullTemplate(tpl.scene);
+      }
+      loadedTemplates.length = 0;
+      cache.clear();
+    },
+  };
+}

@@ -14,6 +14,7 @@ const EMPTY_TASKFORCE_SUMMARIES: readonly TaskforceSummary[] = [];
 export { theaterInitials } from "./theater-initials.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 
@@ -61,7 +62,7 @@ import { useClusterIndex } from "../objective-clusters.js";
 import { ensureCommanderExpanded, noteCommanderNavigated, readCommanderKeepExpanded, reselectCommander, useCommanderExpanded } from "./commander-expansion.js";
 import { CommandBoardGlyph } from "../command-board/command-board.js";
 import { useCommandBoardCounts } from "../command-board/command-board-data.js";
-import { closeCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../command-board/command-board-store.js";
+import { closeCommandBoard, openCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../command-board/command-board-store.js";
 import { useCommandBoardEnabled } from "../command-board/command-board-experiment.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { CommodoreHoverDock } from "./commodore-hover-dock.js";
@@ -617,6 +618,10 @@ export function ObjectiveRecordsSideBar({
   // 돌아가는 이동이므로 펼침을 유지한다(접혀 있으면 펼친다). 꺼져 있으면 바뀌지 않는다. 대화 중심 화면이 아니면(모바일)
   // 예전 토글을 둔다.
   const reselectActiveCommodore = (commodoreId: string) => {
+    if (registry.theWorld.isActive()) {
+      registry.theWorld.focusCommodore(commodoreId);
+      return;
+    }
     if (commodoreId !== owningCommodoreId) return;
     const keepExpanded = readCommanderKeepExpanded();
     if (keepExpanded && isCommodoreConversationActive() && !isCommodoreConversationOpen(commodoreId)) {
@@ -631,6 +636,13 @@ export function ObjectiveRecordsSideBar({
   const openTheaterHeaderInbox = (theater: SideBarHead, returnFocus: HTMLElement | null) => {
     setActiveContextMenu(null);
     closeCommandBoard();
+    if (registry.theWorld.isActive()) {
+      setZoneCommodore(theater.id);
+      selectBrowserSpaceForCommodore(theater.id);
+      openCommodoreConversation(theater.id);
+      registry.theWorld.focusCommodore(theater.id);
+      return;
+    }
     reselectActiveCommodore(theater.id);
     setZoneCommodore(theater.id);
     selectBrowserSpaceForCommodore(theater.id);
@@ -714,7 +726,7 @@ export function ObjectiveRecordsSideBar({
         editingAlias={false} clampAlias={clampAlias} onStartAliasEdit={() => {}} onFinishAliasEdit={() => {}}
         showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0} selectedOverride={!commandBoardOpen && taskforce.id === selectedTaskforceId}
         dragging={frame.dragging} dropTarget={frame.dropTarget} dragOffsetY={frame.dragOffsetY}
-        accessory={frame.accessory} onOpenInbox={() => openTaskforce(taskforce.id)} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
+        accessory={frame.accessory} onOpenInbox={() => { if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(taskforce.id); }} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
         avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce.members} judging={taskforce.judging} /></span>} />;
       const theater = standingTheaterFor(row);
       return <TheaterSectionHeader theater={theater} active={!commandBoardOpen && theater.id === owningCommodoreId} selectedOverride={!commandBoardOpen && theater.id === owningCommodoreId}
@@ -798,7 +810,14 @@ export function ObjectiveRecordsSideBar({
             aria-pressed={commandBoardOpen}
             aria-label={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
             title={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
-            onClick={() => toggleCommandBoard()}
+            onClick={() => {
+              if (registry.theWorld.isActive()) {
+                registry.theWorld.close();
+                openCommandBoard();
+                return;
+              }
+              toggleCommandBoard();
+            }}
           >
             <CommandBoardGlyph size={16} />
             {commandBoardCounts.review > 0 || commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-dot" aria-hidden="true" /> : null}
@@ -809,13 +828,28 @@ export function ObjectiveRecordsSideBar({
             className={`side-bar-command-board-row${commandBoardOpen ? " is-active" : ""}`}
             aria-pressed={commandBoardOpen}
             title={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
-            onClick={() => toggleCommandBoard()}
+            onClick={() => {
+              if (registry.theWorld.isActive()) {
+                registry.theWorld.close();
+                openCommandBoard();
+                return;
+              }
+              toggleCommandBoard();
+            }}
           >
             <span className="side-bar-command-board-icon" aria-hidden="true"><CommandBoardGlyph size={14} /></span>
             <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
             {commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-overdue" aria-hidden="true" /> : null}
           </button>
         )) : null}
+        {registry.sidebarTopEntries.map((entry) => {
+          const Render = entry.render;
+          return (
+            <FeatureErrorBoundary key={entry.id} fallback={null}>
+              <Render compact={compact} />
+            </FeatureErrorBoundary>
+          );
+        })}
       </div>
 
       <div className="side-bar-wide">
@@ -856,7 +890,7 @@ export function ObjectiveRecordsSideBar({
                 dropAfter={theaterDropAfter}
                 menuTarget={activeContextMenu?.theaterId === face.id}
                 clampAlias={clampAlias}
-                onOpen={() => openTaskforce(face.id)}
+                onOpen={() => { if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(face.id); }}
                 onMenu={(anchor, returnFocus, atCursor, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, atCursor, focusFirst)}
                 onPointerDragStart={beginTheaterPointerDrag}
               />

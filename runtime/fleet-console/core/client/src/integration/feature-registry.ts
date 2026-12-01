@@ -12,7 +12,7 @@ import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/s
 import type { FloatingWidgetDescriptor } from "../../../../features/workspace/shared/floating.js";
 import type { NotificationKindDescriptor } from "../../../../features/execution/shared/notifications.js";
 import type { ArchiveSectionDescriptor } from "../../../../features/execution/shared/archive-surfaces.js";
-import type { ObjectiveCaptionContribution, TheaterContribution, CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor } from "../../../../features/workspace/shared/surface-contracts.js";
+import type { ObjectiveCaptionContribution, TheaterContribution, CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor } from "../../../../features/workspace/shared/surface-contracts.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import type { ObjectiveKindDescriptor } from "../../../../features/execution/shared/client-contract.js";
 import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
@@ -23,6 +23,15 @@ import type { SettingsSectionDescriptor } from "../../../../features/settings/sh
 import type { TheaterInboxSectionDescriptor } from "../../../../features/workspace/shared/theater-inbox.js";
 import { quotaClient, installQuotaClient } from "../../../../features/quota/client/index.js";
 import { TasksCommanderList } from "../../../../features/workspace/client/commander-tab/commander-tasks-list.js";
+import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
+import { currentAvatarFuzz } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
+import { readCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
+import { createTheWorldClient, type TheWorldClient } from "../../../../features/the-world/client/index.js";
+import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { getState, subscribe } from "./store.js";
+import { getViewedCommodoreId } from "./viewed-theater.js";
+import { getViewModeSnapshot } from "./view-mode-store.js";
 const builtInPlugins = [quotaClient];
 import { expandedPaneSurface } from "../chrome/pane/expanded-pane-surface.js";
 
@@ -44,6 +53,7 @@ export function conversationSurfaceInboxSectionId(surface: ResolvedConversationS
 
 export interface FeatureRegistry {
   readonly objectives: ReturnType<typeof createObjectivesClient>;
+  readonly theWorld: TheWorldClient;
   install(deps: ConsoleClientCapabilities): () => void;
   readonly commodore: CommodoreClientHost;
   readonly providers: readonly ClientFeatureDescriptor[];
@@ -61,6 +71,7 @@ export interface FeatureRegistry {
   readonly conversationSurfaces: readonly ResolvedConversationSurface[];
   readonly floatingWidgets: readonly FloatingWidgetDescriptor[];
   readonly commandBandEntries: readonly CommandBandEntryDescriptor[];
+  readonly sidebarTopEntries: readonly SidebarTopEntryDescriptor[];
   readonly sidebarFooterEntries: readonly SidebarFooterEntryDescriptor[];
   readonly composerTopEntries: readonly ComposerTopEntryDescriptor[];
   readonly expandedSurfaces: readonly ExpandedSurfaceDescriptor[];
@@ -94,7 +105,81 @@ export function useFeatureRegistry(): FeatureRegistry {
 function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): FeatureRegistry {
   const commodore = createCommodoreClient(objectivesCommodoreBoard);
   const objectives = createObjectivesClient(commodore.host);
-  const providers: readonly ClientFeatureDescriptor[] = [consoleExecution, commodore.plugin, ...plugins, objectives.surface];
+  const baseProviders: readonly ClientFeatureDescriptor[] = [consoleExecution, commodore.plugin, ...plugins, objectives.surface];
+  const objectiveRecordClusters = combineClusterSources(
+    baseProviders.flatMap((plugin) => (plugin.objectiveRecordClusters ? [{ pluginId: plugin.id ?? "core", source: plugin.objectiveRecordClusters }] : [])),
+  );
+  const theWorld = createTheWorldClient({
+    isEnabled: () => getGlobalSettingsStoreState().state?.experiments.theWorld === true,
+    subscribeEnabled: subscribeGlobalSettings,
+    commodore: commodore.host,
+    readCommodores: readCommodoreList,
+    subscribeCommodores: subscribeCommodoreList,
+    clusters: objectiveRecordClusters,
+    readObjectiveRecords: () => getState().objectiveRecords,
+    subscribeObjectiveRecords: subscribe,
+    getViewedCommodoreId,
+    getActiveObjectiveId: () => getState().activeObjectiveId,
+    isMobileLayout: () => getViewModeSnapshot().effective === "mobile",
+    isReducedMotion: () => getGlobalSettingsStoreState().state?.lightMotion === true,
+    isLowerUnfocusedFrameRate: () => getGlobalSettingsStoreState().state?.lowerUnfocusedFrameRate !== false,
+    getAvatarFuzz: currentAvatarFuzz,
+    openCommodoreInConsole: (commodoreId, options) => {
+      commodore.host.open(commodoreId, options);
+    },
+    openObjectiveInConsole: (commodoreId, objectiveId) => {
+      openCommanderConversation(commodoreId, objectiveId);
+    },
+    sendMessageToCommodore: async (commodoreId, text) => {
+      if (!commodore.plugin.messageMentionTarget) return { ok: false, error: "unavailable" };
+      try {
+        if (commodore.host.read(commodoreId).view === null) {
+          await commodore.host.load(commodoreId);
+        }
+        await commodore.plugin.messageMentionTarget(`commodore:${commodoreId}`, text);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    sendMessageToObjective: async (objectiveId, text) => {
+      if (!consoleExecution.messageObjective) return { ok: false, error: "unavailable" };
+      try {
+        await consoleExecution.messageObjective(objectiveId, text);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    closeCommandBoard,
+    loadBridge: async () => {
+      const bridge = await import("./world-bridge.js");
+      return {
+        ensureCommodoreTranscript: bridge.ensureCommodoreTranscript,
+        ensureObjectiveTimeline: bridge.ensureObjectiveTimeline,
+        readTheaterMetrics: bridge.readTheaterMetrics,
+        subscribeTheaterMetrics: bridge.subscribeTheaterMetrics,
+        isTheaterMetricsLoading: bridge.isTheaterMetricsLoading,
+        ensureTheaterMetrics: bridge.ensureTheaterMetrics,
+        useWorldChatFeed: bridge.useWorldChatFeed,
+        useWorldQuestBoard: bridge.createUseWorldQuestBoard(objectiveRecordClusters),
+        useActorConversation: bridge.useActorConversation,
+        openCreateCommodore: bridge.openCreateCommodore,
+        openApprovals: bridge.openApprovals,
+        useWorldTaskforces: bridge.useWorldTaskforces,
+        openTaskforceInConsole: bridge.openTaskforceInConsole,
+        openCreateTaskforce: bridge.openCreateTaskforce,
+        isTaskforceEnabled: bridge.isTaskforceEnabled,
+        useWorldCommandBoardCounts: bridge.useWorldCommandBoardCounts,
+        openCommandBoardInConsole: bridge.openCommandBoardInConsole,
+        renderActorConversation: bridge.renderActorConversation,
+        renderCommodorePanel: bridge.renderCommodorePanel,
+        renderCommodoreAsks: bridge.renderCommodoreAsks,
+        renderObjectivePanel: bridge.renderObjectivePanel,
+      };
+    },
+  });
+  const providers: readonly ClientFeatureDescriptor[] = [...baseProviders, theWorld.descriptor];
   const railPanelIds = new Set<string>();
   const railPanels: RailPanelDescriptor[] = [];
   // 표면 id는 페인 저장소가 쓰는 주소다. rail 패널과 같은 규칙으로 접두 없이 두고
@@ -153,6 +238,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };
     },
     objectives,
+    theWorld,
     commodore: commodore.host,
     providers,
     persistentComponents: providers.flatMap((plugin) => plugin.persistentComponents ?? []),
@@ -171,6 +257,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       ...descriptor,
       id: `${plugin.id}:${descriptor.id}`,
     }))),
+    sidebarTopEntries: providers.flatMap((plugin) => (plugin.sidebarTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
     sidebarFooterEntries: providers.flatMap((plugin) => (plugin.sidebarFooterEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
     composerTopEntries: providers.flatMap((plugin) => (plugin.composerTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
     expandedSurfaces,
@@ -190,7 +277,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       ...descriptor,
       id: `${plugin.id}:${descriptor.id}`,
     }))),
-    objectiveRecordClusters: combineClusterSources(providers.flatMap((plugin) => (plugin.objectiveRecordClusters ? [{ pluginId: plugin.id ?? "core", source: plugin.objectiveRecordClusters }] : []))),
+    objectiveRecordClusters,
   };
 }
 /**

@@ -10,7 +10,7 @@ import type { ExperimentModelOption } from "../../settings/shared/experiments.js
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 import type { LaunchContext, ObjectiveKindDescriptor } from "../../execution/shared/client-contract.js";
 import type { MentionTargetDescriptor } from "../../execution/shared/composer-ports.js";
-import type { CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor, ObjectiveCaptionContribution, TheaterContribution } from "./surface-contracts.js";
+import type { CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor, ObjectiveCaptionContribution, TheaterContribution } from "./surface-contracts.js";
 import type { ConversationSurfaceDescriptor } from "./conversation-surfaces.js";
 import type { ArchiveSectionDescriptor } from "../../execution/shared/archive-surfaces.js";
 import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
@@ -38,6 +38,8 @@ export interface ClientFeatureDescriptor {
    * 항목은 아무것도 그리지 않으면(null) 자리를 차지하지 않는다.
    */
   readonly commandBandEntries?: readonly CommandBandEntryDescriptor[];
+  /** 사이드바 맨 위 「목표」 행 바로 아래의 고정 진입 항목. */
+  readonly sidebarTopEntries?: readonly SidebarTopEntryDescriptor[];
   /** 사이드바 맨 아래 아바타 옆의 요약 칸. Command Band 와 독립적으로 등록한다. */
   readonly sidebarFooterEntries?: readonly SidebarFooterEntryDescriptor[];
   /** 사령관·그룹 대화가 명시적으로 여는 컴포저 위쪽 요약 칸. */

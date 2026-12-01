@@ -50,6 +50,8 @@ export interface ConsoleExperimentSettings {
   readonly taskforce: boolean;
   /** 목표 보드(지휘판) — 사이드바 '목표' 진입과 보드 화면. 옵트인이며 기본 꺼짐이다. */
   readonly commandBoard: boolean;
+  /** 더 월드(The World) — 3D 초원 마을 인터페이스. 옵트인이며 기본 꺼짐이다. */
+  readonly theWorld: boolean;
 }
 
 /**
@@ -71,6 +73,7 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ConsoleExperimentSettings = {
   commodoreEffort: COMMODORE_DEFAULT_SELECTION.effort,
   taskforce: false,
   commandBoard: false,
+  theWorld: false,
 };
 
 /**
@@ -117,6 +120,7 @@ export function resolveExperimentSettings(value: unknown): ConsoleExperimentSett
     commodoreEffort: COMMODORE_DEFAULT_SELECTION.effort,
     taskforce: record.taskforce === true,
     commandBoard: record.commandBoard === true,
+    theWorld: record.theWorld === true,
   };
 }
 

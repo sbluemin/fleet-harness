@@ -1,27 +1,8 @@
-/* 더 월드(Coming Soon) 피처카드 무대 — 18명 사령관 전원 + 별 제독 초원 마을 디오라마.
-   셀렉터는 .twc- 로 한정하고, CSS 색은 모두 Console 테마 토큰 또는 무채색 깊이 리터럴만 사용한다. */
+/* 더 월드(실험 기능) 소개 피처카드 무대 — 18명 사령관 전원 + 별 제독 초원 마을 디오라마.
+   머리·본문·링크 틀은 태스크포스 소개 카드(.tfi-*)와 공유하고, 무대 셀렉터는 .twi- 로 한정한다.
+   CSS 색은 모두 Console 테마 토큰 또는 무채색 깊이 리터럴만 사용한다. */
 
-.twc-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--role-commodore-ink);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-bold);
-}
-
-.twc-chip {
-  border: 1px solid color-mix(in oklch, var(--role-commodore) 45%, var(--hairline-strong));
-  border-radius: var(--radius-pill);
-  padding: 1px 8px;
-  background: color-mix(in oklch, var(--role-commodore) 11%, transparent);
-  color: var(--role-commodore-ink);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-}
-
-.twc-stage {
+.twi-stage {
   position: relative;
   margin: 14px 16px 0;
   aspect-ratio: 640 / 300;
@@ -33,7 +14,7 @@
   user-select: none;
 }
 
-.twc-canvas {
+.twi-canvas {
   position: absolute;
   inset: 0;
   display: block;
@@ -43,25 +24,25 @@
 }
 
 /* 18명 사령관 캐릭터 레이어 — 실제 3D 플러시 MongleAvatar 를 초원 좌표에 맞춰 배치한다. */
-.twc-actors {
+.twi-actors {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
-@keyframes twc-bob {
+@keyframes twi-bob {
   0%, 100% { transform: translate(-50%, -82%); }
   50% { transform: translate(-50%, calc(-82% - 3px)); }
 }
 
-@keyframes twc-jump {
+@keyframes twi-jump {
   0% { transform: translate(-50%, -82%) scale(1); }
   35% { transform: translate(-50%, calc(-82% - 16px)) scale(1.07); }
   65% { transform: translate(-50%, -82%) scale(0.96); }
   100% { transform: translate(-50%, -82%) scale(1); }
 }
 
-.twc-actor {
+.twi-actor {
   position: absolute;
   display: inline-grid;
   place-items: center;
@@ -71,19 +52,19 @@
   cursor: pointer;
   pointer-events: auto;
   transform: translate(-50%, -82%);
-  animation: twc-bob 2.6s ease-in-out infinite;
+  animation: twi-bob 2.6s ease-in-out infinite;
 }
 
-.twc-actor:hover,
-.twc-actor.is-focused {
+.twi-actor:hover,
+.twi-actor.is-focused {
   z-index: 400 !important;
 }
 
-.twc-actor.is-jumping {
-  animation: twc-jump 0.65s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+.twi-actor.is-jumping {
+  animation: twi-jump 0.65s cubic-bezier(0.2, 0.9, 0.3, 1.15);
 }
 
-.twc-actor-shadow {
+.twi-actor-shadow {
   position: absolute;
   bottom: 2px;
   left: 50%;
@@ -96,7 +77,7 @@
   pointer-events: none;
 }
 
-.twc-actor-ring {
+.twi-actor-ring {
   position: absolute;
   bottom: 0;
   left: 50%;
@@ -108,7 +89,7 @@
   pointer-events: none;
 }
 
-.twc-nametag {
+.twi-nametag {
   position: absolute;
   bottom: calc(100% + 2px);
   left: 50%;
@@ -126,7 +107,7 @@
 }
 
 /* 상단 반투명 HUD 필 — 실제 「더 월드」 HUD 감성을 유지한다. */
-.twc-hud-left {
+.twi-hud-left {
   position: absolute;
   top: 8px;
   left: 8px;
@@ -136,7 +117,7 @@
   gap: 5px;
 }
 
-.twc-hud-right {
+.twi-hud-right {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -146,7 +127,7 @@
   gap: 5px;
 }
 
-.twc-hud-pill {
+.twi-hud-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -166,26 +147,26 @@
   white-space: nowrap;
 }
 
-.twc-hud-pill:hover {
+.twi-hud-pill:hover {
   background: oklch(18% 0.014 250 / 88%);
 }
 
-.twc-hud-pill.is-lit {
+.twi-hud-pill.is-lit {
   border-color: color-mix(in oklch, var(--role-commodore) 70%, transparent);
 }
 
-.twc-hud-hint {
+.twi-hud-hint {
   pointer-events: none;
   opacity: 0.86;
 }
 
 /* RPG 대화 말풍선 */
-@keyframes twc-bubble-in {
+@keyframes twi-bubble-in {
   from { opacity: 0; transform: translate(-50%, 4px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
 
-.twc-bubble {
+.twi-bubble {
   position: absolute;
   top: 40px;
   left: 50%;
@@ -208,17 +189,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  animation: twc-bubble-in 0.18s ease-out;
+  animation: twi-bubble-in 0.18s ease-out;
 }
 
-.twc-bubble-name {
+.twi-bubble-name {
   color: var(--role-commodore);
   font-weight: var(--weight-bold);
   flex: none;
 }
 
 /* 하단 18명 사령관 도감 스트립 (토글 시 표시) */
-.twc-roster {
+.twi-roster {
   position: absolute;
   left: 8px;
   right: 8px;
@@ -238,11 +219,11 @@
   scrollbar-width: none;
 }
 
-.twc-roster::-webkit-scrollbar {
+.twi-roster::-webkit-scrollbar {
   display: none;
 }
 
-.twc-roster-chip {
+.twi-roster-chip {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -259,35 +240,25 @@
   cursor: pointer;
 }
 
-.twc-roster-chip:hover {
+.twi-roster-chip:hover {
   background: oklch(96% 0.004 90 / 16%);
 }
 
-.twc-roster-chip.is-active {
+.twi-roster-chip.is-active {
   background: oklch(96% 0.004 90 / 18%);
   border-color: color-mix(in oklch, var(--role-commodore) 68%, transparent);
 }
 
-.twc-soon-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .twc-actor,
-  .twc-actor.is-jumping,
-  .twc-bubble {
+  .twi-actor,
+  .twi-actor.is-jumping,
+  .twi-bubble {
     animation: none;
   }
 }
 
-.twc-stage.is-reduced .twc-actor,
-.twc-stage.is-reduced .twc-actor.is-jumping,
-.twc-stage.is-reduced .twc-bubble {
+.twi-stage.is-reduced .twi-actor,
+.twi-stage.is-reduced .twi-actor.is-jumping,
+.twi-stage.is-reduced .twi-bubble {
   animation: none;
 }

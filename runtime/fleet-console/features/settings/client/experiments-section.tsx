@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ExperimentalBadge, SettingsCard, SettingsRow, SettingsToggle } from "./preferences-context.js";
-import { takeTaskforceRowHighlight, useTaskforceRowHighlight } from "./taskforce-highlight.js";
+import {
+  takeTaskforceRowHighlight,
+  takeTheWorldRowHighlight,
+  useTaskforceRowHighlight,
+  useTheWorldRowHighlight,
+} from "./taskforce-highlight.js";
 import type { ConsoleExperimentSettings } from "../shared/experiments.js";
 
 import { ComputerUseRow } from "./computer-use-row.js";
@@ -24,10 +29,10 @@ export function ExperimentsSection({ state, saving }: { readonly state: GlobalSe
  * 소개 카드의 링크가 가리킨 행의 반짝임 — 요청 토큰이 서면 두 번(1.2초 × 2) 반짝이고 그친다.
  * 토큰은 꺼내 쓰면 지워지므로, 같은 요청이 다시 그려질 때 되살아나지 않는다.
  */
-const TASKFORCE_FLASH_MS = 2600;
+const EXPERIMENT_FLASH_MS = 2600;
 
-function useTaskforceRowFlash(): boolean {
-  const highlight = useTaskforceRowHighlight();
+function useExperimentRowFlash(useToken: () => number, takeToken: () => number): boolean {
+  const highlight = useToken();
   const [flash, setFlash] = useState(false);
   // rAF와 타이머는 ref에 둔다 — 토큰 소비가 일으키는 highlight=0 재실행에서는
   // 아무것도 정리하지 않아야 펄스가 시작되고, 새 요청이나 언마운트 때만 지운다.
@@ -39,16 +44,16 @@ function useTaskforceRowFlash(): boolean {
   }, []);
   useEffect(() => {
     if (highlight === 0) return;
-    takeTaskforceRowHighlight();
+    takeToken();
     cancelAnimationFrame(rafRef.current);
     window.clearTimeout(timerRef.current);
     // 새 요청이 겹치면 클래스를 뗐다 붙여 애니메이션을 처음부터 다시 돌린다.
     setFlash(false);
     rafRef.current = requestAnimationFrame(() => {
       setFlash(true);
-      timerRef.current = window.setTimeout(() => setFlash(false), TASKFORCE_FLASH_MS);
+      timerRef.current = window.setTimeout(() => setFlash(false), EXPERIMENT_FLASH_MS);
     });
-  }, [highlight]);
+  }, [highlight, takeToken]);
   return flash;
 }
 
@@ -56,7 +61,8 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
   const t = useT();
   const experiments = state.experiments;
   const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
-  const taskforceTarget = useTaskforceRowFlash();
+  const taskforceTarget = useExperimentRowFlash(useTaskforceRowHighlight, takeTaskforceRowHighlight);
+  const theWorldTarget = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
 
   return (
     <>
@@ -101,6 +107,23 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
           />
         </div>
       </div>
+      <div className={`global-settings-row experiments-row${theWorldTarget ? " is-taskforce-target" : ""}`}>
+        <div className="global-settings-row-text">
+          <p className="global-settings-resp-title">
+            {t("settings.theWorld.title")}
+            <SettingsHelp title={t("settings.theWorld.title")}><p>{t("settings.theWorld.help")}</p></SettingsHelp>
+          </p>
+        </div>
+        <div className="experiments-row-controls">
+          <SettingsToggle
+            checked={experiments.theWorld}
+            busy={saving}
+            disabled={saving}
+            ariaLabel={t("settings.theWorld.title")}
+            onChange={(next) => save({ ...experiments, theWorld: next })}
+          />
+        </div>
+      </div>
     </section>
     </>
   );
@@ -137,6 +160,15 @@ function MobileExperiments({ state, saving }: { readonly state: GlobalSettingsSt
           disabled={saving}
           ariaLabel={t("settings.commandBoard.title")}
           onChange={(next) => saveExperiments({ ...experiments, commandBoard: next })}
+        />
+      </SettingsRow>
+      <SettingsRow label={t("settings.theWorld.title")} hint={t("settings.theWorld.help")} icon={<MobileIcon name="layout" />}>
+        <SettingsToggle
+          checked={experiments.theWorld}
+          busy={saving}
+          disabled={saving}
+          ariaLabel={t("settings.theWorld.title")}
+          onChange={(next) => saveExperiments({ ...experiments, theWorld: next })}
         />
       </SettingsRow>
     </SettingsCard>

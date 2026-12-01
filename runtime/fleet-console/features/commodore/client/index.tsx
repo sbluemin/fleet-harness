@@ -14,7 +14,7 @@ import { commodoreMentionTargets, messageCommodoreMention } from "./commodore-me
 import { installCommodoreList, readCommodoreList, subscribeCommodoreList } from "./commodore-list.js";
 import { COMMODORE_ENTRY_ID, commodoreBoardOf, commodoreDestinationShown, commodoreLanguage, commodoreName, commodoreRevision, commodoreTabOf, installCommodoreState, loadCommodore, noteCommodoreLanguage, openAsks, openCommodoreMobile, readCommodore, subscribeCommodore, subscribeCommodoreMentions } from "./commodore-state.js";
 import { registerCommodoreContextRail } from "./commodore-context-rail.js";
-import { CommodoreZoneHost, commodoreConversationSurface, commodoreHomeTheater, connectCommodoreConversation, isCommodoreConversationActive, openCommodoreConversation, openCommodoreLog, subscribeCommodoreConversationActive } from "./commodore-conversation.js";
+import { CommodoreZoneHost, commodoreConversationSurface, commodoreHomeTheater, connectCommodoreConversation, isCommodoreConversationActive, openCommodoreConversation, openCommodoreLog, openCommodoreMap, openCommodoreTasksPanel, openCommodoreTheaterSettings, subscribeCommodoreConversationActive } from "./commodore-conversation.js";
 import { installCommodoreBoard } from "./board.js";
 import { getT } from "./i18n/index.js";
 import { connectTaskforceConversation, TaskforceHost, taskforceConversationSurface } from "./taskforce/taskforce.js";
@@ -68,7 +68,14 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
     open(commodoreId, options) {
       const theaterId = commodoreHomeTheater(commodoreId) ?? null;
       // 폰 화면의 문맥은 기억된 Theater가 아니라 사령관 UUID다. 빠진 Theater 이름이 부제로 남지 않는다.
-      if (options?.mobile || options?.tab && options.tab !== "log") { openCommodoreMobile(options?.tab === "goals" ? "info" : commodoreTabOf(options?.tab) ?? "log", commodoreId); return true; }
+      if (options?.mobile) { openCommodoreMobile(options?.tab === "goals" ? "info" : commodoreTabOf(options?.tab) ?? "log", commodoreId); return true; }
+      if (options?.tab && options.tab !== "log") {
+        // 데스크톱 대화 배치에서는 사령관 대화와 해당 패널·지도·설정을 직접 연다 — 모바일 전용 레일 엔트리로 보내면 빈 데스크톱 화면에 착지한다.
+        if (options.tab === "goals" && isCommodoreConversationActive()) { openCommodoreTasksPanel(commodoreId); return true; }
+        if ((options.tab === "info" || options.tab === "memory") && openCommodoreMap(commodoreId, null)) return true;
+        if (options.tab === "settings" && openCommodoreTheaterSettings(commodoreId)) return true;
+        openCommodoreMobile(options.tab === "goals" ? "info" : commodoreTabOf(options.tab) ?? "log", commodoreId); return true;
+      }
       if (options?.revealAt !== undefined || options?.readOnly || options?.objectiveId) return openCommodoreConversation(commodoreId, options);
       openCommodoreLog(commodoreId, theaterId); return true;
     },
