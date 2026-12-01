@@ -239,6 +239,25 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
     expect(readdirSync(slot)).toEqual([]);
   });
 
+  it("advertises distinct native commands, executes their literal arguments and rejects withdrawn commands", async () => {
+    const active = await open();
+    await next("commands-changed");
+    expect(await active.listCommands?.()).toEqual([
+      { name: "compact", description: "Compact" },
+      { name: "schedule", description: "Schedule a fixture", argumentHint: "<time>" },
+      { name: "rename", description: "Rename a fixture" },
+    ]);
+    await expect(active.send({ id: "invalid", content: "/unadvertised" })).rejects.toMatchObject({ code: "invalid-request" });
+    await active.send({ id: "command", content: "/schedule later" });
+    expect(await next("turn-ended")).toMatchObject({ turnId: "command", result: { status: "success", answer: "fixture scheduled" } });
+    await vi.waitFor(async () => expect((await active.listCommands?.())?.map(command => command.name)).toEqual(["compact", "rename"]));
+    await expect(active.send({ id: "withdrawn", content: "/schedule later" })).rejects.toMatchObject({ code: "invalid-request" });
+    await active.send({ id: "manual-compact", content: "/compact" });
+    expect(await next("turn-ended")).toMatchObject({ turnId: "manual-compact", result: { status: "failed", failure: { code: "incomplete" } } });
+    expect(frames().filter(frame => frame.method === "session/prompt").map(frame => frame.params.prompt[0].text)).toEqual(["/schedule later", "/compact"]);
+    expect(captured.filter(event => event.kind === "turn-ended").map(event => event.turnId)).toEqual(["command", "manual-compact"]);
+  });
+
   it("settles one turn for an early end_turn handoff and requests compaction once without inventing completion", async () => {
     const active = await open({}, 100);
     await active.send({ id: "first", content: "hold" });

@@ -170,6 +170,19 @@ describe("agent chat mode routes", () => {
       await vi.waitFor(() => expect(h.consoleControl.observe(objectiveId)).toMatchObject({ activity: "idle", output: { text: expect.stringContaining("allow,allow,allow,deny,deny,deny") } }));
     }
     expect(spawnOwned).toHaveBeenCalledTimes(3);
+    await h.get(commanderId, "chat-catalog");
+    expect(h.responses.at(-1)?.body).toMatchObject({ commands: expect.arrayContaining([
+      { name: "schedule", description: "Schedule a fixture", argumentHint: "<time>" },
+      { name: "rename", description: "Rename a fixture", argumentHint: "" },
+    ]), skills: [] });
+    await h.post(commanderId, "message", { text: "/schedule later" });
+    await vi.waitFor(() => expect(h.consoleControl.observe(commanderId)).toMatchObject({ activity: "idle", output: { text: "fixture scheduled" } }));
+    await vi.waitFor(async () => {
+      await h.get(commanderId, "chat-catalog");
+      expect(h.responses.at(-1)?.body).toMatchObject({ commands: [
+        expect.objectContaining({ name: "compact" }), expect.objectContaining({ name: "rename" }),
+      ] });
+    });
     await h.post(commanderId, "chat-coordinates", { model: "antigravity--fake-neon", effort: null });
     expect(h.responses.at(-1)).toMatchObject({ status: 200, body: { ok: true, applied: "now" } });
     expect(h.consoleControl.readCoordinates(commanderId)).toMatchObject({ model: "antigravity--fake-neon" });
@@ -192,6 +205,7 @@ describe("agent chat mode routes", () => {
     expect(frames.filter(frame => frame.method === "session/prompt").map(frame => frame.params.prompt[0].text)).toEqual([
       expect.stringMatching(/^<fleet-origin plugin="objectives" .*\/>\nsynthetic commander turn$/),
       expect.stringMatching(/^<fleet-origin plugin="objectives" .*\/>\nsynthetic member turn$/),
+      "/schedule later",
     ]);
     expect(frames.filter(frame => frame.method === "session/new")).toHaveLength(3);
     expect(frames.some(frame => frame.method === "session/load" || frame.method === "session/resume")).toBe(false);

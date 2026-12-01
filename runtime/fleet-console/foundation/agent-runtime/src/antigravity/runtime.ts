@@ -372,9 +372,12 @@ function prepareMcp(endpoints: readonly RuntimeMcpEndpoint[]): { names: string[]
 
 type Event = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "sequence"> : never : never;
 type RpcId = string | number;
+const commandToken = /^[A-Za-z0-9:_-]{1,128}$/;
+const promptCommand = /^\s*\/([A-Za-z0-9:_-]{1,128})(?:\s|$)/;
 interface InputWire { readonly id: string; started: boolean; output: boolean }
 interface TurnState {
   readonly id: string;
+  readonly command?: string;
   readonly startedAt: number;
   readonly inputIds: Set<string>;
   readonly done: Promise<void>;
@@ -490,11 +493,11 @@ class AcpSession implements RuntimeSession {
     this.ensureIdle();
     checkRuntimeTurn(this.supports, turn);
     if (turn.signal?.aborted) throw cancelled();
-    const prompt = this.prompt(turn);
+    const { blocks, command } = this.prompt(turn, true);
     this.reserve(turn.id);
     let finished!: () => void;
     const state: TurnState = {
-      id: turn.id, startedAt: Date.now(), inputIds: new Set([turn.id]),
+      id: turn.id, ...(command ? { command } : {}), startedAt: Date.now(), inputIds: new Set([turn.id]),
       done: new Promise<void>(resolve => { finished = resolve; }), finished: () => finished(),
       current: { id: turn.id, started: false, output: false }, permissions: new Map(), calls: new Map(), answer: "", tails: { text: "", thinking: "" },
     };
@@ -502,7 +505,7 @@ class AcpSession implements RuntimeSession {
     const abort = () => { void this.interrupt().catch(() => {}); };
     turn.signal?.addEventListener("abort", abort, { once: true });
     state.clearAbort = () => turn.signal?.removeEventListener("abort", abort);
-    this.dispatch(state, state.current, prompt);
+    this.dispatch(state, state.current, blocks);
   }
 
   async steer(input: RuntimeInput): Promise<void> {
@@ -511,13 +514,13 @@ class AcpSession implements RuntimeSession {
     if (!turn || turn.incoming || turn.current.output || turn.permissions.size || turn.interrupting || turn.settling) {
       throw invalid("ACP can steer only before the active request has emitted turn output or permissions.");
     }
-    const prompt = this.prompt(input);
+    const { blocks } = this.prompt(input, false);
     this.reserve(input.id);
     turn.inputIds.add(input.id);
     const next: InputWire = { id: input.id, started: false, output: false };
     turn.incoming = next;
     turn.steerTimer = setTimeout(() => this.wire.end(disconnected()), deadlineMs);
-    this.dispatch(turn, next, prompt);
+    this.dispatch(turn, next, blocks);
   }
 
   private dispatch(turn: TurnState, input: InputWire, prompt: Fields[]): void {
@@ -542,7 +545,10 @@ class AcpSession implements RuntimeSession {
         this.streamText(turn, "thinking", "", true);
         const usage = object(reply?.usage);
         const meter = { inputTokens: tokens(usage.inputTokens), outputTokens: tokens(usage.outputTokens) };
-        if (stop === "end_turn") this.settle(turn, { status: "success", answer: turn.answer, usage: meter });
+        if (stop === "end_turn" && turn.command === "compact") {
+          // ACP's prompt reply acknowledges the command; it has no compaction result.
+          this.settle(turn, { status: "failed", failure: { code: "incomplete", message: "Antigravity ACP did not confirm compaction." }, usage: meter });
+        } else if (stop === "end_turn") this.settle(turn, { status: "success", answer: turn.answer, usage: meter });
         else this.settle(turn, { status: "failed", failure: { code: "incomplete", message: "Antigravity ACP stopped before completing the turn." }, usage: meter });
       }
     });
@@ -671,15 +677,22 @@ class AcpSession implements RuntimeSession {
     this.ensureOpen();
     if (this.turn || this.compacting || this.configuring) throw invalid("ACP session is busy.");
   }
-  private prompt(input: RuntimeInput): Fields[] {
-    const blocks = typeof input.content === "string" ? [{ kind: "text" as const, text: input.content }] : input.content;
-    if (blocks.length === 0) throw invalid("ACP requires a nonempty input.");
-    if (blocks.some(block => block.kind === "image")) requireRuntimeCapabilities(this.supports, "image-input");
-    // The provider's slash commands can launch autonomous workflows or mutate session settings.
-    // The only command this adapter admits is the controlled compaction request below.
-    if (blocks.some(block => block.kind === "text" && block.text.trimStart().startsWith("/"))) throw invalid("Use the runtime's supported command operation, not an ACP slash prompt.");
-    return blocks.map(block => block.kind === "text" ? { type: "text", text: block.text }
-      : { type: "image", data: block.base64, mimeType: block.mediaType });
+  private prompt(input: RuntimeInput, primary: boolean): { blocks: Fields[]; command?: string } {
+    const inputBlocks = typeof input.content === "string" ? [{ kind: "text" as const, text: input.content }] : input.content;
+    if (inputBlocks.length === 0) throw invalid("ACP requires a nonempty input.");
+    if (inputBlocks.some(block => block.kind === "image")) requireRuntimeCapabilities(this.supports, "image-input");
+    let command: string | undefined;
+    const blocks = inputBlocks.map(block => {
+      if (block.kind !== "text") return { type: "image", data: block.base64, mimeType: block.mediaType };
+      const name = promptCommand.exec(block.text)?.[1];
+      if (!name) return { type: "text", text: block.text };
+      if (!primary || inputBlocks.length !== 1 || !this.commands?.some(entry => entry.name === name)) {
+        throw invalid("ACP slash command is not advertised for this input.");
+      }
+      command = name;
+      return { type: "text", text: block.text.trimStart() };
+    });
+    return { blocks, ...(command ? { command } : {}) };
   }
   private started(turn: TurnState, input: InputWire): void {
     if (!input.started && turn.inputIds.delete(input.id)) {
@@ -780,9 +793,17 @@ class AcpSession implements RuntimeSession {
         return;
       }
       case "available_commands_update": {
-        const compact = array(row.availableCommands).map(object).find(command => command.name === "compact");
-        this.commands = compact ? [{ name: "compact", description: this.maybeRedact(compact.description) }] : [];
-        this.supports["compact-request"] = compact ? "supported" : "unsupported";
+        const commands = new Map<string, RuntimeCommand>();
+        for (const candidate of array(row.availableCommands)) {
+          const item = object(candidate);
+          const name = text(item.name);
+          if (!name || !commandToken.test(name) || this.redact(name) !== name || commands.has(name)) continue;
+          const description = this.maybeRedact(item.description);
+          const argumentHint = this.maybeRedact(object(item.input).hint);
+          commands.set(name, { name, ...(description === undefined ? {} : { description }), ...(argumentHint === undefined ? {} : { argumentHint }) });
+        }
+        this.commands = [...commands.values()];
+        this.supports["compact-request"] = commands.has("compact") ? "supported" : "unsupported";
         this.onCommands?.();
         this.emit({ kind: "commands-changed" });
         this.maybeCompact(); return;

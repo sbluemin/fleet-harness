@@ -124,6 +124,7 @@ export interface AgentChatContextSlice {
 }
 
 export type AgentChatStreamEvent =
+  | { readonly kind: "catalog-changed" }
   | { readonly kind: "replay-start" }
   /** 접속 시점의 snapshot이 모두 도착했다. 이 앞의 live opener는 복원이지 새 도착이 아니다. */
   | { readonly kind: "snapshot-end"; readonly turns: number }
@@ -305,6 +306,8 @@ export function readChatJournalEvent(raw: string): AgentChatJournalEvent | null 
   switch (event.kind) {
     case "replay-start":
       return { ...journal, event: { kind: "replay-start" } };
+    case "catalog-changed":
+      return { ...journal, event: { kind: "catalog-changed" } };
     case "snapshot-end":
       return { ...journal, event: { kind: "snapshot-end", turns: numberOr(event.turns, 0) } };
     case "context": {
@@ -1114,6 +1117,8 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
   // 서버 원장 시각은 라이브와 재생 모두 같은 시간축이다. 옛 서버처럼 시각이 없을 때만 undefined다.
   const now = event.receivedAt;
   switch (event.kind) {
+    case "catalog-changed":
+      return { ...state, catalogEpoch: state.catalogEpoch + 1 };
     case "replay-start":
       return { ...initialAgentChatLogState, observedTurns: state.observedTurns, replaying: true };
     case "snapshot-end":

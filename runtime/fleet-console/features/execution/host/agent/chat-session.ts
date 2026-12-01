@@ -1261,6 +1261,15 @@ class AgentChatSession {
     return [...rows.values()];
   }
 
+  private isAcpSlash(text: string): boolean {
+    return /^\s*\/[A-Za-z0-9:_-]{1,128}(?:\s|$)/.test(text);
+  }
+
+  private readCommandLaneName(text: string): string | null {
+    if (this.seed.runtime?.port.id === "antigravity") return /^\s*\/compact(?:\s|$)/.test(text) ? "compact" : null;
+    return readChatCommandLaneName(text);
+  }
+
   readConsoleOutput(): import("../../shared/control.js").ConsoleObjectiveObservation["output"] {
     const busy = this.pendingTurns > 0 || this.turnOpen || this.settlingStoppedTurn;
     if (this.consoleOutputCache?.seq === this.seq && this.consoleOutputCache.busy === busy) return this.consoleOutputCache.value;
@@ -1305,7 +1314,7 @@ class AgentChatSession {
         this.pushQueue();
         const before = this.seq;
         return this.dispatch(text, { display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by).then(() => {
-          const endingKind = readChatCommandLaneName(text) === null ? "turn-end" : "command-end";
+          const endingKind = this.readCommandLaneName(text) === null ? "turn-end" : "command-end";
           const end = this.journal.findLast((entry) => entry.seq > before && entry.event.kind === endingKind)?.event;
           onSettled?.(end?.kind === "turn-end" ? end.stopped ? "interrupted" : end.ok ? "succeeded" : "failed" : end?.kind === "command-end" ? end.ok ? "succeeded" : "failed" : "unknown");
         });
@@ -1338,7 +1347,8 @@ class AgentChatSession {
     onSettled?: (outcome: "succeeded" | "failed" | "interrupted" | "unknown") => void,
     by?: ChatOrigin,
   ): boolean {
-    if (readChatCommandLaneName(text) !== null) return false;
+    // An ACP provider command has its own prompt/reply; don't send it as a replacement input.
+    if (this.seed.runtime?.port.id === "antigravity" ? this.isAcpSlash(text) : this.readCommandLaneName(text) !== null) return false;
     if (this.commandLane !== null) return false;
     if (!this.turnOpen || this.settlingStoppedTurn || !this.turnReachedChild) return false;
     const session = this.session;
@@ -2654,7 +2664,7 @@ class AgentChatSession {
     let finishHistory!: (success: boolean) => void;
     const history = new Promise<boolean>((resolve) => { finishHistory = resolve; });
     this.readerDone = this.readRuntimeSession(child, session, origin.mode === "load", finishHistory, finishTools);
-    this.primeCatalog(child);
+    if (runtime.port.id !== "antigravity") this.primeCatalog(child);
     if (origin.mode === "load" && !await history) throw new Error("chat_replay_unavailable");
     if (this.session !== child || this.disposed) throw new Error("chat_session_unavailable");
     this.applyPendingCoordinates();
@@ -2750,6 +2760,7 @@ class AgentChatSession {
           }
           case "commands-changed":
             this.rawCommands = null;
+            this.pushEphemeral({ kind: "catalog-changed" });
             break;
           case "session-ended":
             if (event.failure) this.push({ kind: "error", code: "chat_session_lost" });
@@ -2965,6 +2976,16 @@ class AgentChatSession {
    */
   async readCatalog(): Promise<AgentChatCatalog | null> {
     if (this.disposed) return null;
+    // ACP advertises native commands explicitly. Claude's name table and on-disk skill scan
+    // are not evidence that a provider command has Console semantics or is a skill.
+    if (this.seed.runtime?.port.id === "antigravity") {
+      try {
+        const session = await this.ensureSession();
+        const entries = await session.supportedCommands();
+        if (entries === null || this.session !== session) return null;
+        return { commands: entries.map(({ name, description, argumentHint }) => ({ name, description, argumentHint })), skills: [], agents: [], unclassified: [] };
+      } catch { return null; }
+    }
     // 아직 못 읽은 축이 하나라도 있으면 다시 묻는다. 그 자리는 셋이고 대응은 같다: 세션을 갓
     // 열었을 때, `commands_changed`가 캐시를 버린 뒤, 그리고 한 축만 실패했을 때 — 마지막이
     // 재시도의 유일한 통로다.
@@ -3603,7 +3624,7 @@ class AgentChatSession {
       if (this.disposed || stopped()) return;
     }
     // 정비 명령은 말풍선도 턴도 세우지 않는다 — 자기 줄 하나가 지시와 진행과 결말을 함께 진다.
-    const lane = readChatCommandLaneName(text);
+    const lane = this.readCommandLaneName(text);
     if (lane === null) {
       // 원장에 서는 것은 사람이 쓴 문면과 첨부 좌표뿐이다 — 자식에게 갈 `text`에는 첨부의 호스트
       // 절대 경로가 붙어 있고, 그 경로는 브라우저 DTO에 오르지 않는다(예약 칩과 같은 계약).

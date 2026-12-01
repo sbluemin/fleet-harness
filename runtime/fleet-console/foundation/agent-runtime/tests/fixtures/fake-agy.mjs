@@ -67,7 +67,12 @@ async function handle(req) {
         fakeFleetMcp: existsSync(path.join(geminiDir, "config", "mcp_config.json")) });
       if (path.basename(path.dirname(cwd)).startsWith("agy-discovery-")) await new Promise(resolve => setTimeout(resolve, 150));
       write(reply(req.id, { sessionId, configOptions: config(), models: { availableModels: [{ modelId: "not-selectable", name: "Unselectable" }] } }), update("available_commands_update", {
-        availableCommands: [{ name: "compact", description: "Compact" }, { name: "schedule" }],
+        availableCommands: [
+          { name: "compact", description: "Compact" },
+          { name: "schedule", description: "Schedule a fixture", input: { hint: "<time>" } },
+          { name: "schedule", description: "Duplicate" }, { name: "rename", description: "Rename a fixture" },
+          { name: "/invalid command" },
+        ],
       }));
       break;
     }
@@ -95,6 +100,12 @@ async function handle(req) {
       if (input === "hold") { pending = req; return; }
       if (input === "exit") process.exit(3);
       if (input === "/compact") { write(complete(req.id)); return; }
+      if (input === "/schedule later") {
+        write(message("fixture scheduled"), complete(req.id), update("available_commands_update", {
+          availableCommands: [{ name: "compact", description: "Compact" }, { name: "rename", description: "Rename a fixture" }],
+        }));
+        return;
+      }
       if (input === "steer" && pending) {
         // One stdout write: the former response must take effect before subsequent events.
         write(complete(pending.id), message("steered"), update("usage_update", { used: 100, size: 200 }), complete(req.id));

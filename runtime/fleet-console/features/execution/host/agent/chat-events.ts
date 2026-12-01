@@ -120,6 +120,7 @@ export interface AgentChatCompactResult {
 }
 
 export type AgentChatStreamEvent =
+  | { readonly kind: "catalog-changed" }
   | { readonly kind: "replay-start" }
   /** 접속 시점의 snapshot이 모두 도착했다. 이 앞의 live opener는 복원이지 새 도착이 아니다. */
   | { readonly kind: "snapshot-end"; readonly turns: number }
