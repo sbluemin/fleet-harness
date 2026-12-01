@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -117,8 +116,6 @@ it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["plug
   const script = fileURLToPath(new URL("../../../foundation/agent-runtime/tests/fixtures/fake-agy.mjs", import.meta.url));
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   fs.writeFileSync(executable, `#!/bin/sh\nexport FAKE_AGY_WIRE_LOG=${quote(log)}\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`, { mode: 0o700 });
-  const digest = () => createHash("sha256").update(fs.readFileSync(executable)).digest("hex");
-  const pinned = digest();
   const spawnOwned = vi.fn<Parameters<typeof createAntigravityRuntime>[0]["processes"]["spawnOwned"]>((request) => {
     expect(request.command).toBe(executable);
     const child = spawn(executable, [...request.args], { cwd: request.cwd, env: { ...request.env }, stdio: "pipe", detached: true });
@@ -127,7 +124,6 @@ it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["plug
     } });
   });
   const runtime = createAntigravityRuntime({ processes: { spawnOwned }, executablePath: executable,
-    installedVersion: (file) => file === executable && digest() === pinned ? "1.5.20" : undefined,
     consoleDataDir: f.consoleDataDir, env: { HOME: path.join(f.consoleDataDir, "synthetic-home") }, profile: "objective-project",
     isManagedWorkspace: ownership.isManagedObjectiveDirectory, isStagedRoot: staging.isStagedRoot,
   });

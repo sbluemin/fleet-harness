@@ -70,7 +70,6 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
 
   function launch(overrides: Partial<AgyAcpLaunch> = {}): AgyAcpLaunch {
     return {
-      installedVersion: (resolved) => resolved === executable ? "1.5.20" : undefined,
       consoleDataDir, cwd, env, ...overrides,
     };
   }
@@ -106,7 +105,7 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
     expect(signals).toEqual([]);
   });
 
-  it("fails closed before spawning for untrusted lookup, missing version evidence or a redirected Fleet directory", () => {
+  it("fails closed before spawning for untrusted lookup or a redirected Fleet directory", () => {
     // Empty and relative PATH entries cannot resolve via process cwd, even when they name a real executable directory.
     const relativeBin = path.relative(process.cwd(), path.dirname(executable));
     symlinkSync(executable, path.join(path.dirname(executable), "agy"));
@@ -114,10 +113,6 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
       .toThrow(expect.objectContaining({ code: "executable-unavailable" }));
     expect(() => startAgyAcp(owner, launch({ executablePath: "agy" })))
       .toThrow(expect.objectContaining({ code: "executable-unavailable" }));
-    expect(() => startAgyAcp(owner, launch({ installedVersion: () => undefined })))
-      .toThrow(expect.objectContaining({ code: "unsupported-version" }));
-    expect(() => startAgyAcp(owner, launch({ installedVersion: () => "1.6.0" })))
-      .toThrow(expect.objectContaining({ code: "unsupported-version" }));
     expect(existsSync(geminiDir)).toBe(false);
     const personal = path.join(root, "personal-settings");
     mkdirSync(personal, { mode: 0o700 });

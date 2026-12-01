@@ -97,7 +97,7 @@ export async function startConsoleExecution(
     onAiGatewayChanged: modelRoster.notify,
     antigravityModels: antigravity,
   });
-  // Attest cached metadata without a provider process before restoring schedulable work.
+  // Restore cached metadata without a provider process before restoring schedulable work.
   await antigravity.restore();
   const runtime = createTerminalRuntime(ctx);
   registerWsHandler(ctx, "/", runtime.handleUpgrade, { method: "GET", path: "", summary: "Open the Terminal WebSocket transport.", category: "Console Execution", gate: "one-use-ticket", transport: "websocket" });

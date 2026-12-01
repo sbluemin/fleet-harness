@@ -7,7 +7,6 @@ import http from "node:http";
 import { EventEmitter } from "node:events";
 import net from "node:net";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, promises as fs, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -125,7 +124,6 @@ describe("agent chat mode routes", () => {
     const fixture = fileURLToPath(new URL("../../foundation/agent-runtime/tests/fixtures/fake-agy.mjs", import.meta.url));
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
     writeFileSync(executable, `#!/bin/sh\nexport FAKE_AGY_UNIQUE_SESSION=1 FAKE_AGY_WIRE_LOG=${quote(wireLog)}\nexec ${quote(process.execPath)} ${quote(fixture)} "$@"\n`, { mode: 0o700 });
-    const digest = createHash("sha256").update(readFileSync(executable)).digest("hex");
     const spawnOwned = vi.fn((request: OwnedChildRequest) => {
       expect(request.command).toBe(executable); // Only the account-free fixture can be executed.
       const child = spawn(executable, [...request.args], { cwd: request.cwd, env: { ...request.env }, stdio: "pipe", detached: true });
@@ -139,7 +137,6 @@ describe("agent chat mode routes", () => {
     const port = createAntigravityRuntime({
       isManagedWorkspace: (cwd) => ownership?.isManagedObjectiveDirectory(cwd) === true,
       processes: { spawnOwned }, executablePath: executable, profile: "objective-project", consoleDataDir: root, env: { HOME: home },
-      installedVersion: (resolved) => resolved === executable && createHash("sha256").update(readFileSync(resolved)).digest("hex") === digest ? "1.5.20" : undefined,
     });
     const commanderId = "9121a6e0-be95-4779-8bec-e80b19303bfd";
     const memberId = "a3536518-a0f9-458f-9312-8e274fa3440a";

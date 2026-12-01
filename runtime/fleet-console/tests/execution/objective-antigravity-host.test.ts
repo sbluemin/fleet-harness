@@ -9,24 +9,7 @@ import { expect, it, vi } from "vitest";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import { createObjectiveAntigravityHost, createObjectiveAntigravityStaging } from "../../core/host/bootstrap/objective-antigravity.js";
 
-const fakeRelease = vi.hoisted(() => ({ bytes: "test-only Antigravity release bytes\n", attestations: 0 }));
-vi.mock("node:crypto", async importOriginal => {
-  const actual = await importOriginal<typeof import("node:crypto")>();
-  const fakeDigest = actual.createHash("sha256").update(fakeRelease.bytes).digest("hex");
-  return { ...actual, createHash: (...args: Parameters<typeof actual.createHash>) => {
-    const hash = actual.createHash(...args);
-    return new Proxy(hash, { get(target, field) {
-      if (field === "digest") return (encoding?: "hex") => {
-        const result = encoding ? target.digest(encoding) : target.digest();
-        if (result !== fakeDigest) return result;
-        fakeRelease.attestations++;
-        return "5928eb6cde4b8d0bdf40808e5b9ced4769ed1ca3ca9d95e2344678ef0bebbf14";
-      };
-      const value = Reflect.get(target, field);
-      return typeof value === "function" ? value.bind(target) : value;
-    } });
-  } };
-});
+const installedBytes = "test-only installed Antigravity executable\n";
 
 const macArm = process.platform === "darwin" && process.arch === "arm64";
 const abortable = () => new AbortController().signal;
@@ -42,7 +25,7 @@ function spawnFake(waitForNew?: Promise<void>, beforeNew?: () => void) {
     input.on("line", async line => {
       const req = JSON.parse(line);
       let result: unknown;
-      if (req.method === "initialize") result = { protocolVersion: 1, agentInfo: { version: "1.5.20" }, agentCapabilities: { sessionCapabilities: { close: {} } } };
+      if (req.method === "initialize") result = { protocolVersion: 1, agentInfo: { version: "2.3.4" }, agentCapabilities: { sessionCapabilities: { close: {} } } };
       else if (req.method === "session/new") {
         beforeNew?.();
         if (waitForNew) await waitForNew;
@@ -64,7 +47,7 @@ async function fixture() {
   const consoleDataDir = path.join(root, "slot");
   const executable = path.join(root, "agy-fixture");
   const file = path.join(consoleDataDir, "antigravity-models.json");
-  await Promise.all([mkdir(home, { mode: 0o700 }), mkdir(consoleDataDir, { mode: 0o700 }), writeFile(executable, fakeRelease.bytes, { mode: 0o700 })]);
+  await Promise.all([mkdir(home, { mode: 0o700 }), mkdir(consoleDataDir, { mode: 0o700 }), writeFile(executable, installedBytes, { mode: 0o700 })]);
   const hosts: NonNullable<ReturnType<typeof createObjectiveAntigravityHost>>[] = [];
   return {
     root, file, consoleDataDir, executable,
@@ -106,13 +89,14 @@ it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("admits onl
   } finally { await rm(directory, { force: true, recursive: true }); }
 });
 
-it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("does not start an unverified Antigravity executable, even after explicit confirmation", async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "fleet-agy-attestation-"));
+it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("does not start a group-writable executable from the host, even after explicit confirmation", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "fleet-agy-installation-"));
   try {
     const executable = path.join(directory, "agy");
     const home = path.join(directory, "home");
     const consoleDataDir = path.join(directory, "console");
-    await Promise.all([mkdir(home, { mode: 0o700 }), mkdir(consoleDataDir, { mode: 0o700 }), writeFile(executable, "not the verified release", { mode: 0o700 })]);
+    await Promise.all([mkdir(home, { mode: 0o700 }), mkdir(consoleDataDir, { mode: 0o700 }), writeFile(executable, "unsafe shared executable", { mode: 0o700 })]);
+    await chmod(executable, 0o770);
     const spawnOwned = vi.fn(() => { throw new Error("must not spawn"); });
     const host = createObjectiveAntigravityHost({ processes: { spawnOwned }, consoleDataDir, env: { HOME: home, FLEET_ANTIGRAVITY_EXECUTABLE: executable } });
     expect(host).toBeDefined();
@@ -130,11 +114,9 @@ it.skipIf(!macArm)("restores verified, sanitized model data on a normal restart 
   try {
     const spawn = spawnFake();
     const first = data.host(spawn);
-    const before = fakeRelease.attestations;
     await first.discoverModels(abortable());
     expect(first.readModels()).toEqual(confirmed);
     expect(spawn).toHaveBeenCalledTimes(1);
-    expect(fakeRelease.attestations).toBe(before + 1);
     const serialized = await readFile(data.file, "utf8");
     expect(serialized).not.toContain("nonpersistent-session-id");
     expect(serialized).not.toContain("dummy-secret-to-omit");
@@ -143,9 +125,7 @@ it.skipIf(!macArm)("restores verified, sanitized model data on a normal restart 
     const mustNotSpawn = vi.fn(() => { throw new Error("restore must not launch any provider"); });
     const restarted = data.host(mustNotSpawn);
     expect(restarted.readModels()).toBeUndefined();
-    expect(fakeRelease.attestations).toBe(before + 1);
     await restarted.restoreModels();
-    expect(fakeRelease.attestations).toBe(before + 2); // disk data alone is not an installation attestation
     expect(restarted.readModels()).toEqual(confirmed);
     expect(await restarted.runtime.listModels?.()).toBe(restarted.readModels());
     expect(restarted.runtime.getAvailability()).toEqual({ available: true });
@@ -165,7 +145,6 @@ it.skipIf(!macArm)("does not trust corrupted, unsafe, or transplanted catalogue 
       const restarted = data.host(mustNotSpawn);
       await restarted.restoreModels();
       expect(restarted.readModels()).toBeUndefined();
-      expect(restarted.runtime.getAvailability()).toMatchObject({ available: false });
     }
     await writeFile(data.file, "{truncated");
     await rejectRestore();
@@ -187,9 +166,9 @@ it.skipIf(!macArm)("does not trust corrupted, unsafe, or transplanted catalogue 
     expect(await readFile(target, "utf8")).toBe(pristine);
     await rename(target, data.file);
 
-    // Same bytes and path, new inode. The original attestation does not transfer.
+    // Same bytes and path, new inode. The old model catalogue does not transfer.
     await rename(data.executable, `${data.executable}.previous`);
-    await writeFile(data.executable, fakeRelease.bytes, { mode: 0o700 });
+    await writeFile(data.executable, installedBytes, { mode: 0o700 });
     await rejectRestore();
     await rm(data.executable);
     await rename(`${data.executable}.previous`, data.executable);
@@ -238,7 +217,6 @@ it.skipIf(!macArm)("clearing models cancels restore and discovery without republ
     expect(existsSync(data.file)).toBe(false);
     await restoringFlight;
     expect(await restoring.runtime.listModels?.()).toBeUndefined();
-    expect(restoring.runtime.getAvailability()).toMatchObject({ available: false });
     expect(mustNotSpawn).not.toHaveBeenCalled();
     // Even if old bytes appear again, Off suppresses all implicit restores in this host.
     await writeFile(data.file, stale, { mode: 0o600 });
@@ -258,6 +236,5 @@ it.skipIf(!macArm)("clearing models cancels restore and discovery without republ
     await rejected;
     expect(existsSync(data.file)).toBe(false);
     expect(await discovering.runtime.listModels?.()).toBeUndefined();
-    expect(discovering.runtime.getAvailability()).toMatchObject({ available: false });
   } finally { await data.close(); }
 });

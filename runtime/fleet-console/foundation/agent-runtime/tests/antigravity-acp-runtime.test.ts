@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +11,6 @@ import type { RuntimeEvent, RuntimeMcpLease, RuntimeOpenRequest, RuntimeSession 
 
 const fixture = fileURLToPath(new URL("./fixtures/fake-agy.mjs", import.meta.url));
 const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-const digest = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Antigravity ACP canonical session", () => {
   let root: string;
@@ -20,7 +18,6 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
   let slot: string;
   let cwd: string;
   let executable: string;
-  let pinnedDigest: string;
   let log: string;
   let spawned: OwnedChildRequest[];
   let session: RuntimeSession | undefined;
@@ -38,7 +35,6 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
     log = path.join(root, "fake-wire.jsonl");
     for (const dir of [home, slot, cwd]) mkdirSync(dir, { mode: 0o700 });
     writeFileSync(executable, `#!/bin/sh\nexport FAKE_AGY_WIRE_LOG=${shell(log)}\nexec ${shell(process.execPath)} ${shell(fixture)} "$@"\n`, { mode: 0o700 });
-    pinnedDigest = digest(executable);
     spawned = [];
     captured = [];
     cancelled = 0;
@@ -58,7 +54,7 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
         return Object.assign(child, { killGroup(signal: NodeJS.Signals = "SIGTERM") {
           return child.pid && child.exitCode === null && child.signalCode === null ? process.kill(-child.pid, signal) : false;
         } });
-      } }, executablePath: executable, installedVersion: resolved => resolved === executable && digest(resolved) === pinnedDigest ? "1.5.20" : undefined,
+      } }, executablePath: executable,
       ...(allowProjects && { profile: "objective-project" }),
       consoleDataDir: slot, env: { HOME: home, ANTIGRAVITY_GEMINI_DIR: path.join(home, ".gemini"), FLEET_ROLE: "dummy-role", FLEET_MCP_TOKEN: "dummy-inherited-value", AGY_ACCESS_TOKEN: "dummy-model-token" },
       compactAtTokens: () => compactAt,
@@ -212,12 +208,13 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Anti
     expect(frames()).toContainEqual({ fakeWorkspaceMcp: [false], fakeFleetMcp: false });
     expect(readdirSync(slot)).toEqual([]);
 
-    writeFileSync(executable, "not the approved bytes\n");
-    expect(port.getAvailability()).toMatchObject({ available: false, failure: { code: "policy-unavailable" } });
+    writeFileSync(executable, "replacement executable bytes\n");
+    expect(port.getAvailability()).toEqual({ available: true });
     expect(port.readConfirmedModels()).toBeUndefined();
     expect(await port.listModels()).toBeUndefined();
-    await expect(port.discoverModels()).rejects.toMatchObject({ code: "policy-unavailable" });
-    await expect(port.open(request())).rejects.toMatchObject({ code: "policy-unavailable" });
+    rmSync(executable);
+    await expect(port.discoverModels()).rejects.toMatchObject({ code: "unsupported" });
+    await expect(port.open(request())).rejects.toMatchObject({ code: "unsupported" });
     expect(spawned).toHaveLength(2);
   });
 

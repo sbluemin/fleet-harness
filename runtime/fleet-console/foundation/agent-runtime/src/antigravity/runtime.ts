@@ -57,7 +57,7 @@ export interface AntigravityRuntimePort extends RuntimePort {
   /** The same last successful snapshot as listModels, without starting a process. */
   readConfirmedModels(): readonly RuntimeModel[] | undefined;
   listModels(): Promise<readonly RuntimeModel[] | undefined>;
-  /** Host-only persistence. This never substitutes for installedVersion attestation. */
+  /** Host-only persistence. Restoration checks the same installation and isolation slot. */
   captureModelSnapshot(): AntigravityModelSnapshot | undefined;
   restoreModelSnapshot(snapshot: unknown): boolean;
   /** Host calls this on account/settings changes; it also cancels an in-flight discovery. */
@@ -74,7 +74,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
   function launchContext() {
     if (profile !== "objective-project") throw new RuntimeError("policy-unavailable", "This host has not approved Antigravity ACP for Objective workspaces.");
     if (process.platform !== "darwin" || process.arch !== "arm64") {
-      throw new RuntimeError("unsupported", "Antigravity ACP's project profile requires the verified macOS arm64 release.");
+      throw new RuntimeError("unsupported", "Antigravity ACP's project profile requires macOS on Apple silicon.");
     }
     try {
       const installed = verifyAgyInstallation(launch);
@@ -82,10 +82,10 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
       const root = lstatSync(home.root, { bigint: true });
       const personal = lstatSync(home.home, { bigint: true });
       if (!root.isDirectory() || !personal.isDirectory()) throw new RuntimeError("policy-unavailable", "The Antigravity settings boundary changed.");
-      // Bind to the exact attested executable and the verified settings boundary. Directory
+      // Bind to the exact resolved executable and the verified settings boundary. Directory
       // timestamps change during normal use; their device/inode/mode and paths do not.
       const key = createHash("sha256").update(JSON.stringify([
-        installed.version, installed.identity, home.root, `${root.dev}:${root.ino}:${root.uid}:${root.mode}`,
+        installed.identity, home.root, `${root.dev}:${root.ino}:${root.uid}:${root.mode}`,
         home.home, `${personal.dev}:${personal.ino}:${personal.uid}:${personal.mode}`, home.geminiDir, home.personalGemini,
       ])).digest("hex");
       return { installed, home, key };
@@ -95,7 +95,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
   function readConfirmedModels(): readonly RuntimeModel[] | undefined {
     if (!catalogue) return undefined;
     try { if (catalogue.key === launchContext().key) return catalogue.models; }
-    catch { /* Unverified installation or layout: suppress the snapshot. */ }
+    catch { /* Changed installation or unsafe layout: suppress the snapshot. */ }
     catalogue = undefined;
     return undefined;
   }
@@ -135,7 +135,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
         if (signal?.aborted) abort();
         const models = await discoverModelsInScratch(launch, context, controller.signal);
         if (controller.signal.aborted) throw cancelled();
-        if (launchContext().key !== context.key) throw new RuntimeError("policy-unavailable", "The verified Antigravity installation changed during discovery.");
+        if (launchContext().key !== context.key) throw new RuntimeError("policy-unavailable", "The Antigravity executable changed during discovery.");
         const snapshot = parseAntigravityModelSnapshot({ binding: context.key, models });
         if (!snapshot) throw new RuntimeError("unsupported", "Antigravity ACP returned an invalid model catalogue.");
         catalogue = { key: snapshot.binding, models: snapshot.models };
@@ -179,10 +179,10 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
       if (compactAt != null && (!Number.isSafeInteger(compactAt) || compactAt <= 0)) throw invalid("Invalid ACP compaction threshold.");
       if (launchContext().key !== context.key || projectRoot(request.cwd, context.home, options.isManagedWorkspace) !== cwd
         || request.additionalRoots?.some((root, index) => projectRoot(root, context.home, staged) !== additionalRoots?.[index])) {
-        throw new RuntimeError("policy-unavailable", "The verified Antigravity installation, settings slot or workspace changed before launch.");
+        throw new RuntimeError("policy-unavailable", "The Antigravity executable, settings slot or workspace changed before launch.");
       }
       child = startVerifiedAgyAcp(launch.processes, { ...launch, cwd, consoleDataDir: context.home.root }, context.installed);
-      session = new AcpSession({ ...request, cwd, additionalRoots }, child, lease, wireMcp, compactAt, denyDirectEdits, context.installed.version);
+      session = new AcpSession({ ...request, cwd, additionalRoots }, child, lease, wireMcp, compactAt, denyDirectEdits);
       const abort = () => { void session?.dispose(cancelled()).catch(() => {}); };
       request.signal?.addEventListener("abort", abort, { once: true });
       try {
@@ -203,7 +203,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
 function launchError(error: unknown): RuntimeError {
   if (error instanceof RuntimeError) return error;
   if (error instanceof AgyAcpError) {
-    const code = error.code === "unsafe-config-directory" || error.code === "unsupported-version" ? "policy-unavailable"
+    const code = error.code === "unsafe-config-directory" || error.code === "executable-changed" ? "policy-unavailable"
       : error.code === "unsupported-platform" || error.code === "executable-unavailable" ? "unsupported" : "failed";
     return new RuntimeError(code, error.message);
   }
@@ -227,10 +227,10 @@ function projectRoot(input: string, home: ReturnType<typeof verifyAgyHome>, admi
   } catch { throw new RuntimeError("policy-unavailable", "Antigravity ACP requires project roots separate from personal and Console settings."); }
 }
 
-async function initialize(wire: AcpWire, version: string): Promise<Fields> {
+async function initialize(wire: AcpWire): Promise<Fields> {
   const init = await wire.call("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "fleet-console", version: "1" } });
-  if (init.protocolVersion !== 1 || object(init.agentInfo).version !== version) {
-    throw new RuntimeError("unsupported", "Antigravity ACP did not confirm the verified version and protocol.");
+  if (init.protocolVersion !== 1) {
+    throw new RuntimeError("unsupported", "The installed Antigravity CLI does not support ACP protocol version 1.");
   }
   return object(init.agentCapabilities);
 }
@@ -261,7 +261,7 @@ async function discoverModelsInScratch(launch: AntigravityRuntimeOptions,
     }, () => {});
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) throw cancelled();
-    const caps = await initialize(wire, context.installed.version);
+    const caps = await initialize(wire);
     const opened = await wire.call("session/new", { cwd, mcpServers: [] });
     const sessionId = text(opened.sessionId);
     if (!sessionId) throw disconnected();
@@ -383,15 +383,14 @@ class AcpSession implements RuntimeSession {
 
   constructor(private readonly request: RuntimeOpenRequest, private readonly child: AgyAcpProcess,
     private readonly lease: RuntimeMcpLease | undefined, private readonly mcp: ReturnType<typeof prepareMcp>,
-    private readonly compactAt: number | null | undefined, private readonly denyDirectEdits: boolean,
-    private readonly version: string) {
+    private readonly compactAt: number | null | undefined, private readonly denyDirectEdits: boolean) {
     this.wire = new AcpWire(child, (method, params, rpcId) => this.message(method, params, rpcId), err => {
       void this.dispose(err).catch(() => {});
     });
   }
 
   async open(): Promise<void> {
-    const caps = await initialize(this.wire, this.version);
+    const caps = await initialize(this.wire);
     const meta = object(object(caps._meta).antigravity);
     const extra = this.request.additionalRoots ?? [];
     const directories = object(caps.sessionCapabilities).additionalDirectories;

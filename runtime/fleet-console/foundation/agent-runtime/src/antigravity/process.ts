@@ -3,20 +3,11 @@ import path from "node:path";
 
 import type { OwnedChild, OwnedProcessPort } from "@fleet-console/process";
 
-// This is the measured ACP release, not a minimum-version or forward-compatibility claim.
-const VERIFIED_VERSION = "1.5.20";
 const EXIT_GRACE_MS = 500;
 
 export interface AgyAcpLaunch {
   /** An absolute override. If omitted, search only absolute entries in the trusted host PATH. */
   readonly executablePath?: string;
-  /**
-   * Non-executing lookup from trusted installation metadata for this exact resolved executable.
-   * The host must establish that the metadata describes these installed bytes, including after an update.
-   * Do not substitute a default, another installation's version, or a workspace/browser claim.
-   * Return undefined if the version cannot be established; in that case no process is started.
-   */
-  readonly installedVersion: (resolvedExecutable: string) => string | undefined;
   /** The host's existing, private Console data directory; never a workspace-supplied path. */
   readonly consoleDataDir: string;
   readonly cwd: string;
@@ -38,7 +29,7 @@ export interface AgyAcpProcess {
 }
 
 export class AgyAcpError extends Error {
-  constructor(readonly code: "unsupported-platform" | "executable-unavailable" | "unsupported-version"
+  constructor(readonly code: "unsupported-platform" | "executable-unavailable" | "executable-changed"
     | "invalid-cwd" | "unsafe-config-directory" | "spawn-failed" | "shutdown-timeout", message: string) {
     super(message);
     this.name = "AgyAcpError";
@@ -53,21 +44,18 @@ export function startAgyAcp(owner: OwnedProcessPort, launch: AgyAcpLaunch): AgyA
 export interface VerifiedAgyInstallation {
   readonly command: string;
   readonly identity: string;
-  readonly version: string;
 }
 
 /** Check on the host without invoking agy. Keep the same file identity through launch. */
-export function verifyAgyInstallation(launch: Pick<AgyAcpLaunch, "env" | "executablePath" | "installedVersion">): VerifiedAgyInstallation {
+export function verifyAgyInstallation(launch: Pick<AgyAcpLaunch, "env" | "executablePath">): VerifiedAgyInstallation {
   // The raw substrate is POSIX; the supported product profile is also constrained in runtime.ts.
   if (process.platform !== "darwin" && process.platform !== "linux") {
     throw new AgyAcpError("unsupported-platform", "Antigravity ACP launch is not available on this platform.");
   }
   const command = resolveExecutable(launch.executablePath, launch.env.PATH);
-  const before = fileIdentity(command);
-  let version: string | undefined;
-  try { version = launch.installedVersion(command); } catch { /* Treat unreadable metadata as unknown. */ }
-  if (version !== VERIFIED_VERSION || !before || fileIdentity(command) !== before) throw versionFailure();
-  return { command, identity: before, version };
+  const identity = fileIdentity(command);
+  if (!identity) throw executableChanged();
+  return { command, identity };
 }
 
 export function startVerifiedAgyAcp(owner: OwnedProcessPort, launch: AgyAcpLaunch, installed: VerifiedAgyInstallation): AgyAcpProcess {
@@ -78,7 +66,7 @@ export function startVerifiedAgyAcp(owner: OwnedProcessPort, launch: AgyAcpLaunc
   const geminiDir = prepareGeminiDir(launch.consoleDataDir, env.HOME);
   // Avoid a second config-root selector. Keep HOME and the rest of the host environment intact.
   delete env.ANTIGRAVITY_GEMINI_DIR;
-  if (fileIdentity(installed.command) !== installed.identity) throw versionFailure();
+  if (fileIdentity(installed.command) !== installed.identity) throw executableChanged();
   let child: OwnedChild;
   try {
     child = owner.spawnOwned({ command: installed.command, args: ["acp", "--gemini-dir", geminiDir], cwd: launch.cwd, env, stdin: "pipe" });
@@ -107,8 +95,8 @@ function resolveExecutable(override: string | undefined, pathValue: string | und
   throw new AgyAcpError("executable-unavailable", "Antigravity ACP could not find an executable agy. Select its absolute path or make it available on the Console host PATH.");
 }
 
-function versionFailure(): AgyAcpError {
-  return new AgyAcpError("unsupported-version", `Antigravity ACP requires a verified installation of agy ${VERIFIED_VERSION} for the selected executable.`);
+function executableChanged(): AgyAcpError {
+  return new AgyAcpError("executable-changed", "The Antigravity executable changed or is not safe to launch.");
 }
 
 function fileIdentity(file: string): string | undefined {
