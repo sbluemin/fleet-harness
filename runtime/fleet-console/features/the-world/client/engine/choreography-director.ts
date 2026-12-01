@@ -3066,9 +3066,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           const crew = getOrCreateCrewNavState(m);
           if (crew.recoverCooldown > 0) crew.recoverCooldown = Math.max(0, crew.recoverCooldown - dt);
           if (isFocused) {
-            // 상호작용 중인 대상은 제자리에 멈춰 서서 제독을 바라본다
+            // 상호작용 중인 대상은 제자리에 멈춰 서서 제독을 바라본다 — 상호작용 종료 후 야간 모닥불·허들·귀가 경로를 재개하도록 mode를 초기화한다
             m.tx = m.x;
             m.tz = m.z;
+            crew.mode = "idle";
             crew.route.length = 0;
             crew.goalX = m.x;
             crew.goalZ = m.z;
@@ -3117,7 +3118,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             patrolFaceX = 2.8;
             patrolFaceZ = 1.0;
             moveSpeed = 2.35;
-            if (crew.mode !== "campfire" && crew.recoverCooldown <= 0) {
+            const farFromCampfire = Math.hypot(m.x - 2.8, m.z - 1.0) > 4.4;
+            if (crew.mode !== "campfire" && crew.recoverCooldown <= 0 && farFromCampfire) {
               planCrewRoute(m, crew, seatX, seatZ, "campfire", isWalkable);
             } else if (crew.route.length > 0 && Math.hypot(m.tx - m.x, m.tz - m.z) < 0.35) {
               const nextHop = crew.route.shift()!;
@@ -3251,10 +3253,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           while (dSteerYaw > Math.PI) dSteerYaw -= Math.PI * 2;
           while (dSteerYaw < -Math.PI) dSteerYaw += Math.PI * 2;
           m.yaw += dSteerYaw * Math.min(1, dt * 11.5);
-          // 장애물 경계 미세 미끄러짐은 걷기 애니메이션으로 오인하지 않는다.
-          const meaningfulMove = moved > Math.max(0.006, step * 0.22);
+          // 프레임레이트(60Hz~360Hz+)와 무관하게 상대 진행 비율과 실속도 기준으로 장애물 미세 미끄러짐을 걸러낸다.
+          const actualStepSpeed = dt > 0.0001 ? moved / dt : 0;
+          const meaningfulMove = moved > Math.max(0.0001, step * 0.25) && actualStepSpeed > 0.35;
           m.moving = meaningfulMove;
-          actualSpeed = meaningfulMove && dt > 0.0001 ? moved / dt : 0;
+          actualSpeed = meaningfulMove ? actualStepSpeed : 0;
 
           // 실질 진행도(Net Progress + 목표 거리 감소량) 기반 교착/공전 감지
           if (actorPs) {
@@ -3411,10 +3414,15 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                   m.tz = m.z;
                   m.moving = false;
                   actualSpeed = 0;
+                  crewNav.mode = "idle";
                   crewNav.route.length = 0;
+                  crewNav.goalX = m.x;
+                  crewNav.goalZ = m.z;
                   crewNav.waitTimer = 2.4 + Math.random() * 2.4;
+                  crewNav.recoverCooldown = 4.2 + Math.random() * 2.4;
                   crewNav.stuckTimer = 0;
                   crewNav.replanCount = 0;
+                  crewNav.goalDistCheckPrev = Infinity;
                 }
               } else if (crewNav.route.length > 0) {
                 const skipHop = crewNav.route.shift()!;
@@ -3424,11 +3432,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 crewNav.replanCount = 0;
                 crewNav.goalDistCheckPrev = Infinity;
               } else {
-                // 더 이상 뚫을 수 없는 지점이면 제자리 걷기를 즉시 멈추고 현재 열린 자리에 안착 (재시도 쿨다운 부여)
+                // 더 이상 뚫을 수 없는 지점이면 제자리 걷기를 즉시 멈추고 현재 열린 자리에 안착 (쿨다운 후 재개 가능하도록 mode 초기화)
                 m.tx = m.x;
                 m.tz = m.z;
                 m.moving = false;
                 actualSpeed = 0;
+                crewNav.mode = "idle";
                 crewNav.route.length = 0;
                 crewNav.goalX = m.x;
                 crewNav.goalZ = m.z;
