@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import type { OwnedProcessPort } from "@fleet-console/process";
@@ -9,6 +10,7 @@ import {
   type RuntimeTool, type RuntimeToolCall, type RuntimeTurn, type RuntimeTurnResult,
 } from "../canonical/index.js";
 import { assertInternalMcpTokensNotShared } from "../mcp/index.js";
+import { parseAntigravityModelSnapshot, type AntigravityModelSnapshot } from "./model-snapshot.js";
 import { AgyAcpError, startVerifiedAgyAcp, verifyAgyHome, verifyAgyInstallation, type AgyAcpLaunch, type AgyAcpProcess } from "./process.js";
 import { AcpWire, array, object, text, tokens, type Fields } from "./wire.js";
 
@@ -55,6 +57,9 @@ export interface AntigravityRuntimePort extends RuntimePort {
   /** The same last successful snapshot as listModels, without starting a process. */
   readConfirmedModels(): readonly RuntimeModel[] | undefined;
   listModels(): Promise<readonly RuntimeModel[] | undefined>;
+  /** Host-only persistence. This never substitutes for installedVersion attestation. */
+  captureModelSnapshot(): AntigravityModelSnapshot | undefined;
+  restoreModelSnapshot(snapshot: unknown): boolean;
   /** Host calls this on account/settings changes; it also cancels an in-flight discovery. */
   invalidateModels(): void;
 }
@@ -74,7 +79,16 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
     try {
       const installed = verifyAgyInstallation(launch);
       const home = verifyAgyHome(launch.consoleDataDir, launch.env.HOME);
-      return { installed, home, key: JSON.stringify([installed.identity, home.home, home.geminiDir, home.personalGemini]) };
+      const root = lstatSync(home.root, { bigint: true });
+      const personal = lstatSync(home.home, { bigint: true });
+      if (!root.isDirectory() || !personal.isDirectory()) throw new RuntimeError("policy-unavailable", "The Antigravity settings boundary changed.");
+      // Bind to the exact attested executable and the verified settings boundary. Directory
+      // timestamps change during normal use; their device/inode/mode and paths do not.
+      const key = createHash("sha256").update(JSON.stringify([
+        installed.version, installed.identity, home.root, `${root.dev}:${root.ino}:${root.uid}:${root.mode}`,
+        home.home, `${personal.dev}:${personal.ino}:${personal.uid}:${personal.mode}`, home.geminiDir, home.personalGemini,
+      ])).digest("hex");
+      return { installed, home, key };
     } catch (error) { throw launchError(error); }
   }
 
@@ -93,6 +107,20 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
     },
     readConfirmedModels,
     async listModels() { return readConfirmedModels(); },
+    captureModelSnapshot() {
+      const models = readConfirmedModels();
+      return models && catalogue && { binding: catalogue.key, models };
+    },
+    restoreModelSnapshot(input) {
+      if (discovery || catalogue) return false;
+      const snapshot = parseAntigravityModelSnapshot(input);
+      if (!snapshot) return false;
+      try {
+        if (launchContext().key !== snapshot.binding) return false;
+        catalogue = { key: snapshot.binding, models: snapshot.models };
+        return true;
+      } catch { return false; }
+    },
     invalidateModels() { catalogue = undefined; discovery?.abort(); },
     async discoverModels(signal) {
       if (signal?.aborted) throw cancelled();
@@ -108,8 +136,10 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
         const models = await discoverModelsInScratch(launch, context, controller.signal);
         if (controller.signal.aborted) throw cancelled();
         if (launchContext().key !== context.key) throw new RuntimeError("policy-unavailable", "The verified Antigravity installation changed during discovery.");
-        catalogue = { key: context.key, models };
-        return models;
+        const snapshot = parseAntigravityModelSnapshot({ binding: context.key, models });
+        if (!snapshot) throw new RuntimeError("unsupported", "Antigravity ACP returned an invalid model catalogue.");
+        catalogue = { key: snapshot.binding, models: snapshot.models };
+        return snapshot.models;
       } catch (error) {
         if (controller.signal.aborted) throw cancelled();
         throw launchError(error);
