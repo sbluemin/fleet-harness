@@ -144,6 +144,7 @@ export interface CommodoreSession {
 
 const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
 const MAX_SUMMARY = 200;
+const MAX_BOARD_REMARK_SUMMARY = 600;
 /** errors.jsonl 한 항목의 상한 — 원인 원문은 남기되 무한히 크지 않게 자른다. */
 const MAX_FAILURE_LOG = 8_000;
 
@@ -494,7 +495,17 @@ function describeTool(rawName: string, input: unknown, boardWrites: ReadonlyMap<
   if (writes) {
     const called = str("action");
     const action = called && writes.has(called) ? called : undefined;
-    return { name, action, objectiveId: str("objectiveId"), title: str("title"), ...(called && !action ? { summary: called } : {}), counts: !!action };
+    // 보드 쓰기 중 지휘관에게 보낸 첨언(context)·사유(reason/why)는 기존 summary 슬롯(1000자 상한)에 마스킹해 남겨
+    // 사령관 채팅의 인라인 목표 흐름 인스펙터가 턴이 지난 뒤에도 판단 맥락을 열어 볼 수 있게 한다.
+    const remarkKey =
+      action === "plan" || action === "commence" || action === "steer" || action === "extend" ? "context"
+      : action === "hand_to_person" || action === "archive" || action === "remove" || action === "merge" ? "reason"
+      : action === "decision_update" ? "why"
+      : null;
+    const rawRemark = remarkKey && typeof args[remarkKey] === "string" ? args[remarkKey].trim() : "";
+    const remark = rawRemark ? clip(maskSensitiveInfo(rawRemark), MAX_BOARD_REMARK_SUMMARY) : undefined;
+    const summary = action ? remark : called;
+    return { name, action, objectiveId: str("objectiveId"), title: str("title"), ...(summary ? { summary } : {}), counts: !!action };
   }
   switch (name) {
     // 여덟 도구 — 바꾸는 일은 action 입력으로 고른다. 기록 요약은 옛 낱말 도구와 같은 자리를 잇는다.

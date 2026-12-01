@@ -25,6 +25,77 @@
   50% { opacity: 1; }
 }
 
+/* ── 자율 기상(wake) 1줄 맥락 구분선 ───────────────────────────────────── */
+
+.dispatch-wake {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  margin: var(--space-1) 0 0;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dispatch-wake::before,
+.dispatch-wake::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--hairline);
+}
+
+.dispatch-wake-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.dispatch-wake-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--aurora);
+  margin-right: 2px;
+  flex: none;
+}
+
+.dispatch-wake-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dispatch-wake-sep,
+.dispatch-flow-sep {
+  flex: none;
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.dispatch-wake-time {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+/* ── 턴 통합 발화자 머리줄(A안) ────────────────────────────────────────── */
+
+.dispatch-flow-turn-head {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  margin-bottom: calc(-1 * var(--space-2));
+}
+
 .dispatch-flow {
   align-self: flex-start;
   width: 100%;
@@ -41,6 +112,7 @@
 }
 
 .dispatch-flow.is-revealed .dispatch-flow-ribbon,
+.dispatch-flow.is-revealed .dispatch-flow-compact,
 .dispatch-flow.is-revealed .dispatch-flow-canvas,
 .dispatch-exchange.is-revealed,
 .dispatch-alert.is-revealed {
@@ -57,7 +129,7 @@
   width: 100%;
   min-width: 0;
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   border: 1px solid var(--hairline);
   background: var(--surface-panel);
   color: var(--text-secondary);
@@ -65,11 +137,12 @@
   font-size: var(--t-xs);
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide), border-color var(--duration-fast) var(--ease-glide);
 }
 
 .dispatch-flow-ribbon:hover {
   background: var(--wash-hover);
+  border-color: var(--hairline-strong);
   color: var(--text-primary);
 }
 
@@ -81,7 +154,7 @@
 .dispatch-flow-ribbon-chain {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
@@ -89,10 +162,6 @@
 
 .dispatch-flow-ribbon-arrow {
   flex: none;
-  color: var(--hairline-strong);
-}
-
-:root[data-theme="light"] .dispatch-flow-ribbon-arrow {
   color: var(--text-tertiary);
 }
 
@@ -102,6 +171,24 @@
   gap: var(--space-1);
   min-width: 0;
   overflow: hidden;
+}
+
+.dispatch-flow-ribbon-single {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dispatch-flow-ribbon-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .dispatch-flow-ribbon-node {
@@ -132,6 +219,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
 }
 
 .dispatch-flow-ribbon-state {
@@ -173,7 +262,39 @@
   display: block;
 }
 
-/* ── 펼친 인라인 디스패치 플로우 캔버스 ────────────────────────────────── */
+/* ── 단일 목표 컴팩트 카드 (허브·와이어·도트 그리드 생략) ─────────────── */
+
+.dispatch-flow-compact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline);
+  background: var(--surface-panel);
+  transition: border-color var(--duration-fast) var(--ease-glide);
+}
+
+.dispatch-flow-compact.is-live {
+  border-color: color-mix(in oklab, var(--aurora) 48%, var(--hairline));
+}
+
+.dispatch-flow-compact.is-done {
+  border-color: color-mix(in oklab, var(--positive) 38%, var(--hairline));
+}
+
+.dispatch-flow-compact.has-error {
+  border-color: color-mix(in oklab, var(--coral) 55%, var(--hairline));
+}
+
+.dispatch-flow-compact-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* ── 다중 목표(2개+) 인라인 오케스트레이션 캔버스 ─────────────────────── */
 
 .dispatch-flow-canvas {
   display: flex;
@@ -209,7 +330,7 @@
 .dispatch-flow-head-left {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-width: 0;
   color: var(--text-secondary);
   font-weight: var(--weight-medium);
@@ -235,9 +356,9 @@
   align-items: center;
   gap: var(--space-1);
   padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline);
-  background: var(--surface-capsule);
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-tertiary);
   font: inherit;
   font-size: var(--t-2xs);
@@ -247,7 +368,7 @@
 
 .dispatch-flow-collapse:hover {
   color: var(--text-primary);
-  background: var(--control-rest-hover);
+  background: var(--wash-hover);
 }
 
 .dispatch-flow-collapse:focus-visible {
@@ -262,11 +383,16 @@
   transform: rotate(180deg);
 }
 
-/* ── 허브 → 베지어 와이어 → 목표 노드 그래프 ──────────────────────────── */
+/* ── 허브 → 베지어 와이어 → 다중 목표 노드 그래프 ─────────────────────── */
 
 .dispatch-flow-graph {
   display: grid;
   grid-template-columns: auto 44px minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.dispatch-flow-hub-col {
+  display: flex;
   align-items: center;
 }
 
@@ -291,7 +417,6 @@
 .dispatch-flow-hub-name {
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
-  color: var(--role-commodore-ink);
   white-space: nowrap;
 }
 
@@ -304,10 +429,9 @@
 
 .dispatch-flow-wires {
   width: 44px;
-  height: 100%;
-  min-height: 62px;
   overflow: visible;
   display: block;
+  align-self: stretch;
 }
 
 .dispatch-flow-wire {
@@ -379,7 +503,7 @@
 
 .dispatch-flow-node-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
   flex-wrap: wrap;
@@ -394,6 +518,8 @@
   text-align: left;
   font: inherit;
   color: var(--text-primary);
+  border: 0;
+  background: transparent;
   border-radius: var(--radius-xs);
 }
 
@@ -408,9 +534,20 @@ button.dispatch-flow-node-target:hover {
   background: var(--control-wash-hover);
 }
 
+button.dispatch-flow-node-target:hover .dispatch-flow-open-glyph {
+  color: var(--text-primary);
+}
+
 button.dispatch-flow-node-target:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
+}
+
+.dispatch-flow-open-glyph {
+  flex: none;
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+  transition: color var(--duration-fast);
 }
 
 .dispatch-flow-node-mark {
@@ -438,6 +575,36 @@ button.dispatch-flow-node-target:focus-visible {
   flex: none;
 }
 
+/* 목표의 실제 현재 상태(점 + 간결한 문구) — 마지막 액션명 중복 배지를 대체한다. */
+.dispatch-flow-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.dispatch-flow-live-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  flex: none;
+}
+
+.dispatch-flow-live-status.is-active { color: var(--aurora-ink); }
+.dispatch-flow-live-status.is-active .dispatch-flow-live-status-dot { background: var(--aurora); }
+.dispatch-flow-live-status.is-done { color: var(--positive-ink); }
+.dispatch-flow-live-status.is-done .dispatch-flow-live-status-dot { background: var(--positive); }
+.dispatch-flow-live-status.is-warn { color: var(--warn-ink); }
+.dispatch-flow-live-status.is-warn .dispatch-flow-live-status-dot { background: var(--warn); }
+.dispatch-flow-live-status.is-fail { color: var(--coral-ink); }
+.dispatch-flow-live-status.is-fail .dispatch-flow-live-status-dot { background: var(--coral); }
+
+/* exchange 카드(ask) 상태 배지 */
 .dispatch-flow-state {
   display: inline-flex;
   align-items: center;
@@ -515,12 +682,33 @@ button.dispatch-flow-node-target:focus-visible {
 .dispatch-flow-step-arrow {
   flex: none;
   font-size: var(--t-2xs);
-  color: var(--hairline-strong);
+  color: var(--text-tertiary);
   user-select: none;
 }
 
-:root[data-theme="light"] .dispatch-flow-step-arrow {
-  color: var(--text-tertiary);
+.dispatch-flow-step-more {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-xs);
+  border: 1px dashed var(--hairline-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.dispatch-flow-step-more:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.dispatch-flow-step-more:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
 }
 
 .dispatch-flow-step {
@@ -528,23 +716,33 @@ button.dispatch-flow-node-target:focus-visible {
   align-items: center;
   gap: var(--space-1);
   padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--hairline);
-  background: var(--surface-panel);
+  background: var(--surface-capsule);
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
-  transition: background var(--duration-fast), color var(--duration-fast);
+  transition: background var(--duration-fast), color var(--duration-fast), opacity var(--duration-fast);
+}
+
+.dispatch-flow-step.is-earlier {
+  opacity: 0.78;
+}
+
+.dispatch-flow-step.is-earlier:hover,
+.dispatch-flow-step.is-earlier.is-selected {
+  opacity: 1;
 }
 
 button.dispatch-flow-step {
   cursor: pointer;
-  color: var(--text-primary);
 }
 
 button.dispatch-flow-step:hover {
   background: var(--control-rest-hover);
+  color: var(--text-primary);
 }
 
 button.dispatch-flow-step:focus-visible {
@@ -552,22 +750,21 @@ button.dispatch-flow-step:focus-visible {
   box-shadow: var(--focus-face);
 }
 
-.dispatch-flow-step.is-selected {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-}
-
 .dispatch-flow-step.is-done {
   color: var(--positive-ink);
+  background: var(--positive-glow);
   border-color: color-mix(in oklab, var(--positive) 34%, var(--hairline));
 }
 
 .dispatch-flow-step.is-active {
-  color: var(--text-primary);
+  color: var(--aurora-ink);
+  background: var(--aurora-glow);
+  border-color: color-mix(in oklab, var(--aurora) 36%, var(--hairline));
 }
 
 .dispatch-flow-step.is-warn {
   color: var(--warn-ink);
+  background: var(--warn-glow);
   border-color: color-mix(in oklab, var(--warn) 38%, var(--hairline));
 }
 
@@ -577,12 +774,47 @@ button.dispatch-flow-step:focus-visible {
   border-color: color-mix(in oklab, var(--coral) 45%, transparent);
 }
 
+.dispatch-flow-step.is-selected {
+  background: var(--wash-selected);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.dispatch-flow-step.is-done.is-selected {
+  color: var(--positive-ink);
+  background: var(--positive-glow);
+  border-color: var(--positive);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--positive) 40%, transparent);
+}
+
+.dispatch-flow-step.is-active.is-selected {
+  color: var(--aurora-ink);
+  background: var(--aurora-glow);
+  border-color: var(--aurora);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--aurora) 40%, transparent);
+}
+
+.dispatch-flow-step.is-warn.is-selected {
+  color: var(--warn-ink);
+  background: var(--warn-glow);
+  border-color: var(--warn);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 40%, transparent);
+}
+
+.dispatch-flow-step.is-fail.is-selected {
+  color: var(--coral-ink);
+  background: var(--coral-glow);
+  border-color: var(--coral);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--coral) 45%, transparent);
+}
+
 .dispatch-flow-step-status {
   font-size: var(--t-2xs);
   color: var(--text-tertiary);
 }
 
-/* ── 판단 근거 인라인 인스펙터 ─────────────────────────────────────────── */
+/* ── 상세(첨언·브리핑·기준) 인라인 인스펙터 ────────────────────────────── */
 
 .dispatch-flow-reason {
   display: flex;
@@ -607,6 +839,18 @@ button.dispatch-flow-step:focus-visible {
   color: var(--text-tertiary);
 }
 
+.dispatch-flow-reason-title {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.dispatch-flow-reason-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
 .dispatch-flow-reason-time {
   font-variant-numeric: tabular-nums;
 }
@@ -627,6 +871,7 @@ button.dispatch-flow-step:focus-visible {
   font-size: var(--t-xs);
 }
 
+.dispatch-flow-compact .dispatch-alert,
 .dispatch-flow-canvas .dispatch-alert {
   max-width: 100%;
 }
@@ -762,17 +1007,26 @@ button.dispatch-flow-step:focus-visible {
     border-radius: var(--radius-lg);
   }
   .dispatch-flow-ribbon-chain {
-    display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
-    align-items: start;
-    column-gap: var(--space-1);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
     overflow: visible;
+  }
+  .dispatch-flow-ribbon-single {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .dispatch-flow-ribbon-trail {
+    white-space: normal;
+    flex-wrap: wrap;
   }
   .dispatch-flow-ribbon-nodes {
     flex-direction: column;
     align-items: stretch;
     gap: var(--space-1);
     overflow: visible;
+    width: 100%;
   }
   .dispatch-flow-ribbon-nodes > .dispatch-flow-ribbon-arrow {
     display: none;
@@ -812,6 +1066,7 @@ button.dispatch-flow-step:focus-visible {
   .dispatch-flow-hub {
     flex-direction: row;
     justify-content: flex-start;
+    width: 100%;
     padding: var(--space-1) var(--space-2);
   }
   .dispatch-flow-wires {
@@ -829,6 +1084,7 @@ button.dispatch-flow-step:focus-visible {
 :root[data-view-mode="mobile"] .dispatch-flow-hub {
   flex-direction: row;
   justify-content: flex-start;
+  width: 100%;
   padding: var(--space-1) var(--space-2);
 }
 
@@ -844,11 +1100,21 @@ button.dispatch-flow-step:focus-visible {
 }
 
 :root[data-view-mode="mobile"] .dispatch-flow-ribbon-chain {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  align-items: start;
-  column-gap: var(--space-1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
   overflow: visible;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-single {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-trail {
+  white-space: normal;
+  flex-wrap: wrap;
 }
 
 :root[data-view-mode="mobile"] .dispatch-flow-ribbon-nodes {
@@ -856,6 +1122,7 @@ button.dispatch-flow-step:focus-visible {
   align-items: stretch;
   gap: var(--space-1);
   overflow: visible;
+  width: 100%;
 }
 
 :root[data-view-mode="mobile"] .dispatch-flow-ribbon-nodes > .dispatch-flow-ribbon-arrow {
@@ -902,11 +1169,13 @@ button.dispatch-flow-step:focus-visible {
     animation: none;
   }
   .dispatch-flow-ribbon,
+  .dispatch-flow-compact,
   .dispatch-flow-canvas,
   .dispatch-flow-collapse,
   .dispatch-flow-node,
   .dispatch-flow-open,
-  .dispatch-flow-step {
+  .dispatch-flow-step,
+  .dispatch-flow-step-more {
     transition: none;
   }
 }
@@ -916,7 +1185,8 @@ button.dispatch-flow-step:focus-visible {
   .dispatch-flow-collapse:focus-visible,
   button.dispatch-flow-node-target:focus-visible,
   .dispatch-flow-open:focus-visible,
-  button.dispatch-flow-step:focus-visible {
+  button.dispatch-flow-step:focus-visible,
+  .dispatch-flow-step-more:focus-visible {
     outline: 2px solid Highlight;
   }
 }

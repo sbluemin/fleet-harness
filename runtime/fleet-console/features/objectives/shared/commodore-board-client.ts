@@ -22,6 +22,8 @@ export interface CommodoreBoardObjective {
   readonly done: object | null;
   readonly removed: object | null;
   readonly commenced: boolean;
+  readonly planning?: boolean;
+  readonly stopped?: boolean;
   readonly awaitingReview: boolean;
   readonly awaitingHandoff: boolean;
   /** 사람에게 넘겨 지금 사람이 답할 항목. 완료한 목표의 후속도 포함한다. 오래 기다린 순은 화면이 `at`으로 정한다. */
@@ -29,8 +31,11 @@ export interface CommodoreBoardObjective {
   readonly missions: readonly { readonly done: unknown }[];
   readonly running: boolean;
   readonly waiting: boolean;
+  /** 사령관 채팅의 인라인 목표 흐름 인스펙터가 `add`·`plan` 단계 상세로 읽는 브리핑·구상 요청 문구. */
+  readonly brief?: string;
+  readonly planRequest?: string;
   readonly addedBy: { readonly objectiveId: string; readonly title: string | null } | Extract<CommodoreBoardActor, { kind: "commodore" }> | null;
-  readonly actions?: readonly { readonly id: string; readonly at: number; readonly kind: string; readonly by: CommodoreBoardActor }[];
+  readonly actions?: readonly { readonly id: string; readonly at: number; readonly kind: string; readonly by: CommodoreBoardActor; readonly proposalText?: string }[];
   readonly decisions: readonly {
     readonly id: string; readonly at: number; readonly by?: CommodoreBoardActor;
     readonly question: { readonly text: string; readonly options: readonly { readonly id: string; readonly label: string }[] };
