@@ -59,6 +59,29 @@ export const COMMAND_BOARD_PRESETS: Readonly<Record<CommandBoardColumnId, readon
   ],
 };
 
+export type CommandBoardMoveRule =
+  | { readonly allowed: true; readonly labelKey: CoreMessageKey; readonly promptKey: CoreMessageKey }
+  | { readonly allowed: false; readonly reasonKey: CoreMessageKey };
+
+const MOVE_RULES: Readonly<Record<string, CommandBoardMoveRule>> = {
+  "fresh->active": { allowed: true, labelKey: "commandBoard.move.freshToActive.label", promptKey: "commandBoard.move.freshToActive.prompt" },
+  "active->review": { allowed: true, labelKey: "commandBoard.move.activeToReview.label", promptKey: "commandBoard.move.activeToReview.prompt" },
+  "review->done": { allowed: true, labelKey: "commandBoard.move.reviewToDone.label", promptKey: "commandBoard.move.reviewToDone.prompt" },
+  "review->active": { allowed: true, labelKey: "commandBoard.move.reviewToActive.label", promptKey: "commandBoard.move.reviewToActive.prompt" },
+  "done->active": { allowed: true, labelKey: "commandBoard.move.doneToActive.label", promptKey: "commandBoard.move.doneToActive.prompt" },
+  "active->fresh": { allowed: true, labelKey: "commandBoard.move.activeToFresh.label", promptKey: "commandBoard.move.activeToFresh.prompt" },
+  "fresh->done": { allowed: false, reasonKey: "commandBoard.move.blocked.freshToDone" },
+  "fresh->review": { allowed: false, reasonKey: "commandBoard.move.blocked.freshToReview" },
+  "done->fresh": { allowed: false, reasonKey: "commandBoard.move.blocked.doneToFresh" },
+  "done->review": { allowed: false, reasonKey: "commandBoard.move.blocked.doneToReview" },
+};
+
+/** 드래그 또는 키보드 이동 요청이 사령관 지시로 전환 가능한지 판정한다(낙관 이동 없이 실제 실행 계약을 지킨다). */
+export function resolveCommandBoardMove(from: CommandBoardColumnId, to: CommandBoardColumnId): CommandBoardMoveRule | null {
+  if (from === to) return null;
+  return MOVE_RULES[`${from}->${to}`] ?? null;
+}
+
 export interface CommandBoardCommodore {
   readonly id: string;
   readonly name: string;
