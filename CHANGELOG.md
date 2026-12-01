@@ -5,6 +5,26 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.323.0] - 2026-12-01
+
+### fleet-console
+
+#### Added
+- Choose Antigravity models, such as Gemini 4 Neon, Carbon and Hydrogen or Claude Opus and Sonnet 5.5, with an effort level for the Commodore, commanders and members, from the same model menus and routing pool as other providers. They run on the Antigravity CLI (`agy`) installed on this computer with the account it is already signed in to; Settings > Model Gateway lists Antigravity, and its usage limits are not shown.
+- After restarting Console, see tool-call cards in commander and member conversations when Antigravity returns them in its saved history.
+- Added The World, an opt-in experimental 3D meadow village on desktop where you can explore and direct your Commodores, Commanders, and Members, jump straight back to any Commodore or Objective in Console, and run `/` world slash commands from chat (enable in Settings under Experiments).
+- See completed goals in a compact list beside a Commodore conversation, with archived goals excluded from both the list and the count.
+
+#### Changed
+- Move the Approvals entry from the conversation header to the top of the left sidebar above Objectives, with a shield icon, pending and urgent countdown states, a side-anchored list, and a brief arrival notice for timed computer use requests.
+- Redesign the Objectives board for cleaner scanning and triage with unified filtering, inline objective creation, a card detail popup, and confirmation-guarded status moves.
+- Commodore chat now consolidates actions on the same objective into one card at the latest turn with appended steps, live objective status, clickable step details, and an autonomous wake divider between turns.
+- The goals and routines chips beside a Commodore conversation now show their names instead of a count, so each chip is recognizable at a glance; details still appear on hover.
+- Stop displaying unreported member stop warnings inside Objective Commander and member conversations, keeping real turn failures visible while completed loops collapse normally.
+
+#### Removed
+- Fleet no longer assigns models to Claude Code subagents. Commanders can use them after the Commodore enables the setting and the Claude session restarts or resumes; members remain blocked.
+
 ## [1.322.1] - 2026-12-01
 
 Release v1.322.1
