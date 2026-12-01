@@ -131,7 +131,7 @@ it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["plug
   const additionalRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-external-workspace-")));
   temp.push(additionalRoot);
   const scope = { ...f.scope, commodoreId, cwd };
-  const { port, mcp } = composeObjectiveAntigravityRuntime({ ...f.deps, scope, stagingParent, runtime, admitRoots: authorize,
+  const { port, mcp } = composeObjectiveAntigravityRuntime({ ...f.deps, scope, stagingParent, runtime, admitRoots: authorize, allowReviewedHooks: true,
     ...(kind === "plugin" ? { homeSkillsDirectory: undefined } : {}),
   });
   const request = { ...f.request, cwd, model: { runtime: "antigravity", id: "fake-carbon" }, mcp, additionalRoots: [additionalRoot] } as const;
@@ -150,7 +150,15 @@ it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["plug
     expect(spawnOwned).toHaveBeenCalledTimes(1);
     const [first, second] = staged;
     expect(staged.every(root => root.startsWith(`${stagingParent}${path.sep}`))).toBe(true);
-    if (kind !== "home") expect(fs.existsSync(path.join(first!, ".agents/plugins/alpha/skills/tip/SKILL.md"))).toBe(true);
+    if (kind !== "home") {
+      const pluginRoot = path.join(first!, ".agents/plugins");
+      expect(fs.existsSync(path.join(pluginRoot, "alpha/skills/tip/SKILL.md"))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(path.join(pluginRoot, "alpha/hooks.json"), "utf8"))).toEqual({
+        alpha: { SessionStart: [{ type: "command", timeout: 60, command: "do-not-run" }] },
+      });
+      expect(fs.existsSync(path.join(pluginRoot, "kept/hooks.json"))).toBe(false);
+      expect(fs.existsSync(path.join(first!, ".agents/hooks.json"))).toBe(false);
+    }
     if (kind !== "plugin") expect(fs.readdirSync(path.join((second ?? first)!, ".agents/skills/kept"))).toEqual(["SKILL.md"]);
   } finally { await session.close(); }
   expect(fs.readdirSync(stagingParent)).toEqual([]);

@@ -211,7 +211,7 @@ describe("Antigravity selected plugin staging", () => {
     expect(fs.readFileSync(path.join(plugin, "skills/tips/SKILL.md"), "utf8")).not.toMatch(/allowed-tools|hooks:|New converter description/);
     expect(fs.existsSync(path.join(plugin, "skills/alpha-cmd-help/SKILL.md"))).toBe(true);
     expect(fs.existsSync(path.join(plugin, "skills/rogue/SKILL.md"))).toBe(false);
-    const hook = JSON.parse(fs.readFileSync(path.join(plugin, "hooks.json"), "utf8")).alpha.SessionStart[0].hooks[0];
+    const hook = JSON.parse(fs.readFileSync(path.join(plugin, "hooks.json"), "utf8")).alpha.SessionStart[0];
     const approvedScript = path.join(path.dirname(root), "convert-0/approved-scripts/bin/review.sh");
     expect(hook).toMatchObject({ type: "command", timeout: 60, command: `export CLAUDE_PLUGIN_ROOT='${path.dirname(path.dirname(approvedScript))}';\n${script}` });
     expect(fs.readFileSync(approvedScript, "utf8")).toContain("original content");

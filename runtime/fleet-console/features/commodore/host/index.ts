@@ -474,7 +474,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
             globalExcluded: plugins.listGlobalExcluded(), ownExcluded: state.objectiveExcluded,
           } : undefined;
         },
-        plugins, stagingParent, admitRoots, pluginMcp: staging.pluginMcp,
+        plugins, stagingParent, admitRoots, pluginMcp: staging.pluginMcp, allowReviewedHooks: true,
         ...(home && path.isAbsolute(home) ? { homeSkillsDirectory: path.join(home, ".gemini", "config", "skills") } : {}),
       });
     },

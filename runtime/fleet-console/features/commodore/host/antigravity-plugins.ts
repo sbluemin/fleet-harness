@@ -177,7 +177,7 @@ export interface AntigravityPluginStageOptions {
   readonly plugins: readonly AntigravityPluginInput[];
   readonly reservedPluginNames?: ReadonlySet<string>;
   readonly reservedSkillNames?: ReadonlySet<string>;
-  /** Opt in only after the host has verified its required policy cannot be overridden by plugin hooks. */
+  /** Opt in for reviewed plugin hooks only; this never generates a Fleet/workspace hook. */
   readonly allowReviewedHooks?: boolean;
   readonly signal?: AbortSignal;
   /** Existing isolated conversion only. No inherited HOME/config/credentials, external fetch, login, or hook execution. */
@@ -305,9 +305,13 @@ async function stageOne(plugin: AvailablePlugin, options: AntigravityPluginStage
           await write(scriptsRoot, file, data.bytes, data.mode & 0o100 ? 0o700 : 0o600);
         }
         const remap = (command: string) => command.includes(ROOT_VAR) ? `export CLAUDE_PLUGIN_ROOT='${scriptsRoot.replaceAll("'", "'\\''")}';\n${command}` : command;
-        const scoped = Object.fromEntries(Object.entries(approved).map(([event, groups]) => [event, groups.map((group, i) => ({ ...group,
-          hooks: group.hooks.map((hook, j) => ({ ...hook, timeout: parsed[event]![i]!.hooks[j]!.timeout, command: remap(hook.command) })),
-        }))]));
+        const scoped = Object.fromEntries(Object.entries(approved).map(([event, groups]) => {
+          const mapped = groups.map((group, i) => ({ matcher: group.matcher ?? "*",
+            hooks: group.hooks.map((hook, j) => ({ ...hook, timeout: parsed[event]![i]!.hooks[j]!.timeout, command: remap(hook.command) })),
+          }));
+          // Antigravity uses matcher groups for tool events and direct handlers for lifecycle events.
+          return [event, event === "PreToolUse" || event === "PostToolUse" ? mapped : mapped.flatMap(group => group.hooks)];
+        }));
         await write(dest, "hooks.json", JSON.stringify({ [plugin.name]: scoped }));
         hooks = "staged";
       } catch { hooks = "converter-mismatch"; }

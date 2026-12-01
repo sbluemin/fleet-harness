@@ -47,7 +47,9 @@ export interface ObjectiveAntigravityExtensionsOptions {
   readonly fleetSkillNames?: readonly string[];
   readonly reservedPluginNames?: ReadonlySet<string>;
   readonly pluginMcp?: PluginMcpAuthority;
-  /** No process is started by this module. The fallback only maps ordinary Markdown skills and commands. */
+  /** Deliver hooks only from the selected, exact Fleet-reviewed plugin snapshot. */
+  readonly allowReviewedHooks?: boolean;
+  /** No process is started by this module. The fallback transforms vetted static input only. */
   readonly convert?: AntigravityPluginStageOptions["convert"];
 }
 
@@ -66,14 +68,17 @@ async function namesOfStagedSkills(root: string | undefined): Promise<readonly s
   const names = new Set<string>();
   for (const plugin of await fs.readdir(parent, { withFileTypes: true })) {
     if (!plugin.isDirectory()) continue;
-    const skills = await fs.readdir(path.join(parent, plugin.name, "skills"), { withFileTypes: true });
+    const skills = await fs.readdir(path.join(parent, plugin.name, "skills"), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return []; // A reviewed plugin may contain hooks but no skills.
+      throw error;
+    });
     for (const skill of skills) if (skill.isDirectory()) names.add(skill.name);
   }
   return [...names];
 }
 
-/** Convert only the ordinary Markdown shape passed by prepareAntigravityPlugins, never hooks or MCP. */
-const staticMarkdownConversion: AntigravityPluginStageOptions["convert"] = async ({ source, outputParent, signal }) => {
+/** Project sanitized Markdown and already-reviewed hook data; never stage MCP config or start a converter. */
+const staticPluginConversion: AntigravityPluginStageOptions["convert"] = async ({ source, outputParent, signal }) => {
   const name = path.basename(source);
   if (!SKILL_NAME.test(name)) throw wrongScope();
   const output = path.join(outputParent, name);
@@ -101,6 +106,16 @@ const staticMarkdownConversion: AntigravityPluginStageOptions["convert"] = async
   }
   for (const entry of await children(path.join(source, "commands"))) {
     if (entry.isFile() && entry.name.endsWith(".md")) await copy(`${name}-cmd-${entry.name.slice(0, -3)}`, path.join(source, "commands", entry.name));
+  }
+  // The stage supplies this private input only after reviewing the exact installed bytes.
+  // It independently revalidates this intermediate shape and serializes the vendor file.
+  const hooks = await fs.readFile(path.join(source, "hooks", "hooks.json"), "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (hooks !== undefined) {
+    signal.throwIfAborted();
+    await fs.writeFile(path.join(output, "hooks.json"), JSON.stringify({ [name]: JSON.parse(hooks).hooks }), { flag: "wx", mode: 0o600 });
   }
 };
 
@@ -264,9 +279,9 @@ export function composeObjectiveAntigravityRuntime(options: ObjectiveAntigravity
           if (!(await fs.lstat(options.stagingParent)).isDirectory()) throw wrongScope();
           plugin = await prepareAntigravityPlugins({
             stagingParent, plugins: options.plugins.antigravityInputs(ids), signal: stagingSignal,
-            reservedSkillNames: new Set(ownNames), allowReviewedHooks: false,
+            reservedSkillNames: new Set(ownNames), allowReviewedHooks: options.allowReviewedHooks,
             ...(options.reservedPluginNames ? { reservedPluginNames: options.reservedPluginNames } : {}),
-            convert: options.convert ?? staticMarkdownConversion,
+            convert: options.convert ?? staticPluginConversion,
           });
           if (options.homeSkillsDirectory) home = await stageAntigravityHomeSkills({
             skillsDirectory: options.homeSkillsDirectory,
