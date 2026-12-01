@@ -451,13 +451,20 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     /** 그 플러그인 MCP 선언의 `${VAR}` 키 — 목표 세션에 실리는 id만. 같은 세션의 자식 환경에 얹는다. */
     pluginEnv: (commodoreId: string): Readonly<Record<string, string>> => plugins.pluginEnv(objectiveIds(commodoreId)),
     composeObjectiveAntigravity: (input: Parameters<ComposeObjectiveRuntime>[0],
-      staging: Required<Pick<ObjectiveAntigravityExtensionsOptions, "stagingParent" | "admitRoots">>): ReturnType<ComposeObjectiveRuntime> => {
-      const home = process.env.HOME;
+      staging: Required<Pick<ObjectiveAntigravityExtensionsOptions, "stagingParent" | "admitRoots">> & {
+        readonly subagentsKept?: (commodoreId: string) => boolean;
+        readonly pluginMcp?: ObjectiveAntigravityExtensionsOptions["pluginMcp"];
+      }): ReturnType<ComposeObjectiveRuntime> => {
       const { stagingParent, admitRoots } = staging;
+      const runtime = input.runtime;
+      const scopedRuntime = "withObjectivePermissions" in runtime && typeof runtime.withObjectivePermissions === "function"
+        ? (runtime as import("@fleet-console/agent-runtime/antigravity").AntigravityRuntimePort).withObjectivePermissions(
+          () => input.scope.role === "commander" && input.isCurrent() && staging.subagentsKept?.(input.scope.commodoreId) === true)
+        : runtime;
       try { fs.mkdirSync(stagingParent, { mode: 0o700 }); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       return composeObjectiveAntigravityRuntime({
-        scope: input.scope, runtime: input.runtime, baseMcp: input.baseMcp,
+        scope: input.scope, runtime: scopedRuntime, baseMcp: input.baseMcp,
         readSelection: () => {
           if (disposed || !input.isCurrent()) return undefined;
           const state = store.read(input.scope.commodoreId);
@@ -466,8 +473,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
             globalExcluded: plugins.listGlobalExcluded(), ownExcluded: state.objectiveExcluded,
           } : undefined;
         },
-        plugins, stagingParent, admitRoots,
-        ...(home && path.isAbsolute(home) ? { homeSkillsDirectory: path.join(home, ".gemini", "config", "skills") } : {}),
+        plugins, stagingParent, admitRoots, pluginMcp: staging.pluginMcp,
       });
     },
     /**

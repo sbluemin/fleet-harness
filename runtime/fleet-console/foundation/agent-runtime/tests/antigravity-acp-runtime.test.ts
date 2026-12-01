@@ -177,6 +177,34 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
     expect(readdirSync(path.join(extra, ".agents"))).toEqual(["mcp_config.json"]);
   });
 
+  it("scopes ordinary Objective approvals separately from unbound MCP and subagent requests", async () => {
+    let kept = false;
+    const port = runtime().withObjectivePermissions(() => kept);
+    const mcp = lease([{ name: "local_http", transport: "http", url: "http://127.0.0.1:4242/mcp" }]);
+    for (const initiallyKept of [false, true]) {
+      kept = initiallyKept;
+      session = await port.open(request({ mcp }));
+      iterator = session.events[Symbol.asyncIterator]();
+      kept = !initiallyKept; // A settings change never changes an already running child.
+      await session.send({ id: "permissions", content: "objective-permissions" });
+      const builtin = await next("permission-requested");
+      expect(builtin.request.call.tool).toEqual({ source: "builtin", name: "search_workspace" });
+      await session.respondToPermission(builtin.request.id, { decision: "allow-once" });
+      const registered = await next("permission-requested");
+      expect(registered.request.call.tool).toEqual({ source: "mcp", server: "local_http", name: "probe" });
+      await session.respondToPermission(registered.request.id, { decision: "allow-once" });
+      if (initiallyKept) {
+        const subagent = await next("permission-requested");
+        expect(subagent.request.call.id).toBe("subagent");
+        await session.respondToPermission(subagent.request.id, { decision: "allow-once" });
+      }
+      expect((await next("turn-ended")).result).toMatchObject({
+        status: "success", answer: `allow,allow,deny,${initiallyKept ? "allow" : "deny"},deny`,
+      });
+      await session.close();
+    }
+  });
+
   it("discovers selectable models only by an explicit, empty and cancellable host session", async () => {
     const port = runtime();
     expect(port.getAvailability()).toEqual({ available: true });

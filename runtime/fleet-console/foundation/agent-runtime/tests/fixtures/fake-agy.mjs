@@ -143,6 +143,15 @@ async function handle(req) {
         nextPermission();
         return;
       }
+      if (input === "objective-permissions") {
+        permission = { req, decisions: [], requests: [
+          ["new-builtin", "search_workspace", "search"], ["approved-mcp", "mcp_local_http_probe", "other"],
+          ["foreign-mcp", "mcp_not_bound_probe", "other"], ["subagent", "spawn_subagent", "other"],
+          ["ambiguous", "run_command", "execute"],
+        ] };
+        nextPermission();
+        return;
+      }
       if (input === "tools" || input === "edit") {
         const requests = [["direct-edit", "write_file", "edit"]];
         if (input === "tools") requests.push(["unknown", "unverified_tool", "execute"], ["ambiguous", "run_command", "execute"],

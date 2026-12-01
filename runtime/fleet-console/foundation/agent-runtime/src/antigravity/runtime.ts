@@ -50,6 +50,8 @@ export interface AntigravityRuntimeOptions extends Omit<AgyAcpLaunch, "cwd"> {
 export type AntigravityAvailability = { readonly available: true } | { readonly available: false; readonly failure: RuntimeFailure };
 
 export interface AntigravityRuntimePort extends RuntimePort {
+  /** Host-owned Objective scope. This filters only ACP permission requests, not vendor execution. */
+  withObjectivePermissions(subagentsKept: () => boolean): RuntimePort;
   /** Eligibility of this host installation and HOME slot, not account login or model availability. */
   getAvailability(): AntigravityAvailability;
   /** Explicit host operation only. One empty ACP session, no prompt, authentication call or Fleet MCP. */
@@ -101,6 +103,9 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
   }
 
   return { id, capabilities, open,
+    withObjectivePermissions(subagentsKept) {
+      return { id, capabilities, async listModels() { return readConfirmedModels(); }, open: (request) => open(request, subagentsKept() === true) };
+    },
     getAvailability() {
       try { launchContext(); return { available: true }; }
       catch (error) { return { available: false, failure: failure(error) }; }
@@ -150,7 +155,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
     },
   };
 
-  async function open(request: RuntimeOpenRequest): Promise<RuntimeSession> {
+  async function open(request: RuntimeOpenRequest, objectiveSubagentsKept?: boolean): Promise<RuntimeSession> {
     // Never send even a speculative restore: 1.5.20 can reconnect saved MCP endpoints during
     // load/resume, before we can establish replacement credentials.
     checkRuntimeOpen(id, { ...capabilities, "image-input": "supported", "compact-request": "supported" }, request);
@@ -182,7 +187,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
         throw new RuntimeError("policy-unavailable", "The Antigravity executable, settings slot or workspace changed before launch.");
       }
       child = startVerifiedAgyAcp(launch.processes, { ...launch, cwd, consoleDataDir: context.home.root }, context.installed);
-      session = new AcpSession({ ...request, cwd, additionalRoots }, child, lease, wireMcp, compactAt, denyDirectEdits);
+      session = new AcpSession({ ...request, cwd, additionalRoots }, child, lease, wireMcp, compactAt, denyDirectEdits, objectiveSubagentsKept);
       const abort = () => { void session?.dispose(cancelled()).catch(() => {}); };
       request.signal?.addEventListener("abort", abort, { once: true });
       try {
@@ -423,7 +428,8 @@ class AcpSession implements RuntimeSession {
 
   constructor(private readonly request: RuntimeOpenRequest, private readonly child: AgyAcpProcess,
     private readonly lease: RuntimeMcpLease | undefined, private readonly mcp: ReturnType<typeof prepareMcp>,
-    private readonly compactAt: number | null | undefined, private readonly denyDirectEdits: boolean) {
+    private readonly compactAt: number | null | undefined, private readonly denyDirectEdits: boolean,
+    private readonly objectiveSubagentsKept?: boolean) {
     this.wire = new AcpWire(child, (method, params, rpcId) => this.message(method, params, rpcId), err => {
       void this.dispose(err).catch(() => {});
     });
@@ -766,12 +772,13 @@ class AcpSession implements RuntimeSession {
     const allow = onceOption(options, "allow_once");
     const turn = this.turn;
     const row = object(params.toolCall);
-    const tool = matchTool(text(row.name), this.mcp.names);
+    const tool = matchTool(text(row.name), this.mcp.names, this.objectiveSubagentsKept !== undefined);
     const toolCallId = text(row.toolCallId);
     const owner = toolCallId && turn?.toolOwners.get(toolCallId);
     if (this.closing || !turn || turn.interrupting || turn.settling || params.sessionId !== this.coordinate || !tool || !toolCallId
       || (owner && owner !== turn.current) || this.redact(toolCallId) !== toolCallId || this.redact(tool.name) !== tool.name || !allow || !deny
-      || (this.denyDirectEdits && tool.source === "builtin" && (tool.name === "write_file" || row.kind === "edit"))) {
+      || (this.denyDirectEdits && tool.source === "builtin" && (tool.name === "write_file" || row.kind === "edit"))
+      || (this.objectiveSubagentsKept === false && tool.source === "builtin" && isSubagentRequest(tool.name, row.kind))) {
       this.permissionReply(rpcId, deny); return;
     }
     // This mediates permission requests, not tool execution. Never infer a shell approval
@@ -836,7 +843,7 @@ class AcpSession implements RuntimeSession {
     let seen = turn.calls.get(callId);
     if (!seen) {
       const toolName = this.maybeRedact(row.name);
-      const tool = matchTool(toolName, this.mcp.names) ?? { source: "builtin", name: toolName ?? "unknown" };
+      const tool = matchTool(toolName, this.mcp.names, this.objectiveSubagentsKept !== undefined) ?? { source: "builtin", name: toolName ?? "unknown" };
       seen = { call: { id: callId, tool }, ended: false };
       turn.calls.set(callId, seen);
       this.emit({ kind: "tool-start", turnId: turn.id, call: seen.call, input: this.safe(row.rawInput), title: this.maybeRedact(row.title) });
@@ -904,16 +911,23 @@ function onceOption(options: Fields[], kind: "allow_once" | "reject_once"): stri
   return optionId && options.filter(option => option.optionId === optionId).length === 1 ? optionId : undefined;
 }
 
-// Only names observed on this wire are eligible for interactive approval. Unknown requests
-// are denied, not turned into a new builtin policy or a proof that the provider cannot run them.
 const knownBuiltins = new Set(["read_file", "write_file", "run_command"]);
-function matchTool(name: string | undefined, servers: readonly string[]): RuntimeTool | undefined {
+const toolNamePattern = /^[a-z][a-z0-9_.:-]{0,127}$/i;
+function matchTool(name: string | undefined, servers: readonly string[], objective: boolean): RuntimeTool | undefined {
   if (!name) return;
-  if (knownBuiltins.has(name)) return { source: "builtin", name };
   for (const server of servers) {
     const prefix = `mcp_${server}_`;
     if (name.startsWith(prefix) && name.length > prefix.length) return { source: "mcp", server, name: name.slice(prefix.length) };
   }
+  // A non-leased MCP namespace is not an ordinary provider tool; host MCP still authorizes each call.
+  if (knownBuiltins.has(name) || (objective && toolNamePattern.test(name) && !/^mcp(?:[_.:-]|$)/i.test(name))) return { source: "builtin", name };
+}
+
+function isSubagentRequest(name: string, kind: unknown): boolean {
+  // Request-level fallback only: the vendor can run previously allowed tools without asking.
+  const normalize = (value: string) => value.toLowerCase().replace(/[-_.:]/g, "");
+  return ["agent", "task", "subagent", "spawnagent", "spawnsubagent", "runsubagent", "delegatetoagent"].includes(normalize(name))
+    || (typeof kind === "string" && normalize(kind) === "subagent");
 }
 
 function choices(config: Fields): { id: string; label: string }[] {
