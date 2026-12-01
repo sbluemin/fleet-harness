@@ -4,7 +4,7 @@ import { uploadComposerAttachment, discardComposerAttachment } from "../../execu
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 
 import type { AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
-import type { ModelRoster, ModelRosterTarget } from "../../ai-gateway/shared/models.js";
+import type { ModelRoster, ModelRosterRole, ModelRosterTarget } from "../../ai-gateway/shared/models.js";
 import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
 import { useModelRoster } from "../../ai-gateway/client/use-model-roster.js";
 
@@ -673,8 +673,8 @@ export function useCommodoreIntelEdits(theaterId: string, intel: readonly { read
 export const setCommodoreCoordinates = (theaterId: string, coordinates: { readonly model: string; readonly effort: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
   write(theaterId, "/commodore/coordinates", coordinates ? { model: coordinates.model, effort: coordinates.effort, ...(coordinates.speed !== undefined ? { speed: coordinates.speed } : {}) } : { model: null, effort: null });
 /** 사령관이 만드는 목표의 지휘관 — 모델·강도(·속도), 또는 null(「라우팅」). */
-export const setCommodoreCommander = (theaterId: string, commander: { readonly runtime?: "claude" | "antigravity"; readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
-  write(theaterId, "/commodore/commander", commander ? { model: commander.model, ...(commander.runtime ? { runtime: commander.runtime } : {}), effort: commander.effort ?? null, ...(commander.speed !== undefined ? { speed: commander.speed } : {}) } : { model: null });
+export const setCommodoreCommander = (theaterId: string, commander: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
+  write(theaterId, "/commodore/commander", commander ? { model: commander.model, ...(commander.effort !== undefined ? { effort: commander.effort } : {}), ...(commander.speed !== undefined ? { speed: commander.speed } : {}) } : { model: null });
 export const setCommodoreAutoMemory = (commodoreId: string, autoMemoryEnabled: boolean) => write(commodoreId, "/commodore/auto-memory", { autoMemoryEnabled });
 export const toggleCommodoreRoutine = (commodoreId: string, routineId: string, enabled: boolean) => write(commodoreId, "/commodore/routine-toggle", { routineId, enabled });
 export const removeCommodoreRoutine = (commodoreId: string, routineId: string) => write(commodoreId, "/commodore/routine-remove", { routineId });
@@ -762,7 +762,7 @@ export function useCommodoreOnline(): boolean {
  * 목표의 지휘관은 `launch`(Agent CLI) 대상이다. Settings › AI Gateway에서 모델을 켜고 끄면(다른 탭·기기 포함) 다시 그린다.
  * 마운트가 로스터 읽기를 시작하고(렌더 밖), 아직이면 null이다.
  */
-export function useCommodoreRoster(target: ModelRosterTarget): ModelRoster | null {
-  return useModelRoster(installed?.models, target);
+export function useCommodoreRoster(target: ModelRosterTarget, role?: ModelRosterRole): ModelRoster | null {
+  return useModelRoster(installed?.models, target, role);
 }
 

@@ -1,4 +1,3 @@
-import { RuntimeModelSelect, useRuntimeModels } from "../../execution/client/components/runtime-model-select.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -148,8 +147,8 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const name = useCommodoreName(commodoreId, t);
   const theaterCount = useCommodoreList().find((row) => row.commodoreId === commodoreId)?.theaters.length ?? 0;
   const agentRoster = useCommodoreRoster("agent");
-  const launchRoster = useCommodoreRoster("launch");
-  const pool = useRoutingPoolData(launchRoster, t);
+  const commanderRoster = useCommodoreRoster("launch", "commander");
+  const pool = useRoutingPoolData(useCommodoreRoster("launch"), t);
   const labels = launchLabels(t);
 
   const chipIndicator = useSlidingIndicator(chipsRef, open !== null && !closing ? `[data-section="${open}"]` : null, `${open ?? ""}:${commodoreDisplayKey(state)}:${theaterCount}:${pool.signature}`);
@@ -530,12 +529,8 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const act = (work: () => Promise<void>) => { onClear(); void work().catch(onFail); };
   const commodoreDisplay = modelCoordinateDisplay(agentRoster, commodoreValue(state), defaults, labels);
   const judgment = commanderByJudgment(state);
-  const commanderDisplay = modelCoordinateDisplay(launchRoster, commanderValue(state), COMMANDER_PRESET, labels);
-  const commanderAcp = state.commanderRuntime === "antigravity";
-  const runtimeModels = useRuntimeModels(commanderAcp);
-  const commanderAcpLabel = runtimeModels.find((row) => row.model === state.commanderModel)?.label;
-  const commanderWord = commanderAcp ? commanderAcpLabel ?? "Antigravity" : t("commodore.settings.commanderJudgment");
-  const simpleCommander = judgment || commanderAcp;
+  const commanderDisplay = modelCoordinateDisplay(commanderRoster, commanderValue(state), COMMANDER_PRESET, labels);
+  const commanderWord = t("commodore.settings.commanderJudgment");
   // 접힌 단추의 경고 점 — 라우팅 풀을 쓸 수 없거나, 도는 모델이 꺼졌거나 공급자가 사라졌을 때만.
   const chipsWarning = commodoreDisplay.off || commanderDisplay.off || pool.unavailable || (pool.entries.length > 0 && pool.usableCount === 0);
   const commodoreGuide = roleGuide("overseer", pool.thresholds);
@@ -581,7 +576,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
           ref={summaryRef}
           type="button"
           className="commodore-composer-chips-fold"
-          aria-label={t("commodore.composerSettings.expandChipsAria", { commodore: commodoreDisplay.title, commander: simpleCommander ? commanderWord : commanderDisplay.title, theaters: theaterCount })}
+          aria-label={t("commodore.composerSettings.expandChipsAria", { commodore: commodoreDisplay.title, commander: judgment ? commanderWord : commanderDisplay.title, theaters: theaterCount })}
           aria-expanded={chipsExpanded}
           data-tip={tipMuted ? undefined : t("commodore.composerSettings.expandChips")}
           disabled={disabled}
@@ -590,7 +585,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
         >
           <span className="commodore-composer-chips-duo" aria-hidden="true">
             <ProviderMark provider={commodoreDisplay.provider} />
-            {judgment ? <CommodoreJudgmentMark /> : commanderAcp ? null : <ProviderMark provider={commanderDisplay.provider} />}
+            {judgment ? <CommodoreJudgmentMark /> : <ProviderMark provider={commanderDisplay.provider} />}
           </span>
           <svg className="commodore-composer-chip-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" /></svg>
           <span className="commodore-composer-chip-count">{theaterCount}</span>
@@ -618,9 +613,9 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
             {chip("commodore", `${t("commodore.settings.model")}: ${coordinateTitle(commodoreDisplay)}`, t("commodore.composerSettings.commodoreChip"), (
               <CoordinateWords display={commodoreDisplay} roleLabel={t("commodore.composerSettings.commodoreShort")} />
             ))}
-            {chip("commander", `${t("commodore.settings.commander")}: ${simpleCommander ? commanderWord : coordinateTitle(commanderDisplay)}`, t("commodore.composerSettings.commanderChip"), simpleCommander ? (
+            {chip("commander", `${t("commodore.settings.commander")}: ${judgment ? commanderWord : coordinateTitle(commanderDisplay)}`, t("commodore.composerSettings.commanderChip"), judgment ? (
               <>
-                {judgment ? <CommodoreJudgmentMark /> : null}
+                <CommodoreJudgmentMark />
                 <span className="commodore-composer-chip-role" aria-hidden="true">{t("commodore.composerSettings.commanderShort")}</span>
                 <span className="commodore-composer-chip-value">{commanderWord}</span>
               </>
@@ -699,11 +694,10 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
                   onPick={(next) => act(() => setCommodoreCoordinates(commodoreId, commodoreCoordinates(state, defaults, next)))}
                 />
               </>) : null}
-              {open === "commander" ? (<>
-                <RuntimeModelSelect selected={state?.commanderRuntime === "antigravity" ? state.commanderModel : undefined} onPick={(model) => act(() => setCommodoreCommander(commodoreId, model ? { runtime: "antigravity", model } : null))} />
+              {open === "commander" ? (
                 <CoordinateList
                   t={t}
-                  roster={launchRoster}
+                  roster={commanderRoster}
                   value={commanderValue(state)}
                   fallback={COMMANDER_PRESET}
                   labels={labels}
@@ -714,7 +708,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
                   autoEffort
                   onPick={(next) => act(() => setCommodoreCommander(commodoreId, commanderCoordinates(state, next)))}
                 />
-              </>) : null}
+              ) : null}
               {open === "pool" ? (
                 <RoutingPoolPanel
                   t={t}

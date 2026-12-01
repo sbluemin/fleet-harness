@@ -1,4 +1,3 @@
-import { RuntimeModelSelect } from "../../execution/client/components/runtime-model-select.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { ContextRailInlineChip } from "../../workspace/client/conversation/context-rail/inline.js";
 import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
@@ -331,13 +330,13 @@ export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { rea
         <CommodoreCoordinateField
           t={t}
           target="launch"
+          role="commander"
           label={t("commodore.settings.commanderAria")}
           value={commanderValue(state)}
           fallback={COMMANDER_PRESET}
           judgment={{ active: commanderByJudgment(state), onPick: () => act(() => setCommodoreCommander(theaterId, null)) }}
           onChange={(next) => act(() => setCommodoreCommander(theaterId, commanderCoordinates(state, next)))}
         />
-        <RuntimeModelSelect selected={state?.commanderRuntime === "antigravity" ? state.commanderModel : undefined} onPick={(model) => act(() => setCommodoreCommander(theaterId, model ? { runtime: "antigravity", model } : null))} />
       </SettingsRow>
       <CommodoreSessionSettings key={theaterId} t={t} commodoreId={theaterId} state={state} />
       <div className="objectives-commodore-settings-divider" role="separator" />

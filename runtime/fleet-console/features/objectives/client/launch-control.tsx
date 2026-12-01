@@ -1,9 +1,7 @@
-import { discoverRuntimeModels, useRuntimeModelDiscovery, useRuntimeModels } from "../../execution/client/components/runtime-model-select.js";
-import type { RuntimeId } from "../../execution/shared/role-model.js";
 import type { ReactNode } from "react";
 
 import { ModelCoordinatePicker, type ModelCoordinatePickerExtra } from "../../ai-gateway/client/components/model-coordinate-picker.js";
-import { canonicalModelId as sdkCanonicalModelId, type ModelRoster } from "../../ai-gateway/shared/models.js";
+import { canonicalModelId as sdkCanonicalModelId, type ModelRoster, type ModelRosterRole } from "../../ai-gateway/shared/models.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
 import type { ObjectiveLaunchVariantRow } from "../shared/records/types.js";
@@ -22,7 +20,7 @@ import { getT, objectivesEn, type ObjectiveMessageKey } from "./i18n/index.js";
 /** 지휘관 기본 좌표 — 사령관 설정의 지휘관 선택기와 같은 원천(COMMANDER_PRESET)이다. */
 const DEFAULT_LAUNCH = COMMANDER_PRESET;
 
-export interface LaunchGroup { readonly provider: LaunchProviderGlyphId | null; readonly caption: string; readonly rows: readonly ObjectiveLaunchVariantRow[] }
+interface LaunchGroup { readonly provider: LaunchProviderGlyphId | null; readonly caption: string; readonly rows: readonly ObjectiveLaunchVariantRow[] }
 
 /**
  * 지휘관·구성원 메뉴의 원천 — Console 모델 로스터(`launch` 대상). 코어 캐시 하나를 구독하므로 Settings › AI Gateway에서
@@ -48,10 +46,10 @@ function toLaunchGroups(roster: ModelRoster | null): readonly LaunchGroup[] {
   return lastGroups;
 }
 
-export function useLaunchGroups(): readonly LaunchGroup[] {
-  return toLaunchGroups(useModelRoster(models, "launch"));
+function useMemberLaunchGroups(): readonly LaunchGroup[] {
+  return toLaunchGroups(useModelRoster(models, "launch", "member"));
 }
-export const useLaunchRows = (): readonly ObjectiveLaunchVariantRow[] => useLaunchGroups().flatMap((group) => group.rows);
+export const useMemberLaunchRows = (): readonly ObjectiveLaunchVariantRow[] => useMemberLaunchGroups().flatMap((group) => group.rows);
 
 /** 모델 id 의 공급자 — 카탈로그 행이 있으면 그 밴드, 없으면 id 에서. "codex/gpt-…"·게이트웨이 접두 표기도 같은 공급자로 읽는다. */
 function providerOfModel(groups: readonly LaunchGroup[], model: string): LaunchProviderGlyphId | null {
@@ -62,7 +60,7 @@ function providerOfModel(groups: readonly LaunchGroup[], model: string): LaunchP
 
 /** 모델 id 의 공급자 글리프 — 지휘관 컨트롤과 구성원 줄이 같은 표식을 쓴다. 모르는 모델이면 아무것도 그리지 않는다. */
 export function ProviderGlyph({ model }: { readonly model: string | undefined }) {
-  const groups = useLaunchGroups();
+  const groups = useMemberLaunchGroups();
   const provider = model ? providerOfModel(groups, model) : null;
   if (!provider) return null;
   return <span className={`objective-launch-provider-glyph objectives-launch-provider is-${provider}`} aria-hidden="true">{launchProviderGlyph(provider)}</span>;
@@ -75,7 +73,7 @@ export function ProviderGlyph({ model }: { readonly model: string | undefined })
 export function launchedWords(rows: readonly ObjectiveLaunchVariantRow[], model: string | undefined, effort: string | undefined, labels: { readonly auto: string; readonly fallback: string }): { readonly model: string | null; readonly words: { readonly model: string; readonly effort: string }; readonly title: string } {
   const known = model && model !== "default" ? model : null;
   const words = known ? launchWords(rows, known, effort, labels.auto) : { model: labels.fallback, effort: effort && effort !== "auto" ? effort.toUpperCase() : labels.auto };
-  return { model: known, words, title: `${known ? modelFullName(rows, known) : labels.fallback} · ${words.effort}` };
+  return { model: known, words, title: [known ? modelFullName(rows, known) : labels.fallback, words.effort].filter(Boolean).join(" · ") };
 }
 
 /** 실행 모델 한 줄 — [공급자 글리프] 이름 · 강도. LaunchControl 의 triggerText 로 들어가 설정 메뉴의 선택 표시와 섞이지 않는다. */
@@ -84,8 +82,7 @@ export function LaunchedText({ model, words }: { readonly model: string | null; 
     <>
       <ProviderGlyph model={model ?? undefined} />
       <span className="objectives-launch-model">{words.model}</span>
-      <span className="objectives-launch-dot" aria-hidden="true">·</span>
-      <span className="objectives-launch-effort">{words.effort}</span>
+      {words.effort ? <><span className="objectives-launch-dot" aria-hidden="true">·</span><span className="objectives-launch-effort">{words.effort}</span></> : null}
     </>
   );
 }
@@ -103,7 +100,10 @@ export function launchWords(rows: readonly ObjectiveLaunchVariantRow[], model: s
   const row = findLaunchRow(rows, id);
   const chosen = effort ?? (model ? undefined : DEFAULT_LAUNCH.effort);
   const chip = row?.chips?.find((candidate) => candidate.launch.effort === chosen);
-  return { model: row?.label ?? prettyModelId(bareModelId(id)), effort: chip?.label ?? (chosen ? chosen.toUpperCase() : autoLabel) };
+  return {
+    model: row?.label ?? (id.startsWith("antigravity--") ? id : prettyModelId(bareModelId(id))),
+    effort: row && !row.chips?.length ? "" : chip?.label ?? (chosen ? chosen.toUpperCase() : autoLabel),
+  };
 }
 
 const GATEWAY_PREFIX = "claude-gateway--";
@@ -131,6 +131,7 @@ export function modelFullName(rows: readonly ObjectiveLaunchVariantRow[], model:
   const group = row ? lastGroups.find((candidate) => candidate.rows.includes(row)) : undefined;
   const provider = group?.provider ?? launchProviderFromModelId(id);
   const caption = group?.caption ?? (provider ? launchProviderCaption(provider) : null);
+  if (!row && id.startsWith("antigravity--")) return model;
   const name = row?.label ?? prettyModelId(id.includes("--") ? id.slice(id.indexOf("--") + 2) : id);
   return caption && !name.toLowerCase().startsWith(caption.toLowerCase()) ? `${caption} ${name}` : name;
 }
@@ -144,9 +145,8 @@ interface LaunchControlProps {
   readonly model: string | undefined;
   readonly effort: string | undefined;
   readonly locked: boolean;
-  readonly onChange: (next: { runtime?: RuntimeId; model?: string; effort?: string }) => void;
-  readonly runtime?: RuntimeId;
-  readonly canPickAntigravity?: boolean;
+  readonly role: ModelRosterRole;
+  readonly onChange: (next: { model?: string; effort?: string }) => void;
   /** 트리거를 글리프 하나로 — 모델 낱말을 쓸 자리가 없을 때. */
   readonly trigger?: ReactNode;
   readonly triggerLabel?: string;
@@ -166,43 +166,15 @@ interface LaunchControlProps {
   readonly reconfirm?: boolean;
 }
 
-/** 선택기의 로스터 — 아직 읽기 전이면 null(메뉴가 「읽는 중」을 보인다). */
-function useLaunchRoster(): ModelRoster | null {
-  return useModelRoster(models, "launch");
-}
-
-function RuntimeDiscoveryAction({ t }: { readonly t: Translate<ObjectiveMessageKey> }) {
-  const status = useRuntimeModelDiscovery();
-  const message = status.phase === "failed"
-    ? t(status.error === "unauthorized" ? "objectives.launch.runtimeDiscoveryUnauthorized"
-      : status.error === "chat_runtime_unavailable" ? "objectives.launch.runtimeDiscoveryUnavailable" : "objectives.launch.runtimeDiscoveryFailed")
-    : status.phase === "checking" ? t("objectives.launch.runtimeDiscoveryChecking")
-    : status.phase === "ready" ? t("objectives.launch.runtimeDiscoveryReady")
-    : status.phase === "empty" ? t("objectives.launch.runtimeDiscoveryEmpty") : null;
-  return <div className="fc-coord-menu-group">
-    <div className="fc-coord-menu-divider" role="separator" />
-    <button type="button" role="menuitem" className="fc-coord-menu-item" disabled={status.phase === "checking"} onClick={() => { void discoverRuntimeModels(); }}>
-      <span className="fc-coord-menu-label">{t("objectives.launch.runtimeDiscovery")}</span>
-    </button>
-    <p role="status" className={message ? "fc-coord-menu-caption fc-coord-menu-note" : "objectives-sr"}>{message}</p>
-  </div>;
-}
-
-export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, startAtList = false, head, extras, runtime, canPickAntigravity = false, reconfirm = false }: LaunchControlProps) {
-  const roster = useLaunchRoster();
-  const runtimeModels = useRuntimeModels(canPickAntigravity && !locked);
-  const runtimeExtras: readonly ModelCoordinatePickerExtra[] = runtimeModels.map((row) => ({
-    id: `antigravity:${row.model}`, label: `Antigravity · ${row.label}`,
-    active: runtime === "antigravity" && model === row.model,
-    onPick: () => onChange({ runtime: "antigravity", model: row.model }),
-  }));
+export function LaunchControl({ t, role, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, startAtList = false, head, extras, reconfirm = false }: LaunchControlProps) {
+  const roster = useModelRoster(models, "launch", role);
   return (
     <ModelCoordinatePicker
       roster={roster}
-      value={{ ...(model && runtime !== "antigravity" ? { model } : {}), ...(effort ? { effort } : {}) }}
+      value={{ ...(model ? { model } : {}), ...(effort ? { effort } : {}) }}
       // 비어 있으면 Console 기본 좌표를 보인다. 아직 고르지 않은 메뉴는 기본 모델을 추정하지 않는다.
       {...(unset ? {} : { fallback: DEFAULT_LAUNCH })}
-      onChange={(next) => onChange(runtime === "antigravity" ? { ...next, runtime: "claude" } : next)}
+      onChange={onChange}
       startAt={startAtList ? "list" : "focused"}
       locked={locked}
       {...(reconfirm ? { reconfirm } : {})}
@@ -222,14 +194,13 @@ export function LaunchControl({ t, model, effort, locked, onChange, trigger, tri
       trigger={{
         variant: trigger ? "glyph" : "inline",
         ...(trigger ? { node: trigger } : {}),
-        ...(runtime === "antigravity" ? { text: <span className="objectives-launch-model">Antigravity · {runtimeModels.find((row) => row.model === model)?.label ?? "—"}</span> } : triggerText ? { text: triggerText } : {}),
+        ...(triggerText ? { text: triggerText } : {}),
         ...(triggerTitle ? { title: triggerTitle } : {}),
         // 행 배치 오버라이드(objectives.css)가 이 이름으로 자리를 잡는다.
         className: `objectives-launch${trigger ? " objectives-glyph" : ""}`,
       }}
       {...(head ? { head } : {})}
-      {...(canPickAntigravity && !locked ? { footer: <RuntimeDiscoveryAction t={t} /> } : {})}
-      {...((extras?.length || runtimeExtras.length) ? { extras: [...(extras ?? []), ...runtimeExtras] } : {})}
+      {...(extras?.length ? { extras } : {})}
     />
   );
 }
@@ -246,12 +217,12 @@ export function memberLaunchDisplay(member: ObjectiveMember, launched: boolean, 
   const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
   if (launched) {
     const running = launchedWords(rows, member.model, member.effort, labels);
-    return { text: <LaunchedText model={running.model} words={running.words} />, title: running.title, label: `${running.words.model} · ${running.words.effort}` };
+    return { text: <LaunchedText model={running.model} words={running.words} />, title: running.title, label: [running.words.model, running.words.effort].filter(Boolean).join(" · ") };
   }
   const picked = pickedLaunch(member);
   if (!picked) return { title: t("objectives.members.assignedHint"), label: t("objectives.members.assigned") };
   const chosen = launchedWords(rows, picked.model, picked.effort, labels);
-  return { title: chosen.title, label: `${chosen.words.model} · ${chosen.words.effort}` };
+  return { title: chosen.title, label: [chosen.words.model, chosen.words.effort].filter(Boolean).join(" · ") };
 }
 
 /**
@@ -304,11 +275,10 @@ export function memberStatus(member: ObjectiveMember, state: string, objective: 
 export const memberLaunched = (member: ObjectiveMember, objectiveRecordState: (objectiveId: string) => string): boolean => member.sessionName !== null && objectiveRecordState(member.id) !== "closed";
 /** 저장값만. false와 키 없음은 꺼짐. 실행 중 세션에 적용됐는지는 여기서 말하지 않는다. */
 
-export type MemberLaunchChoice = { readonly mode: "model"; readonly runtime?: RuntimeId; readonly model: string; readonly effort?: string | undefined };
+export type MemberLaunchChoice = { readonly mode: "model"; readonly model: string; readonly effort?: string };
 
 interface MemberLaunchControlProps {
   readonly t: Translate<ObjectiveMessageKey>;
-  readonly objective: Objective;
   readonly member: ObjectiveMember;
   /** 구성원 세션의 활동 — 세션이 없으면 "closed". */
   readonly state: string;
@@ -327,7 +297,7 @@ interface MemberLaunchControlProps {
  * 띄우기 전에는 사람이 고른 값(없으면 「라우팅」)을 보인다. 폰에서는 그 선택기가 호스트의
  * 좌표 시트로 서고, 머리·사유 줄·서브에이전트 footer 는 메뉴 밖(보드의 행·묶음)이 맡는다.
  */
-export function MemberLaunchControl({ t, objective: _objective, member, state, rows, touchable, onPickLaunched, onPatchLaunch, onClearLaunch }: MemberLaunchControlProps) {
+export function MemberLaunchControl({ t, member, state, rows, touchable, onPickLaunched, onPatchLaunch, onClearLaunch }: MemberLaunchControlProps) {
   const launched = member.sessionName !== null && state !== "closed";
   const display = memberLaunchDisplay(member, launched, t, rows);
   const triggerLabel = t("objectives.members.modelAria", { role: member.role });
@@ -336,16 +306,16 @@ export function MemberLaunchControl({ t, objective: _objective, member, state, r
     // 띄운 구성원 — 행은 실행값이다. 고른 값은 곧바로 또는 이번 턴 뒤 바뀌고, 그 경과는 칩 곁 말풍선(폰은 행의 설명 줄)이 말한다.
     const reserved = member.next && !member.next.failed ? member.next : null;
     return (
-      <LaunchControl t={t} model={reserved ? reserved.model : member.model} runtime={member.runtime} canPickAntigravity={member.runtime === "antigravity"} effort={reserved ? reserved.effort : member.effort} locked={!touchable} startAtList reconfirm triggerLabel={triggerLabel} extras={routing}
+      <LaunchControl t={t} role="member" model={reserved ? reserved.model : member.model} effort={reserved ? reserved.effort : member.effort} locked={!touchable} startAtList reconfirm triggerLabel={triggerLabel} extras={routing}
         triggerText={display.text} triggerTitle={display.title}
         head={<><b>{t(state === "ended" ? "objectives.members.menuHead.last" : "objectives.members.menuHead.running", { model: display.label })}</b><span>{t(state === "ended" ? "objectives.members.menuHead.dormant" : state === "idle" ? "objectives.members.menuHead.idle" : "objectives.members.menuHead.working")}</span></>}
-        onChange={(choice) => { const model = choice.model ?? reserved?.model ?? member.model; if (model) onPickLaunched({ mode: "model", model, ...(choice.runtime ? { runtime: choice.runtime } : {}), effort: choice.effort }); }} />
+        onChange={({ model, effort }) => { if (model) onPickLaunched({ mode: "model", model, ...(effort !== undefined ? { effort } : {}) }); }} />
     );
   }
   const picked = pickedLaunch(member);
   return (
-    <LaunchControl t={t} model={picked?.model} runtime={picked?.runtime} canPickAntigravity effort={picked?.effort} locked={!touchable} startAtList={!picked} unset={!picked} reconfirm triggerLabel={triggerLabel} extras={routing}
+    <LaunchControl t={t} role="member" model={picked?.model} effort={picked?.effort} locked={!touchable} startAtList={!picked} unset={!picked} reconfirm triggerLabel={triggerLabel} extras={routing}
       triggerText={picked ? display.text : <span className="objectives-launch-model">{display.label}</span>} triggerTitle={display.title}
-      onChange={(next) => { const model = next.model ?? picked?.model; if (model) onPatchLaunch({ mode: "model", model, ...(next.runtime ? { runtime: next.runtime } : {}), effort: next.effort }); }} />
+      onChange={({ model, effort }) => { if (model) onPatchLaunch({ mode: "model", model, ...(effort !== undefined ? { effort } : {}) }); }} />
   );
 }

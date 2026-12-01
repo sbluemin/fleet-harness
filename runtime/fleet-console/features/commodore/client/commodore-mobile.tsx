@@ -1,4 +1,3 @@
-import { RuntimeModelSelect } from "../../execution/client/components/runtime-model-select.js";
 import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
 import { useMobileContextRailScope } from "../../workspace/client/conversation/context-rail/mobile.js";
 import { PlusGlyph } from "@fleet-console/ui/react";
@@ -850,6 +849,7 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
             <CommodoreCoordinateField
               t={t}
               target="launch"
+              role="commander"
               label={t("commodore.settings.commanderAria")}
               value={commanderValue(state)}
               fallback={COMMANDER_PRESET}
@@ -858,7 +858,6 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
               rowNote={(row) => mobileRowNote(t, commanderGuide, row)}
               onChange={(next) => act(() => setCommodoreCommander(theaterId, commanderCoordinates(state, next)))}
             />
-        <RuntimeModelSelect selected={state?.commanderRuntime === "antigravity" ? state.commanderModel : undefined} onPick={(model) => act(() => setCommodoreCommander(theaterId, model ? { runtime: "antigravity", model } : null))} />
           </SettingsRow>
           <SettingsRow label={t("commodore.pool.title")} hint={t("commodore.pool.mobileScope")} icon={<PoolIcon />} disabled={!online}>
             <button

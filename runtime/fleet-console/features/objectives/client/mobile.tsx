@@ -14,7 +14,7 @@ import { bandChoices, bandFailure } from "./board-actions.js";
 import { commodoreBoardOf, livePersonHolds, openAsks, openCommodoreMobile, personTurnAt, subscribeCommodore } from "./board-commodore.js";
 import type { CommodoreAsk } from "../../commodore/shared/contracts/types.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
-import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
+import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, launchReason, useMemberLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultWindow } from "./result-window.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { LinkText } from "./link-text.js";
@@ -887,13 +887,13 @@ const launchFailure = (t: T, error: unknown): string => {
 };
 
 /** 구성원 행의 예외 줄 — 이번 턴 뒤 예약, 바꾸지 못한 예약. 없으면 null. */
-function memberNote(member: ObjectiveMember, state: string, rows: ReturnType<typeof useLaunchRows>, t: T): { readonly text: string; readonly failed: boolean } | null {
+function memberNote(member: ObjectiveMember, state: string, rows: ReturnType<typeof useMemberLaunchRows>, t: T): { readonly text: string; readonly failed: boolean } | null {
   const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
   const next = member.sessionName !== null && state !== "closed" ? member.next : null;
   if (!next) return null;
   if (!next.failed) {
     const words = launchedWords(rows, next.model, next.effort, labels).words;
-    return { text: `${t("objectives.members.next.whenTurn")} → ${words.model} · ${words.effort}`, failed: false };
+    return { text: `${t("objectives.members.next.whenTurn")} → ${[words.model, words.effort].filter(Boolean).join(" · ")}`, failed: false };
   }
   return { text: t("objectives.members.next.failedBody", { model: launchedWords(rows, next.model, next.effort, labels).title, reason: launchReason(t, next.failed) }), failed: true };
 }
@@ -943,7 +943,7 @@ function CrewControls({ open, role, locked, lockedNote, note, t, children }: { r
  * 있거나 개시함, 구성원 = 세션 이름이 있음이다. 지휘관은 데스크톱과 같이 개시 전에만 바꾼다.
  */
 function CrewSection({ objective, objectiveRecords, t, crew }: { readonly objective: Objective; readonly objectiveRecords: ObjectiveIndex; readonly t: T; readonly crew: CrewActions }) {
-  const rows = useLaunchRows();
+  const rows = useMemberLaunchRows();
   const touchable = !objective.done;
   const commanderObjective = objectiveRecords.get(objective.id);
   const commanderState = ownActivityOf(objectiveRecords, objective.id);
@@ -960,7 +960,7 @@ function CrewSection({ objective, objectiveRecords, t, crew }: { readonly object
         {...(commanderTitle ? { hint: commanderTitle } : {})}>
         <CrewControls open={commanderSession ? () => focusObjective(objective.id) : null} role={t("objectives.commander.title")} locked={commanderLocked} note={null} t={t}
           {...(commanderLocked && touchable ? { lockedNote: t("objectives.commander.locked") } : {})}>
-          {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} model={objective.commander.model} runtime={objective.commander.runtime} canPickAntigravity={!objective.commander.started || objective.commander.runtime === "antigravity"} effort={objective.commander.effort} locked={commanderLocked}
+          {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} role="commander" model={objective.commander.model} effort={objective.commander.effort} locked={commanderLocked}
             onChange={(next) => { crew.send("/objective/patch", { patch: { launch: next } }).catch(crew.fail); }} />}
         </CrewControls>
       </SettingsRow>
@@ -974,7 +974,7 @@ function CrewSection({ objective, objectiveRecords, t, crew }: { readonly object
             badge={<span className={`objectives-m-badge${badge.failed ? " is-failed" : ""}`}>{badge.text}</span>}
             {...(title ? { hint: title } : {})}>
             <CrewControls open={session ? () => focusObjective(member.id) : null} role={member.role} locked={!touchable} note={memberNote(member, state, rows, t)} t={t}>
-              <MemberLaunchControl t={t} objective={objective} member={member} state={state} rows={rows} touchable={touchable}
+              <MemberLaunchControl t={t} member={member} state={state} rows={rows} touchable={touchable}
                 onPickLaunched={(launch) => patchMember(member, launch)}
                 onPatchLaunch={(launch) => patchMember(member, launch)}
                 onClearLaunch={() => { crew.send("/member/patch", { memberId: member.id, patch: { launch: null } }).catch(crew.fail); }} />

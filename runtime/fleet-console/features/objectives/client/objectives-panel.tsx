@@ -19,7 +19,7 @@ import { CoordinationGraph, MissionNodeIcon, graphMissionStates, setGraphOrienta
 import { actorDid, criterionApproval } from "./actors.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
+import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, launchReason, useMemberLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { canOpenLedger, toggleLedger, useLedgerObjective, focusObjective, loadBoard, post, useObjectiveSummaries, objectivesApi, findAnyObjective, subscribeObjectiveOrFinished, loadObjective, openObjectiveOnPhone } from "./objectives-state.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
@@ -271,7 +271,7 @@ function LedgerMark({ rootId, objectiveId, name, open, available, t, children }:
 }
 
 /** 구성원 탭의 명단 — 머리(셈) 아래 첫 줄에 지휘관 실행 설정(lead)이 같은 줄 문법으로 서고, 이어서 구성원 줄이다. 탭이 접힘을 대신하므로 머리는 접지 않는다. */
-function MemberRoster({ objective, t, call, request, objectiveRecordState, rows, touchable, readOnly = false, compact = false, headless = false, lead }: { objective: Objective; t: T; call: DetailProps["call"]; request: DetailProps["request"]; objectiveRecordState: DetailProps["objectiveRecordState"]; rows: ReturnType<typeof useLaunchRows>; touchable: boolean; readOnly?: boolean; headless?: boolean; compact?: boolean; lead: ReactNode }) {
+function MemberRoster({ objective, t, call, request, objectiveRecordState, rows, touchable, readOnly = false, compact = false, headless = false, lead }: { objective: Objective; t: T; call: DetailProps["call"]; request: DetailProps["request"]; objectiveRecordState: DetailProps["objectiveRecordState"]; rows: ReturnType<typeof useMemberLaunchRows>; touchable: boolean; readOnly?: boolean; headless?: boolean; compact?: boolean; lead: ReactNode }) {
   const ledger = useLedgerObjective(objective.id);
   const ledgerReady = canOpenLedger();
   // 빼면 맡던 임무는 지휘관 직접으로 돌아간다 — 달성 기준처럼 되돌리기 없이 바로.
@@ -368,7 +368,7 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
               onCommit={(value) => { if (value !== (member.brief ?? "")) void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { brief: value || null } }); return true; }} />}
           </div>
           <div className="objectives-member-meta">
-            <MemberLaunchControl key={member.id} t={t} objective={objective} member={member} state={state} rows={rows} touchable={touchable}
+            <MemberLaunchControl key={member.id} t={t} member={member} state={state} rows={rows} touchable={touchable}
               onPickLaunched={(launch) => pickLaunched(member, launch)}
               onPatchLaunch={(launch) => void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { launch } })}
               onClearLaunch={() => void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { launch: null } })} />
@@ -380,7 +380,7 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
             <span className="objectives-member-bubble" role="status" title={`${t("objectives.members.next.whenTurn")} → ${words.title}`}>
               <span className="objectives-member-bubble-when">{t("objectives.members.next.whenTurn")}</span>
               <span className="objectives-member-bubble-arrow" aria-hidden="true">→</span>
-              <span className="objectives-member-bubble-to">{words.words.model}<span className="objectives-member-bubble-effort"> · {words.words.effort}</span></span>
+              <span className="objectives-member-bubble-to">{words.words.model}{words.words.effort ? <span className="objectives-member-bubble-effort"> · {words.words.effort}</span> : null}</span>
               {touchable ? <button type="button" className="objectives-glyph objectives-member-bubble-x" aria-label={t("objectives.members.next.cancel", { role: member.role })} title={t("objectives.members.next.cancel", { role: member.role })} onClick={() => cancelNext(member)}><CloseGlyph /></button> : null}
             </span>
           ))(launchedWords(rows, reserved.model, reserved.effort, labels)) : failure ? ((sentence) => (
@@ -986,7 +986,7 @@ function quietMissionLabel(objective: Objective, mission: ObjectiveMission, read
 }
 
 export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel, stateLabel, objectiveRecordTitle, objectiveRecordState, objectiveRecordOwnState, busy, request, tab, onTab, sectionOpen, onToggleSection, highlightMission, detailRef, onToggleEdge, onOpenObjective, embedded = false, readOnly = false, compact = false, onGraphFitWidth }: DetailProps) {
-  const launchRows = useLaunchRows();
+  const launchRows = useMemberLaunchRows();
   const [quietNow, setQuietNow] = useState(() => Date.now());
   // 문장은 경과 분이다. 임계에 닿은 뒤에도 1분마다 다시 읽어, 뱃지가 처음 분수에 멈물지 않게 한다.
   useEffect(() => {
@@ -1146,7 +1146,7 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
         {readOnly ? <span className="objectives-sr">{t("objectives.commander.brief")}</span> : <span className="objectives-member-brief">{t("objectives.commander.brief")}</span>}
       </div>
       <div className="objectives-member-meta">
-        {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} model={objective.commander.model} runtime={objective.commander.runtime} canPickAntigravity={!objective.commander.started || objective.commander.runtime === "antigravity"} effort={objective.commander.effort} locked={locked || !editable}
+        {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} role="commander" model={objective.commander.model} effort={objective.commander.effort} locked={locked || !editable}
           onChange={(next) => void call("/objective/patch", { objectiveId: objective.id, patch: { launch: next } })} />}
         {commanderState !== "closed" ? <span className={`objectives-member-status is-${commanderState}${objective.commander.outcome === "failed" && commanderState !== "running" && commanderState !== "awaiting" ? " is-failed" : ""}`}>{memberStateWord(commanderState, objective.commander.outcome)}</span> : null}
       </div>
