@@ -797,6 +797,8 @@ class AgentChatSession {
   private sessionFlight: Promise<RuntimeSession> | null = null;
   /** 세션이 접히면 여는 중인 자식도 접는다. */
   private readonly lifetime = new AbortController();
+  /** 원장을 정산한 자식 — 같은 자식의 두 번째 정산(늦게 끝난 리더)은 닫기만 한다. */
+  private readonly retiredSessions = new WeakSet<RuntimeSession>();
   /**
    * 블록 전체를 따로 내지 않는 런타임의 텍스트 청크. 도구·결말 경계에서 원장의 `text` 한 줄로 낸다 — 블록을 내는 런타임
    * (`complete-text`)이면 비어 있다.
@@ -3383,6 +3385,13 @@ class AgentChatSession {
    * 화면은 오지 않을 결말을 기다리고, 그 조용한 거짓말이 이 원장이 고치려던 바로 그것이다.
    */
   private retireSession(session: RuntimeSession): void {
+    // 이미 정산한 자식이다(런타임이 바뀌는 좌표 변경이 먼저 접었다). 그 리더가 늦게 끝나도 지금 대화의 턴·잡·건넨 말은 다음 자식의
+    // 것이므로 건드리지 않고 닫기만 한다.
+    if (this.retiredSessions.has(session)) {
+      void session.close().catch(() => undefined);
+      return;
+    }
+    this.retiredSessions.add(session);
     if (this.session === session) {
       this.session = null;
       // 다음 자식은 그때의 허용으로 Fleet MCP를 다시 받는다 — 실험 스위치(Computer Use 등)는 자식 런치마다
