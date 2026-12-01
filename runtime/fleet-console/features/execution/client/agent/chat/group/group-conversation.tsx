@@ -17,7 +17,7 @@ import { getT } from "../../i18n/index.js";
 import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
-import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock } from "./dispatch-flow.js";
+import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock, DispatchWakeDivider } from "./dispatch-flow.js";
 import { buildDispatchTimeline, type DispatchTimelineItem } from "./dispatch-flow-model.js";
 import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, type RelayOpener } from "./group-relay.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
@@ -384,15 +384,33 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
               );
             }
             if (item.kind === "dispatch-group") {
+              const prev = items[index - 1];
+              const sameSpeakerPrev =
+                !breaks.has(anchor.id) &&
+                prev?.kind === "entry" &&
+                prev.entry.kind === "message" &&
+                speakerKey(prev.entry.speaker) === speakerKey(item.group.hub);
+              const scopedKey = `${item.group.hub.commodoreId ?? ""}:${item.id}`;
               return (
-                <React.Fragment key={item.id}>
+                <React.Fragment key={scopedKey}>
                   {time}
+                  {sameSpeakerPrev ? null : (
+                    <DispatchTurnHead
+                      speaker={item.group.hub}
+                      participants={snapshot.participants}
+                      language={language}
+                      onOpenLedger={onOpenLedger}
+                      onOpenNameplate={onOpenNameplate}
+                      nameplateLabel={nameplateLabel}
+                    />
+                  )}
                   <DispatchFlowBlock
                     group={item.group}
                     language={language}
                     onOpenRecord={onOpenCommodoreRecord}
                     openLabel={boardActionLabel}
                     revealedEntryId={reveal?.entryId ?? null}
+                    revealedNonce={reveal?.nonce ?? null}
                   />
                 </React.Fragment>
               );
@@ -420,6 +438,20 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                 </React.Fragment>
               );
             }
+            if (item.kind === "wake-divider") {
+              return (
+                <React.Fragment key={item.id}>
+                  {time}
+                  <DispatchWakeDivider entry={item.entry} language={language} />
+                </React.Fragment>
+              );
+            }
+            const prevItem = items[index - 1];
+            const continuedAfterDispatch =
+              !breaks.has(item.entry.id) &&
+              prevItem?.kind === "dispatch-group" &&
+              item.entry.kind === "message" &&
+              speakerKey(item.entry.speaker) === speakerKey(prevItem.group.hub);
             return (
               <React.Fragment key={item.entry.id}>
                 {time}
@@ -427,6 +459,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                   entry={item.entry}
                   previous={flow[index - 1] ?? undefined}
                   breakBefore={breaks.has(item.entry.id)}
+                  continuedAfterDispatch={continuedAfterDispatch}
                   tail={runTails.has(item.entry.id)}
                   live={liveTails.has(item.entry.id)}
                   participants={snapshot.participants}
@@ -789,11 +822,53 @@ function tailExcerpt(text: string, max: number): string {
   return last.length > max ? `…${last.slice(-max)}` : last;
 }
 
-const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, tail, live, participants, language, onOpenLedger, onOpenNameplate, nameplateLabel, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, onOpenRelay, onOpenUISend, onOpenUIDraft }: {
+/** 사령관 1:1 턴 통합 머리줄 — 디스패치 플로우와 이어지는 말풍선이 하나의 발화자 이름 아래로 묶이게 한다. */
+function DispatchTurnHead({
+  speaker: rawSpeaker,
+  participants,
+  language,
+  onOpenLedger,
+  onOpenNameplate,
+  nameplateLabel,
+}: {
+  readonly speaker: ConversationSpeaker;
+  readonly participants: GroupTimelineSnapshot["participants"];
+  readonly language: ConsoleLocale | undefined;
+  readonly onOpenLedger: GroupConversationProps["onOpenLedger"];
+  readonly onOpenNameplate?: GroupConversationProps["onOpenNameplate"];
+  readonly nameplateLabel?: string | undefined;
+}) {
+  const t = getGroupT(language);
+  const sectionOf = React.useContext(ConversationSpeakerSection);
+  const ledgerOf = React.useContext(LedgerTargetContext);
+  const speaker = rawSpeaker.kind === "commodore"
+    ? { ...rawSpeaker, name: commodoreDisplayName(rawSpeaker.name, t("group.commodore")) }
+    : rawSpeaker;
+  const openNameplate = onOpenNameplate ?? onOpenLedger;
+  const target = openNameplate ? ledgerOf(speaker, participants) : null;
+  const open = target ? () => openNameplate!(target) : undefined;
+  const label = open ? (onOpenNameplate && nameplateLabel ? nameplateLabel : t("group.speaker.openLedger", { name: speaker.name })) : undefined;
+  const section = sectionOf?.(speaker) ?? null;
+  return (
+    <div className="dispatch-flow-turn-head">
+      {open ? (
+        <button type="button" className="group-chat-speaker-hit is-name group-chat-agent-name" data-ledger-speaker={speaker.kind} aria-label={label} title={label} onClick={open}>
+          <SpeakerName speaker={speaker} avatarTone section={section} />
+        </button>
+      ) : (
+        <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />
+      )}
+    </div>
+  );
+}
+
+const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, continuedAfterDispatch = false, tail, live, participants, language, onOpenLedger, onOpenNameplate, nameplateLabel, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, onOpenRelay, onOpenUISend, onOpenUIDraft }: {
   readonly entry: AgentConversationEntry;
   readonly previous: AgentConversationEntry | undefined;
   /** 이 말 앞에 가운데 시각 줄이 선다 — 같은 발화자의 이어진 말이어도 새 묶음의 머리다. */
   readonly breakBefore: boolean;
+  /** 바로 앞의 디스패치 플로우가 이미 같은 발화자의 턴 머리줄을 세웠다. */
+  readonly continuedAfterDispatch?: boolean;
   readonly tail: boolean;
   readonly live: boolean;
   readonly participants: GroupTimelineSnapshot["participants"];
@@ -814,7 +889,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   readonly onOpenUIDraft?: GroupConversationProps["onOpenUIDraft"];
 }) {
   switch (entry.kind) {
-    case "message": return <MessageBubble entry={entry} continued={sameSpeaker(previous, entry) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenLedger={onOpenLedger} onOpenNameplate={onOpenNameplate} nameplateLabel={nameplateLabel} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} />;
+    case "message": return <MessageBubble entry={entry} continued={(continuedAfterDispatch || sameSpeaker(previous, entry)) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenLedger={onOpenLedger} onOpenNameplate={onOpenNameplate} nameplateLabel={nameplateLabel} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} />;
     case "delegation": return <RelayLine entry={entry} language={language} onOpen={onOpenRelay} />;
     case "member-joined":
     case "member-left": return <MembershipLine entry={entry} language={language} />;
@@ -826,7 +901,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   }
 }, (before, after) => {
   if (before.entry !== after.entry || before.live !== after.live || before.language !== after.language || before.onOpenLedger !== after.onOpenLedger || before.onOpenNameplate !== after.onOpenNameplate || before.nameplateLabel !== after.nameplateLabel || before.onOpenCommodoreRecord !== after.onOpenCommodoreRecord || before.boardActionLabel !== after.boardActionLabel || before.onOpenRelay !== after.onOpenRelay || before.onOpenUISend !== after.onOpenUISend || before.onOpenUIDraft !== after.onOpenUIDraft) return false;
-  if (before.breakBefore !== after.breakBefore || before.tail !== after.tail || before.capped !== after.capped || before.deferLayout !== after.deferLayout || before.report !== after.report || before.showMark !== after.showMark) return false;
+  if (before.breakBefore !== after.breakBefore || before.continuedAfterDispatch !== after.continuedAfterDispatch || before.tail !== after.tail || before.capped !== after.capped || before.deferLayout !== after.deferLayout || before.report !== after.report || before.showMark !== after.showMark) return false;
   // 결정 답 줄은 받는 이(지휘관)를 참여자에서 읽는다 — 명부가 늦게 와도 그 표식이 선다.
   if (after.entry.kind === "decision-answer") {
     const commander = (participants: readonly ConversationParticipant[]) => participants.find((participant) => participant.speaker.kind === "commander")?.speaker;

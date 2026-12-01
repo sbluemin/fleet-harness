@@ -101,10 +101,22 @@ export function useCommodoreBoard(commodoreId: string) {
 const projected = new WeakMap<Objective, CommodoreBoardObjective>();
 function project(objective: Objective): CommodoreBoardObjective {
   const hit = projected.get(objective); if (hit) return hit;
-  const { id, commodoreId, theaterId, title, createdAt, done, removed, commenced, awaitingReview, awaitingHandoff, missions, addedBy, actions, decisions } = objective;
+  const { id, commodoreId, theaterId, title, createdAt, done, removed, commenced, planning, stoppedAt, awaitingReview, awaitingHandoff, missions, addedBy, decisions } = objective;
+  const brief = objective.note.trim() || undefined;
+  const planRequest = objective.planRequest?.trim() || undefined;
+  const actions = objective.actions?.map((action) => (
+    action.proposal?.text
+      ? { id: action.id, at: action.at, kind: action.kind, by: action.by, proposalText: action.proposal.text }
+      : { id: action.id, at: action.at, kind: action.kind, by: action.by }
+  ));
   const consults = objective.consultations.map(({ id: consultId, question, at, reply, delivery }) => ({ id: consultId, question, at,
     ...(reply ? { reply: { text: reply.kind === "advice" ? reply.text : null, at: reply.at, ...(delivery ? { delivery: consultDelivery(delivery) } : {}) } } : {}) }));
-  const view = { id, commodoreId, theaterId, title, createdAt, done, removed, commenced, awaitingReview, awaitingHandoff, inboxHolds: inboxHoldsOf(objective), missions, addedBy, actions, decisions, consults, running: isRunningObjective(objective), waiting: isCommodoreWaiting(objective) };
+  const view: CommodoreBoardObjective = {
+    id, commodoreId, theaterId, title, createdAt, done, removed, commenced, planning, stopped: stoppedAt !== null, awaitingReview, awaitingHandoff,
+    inboxHolds: inboxHoldsOf(objective), missions, addedBy, ...(actions ? { actions } : {}), decisions, consults,
+    ...(brief ? { brief } : {}), ...(planRequest ? { planRequest } : {}),
+    running: isRunningObjective(objective), waiting: isCommodoreWaiting(objective),
+  };
   projected.set(objective, view); return view;
 }
 const lists = new WeakMap<readonly Objective[], readonly CommodoreBoardObjective[]>();

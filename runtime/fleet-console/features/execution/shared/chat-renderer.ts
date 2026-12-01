@@ -109,8 +109,8 @@ export interface AgentChatTranscriptProps {
  */
 export type AgentConversationEntry =
   | GroupTimelineEntry
-  /** A quiet centre line that is not anyone's speech — a session change, a failure notice. */
-  | { readonly kind: "note"; readonly id: string; readonly at: number | null; readonly text: string; readonly tone?: "warn" };
+  /** A quiet centre line that is not anyone's speech — a session change, a failure notice, or an autonomous wake trigger. */
+  | { readonly kind: "note"; readonly id: string; readonly at: number | null; readonly text: string; readonly tone?: "warn" | "wake" };
 
 export interface AgentConversationProps {
   readonly entries: readonly AgentConversationEntry[];

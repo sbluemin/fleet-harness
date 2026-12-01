@@ -4387,7 +4387,7 @@ it("pages consultation lines with the loaded transcript window instead of piling
   expect(commodoreConsultationCutoff(null, null, { entries: all, hasMore: false, transcriptLoaded: true })).toBe(Number.POSITIVE_INFINITY);
 });
 
-it("projects Commodore board actions into inline dispatch flows without leaking neighbor reasons onto failed or mismatched calls", async () => {
+it("projects Commodore board actions into per-objective consolidated dispatch flows without leaking neighbor reasons onto failed or mismatched calls", async () => {
   const { commodoreConversationEntries } = await import("../features/commodore/client/commodore-chat.js");
   const { buildDispatchTimeline } = await import("../features/execution/client/agent/chat/group/dispatch-flow-model.js");
   const { getT } = await import("../features/commodore/client/i18n/index.js");
@@ -4400,6 +4400,13 @@ it("projects Commodore board actions into inline dispatch flows without leaking 
       createdAt: 1_000,
       done: null,
       removed: null,
+      commenced: true,
+      planning: false,
+      stopped: false,
+      running: true,
+      awaitingReview: false,
+      awaitingHandoff: false,
+      brief: "창을 닫은 macOS 앱의 업데이트 경로 정리",
       decisions: [],
       actions: [
         { id: "a1", at: 10_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved" },
@@ -4421,6 +4428,12 @@ it("projects Commodore board actions into inline dispatch flows without leaking 
       createdAt: 2_000,
       done: null,
       removed: null,
+      commenced: false,
+      planning: true,
+      stopped: false,
+      running: false,
+      awaitingReview: false,
+      awaitingHandoff: false,
       decisions: [],
       actions: [],
     },
@@ -4458,6 +4471,7 @@ it("projects Commodore board actions into inline dispatch flows without leaking 
   const firstGroup = groups[0]!.group;
   expect(firstGroup.targets).toHaveLength(1);
   expect(firstGroup.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c3", "c4"]);
+  expect(firstGroup.targets[0]!.liveStatus).toEqual({ text: "진행 중", tone: "active" });
   expect(firstGroup.unrecoveredErrors).toHaveLength(0);
   expect(firstGroup.recoveredErrors).toHaveLength(1);
   expect(firstGroup.recoveredErrors[0]!.recoveredAfterMs).toBe(6_000);
@@ -4479,4 +4493,66 @@ it("projects Commodore board actions into inline dispatch flows without leaking 
   expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c10" && item.exchange.answerEntry === null)).toBe(true);
   expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c11" && item.exchange.askEntry === null && item.exchange.answerText?.includes("A에 대한 답"))).toBe(true);
   expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c12")).toBe(true);
+
+  // 목표당 단일 누적 카드 + 자율 기상(wake) 구분선 + 스트리밍 중 급접힘 방지:
+  // 같은 목표(obj-1)가 두 턴에 걸쳐 진행되면 1턴의 중복 카드는 사라지고 2턴의 단일 카드에 단계가 append 되며,
+  // 무응답 루틴 wake 는 노이즈로 남지 않고, 1-step 직후 스트리밍이 붙어도 isLive 가 유지된다.
+  const multiTurnTranscript: CommodoreTranscriptEntry[] = [
+    { seq: 1, at: 101_000, kind: "message", text: "진행해줘" },
+    { seq: 2, at: 101_100, kind: "wake", reasons: ["message"] },
+    { seq: 3, at: 101_200, kind: "tool", name: "objective", ok: true, action: "add", objectiveId: "obj-1" },
+    { seq: 4, at: 101_300, kind: "tool", name: "objective", ok: true, action: "plan", objectiveId: "obj-1", summary: "단일 카드로 구상" },
+    { seq: 5, at: 101_400, kind: "text", text: "목표를 올리고 구상을 맡겼어." },
+    { seq: 6, at: 101_500, kind: "result", outcome: "ok" },
+    // 무응답 루틴 wake — 눈에 보이는 출력이 없으므로 wake-divider 를 세우지 않는다.
+    { seq: 7, at: 102_000, kind: "wake", reasons: ["routine"] },
+    { seq: 8, at: 102_100, kind: "result", outcome: "ok" },
+    // 자율 기상 턴 — 기준 승인 후 개시하며 obj-1 의 1턴 행위를 이 단일 카드로 append 통합한다.
+    { seq: 9, at: 103_000, kind: "wake", reasons: ["criteria:1", "planned:1"] },
+    { seq: 10, at: 103_100, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1", summary: "바로 착수" },
+  ];
+  const liveEntries = commodoreConversationEntries(
+    t, "c1", multiTurnTranscript, [{ kind: "text-delta", text: "개시했어!" }], boardObjectives, undefined, null, "보리",
+  );
+  const liveTimeline = buildDispatchTimeline(liveEntries, "ko", true);
+  const consolidatedGroups = liveTimeline.filter((item) => item.kind === "dispatch-group");
+  expect(consolidatedGroups).toHaveLength(1);
+  const onlyGroup = consolidatedGroups[0]!.group;
+  expect(onlyGroup.entryIds).toEqual(["c3", "c4", "c10"]);
+  expect(onlyGroup.targets[0]!.turnCount).toBe(2);
+  expect(onlyGroup.targets[0]!.steps.map((step) => ({ id: step.id, earlier: step.isEarlier, reason: step.reason }))).toEqual([
+    { id: "c3", earlier: true, reason: "창을 닫은 macOS 앱의 업데이트 경로 정리" },
+    { id: "c4", earlier: true, reason: "단일 카드로 구상" },
+    { id: "c10", earlier: false, reason: "바로 착수" },
+  ]);
+  // 스트리밍 말풍선(live)이 뒤에 붙어 있어도 턴 종료 전까지 isLive/forceOpen 이 유지된다.
+  expect(onlyGroup.isLive).toBe(true);
+  expect(onlyGroup.forceOpen).toBe(true);
+  // 무응답 루틴(c7)은 숨기고 실제 자율 응답(c9)만 1줄 wake-divider 로 세운다.
+  const wakes = liveTimeline.filter((item) => item.kind === "wake-divider");
+  expect(wakes).toHaveLength(1);
+  expect(wakes[0]!.entry.id).toBe("c9");
+  expect(wakes[0]!.entry.text).toContain("기준 제안 1");
+
+  // 1분 안에 따로 실행한 criteria_approve 호출은 서로의 기준 문구를 섞지 않고,
+  // 단일 approve("all") 호출이 같은 시각에 기록한 묶음은 함께 표시한다.
+  const criteriaObjectives = [
+    {
+      ...boardObjectives[0]!,
+      actions: [
+        { id: "ca1", at: 10_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 A" },
+        { id: "ca2", at: 30_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 B" },
+        { id: "ca3", at: 30_002, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 C" },
+      ],
+    },
+  ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+  const criteriaTranscript: CommodoreTranscriptEntry[] = [
+    { seq: 1, at: 10_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
+    { seq: 2, at: 30_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
+  ];
+  const criteriaEntries = commodoreConversationEntries(t, "c1", criteriaTranscript, [], criteriaObjectives, undefined, null, "보리");
+  const ca1Entry = criteriaEntries.find((entry) => entry.id === "c1" && entry.kind === "board-action");
+  const ca2Entry = criteriaEntries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
+  expect(ca1Entry?.kind === "board-action" ? ca1Entry.text : "").toBe("기준 A");
+  expect(ca2Entry?.kind === "board-action" ? ca2Entry.text : "").toBe("- 기준 B\n- 기준 C");
 });

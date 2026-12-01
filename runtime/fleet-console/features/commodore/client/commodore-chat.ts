@@ -219,9 +219,17 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   const out: AgentConversationEntry[] = [];
   // 실패한 턴의 1줄 요약 — 바로 뒤의 재시도 예약(error 줄)이 같은 실패를 한 줄로 잇는다.
   let failureDetail: string | undefined;
+  // 사람 말 없이 보드 변화·루틴으로 깨어난 턴의 맥락 구분선 — 실제로 눈에 보이는 답·행위가 나온 턴에만 세운다(무응답 루틴 소음 방지).
+  let pendingWake: { readonly seq: number; readonly at: number; readonly text: string } | null = null;
+  const flushWake = () => {
+    if (!pendingWake) return;
+    out.push({ kind: "note", id: `c${pendingWake.seq}`, at: pendingWake.at, text: pendingWake.text, tone: "wake" });
+    pendingWake = null;
+  };
   for (const [position, entry] of entries.entries()) {
     switch (entry.kind) {
       case "message": {
+        pendingWake = null;
         const { text, references, quotes } = quotedMessageWords(entry);
         const attachments = [...messageImages(theaterId, entry), ...quotes.map((quote) => ({ quote }))];
         const unrelayed = mentionResults.get(entry.seq);
@@ -235,6 +243,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       }
       case "sent":
       case "received": {
+        if (entry.kind === "sent") flushWake();
         const peer = entry.kind === "sent" ? entry.to : entry.from;
         const other: ConversationSpeaker = { kind: "commodore", commodoreId: peer.id, name: peer.alias };
         const owner = entry.kind === "sent" ? entry.to.id : (readCommodore(theaterId).view?.commodoreId ?? theaterId);
@@ -247,20 +256,27 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         break;
       }
       case "text":
-        if (entry.text.trim()) out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text: entry.text, format: "markdown", streaming: false });
+        if (entry.text.trim()) {
+          flushWake();
+          out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text: entry.text, format: "markdown", streaming: false });
+        }
         break;
       case "tool": {
         if (!entry.action) break;
         // 해낸 자문 답은 그 답의 말풍선(보드의 자문 기록)이 말한다 — 같은 행위를 가운데 줄로 겹쳐 세우지 않는다.
         if (entry.action === "consult_answer" && entry.ok !== false) break;
+        flushWake();
         const target = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
+        const targetState = createdCommodoreTarget(entry) ? undefined : objectiveLiveStatus(t, index, entry.objectiveId);
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
           action: actionWord(t, entry.action), actionKey: entry.action, target,
+          ...(targetState ? { targetState } : {}),
           ...(entry.ok === false ? { status: { text: errorWord(t, entry.error ?? "failed"), failed: true as const } } : {}),
-          text: actionReason(theaterId, objectives, entry) ?? "" });
+          text: actionReason(theaterId, index, entry) ?? "" });
         break;
       }
       case "result":
+        pendingWake = null;
         if (entry.outcome === "error") {
           if (hiddenFailures.has(position)) { failureDetail = undefined; break; }
           // 바로 뒤의 재시도 예약(error 줄)이 같은 실패다 — 두 줄 경고 대신 그 한 줄에 요약을 실어 보낸다.
@@ -291,6 +307,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         break;
       // 물음과 답은 보드 행위 줄과 같은 가운데 줄이다 — 물음은 사령관, 답은 사람이 낸 줄. 펼치면 이유·질문(답)이 선다.
       case "ask": {
+        flushWake();
         const status = askStatusWord(t, entry.askId, asks);
         const target = objectiveTarget(t, index, entry.objective?.id, entry.objective?.title);
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
@@ -299,10 +316,15 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         break;
       }
       case "ask-answered":
+        pendingWake = null;
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: human, objectiveId: "",
           action: t("commodore.board.ask.answered"), actionKey: "ask-answered", correlationId: entry.askId, target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
         break;
-      case "wake":
+      case "wake": {
+        const wakeText = autonomousWakeLabel(t, entry.reasons);
+        pendingWake = wakeText ? { seq: entry.seq, at: entry.at, text: wakeText } : null;
+        break;
+      }
       case "compacted":
       case "thinking":
       case "undelivered":
@@ -477,20 +499,78 @@ const TOOL_ACTION_BOARD_KINDS: Readonly<Record<string, readonly string[]>> = {
   create: [],
 };
 
+/** 사람 발화·내부 재시도 외의 자율 기상 사유 — 사람 메시지가 없는 턴의 맥락 구분선으로 쓴다. */
+const SKIP_WAKE_CODES = new Set(["message", "answered", "retry", "rotated", "restart"]);
+function autonomousWakeLabel(t: T, reasons: readonly string[]): string | null {
+  if (reasons.some((reason) => reason === "message" || reason.startsWith("message:"))) return null;
+  const meaningful = reasons.filter((reason) => {
+    const code = reason.split(":", 1)[0] ?? "";
+    return code.length > 0 && !SKIP_WAKE_CODES.has(code);
+  });
+  if (meaningful.length === 0) return null;
+  return t("commodore.wake.responded", { reasons: meaningful.map((reason) => reasonWord(t, reason)).join(" · ") });
+}
+
+function findIndexedObjective(index: CommodoreObjectiveIndex, objectiveId: string | undefined): Objective | undefined {
+  if (!objectiveId) return undefined;
+  return index.live.find((candidate) => candidate.id === objectiveId) ?? index.finished?.find((candidate) => candidate.id === objectiveId);
+}
+
+/** 목표의 현재 실시간 상태 — 과거 액션명 대신 보드의 지금 상태를 배지로 표시한다. */
+function objectiveLiveStatus(
+  t: T,
+  index: CommodoreObjectiveIndex,
+  objectiveId: string | undefined,
+): { readonly text: string; readonly tone: "active" | "done" | "warn" | "fail" | "neutral" } | undefined {
+  const objective = findIndexedObjective(index, objectiveId);
+  if (!objective || objective.removed) return undefined;
+  if (objective.done) return { text: t("commodore.status.done"), tone: "done" };
+  if (objective.awaitingReview) return { text: t("commodore.status.review"), tone: "warn" };
+  if (objective.awaitingHandoff) return { text: t("commodore.status.handoff"), tone: "warn" };
+  if (objective.stopped) return { text: t("commodore.status.stopped"), tone: "warn" };
+  if (objective.planning) return { text: t("commodore.status.planning"), tone: "active" };
+  if (objective.running || objective.commenced) return { text: t("commodore.status.running"), tone: "active" };
+  return { text: t("commodore.status.pending"), tone: "neutral" };
+}
+
 /**
- * 행위 줄을 펼치면 서는 이유 — 보드가 그 행위에 남긴 사령관의 「왜」. 같은 목표에서 이 사령관이 한 같은 계열 행위 중
- * 시각이 가장 가까운 것(1분 안). 실패한 도구 호출(`ok === false`)은 보드에 기록되지 않았으므로 이웃 행위의 이유를 빌리지 않는다.
+ * 행위 줄을 펼치면 서는 이유 — 도구 호출이 기록한 첨언(summary)·보드가 남긴 사령관의 「왜」·브리핑·승인된 기준 문구.
+ * 실패한 도구 호출(`ok === false`)은 보드에 기록되지 않았으므로 이웃 행위의 이유를 빌리지 않는다.
  */
-function actionReason(theaterId: string, objectives: readonly Objective[], tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): string | undefined {
+function actionReason(theaterId: string, index: CommodoreObjectiveIndex, tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): string | undefined {
   if (tool.ok === false) return undefined;
-  const objective = tool.objectiveId ? objectives.find((candidate) => candidate.id === tool.objectiveId) : undefined;
+  const directSummary = tool.summary?.trim();
+  if (directSummary) return directSummary;
+  const objective = findIndexedObjective(index, tool.objectiveId);
   if (!objective) return undefined;
   const mine = (by: unknown): by is { readonly kind: "commodore"; readonly commodoreId: string; readonly why?: string } =>
     typeof by === "object" && by !== null && (by as { kind?: unknown }).kind === "commodore" && (by as { commodoreId?: unknown }).commodoreId === theaterId;
   if (tool.action === "add") {
-    return mine(objective.addedBy) ? objective.addedBy.why?.trim() || undefined : undefined;
+    const why = mine(objective.addedBy) ? objective.addedBy.why?.trim() : undefined;
+    return why || objective.brief?.trim() || undefined;
   }
   const allowedKinds = tool.action && Object.hasOwn(TOOL_ACTION_BOARD_KINDS, tool.action) ? TOOL_ACTION_BOARD_KINDS[tool.action] : undefined;
+  if (tool.action === "criteria_approve" || tool.action === "criteria_reject") {
+    const windowMatches = (objective.actions ?? []).filter(
+      (action) => mine(action.by) && (allowedKinds === undefined || allowedKinds.includes(action.kind)) && Math.abs(action.at - tool.at) <= 60_000,
+    );
+    let best: (typeof windowMatches)[number] | undefined;
+    for (const candidate of windowMatches) {
+      if (!best || Math.abs(candidate.at - tool.at) < Math.abs(best.at - tool.at)) best = candidate;
+    }
+    if (!best) return undefined;
+    // approve("all") 는 보드에서 한 번의 동기 reduce 로 같은 시각(수 ms 안)에 여러 건을 기록한다.
+    // 1분 안에 따로 호출한 다른 승인·거절 호출과 섞이지 않도록 가장 가까운 호출 묶음만 취한다.
+    const matched = tool.action === "criteria_approve"
+      ? windowMatches.filter((action) => Math.abs(action.at - best.at) <= 500)
+      : [best];
+    const whys = matched.map((action) => (mine(action.by) ? action.by.why?.trim() : "")).filter((v): v is string => Boolean(v));
+    if (whys.length > 0) return whys.join("\n");
+    const proposals = matched.map((action) => action.proposalText?.trim()).filter((v): v is string => Boolean(v));
+    if (proposals.length === 1) return proposals[0];
+    if (proposals.length > 1) return proposals.map((item) => `- ${item}`).join("\n");
+    return undefined;
+  }
   const candidates = tool.action === "answer"
     ? objective.decisions.flatMap((decision) => (mine(decision.by) ? [{ at: decision.at, why: decision.by.why }] : []))
     : (objective.actions ?? []).flatMap((action) => (mine(action.by) && (allowedKinds === undefined || allowedKinds.includes(action.kind)) ? [{ at: action.at, why: action.by.why }] : []));
@@ -499,7 +579,10 @@ function actionReason(theaterId: string, objectives: readonly Objective[], tool:
     const distance = Math.abs(candidate.at - tool.at);
     if (distance <= 60_000 && (!best || distance < Math.abs(best.at - tool.at))) best = candidate;
   }
-  return best?.why?.trim() || undefined;
+  const matchedWhy = best?.why?.trim();
+  if (matchedWhy) return matchedWhy;
+  if (tool.action === "plan") return objective.planRequest?.trim() || undefined;
+  return undefined;
 }
 
 /**
