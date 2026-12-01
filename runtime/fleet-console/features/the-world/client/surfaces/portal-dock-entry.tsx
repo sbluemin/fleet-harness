@@ -5,8 +5,12 @@ import type { TheWorldCoreDeps } from "../deps.js";
 import { getPortalT } from "../portal-i18n.js";
 import { enterTheWorld, exitTheWorld, getWorldStoreSnapshot, subscribeWorldStore } from "../world-store.js";
 
-/** 사이드바 「목표」 글리프(`CommandBoardGlyph`, 16×16 · strokeWidth 1.4)와 톤·선 굵기를 맞춘 단색 지구본 글리프. */
-function TheWorldGlyph({ size = 14 }: { readonly size?: number }) {
+/**
+ * 사이드바 「목표」 글리프(`CommandBoardGlyph`, 16×16 · strokeWidth 1.4)와 톤·선 굵기를 맞춘 단색 20면체(D20) 로우폴리 글리프.
+ * 플릿 브라우저 지구본(`CaptionBrowserUseGlyph`)과 외곽 실루엣을 갈라 사이드바·⌘K 팔레트에서 함께 쓴다.
+ */
+export function TheWorldGlyph({ size, strokeWidth = 1.4 }: { readonly size?: number; readonly strokeWidth?: number }) {
+  const innerStroke = Number(((strokeWidth * 1.1) / 1.4).toFixed(2));
   return (
     <svg
       width={size}
@@ -14,14 +18,16 @@ function TheWorldGlyph({ size = 14 }: { readonly size?: number }) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.4"
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <circle cx="8" cy="8" r="5.6" />
-      <ellipse cx="8" cy="8" rx="2.6" ry="5.6" />
-      <path d="M2.6 8h10.8" />
+      <path d="M8 1.9 13.3 4.95v6.1L8 14.1 2.7 11.05v-6.1Z" />
+      <path d="M8 4.8 11.1 10.1H4.9Z" strokeWidth={innerStroke} />
+      <path d="M8 1.9v2.9" strokeWidth={innerStroke} />
+      <path d="M2.7 4.95 4.9 10.1 8 14.1" strokeWidth={innerStroke} />
+      <path d="M13.3 4.95 11.1 10.1 8 14.1" strokeWidth={innerStroke} />
     </svg>
   );
 }

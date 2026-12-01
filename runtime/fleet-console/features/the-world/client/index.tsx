@@ -5,7 +5,8 @@ import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-sur
 import type { TheWorldBootstrapDeps, TheWorldClientDeps } from "./deps.js";
 import "./portal-entry.css";
 import { getPortalT } from "./portal-i18n.js";
-import { PortalDockEntry } from "./surfaces/portal-dock-entry.js";
+import { PortalDockEntry, TheWorldGlyph } from "./surfaces/portal-dock-entry.js";
+export { TheWorldGlyph };
 import {
   enterTheWorld,
   exitTheWorld,
