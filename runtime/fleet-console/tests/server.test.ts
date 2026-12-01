@@ -265,7 +265,7 @@ describe("console terminal observability", () => {
       const settings = JSON.parse(fs.readFileSync(path.join(directory, "settings.json"), "utf8"));
       expect(settings.commodoreOrder).toEqual([keptOwner]);
       expect(settings.commodoreSidebar).toEqual({ sections: [{ id: activeId, name: "Kept section", collapsed: true }], membership: { [keptOwner]: activeId }, unsectionedCollapsed: false });
-      expect(settings.agent.claudeCodeCommodoreSubagents).toBeUndefined();
+      expect(settings.agent.claudeCodeCommodoreSubagents).toEqual({ [keptOwner]: true });
       const avatars = JSON.parse(fs.readFileSync(path.join(directory, "avatars.json"), "utf8")).avatars;
       expect(Object.keys(avatars).sort()).toEqual([`objective:${keptId}`, `theater:commodore:${keptOwner}`].sort());
       expect(Object.keys(JSON.parse(fs.readFileSync(path.join(directory, "conversation-workbench.json"), "utf8")).layouts)).toEqual([`session:commodore:commodore:${keptOwner}`]);
@@ -889,7 +889,7 @@ describe("console static and terminal ticket boundary", () => {
     expect(serialized).not.toContain("providerTitle");
   });
 
-  it("ignores retired subagent controls when starting restored sessions", async () => {
+  it("applies only the Commodore opt-in to restored Commander launches and keeps members blocked", async () => {
     const requests: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySessionRequest[] = [];
     (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySdkOptions) => {
       return {
@@ -963,17 +963,31 @@ describe("console static and terminal ticket boundary", () => {
     const origin = new URL(fixture.endpoint).origin;
     const ownerRoot = path.join(fixture.fleetDataDir, "console", "commodore");
     const ownerId = fs.readdirSync(ownerRoot).find((id) => fs.existsSync(path.join(ownerRoot, id, "objectives/commander-1/objective.json")))!;
-    expect((await fetch(`${origin}/api/v1/agent/commodore-subagents?commodoreId=${ownerId}`, { headers: { origin } })).status).toBe(404);
+    const setting = `${origin}/api/v1/agent/commodore-subagents?commodoreId=${ownerId}`;
+    const getSubagentSetting = async () => {
+      const response = await fetch(setting, { headers: { origin } });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const keepSubagents = async (subagentsKept: boolean) => {
+      const response = await fetch(setting, { method: "PUT", headers: { origin, "Content-Type": "application/json" }, body: JSON.stringify({ subagentsKept }) });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ commodoreId: ownerId, subagentsKept });
+    };
+    expect(await getSubagentSetting()).toEqual({ commodoreId: ownerId, subagentsKept: true });
     for (const sessionId of ["commander-1", "member-1"]) {
       const catalog = await fetch(`${origin}/api/v1/agent/sessions/${sessionId}/chat-catalog`, { headers: { origin } });
       expect(catalog.status).toBe(200);
     }
     expect(requests).toHaveLength(2);
-    for (const request of requests) {
-      expect(request.disallowedTools ?? []).not.toContain("Agent");
-      expect(request.disallowedTools ?? []).not.toContain("Task");
-      expect(request.disallowedTools).toContain("AskUserQuestion");
-    }
+    expect(requests[0]?.disallowedTools).not.toContain("Agent");
+    expect(requests[0]?.disallowedTools).not.toContain("Task");
+    expect(requests[1]?.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
+    for (const request of requests) expect(request.disallowedTools).toContain("AskUserQuestion");
+    await keepSubagents(false);
+    expect(await getSubagentSetting()).toEqual({ commodoreId: ownerId, subagentsKept: false });
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.disallowedTools).not.toContain("Agent");
     const sessionIds = async () => ((await getJson(`${origin}/api/v1/agent/sessions`)) as { sessions: { sessionId: string }[] }).sessions.map((session) => session.sessionId).sort();
     const sessionsBefore = await sessionIds();
     const saved = JSON.parse(fs.readFileSync(path.join(ownerRoot, ownerId, "objectives/commander-1/objective.json"), "utf8"));

@@ -54,7 +54,13 @@ describe("claude-gateway profile", () => {
       ANTHROPIC_API_KEY: "api-secret",
       ANTHROPIC_AUTH_TOKEN: "bearer-secret",
       KEEP_ME: "yes",
+      CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
     });
+  });
+
+  it("keeps an explicit Claude subagent depth override", async () => {
+    const profile = await resolveAgentCliProfile({ CLAUDE_BIN: process.execPath, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "0" }, "/tmp", { cliId: "claude" });
+    expect(profile.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("0");
   });
 
 });

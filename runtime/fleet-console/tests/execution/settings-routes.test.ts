@@ -69,6 +69,31 @@ describe("terminal settings routes", () => {
     expect(invalid.updateCalls).toBe(0);
   });
 
+  it("defaults to blocking Commander subagents and persists only an authorized Commodore opt-in", async () => {
+    const url = "/api/v1/agent/commodore-subagents?commodoreId=theater-1";
+    const harness = createRouteHarness({ body: { subagentsKept: true } });
+    const read = (h: ReturnType<typeof createRouteHarness>) => h.handleSubagents({ req: req("GET", undefined, url), res: res(), pathname: url });
+    const write = (h: ReturnType<typeof createRouteHarness>) => h.handleSubagents({ req: req("PUT", "application/json", url), res: res(), pathname: url });
+    await read(harness);
+    expect(harness.writes.pop()).toEqual({ status: 200, body: { commodoreId: "theater-1", subagentsKept: false } });
+    await write(harness);
+    expect(harness.currentData()).toEqual({ claudeCodeCommodoreSubagents: { "theater-1": true } });
+    const restarted = createRouteHarness({ body: { subagentsKept: false }, data: sanitizeAgentOptionsData(harness.currentData()).data });
+    await read(restarted);
+    expect(restarted.writes.pop()?.body).toEqual({ commodoreId: "theater-1", subagentsKept: true });
+    await write(restarted);
+    expect(restarted.writes.pop()?.body).toEqual({ commodoreId: "theater-1", subagentsKept: false });
+    expect(restarted.currentData()).not.toHaveProperty("claudeCodeCommodoreSubagents");
+    const denied = createRouteHarness({ terminalAuthorized: false, body: { subagentsKept: true } });
+    await write(denied);
+    expect(denied.writes.pop()?.status).toBe(401);
+    expect(denied.updateCalls).toBe(0);
+    const invalid = createRouteHarness({ body: { subagentsKept: "true" } });
+    await write(invalid);
+    expect(invalid.writes.pop()?.status).toBe(400);
+    expect(invalid.updateCalls).toBe(0);
+  });
+
   it("migrates one Theater once and never resurrects a cleared Commodore setting", () => {
     const original = { mode: "off" as const, body: "legacy rules" };
     let data = sanitizeAgentOptionsData({ claudeCodeTheaterSystemPrompts: { t1: original }, claudeCodeTheaterSubagents: { t1: true } }).data;
@@ -241,6 +266,7 @@ function createRouteHarness(options: HarnessOptions = {}) {
   return {
     handle,
     handleTheaterPrompt: routers.get("agent/commodore-system-prompt")!,
+    handleSubagents: routers.get("agent/commodore-subagents")!,
     commodoreSystemPrompts,
     writes,
     currentData: () => data,

@@ -41,6 +41,7 @@ export interface ClaudeCodeTheaterSystemPrompt {
 
 export interface AgentOptionsData {
   readonly claudeCodeCommodoreSystemPrompts?: Readonly<Record<string, ClaudeCodeTheaterSystemPrompt>>;
+  readonly claudeCodeCommodoreSubagents?: Readonly<Record<string, true>>;
   /** A completed migration includes an intentional default, so clearing a setting cannot resurrect it. */
   readonly commodoreSettingsMigrated?: Readonly<Record<string, true>>;
   /** Registered Theater IDs are validated by the Console host, not this storage schema. */
@@ -69,6 +70,7 @@ export function sanitizeAgentOptionsData(value: unknown): AgentOptionsValidation
     claudeCodeTheaterSystemPrompts: sanitizeTheaterSystemPrompts(value.claudeCodeTheaterSystemPrompts),
     claudeCodeCommodoreSystemPrompts: sanitizeTheaterSystemPrompts(value.claudeCodeCommodoreSystemPrompts),
     commodoreSettingsMigrated: sanitizeTrueRecord(value.commodoreSettingsMigrated),
+    claudeCodeCommodoreSubagents: sanitizeTrueRecord(value.claudeCodeCommodoreSubagents),
   };
   const data: AgentOptionsData = Object.fromEntries(Object.entries(fields).filter(([, entry]) => entry !== undefined));
   const changed = Object.keys(value).some((key) => !(key in fields)) ||

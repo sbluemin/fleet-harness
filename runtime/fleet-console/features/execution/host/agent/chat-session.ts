@@ -173,6 +173,8 @@ export interface AgentChatSessionSeed {
    * `--session-id`·`--plugin-url`·`--settings`로 받는 것과 같은 값이다.
    */
   readonly resolveClaudeSession?: () => Promise<ClaudeSessionHandle>;
+  /** Host tool restrictions read once per new SDK child, not on tool calls. */
+  readonly resolveAdditionalDisallowedTools?: () => readonly string[];
   /** Claude 세션/SDK 기동이 실패했을 때 호출되는 콜백. */
   readonly onClaudeSessionFailed?: () => void;
   /** 위에서 발급한 토큰을 되돌린다. 세션 dispose에서만 불린다. */
@@ -2591,6 +2593,7 @@ class AgentChatSession {
             return [] as readonly ClaudeGatewayServedMcpServer[];
           });
           const claudeSession = await this.resolveClaudeSession();
+          const additionalDisallowedTools = this.seed.resolveAdditionalDisallowedTools?.() ?? [];
           const session = await sdk.openSession({
             model: this.coordinates.model,
             ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
@@ -2602,6 +2605,9 @@ class AgentChatSession {
             // 마찬가지다 — 자식이 만든 id를 받아 적는 대신 우리가 못박았으므로, 첫 턴을 기다리지
             // 않고도 이 세션의 좌표를 안다. 시스템 프롬프트 정책도 같은 자리에서 나온다.
             ...claudeSession.sdk.request,
+            ...(additionalDisallowedTools.length ? {
+              disallowedTools: [...new Set([...(claudeSession.sdk.request.disallowedTools ?? []), ...additionalDisallowedTools])],
+            } : {}),
             // 이 콜백은 권한 게이트가 아니다. 모드는 그대로 bypass이고 평범한 도구는 여기서 그냥
             // 통과한다 — 콜백을 주는 이유는 그래야 자식이 대화형 도구를 갖기 때문이다(실측: 29→32).
             canUseTool: (name, input, context) => this.askUser(name, input, context),

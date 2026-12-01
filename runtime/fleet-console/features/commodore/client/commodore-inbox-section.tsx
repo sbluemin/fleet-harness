@@ -22,7 +22,7 @@ import { referencePlainText } from "../../execution/shared/conversation/referenc
 import { registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
 import { SettingsRow, SettingsToggle } from "../../settings/client/preferences-context.js";
-import { CommodoreBasePromptSection, useCommodoreBasePrompt } from "../../settings/client/commodore-session-settings.js";
+import { CommanderSubagentsSection, CommodoreBasePromptSection, useCommanderSubagents, useCommodoreBasePrompt } from "../../settings/client/commodore-session-settings.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import type { TheaterInboxBodyContext, TheaterInboxSectionDescriptor, TheaterInboxSectionState } from "../../workspace/shared/theater-inbox.js";
 
@@ -344,7 +344,7 @@ export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { rea
   );
 }
 
-/** 고급 옵션 두 줄. `inline`이면 접힘 머리 없이 펼친 채로 선다 — 데스크톱 입력창의 작전 구역 칸 아래가 쓴다. */
+/** `inline`이면 고급 옵션을 펼친 채로 선다 — 데스크톱 입력창의 작전 구역 칸 아래가 쓴다. */
 export function CommodoreSessionSettings({ t, commodoreId, state, phone = false, inline = false }: { readonly t: T; readonly commodoreId: string; readonly state: CommodoreState; readonly phone?: boolean; readonly inline?: boolean }) {
   const [memorySaving, setMemorySaving] = useState(false);
   const [memoryFailed, setMemoryFailed] = useState(false);
@@ -356,14 +356,16 @@ export function CommodoreSessionSettings({ t, commodoreId, state, phone = false,
     void setCommodoreAutoMemory(commodoreId, next).catch(() => setMemoryFailed(true)).finally(() => setMemorySaving(false));
   };
   const basePrompt = useCommodoreBasePrompt(commodoreId);
+  const subagents = useCommanderSubagents(commodoreId);
   const promptT = useConsoleT(phone);
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
-  const loading = basePrompt.state === "loading";
-  const failed = basePrompt.state === "loadFailed";
+  const loading = basePrompt.state === "loading" || subagents.state === "loading";
+  const failed = basePrompt.state === "loadFailed" || subagents.state === "loadFailed";
   const summary = loading ? promptT("sidebar.commodore.setting.loading") : failed ? t("commodore.settings.advancedLoadFailed") : t("commodore.settings.advancedSummary", {
     prompt: promptT(basePrompt.value ? "sidebar.commodore.basePrompt.on" : "sidebar.commodore.basePrompt.off"),
     memory: promptT(autoMemoryEnabled ? "sidebar.commodore.basePrompt.on" : "sidebar.commodore.basePrompt.off"),
+    subagents: promptT(subagents.value ? "sidebar.commodore.basePrompt.on" : "sidebar.commodore.basePrompt.off"),
   });
   if (!commodoreId) return null;
   const options = (
@@ -375,6 +377,7 @@ export function CommodoreSessionSettings({ t, commodoreId, state, phone = false,
         </SettingsRow>
         {memoryFailed ? <p className="commodore-session-setting-status is-error" role="alert">{promptT("sidebar.commodore.setting.saveFailed")}</p> : null}
       </div>
+      <CommanderSubagentsSection controller={subagents} mobile={phone} />
     </>
   );
   if (inline) return <div className="objectives-commodore-advanced is-inline">{options}</div>;
@@ -388,7 +391,7 @@ export function CommodoreSessionSettings({ t, commodoreId, state, phone = false,
         <ChevronGlyph direction="right" className={`objectives-commodore-advanced-chevron${expanded ? " is-open" : ""}`} />
       </button>
       <div id={bodyId} className="objectives-commodore-commander-options" hidden={!expanded}>{options}</div>
-      {!expanded && (memoryFailed || basePrompt.state === "saveFailed") ? <p className="objectives-commodore-hint is-error" role="alert">{promptT("sidebar.commodore.setting.saveFailed")}</p> : null}
+      {!expanded && (memoryFailed || basePrompt.state === "saveFailed" || subagents.state === "saveFailed") ? <p className="objectives-commodore-hint is-error" role="alert">{promptT("sidebar.commodore.setting.saveFailed")}</p> : null}
     </div>
   );
 }
