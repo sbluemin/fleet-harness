@@ -133,6 +133,8 @@ export interface AgentChatSessionSeed {
     readonly savedSession?: RuntimeSessionId;
     /** Product Objective connections cannot safely rebind stored ACP authority yet. */
     readonly newOnly?: true;
+    /** Same-role Claude permission parity, for provider requests already validated by the port. */
+    readonly allowOnce?: true;
     readonly effort?: string;
     readonly instructions?: string;
     readonly policy: RuntimePolicy;
@@ -2712,10 +2714,13 @@ class AgentChatSession {
           case "tool-end":
             if (!this.settlingStoppedTurn) this.ingest({ kind: "tool-result", id: event.callId, ok: event.status === "success", summary: "" });
             break;
-          case "permission-requested":
-            // Unmapped provider interactions must not turn into standing approval.
-            void session.respondToPermission(event.request.id, { decision: "deny" }).catch(() => undefined);
+          case "permission-requested": {
+            // Only an admitted Objective seed opts in. The ACP port rejects unknown or
+            // ambiguous requests before this event; the MCP server still authorizes each call.
+            const decision = this.seed.runtime?.allowOnce && !this.settlingStoppedTurn ? "allow-once" : "deny";
+            void session.respondToPermission(event.request.id, { decision }).catch(() => undefined);
             break;
+          }
           case "turn-ended": {
             finishTools(event.result.status === "cancelled");
             this.runtimeHistoryApplied = true;

@@ -8,7 +8,7 @@ import { EventEmitter } from "node:events";
 import net from "node:net";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, promises as fs, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, promises as fs, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -20,6 +20,7 @@ import type { ConsoleRuntimeContext } from "../../features/execution/host/contex
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createCommodoreOwnership } from "../../features/commodore/host/ownership.js";
 import { chatOriginLabel, readChatJournalEvent, type AgentChatOrigin } from "../../features/execution/client/agent/chat/chat-events.js";
 import { createObjectiveRuntimeMcpBinder } from "../../features/execution/host/agent/objective-runtime-mcp.js";
 import { registerAgentRoutes } from "../../features/execution/host/agent/routes.js";
@@ -136,7 +137,7 @@ describe("agent chat mode routes", () => {
     expect(open).toHaveBeenCalledTimes(2);
     expect(h.openSession).not.toHaveBeenCalled();
   });
-  it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("carries Objective Commander and member turns from Console routes to a fake ACP child", async () => {
+  it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["external", "durable"] as const)("carries %s Objective Commander and member turns from Console routes to a fake ACP child", async (layout) => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "fleet-chat-acp-")));
     temporaryDirectories.push(root);
     const home = path.join(root, "home");
@@ -154,7 +155,11 @@ describe("agent chat mode routes", () => {
         return child.pid && child.exitCode === null && child.signalCode === null ? process.kill(-child.pid, signal) : false;
       } });
     });
+    const ownership = layout === "durable" ? createCommodoreOwnership({ consoleDataDir: root, workspaceHash: () => "theater-1" }) : undefined;
+    const commodoreId = ownership?.create() ?? "owner-1";
+    const objectiveCwd = ownership?.creation(commodoreId).cwd;
     const port = createAntigravityRuntime({
+      isManagedWorkspace: (cwd) => ownership?.isManagedObjectiveDirectory(cwd) === true,
       processes: { spawnOwned }, executablePath: executable, profile: "objective-project", consoleDataDir: root, env: { HOME: home },
       installedVersion: (resolved) => resolved === executable && createHash("sha256").update(readFileSync(resolved)).digest("hex") === digest ? "1.5.20" : undefined,
     });
@@ -162,23 +167,35 @@ describe("agent chat mode routes", () => {
     const memberId = "a3536518-a0f9-458f-9312-8e274fa3440a";
     const owner = { kind: "plugin", pluginId: "objectives" } as const;
     const model = "fake-carbon";
-    const launch = { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", runtime: "antigravity", model, dormant: true } as const;
-    const h = await createHarness({ commanderId, objectiveRuntime: port, discover: async (signal) => { await port.discoverModels(signal); } });
+    const launch = { kind: "launch", commodoreId, theaterId: "theater-1", runtime: "antigravity", model, dormant: true } as const;
+    const h = await createHarness({ commanderId, commodoreId, objectiveCwd, syntheticMcp: true, objectiveRuntime: port, discover: async (signal) => { await port.discoverModels(signal); } });
     expect(await h.models()).toMatchObject({ status: 200, body: { models: [] } });
     expect(spawnOwned).not.toHaveBeenCalled();
     expect(await h.confirmModels("POST")).toMatchObject({ status: 200, body: { models: expect.arrayContaining([{ runtime: "antigravity", model, label: model }]) } });
     expect(spawnOwned).toHaveBeenCalledTimes(1);
     const readFrames = () => readFileSync(wireLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
     expect(readFrames().flatMap(frame => frame.method ?? [])).toEqual(["initialize", "session/new", "session/close"]);
+    if (objectiveCwd) {
+      const alias = path.join(root, "objective-alias");
+      const settings = path.join(root, "antigravity-gemini");
+      symlinkSync(objectiveCwd, alias);
+      mkdirSync(settings, { mode: 0o700 });
+      const launchRequest = { origin: { mode: "new" }, model: { runtime: "antigravity", id: model }, policy: { settings: "isolated" } } as const;
+      for (const cwd of [root, path.dirname(objectiveCwd), settings, home, alias]) {
+        await expect(port.open({ ...launchRequest, cwd })).rejects.toMatchObject({ code: "policy-unavailable" });
+      }
+      await expect(port.open({ ...launchRequest, cwd: objectiveCwd, additionalRoots: [objectiveCwd] })).rejects.toMatchObject({ code: "policy-unavailable" });
+    }
     await h.consoleControl.request(owner, { ...launch, newObjectiveId: commanderId });
     await h.consoleControl.request(owner, { ...launch, parentObjectiveId: commanderId, childSessionId: memberId });
     expect(spawnOwned).toHaveBeenCalledTimes(1);
     for (const [objectiveId, text] of [[commanderId, "synthetic commander turn"], [memberId, "synthetic member turn"]] as const) {
       await h.consoleControl.prepareChat(owner, objectiveId);
       await h.consoleControl.request(owner, { kind: "send", objectiveId, text });
-      await vi.waitFor(() => expect(h.consoleControl.observe(objectiveId)).toMatchObject({ activity: "idle", output: { text: expect.stringContaining("ok") } }));
+      await vi.waitFor(() => expect(h.consoleControl.observe(objectiveId)).toMatchObject({ activity: "idle", output: { text: expect.stringContaining("allow,allow,allow,deny,deny,deny") } }));
     }
     expect(spawnOwned).toHaveBeenCalledTimes(3);
+    if (objectiveCwd) expect(spawnOwned.mock.calls.slice(1).map(([request]) => request.cwd)).toEqual([objectiveCwd, objectiveCwd]);
     expect(h.openSession).not.toHaveBeenCalled();
     await h.restart();
     for (const objectiveId of [commanderId, memberId]) {
@@ -628,14 +645,16 @@ describe("agent chat mode routes", () => {
 });
 
 
-async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly basePromptEnabled?: boolean; readonly autoMemoryEnabled?: () => boolean; readonly objectiveRuntime?: RuntimePort; readonly commanderId?: string; readonly discover?: (signal: AbortSignal) => Promise<void>; readonly requestLive?: () => boolean } = {}) {
+async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly basePromptEnabled?: boolean; readonly autoMemoryEnabled?: () => boolean; readonly objectiveRuntime?: RuntimePort; readonly commanderId?: string; readonly discover?: (signal: AbortSignal) => Promise<void>; readonly requestLive?: () => boolean; readonly objectiveCwd?: string; readonly syntheticMcp?: boolean; readonly commodoreId?: string } = {}) {
   const cliId = options.cliId ?? "claude-gateway";
+  const commodoreId = options.commodoreId ?? "owner-1";
   const transitioning = new Set<string>();
   const fleetDataDir = mkdtempSync(path.join(os.tmpdir(), "fleet-terminal-chat-"));
   temporaryDirectories.push(fleetDataDir, resolveLaunchAttachmentNamespaceRoot(fleetDataDir));
   vi.stubEnv("CLAUDE_CONFIG_DIR", fleetDataDir);
   // 실제 Chat 런치의 cwd로 쓸 Theater 루트를 준비한다.
-  mkdirSync(path.join(fleetDataDir, "theater"), { recursive: true });
+  const objectiveCwd = options.objectiveCwd ?? path.join(fleetDataDir, "theater");
+  mkdirSync(objectiveCwd, { recursive: true });
   // 원 세션 트랜스크립트 픽스처 — providerSession.transcriptPath가 가리킨다.
   const transcriptDir = path.join(fleetDataDir, "projects", "-tmp-workspace");
   mkdirSync(transcriptDir, { recursive: true });
@@ -756,7 +775,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
   lifecycleCleanups.push(() => consoleControl.dispose());
   let experimentSettings: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS };
   const agentOptionsStub: AgentOptionsService = { load: () => ({}), update: (mutate) => mutate({}) };
-  const issueMcpSession = vi.fn((_request: ExecutorSessionRequest) => []);
+  const issueMcpSession = vi.fn((request: ExecutorSessionRequest) => options.syntheticMcp ? [{ name: "admiral", token: `fixture-only:${request.label}` }] : []);
   const releaseMcpSession = vi.fn<(label: string) => void>();
   const bindObjectiveMcp = createObjectiveRuntimeMcpBinder();
   const ctx = {
@@ -771,7 +790,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
     registerWsHandler: () => {},
     host: {
       admiralMcp: { connect: () => ({
-        getEndpoint: async () => ({ servers: [] }), issueSessionToken: issueMcpSession,
+        getEndpoint: async () => ({ servers: options.syntheticMcp ? [{ name: "admiral", url: "http://127.0.0.1:4400/mcp/admiral" }] : [] }), issueSessionToken: issueMcpSession,
         releaseSessionToken: releaseMcpSession, cleanup: () => {},
       }) },
       objectiveRecords: {
@@ -828,8 +847,8 @@ ts: { createdAt, updatedAt: createdAt }};
       paths: {
         fleetDataDir,
         consoleDataDir: fleetDataDir,
-        resolveObjectiveOwner: () => "owner-1",
-        ...(options.objectiveRuntime ? { resolveObjectivePath: () => path.join(fleetDataDir, "theater") } : {}),
+        resolveObjectiveOwner: () => commodoreId,
+        ...(options.objectiveRuntime ? { resolveObjectivePath: () => objectiveCwd } : {}),
         listCommodoreTheaters: () => [{ id: "theater-1", label: "Project" }],
         resolveCommodoreTheaterPath: (_commodoreId: string, theaterId: string) => theaterId === "theater-1" ? path.join(fleetDataDir, "theater") : null,
         canonicalizeTheaterPath: (cwd: string) => cwd,

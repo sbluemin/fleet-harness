@@ -8,7 +8,7 @@ import { CommodoreStoreError } from "./errors.js";
 import type { CommodoreTheaterSummary } from "../shared/contracts/theaters.js";
 
 /** 실행 복원보다 먼저 UUID 소유와 현재 작업 범위를 분리해 준비한다. */
-export function createCommodoreOwnership(paths: WorkspacePaths) {
+export function createCommodoreOwnership(paths: Pick<WorkspacePaths, "consoleDataDir" | "workspaceHash">) {
   const migration = migrateCommodoreData(paths.consoleDataDir);
   const entities = createCommodoreEntities(path.join(paths.consoleDataDir, "commodore"), paths.workspaceHash);
   const deleting = new Set<string>();
@@ -63,6 +63,11 @@ export function createCommodoreOwnership(paths: WorkspacePaths) {
     endDeletion: (id: string) => { deleting.delete(id); },
     create: () => entities.create(),
     objectiveDirectory,
+    isManagedObjectiveDirectory(cwd: string): boolean {
+      const id = path.basename(path.dirname(cwd));
+      const dir = deleting.has(id) ? null : entities.dirOf(id);
+      return dir !== null && cwd === path.join(dir, "objectives");
+    },
     theaterSummaries(id: string): readonly CommodoreTheaterSummary[] {
       return entities.theatersOf(id).map((row) => {
         let available = false;

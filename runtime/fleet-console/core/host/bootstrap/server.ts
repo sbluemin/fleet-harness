@@ -3034,6 +3034,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const launchPromptDirectories = createLaunchPromptNamespace({ lockFile: lockPaths.lockFile });
       const objectiveAntigravity = createObjectiveAntigravityHost({
         consoleDataDir: durablePaths.dir,
+        isManagedWorkspace: (cwd) => ownership?.isManagedObjectiveDirectory(cwd) === true,
         env: process.env,
         processes: { spawnOwned(request) {
           const child = ownedProcesses.spawn({ ...request, env: request.env ?? {}, stdin: request.stdin ?? "pipe", owner: "agent:antigravity" });

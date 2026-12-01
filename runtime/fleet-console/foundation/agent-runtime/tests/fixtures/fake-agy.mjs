@@ -99,6 +99,15 @@ async function handle(req) {
         pending = undefined;
         return;
       }
+      if (process.env.FAKE_AGY_UNIQUE_SESSION === "1" && /\nsynthetic (commander|member) turn$/.test(input)) {
+        permission = { req, decisions: [], requests: [
+          ["direct-edit", "write_file", "edit"], ["shell-allow", "run_command", "execute"],
+          ["fleet-mcp", "mcp_admiral_probe", "other"], ["foreign-mcp", "mcp_unbound_probe", "other"],
+          ["unknown", "unverified_tool", "execute"], ["ambiguous", "run_command", "execute"],
+        ] };
+        nextPermission();
+        return;
+      }
       if (input === "tools" || input === "edit") {
         const requests = [["direct-edit", "write_file", "edit"]];
         if (input === "tools") requests.push(["unknown", "unverified_tool", "execute"], ["ambiguous", "run_command", "execute"],

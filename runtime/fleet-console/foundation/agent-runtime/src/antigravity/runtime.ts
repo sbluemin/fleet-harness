@@ -35,6 +35,8 @@ export interface AntigravityRuntimeOptions extends Omit<AgyAcpLaunch, "cwd"> {
   readonly processes: OwnedProcessPort;
   /** Host-only admission for Objective commander/member. Allows project and ancestor discovery, not personal settings. */
   readonly profile?: "objective-project";
+  /** Host approval of a managed cwd inside the Console data root; never applies to additional roots. */
+  readonly isManagedWorkspace?: (cwd: string) => boolean;
   /** Selected by trusted host composition, not by an open request. Applies only to ACP permission requests. */
   readonly permissionPolicy?: { readonly denyDirectEdits: true };
   /** Host supplies its existing threshold for the applicable session, not a role tag. */
@@ -127,7 +129,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
     }
     if (request.signal?.aborted) throw cancelled();
     const context = launchContext();
-    const cwd = projectRoot(request.cwd, context.home);
+    const cwd = projectRoot(request.cwd, context.home, options.isManagedWorkspace);
     const additionalRoots = request.additionalRoots?.map(root => projectRoot(root, context.home));
     if (!request.mcp) throw mcpFailure();
 
@@ -142,7 +144,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): An
       if (request.signal?.aborted) throw cancelled();
       const compactAt = options.compactAtTokens?.(request);
       if (compactAt != null && (!Number.isSafeInteger(compactAt) || compactAt <= 0)) throw invalid("Invalid ACP compaction threshold.");
-      if (launchContext().key !== context.key || projectRoot(cwd, context.home) !== cwd
+      if (launchContext().key !== context.key || projectRoot(request.cwd, context.home, options.isManagedWorkspace) !== cwd
         || additionalRoots?.some(root => projectRoot(root, context.home) !== root)) {
         throw new RuntimeError("policy-unavailable", "The verified Antigravity installation, settings slot or workspace changed before launch.");
       }
@@ -180,13 +182,14 @@ function within(root: string, target: string): boolean {
   return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
-function projectRoot(input: string, home: ReturnType<typeof verifyAgyHome>): string {
+function projectRoot(input: string, home: ReturnType<typeof verifyAgyHome>, isManagedWorkspace?: AntigravityRuntimeOptions["isManagedWorkspace"]): string {
   try {
     const resolved = realpathSync(input);
-    // A workspace root cannot itself opt in the personal configuration store or the
-    // entire home. Genuine project roots retain their native workspace discovery.
+    // Managed Objective directories share a data root with Fleet settings, not their subtree.
+    // Never accept an alias into the managed namespace or a root overlapping the settings slot.
     if (!statSync(resolved).isDirectory() || within(resolved, home.home) || within(home.personalGemini, resolved)
-      || within(resolved, home.personalGemini) || within(home.root, resolved)) throw new Error();
+      || within(resolved, home.personalGemini) || within(home.geminiDir, resolved) || within(resolved, home.geminiDir)
+      || (within(home.root, resolved) && (input !== resolved || !isManagedWorkspace?.(resolved)))) throw new Error();
     return resolved;
   } catch { throw new RuntimeError("policy-unavailable", "Antigravity ACP requires project roots separate from personal and Console settings."); }
 }

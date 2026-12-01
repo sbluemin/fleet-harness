@@ -50,6 +50,7 @@ async function attest(executable: string, signal: AbortSignal): Promise<string> 
 export function createObjectiveAntigravityHost(input: {
   readonly processes: OwnedProcessPort;
   readonly consoleDataDir: string;
+  readonly isManagedWorkspace?: (cwd: string) => boolean;
   readonly env: Readonly<NodeJS.ProcessEnv>;
 }) {
   if (process.platform !== "darwin" || process.arch !== "arm64") return undefined;

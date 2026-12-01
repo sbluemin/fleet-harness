@@ -2114,6 +2114,19 @@ describe("upper-session routing batch", () => {
     expect(stale).toMatchObject({ runtime: "claude", id: "opus[1m]", via: "rule" });
   });
 
+  it("keeps unobserved Antigravity eligible without crediting it with quota on a rule fallback", async () => {
+    const providerLoad = new Map<string, number>();
+    const readAntigravityRoutingModels = () => ["first", "second"].map(id => ({ model: { runtime: "antigravity" as const, id }, label: id }));
+    const choose = vi.fn<Parameters<typeof decideGatewayRoutingBatch>[2]["choose"]>(async () => { throw new Error("fixture Claude judge unavailable"); });
+    const options = { choose, readAntigravityRoutingModels, targetRole: "commander" as const };
+    const [claude] = await decideGatewayRoutingBatch(items, { delegationModels: [models[0]!], providerLoad }, options);
+    expect(claude).toMatchObject({ runtime: "claude", via: "rule" });
+    const [agy] = await decideGatewayRoutingBatch(items, { delegationModels: [], providerLoad }, options);
+    expect(agy).toMatchObject({ runtime: "antigravity", id: "first", via: "rule", because: expect.stringContaining("judge unavailable") });
+    expect(choose.mock.calls[1]![0].state.gateway_models).toMatchObject({ quotaPools: { "antigravity:unobserved": { observation: "unknown" } } });
+    expect([...providerLoad]).toEqual([[models[0]!.provider, 1]]);
+  });
+
   it("does not commit an interrupted judgment", async () => {
     const controller = new AbortController();
     const providerLoad = new Map<string, number>();

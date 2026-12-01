@@ -1864,6 +1864,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           ...acpParts,
           savedSession: stored.runtimeSession,
           newOnly: true as const,
+          allowOnce: true as const,
           effort: stored.effort,
           // Personal settings stay isolated. Workspace discovery is selected only by the host factory.
           policy: { settings: "isolated" as const },
