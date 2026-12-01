@@ -13,6 +13,7 @@ import { useStoreSnapshot } from "@fleet-console/ui/store";
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/ai-gateway";
 import { sanitizeProviderOrder, type ProviderId } from "../shared/provider-order.js";
 import { providerGlyph } from "./cli-glyphs.js";
+import { launchProviderGlyph } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import { blockMessage, formatSpendUsd, isSpendProvider, spendSeverity } from "./spend-section.js";
 import {
@@ -35,6 +36,12 @@ import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-
 /** 컴포저 오른쪽 위의 사용량 요약. 평상시에는 공급자 글리프를 정밀 원형 링으로 감싸 공간을 줄이고,
  * 경고·위험 압박에 들어간 공급자만 캡슐 안에 2층 퍼센트를 상시 표출한다. 호버 시 공유 글라이딩 카드로
  * 전 창·리셋·지출을, 클릭 시 전체 사용 한도 팝업을 연다. */
+
+/**
+ * 사용 한도를 읽지 않는 공급자. 아이콘은 다른 링과 같이 서되 수치 자리에 '?'를 두고, 겨누면 한 줄로 까닭을 말한다.
+ * 한도 조회 경로가 없으므로 사용자 표시 설정·순서·팝오버와 엮지 않는다.
+ */
+const UNSUPPORTED_QUOTA_PROVIDERS = [{ id: "antigravity", name: "Antigravity" }] as const;
 
 /** Claude의 세션 창(5시간) — 기간을 싣지 않은 세션 창을 짧은 쪽에 세우는 기준. */
 const SESSION_FALLBACK_MS = 5 * 3_600_000;
@@ -520,6 +527,39 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
                   </span>
                 </span>
               </button>
+            );
+          })}
+          {UNSUPPORTED_QUOTA_PROVIDERS.map(({ id, name }) => {
+            const note = t("quota.toolbar.unsupported", { provider: name });
+            return (
+              <span
+                key={id}
+                className="quota-toolbar-summary__ring quota-toolbar-summary__ring--unsupported"
+                data-provider={id}
+                data-toolbar-tip=""
+                data-tip={note}
+                title={note}
+                role="img"
+                aria-label={note}
+                tabIndex={0}
+                onPointerEnter={() => {
+                  if (hoveredId !== null || cardState !== null) hideHover(false);
+                }}
+              >
+                <span className="quota-toolbar-summary__dial" aria-hidden="true">
+                  <svg className="quota-toolbar-summary__svg" viewBox="0 0 24 24">
+                    <circle className="quota-toolbar-summary__track quota-toolbar-summary__track--dotted" cx="12" cy="12" r={RING_RADIUS} strokeWidth="1.6" />
+                  </svg>
+                  <span className={`quota-toolbar-summary__glyph quota-provider__mark quota-provider__mark--${id}`}>
+                    {launchProviderGlyph(id, { width: 16, height: 16 })}
+                  </span>
+                </span>
+                <span className="quota-toolbar-summary__pill-slot" aria-hidden="true">
+                  <span className="quota-toolbar-summary__pill-lines">
+                    <span className="quota-toolbar-summary__pct quota-toolbar-summary__pct--normal">?</span>
+                  </span>
+                </span>
+              </span>
             );
           })}
           {inCapsule ? (

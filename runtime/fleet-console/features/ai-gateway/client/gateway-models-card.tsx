@@ -26,11 +26,12 @@ const PROVIDER_LABEL = {
   "muse-code": "terminal.settings.aiGatewayProviderMuseCode",
   opencode: "terminal.settings.aiGatewayProviderOpencode",
   gemini: "terminal.settings.aiGatewayProviderGemini",
+  antigravity: "terminal.settings.aiGatewayProviderAntigravity",
 } as const;
 
 /**
  * 게이트웨이가 각 공급자에 붙는 방식. OpenCode Go·Gemini·Anthropic은 Console에 저장한 API 키로,
- * 나머지는 구독 OAuth 자격으로 공급자 API를 직접 부른다.
+ * Antigravity는 설치된 agy CLI(`agy acp`)가 직접 돌리고, 나머지는 구독 OAuth 자격으로 공급자 API를 직접 부른다.
  */
 const PROVIDER_TRANSPORT = {
   anthropic: "terminal.settings.aiGatewayTransportApiKey",
@@ -40,10 +41,11 @@ const PROVIDER_TRANSPORT = {
   "muse-code": "terminal.settings.aiGatewayTransportOauth",
   opencode: "terminal.settings.aiGatewayTransportApiKey",
   gemini: "terminal.settings.aiGatewayTransportApiKey",
+  antigravity: "terminal.settings.aiGatewayTransportCli",
 } as const;
 
 /** 공급자 표시 순서: Claude가 맨 앞, 나머지 구독·CLI 공급자는 카탈로그 순서. */
-const LAUNCH_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini"];
+const LAUNCH_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"];
 
 /**
  * 공급자 표시 순서: Claude가 맨 앞, 나머지 구독·CLI 공급자는 카탈로그 순서.
@@ -179,7 +181,10 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
       </span>
       <span className="ai-gateway-login-control">
         {provider.id === "xai" ? <XaiEndpointSegments /> : null}
-        {keyAuth ? (
+        {provider.id === "antigravity" ? (
+          // Fleet은 Antigravity 로그인·토큰을 다루지 않는다. 설치된 agy가 앱 로그인을 그대로 쓴다.
+          <span className="ai-gateway-login">{t("terminal.settings.aiGatewayAgySignIn")}</span>
+        ) : keyAuth ? (
           <ApiKeyLoginControl credential={keyAuth} name={name} busy={busy} />
         ) : kind === "unlinked" ? (
           <button type="button" className="ai-gateway-login is-unlinked" onClick={() => requestQuotaPanelOpen()}>{t("terminal.settings.aiGatewayUsageUnlinked")}</button>
