@@ -687,7 +687,6 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenQuota, 
             <div key={group.id} className="commodore-pool-pgroup">
               <div className="commodore-pool-pgroup-head">
                 <span className="commodore-composer-group-caption">{launchProviderCaption(group.id)}</span>
-                {group.id === "antigravity" ? <span className="commodore-pool-detail-muted">{t("commodore.pool.acpLimits")}</span> : null}
                 {inPool && priorityProvider !== null ? (
                   <button
                     type="button"
@@ -765,7 +764,7 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
       {view.status.kind === "unknown" ? (
         <div className="commodore-pool-state-line">
           <span className="commodore-pool-sdot is-wait" aria-hidden="true" />
-          <span>{t(ACP_AVAILABILITY_TEXT[view.status.availability])} · {t("commodore.pool.acpLimits")}</span>
+          <span>{t(ACP_AVAILABILITY_TEXT[view.status.availability])}</span>
         </div>
       ) : null}
       {view.status.kind === "wait" ? (

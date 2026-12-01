@@ -172,7 +172,6 @@ function AntigravityAcpRow({ state, busy }: { readonly state: AntigravityAcpSett
       <ProviderMark provider="antigravity" />
       <span className="ai-gateway-provider-heading">
         <span className="ai-gateway-provider-name">{name}</span>
-        <span className="ai-gateway-transport">{t("terminal.settings.antigravityAcpLimits")}</span>
       </span>
       <span className="ai-gateway-login-control">
         <span className={`ai-gateway-login${state.status === "unavailable" ? " is-needed" : state.status === "ready" ? "" : " is-unknown"}`} role="status">{status}</span>
