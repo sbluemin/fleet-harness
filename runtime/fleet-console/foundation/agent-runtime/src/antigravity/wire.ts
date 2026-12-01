@@ -70,7 +70,6 @@ export class AcpWire {
   }
 
   notify(method: string, params: Fields): void { this.write({ method, params }); }
-  reply(id: RpcId, result: Fields): void { this.write({ id, result }); }
   unsupported(id: RpcId): void { this.write({ id, error: { code: -32601, message: "Method not found" } }); }
 
   end(error: RuntimeError = disconnected()): void {

@@ -1,0 +1,63 @@
+import { spawn } from "node:child_process";
+
+import { expect, it } from "vitest";
+
+import { createAntigravityRuntime } from "../src/antigravity/index.js";
+import type { RuntimeEvent } from "../src/canonical/index.js";
+
+// Use the actual child boundary and stdio framing, without a model, account or shell.
+const fakeAgy = String.raw`
+const readline = require("node:readline");
+const write = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+const update = (update) => write({ method: "session/update", params: { sessionId: "fixture", update } });
+let prompt;
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const { method, id, error, result } = JSON.parse(line);
+  if (method === "initialize") write({ id, result: { protocolVersion: 1 } });
+  if (method === "session/new") write({ id, result: { sessionId: "fixture", configOptions: [{ id: "model", currentValue: "fixture-model" }] } });
+  if (method === "session/prompt") {
+    prompt = id;
+    write({ id: "unexpected-approval", method: "session/request_permission", params: {
+      sessionId: "fixture", toolCall: { toolCallId: "unexpected", name: "another_tool" },
+      options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }],
+    } });
+  }
+  if (id === "unexpected-approval") {
+    if (error?.code !== -32601 || result !== undefined) process.exit(2);
+    update({ sessionUpdate: "tool_call", toolCallId: "command", name: "run_command", status: "in_progress" });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "command", status: "completed", rawOutput: "marker" });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Read marker." } });
+    write({ id: prompt, result: { stopReason: "end_turn" } });
+  }
+});
+`;
+
+it("launches agy in Turbo and streams the tool and answer without a Fleet permission decision", async () => {
+  const runtime = createAntigravityRuntime({
+    executable: { command: "fixture-agy", prefixArgs: [] },
+    spawnProcess: ({ command, args, cwd }) => {
+      expect(command).toBe("fixture-agy");
+      expect(args).toEqual(["acp", "--dangerously-skip-permissions"]);
+      return spawn(process.execPath, ["-e", fakeAgy], { cwd, env: {}, stdio: ["pipe", "pipe", "pipe"] });
+    },
+  });
+  const session = await runtime.open({ origin: { mode: "new" }, model: "fixture-model", cwd: process.cwd() });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2_000);
+  try {
+    await session.send({ id: "turn", content: "Read marker.", signal: controller.signal });
+    const events: RuntimeEvent[] = [];
+    for await (const event of session.events) {
+      events.push(event);
+      if (event.kind === "turn-ended") break;
+    }
+    expect(events.map(({ kind }) => kind)).toEqual(["input-started", "tool-start", "tool-update", "tool-end", "text", "turn-ended"]);
+    expect(events).toContainEqual(expect.objectContaining({
+      kind: "tool-start", turnId: "turn", call: { id: "command", tool: { source: "builtin", name: "run_command" } },
+    }));
+    expect(events.at(-1)).toMatchObject({ kind: "turn-ended", turnId: "turn", result: { status: "success", answer: "Read marker." } });
+  } finally {
+    clearTimeout(timer);
+    await session.close();
+  }
+});
