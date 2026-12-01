@@ -1,3 +1,4 @@
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import {
@@ -8,8 +9,7 @@ import {
   type RuntimeTool, type RuntimeToolCall, type RuntimeTurn, type RuntimeTurnResult,
 } from "../canonical/index.js";
 import { assertInternalMcpTokensNotShared } from "../mcp/index.js";
-import { requireAgyIsolationSupport } from "./isolation-support.js";
-import { AgyAcpError, startAgyAcp, type AgyAcpLaunch, type AgyAcpProcess } from "./process.js";
+import { AgyAcpError, startVerifiedAgyAcp, verifyAgyHome, verifyAgyInstallation, type AgyAcpLaunch, type AgyAcpProcess } from "./process.js";
 import { AcpWire, array, object, text, tokens, type Fields } from "./wire.js";
 
 const id = "antigravity" as const;
@@ -33,42 +33,121 @@ const deadlineMs = 5_000;
 
 export interface AntigravityRuntimeOptions extends Omit<AgyAcpLaunch, "cwd"> {
   readonly processes: OwnedProcessPort;
+  /** Host-only admission for Objective commander/member. Allows project and ancestor discovery, not personal settings. */
+  readonly profile?: "objective-project";
   /** Selected by trusted host composition, not by an open request. Applies only to ACP permission requests. */
   readonly permissionPolicy?: { readonly denyDirectEdits: true };
   /** Host supplies its existing threshold for the applicable session, not a role tag. */
   readonly compactAtTokens?: (request: RuntimeOpenRequest) => number | null | undefined;
 }
 
-export function createAntigravityRuntime(options: AntigravityRuntimeOptions): RuntimePort {
+export type AntigravityAvailability = { readonly available: true } | { readonly available: false; readonly failure: RuntimeFailure };
+
+export interface AntigravityRuntimePort extends RuntimePort {
+  /** Eligibility of this host installation and HOME slot, not account login or model availability. */
+  getAvailability(): AntigravityAvailability;
+  /** Explicit host operation only. One empty ACP session, no prompt, authentication call or Fleet MCP. */
+  discoverModels(signal?: AbortSignal): Promise<readonly RuntimeModel[]>;
+  /** The same last successful snapshot as listModels, without starting a process. */
+  readConfirmedModels(): readonly RuntimeModel[] | undefined;
+  listModels(): Promise<readonly RuntimeModel[] | undefined>;
+  /** Host calls this on account/settings changes; it also cancels an in-flight discovery. */
+  invalidateModels(): void;
+}
+
+export function createAntigravityRuntime(options: AntigravityRuntimeOptions): AntigravityRuntimePort {
   const denyDirectEdits = options.permissionPolicy?.denyDirectEdits === true;
-  return { id, capabilities, async open(request) {
+  const profile = options.profile;
+  const launch = { ...options, env: childEnv(options.env) };
+  let catalogue: { readonly key: string; readonly models: readonly RuntimeModel[] } | undefined;
+  let discovery: AbortController | undefined;
+
+  function launchContext() {
+    if (profile !== "objective-project") throw new RuntimeError("policy-unavailable", "This host has not approved Antigravity ACP for Objective workspaces.");
+    if (process.platform !== "darwin" || process.arch !== "arm64") {
+      throw new RuntimeError("unsupported", "Antigravity ACP's project profile requires the verified macOS arm64 release.");
+    }
+    try {
+      const installed = verifyAgyInstallation(launch);
+      const home = verifyAgyHome(launch.consoleDataDir, launch.env.HOME);
+      return { installed, home, key: JSON.stringify([installed.identity, home.home, home.geminiDir, home.personalGemini]) };
+    } catch (error) { throw launchError(error); }
+  }
+
+  function readConfirmedModels(): readonly RuntimeModel[] | undefined {
+    if (!catalogue) return undefined;
+    try { if (catalogue.key === launchContext().key) return catalogue.models; }
+    catch { /* Unverified installation or layout: suppress the snapshot. */ }
+    catalogue = undefined;
+    return undefined;
+  }
+
+  return { id, capabilities, open,
+    getAvailability() {
+      try { launchContext(); return { available: true }; }
+      catch (error) { return { available: false, failure: failure(error) }; }
+    },
+    readConfirmedModels,
+    async listModels() { return readConfirmedModels(); },
+    invalidateModels() { catalogue = undefined; discovery?.abort(); },
+    async discoverModels(signal) {
+      if (signal?.aborted) throw cancelled();
+      if (discovery) throw invalid("Antigravity ACP model discovery is already running.");
+      const context = launchContext();
+      catalogue = undefined;
+      const controller = new AbortController();
+      discovery = controller;
+      const abort = () => controller.abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      try {
+        if (signal?.aborted) abort();
+        const models = await discoverModelsInScratch(launch, context, controller.signal);
+        if (controller.signal.aborted) throw cancelled();
+        if (launchContext().key !== context.key) throw new RuntimeError("policy-unavailable", "The verified Antigravity installation changed during discovery.");
+        catalogue = { key: context.key, models };
+        return models;
+      } catch (error) {
+        if (controller.signal.aborted) throw cancelled();
+        throw launchError(error);
+      } finally {
+        signal?.removeEventListener("abort", abort);
+        discovery = undefined;
+      }
+    },
+  };
+
+  async function open(request: RuntimeOpenRequest): Promise<RuntimeSession> {
     // Never send even a speculative restore: 1.5.20 can reconnect saved MCP endpoints during
     // load/resume, before we can establish replacement credentials.
     checkRuntimeOpen(id, { ...capabilities, "image-input": "supported", "compact-request": "supported" }, request);
     if (!absolute(request.cwd) || request.additionalRoots?.some(root => !absolute(root))) throw invalid("ACP work roots must be absolute.");
     if (!request.model.id || request.effort === null) throw invalid("ACP requires an explicit model and cannot reset effort to an unknown default.");
-    if (request.policy?.tools) {
-      throw new RuntimeError("policy-unavailable", "ACP permission requests cannot enforce mandatory tool restrictions.");
+    if (request.policy?.settings !== "isolated" || request.policy.tools || request.policy.ambientMcp === "deny") {
+      throw new RuntimeError("policy-unavailable", "This ACP profile requires isolated settings and cannot enforce mandatory tool restrictions or exclude project MCP.");
     }
     if (request.signal?.aborted) throw cancelled();
-    requireAgyIsolationSupport();
+    const context = launchContext();
+    const cwd = projectRoot(request.cwd, context.home);
+    const additionalRoots = request.additionalRoots?.map(root => projectRoot(root, context.home));
+    if (!request.mcp) throw mcpFailure();
 
     let lease: RuntimeMcpLease | undefined;
     let child: AgyAcpProcess | undefined;
     let session: AcpSession | undefined;
     try {
-      const mcp = request.mcp;
-      if (mcp) {
-        try { lease = await mcp.bind({ runtime: id, origin: request.origin, signal: request.signal ?? new AbortController().signal }); }
-        catch { throw mcpFailure(); }
-        if (!lease || !Array.isArray(lease.endpoints) || typeof lease.cancelPending !== "function" || typeof lease.release !== "function") throw mcpFailure();
-      }
-      const wireMcp = prepareMcp(lease?.endpoints ?? []);
+      try { lease = await request.mcp.bind({ runtime: id, origin: request.origin, signal: request.signal ?? new AbortController().signal }); }
+      catch { throw mcpFailure(); }
+      if (!lease || !Array.isArray(lease.endpoints) || typeof lease.cancelPending !== "function" || typeof lease.release !== "function") throw mcpFailure();
+      const wireMcp = prepareMcp(lease.endpoints);
       if (request.signal?.aborted) throw cancelled();
       const compactAt = options.compactAtTokens?.(request);
       if (compactAt != null && (!Number.isSafeInteger(compactAt) || compactAt <= 0)) throw invalid("Invalid ACP compaction threshold.");
-      child = startAgyAcp(options.processes, { ...options, env: childEnv(options.env), cwd: request.cwd });
-      session = new AcpSession(request, child, lease, wireMcp, compactAt, denyDirectEdits);
+      if (launchContext().key !== context.key || projectRoot(cwd, context.home) !== cwd
+        || additionalRoots?.some(root => projectRoot(root, context.home) !== root)) {
+        throw new RuntimeError("policy-unavailable", "The verified Antigravity installation, settings slot or workspace changed before launch.");
+      }
+      child = startVerifiedAgyAcp(launch.processes, { ...launch, cwd, consoleDataDir: context.home.root }, context.installed);
+      session = new AcpSession({ ...request, cwd, additionalRoots }, child, lease, wireMcp, compactAt, denyDirectEdits, context.installed.version);
       const abort = () => { void session?.dispose(cancelled()).catch(() => {}); };
       request.signal?.addEventListener("abort", abort, { once: true });
       try {
@@ -81,11 +160,88 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): Ru
       if (session) await session.dispose(failure(error)).catch(() => {});
       else await Promise.allSettled([Promise.resolve().then(() => lease?.release()), child?.close()]);
       if (request.signal?.aborted) throw cancelled();
-      if (error instanceof RuntimeError) throw error;
-      if (error instanceof AgyAcpError) throw new RuntimeError(error.code === "unsafe-config-directory" ? "policy-unavailable" : "failed", error.message);
-      throw new RuntimeError("failed", "Antigravity ACP could not start.");
+      throw launchError(error);
     }
-  } };
+  }
+}
+
+function launchError(error: unknown): RuntimeError {
+  if (error instanceof RuntimeError) return error;
+  if (error instanceof AgyAcpError) {
+    const code = error.code === "unsafe-config-directory" || error.code === "unsupported-version" ? "policy-unavailable"
+      : error.code === "unsupported-platform" || error.code === "executable-unavailable" ? "unsupported" : "failed";
+    return new RuntimeError(code, error.message);
+  }
+  return new RuntimeError("failed", "Antigravity ACP could not start.");
+}
+
+function within(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function projectRoot(input: string, home: ReturnType<typeof verifyAgyHome>): string {
+  try {
+    const resolved = realpathSync(input);
+    // A workspace root cannot itself opt in the personal configuration store or the
+    // entire home. Genuine project roots retain their native workspace discovery.
+    if (!statSync(resolved).isDirectory() || within(resolved, home.home) || within(home.personalGemini, resolved)
+      || within(resolved, home.personalGemini) || within(home.root, resolved)) throw new Error();
+    return resolved;
+  } catch { throw new RuntimeError("policy-unavailable", "Antigravity ACP requires project roots separate from personal and Console settings."); }
+}
+
+async function initialize(wire: AcpWire, version: string): Promise<Fields> {
+  const init = await wire.call("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "fleet-console", version: "1" } });
+  if (init.protocolVersion !== 1 || object(init.agentInfo).version !== version) {
+    throw new RuntimeError("unsupported", "Antigravity ACP did not confirm the verified version and protocol.");
+  }
+  return object(init.agentCapabilities);
+}
+
+async function discoverModelsInScratch(launch: AntigravityRuntimeOptions,
+  context: { readonly installed: ReturnType<typeof verifyAgyInstallation>; readonly home: ReturnType<typeof verifyAgyHome> }, signal: AbortSignal): Promise<readonly RuntimeModel[]> {
+  // Workspace discovery can walk to a repository root. A clean child folder in a repo
+  // is not an empty discovery workspace; require an out-of-repo Console data slot.
+  for (let root = context.home.root; ; root = path.dirname(root)) {
+    if (lstatSync(path.join(root, ".git"), { throwIfNoEntry: false })) {
+      throw new RuntimeError("policy-unavailable", "Antigravity model discovery requires a Console data slot outside a Git workspace.");
+    }
+    if (path.dirname(root) === root) break;
+  }
+  if (signal.aborted) throw cancelled();
+  const scratch = mkdtempSync(path.join(context.home.root, "agy-discovery-"));
+  let child: AgyAcpProcess | undefined;
+  let wire: AcpWire | undefined;
+  const abort = () => wire?.end(cancelled());
+  try {
+    const cwd = path.join(scratch, "workspace");
+    mkdirSync(cwd, { mode: 0o700 });
+    child = startVerifiedAgyAcp(launch.processes, { ...launch, cwd, consoleDataDir: scratch }, context.installed);
+    wire = new AcpWire(child, (method, _params, rpcId) => {
+      if (rpcId === undefined) return;
+      if (method === "session/request_permission") wire?.reply(rpcId, { outcome: { outcome: "cancelled" } });
+      else wire?.unknown(rpcId);
+    }, () => {});
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) throw cancelled();
+    const caps = await initialize(wire, context.installed.version);
+    const opened = await wire.call("session/new", { cwd, mcpServers: [] });
+    const sessionId = text(opened.sessionId);
+    if (!sessionId) throw disconnected();
+    const configs = array(opened.configOptions).map(object);
+    const select = configs.find(option => option.id === "model" || option.category === "model") ?? {};
+    const modelOptions = choices(select);
+    if (object(caps.sessionCapabilities).close) await wire.call("session/close", { sessionId });
+    if (!modelOptions.length) throw new RuntimeError("unsupported", "Antigravity ACP did not advertise any selectable models.");
+    return Object.freeze(modelOptions.map(option => Object.freeze({ model: Object.freeze({ runtime: id, id: option.id }), label: option.label })));
+  } finally {
+    signal.removeEventListener("abort", abort);
+    wire?.end();
+    // Do not remove files underneath a process whose exit the Console has not confirmed.
+    await child?.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 function childEnv(env: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
@@ -191,17 +347,16 @@ class AcpSession implements RuntimeSession {
 
   constructor(private readonly request: RuntimeOpenRequest, private readonly child: AgyAcpProcess,
     private readonly lease: RuntimeMcpLease | undefined, private readonly mcp: ReturnType<typeof prepareMcp>,
-    private readonly compactAt: number | null | undefined, private readonly denyDirectEdits: boolean) {
+    private readonly compactAt: number | null | undefined, private readonly denyDirectEdits: boolean,
+    private readonly version: string) {
     this.wire = new AcpWire(child, (method, params, rpcId) => this.message(method, params, rpcId), err => {
       void this.dispose(err).catch(() => {});
     });
   }
 
   async open(): Promise<void> {
-    const init = await this.wire.call("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "fleet-console", version: "1" } });
-    const caps = object(init.agentCapabilities);
+    const caps = await initialize(this.wire, this.version);
     const meta = object(object(caps._meta).antigravity);
-    if (init.protocolVersion !== 1) throw new RuntimeError("unsupported", "ACP did not confirm protocol version 1.");
     const extra = this.request.additionalRoots ?? [];
     const directories = object(caps.sessionCapabilities).additionalDirectories;
     if (extra.length && (!directories || typeof directories !== "object" || Array.isArray(directories))) {

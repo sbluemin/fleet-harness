@@ -1,5 +1,5 @@
 // Account-free fake for the ACP stdio transport. Never starts the real CLI.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
@@ -48,18 +48,30 @@ function nextPermission() {
 }
 
 async function handle(req) {
-  if (process.env.FAKE_AGY_WIRE_LOG) appendFileSync(process.env.FAKE_AGY_WIRE_LOG, JSON.stringify(req) + "\n");
+  const log = frame => {
+    if (process.env.FAKE_AGY_WIRE_LOG) appendFileSync(process.env.FAKE_AGY_WIRE_LOG, JSON.stringify(frame) + "\n");
+  };
+  log(req);
   switch (req.method) {
     case "initialize":
       write(reply(req.id, { protocolVersion: 1, agentInfo: { name: "agy", version: "1.5.20" }, authMethods: [],
-        agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { load: {}, resume: {}, additionalDirectories: {} },
+        agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { load: {}, resume: {}, close: {}, additionalDirectories: {} },
           _meta: { antigravity: { systemPrompt: { append: true } } } },
       }));
       break;
-    case "session/new":
-      write(reply(req.id, { sessionId, configOptions: config() }), update("available_commands_update", {
+    case "session/new": {
+      const { cwd, additionalDirectories = [] } = req.params;
+      const configFile = [".agents", "mcp_config.json"];
+      log({ fakeWorkspaceMcp: [cwd, ...additionalDirectories].map(root => existsSync(path.join(root, ...configFile))),
+        fakeFleetMcp: existsSync(path.join(geminiDir, "config", "mcp_config.json")) });
+      if (path.basename(path.dirname(cwd)).startsWith("agy-discovery-")) await new Promise(resolve => setTimeout(resolve, 150));
+      write(reply(req.id, { sessionId, configOptions: config(), models: { availableModels: [{ modelId: "not-selectable", name: "Unselectable" }] } }), update("available_commands_update", {
         availableCommands: [{ name: "compact", description: "Compact" }, { name: "schedule" }],
       }));
+      break;
+    }
+    case "session/close":
+      write(reply(req.id, {}));
       break;
     case "session/set_config_option":
       if (req.params.configId === "model") { model = req.params.value; effort = "high"; }

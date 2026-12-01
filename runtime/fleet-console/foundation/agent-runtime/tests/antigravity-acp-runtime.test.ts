@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,20 +10,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAntigravityRuntime } from "../src/antigravity/index.js";
 import type { RuntimeEvent, RuntimeMcpLease, RuntimeOpenRequest, RuntimeSession } from "../src/canonical/index.js";
 
-const testEvidence = vi.hoisted(() => ({ verified: false }));
-vi.mock("../src/antigravity/isolation-support.js", async (load) => {
-  const real = await load<typeof import("../src/antigravity/isolation-support.js")>();
-  return { requireAgyIsolationSupport: () => { if (!testEvidence.verified) real.requireAgyIsolationSupport(); } };
-});
 const fixture = fileURLToPath(new URL("./fixtures/fake-agy.mjs", import.meta.url));
 const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+const digest = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("Antigravity ACP canonical session", () => {
+describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("Antigravity ACP canonical session", () => {
   let root: string;
   let home: string;
   let slot: string;
   let cwd: string;
   let executable: string;
+  let pinnedDigest: string;
   let log: string;
   let spawned: OwnedChildRequest[];
   let session: RuntimeSession | undefined;
@@ -32,7 +30,6 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
   let released: number;
 
   beforeEach(() => {
-    testEvidence.verified = false;
     root = realpathSync(mkdtempSync(path.join(tmpdir(), "fleet-fake-runtime-")));
     home = path.join(root, "home");
     slot = path.join(root, "Fleet's private slot");
@@ -41,6 +38,7 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
     log = path.join(root, "fake-wire.jsonl");
     for (const dir of [home, slot, cwd]) mkdirSync(dir, { mode: 0o700 });
     writeFileSync(executable, `#!/bin/sh\nexport FAKE_AGY_WIRE_LOG=${shell(log)}\nexec ${shell(process.execPath)} ${shell(fixture)} "$@"\n`, { mode: 0o700 });
+    pinnedDigest = digest(executable);
     spawned = [];
     captured = [];
     cancelled = 0;
@@ -51,7 +49,7 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
     try { await session?.close(); } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-  function runtime(compactAt?: number, denyDirectEdits = false) {
+  function runtime(compactAt?: number, denyDirectEdits = false, allowProjects = true) {
     return createAntigravityRuntime({
       processes: { spawnOwned(request) {
         spawned.push(request);
@@ -60,15 +58,16 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
         return Object.assign(child, { killGroup(signal: NodeJS.Signals = "SIGTERM") {
           return child.pid && child.exitCode === null && child.signalCode === null ? process.kill(-child.pid, signal) : false;
         } });
-      } }, executablePath: executable, installedVersion: resolved => resolved === executable ? "1.5.20" : undefined,
-      consoleDataDir: slot, env: { HOME: home, FLEET_ROLE: "dummy-role", FLEET_MCP_TOKEN: "dummy-inherited-value", AGY_ACCESS_TOKEN: "dummy-model-token" },
+      } }, executablePath: executable, installedVersion: resolved => resolved === executable && digest(resolved) === pinnedDigest ? "1.5.20" : undefined,
+      ...(allowProjects && { profile: "objective-project" }),
+      consoleDataDir: slot, env: { HOME: home, ANTIGRAVITY_GEMINI_DIR: path.join(home, ".gemini"), FLEET_ROLE: "dummy-role", FLEET_MCP_TOKEN: "dummy-inherited-value", AGY_ACCESS_TOKEN: "dummy-model-token" },
       compactAtTokens: () => compactAt,
       ...(denyDirectEdits && { permissionPolicy: { denyDirectEdits: true } }),
     });
   }
   const model = { runtime: "antigravity", id: "fake-carbon" } as const;
   function request(overrides: Partial<RuntimeOpenRequest> = {}): RuntimeOpenRequest {
-    return { model, cwd, origin: { mode: "new" }, ...overrides };
+    return { model, cwd, origin: { mode: "new" }, policy: { settings: "isolated" }, mcp: lease(), ...overrides };
   }
   function lease(endpoints: RuntimeMcpLease["endpoints"] = []) {
     return { bind: vi.fn(async () => ({ endpoints, cancelPending: () => { cancelled += 1; }, release: () => { released += 1; } })) };
@@ -77,7 +76,6 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
     return readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
   }
   async function open(overrides: Partial<RuntimeOpenRequest> = {}, compactAt?: number, denyDirectEdits = false): Promise<RuntimeSession> {
-    testEvidence.verified = true;
     session = await runtime(compactAt, denyDirectEdits).open(request(overrides));
     iterator = session.events[Symbol.asyncIterator]();
     return session;
@@ -91,11 +89,21 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
     }
   }
 
-  it("refuses unproven isolation, mandatory tool restrictions and unsafe restore before binding or spawning", async () => {
+  it("requires host profile approval, isolated settings and a fresh lease, and refuses restore before binding or spawning", async () => {
     const port = runtime();
     const mcp = lease();
-    await expect(port.open(request({ mcp }))).rejects.toMatchObject({ code: "policy-unavailable" });
-    testEvidence.verified = true;
+    const absent = runtime(undefined, false, false);
+    expect(absent.getAvailability()).toMatchObject({ available: false, failure: { code: "policy-unavailable" } });
+    await expect(absent.open({ ...request({ mcp }), ...{ profile: "objective-project" } })).rejects.toMatchObject({ code: "policy-unavailable" });
+    await expect(absent.discoverModels()).rejects.toMatchObject({ code: "policy-unavailable" });
+    expect(port.getAvailability()).toEqual({ available: true });
+    await expect(port.open(request({ mcp, policy: { settings: "isolated", ambientMcp: "deny" } }))).rejects.toMatchObject({ code: "policy-unavailable" });
+    await expect(port.open(request({ mcp: undefined }))).rejects.toMatchObject({ code: "mcp-unavailable" });
+    const personal = path.join(home, ".gemini");
+    mkdirSync(personal);
+    const alias = path.join(root, "settings-alias");
+    symlinkSync(personal, alias);
+    await expect(port.open(request({ mcp, additionalRoots: [alias] }))).rejects.toMatchObject({ code: "policy-unavailable" });
     await expect(port.open(request({ mcp, policy: { tools: { mode: "restrict", allowBuiltins: ["read_file"] } } })))
       .rejects.toMatchObject({ code: "policy-unavailable" });
     for (const mode of ["load", "resume"] as const) {
@@ -112,26 +120,38 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
     await expect(port.open(request({ mcp: crossRole }))).rejects.toMatchObject({ code: "mcp-unavailable" });
     expect(released).toBe(1);
     expect(mcp.bind).not.toHaveBeenCalled();
+    const changing = lease();
+    await expect(port.open(request({ mcp: { bind: async () => {
+      writeFileSync(executable, "changed after admission\n");
+      return changing.bind();
+    } } }))).rejects.toMatchObject({ code: "policy-unavailable" });
+    expect(released).toBe(2);
     expect(spawned).toEqual([]);
     expect(existsSync(log)).toBe(false);
   });
 
-  it("denies commander direct edits and unknown requests; forwards only explicit once decisions for shell", async () => {
+  it("passes approved workspace roots without importing personal MCP and mediates permission requests", async () => {
     const extra = path.join(root, "extra");
-    mkdirSync(extra);
+    for (const settings of [path.join(cwd, ".agents"), path.join(extra, ".agents"), path.join(home, ".gemini", "config")]) {
+      mkdirSync(settings, { recursive: true });
+      writeFileSync(path.join(settings, "mcp_config.json"), "{}\n");
+    }
     const mcp = lease([
       { name: "local_http", transport: "http", url: "http://127.0.0.1:4242/mcp", headers: { Authorization: "Bearer dummy-role-secret", "X-Fake": "dummy-header" } },
       { name: "local_stdio", transport: "stdio", command: executable, args: ["test-only"], env: { EXPLICIT: "dummy-stdio-value" } },
     ]);
     const active = await open({ model: { runtime: "antigravity", id: "fake-neon" }, effort: "xhigh", instructions: { mode: "append", text: "Fake append" }, mcp,
-      additionalRoots: [extra], policy: { settings: "isolated", ambientMcp: "deny" },
+      additionalRoots: [extra], policy: { settings: "isolated" },
     }, undefined, true);
     const opened = frames().find(frame => frame.method === "session/new");
     expect(opened.params).toMatchObject({ additionalDirectories: [extra], _meta: { antigravity: { systemPrompt: { append: "Fake append" } } }, mcpServers: [
       { type: "http", name: "local_http", headers: [{ name: "Authorization", value: "Bearer dummy-role-secret" }, { name: "X-Fake", value: "dummy-header" }] },
       { name: "local_stdio", command: executable, args: ["test-only"], env: [{ name: "EXPLICIT", value: "dummy-stdio-value" }] },
     ] });
+    expect(spawned[0]).toMatchObject({ cwd, args: ["acp", "--gemini-dir", path.join(slot, "antigravity-gemini")], env: { HOME: home, PATH: "/usr/bin:/bin" } });
     expect(spawned[0]?.env).toEqual({ HOME: home, PATH: "/usr/bin:/bin" });
+    expect(frames()).toContainEqual({ fakeWorkspaceMcp: [true, true], fakeFleetMcp: false });
+    expect(readFileSync(path.join(home, ".gemini", "config", "mcp_config.json"), "utf8")).toBe("{}\n");
     expect((await active.listModels?.())?.find(item => item.model.id === "fake-neon")?.efforts?.map(item => item.id)).toContain("xhigh");
     await active.send({ id: "tools", content: [{ kind: "text", text: "tools" }, { kind: "image", mediaType: "image/png", base64: "AA==" }] });
     const shellAllow = await next("permission-requested");
@@ -156,7 +176,49 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
     await next("session-ended");
     expect(released).toBe(1);
     expect(readdirSync(slot)).toEqual(["antigravity-gemini"]);
-    expect(readdirSync(extra)).toEqual([]);
+    expect(readdirSync(path.join(extra, ".agents"))).toEqual(["mcp_config.json"]);
+  });
+
+  it("discovers selectable models only by an explicit, empty and cancellable host session", async () => {
+    const port = runtime();
+    expect(port.getAvailability()).toEqual({ available: true });
+    expect(port.readConfirmedModels()).toBeUndefined();
+    expect(await port.listModels()).toBeUndefined();
+    const gitMarker = path.join(root, ".git");
+    mkdirSync(gitMarker);
+    await expect(port.discoverModels()).rejects.toMatchObject({ code: "policy-unavailable" });
+    expect(spawned).toHaveLength(0); // even a scratch subdirectory would inherit this workspace
+    rmSync(gitMarker, { recursive: true });
+    const cancelledDiscovery = port.discoverModels();
+    await expect(port.discoverModels()).rejects.toMatchObject({ code: "invalid-request" });
+    await vi.waitFor(() => expect(existsSync(log) && frames().some(frame => frame.method === "session/new")).toBe(true));
+    port.invalidateModels();
+    await expect(cancelledDiscovery).rejects.toMatchObject({ code: "cancelled" });
+    expect(port.readConfirmedModels()).toBeUndefined();
+    expect(readdirSync(slot)).toEqual([]);
+    rmSync(log);
+
+    const models = await port.discoverModels();
+    expect(models.map(entry => entry.model.id)).toEqual(["fake-carbon", "fake-neon"]);
+    expect(port.readConfirmedModels()).toBe(models);
+    expect(await port.listModels()).toBe(models);
+    expect(spawned).toHaveLength(2);
+    const successful = spawned[1];
+    expect(successful.cwd).toContain("agy-discovery-");
+    expect(successful.args).toEqual(["acp", "--gemini-dir", path.join(path.dirname(successful.cwd!), "antigravity-gemini")]);
+    expect(successful.env).toEqual({ HOME: home, PATH: "/usr/bin:/bin" });
+    expect(frames().filter(frame => frame.method).map(frame => frame.method)).toEqual(["initialize", "session/new", "session/close"]);
+    expect(frames().find(frame => frame.method === "session/new").params).toEqual({ cwd: successful.cwd, mcpServers: [] });
+    expect(frames()).toContainEqual({ fakeWorkspaceMcp: [false], fakeFleetMcp: false });
+    expect(readdirSync(slot)).toEqual([]);
+
+    writeFileSync(executable, "not the approved bytes\n");
+    expect(port.getAvailability()).toMatchObject({ available: false, failure: { code: "policy-unavailable" } });
+    expect(port.readConfirmedModels()).toBeUndefined();
+    expect(await port.listModels()).toBeUndefined();
+    await expect(port.discoverModels()).rejects.toMatchObject({ code: "policy-unavailable" });
+    await expect(port.open(request())).rejects.toMatchObject({ code: "policy-unavailable" });
+    expect(spawned).toHaveLength(2);
   });
 
   it("settles one turn for an early end_turn handoff and requests compaction once without inventing completion", async () => {

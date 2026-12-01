@@ -47,27 +47,41 @@ export class AgyAcpError extends Error {
 
 /** Open stdio only. This does not probe the version, initialize ACP, or perform authentication. */
 export function startAgyAcp(owner: OwnedProcessPort, launch: AgyAcpLaunch): AgyAcpProcess {
-  // The isolation behavior was measured on macOS arm64 only. Linux can use this POSIX substrate,
-  // but no Linux/WSL release is certified by it; native Windows launch semantics are out of scope.
+  return startVerifiedAgyAcp(owner, launch, verifyAgyInstallation(launch));
+}
+
+export interface VerifiedAgyInstallation {
+  readonly command: string;
+  readonly identity: string;
+  readonly version: string;
+}
+
+/** Check on the host without invoking agy. Keep the same file identity through launch. */
+export function verifyAgyInstallation(launch: Pick<AgyAcpLaunch, "env" | "executablePath" | "installedVersion">): VerifiedAgyInstallation {
+  // The raw substrate is POSIX; the supported product profile is also constrained in runtime.ts.
   if (process.platform !== "darwin" && process.platform !== "linux") {
     throw new AgyAcpError("unsupported-platform", "Antigravity ACP launch is not available on this platform.");
   }
-  const env = { ...launch.env };
-  const command = resolveExecutable(launch.executablePath, env.PATH);
+  const command = resolveExecutable(launch.executablePath, launch.env.PATH);
+  const before = fileIdentity(command);
   let version: string | undefined;
   try { version = launch.installedVersion(command); } catch { /* Treat unreadable metadata as unknown. */ }
-  if (version !== VERIFIED_VERSION) {
-    throw new AgyAcpError("unsupported-version", `Antigravity ACP requires a verified installation of agy ${VERIFIED_VERSION} for the selected executable.`);
-  }
+  if (version !== VERIFIED_VERSION || !before || fileIdentity(command) !== before) throw versionFailure();
+  return { command, identity: before, version };
+}
+
+export function startVerifiedAgyAcp(owner: OwnedProcessPort, launch: AgyAcpLaunch, installed: VerifiedAgyInstallation): AgyAcpProcess {
+  const env = { ...launch.env };
   if (!absolute(launch.cwd)) {
     throw new AgyAcpError("invalid-cwd", "Antigravity ACP requires an absolute working directory.");
   }
   const geminiDir = prepareGeminiDir(launch.consoleDataDir, env.HOME);
   // Avoid a second config-root selector. Keep HOME and the rest of the host environment intact.
   delete env.ANTIGRAVITY_GEMINI_DIR;
+  if (fileIdentity(installed.command) !== installed.identity) throw versionFailure();
   let child: OwnedChild;
   try {
-    child = owner.spawnOwned({ command, args: ["acp", "--gemini-dir", geminiDir], cwd: launch.cwd, env, stdin: "pipe" });
+    child = owner.spawnOwned({ command: installed.command, args: ["acp", "--gemini-dir", geminiDir], cwd: launch.cwd, env, stdin: "pipe" });
   } catch {
     throw spawnFailure();
   }
@@ -93,12 +107,26 @@ function resolveExecutable(override: string | undefined, pathValue: string | und
   throw new AgyAcpError("executable-unavailable", "Antigravity ACP could not find an executable agy. Select its absolute path or make it available on the Console host PATH.");
 }
 
+function versionFailure(): AgyAcpError {
+  return new AgyAcpError("unsupported-version", `Antigravity ACP requires a verified installation of agy ${VERIFIED_VERSION} for the selected executable.`);
+}
+
+function fileIdentity(file: string): string | undefined {
+  try {
+    const info = lstatSync(file, { bigint: true });
+    if (!info.isFile() || (info.mode & 0o022n) !== 0n) return;
+    return [file, info.dev, info.ino, info.size, info.mode, info.mtimeNs, info.ctimeNs].join(":");
+  } catch { return undefined; }
+}
+
 function within(root: string, target: string): boolean {
   const rel = path.relative(root, target);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-function prepareGeminiDir(consoleDir: string, home: string | undefined): string {
+type HomeLayout = { readonly root: string; readonly home: string; readonly geminiDir: string; readonly personalGemini: string };
+
+export function verifyAgyHome(consoleDir: string, home: string | undefined): HomeLayout {
   try {
     if (!absolute(consoleDir) || !absolute(home)) throw new Error();
     const root = realpathSync(consoleDir);
@@ -115,19 +143,22 @@ function prepareGeminiDir(consoleDir: string, home: string | undefined): string 
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     if (within(realPersonalDir, dir) || within(dir, realPersonalDir) || within(personalDir, dir)) throw new Error();
-    try {
-      mkdirSync(dir, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    const info = lstatSync(dir);
-    if (!info.isDirectory() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.() || realpathSync(dir) !== dir) {
-      throw new Error();
-    }
-    return dir;
-  } catch {
-    throw new AgyAcpError("unsafe-config-directory", "Antigravity ACP needs a private settings directory inside the Console data slot, outside the user's Gemini settings.");
-  }
+    const info = lstatSync(dir, { throwIfNoEntry: false });
+    if (info && (!info.isDirectory() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.() || realpathSync(dir) !== dir)) throw new Error();
+    return { root, home: realHome, geminiDir: dir, personalGemini: realPersonalDir };
+  } catch { throw homeFailure(); }
+}
+
+function prepareGeminiDir(consoleDir: string, home: string | undefined): string {
+  const { geminiDir } = verifyAgyHome(consoleDir, home);
+  try { mkdirSync(geminiDir, { mode: 0o700 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw homeFailure(); }
+  if (verifyAgyHome(consoleDir, home).geminiDir !== geminiDir) throw homeFailure();
+  return geminiDir;
+}
+
+function homeFailure(): AgyAcpError {
+  return new AgyAcpError("unsafe-config-directory", "Antigravity ACP needs a private settings directory inside the Console data slot, outside the user's Gemini settings.");
 }
 
 function spawnFailure(): AgyAcpError {
