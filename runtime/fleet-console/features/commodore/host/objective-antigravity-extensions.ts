@@ -177,8 +177,11 @@ export function composeObjectiveAntigravityRuntime(options: ObjectiveAntigravity
       if (!current) return Promise.resolve();
       return current.completion ??= (async () => {
         current.signal.abort();
-        try { await clean(() => current.base[method](), () => pluginTools?.cancelPending()); }
-        finally { if (turn === current) turn = undefined; }
+        try {
+          // The base binder settles synchronously. Only an installed relay might need to drain.
+          if (!pluginTools) current.base[method]();
+          else await clean(() => current.base[method](), () => pluginTools?.cancelPending());
+        } finally { if (turn === current) turn = undefined; }
       })();
     }
     function releaseCredentials(): Promise<void> {

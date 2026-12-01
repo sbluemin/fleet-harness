@@ -118,6 +118,13 @@ it("uses the Claude Objective selection and official home Markdown in scoped roo
   expect(fs.existsSync(path.join(f.home, "kept/tool.sh"))).toBe(true);
   expect(wire.lease?.endpoints.map(endpoint => endpoint.name)).toEqual(["fleet-essential"]);
 
+  const settled = mcp.beginTurn();
+  settled.settle();
+  const nextTurn = mcp.beginTurn();
+  settled.cancel(); // A stale handle must not touch the next turn.
+  nextTurn.cancel();
+  expect(f.events).toEqual(["base.bind", "base.begin", "base.settle", "base.begin", "base.cancel"]);
+
   wire.lose();
   const drained: RuntimeEvent[] = [];
   for await (const event of first.events) {
