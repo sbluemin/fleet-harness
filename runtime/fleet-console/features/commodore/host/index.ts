@@ -455,6 +455,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         readonly subagentsKept?: (commodoreId: string) => boolean;
         readonly pluginMcp?: ObjectiveAntigravityExtensionsOptions["pluginMcp"];
       }): ReturnType<ComposeObjectiveRuntime> => {
+      const home = process.env.HOME;
       const { stagingParent, admitRoots } = staging;
       const runtime = input.runtime;
       const scopedRuntime = "withObjectivePermissions" in runtime && typeof runtime.withObjectivePermissions === "function"
@@ -474,6 +475,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           } : undefined;
         },
         plugins, stagingParent, admitRoots, pluginMcp: staging.pluginMcp,
+        ...(home && path.isAbsolute(home) ? { homeSkillsDirectory: path.join(home, ".gemini", "config", "skills") } : {}),
       });
     },
     /**
