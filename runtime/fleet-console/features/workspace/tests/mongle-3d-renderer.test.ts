@@ -3,30 +3,55 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mongle3DSpec } from "../client/components/mongle-3d-renderer.js";
 
 type Renderer = typeof import("../client/components/mongle-3d-renderer.js");
+interface SetupOptions {
+  readonly parallelCompile?: boolean;
+  readonly onLinkStatus?: () => boolean;
+  readonly isContextLost?: () => boolean;
+}
+
 interface Harness {
   readonly renderer: Renderer;
   readonly dataset: Record<string, string>;
   readonly rafQueue: FrameRequestCallback[];
+  setLinkCompleted(done: boolean): void;
+  dispatchSurfaceEvent(type: string): void;
   flush(now: number): void;
   canvas(): { canvas: HTMLCanvasElement; draws: unknown[][] };
 }
 
 /** 브라우저 없이 렌더러의 그리기·복사·깨어남을 세도록 WebGL·OffscreenCanvas·rAF 를 기록용 가짜로 바꾼다. */
-async function setup(): Promise<Harness> {
+async function setup(options: SetupOptions = {}): Promise<Harness> {
+  const COMPLETION_STATUS_KHR = 0x91b1;
+  const LINK_STATUS = 0x8b82;
+  let linkCompleted = true;
+  const surfaceListeners = new Map<string, ((event: Event) => void)[]>();
   const results: Record<string, (...args: unknown[]) => unknown> = {
     getShaderParameter: () => true,
-    getProgramParameter: () => true,
+    getProgramParameter: (_program, pname) => {
+      if (pname === COMPLETION_STATUS_KHR) return linkCompleted;
+      if (pname === LINK_STATUS) return options.onLinkStatus ? options.onLinkStatus() : true;
+      return true;
+    },
+    getExtension: (name) => (options.parallelCompile && name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR } : null),
+    isContextLost: () => (options.isContextLost ? options.isContextLost() : false),
     getUniformLocation: (_program, name) => name,
     createShader: () => ({}),
     createProgram: () => ({}),
   };
-  const gl = new Proxy({}, {
-    get: (_target, prop: string) => (...args: unknown[]) => results[prop]?.(...args),
+  const gl = new Proxy({ LINK_STATUS }, {
+    get: (target, prop: string) => {
+      if (prop in target) return target[prop as keyof typeof target];
+      return (...args: unknown[]) => results[prop]?.(...args);
+    },
   });
   class FakeOffscreenCanvas {
     constructor(public width: number, public height: number) {}
     getContext() { return gl; }
-    addEventListener() {}
+    addEventListener(type: string, cb: (event: Event) => void) {
+      const list = surfaceListeners.get(type) ?? [];
+      list.push(cb);
+      surfaceListeners.set(type, list);
+    }
     transferToImageBitmap() { return { close() {} }; }
   }
   const dataset: Record<string, string> = {};
@@ -43,6 +68,13 @@ async function setup(): Promise<Harness> {
     renderer,
     dataset,
     rafQueue,
+    setLinkCompleted(done) {
+      linkCompleted = done;
+    },
+    dispatchSurfaceEvent(type) {
+      const event = { preventDefault() {} } as unknown as Event;
+      for (const cb of surfaceListeners.get(type) ?? []) cb(event);
+    },
     flush(now) {
       for (const cb of rafQueue.splice(0)) cb(now);
     },
@@ -184,4 +216,53 @@ describe("mongle 3D renderer engine", () => {
       expect(perSec("timerWakes")).toBeLessThanOrEqual(hz === 60 ? 1 : perSec("snapshots"));
     });
   }
+
+  it("비동기 셰이더 링크 완료 전에는 정지 아바타를 건너뛰고 완료 후 정확히 한 번 그린다", async () => {
+    const h = await setup({ parallelCompile: true });
+    h.setLinkCompleted(false);
+    const mark = h.canvas();
+    h.renderer.mountMongle3DCanvas(mark.canvas, spec({ state: "idle", placement: "transcript", size: 22 }));
+
+    vi.advanceTimersByTime(1000);
+    h.flush(performance.now());
+    expect(h.renderer.readMongleRenderStats().draws).toBe(0);
+    expect(mark.draws).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(1);
+
+    h.setLinkCompleted(true);
+    vi.advanceTimersByTime(40);
+    h.flush(performance.now());
+    expect(h.renderer.readMongleRenderStats().draws).toBe(1);
+    expect(mark.draws).toHaveLength(1);
+    expect(h.rafQueue).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("컨텍스트 유실 중 링크 실패해도 엔진을 영구 비활성화하지 않고 복구 시 다시 그린다", async () => {
+    let contextLost = false;
+    let linkCalls = 0;
+    const h = await setup({
+      isContextLost: () => contextLost,
+      onLinkStatus: () => {
+        linkCalls += 1;
+        if (linkCalls === 1) {
+          contextLost = true;
+          return false;
+        }
+        return true;
+      },
+    });
+    const mark = h.canvas();
+    h.renderer.mountMongle3DCanvas(mark.canvas, spec({ state: "idle", placement: "transcript", size: 22 }));
+
+    h.flush(1000);
+    expect(h.renderer.readMongleRenderStats().draws).toBe(0);
+
+    h.dispatchSurfaceEvent("webglcontextlost");
+    contextLost = false;
+    h.dispatchSurfaceEvent("webglcontextrestored");
+    h.flush(1100);
+    expect(h.renderer.readMongleRenderStats().draws).toBe(1);
+    expect(mark.draws).toHaveLength(1);
+  });
 });
