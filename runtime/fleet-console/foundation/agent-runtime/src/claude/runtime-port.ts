@@ -48,6 +48,8 @@ export interface ClaudeRuntimePortOptions {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CANCELLED: RuntimeTurnResult = { status: "cancelled" };
+/** What the child reads when a permission request outlived its turn. */
+const TURN_ENDED = "The turn ended before the question was answered.";
 
 /** Claude names MCP tools `mcp__<server>__<tool>`. The split is the inverse of that join, so the name round-trips. */
 export function claudeRuntimeTool(name: string): RuntimeTool {
@@ -164,7 +166,7 @@ export function createClaudeRuntimePort(options: ClaudeRuntimePortOptions): Runt
     "compact-events": true, "context-breakdown": kind !== "loop",
     ...(kind === "session" ? {
       steer: true, "change-model": true, "change-effort": true, "command-catalog": true, tasks: true, "stop-task": true,
-      "agent-catalog": true, "skill-catalog": true, "background-tasks": true, "complete-text": true,
+      "agent-catalog": true, "skill-catalog": true, "background-tasks": true, "complete-text": true, fork: true,
     } : kind === "resident-loop" ? { steer: true, "turn-limit": true, "budget-limit": true } : { "turn-limit": true, "budget-limit": true }),
   });
   return {
@@ -189,8 +191,11 @@ async function openSession(
   options: ClaudeRuntimePortOptions, request: RuntimeOpenRequest, effort: ClaudeGatewayEffort | undefined,
   createSdk: () => Promise<ClaudeGatewaySdk>, capabilities: RuntimeCapabilities,
 ): Promise<RuntimeSession> {
-  const coordinate = request.origin.mode === "new" ? request.origin.requestedId : request.origin.session;
-  if (coordinate && (coordinate.runtime !== "claude" || !UUID.test(coordinate.id))) throw new RuntimeError("invalid-request", "Invalid Claude session coordinate");
+  const origin = request.origin;
+  const coordinate = origin.mode === "new" || origin.mode === "fork" ? origin.requestedId : origin.session;
+  for (const value of [coordinate, origin.mode === "fork" ? origin.session : undefined]) {
+    if (value && (value.runtime !== "claude" || value.id.length === 0)) throw new RuntimeError("invalid-request", "Invalid Claude session coordinate");
+  }
   let id: RuntimeSessionId = coordinate ?? { runtime: "claude", id: randomUUID() };
   let model = request.model;
   const stream = eventStream();
@@ -243,7 +248,9 @@ async function openSession(
     if (request.signal?.aborted) throw new RuntimeError("cancelled");
     child = await sdk.openSession({
       ...claudeRequest(options, request, model, effort),
-      ...(request.origin.mode === "resume" ? { resume: id.id } : coordinate ? { sessionId: id.id } : {}),
+      ...(origin.mode === "resume" ? { resume: id.id }
+        : origin.mode === "fork" ? { resume: origin.session.id, ...(coordinate ? { sessionId: coordinate.id } : {}), forkSession: true }
+          : coordinate ? { sessionId: id.id } : {}),
       canUseTool: (name, input, context) => askPermission(name, input, context),
     });
     if (request.signal?.aborted) { child.close(); throw new RuntimeError("cancelled"); }
@@ -255,7 +262,7 @@ async function openSession(
 
   async function askPermission(name: string, input: Readonly<Record<string, unknown>>,
     context: { readonly toolUseId: string; readonly signal: AbortSignal }): Promise<ClaudeGatewayToolPermission> {
-    if (closing || context.signal.aborted) return { behavior: "deny", message: "Turn ended" };
+    if (closing || context.signal.aborted) return { behavior: "deny", message: TURN_ENDED };
     const current = turn();
     const requestId = randomUUID();
     const answer = await new Promise<RuntimePermissionDecision | null>((resolve) => {
@@ -271,7 +278,7 @@ async function openSession(
       emit({ kind: "permission-requested", turnId: current.id, request: { id: requestId, call: { id: context.toolUseId, tool: claudeRuntimeTool(name) }, input } });
     });
     if (answer?.decision === "allow-once") return { behavior: "allow", ...(answer.input ? { updatedInput: answer.input } : {}) };
-    return { behavior: "deny", message: answer?.decision === "deny" && answer.reason ? answer.reason : "Permission denied" };
+    return { behavior: "deny", message: answer === null ? TURN_ENDED : answer.reason ?? "Permission denied" };
   }
 
   function observe(message: ClaudeGatewayMessage): void {
@@ -482,9 +489,10 @@ async function openSession(
 
   // Let the caller take the session before the first message is read.
   setImmediate(() => { void (async () => {
+    // A thrown stream is a lost child; a stream that ended is a closed one. Either way an open turn ends disconnected.
     try { for await (const message of child) { if (closing) break; observe(message); } }
-    catch { if (!closing) { await close({ code: "disconnected", message: "Claude session ended" }); return; } }
-    if (!closing) await close({ code: "disconnected", message: "Claude session ended" });
+    catch { if (!closing) { await close({ code: "disconnected", message: "Claude session lost" }); return; } }
+    if (!closing) await close();
   })(); });
 
   const send = (input: RuntimeInput, inputId: string): void => {

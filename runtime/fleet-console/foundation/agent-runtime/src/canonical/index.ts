@@ -17,7 +17,7 @@ export type RuntimeCapability =
   | "steer" | "change-model" | "change-effort" | "command-catalog"
   | "context-breakdown" | "compact-request" | "compact-events" | "tasks" | "stop-task"
   /** Optional additions (absent means false): agent catalog, skill re-read, moving work to the background. */
-  | "agent-catalog" | "skill-catalog" | "background-tasks"
+  | "agent-catalog" | "skill-catalog" | "background-tasks" | "fork"
   /** Every streamed text block is followed by one `text` event with `complete: true` carrying the whole block. */
   | "complete-text";
 export type RuntimeCapabilities = Readonly<Partial<Record<RuntimeCapability, boolean>>>;
@@ -52,7 +52,9 @@ export type RuntimeSessionOrigin =
   /** Restore a saved session and replay its transcript as history events. */
   | { readonly mode: "load"; readonly session: RuntimeSessionId }
   /** Restore a saved session without replay. */
-  | { readonly mode: "resume"; readonly session: RuntimeSessionId };
+  | { readonly mode: "resume"; readonly session: RuntimeSessionId }
+  /** Optional: continue a saved session's history under a new coordinate, leaving the saved one unchanged. */
+  | { readonly mode: "fork"; readonly session: RuntimeSessionId; readonly requestedId?: RuntimeSessionId };
 export type RuntimeInstructions = { readonly mode: "append" | "replace"; readonly text: string };
 
 export type RuntimeTool =
