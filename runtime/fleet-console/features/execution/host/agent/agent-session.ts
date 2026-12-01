@@ -123,7 +123,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           ...(options.workspace ? { additionalRoots: options.workspace.additionalDirectories } : {}),
           ...(options.sessionName ? { title: options.sessionName } : {}),
           instructions: { mode: "append", text: options.systemPrompt },
-          policy: { settings: "isolated", ambientMcp: "deny", tools: { mode: "restrict", allowBuiltins: options.tools?.builtins ?? [] } },
+          policy: { settings: "isolated", ambientMcp: "deny" },
         }, options, mcp, async () => { sessions.delete(session); await resources.release(); });
         sessions.add(session);
         return session;

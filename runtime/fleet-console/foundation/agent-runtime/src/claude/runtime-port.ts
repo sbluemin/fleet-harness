@@ -145,10 +145,6 @@ async function openClaudeRuntime(options: ClaudeRuntimeOptions, request: Runtime
   const policy = request.policy;
   const noTools = policy?.tools?.mode === "none";
   const allowed = policy?.tools?.mode === "restrict" ? policy.tools.allowBuiltins : undefined;
-  const guard = policy?.beforeTool;
-  if (guard && (!guard.tools?.length || guard.tools.some(tool => tool.source !== "builtin" || (tool.name !== "Agent" && tool.name !== "Task")))) {
-    throw POLICY_FAILURE(); // The existing SDK hook only covers Agent/Task.
-  }
   if (noTools && (Object.keys(legacy?.mcpServers ?? {}).length || legacy?.servedMcpServers?.length ||
       Object.keys(legacy?.externalMcpServers ?? {}).length || legacy?.plugins?.length || legacy?.canUseTool ||
       Object.keys(options.sdkOptions.agents ?? {}).length)) throw POLICY_FAILURE();
@@ -185,7 +181,6 @@ async function openClaudeRuntime(options: ClaudeRuntimeOptions, request: Runtime
     }
   }
   const servers = [...served.map(server => server.name), ...Object.keys(external), ...Object.keys(legacy?.mcpServers ?? {})].sort((a, b) => b.length - a.length);
-  const hooks = options.sdkOptions.hooks;
   let child: ClaudeGatewaySession | undefined;
   let resident: ReturnType<typeof createClaudeResidentLoop> | undefined;
   let closing: Promise<void> | undefined;
@@ -247,21 +242,6 @@ async function openClaudeRuntime(options: ClaudeRuntimeOptions, request: Runtime
       ...options.sdkOptions,
       ...(policy?.settings === "isolated" || noTools ? { settingSources: [] } : {}),
       ...(policy?.ambientMcp === "deny" || request.mcp || noTools ? { allowAmbientMcpServers: false } : {}),
-      ...((options.execution !== "one-shot" || hooks || guard) ? { hooks: {
-        ...hooks,
-        observeCwd(observation) { emit({ kind: "cwd", cwd: observation.cwd }); hooks?.observeCwd?.(observation); },
-        compact(event) {
-          if (event.phase === "pre") emit({ kind: "compaction", phase: "started", ...(event.trigger === "auto" || event.trigger === "manual" ? { trigger: event.trigger } : {}) });
-          hooks?.compact?.(event);
-        },
-        ...(guard && { async preToolUse(event) {
-          if (guard.tools?.some(tool => tool.name === event.toolName)) {
-            const decision = await guard.decide({ id: event.toolUseId, tool: { source: "builtin", name: event.toolName }, input: event.toolInput }, active?.controller.signal ?? lifecycle.signal);
-            if (decision?.decision !== "allow-once") return { denyReason: decision?.decision === "deny" ? decision.reason ?? "Tool blocked by policy" : "Tool blocked by policy" };
-          }
-          return hooks?.preToolUse?.(event);
-        } }),
-      } } : {}),
     });
   }
 

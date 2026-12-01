@@ -238,7 +238,10 @@ describe("resident loop resume", () => {
       const control: { read?: ClaudeRuntimeControl["getContextUsage"] } = {};
       const port = createClaudeRuntimePort({
         execution: "resident-loop", sdkOptions: { baseUrl: BASE_URL, models: [FABLE_1M], modelPolicy: claudeGatewayModelPolicy },
-        createSdk: async () => sdk as never,
+        createSdk: async (options) => {
+          expect(options.hooks).toBeUndefined();
+          return sdk as never;
+        },
         resident: { stateFile, settlement: "result", onControl: ({ getContextUsage }) => { control.read = getContextUsage; } },
       });
       const loop = await port.open({ origin: { mode: "new" }, cwd: dir, model: { runtime: "claude", id: FABLE_1M } });
@@ -309,13 +312,17 @@ describe("resident loop resume", () => {
     };
     child.getContextUsage.mockResolvedValue(fullContext);
     const closeSdk = vi.fn(async () => undefined);
+    const hooks = { observeCwd: vi.fn() };
     const observed: string[] = [];
     const controls: { child?: ClaudeRuntimeControl } = {};
     let proceed!: () => void;
     const first = new Promise<void>(resolve => { proceed = resolve; });
     const session = await createClaudeRuntimePort({
-      execution: "resident", sdkOptions: { baseUrl: BASE_URL, models: [LUNA], modelPolicy: claudeGatewayModelPolicy },
-      createSdk: async () => ({ async openSession() { return child; }, dispose: closeSdk }) as never,
+      execution: "resident", sdkOptions: { baseUrl: BASE_URL, models: [LUNA], modelPolicy: claudeGatewayModelPolicy, hooks },
+      createSdk: async (options) => {
+        expect(options.hooks).toBe(hooks);
+        return { async openSession() { return child; }, dispose: closeSdk } as never;
+      },
       compatibility: {
         onControl(control) { observed.push("control"); controls.child = control; },
         async onMessage(message) {

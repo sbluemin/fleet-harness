@@ -1793,17 +1793,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           port: acp,
           savedSession: stored.runtimeSession,
           effort: stored.effort,
-          policy: { settings: "isolated" as const, ambientMcp: "deny" as const, beforeTool: {
-            decide: (call: import("@fleet-console/agent-runtime/canonical").RuntimeToolCall) => {
-              const current = ctx.host.objectiveRecords.get(node.id);
-              if (!current) return { decision: "deny" as const };
-              if (call.tool.source === "builtin" && ["Agent", "Task", "agent", "task"].includes(call.tool.name)
-                && (subagentSpawnBlocked(current) || (ctx.isCommanderSession?.(node.id) && !deps.commodoreSystemPrompts?.subagentsKept(current.commodoreId)))) {
-                return { decision: "deny" as const };
-              }
-              return { decision: "allow-once" as const };
-            },
-          } },
+          policy: { settings: "isolated" as const, ambientMcp: "deny" as const },
           mcp: deps.bindObjectiveRuntimeMcp!({ objectiveId: node.id, label: mcpTokenLabel, cwd, credentials: acpMcp }),
           saveSession: saveRuntimeSession,
         } } : {}),
