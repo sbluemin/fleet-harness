@@ -122,8 +122,8 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     getActiveObjectiveId: () => getState().activeObjectiveId,
     isMobileLayout: () => getViewModeSnapshot().effective === "mobile",
     // 더 월드는 GPU를 적극 쓰는 3D 모드이므로 콘솔의 '가벼운 모션(lightMotion)' 절전 설정 영향을 받지 않는다.
-    // OS 접근성 설정(prefers-reduced-motion)은 엔진·CSS의 matchMedia/@media 경로가 별도로 존중한다.
-    isReducedMotion: () => false,
+    // 대신 OS 접근성 설정(prefers-reduced-motion)만 반영해 카메라 공전·추격·워프 등 모든 소비자에서 접근성을 일관 보존한다.
+    isReducedMotion: () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     isLowerUnfocusedFrameRate: () => getGlobalSettingsStoreState().state?.lowerUnfocusedFrameRate !== false,
     getAvatarFuzz: currentAvatarFuzz,
     openCommodoreInConsole: (commodoreId, options) => {
