@@ -464,7 +464,9 @@ const TMP_FINAL_MAT = new Matrix4();
 const TMP_NORM_MAT = new Matrix4();
 const TMP_TRANS_MAT = new Matrix4();
 
-export function createWorldAssetRegistry(): WorldAssetRegistry {
+export function createWorldAssetRegistry(
+  options?: { readonly onAssetMounted?: (object: Object3D) => void },
+): WorldAssetRegistry {
   const loader = new GLTFLoader();
   const cache = new Map<WorldModelSlot, Promise<LoadedTemplate | null>>();
   const loadedTemplates: LoadedTemplate[] = [];
@@ -1197,6 +1199,7 @@ export function createWorldAssetRegistry(): WorldAssetRegistry {
             receiveShadow,
           });
           container.add(instance.root);
+          options?.onAssetMounted?.(instance.root);
           if (instance.mixer) activeMixers.add(instance.mixer);
           onMounted?.(instance);
         });
@@ -1226,6 +1229,7 @@ export function createWorldAssetRegistry(): WorldAssetRegistry {
           const meshes = buildInstancedMeshes(template, opts);
           for (const m of meshes) {
             opts.container.add(m);
+            options?.onAssetMounted?.(m);
           }
           opts.onMounted?.(meshes);
         });

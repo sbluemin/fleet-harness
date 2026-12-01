@@ -327,13 +327,16 @@ function isInBrookChannel(x: number, z: number, margin = 0): boolean {
   return Math.abs(z - bp.centerZ) < bp.halfWidth + margin;
 }
 
-export function createMeadowScene(scene: Scene): MeadowSceneHandle {
+export function createMeadowScene(
+  scene: Scene,
+  options?: { readonly onAssetMounted?: (object: Object3D) => void },
+): MeadowSceneHandle {
   const root = new Group();
   const dynamicWorldGroup = new Group();
   root.add(dynamicWorldGroup);
 
   const textures = createMeadowTexturePack();
-  const assetRegistry = createWorldAssetRegistry();
+  const assetRegistry = createWorldAssetRegistry(options);
   const customBladePivots: Object3D[] = [];
 
   // 공통 PBR 머티리얼 팔레트 — 전부 markSharedMaterial 등록해 rebuildWorld 시 보존, dispose 시 일괄 해제

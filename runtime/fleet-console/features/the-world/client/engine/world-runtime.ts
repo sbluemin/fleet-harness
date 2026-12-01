@@ -12,6 +12,8 @@ import {
   InstancedMesh,
   Matrix4,
   Mesh,
+  type Object3D,
+  OrthographicCamera,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
@@ -131,6 +133,7 @@ export interface WorldRenderStats {
   readonly triangles: number;
   readonly geometries: number;
   readonly textures: number;
+  readonly programs: number;
   readonly bloomEnabled: boolean;
 }
 
@@ -575,8 +578,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   scene.environment = envRT.texture;
   scene.environmentIntensity = 0.42;
 
-  // EffectComposer + 2x MSAA HalfFloat + 5단 UnrealBloomPass는 최초 야간/블룸 프레임에서만
-  // 지연 할당해 주간·절전 모드에서 ~25~40 MB GPU VRAM 및 초기 진입 지연을 절감한다.
+  // EffectComposer + 2x MSAA HalfFloat + 5단 UnrealBloomPass:
+  // 절전(eco) 모드에서는 할당을 건너뛰어 VRAM을 절감하고, 일반/고품질 모드에서는 진입 시
+  // 비동기 compileAsync 예열로 야간/블룸 최초 전환 시 선형 RT 셰이더 일괄 재컴파일 멈춤을 방지한다.
   interface BloomComposerPipeline {
     readonly msaaTarget: WebGLRenderTarget;
     readonly composer: EffectComposer;
@@ -612,8 +616,28 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     return bloomPipeline;
   };
 
+  let rafId = 0;
+  let disposed = false;
+  let contextLost = false;
+  let currentGraphicsQuality: WorldGraphicsQuality = "auto";
+  let prewarmTimeoutId: number | null = null;
+  let bloomPrewarmed = false;
+  let loopStarted = false;
+
+  const prewarmObjectShaders = (object: Object3D): void => {
+    if (disposed || contextLost) return;
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(null);
+    void renderer.compileAsync(object, camera, scene).catch(() => {});
+    if (currentGraphicsQuality !== "eco" && bloomPipeline) {
+      renderer.setRenderTarget(bloomPipeline.msaaTarget);
+      void renderer.compileAsync(object, camera, scene).catch(() => {});
+    }
+    renderer.setRenderTarget(prevTarget);
+  };
+
   const skyLighting = createSkyAndLighting(scene);
-  const meadow = createMeadowScene(scene) as MeadowSceneS8;
+  const meadow = createMeadowScene(scene, { onAssetMounted: prewarmObjectShaders }) as MeadowSceneS8;
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene);
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
@@ -853,7 +877,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let currentTimeMode: WorldTimeMode = "day";
   let currentCameraMode: WorldCameraMode = "follow";
   let currentInteractionMode: WorldInteractionMode = "closed";
-  let currentGraphicsQuality: WorldGraphicsQuality = "auto";
   let overlayInputLocked = false;
   let selectedActorId: string | null = null;
   let prevSelectedActorId: string | null = null;
@@ -1056,17 +1079,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     triangles: number;
     geometries: number;
     textures: number;
+    programs: number;
     bloomEnabled: boolean;
-  } = { calls: 0, triangles: 0, geometries: 0, textures: 0, bloomEnabled: false };
+  } = { calls: 0, triangles: 0, geometries: 0, textures: 0, programs: 0, bloomEnabled: false };
 
   const getRenderStats = (): WorldRenderStats => ({ ...lastRenderStats });
   if (typeof window !== "undefined") {
     window.__fleetWorldPerf = getRenderStats;
   }
 
-  let rafId = 0;
-  let disposed = false;
-  let contextLost = false;
   let elapsed = 0;
   let workshopFxAccum = 0;
   let prevNearParadeBell = false;
@@ -2914,15 +2935,117 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     lastRenderStats.triangles = renderer.info.render.triangles;
     lastRenderStats.geometries = renderer.info.memory.geometries;
     lastRenderStats.textures = renderer.info.memory.textures;
+    lastRenderStats.programs = renderer.info.programs?.length ?? 0;
     lastRenderStats.bloomEnabled = useBloom;
 
     config.onFramePositions(framePositions);
+  };
+
+  const prewarmBloomShaders = (pipeline: BloomComposerPipeline): Promise<void> => {
+    const prevTarget = renderer.getRenderTarget();
+    // Pass.js의 FullScreenQuad는 normal 속성 없는 FullscreenTriangleGeometry를 사용하므로
+    // vertexNormals 캐시 키를 1:1로 일치시키기 위해 normal 속성을 제거한다.
+    const postGeo = new PlaneGeometry(2, 2);
+    postGeo.deleteAttribute("normal");
+    const postCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const bloomScene = new Scene();
+    const bloomMats = [
+      pipeline.bloomPass.materialHighPassFilter,
+      ...pipeline.bloomPass.separableBlurMaterials,
+      pipeline.bloomPass.compositeMaterial,
+      pipeline.bloomPass.blendMaterial,
+    ];
+    for (const mat of bloomMats) {
+      bloomScene.add(new Mesh(postGeo, mat));
+    }
+    const outputMat = pipeline.outputPass.material;
+    outputMat.defines = {
+      SRGB_TRANSFER: "",
+      ACES_FILMIC_TONE_MAPPING: "",
+    };
+    outputMat.needsUpdate = true;
+    const outputScene = new Scene();
+    outputScene.add(new Mesh(postGeo, outputMat));
+
+    renderer.setRenderTarget(pipeline.msaaTarget);
+    const rtScenePromise = renderer.compileAsync(scene, camera);
+    const bloomPassPromise = renderer.compileAsync(bloomScene, postCam);
+    renderer.setRenderTarget(null);
+    const outputPassPromise = renderer.compileAsync(outputScene, postCam);
+    renderer.setRenderTarget(prevTarget);
+
+    return Promise.all([rtScenePromise, bloomPassPromise, outputPassPromise])
+      .catch(() => {})
+      .finally(() => {
+        postGeo.dispose();
+      })
+      .then(() => undefined);
+  };
+
+  const startLoop = (): void => {
+    if (disposed || contextLost || loopStarted) return;
+    loopStarted = true;
+    prevNow = performance.now();
+    rafId = requestAnimationFrame(tick);
+  };
+
+  const prewarmAllShaders = (): void => {
+    if (disposed || contextLost) return;
+    for (const tex of skyLighting.getPrewarmTextures()) {
+      renderer.initTexture(tex);
+    }
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(null);
+    const tasks: Promise<unknown>[] = [
+      renderer.compileAsync(scene, camera).catch(() => {}),
+    ];
+    let warmBloom: BloomComposerPipeline | null = null;
+    if (currentGraphicsQuality !== "eco") {
+      bloomPrewarmed = true;
+      warmBloom = ensureBloomPipeline();
+      tasks.push(prewarmBloomShaders(warmBloom));
+    }
+    renderer.setRenderTarget(prevTarget);
+
+    if (prewarmTimeoutId !== null) {
+      window.clearTimeout(prewarmTimeoutId);
+      prewarmTimeoutId = null;
+    }
+    let finished = false;
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      if (prewarmTimeoutId !== null) {
+        window.clearTimeout(prewarmTimeoutId);
+        prewarmTimeoutId = null;
+      }
+      if (!disposed && !contextLost && warmBloom && currentGraphicsQuality !== "eco") {
+        // HalfFloat 2x MSAA 렌더타겟과 Metal/ANGLE PSO를 진입 웜홀 연출 중에 1회 선구축해
+        // 최초 노을·야간·블룸 전환 시 발생하는 드라이버 PSO 생성 스톨을 제거한다.
+        try {
+          warmBloom.bloomPass.enabled = true;
+          warmBloom.composer.render();
+          warmBloom.bloomPass.enabled = false;
+        } catch {
+          // 컨텍스트 유실 등 비정상 상태는 일반 렌더 루프로 위임한다.
+        }
+      }
+      startLoop();
+    };
+    prewarmTimeoutId = window.setTimeout(finish, 1_500);
+    void Promise.all(tasks).finally(finish);
   };
 
   const onContextLost = (event: Event) => {
     event.preventDefault();
     if (disposed || contextLost) return;
     contextLost = true;
+    loopStarted = false;
+    bloomPrewarmed = false;
+    if (prewarmTimeoutId !== null) {
+      window.clearTimeout(prewarmTimeoutId);
+      prewarmTimeoutId = null;
+    }
     cancelAnimationFrame(rafId);
     config.onContextLost?.();
   };
@@ -2930,14 +3053,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (disposed || !contextLost) return;
     contextLost = false;
     renderer.shadowMap.needsUpdate = true;
-    prevNow = performance.now();
-    rafId = requestAnimationFrame(tick);
+    prewarmAllShaders();
     config.onContextRestored?.();
   };
   config.canvas.addEventListener("webglcontextlost", onContextLost, false);
   config.canvas.addEventListener("webglcontextrestored", onContextRestored, false);
 
-  rafId = requestAnimationFrame(tick);
+  // React 마운트 커밋의 초기 setGraphicsQuality · applySnapshot 직후
+  // 2D 웜홀 진입 연출 동안 KHR_parallel_shader_compile로 모든 셰이더 변형을 비동기 선컴파일한다.
+  queueMicrotask(prewarmAllShaders);
 
   return {
     applySnapshot(snapshot) {
@@ -3101,7 +3225,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         renderer.shadowMap.enabled = shadowsOn;
         renderer.shadowMap.needsUpdate = true;
       }
-      if (shadowsOn) markShadowDirty(4);
+      if (shadowsOn) {
+        markShadowDirty(4);
+        if (!bloomPrewarmed && !disposed && !contextLost) {
+          bloomPrewarmed = true;
+          void prewarmBloomShaders(ensureBloomPipeline());
+        }
+      }
       syncSize();
     },
     setCinemaMode(enabled) {
@@ -3928,6 +4058,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     getRenderStats,
     dispose() {
       disposed = true;
+      loopStarted = false;
+      if (prewarmTimeoutId !== null) {
+        window.clearTimeout(prewarmTimeoutId);
+        prewarmTimeoutId = null;
+      }
       cancelAnimationFrame(rafId);
       updateSpatialAmbience({
         brookDist: 999,

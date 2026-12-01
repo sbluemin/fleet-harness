@@ -27,6 +27,7 @@ import {
   ShaderMaterial,
   SphereGeometry,
   SRGBColorSpace,
+  type Texture,
   Vector3,
 } from "three";
 
@@ -403,6 +404,8 @@ export interface SkyAndLightingRig {
   setAuroraEnabled(enabled: boolean): void;
   /** 그림자 카메라·야간 가로등 풀 중심을 플레이어/주시점으로 텍셀 스냅 추적한다. */
   updateShadowFocus(x: number, z: number): void;
+  /** 셰이더/텍스처 선예열용 날씨 캔버스 텍스처 목록. */
+  getPrewarmTextures(): readonly Texture[];
   /** 날씨 파티클 모드(`clear` / `sakura` / `rain` / `snow`) 전환. `clear` 시 draw call 0. */
   setWeather(mode: WorldWeatherMode): void;
   /** 길드 회관 너머 하늘에 반투명 7색 파스텔 무지개 아치를 띄운다 (1 draw call). */
@@ -517,23 +520,21 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   campfireLight.position.set(2.8, 1.28, 1.0);
   group.add(campfireLight);
 
-  // 플레이어 휴대용 랜턴 광원 (주간에는 visible=false로 PBR 셰이더 PointLight 루프에서 제외)
+  // 플레이어 휴대용 랜턴 광원 (visible 토글 시 Three.js가 NUM_POINT_LIGHTS 변경으로
+  // 전체 PBR 셰이더를 동기 재컴파일하므로 항상 visible=true를 유지하고 intensity=0으로 제어한다)
   const playerLantern = new PointLight(0xffe07d, 0, 9.2, 1.65);
-  playerLantern.visible = false;
   group.add(playerLantern);
 
-  // 야간 근접 가로등 광원 풀 (최대 6개 — 카메라/주시점 기준 가장 가까운 6개만 활성)
+  // 야간 근접 가로등 광원 풀 (최대 6개 — 항상 visible=true 고정, 미사용 슬롯은 intensity=0)
   const lampLights = Array.from({ length: MAX_NIGHT_LAMP_LIGHTS }, () => {
     const pl = new PointLight(0xffd764, 0, 11.5, 1.65);
-    pl.visible = false;
     group.add(pl);
     return pl;
   });
 
-  // 지휘관 머리 위 안테나 광원 풀 (최대 4개)
+  // 지휘관 머리 위 안테나 광원 풀 (최대 4개 — 항상 visible=true 고정, 미사용 슬롯은 intensity=0)
   const antennaLights = Array.from({ length: MAX_ANTENNA_LIGHTS }, () => {
     const pl = new PointLight(0xffe866, 0, 6.5, 1.8);
-    pl.visible = false;
     group.add(pl);
     return pl;
   });
@@ -896,6 +897,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const wSpinQuat = new Quaternion();
   const wScale = new Vector3();
   const wColor = new Color();
+  // 초기 compileAsync 시점부터 USE_INSTANCING_COLOR 매크로가 포함되도록 instanceColor 버퍼를 선할당한다.
+  weatherInstanced.setColorAt(0, wColor.setHex(0xffffff));
+  if (weatherInstanced.instanceColor) weatherInstanced.instanceColor.needsUpdate = true;
   const wZAxis = new Vector3(0, 0, 1);
   let currentWeather: WorldWeatherMode = "clear";
 
@@ -908,7 +912,6 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     weatherInstanced.geometry = mode === "sakura" ? petalWeatherGeo : billboardWeatherGeo;
     weatherMat.map = mode === "sakura" ? sakuraTex : mode === "rain" ? rainTex : snowTex;
     weatherMat.opacity = mode === "rain" ? 0.80 : mode === "sakura" ? 0.96 : 0.94;
-    weatherMat.needsUpdate = true;
     for (let i = 0; i < MAX_WEATHER_PARTICLES; i += 1) {
       wColor.setHex(palette[i % palette.length]!);
       weatherInstanced.setColorAt(i, wColor);
@@ -1076,6 +1079,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       allLampAnchors = anchors;
       lampsDirty = true;
     },
+    getPrewarmTextures() {
+      return [sakuraTex, snowTex, rainTex, rainRippleTex];
+    },
     setWeather(mode) {
       const prev = currentWeather;
       currentWeather = mode;
@@ -1172,7 +1178,6 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       campfireLight.intensity = (1.8 + lampStrength * 4.2) + Math.sin(elapsed * 11.5) * 0.38 + Math.cos(elapsed * 17.3) * 0.18;
 
       const nightLightsActive = lampStrength > 0.02;
-      playerLantern.visible = nightLightsActive;
       if (nightLightsActive) {
         playerLantern.position.set(playerPos.x, playerPos.y + 1.15, playerPos.z);
         playerLantern.intensity = lampStrength * 1.95;
@@ -1189,15 +1194,12 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         for (let i = 0; i < MAX_NIGHT_LAMP_LIGHTS; i += 1) {
           const pl = lampLights[i]!;
           const active = i < activeLampCount.value && pl.position.y > -10;
-          pl.visible = active;
           pl.intensity = active ? lampStrength * (i < 3 ? 2.85 : 2.35) : 0;
         }
       } else {
         playerLantern.intensity = 0;
         for (let i = 0; i < MAX_NIGHT_LAMP_LIGHTS; i += 1) {
-          const pl = lampLights[i]!;
-          pl.visible = false;
-          pl.intensity = 0;
+          lampLights[i]!.intensity = 0;
         }
       }
 
@@ -1205,11 +1207,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         const pl = antennaLights[i]!;
         const cp = commanderPositions[i];
         if (cp && lampStrength > 0.05) {
-          pl.visible = true;
           pl.position.set(cp.x, cp.y + 1.45, cp.z);
           pl.intensity = lampStrength * 1.85;
         } else {
-          pl.visible = false;
           pl.intensity = 0;
         }
       }
