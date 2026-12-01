@@ -86,8 +86,9 @@ export function registerExecutorSessionTools(
   runtime: McpRouterRuntime,
   sessionToken: string,
   specs: AgentToolSpec[],
+  project?: Parameters<McpToolSnapshotStore["registerToolsForSession"]>[2],
 ): void {
-  runtime.snapshotStore.registerToolsForSession(sessionToken, specs.map(specToMcpTool));
+  runtime.snapshotStore.registerToolsForSession(sessionToken, specs.map(specToMcpTool), project);
 }
 
 export function cleanupExecutorSession(runtime: McpRouterRuntime, sessionToken: string): void {

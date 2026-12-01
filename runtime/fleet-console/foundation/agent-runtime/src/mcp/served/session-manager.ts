@@ -71,6 +71,8 @@ export interface ExecutorSessionRequest {
    * Omit to expose every registered agent tool.
    */
   readonly includeTool?: (toolId: string) => boolean;
+  /** Project this lease's discovery schema, never the registered tool or its call validator. */
+  readonly projectInputSchema?: (server: string, tool: string, schema: Record<string, unknown>) => Record<string, unknown>;
 }
 
 export interface ExecutorServerToken {
@@ -257,7 +259,8 @@ function issueSessionToken(
         : allTools;
       if (!runtime.resources?.length) assertNonEmptyExecutorTools(name, tools);
       const token = crypto.randomUUID();
-      registerExecutorSessionTools(runtime, token, tools);
+      const project = request.projectInputSchema;
+      registerExecutorSessionTools(runtime, token, tools, project && ((tool, schema) => project(name, tool, schema)));
       installExecutorToolCallRouter(runtime, token, {
         cwd,
         sessionLabel: label,

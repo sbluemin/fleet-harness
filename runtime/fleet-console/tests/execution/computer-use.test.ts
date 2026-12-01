@@ -2,6 +2,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { mapFleetSchemaPatterns } from "../../features/execution/host/agent/antigravity-fleet-tools.js";
+import { createCommanderMcpTools, createMemberMcpTools } from "../../features/objectives/host/objective-tools.js";
+import { followupBodySchema, retrospectiveSchema } from "../../features/objectives/shared/types.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -163,7 +167,7 @@ it("revokes Objective ACP turns through the real loopback dispatchers while pres
     screenshots: { save: () => { throw new Error("unexpected screenshot write"); }, release: () => {}, cleanup: () => {} } });
   const desktop = createComputerUseMcpHost({ transport: transport.transport, service: f.service, experimentEnabled: () => true, objectiveRecords: () => records, useContext: scope });
   let commanderAdmitted = true;
-  const admiral = createAdmiralMcpHost(transport.transport, { resolveCaller: (label) => label.startsWith("chat:") ? { kind: "objectiveRecord", objectiveId: label.slice(5) } : null });
+  const admiral = createAdmiralMcpHost(transport.transport, { resolveCaller: (label) => label.startsWith("chat:") ? { kind: "objectiveRecord", objectiveId: label.slice(5).replace(/^ordinary-/, "") } : null });
   const calls = new Map<string, { signal: AbortSignal; reply(): void }>();
   const board: ConsoleMcpTool = {
     name: "board", description: "Objective fixture", inputSchema: { type: "object", properties: { wait: { type: "string" } } },
@@ -175,8 +179,12 @@ it("revokes Objective ACP turns through the real loopback dispatchers while pres
     },
   };
   const admitCommander = (caller: Parameters<Parameters<typeof admiral.registerReserved>[2]["admit"]>[0]) => caller.kind === "objectiveRecord" && caller.objectiveId === "commander" && commanderAdmitted;
-  admiral.registerReserved("fleet-commander", [board], { admit: admitCommander, refusal: "not_commander" });
-  admiral.registerReserved("fleet-member", [board], { admit: (caller) => caller.kind === "objectiveRecord" && caller.objectiveId === "member", refusal: "not_member" });
+  // Real feature definitions (not copied fixture JSON); no mutable Objective is needed to test tool admission.
+  const fixtureContext = {} as Parameters<typeof createCommanderMcpTools>[0];
+  const fixtureStore = { find: () => null, findMember: () => null } as unknown as Parameters<typeof createCommanderMcpTools>[1];
+  const fixtureLaunch = {} as Parameters<typeof createCommanderMcpTools>[2];
+  admiral.registerReserved("fleet-commander", [board, ...createCommanderMcpTools(fixtureContext, fixtureStore, fixtureLaunch)], { admit: admitCommander, refusal: "not_commander" });
+  admiral.registerReserved("fleet-member", [board, ...createMemberMcpTools(fixtureContext, fixtureStore, fixtureLaunch)], { admit: (caller) => caller.kind === "objectiveRecord" && caller.objectiveId === "member", refusal: "not_member" });
   admiral.registerReserved("fleet-ai-gateway", [createGatewayModelsTool(() => ({ models: [] }))], { admit: admitCommander, refusal: "not_commander" });
   const browserConnection = browser.connect();
   const desktopConnection = desktop.connect();
@@ -230,6 +238,81 @@ it("revokes Objective ACP turns through the real loopback dispatchers while pres
     expect((await call(gateway, "models")).isError).toBe(true);
     expect((await call(browserOne, "tabs_context")).isError).toBe(true);
     expect((await call(computerOne, "computer_apps")).isError).toBe(true);
+
+    // Compare actual tools/list on ACP-scoped and ordinary authorities using the same MCP registrations.
+    type Advertised = { name: string; description: string; inputSchema: Record<string, unknown> };
+    const discover = async (ep: ReturnType<typeof endpoint>, headers = ep.headers): Promise<Advertised[]> => {
+      const response = await rpc(ep, "tools/list", {}, headers);
+      expect(response.status).toBe(200);
+      return (await response.json()).result.tools;
+    };
+    const unscoped = runtime.dedicatedMcpSession.issueSessionToken({ label: "chat:ordinary-commander", cwd: "/fixture" });
+    const ordinaryMember = runtime.dedicatedMcpSession.issueSessionToken({ label: "chat:ordinary-member", cwd: "/fixture" });
+    const listed = new Map<string, Advertised>();
+    const patterns = new Set<string>();
+    const projected: string[] = [];
+    const legacyPattern = String.raw`^[^\u0000-\u001f\u007f]+$`;
+    const acpPattern = String.raw`^[^\x00-\x1f\x7f]+$`;
+    try {
+      expect([...first.endpoints, memberTool].map(({ name }) => name).sort()).toEqual([
+        "fleet-ai-gateway", "fleet-browser", "fleet-commander", "fleet-computer-use", "fleet-member",
+      ]);
+      for (const original of [...first.endpoints, memberTool]) {
+        const ep = endpoint(original.name === "fleet-member" ? member : first, original.name);
+        const acpTools = await discover(ep);
+        expect(acpTools.length).toBeGreaterThan(0);
+        const previous = (ep.name === "fleet-member" ? ordinaryMember : unscoped).find(token => token.name === ep.name);
+        expect(previous).toBeDefined();
+        const claudeTools = await discover(ep, { Authorization: `Bearer ${previous!.token}` });
+        const actual = acpTools.map(tool => {
+          return { ...tool, inputSchema: mapFleetSchemaPatterns(tool.inputSchema, pattern => {
+            patterns.add(pattern);
+            if (pattern === acpPattern) projected.push(`${ep.name}/${tool.name}`);
+            return pattern === acpPattern ? legacyPattern : pattern;
+          }) };
+        });
+        expect(actual).toEqual(claudeTools);
+        if (ep.name === "fleet-commander") for (const tool of acpTools) listed.set(tool.name, tool);
+      }
+      expect([...new Set(projected)].sort()).toEqual(["fleet-commander/followup", "fleet-commander/hand_off"]);
+      expect(projected).toHaveLength(20);
+      // Fixed inventory: adding any other pattern to a bundled served tool requires review.
+      expect([...patterns].sort()).toEqual([
+        acpPattern,
+        String.raw`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$`,
+        String.raw`^[^\r\n]*$`,
+        String.raw`^\d{1,6}$`, String.raw`^\d{4}-\d{2}-\d{2}$`,
+        "^e[0-9]+$", "^v[0-9]+$", "^w[0-9]+$",
+      ].sort());
+
+      const leases = binding.beginTurn();
+      try {
+        const token = unscoped.find(entry => entry.name === "fleet-commander")!;
+        const example = (sample: string) => ({ title: "Fixture", summary: sample, userImpact: "User impact", fromMission: "mission", brief: "Brief",
+          evidence: [{ kind: "file", path: "src/file.ts", line: 1, note: sample }, { kind: "command", text: sample }, { kind: "artifact", path: "artifact.txt", note: sample }] });
+        const reflection = (sample: string) => ({ wentWell: [{ point: sample, because: "Cause" }], fellShort: [{ point: "Point", ifOnly: sample }] });
+        for (const [name, payload, validator] of [
+          ["followup", (sample: string) => ({ add: example(sample) }), (sample: string) => followupBodySchema.safeParse(example(sample)).success],
+          ["hand_off", (sample: string) => ({ retrospective: reflection(sample) }), (sample: string) => retrospectiveSchema.safeParse(reflection(sample)).success],
+        ] as const) {
+          const advertised = z.fromJSONSchema(listed.get(name)!.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
+          for (const char of [...Array.from({ length: 32 }, (_, cp) => String.fromCharCode(cp)), "\x7f", "é", "한", "🙂", "\\", " "]) {
+            const sample = `a${char}b`;
+            expect(advertised.safeParse(payload(sample)).success, `${name} ${JSON.stringify(char)}`).toBe(validator(sample));
+          }
+          for (const sample of ["a\u0000b", "a\nb", "a\x7fb", "한글 fixture"]) {
+            const args = { name, arguments: payload(sample) };
+            const outputs = await Promise.all([rpc(commander, "tools/call", args), rpc(commander, "tools/call", args, { Authorization: `Bearer ${token.token}` })]);
+            const [acp, claude] = await Promise.all(outputs.map(async response => (await response.json()).result));
+            expect(acp).toEqual(claude);
+            expect(JSON.parse(text(acp)).error).toBe(validator(sample) ? "not_participant" : "Invalid MCP arguments");
+          }
+        }
+      } finally { leases.settle(); }
+    } finally {
+      runtime.dedicatedMcpSession.releaseSessionToken("chat:ordinary-member");
+      runtime.dedicatedMcpSession.releaseSessionToken("chat:ordinary-commander");
+    }
 
     const one = binding.beginTurn();
     const two = memberBinding.beginTurn();

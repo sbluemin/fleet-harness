@@ -1,3 +1,4 @@
+import { projectAntigravityFleetInputSchema } from "./antigravity-fleet-tools.js";
 import { isAbsolute } from "node:path";
 import type { RuntimeMcpBinding, RuntimeMcpLease } from "@fleet-console/agent-runtime/canonical";
 import { isHostSessionToolAllowed } from "@fleet-console/agent-runtime/fleet";
@@ -25,7 +26,7 @@ export function createObjectiveRuntimeMcpCredentials(deps: {
         const endpoint = await deps.session.getEndpoint();
         opening.throwIfAborted();
         issued = true;
-        const tokens = deps.session.issueSessionToken({ ...request, includeTool: isHostSessionToolAllowed });
+        const tokens = deps.session.issueSessionToken({ ...request, includeTool: isHostSessionToolAllowed, projectInputSchema: projectAntigravityFleetInputSchema });
         const servers = tokens.map(({ name, token }) => {
           const server = endpoint.servers.find((entry) => entry.name === name);
           if (!server) throw new Error("chat_fleet_tools_unavailable");

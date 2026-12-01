@@ -1,7 +1,7 @@
 import type { McpTool, RegisteredTool } from "./spec.js";
 
 export interface McpToolSnapshotStore {
-  registerToolsForSession(sessionToken: string, tools: McpTool[]): void;
+  registerToolsForSession(sessionToken: string, tools: McpTool[], project?: (tool: string, inputSchema: Record<string, unknown>) => Record<string, unknown>): void;
   getToolsForSession(sessionToken: string): RegisteredTool[];
   hasSession(sessionToken: string): boolean;
   getToolNamesForSession(sessionToken: string): Set<string>;
@@ -29,12 +29,11 @@ export function createMcpToolSnapshotStore(): McpToolSnapshotStore {
   const sessionToolNames = new Map<string, Set<string>>();
 
   return {
-    registerToolsForSession(sessionToken, tools) {
-      const registered: RegisteredTool[] = tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description ?? "",
-        inputSchema: convertToolSchema(tool.parameters),
-      }));
+    registerToolsForSession(sessionToken, tools, project) {
+      const registered: RegisteredTool[] = tools.map((tool) => {
+        const schema = convertToolSchema(tool.parameters);
+        return { name: tool.name, description: tool.description ?? "", inputSchema: project ? project(tool.name, schema) : schema };
+      });
 
       sessionTools.set(sessionToken, registered);
       sessionToolNames.set(sessionToken, new Set(tools.map((tool) => tool.name)));
