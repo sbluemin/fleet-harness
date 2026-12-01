@@ -50,7 +50,7 @@ export function personTurnAt(objective: Objective): number | null {
 }
 
 /**
- * 사령관이 맡아 기다리는 목표 — 사람에게 넘기지 않은 대기 항목(출범 전·기준 제안·검토·후속)이 남았다.
+ * 사령관이 맡아 기다리는 목표 — 사람에게 넘기지 않은 대기 항목(개시 전·기준 제안·검토·후속)이 남았다.
  * 사람에게 넘긴 항목만 남은 목표는 사령관을 기다리지 않는다.
  */
 export { isCommodoreWaiting } from "../shared/board-state.js";
