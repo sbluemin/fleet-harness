@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 
 import type { McpToolRegistry } from "../../tools/registry.js";
 import type { McpToolSnapshotStore } from "../../tools/snapshot.js";
-import type { AgentToolSpec, McpCallToolResult, McpTool } from "../../tools/spec.js";
+import type { AgentToolSpec, McpCallToolResult, McpTool, ToolInputSchemaVariant } from "../../tools/spec.js";
 import type { ToolCallArrivedCallback } from "./jsonrpc.js";
 
 export type { ToolCallArrivedCallback } from "./jsonrpc.js";
@@ -23,11 +23,11 @@ export interface McpRouterRuntime {
   onFailure?: (kind: string, error: unknown) => void;
 }
 
-export function specToMcpTool(spec: AgentToolSpec): McpTool {
+export function specToMcpTool(spec: AgentToolSpec, inputSchema?: ToolInputSchemaVariant): McpTool {
   return {
     name: spec.id,
     description: spec.description,
-    parameters: spec.parameters,
+    parameters: inputSchema === "antigravity" && spec.antigravityParameters !== undefined ? spec.antigravityParameters : spec.parameters,
   };
 }
 
@@ -68,8 +68,9 @@ export function registerExecutorSessionTools(
   runtime: McpRouterRuntime,
   sessionToken: string,
   specs: AgentToolSpec[],
+  inputSchema?: ToolInputSchemaVariant,
 ): void {
-  runtime.snapshotStore.registerToolsForSession(sessionToken, specs.map(specToMcpTool));
+  runtime.snapshotStore.registerToolsForSession(sessionToken, specs.map((spec) => specToMcpTool(spec, inputSchema)));
 }
 
 export function cleanupExecutorSession(runtime: McpRouterRuntime, sessionToken: string): void {
