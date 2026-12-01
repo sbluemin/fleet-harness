@@ -8,6 +8,8 @@ import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin, ClaudeGa
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { withHidden } from "@fleet-console/process";
 
+import { stageClaudeHomeOverlay, type ClaudeHomeLocation } from "../../../commodore/host/home-overlay.js";
+import { pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
 import { serveToolGroups } from "../admiral-mcp.js";
 
@@ -27,6 +29,12 @@ export interface ClaudeSessionInputs {
   /** 로컬 플러그인(AgentHost `workspace.plugins` 또는 `pluginDirs.map((path) => ({ path }))`). */
   readonly plugins?: readonly ClaudeGatewayLocalPlugin[];
   readonly additionalDirectories?: readonly string[];
+  /**
+   * 이 Claude 세션이 사람의 Claude 홈 사용자 층을 읽는다(Chat 세션의 `settingSources: "user"` — 켜 둔 플러그인·`skills/`·사용자 MCP).
+   * agy 는 그 층을 읽지 않으므로, Fleet 이 그 층을 읽는 같은 코드(`stageClaudeHomeOverlay`, 사령관 홈 오버레이)로 세워 플러그인·MCP·키를
+   * 함께 넘긴다. 위 `plugins`가 같은 이름의 홈 플러그인·스킬보다 먼저다. 사령관처럼 오버레이 결과를 이미 `plugins`로 넘기는 세션은 생략한다.
+   */
+  readonly claudeUserLayer?: { readonly home: ClaudeHomeLocation; readonly reservedGroups?: readonly string[] };
 }
 
 export interface AntigravityInputDeps {
@@ -69,12 +77,13 @@ const ROOT_JSON_FILES = ["mcp_config.json", "hooks.json"] as const;
  *   옮기고, 그 폴더를 추가 폴더로 싣는다(#2714, Gap 17). `skipMcp` 플러그인은 그 MCP 가 외부 MCP 로 따로 오므로 변환본에서 뺀다.
  *   변환에 실패한 플러그인은 건너뛰고 로그에 남긴다 — 세션 시작을 막지 않는다.
  */
-export async function buildAntigravityRuntimeInputs(inputs: ClaudeSessionInputs, deps: AntigravityInputDeps): Promise<AntigravityRuntimeInputs> {
-  const env = inputs.env ?? {};
+export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs, deps: AntigravityInputDeps): Promise<AntigravityRuntimeInputs> {
+  let inputs = request;
   const releases: (() => Promise<void>)[] = [];
   let disposing: Promise<void> | null = null;
   const dispose = () => disposing ??= Promise.allSettled(releases.splice(0).reverse().map((release) => release())).then(() => undefined);
   try {
+    if (inputs.claudeUserLayer) inputs = await withClaudeUserLayer(inputs, inputs.claudeUserLayer, releases, deps.tempRoot);
     const mcp: RuntimeMcpEndpoint[] = [];
     const taken = new Set<string>();
     const push = (endpoint: RuntimeMcpEndpoint) => {
@@ -93,6 +102,7 @@ export async function buildAntigravityRuntimeInputs(inputs: ClaudeSessionInputs,
       releases.push(served.dispose);
       for (const server of served.servers) push({ name: server.name, transport: "http", url: server.url, headers: { ...server.headers } });
     }
+    const env = inputs.env ?? {};
     for (const [name, config] of Object.entries(inputs.externalMcpServers ?? {})) {
       const endpoint = externalEndpoint(name, config, env, deps.env ?? process.env);
       if (endpoint) push(endpoint);
@@ -109,6 +119,29 @@ export async function buildAntigravityRuntimeInputs(inputs: ClaudeSessionInputs,
   } catch (error) {
     await dispose();
     throw error;
+  }
+}
+
+/**
+ * Claude 홈 사용자 층을 사령관과 같은 오버레이로 세워 입력에 더한다. 홈 플러그인은 그 MCP 를 외부 MCP 로 따로 싣는 `skipMcp` 사본이고,
+ * 홈 MCP 의 글자 그대로 값은 `${키}`로 들어 `env`로 채운다. 세우지 못하면 그 층 없이 연다(사령관과 같은 처리).
+ */
+async function withClaudeUserLayer(inputs: ClaudeSessionInputs, layer: NonNullable<ClaudeSessionInputs["claudeUserLayer"]>, releases: (() => Promise<void>)[], tempRoot?: string): Promise<ClaudeSessionInputs> {
+  try {
+    const fleetPlugins = (inputs.plugins ?? []).map((plugin) => ({ name: pluginNameOf(plugin.path, path.basename(plugin.path)), path: plugin.path, mcpServers: {} }));
+    const reservedGroups = [...(layer.reservedGroups ?? []), ...(inputs.servedMcpServers ?? []).map((server) => server.name), ...(inputs.embeddedToolGroups ?? []).map((group) => group.name), ...Object.keys(inputs.externalMcpServers ?? {})];
+    const home = await stageClaudeHomeOverlay(layer.home, { plugins: fleetPlugins, reservedGroups }, tempRoot);
+    releases.push(home.release);
+    if (home.skipped.length) warn(`Claude home layer skipped ${home.skipped.map(({ kind, name, reason }) => `${kind} ${name}: ${reason}`).join(", ")}`);
+    return {
+      ...inputs,
+      plugins: [...(inputs.plugins ?? []), ...home.plugins],
+      externalMcpServers: { ...home.mcpServers, ...inputs.externalMcpServers },
+      env: { ...home.env, ...inputs.env },
+    };
+  } catch (error) {
+    warn(`Claude home layer unavailable: ${(error as NodeJS.ErrnoException)?.code ?? messageOf(error)}`);
+    return inputs;
   }
 }
 
@@ -144,9 +177,22 @@ async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: 
     const env: NodeJS.ProcessEnv = { ...baseEnv, HOME: home, USERPROFILE: home };
     delete env.ANTIGRAVITY_CONFIG_REL_DIR;
     const taken = new Set<string>();
-    for (const plugin of plugins) {
+    const sources = path.join(base, "sources");
+    for (const [index, plugin] of plugins.entries()) {
       if (deps.signal?.aborted) break;
-      const result = await runAgy(deps, [...(deps.agy.prefixArgs ?? []), "plugin", "install", plugin.path], env, home);
+      // agy 변환기는 플러그인 폴더 밖을 가리키는 링크가 있으면 통째로 거절한다(agy 1.5.21: "symlink … points outside"). 사령관 홈
+      // 오버레이는 사람의 설치본을 링크로 비춰 세우므로, 링크를 따라간 실제 파일 사본에서 변환한다 — Claude 자식이 그 링크를 따라
+      // 읽는 것과 같은 내용이다. 무엇을 실을지는 바꾸지 않는다.
+      const source = path.join(sources, `${index}-${path.basename(plugin.path)}`);
+      try {
+        await fs.cp(plugin.path, source, { recursive: true, dereference: true });
+      } catch (error) {
+        warn(`plugin ${path.basename(plugin.path)} skipped: could not copy it for conversion (${messageOf(error)})`);
+        await fs.rm(source, { recursive: true, force: true });
+        continue;
+      }
+      const result = await runAgy(deps, [...(deps.agy.prefixArgs ?? []), "plugin", "install", source], env, home);
+      await fs.rm(source, { recursive: true, force: true });
       for (const line of converterWarnings(result.output)) warn(`plugin ${path.basename(plugin.path)}: ${line}`);
       const produced = await fs.readdir(installed);
       if (!result.ok || produced.length !== 1 || taken.has(produced[0]!)) {
@@ -164,6 +210,7 @@ async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: 
       taken.add(folder);
     }
     await fs.rm(home, { recursive: true, force: true });
+    await fs.rm(sources, { recursive: true, force: true });
     if (taken.size === 0) { await release(); return null; }
     return { root, release };
   } catch (error) {
