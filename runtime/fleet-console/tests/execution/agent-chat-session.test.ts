@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1405,6 +1406,57 @@ describe("AgentChatRegistry — stopping a turn", () => {
     }
     await registry.disposeAll();
   });
+});
+
+it("restores ACP tools once in the personal chat without treating replay as live activity", async () => {
+  const cwd = tempDir("chat-acp-replay-");
+  // The provider can replay a completed snapshot, or a start plus a later update. Anything after the reply isn't history.
+  const script = `
+    const input = require('node:readline').createInterface({ input:process.stdin });
+    input.on('line', (line) => {
+      const {id,method,params} = JSON.parse(line);
+      const send = (frame) => process.stdout.write(JSON.stringify({jsonrpc:'2.0',...frame})+'\\n');
+      const update = (sessionUpdate, fields) => send({method:'session/update',params:{sessionId:params.sessionId,update:{sessionUpdate,...fields}}});
+      if (method === 'initialize') send({id,result:{protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{close:{}}}}});
+      if (method === 'session/load') {
+        update('user_message_chunk',{content:{type:'text',text:'Read two files'}});
+        update('agent_message_chunk',{content:{type:'text',text:'Before the tools'}});
+        update('tool_call',{toolCallId:'first',name:'Read',status:'in_progress',rawInput:{file_path:'first.txt'}});
+        update('tool_call',{toolCallId:'second',name:'Read',status:'completed',rawInput:{file_path:'second.txt'}});
+        update('tool_call_update',{toolCallId:'first',status:'failed',rawOutput:'First read failed'});
+        send({method:'session/update',params:{sessionId:'other-coordinate',update:{sessionUpdate:'tool_call',toolCallId:'other',name:'Read',status:'completed'}}});
+        update('agent_message_chunk',{content:{type:'text',text:'After the tools'}});
+        send({id,result:{configOptions:[{id:'model',currentValue:'gemini-4-neon'},{id:'thought_level',currentValue:'medium'}]}});
+        update('tool_call',{toolCallId:'too-late',name:'Read',status:'completed'});
+      }
+      if (method === 'session/set_config_option') send({id,result:{configOptions:[{id:'model',currentValue:'gemini-4-neon'},{id:'thought_level',currentValue:params.value}]}});
+      if (method === 'session/close') send({id,result:{}});
+    });
+  `;
+  const spawnProcess = vi.fn(() => spawn(process.execPath, ["-e", script], { stdio: "pipe" }));
+  const { factory } = createFakeSdkFactory([]);
+  const registry = new AgentChatRegistry(factory);
+  try {
+    const chat = await registry.ensure("restored", () => ({
+      ...freshSeedFor(cwd), cwd, model: "antigravity-gemini-4-neon", effort: undefined,
+      previousRuntimeSessions: [{ runtime: "antigravity", id: "old-coordinate" }],
+      runtimes: { antigravity: { geminiDir: path.join(cwd, "agy"), spawnProcess, executableOverride: () => process.execPath } },
+    }));
+    for (let open = 0; open < 2; open++) {
+      const events: AgentChatJournalEvent[] = [];
+      chat.subscribe((entry) => events.push(entry))();
+      expect(kinds(events)).toEqual(["replay-start", "dispatch", "text", "tool", "tool-result", "tool", "tool-result", "text", "turn-end", "replay-end", "snapshot-end"]);
+      const log = events.reduce((state, { event }) => reduceAgentChatLog(state, event), initialAgentChatLogState);
+      expect(log.turns).toHaveLength(1);
+      expect(log.turns[0]?.items.filter((item) => item.type === "tool")).toMatchObject([
+        { id: "first", state: "fail", detail: "first.txt" },
+        { id: "second", state: "ok", detail: "second.txt" },
+      ]);
+    }
+    expect(spawnProcess).toHaveBeenCalledTimes(1);
+    expect(registry.isBusy("restored")).toBe(false);
+    expect(factory).not.toHaveBeenCalled();
+  } finally { await registry.disposeAll(); }
 });
 
 describe("dormant transcript history", () => {

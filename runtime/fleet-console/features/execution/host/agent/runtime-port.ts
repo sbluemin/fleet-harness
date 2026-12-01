@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { z } from "zod";
-import { RuntimeError, type RuntimeEvent, type RuntimeModelSelection, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession, type RuntimeSessionId, type RuntimeSessionOrigin } from "@fleet-console/agent-runtime/canonical";
+import { RuntimeError, type RuntimeEvent, type RuntimeHistoryEntry, type RuntimeModelSelection, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession, type RuntimeSessionId, type RuntimeSessionOrigin } from "@fleet-console/agent-runtime/canonical";
 import { createAntigravityRuntime, locateAgyExecutable, type AgyExecutable, type AgyProcessSpawner } from "@fleet-console/agent-runtime/antigravity";
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import {
@@ -579,7 +579,7 @@ export async function loadRuntimeHistory(
   host: Pick<ChatRuntimeHost, "runtimes">,
   session: RuntimeSessionId,
   request: { readonly model: string; readonly effort?: string; readonly cwd: string; readonly signal?: AbortSignal },
-): Promise<readonly Extract<RuntimeEvent, { kind: "history-message" }>[] | null> {
+): Promise<readonly RuntimeHistoryEntry[] | null> {
   const agy = host.runtimes?.antigravity;
   if (session.runtime !== "antigravity" || !agy) return null;
   const executable = locateAgy(agy);
@@ -595,10 +595,10 @@ export async function loadRuntimeHistory(
   try {
     opened = await port.open({ origin: { mode: "load", session }, model: native.model, ...(native.effort === undefined ? {} : { effort: native.effort }), cwd: request.cwd, ...(request.signal ? { signal: request.signal } : {}) });
   } catch { return null; }
-  const history: Extract<RuntimeEvent, { kind: "history-message" }>[] = [];
+  const history: RuntimeHistoryEntry[] = [];
   try {
     for await (const event of opened.events) {
-      if (event.kind === "history-message") history.push(event);
+      if (event.kind === "history-message" || event.kind === "history-tool") history.push(event);
       else if (event.kind === "history-end" || event.kind === "session-ended") break;
     }
   } catch { /* 읽은 만큼만 돌려준다. */ }
