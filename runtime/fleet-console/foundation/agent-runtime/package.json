@@ -28,6 +28,11 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./antigravity": {
+      "types": "./dist/antigravity/index.d.ts",
+      "import": "./dist/antigravity/index.js",
+      "require": "./dist/antigravity/index.cjs"
+    },
     "./canonical": {
       "types": "./dist/canonical/index.d.ts",
       "import": "./dist/canonical/index.js",
