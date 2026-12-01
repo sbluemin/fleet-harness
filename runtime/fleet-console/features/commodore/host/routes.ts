@@ -1,5 +1,5 @@
 import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
-import { objectiveModelSchema, roleModelId } from "../../objectives/shared/model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema, roleModelId } from "../../objectives/shared/model-choice.js";
 import type { ConsoleCommodoreSummary } from "../shared/contracts/theaters.js";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "../../../protocol/desktop/console-section.js";
 import { consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle } from "./roster.js";
@@ -457,7 +457,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       else ctx.host.http.writeJson(res, 409, { error: "commodore_runtime_unsupported" });
       return true;
     } },
-    { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, AI Gateway routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ model: objectiveModelSchema.nullable().optional(), effort: z.string().trim().min(1).max(32).nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, effort, speed, fast }) => {
+    { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, AI Gateway routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ model: objectiveModelSchema.nullable().optional(), effort: objectiveEffortSchema.nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, effort, speed, fast }) => {
       read(commodoreId);
       if (model === undefined) throw new CommodoreStoreError("invalid_request");
       if (speed !== undefined && fast !== undefined) throw new CommodoreStoreError("invalid_request");

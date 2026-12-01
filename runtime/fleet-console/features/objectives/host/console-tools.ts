@@ -1,4 +1,4 @@
-import { objectiveModelSchema } from "../shared/model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema } from "../shared/model-choice.js";
 import type { CommodoreAttachmentReader } from "../shared/commodore-board.js";
 import { commodoreSessionToolName } from "../../commodore/shared/tool-names.js";
 export type { CommodoreAttachmentReader, CommodorePersonMessageReader } from "../shared/commodore-board.js";
@@ -50,7 +50,7 @@ export const MAX_REMARK = 600;
 const remark = z.string().trim().min(1).max(MAX_REMARK).describe("What you judged and why.");
 const context = z.string().max(MAX_REMARK).optional().describe("What you judged and why.");
 const commanderModelInput = objectiveModelSchema.optional().describe("Omit by default; routing chooses. Else from fleet-ai-gateway models. Ignored if a session or person-set model exists.");
-const commanderEffortInput = z.string().trim().min(1).max(32).optional().describe("Only with commanderModel, from its efforts; omitted uses its default.");
+const commanderEffortInput = objectiveEffortSchema.optional().describe("Only with commanderModel, from its efforts; omitted uses its default.");
 /** edit 가 세션 없는 목표의 모델·강도를 거절할 때만 붙인다. 전사 읽기의 not_started 와 공유하지 않는다. */
 const NO_COMMANDER_SESSION_HINT = "No Commander session yet; use plan or commence for initial model selection.";
 const offsetPages = "Follow nextOffset with the same view until null; slices restart at 0 if the revision changes.";
@@ -202,7 +202,7 @@ const sessionEditInput = z.object({
   dueDate: dueDate.optional(),
   attachmentIds: attachmentIds.optional().describe("Image IDs from the person (1:1 or TaskForce) or this turn's mail; requires brief. Save before plan/steer."),
   commanderModel: objectiveModelSchema.optional().describe("From fleet-ai-gateway models. Dormant or idle Commander session only."),
-  commanderEffort: z.string().trim().min(1).max(32).optional().describe("From the new or current model's efforts. Omitted keeps current; unsupported effort is refused."),
+  commanderEffort: objectiveEffortSchema.optional().describe("From the new or current model's efforts. Omitted keeps current; unsupported effort is refused."),
 }).strict();
 const { list: _retiredList, inbox: _retiredInbox, fleet: _retiredFleet, history: _retiredHistory, archived: _retiredArchived, ...sessionListBase } = listActions;
 const { edit_title: _retiredEditTitle, edit_brief: _retiredEditBrief, edit_due: _retiredEditDue, ...sessionDetailBase } = detailActions;

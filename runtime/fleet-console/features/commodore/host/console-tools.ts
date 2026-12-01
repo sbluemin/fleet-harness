@@ -1,4 +1,4 @@
-import { objectiveModelSchema } from "../../objectives/shared/model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema } from "../../objectives/shared/model-choice.js";
 import { z } from "zod";
 import { defineConsoleTool } from "../../execution/shared/actions.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
@@ -36,7 +36,7 @@ const commodores = defineConsoleTool({
       model: z.string().refine(isExperimentModelId, "invalid_model").optional().describe("Only when the person named one; omitted means Opus."),
       effort: z.enum(COMMODORE_EFFORTS).optional().describe("Effort on that model's ladder; omitted means high or nearest rung."),
       commanderModel: objectiveModelSchema.optional().describe("Commander model for its objectives, only when the person named one; omitted means Opus."),
-      commanderEffort: z.string().trim().min(1).max(32).optional().describe("Commander effort on that ladder; omitted means medium or nearest rung."),
+      commanderEffort: objectiveEffortSchema.optional().describe("Commander effort on that ladder; omitted means medium or nearest rung."),
     }) },
   },
 });

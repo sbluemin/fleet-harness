@@ -367,8 +367,10 @@ describe("Objectives contract", () => {
   it("requires a confirmed qualified model for public Objective selection without changing Commander and member authority", async () => {
     const raw = "claude-gateway--opaque/" + "x".repeat(128 - "claude-gateway--opaque/".length);
     const model = toAntigravityModelId(raw);
-    const { route, launch, store, call, ctx, objectiveRecords } = harness(undefined, {
-      checkObjectiveAntigravityModel: (id, effort) => id === model && (effort === undefined || effort === "low"),
+    const dynamicEffort = "custom/Provider-thought-level-id-beyond-thirty-two-characters";
+    const nextEffort = `${dynamicEffort}/next`;
+    const { route, launch, store, call, ctx, objectiveRecords, activity, hostChat, hostFault } = harness(undefined, {
+      checkObjectiveAntigravityModel: (id, effort) => id === model && (effort === undefined || effort === dynamicEffort || effort === nextEffort),
     });
     const requests = vi.spyOn(ctx.consoleControl!, "request");
     const applyPreset = vi.spyOn(ctx.consoleControl!, "setUnstartedPreset");
@@ -376,27 +378,38 @@ describe("Objectives contract", () => {
     expect(await route("plan/request", { objectiveId: id, commander: { model: raw, runtime: "antigravity" } })).toMatchObject({ status: 400 });
     expect(await route("plan/request", { objectiveId: id, commander: { model, effort: "unconfirmed" } })).toEqual({ status: 409, value: { error: "model_not_in_catalog" } });
     expect(objectiveRecords.has(id)).toBe(false);
-    expect((await route("plan/request", { objectiveId: id, commander: { model, effort: "low" } })).status).toBe(200);
+    expect((await route("plan/request", { objectiveId: id, commander: { model, effort: dynamicEffort } })).status).toBe(200);
     const launchRequest = requests.mock.calls.map(([input]) => input).find((input) => input.kind === "launch");
-    expect(launchRequest).toMatchObject({ model, effort: "low" });
+    expect(launchRequest).toMatchObject({ model, effort: dynamicEffort });
     expect(launchRequest).not.toHaveProperty("runtime");
-    expect(objectiveRecords.get(id)?.session).toMatchObject({ runtime: "antigravity", model: raw });
+    expect(objectiveRecords.get(id)?.session).toMatchObject({ runtime: "antigravity", model: raw, effort: dynamicEffort });
     const commander = store.find(id)!.commander;
-    expect(commander).toMatchObject({ model, effort: "low" });
+    expect(commander).toMatchObject({ model, effort: dynamicEffort });
     expect(commander).not.toHaveProperty("runtime");
     expect(await route("objective/patch", { objectiveId: id, patch: { launch: { model, runtime: "antigravity" } } })).toMatchObject({ status: 400 });
-    expect((await route("objective/patch", { objectiveId: id, patch: { launch: { model, effort: "low" } } })).status).toBe(200);
-    expect(applyPreset).toHaveBeenLastCalledWith(id, { model, effort: "low" });
+    expect((await route("objective/patch", { objectiveId: id, patch: { launch: { model, effort: dynamicEffort } } })).status).toBe(200);
+    expect(applyPreset).toHaveBeenLastCalledWith(id, { model, effort: dynamicEffort });
     expect(await route("member/add", { objectiveId: id, member: { role: "Worker", launch: { mode: "model", model: model + "x" } } })).toMatchObject({ status: 400 });
-    const plan = await call("plan", { missions: [{ title: "Check", text: "Check fixture", member: "Worker" }], members: [{ role: "Worker", model, effort: "low" }] }, id);
+    const plan = await call("plan", { missions: [{ title: "Check", text: "Check fixture", member: "Worker" }], members: [{ role: "Worker", model, effort: dynamicEffort }] }, id);
     expect(plan.isError, JSON.stringify(plan.structuredContent)).not.toBe(true);
     const member = store.find(id)!.members[0]!;
-    expect(member.launch).toEqual({ mode: "model", model, effort: "low" });
-    expect((await route("commander/start", { objectiveId: id, commander: { model, effort: "low" } })).status).toBe(200);
-    expect(objectiveRecords.get(member.id)?.session).toMatchObject({ runtime: "antigravity", model: raw });
-    const choice = { member: member.id, mode: "model", model, effort: "low" };
+    expect(member.launch).toEqual({ mode: "model", model, effort: dynamicEffort });
+    expect((await route("commander/start", { objectiveId: id, commander: { model, effort: dynamicEffort } })).status).toBe(200);
+    expect(objectiveRecords.get(member.id)?.session).toMatchObject({ runtime: "antigravity", model: raw, effort: dynamicEffort });
+    const choice = { member: member.id, mode: "model", model, effort: dynamicEffort };
     expect((await call("set_member_launch", choice, member.id)).structuredContent).toMatchObject({ error: "not_commander" });
     expect((await call("set_member_launch", { ...choice, runtime: "antigravity" }, id)).structuredContent).toMatchObject({ error: "invalid_arguments" });
+    activity.set(member.id, "running");
+    hostChat.set(member.id, { model, effort: dynamicEffort, pending: null });
+    const setCoordinates = vi.spyOn(ctx.consoleControl!, "setCoordinates");
+    const change = { objectiveId: id, memberId: member.id, patch: { launch: { mode: "model", model, effort: nextEffort } } };
+    hostFault.coordinates = { ok: false, error: "invalid_effort" };
+    expect(await route("member/patch", change)).toMatchObject({ value: { error: "invalid_effort" } });
+    expect(setCoordinates).toHaveBeenCalledExactlyOnceWith(member.id, { model, effort: nextEffort });
+    expect(store.storedMember(id, member.id)).toMatchObject({ launch: { model, effort: dynamicEffort }, next: { model, effort: nextEffort, failed: "invalid_effort" } });
+    expect(await route("member/patch", change)).toMatchObject({ status: 200 });
+    expect(hostChat.get(member.id)?.pending).toEqual({ model, effort: nextEffort });
+    expect(store.storedMember(id, member.id)).toMatchObject({ next: { model, effort: nextEffort, held: "host" } });
   });
 
   // Core의 두 파일 복구 시험으로는 목표 파일의 done와 미완료 요청 사이 틈을 검증할 수 없다.
@@ -2041,6 +2054,7 @@ describe("Objectives contract", () => {
     const judge = { model: "codex--gpt-6.2-sol", effort: "medium" };
     let running: { readonly model: string; readonly effort?: string } | null = judge;
     const routedAcpModel = toAntigravityModelId("claude-gateway--opaque/agy-id");
+    const routedAcpEffort = "custom/Provider-thought-level-id-beyond-thirty-two-characters";
     const coordinates = { model: "xai--grok-4.7", effort: "low" };
     const { ctx, store, launch, workspace, launches, activity, surfaces, objectiveRecords, objectivesDir, objectiveRecordsHost } = harness(() => "http://console.invalid", { commodoreCommander: () => configured, commodoreSession: () => running, commodoreCoordinates: () => coordinates, checkObjectiveAntigravityModel: (model) => model === routedAcpModel });
     const catalog = { plugins: [{ id: "terminal", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
@@ -2067,7 +2081,7 @@ describe("Objectives contract", () => {
         routingBodies.push(String(init?.body ?? ""));
         if (routingStatus !== 200) return new Response("unavailable", { status: routingStatus });
         const body = JSON.parse(String(init?.body ?? "{}")) as { items?: { key: string }[] };
-        return Response.json({ decisions: (body.items ?? []).map((item) => ({ key: item.key, ...(legacyDecision ? { runtime: "antigravity", id: "claude-gateway--opaque/agy-id" } : {}), model: decisionModel, effort: "low", via: "route", because: "fit" })) });
+        return Response.json({ decisions: (body.items ?? []).map((item) => ({ key: item.key, ...(legacyDecision ? { runtime: "antigravity", id: "claude-gateway--opaque/agy-id" } : {}), model: decisionModel, effort: decisionModel === routedAcpModel ? routedAcpEffort : "low", via: "route", because: "fit" })) });
       }
       return new Response("", { status: 404 });
     });
@@ -2179,15 +2193,15 @@ describe("Objectives contract", () => {
     expect(coordinatesBody).toMatchObject({ objectiveId: fallbackId, judge: coordinates, items: [expect.objectContaining({ key: fallbackId })] });
     expect(coordinatesBody).not.toHaveProperty("commander");
     expect(coordinatesBody).toMatchObject({ targetRole: "commander" });
-    expect(objectiveRecords.get(fallbackId)!.session).toMatchObject({ runtime: "antigravity", model: "claude-gateway--opaque/agy-id" });
+    expect(objectiveRecords.get(fallbackId)!.session).toMatchObject({ runtime: "antigravity", model: "claude-gateway--opaque/agy-id", effort: routedAcpEffort });
     const selected = reloaded.memberAdd(fallbackId, { role: "Human pick", launch: { mode: "model", model: "opus[1m]" } }, "human").members.at(-1)!;
     const automatic = reloaded.memberAdd(fallbackId, { role: "Automatic" }, "human").members.at(-1)!;
     // The same Objective sends a separate role-tagged decision and does not ask about the human seat.
     reloaded.setPlanning(fallbackId, false);
     expect(await relaunch.muster(fallbackId)).toMatchObject([{ id: selected.id, state: "launched" }, { id: automatic.id, state: "launched" }]);
     expect(JSON.parse(routingBodies.at(-1)!)).toMatchObject({ objectiveId: fallbackId, judge: coordinates, targetRole: "member", items: [expect.objectContaining({ key: automatic.id })] });
-    expect(JSON.parse(routingBodies.at(-1)!).commander).toEqual({ model: routedAcpModel, effort: "low" });
-    expect(reloaded.find(fallbackId)!.members).toMatchObject([{ launch: { model: "opus[1m]" } }, { launch: null, model: routedAcpModel }]);
+    expect(JSON.parse(routingBodies.at(-1)!).commander).toEqual({ model: routedAcpModel, effort: routedAcpEffort });
+    expect(reloaded.find(fallbackId)!.members).toMatchObject([{ launch: { model: "opus[1m]" } }, { launch: null, model: routedAcpModel, effort: routedAcpEffort }]);
     expect(reloaded.find(fallbackId)!.members[1]).not.toHaveProperty("runtime");
     // 레코드 보관 사건만으로 판단 세션을 버린다. 이 테스트의 보관 포트는 사건을 내지 않으므로 기능이 구독하는 사건을 직접 낸다.
     const listeners = new Map<string, Array<(payload: unknown) => void>>();

@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation } from "../../execution/shared/control.js";
 import { canonicalModelId } from "../../ai-gateway/shared/models.js";
 import { projectRoleCoordinates } from "../shared/types.js";
-import { objectiveModelSchema, roleModelId } from "../shared/model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema, roleModelId } from "../shared/model-choice.js";
 import { fromAntigravityModelId, isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import type { RuntimeId } from "../../execution/shared/role-model.js";
 import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset, type ObjectiveGroupedEvent } from "../shared/records/types.js";
@@ -282,7 +282,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         if (typeof row.key !== "string" || !known.has(row.key) || seats.has(row.key)) continue;
         if (row.runtime !== undefined || row.id !== undefined) continue;
         const model = objectiveModelSchema.safeParse(row.model);
-        if (!model.success || (row.effort !== undefined && (typeof row.effort !== "string" || !row.effort.trim() || row.effort.length > 32))) continue;
+        if (!model.success || (row.effort !== undefined && !objectiveEffortSchema.safeParse(row.effort).success)) continue;
         seats.set(row.key, { model: roleModelId(model.data), ...(typeof row.effort === "string" ? { effort: row.effort } : {}) });
       }
       return seats;
@@ -940,8 +940,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       // 고른 값이 없으면(선택 비움) 지금 실행값을 다시 고른다 — 호스트는 그것을 예약을 거두는 것으로 받는다.
       let goal = target?.model ? { ...target, model: target.model } : live;
       let result = await setCoordinates(memberId, goal);
-      // 행만 고르면 메뉴가 지금 강도를 이어 싣는다 — 그 강도가 새 모델의 칩에 없으면 모델 기본으로 보낸다. 사람이 고른 칩은 언제나 그 모델의 것이다.
-      if (!result.ok && result.error === "invalid_effort" && goal.effort) {
+      // Preserve the Claude row-switch fallback, but never discard a selected ACP effort after host rejection.
+      if (!result.ok && result.error === "invalid_effort" && goal.effort && !isAntigravityModelId(goal.model)) {
         goal = { model: goal.model };
         result = await setCoordinates(memberId, goal);
         if (result.ok && selection?.mode === "model") store.memberLaunchState(current.id, memberId, { launch: { mode: "model", ...goal } });

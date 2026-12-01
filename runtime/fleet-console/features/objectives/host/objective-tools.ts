@@ -1,4 +1,4 @@
-import { objectiveModelSchema } from "../shared/model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema } from "../shared/model-choice.js";
 import { inputIssues, type ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { type ConsoleCaller } from "../../execution/shared/control.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
@@ -39,7 +39,7 @@ const rosterMember = z.object({
   role: z.string().trim().min(1).max(MAX_ROLE),
   brief: z.string().max(MAX_SHORT_INPUT).optional(),
   model: objectiveModelSchema.optional(),
-  effort: z.string().trim().min(1).max(32).optional(),
+  effort: objectiveEffortSchema.optional(),
 }).strict().check((ctx) => {
   if (ctx.value.effort !== undefined && ctx.value.model === undefined) ctx.issues.push({ code: "custom", input: ctx.value, message: "effort_requires_model", path: ["model"] });
 });

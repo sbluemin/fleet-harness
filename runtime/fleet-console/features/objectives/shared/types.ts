@@ -11,7 +11,7 @@ export const objectiveRequestSourceSchema = z.discriminatedUnion("kind", [
 export type ObjectiveRequestSource = z.output<typeof objectiveRequestSourceSchema>;
 import type { ConsoleCoordinatesFailureCause, ConsoleTurnFailure } from "../../execution/shared/control.js";
 import type { RuntimeId } from "../../execution/shared/role-model.js";
-import { objectiveModelSchema, roleModelId } from "./model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema, roleModelId } from "./model-choice.js";
 
 /** 살아 있는 구성원의 직전 실패와 표시 횟수. acknowledge는 inbox만 해소한다. */
 export interface ObjectiveMemberFailure extends ConsoleTurnFailure {
@@ -1176,10 +1176,10 @@ export const patchObjectiveSchema = z.object({
   today: z.boolean().optional(),
   groupId: ids.nullable().optional(),
   /** 지휘관 모델·강도 — 지휘관 Objective 에 쓴다. */
-  launch: z.object({ model: objectiveModelSchema.optional(), effort: z.string().max(32).optional() }).strict().optional(),
+  launch: z.object({ model: objectiveModelSchema.optional(), effort: objectiveEffortSchema.or(z.literal("")).optional() }).strict().optional(),
 }).strict();
 
-export const memberLaunchSchema = z.object({ mode: z.literal("model"), model: objectiveModelSchema, effort: z.string().max(32).optional() }).strict();
+export const memberLaunchSchema = z.object({ mode: z.literal("model"), model: objectiveModelSchema, effort: objectiveEffortSchema.or(z.literal("")).optional() }).strict();
 export interface MemberProposal { readonly model: string; readonly effort?: string }
 export const memberAddSchema = z.object({ role: z.string().trim().min(1).max(MAX_ROLE), brief: z.string().max(300).optional(), launch: memberLaunchSchema.optional() }).strict();
 export const memberPatchSchema = z.object({ role: memberAddSchema.shape.role.optional(), brief: z.string().max(300).nullable().optional(), launch: memberLaunchSchema.nullable().optional() }).strict();

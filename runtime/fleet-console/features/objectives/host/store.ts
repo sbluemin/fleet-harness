@@ -7,7 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { projectRoleCoordinates } from "../shared/types.js";
-import { objectiveModelSchema, roleModelId } from "../shared/model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema, roleModelId } from "../shared/model-choice.js";
 import type { RuntimeId } from "../../execution/shared/role-model.js";
 import { readObjectiveLaunch, type ObjectiveRecord } from "../shared/records/types.js";
 import { type ObjectiveDescription } from "../shared/records/archive.js";
@@ -612,7 +612,7 @@ function storedNext(value: StoredMember["next"]): MemberNext | null {
   const cause = value.cause && typeof value.cause === "object" && typeof value.cause.message === "string"
     ? { message: value.cause.message, ...(typeof value.cause.name === "string" ? { name: value.cause.name } : {}), ...(typeof value.cause.code === "string" ? { code: value.cause.code } : {}),
       ...(typeof value.cause.errorClass === "string" ? { errorClass: value.cause.errorClass } : {}), ...(typeof value.cause.exitCode === "number" ? { exitCode: value.cause.exitCode } : {}), ...(typeof value.cause.signal === "string" ? { signal: value.cause.signal } : {}) } : undefined;
-  return { ...rest, model, from: { ...(typeof from.model === "string" ? { model: roleModelId(from.model, from.runtime) } : {}), ...(typeof from.effort === "string" ? { effort: from.effort } : {}) }, ...(previous ? { was: previous } : {}), ...(shortText(value.effort, 32) ? {} : { effort: undefined }), ...(shortText(value.failed, 64) ? {} : { failed: undefined }), cause: shortText(value.failed, 64) ? cause : undefined, ...(value.held === "host" || value.held === "plugin" ? {} : { held: undefined }) };
+  return { ...rest, model, from: { ...(typeof from.model === "string" ? { model: roleModelId(from.model, from.runtime) } : {}), ...(typeof from.effort === "string" ? { effort: from.effort } : {}) }, ...(previous ? { was: previous } : {}), ...(objectiveEffortSchema.safeParse(value.effort).success ? {} : { effort: undefined }), ...(shortText(value.failed, 64) ? {} : { failed: undefined }), cause: shortText(value.failed, 64) ? cause : undefined, ...(value.held === "host" || value.held === "plugin" ? {} : { held: undefined }) };
 }
 
 function canonicalStoredLaunch(launch: { readonly mode?: string; readonly model?: string; readonly runtime?: RuntimeId; readonly effort?: string } | null | undefined): MemberLaunch | undefined {

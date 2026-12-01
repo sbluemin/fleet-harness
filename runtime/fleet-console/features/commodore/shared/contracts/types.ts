@@ -1,4 +1,4 @@
-import { objectiveModelSchema } from "../../../objectives/shared/model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema } from "../../../objectives/shared/model-choice.js";
 import { AGENT_EFFORTS, type AgentEffort } from "../../../ai-gateway/shared/models.js";
 import { isExperimentModelId, type ExperimentAideSelection } from "../../../settings/shared/experiments.js";
 import { z } from "zod";
@@ -137,7 +137,7 @@ export const commodoreStateSchema = z.object({
    * 고르므로 낱말만 검사한다(보드의 지휘관 프리셋과 같은 경계).
    */
   commanderModel: objectiveModelSchema.optional(),
-  commanderEffort: z.string().trim().min(1).max(32).optional(),
+  commanderEffort: objectiveEffortSchema.optional(),
   /** 그 지휘관 모델의 속도(일반·Fast·Ultrafast) — 사령관이 지휘관 모델을 생략해 이 설정을 쓸 때만 실행에 실린다. 속도 지원 모델에만 둔다. */
   commanderSpeed: z.enum(["standard", "fast", "ultrafast"]).optional(),
   /** 옛 저장값 — 지휘관 모델의 Fast 불리언. 읽을 때만 보존하고 `commanderSpeed`가 정본이다. */

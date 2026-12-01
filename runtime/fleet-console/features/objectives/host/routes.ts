@@ -1,4 +1,4 @@
-import { objectiveModelSchema } from "../shared/model-choice.js";
+import { objectiveEffortSchema, objectiveModelSchema } from "../shared/model-choice.js";
 import { inputIssues } from "../../execution/shared/tools.js";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
@@ -198,7 +198,7 @@ const objectiveRef = z.object({ objectiveId: ids, language });
 const missionRef = z.object({ objectiveId: ids, missionId: ids, language });
 /** 사람이 지휘관에게 덧붙이는 말 — 구상·개시·스티어링이 같은 상한을 쓴다. */
 const context = z.string().max(MAX_CONTEXT).optional();
-const commanderChoice = z.object({ model: objectiveModelSchema, effort: z.string().trim().min(1).max(32).optional() }).strict().optional();
+const commanderChoice = z.object({ model: objectiveModelSchema, effort: objectiveEffortSchema.optional() }).strict().optional();
 /** 그룹 — 사이드바 그룹 그 자체. 색은 정체성 톤 키여야 영속 상태에 남는다(목록 밖 색의 그룹은 불러올 때 버려진다). */
 
 export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService = createLaunchService(ctx, store), prStatus?: PrStatusService): readonly ObjectiveRoute[] {
