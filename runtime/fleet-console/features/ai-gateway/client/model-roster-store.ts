@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH, parseModelRoster, type ModelRoster, type ModelRosterTarget } from "../shared/models.js";
+import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH, parseModelRoster, type ModelRoster, type ModelRosterRole, type ModelRosterTarget } from "../shared/models.js";
 import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../execution/client/objective-records.js";
 import { launchProviderFromGroupId } from "./components/launch-provider-glyphs.js";
 import type { ExperimentModelOption } from "../../settings/shared/experiments.js";
@@ -13,11 +13,17 @@ import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../cor
  * 스트림 재접속(단절 중 놓친 브로드캐스트), 화면 복귀. 새 값이 오기 전까지는 지난 값을 그대로 보인다.
  */
 
-const cache = new Map<ModelRosterTarget, ModelRoster>();
-const inflight = new Map<ModelRosterTarget, Promise<ModelRoster>>();
-const stale = new Set<ModelRosterTarget>();
+type RosterQuery = ModelRosterTarget | `launch&role=${ModelRosterRole}`;
+
+function rosterQuery(target: ModelRosterTarget, role?: ModelRosterRole): RosterQuery {
+  return target === "launch" && role ? `launch&role=${role}` : target;
+}
+
+const cache = new Map<RosterQuery, ModelRoster>();
+const inflight = new Map<RosterQuery, Promise<ModelRoster>>();
+const stale = new Set<RosterQuery>();
 /** 한 번이라도 읽기를 시작한 대상 — 첫 읽기가 진행 중이거나 실패해 캐시에 없어도 다시 읽기 신호를 받는다. */
-const requested = new Set<ModelRosterTarget>();
+const requested = new Set<RosterQuery>();
 const listeners = new Set<() => void>();
 let wired = false;
 
@@ -25,7 +31,7 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-function load(target: ModelRosterTarget): Promise<ModelRoster> {
+function load(target: RosterQuery): Promise<ModelRoster> {
   requested.add(target);
   const running = inflight.get(target);
   if (running) {
@@ -82,14 +88,15 @@ export function installModelRosterSync(): void {
 }
 
 /** 지금 캐시된 로스터. 부수효과가 없다 — 아직 읽지 않았으면 null이다(읽기는 `loadModelRoster`가 시작한다). */
-export function readModelRoster(target: ModelRosterTarget): ModelRoster | null {
-  return cache.get(target) ?? null;
+export function readModelRoster(target: ModelRosterTarget, role?: ModelRosterRole): ModelRoster | null {
+  return cache.get(rosterQuery(target, role)) ?? null;
 }
 
-export function loadModelRoster(target: ModelRosterTarget): Promise<ModelRoster> {
+export function loadModelRoster(target: ModelRosterTarget, role?: ModelRosterRole): Promise<ModelRoster> {
   wire();
-  const cached = cache.get(target);
-  return cached ? Promise.resolve(cached) : load(target);
+  const query = rosterQuery(target, role);
+  const cached = cache.get(query);
+  return cached ? Promise.resolve(cached) : load(query);
 }
 
 export function subscribeModelRoster(listener: () => void): () => void {
@@ -101,12 +108,11 @@ export function subscribeModelRoster(listener: () => void): () => void {
 }
 
 /** 코어 화면의 로스터 구독 — 첫 마운트가 읽기를 시작하고, 바뀌면 다시 그린다. 읽기 전에는 null. */
-export function useModelRoster(target: ModelRosterTarget): ModelRoster | null {
+export function useModelRoster(target: ModelRosterTarget, role?: ModelRosterRole): ModelRoster | null {
   useEffect(() => {
-    wire();
-    void loadModelRoster(target);
-  }, [target]);
-  return useSyncExternalStore(subscribeModelRoster, () => cache.get(target) ?? null, () => null);
+    void loadModelRoster(target, role);
+  }, [target, role]);
+  return useSyncExternalStore(subscribeModelRoster, () => readModelRoster(target, role), () => null);
 }
 
 /** 옛 `ExperimentModelOption` 모양 — deprecated `experiments.modelOptions()`와 이행 중인 화면만 쓴다. */

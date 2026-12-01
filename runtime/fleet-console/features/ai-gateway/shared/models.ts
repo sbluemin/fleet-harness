@@ -19,6 +19,13 @@ import type { ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "../
  */
 export type ModelRosterTarget = "launch" | "agent";
 
+/** A roster projection, never authority to execute as that role. */
+export type ModelRosterRole = "commander" | "member";
+
+export function isModelRosterRole(value: unknown): value is ModelRosterRole {
+  return value === "commander" || value === "member";
+}
+
 export const MODEL_ROSTER_TARGETS: readonly ModelRosterTarget[] = ["launch", "agent"];
 
 export function isModelRosterTarget(value: unknown): value is ModelRosterTarget {
