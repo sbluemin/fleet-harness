@@ -205,7 +205,7 @@ export function LaunchControl({ t, model, effort, locked, onChange, trigger, tri
       trigger={{
         variant: trigger ? "glyph" : "inline",
         ...(trigger ? { node: trigger } : {}),
-        ...(runtime === "antigravity" ? { text: <span className="objectives-launch-model">Antigravity · {runtimeModels.find((row) => row.model === model)?.label ?? model}</span> } : triggerText ? { text: triggerText } : {}),
+        ...(runtime === "antigravity" ? { text: <span className="objectives-launch-model">Antigravity · {runtimeModels.find((row) => row.model === model)?.label ?? "—"}</span> } : triggerText ? { text: triggerText } : {}),
         ...(triggerTitle ? { title: triggerTitle } : {}),
         // 행 배치 오버라이드(objectives.css)가 이 이름으로 자리를 잡는다.
         className: `objectives-launch${trigger ? " objectives-glyph" : ""}`,

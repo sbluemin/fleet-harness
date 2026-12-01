@@ -65,7 +65,6 @@ import {
   skipCommodoreFailed,
   stopCommodore,
   saveCommodoreDescription,
-  setCommodoreAntigravity,
   setCommodoreCommander,
   setCommodoreAutoMemory,
   setCommodoreCoordinates,
@@ -323,7 +322,6 @@ export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { rea
           fallback={defaults}
           onChange={(next) => act(() => setCommodoreCoordinates(theaterId, commodoreCoordinates(state, defaults, next)))}
         />
-        <RuntimeModelSelect selected={state?.antigravity?.model} onPick={(model) => act(() => setCommodoreAntigravity(theaterId, model ? { model } : null))} />
       </SettingsRow>
       <div className="objectives-commodore-settings-divider" role="separator" />
       <SettingsRow

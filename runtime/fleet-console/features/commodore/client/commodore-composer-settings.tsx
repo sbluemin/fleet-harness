@@ -1,4 +1,4 @@
-import { RuntimeModelSelect } from "../../execution/client/components/runtime-model-select.js";
+import { RuntimeModelSelect, useRuntimeModels } from "../../execution/client/components/runtime-model-select.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -17,7 +17,7 @@ import { CommodoreJudgmentMark } from "./commodore-glyphs.js";
 import { CommodoreSessionSettings } from "./commodore-inbox-section.js";
 import { ProviderMark, RoutingPoolGlyphStack, RoutingPoolHelpButton, RoutingPoolPanel, useRoutingPoolData, type RoutingPoolData } from "./commodore-routing-pool.js";
 import { effortWord, qualifying, RankMark, roleGuide, RowIntelligence, rowLadder, rowScores, ScoreReadout, type RoleGuide } from "./commodore-intelligence.js";
-import { setCommodoreAntigravity, setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
+import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import { useCommodoreList } from "./commodore-list.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
@@ -531,7 +531,11 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const commodoreDisplay = modelCoordinateDisplay(agentRoster, commodoreValue(state), defaults, labels);
   const judgment = commanderByJudgment(state);
   const commanderDisplay = modelCoordinateDisplay(launchRoster, commanderValue(state), COMMANDER_PRESET, labels);
-  const commanderWord = judgment ? t("commodore.settings.commanderJudgment") : commanderDisplay.words.model;
+  const commanderAcp = state.commanderRuntime === "antigravity";
+  const runtimeModels = useRuntimeModels(commanderAcp);
+  const commanderAcpLabel = runtimeModels.find((row) => row.model === state.commanderModel)?.label;
+  const commanderWord = commanderAcp ? commanderAcpLabel ?? "Antigravity" : t("commodore.settings.commanderJudgment");
+  const simpleCommander = judgment || commanderAcp;
   // 접힌 단추의 경고 점 — 라우팅 풀을 쓸 수 없거나, 도는 모델이 꺼졌거나 공급자가 사라졌을 때만.
   const chipsWarning = commodoreDisplay.off || commanderDisplay.off || pool.unavailable || (pool.entries.length > 0 && pool.usableCount === 0);
   const commodoreGuide = roleGuide("overseer", pool.thresholds);
@@ -577,7 +581,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
           ref={summaryRef}
           type="button"
           className="commodore-composer-chips-fold"
-          aria-label={t("commodore.composerSettings.expandChipsAria", { commodore: commodoreDisplay.title, commander: judgment ? commanderWord : commanderDisplay.title, theaters: theaterCount })}
+          aria-label={t("commodore.composerSettings.expandChipsAria", { commodore: commodoreDisplay.title, commander: simpleCommander ? commanderWord : commanderDisplay.title, theaters: theaterCount })}
           aria-expanded={chipsExpanded}
           data-tip={tipMuted ? undefined : t("commodore.composerSettings.expandChips")}
           disabled={disabled}
@@ -586,7 +590,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
         >
           <span className="commodore-composer-chips-duo" aria-hidden="true">
             <ProviderMark provider={commodoreDisplay.provider} />
-            {judgment ? <CommodoreJudgmentMark /> : <ProviderMark provider={commanderDisplay.provider} />}
+            {judgment ? <CommodoreJudgmentMark /> : commanderAcp ? null : <ProviderMark provider={commanderDisplay.provider} />}
           </span>
           <svg className="commodore-composer-chip-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" /></svg>
           <span className="commodore-composer-chip-count">{theaterCount}</span>
@@ -614,9 +618,9 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
             {chip("commodore", `${t("commodore.settings.model")}: ${coordinateTitle(commodoreDisplay)}`, t("commodore.composerSettings.commodoreChip"), (
               <CoordinateWords display={commodoreDisplay} roleLabel={t("commodore.composerSettings.commodoreShort")} />
             ))}
-            {chip("commander", `${t("commodore.settings.commander")}: ${judgment ? commanderWord : coordinateTitle(commanderDisplay)}`, t("commodore.composerSettings.commanderChip"), judgment ? (
+            {chip("commander", `${t("commodore.settings.commander")}: ${simpleCommander ? commanderWord : coordinateTitle(commanderDisplay)}`, t("commodore.composerSettings.commanderChip"), simpleCommander ? (
               <>
-                <CommodoreJudgmentMark />
+                {judgment ? <CommodoreJudgmentMark /> : null}
                 <span className="commodore-composer-chip-role" aria-hidden="true">{t("commodore.composerSettings.commanderShort")}</span>
                 <span className="commodore-composer-chip-value">{commanderWord}</span>
               </>
@@ -684,7 +688,6 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
             </div>
             <div className="commodore-composer-panel-body" role="tabpanel"><div key={open}>
               {open === "commodore" ? (<>
-                <RuntimeModelSelect selected={state?.antigravity?.model} onPick={(model) => act(() => setCommodoreAntigravity(commodoreId, model ? { model } : null))} />
                 <CoordinateList
                   t={t}
                   roster={agentRoster}

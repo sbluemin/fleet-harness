@@ -24,7 +24,6 @@ import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type Commo
 /** 세션이 여는 좌표 — `model`은 Agent SDK wire id다. 강도를 받지 않는 모델이면 강도가 없다. */
 export interface CommodoreSessionCoordinates {
   readonly runtime?: RuntimeId;
-  readonly runtimeEffort?: string;
   readonly model: string;
   readonly effort?: AgentEffort;
   /** 대화를 요약해 이어 갈 문맥 토큰 — 세션이 열릴 때 정해진다. */
@@ -318,13 +317,14 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   };
 
   const open = async () => {
+    if (options.coordinates.runtime === "antigravity") throw new Error("commodore_runtime_unsupported");
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.execute ? { execute: options.execute } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.intelProposals ? { intelProposals: options.intelProposals } : {}) });
     // 사람이 이 사령관에 고른 플러그인 — Theater 의 `.mcp.json` 과 달리 사령관 자신의 도구다. 플러그인 MCP 는 strictMcpConfig 가
     // 막으므로 호스트가 선언을 옮겨 연다. 서버 이름은 `plugin:…` 이라 호스트의 예약 도구 묶음과 겹치지 않는다.
-    const selected = options.coordinates.runtime === "antigravity" ? [] : options.plugins?.() ?? [];
+    const selected = options.plugins?.() ?? [];
     const servers: Record<string, ClaudeGatewayExternalMcpServer> = {};
     // 이름이 같은 플러그인(마켓플레이스만 다름)이나 도구 이름으로 정규화해 겹치는 서버는 먼저 고른 쪽만 싣는다 — 목표 세션의 자식도 같다.
     // 서버 이름은 목표 세션의 자식이 같은 플러그인에 붙이는 `plugin:<플러그인>:<서버>` 그대로라 OAuth 토큰을 함께 쓴다.
@@ -337,7 +337,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       servers[name] = config;
     }
     // 사람의 Claude 홈에서 더하는 것 — 세션마다 새로 읽는다. 읽거나 세우지 못하면 홈 없이 연다(Fleet 기동을 막지 않는다).
-    if (options.claudeHome && options.coordinates.runtime !== "antigravity") {
+    if (options.claudeHome) {
       try {
         home = await stageClaudeHomeOverlay(options.claudeHome, { plugins: selected, reservedGroups: [...AGENT_RESERVED_TOOL_GROUPS, FLEET_COMMODORE_TOOL_GROUP, ...(options.gatewayTools ? [options.gatewayTools.name] : [])] });
         if (home.skipped.length) console.warn(`[commodore] home overlay skipped ${home.skipped.map(({ kind, name, reason }) => `${kind} ${name}: ${reason}`).join(", ")}`);
@@ -354,7 +354,6 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     try {
       created = await options.agent.createSession({
         model: options.coordinates.model,
-        ...(options.coordinates.runtime ? { runtime: options.coordinates.runtime, runtimeEffort: options.coordinates.runtimeEffort } : {}),
         // 라벨과 UUID 앞부분으로 세션 이름을 만든다. provider 세션 id와는 별개다.
         sessionName: `commodore-${(options.store.read(options.commodoreId)?.alias ?? "commodore").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 20) || "theater"}-${options.commodoreId.slice(0, 12)}`,
         ...(options.coordinates.effort ? { effort: options.coordinates.effort } : {}),

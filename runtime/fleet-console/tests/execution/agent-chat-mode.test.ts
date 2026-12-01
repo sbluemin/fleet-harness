@@ -1,3 +1,4 @@
+import type { RuntimeModel, RuntimePort } from "@fleet-console/agent-runtime/canonical";
 import type { AgentOptionsService } from "@fleet-console/infra";
 import http from "node:http";
 import net from "node:net";
@@ -52,6 +53,59 @@ afterEach(async () => {
 });
 
 describe("agent chat mode routes", () => {
+  it("only admits verified ACP models into authorized Objective Commander and member chats", async () => {
+    const commanderId = "9121a6e0-be95-4779-8bec-e80b19303bfd";
+    const memberId = "a3536518-a0f9-458f-9312-8e274fa3440a";
+    const model = "agy/model";
+    let catalog: RuntimeModel[] | undefined;
+    let sequence = 0;
+    const open = vi.fn<RuntimePort["open"]>(async () => {
+      let end!: () => void;
+      const untilClosed = new Promise<void>((resolve) => { end = resolve; });
+      return {
+        id: { runtime: "antigravity", id: `private-${++sequence}` }, capabilities: { load: "supported", resume: "supported" },
+        events: { async *[Symbol.asyncIterator]() { await untilClosed; } },
+        send: async () => {}, interrupt: async () => {}, respondToPermission: async () => {}, close: async () => { end(); },
+      };
+    });
+    const h = await createHarness({ commanderId, objectiveRuntime: { id: "antigravity", capabilities: {}, listModels: async () => catalog, open } });
+    const owner = { kind: "plugin", pluginId: "objectives" } as const;
+    const generic = { kind: "plugin", pluginId: "fleet-todo" } as const;
+    const launch = { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", runtime: "antigravity", model, dormant: true } as const;
+    expect(await h.models()).toMatchObject({ status: 200, body: { models: [] } });
+    await expect(h.consoleControl.request(owner, { ...launch, newObjectiveId: commanderId })).rejects.toThrow("chat_runtime_model_unavailable");
+    expect(h.objectiveRecord(commanderId)).toBeUndefined();
+    catalog = [
+      { model: { runtime: "antigravity", id: "" }, label: "empty ID" },
+      { model: { runtime: "antigravity", id: "unverified" }, label: "  " },
+      { model: { runtime: "claude", id: "claude" }, label: "wrong runtime" },
+      { model: { runtime: "antigravity", id: model }, label: "Verified" },
+    ];
+    expect(await h.models()).toMatchObject({ status: 200, body: { models: [{ runtime: "antigravity", model, label: "Verified" }] } });
+    await expect(h.consoleControl.request(generic, { ...launch, newObjectiveId: commanderId })).rejects.toThrow("chat_runtime_role_unsupported");
+    await expect(h.consoleControl.request(owner, launch)).rejects.toThrow("chat_runtime_role_unsupported");
+    expect(open).not.toHaveBeenCalled();
+    expect(await h.consoleControl.request(owner, { ...launch, newObjectiveId: commanderId })).toMatchObject({ objectiveId: commanderId });
+    expect(await h.consoleControl.request(owner, { ...launch, parentObjectiveId: commanderId, childSessionId: memberId })).toMatchObject({ objectiveId: memberId });
+    expect(open).not.toHaveBeenCalled();
+    const confirmed = catalog;
+    catalog = [];
+    await expect(h.consoleControl.prepareChat(owner, commanderId)).rejects.toThrow("chat_runtime_model_unavailable");
+    expect(open).not.toHaveBeenCalled();
+    catalog = confirmed;
+    await h.consoleControl.prepareChat(owner, commanderId);
+    await h.consoleControl.prepareChat(owner, memberId);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls.map(([request]) => ({ model: request.model, origin: request.origin, policy: request.policy }))).toEqual([
+      { model: { runtime: "antigravity", id: model }, origin: { mode: "new" }, policy: { settings: "isolated" } },
+      { model: { runtime: "antigravity", id: model }, origin: { mode: "new" }, policy: { settings: "isolated" } },
+    ]);
+    await h.consoleControl.prepareChat(owner, commanderId); // The same connected child is still usable.
+    await h.restart();
+    await expect(h.consoleControl.prepareChat(owner, commanderId)).rejects.toThrow("chat_runtime_restore_unavailable");
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(h.openSession).not.toHaveBeenCalled();
+  });
   it("routes an opted-in Console message through the existing Chat session and records its result", async () => {
     let autoMemoryEnabled = false;
     const harness = await createHarness({ basePromptEnabled: false, autoMemoryEnabled: () => autoMemoryEnabled });
@@ -370,7 +424,7 @@ describe("agent chat mode routes", () => {
     delete (objectiveRecord.session as Record<string, unknown>).disableAutoMemory;
     Object.assign(objectiveRecord, { dormantBorn: true, restoredDormant: true });
     const at = (second: number) => `2026-08-14T00:00:0${second}.000Z`;
-    await fs.writeFile(path.join(harness.fleetDataDir, "projects", "-tmp-workspace", "sid-live.jsonl"), [
+    await fs.writeFile(path.join(harness.fleetDataDir, "projects", "-tmp-workspace", "ec4f4f20-8f85-4b69-9662-a82b927714e6.jsonl"), [
       { type: "user", timestamp: at(1), message: { role: "user", content: "send the plan to the verifier" } },
       { type: "assistant", timestamp: at(2), message: { content: [{ type: "tool_use", id: "read-1", name: "Read", input: { file_path: "/tmp/workspace/plan.md" } }] } },
       { type: "user", timestamp: at(3), message: { content: [{ type: "tool_result", tool_use_id: "read-1", content: "plan body" }] } },
@@ -429,7 +483,7 @@ describe("agent chat mode routes", () => {
     await harness.post(sessionId, "message", { text: "turn when off" });
     await vi.waitFor(() => expect(harness.sends).toContain("turn when off"));
     const firstRequest = harness.openSessionRequests.at(-1) as { resume?: string; sessionId?: string };
-    expect(firstRequest?.resume).toBe("sid-live");
+    expect(firstRequest?.resume).toBe("ec4f4f20-8f85-4b69-9662-a82b927714e6");
 
     // Case 2: fresh session marked -> opens fresh session with new random UUID
     await harness.consoleControl.disposeChat?.(sessionId);
@@ -444,7 +498,7 @@ describe("agent chat mode routes", () => {
     const secondRequest = harness.openSessionRequests.at(-1) as { resume?: string; sessionId?: string };
     expect(secondRequest?.resume).toBeUndefined();
     expect(secondRequest?.sessionId).toBeDefined();
-    expect(secondRequest?.sessionId).not.toBe("sid-live");
+    expect(secondRequest?.sessionId).not.toBe("ec4f4f20-8f85-4b69-9662-a82b927714e6");
 
     // Case 2b: another fresh session accumulates both ancestors in previousSessions with harness (Criteria 4)
     await harness.consoleControl.disposeChat?.(sessionId);
@@ -457,7 +511,7 @@ describe("agent chat mode routes", () => {
     expect(prevSessions).toHaveLength(2);
     expect(record?.session).toMatchObject({ disableAutoMemory: false });
     expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBe(true);
-    expect(prevSessions?.[0]).toMatchObject({ id: "sid-live", harness: "claude-code" });
+    expect(prevSessions?.[0]).toMatchObject({ id: "ec4f4f20-8f85-4b69-9662-a82b927714e6", harness: "claude-code" });
     expect(prevSessions?.[1]).toMatchObject({ id: "sid-second", harness: "claude-code" });
 
     // Case 3: switchLive maintains coordinates change in-place without restarting as new session
@@ -482,7 +536,7 @@ describe("agent chat mode routes", () => {
 });
 
 
-async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly basePromptEnabled?: boolean; readonly autoMemoryEnabled?: () => boolean } = {}) {
+async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly basePromptEnabled?: boolean; readonly autoMemoryEnabled?: () => boolean; readonly objectiveRuntime?: RuntimePort; readonly commanderId?: string } = {}) {
   const cliId = options.cliId ?? "claude-gateway";
   const transitioning = new Set<string>();
   const fleetDataDir = mkdtempSync(path.join(os.tmpdir(), "fleet-terminal-chat-"));
@@ -493,7 +547,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
   // 원 세션 트랜스크립트 픽스처 — providerSession.transcriptPath가 가리킨다.
   const transcriptDir = path.join(fleetDataDir, "projects", "-tmp-workspace");
   mkdirSync(transcriptDir, { recursive: true });
-  const transcriptPath = path.join(transcriptDir, "sid-live.jsonl");
+  const transcriptPath = path.join(transcriptDir, "ec4f4f20-8f85-4b69-9662-a82b927714e6.jsonl");
   writeFileSync(transcriptPath, [
     JSON.stringify({ type: "user", message: { role: "user", content: "first order" } }),
     JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "done" }] } }),
@@ -524,7 +578,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
     const sessionInitId = nextSdkSessionId
       ?? (request as { resume?: string })?.resume
       ?? (request as { sessionId?: string })?.sessionId
-      ?? "sid-live";
+      ?? "ec4f4f20-8f85-4b69-9662-a82b927714e6";
     const sessionFile = path.join(transcriptDir, `${sessionInitId}.jsonl`);
     try { writeFileSync(sessionFile, "", { flag: "wx" }); } catch {}
     return {
@@ -540,6 +594,9 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
       interrupt: async () => {},
       stopTask: async () => {},
       backgroundTasks: async () => true,
+      supportedCommands: async () => [],
+      supportedAgents: async () => [],
+      reloadSkills: async () => [],
       getContextUsage: async () => null,
       setModel: async (model: string) => { modelChanges.push(model); },
       applySessionSettings: async () => {},
@@ -603,12 +660,13 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
     },
     stop: async () => {},
   };
-  const consoleControl = createConsoleControl({ directory: path.join(fleetDataDir, "console-use"), objectiveRecords: () => objectiveRecords, theaters: () => [{ id: "theater-1", name: "Project" }], pluginAvailable: (pluginId) => pluginId === "fleet-todo" });
+  const consoleControl = createConsoleControl({ directory: path.join(fleetDataDir, "console-use"), objectiveRecords: () => objectiveRecords, theaters: () => [{ id: "theater-1", name: "Project" }], pluginAvailable: (pluginId) => pluginId === "fleet-todo" || pluginId === "objectives" });
   lifecycleCleanups.push(() => consoleControl.dispose());
   let experimentSettings: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS };
   const agentOptionsStub: AgentOptionsService = { load: () => ({}), update: (mutate) => mutate({}) };
   const ctx = {
     consoleControl,
+    ...(options.commanderId ? { isCommanderSession: (id: string) => id === options.commanderId } : {}),
     dataDir: fleetDataDir,
     agentOptions: agentOptionsStub,
     spawnAgentProcess: () => { throw new Error("unexpected agent CLI spawn"); },
@@ -634,6 +692,12 @@ title: input.title,
 ts: { createdAt, updatedAt: createdAt }};
           objectiveRecords.push(objectiveRecord);
           return objectiveRecord;
+        },
+        createChild: (input: { parentObjectiveId: string; childSessionId: string; [key: string]: unknown }) => {
+          const parent = objectiveRecords.find((row) => row.id === input.parentObjectiveId)!;
+          const child = { ...parent, ...input, id: input.childSessionId, commodoreId: parent.commodoreId };
+          objectiveRecords.push(child);
+          return child;
         },
         patch: (id: string, input: ObjectiveRecordPatchInput) => {
           const index = objectiveRecords.findIndex((objectiveRecord) => objectiveRecord.id === id);
@@ -669,6 +733,7 @@ ts: { createdAt, updatedAt: createdAt }};
         fleetDataDir,
         consoleDataDir: fleetDataDir,
         resolveObjectiveOwner: () => "owner-1",
+        ...(options.objectiveRuntime ? { resolveObjectivePath: () => path.join(fleetDataDir, "theater") } : {}),
         listCommodoreTheaters: () => [{ id: "theater-1", label: "Project" }],
         resolveCommodoreTheaterPath: (_commodoreId: string, theaterId: string) => theaterId === "theater-1" ? path.join(fleetDataDir, "theater") : null,
         canonicalizeTheaterPath: (cwd: string) => cwd,
@@ -702,6 +767,10 @@ ts: { createdAt, updatedAt: createdAt }};
   process.env.FLEET_TERMINAL_CMD = "test-terminal";
   const start = () => registerAgentRoutes(ctx, terminalRuntime, {
     agentOptionsService: agentOptionsStub,
+    ...(options.objectiveRuntime ? {
+      antigravityRuntime: options.objectiveRuntime,
+      bindObjectiveRuntimeMcp: () => ({ bind: async () => ({ endpoints: [], cancelPending() {}, release() {} }), beginTurn: () => ({ cancel() {}, settle() {} }) }),
+    } : {}),
     commodoreAutoMemoryEnabled: () => options.autoMemoryEnabled?.() ?? true,
     // 모델 좌표 후보는 모델 로스터(Settings › AI Gateway)다 — 운영처럼 Claude 항목이 켜진 로스터를 둔다.
     readAiGatewaySettings: () => ({ version: 1, models: [{ id: "claude--sonnet" }, { id: "claude--opus-1m" }] }),
@@ -746,6 +815,10 @@ ts: { createdAt, updatedAt: createdAt }};
       const objectiveRecord = objectiveRecords.find((row) => row.id === sessionId);
       if (!objectiveRecord) throw new Error(`Session create failed: ${sessionId}`);
       return objectiveRecord.id;
+    },
+    models: async () => {
+      await route!({ req: { method: "GET", url: "/api/v1/agent/runtime-models" } as http.IncomingMessage, res: {} as http.ServerResponse, pathname: "/api/v1/agent/runtime-models" });
+      return responses.at(-1);
     },
     sessions: async (): Promise<readonly Record<string, unknown>[]> => {
       if (!route) throw new Error("Agent route was not registered");
@@ -819,7 +892,7 @@ ts: { createdAt, updatedAt: createdAt }};
       objectiveRecord.session = {
         ...(objectiveRecord.session as Record<string, unknown> | undefined),
         harness: "claude-code",
-        id: "sid-live",
+        id: "ec4f4f20-8f85-4b69-9662-a82b927714e6",
         transcriptPath,
         capturedAt: "2026-08-14T00:00:00.000Z",
       };
@@ -831,7 +904,7 @@ ts: { createdAt, updatedAt: createdAt }};
       objectiveRecord.session = {
         ...(objectiveRecord.session as Record<string, unknown> | undefined),
         harness: "claude-code",
-        id: "sid-live",
+        id: "ec4f4f20-8f85-4b69-9662-a82b927714e6",
         source: "launch",
         capturedAt: "2026-08-14T00:00:00.000Z",
       };

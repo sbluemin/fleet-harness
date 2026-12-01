@@ -987,6 +987,18 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
 }
 
 describe("commodore cli gate", () => {
+  it("declines direct personal ACP selection and retains the Claude model and CLI check", async () => {
+    const h = harness();
+    fs.mkdirSync(h.objectivesDir, { recursive: true });
+    const stateFile = path.join(h.objectivesDir, "state.json");
+    const existing = JSON.stringify({ description: { text: "", rev: 0, updatedAt: 0 }, intel: [], sources: [], model: "sonnet[1m]", effort: "high", antigravity: { model: "stale/agy" } });
+    fs.writeFileSync(stateFile, existing);
+    expect(await h.route("commodore/antigravity", { commodoreId: "t1", selection: { model: "agy/model" } })).toMatchObject({ status: 409, value: { error: "commodore_runtime_unsupported" } });
+    expect((await h.route("commodore/state", { commodoreId: "t1" })).value.state).toMatchObject({ model: "sonnet[1m]", effort: "high" });
+    expect((await h.route("commodore/state", { commodoreId: "t1" })).value.state).not.toHaveProperty("antigravity");
+    expect(fs.readFileSync(stateFile, "utf8")).toBe(existing);
+    expect(await h.route("commodore/cli-status", { commodoreId: "t1" }, { cliStatus: async () => ({ status: "signedout" }) })).toMatchObject({ status: 200, value: { status: "signedout" } });
+  });
   it("reports the host CLI status and stays open when no probe is wired", async () => {
     const h = harness();
     expect((await h.route("commodore/cli-status", { commodoreId: "t1" }, { cliStatus: async () => ({ status: "missing" }) })).value).toMatchObject({ status: "missing" });

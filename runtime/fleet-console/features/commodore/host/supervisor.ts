@@ -1,4 +1,3 @@
-import { COMMODORE_COMPACT_MAX } from "../shared/contracts/types.js";
 import { nextRoutineAt } from "../shared/routines.js";
 import { BOARD_WRITE_TOOL_NAMES } from "../shared/tool-names.js";
 import type { ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
@@ -475,9 +474,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   const canRun = (commodoreId: string) => !deps.isDeleting?.(commodoreId) && settings().commodore && deps.store.read(commodoreId) !== null && deps.cwd(commodoreId) !== null && deps.board() !== null;
   const resolveLanguage = (commodoreId: string): "en" | "ko" => deps.store.read(commodoreId)?.language ?? deps.board()?.language?.(commodoreId) ?? "en";
   /** 실행 좌표 — Theater 좌표, 없으면 고정 기본값(Opus/High)을 로스터(`agent` 대상)에 대조한다. 턴마다 다시 푼다. */
-  const resolveCoordinates = (commodoreId: string, judgeOnly = false): RunCoordinates => {
+  const resolveCoordinates = (commodoreId: string): RunCoordinates => {
     const state = deps.store.read(commodoreId);
-    if (state?.antigravity && !judgeOnly) return { runtime: "antigravity", model: state.antigravity.model, runtimeEffort: state.antigravity.effort, contextWindow: 0 };
     const stored = state?.model && state.effort ? { model: state.model, effort: state.effort } : experimentAideSelection(settings(), "commodore");
     if (!deps.models) return { model: stored.model, effort: stored.effort, contextWindow: contextWindow(stored.model) };
     const resolved = deps.models.resolve(stored, "agent");
@@ -501,7 +499,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     };
   };
 
-  const statusOf = (runner: Runner): Omit<CommodoreRunStatus, "totals"> => ({ phase: runner.phase, ...(runner.step ? { step: runner.step } : {}), routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, routineNextRuns: Object.fromEntries([...runner.routineTimes].map(([id, value]) => [id, value.at])), ...(runner.reason ? { reason: runner.reason } : {}), ...(runner.nextWakeAt ? { nextWakeAt: runner.nextWakeAt } : {}), ...(runner.stalledReported.size ? { stalled: [...runner.stalledReported] } : {}), ...(runner.contextWindow > 0 && runner.lastInputTokens > 0 ? { context: { window: runner.contextWindow, inputTokens: runner.lastInputTokens, ...(runner.compactAt !== null ? { compactAt: runner.compactAt } : {}), ...(runner.contextDetail ? { detail: runner.contextDetail } : {}) } } : {}), ...(runner.session && runner.coordinates ? { session: { model: runner.coordinates.model, ...(runner.coordinates.runtime ? { runtime: runner.coordinates.runtime } : {}), ...(runner.coordinates.effort ? { effort: runner.coordinates.effort } : {}) } } : {}), ...((() => { const failed = runner.failedBatch !== null ? runner.messages.find((message) => message.seq === runner.failedBatch) ?? runner.messages[0] : undefined; return (runner.phase === "retrying" || runner.phase === "error") && failed ? { failedMessage: { seq: failed.seq, code: runner.reason ?? "turn_failed" } } : {}; })()) });
+  const statusOf = (runner: Runner): Omit<CommodoreRunStatus, "totals"> => ({ phase: runner.phase, ...(runner.step ? { step: runner.step } : {}), routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, routineNextRuns: Object.fromEntries([...runner.routineTimes].map(([id, value]) => [id, value.at])), ...(runner.reason ? { reason: runner.reason } : {}), ...(runner.nextWakeAt ? { nextWakeAt: runner.nextWakeAt } : {}), ...(runner.stalledReported.size ? { stalled: [...runner.stalledReported] } : {}), ...(runner.contextWindow > 0 && runner.lastInputTokens > 0 ? { context: { window: runner.contextWindow, inputTokens: runner.lastInputTokens, ...(runner.compactAt !== null ? { compactAt: runner.compactAt } : {}), ...(runner.contextDetail ? { detail: runner.contextDetail } : {}) } } : {}), ...(runner.session && runner.coordinates ? { session: { model: runner.coordinates.model, ...(runner.coordinates.effort ? { effort: runner.coordinates.effort } : {}) } } : {}), ...((() => { const failed = runner.failedBatch !== null ? runner.messages.find((message) => message.seq === runner.failedBatch) ?? runner.messages[0] : undefined; return (runner.phase === "retrying" || runner.phase === "error") && failed ? { failedMessage: { seq: failed.seq, code: runner.reason ?? "turn_failed" } } : {}; })()) });
   const publish = (runner: Runner) => {
     const totals = deps.store.read(runner.commodoreId)?.run ?? EMPTY_RUN_TOTALS;
     deps.emit({ op: "run", commodoreId: runner.commodoreId, theaterIds: deps.theaterIds(runner.commodoreId), run: { ...statusOf(runner), totals } });
@@ -667,11 +665,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const voice = deps.voiceOf?.(runner.commodoreId) ?? null;
     // Agent SDK의 내장 CLI는 Claude 별칭을 자기 버전의 표로 푼다 — 설치된 Claude Code가 띄우는 지휘관과 다른 모델로
     // 서지 않게, 사령관은 설치 CLI가 푸는 정식 id로 연다. 회전 판정은 별칭 좌표로 한다(고정 id는 이 세션의 것이다).
-    const model = coordinates.runtime === "antigravity" ? coordinates.model : await deps.models?.pinClaudeVersion?.(coordinates.model).catch(() => coordinates.model) ?? coordinates.model;
+    const model = await deps.models?.pinClaudeVersion?.(coordinates.model).catch(() => coordinates.model) ?? coordinates.model;
     // 문맥이 길어져도 세션을 바꾸지 않는다 — 상한을 넘는 창은 상한 지점에서, 그 이하는 모델 기본 정책으로 같은 세션이 압축해 이어 간다.
-    const compactAt = coordinates.runtime === "antigravity" ? COMMODORE_COMPACT_MAX : commodoreCompactAt(coordinates.contextWindow);
+    const compactAt = commodoreCompactAt(coordinates.contextWindow);
     const session = createCommodoreSession({
-      commodoreId: runner.commodoreId, cwd, theaterLabel: deps.store.read(runner.commodoreId)?.alias ?? "Commodore", language, ...(voice ? { voice } : {}), theaterRoot: cwd, theaters: () => deps.theaterIds(runner.commodoreId).map((theaterId) => { const theater = deps.theater(runner.commodoreId, theaterId); return { theaterId, label: theater?.label ?? theaterId, root: theater?.root ?? null }; }), agent: deps.agent, store: deps.store, coordinates: { model, ...(coordinates.runtime ? { runtime: coordinates.runtime, runtimeEffort: coordinates.runtimeEffort } : {}), ...(coordinates.effort ? { effort: coordinates.effort } : {}), ...(compactAt === null ? {} : { compactAt }), ...(coordinates.speed ? { speed: coordinates.speed } : {}) },
+      commodoreId: runner.commodoreId, cwd, theaterLabel: deps.store.read(runner.commodoreId)?.alias ?? "Commodore", language, ...(voice ? { voice } : {}), theaterRoot: cwd, theaters: () => deps.theaterIds(runner.commodoreId).map((theaterId) => { const theater = deps.theater(runner.commodoreId, theaterId); return { theaterId, label: theater?.label ?? theaterId, root: theater?.root ?? null }; }), agent: deps.agent, store: deps.store, coordinates: { model, ...(coordinates.effort ? { effort: coordinates.effort } : {}), ...(compactAt === null ? {} : { compactAt }), ...(coordinates.speed ? { speed: coordinates.speed } : {}) },
       boardTools: boardTools(runner), now,
       ...(deps.gatewayTools ? { gatewayTools: deps.gatewayTools } : {}),
       onOpenUIFeedback: (note) => { runner.openUIFeedback = note ?? undefined; },
@@ -1488,7 +1486,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
 
   const coordinatesChanged = (runner: Runner) => {
     const coordinates = resolveCoordinates(runner.commodoreId);
-    return !runner.coordinates || runner.coordinates.runtime !== coordinates.runtime || runner.coordinates.runtimeEffort !== coordinates.runtimeEffort || runner.coordinates.model !== coordinates.model || runner.coordinates.effort !== coordinates.effort || runner.coordinates.speed?.speed !== coordinates.speed?.speed || runner.language !== resolveLanguage(runner.commodoreId);
+    return !runner.coordinates || runner.coordinates.model !== coordinates.model || runner.coordinates.effort !== coordinates.effort || runner.coordinates.speed?.speed !== coordinates.speed?.speed || runner.language !== resolveLanguage(runner.commodoreId);
   };
 
   /** clear 경계 뒤 최근 결말과 같은 턴의 성공한 보드 쓰기만 복원한다. 원시 대화는 읽지 않는다. */
@@ -1799,7 +1797,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     },
     coordinates(commodoreId) {
       if (deps.store.read(commodoreId) === null) return null;
-      const resolved = resolveCoordinates(commodoreId, true);
+      const resolved = resolveCoordinates(commodoreId);
       return resolved.model ? { model: resolved.model, ...(resolved.effort ? { effort: resolved.effort } : {}) } : null;
     },
     async retry(commodoreId) {

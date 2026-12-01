@@ -62,7 +62,6 @@ import {
   retryCommodore,
   retryCommodoreNewSession,
   skipCommodoreFailed,
-  setCommodoreAntigravity,
   setCommodoreCommander,
   setCommodoreCoordinates,
   subscribeCommodore,
@@ -844,7 +843,6 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
               {...(modelOverridden ? { reset: { label: t("commodore.settings.useDefault"), onSelect: () => act(() => setCommodoreCoordinates(theaterId, null)) } } : {})}
               onChange={(next) => act(() => setCommodoreCoordinates(theaterId, commodoreCoordinates(state, defaults, next)))}
             />
-        <RuntimeModelSelect selected={state?.antigravity?.model} onPick={(model) => act(() => setCommodoreAntigravity(theaterId, model ? { model } : null))} />
           </SettingsRow>
         </SettingsCard>
         <SettingsCard>

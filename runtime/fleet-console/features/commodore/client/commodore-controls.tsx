@@ -103,6 +103,7 @@ export function commodoreCoordinates(state: CommodoreStateFields, defaults: Comm
 
 /** 지휘관 좌표의 저장값 — 비어 있으면 「라우팅」이다(AI Gateway가 이 사령관 세션의 모델로 고른다). */
 export function commanderValue(state: CommodoreStateFields): ModelCoordinateValue {
+  if (state.commanderRuntime === "antigravity") return {};
   const speed = commanderStateSpeed(state);
   return state.commanderModel ? { model: state.commanderModel, ...(state.commanderEffort ? { effort: state.commanderEffort } : {}), ...(speed ? { speed } : {}) } : {};
 }
@@ -110,8 +111,9 @@ export function commanderValue(state: CommodoreStateFields): ModelCoordinateValu
 export const commanderByJudgment = (state: CommodoreStateFields): boolean => state.commanderModel === undefined;
 
 export function commanderCoordinates(state: CommodoreStateFields, next: { readonly model?: string; readonly effort?: string; readonly speed?: Speed }) {
-  const model = next.model ?? state.commanderModel ?? COMMANDER_PRESET.model;
-  const effort = next.effort ?? (next.model ? undefined : state.commanderEffort);
-  const speed = next.model !== undefined ? next.speed : commanderStateSpeed(state);
+  const previousClaude = commanderValue(state);
+  const model = next.model ?? previousClaude.model ?? COMMANDER_PRESET.model;
+  const effort = next.effort ?? (next.model ? undefined : previousClaude.effort);
+  const speed = next.model !== undefined ? next.speed : previousClaude.speed;
   return { model, ...(effort ? { effort } : {}), ...(speed !== undefined ? { speed } : {}) };
 }

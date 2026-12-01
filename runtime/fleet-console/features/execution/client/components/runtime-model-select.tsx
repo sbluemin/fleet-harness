@@ -26,12 +26,12 @@ export function useRuntimeModels(enabled = true): readonly RuntimeModelRow[] {
 /** The provider catalog is separate from Claude's Gateway roster and quota. */
 export function RuntimeModelSelect({ selected, onPick }: { readonly selected?: string; readonly onPick: (model: string | null) => void }) {
   const models = useRuntimeModels();
-  if (!selected && !models.length) return null;
+  if (!models.length) return null;
+  const value = models.some((row) => row.model === selected) ? selected : "";
   return <label>
     Antigravity
-    <select aria-label="Antigravity" value={selected ?? ""} onChange={(event) => onPick(event.currentTarget.value || null)}>
+    <select aria-label="Antigravity" value={value} onChange={(event) => onPick(event.currentTarget.value || null)}>
       <option value="">—</option>
-      {selected && !models.some((row) => row.model === selected) ? <option value={selected}>{selected}</option> : null}
       {models.map((row) => <option key={row.model} value={row.model}>{row.label}</option>)}
     </select>
   </label>;

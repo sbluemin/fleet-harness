@@ -142,7 +142,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       const found = hooks.objective?.(id);
       return [id, found && found.commodoreId === commodoreId ? { title: found.title } : null];
     }));
-    return { commodoreId, theaterIds: hooks.theaterIds?.(commodoreId) ?? [], state, boardReady, enabled: settings.commodore, defaults: experimentAideSelection(settings, "commodore"), active, run: { ...run, totals: state.run ?? EMPTY_RUN_TOTALS }, asks: { open: asks.filter((ask) => !ask.settled).length, objectives } };
+    const { antigravity: _retiredResidentSelection, ...publicState } = state;
+    return { commodoreId, theaterIds: hooks.theaterIds?.(commodoreId) ?? [], state: publicState, boardReady, enabled: settings.commodore, defaults: experimentAideSelection(settings, "commodore"), active, run: { ...run, totals: state.run ?? EMPTY_RUN_TOTALS }, asks: { open: asks.filter((ask) => !ask.settled).length, objectives } };
   };
   const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>) => Promise<unknown> | unknown, persistLanguage = true): RouteHandler => async ({ req, res }) => {
     if (req.method !== "POST") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
@@ -427,7 +428,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/marketplaces/icon", method: "GET", summary: "Read a marketplace's icon image from its local manifest folder or its cached GitHub owner avatar.", handler: marketplaceIcon },
     { name: "commodore/state", method: "POST", summary: "Read a Commodore's state: routines, description, intel, sources and model coordinates.", handler: json(commodoreRef, ({ commodoreId }) => view(commodoreId, read(commodoreId))) },
     { name: "commodore/cli-status", method: "POST", summary: "Read whether this Commodore's chat can answer: the Claude Code CLI is missing, signed out, or ready. Read-only; credentials are checked, never written.", handler: json(commodoreRef.strict(), async ({ commodoreId }) => {
-      if (read(commodoreId).antigravity) return { status: "ready" } satisfies CommodoreCliStatusView;
+      read(commodoreId);
       if (!hooks.cliStatus) return { status: "ready" } satisfies CommodoreCliStatusView;
       return hooks.cliStatus();
     }, false) },
@@ -448,10 +449,12 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       // 실행만 폴백한다(감독자가 턴마다 로스터에 대조한다).
       return view(commodoreId, store.setCoordinates(commodoreId, model !== null && effort !== null ? { model: canonicalModelId(model), effort, ...(selectedSpeed !== undefined ? { speed: selectedSpeed } : {}) } : null));
     }) },
-    { name: "commodore/antigravity", method: "POST", summary: "Select Antigravity for this Commodore without changing its Claude routing judge model.", handler: json(commodoreRef.extend({ selection: z.object({ model: runtimeModelIdSchema, effort: z.string().trim().min(1).max(32).optional() }).strict().nullable() }).strict(), ({ commodoreId, selection }) => {
-      read(commodoreId);
-      return view(commodoreId, store.setAntigravity(commodoreId, selection ?? undefined));
-    }) },
+    { name: "commodore/antigravity", method: "POST", summary: "Reject Antigravity for the personal Commodore session.", handler: async ({ req, res }) => {
+      if (req.method !== "POST") ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" });
+      else if (!ctx.host.security.isTerminalAuthorized(req)) ctx.host.http.writeJson(res, 401, { error: "unauthorized" });
+      else ctx.host.http.writeJson(res, 409, { error: "commodore_runtime_unsupported" });
+      return true;
+    } },
     { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, AI Gateway routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ runtime: roleRuntimeSchema.optional(), model: z.string().trim().min(1).max(128).nullable().optional(), effort: z.string().trim().min(1).max(32).nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, runtime, effort, speed, fast }) => {
       read(commodoreId);
       if (model === undefined) throw new CommodoreStoreError("invalid_request");

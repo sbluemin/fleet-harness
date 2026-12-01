@@ -1,4 +1,4 @@
-import type { RuntimeEvent, RuntimePort } from "@fleet-console/agent-runtime/canonical";
+import type { RuntimePort } from "@fleet-console/agent-runtime/canonical";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -15,58 +15,20 @@ function sdk(startTurn: (turn: ClaudeGatewayTurn) => Promise<unknown>) { return 
 function run(messages: readonly ClaudeGatewayMessage[]) { return { close() {}, getContextUsage: async () => null, async *[Symbol.asyncIterator]() { yield* messages; } }; }
 const options = { model: "sonnet", systemPrompt: "test", continuation: "conversation" as const, settlement: "result" as const };
 
-it("runs the resident Commodore with scoped Canonical turns and does not infer compact completion", async () => {
+it("rejects a Commodore ACP selection even when a runtime and binder are injected", async () => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "resident-runtime-"));
   roots.push(cwd);
-  const events: AgentEvent[] = [];
-  const turns: string[] = [];
-  const sendCompact = vi.fn(async () => {});
-  const finish = vi.fn();
-  const open = vi.fn<RuntimePort["open"]>(async (request) => {
-    expect(request).toMatchObject({ origin: { mode: "new" }, model: { runtime: "antigravity", id: "agy/opaque" }, instructions: { mode: "append", text: "test" } });
-    const lease = await request.mcp!.bind({ runtime: "antigravity", origin: request.origin, signal: new AbortController().signal });
-    const pending: RuntimeEvent[] = [];
-    let sequence = 0;
-    let wake!: () => void;
-    let closed = false;
-    return {
-      id: { runtime: "antigravity", id: "private-session" }, capabilities: {},
-      events: (async function* () {
-        while (!closed || pending.length) {
-          if (pending.length) yield pending.shift()!;
-          else await new Promise<void>((resolve) => { wake = resolve; });
-        }
-      })(),
-      async send(turn) {
-        pending.push({ kind: "input-started", sequence: ++sequence, turnId: turn.id, inputId: turn.id });
-        pending.push({ kind: "context", sequence: ++sequence, usage: { usedTokens: 520_000, windowTokens: 1_000_000 } });
-        pending.push({ kind: "turn-ended", sequence: ++sequence, turnId: turn.id, result: { status: "success" } });
-        wake?.();
-        turns.push(String(turn.content));
-      },
-      requestCompaction: sendCompact, interrupt: async () => {}, respondToPermission: async () => {},
-      async close() { if (!closed) { closed = true; await lease.release(); wake?.(); } },
-    };
-  });
-  const release = vi.fn();
+  const open = vi.fn<RuntimePort["open"]>();
+  const bindResidentRuntimeMcp = vi.fn();
   const host = createConsoleResidentAgentHost({
-    baseUrl: () => null, resolveExecutablePath: async () => { throw new Error("Claude must not start"); },
-    antigravityRuntime: { id: "antigravity", capabilities: {}, open },
-    bindResidentRuntimeMcp: () => ({ bind: async () => ({ endpoints: [], cancelPending() {}, release }), beginTurn: () => ({ settle: finish, cancel() {} }) }),
+    baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => "/installed/claude",
+    antigravityRuntime: { id: "antigravity", capabilities: {}, open }, bindResidentRuntimeMcp,
   });
   try {
-    const agent = await host.createSession({ ...options, runtime: "antigravity", model: "agy/opaque", cwd, compactAt: 500_000, onEvent: (event) => events.push(event) });
+    await expect(host.createSession({ ...options, runtime: "antigravity", model: "agy/opaque", cwd })).rejects.toThrow("commodore_runtime_unsupported");
     expect(open).not.toHaveBeenCalled();
-    await agent.send("first");
-    expect(await agent.contextUsage?.()).toMatchObject({ total: 520_000, max: 1_000_000 });
-    await agent.send("second");
-    expect(turns).toEqual(["first", "second"]);
-    expect(finish).toHaveBeenCalledTimes(2);
-    expect(sendCompact).toHaveBeenCalledTimes(1);
-    expect(events.filter((event) => event.kind === "result")).toHaveLength(2);
-    expect(events.some((event) => event.kind === "compacted")).toBe(false);
+    expect(bindResidentRuntimeMcp).not.toHaveBeenCalled();
   } finally { await host.dispose(); }
-  expect(release).toHaveBeenCalledTimes(1);
 });
 
 describe("Console-owned plugin Agent", () => {

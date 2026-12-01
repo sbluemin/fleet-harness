@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { RuntimeId, RuntimePort, RuntimeSession } from "@fleet-console/agent-runtime/canonical";
-import { createCanonicalResident, runtimeInput, type ResidentRuntimeMcpBinding } from "./canonical-resident.js";
+import { runtimeInput, type ResidentRuntimeMcpBinding } from "./canonical-resident.js";
 import { contextBreakdownOf } from "./context-breakdown.js";
 import { SDK_CLAUDE_SKILL_OVERRIDES } from "@fleet-console/agent-runtime/fleet";
 import { CLAUDE_AUTO_COMPACT_RESERVE, claudeAutoCompactTarget, claudeAutoCompactWindowTokens, claudeGatewayModelPolicy, claudeModelAutoCompactWindows, compactThresholdTokens, findGatewayModel, GATEWAY_MODELS, type CompactCeiling } from "@fleet-console/ai-gateway";
@@ -109,26 +109,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
   async function create(options: InternalSessionOptions): Promise<InternalAgentSession> {
     validateOptions(options, policy);
     const baseUrl = deps.baseUrl();
-    if (options.runtime === "antigravity") {
-      const port = deps.antigravityRuntime;
-      if (!policy.workspace || port?.id !== "antigravity" || !deps.bindResidentRuntimeMcp) throw new Error("agent_runtime_unavailable");
-      const resources = await prepare(options);
-      if (disposed) { await resources.release(); throw new Error("agent_host_disposed"); }
-      try {
-        const mcp = deps.bindResidentRuntimeMcp(options);
-        const session = createCanonicalResident(port, {
-          model: { runtime: port.id, id: options.model },
-          ...(options.runtimeEffort ? { effort: options.runtimeEffort } : {}),
-          cwd: resources.cwd,
-          ...(options.workspace ? { additionalRoots: options.workspace.additionalDirectories } : {}),
-          ...(options.sessionName ? { title: options.sessionName } : {}),
-          instructions: { mode: "append", text: options.systemPrompt },
-          policy: { settings: "isolated", ambientMcp: "deny" },
-        }, options, mcp, async () => { sessions.delete(session); await resources.release(); });
-        sessions.add(session);
-        return session;
-      } catch (error) { await resources.release(); throw error; }
-    }
+    if (options.runtime === "antigravity") throw new Error("commodore_runtime_unsupported");
     if (!baseUrl) throw new Error("agent_gateway_unavailable");
     if (disposed) throw new Error("agent_host_disposed");
     const resources = await prepare(options);
