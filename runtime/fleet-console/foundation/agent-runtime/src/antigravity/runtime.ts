@@ -5,12 +5,11 @@ import {
   type RuntimeCommand, type RuntimeContextUsage, type RuntimeEvent, type RuntimeFailure, type RuntimeInput,
   type RuntimeMcpEndpoint, type RuntimeMcpLease, type RuntimeModel, type RuntimeModelSelection,
   type RuntimeOpenRequest, type RuntimePermissionDecision, type RuntimePort, type RuntimeSession,
-  type RuntimeToolCall, type RuntimeTurn, type RuntimeTurnResult,
+  type RuntimeTool, type RuntimeToolCall, type RuntimeTurn, type RuntimeTurnResult,
 } from "../canonical/index.js";
 import { assertInternalMcpTokensNotShared } from "../mcp/index.js";
+import { requireAgyIsolationSupport } from "./isolation-support.js";
 import { AgyAcpError, startAgyAcp, type AgyAcpLaunch, type AgyAcpProcess } from "./process.js";
-import { allowed, checkPolicy, createPolicyBridge, matchTool, type PolicyBridge } from "./policy.js";
-import { requireAgyPolicySupport } from "./policy-support.js";
 import { AcpWire, array, object, text, tokens, type Fields } from "./wire.js";
 
 const id = "antigravity" as const;
@@ -23,7 +22,6 @@ const capabilities: RuntimeCapabilities = Object.freeze({
   tasks: "unsupported", "stop-task": "unsupported",
 });
 const invalid = (message: string) => new RuntimeError("invalid-request", message);
-const policyFailure = () => new RuntimeError("policy-unavailable", "Antigravity ACP cannot enforce the requested policy.");
 const mcpFailure = () => new RuntimeError("mcp-unavailable", "Antigravity ACP could not establish or revoke the session's MCP authority.");
 const disconnected = () => new RuntimeError("disconnected", "Antigravity ACP connection ended.");
 const cancelled = () => new RuntimeError("cancelled", "Antigravity ACP startup was cancelled.");
@@ -35,23 +33,27 @@ const deadlineMs = 5_000;
 
 export interface AntigravityRuntimeOptions extends Omit<AgyAcpLaunch, "cwd"> {
   readonly processes: OwnedProcessPort;
+  /** Selected by trusted host composition, not by an open request. Applies only to ACP permission requests. */
+  readonly permissionPolicy?: { readonly denyDirectEdits: true };
   /** Host supplies its existing threshold for the applicable session, not a role tag. */
   readonly compactAtTokens?: (request: RuntimeOpenRequest) => number | null | undefined;
 }
 
 export function createAntigravityRuntime(options: AntigravityRuntimeOptions): RuntimePort {
+  const denyDirectEdits = options.permissionPolicy?.denyDirectEdits === true;
   return { id, capabilities, async open(request) {
     // Never send even a speculative restore: 1.5.20 can reconnect saved MCP endpoints during
-    // load/resume, before we can establish replacement credentials and reapply mandatory hooks.
+    // load/resume, before we can establish replacement credentials.
     checkRuntimeOpen(id, { ...capabilities, "image-input": "supported", "compact-request": "supported" }, request);
     if (!absolute(request.cwd) || request.additionalRoots?.some(root => !absolute(root))) throw invalid("ACP work roots must be absolute.");
     if (!request.model.id || request.effort === null) throw invalid("ACP requires an explicit model and cannot reset effort to an unknown default.");
-    checkPolicy(request.policy);
+    if (request.policy?.tools) {
+      throw new RuntimeError("policy-unavailable", "ACP permission requests cannot enforce mandatory tool restrictions.");
+    }
     if (request.signal?.aborted) throw cancelled();
-    requireAgyPolicySupport();
+    requireAgyIsolationSupport();
 
     let lease: RuntimeMcpLease | undefined;
-    let bridge: PolicyBridge | undefined;
     let child: AgyAcpProcess | undefined;
     let session: AcpSession | undefined;
     try {
@@ -62,12 +64,11 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): Ru
         if (!lease || !Array.isArray(lease.endpoints) || typeof lease.cancelPending !== "function" || typeof lease.release !== "function") throw mcpFailure();
       }
       const wireMcp = prepareMcp(lease?.endpoints ?? []);
-      bridge = await createPolicyBridge(options.consoleDataDir, [request.cwd, ...(request.additionalRoots ?? [])], request.policy, () => session?.activePolicy());
       if (request.signal?.aborted) throw cancelled();
       const compactAt = options.compactAtTokens?.(request);
       if (compactAt != null && (!Number.isSafeInteger(compactAt) || compactAt <= 0)) throw invalid("Invalid ACP compaction threshold.");
       child = startAgyAcp(options.processes, { ...options, env: childEnv(options.env), cwd: request.cwd });
-      session = new AcpSession(request, child, bridge, lease, wireMcp, compactAt);
+      session = new AcpSession(request, child, lease, wireMcp, compactAt, denyDirectEdits);
       const abort = () => { void session?.dispose(cancelled()).catch(() => {}); };
       request.signal?.addEventListener("abort", abort, { once: true });
       try {
@@ -78,7 +79,7 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): Ru
       } finally { request.signal?.removeEventListener("abort", abort); }
     } catch (error) {
       if (session) await session.dispose(failure(error)).catch(() => {});
-      else await Promise.allSettled([Promise.resolve().then(() => bridge?.close()), Promise.resolve().then(() => lease?.release()), child?.close()]);
+      else await Promise.allSettled([Promise.resolve().then(() => lease?.release()), child?.close()]);
       if (request.signal?.aborted) throw cancelled();
       if (error instanceof RuntimeError) throw error;
       if (error instanceof AgyAcpError) throw new RuntimeError(error.code === "unsafe-config-directory" ? "policy-unavailable" : "failed", error.message);
@@ -148,7 +149,6 @@ interface TurnState {
   readonly id: string;
   readonly startedAt: number;
   readonly inputIds: Set<string>;
-  readonly controller: AbortController;
   readonly done: Promise<void>;
   readonly finished: () => void;
   readonly permissions: Map<string, { wireId: RpcId; deny?: string; allow?: string }>;
@@ -190,8 +190,8 @@ class AcpSession implements RuntimeSession {
   private readonly inputIds = new Set<string>();
 
   constructor(private readonly request: RuntimeOpenRequest, private readonly child: AgyAcpProcess,
-    private readonly bridge: PolicyBridge, private readonly lease: RuntimeMcpLease | undefined,
-    private readonly mcp: ReturnType<typeof prepareMcp>, private readonly compactAt: number | null | undefined) {
+    private readonly lease: RuntimeMcpLease | undefined, private readonly mcp: ReturnType<typeof prepareMcp>,
+    private readonly compactAt: number | null | undefined, private readonly denyDirectEdits: boolean) {
     this.wire = new AcpWire(child, (method, params, rpcId) => this.message(method, params, rpcId), err => {
       void this.dispose(err).catch(() => {});
     });
@@ -201,16 +201,19 @@ class AcpSession implements RuntimeSession {
     const init = await this.wire.call("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "fleet-console", version: "1" } });
     const caps = object(init.agentCapabilities);
     const meta = object(object(caps._meta).antigravity);
-    if (init.protocolVersion !== 1 || typeof object(caps.sessionCapabilities).additionalDirectories !== "object"
-      || object(caps.sessionCapabilities).additionalDirectories === null) throw policyFailure();
+    if (init.protocolVersion !== 1) throw new RuntimeError("unsupported", "ACP did not confirm protocol version 1.");
+    const extra = this.request.additionalRoots ?? [];
+    const directories = object(caps.sessionCapabilities).additionalDirectories;
+    if (extra.length && (!directories || typeof directories !== "object" || Array.isArray(directories))) {
+      throw new RuntimeError("unsupported", "ACP did not confirm additional work directories.");
+    }
     if (this.request.instructions && object(meta.systemPrompt).append !== true) throw new RuntimeError("unsupported", "ACP did not confirm append instructions.");
     this.supports["image-input"] = object(caps.promptCapabilities).image === true ? "supported" : "unsupported";
     const compactRequired = this.request.requires?.includes("compact-request");
     const requires = this.request.requires?.filter(cap => cap !== "compact-request");
     if (requires) requireRuntimeCapabilities(this.supports, ...requires);
-    this.bridge.check();
     const opened = await this.wire.call("session/new", {
-      cwd: this.request.cwd, additionalDirectories: [this.bridge.root, ...(this.request.additionalRoots ?? [])], mcpServers: this.mcp.servers,
+      cwd: this.request.cwd, ...(extra.length ? { additionalDirectories: extra } : {}), mcpServers: this.mcp.servers,
       ...(this.request.instructions && { _meta: { antigravity: { systemPrompt: { append: this.request.instructions.text } } } }),
     });
     const coordinate = text(opened.sessionId);
@@ -222,7 +225,6 @@ class AcpSession implements RuntimeSession {
         ? [{ model: { runtime: id, id: row.modelId }, label: this.redact(row.name) }] : [];
     });
     this.readConfig(opened.configOptions);
-    this.emit({ kind: "cwd", cwd: this.request.cwd });
     if (this.request.title) this.emit({ kind: "title", title: this.redact(this.request.title) });
     this.opening = false;
     for (const update of this.updates.splice(0)) if (update.sessionId === coordinate) this.update(update.update);
@@ -235,15 +237,8 @@ class AcpSession implements RuntimeSession {
       this.ensureOpen();
       requireRuntimeCapabilities(this.supports, "compact-request");
     }
-    this.bridge.check();
     this.ensureOpen();
     this.maybeCompact();
-  }
-
-  activePolicy() {
-    const turn = this.turn;
-    return !this.closing && turn && !turn.settling && !turn.interrupting && !turn.controller.signal.aborted
-      ? { sessionId: this.coordinate, servers: this.mcp.names, signal: turn.controller.signal } : undefined;
   }
 
   get events(): AsyncIterable<RuntimeEvent> { return this.readEvents(); }
@@ -270,13 +265,10 @@ class AcpSession implements RuntimeSession {
     checkRuntimeTurn(this.supports, turn);
     if (turn.signal?.aborted) throw cancelled();
     const prompt = this.prompt(turn);
-    await this.checkBridge();
-    this.ensureIdle(); // checkBridge may yield while another send/configuration enters.
-    if (turn.signal?.aborted) throw cancelled();
     this.reserve(turn.id);
     let finished!: () => void;
     const state: TurnState = {
-      id: turn.id, startedAt: Date.now(), inputIds: new Set([turn.id]), controller: new AbortController(),
+      id: turn.id, startedAt: Date.now(), inputIds: new Set([turn.id]),
       done: new Promise<void>(resolve => { finished = resolve; }), finished: () => finished(),
       current: { id: turn.id, started: false, output: false }, permissions: new Map(), calls: new Map(), answer: "", tails: { text: "", thinking: "" },
     };
@@ -294,8 +286,6 @@ class AcpSession implements RuntimeSession {
       throw invalid("ACP can steer only before the active request has emitted turn output or permissions.");
     }
     const prompt = this.prompt(input);
-    await this.checkBridge();
-    if (this.turn !== turn || turn.incoming || turn.current.output || turn.permissions.size || turn.interrupting || turn.settling) throw invalid("ACP steering window ended.");
     this.reserve(input.id);
     turn.inputIds.add(input.id);
     const next: InputWire = { id: input.id, started: false, output: false };
@@ -342,7 +332,6 @@ class AcpSession implements RuntimeSession {
     // Install the operation before notifying the provider. The turn can't finish on a late
     // normal reply when its cancellation and MCP call/grant cleanup are still in progress.
     turn.interrupting = Promise.resolve().then(async () => {
-      turn.controller.abort();
       this.clearPermissions(turn);
       const pending = [...this.wirePrompts(turn)];
       this.wire.notify("session/cancel", { sessionId: this.coordinate });
@@ -372,9 +361,7 @@ class AcpSession implements RuntimeSession {
   async respondToPermission(requestId: string, decision: RuntimePermissionDecision): Promise<void> {
     const turn = this.turn;
     const pending = turn?.permissions.get(requestId);
-    if (!turn || !pending || turn.interrupting || this.closing) throw invalid("ACP permission request is no longer pending.");
-    if (decision.decision === "allow-once") await this.checkBridge();
-    if (this.turn !== turn || turn.permissions.get(requestId) !== pending || turn.interrupting || this.closing) throw invalid("ACP permission request is no longer pending.");
+    if (!turn || !pending || turn.interrupting || turn.settling || this.closing) throw invalid("ACP permission request is no longer pending.");
     turn.permissions.delete(requestId);
     const option = decision.decision === "allow-once" ? pending.allow : pending.deny;
     this.permissionReply(pending.wireId, option);
@@ -425,8 +412,6 @@ class AcpSession implements RuntimeSession {
   async requestCompaction(): Promise<void> {
     this.ensureIdle();
     requireRuntimeCapabilities(this.supports, "compact-request");
-    await this.checkBridge();
-    this.ensureIdle();
     this.startCompaction();
   }
 
@@ -436,13 +421,12 @@ class AcpSession implements RuntimeSession {
     return this.closing ??= Promise.resolve().then(async () => {
       this.onCommands?.();
       const turn = this.turn;
-      turn?.controller.abort();
       if (turn) this.clearPermissions(turn);
       this.wire.end();
-      const results = await Promise.allSettled([
-        this.child.close(), Promise.resolve().then(() => this.bridge.close()), Promise.resolve().then(() => this.lease?.release()),
+      const [processClose, leaseRelease] = await Promise.allSettled([
+        this.child.close(), Promise.resolve().then(() => this.lease?.release()),
       ]);
-      const cleanup = results[2].status === "rejected" ? mcpFailure() : results.some(result => result.status === "rejected") ? disconnected() : undefined;
+      const cleanup = leaseRelease.status === "rejected" ? mcpFailure() : processClose.status === "rejected" ? disconnected() : undefined;
       const endReason = reason ?? (cleanup && failure(cleanup));
       if (turn && this.turn === turn) this.finish(turn, reason && !turn.interrupting
         ? { status: "failed", failure: reason } : { status: "cancelled" });
@@ -460,10 +444,6 @@ class AcpSession implements RuntimeSession {
   private ensureIdle(): void {
     this.ensureOpen();
     if (this.turn || this.compacting || this.configuring) throw invalid("ACP session is busy.");
-  }
-  private async checkBridge(): Promise<void> {
-    try { this.bridge.check(); }
-    catch { const error = policyFailure(); await this.dispose(error).catch(() => {}); throw error; }
   }
   private prompt(input: RuntimeInput): Fields[] {
     const blocks = typeof input.content === "string" ? [{ kind: "text" as const, text: input.content }] : input.content;
@@ -484,7 +464,6 @@ class AcpSession implements RuntimeSession {
   private settle(turn: TurnState, result: RuntimeTurnResult): void {
     if (turn.settling) return;
     turn.settling = true;
-    turn.controller.abort();
     this.clearPermissions(turn);
     if (!this.lease) { this.finish(turn, result); return; }
     // A final provider reply doesn't itself revoke turn-scoped authority on the host.
@@ -498,7 +477,6 @@ class AcpSession implements RuntimeSession {
     if (this.turn !== turn) return;
     clearTimeout(turn.steerTimer);
     this.turn = undefined;
-    turn.controller.abort();
     turn.clearAbort?.();
     this.clearPermissions(turn);
     for (const inputId of turn.inputIds) this.emit({ kind: "input-cancelled", turnId: turn.id, inputId });
@@ -540,17 +518,19 @@ class AcpSession implements RuntimeSession {
   }
   private permission(params: Fields, rpcId: RpcId): void {
     const options = array(params.options).map(object);
-    const deny = text(options.find(item => item.kind === "reject_once")?.optionId);
-    const allow = text(options.find(item => item.kind === "allow_once")?.optionId);
+    const deny = onceOption(options, "reject_once");
+    const allow = onceOption(options, "allow_once");
     const turn = this.turn;
     const row = object(params.toolCall);
     const tool = matchTool(text(row.name), this.mcp.names);
     const toolCallId = text(row.toolCallId);
     if (this.closing || !turn || turn.interrupting || turn.settling || turn.incoming || params.sessionId !== this.coordinate || !tool || !toolCallId
-      || this.redact(toolCallId) !== toolCallId || this.redact(tool.name) !== tool.name
-      || !allowed(tool, this.request.policy) || row.parentToolCallId !== undefined || !allow || !deny || allow === deny) {
+      || this.redact(toolCallId) !== toolCallId || this.redact(tool.name) !== tool.name || !allow || !deny
+      || (this.denyDirectEdits && tool.source === "builtin" && (tool.name === "write_file" || row.kind === "edit"))) {
       this.permissionReply(rpcId, deny); return;
     }
+    // This mediates permission requests, not tool execution. Never infer a shell approval
+    // from the role's edit policy or from the provider's reported tool kind.
     this.started(turn, turn.current);
     turn.current.output = true;
     const requestId = String(++this.nextPermission);
@@ -624,8 +604,6 @@ class AcpSession implements RuntimeSession {
       || (this.context?.usedTokens ?? -1) < this.compactAt || this.supports["compact-request"] !== "supported") return;
     // Set before writing; do not loop while high after an unconfirmed compaction.
     this.thresholdReached = true;
-    try { this.bridge.check(); }
-    catch { void this.dispose(policyFailure()).catch(() => {}); return; }
     this.startCompaction();
   }
   private startCompaction(): void {
@@ -663,6 +641,25 @@ class AcpSession implements RuntimeSession {
     if (Array.isArray(value)) return value.map(item => this.safe(item));
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [this.redact(key), this.safe(item)]));
     return value;
+  }
+}
+
+function onceOption(options: Fields[], kind: "allow_once" | "reject_once"): string | undefined {
+  const matching = options.filter(option => option.kind === kind);
+  const optionId = matching.length === 1 && text(matching[0].optionId);
+  // Never select an ID also advertised as a standing approval or competing choice.
+  return optionId && options.filter(option => option.optionId === optionId).length === 1 ? optionId : undefined;
+}
+
+// Only names observed on this wire are eligible for interactive approval. Unknown requests
+// are denied, not turned into a new builtin policy or a proof that the provider cannot run them.
+const knownBuiltins = new Set(["read_file", "write_file", "run_command"]);
+function matchTool(name: string | undefined, servers: readonly string[]): RuntimeTool | undefined {
+  if (!name) return;
+  if (knownBuiltins.has(name)) return { source: "builtin", name };
+  for (const server of servers) {
+    const prefix = `mcp_${server}_`;
+    if (name.startsWith(prefix) && name.length > prefix.length) return { source: "mcp", server, name: name.slice(prefix.length) };
   }
 }
 

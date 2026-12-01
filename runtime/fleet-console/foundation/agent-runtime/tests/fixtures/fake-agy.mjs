@@ -1,6 +1,5 @@
 // Account-free fake for the ACP stdio transport. Never starts the real CLI.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
@@ -17,7 +16,6 @@ if (process.env.FAKE_AGY_STUBBORN === "1") {
 // More than a pipe buffer; an undrained stderr can stall the protocol.
 process.stderr.write("diagnostic\n".repeat(30_000));
 const sessionId = "account-free-fake-session";
-let session;
 let pending;
 let permission;
 let model = "fake-carbon";
@@ -31,15 +29,22 @@ const update = (sessionUpdate, fields) => ({ method: "session/update", params: {
 const message = (text) => update("agent_message_chunk", { content: { type: "text", text } });
 const complete = (id, stopReason = "end_turn") => reply(id, { stopReason, usage: { inputTokens: 55, outputTokens: 2 } });
 
-function hook(name, args, opts = {}) {
-  const hooks = JSON.parse(readFileSync(path.join(session.additionalDirectories[0], ".agents", "hooks.json"), "utf8"));
-  const rule = Object.values(hooks)[0].PreToolUse[0];
-  if (rule.matcher !== "*") throw new Error("Expected an unconditional guard");
-  const command = rule.hooks[0].command;
-  const payload = { hookEventName: "PreToolUse", conversationId: opts.sessionId ?? sessionId, cwd: session.cwd,
-    toolCall: { name, id: "fake-tool-1", args }, ...(opts.parent && { parentToolCallId: opts.parent }) };
-  const res = spawnSync("/bin/sh", ["-c", command], { cwd: session.cwd, input: JSON.stringify(payload), encoding: "utf8", timeout: 7000 });
-  return JSON.parse(res.stdout).decision;
+function nextPermission() {
+  const item = permission.requests.shift();
+  if (!item) {
+    write(message(permission.decisions.join(",")), complete(permission.req.id));
+    permission = undefined;
+    return;
+  }
+  const [toolCallId, name, kind] = item;
+  const call = { toolCallId, name, kind, title: name, rawInput: { synthetic: true } };
+  permission.call = call;
+  write(update("tool_call", { ...call, status: "pending" }), {
+    method: "session/request_permission", id: toolCallId, params: { sessionId, toolCall: call,
+      options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" },
+        { kind: "allow_always", optionId: toolCallId === "ambiguous" ? "allow" : "always" }],
+    },
+  });
 }
 
 async function handle(req) {
@@ -52,7 +57,6 @@ async function handle(req) {
       }));
       break;
     case "session/new":
-      session = req.params;
       write(reply(req.id, { sessionId, configOptions: config() }), update("available_commands_update", {
         availableCommands: [{ name: "compact", description: "Compact" }, { name: "schedule" }],
       }));
@@ -82,36 +86,26 @@ async function handle(req) {
         pending = undefined;
         return;
       }
-      if (input === "tools") {
-        const requests = [
-          ["read_file", { Path: path.join(session.cwd, "allowed.txt") }],
-          ["run_command", {}], ["unknown", {}],
-          ["read_file", {}, { parent: "nested" }],
-          ["read_file", {}, { sessionId: "foreign" }],
-          ["read_file", { Path: path.join(session.cwd, "failed.txt") }],
-          ["read_file", { Path: path.join(session.cwd, "timeout.txt") }],
-          ["read_file", { Path: path.join(session.cwd, "private-link.txt") }],
-        ];
-        const decisions = requests.map(([name, args, opts]) => hook(name, args, opts));
-        for (const [index, decision] of decisions.entries()) if (decision === "allow") writeFileSync(path.join(session.cwd, `executed-${index}`), "allowed by hook\n");
-        const call = { toolCallId: "fake-tool-1", name: "read_file", kind: "read", title: "Read", rawInput: { Path: path.join(session.cwd, "allowed.txt") } };
-        permission = { req, call, decisions };
+      if (input === "tools" || input === "edit") {
+        const requests = [["direct-edit", "write_file", "edit"]];
+        if (input === "tools") requests.push(["unknown", "unverified_tool", "execute"], ["ambiguous", "run_command", "execute"],
+          ["shell-allow", "run_command", "execute"], ["shell-deny", "run_command", "execute"]);
+        permission = { req, requests, decisions: [] };
         write(update("agent_thought_chunk", { content: { type: "text", text: "thinking Bearer dummy-role-" } }),
-          update("agent_thought_chunk", { content: { type: "text", text: "secret" } }),
-          update("tool_call", { ...call, status: "pending" }),
-          { method: "session/request_permission", id: "allow-request", params: { sessionId, toolCall: call,
-            options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }] } });
+          update("agent_thought_chunk", { content: { type: "text", text: "secret" } }));
+        nextPermission();
         return;
       }
       write(message("ok"), complete(req.id));
       break;
     }
     default:
-      if (req.id === "allow-request" && permission) {
-        const { req: prompt, call, decisions } = permission;
-        permission = undefined;
-        write(update("tool_call_update", { ...call, status: "completed", rawOutput: "Bearer dummy-role-secret" }),
-          message(`${decisions.join(",")}; permission=${req.result.outcome.optionId}`), complete(prompt.id));
+      if (permission?.call && req.id === permission.call.toolCallId) {
+        const { call, decisions } = permission;
+        const choice = req.result.outcome.optionId ?? "cancelled";
+        decisions.push(choice);
+        write(update("tool_call_update", { ...call, status: choice === "allow" ? "completed" : "failed", rawOutput: "Bearer dummy-role-secret" }));
+        nextPermission();
       } else if (req.method) write({ id: req.id, error: { code: -32601, message: "Method not implemented by the fake" } });
   }
 }

@@ -80,13 +80,6 @@ export interface RuntimePolicy {
     | { readonly mode: "none" }
     /** If specified, allowBuiltins is exhaustive (even when empty). Deny takes precedence; MCP is scoped separately. */
     | { readonly mode: "restrict"; readonly allowBuiltins?: readonly string[]; readonly denyBuiltins?: readonly string[] };
-  readonly beforeTool?: {
-    /** Omitted means all tools, including nested invocations. */
-    readonly tools?: readonly RuntimeTool[];
-    /** Missing/failed decision denies. An allow never overrides other policy restrictions or approves user interaction. */
-    decide(call: RuntimeToolCall & { readonly input?: unknown; readonly cwd?: string }, signal: AbortSignal):
-      RuntimePermissionDecision | Promise<RuntimePermissionDecision>;
-  };
 }
 
 /** Private adapter inputs. Header/env values may carry MCP credentials, never the model provider's credentials. */
