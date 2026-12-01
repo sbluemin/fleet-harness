@@ -1,5 +1,5 @@
 import { createObjectiveRuntimeMcpCredentials, type BindObjectiveRuntimeMcp } from "./objective-runtime-mcp.js";
-import type { RuntimePort, RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
+import { RuntimeError, type RuntimePort, type RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
 import { runtimeModelIdSchema, type RuntimeId } from "../../shared/role-model.js";
 import { readObjectiveLaunchSource } from "../../../objectives/shared/records/launch-source.js";
 import crypto from "node:crypto";
@@ -63,9 +63,19 @@ export interface AgentExecutionActions {
   readonly transcript?: (objectiveId: string, cursor: string | undefined, limit: number, signal?: AbortSignal, options?: { readonly tail?: boolean }) => Promise<{ readonly source: "chat" | "terminal"; readonly entries: readonly Record<string, unknown>[]; readonly nextCursor: string | null; readonly truncated: boolean } | { readonly error: string }>;
 }
 
+export type ComposeObjectiveRuntime = (input: {
+  readonly scope: { readonly objectiveId: string; readonly commodoreId: string; readonly cwd: string; readonly role: "commander" | "member" };
+  readonly runtime: RuntimePort;
+  readonly baseMcp: ReturnType<BindObjectiveRuntimeMcp>;
+  readonly isCurrent: () => boolean;
+}) => { readonly port: RuntimePort; readonly mcp: ReturnType<BindObjectiveRuntimeMcp> };
+
 interface AgentRouteDeps {
+  readonly composeObjectiveRuntime?: ComposeObjectiveRuntime;
   /** Inject only when the installed runtime can enforce these role policies without hooks. */
   readonly antigravityRuntime?: RuntimePort;
+  /** Called only by a person-initiated, write-admitted model confirmation. */
+  readonly discoverAntigravityModels?: (signal: AbortSignal) => Promise<void>;
   /** Required for ACP: credentials alone do not establish turn-scoped handler cancellation. */
   readonly bindObjectiveRuntimeMcp?: BindObjectiveRuntimeMcp;
   readonly organize?: AgentOrganizeActions;
@@ -133,6 +143,7 @@ export async function registerAgentRoutes(
   registerRouter(ctx, "agent", api.handle, [
     { method: "GET", path: "/state", summary: "Read Agent session state.", category: "Console Execution", gate: "loopback", transport: "http" },
     { method: "GET", path: "/runtime-models", summary: "Read runtime models for role selection without opening a session.", category: "Console Execution", gate: "loopback", transport: "http" },
+    { method: "POST", path: "/runtime-models/discover", summary: "Confirm Antigravity Objective models from an explicitly requested, isolated ACP session.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/cli-status", summary: "Read whether Agent chat can answer: the Claude Code CLI is missing, signed out, or ready. Read-only.", category: "Console Execution", gate: "loopback", transport: "http" },
     { method: "GET", path: "/events", summary: "Stream Agent session events.", category: "Console Execution", gate: "loopback", transport: "sse" },
     { method: "GET", path: "/sessions", summary: "List Agent sessions.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -836,7 +847,46 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     if (path === "/runtime-models") {
       if (req.method !== "GET") return methodNotAllowed(res);
+      res.setHeader("Cache-Control", "no-store");
       ctx.host.http.writeJson(res, 200, { models: [...(await objectiveRuntimeModels()).values()] });
+      return true;
+    }
+    if (path === "/runtime-models/discover") {
+      if (req.method !== "POST") return methodNotAllowed(res);
+      const { security, http } = ctx.host;
+      const origin = security.expectedOrigin(req);
+      if (!security.validateHost(req) || !security.isTerminalAuthorized(req) || !security.isWriteAdmitted(req)
+        || !origin || req.headers.origin !== origin) return unauthorized(res);
+      res.setHeader("Cache-Control", "no-store");
+      if (!/^application\/json\s*(?:;|$)/i.test(req.headers["content-type"] ?? "")) {
+        http.writeJson(res, 415, { error: "invalid_request" });
+        return true;
+      }
+      const body = await http.readJsonBody<unknown>(req);
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
+        http.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      if (res.destroyed) return true;
+      const requestLifetime = ctx.host.requestLifetime?.(req);
+      if (!requestLifetime?.touch()) return unauthorized(res);
+      const discover = deps.discoverAntigravityModels;
+      if (!discover || !objectiveRuntime()) {
+        http.writeJson(res, 409, { error: "chat_runtime_unavailable" });
+        return true;
+      }
+      const opening = new AbortController();
+      const disconnected = () => opening.abort();
+      res.once("close", disconnected);
+      try {
+        await discover(opening.signal);
+        if (!res.destroyed && requestLifetime.isLive()) http.writeJson(res, 200, { models: [...(await objectiveRuntimeModels()).values()] });
+      } catch (error) {
+        if (!res.destroyed && requestLifetime.isLive()) {
+          const unavailable = error instanceof RuntimeError && (error.code === "policy-unavailable" || error.code === "unsupported");
+          http.writeJson(res, unavailable ? 409 : 502, { error: unavailable ? "chat_runtime_unavailable" : "chat_runtime_discovery_failed" });
+        }
+      } finally { res.off("close", disconnected); }
       return true;
     }
     if (path === "/cli-status") {
@@ -1796,17 +1846,27 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
       }
       return true;
     };
+    const acpBinding = acp ? deps.bindObjectiveRuntimeMcp!({ objectiveId: node.id, label: mcpTokenLabel, cwd, credentials: acpMcp }) : undefined;
+    const acpParts = acp && acpBinding ? (deps.composeObjectiveRuntime?.({
+      scope: { objectiveId: node.id, commodoreId: node.commodoreId, cwd, role: node.parentObjectiveId ? "member" : "commander" },
+      runtime: acp,
+      baseMcp: acpBinding,
+      isCurrent: () => {
+        const live = ctx.host.objectiveRecords.get(node.id);
+        return !!live && live.commodoreId === node.commodoreId && live.parentObjectiveId === node.parentObjectiveId
+          && readAgentSession(live)?.runtime === "antigravity" && isObjectiveRole(live);
+      },
+    }) ?? { port: acp, mcp: acpBinding }) : undefined;
     return {
       ok: true,
       seed: {
-        ...(acp ? { runtime: {
-          port: acp,
+        ...(acpParts ? { runtime: {
+          ...acpParts,
           savedSession: stored.runtimeSession,
           newOnly: true as const,
           effort: stored.effort,
           // Personal settings stay isolated. Workspace discovery is selected only by the host factory.
           policy: { settings: "isolated" as const },
-          mcp: deps.bindObjectiveRuntimeMcp!({ objectiveId: node.id, label: mcpTokenLabel, cwd, credentials: acpMcp }),
           saveSession: saveRuntimeSession,
         } } : {}),
         ...(additionalDirectories === undefined ? {} : { additionalDirectories }),

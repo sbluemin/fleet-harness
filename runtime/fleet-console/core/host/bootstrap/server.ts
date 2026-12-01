@@ -45,6 +45,7 @@ import { createMcpHttpTransport } from "../transport/mcp-http.js";
 import { createConsoleRuntimeContext } from "../transport/runtime-context.js";
 import type { RequestLifetime } from "../../../features/execution/host/context.js";
 import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.js";
+import { createObjectiveAntigravityHost } from "./objective-antigravity.js";
 
 import { createAiGatewaySettingsStore, resolveAiGatewaySelection } from "@fleet-console/ai-gateway";
 import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
@@ -3031,6 +3032,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       await rehydrateDurableState();
       // launch 프롬프트 파일은 이 lock 도메인의 자리에 둔다. 지난 프로세스가 남긴 것의 회수는 lock을 쓴 뒤에만 한다.
       const launchPromptDirectories = createLaunchPromptNamespace({ lockFile: lockPaths.lockFile });
+      const objectiveAntigravity = createObjectiveAntigravityHost({
+        consoleDataDir: durablePaths.dir,
+        env: process.env,
+        processes: { spawnOwned(request) {
+          const child = ownedProcesses.spawn({ ...request, env: request.env ?? {}, stdin: request.stdin ?? "pipe", owner: "agent:antigravity" });
+          return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => ownedProcesses.killGroup(child, signal) });
+        } },
+      });
+      if (objectiveAntigravity) executionCleanupCallbacks.add(objectiveAntigravity.close);
       const execution = await startConsoleExecution(createConsoleRuntimeContext({
         consoleControl,
         isCommanderSession: (sessionId) => {
@@ -3050,6 +3060,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
         commodoreAutoMemoryEnabled: (commodoreId) => commodore?.commanderAutoMemoryEnabled(commodoreId) ?? true,
         globalPlugins: () => commodore?.globalPlugins() ?? [],
+      }, objectiveAntigravity && {
+        ...objectiveAntigravity,
+        compose(input) {
+          if (!commodore) throw new Error("commodore_unavailable");
+          return commodore.composeObjectiveAntigravity(input);
+        },
       });
       readSidebarSteps = () => new Map(execution.listSessions().map((session) => [session.sessionId, session.step ?? null]));
       readSidebarOwnWorking = () => new Set(execution.listSessions().filter((session) => !session.attentionPending && (session.modelActivity === "working" || session.backgroundPending)).map((session) => session.sessionId));

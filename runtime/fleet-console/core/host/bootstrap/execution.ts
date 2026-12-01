@@ -11,7 +11,7 @@ import { registerWsHandler } from "../../../features/execution/host/context.js";
 import { AI_GATEWAY_ROUTE_SEGMENT } from "../../../features/ai-gateway/host/routes.js";
 import { createModelRosterHost, registerModelRosterRoutes } from "../../../features/ai-gateway/host/model-roster.js";
 import { registerExperimentRoutes } from "../../../features/execution/host/agent/experiments-routes.js";
-import { registerAgentRoutes } from "../../../features/execution/host/agent/routes.js";
+import { registerAgentRoutes, type ComposeObjectiveRuntime } from "../../../features/execution/host/agent/routes.js";
 import { registerStandaloneCliRoutes } from "../../../features/execution/host/standalone-cli/routes.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "../../../features/execution/host/agent/agent-cli-paths.js";
 import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
@@ -39,6 +39,8 @@ export async function startConsoleExecution(
     readonly runtime: RuntimePort;
     /** Only a previously confirmed Objective catalog; the routing judge must never start ACP discovery. */
     readonly readModels: () => readonly RuntimeModel[] | undefined;
+    readonly discoverModels: (signal: AbortSignal) => Promise<void>;
+    readonly compose?: ComposeObjectiveRuntime;
   },
 ) {
   const acp = objectiveAntigravity?.runtime.id === "antigravity" ? objectiveAntigravity : undefined;
@@ -122,7 +124,11 @@ export async function startConsoleExecution(
   const agent = await registerAgentRoutes(ctx, runtime, {
     organize,
     agentOptionsService: ctx.agentOptions,
-    ...(acp ? { antigravityRuntime: acp.runtime, bindObjectiveRuntimeMcp: createObjectiveRuntimeMcpBinder() } : {}),
+    ...(acp ? {
+      antigravityRuntime: acp.runtime, discoverAntigravityModels: acp.discoverModels,
+      bindObjectiveRuntimeMcp: createObjectiveRuntimeMcpBinder(),
+      ...(acp.compose ? { composeObjectiveRuntime: acp.compose } : {}),
+    } : {}),
     commodoreSystemPrompts,
     ...(commodorePluginDirs ? { commodorePluginDirs } : {}),
     ...(commodorePluginEnv ? { commodorePluginEnv } : {}),
