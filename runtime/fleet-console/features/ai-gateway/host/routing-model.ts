@@ -66,7 +66,7 @@ function readAssignment(value: unknown): RoutingAssignment | undefined {
     || Object.keys(value).some(key => key !== "model" && key !== "effort")) return undefined;
   const { model, effort } = value as { model?: unknown; effort?: unknown };
   if (typeof model !== "string" || !model.trim() || model.length > 512) return undefined;
-  if (effort !== undefined && (typeof effort !== "string" || effort.length > 32)) return undefined;
+  if (effort !== undefined && (typeof effort !== "string" || effort.length > 128)) return undefined;
   return { model, ...(typeof effort === "string" && effort ? { effort } : {}) };
 }
 

@@ -254,7 +254,7 @@ function canonicalizeStoredModels(entries: readonly LegacyStoredModel[], rosterS
   const folded = mergeStoredModels(entries.flatMap((entry) => {
     if (fromAntigravityModelId(entry.id) !== undefined) {
       const efforts = Array.isArray(entry.efforts)
-        ? [...new Set(entry.efforts.filter((level) => typeof level === "string" && level.length > 0 && level.length <= 32))]
+        ? [...new Set(entry.efforts.filter((level) => typeof level === "string" && level.length > 0 && level.length <= 128))]
         : [];
       return [{ id: entry.id, ...(efforts.length ? { efforts } : {}) }];
     }
@@ -607,6 +607,16 @@ export function catalogModelIntelligence(
     return typeof score === "number" ? [[level, score] as const] : [];
   }));
   return Object.keys(kept).length > 0 ? kept : null;
+}
+
+/** Scores describe exact underlying model IDs and published effort rungs, not the ACP transport. */
+export function catalogAntigravityModelIntelligence(
+  rawId: string,
+  levels: readonly string[],
+): Readonly<Partial<Record<string, number>>> | null {
+  const exact = GATEWAY_MODELS.find(model => (model.provider === "gemini" || model.provider === "claude")
+    && model.upstreamId === rawId);
+  return exact ? catalogModelIntelligence(exact.id, levels) : null;
 }
 
 function toCatalogModel(model: GatewayModel): AiGatewayCatalogModel {

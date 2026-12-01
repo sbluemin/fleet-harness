@@ -13,7 +13,7 @@ const installedBytes = "test-only installed Antigravity executable\n";
 
 const macArm = process.platform === "darwin" && process.arch === "arm64";
 const abortable = () => new AbortController().signal;
-const confirmed = [{ model: { runtime: "antigravity", id: "verified-test-model" }, label: "Verified test model" }];
+const confirmed = [{ model: { runtime: "antigravity", id: "verified-test-model" }, label: "Verified test model", efforts: [] }];
 
 function spawnFake(waitForNew?: Promise<void>, beforeNew?: () => void) {
   return vi.fn<OwnedProcessPort["spawnOwned"]>(() => {
@@ -30,7 +30,7 @@ function spawnFake(waitForNew?: Promise<void>, beforeNew?: () => void) {
         beforeNew?.();
         if (waitForNew) await waitForNew;
         result = { sessionId: "nonpersistent-session-id", _meta: { token: "dummy-secret-to-omit" }, configOptions: [
-          { id: "model", options: [{ value: "verified-test-model", name: "Verified test model" }] },
+          { id: "model", currentValue: "verified-test-model", options: [{ value: "verified-test-model", name: "Verified test model" }] },
         ] };
       } else if (req.method === "session/close") result = {};
       else throw new Error(`Unexpected method: ${req.method}`);

@@ -1,6 +1,6 @@
 import type { RuntimeModel } from "@fleet-console/agent-runtime/canonical";
 import { fromAntigravityModelId, toAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
-import type { AiGatewayCatalogModel, AiGatewaySettingsStore } from "@fleet-console/ai-gateway";
+import { catalogAntigravityModelIntelligence, type AiGatewayCatalogModel, type AiGatewaySettingsStore } from "@fleet-console/ai-gateway";
 
 export interface AntigravityCatalogueSource {
   readModels(): readonly RuntimeModel[] | undefined;
@@ -63,7 +63,7 @@ export function createAntigravityModels(
         id: toAntigravityModelId(row.model.id), name: row.label,
         contextWindow: null, fast: false, ultrafast: false, description: null,
         effort: row.efforts?.length ? { levels: row.efforts.map(level => level.id) } : null,
-        intelligence: null,
+        intelligence: catalogAntigravityModelIntelligence(row.model.id, row.efforts?.map(level => level.id) ?? []),
       })) };
     },
     restore(): Promise<void> | undefined {

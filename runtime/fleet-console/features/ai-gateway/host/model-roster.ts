@@ -13,6 +13,7 @@ import {
   bareModelName,
   buildGatewayModelQuota,
   catalogModelIntelligence,
+  catalogAntigravityModelIntelligence,
   CLAUDE_COMPAT_CONTEXT_WINDOW,
   CLAUDE_DEFAULT_CONTEXT_WINDOW,
   exposableEffortLadder,
@@ -204,11 +205,12 @@ export function createModelRosterHost(deps: {
     if (target !== "launch" || !isModelRosterRole(role)) return groups;
     const rows = deps.readAntigravityModels?.().map((row): ModelRosterRow => {
       const id = toAntigravityModelId(row.model.id);
+      const intelligence = catalogAntigravityModelIntelligence(row.model.id, row.efforts?.map(level => level.id) ?? []);
       return {
         id, label: row.label, launch: { model: id },
         ...(row.efforts?.length ? {
           effortAxis: row.efforts.map(level => level.id),
-          chips: row.efforts.map(level => ({ id: level.id, label: level.label, launch: { model: id, effort: level.id } })),
+          chips: row.efforts.map(level => ({ ...effortChip(id, level.id, intelligence?.[level.id]), label: level.label })),
         } : {}),
       };
     }) ?? [];

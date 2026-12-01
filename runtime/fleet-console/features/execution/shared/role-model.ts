@@ -12,4 +12,4 @@ export interface RoleModel {
 }
 
 /** Provider model IDs are opaque; do not apply Claude aliases to another runtime. */
-export const runtimeModelIdSchema = z.string().min(1).max(128).regex(/^[^\u0000- \u007f]+$/u);
+export const runtimeModelIdSchema = z.string().min(1).max(128).regex(/^[^\x00- \x7f]+$/u);

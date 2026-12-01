@@ -21,7 +21,7 @@ const actionObjectSchema = z.object({
   commodoreId: z.string().min(1).max(128).optional(),
   theaterId: z.string().min(1).max(128).optional(), objectiveId: z.string().min(1).max(128).optional(),
   // send 는 첨부가 있으면 빈 문면도 받는다(자식은 첨부 지시 줄만 받는다). 그 밖의 빈 문면은 아래 `empty_prompt`가 거절한다.
-  text: z.string().max(32_000).optional(), model: z.string().max(200).optional(), effort: z.string().max(32).optional(),
+  text: z.string().max(32_000).optional(), model: z.string().max(200).optional(), effort: z.string().max(128).optional(),
   modelSpeed: z.object({ model: z.string().min(1).max(200), speed: z.enum(["standard", "fast", "ultrafast"]) }).strict().optional(),
   liveOnly: z.boolean().optional(),
   humanInput: z.object({ id: z.uuid(), targetObjectiveId: z.string().min(1).max(128).optional(), copy: z.boolean().optional(), act: z.enum(["start", "plan", "steer"]).optional(), author: z.literal("commodore").optional() }).strict().optional(),
@@ -30,7 +30,7 @@ const actionObjectSchema = z.object({
   display: z.string().max(32_000).optional(), displayFormat: z.enum(["markdown", "text"]).optional(),
   rosterSpeaker: z.object({ objectiveId: z.string().min(1).max(128), title: z.string().trim().min(1).max(80) }).strict().optional(),
   groupId: z.string().min(1).max(128).optional(), title: z.string().trim().min(1).max(120).optional(),
-  sessionName: z.string().trim().min(1).max(64).regex(/^[^\r\n\t\u0000-\u001f]+$/).optional(),
+  sessionName: z.string().trim().min(1).max(64).regex(/^[^\r\n\t\x00-\x1f]+$/).optional(),
   disableAutoMemory: z.boolean().optional(), disableUserQuestions: z.boolean().optional(), dormant: z.boolean().optional(),
   parentObjectiveId: z.string().min(1).max(128).optional(),
   childSessionId: z.uuid().optional(),

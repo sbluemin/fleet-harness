@@ -4,6 +4,7 @@ import { evaluateGatewayCandidateModels, evaluateModelAllowance } from "./routin
 import { visibleDelegationModels, type GatewayAssignmentExposure } from "./routing-assignment.js";
 import { buildGatewayModelConstraints, type GatewayProvider } from "../models.js";
 import { toAntigravityModelId } from "../model-family.js";
+import { catalogAntigravityModelIntelligence } from "../settings/index.js";
 import { routingBatchInstructions, routingDifficulty, routingSeatEffort, type RoutingChoice } from "./routing-decision.js";
 
 export type GatewayRoutingTargetRole = "commander" | "member";
@@ -109,6 +110,7 @@ export async function decideGatewayRoutingBatch(
             quotaPools: { ...loadout.quotaPools, [ANTIGRAVITY_POOL]: { observation: "unknown" } },
             models: [...loadout.models, ...agy.map(candidate => ({
               modelId: candidate.judgeId, provider: "antigravity", quotaPool: ANTIGRAVITY_POOL, efforts: candidate.efforts,
+              intelligence: catalogAntigravityModelIntelligence(candidate.id, candidate.efforts),
             }))],
           }, tasks,
           ...(commander ? { commanderAssignment: commander } : {}),
@@ -134,7 +136,8 @@ export async function decideGatewayRoutingBatch(
     const selected = sole ? candidates[0] : candidates.find((_, n) => choice?.seat === `c${n}`);
     const routed = selected && allowed.find(entry => entry.runtime === selected.runtime && entry.id === selected.id);
     const model = routed || fallback;
-    const effort = routingSeatEffort(model.efforts, routed ? choice?.difficulty : undefined) ?? model.defaultEffort;
+    const effort = routingSeatEffort(model.efforts, routed ? choice?.difficulty : undefined)
+      ?? model.defaultEffort ?? (model.runtime === "antigravity" ? model.efforts[0] : undefined);
     const decision: GatewayRoutingBatchDecision = {
       key: item.key, model: model.id, runtime: model.runtime, id: model.id, ...(effort ? { effort } : {}),
       via: routed ? "route" : rule ? "rule" : "least-used", because: routed ? (sole ? "sole candidate" : "AI model") : reason,
