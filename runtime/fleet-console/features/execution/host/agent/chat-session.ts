@@ -2917,19 +2917,22 @@ class AgentChatSession {
 
   private primeCatalog(session: ChatChild): void {
     if (this.catalogFlight) return;
+    // A synchronous failure on one axis must not leave an already-started rejected
+    // promise from another axis without a handler. An unread axis remains retryable.
+    const read = <T,>(query: () => Promise<T>): Promise<T | null> => Promise.resolve().then(query).catch(() => null);
     this.catalogFlight = (async () => {
       try {
         const [commands, agents, skills, onDisk] = await Promise.all([
-          session.supportedCommands(),
-          session.supportedAgents(),
+          read(() => session.supportedCommands()),
+          read(() => session.supportedAgents()),
           // 스킬 이름의 **주 출처**다. init 메시지의 `skills`는 첫 턴과 함께 오므로(실측),
           // `/`만 눌러 연 세션에서는 오지 않는다 — 그것에 기대면 그 세션 내내 스킬 전부가
           // 명령 칸에 선다. 이 요청은 턴과 무관하게 답한다.
-          session.reloadSkills(),
-          this.readSkillDirNames(),
+          read(() => session.reloadSkills()),
+          read(() => this.readSkillDirNames()),
         ]);
         if (skills !== null) for (const entry of skills) this.skillNames.add(entry.name);
-        for (const name of onDisk) this.skillNames.add(name);
+        for (const name of onDisk ?? []) this.skillNames.add(name);
         // 답한 축만 굳힌다. `null`을 `[]`로 접으면 "못 물었다"가 "없다"로 바뀌어, 일시적 실패
         // 하나가 그 세션의 덱을 영구히 비운다.
         //
