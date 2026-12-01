@@ -4431,7 +4431,7 @@ it("projects Commodore board actions into inline dispatch flows without leaking 
     { seq: 2, at: 15_000, kind: "tool", name: "objective", ok: true, action: "decision_update", objectiveId: "obj-1" },
     { seq: 3, at: 20_000, kind: "tool", name: "objective", ok: false, action: "commence", objectiveId: "obj-1", error: "objective_busy" },
     { seq: 4, at: 26_000, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1" },
-    { seq: 5, at: 30_000, kind: "text", text: "목표를 출범시켰어요." },
+    { seq: 5, at: 30_000, kind: "text", text: "목표를 개시했어요." },
     { seq: 6, at: 50_000, kind: "tool", name: "objective", ok: false, action: "steer", objectiveId: "obj-2", error: "held_for_person" },
     { seq: 7, at: 55_000, kind: "ask", askId: "ask-1", reason: "범위 확인", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "모바일도 표시할까요?", options: ["예", "아니오"], multiSelect: false }] },
     { seq: 8, at: 60_000, kind: "ask-answered", askId: "ask-1", answers: [{ question: "모바일도 표시할까요?", selected: ["예"], text: "7일 전부터" }] },

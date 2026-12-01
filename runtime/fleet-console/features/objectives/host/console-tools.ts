@@ -224,7 +224,7 @@ type DetailWriteAction = { [K in keyof typeof detailTool.actions]: (typeof detai
 const DETAIL_WRITE_WORDS: Record<Exclude<DetailWriteAction, "edit_due">, string> = {
   edit_title: "제목 변경", edit_brief: "브리핑 편집", criteria_approve: "기준 승인", criteria_reject: "기준 거절", decision_update: "결정 기록",
   complete: "완료", reopen: "완료 되돌림", followup_retry: "후속 재시도", followup_abandon: "후속 포기", followup_discard: "후속 버림",
-  plan: "구상 요청", commence: "출범", steer: "스티어링", message: "메시지", stop: "중단", compact: "문맥 정리", hand_off: "검토로 인계",
+  plan: "구상 요청", commence: "개시", steer: "스티어링", message: "메시지", stop: "중단", compact: "문맥 정리", hand_off: "검토로 인계",
   extend: "확장", hand_to_person: "사람에게 넘김", consult_answer: "자문 답변",
 };
 type ListCall = Extract<ReturnType<typeof listTool.parse>, { ok: true }>["call"];
