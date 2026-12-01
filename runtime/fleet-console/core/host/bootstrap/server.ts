@@ -1428,9 +1428,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       desktopThemeSseSubscribers.set(res, owner);
       res.on("close", () => {
         desktopThemeSseSubscribers.delete(res);
-        if (owner !== null && !hasDesktopThemeSubscriber(owner)) {
-          desktopTransparentOverlayOwners.delete(owner);
-        }
       });
     },
   });
@@ -2852,13 +2849,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
   }
 
-  function hasDesktopThemeSubscriber(owner: string): boolean {
-    for (const subscriberOwner of desktopThemeSseSubscribers.values()) {
-      if (subscriberOwner === owner) return true;
-    }
-    return false;
-  }
-
   function broadcastDesktopThemeToOwner(owner: string): void {
     if (desktopThemeSseSubscribers.size === 0) return;
     settleRemoteExpiry();
@@ -2932,6 +2922,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     desktopShellsByOwner.delete(owner);
     desktopShellUpdatesByOwner.delete(owner);
     desktopShellUpdateCommandsByOwner.delete(owner);
+    desktopTransparentOverlayOwners.delete(owner);
   }
 
   function readDesktopShellUpdateCommand(owner: string | "local"): DesktopShellUpdateCommandSnapshot {
@@ -3562,7 +3553,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // A listener stop ends live sessions, but unused grants remain valid unless public identity changes.
     // 그 종료 신호가 세션별 채널과 셸 상태를 걷는다. 아래 루프는 세션 없이 남은 원격 셸 상태의 잔여분이다.
     access.revokeSessions("remote");
-    for (const owner of desktopShellsByOwner.keys()) {
+    for (const owner of new Set([...desktopShellsByOwner.keys(), ...desktopTransparentOverlayOwners])) {
       if (owner === "local") continue;
       forgetShellOwner(owner);
     }

@@ -1216,7 +1216,7 @@ describe("console static and terminal ticket boundary", () => {
     await socketClosed;
   }, 10_000);
 
-  it("toggles Desktop title-bar overlay transparency on the theme stream and resets on console-ready or disconnect", async () => {
+  it("toggles Desktop title-bar overlay transparency on the theme stream, survives transient stream drops, and resets on false or console-ready", async () => {
     const fixture = await startFixture();
     const origin = new URL(fixture.endpoint).origin;
     const headers = { Origin: origin, "Content-Type": "application/json" };
@@ -1255,23 +1255,25 @@ describe("console static and terminal ticket boundary", () => {
     expect(opened.titleBarOverlay.symbolColor).toBe(initial.titleBarOverlay.symbolColor);
     expect(opened.entry.canvas).toBe("#121212");
 
-    // 새로 적재된 화면(console-ready)은 이전 화면이 남긴 투명 상태를 걷어 원래 색으로 돌린다.
-    expect((await fetch(`${origin}${DESKTOP_WINDOW_COMMAND_PATH}`, { method: "POST", headers, body: JSON.stringify({ command: "console-ready" }) })).status).toBe(204);
-    const resetByReady = await nextThemeEvent();
-    expect(resetByReady.titleBarOverlay.color).toBe("#121212");
-
-    // 마지막 테마 구독이 끊겨도 투명 상태가 남지 않아 다음 재연결이 불투명 색으로 시작한다.
-    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: true }) })).status).toBe(204);
-    await nextThemeEvent();
+    // 일시적인 테마 스트림 끊김 뒤 재연결돼도 열려 있는 투명 상태가 유지된다.
     controller.abort();
     await reader.cancel().catch(() => undefined);
+    const afterTransientDrop = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
+    expect(afterTransientDrop.status).toBe(200);
+    expect((await afterTransientDrop.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe(TRANSPARENT_TITLE_BAR_OVERLAY_COLOR);
 
-    await vi.waitFor(async () => {
-      const response = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
-      expect(response.status).toBe(200);
-      const snapshot = await response.json() as { readonly titleBarOverlay: { readonly color: string } };
-      expect(snapshot.titleBarOverlay.color).toBe("#121212");
-    });
+    // 새로 적재된 화면(console-ready)은 이전 화면이 남긴 투명 상태를 걷어 원래 색으로 돌린다.
+    expect((await fetch(`${origin}${DESKTOP_WINDOW_COMMAND_PATH}`, { method: "POST", headers, body: JSON.stringify({ command: "console-ready" }) })).status).toBe(204);
+    const afterReady = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
+    expect(afterReady.status).toBe(200);
+    expect((await afterReady.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe("#121212");
+
+    // 명시적 false 복원도 즉시 불투명 색으로 되돌린다.
+    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: true }) })).status).toBe(204);
+    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: false }) })).status).toBe(204);
+    const afterClose = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
+    expect(afterClose.status).toBe(200);
+    expect((await afterClose.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe("#121212");
   });
 });
 

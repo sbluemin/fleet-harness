@@ -192,6 +192,7 @@ const DESKTOP_THEME_OVERLAY_PATH = "/api/v1/desktop/theme/overlay";
 let transparentOverlayDesired = false;
 let transparentOverlaySent = false;
 let transparentOverlayInFlight = false;
+let transparentOverlayReconcilePending = false;
 
 function isWindowsDesktopShell(): boolean {
   return isDesktopShell() && document.documentElement.dataset.desktopPlatform === "win32";
@@ -201,6 +202,7 @@ function flushDesktopTitleBarOverlay(): void {
   if (transparentOverlayInFlight || transparentOverlayDesired === transparentOverlaySent) return;
   const target = transparentOverlayDesired;
   transparentOverlayInFlight = true;
+  transparentOverlayReconcilePending = false;
   void fetch(DESKTOP_THEME_OVERLAY_PATH, {
     method: "PUT",
     headers: { "content-type": "application/json" },
@@ -213,8 +215,8 @@ function flushDesktopTitleBarOverlay(): void {
     .catch(() => undefined)
     .finally(() => {
       transparentOverlayInFlight = false;
-      // 요청 중 목표가 바뀐 경우에만 다음 상태를 이어 보내고, 같은 목표의 연속 실패는 반복하지 않는다.
-      if (transparentOverlayDesired !== transparentOverlaySent && transparentOverlayDesired !== target) {
+      // 요청 중 목표가 바뀌었거나 재연결 보정이 들어온 경우에만 이어 보내고, 같은 목표의 연속 실패는 반복하지 않는다.
+      if (transparentOverlayDesired !== transparentOverlaySent && (transparentOverlayDesired !== target || transparentOverlayReconcilePending)) {
         flushDesktopTitleBarOverlay();
       }
     });
@@ -223,6 +225,14 @@ function flushDesktopTitleBarOverlay(): void {
 function setDesktopTitleBarOverlayTransparent(transparent: boolean): void {
   if (!isWindowsDesktopShell()) return;
   transparentOverlayDesired = transparent;
+  flushDesktopTitleBarOverlay();
+}
+
+/** Console 재기동·SSE 재연결 뒤에도 '더 월드'가 열려 있으면 투명 오버레이 상태를 서버에 다시 맞춘다. */
+export function reconcileDesktopTitleBarOverlay(): void {
+  if (!isWindowsDesktopShell() || !transparentOverlayDesired) return;
+  transparentOverlaySent = false;
+  transparentOverlayReconcilePending = true;
   flushDesktopTitleBarOverlay();
 }
 

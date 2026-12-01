@@ -3,7 +3,7 @@ import { refreshCommodoreList } from "../../../../features/commodore/client/comm
 import { refreshObjectiveArchive } from "./objective-archive.js";
 import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "../../../../features/objectives/shared/records/archive.js";
 import type { SessionEndedReason } from "../../../../features/remote-access/client/control-session.js";
-import { applyDesktopShellSnapshot } from "./desktop-shell.js";
+import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
 import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";
 import { applyControlHolder, applyControlReclaimed, applyGroupRemoved, applyGroupUpdate, applyObserverStatus, applyObjectiveRemoved, applyObjectiveUpdate, getState, hydrateGroups, hydrateObjectiveRecords, setConnectionState } from "./store.js";
 import type { ControlHolder, ObjectiveRecord } from "./types.js";
@@ -155,6 +155,7 @@ export function subscribeConsoleReconnect(listener: () => void): () => void {
 }
 
 function notifyReconnected(): void {
+  reconcileDesktopTitleBarOverlay();
   for (const listener of reconnectListeners) {
     try {
       listener();
