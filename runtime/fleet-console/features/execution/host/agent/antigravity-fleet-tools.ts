@@ -3,8 +3,8 @@ type Schema = Readonly<Record<string, unknown>>;
 const oneLine = String.raw`^[^\u0000-\u001f\u007f]+$`;
 const antigravityOneLine = String.raw`^[^\x00-\x1f\x7f]+$`;
 
-// The agy tool catalogue compiles patterns with Rust regex, which does not accept
-// JavaScript's fixed-width Unicode escape. Both spellings reject exactly C0 and DEL.
+// The agy 1.5.21 tool catalogue rejected the JavaScript-style Unicode escape
+// in Fleet's followup schema. Both spellings reject exactly C0 and DEL.
 // Only these input definitions use the shared one-line rule. Stored PR/evidence
 // metadata is not an input to any Fleet tool; neither validator belongs here.
 const commanderOneLineTools = new Set(["followup", "hand_off"]);
