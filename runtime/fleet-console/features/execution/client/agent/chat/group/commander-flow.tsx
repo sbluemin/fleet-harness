@@ -33,7 +33,7 @@ import "./commander-flow.css";
  * - 1:1 사령관 대화(`AgentConversation`)는 기존 `GroupConversation` 을 그대로 쓰고, 목표의 지휘관·구성원 Inner Loop 만
  *   이 플로우 표면으로 보여준다.
  * - 어떤 노드나 오류 카드를 눌러도 기존 읽기 전용 원장(`onOpenLedger`) 또는 인라인 세부 검사로 직결된다.
- * - 모든 오류(`session-error`·전달 실패·실패/미보고 `plugin-notice`·CLI 차단)는 절대 접지 않고 즉시 드러낸다.
+ * - 모든 오류(`session-error`·전달 실패·실패 `plugin-notice`·CLI 차단)는 절대 접지 않고 즉시 드러낸다.
  */
 export interface CommanderFlowConversationProps {
   readonly snapshot: GroupTimelineSnapshot;
@@ -144,7 +144,7 @@ export function CommanderFlowConversation({
     // 원장이 있고, 별도 세부 텍스트 검사보다 원장 직결이 자연스러운 구성원/지휘관 노드라면 바로 원장을 연다.
     // 단, 오류/단절/자문/트리거 노드는 인라인 검사를 먼저 띄우고 원장 버튼으로 직결할 수 있게 한다.
     const hasDetail = Boolean(node.detailBody && node.detailBody.trim().length > 0);
-    if (node.ledgerObjectiveId && onOpenLedger && node.role === "branch" && node.status !== "error" && node.status !== "warn") {
+    if (node.ledgerObjectiveId && onOpenLedger && node.role === "branch" && node.status !== "error") {
       onOpenLedger(node.ledgerObjectiveId);
       return;
     }
@@ -489,7 +489,7 @@ function N8nFlowBoard({
                       {Array.from(t("group.you"))[0] ?? "Y"}
                     </span>
                   )}
-                  {node.speaker && node.speaker.kind !== "human" && (node.role === "commander" || node.role === "branch") && node.status !== "error" && node.status !== "warn" && node.status !== "await" ? (
+                  {node.speaker && node.speaker.kind !== "human" && (node.role === "commander" || node.role === "branch") && node.status !== "error" && node.status !== "await" ? (
                     <SpeakerName speaker={node.speaker} className="commander-flow-node-title" avatarTone />
                   ) : (
                     <span className="commander-flow-node-title">{node.title}</span>

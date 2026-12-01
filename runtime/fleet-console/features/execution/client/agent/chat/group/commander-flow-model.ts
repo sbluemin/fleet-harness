@@ -17,11 +17,11 @@ import { ledgerTarget, speakerKey } from "./speaker-mark.js";
  *
  * - 백엔드 저장/전송 계약을 건드리지 않고 기존 스냅숏에서 순수 계산한다.
  * - `member-joined`·`member-left`·5분 시각선·단순 보드 메타 줄 등 IM 잡음은 걷어낸다.
- * - 모든 오류(`session-error`·전언 `deliveryFailure`·실패/미보고 `plugin-notice`·`undelivered`·`cliFailure`)는
+ * - 모든 오류(`session-error`·전언 `deliveryFailure`·실패 `plugin-notice`·`undelivered`·`cliFailure`)는
  *   절대 접지 않고 그래프 단절 와이어·노드 및 오류 카드로 즉시 승격한다.
  */
 
-export type FlowNodeStatus = "done" | "live" | "error" | "warn" | "await" | "dim";
+export type FlowNodeStatus = "done" | "live" | "error" | "await" | "dim";
 export type FlowEdgeStatus = "done" | "live" | "error" | "await" | "dim";
 
 export interface FlowNode {
@@ -173,16 +173,22 @@ function cubicPath(x1: number, y1: number, x2: number, y2: number): { readonly p
 }
 
 interface ParsedPluginNotice {
-  readonly severity: "error" | "warn" | "info";
+  readonly severity: "error" | "info";
   readonly memberSpeaker: ConversationSpeaker | null;
   readonly summary: string;
   readonly detail: string;
   readonly code: string;
 }
 
+/** 호스트가 작성한 첫 줄 머리말만으로 구성원 턴 실패 알림(`memberFailureTurn`)인지 판별한다. */
+function isFailurePluginNotice(text: string): boolean {
+  const header = text.trim().split("\n", 1)[0] ?? "";
+  return /실패로 끝났습니다|ended in failure/iu.test(header);
+}
+
 /**
- * `objectives/host/prompts.ts` 가 보낸 `plugin-notice` 를 오류·미보고·일반으로 분류한다.
- * 무채색 전언 칩 뒤에 숨겨지던 구성원 실패 및 미보고 정지를 즉시 승격한다.
+ * `objectives/host/prompts.ts` 가 보낸 `plugin-notice` 를 실패 오류와 일반 알림으로 분류한다.
+ * 구성원 실패 턴(`memberFailureTurn`)만 오류 카드로 승격하고, 미보고 정지 등 일반 알림은 채팅창에 노출하지 않는다.
  */
 export function classifyPluginNotice(
   text: string,
@@ -190,11 +196,11 @@ export function classifyPluginNotice(
   fallbackRecipient: ConversationSpeaker,
 ): ParsedPluginNotice {
   const trimmed = text.trim();
-  const isFailure = /실패로 끝났습니다|ended in failure|<error-data>/iu.test(trimmed);
-  const isUnreported = !isFailure && /전달된 메시지가 없습니다|no message from that turn was delivered|지휘관에게 온 메시지는 없다|without a message to the Commander/iu.test(trimmed);
+  const header = trimmed.split("\n", 1)[0] ?? "";
+  const isFailure = isFailurePluginNotice(trimmed);
 
   // 「role」(objectiveId) 또는 "role" (objectiveId) 패턴에서 구성원을 찾는다.
-  const memberMatch = /(?:구성원\s*「([^」]+)」|member\s+"([^"]+)")\s*\(([^)]+)\)/iu.exec(trimmed);
+  const memberMatch = /(?:구성원\s*「([^」]+)」|member\s+"([^"]+)")\s*\(([^)]+)\)/iu.exec(header);
   const roleHint = memberMatch?.[1] ?? memberMatch?.[2] ?? null;
   const idHint = memberMatch?.[3]?.trim() ?? null;
   const matchedParticipant = participants.find((p) =>
@@ -205,9 +211,8 @@ export function classifyPluginNotice(
 
   const reasonMatch = /^(?:사유|Reason)\s*:\s*(.+)$/im.exec(trimmed);
   const errorDataMatch = /<error-data>\s*([\s\S]*?)\s*<\/error-data>/iu.exec(trimmed);
-  const lastMsgMatch = /<last-message>\s*([\s\S]*?)\s*<\/last-message>/iu.exec(trimmed);
 
-  const rawBody = errorDataMatch?.[1]?.trim() ?? lastMsgMatch?.[1]?.trim() ?? "";
+  const rawBody = errorDataMatch?.[1]?.trim() ?? "";
   const detailLines = [
     reasonMatch?.[1]?.trim(),
     rawBody ? conciseLine(rawBody.replace(/^---\s*\w+\s*---$/gmu, "").trim(), 220) : "",
@@ -222,11 +227,11 @@ export function classifyPluginNotice(
       : conciseLine(trimmed, 48);
 
   return {
-    severity: isFailure ? "error" : isUnreported ? "warn" : "info",
+    severity: isFailure ? "error" : "info",
     memberSpeaker,
     summary,
     detail,
-    code: isFailure ? "member_turn_failed" : isUnreported ? "member_unreported" : "plugin_notice",
+    code: isFailure ? "member_turn_failed" : "plugin_notice",
   };
 }
 
@@ -253,7 +258,6 @@ interface BranchAccumulator {
   outgoingFailed: string | null;
   returnFailed: string | null;
   errorText: string | null;
-  warnText: string | null;
   streaming: boolean;
   startedAt: number | null;
   endedAt: number | null;
@@ -292,8 +296,9 @@ export function buildCommanderFlow(
   const pendingPrompts: FlowMessageEntry[] = [];
 
   for (const entry of snapshot.entries) {
-    // IM 잡음(합류·제거)은 버린다.
+    // IM 잡음(합류·제거)과 실패 외 plugin-notice(미보고 정지·휴식 알림 등)는 채팅창에 표시하지 않는다.
     if (entry.kind === "member-joined" || entry.kind === "member-left") continue;
+    if (entry.kind === "plugin-notice" && (entry.text.trim().length === 0 || !isFailurePluginNotice(entry.text))) continue;
 
     // 아직 발송되지 않은 예약 메시지는 진행 중인 루프를 끊지 않고 별도 대기 큐로 분리한다.
     if (entry.kind === "message" && entry.pending === true) {
@@ -408,7 +413,6 @@ export function buildCommanderFlow(
         outgoingFailed: null,
         returnFailed: null,
         errorText: null,
-        warnText: null,
         streaming: false,
         startedAt: at,
         endedAt: at,
@@ -628,20 +632,17 @@ export function buildCommanderFlow(
 
       if (entry.kind === "plugin-notice" && entry.text.trim().length > 0) {
         const parsed = classifyPluginNotice(entry.text, snapshot.participants, entry.recipient);
-        if (parsed.severity === "error" || parsed.severity === "warn") {
+        if (parsed.severity === "error") {
           const targetSpeaker = parsed.memberSpeaker ?? entry.recipient;
           const targetLedger = ledgerTarget(targetSpeaker, snapshot.participants)
             ?? ledgerTarget(entry.recipient, snapshot.participants);
           errors.push({
             id: `err:${entry.id}`,
             entryId: entry.id,
-            severity: parsed.severity,
+            severity: "error",
             speaker: targetSpeaker,
             code: parsed.code,
-            title: t(
-              parsed.severity === "error" ? "group.flow.error.notice" : "group.flow.error.unreported",
-              { name: targetSpeaker.name },
-            ),
+            title: t("group.flow.error.notice", { name: targetSpeaker.name }),
             detail: parsed.detail,
             at: entry.at,
             ledgerObjectiveId: targetLedger,
@@ -649,8 +650,7 @@ export function buildCommanderFlow(
           if (!isCommanderSpeaker(targetSpeaker, snapshot.rootObjectiveId)) {
             const branch = ensureBranch(targetSpeaker, "member", entry.at, entry.id);
             branch.hasOutgoing = true;
-            if (parsed.severity === "error") branch.errorText = parsed.summary;
-            else branch.warnText = parsed.summary;
+            branch.errorText = parsed.summary;
           }
           steps.push({
             id: entry.id,
@@ -658,7 +658,7 @@ export function buildCommanderFlow(
             actor: targetSpeaker,
             summary: parsed.summary,
             meta: formatClock(entry.at, options.language),
-            status: parsed.severity === "error" ? "error" : "warn",
+            status: "error",
             ledgerObjectiveId: targetLedger,
             detailBody: entry.text,
           });
@@ -827,23 +827,19 @@ export function buildCommanderFlow(
         const activityPhrase = acc.speaker.objectiveId ? options.activityPhrases?.get(acc.speaker.objectiveId) : undefined;
         const bStatus: FlowNodeStatus = acc.errorText !== null || acc.outgoingFailed !== null || acc.returnFailed !== null
           ? "error"
-          : acc.warnText !== null
-            ? "warn"
-            : live
-              ? "live"
-              : "done";
+          : live
+            ? "live"
+            : "done";
 
         const sub = acc.errorText
           ? conciseLine(acc.errorText, 44)
-          : acc.warnText
-            ? conciseLine(acc.warnText, 44)
-            : live
-              ? (activityPhrase || (acc.reportedText ? conciseLine(acc.reportedText, 44) : t("group.streaming")))
-              : acc.reportedText
-                ? conciseLine(acc.reportedText, 44)
-                : acc.delegatedText
-                  ? conciseLine(acc.delegatedText, 44)
-                  : t(acc.kind === "consult" ? "group.flow.consultDone" : "group.flow.memberDone");
+          : live
+            ? (activityPhrase || (acc.reportedText ? conciseLine(acc.reportedText, 44) : t("group.streaming")))
+            : acc.reportedText
+              ? conciseLine(acc.reportedText, 44)
+              : acc.delegatedText
+                ? conciseLine(acc.delegatedText, 44)
+                : t(acc.kind === "consult" ? "group.flow.consultDone" : "group.flow.memberDone");
 
         const dur = live
           ? t("group.flow.running")
@@ -865,7 +861,7 @@ export function buildCommanderFlow(
           h: BRANCH_H,
           ledgerObjectiveId: ledgerTarget(acc.speaker, snapshot.participants),
           detailTitle: acc.speaker.name,
-          detailBody: [acc.delegatedText, acc.reportedText, acc.errorText, acc.warnText].filter(Boolean).join("\n\n"),
+          detailBody: [acc.delegatedText, acc.reportedText, acc.errorText].filter(Boolean).join("\n\n"),
           ...(acc.entryId ? { entryId: acc.entryId } : {}),
         };
         nodes.push(bNode);

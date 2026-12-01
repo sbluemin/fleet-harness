@@ -414,11 +414,6 @@
   background: color-mix(in oklab, var(--coral) 9%, var(--surface-panel));
 }
 
-.commander-flow-node.is-warn {
-  border-color: color-mix(in oklab, var(--warn) 58%, transparent);
-  background: color-mix(in oklab, var(--warn) 8%, var(--surface-panel));
-}
-
 .commander-flow-node.is-await {
   border-color: color-mix(in oklab, var(--aurora) 60%, transparent);
   background: color-mix(in oklab, var(--aurora) 8%, var(--surface-panel));
@@ -455,7 +450,6 @@
 }
 
 .commander-flow-node.is-error .commander-flow-node-title { color: var(--coral-ink); }
-.commander-flow-node.is-warn .commander-flow-node-title { color: var(--warn-ink); }
 .commander-flow-node.is-await .commander-flow-node-title { color: var(--aurora-ink); }
 
 .commander-flow-node-meta {
@@ -468,7 +462,6 @@
 
 .commander-flow-node.is-live .commander-flow-node-meta { color: var(--positive-ink); }
 .commander-flow-node.is-error .commander-flow-node-meta { color: var(--coral-ink); }
-.commander-flow-node.is-warn .commander-flow-node-meta { color: var(--warn-ink); }
 .commander-flow-node.is-await .commander-flow-node-meta { color: var(--aurora-ink); }
 
 .commander-flow-node-sub {
@@ -516,7 +509,6 @@
 .commander-flow-port.is-out { right: -4px; }
 .commander-flow-port.is-live { border-color: var(--positive); background: var(--positive); }
 .commander-flow-port.is-error { border-color: var(--coral); background: var(--coral); }
-.commander-flow-port.is-warn { border-color: var(--warn); background: var(--warn); }
 .commander-flow-port.is-await { border-color: var(--aurora); background: var(--aurora); }
 .commander-flow-port.is-done { border-color: var(--text-tertiary); background: var(--text-tertiary); }
 
