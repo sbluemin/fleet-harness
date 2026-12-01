@@ -21,12 +21,15 @@ export interface ClaudeResidentLoopOptions {
   /** 이 대화의 좌표 파일(세션 id와 모델). 호출자가 소유한 자리이며 루프만 쓴다. */
   readonly stateFile: string;
   readonly settlement: "result" | "result-required";
+  /** Explicit Claude coordinate from an adapter; absent keeps the stateFile's legacy discovery. */
+  readonly coordinate?: { readonly id: string; readonly mode: "new" | "resume" };
   readonly onEvent?: (event: ClaudeResidentEvent) => void;
 }
 
 export interface ClaudeResidentLoop {
   /** `start()` 뒤에 읽는다 — 남은 대화를 이어 받아 열릴 것인가. */
   readonly resumed: boolean;
+  readonly sessionId: string | undefined;
   start(): Promise<void>;
   run(prompt: ClaudeGatewayInput): Promise<void>;
   /** 도는 턴에 말을 건넨다. 도는 턴이 없으면 false. */
@@ -71,7 +74,7 @@ interface Turn {
 }
 
 /** 건넨 말을 기다리며 결말을 쥐고 있는 상한. 넘기면 쥔 결말로 닫고, 늦게 집힌 말은 턴 밖의 사건으로 흐른다. */
-const HELD_RESULT_MS = 60_000;
+export const HELD_RESULT_MS = 60_000;
 
 /**
  * 자식 하나를 턴 사이에도 살려 두는 Claude 실행 루프 — `createClaudeExecutionLoop`의 상주판이다.
@@ -91,6 +94,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
   let disposed = false;
   let model = "";
   let state: ResidentState | null = null;
+  let reservedNew = false;
   let resumed = false;
   /** 마지막 resume이 깨졌다 — 다음 자식은 새 대화로 연다. */
   let resumeBroken = false;
@@ -117,9 +121,18 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       if (disposed) { await created.dispose().catch(() => undefined); throw new Error("Session disposed"); }
       sdk = created;
       model = (await options.buildSession()).model;
-      state = await readState(options.stateFile);
-      resumed = state !== null && state.model === model && await transcriptExists(created.configDir, state.sessionId);
-      if (!resumed) state = null;
+      const requested = options.coordinate;
+      if (requested) {
+        state = { model, sessionId: requested.id };
+        reservedNew = requested.mode === "new";
+        resumed = !reservedNew;
+        if (resumed && !await transcriptExists(created.configDir, requested.id)) throw new Error("Claude resident transcript is unavailable");
+      } else {
+        state = await readState(options.stateFile);
+        resumed = state !== null && state.model === model && await transcriptExists(created.configDir, state.sessionId);
+        reservedNew = !resumed;
+        if (reservedNew) state = { model, sessionId: randomUUID() };
+      }
     })();
     try { await startFlight; }
     catch (error) { if (!disposed) startFlight = null; throw error; }
@@ -131,11 +144,13 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     const built = await options.buildSession();
     assertLoopOwnedKeysAbsent(built);
     model = built.model;
-    const reuse = state !== null && state.model === built.model && !resumeBroken;
+    const reuse = state !== null && state.model === built.model && !resumeBroken && !reservedNew;
     if (!reuse) {
-      state = { sessionId: randomUUID(), model: built.model };
-      await writeState(options.stateFile, state);
+      if (options.coordinate?.mode === "resume") throw new Error("Claude resident resume failed");
+      if (!reservedNew || state?.model !== built.model) state = { sessionId: randomUUID(), model: built.model };
+      await writeState(options.stateFile, state!);
     }
+    reservedNew = false;
     resumeBroken = false;
     const coordinate = reuse ? { resume: state!.sessionId } : { sessionId: state!.sessionId };
     const session = await owned.openSession({ ...built, ...coordinate });
@@ -326,6 +341,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
 
   return {
     get resumed() { return resumed; },
+    get sessionId() { return state?.sessionId; },
     start, run, steer, cancel, dispose,
     async contextUsage() {
       const owner = child;

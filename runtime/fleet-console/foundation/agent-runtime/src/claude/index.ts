@@ -6,6 +6,7 @@
  * 끌어오게 된다.
  */
 export { createClaudeGatewaySdk } from "./sdk.js";
+export { createClaudeRuntimePort, type ClaudeRuntimeControl, type ClaudeRuntimeOptions } from "./runtime-port.js";
 export { createClaudeExecutionEventDecoder } from "./execution-events.js";
 export { createClaudeExecutionLoop } from "./execution-loop.js";
 export { createClaudeResidentLoop, forgetClaudeResidentState } from "./resident-loop.js";

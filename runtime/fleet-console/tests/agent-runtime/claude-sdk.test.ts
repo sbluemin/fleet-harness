@@ -1,4 +1,6 @@
 import { claudeGatewayModelPolicy } from "@fleet-console/ai-gateway";
+import type { RuntimeEvent } from "@fleet-console/agent-runtime/canonical";
+import type { ClaudeGatewayContextUsage, ClaudeRuntimeControl } from "@fleet-console/agent-runtime/claude";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -175,7 +177,9 @@ describe("resident loop resume", () => {
     let notify: (() => void) | null = null;
     const release = () => { const wake = notify; notify = null; wake?.(); };
     return {
-      send: () => undefined,
+      send: vi.fn(),
+      supportedAgents: vi.fn(async () => [{ name: "native", description: "Native agent", model: null }]),
+      reloadSkills: vi.fn(async () => []),
       async *[Symbol.asyncIterator]() {
         while (true) {
           if (pending.length) { yield pending.shift()!; continue; }
@@ -194,7 +198,7 @@ describe("resident loop resume", () => {
       close() { closedByLoop = true; exited = true; release(); },
       closed: () => closedByLoop,
       interrupt: async () => undefined,
-      getContextUsage: async () => null,
+      getContextUsage: vi.fn(async (): Promise<ClaudeGatewayContextUsage | null> => null),
     };
   }
   /** 파일 쓰기·스트림 정산처럼 실제 타이머가 필요한 단계를 기다린다. */
@@ -207,7 +211,7 @@ describe("resident loop resume", () => {
   };
 
   it("opens a fresh session when a resumed child ends after init without a successful turn", async () => {
-    const { createClaudeResidentLoop } = await import("../../foundation/agent-runtime/src/claude/resident-loop.js");
+    const { createClaudeRuntimePort } = await import("../../foundation/agent-runtime/src/claude/runtime-port.js");
     const dir = mkdtempSync(path.join(os.tmpdir(), "fleet-resident-resume-"));
     try {
       const configDir = path.join(dir, "config");
@@ -231,27 +235,37 @@ describe("resident loop resume", () => {
         },
         dispose: async () => undefined,
       };
-      const loop = createClaudeResidentLoop({
+      const control: { read?: ClaudeRuntimeControl["getContextUsage"] } = {};
+      const port = createClaudeRuntimePort({
+        execution: "resident-loop", sdkOptions: { baseUrl: BASE_URL, models: [FABLE_1M], modelPolicy: claudeGatewayModelPolicy },
         createSdk: async () => sdk as never,
-        buildSession: () => ({ model: FABLE_1M }) as never,
-        stateFile,
-        settlement: "result",
+        resident: { stateFile, settlement: "result", onControl: ({ getContextUsage }) => { control.read = getContextUsage; } },
       });
-      await loop.start();
-      expect(loop.resumed).toBe(true);
+      const loop = await port.open({ origin: { mode: "new" }, cwd: dir, model: { runtime: "claude", id: FABLE_1M } });
+      expect(loop.id).toEqual({ runtime: "claude", id: original });
+      expect(await control.read?.()).toBeNull();
+      expect(requests).toEqual([]);
+      const events = loop.events[Symbol.asyncIterator]();
+      const settled = async () => {
+        while (true) {
+          const next = await events.next();
+          if (next.done) throw new Error("Runtime ended before its turn");
+          if (next.value.kind === "turn-ended") return next.value.result.status;
+        }
+      };
 
       // resume으로 연 자식이 init만 내고 is_error로 끝나고, 이어서 자식이 종료된다.
-      const first = loop.run("first");
+      await loop.send({ id: "first", content: "first" });
       await until(() => children.length === 1);
       expect(requests[0]).toMatchObject({ resume: original });
       children[0]!.push({ type: "system", subtype: "init" });
       children[0]!.push({ type: "result", subtype: "error", is_error: true, result: "No conversation found with session ID" });
-      await first;
+      expect(await settled()).toBe("failed");
       children[0]!.end();
       await until(() => children[0]!.closed());
 
       // 깨진 resume이다 — 다음 자식은 같은 대화가 아니라 새 --session-id로 연다.
-      const second = loop.run("second");
+      await loop.send({ id: "second", content: "second" });
       await until(() => children.length === 2);
       expect(requests[1]!.resume).toBeUndefined();
       expect(requests[1]!.sessionId).toMatch(/^[0-9a-f-]{36}$/i);
@@ -259,28 +273,112 @@ describe("resident loop resume", () => {
       const fresh = requests[1]!.sessionId!;
       children[1]!.push({ type: "system", subtype: "init" });
       children[1]!.push({ type: "result", subtype: "success", is_error: false });
-      await second;
+      expect(await settled()).toBe("success");
+      expect(loop.id.id).toBe(fresh);
       children[1]!.end();
       await until(() => children[1]!.closed());
 
       // 첫 턴을 성공한 세션은 정상이다 — 다음 자식은 그 대화를 그대로 resume한다.
-      const third = loop.run("third");
+      await loop.send({ id: "third", content: "third" });
       await until(() => children.length === 3);
       expect(requests[2]).toMatchObject({ resume: fresh });
       children[2]!.push({ type: "system", subtype: "init" });
       children[2]!.push({ type: "result", subtype: "success", is_error: false });
-      await third;
+      expect(await settled()).toBe("success");
       children[2]!.end();
       await until(() => children[2]!.closed());
 
       // resume으로 열렸지만 첫 턴을 성공했으면 다시 새 세션을 열지 않는다.
-      const fourth = loop.run("fourth");
+      await loop.send({ id: "fourth", content: "fourth" });
       await until(() => children.length === 4);
       expect(requests[3]).toMatchObject({ resume: fresh });
       children[3]!.push({ type: "result", subtype: "success", is_error: false });
-      await fourth;
+      expect(await settled()).toBe("success");
       expect(requests).toHaveLength(4);
-      await loop.dispose();
+      await loop.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("delivers Claude compatibility control before serialized observation on the same child", async () => {
+    const { createClaudeRuntimePort } = await import("../../foundation/agent-runtime/src/claude/runtime-port.js");
+    const child = fakeChild();
+    const fullContext = {
+      total: 10, max: 1000, model: LUNA, compactAt: null, categories: [],
+      memoryFiles: [{ path: "/work/memory.md", tokens: 3 }], mcpTools: [{ name: "search", server: "fleet", tokens: 4 }],
+      skills: [{ name: "review", source: "plugin", plugin: "example", tokens: 3 }],
+    };
+    child.getContextUsage.mockResolvedValue(fullContext);
+    const closeSdk = vi.fn(async () => undefined);
+    const observed: string[] = [];
+    const controls: { child?: ClaudeRuntimeControl } = {};
+    let proceed!: () => void;
+    const first = new Promise<void>(resolve => { proceed = resolve; });
+    const session = await createClaudeRuntimePort({
+      execution: "resident", sdkOptions: { baseUrl: BASE_URL, models: [LUNA], modelPolicy: claudeGatewayModelPolicy },
+      createSdk: async () => ({ async openSession() { return child; }, dispose: closeSdk }) as never,
+      compatibility: {
+        onControl(control) { observed.push("control"); controls.child = control; },
+        async onMessage(message) {
+          observed.push(message.type);
+          if (message.type === "command_lifecycle") await first;
+          if (message.type === "reject") return false;
+        },
+      },
+    }).open({ origin: { mode: "new" }, cwd: "/work", model: { runtime: "claude", id: LUNA } });
+    try {
+      expect(observed).toEqual(["control"]);
+      expect(await controls.child?.supportedAgents()).toEqual([{ name: "native", description: "Native agent", model: null }]);
+      expect(await controls.child?.getContextUsage()).toEqual(fullContext);
+      const seen: RuntimeEvent[] = [];
+      const reading = (async () => { for await (const event of session.events) seen.push(event); })();
+      const id = "11111111-1111-4111-8111-111111111111";
+      await session.send({ id, content: "hi" });
+      expect(child.send).toHaveBeenCalledWith("hi", { messageId: id });
+      child.push({ type: "command_lifecycle", state: "started", command_uuid: id });
+      child.push({ type: "result", subtype: "success", result: "answer" });
+      child.push({ type: "reject" });
+      await until(() => observed.length === 2);
+      expect(observed).toEqual(["control", "command_lifecycle"]);
+      expect(seen).toEqual([]);
+      proceed();
+      await reading;
+      expect(observed).toEqual(["control", "command_lifecycle", "result", "reject"]);
+      expect(seen).toEqual([
+        { sequence: 1, kind: "input-started", turnId: id, inputId: id },
+        { sequence: 2, kind: "turn-ended", turnId: id, result: { status: "success", answer: "answer" } },
+        { sequence: 3, kind: "session-ended", failure: { code: "disconnected", message: "Claude session rejected by its host" } },
+      ]);
+      expect(child.closed()).toBe(true);
+      expect(await controls.child?.getContextUsage()).toBeNull();
+      expect(child.getContextUsage).toHaveBeenCalledTimes(1);
+      expect(closeSdk).toHaveBeenCalledTimes(1);
+    } finally { proceed(); await session.close(); }
+  });
+
+  it("settles a result-required one-shot watchdog without waiting for a stuck SDK iterator", async () => {
+    const { createClaudeRuntimePort } = await import("../../foundation/agent-runtime/src/claude/runtime-port.js");
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const closeRun = vi.fn();
+    const session = await createClaudeRuntimePort({
+      execution: "one-shot", sdkOptions: { baseUrl: BASE_URL, models: [LUNA], modelPolicy: claudeGatewayModelPolicy },
+      oneShot: { continuation: "new", settlement: "result-required", watchdogMs: 100 },
+      createSdk: async () => ({
+        async startTurn() {
+          return { close: closeRun, async *[Symbol.asyncIterator]() { entered(); await new Promise<void>(() => undefined); } };
+        },
+        async dispose() {},
+      }) as never,
+    }).open({ origin: { mode: "new" }, cwd: "/work", model: { runtime: "claude", id: LUNA } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const events = session.events[Symbol.asyncIterator]();
+      await session.send({ id: "test", content: "test" });
+      await started;
+      await vi.advanceTimersByTimeAsync(100);
+      expect((await events.next()).value).toMatchObject({ kind: "input-cancelled", inputId: "test" });
+      expect((await events.next()).value).toMatchObject({ kind: "turn-ended", result: { status: "failed", failure: { code: "incomplete" } } });
+      expect(closeRun).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); await session.close(); }
   });
 });

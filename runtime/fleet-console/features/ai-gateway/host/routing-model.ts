@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createClaudeGatewaySdk, type ClaudeGatewaySdk, type ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
+import { createClaudeRuntimePort, type ClaudeRuntimeOptions, type ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
+import { RuntimeError, type RuntimeSession, type RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
 import { claudeGatewayModelPolicy, difficultyQuestionId, type GatewayRoutingTargetRole, type ProviderStatusMap, type RoutingChoice, type RoutingDifficultyQuestion } from "@fleet-console/ai-gateway";
 import { clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts } from "../shared/models.js";
 import { buildModelRoster, rosterWireModelId } from "./model-roster.js";
@@ -72,14 +73,14 @@ type DisposeReason = "model_change" | "failure" | "archive" | "shutdown";
 
 interface LiveSession {
   readonly wireModel: string;
-  readonly sessionId: string;
+  readonly sessionId: RuntimeSessionId;
   readonly scratch: string;
   /** 이어서 성공한 턴 수. 이번 턴 번호는 여기에 1을 더한 값이다. */
   turn: number;
   abort: AbortController | null;
   /** 보관·종료가 이 세션만 버리라고 표시한다. 키 자체는 다음 판단이 다시 연다. */
   discard?: DisposeReason;
-  sdk?: ClaudeGatewaySdk;
+  runtime?: RuntimeSession;
 }
 
 interface Slot {
@@ -139,8 +140,8 @@ async function destroy(slot: Slot, reason: DisposeReason, silent = false): Promi
   slot.session = null;
   if (!session) return;
   session.abort?.abort();
-  await session.sdk?.dispose().catch(() => undefined);
-  session.sdk = undefined;
+  await session.runtime?.close().catch(() => undefined);
+  session.runtime = undefined;
   await rm(session.scratch, { recursive: true, force: true });
   if (silent) return;
   logJudge({
@@ -198,7 +199,7 @@ interface RoutingModelTurn {
   readonly spawnProcess: ClaudeProcessSpawner;
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
   readonly resolveExecutable?: () => Promise<string | undefined>;
-  readonly createSdk?: typeof createClaudeGatewaySdk;
+  readonly createSdk?: NonNullable<ClaudeRuntimeOptions["createSdk"]>;
   readonly schema: {
     readonly type: "object";
     readonly properties: Readonly<Record<string, { readonly type: "string"; readonly enum: readonly string[] }>>;
@@ -230,7 +231,7 @@ export async function chooseRoutingModels(input: {
   readonly spawnProcess: ClaudeProcessSpawner;
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
   readonly resolveExecutable?: () => Promise<string | undefined>;
-  readonly createSdk?: typeof createClaudeGatewaySdk;
+  readonly createSdk?: NonNullable<ClaudeRuntimeOptions["createSdk"]>;
 }): Promise<Record<string, RoutingChoice>> {
   const keys = Object.keys(input.criteria);
   const levels = Object.keys(input.difficulty.criteria);
@@ -307,7 +308,7 @@ async function runQueuedTurn(slot: Slot, input: RoutingModelTurn): Promise<unkno
       if (slot.shutdown) throw new Error("Routing session disposed");
       throw abortReason(input.signal!);
     }
-    slot.session = { wireModel, sessionId: randomUUID(), scratch, turn: 0, abort: null };
+    slot.session = { wireModel, sessionId: { runtime: "claude", id: randomUUID() }, scratch, turn: 0, abort: null };
     created = true;
   }
   const session = slot.session;
@@ -326,29 +327,38 @@ async function runQueuedTurn(slot: Slot, input: RoutingModelTurn): Promise<unkno
   let failed: unknown;
   try {
     const executablePath = await input.resolveExecutable?.();
-    const sdk = await (input.createSdk ?? createClaudeGatewaySdk)({
-      modelPolicy: claudeGatewayModelPolicy,
-      baseUrl: input.baseUrl,
-      models: [wireModel],
-      home: { kind: "persistent", configDir: path.join(session.scratch, "claude") },
-      settingSources: [],
-      allowAmbientMcpServers: false,
-      spawnProcess: input.spawnProcess,
-      ...(executablePath === undefined ? {} : { executablePath }),
+    // The judge is always Claude, regardless of the runtime of any offered seat.
+    const runtime = createClaudeRuntimePort({
+      execution: "one-shot",
+      sdkOptions: {
+        modelPolicy: claudeGatewayModelPolicy, baseUrl: input.baseUrl, models: [wireModel],
+        home: { kind: "persistent", configDir: path.join(session.scratch, "claude") },
+        spawnProcess: input.spawnProcess,
+        ...(executablePath === undefined ? {} : { executablePath }),
+      },
+      sessionOptions: { persistSession: true },
+      ...(input.createSdk ? { createSdk: input.createSdk } : {}),
     });
-    session.sdk = sdk;
+    const connection = await runtime.open({
+      origin: resumed ? { mode: "resume", session: session.sessionId } : { mode: "new", requestedId: session.sessionId },
+      model: { runtime: "claude", id: wireModel }, ...(effort ? { effort } : {}), cwd: session.scratch,
+      instructions: { mode: "replace", text: input.instructions.join("\n\n") },
+      policy: { settings: "isolated", ambientMcp: "deny", tools: { mode: "none" } },
+      requires: ["structured-output", "turn-limit"], signal: controller.signal,
+    });
+    session.runtime = connection;
     if (controller.signal.aborted || slot.shutdown || session.discard) throw controller.signal.reason ?? new Error("Routing session disposed");
-    const run = await sdk.startTurn({
-      model: wireModel, ...(effort ? { effort } : {}), cwd: session.scratch,
-      systemPrompt: { mode: "replace", text: input.instructions.join("\n\n") },
-      prompt: JSON.stringify({ state: input.state, candidates: input.criteria }),
-      outputFormat: { type: "json_schema", schema: input.schema },
-      tools: [], persistSession: true, maxTurns: 1, permissionMode: "dontAsk", abortController: controller,
-      ...(resumed ? { resume: session.sessionId } : { sessionId: session.sessionId }),
+    await connection.send({
+      id: `judge-${turn}`, content: JSON.stringify({ state: input.state, candidates: input.criteria }),
+      output: { schema: input.schema }, limits: { modelTurns: 1 }, signal: controller.signal,
     });
     let parsed: unknown;
-    for await (const message of run) {
-      if (message.type === "result" && message.subtype === "success") parsed = message.structured_output;
+    for await (const event of connection.events) {
+      if (event.kind !== "turn-ended") continue;
+      if (controller.signal.aborted || slot.shutdown || session.discard) throw controller.signal.reason ?? new Error("Routing session disposed");
+      if (event.result.status === "failed") throw new RuntimeError(event.result.failure.code, event.result.failure.message);
+      if (event.result.status === "success") parsed = event.result.structuredOutput;
+      break;
     }
     if (controller.signal.aborted || slot.shutdown || session.discard) throw controller.signal.reason ?? new Error("Routing session disposed");
     if (parsed === undefined) throw new Error("Routing model returned no structured result");
@@ -374,8 +384,8 @@ async function runQueuedTurn(slot: Slot, input: RoutingModelTurn): Promise<unkno
   } finally {
     clearTimeout(timer);
     input.signal?.removeEventListener("abort", abort);
-    await session.sdk?.dispose().catch(() => undefined);
-    if (session.sdk) session.sdk = undefined;
+    await session.runtime?.close().catch(() => undefined);
+    session.runtime = undefined;
     session.abort = null;
     if (slot.session === session && (failed !== undefined || session.discard)) {
       await destroy(slot, session.discard ?? "failure", failed !== undefined);

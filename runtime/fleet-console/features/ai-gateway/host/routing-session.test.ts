@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
+import type { ClaudeGatewaySdkOptions, ClaudeGatewayTurn, ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import {
   chooseRoutingModels,
   parseRoutingAssignRequest,
@@ -25,6 +25,8 @@ interface SeenTurn {
   readonly resume?: string;
   readonly persistSession?: boolean;
   readonly maxTurns?: number;
+  readonly options: ClaudeGatewayTurn;
+  readonly settings: ClaudeGatewaySdkOptions;
   readonly prompt: string;
   readonly homeKind: string;
   readonly configDir: string;
@@ -58,23 +60,28 @@ function watchStderr(): string[] {
   return chunks;
 }
 
-function harness(options?: { readonly fail?: () => boolean; readonly holdFirst?: boolean }) {
+function harness(options?: { readonly fail?: () => boolean; readonly holdFirst?: boolean; readonly hang?: boolean }) {
   const turns: SeenTurn[] = [];
+  let firstEntered!: () => void;
+  const started = new Promise<void>(resolve => { firstEntered = resolve; });
   let entered = 0;
   const hold = options?.holdFirst === true
     ? new Promise<void>((resolve) => { releaseHold = resolve; })
     : null;
-  const createSdk = vi.fn(async (sdkOptions: { home?: { kind?: string; configDir?: string } }) => ({
-    async startTurn(turn: { sessionId?: string; resume?: string; persistSession?: boolean; maxTurns?: number; prompt: string }) {
+  const createSdk = vi.fn(async (sdkOptions: ClaudeGatewaySdkOptions) => ({
+    async startTurn(turn: ClaudeGatewayTurn) {
       entered += 1;
       turns.push({
-        sessionId: turn.sessionId, resume: turn.resume, persistSession: turn.persistSession, maxTurns: turn.maxTurns, prompt: turn.prompt,
-        homeKind: sdkOptions.home?.kind ?? "", configDir: sdkOptions.home?.configDir ?? "",
+        sessionId: turn.sessionId, resume: turn.resume, persistSession: turn.persistSession, maxTurns: turn.maxTurns, prompt: String(turn.prompt),
+        homeKind: sdkOptions.home?.kind ?? "", configDir: sdkOptions.home?.kind === "persistent" ? sdkOptions.home.configDir : "",
+        options: turn, settings: sdkOptions,
       });
+      if (entered === 1) firstEntered();
       if (hold && entered === 1) await hold;
       if (options?.fail?.()) throw new Error("judge broke");
       return {
         async *[Symbol.asyncIterator]() {
+          if (options?.hang) await new Promise<void>(() => undefined);
           yield { type: "result" as const, subtype: "success" as const, structured_output: { t0: "c0", t0_difficulty: "low" } };
         },
         close() {},
@@ -82,14 +89,15 @@ function harness(options?: { readonly fail?: () => boolean; readonly holdFirst?:
     },
     async dispose() {},
   }));
-  const choose = (objectiveId: string, model = "opus[1m]", effort = "high") => chooseRoutingModels({
+  const choose = (objectiveId: string, model = "opus[1m]", effort = "high", signal?: AbortSignal) => chooseRoutingModels({
+    ...(signal ? { signal } : {}),
     objectiveId, baseUrl: "http://127.0.0.1:9/ai-gateway", judge: { model, effort },
     instructions: ["Role: assign."],
     state: { marker: objectiveId, secret: "SECRET-PROMPT-BODY" },
     criteria: { c0: "opus[1m]" }, difficulty, tasks: ["t0"], spawnProcess,
     createSdk: createSdk as never,
   });
-  return { turns, choose, entered: () => entered };
+  return { turns, choose, started };
 }
 
 describe("objective routing sessions", () => {
@@ -111,12 +119,19 @@ describe("objective routing sessions", () => {
     await vi.waitFor(() => expect(turns).toHaveLength(2));
     expect(turns).toHaveLength(2);
     releaseHold();
-    await Promise.all([first, second, other]);
+    await expect(Promise.all([first, second, other])).resolves.toEqual(Array.from({ length: 3 }, () => ({ t0: { seat: "c0", difficulty: "low" } })));
     const follow = turns.filter((turn) => turn.prompt.includes(A));
     const beside = turns.filter((turn) => turn.prompt.includes(B));
     expect(follow).toHaveLength(2);
     expect(beside).toHaveLength(1);
-    expect(follow[0]).toMatchObject({ persistSession: true, maxTurns: 1, homeKind: "persistent", resume: undefined });
+    expect(follow[0]).toMatchObject({
+      persistSession: true, maxTurns: 1, homeKind: "persistent", resume: undefined,
+      settings: { settingSources: [], allowAmbientMcpServers: false },
+      options: {
+        tools: [], permissionMode: "dontAsk", systemPrompt: { mode: "replace", text: expect.stringContaining("Role: assign.") },
+        outputFormat: { type: "json_schema", schema: { additionalProperties: false, required: ["t0", "t0_difficulty"] } },
+      },
+    });
     expect(follow[0]!.sessionId).toMatch(/^[0-9a-f-]{36}$/i);
     expect(follow[1]).toMatchObject({ persistSession: true, resume: follow[0]!.sessionId });
     expect(follow[1]!.sessionId).toBeUndefined();
@@ -144,7 +159,7 @@ describe("objective routing sessions", () => {
     expect(turns[1]!.sessionId).not.toBe(turns[0]!.sessionId);
     expect(turns[1]!.resume).toBeUndefined();
     fail = true;
-    await expect(choose(C, "sonnet[1m]", "high")).rejects.toThrow("judge broke");
+    await expect(choose(C, "sonnet[1m]", "high")).rejects.toThrow("Claude turn failed");
     const failedHome = path.dirname(turns[2]!.configDir);
     expect(existsSync(failedHome)).toBe(false);
     fail = false;
@@ -156,6 +171,29 @@ describe("objective routing sessions", () => {
     expect(events.some((event) => event.disposeReason === "model_change")).toBe(true);
     expect(events.some((event) => event.disposeReason === "failure" && event.ok === false)).toBe(true);
     expect(chunks.join("")).not.toContain("SECRET-PROMPT-BODY");
+  });
+
+  it("propagates cancellation and the 30-second deadline to a hung Claude judge and discards its home", async () => {
+    watchStderr();
+    const cancelled = harness({ hang: true });
+    const controller = new AbortController();
+    const cancel = expect(cancelled.choose(A, "opus[1m]", "high", controller.signal)).rejects.toThrow("caller left");
+    await cancelled.started;
+    controller.abort(new Error("caller left"));
+    await cancel;
+    expect(cancelled.turns[0]?.options.abortController?.signal.aborted).toBe(true);
+    expect(existsSync(path.dirname(cancelled.turns[0]!.configDir))).toBe(false);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const timedOut = harness({ hang: true });
+      const expired = expect(timedOut.choose(B)).rejects.toThrow("Routing model timed out");
+      await timedOut.started;
+      await vi.advanceTimersByTimeAsync(30_000);
+      await expired;
+      expect(timedOut.turns[0]?.options.abortController?.signal.aborted).toBe(true);
+      expect(existsSync(path.dirname(timedOut.turns[0]!.configDir))).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 
   it("removes the temp home on archive and on shutdown", async () => {
