@@ -42,6 +42,7 @@ import { createPairingRoutes } from "../../../features/remote-access/host/pairin
 import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
 import { createWorkspaceRoutes } from "../../../features/workspace/host/routes.js";
 import { createMcpHttpTransport } from "../transport/mcp-http.js";
+import { antigravityRuntimeHost } from "../../../features/execution/host/agent/runtime-port.js";
 import { createConsoleRuntimeContext } from "../transport/runtime-context.js";
 import type { RequestLifetime } from "../../../features/execution/host/context.js";
 import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.js";
@@ -3244,6 +3245,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             return executable;
           },
           compactCeiling: () => readGatewayCompactCeiling?.(),
+          // Antigravity 모델의 사령관 세션 — 채팅과 같은 agy 자리(Console 데이터 폴더의 고정 `--gemini-dir`)와 같은 owned spawner.
+          antigravity: antigravityRuntimeHost({ dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
         },
       });
       consoleAgentOwners.add("commodore");

@@ -32,6 +32,7 @@ import { createConsoleObservabilityStore } from "./observability-store.js";
 import { writeAgentSessionEvents } from "./observability-routes.js";
 import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, resolveTranscriptPath, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
+import { antigravityRuntimeHost } from "./runtime-port.js";
 import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
 import { maskChatText, neutralizeChatOriginTag, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
@@ -215,6 +216,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
   // __fleetAgentCliDetector와 같은 자리의 테스트 훅 — 실 SDK 스폰 없이 chat 경로를 고정한다.
   const testChatSdkFactory = (globalThis as { __fleetAgentChatSdkFactory?: CreateChatSdk }).__fleetAgentChatSdkFactory;
   const chatRegistry = new AgentChatRegistry(testChatSdkFactory ?? createChatSdkFactory(ctx.spawnAgentProcess), (objectiveId) => terminalRuntime.awaitWriterExit(objectiveId, PRIOR_WRITER_EXIT_WAIT_MS));
+  // Antigravity 모델의 세션이 띄우는 설치된 agy — Claude 자식과 같은 owned spawner, Console 데이터 폴더의 고정 자리 하나.
+  const antigravityHost = antigravityRuntimeHost(ctx);
   const listAllObjectiveRecords = (): ObjectiveRecord[] => {
     const seen = new Set<string>();
     const records: ObjectiveRecord[] = [];
@@ -1619,7 +1622,10 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     // 알려진다. 그 뒤 파일이 사라진 경우에만 과거의 상실이다. 이때 fresh로 떨어뜨리면 지워진
     // 트랜스크립트가 조용히 무관한 새 세션으로 바뀌고 이전 정체성을 덮어쓰므로 거절한다.
     const neverStarted = !providerSession || providerSession.source === "launch";
-    if (!transcriptPath && !neverStarted) return { ok: false, status: 409, error: "chat_transcript_missing" };
+    // 전사록을 남기지 않는 런타임의 좌표는 그 런타임이 이어 간다. 새로 열라는 표시가 걸려 있으면 잇지 않는다.
+    const savedSession = providerSession?.runtime && !freshOpenSessions.has(node.id)
+      ? { runtime: providerSession.runtime, id: providerSession.id } : undefined;
+    if (!transcriptPath && !neverStarted && !providerSession?.runtime) return { ok: false, status: 409, error: "chat_transcript_missing" };
     const sessionOrigin: AgentChatSessionOrigin = transcriptPath
       ? { kind: "resume", transcriptPath }
       : { kind: "fresh" };
@@ -1704,10 +1710,14 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         claudeConfigDir,
         origin: sessionOrigin,
         ...(previousTranscriptPaths.length > 0 ? { previousTranscriptPaths } : {}),
-        resolveFleetMcpServers: async () => {
+        ...(savedSession ? { savedSession } : {}),
+        antigravity: antigravityHost,
+        resolveFleetMcpServers: async (target) => {
           const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
           const tokens = await runtime.dedicatedMcpSession.issueSessionToken({
             cwd,
+            // 런타임이 받는 도구 스키마 계열 — 포트를 고르는 자리가 정한다.
+            ...(target?.inputSchema ? { inputSchema: target.inputSchema } : {}),
             // PTY 주입과 같은 필터다. 이 세션에 허용된 호스트 도구만 실린다.
             includeTool: (toolId) => isHostSessionToolAllowed(toolId),
             label: mcpTokenLabel,
@@ -1801,7 +1811,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
             const existingPrevious = existing?.previousSessions;
             const archivePrevious = existing?.id !== undefined && existing.id !== updated.id;
             const previousSessions = archivePrevious && existing
-              ? [...(existingPrevious ?? []), { harness: "claude-code" as const, id: existing.id, ...(existing.transcriptPath ? { transcriptPath: existing.transcriptPath } : {}), ...(existing.source ? { source: existing.source } : {}), capturedAt: existing.capturedAt ?? new Date().toISOString() }]
+              ? [...(existingPrevious ?? []), { harness: "claude-code" as const, id: existing.id, ...(existing.runtime ? { runtime: existing.runtime } : {}), ...(existing.transcriptPath ? { transcriptPath: existing.transcriptPath } : {}), ...(existing.source ? { source: existing.source } : {}), capturedAt: existing.capturedAt ?? new Date().toISOString() }]
               : existingPrevious;
             const updatedSession = mergeCapturedAgentSession(objectiveRecord, updated);
             const patched = {
