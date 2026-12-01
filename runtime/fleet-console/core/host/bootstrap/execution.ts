@@ -1,4 +1,6 @@
 import { startAiGateway } from "../../../features/ai-gateway/host/start.js";
+import type { RuntimeModel, RuntimePort } from "@fleet-console/agent-runtime/canonical";
+import { createObjectiveRuntimeMcpBinder } from "../../../features/execution/host/agent/objective-runtime-mcp.js";
 
 /** Console이 제어 보유자 변화를 알리는 채널. 이름은 core/host/access-control-contract.ts와 한 벌이다. */
 const CONTROL_HOLDER_EVENT_CHANNEL = "control:holder";
@@ -33,7 +35,13 @@ export async function startConsoleExecution(
     /** 사람이 전역으로 설치한 플러그인 — 독립 CLI(Claude Code)가 런치마다 읽는다. */
     readonly globalPlugins?: () => readonly StandaloneCliPlugin[];
   },
+  objectiveAntigravity?: {
+    readonly runtime: RuntimePort;
+    /** Only a previously confirmed Objective catalog; the routing judge must never start ACP discovery. */
+    readonly readModels: () => readonly RuntimeModel[] | undefined;
+  },
 ) {
+  const acp = objectiveAntigravity?.runtime.id === "antigravity" ? objectiveAntigravity : undefined;
   const { commodoreSystemPrompts, commodorePluginDirs, commodorePluginEnv, commodoreAutoMemoryEnabled, globalPlugins } = commodoreLaunch;
   const agentCliPaths = createAgentCliPathStore(ctx.dataDir);
   // 런치·채팅·플러그인 에이전트가 같은 실행 파일을 쓰도록 한 자리에서 푼다. Windows cmd shim은 SDK가 직접 못 띄운다.
@@ -65,6 +73,7 @@ export async function startConsoleExecution(
     host: { ...ctx.host, storage: quotaStorage },
     // Claude alias의 버전은 런치가 쓰는 바로 그 실행 파일에게 묻는다.
     resolveClaudeExecutable,
+    ...(acp ? { readAntigravityRoutingModels: acp.readModels } : {}),
   });
   // 모든 모델 선택지가 읽는 로스터 — 같은 Gateway 설정 파일의 투영이다. 저장 직후 열린 화면 전부에 다시 읽으라고 알린다.
   // Claude 별칭의 버전 이름도 같은 CLI 표에서 온다. 표가 바뀌면(어느 경로가 물었든) 열린 화면이 다시 읽는다.
@@ -113,6 +122,7 @@ export async function startConsoleExecution(
   const agent = await registerAgentRoutes(ctx, runtime, {
     organize,
     agentOptionsService: ctx.agentOptions,
+    ...(acp ? { antigravityRuntime: acp.runtime, bindObjectiveRuntimeMcp: createObjectiveRuntimeMcpBinder() } : {}),
     commodoreSystemPrompts,
     ...(commodorePluginDirs ? { commodorePluginDirs } : {}),
     ...(commodorePluginEnv ? { commodorePluginEnv } : {}),
