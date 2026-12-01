@@ -332,13 +332,15 @@ export const pluginUpdateSchema = z.object({ pluginId: pluginIdSchema, trusted: 
 export const ANTIGRAVITY_PLUGIN_REVIEW_ROUTE = "commodore/plugins/antigravity-review";
 export const ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE = `${ANTIGRAVITY_PLUGIN_REVIEW_ROUTE}/approve`;
 /** 승인 주체·세션은 호스트가 인증된 요청에서 찾는다. 요청 본문으로 받지 않는다. */
-export const antigravityPluginReviewRequestSchema = z.object({ commodoreId: z.string().min(1).max(128), pluginId: pluginIdSchema }).strict();
+const antigravityExecutionSchema = z.literal("hooks-and-mcp").optional();
+export const antigravityPluginReviewRequestSchema = z.object({ commodoreId: z.string().min(1).max(128), pluginId: pluginIdSchema, execution: antigravityExecutionSchema }).strict();
 export const antigravityPluginApprovalRequestSchema = antigravityPluginReviewRequestSchema.extend({ reviewId: z.uuidv4() }).strict();
 export const antigravityPluginReviewSchema = z.object({
   id: pluginIdSchema,
   reviewId: z.uuidv4(),
   version: z.string().min(1),
   runs: z.array(pluginRunSchema).min(1),
+  execution: antigravityExecutionSchema,
 }).strict();
 export type AntigravityPluginReview = z.infer<typeof antigravityPluginReviewSchema>;
 export const commodorePluginSetSchema = z.object({

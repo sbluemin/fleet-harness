@@ -337,10 +337,10 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/marketplaces/remove", method: "POST", summary: "Remove a custom marketplace; presets can only be turned off.", handler: json(marketplaceNameRefSchema, ({ name }) => plugins().remove(name)) },
     { name: "commodore/plugins/inspect", method: "POST", summary: "Fetch a plugin into Console's plugin home and report its components and the commands it would run.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().inspect(pluginId) })) },
     { name: "commodore/plugins/detail", method: "POST", summary: "Read a plugin's component names, run commands and README from inside its folder without executing plugin code.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().detail(pluginId) })) },
-    { name: ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, method: "POST", summary: "Read execution items for a selected installed plugin and issue a connection-bound Antigravity hook review.", handler: antigravityPluginReview(antigravityPluginReviewRequestSchema, ({ pluginId }, reviewerScope) =>
-      antigravityPluginReviewSchema.parse(plugins().reviewAntigravityPlugin({ id: pluginId, reviewerScope }))) },
-    { name: ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, method: "POST", summary: "Confirm the exact Antigravity plugin hook review on the same admitted session without enabling hooks.", handler: antigravityPluginReview(antigravityPluginApprovalRequestSchema, ({ pluginId, reviewId }, reviewerScope) => {
-      plugins().approveAntigravityPlugin({ id: pluginId, reviewId, reviewerScope });
+    { name: ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, method: "POST", summary: "Issue a connection-bound review of the exact hooks and explicitly requested MCP declarations for a selected installed plugin.", handler: antigravityPluginReview(antigravityPluginReviewRequestSchema, ({ pluginId, execution }, reviewerScope) =>
+      antigravityPluginReviewSchema.parse(plugins().reviewAntigravityPlugin({ id: pluginId, reviewerScope, execution }))) },
+    { name: ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, method: "POST", summary: "Confirm the exact Antigravity plugin execution scope on the same admitted session.", handler: antigravityPluginReview(antigravityPluginApprovalRequestSchema, ({ pluginId, reviewId, execution }, reviewerScope) => {
+      plugins().approveAntigravityPlugin({ id: pluginId, reviewId, reviewerScope, execution });
       return { ok: true };
     }) },
     { name: "commodore/plugins/set", method: "POST", summary: "Install or remove a plugin for one Commodore, or set whether its objectives' sessions load it. A reach-only change does not replace the Commodore session.", handler: json(commodorePluginSetSchema, async ({ commodoreId, pluginId, installed, trusted, forObjectives }) => {

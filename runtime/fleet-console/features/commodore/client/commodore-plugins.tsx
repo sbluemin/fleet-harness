@@ -1384,7 +1384,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
             disabled={!global.view || busy}
             row={row?.pluginId === opened.id ? row : null}
             update={renderUpdate(opened, true)}
-            antigravityReview={commodoreId && effectiveSet.has(opened.id) && (openedDetail?.runs ?? opened.runs)?.some(run => run.kind === "hook") !== false ? (
+            antigravityReview={commodoreId && effectiveSet.has(opened.id) ? (
               <AntigravityReviewPanel key={`${commodoreId}:${opened.id}`} t={t} commodoreId={commodoreId} entry={opened} disabled={busy} />
             ) : null}
             authServers={activeAuth.authOf.get(opened.id)}
@@ -1566,8 +1566,8 @@ function AntigravityReviewPanel({ t, commodoreId, entry, disabled }: { readonly 
     busy.current = true;
     setState({ phase: "loading" });
     try {
-      const review = antigravityPluginReviewSchema.parse(await postCommodorePlugins<unknown>(`/${ANTIGRAVITY_PLUGIN_REVIEW_ROUTE}`, { commodoreId, pluginId: entry.id }));
-      if (review.id !== entry.id || !review.runs.some(run => run.kind === "hook")) throw new Error("invalid_request");
+      const review = antigravityPluginReviewSchema.parse(await postCommodorePlugins<unknown>(`/${ANTIGRAVITY_PLUGIN_REVIEW_ROUTE}`, { commodoreId, pluginId: entry.id, execution: "hooks-and-mcp" }));
+      if (review.id !== entry.id || review.execution !== "hooks-and-mcp") throw new Error("invalid_request");
       setState({ phase: "review", review });
     } catch (error) { setState({ phase: "error", code: codeOf(error) }); }
     finally { busy.current = false; }
@@ -1577,7 +1577,7 @@ function AntigravityReviewPanel({ t, commodoreId, entry, disabled }: { readonly 
     busy.current = true;
     setState({ phase: "approving", review });
     try {
-      const result = await postCommodorePlugins<{ readonly ok: boolean }>(`/${ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE}`, { commodoreId, pluginId: review.id, reviewId: review.reviewId });
+      const result = await postCommodorePlugins<{ readonly ok: boolean }>(`/${ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE}`, { commodoreId, pluginId: review.id, reviewId: review.reviewId, execution: review.execution });
       if (result.ok !== true) throw new Error("invalid_request");
       setState({ phase: "approved" });
     } catch (error) { setState({ phase: "error", code: codeOf(error) }); }

@@ -8,6 +8,7 @@ import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import { openClaudeMcpControl } from "@fleet-console/agent-runtime/claude";
 import { createCommodorePluginAuth } from "./plugin-auth.js";
 import { composeObjectiveAntigravityRuntime, type ObjectiveAntigravityExtensionsOptions } from "./objective-antigravity-extensions.js";
+export { createObjectivePluginMcpRelay } from "./objective-plugin-mcp-relay.js";
 import type { ComposeObjectiveRuntime } from "../../execution/host/agent/routes.js";
 import { stripConsoleInternalEnv } from "../../execution/host/terminal/launch-env.js";
 import type { FolderGrantStore } from "../../workspace/host/theaters/theater-domain.js";

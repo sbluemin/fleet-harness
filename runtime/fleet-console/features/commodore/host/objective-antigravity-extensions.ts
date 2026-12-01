@@ -232,12 +232,18 @@ export function composeObjectiveAntigravityRuntime(options: ObjectiveAntigravity
             const reserved = new Set([...(pluginMcp.reservedNames ?? []), ...tools.endpoints.map(endpoint => endpoint.name)].map(name => name.toLowerCase()));
             const occupied = new Set(tools.endpoints.flatMap(endpoint => endpoint.transport === "http" ? [new URL(endpoint.url).href] : []));
             pluginTools = await plugin.bindMcp({
-              signal: opening, reservedNames: reserved, internalTokens: baseTokens(tools.endpoints, origin),
+              signal: opening, reservedNames: reserved, internalTokens: baseTokens(tools.endpoints, origin), allowStdioRelay: true,
               authorizeAndBind: async (candidate, signal) => {
                 const name = candidate.name.toLowerCase();
-                if (candidate.declaration.config.type !== "http" || collides(name, reserved)) return null;
+                const selectedNow = () => {
+                  try {
+                    const selection = options.readSelection();
+                    return selection !== undefined && objectiveSessionPlugins(selection.global, selection.own, selection.globalExcluded, selection.ownExcluded).includes(candidate.pluginId);
+                  } catch { return false; }
+                };
+                if (collides(name, reserved) || !selectedNow() || (candidate.declaration.config.type !== "http" && !candidate.stageStdio)) return null;
                 const authority = await pluginMcp.authorizeAndBind({ scope, candidate, opening: signal,
-                  acquireToolCallSignal: () => !cleanup && !credentialCleanup && turn && !turn.signal.signal.aborted ? turn.signal.signal : undefined });
+                  acquireToolCallSignal: () => !cleanup && !credentialCleanup && turn && !turn.signal.signal.aborted && selectedNow() ? turn.signal.signal : undefined });
                 if (!authority) return null;
                 const endpoint = authority.endpoint;
                 const release = async () => {

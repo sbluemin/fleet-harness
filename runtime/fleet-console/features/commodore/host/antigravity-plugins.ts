@@ -135,13 +135,16 @@ export type AntigravityPluginInput = { readonly id: string } & (
   | { readonly unavailable: true }
   | { readonly unavailable?: false; readonly name: string; readonly snapshot: PluginSnapshot; readonly trust: PluginExecutionTrust;
       /** Declarations only. No key-store values are read by staging. */
-      readonly mcp: readonly PluginMcpServer[] }
+      readonly mcp: readonly PluginMcpServer[]; readonly executionApproval?: string }
 );
 type AvailablePlugin = Exclude<AntigravityPluginInput, { unavailable: true }>;
 export interface PluginMcpCandidate {
   readonly pluginId: string;
   readonly name: string;
   readonly declaration: PluginMcpServer;
+  readonly executionApproval?: string;
+  /** Materializes only files from the exact approved installation for this physical connection. */
+  readonly stageStdio?: () => Promise<{ readonly command: string; readonly args: readonly string[]; readonly cwd: string }>;
 }
 export type PluginMcpEndpoint = { readonly name: string } & (
   | { readonly transport: "http"; readonly url: string; readonly headers?: Readonly<Record<string, string>> }
@@ -156,6 +159,8 @@ export interface PluginMcpBindRequest {
   readonly signal: AbortSignal;
   readonly reservedNames: ReadonlySet<string>;
   readonly internalTokens: readonly InternalMcpSessionToken[];
+  /** A trusted host relay may translate an approved upstream transport to its isolated HTTP endpoint. */
+  readonly allowStdioRelay?: boolean;
   /** The caller MUST already be role/session scoped and confirm this exact declaration and any execution separately. */
   readonly authorizeAndBind: (candidate: PluginMcpCandidate, signal: AbortSignal) => Promise<{
     readonly endpoint: PluginMcpEndpoint;
@@ -331,6 +336,42 @@ async function stageOne(plugin: AvailablePlugin, options: AntigravityPluginStage
   }
 }
 
+export function pluginMcpLoopbackUrl(config: PluginMcpServer["config"]): URL | undefined {
+  if (config.type !== "http" || config.headersHelper !== undefined || Object.keys(config.headers ?? {}).length > 0) return;
+  try {
+    const url = new URL(config.url);
+    if (url.protocol === "http:" && url.hostname === "127.0.0.1" && !url.username && !url.password && !url.search && !url.hash && !config.url.includes("${")) return url;
+  } catch { /* Unsupported address. */ }
+}
+
+export function pluginMcpExecutable(snapshot: PluginSnapshot, config: PluginMcpServer["config"]): string | undefined {
+  if (config.type !== "stdio" || Object.keys(config.env ?? {}).length > 0) return;
+  const prefix = `${snapshot.path}${path.sep}`;
+  const values = [config.command, ...(config.args ?? [])];
+  if (values.some(value => value.includes("${") || value.includes("\0")) || !config.command.startsWith(prefix)) return;
+  const relative = config.command.slice(prefix.length).split(path.sep).join("/");
+  const executable = snapshot.files.get(relative);
+  if (executable && (executable.mode & 0o100)) return relative;
+}
+
+function reviewedStdio(plugin: AvailablePlugin, mcp: PluginMcpServer, root: string, signal: AbortSignal): PluginMcpCandidate["stageStdio"] {
+  const config = mcp.config;
+  if (!plugin.executionApproval || config.type !== "stdio") return undefined;
+  const relative = pluginMcpExecutable(plugin.snapshot, config);
+  if (!relative) return undefined;
+  const sourcePrefix = `${plugin.snapshot.path}${path.sep}`;
+  return async () => {
+    signal.throwIfAborted();
+    // A retired child could have modified its private copy. A new lease never executes that copy again.
+    const cwd = await fsp.mkdtemp(`${root}-`);
+    for (const [file, data] of plugin.snapshot.files) {
+      signal.throwIfAborted();
+      await write(cwd, file, data.bytes, data.mode & 0o100 ? 0o700 : 0o600);
+    }
+    return { cwd, command: path.join(cwd, relative), args: (config.args ?? []).map(value => value.replaceAll(sourcePrefix, `${cwd}${path.sep}`)) };
+  };
+}
+
 function validateEndpoints(endpoints: readonly PluginMcpEndpoint[], tokens: readonly InternalMcpSessionToken[]): void {
   const http = endpoints.flatMap(endpoint => endpoint.transport === "http" ? [{ name: endpoint.name, type: "http" as const, url: endpoint.url,
     headers: Object.entries(endpoint.headers ?? {}).map(([name, value]) => ({ name, value })) }] : []);
@@ -378,7 +419,8 @@ export async function prepareAntigravityPlugins(options: AntigravityPluginStageO
       for (const mcp of plugin.mcp) {
         if (!NAME.test(mcp.server) || RESERVED.test(mcp.server) || (mcp.config.type !== "stdio" && (mcp.config.type !== "http" || mcp.config.headersHelper !== undefined))) continue;
         const name = `plugin-${key}-${mcp.server.toLowerCase()}`;
-        candidates.push({ pluginId: plugin.id, name, declaration: mcp });
+        const stageStdio = reviewedStdio(plugin, mcp, path.join(root, `mcp-${candidates.length}`), signal);
+        candidates.push({ pluginId: plugin.id, name, declaration: mcp, executionApproval: plugin.executionApproval, stageStdio });
       }
     }
     signal.throwIfAborted();
@@ -407,7 +449,8 @@ export async function prepareAntigravityPlugins(options: AntigravityPluginStageO
             const bound = await request.authorizeAndBind(candidate, opening);
             if (bound) {
               own.push(bound);
-              if (bound.endpoint.name !== candidate.name || bound.endpoint.transport !== candidate.declaration.config.type) throw new Error("Role binder widened a plugin declaration");
+              const relayedStdio = request.allowStdioRelay && candidate.stageStdio && bound.endpoint.transport === "http";
+              if (bound.endpoint.name !== candidate.name || (bound.endpoint.transport !== candidate.declaration.config.type && !relayedStdio)) throw new Error("Role binder widened a plugin declaration");
               validateEndpoints([bound.endpoint], request.internalTokens);
             }
             opening.throwIfAborted();
