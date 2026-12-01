@@ -9,7 +9,7 @@ import { registerContextRailProvider, type ContextRailProvider } from "../../wor
 import type { ContextRailExtraItem, ContextRailMeasure } from "../../workspace/shared/context-rail.js";
 import { commodoreAvatarKey, type MongleState } from "../../workspace/shared/avatars.js";
 import type { CommodoreRunStatus } from "../shared/contracts/types.js";
-import { finishedObjectives, isRunningObjective, useObjectiveTheater } from "./board.js";
+import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
 import { nextRoutineWord } from "./commodore-header.js";
@@ -58,6 +58,8 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const accent = useAvatarAccent(commodoreId ? commodoreAvatarKey(commodoreId) : null);
   const tasks = commodoreTasksList();
   const commandBoardEnabled = useCommandBoardEnabled();
+  // 일반 보드에는 보관되지 않은 목표가 있다. finishedObjectives는 보관함용이다.
+  const doneGoals = useMemo(() => board.objectives.filter((objective) => objective.removed === null && objective.done !== null), [board.objectives]);
   if (commodoreId === null) return null;
 
   const measure = measureOf(view?.run?.context);
@@ -77,7 +79,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       ? t("commodore.edge.goalsIdle")
       : t("commodore.edge.goalsEmpty");
   const freshGoalsCount = openGoals.length - activeGoals.length;
-  const doneGoalsCount = finishedObjectives(commodoreId).length;
+  const doneGoalsCount = doneGoals.length;
   const hasActiveOrLoadingGoals = activeGoals.length > 0 || !board.loaded;
   const hasSettledGoals = freshGoalsCount > 0 || doneGoalsCount > 0;
   const settledSummary = hasSettledGoals
@@ -120,11 +122,30 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
                 else open?.();
               }}
             />
-          ) : (
+          ) : doneGoalsCount === 0 ? (
             <p className="commodore-edge-empty">
-              {hasSettledGoals ? t("commodore.edge.goalsActiveEmpty") : t("commodore.edge.goalsEmptyBody")}
+              {freshGoalsCount > 0 ? t("commodore.edge.goalsActiveEmpty") : t("commodore.edge.goalsEmptyBody")}
             </p>
-          )}
+          ) : null}
+          {doneGoalsCount > 0 ? (
+            <section className="commodore-edge-completed">
+              <h3>{t("commodore.edge.completedGoals")}</h3>
+              <ul className="commodore-edge-completed-list" role="list">
+                {doneGoals.map(({ id, title }) => (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      title={title}
+                      onClick={() => {
+                        close();
+                        openCommanderConversation(commodoreId, id);
+                      }}
+                    >{title}</button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {commandBoardEnabled ? (
             <button
               type="button"
