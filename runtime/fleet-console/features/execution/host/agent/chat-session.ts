@@ -160,7 +160,7 @@ export interface AgentChatSessionSeed {
    * 이 대화가 지난날 쓴 provider 좌표 중 전사록을 남기지 않는 런타임의 것, 오래된 순. 재생이 그 런타임에서 기록만 불러와 화면에
    * 세운다(`previousTranscriptPaths`의 짝).
    */
-  readonly previousRuntimeSessions?: readonly RuntimeSessionId[];
+  readonly previousRuntimeSessions?: readonly (RuntimeSessionId & { /** 그 앞에 선 `previousTranscriptPaths` 수. */ readonly after?: number })[];
   /** Claude 밖 런타임을 띄우는 호스트 몫. 그 런타임의 몫이 없으면 그 모델의 세션은 실행기 없음으로 실패한다. */
   readonly runtimes?: RuntimeHosts;
   /**
@@ -799,6 +799,8 @@ class AgentChatSession {
   private readonly lifetime = new AbortController();
   /** 원장을 정산한 자식 — 같은 자식의 두 번째 정산(늦게 끝난 리더)은 닫기만 한다. */
   private readonly retiredSessions = new WeakSet<RuntimeSession>();
+  /** 이미 화면에 세운 지난 런타임 좌표. */
+  private readonly replayedRuntimeSessions = new WeakSet<object>();
   /**
    * 블록 전체를 따로 내지 않는 런타임의 텍스트 청크. 도구·결말 경계에서 원장의 `text` 한 줄로 낸다 — 블록을 내는 런타임
    * (`complete-text`)이면 비어 있다.
@@ -1041,12 +1043,12 @@ class AgentChatSession {
       return;
     }
     const hasPrevious = (this.seed.previousTranscriptPaths?.length ?? 0) > 0;
-    // 전사록을 남기지 않는 런타임의 지난 대화는 그 런타임이 되돌려 주는 기록으로 같은 재생 경계 안에 세운다.
-    const runtimeTurns = await this.replayPreviousRuntimeSessions();
     if (this.seed.origin.kind === "fresh" && !hasPrevious) {
-      this.push({ kind: "replay-end", turns: runtimeTurns });
+      this.push({ kind: "replay-end", turns: await this.replayPreviousRuntimeSessions(Infinity) });
       return;
     }
+    // 전사록을 남기지 않는 런타임의 지난 대화는 그 런타임이 되돌려 주는 기록으로, 지난 전사록 사이 제자리에 세운다.
+    let runtimeTurns = 0;
     const recipients = new Map<string, string>();
     const replayer = createTranscriptReplayer(
       (line) => chatReplayFromTranscriptLine(line, { cwd: this.seed.cwd, toolNames: this.toolNames, ...(this.seed.resolveAttachmentId ? { resolveAttachmentId: this.seed.resolveAttachmentId } : {}) }),
@@ -1058,7 +1060,8 @@ class AgentChatSession {
       },
     );
     if (hasPrevious) {
-      for (const transcriptPath of this.seed.previousTranscriptPaths!) {
+      for (const [index, transcriptPath] of this.seed.previousTranscriptPaths!.entries()) {
+        if (this.dueRuntimeReplays(index)) { replayer.end(); runtimeTurns += await this.replayPreviousRuntimeSessions(index); }
         try {
           const raw = await fs.readFile(transcriptPath, "utf8");
           for (const line of raw.split("\n")) {
@@ -1070,6 +1073,7 @@ class AgentChatSession {
         }
       }
     }
+    if (this.dueRuntimeReplays(Infinity)) { replayer.end(); runtimeTurns += await this.replayPreviousRuntimeSessions(Infinity); }
     if (this.seed.origin.kind === "resume") {
       const transcriptPath = this.seed.origin.transcriptPath;
       try {
@@ -1091,9 +1095,16 @@ class AgentChatSession {
   }
 
   /** 지난 런타임 좌표들의 기록을 차례로 불러와 세운다. 불러오지 못한 좌표는 건너뛴다. 돌려주는 값은 세운 턴 수다. */
-  private async replayPreviousRuntimeSessions(): Promise<number> {
+  /** 아직 세우지 않은, 앞에 선 전사록이 `index`개 이하인 지난 런타임 좌표가 있는가. */
+  private dueRuntimeReplays(index: number): boolean {
+    return (this.seed.previousRuntimeSessions ?? []).some((session) => !this.replayedRuntimeSessions.has(session) && (session.after ?? 0) <= index);
+  }
+
+  private async replayPreviousRuntimeSessions(upTo = Infinity): Promise<number> {
     let turns = 0;
     for (const session of this.seed.previousRuntimeSessions ?? []) {
+      if (this.replayedRuntimeSessions.has(session) || (session.after ?? 0) > upTo) continue;
+      this.replayedRuntimeSessions.add(session);
       if (this.disposed) break;
       const history = await loadRuntimeHistory(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}, session, {
         model: this.coordinates.model,

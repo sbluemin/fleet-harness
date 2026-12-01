@@ -1618,8 +1618,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     const existingSession = readAgentSession(node);
     const previousTranscriptPaths: string[] = [];
+    // 전사록이 없는 런타임의 지난 좌표 — `after`는 그 앞에 선 지난 전사록 수다. 재생이 둘을 시각 순으로 섞는다.
+    const runtimeEntries: { readonly runtime: "antigravity"; readonly id: string; readonly after: number }[] = [];
     if (existingSession?.previousSessions) {
       for (const prev of existingSession.previousSessions) {
+        if (prev.runtime && prev.id) runtimeEntries.push({ runtime: prev.runtime, id: prev.id, after: previousTranscriptPaths.length });
         if (prev.transcriptPath && !findDuplicateBindingOwner(node.id, { id: prev.id, transcriptPath: prev.transcriptPath })) {
           const resolved = await resolveTranscriptPath(prev.transcriptPath);
           if (resolved) previousTranscriptPaths.push(resolved);
@@ -1647,8 +1650,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     // 전사록이 없는 런타임의 지난 좌표 — 재생이 그 런타임에서 기록만 불러온다. 지금 좌표도 새로 여는 표시가 걸려 이어 가지 않으면
     // 지난 대화다. 좌표마다 런타임을 한 번 띄우므로 최근 몇 개만 싣는다.
     const previousRuntimeSessions = [
-      ...(existingSession?.previousSessions ?? []).flatMap((prev) => prev.runtime && prev.id ? [{ runtime: prev.runtime, id: prev.id }] : []),
-      ...(providerSession?.runtime && !savedSession ? [{ runtime: providerSession.runtime, id: providerSession.id }] : []),
+      ...runtimeEntries,
+      ...(providerSession?.runtime && !savedSession ? [{ runtime: providerSession.runtime, id: providerSession.id, after: previousTranscriptPaths.length }] : []),
     ].slice(-PREVIOUS_RUNTIME_SESSION_LIMIT);
     const sessionOrigin: AgentChatSessionOrigin = transcriptPath
       ? { kind: "resume", transcriptPath }
