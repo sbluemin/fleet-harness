@@ -3124,6 +3124,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       className={`the-world-root${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${panelMode !== null ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
       data-flying={store.overviewMode ? "true" : undefined}
       data-quality={store.graphicsQuality}
+      data-motion-scope="independent"
       role="region"
       aria-label={t("theWorld.stage.aria")}
       onContextMenu={handleRootContextMenu}
