@@ -49,6 +49,8 @@ export interface AgentSession {
   /** 사람이 그 모델에 고른 속도(일반·Fast·Ultrafast). 그 모델 요청에만 AI Gateway 설정보다 앞서고, 재개·재기동도 그대로 따른다. */
   readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" };
   readonly id?: string;
+  /** `id`를 낸 런타임. 생략은 Claude다 — 전사록(`transcriptPath`)을 남기지 않는 런타임의 좌표만 적는다. */
+  readonly runtime?: "antigravity";
   readonly transcriptPath?: string;
   readonly source?: string;
   readonly capturedAt?: string;

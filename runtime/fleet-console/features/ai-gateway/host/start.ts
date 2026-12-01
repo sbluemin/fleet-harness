@@ -22,6 +22,7 @@ import {
   createAiGatewayQuotaCollectors,
   parseGatewayQuotaSnapshot,
   GATEWAY_PROVIDERS,
+  isRuntimeGatewayProvider,
   GatewayRoutingDistribution,
   buildGatewayCandidates,
   buildGatewayEnabledModels,
@@ -284,7 +285,9 @@ export function startAiGateway(ctx: GatewayStartContext) {
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
     const url = new URL(req.url ?? "/", "http://localhost");
     const provider = url.searchParams.get("forceProvider");
-    if (provider !== null && !GATEWAY_PROVIDERS.includes(provider as typeof GATEWAY_PROVIDERS[number])) {
+    // 자기 런타임으로 도는 공급자(Antigravity)는 사용량을 읽지 않으므로 강제 갱신 대상도 아니다.
+    if (provider !== null && (!GATEWAY_PROVIDERS.includes(provider as typeof GATEWAY_PROVIDERS[number])
+      || isRuntimeGatewayProvider(provider as typeof GATEWAY_PROVIDERS[number]))) {
       ctx.host.http.writeJson(res, 400, { error: "invalid_provider" }); return true;
     }
     const force = url.searchParams.get("force") === "1";
@@ -302,7 +305,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
     }
     const summary = await quota.getSummary({
       force,
-      ...(provider === null ? {} : { forceProvider: provider as typeof GATEWAY_PROVIDERS[number] }),
+      ...(provider === null ? {} : { forceProvider: provider as Exclude<typeof GATEWAY_PROVIDERS[number], "antigravity"> }),
     });
     ctx.host.http.writeJson(res, 200, summary);
     return true;

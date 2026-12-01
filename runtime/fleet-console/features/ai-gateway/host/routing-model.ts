@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createClaudeGatewaySdk, type ClaudeGatewaySdk, type ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
-import { claudeGatewayModelPolicy, difficultyQuestionId, type ProviderStatusMap, type RoutingChoice, type RoutingDifficultyQuestion } from "@fleet-console/ai-gateway";
+import { catalogModelRuntime, claudeGatewayModelPolicy, difficultyQuestionId, gatewayProviderDefault, type ProviderStatusMap, type RoutingChoice, type RoutingDifficultyQuestion } from "@fleet-console/ai-gateway";
 import { clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts } from "../shared/models.js";
-import { buildModelRoster, rosterWireModelId } from "./model-roster.js";
+import { buildModelRoster, canonicalGatewayModelId, rosterWireModelId } from "./model-roster.js";
 
 /** 목표 id. 세션 맵의 키이며 경로로 쓰지 않는다. */
 const OBJECTIVE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -264,7 +264,18 @@ function routingProviderStatuses(read: (() => ProviderStatusMap | undefined) | u
 
 async function runRoutingModelTurn(input: RoutingModelTurn): Promise<unknown> {
   if (!OBJECTIVE_ID.test(input.objectiveId)) throw new Error("Routing objective is invalid");
-  return enqueue(input.objectiveId, (slot) => runQueuedTurn(slot, input));
+  const judge = gatewayServedJudge(input.judge);
+  return enqueue(input.objectiveId, (slot) => runQueuedTurn(slot, judge === input.judge ? input : { ...input, judge }));
+}
+
+/**
+ * 판정은 Claude SDK 자식이 Gateway로 판정 모델을 부르는 일이다. 사령관 모델이 자기 런타임으로 도는 공급자(Antigravity)의 것이면
+ * Gateway가 그 모델을 서빙하지 않으므로, 카탈로그가 선언한 claude 공급자의 기본 모델이 그 모델의 기본 강도로 판정한다.
+ * 그 밖의 사령관 모델(Claude·다른 Gateway 공급자)은 그대로 판정한다.
+ */
+function gatewayServedJudge(judge: RoutingAssignment): RoutingAssignment {
+  if (catalogModelRuntime(judge.model) === "claude") return judge;
+  return { model: canonicalGatewayModelId(gatewayProviderDefault("claude")) };
 }
 
 async function runQueuedTurn(slot: Slot, input: RoutingModelTurn): Promise<unknown> {

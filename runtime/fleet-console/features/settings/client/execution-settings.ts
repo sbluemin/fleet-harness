@@ -18,7 +18,7 @@ export interface AiGatewaySettings {
   readonly providerPriority?: readonly AiGatewayProviderId[];
 }
 
-export type AiGatewayProviderId = "anthropic" | "codex" | "xai" | "claude" | "muse-code" | "opencode" | "gemini";
+export type AiGatewayProviderId = "anthropic" | "codex" | "xai" | "claude" | "muse-code" | "opencode" | "gemini" | "antigravity";
 
 /** Absent / null is Auto. `"early"` / `"late"` are 88 / 97. A number is Custom 70–99. */
 export type CompactCeiling = "early" | "late" | number;
@@ -57,7 +57,6 @@ export interface SystemPromptSettingsState {
   readonly wireLogEnabled: boolean;
   readonly compactCeiling: CompactCeiling | null;
   readonly xaiEndpoint: XaiEndpointPreference;
-  /** 퇴역한 공급자 키. 서버가 더 이상 내보내지 않으며, 읽힘은 꺼짐과 같다. */
   /** 공급자 로그인 상태. null·부재는 아직 모름이라 로그인 필요로 보지 않는다. */
   readonly aiGatewayLogin: Readonly<Partial<Record<AiGatewayProviderId, string | null>>>;
 }

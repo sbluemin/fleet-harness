@@ -388,6 +388,7 @@ function minimalRegistry() {
       "muse-code": provider("Muse Code", "muse-spark-1.3"),
       opencode: provider("OpenCode Go", "deepseek-v4.1-flash"),
       gemini: provider("Gemini", "gemini-4-hydrogen"),
+      antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },
       anthropic: { name: "Anthropic", derivedFrom: "claude", families: ["sonnet"], defaultModel: "sonnet", source: "test fixture" },
       claude: { ...provider("Claude", "sonnet"), native: true },
     },

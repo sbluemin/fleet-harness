@@ -21,7 +21,7 @@ export interface ObjectiveDocumentContext {
   readonly theaterIdOf: (cwd: string) => string;
 }
 const executionKeys = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage"] as const;
-const sessionKeys = ["harness", "model", "effort", "sessionName", "id", "transcriptPath", "source", "capturedAt", "disableAutoMemory", "modelSpeed", "previousSessions"] as const;
+const sessionKeys = ["harness", "model", "effort", "sessionName", "id", "runtime", "transcriptPath", "source", "capturedAt", "disableAutoMemory", "modelSpeed", "previousSessions"] as const;
 const surfaceKeys = ["title", "groupId", "order", "ts", "sessions", ...executionKeys];
 export const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 function pick(value: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {

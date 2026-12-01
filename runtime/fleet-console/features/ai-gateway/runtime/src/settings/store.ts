@@ -165,7 +165,6 @@ export function createAiGatewaySettingsStore(
       ...(current.providerPriority ? { providerPriority: current.providerPriority } : {}),
       ...(current.compactCeiling !== undefined ? { compactCeiling: current.compactCeiling } : {}),
       ...(current.xaiEndpoint !== undefined ? { xaiEndpoint: current.xaiEndpoint } : {}),
-      ...(current.antigravityEnabled === true ? { antigravityEnabled: true } : {}),
       // 새 강도 선택의 의미만 표시한다. 로스터 표식은 그대로 이월하여 아직 끝내지 않은 이행을 건너뛰지 않는다.
       effortSelectionVersion: 1,
       ...(current.rosterSeedVersion !== undefined ? { rosterSeedVersion: current.rosterSeedVersion } : {}),
@@ -262,6 +261,5 @@ function hasStoredValue(settings: AiGatewayStoredSettings): boolean {
     || settings.wireLogEnabled !== undefined
     || settings.providerPriority !== undefined
     || settings.compactCeiling !== undefined
-    || settings.xaiEndpoint !== undefined
-    || settings.antigravityEnabled === true;
+    || settings.xaiEndpoint !== undefined;
 }

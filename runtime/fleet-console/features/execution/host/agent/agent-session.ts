@@ -1,30 +1,21 @@
+import { randomUUID } from "node:crypto";
+import type { RuntimeInput, RuntimeSession, RuntimeTurnResult } from "@fleet-console/agent-runtime/canonical";
 import { contextBreakdownOf } from "./context-breakdown.js";
-import { SDK_CLAUDE_SKILL_OVERRIDES } from "@fleet-console/agent-runtime/fleet";
-import { CLAUDE_AUTO_COMPACT_RESERVE, claudeAutoCompactTarget, claudeAutoCompactWindowTokens, claudeGatewayModelPolicy, claudeModelAutoCompactWindows, compactThresholdTokens, findGatewayModel, GATEWAY_MODELS, type CompactCeiling } from "@fleet-console/ai-gateway";
+import { CLAUDE_AUTO_COMPACT_RESERVE, claudeGatewayModelPolicy, compactThresholdTokens, findGatewayModel, type CompactCeiling } from "@fleet-console/ai-gateway";
 import path from "node:path";
-import { createClaudeExecutionLoop, createClaudeGatewaySdk, createClaudeResidentLoop, createEmbeddedMcpServer, defineTool, type ClaudeExecutionTurn, type ClaudeGatewayExternalMcpServer, type ClaudeGatewayLocalPlugin, type ClaudeGatewayMcpServer, type ClaudeProcessSpawner, type ClaudeResidentLoop } from "@fleet-console/agent-runtime/claude";
-import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions } from "../../shared/agent.js";
-import { z } from "zod";
-import { stripConsoleInternalEnv } from "../terminal/launch-env.js";
+import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin } from "@fleet-console/agent-runtime/claude";
+import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
+import { agentAllowedTools, agentToolPermitted, mcpToolPrefix, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { CLAUDE_AUTO_COMPACT_RESERVE };
 
-export interface AgentSessionHostDeps {
+export interface AgentSessionHostDeps extends AgentRuntimeDeps {
   readonly baseUrl: () => string | null;
   /** 컴퓨터 사용 서버. 없는 호스트(테스트·실험 없는 구성)나 실험이 꺼진 동안에는 `tools.computerUse` 요청이 조용히 빠진다. */
   readonly computerUseMcp?: { connectPlugin(options: ComputerUsePluginOptions): ComputerUsePluginConnection | null };
   readonly browserMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection };
-  readonly createSdk?: typeof createClaudeGatewaySdk;
-  readonly spawnProcess?: ClaudeProcessSpawner;
-  /** 설치된 Claude Code 실행 파일. 없으면 SDK 동봉본이 떠서 새 모델을 모르는 옛 버전이 될 수 있다. */
-  readonly resolveExecutablePath?: () => Promise<string>;
-  /**
-   * Gateway의 compact 정책(Settings › AI Gateway). 모델 최대 창으로 자동 압축 창을 계산할 때 읽는다.
-   * 없으면 Auto(창 − 16k)다.
-   */
-  readonly compactCeiling?: () => CompactCeiling | null | undefined;
 
 }
 
@@ -107,22 +98,19 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     const { cwd, scratch } = resources;
     const releaseCwd = () => resources.release();
     if (disposed) { await releaseCwd(); throw new Error("agent_host_disposed"); }
-    // 추가 폴더의 스킬은 여기서 감싸지 않는다. 사람이 고른 플러그인만 싣는다.
-    const plugins: ClaudeGatewayLocalPlugin[] = (options.workspace?.plugins ?? []).map((plugin) => ({ ...plugin }));
     const lifetime = new AbortController();
     let turnController: AbortController | null = null;
     let closed = false;
     let active = false;
     let cancelled = false;
+    /** 호출자가 끊은 턴 — 그 턴이 실제로 닫힌 뒤(건넨 말의 취소가 먼저 흐른 뒤)에 중지를 알린다. */
+    let interrupting = false;
     let closing: Promise<void> | null = null;
+    let runtime: RuntimeSession | null = null;
+    let reader: Promise<void> | null = null;
 
     let computerConnection: ComputerUsePluginConnection | undefined;
     let browserConnection: BrowserPluginConnection | undefined;
-    const servers: Record<string, ClaudeGatewayMcpServer> = {};
-    const builtins: string[] = [...(options.tools?.builtins ?? [])];
-    // 외부 서버는 이름 접두로 도구 전부를 허용한다 — 도구 목록은 서버가 정하고 dontAsk는 목록에 없는 도구를 거절한다.
-    // 도구 이름의 서버 몫은 자식이 정규화한 이름이다(`plugin:a:b` → `plugin_a_b`).
-    const allowed: string[] = [...builtins, ...Object.keys(options.workspace?.mcpServers ?? {}).map((name) => `mcp__${mcpToolPrefix(name)}`)];
     // 대화 자리 전체(홈·작업 디렉터리)를 가린다. 홈 경로가 먼저 가려지도록 긴 뿌리부터 지운다.
     const hidden = [scratch, cwd];
     const redactRoots = [...new Set(hidden.flatMap((root) => [root, root.replaceAll("\\", "/"), root.replaceAll("/", "\\")]))].sort((a, b) => b.length - a.length);
@@ -141,58 +129,82 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       const framed = gateway === undefined || !reframes ? event : inGatewayFrame(event, gateway, deps.compactCeiling?.() ?? null, options.compactAt);
       options.onEvent?.(redact(framed) as typeof framed);
     };
-    const createSdk = async () => {
-      const env = { ...stripConsoleInternalEnv(process.env), ...options.workspace?.env };
-      delete env.FLEET_CONSOLE_SESSION_ID;
-      const executablePath = await deps.resolveExecutablePath?.();
-      if (resources.resident && (typeof executablePath !== "string" || !executablePath.trim())) throw new Error("agent_cli_unavailable");
-      const modelAutoCompactWindows = sessionModelAutoCompactWindows(options.model, options.compactAt, deps.compactCeiling?.() ?? null);
-      return (deps.createSdk ?? createClaudeGatewaySdk)({
-        baseUrl, models: [options.model], env, modelPolicy: claudeGatewayModelPolicy,
-        ...(deps.spawnProcess === undefined ? {} : { spawnProcess: deps.spawnProcess }),
-        ...(resources.resident ? { disableBundledSkills: true as const, skillOverrides: SDK_CLAUDE_SKILL_OVERRIDES } : {}),
-        ...(options.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: options.autoMemoryEnabled }),
-        // 상주 대화의 홈은 scratch 안에서만 살아 있고, 세션 폐기가 scratch 전체를 회수한다.
-        ...(resources.resident ? { home: { kind: "persistent" as const, configDir: path.join(scratch, "claude") } } : { tempRoot: scratch }),
-        ...(executablePath === undefined ? {} : { executablePath }),
-        ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-      });
+    // 이 세션이 보낸 턴 — 그 턴 자신의 시작·취소는 호출자에게 건넨 말이 아니므로 싣지 않는다.
+    const primaryTurns = new Set<string>();
+    const turnWaiters = new Map<string, (result: RuntimeTurnResult) => void>();
+    const toolNames = new Map<string, string>();
+    /** 묻지 않고 쓰는 도구 — 런타임이 도구를 쓰기 전에 물어 오면 같은 목록으로 답한다(Claude `dontAsk`와 같은 판단). */
+    let allowedTools: readonly string[] = [];
+    const read = async (session: RuntimeSession): Promise<void> => {
+      for await (const event of session.events) {
+        switch (event.kind) {
+          case "permission-requested": {
+            const permitted = !closed && agentToolPermitted(allowedTools, runtimeToolName(event.request.call.tool));
+            void session.respondToPermission(event.request.id, permitted ? { decision: "allow-once" } : { decision: "deny", reason: "This tool is not available in this session." }).catch(() => undefined);
+            break;
+          }
+          case "text": case "thinking":
+            emit({ kind: event.kind, text: event.text });
+            break;
+          case "tool-start": {
+            const name = runtimeToolName(event.call.tool);
+            toolNames.set(event.call.id, name);
+            emit({ kind: "tool-start", id: event.call.id, name, input: event.input });
+            break;
+          }
+          case "tool-end": {
+            const name = toolNames.get(event.callId);
+            toolNames.delete(event.callId);
+            emit({ kind: "tool-end", id: event.callId, ...(name === undefined ? {} : { name }), isError: event.status !== "success" });
+            break;
+          }
+          case "compaction":
+            if (event.phase === "completed" && event.beforeTokens !== undefined) {
+              emit({ kind: "compacted", trigger: event.trigger ?? "auto", preTokens: event.beforeTokens, ...(event.afterTokens === undefined ? {} : { postTokens: event.afterTokens }) });
+            } else if (event.phase === "failed") emit({ kind: "compact-failed" });
+            break;
+          case "input-started": case "input-cancelled":
+            if (!primaryTurns.has(event.inputId)) emit({ kind: event.kind, id: event.inputId });
+            break;
+          case "turn-ended": {
+            primaryTurns.delete(event.turnId);
+            if (event.result.status === "cancelled" && interrupting && !closed) options.onEvent?.({ kind: "cancelled" });
+            interrupting = false;
+            const result = agentResultOf(event.result);
+            if (result) emit(result);
+            const wake = turnWaiters.get(event.turnId);
+            turnWaiters.delete(event.turnId);
+            wake?.(event.result);
+            break;
+          }
+          default:
+            break;
+        }
+      }
+      for (const wake of turnWaiters.values()) wake({ status: "failed", failure: { code: "disconnected" } });
+      turnWaiters.clear();
     };
-    const buildTurn = (): ClaudeExecutionTurn => ({
-      model: options.model,
-      ...(options.sessionName === undefined ? {} : { sessionName: options.sessionName }),
-      ...(options.effort ? { effort: options.effort } : {}),
-      systemPrompt: { mode: "replace", text: options.systemPrompt },
-      cwd,
-      ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
-      tools: [...builtins],
-      allowedTools: allowed,
-      mcpServers: servers,
-      ...(options.workspace?.mcpServers ? { externalMcpServers: { ...options.workspace.mcpServers } } : {}),
-      ...(plugins.length ? { plugins: plugins.map((plugin) => ({ ...plugin })) } : {}),
-      permissionMode: "dontAsk",
-      includePartialMessages: true,
-      ...(options.maxTurns === undefined ? {} : { maxTurns: options.maxTurns }),
-      ...(options.maxBudgetUsd === undefined ? {} : { maxBudgetUsd: options.maxBudgetUsd }),
-    });
-    const resident: ClaudeResidentLoop | null = resources.resident
-      ? createClaudeResidentLoop({ createSdk, buildSession: buildTurn, stateFile: path.join(scratch, "session.json"), settlement: options.settlement, onEvent: (event) => emit(event) })
-      : null;
-    const loop = resident ?? createClaudeExecutionLoop({
-      createSdk,
-      buildTurn: () => { turnController = new AbortController(); return buildTurn(); },
-      continuation: { kind: options.continuation === "conversation" ? "resume-child" : "oneshot" },
-      settlement: options.settlement === "result-required" ? { kind: "result-required", watchdogMs: options.timeoutMs } : { kind: "result" },
-      onEvent: (event) => emit(event),
-    });
+    const runTurn = async (content: RuntimeInput["content"]): Promise<void> => {
+      const session = runtime;
+      if (!session) throw new Error("Session not started");
+      const id = randomUUID();
+      primaryTurns.add(id);
+      const settled = new Promise<RuntimeTurnResult>((resolve) => { turnWaiters.set(id, resolve); });
+      const limits = options.maxTurns === undefined && options.maxBudgetUsd === undefined ? undefined
+        : { ...(options.maxTurns === undefined ? {} : { modelTurns: options.maxTurns }), ...(options.maxBudgetUsd === undefined ? {} : { budgetUsd: options.maxBudgetUsd }) };
+      try { await session.send({ id, content, ...(limits ? { limits } : {}) }); }
+      catch (error) { primaryTurns.delete(id); turnWaiters.delete(id); throw error; }
+      const result = await settled;
+      if (result.status === "failed" && (result.failure.reason === "error" || result.failure.code === "disconnected")) {
+        throw new Error(result.failure.message ?? "Session disposed");
+      }
+    };
     let tail: Promise<void> = Promise.resolve();
     let pendingCancel: (() => void) | null = null;
     const session: InternalAgentSession = {
       send(input) {
-        // SDK 계약을 substrate 값으로 옮긴다. 큐 대기 중 호출자의 변경이 턴을 바꾸지 않는다.
-        const text = typeof input === "string" ? input : input.map((block) => block.type === "text"
-          ? { type: "text" as const, text: block.text }
-          : { type: "image" as const, source: { ...block.source } });
+        // 호출자 입력을 Canonical 값으로 옮긴다. 큐 대기 중 호출자의 변경이 턴을 바꾸지 않는다.
+        const content = runtimeContent(input);
         if (closed) return Promise.reject(new Error("Session disposed"));
         let skipped = false;
         const cancelQueued = () => { skipped = true; };
@@ -203,9 +215,9 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           if (skipped) return;
           active = true;
           cancelled = false;
-          // 상주 자식은 턴마다 조립되지 않는다 — 턴의 중지 신호는 여기서 턴마다 새로 세운다.
-          if (resident) turnController = new AbortController();
-          try { await loop.run(text); }
+          // 턴의 중지 신호는 여기서 턴마다 새로 세운다.
+          turnController = new AbortController();
+          try { await runTurn(content); }
           finally { active = false; browserConnection?.endTurn(); computerConnection?.revoke(); turnController?.abort(); turnController = null; }
         });
         tail = work.catch(() => undefined);
@@ -214,11 +226,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       revokeComputerUse() {
         computerConnection?.revoke();
       },
-      ...(resident ? {
+      ...(resources.resident ? {
         async contextUsage() {
           // 창을 모르는 Gateway 모델은 되돌릴 자가 없다 — 자식 좌표의 숫자를 실제 창의 것처럼 싣지 않는다.
-          if (closed || active || gateway === null) return null;
-          const usage = await resident.contextUsage();
+          if (closed || active || gateway === null || !runtime?.getContextUsage) return null;
+          const usage = await runtime.getContextUsage();
           if (!usage) return null;
           if (gateway === undefined) return contextBreakdownOf(usage);
           // 자식이 말한 토큰은 실제 점유다. 창과 압축 지점만 카탈로그·정책으로 붙인다.
@@ -230,14 +242,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             unproject: (tokens) => tokens,
           });
         },
-      } : {}),
-      ...(resident ? {
         steer(input: AgentInput, id: string) {
-          if (closed || !active || cancelled) return false;
-          const text = typeof input === "string" ? input : input.map((block) => block.type === "text"
-            ? { type: "text" as const, text: block.text }
-            : { type: "image" as const, source: { ...block.source } });
-          return resident.steer(text, id);
+          if (closed || !active || cancelled || !runtime?.steer) return false;
+          // 도는 턴이 받는지는 런타임이 동기로 답하지 않는다 — 거절은 건넨 말의 취소로 돌려준다.
+          void runtime.steer({ id, content: runtimeContent(input) }).catch(() => emit({ kind: "input-cancelled", id }));
+          return true;
         },
       } : {}),
       cancel() {
@@ -250,8 +259,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         browserConnection?.endTurn();
         computerConnection?.revoke();
         turnController?.abort();
-        loop.cancel();
-        options.onEvent?.({ kind: "cancelled" });
+        interrupting = true;
+        void runtime?.interrupt().catch(() => undefined);
       },
       dispose() {
         if (closing) return closing;
@@ -260,7 +269,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         browserConnection?.endTurn();
         turnController?.abort();
         closing = (async () => {
-          try { await loop.dispose(); await tail; }
+          try { await runtime?.close(); await reader; await tail; }
           finally {
             try { await Promise.all([computerConnection?.dispose(), browserConnection?.dispose()]); }
             finally {
@@ -274,23 +283,19 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     };
     sessions.add(session);
     try {
-      for (const group of options.tools?.custom ?? []) {
-        const tools = group.tools.map((tool) => {
-          const schema = z.fromJSONSchema(tool.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
-          if (!(schema instanceof z.ZodObject)) throw new Error("agent_tool_schema_must_be_object");
-          allowed.push(`mcp__${group.name}__${tool.name}`);
-          return defineTool(tool.name, tool.description, schema.shape, async (args, extra) => {
+      /** 이 세션이 돌고 있고 이 턴이 끊기지 않았을 때만 도구가 일한다. 어느 런타임이 부르든 같은 가드다. */
+      const guarded = (group: AgentToolGroup): AgentToolGroup => ({
+        ...group,
+        tools: group.tools.map((tool) => ({
+          ...tool,
+          execute: async (args, context) => {
             if (closed || !active || lifetime.signal.aborted || turnController?.signal.aborted) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
-            const parsed = schema.safeParse(args);
-            if (!parsed.success) return { content: [{ type: "text", text: "Invalid tool arguments" }], isError: true };
             const signal = AbortSignal.any([lifetime.signal, ...(turnController ? [turnController.signal] : [])]);
-            const result = await tool.execute(parsed.data, { cwd, signal, toolCallId: (extra as { toolUseId?: string } | undefined)?.toolUseId });
-            if (!result || typeof result !== "object" || !("content" in result) || !Array.isArray(result.content)) throw new Error("agent_tool_result_invalid");
-            return result as { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
-          });
-        });
-        servers[group.name] = createEmbeddedMcpServer({ name: group.name, tools, ...(group.alwaysLoad ? { alwaysLoad: true } : {}) });
-      }
+            return await tool.execute(args, { ...context, cwd, signal });
+          },
+        })),
+      });
+      const embeddedServers: NonNullable<RuntimeSessionInputs["embeddedServers"]>[number][] = [];
       if (options.tools?.computerUse && deps.computerUseMcp) {
         const computerOptions = options.tools.computerUse;
         computerConnection = deps.computerUseMcp.connectPlugin({
@@ -299,10 +304,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           ...(policy.workspace && computerOptions.resident ? { resident: true } : {}),
           ...(policy.workspace && computerOptions.commodoreId ? { commodoreId: computerOptions.commodoreId } : {}),
         }) ?? undefined;
-        if (computerConnection) {
-          servers[FLEET_COMPUTER_USE_MCP_SERVER] = computerConnection.embeddedServer;
-          allowed.push(...computerConnection.toolNames.map((name) => `mcp__${FLEET_COMPUTER_USE_MCP_SERVER}__${name}`));
-        }
+        if (computerConnection) embeddedServers.push({ name: FLEET_COMPUTER_USE_MCP_SERVER, server: computerConnection.embeddedServer, toolNames: computerConnection.toolNames, tools: computerConnection.tools });
       }
       if (options.tools?.browser) {
         if (!deps.browserMcp) throw new Error("agent_browser_unavailable");
@@ -310,11 +312,35 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           scopeId: options.tools.browser.scopeId,
           enabled: () => !closed && active && !cancelled && !turnController?.signal.aborted,
         });
-        servers[FLEET_BROWSER_MCP_SERVER] = browserConnection.embeddedServer;
-        allowed.push(...browserConnection.toolNames.map((name) => `mcp__${FLEET_BROWSER_MCP_SERVER}__${name}`));
+        embeddedServers.push({ name: FLEET_BROWSER_MCP_SERVER, server: browserConnection.embeddedServer, toolNames: browserConnection.toolNames, tools: browserConnection.tools });
       }
-      await loop.start();
-      if (disposed || closed) throw new Error("agent_host_disposed");
+      const request: AgentRuntimeRequest = {
+        model: options.model,
+        ...(options.effort ? { effort: options.effort } : {}),
+        ...(options.sessionName === undefined ? {} : { sessionName: options.sessionName }),
+        instructions: options.systemPrompt,
+        cwd, scratch, resident: resources.resident,
+        continuation: options.continuation, settlement: options.settlement,
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        ...(options.compactAt === undefined ? {} : { compactAt: options.compactAt }),
+        ...(options.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: options.autoMemoryEnabled }),
+        builtins: [...(options.tools?.builtins ?? [])],
+        inputs: {
+          embeddedToolGroups: (options.tools?.custom ?? []).map(guarded),
+          embeddedServers,
+          ...(options.workspace?.mcpServers ? { externalMcpServers: options.workspace.mcpServers } : {}),
+          ...(options.workspace?.env ? { env: options.workspace.env } : {}),
+          // 추가 폴더의 스킬은 여기서 감싸지 않는다. 사람이 고른 플러그인만 싣는다.
+          ...(options.workspace?.plugins?.length ? { plugins: options.workspace.plugins } : {}),
+          ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
+        },
+      };
+      allowedTools = agentAllowedTools(request);
+      const opened = await openAgentRuntime(baseUrl, deps, request);
+      // 여는 사이 접혔으면 방금 연 자식을 여기서 거둔다 — 접는 쪽은 아직 이 세션을 몰랐다.
+      if (disposed || closed) { await opened.close().catch(() => undefined); throw new Error("agent_host_disposed"); }
+      runtime = opened;
+      reader = read(opened);
       return session;
     } catch (error) {
       await session.dispose();
@@ -341,27 +367,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
 }
 
 /**
- * 카탈로그 전 모델의 자동 압축 창. 세션이 `compactAt`을 주면 그 모델만 정책 지점과 그 중 이른 쪽으로 덮는다.
- * 덮는 것은 그 모델의 모든 이름이다 — 이름마다 값이 다르면 먼저 나온 키가 이긴다.
- * `compactAt`이 없어도 정책(없으면 Auto)으로 넣는다 — env 기본 1M에 기대지 않는다.
- */
-function sessionModelAutoCompactWindows(model: string, compactAt: number | undefined, ceiling: CompactCeiling | null): Readonly<Record<string, number>> {
-  const windows: Record<string, number> = { ...claudeModelAutoCompactWindows(GATEWAY_MODELS, ceiling) };
-  if (compactAt === undefined) return windows;
-  let id: string;
-  try { id = claudeGatewayModelPolicy.resolve(model).id; }
-  catch { return windows; }
-  const target = claudeAutoCompactTarget(id, GATEWAY_MODELS);
-  const catalogWindow = target.model?.contextWindow ?? findGatewayModel(model)?.contextWindow;
-  const override = typeof catalogWindow === "number"
-    ? claudeAutoCompactWindowTokens(catalogWindow, ceiling, compactAt)
-    : Math.min(1_000_000, Math.max(100_000, compactAt + CLAUDE_AUTO_COMPACT_RESERVE));
-  if (override === undefined) return windows;
-  for (const key of target.keys) windows[key] = override;
-  return windows;
-}
-
-/**
  * Gateway 카탈로그 모델(비-Claude)이면 그 실제 창(모르면 `null`), 아니면 `undefined`.
  *
  * 창은 카탈로그 조회다. 자식은 1M 좌표로 광고된 채 토큰을 실제 점유로 말하므로, 여기서 다시 스케일하지 않는다.
@@ -384,11 +389,6 @@ function inGatewayFrame(event: AgentEvent, window: number | null, ceiling: Compa
   if (event.kind !== "result" || !event.usage) return event;
   const threshold = compactThresholdTokens(window, ceiling);
   return { ...event, usage: { ...event.usage, context: { window, compactAt: compactAt === undefined ? threshold : Math.min(compactAt, threshold) } } };
-}
-
-/** Claude Code 가 MCP 도구 이름에 쓰는 서버 몫 — 영숫자·`_`·`-` 밖의 글자는 `_`가 된다. */
-function mcpToolPrefix(name: string): string {
-  return name.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
 function validateOptions(options: InternalSessionOptions, policy: AgentSessionHostPolicy): void {
@@ -423,4 +423,30 @@ function validateOptions(options: InternalSessionOptions, policy: AgentSessionHo
       names.add(tool.name);
     }
   }
+}
+
+function runtimeContent(input: AgentInput): RuntimeInput["content"] {
+  return typeof input === "string" ? input : input.map((block) => block.type === "text"
+    ? { kind: "text" as const, text: block.text }
+    : { kind: "image" as const, mediaType: block.source.media_type, base64: block.source.data });
+}
+
+/**
+ * 닫힌 턴을 호출자의 결과 사건으로 옮긴다. 중지는 `cancel()`이 이미 말했고, 런타임이 아무 결과도 내지 않은 턴(결과 없이 끝난
+ * 자식, 실행 오류)은 결과를 지어내지 않는다.
+ */
+function agentResultOf(result: RuntimeTurnResult): AgentEvent | null {
+  const usage = result.usage?.inputTokens !== undefined && result.usage.outputTokens !== undefined ? {
+    inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens,
+    ...(result.usage.costUsd === undefined ? {} : { costUsd: result.usage.costUsd }),
+    ...(result.usage.contextTokens === undefined ? {} : { contextTokens: result.usage.contextTokens }),
+  } : undefined;
+  if (result.status === "cancelled") return null;
+  if (result.status === "success") {
+    return { kind: "result", isError: false, ...(result.answer === undefined ? {} : { detail: result.answer }), source: "message", ...(usage ? { usage } : {}) };
+  }
+  const { code, reason, lastMessage } = result.failure;
+  if (reason === "error" || code === "disconnected" || (code === "incomplete" && reason === undefined)) return null;
+  const source = reason === "watchdog" ? "watchdog" as const : reason === "incomplete" ? "incomplete" as const : "message" as const;
+  return { kind: "result", isError: true, ...(lastMessage === undefined ? {} : { detail: lastMessage }), source, ...(usage ? { usage } : {}) };
 }

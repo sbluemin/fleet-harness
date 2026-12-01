@@ -7,6 +7,8 @@ export default defineConfig({
     "tools/index": "src/tools/index.ts",
     "mcp/index": "src/mcp/index.ts",
     "claude/index": "src/claude/index.ts",
+    "canonical/index": "src/canonical/index.ts",
+    "antigravity/index": "src/antigravity/index.ts",
   },
   format: ["esm", "cjs"],
   dts: false,

@@ -4,6 +4,7 @@ import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTran
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
 import { createEmbeddedMcpServer, defineTool, type ClaudeGatewayMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
+import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { z } from "zod";
 import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
 import type { ComputerUseService } from "./computer-use.js";
@@ -230,6 +231,8 @@ export interface ComputerUseMcpConnection extends AdmiralMcpSession {
 /** 플러그인 에이전트 세션 하나에 묻어 들어가는 기기 조작 서버 — Objective 신원이 없는 호출자용. */
 export interface ComputerUsePluginConnection {
   readonly embeddedServer: ClaudeGatewayMcpServer;
+  /** `embeddedServer`와 같은 도구·같은 핸들러를 정의 목록으로 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP 로 내줄 때 쓴다. */
+  readonly tools: readonly ConsoleMcpTool[];
   readonly toolNames: readonly string[];
   /** 허용을 거둔 순간 — 진행 중 호출을 끊고 잡고 있던 기기를 놓는다. 다음 호출은 `enabled()`가 거부한다. */
   revoke(): void;
@@ -484,9 +487,10 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       const calls = new Set<AbortController>();
       let closed = false;
       const language = () => options.language?.() ?? deps.language?.() ?? "en";
-      const tools = deps.service.specs().map((spec) => {
+      // 한 도구의 핸들러는 하나다 — 프로세스 안 서버(Claude)와 HTTP 로 내주는 목록(`tools`)이 같은 함수를 부른다.
+      const handlers: { readonly id: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly schema: unknown; readonly run: (args: unknown) => Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }> }[] = deps.service.specs().map((spec) => {
         const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]);
-        return defineTool(spec.id, spec.description, schema as unknown as Record<string, unknown>, async (args) => {
+        const run = async (args: unknown): Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }> => {
           if (closed || controller.signal.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
           if (!deps.service.status().supported) return gateResult("computer_use_platform_unsupported");
           const offline = desktopRefusal(deps, language());
@@ -506,17 +510,18 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           } finally {
             calls.delete(call);
           }
-        });
+        };
+        return { id: spec.id, description: spec.description, inputSchema: spec.parameters as Readonly<Record<string, unknown>>, schema, run };
       });
       const includeFeedback = deps.feedback !== undefined && (options.resident ? status.supported : feedbackEnabled());
       if (includeFeedback) {
-        const { name, description } = computerUseFeedbackTool;
-        tools.push(defineTool(name, description, feedbackSchema as unknown as Record<string, unknown>, async (args) => {
+        const { name, description, inputSchema } = computerUseFeedbackTool;
+        handlers.push({ id: name, description, inputSchema: inputSchema as Readonly<Record<string, unknown>>, schema: feedbackSchema, run: async (args) => {
           if (closed || controller.signal.aborted) return refuse("caller_unresolved", null, language());
           return fileFeedback(args, owner, owner);
-        }));
+        } });
       }
-      const embeddedServer = createEmbeddedMcpServer({ name: FLEET_COMPUTER_USE_MCP_SERVER, tools });
+      const embeddedServer = createEmbeddedMcpServer({ name: FLEET_COMPUTER_USE_MCP_SERVER, tools: handlers.map(({ id, description, schema, run }) => defineTool(id, description, schema as unknown as Record<string, unknown>, run)) });
       const revoke = () => {
         for (const call of calls) call.abort();
         calls.clear();
@@ -524,6 +529,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       };
       const connection: ComputerUsePluginConnection = {
         embeddedServer,
+        tools: handlers.map(({ id, description, inputSchema, run }): ConsoleMcpTool => ({ name: id, description, inputSchema, execute: run })),
         toolNames: [...deps.service.specs().map((spec) => spec.id), ...(includeFeedback ? [computerUseFeedbackTool.name] : [])],
         revoke,
         dispose: async () => {

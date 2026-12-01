@@ -29,13 +29,16 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 
 type T = Translate<CommodoreMessageKey>;
 
-const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini"];
+const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"];
 const BASE_EFFORTS = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   fable: "commodore.pool.sub.fable",
   opus: "commodore.pool.sub.opus",
   sonnet: "commodore.pool.sub.sonnet",
+  // Antigravity가 돌리는 같은 Claude 모델 — 그 모델 값(`claude-opus-5-5`)이 슬러그다.
+  "claude-opus-5-5": "commodore.pool.sub.opus",
+  "claude-sonnet-5-5": "commodore.pool.sub.sonnet",
   haiku: "commodore.pool.sub.haiku",
   "gpt-6.2-astra": "commodore.pool.sub.gpt-6.2-astra",
   "gpt-6.2-sol": "commodore.pool.sub.gpt-6.2-sol",
@@ -221,7 +224,8 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       const ultrafastSupported = found?.model.ultrafast === true || rosterRow?.ultrafastSupported === true;
       const status = modelQuotaStatus(
         providerVisible(provider),
-        quotaSnapshot.data?.providers[provider],
+        // 한도를 읽지 않는 공급자(Antigravity)는 사용량 요약에 칸이 없다 — 창이 없는 공급자와 같게 읽힌다.
+        (quotaSnapshot.data?.providers as Readonly<Partial<Record<string, ProviderDto>>> | undefined)?.[provider],
         rosterRow?.quotaScopes,
         locale,
       );

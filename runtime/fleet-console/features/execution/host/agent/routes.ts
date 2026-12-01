@@ -32,7 +32,8 @@ import { createConsoleObservabilityStore } from "./observability-store.js";
 import { writeAgentSessionEvents } from "./observability-routes.js";
 import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, resolveTranscriptPath, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
-import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
+import { consoleRuntimeHosts, loadRuntimeHistory } from "./runtime-port.js";
+import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, runtimeHistoryJournal, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
 import { maskChatText, neutralizeChatOriginTag, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
 import { resolveConsoleAiGatewayBaseUrl } from "../../../ai-gateway/host/gateway-url.js";
@@ -115,6 +116,9 @@ function resolveClaudeConfigDir(): string {
   const configured = process.env.CLAUDE_CONFIG_DIR;
   return configured && configured.length > 0 ? configured : path.join(os.homedir(), ".claude");
 }
+
+/** 재시작 뒤 화면에 기록을 다시 세우는 지난 런타임 좌표의 상한 — 좌표마다 런타임 프로세스를 한 번 띄운다. */
+const PREVIOUS_RUNTIME_SESSION_LIMIT = 3;
 
 export async function registerAgentRoutes(
   ctx: ConsoleRuntimeContext,
@@ -215,6 +219,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
   // __fleetAgentCliDetector와 같은 자리의 테스트 훅 — 실 SDK 스폰 없이 chat 경로를 고정한다.
   const testChatSdkFactory = (globalThis as { __fleetAgentChatSdkFactory?: CreateChatSdk }).__fleetAgentChatSdkFactory;
   const chatRegistry = new AgentChatRegistry(testChatSdkFactory ?? createChatSdkFactory(ctx.spawnAgentProcess), (objectiveId) => terminalRuntime.awaitWriterExit(objectiveId, PRIOR_WRITER_EXIT_WAIT_MS));
+  // Antigravity 모델의 세션이 띄우는 설치된 agy — Claude 자식과 같은 owned spawner, Console 데이터 폴더의 고정 자리 하나.
+  const runtimeHosts = consoleRuntimeHosts(ctx);
   const listAllObjectiveRecords = (): ObjectiveRecord[] => {
     const seen = new Set<string>();
     const records: ObjectiveRecord[] = [];
@@ -1541,6 +1547,21 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     const capturePath = providerSession?.transcriptPath;
     const transcriptPath = capturePath ? await resolveTranscriptPath(capturePath) : null;
+    // 전사록을 남기지 않는 런타임의 좌표 — 그 런타임에서 기록만 불러와 같은 모양으로 답한다(채팅 재생과 같은 문).
+    if (!transcriptPath && providerSession?.runtime) {
+      const cwd = confirmedObjectiveCwd(sessionId, node) ?? undefined;
+      const session = readAgentSession(node);
+      const history = cwd ? await loadRuntimeHistory({ runtimes: runtimeHosts }, { runtime: providerSession.runtime, id: providerSession.id }, {
+        model: session?.model ?? "", ...(session?.effort ? { effort: session.effort } : {}), cwd,
+      }).catch(() => null) : null;
+      if (!history?.length) {
+        ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
+        return true;
+      }
+      const entries = runtimeHistoryJournal(history, cwd).slice(-CHAT_HISTORY_ENTRY_LIMIT).map((event, index) => ({ seq: index + 1, event }));
+      ctx.host.http.writeJson(res, 200, { entries, truncated: false });
+      return true;
+    }
     if (!transcriptPath) {
       ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
       return true;
@@ -1597,8 +1618,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     const existingSession = readAgentSession(node);
     const previousTranscriptPaths: string[] = [];
+    // 전사록이 없는 런타임의 지난 좌표 — `after`는 그 앞에 선 지난 전사록 수다. 재생이 둘을 시각 순으로 섞는다.
+    const runtimeEntries: { readonly runtime: "antigravity"; readonly id: string; readonly after: number }[] = [];
     if (existingSession?.previousSessions) {
       for (const prev of existingSession.previousSessions) {
+        if (prev.runtime && prev.id) runtimeEntries.push({ runtime: prev.runtime, id: prev.id, after: previousTranscriptPaths.length });
         if (prev.transcriptPath && !findDuplicateBindingOwner(node.id, { id: prev.id, transcriptPath: prev.transcriptPath })) {
           const resolved = await resolveTranscriptPath(prev.transcriptPath);
           if (resolved) previousTranscriptPaths.push(resolved);
@@ -1619,7 +1643,16 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     // 알려진다. 그 뒤 파일이 사라진 경우에만 과거의 상실이다. 이때 fresh로 떨어뜨리면 지워진
     // 트랜스크립트가 조용히 무관한 새 세션으로 바뀌고 이전 정체성을 덮어쓰므로 거절한다.
     const neverStarted = !providerSession || providerSession.source === "launch";
-    if (!transcriptPath && !neverStarted) return { ok: false, status: 409, error: "chat_transcript_missing" };
+    // 전사록을 남기지 않는 런타임의 좌표는 그 런타임이 이어 간다. 새로 열라는 표시가 걸려 있으면 잇지 않는다.
+    const savedSession = providerSession?.runtime && !freshOpenSessions.has(node.id)
+      ? { runtime: providerSession.runtime, id: providerSession.id } : undefined;
+    if (!transcriptPath && !neverStarted && !providerSession?.runtime) return { ok: false, status: 409, error: "chat_transcript_missing" };
+    // 전사록이 없는 런타임의 지난 좌표 — 재생이 그 런타임에서 기록만 불러온다. 지금 좌표도 새로 여는 표시가 걸려 이어 가지 않으면
+    // 지난 대화다. 좌표마다 런타임을 한 번 띄우므로 최근 몇 개만 싣는다.
+    const previousRuntimeSessions = [
+      ...runtimeEntries,
+      ...(providerSession?.runtime && !savedSession ? [{ runtime: providerSession.runtime, id: providerSession.id, after: previousTranscriptPaths.length }] : []),
+    ].slice(-PREVIOUS_RUNTIME_SESSION_LIMIT);
     const sessionOrigin: AgentChatSessionOrigin = transcriptPath
       ? { kind: "resume", transcriptPath }
       : { kind: "fresh" };
@@ -1704,10 +1737,15 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         claudeConfigDir,
         origin: sessionOrigin,
         ...(previousTranscriptPaths.length > 0 ? { previousTranscriptPaths } : {}),
-        resolveFleetMcpServers: async () => {
+        ...(savedSession ? { savedSession } : {}),
+        ...(previousRuntimeSessions.length > 0 ? { previousRuntimeSessions } : {}),
+        runtimes: runtimeHosts,
+        resolveFleetMcpServers: async (target) => {
           const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
           const tokens = await runtime.dedicatedMcpSession.issueSessionToken({
             cwd,
+            // 런타임이 받는 도구 스키마 계열 — 포트를 고르는 자리가 정한다.
+            ...(target?.inputSchema ? { inputSchema: target.inputSchema } : {}),
             // PTY 주입과 같은 필터다. 이 세션에 허용된 호스트 도구만 실린다.
             includeTool: (toolId) => isHostSessionToolAllowed(toolId),
             label: mcpTokenLabel,
@@ -1801,7 +1839,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
             const existingPrevious = existing?.previousSessions;
             const archivePrevious = existing?.id !== undefined && existing.id !== updated.id;
             const previousSessions = archivePrevious && existing
-              ? [...(existingPrevious ?? []), { harness: "claude-code" as const, id: existing.id, ...(existing.transcriptPath ? { transcriptPath: existing.transcriptPath } : {}), ...(existing.source ? { source: existing.source } : {}), capturedAt: existing.capturedAt ?? new Date().toISOString() }]
+              ? [...(existingPrevious ?? []), { harness: "claude-code" as const, id: existing.id, ...(existing.runtime ? { runtime: existing.runtime } : {}), ...(existing.transcriptPath ? { transcriptPath: existing.transcriptPath } : {}), ...(existing.source ? { source: existing.source } : {}), capturedAt: existing.capturedAt ?? new Date().toISOString() }]
               : existingPrevious;
             const updatedSession = mergeCapturedAgentSession(objectiveRecord, updated);
             const patched = {
