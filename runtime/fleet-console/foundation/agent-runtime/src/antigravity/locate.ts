@@ -18,20 +18,24 @@ export interface AgyLocateOptions {
 }
 
 /**
- * Where an installed `agy` is looked for, in order. Pure: no filesystem access.
- *
- * The official installer writes `<home>/.local/bin/agy` and then adds that directory to the shell PATH, so a
- * Console started outside a login shell can miss it on PATH; the install location is the fallback.
- * On Windows the binary is `agy.exe` (PATHEXT also finds a `.cmd` shim on PATH); the home fallback lists both.
+ * Search PATH first, then the official installation directory: `%LOCALAPPDATA%\agy\bin` on Windows or
+ * `~/.local/bin` elsewhere. A running Console may have inherited PATH before the installer updated it.
+ * Keep the older Windows home fallback for installations with an exe or cmd shim there.
  */
 export function agyCandidates(options: AgyLocateOptions): readonly string[] {
   if (options.override !== undefined) return [options.override];
   const platform = options.platform ?? process.platform;
-  const windows = platform === "win32";
-  const join = windows ? path.win32.join : path.posix.join;
-  const home = options.homeDir ?? (windows ? options.env.USERPROFILE : options.env.HOME);
-  const local = home ? (windows ? ["agy.exe", "agy.cmd"] : ["agy"]).map((name) => join(home, ".local", "bin", name)) : [];
-  return ["agy", ...local];
+  if (platform === "win32") {
+    const home = options.homeDir ?? options.env.USERPROFILE;
+    const localAppData = options.env.LOCALAPPDATA;
+    return [
+      "agy",
+      ...(localAppData ? [path.win32.join(localAppData, "agy", "bin", "agy.exe")] : []),
+      ...(home ? ["agy.exe", "agy.cmd"].map((name) => path.win32.join(home, ".local", "bin", name)) : []),
+    ];
+  }
+  const home = options.homeDir ?? options.env.HOME;
+  return home ? ["agy", path.posix.join(home, ".local", "bin", "agy")] : ["agy"];
 }
 
 /**
