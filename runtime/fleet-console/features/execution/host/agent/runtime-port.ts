@@ -63,6 +63,19 @@ export interface RuntimeInputsTarget {
   readonly inputSchema?: "antigravity";
 }
 
+/**
+ * 세션 좌표의 카탈로그 id. 실행 표기(Claude Code가 부르는 `claude-gateway--…` 별칭 — 라우팅·사령관 좌표가 이 표기로 온다)도 그
+ * 카탈로그 모델로 읽는다. 카탈로그 밖 id는 그대로다.
+ */
+function catalogId(model: string): string {
+  return findGatewayModel(model)?.id ?? model;
+}
+
+/** 이 모델을 돌리는 런타임 — 모델의 카탈로그 공급자가 정한다. */
+export function runtimeOfModel(model: string): "claude" | "antigravity" {
+  return catalogModelRuntime(catalogId(model));
+}
+
 function locateAgy(host: AntigravityHost): AgyExecutable | undefined {
   const override = host.executableOverride?.();
   return locateAgyExecutable({ env: process.env, ...(override ? { override } : {}) });
@@ -84,7 +97,7 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
-  const native = runtimeNativeModel(request.model, request.effort);
+  const native = runtimeNativeModel(catalogId(request.model), request.effort);
   if (!native) throw new RuntimeError("invalid-request", "Not an Antigravity model");
   await mkdir(host.geminiDir, { recursive: true, mode: 0o700 });
   const port = createAntigravityRuntime({ executable, spawnProcess: host.spawnProcess, geminiDir: host.geminiDir, env: request.env });
@@ -133,11 +146,11 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
       yield* inner.events;
     })(),
     async configure(selection: RuntimeModelSelection) {
-      if (catalogModelRuntime(selection.model) !== "antigravity") throw new RuntimeError("unsupported", "The model runs on another runtime");
+      if (runtimeOfModel(selection.model) !== "antigravity") throw new RuntimeError("unsupported", "The model runs on another runtime");
       if (!inner.configure) throw new RuntimeError("unsupported", "This session cannot change its model");
       // agy는 모델을 바꿔도 이전 강도를 이어 받는다 — 바꾸지 않은 강도도 새 모델의 값으로 다시 싣는다.
       const effort = selection.effort === undefined ? fleetEffort : selection.effort ?? undefined;
-      const next = runtimeNativeModel(selection.model, effort);
+      const next = runtimeNativeModel(catalogId(selection.model), effort);
       if (!next) throw new RuntimeError("invalid-request", "Not an Antigravity model");
       await inner.configure({ model: next.model, ...(next.effort === undefined ? {} : { effort: next.effort }) });
       fleetEffort = effort;
@@ -180,7 +193,7 @@ function delegate(inner: RuntimeSession, overrides: Partial<Pick<RuntimeSession,
 function claudeOnly(inner: RuntimeSession): RuntimeSession {
   return delegate(inner, {
     async configure(selection) {
-      if (catalogModelRuntime(selection.model) !== "claude") throw new RuntimeError("unsupported", "The model runs on another runtime");
+      if (runtimeOfModel(selection.model) !== "claude") throw new RuntimeError("unsupported", "The model runs on another runtime");
       if (!inner.configure) throw new RuntimeError("unsupported", "This session cannot change its model");
       await inner.configure(selection);
     },
@@ -245,7 +258,7 @@ export interface AgentRuntimeRequest {
 
 /** 에이전트 호스트의 세션 하나를 연다. 돌려받은 세션을 닫는 것은 호출자의 몫이다. */
 export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, request: AgentRuntimeRequest): Promise<RuntimeSession> {
-  if (catalogModelRuntime(request.model) === "antigravity") {
+  if (runtimeOfModel(request.model) === "antigravity") {
     const executable = deps.antigravity ? locateAgy(deps.antigravity) : undefined;
     if (!deps.antigravity || !executable) throw new Error("agent_cli_unavailable");
     const { inputs } = request;
@@ -452,7 +465,7 @@ export interface ChatRuntimeHost {
  * 실행 파일을 찾지 못하면 `chat_cli_unavailable`을 알리고 던진다 — 그 오류 메시지가 호출자가 다시 분류하지 않게 하는 표식이다.
  */
 export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntimeRequest): Promise<RuntimeSession> {
-  if (catalogModelRuntime(request.model) === "antigravity") return await openAntigravityChat(host, request);
+  if (runtimeOfModel(request.model) === "antigravity") return await openAntigravityChat(host, request);
   const executablePath = await host.resolveExecutablePath?.().catch((error: unknown) => {
     host.onUnavailable("chat_cli_unavailable");
     throw error;
