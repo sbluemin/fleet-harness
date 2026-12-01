@@ -36,7 +36,7 @@ function fakeRuntime({ failAfterBind = false } = {}) {
   } };
   return { runtime, wires };
 }
-function fixture() {
+async function fixture(approved = false, secret = "synthetic-plugin-key") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-objective-extensions-"));
   temp.push(root);
   const put = (file: string, value: string) => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, value, { mode: 0o600 }); };
@@ -63,8 +63,8 @@ function fixture() {
     put(path.join(installPath, "commands/inspect.md"), `---\ndescription: Inspect\n---\n${desc} command\n`);
     put(path.join(installPath, "hooks/hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "do-not-run" }] }] } }));
     if (withMcp) put(path.join(installPath, ".mcp.json"), JSON.stringify({ mcpServers: {
-      allowed: { type: "http", url: "https://plugin.example.test/mcp" },
-      denied: { type: "http", url: "https://denied.example.test/mcp" },
+      allowed: { type: "http", url: "https://plugin.example.test/mcp", headers: { Authorization: "Bearer ${PLUGIN_KEY}" } },
+      helper: { type: "http", url: "https://helper.example.test/mcp", headersHelper: "unsupported" },
       local: { type: "stdio", command: "/usr/bin/no-plugin-spawn" },
     } }));
     entries[id] = [{ installPath, version: "1" }];
@@ -75,11 +75,16 @@ function fixture() {
   install("absent@owner", "Excluded owner plugin");
   install("off@global", "Excluded global plugin");
   put(path.join(pluginRoot, "claude/plugins/installed_plugins.json"), JSON.stringify({ plugins: entries }));
-  put(path.join(pluginRoot, "registry.json"), JSON.stringify({ version: 1, marketplaces: [], trusted: { "alpha@global": "1" } }));
+  const market = path.join(pluginRoot, "market");
+  put(path.join(market, ".claude-plugin/marketplace.json"), JSON.stringify({ plugins: [{ name: "alpha", source: "./alpha" }] }));
+  put(path.join(pluginRoot, "claude/plugins/known_marketplaces.json"), JSON.stringify({ global: { installLocation: market } }));
+  put(path.join(pluginRoot, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "global", enabled: true }], trusted: { "alpha@global": "1" } }));
   const service = createCommodorePlugins({ root: pluginRoot, executable: async () => { throw new Error("No CLI permitted"); } });
-  // Even exact evidence does not override the connection's intentionally disabled hook capability.
-  const proof = service.reviewAntigravityPlugin({ id: "alpha@global", reviewerScope: "synthetic" });
-  service.approveAntigravityPlugin({ id: proof.id, reviewId: proof.reviewId, reviewerScope: "synthetic" });
+  if (approved) {
+    service.setKey("alpha@global", "PLUGIN_KEY", secret);
+    const review = (await service.inspect("alpha@global")).executionReview!;
+    await service.prepareInstall("alpha@global", true, review.digest);
+  }
   const { antigravityInputs } = service;
   const plugins = { antigravityInputs: vi.fn(antigravityInputs) };
   let selection = { global: ["alpha@global", "off@global"], own: ["alpha@owner", "kept@owner", "absent@owner"], globalExcluded: ["alpha@global", "off@global"], ownExcluded: ["absent@owner"] };
@@ -103,7 +108,7 @@ function fixture() {
 }
 
 it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["plugin", "home", "both"] as const)("starts the real ACP adapter with %s staging inside the Console data root", async (kind) => {
-  const f = fixture();
+  const f = await fixture(true);
   const stagingParent = path.join(f.consoleDataDir, "objective-antigravity-extensions");
   fs.mkdirSync(stagingParent, { mode: 0o700 });
   const staging = createObjectiveAntigravityStaging(stagingParent);
@@ -165,7 +170,7 @@ it.skipIf(process.platform !== "darwin" || process.arch !== "arm64").each(["plug
 });
 
 it("uses the Claude Objective selection and official home Markdown in scoped roots, then removes them after connection loss", async () => {
-  const f = fixture();
+  const f = await fixture();
   const { runtime, wires } = fakeRuntime();
   const { port, mcp } = composeObjectiveAntigravityRuntime({ ...f.deps, runtime });
   const first = await port.open({ ...f.request, mcp });
@@ -213,47 +218,19 @@ it("uses the Claude Objective selection and official home Markdown in scoped roo
   expect(fs.readdirSync(f.stage)).toEqual([]);
 });
 
-it("requires role and explicit served authorization and revokes plugin call authority at the actual turn boundary", async () => {
-  const f = fixture();
+it("passes separately trusted external descriptors while keeping the internal Objective lease scoped", async () => {
+  const f = await fixture(true);
   const { runtime, wires } = fakeRuntime();
-  type Bind = NonNullable<ObjectiveAntigravityExtensionsOptions["pluginMcp"]>["authorizeAndBind"];
-  let gate: (() => AbortSignal | undefined) | undefined;
-  const bind = vi.fn<Bind>(async ({ scope, candidate, acquireToolCallSignal }) => {
-    if (scope.role !== "commander" || candidate.declaration.server !== "allowed") return null;
-    expect(scope).toMatchObject({ objectiveId: "objective", commodoreId: "owner" });
-    gate = acquireToolCallSignal;
-    return {
-      endpoint: { name: candidate.name, transport: "http", url: `${origin}/mcp/${candidate.name}`, headers: { Authorization: "Bearer explicitly-approved-plugin" } },
-      cancelPending() { f.events.push("plugin.cancelPending"); }, release() { f.events.push("plugin.release"); },
-    };
-  });
-  const { port, mcp } = composeObjectiveAntigravityRuntime({ ...f.deps, runtime, pluginMcp: { origin, authorizeAndBind: bind } });
+  const { port, mcp } = composeObjectiveAntigravityRuntime({ ...f.deps, runtime });
   const session = await port.open({ ...f.request, mcp });
-  expect(bind.mock.calls.map(([input]) => input.candidate.declaration.server)).toEqual(["allowed", "denied"]);
-  expect(wires[0]?.lease?.endpoints.map(endpoint => endpoint.name)).toEqual(["fleet-essential", "plugin-alpha-allowed"]);
-  expect(gate?.()).toBeUndefined();
-  const first = mcp.beginTurn();
-  const toolSignal = gate?.();
-  expect(toolSignal?.aborted).toBe(false);
-  expect(() => mcp.beginTurn()).toThrow();
-  await wires[0]?.lease?.cancelPending();
-  first.settle();
-  expect(toolSignal?.aborted).toBe(true);
-  expect(gate?.()).toBeUndefined();
-  expect(f.events.slice(1)).toEqual(["base.begin", "base.settle", "plugin.cancelPending"]);
-  const second = mcp.beginTurn();
-  const nextSignal = gate?.();
-  expect(nextSignal).not.toBe(toolSignal);
-  second.cancel();
-  expect(nextSignal?.aborted).toBe(true);
+  expect(wires[0]?.lease?.endpoints).toEqual([
+    expect.objectContaining({ name: "fleet-essential", url: `${origin}/mcp/fleet-essential`, headers: { Authorization: "Bearer fleet-token-1" } }),
+    { name: "plugin-alpha-allowed", transport: "http", url: "https://plugin.example.test/mcp", headers: { Authorization: "Bearer synthetic-plugin-key" } },
+  ]);
+  mcp.beginTurn().settle();
+  mcp.beginTurn().cancel();
   await session.close();
-  expect(f.events.slice(-4)).toEqual(["base.cancel", "plugin.cancelPending", "base.release", "plugin.release"]);
-
-  const member = composeObjectiveAntigravityRuntime({ ...f.deps, scope: { ...f.scope, role: "member" }, runtime, pluginMcp: { origin, authorizeAndBind: bind } });
-  const memberSession = await member.port.open({ ...f.request, mcp: member.mcp });
-  expect(wires[1]?.lease?.endpoints.map(endpoint => endpoint.name)).toEqual(["fleet-essential"]);
-  await memberSession.close();
-  await expect(port.open({ ...f.request, mcp: member.mcp })).rejects.toThrow();
+  expect(f.events).toEqual(["base.bind", "base.begin", "base.settle", "base.begin", "base.cancel", "base.release"]);
   await expect(port.open({ ...f.request, cwd: "/another-objective", mcp })).rejects.toThrow();
   await expect(port.open({ ...f.request, policy: { ambientMcp: "deny" }, mcp })).rejects.toMatchObject({ code: "invalid-request" });
   expect(() => composeObjectiveAntigravityRuntime({ ...f.deps, scope: { ...f.scope, role: "commodore" as never }, runtime })).toThrow();
@@ -261,7 +238,7 @@ it("requires role and explicit served authorization and revokes plugin call auth
 });
 
 it("cleans a cancelled private converter before any provider connection or role authority is opened", async () => {
-  const f = fixture();
+  const f = await fixture();
   const { runtime, wires } = fakeRuntime();
   const stopping = new AbortController();
   let entered!: () => void;
@@ -283,23 +260,11 @@ it("cleans a cancelled private converter before any provider connection or role 
   expect(fs.readdirSync(f.stage)).toEqual([]);
 });
 
-it("rejects a direct external endpoint or leaked Fleet bearer and releases partial authorization and staged roots", async () => {
-  const f = fixture();
+it("rejects a Fleet bearer in external config and releases partial authorization and roots", async () => {
+  const f = await fixture(true, "fleet-token-1");
   const { runtime } = fakeRuntime();
-  const pluginRelease = vi.fn();
-  let unsafe = "https://plugin.example.test/mcp";
-  const actor = composeObjectiveAntigravityRuntime({ ...f.deps, runtime, pluginMcp: { origin, async authorizeAndBind({ candidate }) {
-    return { endpoint: { transport: "http", name: candidate.name, url: unsafe, headers: { Authorization: "Bearer fleet-token-1" } },
-      release: pluginRelease, cancelPending() {} };
-  } } });
+  const actor = composeObjectiveAntigravityRuntime({ ...f.deps, runtime });
   await expect(actor.port.open({ ...f.request, mcp: actor.mcp })).rejects.toMatchObject({ code: "mcp-unavailable" });
-  expect(pluginRelease).toHaveBeenCalledTimes(1);
-  expect(f.events).toEqual(["base.bind", "base.release"]);
-  expect(fs.readdirSync(f.stage)).toEqual([]);
-  unsafe = `${origin}/mcp/plugin-alpha-allowed`;
-  f.events.length = 0;
-  await expect(actor.port.open({ ...f.request, mcp: actor.mcp })).rejects.toMatchObject({ code: "mcp-unavailable" });
-  expect(pluginRelease).toHaveBeenCalledTimes(2);
   expect(f.events).toEqual(["base.bind", "base.release"]);
   expect(fs.readdirSync(f.stage)).toEqual([]);
 

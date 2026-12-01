@@ -41,8 +41,8 @@ export function useGlobalPlugins(): GlobalPluginsState {
   useEffect(() => { void loadGlobalPlugins(); }, []);
   return snapshot;
 }
-export async function setGlobalPlugin(pluginId: string, installed: boolean, trusted = false): Promise<void> {
-  const view = await postCommodorePlugins<GlobalPluginsView>("/commodore/plugins/global/set", { pluginId, installed, ...(trusted ? { trusted: true } : {}) });
+export async function setGlobalPlugin(pluginId: string, installed: boolean, trusted = false, executionDigest?: string): Promise<void> {
+  const view = await postCommodorePlugins<GlobalPluginsView>("/commodore/plugins/global/set", { pluginId, installed, ...(trusted ? { trusted: true } : {}), ...(executionDigest ? { executionDigest } : {}) });
   revision += 1;
   publish({ view, error: null });
 }

@@ -10,9 +10,8 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import {
-  ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, antigravityPluginReviewSchema,
   effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId,
-  type AntigravityPluginReview, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView,
+  type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView,
   type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail,
 } from "../shared/contracts/plugins.js";
 import { commodoreName, loadCommodore, postCommodorePlugins, setCommodorePlugin, setCommodorePluginReach, useCommodore, useCommodoreEnabled } from "./commodore-state.js";
@@ -1092,7 +1091,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
   useEffect(() => { for (const row of commodores) void loadCommodore(row.commodoreId); }, [commodores]);
   useEffect(() => { if (!globalScope && !marketScope && !commodores.some((row) => row.commodoreId === scope)) setScope("global"); }, [commodores, globalScope, marketScope, scope]);
   const [armed, setArmed] = useState<string | null>(null);
-  const mutate = (pluginId: string, selected: boolean, trusted = false) => commodoreId ? setCommodorePlugin(commodoreId, pluginId, selected, trusted) : setGlobalPlugin(pluginId, selected, trusted);
+  const mutate = (pluginId: string, selected: boolean, trusted = false, digest?: string, global = false) => commodoreId && !global ? setCommodorePlugin(commodoreId, pluginId, selected, trusted, digest) : setGlobalPlugin(pluginId, selected, trusted, digest);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<string | null>(null);
   const [expandedCounts, setExpandedCounts] = useState<Readonly<Record<string, number>>>({});
@@ -1191,7 +1190,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
 
   const save = (pluginId: string, trusted: boolean, entry?: PluginCatalogEntry) => {
     setRow({ pluginId, phase: "saving", ...(entry ? { entry } : {}) });
-    void mutate(pluginId, true, trusted).then(() => setRow(null), (reason) => {
+    void mutate(pluginId, true, trusted, trusted ? entry?.executionReview?.digest : undefined, global.view?.plugins.includes(pluginId)).then(() => { setRow(null); setDetailRetry((n) => n + 1); }, (reason) => {
       const code = codeOf(reason);
       // 서버가 신뢰 확인을 요구하면(받은 뒤 실행 명령이 생겼다) 원문을 다시 받아 확인 칸을 세운다.
       if (code === "trust_required") { void inspectPlugin(pluginId).then((fresh) => setRow({ pluginId, phase: "trust", entry: fresh }), (again) => setRow({ pluginId, phase: "failed", code: codeOf(again) })); return; }
@@ -1203,7 +1202,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
     if (!globalScope && global.view.plugins.includes(entry.id)) return;
     setRow({ pluginId: entry.id, phase: "checking" });
     void inspectPlugin(entry.id).then((fresh) => {
-      if (fresh.runs?.length) setRow({ pluginId: entry.id, phase: "trust", entry: fresh });
+      if (fresh.executionReview?.required || (!fresh.executionReview && fresh.runs?.length)) setRow({ pluginId: entry.id, phase: "trust", entry: fresh });
       else save(entry.id, false, fresh);
     }, (reason) => setRow({ pluginId: entry.id, phase: "failed", code: codeOf(reason) }));
   };
@@ -1384,9 +1383,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
             disabled={!global.view || busy}
             row={row?.pluginId === opened.id ? row : null}
             update={renderUpdate(opened, true)}
-            antigravityReview={commodoreId && effectiveSet.has(opened.id) ? (
-              <AntigravityReviewPanel key={`${commodoreId}:${opened.id}`} t={t} commodoreId={commodoreId} entry={opened} disabled={busy} />
-            ) : null}
+            onReviewExecution={() => openedDetail && setRow({ pluginId: opened.id, phase: "trust", entry: openedDetail })}
             authServers={activeAuth.authOf.get(opened.id)}
             authControls={activeAuth.renderControls(opened.id, false)}
             authInlineForm={activeAuth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name), phone)}
@@ -1523,87 +1520,34 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
   );
 }
 
-function TrustPanel({ t, entry, onTrust, onCancel, trustRef, antigravity = false, busy = false }: {
+function TrustPanel({ t, entry, onTrust, onCancel, trustRef, busy = false }: {
   readonly t: T;
   readonly entry: PluginCatalogEntry;
   readonly onTrust: (entry: PluginCatalogEntry) => void;
   readonly onCancel: () => void;
   readonly trustRef?: Ref<HTMLButtonElement>;
-  readonly antigravity?: boolean;
   readonly busy?: boolean;
 }) {
-  if (!entry.runs?.length) return null;
+  const runs = entry.executionReview?.runs ?? entry.runs;
+  if (!runs?.length) return null;
   const homepage = entry.homepage ? httpUrl(entry.homepage) : null;
-  const title = antigravity ? t("commodore.plugins.antigravityReview.title", { version: entry.version ?? "" }) : t("commodore.plugins.trust.title");
+  const title = t("commodore.plugins.trust.title");
   return (
     <div className="commodore-palette-trust" role="group" aria-label={title}>
-      <p><strong>{title}</strong> {t(antigravity ? "commodore.plugins.antigravityReview.body" : "commodore.plugins.trust.body")}</p>
-      <ul>{entry.runs.map((run, index) => <li key={index}><span>{t(run.kind === "hook" ? "commodore.plugins.trust.hook" : "commodore.plugins.trust.mcp", { label: run.label })}</span><code>{run.command}</code></li>)}</ul>
+      <p><strong>{title}</strong> {t("commodore.plugins.trust.body")}</p>
+      <ul>{runs.map((run, index) => <li key={index}><span>{t(run.kind === "hook" ? "commodore.plugins.trust.hook" : "commodore.plugins.trust.mcp", { label: run.label })}</span><code>{run.command}</code></li>)}</ul>
       <p className="commodore-palette-trust-source">
         <span>{t("commodore.plugins.trust.source", { marketplace: entry.marketplace })}</span>
         {homepage ? <a href={homepage} target="_blank" rel="noopener noreferrer">{t("commodore.plugins.homepage")}</a> : null}
       </p>
       <div className="commodore-palette-trust-actions">
         <button type="button" className="fc-btn fc-btn--secondary" disabled={busy} onClick={onCancel}>{t("commodore.plugins.trust.cancel")}</button>
-        <button ref={trustRef} type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => onTrust(entry)}>{t(antigravity ? "commodore.plugins.antigravityReview.confirm" : "commodore.plugins.trust.confirm")}</button>
+        <button ref={trustRef} type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => onTrust(entry)}>{t("commodore.plugins.trust.confirm")}</button>
       </div>
     </div>
   );
 }
 
-function AntigravityReviewPanel({ t, commodoreId, entry, disabled }: { readonly t: T; readonly commodoreId: string; readonly entry: PluginCatalogEntry; readonly disabled: boolean }) {
-  const [state, setState] = useState<
-    | { readonly phase: "idle" | "loading" | "approved" }
-    | { readonly phase: "review" | "approving"; readonly review: AntigravityPluginReview }
-    | { readonly phase: "error"; readonly code: string }
-  >({ phase: "idle" });
-  const busy = useRef(false);
-  const confirmRef = useRef<HTMLButtonElement | null>(null);
-  const showingReview = state.phase === "review";
-  useEffect(() => { if (showingReview) confirmRef.current?.focus(); }, [showingReview]);
-  const start = async () => {
-    if (disabled || busy.current) return;
-    busy.current = true;
-    setState({ phase: "loading" });
-    try {
-      const review = antigravityPluginReviewSchema.parse(await postCommodorePlugins<unknown>(`/${ANTIGRAVITY_PLUGIN_REVIEW_ROUTE}`, { commodoreId, pluginId: entry.id, execution: "hooks-and-mcp" }));
-      if (review.id !== entry.id || review.execution !== "hooks-and-mcp") throw new Error("invalid_request");
-      setState({ phase: "review", review });
-    } catch (error) { setState({ phase: "error", code: codeOf(error) }); }
-    finally { busy.current = false; }
-  };
-  const approve = async (review: AntigravityPluginReview) => {
-    if (disabled || busy.current) return;
-    busy.current = true;
-    setState({ phase: "approving", review });
-    try {
-      const result = await postCommodorePlugins<{ readonly ok: boolean }>(`/${ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE}`, { commodoreId, pluginId: review.id, reviewId: review.reviewId, execution: review.execution });
-      if (result.ok !== true) throw new Error("invalid_request");
-      setState({ phase: "approved" });
-    } catch (error) { setState({ phase: "error", code: codeOf(error) }); }
-    finally { busy.current = false; }
-  };
-  if (state.phase === "review" || state.phase === "approving") {
-    const { review } = state;
-    return <TrustPanel t={t} entry={{ ...entry, version: review.version, runs: review.runs }} antigravity busy={disabled || state.phase === "approving"}
-      onTrust={() => { void approve(review); }} onCancel={() => setState({ phase: "idle" })} trustRef={confirmRef} />;
-  }
-  return (
-    <section className="commodore-plugin-detail-section" aria-label={t("commodore.plugins.antigravityReview.action")}>
-      {state.phase === "error" ? <p className="commodore-plugin-detail-status is-failed" role="alert">{t(state.code === "review_session_unavailable" || state.code === "unauthorized"
-        ? "commodore.plugins.antigravityReview.sessionUnavailable"
-        : state.code === "trust_required" ? "commodore.plugins.antigravityReview.invalidated" : "commodore.plugins.antigravityReview.failed")}</p> : null}
-      {state.phase === "approved" ? <p className="commodore-plugin-detail-status" role="status">{t("commodore.plugins.antigravityReview.approved")}</p> : null}
-      {state.phase === "loading" ? <p className="commodore-plugin-detail-status" role="status">{t("commodore.plugins.detail.loading")}</p> : null}
-      <button type="button" className="fc-btn fc-btn--secondary" disabled={disabled || state.phase === "loading"} onClick={() => { void start(); }}>{t("commodore.plugins.antigravityReview.action")}</button>
-    </section>
-  );
-}
-
-/**
- * 팔레트 행 — 마켓플레이스 묶음의 둥근 카드 안에 한 줄씩 선다. 설치 단추를 제외한 행은 상세를 연다. Enter 는 그 단추의 기본 동작이다.
- * 둘째 줄은 설명 한 줄(없으면 버전·만든 이)이고, 나머지 사실은 상세의 정보 카드가 맡는다. 신뢰 확인이 필요하면 행 아래로 펼친다.
- */
 function PaletteRow({ t, entry, installed, installedGlobally = false, globalScope = false, disabled = false, hint, showMarketplace = false, card = false, onRemove, removeArmed = false, authControls, inlineForm, update, reach, row, showTrust, onOpen, onInstall, onTrust, onCancel }: {
   readonly t: T;
   readonly entry: PluginCatalogEntry;
@@ -1629,7 +1573,7 @@ function PaletteRow({ t, entry, installed, installedGlobally = false, globalScop
 }) {
   const shown = row?.entry ?? entry;
   const working = row?.phase === "checking" || row?.phase === "saving";
-  const trusting = showTrust && row?.phase === "trust" && Boolean(shown.runs?.length);
+  const trusting = showTrust && row?.phase === "trust" && Boolean((shown.executionReview?.runs ?? shown.runs)?.length);
   const trustRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => { if (trusting) trustRef.current?.focus({ preventScroll: false }); }, [trusting]);
   const title = titleOf(shown, entry.name);
@@ -1758,7 +1702,7 @@ const linkText = (url: string): string => url.replace(/^https?:\/\//, "").replac
  * 팔레트 안의 상세. 카탈로그 필드는 바로 보이고, 구성 이름·실행 명령·README 는 상세 응답이 오면 채워진다.
  * 조회가 실패해도 카탈로그 필드는 남는다. README 는 정화된 markdown 이다 — 그 표현은 공용 markdown 스타일이 맡고 여기서는 자리만 둔다.
  */
-function PluginDetailView({ t, titleId, entry, detail, loading, error, installed, installedGlobally = false, globalScope = false, disabled = false, update, antigravityReview, authServers, authControls, authInlineForm, authFailure, row, dismissConfirm, onFocusFallback, onBack, onClose, onInstall, onRemove, onRetry, onTrust, onCancel }: {
+function PluginDetailView({ t, titleId, entry, detail, loading, error, installed, installedGlobally = false, globalScope = false, disabled = false, update, onReviewExecution, authServers, authControls, authInlineForm, authFailure, row, dismissConfirm, onFocusFallback, onBack, onClose, onInstall, onRemove, onRetry, onTrust, onCancel }: {
   readonly t: T;
   readonly titleId: string;
   readonly entry: PluginCatalogEntry;
@@ -1770,7 +1714,7 @@ function PluginDetailView({ t, titleId, entry, detail, loading, error, installed
   readonly globalScope?: boolean;
   readonly disabled?: boolean;
   readonly update?: ReactNode;
-  readonly antigravityReview?: ReactNode;
+  readonly onReviewExecution?: () => void;
   readonly authServers?: readonly ServerAuth[] | undefined;
   readonly authControls?: ReactNode;
   readonly authInlineForm?: ReactNode;
@@ -1798,8 +1742,8 @@ function PluginDetailView({ t, titleId, entry, detail, loading, error, installed
   const shown = detail ? { ...entry, ...detail } : row?.entry ? { ...entry, ...row.entry } : entry;
   const title = titleOf(shown, entry.name);
   const working = row?.phase === "checking" || row?.phase === "saving";
-  const trusting = row?.phase === "trust" && Boolean((row.entry ?? shown).runs?.length);
   const trustEntry = row?.entry ?? shown;
+  const trusting = row?.phase === "trust" && Boolean((trustEntry.executionReview?.runs ?? trustEntry.runs)?.length);
   const readme = detail?.readme ?? "";
   const readmeHtml = useMemo(() => (readme ? pluginReadmeHtml(readme) : ""), [readme]);
   const runs = detail?.runs ?? entry.runs;
@@ -1873,7 +1817,9 @@ function PluginDetailView({ t, titleId, entry, detail, loading, error, installed
           </section>
         ) : null}
         {confirmRemove ? null : update}
-        {confirmRemove || trusting ? null : antigravityReview}
+        {!confirmRemove && !trusting && (installed || installedGlobally) && detail?.executionReview?.required && onReviewExecution ? (
+          <button type="button" className="fc-btn fc-btn--secondary" disabled={disabled} onClick={onReviewExecution}>{t("commodore.plugins.trust.reviewExecution")}</button>
+        ) : null}
         {confirmRemove ? (
           <div className="commodore-plugin-detail-notice" role="alert">
             <p>{t(globalScope ? "commodore.plugins.global.removeConfirm" : "commodore.plugins.removeConfirm", { plugin: title })}</p>

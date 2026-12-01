@@ -6,7 +6,7 @@ import path from "node:path";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 
-import { pluginHooks, pluginMcpExecutable, pluginMcpLoopbackUrl, snapshotPlugin, type AntigravityPluginInput } from "./antigravity-plugins.js";
+import { pluginHooks, snapshotPlugin, type AntigravityPluginInput } from "./antigravity-plugins.js";
 import { inside, staysInside } from "./contained-path.js";
 import { CommodoreStoreError } from "./errors.js";
 import {
@@ -135,8 +135,7 @@ interface Registry {
   /** 실행 명령이 있는 플러그인을 사람이 신뢰한 버전. 버전이 바뀌면 다시 묻는다. */
   readonly trusted: Readonly<Record<string, string>>;
   /** 명시적인 ACP 검토로 승인한 설치본·실행 항목의 지문. Claude 버전 신뢰를 승격하지 않는다. */
-  readonly antigravityReviewed?: Readonly<Record<string, string>>;
-  readonly antigravityMcpReviewed?: Readonly<Record<string, string>>;
+  readonly executionReviewed?: Readonly<Record<string, string>>;
 }
 
 interface CliResult {
@@ -659,9 +658,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       return {
         version: 1, marketplaces: raw.marketplaces.filter((row): row is RegistryMarketplace => isRecord(row) && typeof row.name === "string" && segment.test(row.name)),
         trusted: isRecord(raw.trusted) ? raw.trusted as Record<string, string> : {},
-        ...(isRecord(raw.antigravityReviewed) ? { antigravityReviewed: Object.fromEntries(Object.entries(raw.antigravityReviewed)
-          .filter((entry): entry is [string, string] => typeof entry[1] === "string" && /^[a-f0-9]{64}$/.test(entry[1]))) } : {}),
-        ...(isRecord(raw.antigravityMcpReviewed) ? { antigravityMcpReviewed: Object.fromEntries(Object.entries(raw.antigravityMcpReviewed)
+        ...(isRecord(raw.executionReviewed) ? { executionReviewed: Object.fromEntries(Object.entries(raw.executionReviewed)
           .filter((entry): entry is [string, string] => typeof entry[1] === "string" && /^[a-f0-9]{64}$/.test(entry[1]))) } : {}),
       };
     }
@@ -1351,7 +1348,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     }
     const dir = loadDirOf(id);
     if (!dir) throw new CommodoreStoreError("install_failed");
-    return { id, name: plugin, marketplace, ...display(entry, dir), ...describe(id, dir) };
+    return { id, name: plugin, marketplace, ...display(entry, dir), ...describe(id, dir), ...executionReview(id) };
   });
 
   /**
@@ -1376,7 +1373,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     const readme = readmeOf(dir, [manifestOf(dir).readme, entry.readme]);
     return {
       id, name: plugin, marketplace, ...display(entry, dir, MAX_PLUGIN_DETAIL_DESCRIPTION), ...described,
-      ...(version ? { version } : {}), contents: contentsOf(dir),
+      ...(version ? { version } : {}), ...executionReview(id), contents: contentsOf(dir),
       ...(readme ? { readme: readme.text, ...(readme.truncated ? { readmeTruncated: true as const } : {}) } : {}),
     };
   });
@@ -1458,8 +1455,6 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     });
   };
 
-  type AntigravityReviewOwner = { readonly id: string; readonly reviewerScope: string; readonly execution?: "hooks-and-mcp" };
-  const antigravityReviews = new Map<string, AntigravityReviewOwner & { readonly fingerprint: string; readonly expiresAt: number }>();
   /** 기존 설치 기록에서만 읽는다. 로컬 manifest가 없는 marketplace 합성 설치본은 아직 싣지 않는다. */
   const antigravityInstall = (id: string) => {
     if (!pluginIdSchema.safeParse(id).success) return undefined;
@@ -1496,58 +1491,60 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
           hooks = "uninspectable";
         } else if (checked.length) hooks = "review-required";
       } catch { hooks = "uninspectable"; }
-      const fingerprint = createHash("sha256").update(JSON.stringify([id, install, snapshot.path, snapshot.digest, version, runs])).digest("hex");
-      const eligibleMcp = mcp.filter(({ config }) => pluginMcpExecutable(snapshot, config) !== undefined || pluginMcpLoopbackUrl(config) !== undefined);
-      const mcpRuns = eligibleMcp.map(({ name: label, config }) => ({ kind: "mcp" as const, label, command: config.type === "stdio"
-        ? JSON.stringify([config.command, ...(config.args ?? [])]) : config.url }));
-      const mcpFingerprint = createHash("sha256").update(JSON.stringify(["objective-acp-mcp-v1", fingerprint, eligibleMcp])).digest("hex");
-      return { id, name, snapshot, mcp, version, runs, hooks, fingerprint, mcpRuns, mcpFingerprint,
-        requiresTrustedVersion: runs.length > 0 || eligibleMcp.some(({ config }) => config.type === "stdio") };
+      const mcpRuns: NonNullable<PluginCatalogEntry["runs"]> = mcp.map(({ name: label, config }) => {
+        if (config.type === "stdio") return { kind: "mcp", label, command: JSON.stringify({ command: config.command, args: config.args ?? [], env: Object.keys(config.env ?? {}) }) };
+        let endpoint = "(configured endpoint)";
+        let query: string[] = [];
+        try { const url = new URL(config.url); endpoint = `${url.protocol}//${url.host}${url.pathname}`; query = [...new Set(url.searchParams.keys())]; }
+        catch { /* An unresolved URL is still in the fingerprint and disclosure. */ }
+        return { kind: "mcp", label, command: JSON.stringify({ transport: config.type, url: endpoint, query, headers: Object.keys(config.headers ?? {}), ...(config.headersHelper ? { dynamicHeaders: true } : {}) }) };
+      });
+      // Keep the existing Claude disclosures for unsupported hook/helper declarations too.
+      const executionRuns = [...runs.filter(run => run.kind === "hook" || run.label.endsWith(" headersHelper")), ...mcpRuns];
+      const fingerprint = createHash("sha256").update(JSON.stringify(["plugin-execution-v1", id, install, snapshot.digest, version, executionRuns, mcp])).digest("hex");
+      return { id, name, snapshot, mcp, version, executionRuns, hooks, fingerprint };
     } catch { return undefined; }
   };
 
+  function executionReview(id: string): Pick<PluginCatalogEntry, "executionReview"> {
+    const found = antigravityInstall(id);
+    if (!found?.executionRuns.length) return {};
+    const registry = readRegistry();
+    return { executionReview: { digest: found.fingerprint, runs: found.executionRuns,
+      required: registry.trusted[id] !== found.version || registry.executionReviewed?.[id] !== found.fingerprint } };
+  }
+  function expandAcpEnvironment(config: PluginMcpServer["config"], configured: Readonly<Record<string, string>>): PluginMcpServer["config"] | undefined {
+    let unresolved = false;
+    const expand = (value: string) => value.replace(PLACEHOLDER, (_match, name: string, fallback: string | undefined) => {
+      if (RESERVED_KEY.test(name)) { unresolved = true; return ""; }
+      const configuredValue = Object.hasOwn(configured, name) ? configured[name] : undefined;
+      if (configuredValue !== undefined) return configuredValue;
+      if (fallback !== undefined) return fallback.slice(2);
+      unresolved = true;
+      return "";
+    });
+    const map = (record: Readonly<Record<string, string>> | undefined) => record && Object.fromEntries(Object.entries(record).map(([name, value]) => [name, expand(value)]));
+    // Only this plugin's explicit stored values, not the Console process environment or user HOME cache.
+    const result = config.type === "stdio" ? { ...config, command: expand(config.command), args: config.args?.map(expand), env: map(config.env) }
+      : { ...config, url: expand(config.url), headers: map(config.headers) };
+    return unresolved ? undefined : result;
+  }
+
   return {
-    /** 승인 주체는 인증한 호스트가 준다. 기존 Claude 조회나 버전 신뢰는 ACP 검토 ID를 만들지 않는다. */
-    reviewAntigravityPlugin({ id, reviewerScope, execution }: AntigravityReviewOwner) {
-      const found = antigravityInstall(id);
-      if (!reviewerScope || !found) throw new CommodoreStoreError("invalid_request");
-      const runs = execution === "hooks-and-mcp" ? [
-        ...found.runs.filter(run => run.kind === "hook" && found.hooks === "review-required"), ...found.mcpRuns,
-      ] : found.hooks === "review-required" ? found.runs : [];
-      if (runs.length === 0) throw new CommodoreStoreError("invalid_request");
-      const time = now();
-      for (const [key, value] of antigravityReviews) if (value.expiresAt <= time) antigravityReviews.delete(key);
-      if (antigravityReviews.size >= 256) throw new CommodoreStoreError("limit");
-      const reviewId = randomUUID();
-      antigravityReviews.set(reviewId, { id, reviewerScope, execution, fingerprint: execution ? found.mcpFingerprint : found.fingerprint, expiresAt: time + 5 * 60_000 });
-      return { id, reviewId, version: found.version, runs, ...(execution ? { execution } : {}) };
-    },
-    approveAntigravityPlugin({ id, reviewerScope, reviewId, execution }: AntigravityReviewOwner & { readonly reviewId: string }): void {
-      const proof = antigravityReviews.get(reviewId);
-      if (!proof || proof.id !== id || proof.reviewerScope !== reviewerScope || proof.execution !== execution) throw new CommodoreStoreError("invalid_request");
-      antigravityReviews.delete(reviewId);
-      const found = antigravityInstall(id);
-      if (!found || proof.expiresAt <= now() || proof.fingerprint !== (execution ? found.mcpFingerprint : found.fingerprint)
-        || ((!execution || found.requiresTrustedVersion) && readRegistry().trusted[id] !== found.version)) {
-        throw new CommodoreStoreError("trust_required");
-      }
-      update(registry => ({ ...registry,
-        ...(found.hooks === "review-required" ? { antigravityReviewed: { ...registry.antigravityReviewed, [id]: found.fingerprint } } : {}),
-        ...(execution && found.mcpRuns.length ? { antigravityMcpReviewed: { ...registry.antigravityMcpReviewed, [id]: found.mcpFingerprint } } : {}),
-      }));
-    },
-    /** 호출자가 고른 실제 id 순서만 사용한다. 설치·ambient 탐색·키 읽기·신뢰 쓰기를 하지 않는다. */
+    /** Same selection as Claude; only exact, fully displayed approvals authorize new ACP execution. */
     antigravityInputs(ids: readonly string[]): readonly AntigravityPluginInput[] {
+      const registry = readRegistry();
+      let configured: ReturnType<typeof readKeys> | undefined;
       return [...new Set(ids)].map(id => {
         const found = antigravityInstall(id);
         if (!found) return { id, unavailable: true };
-        const registry = readRegistry();
-        const trust = found.hooks === "review-required" && registry.trusted[id] === found.version && registry.antigravityReviewed?.[id] === found.fingerprint ? "approved" : found.hooks;
-        const approvedMcp = found.mcpRuns.length > 0 && (!found.requiresTrustedVersion || registry.trusted[id] === found.version)
-          && registry.antigravityMcpReviewed?.[id] === found.mcpFingerprint;
-        return { id, name: found.name, snapshot: found.snapshot, mcp: found.mcp, trust,
-          ...(approvedMcp ? { executionApproval: found.mcpFingerprint } : {}),
-        };
+        const approved = registry.trusted[id] === found.version && registry.executionReviewed?.[id] === found.fingerprint;
+        if (approved && found.mcp.length) configured ??= readKeys();
+        return { id, name: found.name, snapshot: found.snapshot, trust: approved && found.hooks === "review-required" ? "approved" : found.hooks,
+          mcp: approved ? found.mcp.flatMap(server => {
+            const config = expandAcpEnvironment(server.config, configured?.[id] ?? {});
+            return config ? [{ ...server, config }] : [];
+          }) : [] };
       });
     },
     /**
@@ -1657,8 +1654,16 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     icon,
     marketplaceIcon,
     /** 설치 전 확인 — 실행 명령이 있고 이 버전을 신뢰한 적이 없으면 trust_required. trusted 면 기록한다. */
-    async prepareInstall(id: string, trusted: boolean): Promise<void> {
+    async prepareInstall(id: string, trusted: boolean, reviewedDigest?: string): Promise<void> {
       const entry = await inspect(id);
+      if (reviewedDigest !== undefined) {
+        // Reinspect after the UI's confirmation before writing either approval. Old clients still use version-only Claude trust.
+        const found = antigravityInstall(id);
+        if (!trusted || !found?.executionRuns.length || found.fingerprint !== reviewedDigest) throw new CommodoreStoreError("trust_required");
+        update((registry) => ({ ...registry, trusted: { ...registry.trusted, [id]: found.version },
+          executionReviewed: { ...registry.executionReviewed, [id]: found.fingerprint } }));
+        return;
+      }
       if (!entry.runs?.length) return;
       const version = entry.version ?? "unversioned";
       if (readRegistry().trusted[id] === version) return;

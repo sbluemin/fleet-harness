@@ -8,7 +8,6 @@ import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import { openClaudeMcpControl } from "@fleet-console/agent-runtime/claude";
 import { createCommodorePluginAuth } from "./plugin-auth.js";
 import { composeObjectiveAntigravityRuntime, type ObjectiveAntigravityExtensionsOptions } from "./objective-antigravity-extensions.js";
-export { createObjectivePluginMcpRelay } from "./objective-plugin-mcp-relay.js";
 import type { ComposeObjectiveRuntime } from "../../execution/host/agent/routes.js";
 import { stripConsoleInternalEnv } from "../../execution/host/terminal/launch-env.js";
 import type { FolderGrantStore } from "../../workspace/host/theaters/theater-domain.js";
@@ -71,7 +70,6 @@ export interface CommodoreFeatureDeps {
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   /** 호스트가 이미 인증한 full 접속 세션만 돌려준다. 로컬 무인증 요청은 undefined다. */
-  readonly resolvePluginReviewSession?: (req: import("node:http").IncomingMessage) => string | undefined;
   readonly agent: ConsoleResidentAgentDeps;
   /** 마켓플레이스 받기·설치에 쓰는 `claude` CLI 를 Console 수명에 묶어 띄운다. */
   readonly processes?: OwnedProcessPort;
@@ -345,7 +343,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   const commodoreRoutes = createCommodoreRoutes(context, store, {
     checkObjectiveAntigravityModel: deps.checkObjectiveAntigravityModel,
     sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
-    ...(deps.resolvePluginReviewSession ? { resolvePluginReviewSession: deps.resolvePluginReviewSession } : {}),
     ...(deps.readCliStatus ? { cliStatus: deps.readCliStatus } : {}),
     theaterIds, summary, list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map(summary),
     order: orderedIds,
@@ -454,7 +451,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     composeObjectiveAntigravity: (input: Parameters<ComposeObjectiveRuntime>[0],
       staging: Required<Pick<ObjectiveAntigravityExtensionsOptions, "stagingParent" | "admitRoots">> & {
         readonly subagentsKept?: (commodoreId: string) => boolean;
-        readonly pluginMcp?: ObjectiveAntigravityExtensionsOptions["pluginMcp"];
       }): ReturnType<ComposeObjectiveRuntime> => {
       const home = process.env.HOME;
       const { stagingParent, admitRoots } = staging;
@@ -475,7 +471,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
             globalExcluded: plugins.listGlobalExcluded(), ownExcluded: state.objectiveExcluded,
           } : undefined;
         },
-        plugins, stagingParent, admitRoots, pluginMcp: staging.pluginMcp, allowReviewedHooks: true,
+        plugins, stagingParent, admitRoots, allowReviewedHooks: true,
         ...(home && path.isAbsolute(home) ? { homeSkillsDirectory: path.join(home, ".gemini", "config", "skills") } : {}),
       });
     },

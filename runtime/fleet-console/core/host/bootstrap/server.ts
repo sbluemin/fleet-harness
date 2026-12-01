@@ -4,7 +4,7 @@ import type { ConsoleControlHost } from "../../../features/execution/shared/cont
 import type { ConsoleHostPorts } from "./host-ports.js";
 import { createObjectiveStorage, createObjectivesFeature, type ObjectivesFeature } from "../../../features/objectives/host/index.js";
 import { createQuotaFeature } from "../../../features/quota/host/index.js";
-import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, createObjectivePluginMcpRelay, userClaudeHome, type CommodoreFeature } from "../../../features/commodore/host/index.js";
+import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, userClaudeHome, type CommodoreFeature } from "../../../features/commodore/host/index.js";
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { withoutSidebarCommodore } from "../../../features/commodore/shared/contracts/sidebar-layout.js";
 import { CONSOLE_SIDEBAR_PATH, sidebarTarget, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "../../../protocol/desktop/console-section.js";
@@ -3043,15 +3043,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         } },
       });
       if (objectiveAntigravity) executionCleanupCallbacks.add(objectiveAntigravity.close);
-      const objectiveMcpOrigin = consoleFeaturePorts.server.origin();
-      const objectivePluginMcp = objectiveAntigravity && objectiveMcpOrigin ? createObjectivePluginMcpRelay({
-        origin: objectiveMcpOrigin,
-        transport: mcpHttp.transport,
-        processes: { spawnOwned(request) {
-          const child = ownedProcesses.spawn({ ...request, env: request.env ?? {}, stdin: request.stdin ?? "pipe", owner: "agent:antigravity-plugin" });
-          return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => ownedProcesses.killGroup(child, signal) });
-        } },
-      }) : undefined;
       const execution = await startConsoleExecution(createConsoleRuntimeContext({
         consoleControl,
         isCommanderSession: (sessionId) => {
@@ -3078,7 +3069,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           return commodore.composeObjectiveAntigravity(input, {
             ...objectiveAntigravity.staging,
             subagentsKept: (commodoreId) => commodoreSystemPrompts.subagentsKept(commodoreId),
-            ...(objectivePluginMcp ? { pluginMcp: objectivePluginMcp } : {}),
           });
         },
       });
@@ -3115,11 +3105,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       commodore = createCommodoreFeature({
         approvals,
         checkObjectiveAntigravityModel: (model, effort) => consoleControl.checkObjectiveAntigravityModel(model, effort),
-        resolvePluginReviewSession: (req) => {
-          // 이 POST 라우트까지 온 원격 세션은 입장에서 full로 판정됐다. 본문을 읽는 사이 끝난 세션과 세션 없는 루프백은 제외한다.
-          const handle = remoteRequestSessions.get(req);
-          return handle !== undefined && access.isSessionLive(handle) ? handle : undefined;
-        },
         // 사령관 호스트는 아바타 책을 직접 읽지 않는다 — 사령관 키의 모습에서 말투만 건넨다.
         voiceOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? mongleVoiceOf(look.base) : null; },
         rosterLookOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? { base: look.base, tone: look.tone } : null; },

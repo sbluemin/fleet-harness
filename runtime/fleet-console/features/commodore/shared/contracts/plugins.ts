@@ -222,6 +222,8 @@ export interface PluginCatalogEntry {
    * 없으면 "업데이트 없음 또는 알 수 없음"이다.
    */
   readonly latestVersion?: string;
+  /** Exact installed snapshot and the common trust disclosure for executable components. */
+  readonly executionReview?: { readonly digest: string; readonly required: boolean; readonly runs: NonNullable<PluginCatalogEntry["runs"]> };
   /**
    * 새 버전이 실행할 명령 — 미리 읽을 수 있고(마켓 저장소 안 상대 경로 출처) 그 버전의 신뢰 기록이 없을 때만 싣는다.
    * `runs` 와 같은 배열이다.
@@ -329,25 +331,13 @@ export const pluginInspectSchema = z.object({ pluginId: pluginIdSchema }).strict
 const pluginRunSchema = z.object({ kind: z.enum(["hook", "mcp"]), label: z.string(), command: z.string() }).strict();
 export const pluginUpdateSchema = z.object({ pluginId: pluginIdSchema, trusted: z.boolean().optional(), version: z.string().min(1).max(128).optional(), runs: z.array(pluginRunSchema).optional() }).strict();
 
-export const ANTIGRAVITY_PLUGIN_REVIEW_ROUTE = "commodore/plugins/antigravity-review";
-export const ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE = `${ANTIGRAVITY_PLUGIN_REVIEW_ROUTE}/approve`;
-/** 승인 주체·세션은 호스트가 인증된 요청에서 찾는다. 요청 본문으로 받지 않는다. */
-const antigravityExecutionSchema = z.literal("hooks-and-mcp").optional();
-export const antigravityPluginReviewRequestSchema = z.object({ commodoreId: z.string().min(1).max(128), pluginId: pluginIdSchema, execution: antigravityExecutionSchema }).strict();
-export const antigravityPluginApprovalRequestSchema = antigravityPluginReviewRequestSchema.extend({ reviewId: z.uuidv4() }).strict();
-export const antigravityPluginReviewSchema = z.object({
-  id: pluginIdSchema,
-  reviewId: z.uuidv4(),
-  version: z.string().min(1),
-  runs: z.array(pluginRunSchema).min(1),
-  execution: antigravityExecutionSchema,
-}).strict();
-export type AntigravityPluginReview = z.infer<typeof antigravityPluginReviewSchema>;
+const executionDigest = z.string().regex(/^[a-f0-9]{64}$/).optional();
 export const commodorePluginSetSchema = z.object({
   commodoreId: z.string().min(1).max(128),
   pluginId: pluginIdSchema,
   installed: z.boolean(),
   trusted: z.boolean().optional(),
+  executionDigest,
   /** 목표의 지휘관·구성원 세션에도 실을지. 없으면 토글을 바꾸지 않는다. */
   forObjectives: z.boolean().optional(),
 }).strict();
@@ -356,6 +346,7 @@ export const globalPluginSetSchema = z.object({
   pluginId: pluginIdSchema,
   installed: z.boolean(),
   trusted: z.boolean().optional(),
+  executionDigest,
   /** 목표의 지휘관·구성원 세션에도 실을지. 없으면 토글을 바꾸지 않는다. */
   forObjectives: z.boolean().optional(),
 }).strict();

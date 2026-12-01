@@ -3,7 +3,7 @@ import path from "node:path";
 import { RuntimeError, type RuntimeMcpBinding, type RuntimeMcpEndpoint, type RuntimeMcpLease, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { objectiveSessionPlugins } from "../shared/contracts/plugins.js";
 import { stageAntigravityHomeSkills, type StagedAntigravityHomeSkills } from "./antigravity-home-skills.js";
-import { prepareAntigravityPlugins, type AntigravityPluginStage, type AntigravityPluginStageOptions, type PluginMcpBindRequest, type PluginMcpCandidate } from "./antigravity-plugins.js";
+import { prepareAntigravityPlugins, type AntigravityPluginStage, type AntigravityPluginStageOptions } from "./antigravity-plugins.js";
 import type { CommodorePlugins } from "./plugins.js";
 
 interface ObjectiveScope {
@@ -20,18 +20,6 @@ interface Selection {
   readonly globalExcluded?: readonly string[];
   readonly ownExcluded?: readonly string[];
 }
-interface PluginMcpAuthority {
-  /** Existing, host-owned HTTP origin only. A raw remote URL or a vendor-spawned stdio command has no Fleet turn gate. */
-  readonly origin: string;
-  readonly reservedNames?: ReadonlySet<string>;
-  /** Validate role, selection and the exact declaration explicitly. The served relay must check acquireToolCallSignal on each call. */
-  readonly authorizeAndBind: (input: {
-    readonly scope: ObjectiveScope;
-    readonly candidate: PluginMcpCandidate;
-    readonly acquireToolCallSignal: () => AbortSignal | undefined;
-    readonly opening: AbortSignal;
-  }) => ReturnType<PluginMcpBindRequest["authorizeAndBind"]>;
-}
 export interface ObjectiveAntigravityExtensionsOptions {
   readonly scope: ObjectiveScope;
   readonly runtime: RuntimePort;
@@ -46,7 +34,6 @@ export interface ObjectiveAntigravityExtensionsOptions {
   readonly homeSkillsDirectory?: string;
   readonly fleetSkillNames?: readonly string[];
   readonly reservedPluginNames?: ReadonlySet<string>;
-  readonly pluginMcp?: PluginMcpAuthority;
   /** Deliver hooks only from the selected, exact Fleet-reviewed plugin snapshot. */
   readonly allowReviewedHooks?: boolean;
   /** No process is started by this module. The fallback transforms vetted static input only. */
@@ -119,26 +106,23 @@ const staticPluginConversion: AntigravityPluginStageOptions["convert"] = async (
   }
 };
 
-function relayOrigin(value: string): string {
-  const parsed = new URL(value);
-  if (parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || parsed.origin !== value) throw wrongScope();
-  return parsed.origin;
-}
-function loopbackEndpoint(endpoint: RuntimeMcpEndpoint, origin: string): boolean {
-  if (endpoint.transport !== "http") return false;
-  try {
-    const url = new URL(endpoint.url);
-    return url.origin === origin && !url.username && !url.password && !url.search && !url.hash && url.pathname.startsWith("/mcp/");
-  } catch { return false; }
-}
-function baseTokens(endpoints: readonly RuntimeMcpEndpoint[], origin: string): PluginMcpBindRequest["internalTokens"] {
-  return endpoints.map(endpoint => {
-    if (endpoint.transport !== "http" || !loopbackEndpoint(endpoint, origin)) throw unavailable();
-    const auth = Object.entries(endpoint.headers ?? {}).filter(([key]) => key.toLowerCase() === "authorization");
-    const token = auth.length === 1 && /^Bearer (\S+)$/i.exec(auth[0]![1])?.[1];
-    if (!token) throw unavailable();
-    return { serverName: endpoint.name, token };
-  });
+function explicitMcp(internal: readonly RuntimeMcpEndpoint[], external: readonly RuntimeMcpEndpoint[]): readonly RuntimeMcpEndpoint[] {
+  const used = new Set(internal.map(endpoint => endpoint.name.toLowerCase()));
+  const urls = new Set(internal.flatMap(endpoint => endpoint.transport === "http" ? [new URL(endpoint.url).href] : []));
+  const tokens = internal.flatMap(endpoint => endpoint.transport === "http" ? Object.entries(endpoint.headers ?? {})
+    .flatMap(([key, value]) => key.toLowerCase() === "authorization" ? [/^Bearer (\S+)$/i.exec(value)?.[1] ?? value] : []) : []);
+  const accepted: RuntimeMcpEndpoint[] = [];
+  for (const endpoint of external) {
+    const name = endpoint.name.toLowerCase();
+    if (collides(name, used) || (endpoint.transport === "http" && urls.has(new URL(endpoint.url).href))) continue;
+    const values = endpoint.transport === "http" ? [endpoint.url, ...Object.entries(endpoint.headers ?? {}).flat()]
+      : [endpoint.command, ...(endpoint.args ?? []), ...Object.entries(endpoint.env ?? {}).flat()];
+    // Fleet authority comes only from the base binder, never a plugin-owned URL, header, executable or env field.
+    if (tokens.some(token => token && values.some(value => value.includes(token)))) throw unavailable();
+    accepted.push(endpoint);
+    used.add(name);
+  }
+  return [...internal, ...accepted];
 }
 function collides(name: string, used: ReadonlySet<string>): boolean {
   return [...used].some(other => name === other || name.startsWith(`${other}_`) || other.startsWith(`${name}_`));
@@ -146,10 +130,9 @@ function collides(name: string, used: ReadonlySet<string>): boolean {
 
 /** Replace the Objective seed's port and MCP together. Neither is shared between Objectives. */
 export function composeObjectiveAntigravityRuntime(options: ObjectiveAntigravityExtensionsOptions): { readonly port: RuntimePort; readonly mcp: TurnScopedMcp } {
-  const { runtime, baseMcp, pluginMcp } = options;
+  const { runtime, baseMcp } = options;
   const scope = Object.freeze({ ...options.scope });
   if (runtime.id !== "antigravity" || (scope.role !== "commander" && scope.role !== "member") || !scope.objectiveId || !scope.commodoreId || !path.isAbsolute(scope.cwd)) throw wrongScope();
-  const origin = pluginMcp && relayOrigin(pluginMcp.origin);
   type Connection = ReturnType<typeof connectionFor>;
   let active: Connection | undefined;
   let poisoned = false;
@@ -182,29 +165,24 @@ export function composeObjectiveAntigravityRuntime(options: ObjectiveAntigravity
     let plugin: AntigravityPluginStage | undefined;
     let home: StagedAntigravityHomeSkills | undefined;
     let tools: RuntimeMcpLease | undefined;
-    let pluginTools: Awaited<ReturnType<AntigravityPluginStage["bindMcp"]>> | undefined;
     let session: RuntimeSession | undefined;
+    let selectedIds: readonly string[] = [];
     let bound = false;
     let credentialCleanup: Promise<void> | undefined;
     let cleanup: Promise<void> | undefined;
-    type ActiveTurn = { readonly signal: AbortController; readonly base: Turn; completion?: Promise<void> };
+    type ActiveTurn = { readonly base: Turn; completion?: Promise<void> };
     let turn: ActiveTurn | undefined;
 
     function finish(current: ActiveTurn | undefined, method: keyof Turn): Promise<void> {
       if (!current) return Promise.resolve();
       return current.completion ??= (async () => {
-        current.signal.abort();
-        try {
-          // The base binder settles synchronously. Only an installed relay might need to drain.
-          if (!pluginTools) current.base[method]();
-          else await clean(() => current.base[method](), () => pluginTools?.cancelPending());
-        } finally { if (turn === current) turn = undefined; }
+        try { current.base[method](); } finally { if (turn === current) turn = undefined; }
       })();
     }
     function releaseCredentials(): Promise<void> {
       return credentialCleanup ??= (async () => {
         try { await finish(turn, "cancel"); }
-        finally { await clean(() => tools?.release(), () => pluginTools?.release()); }
+        finally { await tools?.release(); }
       })();
     }
     function close(): Promise<void> {
@@ -228,48 +206,21 @@ export function composeObjectiveAntigravityRuntime(options: ObjectiveAntigravity
         opening.throwIfAborted();
         try {
           tools = await baseMcp.bind({ ...input, signal: opening });
-          if (pluginMcp && origin) {
-            const reserved = new Set([...(pluginMcp.reservedNames ?? []), ...tools.endpoints.map(endpoint => endpoint.name)].map(name => name.toLowerCase()));
-            const occupied = new Set(tools.endpoints.flatMap(endpoint => endpoint.transport === "http" ? [new URL(endpoint.url).href] : []));
-            pluginTools = await plugin.bindMcp({
-              signal: opening, reservedNames: reserved, internalTokens: baseTokens(tools.endpoints, origin), allowStdioRelay: true,
-              authorizeAndBind: async (candidate, signal) => {
-                const name = candidate.name.toLowerCase();
-                const selectedNow = () => {
-                  try {
-                    const selection = options.readSelection();
-                    return selection !== undefined && objectiveSessionPlugins(selection.global, selection.own, selection.globalExcluded, selection.ownExcluded).includes(candidate.pluginId);
-                  } catch { return false; }
-                };
-                if (collides(name, reserved) || !selectedNow() || (candidate.declaration.config.type !== "http" && !candidate.stageStdio)) return null;
-                const authority = await pluginMcp.authorizeAndBind({ scope, candidate, opening: signal,
-                  acquireToolCallSignal: () => !cleanup && !credentialCleanup && turn && !turn.signal.signal.aborted && selectedNow() ? turn.signal.signal : undefined });
-                if (!authority) return null;
-                const endpoint = authority.endpoint;
-                const release = async () => {
-                  try { await authority.release(); }
-                  catch { poisoned = true; throw unavailable(); }
-                };
-                if (endpoint.name !== candidate.name || endpoint.transport !== "http" || !loopbackEndpoint(endpoint, origin) || occupied.has(new URL(endpoint.url).href)) {
-                  await release();
-                  throw unavailable();
-                }
-                occupied.add(new URL(endpoint.url).href);
-                reserved.add(name);
-                return { endpoint, release, cancelPending: () => authority.cancelPending() };
-              },
-            });
-          }
+          const current = options.readSelection();
+          if (!current) throw wrongScope();
+          const now = objectiveSessionPlugins(current.global, current.own, current.globalExcluded, current.ownExcluded);
+          if (now.length !== selectedIds.length || now.some((id, index) => id !== selectedIds[index])) throw wrongScope();
+          const endpoints = explicitMcp(tools.endpoints, plugin.mcpEndpoints);
           opening.throwIfAborted();
           return {
-            endpoints: [...tools.endpoints, ...pluginTools?.endpoints ?? []],
+            endpoints,
             cancelPending: () => finish(turn, "settle"), release: releaseCredentials,
           };
         } catch { await releaseCredentials(); throw unavailable(); }
       },
       begin(): Turn {
         if (!session || !tools || cleanup || credentialCleanup || turn) throw unavailable();
-        const current = { signal: new AbortController(), base: baseMcp.beginTurn() };
+        const current = { base: baseMcp.beginTurn() };
         turn = current;
         const stop = (method: keyof Turn) => { void finish(current, method).catch(() => { void close().catch(() => undefined); }); };
         return { settle: () => stop("settle"), cancel: () => stop("cancel") };
@@ -279,12 +230,12 @@ export function composeObjectiveAntigravityRuntime(options: ObjectiveAntigravity
           stagingSignal.throwIfAborted();
           const selected = options.readSelection();
           if (!selected) throw wrongScope();
-          const ids = objectiveSessionPlugins(selected.global, selected.own, selected.globalExcluded, selected.ownExcluded);
+          selectedIds = objectiveSessionPlugins(selected.global, selected.own, selected.globalExcluded, selected.ownExcluded);
           const ownNames = options.fleetSkillNames ?? [];
           const stagingParent = await fs.realpath(options.stagingParent);
           if (!(await fs.lstat(options.stagingParent)).isDirectory()) throw wrongScope();
           plugin = await prepareAntigravityPlugins({
-            stagingParent, plugins: options.plugins.antigravityInputs(ids), signal: stagingSignal,
+            stagingParent, plugins: options.plugins.antigravityInputs(selectedIds), signal: stagingSignal,
             reservedSkillNames: new Set(ownNames), allowReviewedHooks: options.allowReviewedHooks,
             ...(options.reservedPluginNames ? { reservedPluginNames: options.reservedPluginNames } : {}),
             convert: options.convert ?? staticPluginConversion,

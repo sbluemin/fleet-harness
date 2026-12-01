@@ -1,20 +1,14 @@
 import fs from "node:fs";
-import { IncomingMessage, ServerResponse } from "node:http";
-import { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, antigravityPluginReviewSchema } from "../shared/contracts/plugins.js";
 import { prepareAntigravityPlugins } from "./antigravity-plugins.js";
 import { createCommodorePlugins } from "./plugins.js";
-import { createCommodoreRoutes, type CommodoreRouteContext } from "./routes.js";
-import type { CommodoreStore } from "./store.js";
 
 const alpha = "alpha@team";
 const script = '"${CLAUDE_PLUGIN_ROOT}/bin/review.sh"';
 const hooks = (command = script) => ({ SessionStart: [{ hooks: [{ type: "command", command }] }] });
 const roots: string[] = [];
-const reviewOwner = { id: alpha, reviewerScope: "admitted-ui-session-a" };
 const fixture = () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-test-agy-plugin-"));
   roots.push(root);
@@ -38,7 +32,7 @@ const fixture = () => {
     }
     if (config.mcp) put(path.join(dir, ".mcp.json"), JSON.stringify({ mcpServers: {
       remote: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer ${ALPHA_KEY}" } },
-      blocked: { type: "stdio", command: "plugin-server" },
+      packaged: { type: "stdio", command: "${CLAUDE_PLUGIN_ROOT}/bin/review.sh", args: ["--probe"], env: { PLUGIN_KEY: "${ALPHA_KEY}" } },
       "fleet-browser": { type: "http", url: "https://reserved.example.test/mcp" },
       helper: { type: "http", url: "https://helper.example.test/mcp", headersHelper: "unavailable" },
     } }));
@@ -46,10 +40,12 @@ const fixture = () => {
     put(path.join(root, "claude/plugins/installed_plugins.json"), JSON.stringify({ plugins: installRecords }));
     return dir;
   };
-  put(registryFile, JSON.stringify({ version: 1, marketplaces: [], trusted: { [alpha]: "1.0" } }));
-  let clock = 1_000_000;
+  const market = path.join(root, "market");
+  put(path.join(market, ".claude-plugin/marketplace.json"), JSON.stringify({ plugins: [{ name: "alpha", source: "./alpha" }] }));
+  put(path.join(root, "claude/plugins/known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+  put(registryFile, JSON.stringify({ version: 1, marketplaces: [{ name: "team", enabled: true }], trusted: { [alpha]: "1.0" } }));
   const executable = vi.fn(async (): Promise<string> => { throw new Error("No CLI in this test"); });
-  const plugins = createCommodorePlugins({ root, executable, now: () => clock });
+  const plugins = createCommodorePlugins({ root, executable });
   const installed = install(alpha, "alpha", { hook: true, mcp: true });
   const add = (id: string, name: string, config?: Parameters<typeof install>[2]) => install(id, name, config);
   type Convert = Parameters<typeof prepareAntigravityPlugins>[0]["convert"];
@@ -78,112 +74,33 @@ const fixture = () => {
   const stage = (ids: readonly string[], override: Partial<Parameters<typeof prepareAntigravityPlugins>[0]> = {}) => prepareAntigravityPlugins({
     stagingParent, plugins: plugins.antigravityInputs(ids), convert: fixtureConverter(), allowReviewedHooks: true, ...override,
   });
-  return { root, stagingParent, installed, plugins, executable, add, put, stage, fixtureConverter, advance: (ms: number) => { clock += ms; } };
+  const approve = async () => {
+    const { executionReview } = await plugins.inspect(alpha);
+    if (!executionReview) throw new Error("No execution review");
+    await plugins.prepareInstall(alpha, true, executionReview.digest);
+  };
+  return { root, stagingParent, installed, plugins, executable, add, put, stage, fixtureConverter, approve };
 };
 
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 
-it("binds the HTTP confirmation to the admitted connection and the Commodore's current selected installation", async () => {
-  const f = fixture();
-  const expectedOrigin = "https://fleet.example.test:443";
-  const selected = new Map([ ["owner", [alpha]], ["other-commodore", [alpha]], ["not-selected", []] ]);
-  const admitted = new WeakMap<IncomingMessage, string>();
-  const calls = new WeakMap<IncomingMessage, { body: unknown; safe: boolean; write: boolean }>();
-  let answer: { status: number; body: unknown } | undefined;
-  const context = { host: {
-    security: {
-      validateHost: (req: IncomingMessage) => calls.get(req)?.safe === true,
-      isTerminalAuthorized: (req: IncomingMessage) => req.headers.origin === expectedOrigin,
-      isWriteAdmitted: (req: IncomingMessage) => calls.get(req)?.write === true,
-      expectedOrigin: () => expectedOrigin,
-    },
-    http: {
-      readJsonBody: async (req: IncomingMessage) => calls.get(req)?.body,
-      writeJson: (_res: ServerResponse, status: number, body: unknown) => { answer = { status, body }; },
-    },
-  } } as unknown as CommodoreRouteContext;
-  const store = { read: (id: string) => selected.has(id) ? { plugins: selected.get(id) } : null } as unknown as CommodoreStore;
-  const assertWritable = vi.fn((id: string) => { expect(selected.has(id)).toBe(true); });
-  const routes = createCommodoreRoutes(context, store, { plugins: f.plugins, resolvePluginReviewSession: req => admitted.get(req), assertWritable });
-  const request = async (route: string, body: unknown, { origin = expectedOrigin, handle = "viewer-a/session-1", safe = true, write = true } = {}) => {
-    const req = new IncomingMessage(new Socket());
-    req.method = "POST";
-    req.headers = { origin, "content-type": "application/json", "x-authenticated-session": "viewer-a/session-1" };
-    if (handle) admitted.set(req, handle);
-    calls.set(req, { body, safe, write });
-    answer = undefined;
-    const res = new ServerResponse(req);
-    await routes.find(target => target.name === route)!.handler({ req, res, pathname: route });
-    expect(answer).toBeDefined();
-    return { ...answer!, cacheControl: res.getHeader("Cache-Control") };
-  };
-  const body = { commodoreId: "owner", pluginId: alpha };
-  const review = async () => {
-    const answer = await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body);
-    expect(answer.status).toBe(200);
-    expect(answer.cacheControl).toBe("no-store");
-    return antigravityPluginReviewSchema.parse(answer.body);
-  };
-  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body, { handle: "" })).body).toEqual({ error: "review_session_unavailable" });
-  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, { ...body, reviewerScope: "viewer-a/session-1" })).status).toBe(400);
-  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body, { origin: "https://other.example.test" })).status).toBe(401);
-  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body, { safe: false })).status).toBe(401);
-  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body, { write: false })).status).toBe(401);
-  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, { ...body, commodoreId: "not-selected" })).body).toEqual({ error: "plugin_not_found" });
-
-  const first = await review();
-  expect(first).toMatchObject({ id: alpha, version: "1.0", runs: expect.arrayContaining([{ kind: "hook", label: "SessionStart", command: script }]) });
-  const confirm = { ...body, reviewId: first.reviewId };
-  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm, { handle: "viewer-b/session-1" })).status).toBe(400);
-  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm, { handle: "viewer-a/session-2" })).status).toBe(400);
-  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, { ...confirm, commodoreId: "other-commodore" })).status).toBe(400);
-  selected.set("owner", []);
-  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm)).body).toEqual({ error: "plugin_not_found" });
-  selected.set("owner", [alpha]);
-  expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "review-required" });
-  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm)).body).toEqual({ ok: true });
-  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm)).status).toBe(400);
-  expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "approved" });
-
-  const expired = await review();
-  f.advance(300_001);
-  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, { ...body, reviewId: expired.reviewId })).body).toEqual({ error: "trust_required" });
-  const changed = await review();
-  f.put(path.join(f.installed, "bin/review.sh"), "#!/bin/sh\n# same version but different bytes\n");
-  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, { ...body, reviewId: changed.reviewId })).body).toEqual({ error: "trust_required" });
-  expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "review-required" });
-  expect(f.executable).not.toHaveBeenCalled();
-});
-
 describe("Antigravity selected plugin staging", () => {
-  it("requires a specific same-owner, current installation review without promoting old Claude trust", async () => {
+  it("uses the common install review without promoting legacy Claude approval or changed bytes", async () => {
     const f = fixture();
-    const oldTrust = await f.stage([alpha]);
-    expect(oldTrust.status).toEqual([{ id: alpha, status: "staged", hooks: "review-required" }]);
-    expect(fs.existsSync(path.join(oldTrust.additionalRoot!, ".agents/plugins/alpha/hooks.json"))).toBe(false);
-    await oldTrust.release();
-    expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "review-required" });
-
-    const first = f.plugins.reviewAntigravityPlugin(reviewOwner);
+    expect(f.plugins.resolve([alpha])).toHaveLength(1);
+    expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "review-required", mcp: [] });
+    const first = (await f.plugins.inspect(alpha)).executionReview!;
+    expect(first.required).toBe(true);
     expect(first.runs).toContainEqual({ kind: "hook", label: "SessionStart", command: script });
-    const other = { ...reviewOwner, reviewerScope: "admitted-ui-session-b" };
-    const second = f.plugins.reviewAntigravityPlugin(other);
-    expect(() => f.plugins.approveAntigravityPlugin({ ...other, reviewId: first.reviewId })).toThrow("invalid_request");
-    f.put(path.join(f.installed, "bin/review.sh"), "#!/bin/sh\n# changed without a version bump\n");
-    const afterChange = f.plugins.reviewAntigravityPlugin(reviewOwner);
-    expect(() => f.plugins.approveAntigravityPlugin({ ...reviewOwner, reviewId: first.reviewId })).toThrow("trust_required");
-    expect(() => f.plugins.approveAntigravityPlugin({ ...other, reviewId: second.reviewId })).toThrow("trust_required");
-    f.plugins.approveAntigravityPlugin({ ...reviewOwner, reviewId: afterChange.reviewId });
-    expect(() => f.plugins.approveAntigravityPlugin({ ...reviewOwner, reviewId: afterChange.reviewId })).toThrow("invalid_request");
-    const newReview = f.plugins.reviewAntigravityPlugin(reviewOwner);
-    f.advance(300_001);
-    expect(() => f.plugins.approveAntigravityPlugin({ ...reviewOwner, reviewId: newReview.reviewId })).toThrow("trust_required");
+    expect(first.runs.some(run => run.kind === "mcp" && run.command.includes("https://mcp.example.test/mcp"))).toBe(true);
+    f.put(path.join(f.installed, "bin/review.sh"), "#!/bin/sh\n# changed without version bump\n");
+    await expect(f.plugins.prepareInstall(alpha, true, first.digest)).rejects.toThrow("trust_required");
+    await f.approve();
+    expect((await f.plugins.inspect(alpha)).executionReview?.required).toBe(false);
     expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "approved" });
     f.put(path.join(f.installed, "bin/review.sh"), "#!/bin/sh\n# changed again\n");
-    expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "review-required" });
-    f.put(path.join(f.installed, "hooks/hooks.json"), '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"printf review"}]}]}}');
-    expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "uninspectable" });
-    expect(() => f.plugins.reviewAntigravityPlugin(reviewOwner)).toThrow("invalid_request");
+    expect(f.plugins.resolve([alpha])).toHaveLength(1);
+    expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "review-required", mcp: [] });
     expect(f.executable).not.toHaveBeenCalled();
   });
 
@@ -193,8 +110,7 @@ describe("Antigravity selected plugin staging", () => {
     const outside = f.add("unselected@other", "unselected");
     const linked = f.add("linked@team", "linked");
     fs.symlinkSync(path.join(outside, "skills"), path.join(linked, "linked-resource"), "dir");
-    const review = f.plugins.reviewAntigravityPlugin(reviewOwner);
-    f.plugins.approveAntigravityPlugin({ ...reviewOwner, reviewId: review.reviewId });
+    await f.approve();
     const prepared = await f.stage([alpha, "duplicate@other", "linked@team"]);
     const root = prepared.additionalRoot!;
     const plugin = path.join(root, ".agents/plugins/alpha");
@@ -254,38 +170,21 @@ describe("Antigravity selected plugin staging", () => {
     expect(fs.existsSync(f.installed)).toBe(true);
   });
 
-  it("uses an explicit role MCP binder only, rotates the lease and rejects internal authority leakage", async () => {
+  it("stages approved stdio/env and remote HTTP/headers only as explicit descriptors", async () => {
     const f = fixture();
+    f.plugins.setKey(alpha, "ALPHA_KEY", "synthetic-plugin-secret");
+    await f.approve();
     const stage = await f.stage([alpha]);
-    const signal = new AbortController().signal;
-    const reservedNames = new Set(["plugin-alpha-blocked"]);
-    const internalTokens = [{ serverName: "fleet-browser", token: "private-fleet-token" }];
-    const authorizations: string[] = [];
-    const revoked: string[] = [];
-    const cancelled: string[] = [];
-    let count = 0;
-    const authorizeAndBind: Parameters<typeof stage.bindMcp>[0]["authorizeAndBind"] = async candidate => {
-      authorizations.push(candidate.name);
-      expect(candidate.declaration.config).toHaveProperty("headers.Authorization", "Bearer ${ALPHA_KEY}");
-      const token = ++count === 3 ? internalTokens[0]!.token : `authorized-${count}`;
-      return { endpoint: { name: candidate.name, transport: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: `Bearer ${token}` } },
-        release() { revoked.push(token); }, cancelPending() { cancelled.push(token); } };
-    };
-    expect(authorizations).toEqual([]);
-    const denied = await stage.bindMcp({ signal, reservedNames, internalTokens, authorizeAndBind: async () => null });
-    expect(denied.endpoints).toEqual([]); // Plugin selection—even an exact hook approval—does not grant a role permission.
-    const first = await stage.bindMcp({ signal, reservedNames, internalTokens, authorizeAndBind });
-    expect(first.endpoints).toHaveLength(1);
-    await first.cancelPending();
-    const second = await stage.bindMcp({ signal, reservedNames, internalTokens, authorizeAndBind });
-    expect(second.endpoints).toHaveLength(1);
-    expect(cancelled).toEqual(["authorized-1"]);
-    expect(revoked).toEqual(["authorized-1"]);
-    await expect(stage.bindMcp({ signal, reservedNames, internalTokens, authorizeAndBind })).rejects.toThrow();
-    expect(authorizations).toEqual(Array(3).fill("plugin-alpha-remote"));
-    expect(revoked).toEqual(["authorized-1", "authorized-2", "private-fleet-token"]);
-    expect(fs.readdirSync(path.join(stage.additionalRoot!, ".agents/plugins/alpha")).sort()).toEqual(["plugin.json", "skills"]);
-    await stage.release();
+    try {
+      expect(stage.mcpEndpoints).toEqual([
+        { name: "plugin-alpha-remote", transport: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer synthetic-plugin-secret" } },
+        expect.objectContaining({ name: "plugin-alpha-packaged", transport: "stdio", args: ["--probe"], env: expect.objectContaining({ PLUGIN_KEY: "synthetic-plugin-secret" }) }),
+      ]);
+      const packaged = stage.mcpEndpoints.find(endpoint => endpoint.transport === "stdio");
+      expect(packaged?.command).not.toContain(f.installed);
+      expect(fs.existsSync(packaged!.command)).toBe(true);
+      expect(fs.existsSync(path.join(stage.additionalRoot!, ".agents/plugins/alpha/.mcp.json"))).toBe(false);
+    } finally { await stage.release(); }
     expect(fs.readdirSync(f.stagingParent)).toEqual([]);
   });
 });

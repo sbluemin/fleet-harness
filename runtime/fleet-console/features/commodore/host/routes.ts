@@ -28,8 +28,6 @@ import { normalizeCommodoreAlias } from "../shared/alias.js";
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
 import { commodorePluginSetSchema, effectiveCommodorePlugins, effectivePluginsQuerySchema, globalPluginSetSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginKeySetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, MAX_COMMODORE_PLUGINS, pluginIconQuerySchema, pluginInspectSchema, pluginUpdateSchema } from "../shared/contracts/plugins.js";
 import {
-  ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, ANTIGRAVITY_PLUGIN_REVIEW_ROUTE,
-  antigravityPluginApprovalRequestSchema, antigravityPluginReviewRequestSchema, antigravityPluginReviewSchema,
   type EffectiveCommodorePluginsView, type GlobalPluginsView,
 } from "../shared/contracts/plugins.js";
 import { decisionAnswersSchema } from "../shared/contracts/questions.js";
@@ -61,7 +59,6 @@ export interface CommodoreRouteHooks {
   /** 마켓플레이스 등록부와 카탈로그. 없으면 플러그인 라우트는 commodore_unavailable 로 거절한다. */
   readonly plugins?: import("./plugins.js").CommodorePlugins;
   /** 이미 인증된 full 접속 세션의 호스트 내부 핸들. 식별할 수 없으면 ACP 훅 재확인은 닫힌다. */
-  readonly resolvePluginReviewSession?: (req: http.IncomingMessage) => string | undefined;
   /** 플러그인 MCP 인증. 없으면 인증 라우트는 commodore_unavailable 로 거절한다. */
   readonly pluginAuth?: import("./plugin-auth.js").CommodorePluginAuth;
   /** 키·토큰이 바뀐 플러그인 — 그 플러그인을 고른 사령관의 다음 턴이 새 세션으로 이어진다. */
@@ -152,6 +149,13 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     const body = await ctx.host.http.readJsonBody<unknown>(req);
     const parsed = schema.safeParse(body ?? {});
     if (!parsed.success) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
+    if (typeof (parsed.data as { executionDigest?: string }).executionDigest === "string") {
+      const security = ctx.host.security;
+      const origin = security.expectedOrigin(req);
+      if (!security.validateHost(req) || !security.isWriteAdmitted(req) || !origin || req.headers.origin !== origin) {
+        ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true;
+      }
+    }
     try {
       const { commodoreId, language } = parsed.data as { readonly commodoreId?: string; readonly language?: "en" | "ko" };
       if (commodoreId) hooks.assertWritable?.(commodoreId);
@@ -198,31 +202,6 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
   /** 그 사령관의 실제 로드 id — 전역 먼저, 대체된 사령관 항목은 뺀다. 모든 적재 지점이 같은 계산을 쓴다. */
   const effectiveIds = (commodoreId: string): readonly string[] =>
     effectiveCommodorePlugins(plugins().listGlobal(), read(commodoreId).plugins ?? []).effective;
-  const antigravityPluginReview = <S extends z.ZodType<{ commodoreId: string; pluginId: string }>>(
-    schema: S, run: (body: z.output<S>, reviewerScope: string) => unknown,
-  ): RouteHandler => async ({ req, res }) => {
-    const { http, security } = ctx.host;
-    if (req.method !== "POST") { http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-    const origin = security.expectedOrigin(req);
-    if (!security.validateHost(req) || !security.isTerminalAuthorized(req) || !security.isWriteAdmitted(req) || !origin || req.headers.origin !== origin) {
-      http.writeJson(res, 401, { error: "unauthorized" }); return true;
-    }
-    res.setHeader("Cache-Control", "no-store");
-    if (!/^application\/json\s*(?:;|$)/i.test(req.headers["content-type"] ?? "")) { http.writeJson(res, 415, { error: "json_required" }); return true; }
-    const parsed = schema.safeParse(await http.readJsonBody<unknown>(req));
-    if (!parsed.success) { http.writeJson(res, 400, { error: "invalid_request" }); return true; }
-    try {
-      // Origin만 맞는 일반 로컬 요청이나 클라이언트가 주장한 신원으로 승인하지 않는다. 본문을 읽은 뒤 살아 있는 세션을 확인한다.
-      const session = hooks.resolvePluginReviewSession?.(req);
-      if (!session || !hooks.assertWritable) { http.writeJson(res, 403, { error: "review_session_unavailable" }); return true; }
-      const { commodoreId, pluginId } = parsed.data;
-      hooks.assertWritable(commodoreId);
-      if (!effectiveIds(commodoreId).includes(pluginId)) throw new CommodoreStoreError("plugin_not_found");
-      const value = run(parsed.data, JSON.stringify([origin, session, commodoreId]));
-      http.writeJson(res, 200, value);
-    } catch (error) { fail(res, error); }
-    return true;
-  };
   /** 플러그인 MCP 인증·키 범위 — 사령관 id 가 있으면 그 사령관의 실제 로드 목록, 없으면 전역 설치 목록이다. */
   const authScope = (commodoreId: string | undefined): { readonly key: string; readonly ids: readonly string[] } =>
     commodoreId ? { key: `c:${commodoreId}`, ids: effectiveIds(commodoreId) } : { key: "global", ids: plugins().listGlobal() };
@@ -337,13 +316,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/marketplaces/remove", method: "POST", summary: "Remove a custom marketplace; presets can only be turned off.", handler: json(marketplaceNameRefSchema, ({ name }) => plugins().remove(name)) },
     { name: "commodore/plugins/inspect", method: "POST", summary: "Fetch a plugin into Console's plugin home and report its components and the commands it would run.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().inspect(pluginId) })) },
     { name: "commodore/plugins/detail", method: "POST", summary: "Read a plugin's component names, run commands and README from inside its folder without executing plugin code.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().detail(pluginId) })) },
-    { name: ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, method: "POST", summary: "Issue a connection-bound review of the exact hooks and explicitly requested MCP declarations for a selected installed plugin.", handler: antigravityPluginReview(antigravityPluginReviewRequestSchema, ({ pluginId, execution }, reviewerScope) =>
-      antigravityPluginReviewSchema.parse(plugins().reviewAntigravityPlugin({ id: pluginId, reviewerScope, execution }))) },
-    { name: ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, method: "POST", summary: "Confirm the exact Antigravity plugin execution scope on the same admitted session.", handler: antigravityPluginReview(antigravityPluginApprovalRequestSchema, ({ pluginId, reviewId, execution }, reviewerScope) => {
-      plugins().approveAntigravityPlugin({ id: pluginId, reviewId, reviewerScope, execution });
-      return { ok: true };
-    }) },
-    { name: "commodore/plugins/set", method: "POST", summary: "Install or remove a plugin for one Commodore, or set whether its objectives' sessions load it. A reach-only change does not replace the Commodore session.", handler: json(commodorePluginSetSchema, async ({ commodoreId, pluginId, installed, trusted, forObjectives }) => {
+    { name: "commodore/plugins/set", method: "POST", summary: "Install or remove a plugin for one Commodore, or set whether its objectives' sessions load it. A reach-only change does not replace the Commodore session.", handler: json(commodorePluginSetSchema, async ({ commodoreId, pluginId, installed, trusted, executionDigest, forObjectives }) => {
       const selected = () => read(commodoreId).plugins ?? [];
       // 설치 여부가 그대로인 토글은 받지도, plugins 목록을 다시 쓰지도 않는다.
       if (forObjectives !== undefined && installed === selected().includes(pluginId)) {
@@ -353,7 +326,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       if (installed) {
         const before = selected();
         if (!before.includes(pluginId) && before.length >= MAX_COMMODORE_PLUGINS) throw new CommodoreStoreError("limit");
-        await plugins().prepareInstall(pluginId, trusted === true);
+        await plugins().prepareInstall(pluginId, trusted === true, executionDigest);
         // 받는 동안 같은 사령관의 다른 설치·제거가 끝났을 수 있다 — 저장 직전의 목록에 더한다.
         const latest = selected();
         if (!latest.includes(pluginId) && latest.length >= MAX_COMMODORE_PLUGINS) throw new CommodoreStoreError("limit");
@@ -365,7 +338,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       return view(commodoreId, read(commodoreId));
     }) },
     { name: "commodore/plugins/global/list", method: "POST", summary: "Read the global plugin installs with the Commodores that installed each id directly.", handler: json(z.object({}).strict(), () => globalView(), false) },
-    { name: "commodore/plugins/global/set", method: "POST", summary: "Install or remove a global plugin, or set whether objective sessions load it. A reach-only change does not replace Commodore sessions.", handler: json(globalPluginSetSchema, async ({ pluginId, installed, trusted, forObjectives }) => {
+    { name: "commodore/plugins/global/set", method: "POST", summary: "Install or remove a global plugin, or set whether objective sessions load it. A reach-only change does not replace Commodore sessions.", handler: json(globalPluginSetSchema, async ({ pluginId, installed, trusted, executionDigest, forObjectives }) => {
       const installedNow = plugins().listGlobal().includes(pluginId);
       if (forObjectives !== undefined && installed === installedNow) {
         if (!installed) throw new CommodoreStoreError("plugin_not_found");
@@ -376,7 +349,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       if (installed) {
         const before = plugins().listGlobal();
         if (!before.includes(pluginId) && before.length >= MAX_COMMODORE_PLUGINS) throw new CommodoreStoreError("limit");
-        await plugins().prepareInstall(pluginId, trusted === true);
+        await plugins().prepareInstall(pluginId, trusted === true, executionDigest);
         // 받는 동안 다른 전역 설치·제거가 끝났을 수 있다 — 저장 직전의 목록에 더한다.
         const latest = plugins().listGlobal();
         if (!latest.includes(pluginId) && latest.length >= MAX_COMMODORE_PLUGINS) throw new CommodoreStoreError("limit");

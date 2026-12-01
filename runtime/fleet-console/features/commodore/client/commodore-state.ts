@@ -575,10 +575,10 @@ export async function renameCommodore(commodoreId: string, alias: string): Promi
  * 사령관 플러그인 설치·제거 — 응답 상태로 화면을 곧바로 고친다. 이 라우트의 스키마는 strict 라 언어를 싣지 않는다.
  * 실행 명령이 있는 플러그인을 처음 설치할 때는 사람이 확인한 뒤에만 `trusted` 를 싣는다.
  */
-export async function setCommodorePlugin(commodoreId: string, pluginId: string, installed: boolean, trusted = false): Promise<void> {
+export async function setCommodorePlugin(commodoreId: string, pluginId: string, installed: boolean, trusted = false, executionDigest?: string): Promise<void> {
   const client = api();
   if (!client || !commodoreId) throw new Error("not_installed");
-  const view = await post<CommodoreStateView>(client, "/commodore/plugins/set", { commodoreId, pluginId, installed, ...(trusted ? { trusted: true } : {}) });
+  const view = await post<CommodoreStateView>(client, "/commodore/plugins/set", { commodoreId, pluginId, installed, ...(trusted ? { trusted: true } : {}), ...(executionDigest ? { executionDigest } : {}) });
   if (view && typeof view === "object" && "state" in view) setTheater(commodoreId, { view });
 }
 /** 이 사령관의 설치를 목표 세션에도 실을지. 설치 목록은 서버가 그대로 둔다. */
