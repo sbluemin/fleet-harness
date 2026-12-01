@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -83,6 +84,38 @@ describe("Console-owned plugin Agent", () => {
     expect(events).toEqual([{ kind: "cancelled" }]);
     await session.send("two"); expect(events.at(-1)).toMatchObject({ kind: "result", isError: false });
     await host.dispose();
+  });
+
+  it("launches a resident agy with an owned native tool profile and removes it on close", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-resident-agy-")); roots.push(root);
+    const geminiDir = path.join(root, "agy");
+    const agentDir = path.join(geminiDir, "config", "agents");
+    let profilePath: string | undefined;
+    const host = createConsoleResidentAgentHost({
+      baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => { throw new Error("wrong backend"); },
+      runtimes: { antigravity: { geminiDir, executableOverride: () => process.execPath, spawnProcess: ({ args }) => {
+        const name = args[args.indexOf("--agent") + 1];
+        expect(name).toMatch(/^fleet-resident-/);
+        expect(args).toContain("--process-per-session");
+        profilePath = path.join(agentDir, `${name}.md`);
+        return spawn(process.execPath, ["-e", `
+          const fs = require("node:fs");
+          const path = process.argv[1];
+          if (!fs.readFileSync(path, "utf8").includes('tools: ["read_file","run_command"]')) process.exit(2);
+          require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+            const { id, method } = JSON.parse(line);
+            const result = method === "initialize" ? { protocolVersion: 1, agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
+              : { sessionId: "fixture", configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "medium" }] };
+            process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+          });`, profilePath], { stdio: ["pipe", "pipe", "pipe"] });
+      } } },
+    });
+    try {
+      const session = await host.createSession({ ...options, model: "antigravity--gemini-4-neon", effort: "medium", cwd: root, tools: { builtins: ["Read", "Bash"] } });
+      expect(await fs.readdir(agentDir)).toEqual([path.basename(profilePath!)]);
+      await session.dispose();
+      expect(await fs.readdir(agentDir)).toEqual([]);
+    } finally { await host.dispose(); }
   });
 
   it("owns a nonpersistent resident conversation: steers, resumes only a live instance and removes scratch without deleting cwd", async () => {

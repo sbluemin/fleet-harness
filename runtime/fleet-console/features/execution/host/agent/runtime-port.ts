@@ -1,4 +1,5 @@
-import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { z } from "zod";
@@ -102,12 +103,14 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
   readonly inputs: ClaudeSessionInputs;
   readonly label: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly mainAgent?: string;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
   const native = runtimeNativeModel(request.model, request.effort);
   if (!native) throw new RuntimeError("invalid-request", "Not an Antigravity model");
   await mkdir(host.geminiDir, { recursive: true, mode: 0o700 });
-  const port = createAntigravityRuntime({ executable, spawnProcess: host.spawnProcess, geminiDir: host.geminiDir, env: request.env });
+  const port = createAntigravityRuntime({ executable, spawnProcess: host.spawnProcess, geminiDir: host.geminiDir,
+    env: request.env, ...(request.mainAgent ? { mainAgent: request.mainAgent } : {}) });
   const lifetime = new AbortController();
   const built = await buildAntigravityRuntimeInputs(request.inputs, {
     agy: { bin: executable.command, prefixArgs: executable.prefixArgs },
@@ -272,27 +275,39 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
     const { inputs } = request;
     const env = { ...stripConsoleInternalEnv(process.env) };
     delete env.FLEET_CONSOLE_SESSION_ID;
-    return await openAntigravity(agy, executable, {
-      model: request.model,
-      ...(request.effort ? { effort: request.effort } : {}),
-      origin: () => ({ mode: "new" }),
-      cwd: request.cwd,
-      ...(request.sessionName === undefined ? {} : { title: request.sessionName }),
-      // 이 세션의 지시 전부를 그대로 덧붙인다 — 대체할 수 없는 런타임에도 같은 본문이 간다.
-      instructions: { mode: "replace", text: request.instructions },
-      inputs: {
-        embeddedToolGroups: [
-          ...(inputs.embeddedToolGroups ?? []),
-          ...(inputs.embeddedServers ?? []).flatMap((server) => server.tools?.length ? [{ name: server.name, tools: server.tools }] : []),
-        ],
-        ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
-        ...(inputs.env ? { env: inputs.env } : {}),
-        ...(inputs.plugins?.length ? { plugins: inputs.plugins } : {}),
-        ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
-      },
-      label: `agent:${path.basename(request.scratch)}`,
-      env,
-    });
+    const profile = request.resident ? await prepareAgyResidentProfile(agy.geminiDir, request.builtins) : undefined;
+    try {
+      const session = await openAntigravity(agy, executable, {
+        ...(profile ? { mainAgent: profile.name } : {}),
+        model: request.model,
+        ...(request.effort ? { effort: request.effort } : {}),
+        origin: () => ({ mode: "new" }),
+        cwd: request.cwd,
+        ...(request.sessionName === undefined ? {} : { title: request.sessionName }),
+        // 이 세션의 지시 전부를 그대로 덧붙인다 — 대체할 수 없는 런타임에도 같은 본문이 간다.
+        instructions: { mode: "replace", text: request.instructions },
+        inputs: {
+          embeddedToolGroups: [
+            ...(inputs.embeddedToolGroups ?? []),
+            ...(inputs.embeddedServers ?? []).flatMap((server) => server.tools?.length ? [{ name: server.name, tools: server.tools }] : []),
+          ],
+          ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
+          ...(inputs.env ? { env: inputs.env } : {}),
+          ...(inputs.plugins?.length ? { plugins: inputs.plugins } : {}),
+          ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
+        },
+        label: `agent:${path.basename(request.scratch)}`,
+        env,
+      });
+      if (!profile) return session;
+      return delegate(session, { async close() {
+        try { await session.close(); }
+        finally { await profile.remove(); }
+      } });
+    } catch (error) {
+      await profile?.remove();
+      throw error;
+    }
   }
   const port = claudeAgentPort(baseUrl, deps, request);
   return claudeOnly(await port.open({
@@ -307,10 +322,9 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
 }
 
 /**
- * 이 세션이 묻지 않고 쓰는 도구 — 내장 도구, 지목한 외부 서버의 도구 전부, 실은 도구 묶음과 내장 서버의 도구. 그 밖은 거절한다(Claude
- * `dontAsk`). 런타임이 도구를 쓰기 전에 물어 오면 호출자가 이 판단을 그대로 쓴다.
+ * Claude의 `dontAsk` 허용 목록 — 내장 도구, 지목한 외부 서버의 도구 전부, 실은 도구 묶음과 내장 서버의 도구.
  */
-export function agentAllowedTools(request: Pick<AgentRuntimeRequest, "builtins" | "inputs">): readonly string[] {
+function agentAllowedTools(request: Pick<AgentRuntimeRequest, "builtins" | "inputs">): readonly string[] {
   const { inputs } = request;
   // 외부 서버는 이름 접두로 도구 전부를 허용한다 — 도구 목록은 서버가 정한다.
   // 도구 이름의 서버 몫은 자식이 정규화한 이름이다(`plugin:a:b` → `plugin_a_b`).
@@ -322,9 +336,21 @@ export function agentAllowedTools(request: Pick<AgentRuntimeRequest, "builtins" 
   ];
 }
 
-/** `agentAllowedTools`의 판정 — 서버 이름까지만 적힌 항목은 그 서버의 도구 전부다. */
-export function agentToolPermitted(allowed: readonly string[], name: string): boolean {
-  return allowed.some((entry) => name === entry || name.startsWith(`${entry}__`));
+/** 상주 사령관은 agy가 구성할 때 내장 도구를 좁힌다. Fleet MCP는 세션이 지목한 서버만 넘긴다. */
+async function prepareAgyResidentProfile(geminiDir: string, builtins: readonly string[]): Promise<{ name: string; remove(): Promise<void> }> {
+  const equivalents: Readonly<Record<string, string>> = {
+    Bash: "run_command", Read: "read_file", Glob: "find_by_name", Grep: "grep_search",
+    WebSearch: "search_web", WebFetch: "read_url_content",
+  };
+  const tools = [...new Set(builtins.flatMap((builtin) => Object.hasOwn(equivalents, builtin) ? [equivalents[builtin]!] : []))];
+  const name = `fleet-resident-${randomUUID()}`;
+  const dir = path.join(geminiDir, "config", "agents");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `${name}.md`);
+  const contents = ["---", `name: ${name}`, "description: Fleet resident agent tool profile.", "mainAgent: true",
+    "subagent: false", "inheritMcp: true", `tools: ${JSON.stringify(tools)}`, "---", ""].join("\n");
+  await writeFile(file, contents, { flag: "wx", mode: 0o600 });
+  return { name, remove: () => rm(file, { force: true }) };
 }
 
 function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: AgentRuntimeRequest): RuntimePort {

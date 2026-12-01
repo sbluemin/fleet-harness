@@ -2,7 +2,7 @@ import {
   RuntimeError,
   type RuntimeCapabilities, type RuntimeCommand, type RuntimeContextUsage, type RuntimeEvent, type RuntimeFailure,
   type RuntimeInput, type RuntimeInputBlock, type RuntimeMcpEndpoint, type RuntimeModelSelection, type RuntimeOpenRequest,
-  type RuntimePermissionDecision, type RuntimeSession, type RuntimeSessionId, type RuntimeTool, type RuntimeToolCall,
+  type RuntimeSession, type RuntimeSessionId, type RuntimeTool, type RuntimeToolCall,
   type RuntimeTurn, type RuntimeTurnResult,
 } from "../canonical/index.js";
 import type { AgyProcess } from "./process.js";
@@ -33,7 +33,6 @@ interface Turn {
   readonly startedAt: number;
   readonly segments: Segment[];
   readonly calls: Map<string, { readonly call: RuntimeToolCall; ended: boolean }>;
-  readonly permissions: Map<string, { readonly rpcId: RpcId; readonly allow?: string; readonly deny?: string }>;
   answer: string;
   interrupting?: Promise<void>;
   ended: boolean;
@@ -64,7 +63,6 @@ export class AgySession implements RuntimeSession {
   private turn?: Turn;
   private compacting?: Promise<unknown>;
   private configuring = false;
-  private nextPermission = 0;
   private readonly inputIds = new Set<string>();
   private readonly mcpServers: readonly string[];
 
@@ -220,7 +218,7 @@ export class AgySession implements RuntimeSession {
     this.reserve(turn.id);
     let resolveDone!: () => void;
     const state: Turn = {
-      id: turn.id, startedAt: Date.now(), segments: [], calls: new Map(), permissions: new Map(), answer: "",
+      id: turn.id, startedAt: Date.now(), segments: [], calls: new Map(), answer: "",
       ended: false, done: new Promise<void>((resolve) => { resolveDone = resolve; }), resolveDone: () => resolveDone(),
     };
     this.turn = state;
@@ -276,7 +274,6 @@ export class AgySession implements RuntimeSession {
     const turn = this.turn;
     if (!turn || turn.ended) return Promise.resolve();
     return turn.interrupting ??= (async () => {
-      this.cancelPermissions(turn);
       this.wire.notify("session/cancel", { sessionId: this.coordinate });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = await Promise.race([
@@ -289,14 +286,8 @@ export class AgySession implements RuntimeSession {
     })();
   }
 
-  async respondToPermission(requestId: string, decision: RuntimePermissionDecision): Promise<void> {
-    const turn = this.turn;
-    const pending = turn?.permissions.get(requestId);
-    if (!turn || !pending || turn.ended) throw invalid("That permission request is no longer pending.");
-    turn.permissions.delete(requestId);
-    const option = decision.decision === "allow-once" ? pending.allow : pending.deny;
-    this.wire.reply(pending.rpcId, { outcome: option ? { outcome: "selected", optionId: option } : { outcome: "cancelled" } });
-    this.emit({ kind: "permission-ended", turnId: turn.id, requestId, outcome: "answered" });
+  async respondToPermission(): Promise<void> {
+    throw unsupported("Antigravity handles tool permissions itself.");
   }
 
   private started(turn: Turn, segment: Segment): void {
@@ -314,7 +305,6 @@ export class AgySession implements RuntimeSession {
   private settle(turn: Turn, result: RuntimeTurnResult): void {
     if (turn.ended) return;
     turn.ended = true;
-    this.cancelPermissions(turn);
     for (const segment of turn.segments) {
       if (!segment.started) this.emit({ kind: "input-cancelled", turnId: turn.id, inputId: segment.inputId });
     }
@@ -322,14 +312,6 @@ export class AgySession implements RuntimeSession {
     turn.clearAbort?.();
     if (this.turn === turn) this.turn = undefined;
     turn.resolveDone();
-  }
-
-  private cancelPermissions(turn: Turn): void {
-    for (const [requestId, pending] of turn.permissions) {
-      this.wire.reply(pending.rpcId, { outcome: { outcome: "cancelled" } });
-      this.emit({ kind: "permission-ended", turnId: turn.id, requestId, outcome: "cancelled" });
-    }
-    turn.permissions.clear();
   }
 
   // ── model, commands, context ────────────────────────────────────────────
@@ -430,7 +412,6 @@ export class AgySession implements RuntimeSession {
   // ── inbound ─────────────────────────────────────────────────────────────
 
   private onMessage(method: string, params: Fields, id?: RpcId): void {
-    if (method === "session/request_permission" && id !== undefined) { this.onPermission(params, id); return; }
     if (id !== undefined) { this.wire.unsupported(id); return; }
     if (method !== "session/update") return;
     const update = object(params.update);
@@ -442,25 +423,6 @@ export class AgySession implements RuntimeSession {
       return;
     }
     if (params.sessionId === this.coordinate && !this.closing) this.onUpdate(update, false);
-  }
-
-  private onPermission(params: Fields, rpcId: RpcId): void {
-    const turn = this.turn;
-    const row = object(params.toolCall);
-    const callId = text(row.toolCallId);
-    if (!turn || turn.ended || turn.interrupting || this.closing || params.sessionId !== this.coordinate || !callId) {
-      this.wire.reply(rpcId, { outcome: { outcome: "cancelled" } });
-      return;
-    }
-    const options = array(params.options).map(object);
-    const pick = (kind: string): string | undefined => text(options.find((option) => option.kind === kind)?.optionId);
-    this.evidence(turn);
-    const call = this.toolStart(turn, callId, row);
-    const requestId = String(++this.nextPermission);
-    turn.permissions.set(requestId, { rpcId, ...optional("allow", pick("allow_once")), ...optional("deny", pick("reject_once")) });
-    this.emit({ kind: "permission-requested", turnId: turn.id, request: {
-      id: requestId, call, ...optional("input", row.rawInput), ...optional("title", text(row.title)), ...optional("kind", text(row.kind)),
-    } });
   }
 
   private onUpdate(row: Fields, duringOpen: boolean): void {

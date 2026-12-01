@@ -7,7 +7,7 @@ import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin } from "@
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
-import { agentAllowedTools, agentToolPermitted, mcpToolPrefix, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
+import { mcpToolPrefix, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { CLAUDE_AUTO_COMPACT_RESERVE };
 
@@ -133,16 +133,9 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     const primaryTurns = new Set<string>();
     const turnWaiters = new Map<string, (result: RuntimeTurnResult) => void>();
     const toolNames = new Map<string, string>();
-    /** 묻지 않고 쓰는 도구 — 런타임이 도구를 쓰기 전에 물어 오면 같은 목록으로 답한다(Claude `dontAsk`와 같은 판단). */
-    let allowedTools: readonly string[] = [];
     const read = async (session: RuntimeSession): Promise<void> => {
       for await (const event of session.events) {
         switch (event.kind) {
-          case "permission-requested": {
-            const permitted = !closed && agentToolPermitted(allowedTools, runtimeToolName(event.request.call.tool));
-            void session.respondToPermission(event.request.id, permitted ? { decision: "allow-once" } : { decision: "deny", reason: "This tool is not available in this session." }).catch(() => undefined);
-            break;
-          }
           case "text": case "thinking":
             emit({ kind: event.kind, text: event.text });
             break;
@@ -335,7 +328,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
         },
       };
-      allowedTools = agentAllowedTools(request);
       const opened = await openAgentRuntime(baseUrl, deps, request);
       // 여는 사이 접혔으면 방금 연 자식을 여기서 거둔다 — 접는 쪽은 아직 이 세션을 몰랐다.
       if (disposed || closed) { await opened.close().catch(() => undefined); throw new Error("agent_host_disposed"); }

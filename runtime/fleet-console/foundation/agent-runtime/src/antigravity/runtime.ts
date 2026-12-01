@@ -15,6 +15,8 @@ export interface AntigravityRuntimeOptions {
    * signed-in account lives in the OS keychain under the user's HOME.
    */
   readonly geminiDir?: string;
+  /** Name of a main agent provisioned by the host. ACP workers preserve session-supplied HTTP MCP with this profile. */
+  readonly mainAgent?: string;
   /** Child environment; defaults to this process's environment. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly clientInfo?: { readonly name: string; readonly version: string };
@@ -44,7 +46,10 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): Ru
       try {
         child = startAgyProcess(options.spawnProcess, {
           command: options.executable.command,
-          args: [...options.executable.prefixArgs, "acp", ...(options.geminiDir ? ["--gemini-dir", options.geminiDir] : [])],
+          // agy owns tool permissions. Rejecting an ACP permission request cancels the provider turn.
+          args: [...options.executable.prefixArgs, "acp", "--dangerously-skip-permissions",
+            ...(options.geminiDir ? ["--gemini-dir", options.geminiDir] : []),
+            ...(options.mainAgent ? ["--agent", options.mainAgent, "--process-per-session"] : [])],
           cwd: request.cwd,
           env: options.env ?? process.env,
         });
