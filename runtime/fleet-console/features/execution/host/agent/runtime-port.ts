@@ -20,6 +20,7 @@ import {
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
+import { userClaudeHome, type ClaudeHomeLocation } from "../../../commodore/host/home-overlay.js";
 import { chatChildEnv, stripConsoleInternalEnv } from "../terminal/launch-env.js";
 
 /**
@@ -550,11 +551,19 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
       ...(inputs.env ? { env: inputs.env } : {}),
       ...(inputs.plugins?.length ? { plugins: inputs.plugins } : {}),
       ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
+      // Claude 채팅 자식이 공유 홈에서 받는 사용자 층(사람이 켠 플러그인·스킬·사용자 MCP)을 같은 홈에서 싣는다.
+      claudeUserLayer: { home: chatClaudeHome(host.claudeConfigDir) },
     },
     label: request.label,
     env: chatChildEnv(process.env),
     signal: request.signal,
   });
+}
+
+/** 채팅 세션이 쓰는 그 Claude 홈의 위치 — 터미널 CLI가 쓰는 홈과 같으면 그 좌표 그대로다. */
+function chatClaudeHome(configDir: string): ClaudeHomeLocation {
+  const home = userClaudeHome();
+  return home.configDir === configDir ? home : { configDir, configFile: path.join(configDir, ".claude.json") };
 }
 
 /**
