@@ -67,7 +67,7 @@ export function antigravityRuntimeHost(ctx: {
 }): AntigravityHost {
   return {
     spawnProcess: ctx.spawnAgentProcess,
-    geminiDir: path.join(ctx.dataDir, "antigravity"),
+    geminiDir: path.join(ctx.dataDir, "agent-runtime", "antigravity"),
     ...(ctx.host.mcpTransport ? { transport: ctx.host.mcpTransport as McpHttpTransport } : {}),
     executableOverride: () => process.env.AGY_BIN?.trim() || undefined,
   };
