@@ -11,7 +11,7 @@ export interface AgyExecutable {
 export interface AgyLocateOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
-  /** The user's home directory; defaults to HOME (POSIX) or USERPROFILE (Windows) from `env`. */
+  /** The user's home directory for the POSIX fallback; defaults to HOME from `env`. */
   readonly homeDir?: string;
   /** A configured absolute path or PATH name. When set it is the only candidate — no fallback. */
   readonly override?: string;
@@ -20,19 +20,13 @@ export interface AgyLocateOptions {
 /**
  * Search PATH first, then the official installation directory: `%LOCALAPPDATA%\agy\bin` on Windows or
  * `~/.local/bin` elsewhere. A running Console may have inherited PATH before the installer updated it.
- * Keep the older Windows home fallback for installations with an exe or cmd shim there.
  */
 export function agyCandidates(options: AgyLocateOptions): readonly string[] {
   if (options.override !== undefined) return [options.override];
   const platform = options.platform ?? process.platform;
   if (platform === "win32") {
-    const home = options.homeDir ?? options.env.USERPROFILE;
     const localAppData = options.env.LOCALAPPDATA;
-    return [
-      "agy",
-      ...(localAppData ? [path.win32.join(localAppData, "agy", "bin", "agy.exe")] : []),
-      ...(home ? ["agy.exe", "agy.cmd"].map((name) => path.win32.join(home, ".local", "bin", name)) : []),
-    ];
+    return localAppData ? ["agy", path.win32.join(localAppData, "agy", "bin", "agy.exe")] : ["agy"];
   }
   const home = options.homeDir ?? options.env.HOME;
   return home ? ["agy", path.posix.join(home, ".local", "bin", "agy")] : ["agy"];
