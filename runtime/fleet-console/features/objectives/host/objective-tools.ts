@@ -1,3 +1,4 @@
+import { antigravityInputSchema } from "./antigravity-schemas.js";
 import { inputIssues, type ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { type ConsoleCaller } from "../../execution/shared/control.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
@@ -482,7 +483,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
  * 구성원 전용 필터는 구성원 서버 임무에서 같은 원천으로 가른다.
  */
 export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
-  return renamedTools(withMineRole(createObjectiveMcpTools(ctx, store, launch, prStatus), MINE_COMMANDER_ROLE), COMMANDER_TOOL_RENAMES);
+  return withAntigravitySchemas(renamedTools(withMineRole(createObjectiveMcpTools(ctx, store, launch, prStatus), MINE_COMMANDER_ROLE), COMMANDER_TOOL_RENAMES));
 }
 
 /**
@@ -491,7 +492,7 @@ export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
  */
 export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const allowed = new Set<string>(Object.keys(MEMBER_TOOL_RENAMES));
-  return renamedTools(withMineRole(createObjectiveMcpTools(ctx, store, launch, prStatus).filter((tool) => allowed.has(tool.name)), MINE_MEMBER_ROLE), MEMBER_TOOL_RENAMES);
+  return withAntigravitySchemas(renamedTools(withMineRole(createObjectiveMcpTools(ctx, store, launch, prStatus).filter((tool) => allowed.has(tool.name)), MINE_MEMBER_ROLE), MEMBER_TOOL_RENAMES));
 }
 
 /** 인계 대기가 아닌 이유 — 남은 임무·미충족 기준 번호, 이미 넘겼거나 완료된 목표. */
@@ -537,4 +538,12 @@ export function criteriaCheckPrompt(objective: Objective): string {
   if (open.length === 0) return handoffPrompt(objective);
   const list = open.map(({ criterion, n }) => `${n}. ${criterion.text}`).join("\n");
   return `Every mission is done. The objective awaits hand-off once each criterion below is marked met with evidence; the person relies on that judgment rather than re-checking, and a criterion that does not hold yet means the objective is not finished.\n\n${handoffInventory(objective)}\n\nCriteria not yet met:\n${list}`;
+}
+
+/** agy 와 충돌하는 도구만 agy 세션용 정의를 함께 싣는다(`antigravity-schemas.ts`). 광고 스키마가 확정된 뒤의 목록에 붙인다. */
+function withAntigravitySchemas(tools: readonly ConsoleMcpTool[]): readonly ConsoleMcpTool[] {
+  return tools.map((tool) => {
+    const antigravity = antigravityInputSchema(tool.name, tool.inputSchema);
+    return antigravity ? { ...tool, antigravityInputSchema: antigravity } : tool;
+  });
 }
