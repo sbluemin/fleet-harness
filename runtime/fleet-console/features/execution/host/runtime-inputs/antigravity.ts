@@ -35,6 +35,12 @@ export interface ClaudeSessionInputs {
    * 함께 넘긴다. 위 `plugins`가 같은 이름의 홈 플러그인·스킬보다 먼저다. 사령관처럼 오버레이 결과를 이미 `plugins`로 넘기는 세션은 생략한다.
    */
   readonly claudeUserLayer?: { readonly home: ClaudeHomeLocation; readonly reservedGroups?: readonly string[] };
+  /**
+   * 이 Claude 세션이 추가 폴더(`additionalDirectories`)의 `.claude/skills`를 스킬로 싣는다(Chat 세션의 `project` 층 — Theater 프로젝트 스킬).
+   * agy 는 세션 cwd 의 상위 폴더에서만 `.claude/skills`를 찾고 추가 폴더의 것은 싣지 않으므로, 그 스킬들을 Fleet 플러그인 하나로 감싸
+   * 다른 플러그인과 같은 변환으로 넘긴다. 사령관처럼 추가 폴더 스킬을 싣지 않는 세션은 생략한다.
+   */
+  readonly claudeProjectLayer?: boolean;
 }
 
 export interface AntigravityInputDeps {
@@ -84,6 +90,7 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
   const dispose = () => disposing ??= Promise.allSettled(releases.splice(0).reverse().map((release) => release())).then(() => undefined);
   try {
     if (inputs.claudeUserLayer) inputs = await withClaudeUserLayer(inputs, inputs.claudeUserLayer, releases, deps.tempRoot);
+    if (inputs.claudeProjectLayer && inputs.additionalDirectories?.length) inputs = await withProjectSkills(inputs, inputs.additionalDirectories, releases, deps.tempRoot);
     const mcp: RuntimeMcpEndpoint[] = [];
     const taken = new Set<string>();
     const push = (endpoint: RuntimeMcpEndpoint) => {
@@ -141,6 +148,44 @@ async function withClaudeUserLayer(inputs: ClaudeSessionInputs, layer: NonNullab
     };
   } catch (error) {
     warn(`Claude home layer unavailable: ${(error as NodeJS.ErrnoException)?.code ?? messageOf(error)}`);
+    return inputs;
+  }
+}
+
+const PROJECT_SKILLS_PLUGIN = "project-skills";
+const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/**
+ * 추가 폴더들의 `.claude/skills/<이름>/SKILL.md`를 플러그인 하나(`project-skills`)로 감싼 사본을 세워 입력 플러그인 뒤에 더한다.
+ * 같은 이름은 앞선 폴더의 것이다. 링크는 따라간 실제 파일로 둔다(agy 변환기는 밖을 가리키는 링크를 거절한다). 없으면 그대로 돌려준다.
+ */
+async function withProjectSkills(inputs: ClaudeSessionInputs, directories: readonly string[], releases: (() => Promise<void>)[], tempRoot?: string): Promise<ClaudeSessionInputs> {
+  const stage = await fs.mkdtemp(path.join(tempRoot ?? os.tmpdir(), "fleet-antigravity-project-skills-"));
+  const release = () => fs.rm(stage, { recursive: true, force: true });
+  try {
+    const root = path.join(stage, PROJECT_SKILLS_PLUGIN);
+    const taken = new Set<string>();
+    for (const directory of directories) {
+      const skills = path.join(directory, ".claude", "skills");
+      let names: string[];
+      try { names = (await fs.readdir(skills)).sort(); } catch { continue; }
+      for (const name of names) {
+        if (!SKILL_NAME.test(name) || taken.has(name.toLowerCase())) continue;
+        try { if (!(await fs.stat(path.join(skills, name, "SKILL.md"))).isFile()) continue; } catch { continue; }
+        try {
+          await fs.cp(path.join(skills, name), path.join(root, "skills", name), { recursive: true, dereference: true });
+          taken.add(name.toLowerCase());
+        } catch (error) { warn(`project skill ${name} skipped: ${messageOf(error)}`); }
+      }
+    }
+    if (!taken.size) { await release(); return inputs; }
+    await fs.mkdir(path.join(root, ".claude-plugin"), { recursive: true });
+    await fs.writeFile(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: PROJECT_SKILLS_PLUGIN, description: "Skills from the session's additional folders (.claude/skills)" }));
+    releases.push(release);
+    return { ...inputs, plugins: [...(inputs.plugins ?? []), { path: root, skipMcp: true }] };
+  } catch (error) {
+    await release().catch(() => undefined);
+    warn(`project skills unavailable: ${messageOf(error)}`);
     return inputs;
   }
 }
