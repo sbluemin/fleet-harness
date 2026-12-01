@@ -269,6 +269,25 @@ describe("commander chat client CLI failure state", () => {
         by: { kind: "plugin", pluginId: "objectives" },
       },
     }, rootId);
+    // Unreported-turn plugin notices stay hidden from flow alerts even when verbatim <last-message> mentions failure text.
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: 5,
+      at: 1320,
+      event: {
+        kind: "dispatch",
+        text: 'Member "builder" (obj-builder) ended its turn (succeeded) without a message to the Commander since that dispatch.',
+        by: { kind: "plugin", pluginId: "objectives" },
+      },
+    }, rootId);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: 6,
+      at: 1340,
+      event: {
+        kind: "dispatch",
+        text: 'The last turn of member "builder" (obj-builder) in objective obj-root closed without failure, but no message from that turn was delivered.\n<last-message>\nVerified ended in failure and <error-data> handling.\n</last-message>',
+        by: { kind: "plugin", pluginId: "objectives" },
+      },
+    }, rootId);
 
     let memberJournal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
       seq: 1,
@@ -318,9 +337,11 @@ describe("commander chat client CLI failure state", () => {
     const loop = flow.loops[0]!;
     expect(loop.status).toBe("error");
     expect(loop.hasErrors).toBe(true);
-    expect(loop.errors.map((err) => err.code)).toEqual(
-      expect.arrayContaining(["delivery_failed", "chat_turn_failed", "member_turn_failed"]),
-    );
+    expect(loop.errors.map((err) => err.code)).toEqual([
+      "delivery_failed",
+      "chat_turn_failed",
+      "member_turn_failed",
+    ]);
     expect(loop.edges.some((edge) => edge.status === "error")).toBe(true);
     expect(loop.nodes.some((node) => node.status === "error")).toBe(true);
   });
