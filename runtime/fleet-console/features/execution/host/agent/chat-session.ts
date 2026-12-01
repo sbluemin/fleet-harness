@@ -70,6 +70,33 @@ import { resolveChatLaunchEffort } from "./launch.js";
 import { chatChildEnv } from "../terminal/launch-env.js";
 import type { CapturedAgentSession } from "./types.js";
 
+/** The host ledger owns one child and one turn settlement lane. SDK observation remains private. */
+interface ChatChild extends Pick<ClaudeGatewaySession, "interrupt" | "stopTask" | "backgroundTasks" | "getContextUsage" | "supportedCommands" | "supportedAgents" | "reloadSkills"> {
+  send(text: string): void | Promise<void>;
+  steer?(text: string, messageId: string): void | Promise<void>;
+  configure(target: ChatCoordinates, previous: ChatCoordinates): Promise<void>;
+  close(): void | Promise<void>;
+}
+
+function claudeChatChild(session: ClaudeGatewaySession): ChatChild {
+  return {
+    send: (text) => session.send(text),
+    steer: (text, messageId) => session.send(text, { messageId }),
+    async configure(target, previous) {
+      if (target.model !== previous.model) await session.setModel(target.model);
+      if (target.effort !== previous.effort) await session.applySessionSettings({ effort: target.effort ?? null });
+    },
+    close: () => session.close(),
+    interrupt: () => session.interrupt(),
+    stopTask: (id) => session.stopTask(id),
+    backgroundTasks: (id) => session.backgroundTasks(id),
+    getContextUsage: () => session.getContextUsage(),
+    supportedCommands: () => session.supportedCommands(),
+    supportedAgents: () => session.supportedAgents(),
+    reloadSkills: () => session.reloadSkills(),
+  };
+}
+
 /**
  * Chat Mode 세션 하나의 서버 소유 상태.
  *
@@ -807,8 +834,8 @@ class AgentChatSession {
    * 살아 있으며, 그 수명이 곧 백그라운드 작업의 수명이다 — 턴 단위 실행은 vendor가 single-turn으로
    * 보고 자식의 입력을 닫아, Claude Code의 wind-down이 백그라운드 셸을 유예 뒤 kill한다.
    */
-  private session: ClaudeGatewaySession | null = null;
-  private sessionFlight: Promise<ClaudeGatewaySession> | null = null;
+  private session: ChatChild | null = null;
+  private sessionFlight: Promise<ChatChild> | null = null;
   /**
    * 자식이 받아 주는 것들의 목록. 세션이 열린 **직후 한 번만** 읽는다.
    *
@@ -1306,7 +1333,7 @@ class AgentChatSession {
     if (this.commandLane !== null) return false;
     if (!this.turnOpen || this.settlingStoppedTurn || !this.turnReachedChild) return false;
     const session = this.session;
-    if (session === null) return false;
+    if (!session?.steer) return false;
     const display = presentation.display ?? text;
     const attachments = presentation.attachments ?? [];
     // 칩은 그대로 선다. 다만 이 칩은 "아직 우리 손에 있다"가 아니라 "건넸고 곧 집혀간다"이므로
@@ -1322,16 +1349,16 @@ class AgentChatSession {
     });
     this.queuedDispatches.set(id, { text, display, ...displayFormat(presentation), attachments, ...(by ? { by } : {}) });
     this.pushQueue();
-    try {
-      session.send(tagChatOrigin(text, by, display, displayFormat(presentation).format), { messageId });
-    } catch {
-      // 건네지 못했으면 건넨 척하지 않는다. 칩을 걷고 거짓을 남기지 않은 채 실패를 말한다.
-      this.hostedDispatches.delete(messageId);
+    const reject = () => {
+      if (!this.hostedDispatches.delete(messageId)) return;
       this.queuedDispatches.delete(id);
       this.pushQueue();
       onSettled?.("failed");
-      return true;
-    }
+    };
+    try {
+      const sending = session.steer(tagChatOrigin(text, by, display, displayFormat(presentation).format), messageId);
+      if (sending) void sending.catch(reject);
+    } catch { reject(); }
     return true;
   }
 
@@ -1536,12 +1563,7 @@ class AgentChatSession {
       const previous = this.coordinates;
       const session = this.session;
       try {
-        if (session) {
-          if (target.model !== previous.model) await session.setModel(target.model);
-          if (target.effort !== previous.effort) {
-            await session.applySessionSettings({ effort: target.effort ?? null });
-          }
-        }
+        if (session) await session.configure(target, previous);
       } catch (error) {
         // 적용하지 못한 좌표를 적용한 척하지 않는다. 예약을 거두고 화면에 실패를 말한다 — 그 사이
         // 새로 접수된 예약은 이 실패의 것이 아니므로 남겨, 뒤이은 적용이 가져가게 한다.
@@ -1753,7 +1775,7 @@ class AgentChatSession {
     // 같은 결말이며, 원장은 아래 리더 종료 경로가 정직하게 닫는다.
     const session = this.session;
     this.session = null;
-    session?.close();
+    await session?.close();
     const sdk = this.sdk;
     this.sdk = null;
     if (sdk) await sdk.dispose().catch(() => undefined);
@@ -2270,7 +2292,7 @@ class AgentChatSession {
    *
    * 응답을 기다리지 않는 이유는 스트림 때문이다: 여기서 await하면 첫 메시지 소비가 그만큼 늦다.
    */
-  private requestContextSnapshot(session: ClaudeGatewaySession, asOf: "start" | "end"): void {
+  private requestContextSnapshot(session: ChatChild, asOf: "start" | "end"): void {
     // 앞선 요청이 떠 있으면 던지지 않는다. 겹쳐 던진 만큼 자식이 직렬로 밀어내므로, 두 번째 답은
     // 첫 번째보다 30초 늦게 오고 그 사이 경계는 이미 지나가 있다.
     if (this.contextInFlight) return;
@@ -2580,7 +2602,7 @@ class AgentChatSession {
    * 턴이 아니라 세션이 실행 정책을 소유한다 — 모델·강도·doctrine·도구 좌표·cwd는 자식이 사는
    * 동안 바뀌지 않고, 바뀌어야 한다면 그것은 이 세션을 접고 새로 여는 사건이다.
    */
-  private async ensureSession(): Promise<ClaudeGatewaySession> {
+  private async ensureSession(): Promise<ChatChild> {
     if (this.session) return this.session;
     if (!this.sessionFlight) {
       this.sessionFlight = (async () => {
@@ -2594,7 +2616,7 @@ class AgentChatSession {
           });
           const claudeSession = await this.resolveClaudeSession();
           const additionalDisallowedTools = this.seed.resolveAdditionalDisallowedTools?.() ?? [];
-          const session = await sdk.openSession({
+          const sdkSession = await sdk.openSession({
             model: this.coordinates.model,
             ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
             ...(fleetMcpServers.length > 0 ? { servedMcpServers: fleetMcpServers } : {}),
@@ -2615,11 +2637,12 @@ class AgentChatSession {
             includePartialMessages: true,
           });
           if (this.disposed) {
-            session.close();
+            sdkSession.close();
             throw new Error("chat session disposed");
           }
+          const session = claudeChatChild(sdkSession);
           this.session = session;
-          this.readerDone = this.readSession(session);
+          this.readerDone = this.readSession(session, sdkSession);
           this.primeCatalog(session);
           // 여는 사이 고른 좌표는 첫 말보다 먼저 적용한다. 디스패치는 이 비행을 기다린 뒤 보낸다.
           this.applyPendingCoordinates();
@@ -2681,7 +2704,7 @@ class AgentChatSession {
     return names;
   }
 
-  private primeCatalog(session: ClaudeGatewaySession): void {
+  private primeCatalog(session: ChatChild): void {
     if (this.catalogFlight) return;
     this.catalogFlight = (async () => {
       try {
@@ -2724,7 +2747,7 @@ class AgentChatSession {
     // 열었을 때, `commands_changed`가 캐시를 버린 뒤, 그리고 한 축만 실패했을 때 — 마지막이
     // 재시도의 유일한 통로다.
     if (this.rawCommands === null || this.rawAgents === null) {
-      let session: ClaudeGatewaySession;
+      let session: ChatChild;
       try {
         session = await this.ensureSession();
       } catch {
@@ -2797,10 +2820,10 @@ class AgentChatSession {
    *
    * 여기서 끝나는 것은 턴이 아니라 세션이다 — 자식이 죽거나 우리가 접었을 때만 빠져나온다.
    */
-  private async readSession(session: ClaudeGatewaySession): Promise<void> {
+  private async readSession(session: ChatChild, messages: AsyncIterable<ClaudeGatewayMessage>): Promise<void> {
     let verifiedSessionId: string | null = null;
     try {
-      for await (const message of session as AsyncIterable<ClaudeGatewayMessage>) {
+      for await (const message of messages) {
         if (typeof message.session_id === "string" && message.session_id.length > 0) {
           if (message.session_id !== verifiedSessionId) {
             if (this.seed.acceptProviderSessionId && !this.seed.acceptProviderSessionId(message.session_id)) {
@@ -3298,7 +3321,7 @@ class AgentChatSession {
    * 잡을 `stopped`로 닫는 이유: 그 작업들은 자식과 함께 사라졌다. 원장에 "도는 중"으로 남겨 두면
    * 화면은 오지 않을 결말을 기다리고, 그 조용한 거짓말이 이 원장이 고치려던 바로 그것이다.
    */
-  private retireSession(session: ClaudeGatewaySession): void {
+  private retireSession(session: ChatChild): void {
     if (this.session === session) {
       this.session = null;
       const sdk = this.sdk;
@@ -3314,7 +3337,7 @@ class AgentChatSession {
     // 비운다. 부르지 않으면 다음 메시지의 openSession이 "이미 세션이 돈다"로 거절되고, 그때부터
     // 이 Objective은 dispose될 때까지 한 마디도 받지 못한다.
     try {
-      session.close();
+      void Promise.resolve(session.close()).catch(() => undefined);
     } catch {
       // 이미 접힌 세션을 다시 닫는 것은 무해하다(계약상 멱등).
     }
@@ -3423,9 +3446,10 @@ class AgentChatSession {
         return;
       }
       if (lane === null) this.requestContextSnapshot(session, "start");
-      session.send(tagChatOrigin(text, by, presentation.display, presentation.format));
+      const sending = session.send(tagChatOrigin(text, by, presentation.display, presentation.format));
       // 이제부터 이 턴은 자식의 것이기도 하다 — 중지해도 자식이 결말을 낸다.
       this.turnReachedChild = true;
+      if (sending) await sending;
       await settled;
       // 문맥을 바꾼 명령의 결과는 계기에 곧바로 실린다 — 압축이 얼마를 되찾았는지, 초기화 뒤
       // 창이 얼마나 비었는지는 지금 물어야 알 수 있다.
@@ -3522,7 +3546,7 @@ class AgentChatSession {
       this.push({ kind: "error", code: "session_id_conflict" });
       const activeSession = this.session;
       if (activeSession) {
-        try { activeSession.close(); } catch {}
+        try { void Promise.resolve(activeSession.close()).catch(() => undefined); } catch {}
       }
     }
   }
