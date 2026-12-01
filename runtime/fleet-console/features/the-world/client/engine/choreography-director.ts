@@ -600,6 +600,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   const pEuler = new Euler();
   const pScale = new Vector3();
   const pColor = new Color();
+  // 초기 compileAsync 시점에 USE_INSTANCING_COLOR 매크로가 포함되도록 instanceColor 버퍼를 선할당한다.
+  particleInstanced.setColorAt(0, pColor.setHex(0xffffff));
+  if (particleInstanced.instanceColor) particleInstanced.instanceColor.needsUpdate = true;
+  lanternInstanced.setColorAt(0, pColor.setHex(0xffffff));
+  if (lanternInstanced.instanceColor) lanternInstanced.instanceColor.needsUpdate = true;
 
   const LANTERN_PALETTE = [0xfef08a, 0xfbbf24, 0xfb923c, 0xfda4af, 0xfde68a] as const;
 
