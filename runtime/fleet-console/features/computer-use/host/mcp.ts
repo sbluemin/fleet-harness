@@ -4,6 +4,8 @@ import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTran
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
 import { createEmbeddedMcpServer, defineTool, type ClaudeGatewayMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
+import type { BindCommodoreMcp } from "../../execution/shared/commodore-mcp.js";
+import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { z } from "zod";
 import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
 import type { ComputerUseService } from "./computer-use.js";
@@ -251,7 +253,7 @@ export interface ComputerUsePluginOptions {
 /** Console 조회 MCP와 도구·토큰·소유권을 공유하지 않는 기기 조작 서버. */
 export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
   const connections = new Set<ComputerUseMcpConnection>();
-  const pluginConnections = new Set<ComputerUsePluginConnection>();
+  const pluginConnections = new Set<{ dispose(): Promise<void> }>();
   // 진행 중인 도구 호출을 호출자 Objective별로 기억한다 — 허용을 거둘 때 아직 기기를 잡기 전
   // (대상 풀이 중)인 호출까지 끊어야 한다. 소유자 라벨은 잡은 뒤에만 서므로 그것만으로는 모자란다.
   const inFlight = new Map<string, Set<AbortController>>();
@@ -284,7 +286,79 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       return textResult("error feedback_write_failed: The feedback could not be saved.", true);
     }
   };
+  function bindPlugin(options: ComputerUsePluginOptions, leaseId?: string) {
+    if (disposed) throw new Error("Computer Use MCP host is disposed");
+    const status = deps.service.status();
+    if (!(options.resident ? status.supported : status.enabled)) return null;
+    const owner = leaseId ? `${leaseId}:commodore` : `${randomUUID()}:plugin`;
+    const calls = new Set<AbortController>();
+    let closed = false;
+    const language = () => options.language?.() ?? deps.language?.() ?? "en";
+    type PluginTool = ConsoleMcpTool & { readonly sdkSchema: z.ZodType };
+    const tools = deps.service.specs().map((spec): PluginTool => {
+      const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]);
+      return {
+        name: spec.id, description: spec.description, inputSchema: spec.parameters as ConsoleMcpTool["inputSchema"], sdkSchema: schema,
+        async execute(args, context) {
+          if (closed || context.signal?.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
+          if (!deps.service.status().supported) return gateResult("computer_use_platform_unsupported");
+          const offline = desktopRefusal(deps, language());
+          if (offline) return offline;
+          // 허용은 도구 호출마다 다시 읽는다 — 소유자의 허용과 실험 끄기는 재연결 없이 다음 호출부터 듣는다.
+          if (deps.experimentEnabled?.() !== true) return refuse("experiment_disabled", null, language());
+          if (!options.enabled()) return refuse("plugin_not_authorized", null, language());
+          const parsed = schema.safeParse(args);
+          if (!parsed.success) return { content: [{ type: "text", text: "Computer Use arguments invalid" }], isError: true };
+          const call = new AbortController();
+          calls.add(call);
+          try {
+            const signal = context.signal ? AbortSignal.any([call.signal, context.signal]) : call.signal;
+            const result = await spec.execute(parsed.data, { cwd: "", sessionLabel: owner, signal });
+            // 호출 중에 허용이 걷혔으면 이미 모은 결과도 내보내지 않는다.
+            if (!options.enabled()) return refuse("plugin_not_authorized", null, language());
+            if (leaseId && (closed || signal.aborted)) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
+            if (leaseId && deps.experimentEnabled?.() !== true) return refuse("experiment_disabled", null, language());
+            return result as { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
+          } finally {
+            calls.delete(call);
+          }
+        },
+      };
+    });
+    if (deps.feedback !== undefined && (options.resident ? status.supported : feedbackEnabled())) {
+      const { name, description, inputSchema } = computerUseFeedbackTool;
+      tools.push({ name, description, inputSchema, sdkSchema: feedbackSchema, execute: async (args, context) => {
+        if (closed || context.signal?.aborted) return refuse("caller_unresolved", null, language());
+        return fileFeedback(args, owner, owner);
+      } });
+    }
+    const endTurn = () => {
+      for (const call of calls) call.abort();
+      calls.clear();
+      deps.service.release(owner);
+    };
+    const binding = {
+      tools, endTurn,
+      dispose: async () => {
+        if (closed) return;
+        closed = true;
+        try { endTurn(); } finally {
+          pluginConnections.delete(binding);
+          commodoreOwners.delete(owner);
+          deps.service.forgetRecent(owner);
+        }
+      },
+    };
+    if (options.commodoreId) commodoreOwners.set(owner, options.commodoreId);
+    pluginConnections.add(binding);
+    return binding;
+  }
+  const bindCommodore: BindCommodoreMcp = (identity) => {
+    if (identity.role !== "commodore") throw new Error("computer_use_scope_invalid");
+    return bindPlugin({ enabled: () => true, resident: true, commodoreId: identity.ownerId }, identity.leaseId);
+  };
   return {
+    bindCommodore,
     objectiveIdForOwner: (owner: string) => objectiveRecordOwners.get(owner) ?? null,
     /** 그 소유자의 기기를 지금 쓰는 참가자(호출한 세션). 공유 묶음이 아니면 소유 Objective 자신이다. */
     actorForOwner: (owner: string) => ownerActors.get(owner) ?? objectiveRecordOwners.get(owner) ?? null,
@@ -475,69 +549,15 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
      * 연 세션에는 도구가 없다.
      */
     connectPlugin(options: ComputerUsePluginOptions): ComputerUsePluginConnection | null {
-      if (disposed) throw new Error("Computer Use MCP host is disposed");
-      const status = deps.service.status();
-      if (!(options.resident ? status.supported : status.enabled)) return null;
-      const owner = `${randomUUID()}:plugin`;
-      if (options.commodoreId) commodoreOwners.set(owner, options.commodoreId);
-      const controller = new AbortController();
-      const calls = new Set<AbortController>();
-      let closed = false;
-      const language = () => options.language?.() ?? deps.language?.() ?? "en";
-      const tools = deps.service.specs().map((spec) => {
-        const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]);
-        return defineTool(spec.id, spec.description, schema as unknown as Record<string, unknown>, async (args) => {
-          if (closed || controller.signal.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
-          if (!deps.service.status().supported) return gateResult("computer_use_platform_unsupported");
-          const offline = desktopRefusal(deps, language());
-          if (offline) return offline;
-          // 허용은 도구 호출마다 다시 읽는다 — 플러그인 소유자의 허용과 실험 끄기는 재연결 없이 다음 호출부터 듣는다.
-          if (deps.experimentEnabled?.() !== true) return refuse("experiment_disabled", null, language());
-          if (!options.enabled()) return refuse("plugin_not_authorized", null, language());
-          const parsed = schema.safeParse(args);
-          if (!parsed.success) return { content: [{ type: "text", text: "Computer Use arguments invalid" }], isError: true };
-          const call = new AbortController();
-          calls.add(call);
-          try {
-            const result = await spec.execute(parsed.data, { cwd: "", sessionLabel: owner, signal: AbortSignal.any([call.signal, controller.signal]) });
-            // 호출 중에 허용이 걷혔으면 이미 모은 결과도 내보내지 않는다 — 거부의 의미가 시간에 따라 새면 안 된다.
-            if (!options.enabled()) return refuse("plugin_not_authorized", null, language());
-            return result as { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
-          } finally {
-            calls.delete(call);
-          }
-        });
-      });
-      const includeFeedback = deps.feedback !== undefined && (options.resident ? status.supported : feedbackEnabled());
-      if (includeFeedback) {
-        const { name, description } = computerUseFeedbackTool;
-        tools.push(defineTool(name, description, feedbackSchema as unknown as Record<string, unknown>, async (args) => {
-          if (closed || controller.signal.aborted) return refuse("caller_unresolved", null, language());
-          return fileFeedback(args, owner, owner);
-        }));
+      const binding = bindPlugin(options);
+      if (!binding) return null;
+      try {
+        const tools = binding.tools.map((tool) => defineTool(tool.name, tool.description, tool.sdkSchema as unknown as Record<string, unknown>, (args) => tool.execute(args, { cwd: "" }) as Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }>));
+        return { embeddedServer: createEmbeddedMcpServer({ name: FLEET_COMPUTER_USE_MCP_SERVER, tools }), toolNames: binding.tools.map((tool) => tool.name), revoke: binding.endTurn, dispose: binding.dispose };
+      } catch (error) {
+        void binding.dispose().catch(() => {});
+        throw error;
       }
-      const embeddedServer = createEmbeddedMcpServer({ name: FLEET_COMPUTER_USE_MCP_SERVER, tools });
-      const revoke = () => {
-        for (const call of calls) call.abort();
-        calls.clear();
-        deps.service.release(owner);
-      };
-      const connection: ComputerUsePluginConnection = {
-        embeddedServer,
-        toolNames: [...deps.service.specs().map((spec) => spec.id), ...(includeFeedback ? [computerUseFeedbackTool.name] : [])],
-        revoke,
-        dispose: async () => {
-          if (closed) return;
-          closed = true;
-          controller.abort();
-          revoke();
-          deps.service.forgetRecent(owner);
-          commodoreOwners.delete(owner);
-          pluginConnections.delete(connection);
-        },
-      };
-      pluginConnections.add(connection);
-      return connection;
     },
     /**
      * 한 Objective의 허용을 거둘 때 부른다. 그 Objective(터미널·Chat 세션 어느 쪽이든)의 진행 중

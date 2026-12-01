@@ -4,6 +4,8 @@ import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTran
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
 import { z } from "zod";
 import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
+import type { BindCommodoreMcp } from "../../execution/shared/commodore-mcp.js";
+import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID, commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop";
 import { GLOBAL_BROWSER_OWNER_ID, invalidTargetMessage, type BrowserCaller, type BrowserService } from "./service.js";
@@ -147,6 +149,12 @@ export interface BrowserPluginConnection {
   dispose(): Promise<void>;
 }
 
+type CommodoreBrowserBinding = {
+  readonly tools: readonly (ConsoleMcpTool & { readonly sdkSchema: z.ZodObject })[];
+  endTurn(): void;
+  dispose(): Promise<void>;
+};
+
 export interface BrowserMcpConnection extends AdmiralMcpSession {
   cancelSession(label: string): void;
   dispose(): Promise<void>;
@@ -159,7 +167,7 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
   const connections = new Set<BrowserMcpConnection>();
   // 일반 세션의 공간 별칭은 Console 실행 동안 유지하되, 그 연결과 탭은 세션이 끝날 때 회수한다.
   const pluginOwners = new Map<string, string>();
-  const pluginConnections = new Map<string, BrowserPluginConnection>();
+  const pluginConnections = new Map<string, CommodoreBrowserBinding>();
   // 독립 CLI 세션의 브라우저 자리. PTY 가 살아 있는 동안 사령관 스페이스에 자기 묶음으로 서고, 종료 시 자기 탭만 회수한다.
   const standalonePlaces = new Map<string, BrowserCaller & { readonly browserId: string }>();
   const ownerKey = (pluginId: string, scopeId: string) => JSON.stringify([pluginId, scopeId]);
@@ -171,7 +179,76 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
   };
   const specs = createBrowserToolSpecs(deps);
   let disposed = false;
+  function bindPlugin(options: BrowserPluginOptions, leaseId?: string): CommodoreBrowserBinding {
+    if (disposed) throw new Error("Browser MCP host is disposed");
+    if (!options.pluginId || !options.scopeId || options.scopeId.length > 256) throw new Error("browser_scope_invalid");
+    const key = ownerKey(options.pluginId, options.scopeId);
+    // 사령관 탭의 소유자는 그대로다. HTTP lease는 이전 세션 및 SDK와 독립된 참가자로 선다.
+    const commodore = commodoreScope(options.pluginId, options.scopeId);
+    const owner = commodore ?? pluginOwners.get(key) ?? `${SESSION_BROWSER_OWNER_PREFIX}${randomUUID()}`;
+    if (options.pluginId === "commodore" && !commodore) throw new Error("browser_scope_invalid");
+    const spaceId = commodore ?? DESKTOP_BROWSER_DEFAULT_SPACE_ID;
+    const participantId = leaseId ? `commodore-lease:${leaseId}` : commodore ? `${options.pluginId}-session:${options.scopeId}` : owner;
+    if (pluginConnections.has(participantId)) throw new Error("browser_scope_in_use");
+    const calls = new Set<AbortController>();
+    let closed = false;
+    let closing: Promise<void> | null = null;
+    const language = () => deps.language?.() ?? "en";
+    const endTurn = () => {
+      for (const call of calls) call.abort();
+      calls.clear();
+      deps.service.interrupt(BROWSER_GLOBAL_ID, participantId);
+      deps.service.endAgentSession(BROWSER_GLOBAL_ID, "turn", participantId);
+    };
+    const tools = createBrowserToolSpecs({ ...deps, screenshotDelivery: "inline" }).map((spec): CommodoreBrowserBinding["tools"][number] => {
+      const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
+      return {
+        name: spec.id, description: spec.description, inputSchema: spec.parameters as ConsoleMcpTool["inputSchema"], sdkSchema: schema,
+        async execute(args, context) {
+          if (closed || context.signal?.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
+          const availability = deps.service.availability();
+          const refusal = refusalForAvailability(availability);
+          if (refusal) return refuse(refusal, owner, language());
+          const parsed = schema.safeParse(args);
+          if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "browser_arguments_invalid", issues: parsed.error.issues.map((issue) => describeArgumentIssue(args, issue)) }) }], isError: true };
+          const call = new AbortController();
+          calls.add(call);
+          try {
+            // 호출자는 브라우저나 스페이스를 바꿀 수 없다. 다른 스페이스의 탭은 도구 경계에서 읽기만 허용한다.
+            const signal = context.signal ? AbortSignal.any([call.signal, context.signal]) : call.signal;
+            const toolContext: BrowserToolCtx = { cwd: "", sessionLabel: BROWSER_GLOBAL_ID, participantId, spaceId, ownerId: owner, signal };
+            const result = await spec.execute(parsed.data, toolContext);
+            if (closed || signal.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
+            return result as { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
+          } finally { calls.delete(call); }
+        },
+      };
+    });
+    const binding = {
+      tools, endTurn,
+      dispose() {
+        if (closing) return closing;
+        closed = true;
+        endTurn();
+        // 사령관 탭은 세션이 끝나도 남긴다. 일반 세션은 자기가 연 탭만 거둔다.
+        deps.service.forgetParticipant(participantId);
+        if (commodore) { pluginConnections.delete(participantId); closing = Promise.resolve(); return closing; }
+        deps.screenshots?.release(owner);
+        closing = deps.service.closeOwner(owner).finally(() => { pluginConnections.delete(participantId); });
+        return closing;
+      },
+    };
+    if (!commodore) pluginOwners.set(key, owner);
+    pluginConnections.set(participantId, binding);
+    return binding;
+  }
+  const bindCommodore: BindCommodoreMcp = (identity) => {
+    if (identity.role !== "commodore") throw new Error("browser_scope_invalid");
+    const binding = bindPlugin({ pluginId: "commodore", scopeId: commodoreBrowserSpaceId(identity.ownerId), enabled: () => true }, identity.leaseId);
+    return { ...binding, instructions: BROWSER_MCP_INSTRUCTIONS };
+  };
   return {
+    bindCommodore,
     connect(): BrowserMcpConnection {
       if (disposed) throw new Error("Browser MCP host is disposed");
       const controller = new AbortController();
@@ -255,67 +332,14 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
       await deps.service.closeOwner(place.ownerId);
     },
     connectPlugin(options: BrowserPluginOptions): BrowserPluginConnection {
-      if (disposed) throw new Error("Browser MCP host is disposed");
-      if (!options.pluginId || !options.scopeId || options.scopeId.length > 256) throw new Error("browser_scope_invalid");
-      const key = ownerKey(options.pluginId, options.scopeId);
-      // 모든 세션이 전역 브라우저를 쓴다. 사령관 세션은 그 사령관의 스페이스에, 사령관에 묶이지 않은 세션은 디폴트 스페이스에 자기 묶음으로 선다.
-      const commodore = commodoreScope(options.pluginId, options.scopeId);
-      const owner = commodore ?? pluginOwners.get(key) ?? `${SESSION_BROWSER_OWNER_PREFIX}${randomUUID()}`;
-      if (options.pluginId === "commodore" && !commodore) throw new Error("browser_scope_invalid");
-      const spaceId = commodore ?? DESKTOP_BROWSER_DEFAULT_SPACE_ID;
-      const participantId = commodore ? `${options.pluginId}-session:${options.scopeId}` : owner;
-      if (pluginConnections.has(participantId)) throw new Error("browser_scope_in_use");
-      const controller = new AbortController();
-      const calls = new Set<AbortController>();
-      let closed = false;
-      let closing: Promise<void> | null = null;
-      const language = () => deps.language?.() ?? "en";
-      const endTurn = () => {
-        for (const call of calls) call.abort();
-        calls.clear();
-        deps.service.interrupt(BROWSER_GLOBAL_ID, participantId);
-        deps.service.endAgentSession(BROWSER_GLOBAL_ID, "turn", participantId);
-      };
-      const tools = createBrowserToolSpecs({ ...deps, screenshotDelivery: "inline" }).map((spec) => {
-        const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
-        return defineTool(spec.id, spec.description, schema.shape, async (args) => {
-          if (closed || controller.signal.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
-          const availability = deps.service.availability();
-          const refusal = refusalForAvailability(availability);
-          if (refusal) return refuse(refusal, owner, language());
-          const parsed = schema.safeParse(args);
-          if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "browser_arguments_invalid", issues: parsed.error.issues.map((issue) => describeArgumentIssue(args, issue)) }) }], isError: true };
-          const call = new AbortController();
-          calls.add(call);
-          try {
-            // 호출자는 브라우저나 스페이스를 바꿀 수 없다. 다른 스페이스의 탭은 도구 경계에서 읽기만 허용한다.
-            const toolContext: BrowserToolCtx = { cwd: "", sessionLabel: BROWSER_GLOBAL_ID, participantId, spaceId, ownerId: owner, signal: AbortSignal.any([controller.signal, call.signal]) };
-            const result = await spec.execute(parsed.data, toolContext);
-            if (closed || call.signal.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
-            return result as { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
-          } finally { calls.delete(call); }
-        });
-      });
-      const connection: BrowserPluginConnection = {
-        embeddedServer: createEmbeddedMcpServer({ name: FLEET_BROWSER_MCP_SERVER, tools, instructions: BROWSER_MCP_INSTRUCTIONS }),
-        toolNames: specs.map((spec) => spec.id),
-        endTurn,
-        dispose() {
-          if (closing) return closing;
-          closed = true;
-          controller.abort();
-          endTurn();
-          // 사령관 탭은 세션이 끝나도 남긴다. 일반 세션은 자기가 연 탭만 거두고 전역 컨텍스트와 디폴트 스페이스의 나머지는 보존한다.
-          deps.service.forgetParticipant(participantId);
-          if (commodore) { pluginConnections.delete(participantId); closing = Promise.resolve(); return closing; }
-          deps.screenshots?.release(owner);
-          closing = deps.service.closeOwner(owner).finally(() => { pluginConnections.delete(participantId); });
-          return closing;
-        },
-      };
-      if (!commodore) pluginOwners.set(key, owner);
-      pluginConnections.set(participantId, connection);
-      return connection;
+      const binding = bindPlugin(options);
+      try {
+        const tools = binding.tools.map((tool) => defineTool(tool.name, tool.description, tool.sdkSchema.shape, (args) => tool.execute(args, { cwd: "" }) as Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }>));
+        return { embeddedServer: createEmbeddedMcpServer({ name: FLEET_BROWSER_MCP_SERVER, tools, instructions: BROWSER_MCP_INSTRUCTIONS }), toolNames: specs.map((spec) => spec.id), endTurn: binding.endTurn, dispose: binding.dispose };
+      } catch (error) {
+        void binding.dispose().catch(() => {});
+        throw error;
+      }
     },
     /** 한 Objective 를 거둘 때 — 그 Objective 가 연 탭을 닫고 그 참가자들의 진행 중 호출을 끊는다. 같은 스페이스의 사령관과 다른 Objective 는 그대로다. */
     revokeObjective(objectiveId: string): Promise<void> {

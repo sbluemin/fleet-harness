@@ -21,6 +21,16 @@ import { createApprovalRouter, APPROVAL_ANSWER_PATH } from "../../core/host/boot
 import { createUseRequestBroker, type ComputerUseLedger } from "../../features/computer-use/host/use-requests.js";
 import { createFeedbackStore } from "../../features/feedback/store.js";
 import type { ObjectiveRecord } from "../../features/objectives/shared/records/types.js";
+import http from "node:http";
+import { commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop";
+import type { McpServerConfig } from "@fleet-console/agent-runtime/mcp";
+import { createMcpHttpTransport } from "../../core/host/transport/mcp-http.js";
+import { createGatewayModelsTool } from "../../features/ai-gateway/host/models-tool.js";
+import { createBrowserMcpHost } from "../../features/browser/host/mcp.js";
+import { DesktopEngine } from "../../features/browser/host/desktop-engine.js";
+import { BrowserService } from "../../features/browser/host/service.js";
+import { BROWSER_GLOBAL_ID } from "../../features/browser/shared/browser-id.js";
+import { createCommodoreMcpPort, type OpenCommodoreMcpLease } from "../../features/execution/host/commodore-mcp.js";
 
 const fixture = String.raw`
 const readline = require('node:readline');
@@ -130,6 +140,188 @@ async function connect(host: ReturnType<typeof createComputerUseMcpHost>) {
 }
 const objective = (id: string, computerUse?: ObjectiveRecord["computerUse"]): ObjectiveRecord => ({ id, commodoreId: "c", theaterId: "t", type: "agent", pluginId: null, title: id, geometry: null, ts: { createdAt: 0, updatedAt: 0 }, computerUse });
 const allowed = { enabled: true, language: "en" } as const;
+
+describe("Commodore served MCP lease", () => {
+  it("binds resident tools and their grants to a host lease, not persisted MCP settings or model input", async () => {
+    const f = setup();
+    let origin = "";
+    const transport = createMcpHttpTransport(() => origin);
+    const listener = http.createServer((req, res) => { if (!transport.handle(req, res)) { res.writeHead(404); res.end(); } });
+    await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(listener.address() as { port: number }).port}`;
+    const attached = new Set<string>();
+    const answered = new Set<number>();
+    const engine = new DesktopEngine({ publish: (snapshot) => queueMicrotask(() => {
+      const views = snapshot.views.filter((view) => !attached.has(view.id)).map((view) => view.id);
+      const results = snapshot.commands.filter((command) => !answered.has(command.id)).map(({ id }) => ({ id, result: {} }));
+      for (const view of views) attached.add(view);
+      for (const { id } of results) answered.add(id);
+      if (views.length || results.length) engine.relay("fixture", { attached: views, results });
+    }), log: () => {} });
+    engine.subscriberOpened("fixture");
+    engine.setHost("fixture");
+    let browserOnline = true;
+    let experiment = true;
+    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: browserOnline, reason: null, host: "fixture" }), desktop: engine, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
+    const owners = new Set(["one", "two"]);
+    const browser = createBrowserMcpHost({ transport: transport.transport, service, commodoreExists: (id) => owners.has(id), objectiveRecords: () => [],
+      screenshots: { save: () => { throw new Error("unexpected screenshot write"); }, release: () => {}, cleanup: () => {} } });
+    const computer = createComputerUseMcpHost({ transport: transport.transport, service: f.service, experimentEnabled: () => experiment });
+    const port = createCommodoreMcpPort({ transport: transport.transport, admitOwner: (id) => owners.has(id), bindBrowser: browser.bindCommodore, bindComputerUse: computer.bindCommodore });
+    const invokeBoard = vi.fn(async (_args: unknown, context: Parameters<OpenCommodoreMcpLease["commodoreTools"][number]["execute"]>[1]) => ({
+      content: [{ type: "text", text: `${context.commodoreId}|${context.cwd}|${context.caller ?? "no-objective"}` }],
+    }));
+    const pending = new Map<string, { signal: AbortSignal; send(): void }>();
+    const request: OpenCommodoreMcpLease = { role: "commodore", ownerId: "one", cwd: "/test/one", gatewayModelsTool: createGatewayModelsTool(() => ({ models: [] })), commodoreTools: [
+      { name: "board", description: "Read board", inputSchema: { type: "object", properties: {}, additionalProperties: false }, execute: invokeBoard },
+      { name: "wait", description: "Wait for fixture", inputSchema: { type: "object", properties: { key: { type: "string" } }, required: ["key"], additionalProperties: false },
+        execute: (args, context) => new Promise((resolve) => {
+          pending.set((args as { key: string }).key, { signal: context.signal!, send: () => resolve({ content: [{ type: "text", text: "late delivery" }] }) });
+        }) },
+    ] };
+    const auth = (server: McpServerConfig) => server.headers?.[0]?.value ?? "";
+    const rpc = (server: McpServerConfig, method: string, params = {}, bearer = auth(server)) => fetch(server.url, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: bearer },
+      body: JSON.stringify({ jsonrpc: "2.0", id: "client-rpc-id", method, params, ownerId: "two", role: "member" }),
+    });
+    const callResponse = (server: McpServerConfig, name: string, args = {}) => rpc(server, "tools/call", { name, arguments: args });
+    const call = async (server: McpServerConfig, name: string, args = {}) => (await (await callResponse(server, name, args)).json()).result as McpResult;
+    const isDriving = (owner: string) => service.state(BROWSER_GLOBAL_ID).spaces.some((space) => space.id === commodoreBrowserSpaceId(owner) && space.driving);
+    try {
+      await expect(port.open({ ...request, ownerId: "unknown" })).rejects.toThrow("owner not admitted");
+      // Exercise the runtime check as well as the TypeScript role contract.
+      await expect(port.open({ ...request, role: "member" as "commodore" })).rejects.toThrow("owner not admitted");
+      const first = await port.open(request);
+      await expect(port.open(request)).rejects.toThrow("already has a lease");
+      const external = { type: "http" as const, name: "external", url: "https://fixture.invalid/mcp", headers: [{ name: "Authorization", value: "Bearer external-fixture" }] };
+      const configs = first.serversForLaunch([external]);
+      expect(configs.map((item) => item.name)).toEqual(["fleet-commodore", "fleet-ai-gateway", "fleet-browser", "fleet-computer-use", "external"]);
+      const [board, gateway, web, desk] = configs as readonly [McpServerConfig, McpServerConfig, McpServerConfig, McpServerConfig, McpServerConfig];
+      expect(configs.at(-1)).toEqual(external);
+      expect(new Set(configs.map(auth)).size).toBe(5);
+      expect(configs.slice(0, 4).every((config) => new URL(config.url).origin === origin)).toBe(true);
+      expect(() => first.serversForLaunch([{ ...external, name: gateway.name }])).toThrow("overlaps");
+      expect(() => first.serversForLaunch([{ ...external, headers: [{ name: "Custom-Header", value: auth(board) }] }])).toThrow("leaked into external");
+      expect((await rpc(gateway, "tools/list", {}, auth(board))).status).toBe(401);
+      expect((await rpc(board, "tools/list", {}, auth(external))).status).toBe(401);
+      const init = await (await rpc(board, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "fixture", version: "1" } })).json();
+      expect(init.result.serverInfo.name).toBe(board.name);
+      expect((await (await rpc(board, "tools/list")).json()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["board", "wait"]);
+      expect((await call(board, "board")).isError).toBe(true);
+      expect(invokeBoard).not.toHaveBeenCalled();
+      const firstTurn = first.beginTurn();
+      expect(text(await call(board, "board"))).toBe("one|/test/one|no-objective");
+      expect(invokeBoard.mock.calls[0]?.[1].toolCallId).toBeTruthy();
+      expect(invokeBoard.mock.calls[0]?.[1].toolCallId).not.toBe("client-rpc-id");
+      expect((await call(board, "board", { ownerId: "two" })).isError).toBe(true);
+      expect(invokeBoard).toHaveBeenCalledTimes(1);
+      expect(text(await call(gateway, "models"))).toBe('{"models":[]}');
+      experiment = false;
+      expect(text(await call(desk, "computer_apps"))).toContain("experiment_disabled");
+      browserOnline = false;
+      expect((await call(web, "tabs_context")).isError).toBe(true);
+      experiment = browserOnline = true;
+      expect((await call(web, "tabs_create")).isError).toBe(false);
+      const tab = service.state(BROWSER_GLOBAL_ID).tabs.find((item) => item.spaceId === commodoreBrowserSpaceId("one"))!;
+      expect(tab).toBeDefined();
+      expect(text(await call(desk, "computer_apps"))).toContain('w1 "Test window"');
+      expect(computer.commodoreIdForOwner(f.service.activeOwner()!)).toBe("one");
+      let sendWindows!: (result: FakeResponse) => void;
+      let markWindowsReached!: () => void;
+      const blockedWindows = new Promise<FakeResponse>((resolve) => { sendWindows = resolve; });
+      const reachedWindows = new Promise<void>((resolve) => { markWindowsReached = resolve; });
+      const reply = f.replies.getMockImplementation()!;
+      f.replies.mockImplementation((request) => {
+        if (request.method !== "windows") return reply(request);
+        markWindowsReached();
+        return blockedWindows;
+      });
+      const computerCall = call(desk, "computer_apps");
+      const cancelled = call(board, "wait", { key: "cancel" });
+      await reachedWindows;
+      await vi.waitFor(() => expect(pending.has("cancel")).toBe(true));
+      firstTurn.cancel();
+      expect((await cancelled).isError).toBe(true);
+      expect((await computerCall).isError).toBe(true);
+      f.replies.mockImplementation(reply);
+      sendWindows({ windows: [sample] });
+      expect(pending.get("cancel")!.signal.aborted).toBe(true);
+      pending.get("cancel")!.send();
+      expect(f.service.activeOwner()).toBeNull();
+      expect(isDriving("one")).toBe(false);
+      await f.service.waitForRelease();
+
+      const settled = first.beginTurn();
+      firstTurn.settle(); // A stale result for the cancelled turn cannot stop the replacement turn.
+      expect((await call(web, "tabs_context")).isError).toBe(false);
+      expect((await call(desk, "computer_apps")).isError).toBe(false);
+      const late = call(board, "wait", { key: "settle" });
+      await vi.waitFor(() => expect(pending.has("settle")).toBe(true));
+      settled.settle();
+      expect((await late).isError).toBe(true);
+      expect(pending.get("settle")!.signal.aborted).toBe(true);
+      pending.get("settle")!.send();
+      expect(f.service.activeOwner()).toBeNull();
+      expect(isDriving("one")).toBe(false);
+      await f.service.waitForRelease();
+
+      const other = await port.open({ ...request, ownerId: "two", cwd: "/test/two" });
+      const [, , otherWeb, otherDesk] = other.serversForLaunch();
+      const otherTurn = other.beginTurn();
+      expect((await call(otherWeb!, "tabs_context")).isError).toBe(false);
+      expect((await call(otherDesk!, "computer_apps")).isError).toBe(false);
+      const otherOwner = f.service.activeOwner()!;
+      expect(computer.commodoreIdForOwner(otherOwner)).toBe("two");
+      first.beginTurn();
+      expect((await call(web, "tabs_context")).isError).toBe(false);
+      const closingCall = call(board, "wait", { key: "close" });
+      await vi.waitFor(() => expect(pending.has("close")).toBe(true));
+      const closing = first.close();
+      expect(pending.get("close")!.signal.aborted).toBe(true);
+      await closing;
+      expect((await closingCall).isError).toBe(true);
+      pending.get("close")!.send();
+      expect(f.service.activeOwner()).toBe(otherOwner);
+      expect(isDriving("two")).toBe(true);
+      expect(isDriving("one")).toBe(false);
+      expect(service.state(BROWSER_GLOBAL_ID).tabs.some((item) => item.id === tab.id)).toBe(true);
+      otherTurn.settle();
+      await f.service.waitForRelease();
+
+      const replacement = await port.open(request);
+      const fresh = replacement.serversForLaunch();
+      const [newBoard, , newWeb, newDesk] = fresh;
+      replacement.beginTurn();
+      for (const [index, old] of [board, gateway, web, desk].entries()) {
+        const renewed = fresh[index]!;
+        expect(auth(renewed)).not.toBe(auth(old));
+        expect((await rpc(old, "tools/list")).status).toBe(404);
+        expect((await rpc(renewed, "tools/list", {}, auth(old))).status).toBe(401);
+      }
+      for (const method of ["initialize", "tools/call"]) {
+        expect((await rpc(board, method, { name: "board" })).status).toBe(404);
+        expect((await rpc(newBoard!, method, { name: "board" }, auth(board))).status).toBe(401);
+      }
+      expect(text(await call(newBoard!, "board"))).toBe("one|/test/one|no-objective");
+      expect((await call(newWeb!, "tabs_context")).isError).toBe(false);
+      expect((await call(newDesk!, "computer_apps")).isError).toBe(false);
+      const replacementOwner = f.service.activeOwner();
+      expect(replacementOwner).toBeTruthy();
+      await first.close();
+      expect(f.service.activeOwner()).toBe(replacementOwner);
+      expect(isDriving("one")).toBe(true);
+      owners.delete("one");
+      expect((await call(newBoard!, "board")).isError).toBe(true);
+      await replacement.close();
+      expect(f.service.activeOwner()).toBeNull();
+      expect(isDriving("one")).toBe(false);
+    } finally {
+      for (const result of pending.values()) result.send();
+      await port.dispose(); await browser.dispose(); await computer.dispose(); await transport.dispose();
+      await new Promise<void>((resolve) => { listener.close(() => resolve()); listener.closeAllConnections(); });
+    }
+  });
+});
 
 describe("Fleet Computer Use", () => {
   it("does not start the helper for status or disabled use; reports capture identity and releases on end", async () => {

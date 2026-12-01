@@ -2,7 +2,9 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
+import { createCommodoreMcpPort } from "../features/execution/host/commodore-mcp.js";
+import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 import { it } from "vitest";
 import { createMcpHttpTransport } from "../core/host/transport/mcp-http.js";
 import { createAdmiralMcpHost } from "../features/execution/host/admiral-mcp.js";
@@ -67,6 +69,52 @@ describe("Admiral MCP registry", () => {
       expect(await boundProject.execute({}, { cwd: "/commodore/cmd-b" })).toMatchObject({ isError: true, content: [{ text: "Admiral MCP is unavailable" }] });
     } finally {
       first.cleanup(); second.cleanup(); await mcp.dispose(); await transport.dispose();
+      await new Promise<void>((resolve) => { listener.close(() => resolve()); listener.closeAllConnections(); });
+    }
+  });
+
+  it("rolls back a partially opened Commodore lease without touching the shared listener", async () => {
+    let origin = "";
+    const shared = createMcpHttpTransport(() => origin);
+    const listener = http.createServer((req, res) => { if (!shared.handle(req, res)) { res.writeHead(404); res.end(); } });
+    await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(listener.address() as { port: number }).port}`;
+    const urls: string[] = [];
+    let fail = true;
+    const browserDispose = vi.fn(async () => {});
+    const computerDispose = vi.fn(async () => {});
+    const models: ConsoleMcpTool = { name: "models", description: "Models", inputSchema: { type: "object", properties: {} }, execute: async () => ({ content: [], isError: false }) };
+    const port = createCommodoreMcpPort({
+      transport: { mount(handler) {
+        const mounted = shared.transport.mount(handler);
+        return { ...mounted, async url() {
+          const url = await mounted.url();
+          urls.push(url);
+          if (fail && urls.length === 3) throw new Error("fixture mount not ready");
+          return url;
+        } };
+      } },
+      admitOwner: (id) => id === "c",
+      bindBrowser: () => ({ tools: [{ ...models, name: "tabs_context" }], dispose: browserDispose, endTurn() {} }),
+      bindComputerUse: () => ({ tools: [{ ...models, name: "computer_apps" }], dispose: computerDispose, endTurn() {} }),
+    });
+    const request = { role: "commodore" as const, ownerId: "c", cwd: "/fixture", commodoreTools: [{ ...models, name: "board" }], gatewayModelsTool: models };
+    try {
+      await expect(port.open(request)).rejects.toThrow("fixture mount not ready");
+      expect(urls).toHaveLength(3);
+      // A mounted endpoint would return 401, not 404. Even the earlier two that issued tokens are gone.
+      for (const url of urls) expect((await fetch(url, { method: "POST" })).status).toBe(404);
+      expect(browserDispose).toHaveBeenCalledTimes(1);
+      expect(computerDispose).toHaveBeenCalledTimes(1);
+      fail = false;
+      const lease = await port.open(request);
+      const board = lease.serversForLaunch()[0]!;
+      const response = await fetch(board.url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: board.headers![0]!.value },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+      expect(response.status).toBe(200);
+      expect((await response.json()).result.tools[0].name).toBe("board");
+    } finally {
+      await port.dispose(); await shared.dispose();
       await new Promise<void>((resolve) => { listener.close(() => resolve()); listener.closeAllConnections(); });
     }
   });
