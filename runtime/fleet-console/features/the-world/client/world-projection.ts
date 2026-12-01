@@ -282,13 +282,14 @@ function estimateVillageRadius(theaterCount: number): number {
   return 11.4;
 }
 
-// 오두막(-2.15, -2.35), 브리핑 테이블(0.55, -0.45), 모루(-3.25, 0.95), 터미널(3.15, 0.45)과 겹치지 않는 작업 위치
+// 오두막(-2.15, -2.35, r=1.78), 브리핑 테이블(0.55, -0.45, r=0.92), 모루(-3.25, 0.95, r=0.65),
+// 터미널(3.15, 0.45, r=0.72), 망원경(2.75, 0.95, r=0.72)과 actorRadius(0.46) 포함 충분한 여유를 확보한 작업 위치
 const MEMBER_OFFSETS: readonly { readonly dx: number; readonly dz: number }[] = [
-  { dx: -2.15, dz: 1.45 },
-  { dx: 1.95, dz: 1.35 },
-  { dx: -0.45, dz: 2.45 },
-  { dx: 2.15, dz: -1.15 },
-  { dx: -2.45, dz: -0.45 },
+  { dx: -1.85, dz: 1.85 },
+  { dx: 1.85, dz: 2.45 },
+  { dx: -0.45, dz: 2.55 },
+  { dx: 2.45, dz: -1.55 },
+  { dx: -1.35, dz: 0.55 },
 ];
 
 const MEMBER_RUNNING_ACTIVITIES: readonly MongleActivity[] = ["edit", "read", "think", "run", "fetch"];
@@ -606,11 +607,11 @@ export function buildWorldSnapshot(
     if (ownerVillage) {
       const satIdx = satelliteCountByCommodore.get(ownerVillage.commodoreId) ?? 0;
       satelliteCountByCommodore.set(ownerVillage.commodoreId, satIdx + 1);
-      // 마을 외곽 방사 방향(광장 반대편)으로 부채꼴 위성 배치해 마을·구역과 겹치지 않게 한다.
+      // 마을 외곽 방사 방향(광장 반대편)으로 충분한 간격(인접 캠프 ≥9.5m)의 부채꼴 위성 배치해 오두막·울타리·테이블 간 겹침을 방지한다.
       const baseAngle = ownerVillage.gateAngle + Math.PI;
-      const fanStep = satIdx === 0 ? 0 : (satIdx % 2 === 1 ? 1 : -1) * Math.ceil(satIdx / 2) * 0.46;
+      const fanStep = satIdx === 0 ? 0 : (satIdx % 2 === 1 ? 1 : -1) * Math.ceil(satIdx / 2) * 0.62;
       const satAngle = baseAngle + fanStep;
-      const satDist = ownerVillage.radius + 6.8;
+      const satDist = ownerVillage.radius + 8.4;
       const rawX = ownerVillage.x + Math.cos(satAngle) * satDist;
       const rawZ = ownerVillage.z + Math.sin(satAngle) * satDist;
       const clear = nudgeClearOfBrook(rawX, rawZ, 7.2);
@@ -664,7 +665,7 @@ export function buildWorldSnapshot(
       subtitle: `${t("theWorld.role.commander")} · ${cluster.title}`,
       zoneId,
       homeX: roundCoord(slotX + 0.55),
-      homeZ: roundCoord(slotZ + 1.15),
+      homeZ: roundCoord(slotZ + 1.55),
       baseId: cmdrLook.baseId,
       shape: cmdrLook.shape,
       tone: cmdrLook.tone,
