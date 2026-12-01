@@ -67,6 +67,11 @@ const GatewayModelEffortSchema = z.discriminatedUnion("supported", [
   z.object({
     supported: z.literal(true),
     levels: z.array(z.enum(GATEWAY_REASONING_EFFORTS)).min(1),
+    /**
+     * The level the runtime starts a session on. Runtime providers only, where it is required: a runtime can
+     * carry the previous model's level across a model switch, so the caller states this one instead of omitting it.
+     */
+    default: z.enum(GATEWAY_REASONING_EFFORTS).optional(),
   }).strict(),
   z.object({
     supported: z.literal(false),
@@ -160,6 +165,8 @@ export type GatewayModelEffort =
   | {
       readonly supported: true;
       readonly levels: readonly GatewayReasoningEffort[];
+      /** Declared start level (runtime providers only). */
+      readonly default?: GatewayReasoningEffort;
     };
 
 const UNSUPPORTED_GATEWAY_MODEL_EFFORT = Object.freeze({ supported: false as const });
@@ -309,7 +316,7 @@ export interface RuntimeNativeModel {
   readonly model: string;
   /**
    * The runtime's own effort value (`agy` `thought_level`). A level outside the model's ladder is moved onto
-   * it; absent when the model has no ladder or no effort was given.
+   * it, and a missing or unknown one is the catalog's declared default; absent only when the model has no ladder.
    */
   readonly effort?: GatewayReasoningEffort;
 }
@@ -322,14 +329,16 @@ export function runtimeNativeModel(modelId: string, effort?: string): RuntimeNat
   const model = findGatewayModel(modelId);
   const runtime = model && PROVIDER_RUNTIMES.get(model.provider);
   if (!model || !runtime) return undefined;
-  const ladder = model.effort.supported ? model.effort.levels : [];
+  if (!model.effort.supported) return { runtime, model: upstreamModelId(model) };
+  const ladder = model.effort.levels;
   const requested = GATEWAY_REASONING_EFFORTS.find((level) => level === effort);
+  const resolved = requested === undefined
+    ? model.effort.default
+    : clampReasoningEffort(requested, ladder) as GatewayReasoningEffort;
   return {
     runtime,
     model: upstreamModelId(model),
-    ...(requested === undefined || ladder.length === 0
-      ? {}
-      : { effort: clampReasoningEffort(requested, ladder) as GatewayReasoningEffort }),
+    ...(resolved === undefined ? {} : { effort: resolved }),
   };
 }
 
@@ -810,7 +819,7 @@ function validateRegistry(value: GatewayModelsRegistry): void {
     // A native entry is judgment data for an alias the CLI resolves; serving fields would never be read.
     if (
       family.providerModelId || family.fastSupported || family.ultrafastSupported || family.fastUpstreamId || family.fast
-      || family.quotaScope || family.wire || family.aliases
+      || family.quotaScope || family.wire || family.aliases || (family.effort?.supported && family.effort.default)
     ) {
       throw new Error(`Native gateway model declares a serving field: ${owner}`);
     }
@@ -889,6 +898,16 @@ function validateRegistry(value: GatewayModelsRegistry): void {
         if (new Set(model.effort.levels).size !== model.effort.levels.length) {
           throw new Error(`Gateway effort levels contain duplicates: ${provider}/${model.modelId}`);
         }
+        // Only a runtime starts a session on a level of its own; a gateway request always names one.
+        if (runtime && model.effort.default === undefined) {
+          throw new Error(`Runtime gateway model declares no default effort: ${provider}/${model.modelId}`);
+        }
+        if (!runtime && model.effort.default !== undefined) {
+          throw new Error(`Gateway default effort is only declared by runtime providers: ${provider}/${model.modelId}`);
+        }
+        if (model.effort.default !== undefined && !model.effort.levels.includes(model.effort.default)) {
+          throw new Error(`Gateway default effort is not an advertised level: ${provider}/${model.modelId}/${model.effort.default}`);
+        }
       }
       const scopedId = scopedModelId(provider, model.modelId);
       registerLookupId(lookupIds, scopedId, `${provider}/${model.modelId}`);
@@ -939,6 +958,7 @@ function freezeGatewayModelEffort(
   return Object.freeze({
     supported: true as const,
     levels: Object.freeze([...effort.levels]),
+    ...(effort.default === undefined ? {} : { default: effort.default }),
   });
 }
 
