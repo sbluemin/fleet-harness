@@ -819,6 +819,8 @@ class AgentChatSession {
    */
   private rawCommands: readonly RuntimeCommand[] | null = null;
   private rawAgents: readonly RuntimeAgent[] | null = null;
+  /** 지금 목록이 명령·스킬을 가르는 정보와 함께 왔는가(`skill-catalog`). */
+  private catalogClassified = true;
   private catalogFlight: Promise<void> | null = null;
   /**
    * 지금까지 스킬로 확인된 이름들. `supportedCommands()`는 내장 명령과 스킬을 한 레코드 타입으로
@@ -2660,6 +2662,9 @@ class AgentChatSession {
 
   private primeCatalog(session: RuntimeSession): void {
     if (this.catalogFlight) return;
+    // 명령과 스킬을 가르는 정보(스킬 목록)를 주는 런타임만 분류한다. 그 밖의 런타임이 광고한 명령은 전부 그 런타임의 명령이다.
+    const classified = session.capabilities["skill-catalog"] === true;
+    this.catalogClassified = classified;
     this.catalogFlight = (async () => {
       try {
         // 런타임이 그 목록을 내지 않으면 "못 물었다"(`undefined`)와 같다.
@@ -2670,7 +2675,7 @@ class AgentChatSession {
           // `/`만 눌러 연 세션에서는 오지 않는다 — 그것에 기대면 그 세션 내내 스킬 전부가
           // 명령 칸에 선다. 이 요청은 턴과 무관하게 답한다.
           session.listSkills?.(),
-          this.readSkillDirNames(),
+          classified ? this.readSkillDirNames() : Promise.resolve([] as readonly string[]),
         ]);
         if (skills) for (const entry of skills) this.skillNames.add(entry.name);
         for (const name of onDisk) this.skillNames.add(name);
@@ -2681,6 +2686,8 @@ class AgentChatSession {
         // 아직 없을 수 있고, 그러면 스킬이 영영 명령 칸에 선다. 원본만 들고 읽을 때 가른다.
         if (commands) this.rawCommands = commands;
         if (agents) this.rawAgents = agents;
+        // 에이전트 목록을 내지 않는 런타임은 "없다"다 — 다시 물을 것이 없다.
+        else if (!session.listAgents) this.rawAgents = [];
       } catch {
         // 카탈로그가 없는 세션도 온전한 세션이다 — 덱만 비고 대화는 그대로 돈다.
       } finally {
@@ -2744,6 +2751,15 @@ class AgentChatSession {
     // 자리를 메운다. 새 판본의 진짜 내장 명령이 잠시 스킬 칸에 서는 것이 대가인데, 그것은
     // 머리글 하나가 틀리는 일이고 통과 여부는 바뀌지 않는다 — 반대 방향(스킬이 명령으로 서서
     // 정책표의 재단을 받는 것)보다 훨씬 가볍다.
+    const agents = dedupe(raw.agents.map((entry) => ({
+      name: entry.name,
+      description: entry.description ?? "",
+      argumentHint: "",
+      model: entry.model ?? null,
+    })));
+    // 분류 정보를 주지 않는 런타임이 광고한 명령은 전부 그대로 실행되는 그 런타임의 명령이다 — Claude 내장 명령의 정책표를
+    // 대지 않는다(그 표가 가리는 이름이 다른 런타임에서는 다른 명령이다).
+    if (!this.catalogClassified) return { commands: dedupe(raw.commands.map(toEntry)), skills: [], agents, unclassified: [] };
     const isBuiltIn = (name: string): boolean => !this.skillNames.has(name) && isClassifiedChatCommand(name);
     const commands: AgentChatCatalogEntry[] = [];
     for (const entry of dedupe(raw.commands.filter((row) => isBuiltIn(row.name)).map(toEntry))) {
@@ -2759,12 +2775,7 @@ class AgentChatSession {
     return {
       commands,
       skills: dedupe(raw.commands.filter((row) => !isBuiltIn(row.name)).map(toEntry)),
-      agents: dedupe(raw.agents.map((entry) => ({
-        name: entry.name,
-        description: entry.description ?? "",
-        argumentHint: "",
-        model: entry.model ?? null,
-      }))),
+      agents,
       unclassified: [...new Set(unclassified)],
     };
   }
