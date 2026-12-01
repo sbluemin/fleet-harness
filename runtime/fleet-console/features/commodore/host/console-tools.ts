@@ -1,3 +1,4 @@
+import { objectiveModelSchema } from "../../objectives/shared/model-choice.js";
 import { z } from "zod";
 import { defineConsoleTool } from "../../execution/shared/actions.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
@@ -34,7 +35,7 @@ const commodores = defineConsoleTool({
       memoryRefs: z.array(memoryRefSchema).max(MAX_MEMORY_ENTRIES).optional().describe("Fleet-memory refs to copy; copies keep source and dates, not unselected links."),
       model: z.string().refine(isExperimentModelId, "invalid_model").optional().describe("Only when the person named one; omitted means Opus."),
       effort: z.enum(COMMODORE_EFFORTS).optional().describe("Effort on that model's ladder; omitted means high or nearest rung."),
-      commanderModel: z.string().trim().min(1).max(128).optional().describe("Commander model for its objectives, only when the person named one; omitted means Opus."),
+      commanderModel: objectiveModelSchema.optional().describe("Commander model for its objectives, only when the person named one; omitted means Opus."),
       commanderEffort: z.string().trim().min(1).max(32).optional().describe("Commander effort on that ladder; omitted means medium or nearest rung."),
     }) },
   },

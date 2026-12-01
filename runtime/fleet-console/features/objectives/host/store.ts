@@ -6,7 +6,8 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { roleModelId } from "../shared/types.js";
+import { projectRoleCoordinates } from "../shared/types.js";
+import { objectiveModelSchema, roleModelId } from "../shared/model-choice.js";
 import type { RuntimeId } from "../../execution/shared/role-model.js";
 import { readObjectiveLaunch, type ObjectiveRecord } from "../shared/records/types.js";
 import { type ObjectiveDescription } from "../shared/records/archive.js";
@@ -55,6 +56,7 @@ import {
   OBJECTIVE_FILE,
   type MemberLaunch,
   type MemberNext,
+  type MemberPreset,
   notAppliedFailure,
   heldNextOutcome,
   type HostCoordinates,
@@ -601,14 +603,16 @@ function storedTurn(value: StoredMember["settledTurn"]): SettledTurn | undefined
   return value && typeof value === "object" && Number.isFinite(value.revision) && (value.generation === undefined || typeof value.generation === "string") ? value : undefined;
 }
 function storedNext(value: StoredMember["next"]): MemberNext | null {
-  if (!value || typeof value !== "object" || !shortText(value.model, 128) || !value.from || typeof value.from !== "object") return null;
+  if (!value || typeof value !== "object" || !shortText(value.model, 141) || !value.from || typeof value.from !== "object") return null;
   // 「다음 재개」 시절의 표식(reservedWhile·reservedGeneration)은 더 뜻이 없다 — 읽을 때 버린다.
-  const { reservedWhile: _while, reservedGeneration: _generation, ...rest } = value as MemberNext & { reservedWhile?: unknown; reservedGeneration?: unknown };
-  // 예약 모델만 접는다. from은 예약 당시의 실행값이라 원문을 둔다.
+  const { reservedWhile: _while, reservedGeneration: _generation, runtime, from, was, ...rest } = value as MemberNext & { runtime?: RuntimeId; from: MemberPreset & { runtime?: RuntimeId }; reservedWhile?: unknown; reservedGeneration?: unknown };
+  const model = roleModelId(rest.model, runtime);
+  if (!objectiveModelSchema.safeParse(model).success) return null;
+  const previous = canonicalStoredLaunch(was);
   const cause = value.cause && typeof value.cause === "object" && typeof value.cause.message === "string"
     ? { message: value.cause.message, ...(typeof value.cause.name === "string" ? { name: value.cause.name } : {}), ...(typeof value.cause.code === "string" ? { code: value.cause.code } : {}),
       ...(typeof value.cause.errorClass === "string" ? { errorClass: value.cause.errorClass } : {}), ...(typeof value.cause.exitCode === "number" ? { exitCode: value.cause.exitCode } : {}), ...(typeof value.cause.signal === "string" ? { signal: value.cause.signal } : {}) } : undefined;
-  return { ...rest, model: roleModelId(rest.model, rest.runtime), ...(shortText(value.effort, 32) ? {} : { effort: undefined }), ...(shortText(value.failed, 64) ? {} : { failed: undefined }), cause: shortText(value.failed, 64) ? cause : undefined, ...(value.held === "host" || value.held === "plugin" ? {} : { held: undefined }) };
+  return { ...rest, model, from: { ...(typeof from.model === "string" ? { model: roleModelId(from.model, from.runtime) } : {}), ...(typeof from.effort === "string" ? { effort: from.effort } : {}) }, ...(previous ? { was: previous } : {}), ...(shortText(value.effort, 32) ? {} : { effort: undefined }), ...(shortText(value.failed, 64) ? {} : { failed: undefined }), cause: shortText(value.failed, 64) ? cause : undefined, ...(value.held === "host" || value.held === "plugin" ? {} : { held: undefined }) };
 }
 
 function canonicalStoredLaunch(launch: { readonly mode?: string; readonly model?: string; readonly runtime?: RuntimeId; readonly effort?: string } | null | undefined): MemberLaunch | undefined {
@@ -616,13 +620,13 @@ function canonicalStoredLaunch(launch: { readonly mode?: string; readonly model?
   if (!launch || launch.mode !== "model" || typeof launch.model !== "string" || launch.model.length === 0) return undefined;
   const model = roleModelId(launch.model, launch.runtime);
   const effort = typeof launch.effort === "string" ? launch.effort : undefined;
-  return { mode: "model", model, ...(launch.runtime === "antigravity" ? { runtime: launch.runtime } : {}), ...(effort !== undefined ? { effort } : {}) };
+  if (!objectiveModelSchema.safeParse(model).success) return undefined;
+  return { mode: "model", model, ...(effort !== undefined ? { effort } : {}) };
 }
 
 function canonicalStoredNext(next: MemberNext | null | undefined): MemberNext | null | undefined {
   if (!next) return next;
-  const model = roleModelId(next.model, next.runtime);
-  return model === next.model ? next : { ...next, model };
+  return storedNext(next);
 }
 
 /** 기본값·빈 값은 쓰지 않는다 — 저장 모양에는 뜻이 있는 값만 남는다. */
@@ -805,13 +809,13 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       // 호스트가 든 턴 뒤 예약은 호스트 좌표를 다시 읽어 아직·적용됨·적용되지 않음을 가른다(저장은 감시자가 한다). 호스트 좌표가 없으면
       // 그새 잠들었거나 터미널로 바뀌었다 — 감시자가 지금 상태에 맞게 다시 걸 때까지 아직이다.
       const host = stored && !stored.failed && stored.held === "host" ? options.coordinates?.(member.id) ?? null : null;
-      const held = host ? heldNextOutcome(stored!, host) : null;
+      const held = host ? heldNextOutcome(stored!, projectRoleCoordinates(host)) : null;
       const applied = legacy || held === "applied";
-      const next = applied ? null : held === "not_applied" ? { ...stored!, ...notAppliedFailure(stored!, host!) } : stored;
+      const next = applied ? null : held === "not_applied" ? { ...stored!, ...notAppliedFailure(stored!, projectRoleCoordinates(host!)) } : stored;
       const memberOutcome = options.observe ? deriveFailedOutcome(options.observe(member.id)) : undefined;
       return { id: member.id, role: member.role, by: member.by, ...(member.brief ? { brief: member.brief } : {}), ...(member.proposal ? { proposal: member.proposal } : {}),
         launch: canonicalStoredLaunch(member.launch) ?? null,
-        sessionName: preset?.sessionName ?? null, ...(preset?.runtime ? { runtime: preset.runtime } : {}), ...(preset?.model ? { model: roleModelId(preset.model, preset.runtime) } : {}), ...(preset?.effort ? { effort: preset.effort } : {}),
+        sessionName: preset?.sessionName ?? null, ...(preset?.model ? { model: roleModelId(preset.model, preset.runtime) } : {}), ...(preset?.effort ? { effort: preset.effort } : {}),
         switchesLive: options.liveSwitch === true,
         next: next ? { model: next.model, ...(next.effort ? { effort: next.effort } : {}), failed: next.failed ?? null, ...(next.failed && next.cause ? { cause: next.cause } : {}) } : null,
         ...(memberOutcome ? { outcome: memberOutcome } : {}),
@@ -833,7 +837,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       groupId: node ? node.groupId ?? null : liveGroup(pending!.commodoreId, pending!.groupId),
       title: node?.title ?? pending!.title,
       createdAt: node?.ts.createdAt ?? pending!.createdAt,
-      commander: { sessionName: launch.sessionName, ...("runtime" in launch && launch.runtime ? { runtime: launch.runtime } : {}), ...(launch.model ? { model: roleModelId(launch.model, "runtime" in launch ? launch.runtime : undefined) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}) },
+      commander: { sessionName: launch.sessionName, ...(launch.model ? { model: roleModelId(launch.model, "runtime" in launch ? launch.runtime : undefined) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}) },
       note: stored.note,
       attachments: stored.attachments ?? [],
       results: stored.results ?? [],
@@ -909,7 +913,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
           ...(mission.by ? { by: mission.by } : {}),
           objectiveId: member && options.objectiveRecords.get(member.id) ? member.id : null,
           sessionName: member?.sessionName ?? null,
-          ...(member?.launch && member.model ? { model: roleModelId(member.model, member.runtime) } : {}),
+          ...(member?.launch && member.model ? { model: roleModelId(member.model) } : {}),
           ...(member?.launch && member.effort ? { effort: member.effort } : {}),
           records: (mission.records ?? []).map((record, index) => ({ ...record, kind: index === 0 ? "done" as const : "redone" as const })),
           seen: mission.seen ?? 0,
@@ -1719,7 +1723,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     storedMember(objectiveId, memberId) {
       try {
         const member = (locate(objectiveId).stored.members ?? []).find((candidate) => candidate.id === memberId);
-        return member ? { ...member, launchBy: member.launchBy === "commander" ? "commander" : "human", ...(member.next ? { next: storedNext(member.next) ?? undefined } : {}) } : null;
+        return member ? { ...member, launch: canonicalStoredLaunch(member.launch), launchBy: member.launchBy === "commander" ? "commander" : "human", ...(member.next ? { next: storedNext(member.next) ?? undefined } : {}) } : null;
       } catch { return null; }
     },
     memberRemove(objectiveId, memberId) {

@@ -1,4 +1,5 @@
-import { roleRuntimeSchema, runtimeModelIdSchema } from "../../execution/shared/role-model.js";
+import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
+import { objectiveModelSchema, roleModelId } from "../../objectives/shared/model-choice.js";
 import type { ConsoleCommodoreSummary } from "../shared/contracts/theaters.js";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "../../../protocol/desktop/console-section.js";
 import { consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle } from "./roster.js";
@@ -56,6 +57,7 @@ import type { CommodoreStateView } from "../shared/contracts/types.js";
 
 /** 감독자가 라우트에 꽂는 손 — 메시지는 실제 runner가 있을 때만 받는다. */
 export interface CommodoreRouteHooks {
+  readonly checkObjectiveAntigravityModel?: (model: string, effort?: string) => boolean;
   /** 마켓플레이스 등록부와 카탈로그. 없으면 플러그인 라우트는 commodore_unavailable 로 거절한다. */
   readonly plugins?: import("./plugins.js").CommodorePlugins;
   /** 이미 인증된 full 접속 세션의 호스트 내부 핸들. 식별할 수 없으면 ACP 훅 재확인은 닫힌다. */
@@ -142,8 +144,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       const found = hooks.objective?.(id);
       return [id, found && found.commodoreId === commodoreId ? { title: found.title } : null];
     }));
-    const { antigravity: _retiredResidentSelection, ...publicState } = state;
-    return { commodoreId, theaterIds: hooks.theaterIds?.(commodoreId) ?? [], state: publicState, boardReady, enabled: settings.commodore, defaults: experimentAideSelection(settings, "commodore"), active, run: { ...run, totals: state.run ?? EMPTY_RUN_TOTALS }, asks: { open: asks.filter((ask) => !ask.settled).length, objectives } };
+    return { commodoreId, theaterIds: hooks.theaterIds?.(commodoreId) ?? [], state, boardReady, enabled: settings.commodore, defaults: experimentAideSelection(settings, "commodore"), active, run: { ...run, totals: state.run ?? EMPTY_RUN_TOTALS }, asks: { open: asks.filter((ask) => !ask.settled).length, objectives } };
   };
   const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>) => Promise<unknown> | unknown, persistLanguage = true): RouteHandler => async ({ req, res }) => {
     if (req.method !== "POST") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
@@ -440,8 +441,9 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/intel/add", method: "POST", summary: "Add an intel item from the person to a Commodore.", handler: json(commodoreRef.extend({ text: z.string().trim().min(1).max(MAX_INTEL_TEXT) }).strict(), ({ commodoreId, text }) => { read(commodoreId); const { state, item } = store.addIntel(commodoreId, { text, source: "person" }); return { ...view(commodoreId, state), item }; }) },
     { name: "commodore/intel/edit", method: "POST", summary: "Edit the text of an intel item in place; its id, source and position stay. Unchanged text is a no-op.", handler: json(commodoreRef.extend({ intelId: ids, text: z.string().trim().min(1).max(MAX_INTEL_TEXT) }).strict(), ({ commodoreId, intelId, text }) => { read(commodoreId); const { state, item } = store.editIntel(commodoreId, intelId, text); return { ...view(commodoreId, state), item }; }) },
     { name: "commodore/intel/remove", method: "POST", summary: "Remove an intel item from a Commodore.", handler: json(commodoreRef.extend({ intelId: ids }).strict(), ({ commodoreId, intelId }) => { read(commodoreId); return view(commodoreId, store.removeIntel(commodoreId, intelId)); }) },
-    { name: "commodore/coordinates", method: "POST", summary: "Set or clear a Theater's Commodore model and effort; cleared falls back to the experiment defaults. Applies from the next turn.", handler: json(commodoreRef.extend({ model: z.string().refine(isExperimentModelId).nullable(), effort: z.enum(COMMODORE_EFFORTS).nullable(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, effort, speed, fast }) => {
+    { name: "commodore/coordinates", method: "POST", summary: "Set or clear a Theater's Commodore model and effort; cleared falls back to the experiment defaults. Applies from the next turn.", handler: json(commodoreRef.extend({ model: z.string().max(141).refine((id) => isExperimentModelId(id) || isAntigravityModelId(id)).nullable(), effort: z.enum(COMMODORE_EFFORTS).nullable(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, effort, speed, fast }) => {
       read(commodoreId);
+      if (model !== null && isAntigravityModelId(model)) throw new CommodoreStoreError("commodore_runtime_unsupported");
       if (speed !== undefined && fast !== undefined) throw new CommodoreStoreError("invalid_request");
       const selectedSpeed = speed ?? (fast === true ? "fast" : fast === false ? "standard" : undefined);
       if ((model === null) !== (effort === null) || (model === null && selectedSpeed !== undefined)) throw new CommodoreStoreError("invalid_request");
@@ -455,14 +457,17 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       else ctx.host.http.writeJson(res, 409, { error: "commodore_runtime_unsupported" });
       return true;
     } },
-    { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, AI Gateway routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ runtime: roleRuntimeSchema.optional(), model: z.string().trim().min(1).max(128).nullable().optional(), effort: z.string().trim().min(1).max(32).nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, runtime, effort, speed, fast }) => {
+    { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, AI Gateway routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ model: objectiveModelSchema.nullable().optional(), effort: z.string().trim().min(1).max(32).nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, effort, speed, fast }) => {
       read(commodoreId);
       if (model === undefined) throw new CommodoreStoreError("invalid_request");
       if (speed !== undefined && fast !== undefined) throw new CommodoreStoreError("invalid_request");
       const selectedSpeed = speed ?? (fast === true ? "fast" : fast === false ? "standard" : undefined);
       if (model === null && (effort || selectedSpeed !== undefined)) throw new CommodoreStoreError("invalid_request");
-      if (runtime === "antigravity" && (!runtimeModelIdSchema.safeParse(model).success || selectedSpeed !== undefined)) throw new CommodoreStoreError("invalid_request");
-      return view(commodoreId, store.setCommander(commodoreId, model === null ? null : { model: runtime === "antigravity" ? model : canonicalModelId(model), ...(runtime === "antigravity" ? { runtime } : {}), ...(effort ? { effort } : {}), ...(selectedSpeed !== undefined ? { speed: selectedSpeed } : {}) }));
+      if (model !== null && isAntigravityModelId(model)) {
+        if (selectedSpeed !== undefined) throw new CommodoreStoreError("invalid_request");
+        if (!hooks.checkObjectiveAntigravityModel?.(model, effort ?? undefined)) throw new CommodoreStoreError("model_not_in_roster", undefined, { model });
+      }
+      return view(commodoreId, store.setCommander(commodoreId, model === null ? null : { model: roleModelId(model), ...(effort ? { effort } : {}), ...(selectedSpeed !== undefined ? { speed: selectedSpeed } : {}) }));
     }) },
     { name: "commodore/routine-toggle", method: "POST", summary: "Enable or pause a routine as the person.", handler: json(commodoreRef.extend({ routineId: ids, enabled: z.boolean() }).strict(), ({ commodoreId, routineId, enabled }) => {
       read(commodoreId);

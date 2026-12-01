@@ -1,4 +1,4 @@
-import { roleRuntimeSchema, runtimeModelIdSchema, type RuntimeId } from "../../../execution/shared/role-model.js";
+import { objectiveModelSchema } from "../../../objectives/shared/model-choice.js";
 import { AGENT_EFFORTS, type AgentEffort } from "../../../ai-gateway/shared/models.js";
 import { isExperimentModelId, type ExperimentAideSelection } from "../../../settings/shared/experiments.js";
 import { z } from "zod";
@@ -127,8 +127,6 @@ export const commodoreStateSchema = z.object({
   sources: z.array(commodoreSourceSchema).max(MAX_SOURCES),
   /** Theater 별 모델·강도. 없으면 실험 기능 행의 기본 좌표. 다음 턴부터 적용된다. */
   model: modelId.optional(),
-  antigravity: z.object({ model: runtimeModelIdSchema, effort: z.string().trim().min(1).max(32).optional() }).strict().optional(),
-  commanderRuntime: roleRuntimeSchema.optional(),
   effort: effort.optional(),
   /** 사람이 사령관 모델 선택기에서 고른 속도(일반·Fast·Ultrafast). Fast 지원 모델에만 둔다. 없으면 AI Gateway 설정을 따른다. */
   speed: z.enum(["standard", "fast", "ultrafast"]).optional(),
@@ -138,7 +136,7 @@ export const commodoreStateSchema = z.object({
    * 사람이 정한, 사령관이 만드는 목표(직접 추가·후속 선택)의 지휘관 모델·강도. 없으면 라우팅이다(사령관이 넘긴 모델이 없으면 AI Gateway가 고른다). 강도는 모델 행의 사다리에서
    * 고르므로 낱말만 검사한다(보드의 지휘관 프리셋과 같은 경계).
    */
-  commanderModel: z.string().trim().min(1).max(128).optional(),
+  commanderModel: objectiveModelSchema.optional(),
   commanderEffort: z.string().trim().min(1).max(32).optional(),
   /** 그 지휘관 모델의 속도(일반·Fast·Ultrafast) — 사령관이 지휘관 모델을 생략해 이 설정을 쓸 때만 실행에 실린다. 속도 지원 모델에만 둔다. */
   commanderSpeed: z.enum(["standard", "fast", "ultrafast"]).optional(),
@@ -240,7 +238,7 @@ export interface CommodoreRunStatus {
     readonly detail?: CommodoreContextDetail;
   };
   /** 지금 열린 세션이 실제로 도는 모델·강도(로스터 폴백까지 푼 좌표). 설정을 바꿔도 다음 교대 전까지는 이 값이다. 열린 세션이 없으면 없다. */
-  readonly session?: { readonly model: string; readonly runtime?: RuntimeId; readonly effort?: string };
+  readonly session?: { readonly model: string; readonly effort?: string };
   /**
    * 재시도를 기다리는 실패 메시지 — 있으면 화면이 「실패한 메시지 건너뛰기」를 함께 보인다.
    * `seq`는 기록의 그 `message` 줄이고 `code`는 그 턴의 정규화 사유다.

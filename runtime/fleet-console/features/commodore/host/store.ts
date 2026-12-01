@@ -1,4 +1,5 @@
-import type { RuntimeId } from "../../execution/shared/role-model.js";
+import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
+import { roleModelId } from "../../objectives/shared/model-choice.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -70,7 +71,7 @@ export interface CommodoreStore {
   setCoordinates(commodoreId: string, coordinates: CommodoreCoordinates | null): CommodoreState;
   setAutoMemoryEnabled(commodoreId: string, enabled: boolean): CommodoreState;
   /** 사령관이 만드는 목표의 지휘관 모델·강도·속도 — null 은 「라우팅」이다. */
-  setCommander(commodoreId: string, commander: { readonly runtime?: RuntimeId; readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null): CommodoreState;
+  setCommander(commodoreId: string, commander: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null): CommodoreState;
   /** 사람이 고른 플러그인 목록 — 비면 필드를 지운다. 같으면 아무 일도 없다(세션을 헛되이 교체하지 않는다). 빠진 id는 목표 세션 제외 목록에서도 떨어진다. */
   setPlugins(commodoreId: string, plugins: readonly string[]): CommodoreState;
   /**
@@ -349,8 +350,9 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       return commit(commodoreId, { ...current, intel }, "intel-removed", intelId, { id: item.id, text: item.text });
     },
     setCoordinates(commodoreId, coordinates) {
+      if (coordinates && isAntigravityModelId(coordinates.model)) throw new CommodoreStoreError("commodore_runtime_unsupported");
       const current = load(commodoreId);
-      const { model: _model, effort: _effort, speed: _speed, fast: _fast, antigravity: _runtime, ...rest } = current;
+      const { model: _model, effort: _effort, speed: _speed, fast: _fast, ...rest } = current;
       return commit(commodoreId, coordinates ? { ...rest, model: coordinates.model, effort: coordinates.effort, ...(coordinates.speed !== undefined ? { speed: coordinates.speed } : {}) } : rest, "coordinates");
     },
     setAutoMemoryEnabled(commodoreId, enabled) {
@@ -360,9 +362,9 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     },
     setCommander(commodoreId, commander) {
       const current = load(commodoreId);
-      const { commanderModel: _model, commanderRuntime: _runtime, commanderEffort: _effort, commanderSpeed: _speed, commanderFast: _fast, ...rest } = current;
+      const { commanderModel: _model, commanderEffort: _effort, commanderSpeed: _speed, commanderFast: _fast, ...rest } = current;
       if (!commander) return commit(commodoreId, rest, "commander");
-      return commit(commodoreId, { ...rest, commanderModel: commander.model, ...(commander.runtime ? { commanderRuntime: commander.runtime } : {}), ...(commander.effort ? { commanderEffort: commander.effort } : {}), ...(commander.speed !== undefined ? { commanderSpeed: commander.speed } : {}) }, "commander");
+      return commit(commodoreId, { ...rest, commanderModel: roleModelId(commander.model), ...(commander.effort ? { commanderEffort: commander.effort } : {}), ...(commander.speed !== undefined ? { commanderSpeed: commander.speed } : {}) }, "commander");
     },
     setPlugins(commodoreId, plugins) {
       const current = load(commodoreId);
@@ -554,7 +556,7 @@ function readContainedFile(dir: string, file: string, label: string): string | n
 
 function foldCommodoreModels(state: CommodoreState): CommodoreState {
   const model = state.model ? canonicalModelId(state.model) : state.model;
-  const commanderModel = state.commanderModel ? canonicalModelId(state.commanderModel) : state.commanderModel;
+  const commanderModel = state.commanderModel ? roleModelId(state.commanderModel) : state.commanderModel;
   if (model === state.model && commanderModel === state.commanderModel) return state;
   return { ...state, ...(model ? { model } : {}), ...(commanderModel ? { commanderModel } : {}) };
 }

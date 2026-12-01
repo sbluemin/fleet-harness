@@ -1,3 +1,4 @@
+import { fromAntigravityModelId, toAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
@@ -71,7 +72,7 @@ const stubEnabledModels = () => vi.stubGlobal("fetch", async (url: string) => St
     ] })
   : new Response("", { status: 404 }));
 
-function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null }) {
+function harness(routingOrigin: () => string | null = () => null, options?: { readonly checkObjectiveAntigravityModel?: (model: string, effort?: string) => boolean; readonly reportQuietMs?: number; readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null }) {
   // 실제 파일 저장소는 심볼릭 링크 경로를 거절한다 — macOS 의 /var 같은 임시 경로도 실경로로 고정한다.
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-objectives-")));
   dirs.push(dir);
@@ -234,6 +235,7 @@ title: input.title});
     server: { origin: () => routingOrigin() ?? "http://console.invalid" },
     objectiveRecords: objectiveRecordsHost,
     consoleControl: {
+      checkObjectiveAntigravityModel: options?.checkObjectiveAntigravityModel,
       request: async (input: ConsoleActionInput) => {
         if (input.kind === "send") {
           const duringSend = hostFault.duringSend; hostFault.duringSend = null; duringSend?.();
@@ -257,7 +259,8 @@ title: input.title});
         launches.push({ title: input.title, sessionName: input.sessionName, text: input.text, dormant: input.dormant, disableAutoMemory: input.disableAutoMemory, groupId: input.groupId });
         // 호스트 관측 — 첫 메시지 없이 띄운 세션은 유휴(대기), dormant 로 만든 것은 휴면.
         activity.set(id, input.dormant ? "dormant" : "idle");
-        const payload = { session: { harness: "claude-code", ...(input.runtime ? { runtime: input.runtime } : {}), ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}) } };
+        const acpModel = input.model ? fromAntigravityModelId(input.model) : undefined;
+        const payload = { session: { harness: "claude-code", ...(acpModel ? { runtime: "antigravity" } : {}), ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.model ? { model: acpModel ?? input.model } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}) } };
         if (input.childSessionId && input.parentObjectiveId) {
           const parent = objectiveRecords.get(input.parentObjectiveId)!;
           parent.sessions = [...(parent.sessions ?? []), { id, ...payload, ts: { createdAt: clock++, updatedAt: clock } }];
@@ -272,7 +275,8 @@ title: input.title});
       setUnstartedPreset: async (objectiveId: string, input: { model: string; effort: string | null }) => {
         const node = objectiveRecords.get(objectiveId)!;
         seedLaunchCoordinate(objectiveId, input.model, input.effort);
-        objectiveRecordsHost.patch(objectiveId, { ...({ ...node, session: { ...(node.session as object), model: input.model, effort: input.effort ?? undefined } }) });
+        const raw = fromAntigravityModelId(input.model);
+        objectiveRecordsHost.patch(objectiveId, { ...({ ...node, session: { ...(node.session as object), ...(raw ? { runtime: "antigravity" } : {}), model: raw ?? input.model, effort: input.effort ?? undefined } }) });
         return { ok: true, applied: "now" };
       },
       prepareChat: async (objectiveId: string) => {
@@ -360,6 +364,41 @@ title: input.title});
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000030806000000", "hex");
 
 describe("Objectives contract", () => {
+  it("requires a confirmed qualified model for public Objective selection without changing Commander and member authority", async () => {
+    const raw = "claude-gateway--opaque/" + "x".repeat(128 - "claude-gateway--opaque/".length);
+    const model = toAntigravityModelId(raw);
+    const { route, launch, store, call, ctx, objectiveRecords } = harness(undefined, {
+      checkObjectiveAntigravityModel: (id, effort) => id === model && (effort === undefined || effort === "low"),
+    });
+    const requests = vi.spyOn(ctx.consoleControl!, "request");
+    const applyPreset = vi.spyOn(ctx.consoleControl!, "setUnstartedPreset");
+    const { id } = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Qualified choice", note: "fixture", groupId: null });
+    expect(await route("plan/request", { objectiveId: id, commander: { model: raw, runtime: "antigravity" } })).toMatchObject({ status: 400 });
+    expect(await route("plan/request", { objectiveId: id, commander: { model, effort: "unconfirmed" } })).toEqual({ status: 409, value: { error: "model_not_in_catalog" } });
+    expect(objectiveRecords.has(id)).toBe(false);
+    expect((await route("plan/request", { objectiveId: id, commander: { model, effort: "low" } })).status).toBe(200);
+    const launchRequest = requests.mock.calls.map(([input]) => input).find((input) => input.kind === "launch");
+    expect(launchRequest).toMatchObject({ model, effort: "low" });
+    expect(launchRequest).not.toHaveProperty("runtime");
+    expect(objectiveRecords.get(id)?.session).toMatchObject({ runtime: "antigravity", model: raw });
+    const commander = store.find(id)!.commander;
+    expect(commander).toMatchObject({ model, effort: "low" });
+    expect(commander).not.toHaveProperty("runtime");
+    expect(await route("objective/patch", { objectiveId: id, patch: { launch: { model, runtime: "antigravity" } } })).toMatchObject({ status: 400 });
+    expect((await route("objective/patch", { objectiveId: id, patch: { launch: { model, effort: "low" } } })).status).toBe(200);
+    expect(applyPreset).toHaveBeenLastCalledWith(id, { model, effort: "low" });
+    expect(await route("member/add", { objectiveId: id, member: { role: "Worker", launch: { mode: "model", model: model + "x" } } })).toMatchObject({ status: 400 });
+    const plan = await call("plan", { missions: [{ title: "Check", text: "Check fixture", member: "Worker" }], members: [{ role: "Worker", model, effort: "low" }] }, id);
+    expect(plan.isError, JSON.stringify(plan.structuredContent)).not.toBe(true);
+    const member = store.find(id)!.members[0]!;
+    expect(member.launch).toEqual({ mode: "model", model, effort: "low" });
+    expect((await route("commander/start", { objectiveId: id, commander: { model, effort: "low" } })).status).toBe(200);
+    expect(objectiveRecords.get(member.id)?.session).toMatchObject({ runtime: "antigravity", model: raw });
+    const choice = { member: member.id, mode: "model", model, effort: "low" };
+    expect((await call("set_member_launch", choice, member.id)).structuredContent).toMatchObject({ error: "not_commander" });
+    expect((await call("set_member_launch", { ...choice, runtime: "antigravity" }, id)).structuredContent).toMatchObject({ error: "invalid_arguments" });
+  });
+
   // Core의 두 파일 복구 시험으로는 목표 파일의 done와 미완료 요청 사이 틈을 검증할 수 없다.
   it("keeps a completed objective active until a person archives it, lets the person talk to its Commander without reopening it, and retains its record until public purge", async () => {
     const h = harness();
@@ -2000,9 +2039,10 @@ describe("Objectives contract", () => {
   it("chooses the Commander model at plan or commence and edits it only after a session exists", async () => {
     let configured: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null = null;
     const judge = { model: "codex--gpt-6.2-sol", effort: "medium" };
-    let running: { readonly runtime?: "antigravity"; readonly model: string; readonly effort?: string } | null = judge;
+    let running: { readonly model: string; readonly effort?: string } | null = judge;
+    const routedAcpModel = toAntigravityModelId("claude-gateway--opaque/agy-id");
     const coordinates = { model: "xai--grok-4.7", effort: "low" };
-    const { ctx, store, launch, workspace, launches, activity, surfaces, objectiveRecords, objectivesDir, objectiveRecordsHost } = harness(() => "http://console.invalid", { commodoreCommander: () => configured, commodoreSession: () => running, commodoreCoordinates: () => coordinates });
+    const { ctx, store, launch, workspace, launches, activity, surfaces, objectiveRecords, objectivesDir, objectiveRecordsHost } = harness(() => "http://console.invalid", { commodoreCommander: () => configured, commodoreSession: () => running, commodoreCoordinates: () => coordinates, checkObjectiveAntigravityModel: (model) => model === routedAcpModel });
     const catalog = { plugins: [{ id: "terminal", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
       { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }, { id: "high", label: "HIGH", launch: { effort: "high" } }] },
       { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
@@ -2014,7 +2054,8 @@ describe("Objectives contract", () => {
       { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
     ] };
     let routingStatus = 503;
-    let tagged = false;
+    let decisionModel = "sonnet[1m]";
+    let legacyDecision = false;
     const routingBodies: string[] = [];
     const disposed: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
@@ -2026,7 +2067,7 @@ describe("Objectives contract", () => {
         routingBodies.push(String(init?.body ?? ""));
         if (routingStatus !== 200) return new Response("unavailable", { status: routingStatus });
         const body = JSON.parse(String(init?.body ?? "{}")) as { items?: { key: string }[] };
-        return Response.json({ decisions: (body.items ?? []).map((item) => ({ key: item.key, ...(tagged ? { runtime: "antigravity", id: "claude-gateway--opaque/agy-id" } : {}), model: "sonnet[1m]", effort: "low", via: "route", because: "fit" })) });
+        return Response.json({ decisions: (body.items ?? []).map((item) => ({ key: item.key, ...(legacyDecision ? { runtime: "antigravity", id: "claude-gateway--opaque/agy-id" } : {}), model: decisionModel, effort: "low", via: "route", because: "fit" })) });
       }
       return new Response("", { status: 404 });
     });
@@ -2124,10 +2165,14 @@ describe("Objectives contract", () => {
     expect(JSON.parse(routingBodies[asked] ?? "{}")).toMatchObject({ objectiveId: routedId, judge, items: [expect.objectContaining({ key: routedId })] });
     expect(launches).toHaveLength(beforeRoute + 1);
     // 사령관의 실행이 ACP여도 판정 요청은 별도의 Claude 좌표를 쓴다.
-    running = { runtime: "antigravity", model: "agy-commodore" };
-    tagged = true;
+    running = { model: toAntigravityModelId("agy-commodore") };
+    decisionModel = routedAcpModel;
+    legacyDecision = true;
     const fallback = await again({ action: "add", theaterId: "t1", title: "Coordinates" });
     const fallbackId = fallback.structuredContent.objectiveId as string;
+    expect((await again({ action: "plan", objectiveId: fallbackId })).structuredContent).toMatchObject({ error: "gateway_models_unavailable" });
+    expect(objectiveRecords.has(fallbackId)).toBe(false);
+    legacyDecision = false;
     const askedCoordinates = routingBodies.length;
     expect((await again({ action: "plan", objectiveId: fallbackId })).structuredContent).toMatchObject({ ok: true });
     const coordinatesBody = JSON.parse(routingBodies[askedCoordinates] ?? "{}") as { commander?: unknown };
@@ -2141,8 +2186,9 @@ describe("Objectives contract", () => {
     reloaded.setPlanning(fallbackId, false);
     expect(await relaunch.muster(fallbackId)).toMatchObject([{ id: selected.id, state: "launched" }, { id: automatic.id, state: "launched" }]);
     expect(JSON.parse(routingBodies.at(-1)!)).toMatchObject({ objectiveId: fallbackId, judge: coordinates, targetRole: "member", items: [expect.objectContaining({ key: automatic.id })] });
-    expect(JSON.parse(routingBodies.at(-1)!)).not.toHaveProperty("commander");
-    expect(reloaded.find(fallbackId)!.members).toMatchObject([{ launch: { model: "opus[1m]" } }, { launch: null, runtime: "antigravity", model: "claude-gateway--opaque/agy-id" }]);
+    expect(JSON.parse(routingBodies.at(-1)!).commander).toEqual({ model: routedAcpModel, effort: "low" });
+    expect(reloaded.find(fallbackId)!.members).toMatchObject([{ launch: { model: "opus[1m]" } }, { launch: null, model: routedAcpModel }]);
+    expect(reloaded.find(fallbackId)!.members[1]).not.toHaveProperty("runtime");
     // 레코드 보관 사건만으로 판단 세션을 버린다. 이 테스트의 보관 포트는 사건을 내지 않으므로 기능이 구독하는 사건을 직접 낸다.
     const listeners = new Map<string, Array<(payload: unknown) => void>>();
     const bus = {

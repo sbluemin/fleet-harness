@@ -10,8 +10,8 @@ export const objectiveRequestSourceSchema = z.discriminatedUnion("kind", [
 ]);
 export type ObjectiveRequestSource = z.output<typeof objectiveRequestSourceSchema>;
 import type { ConsoleCoordinatesFailureCause, ConsoleTurnFailure } from "../../execution/shared/control.js";
-import { roleRuntimeSchema, type RuntimeId } from "../../execution/shared/role-model.js";
-import { canonicalModelId } from "../../ai-gateway/shared/models.js";
+import type { RuntimeId } from "../../execution/shared/role-model.js";
+import { objectiveModelSchema, roleModelId } from "./model-choice.js";
 
 /** 살아 있는 구성원의 직전 실패와 표시 횟수. acknowledge는 inbox만 해소한다. */
 export interface ObjectiveMemberFailure extends ConsoleTurnFailure {
@@ -145,11 +145,10 @@ export interface ObjectiveEdits {
 }
 export interface ObjectiveCompletion { readonly at: number; readonly by?: ObjectiveActor }
 
-export type MemberLaunch = { readonly mode: "model"; readonly model: string; readonly runtime?: RuntimeId; readonly effort?: string };
+export type MemberLaunch = { readonly mode: "model"; readonly model: string; readonly effort?: string };
 
 /** 모델·강도 한 쌍 — 강도가 없으면 그 모델의 기본이다. */
 export interface MemberPreset {
-  readonly runtime?: RuntimeId;
   readonly model?: string;
   readonly effort?: string;
 }
@@ -160,7 +159,6 @@ export interface MemberPreset {
  * 바꾸지 못했다는 표시다(세션 좌표는 실행값 그대로다).
  */
 export interface MemberNext {
-  readonly runtime?: RuntimeId;
   readonly model: string;
   readonly effort?: string;
   readonly from: MemberPreset;
@@ -189,8 +187,16 @@ export interface HostCoordinates {
   readonly refused?: { readonly model: string; readonly effort: string | null; readonly cause: ConsoleCoordinatesFailureCause };
 }
 
-export const roleModelId = (value: string, runtime?: RuntimeId): string => runtime === "antigravity" ? value : canonicalModelId(value);
-const samePair = (a: MemberPreset, b: MemberPreset) => (a.runtime ?? "claude") === (b.runtime ?? "claude") && roleModelId(a.model ?? "", a.runtime) === roleModelId(b.model ?? "", b.runtime) && (a.effort ?? "") === (b.effort ?? "");
+export function projectRoleCoordinates(value: HostCoordinates & { readonly runtime?: RuntimeId }): HostCoordinates {
+  const { runtime, ...coordinates } = value;
+  return {
+    ...coordinates,
+    model: roleModelId(value.model, runtime),
+    pending: value.pending ? { ...value.pending, model: roleModelId(value.pending.model, runtime) } : null,
+    ...(value.refused ? { refused: { ...value.refused, model: roleModelId(value.refused.model, runtime) } } : {}),
+  };
+}
+const samePair = (a: MemberPreset, b: MemberPreset) => roleModelId(a.model ?? "") === roleModelId(b.model ?? "") && (a.effort ?? "") === (b.effort ?? "");
 
 /**
  * 호스트가 든 예약의 지금 결말 — 떠 있는 채팅의 호스트 좌표로 가른다. 호스트 좌표가 없으면(그새 잠들었거나 터미널로 바뀜) 메모리의
@@ -251,7 +257,6 @@ export interface ObjectiveMember extends Omit<StoredMember, "launch" | "launchBy
   /** 저장된 허용. 키 없음은 false. */
   readonly sessionName: string | null;
   /** 지금 프로세스의 실행값 — 세션 좌표다. */
-  readonly runtime?: RuntimeId;
   readonly model?: string;
   readonly effort?: string;
   /**
@@ -848,7 +853,7 @@ export interface Objective {
   readonly title: string;
   readonly createdAt: number;
   /** 지휘관 세션 — 이름·모델·강도·한 번이라도 깨었는지는 지휘관 Objective 에서 읽는다. */
-  readonly commander: { readonly sessionName: string | null; readonly runtime?: RuntimeId; readonly model?: string; readonly effort?: string; readonly started: boolean; readonly outcome?: "failed" };
+  readonly commander: { readonly sessionName: string | null; readonly model?: string; readonly effort?: string; readonly started: boolean; readonly outcome?: "failed" };
   readonly note: string;
   readonly attachments: readonly ObjectiveAttachment[];
   readonly results: readonly ObjectiveResult[];
@@ -1171,11 +1176,11 @@ export const patchObjectiveSchema = z.object({
   today: z.boolean().optional(),
   groupId: ids.nullable().optional(),
   /** 지휘관 모델·강도 — 지휘관 Objective 에 쓴다. */
-  launch: z.object({ runtime: roleRuntimeSchema.optional(), model: z.string().max(128).optional(), effort: z.string().max(32).optional() }).strict().optional(),
+  launch: z.object({ model: objectiveModelSchema.optional(), effort: z.string().max(32).optional() }).strict().optional(),
 }).strict();
 
-export const memberLaunchSchema = z.object({ mode: z.literal("model"), runtime: roleRuntimeSchema.optional(), model: z.string().trim().min(1).max(128), effort: z.string().max(32).optional() }).strict();
-export interface MemberProposal { readonly runtime?: RuntimeId; readonly model: string; readonly effort?: string }
+export const memberLaunchSchema = z.object({ mode: z.literal("model"), model: objectiveModelSchema, effort: z.string().max(32).optional() }).strict();
+export interface MemberProposal { readonly model: string; readonly effort?: string }
 export const memberAddSchema = z.object({ role: z.string().trim().min(1).max(MAX_ROLE), brief: z.string().max(300).optional(), launch: memberLaunchSchema.optional() }).strict();
 export const memberPatchSchema = z.object({ role: memberAddSchema.shape.role.optional(), brief: z.string().max(300).nullable().optional(), launch: memberLaunchSchema.nullable().optional() }).strict();
 const criterionText = z.string().trim().min(1).max(MAX_CRITERION_TEXT);

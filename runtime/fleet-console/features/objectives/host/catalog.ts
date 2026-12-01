@@ -1,3 +1,4 @@
+import { fromAntigravityModelId, isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import { canonicalModelId } from "../../ai-gateway/shared/models.js";
 import { readLaunchVariantGroups } from "../shared/records/launch-variants.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
@@ -49,6 +50,15 @@ function parseEnabledEntry(entry: unknown): EnabledModelEntry[] {
 }
 
 export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
+  /** ACP 선택은 UI 목록이나 Gateway 별칭이 아니라 호스트가 확인한 모델·강도로 판정한다. */
+  function checkAntigravity(choice: { readonly model: string; readonly effort?: string }): boolean {
+    if (!isAntigravityModelId(choice.model)) return false;
+    if (!fromAntigravityModelId(choice.model) || !ctx.consoleControl?.checkObjectiveAntigravityModel?.(choice.model, choice.effort)) {
+      throw new ObjectiveStoreError("model_not_in_catalog", undefined, { model: choice.model });
+    }
+    return true;
+  }
+
   /** Console 의 루프백 GET — origin 이 없거나 실패·시간 초과면 null. */
   async function loopback(pathname: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<unknown> {
     const origin = ctx.server.origin();
@@ -100,6 +110,7 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
 
   /** 넘긴 모델·강도를 enabled-models로 확인한다. 조회 실패는 추측으로 통과시키지 않는다. */
   async function checkProposal(choice: { readonly model: string; readonly effort?: string | undefined }, signal: AbortSignal | undefined, loaded?: EnabledModels | null): Promise<{ readonly model: string; readonly effort?: string }> {
+    if (checkAntigravity(choice)) return { model: choice.model, ...(choice.effort !== undefined ? { effort: choice.effort } : {}) };
     const loadout = loaded === undefined ? await enabledModels(signal) : loaded;
     if (!loadout) throw new ObjectiveStoreError("gateway_models_unavailable", undefined, { hint: "fleet-ai-gateway models could not be read; retry." });
     const wanted = canonicalModelId(choice.model);
@@ -114,17 +125,19 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
    * 어느 목록이든 읽지 못하면 추측으로 통과시키지 않는다. 사람이 직접 고른 지휘관은 이 확인을 거치지 않는다.
    */
   async function checkCommander(choice: { readonly model: string; readonly effort?: string | undefined }, signal: AbortSignal | undefined): Promise<{ readonly model: string; readonly effort?: string }> {
+    if (checkAntigravity(choice)) return { model: choice.model, ...(choice.effort !== undefined ? { effort: choice.effort } : {}) };
     const [catalog, loaded] = await Promise.all([loadCatalog(signal), enabledModels(signal)]);
     availableIn(catalog, choice.model);
     return checkProposal(choice, signal, loaded);
   }
 
   /** 사람이 명시한 모델(사령관의 지휘관 설정)은 enabled-models 로 막지 않고 실행 카탈로그 가용성만 본다. */
-  async function checkAvailable(choice: { readonly model: string }, signal: AbortSignal | undefined): Promise<void> {
+  async function checkAvailable(choice: { readonly model: string; readonly effort?: string }, signal: AbortSignal | undefined): Promise<void> {
+    if (checkAntigravity(choice)) return;
     availableIn(await loadCatalog(signal), choice.model);
   }
 
-  return { enabledModels, checkProposal, checkCommander, checkAvailable };
+  return { enabledModels, checkProposal, checkCommander, checkAvailable, checkAntigravity };
 }
 
 function availableIn(catalog: readonly CatalogModel[] | null, model: string): void {

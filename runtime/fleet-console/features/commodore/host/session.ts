@@ -1,3 +1,4 @@
+import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import type { RuntimeId } from "../../execution/shared/role-model.js";
 import { openUIFeedbackNote } from "@fleet-console/markdown/openui-feedback";
 import { mergePluginEnv, type ResolvedPlugin } from "./plugins.js";
@@ -317,7 +318,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   };
 
   const open = async () => {
-    if (options.coordinates.runtime === "antigravity") throw new Error("commodore_runtime_unsupported");
+    if (options.coordinates.runtime === "antigravity" || isAntigravityModelId(options.coordinates.model)) throw new Error("commodore_runtime_unsupported");
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];

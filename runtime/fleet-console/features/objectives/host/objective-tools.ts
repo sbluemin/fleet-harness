@@ -1,3 +1,4 @@
+import { objectiveModelSchema } from "../shared/model-choice.js";
 import { inputIssues, type ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { type ConsoleCaller } from "../../execution/shared/control.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
@@ -13,6 +14,7 @@ import { EvidenceError, readSharedEvidence } from "./evidence.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
+import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import { criterionProposalSchema, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_MISSION_TITLE, missionTextSchema, missionTitleSchema, MAX_SHORT_INPUT, followupBodySchema, followupReviseSchema, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, retrospectiveSchema, type Objective, type ObjectiveMission } from "../shared/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 
@@ -36,12 +38,11 @@ const memberReference = z.string().trim().min(1).max(128);
 const rosterMember = z.object({
   role: z.string().trim().min(1).max(MAX_ROLE),
   brief: z.string().max(MAX_SHORT_INPUT).optional(),
-  model: z.string().trim().min(1).max(128).optional(),
+  model: objectiveModelSchema.optional(),
   effort: z.string().trim().min(1).max(32).optional(),
 }).strict().check((ctx) => {
   if (ctx.value.effort !== undefined && ctx.value.model === undefined) ctx.issues.push({ code: "custom", input: ctx.value, message: "effort_requires_model", path: ["model"] });
 });
-const launchModelInput = z.string().trim().min(1).max(128);
 const BOARD_REFERENCES = "Text already on the board is referred to by missionId, criterion n or id, and decision id, not typed again.";
 const PLANNING_ONLY = "The objective is in planning: its lineup can change, but missions are not carried out and members are not launched until the person commences.";
 const BOARD_CHANGED = "The person edited the objective after your last read.";
@@ -235,7 +236,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
   const modelCatalog = createModelCatalog(ctx);
   /** 지휘관의 구성원 편성 — 모델이 오면 enabled-models로 확인해 launch에 저장하고, 없으면 launch를 비운다. 목록은 한 번만 읽는다. */
   const rosterOf = async (members: readonly z.output<typeof rosterMember>[], signal: AbortSignal | undefined) => {
-    const listed = members.some((member) => member.model !== undefined);
+    const listed = members.some((member) => member.model !== undefined && !isAntigravityModelId(member.model));
     const loadout = listed ? await modelCatalog.enabledModels(signal) : null;
     return Promise.all(members.map(async ({ model, effort, ...member }) => {
       if (model === undefined) return member;
@@ -386,7 +387,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         return text({ ok: true, members: current.members.filter((member) => !existing.has(member.id)).map((member) => ({ id: member.id, role: member.role, launch: member.launch })) });
       }),
     commanderTool("set_member_launch", "Change an existing member's launch by id or role, also while planning. Use a model and optional effort from fleet-ai-gateway models. The change applies at once when idle, after the running turn when busy, or as saved coordinates without an SDK child. Host refusals keep the previous selection. A member with a person-chosen model — including a same-value confirmation — and legacy members without ownership cannot be changed (member_launch_person_chosen).",
-      z.object({ member: memberReference, mode: z.literal("model"), model: launchModelInput, effort: rosterMember.shape.effort }).strict(),
+      z.object({ member: memberReference, mode: z.literal("model"), model: objectiveModelSchema, effort: rosterMember.shape.effort }).strict(),
       async ({ member, model, effort }, before, _caller, context) => {
         const memberId = resolveMember(find(before.id), member);
         const [proposal] = await rosterOf([{ role: "member", model, effort }], context.signal);

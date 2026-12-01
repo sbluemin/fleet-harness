@@ -1,3 +1,4 @@
+import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import fs from "node:fs";
 import path from "node:path";
 import type { createCommodoreOwnership } from "./ownership.js";
@@ -24,6 +25,7 @@ export interface CommodoreCreateInput {
 
 /** 사령관 전용 생성 경로. 초기화는 비공개 staging 저장소에서 끝낸 뒤 한 번에 공개한다. */
 export function createCommodoreCreator(deps: {
+  readonly checkObjectiveAntigravityModel?: (model: string, effort?: string) => boolean;
   readonly ownership: ReturnType<typeof createCommodoreOwnership>;
   readonly store: CommodoreStore;
   /** 화면 선택기와 같은 로스터. 사령관은 agent, 지휘관은 launch 사다리로 모델·강도를 확인한다. 지휘관 모델은 사람이 켠 목록(enabled)으로도 확인한다. */
@@ -32,6 +34,7 @@ export function createCommodoreCreator(deps: {
 }) {
   return (sourceId: string, input: CommodoreCreateInput) => {
     deps.ownership.assertWritable(sourceId);
+    if (input.model && isAntigravityModelId(input.model)) throw new CommodoreStoreError("commodore_runtime_unsupported");
     const { entities } = deps.ownership;
     const ownPaths = new Set(entities.theatersOf(sourceId).map((row) => row.path));
     const theaters = [...new Set(input.theaters.map((root) => {
@@ -64,10 +67,15 @@ export function createCommodoreCreator(deps: {
     };
     const own = coordinate("agent", input.model, input.effort, CREATE_DEFAULTS.effort);
     const ownEffort = isAgentEffort(own.effort) ? own.effort : undefined;
-    const commander = coordinate("launch", input.commanderModel, input.commanderEffort, CREATE_DEFAULTS.commanderEffort);
+    const requested = input.commanderModel;
+    const commander = requested && isAntigravityModelId(requested)
+      ? { model: requested, ...(input.commanderEffort ? { effort: input.commanderEffort } : {}) }
+      : coordinate("launch", requested, input.commanderEffort, CREATE_DEFAULTS.commanderEffort);
     // 새 사령관의 지휘관 모델은 넘긴 것이든 생략해 정해진 기본값이든 사람이 AI Gateway에서 켠 것만 받는다. 다른 모델로 바꾸지 않고,
     // 켠 목록을 읽지 못하면 추측으로 통과시키지 않는다.
-    if (deps.models?.enabled) {
+    if (isAntigravityModelId(commander.model)) {
+      if (!deps.checkObjectiveAntigravityModel?.(commander.model, commander.effort)) throw new CommodoreStoreError("model_not_in_roster", undefined, { model: commander.model });
+    } else if (deps.models?.enabled) {
       const enabled = deps.models.enabled();
       if (!enabled) throw new CommodoreStoreError("gateway_settings_unavailable");
       if (!enabled.has(commander.model)) throw new CommodoreStoreError("model_not_enabled", undefined, { model: input.commanderModel ?? commander.model });

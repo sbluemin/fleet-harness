@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
+import { createModelCatalog } from "./catalog.js";
 import { livePersonHold } from "../shared/board-state.js";
 import type { BriefAttachmentInput } from "./attachments.js";
 import type { LaunchOptions, LaunchService } from "./launch.js";
@@ -20,6 +21,7 @@ export interface CompleteAction extends Ref {
 
 /** 화면과 보드 도구의 바깥 루프. 행위자는 호출 경계에서 정하고 입력 JSON에서는 받지 않는다. */
 export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, actor: ObjectiveReviewer) {
+  const modelCatalog = createModelCatalog(ctx);
   const objective = (value: Objective) => ({ objective: value });
   const options = (body: ContextRef): LaunchOptions => ({
     actor, language: body.language, context: body.context,
@@ -137,7 +139,10 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       launch.adoptFollowups(body.objectiveId, { batchId: body.batchId, followups: body.followups }, options(body)).then(objective)),
     followupRetry: ({ objectiveId, batchId, candidateId }: Ref & { batchId: string; candidateId: string }) => objective(launch.retryFollowup(objectiveId, batchId, candidateId)),
     followupAbandon: ({ objectiveId, batchId, candidateId }: Ref & { batchId: string; candidateId: string }) => objective(store.followupAbandon(objectiveId, batchId, candidateId)),
-    memberAdd: steerable(() => true, ({ objectiveId, member }: Ref & { member: { role: string; brief?: string; launch?: MemberLaunch } }) => edited(objectiveId, ["members"], () => store.memberAdd(objectiveId, member, actor))),
+    memberAdd: steerable(() => true, ({ objectiveId, member }: Ref & { member: { role: string; brief?: string; launch?: MemberLaunch } }) => {
+      if (member.launch) modelCatalog.checkAntigravity(member.launch);
+      return edited(objectiveId, ["members"], () => store.memberAdd(objectiveId, member, actor));
+    }),
     memberPatch: steerable(() => true, ({ objectiveId, memberId, patch }: Ref & { memberId: string; patch: MemberPatchInput }) => {
       const reservation = only(patch, ["launch"]) && !!(ctx.objectiveRecords.describe ? ctx.objectiveRecords.describe(memberId) : ctx.objectiveRecords.get(memberId));
       return edited(objectiveId, reservation ? [] : ["members"], () => launch.memberPatched(objectiveId, memberId, patch));
