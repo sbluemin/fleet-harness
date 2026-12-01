@@ -158,11 +158,6 @@ interface LaunchControlProps {
   readonly startAtList?: boolean;
   /** 모델 목록 맨 위의 선택. 구성원 메뉴의 「라우팅」이 여기 선다. */
   readonly extras?: readonly ModelCoordinatePickerExtra[];
-  /**
-   * 구성원 기동 설정의 서브에이전트 허용. 메뉴 맨 아래 체크이며, 모델을 고르는 것과 달리 눌러도 메뉴는 닫히지 않는다.
-   * 지휘관 메뉴에는 넘기지 않는다.
-   */
-  readonly subagents?: { readonly allowed: boolean; readonly onToggle: () => void };
   /** 지금 값과 같은 좌표를 다시 골라도 알린다 — 구성원 칩은 그 재확정으로 사람의 선택(소유)을 굳힌다. 지휘관 메뉴에는 넘기지 않는다. */
   readonly reconfirm?: boolean;
 }
@@ -172,22 +167,8 @@ function useLaunchRoster(): ModelRoster | null {
   return useModelRoster(models, "launch");
 }
 
-export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, startAtList = false, subagents, head, extras, reconfirm = false }: LaunchControlProps) {
+export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, startAtList = false, head, extras, reconfirm = false }: LaunchControlProps) {
   const roster = useLaunchRoster();
-  const footer = subagents ? (
-    <>
-      {subagents ? <div className="fc-coord-menu-group" role="group" aria-label={t("objectives.members.subagentsGroup")}>
-        <div className="fc-coord-menu-divider" role="separator" />
-        <button type="button" role="menuitemcheckbox" aria-checked={subagents.allowed} className={`fc-coord-menu-item objectives-menu-check${subagents.allowed ? " is-active" : ""}`} onClick={() => subagents.onToggle()}>
-          <span className="objectives-menu-box" aria-hidden="true" />
-          <span className="objectives-menu-check-copy">
-            <span className="fc-coord-menu-label">{t("objectives.members.subagents")}</span>
-            <span className="fc-coord-menu-hint">{t("objectives.members.subagentsHint")}</span>
-          </span>
-        </button>
-      </div> : null}
-    </>
-  ) : undefined;
   return (
     <ModelCoordinatePicker
       roster={roster}
@@ -221,8 +202,6 @@ export function LaunchControl({ t, model, effort, locked, onChange, trigger, tri
       }}
       {...(head ? { head } : {})}
       {...(extras ? { extras } : {})}
-      {...(footer ? { footer } : {})}
-      {...(subagents ? { menuWidth: 232 } : {})}
     />
   );
 }
@@ -296,9 +275,6 @@ export function memberStatus(member: ObjectiveMember, state: string, objective: 
 /** 사라진 Objective 은 실행값을 읽을 곳이 없다 — 띄우기 전처럼 설정 선택을 보인다(다음 개시가 연결을 새로 세운다). */
 export const memberLaunched = (member: ObjectiveMember, objectiveRecordState: (objectiveId: string) => string): boolean => member.sessionName !== null && objectiveRecordState(member.id) !== "closed";
 /** 저장값만. false와 키 없음은 꺼짐. 실행 중 세션에 적용됐는지는 여기서 말하지 않는다. */
-export const memberSubagents = (member: ObjectiveMember): boolean => member.subagents === true;
-/** 세션이 살아 있는 활동 — 서브에이전트 허용은 이런 세션에 곧바로 실리지 않고 다음 기동부터 적용된다. */
-export const MEMBER_LIVE: ReadonlySet<string> = new Set(["running", "idle", "awaiting"]);
 
 export type MemberLaunchChoice = { readonly mode: "model"; readonly model: string; readonly effort?: string | undefined };
 
@@ -316,7 +292,6 @@ interface MemberLaunchControlProps {
   readonly onPatchLaunch: (choice: MemberLaunchChoice) => void;
   /** 「라우팅」 — launch 를 비운다. 뜬 모델 칸은 실행값을 그대로 보인다. */
   readonly onClearLaunch: () => void;
-  readonly onToggleSubagents: () => void;
 }
 
 /**
@@ -324,10 +299,9 @@ interface MemberLaunchControlProps {
  * 띄우기 전에는 사람이 고른 값(없으면 「라우팅」)을 보인다. 폰에서는 그 선택기가 호스트의
  * 좌표 시트로 서고, 머리·사유 줄·서브에이전트 footer 는 메뉴 밖(보드의 행·묶음)이 맡는다.
  */
-export function MemberLaunchControl({ t, objective: _objective, member, state, rows, touchable, onPickLaunched, onPatchLaunch, onClearLaunch, onToggleSubagents }: MemberLaunchControlProps) {
+export function MemberLaunchControl({ t, objective: _objective, member, state, rows, touchable, onPickLaunched, onPatchLaunch, onClearLaunch }: MemberLaunchControlProps) {
   const launched = member.sessionName !== null && state !== "closed";
   const display = memberLaunchDisplay(member, launched, t, rows);
-  const subagents = touchable ? { allowed: memberSubagents(member), onToggle: onToggleSubagents } : undefined;
   const triggerLabel = t("objectives.members.modelAria", { role: member.role });
   const routing = [{ id: "member-routing", label: t("objectives.members.assigned"), hint: t("objectives.members.assignedHint"), active: member.launch === null, ...(touchable ? {} : { disabled: true }), onPick: onClearLaunch }];
   if (launched) {
@@ -337,7 +311,6 @@ export function MemberLaunchControl({ t, objective: _objective, member, state, r
       <LaunchControl t={t} model={reserved ? reserved.model : member.model} effort={reserved ? reserved.effort : member.effort} locked={!touchable} startAtList reconfirm triggerLabel={triggerLabel} extras={routing}
         triggerText={display.text} triggerTitle={display.title}
         head={<><b>{t(state === "ended" ? "objectives.members.menuHead.last" : "objectives.members.menuHead.running", { model: display.label })}</b><span>{t(state === "ended" ? "objectives.members.menuHead.dormant" : state === "idle" ? "objectives.members.menuHead.idle" : "objectives.members.menuHead.working")}</span></>}
-        {...(subagents ? { subagents } : {})}
         onChange={(choice) => { const model = choice.model ?? reserved?.model ?? member.model; if (model) onPickLaunched({ mode: "model", model, effort: choice.effort }); }} />
     );
   }
@@ -345,7 +318,6 @@ export function MemberLaunchControl({ t, objective: _objective, member, state, r
   return (
     <LaunchControl t={t} model={picked?.model} effort={picked?.effort} locked={!touchable} startAtList={!picked} unset={!picked} reconfirm triggerLabel={triggerLabel} extras={routing}
       triggerText={picked ? display.text : <span className="objectives-launch-model">{display.label}</span>} triggerTitle={display.title}
-      {...(subagents ? { subagents } : {})}
       onChange={(next) => { const model = next.model ?? picked?.model; if (model) onPatchLaunch({ mode: "model", model, effort: next.effort }); }} />
   );
 }

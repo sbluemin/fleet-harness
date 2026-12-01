@@ -279,8 +279,8 @@ export interface ObjectiveStore {
   /** 사람이 이 임무의 기록을 모두 읽었다. 이미 읽었으면 쓰지 않는다. */
   missionSeen(objectiveId: string, missionId: string): Objective;
   missionRemove(objectiveId: string, missionId: string): Objective;
-  memberAdd(objectiveId: string, input: { readonly role: string; readonly brief?: string; readonly launch?: MemberLaunch; readonly subagents?: boolean }, by: ObjectiveActor): Objective;
-  memberPatch(objectiveId: string, memberId: string, patch: { readonly role?: string; readonly brief?: string | null; readonly launch?: MemberLaunch | null; readonly subagents?: boolean }, by?: "human" | "commander"): Objective;
+  memberAdd(objectiveId: string, input: { readonly role: string; readonly brief?: string; readonly launch?: MemberLaunch }, by: ObjectiveActor): Objective;
+  memberPatch(objectiveId: string, memberId: string, patch: { readonly role?: string; readonly brief?: string | null; readonly launch?: MemberLaunch | null }, by?: "human" | "commander"): Objective;
   /**
    * 띄운 구성원의 기동 기록 — 이번 턴 뒤 예약(next)·예약을 취소할 때 돌아갈 선택(launch). 사람의 편집이 아니라
    * 기동 경로의 사실이라 편집 기록을 쌓지 않는다. null 은 지운다.
@@ -648,7 +648,7 @@ function compact(objective: StoredObjective): StoredObjective {
   // 옛 구성원의 생성자(by)는 나중의 모델 칩 편집을 증명하지 못한다 — 출처 없는 선택은 사람의 것으로 보존한다.
   if (!objective.members?.length) delete out.members;
   else out.members = objective.members.map((member) => ({ id: member.id, role: member.role, by: member.by, launchBy: member.launchBy === "commander" ? "commander" : "human",
-    ...(member.brief ? { brief: member.brief } : {}), ...(member.launch ? { launch: member.launch } : {}), ...(member.subagents === true ? { subagents: true } : {}),
+    ...(member.brief ? { brief: member.brief } : {}), ...(member.launch ? { launch: member.launch } : {}),
     ...(member.next ? { next: member.next } : {}),
     // 구성원 수명 상태 — 재시작 뒤에도 실패·무보고 표시와 통지 중복 방지가 이어지도록 남긴다(메시지 본문은 싣지 않는다).
     ...(member.failure ? { failure: member.failure } : {}), ...(member.unreported ? { unreported: member.unreported } : {}),
@@ -809,7 +809,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const next = applied ? null : held === "not_applied" ? { ...stored!, ...notAppliedFailure(stored!, host!) } : stored;
       const memberOutcome = options.observe ? deriveFailedOutcome(options.observe(member.id)) : undefined;
       return { id: member.id, role: member.role, by: member.by, ...(member.brief ? { brief: member.brief } : {}), ...(member.proposal ? { proposal: member.proposal } : {}),
-        subagents: member.subagents === true, launch: canonicalStoredLaunch(member.launch) ?? null,
+        launch: canonicalStoredLaunch(member.launch) ?? null,
         sessionName: preset?.sessionName ?? null, ...(preset?.model ? { model: canonicalModelId(preset.model) } : {}), ...(preset?.effort ? { effort: preset.effort } : {}),
         switchesLive: options.liveSwitch === true,
         next: next ? { model: next.model, ...(next.effort ? { effort: next.effort } : {}), failed: next.failed ?? null, ...(next.failed && next.cause ? { cause: next.cause } : {}) } : null,
@@ -1694,7 +1694,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     memberAdd: (objectiveId, input, by) => update(objectiveId, (stored) => {
       if ((stored.members?.length ?? 0) >= MAX_MEMBERS) throw new ObjectiveStoreError("too_many_members");
       const launch = canonicalStoredLaunch(input.launch);
-      return { ...stored, members: [...(stored.members ?? []), { id: randomUUID(), role: input.role.trim(), ...(input.brief ? { brief: input.brief } : {}), ...(launch ? { launch } : {}), launchBy: by === "commander" || input.launch === undefined ? "commander" : "human", ...(input.subagents === true ? { subagents: true as const } : {}), by }] };
+      return { ...stored, members: [...(stored.members ?? []), { id: randomUUID(), role: input.role.trim(), ...(input.brief ? { brief: input.brief } : {}), ...(launch ? { launch } : {}), launchBy: by === "commander" || input.launch === undefined ? "commander" : "human", by }] };
     }),
     memberPatch: (objectiveId, memberId, patch, by = "human") => update(objectiveId, (stored) => {
       if (!(stored.members ?? []).some((member) => member.id === memberId)) throw new ObjectiveStoreError("unknown_member");
@@ -1703,7 +1703,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         ...(patch.brief !== undefined ? { brief: patch.brief || undefined } : {}),
         // 선택을 비우면 라우팅이고, 지휘관이 모델을 넘길 수 있는 자리다 — 사람의 보호 대상 선택으로 남기지 않는다.
         ...(patch.launch !== undefined ? { launch: canonicalStoredLaunch(patch.launch ?? undefined), launchBy: patch.launch === null ? "commander" as const : by } : {}),
-        ...(patch.subagents !== undefined ? { subagents: patch.subagents ? true as const : undefined } : {}),
       } : member) };
     }),
     memberLaunchState: (objectiveId, memberId, patch) => update(objectiveId, (stored) => {

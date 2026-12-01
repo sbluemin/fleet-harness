@@ -8,7 +8,7 @@ export function buildClaudeGatewayArgs(context: AgentCliInjectionContext): strin
     ...buildSystemPromptArgs(context.claudeCodeSystemPrompt),
     ...(context.pluginDirs ?? []).flatMap((directory) => ["--plugin-dir", directory]),
     ...(context.mcpServers.length > 0 ? ["--mcp-config", buildClaudeMcpConfig(context.mcpServers)] : []),
-    ...buildSettingsArgs(context.skillOverrides, context.claudeCodeDisabledAgents, context.claudeCodeDisabledTools, context.disableAutoMemory),
+    ...buildSettingsArgs(context.skillOverrides, context.claudeCodeDisabledTools, context.disableAutoMemory),
     ...buildSearchToolArgs(),
     ...buildPermissionArgs(),
   ];
@@ -52,7 +52,6 @@ function buildSearchToolArgs(): string[] {
  */
 function buildSettingsArgs(
   skillOverrides: AgentCliInjectionContext["skillOverrides"],
-  disabledAgents: AgentCliInjectionContext["claudeCodeDisabledAgents"],
   disabledTools: AgentCliInjectionContext["claudeCodeDisabledTools"],
   disableAutoMemory: AgentCliInjectionContext["disableAutoMemory"],
 ): string[] {
@@ -60,7 +59,7 @@ function buildSettingsArgs(
   if (skillOverrides !== undefined && Object.keys(skillOverrides).length > 0) {
     settings.skillOverrides = skillOverrides;
   }
-  const deny = buildClaudeDenyRules(disabledAgents, disabledTools);
+  const deny = buildClaudeDenyRules(disabledTools);
   if (deny.length > 0) settings.permissions = { deny };
   // SDK 표면의 flag settings와 같은 키다(`session.ts`). 명시한 켬·끔을 모두 싣는다.
   if (disableAutoMemory !== undefined) settings.autoMemoryEnabled = !disableAutoMemory;

@@ -3,6 +3,20 @@ import type {
 } from "../wire/anthropic-messages/protocol.js";
 import type { GatewayModel, GatewayModelLookup } from "../../models.js";
 
+export interface GatewayCompactBlock {
+  readonly messageIndex: number;
+  readonly blockIndex: number;
+}
+
+/** The client's wire evidence for starting and installing a compacted history. */
+export interface GatewayCompactionProtocol {
+  readRequest(request: AnthropicMessagesRequest): (GatewayCompactBlock & { readonly customInstructions?: string }) | undefined;
+  readContinuation(messages: AnthropicMessagesRequest["messages"]): (GatewayCompactBlock & { readonly id: string; readonly summary: string }) | undefined;
+  stripBlock(messages: AnthropicMessagesRequest["messages"], location: GatewayCompactBlock): AnthropicMessagesRequest["messages"];
+  formatReply(summary: string, checkpointId: string): string;
+  childIdentity(headers: Readonly<Record<string, unknown>>): unknown;
+}
+
 /** A tool call after whose result this client's turn legitimately ends to wait. */
 export interface GatewayYieldToolCall {
   readonly name: string;
@@ -59,6 +73,7 @@ export interface GatewayHarnessProfile {
    * instead — that seam is the only one native traffic never enters.
    */
   readonly sanitizeRequest: (request: AnthropicMessagesRequest) => AnthropicMessagesRequest;
+  readonly compaction?: GatewayCompactionProtocol;
   /**
    * Lift an upstream refusal onto a status this client's retry budget acts on.
    *

@@ -217,8 +217,6 @@ export interface StoredMember {
   readonly launchBy?: "human" | "commander";
   /** 옛 저장값의 참고 모델 — launch로 승격하지 않고 기존 라우팅 판단에만 싣는다. 새 편성은 launch를 쓴다. */
   readonly proposal?: MemberProposal;
-  /** 서브에이전트 허용. 없거나 false면 강제 차단이다. true만 저장한다. */
-  readonly subagents?: true;
   readonly by: ObjectiveActor;
   readonly next?: MemberNext;
   /** 공개 관측의 직전 실패와 연속 횟수 — 재시작 뒤에도 명단·inbox 에 남는다. 정상 턴이 거두고, 재발주는 inbox 만 해소한다. */
@@ -243,11 +241,10 @@ export interface SettledTurn {
   readonly revision: number;
 }
 
-export interface ObjectiveMember extends Omit<StoredMember, "launch" | "launchBy" | "subagents" | "next" | "settledTurn" | "deliveredAt" | "dispatchedAt" | "receivedAt" | "unreportedNoticeFor"> {
+export interface ObjectiveMember extends Omit<StoredMember, "launch" | "launchBy" | "next" | "settledTurn" | "deliveredAt" | "dispatchedAt" | "receivedAt" | "unreportedNoticeFor"> {
   /** 고른 모델·강도. null 은 라우팅 — 소집이 Gateway에 묻고, 고른 값은 launch에 남기지 않는다. */
   readonly launch: MemberLaunch | null;
   /** 저장된 허용. 키 없음은 false. */
-  readonly subagents: boolean;
   readonly sessionName: string | null;
   /** 지금 프로세스의 실행값 — 세션 좌표다. */
   readonly model?: string;
@@ -1174,8 +1171,8 @@ export const patchObjectiveSchema = z.object({
 
 export const memberLaunchSchema = z.object({ mode: z.literal("model"), model: z.string().trim().min(1).max(128), effort: z.string().max(32).optional() }).strict();
 export interface MemberProposal { readonly model: string; readonly effort?: string }
-export const memberAddSchema = z.object({ role: z.string().trim().min(1).max(MAX_ROLE), brief: z.string().max(300).optional(), launch: memberLaunchSchema.optional(), subagents: z.boolean().optional() }).strict();
-export const memberPatchSchema = z.object({ role: memberAddSchema.shape.role.optional(), brief: z.string().max(300).nullable().optional(), launch: memberLaunchSchema.nullable().optional(), subagents: z.boolean().optional() }).strict();
+export const memberAddSchema = z.object({ role: z.string().trim().min(1).max(MAX_ROLE), brief: z.string().max(300).optional(), launch: memberLaunchSchema.optional() }).strict();
+export const memberPatchSchema = z.object({ role: memberAddSchema.shape.role.optional(), brief: z.string().max(300).nullable().optional(), launch: memberLaunchSchema.nullable().optional() }).strict();
 const criterionText = z.string().trim().min(1).max(MAX_CRITERION_TEXT);
 
 export const criterionAddSchema = z.object({ text: criterionText }).strict();

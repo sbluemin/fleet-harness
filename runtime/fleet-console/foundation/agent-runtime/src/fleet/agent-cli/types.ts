@@ -109,7 +109,6 @@ export interface AgentCliInjectionContext {
    * 규칙 하나가 되어 `--settings`의 `permissions.deny`로 실린다. 생략·빈 목록은 규칙을 싣지
    * 않는다 — 플래그 없는 런치가 이미 하는 일이다.
    */
-  readonly claudeCodeDisabledAgents?: readonly string[];
   /** 이 세션에서 뺄 도구 이름들(예: `AskUserQuestion`). 서브에이전트 규칙과 합쳐 같은 `permissions.deny`로 실린다. */
   readonly claudeCodeDisabledTools?: readonly string[];
   /** 명시하면 auto-memory를 고정한다(true=끔, false=켬). 생략은 사용자 설정을 따른다. */

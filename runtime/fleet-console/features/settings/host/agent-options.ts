@@ -17,8 +17,6 @@ export interface CommodoreSystemPromptService {
   /** Whether new Claude Code sessions of this Commodore load Claude Code's base system prompt. Default on. */
   readonly basePromptEnabled: (commodoreId: string | undefined) => boolean;
   readonly setBasePromptEnabled: (commodoreId: string, enabled: boolean) => boolean;
-  readonly subagentsKept: (commodoreId: string | undefined) => boolean;
-  readonly keepSubagents: (commodoreId: string, kept: boolean) => boolean;
   readonly purge: (theaterId: string) => void;
   readonly migrate: (owners: readonly { readonly commodoreId: string; readonly theaterIds: readonly string[] }[]) => void;
 }
@@ -28,7 +26,6 @@ export function createCommodoreSystemPromptService(options: AgentOptionsService,
   return {
     exists,
     basePromptEnabled: (id) => !id || !exists(id) || claudeCodeBasePromptEnabled(options.load().claudeCodeCommodoreSystemPrompts?.[id]),
-    subagentsKept: (id) => !!id && exists(id) && options.load().claudeCodeCommodoreSubagents?.[id] === true,
     setBasePromptEnabled(id, enabled) {
       if (!exists(id)) throw new Error("commodore_not_found");
       const updated = options.update((current) => {
@@ -43,28 +40,17 @@ export function createCommodoreSystemPromptService(options: AgentOptionsService,
       });
       return claudeCodeBasePromptEnabled(updated.claudeCodeCommodoreSystemPrompts?.[id]);
     },
-    keepSubagents(id, kept) {
-      if (!exists(id)) throw new Error("commodore_not_found");
-      options.update((current) => {
-        const values: Record<string, true> = { ...current.claudeCodeCommodoreSubagents };
-        if (kept) values[id] = true; else delete values[id];
-        const { claudeCodeCommodoreSubagents: _previous, ...rest } = mark(current, id);
-        return Object.keys(values).length ? { ...rest, claudeCodeCommodoreSubagents: values } : rest;
-      });
-      return kept;
-    },
     migrate(owners) {
       if (!owners.some((owner) => !options.load().commodoreSettingsMigrated?.[owner.commodoreId])) return;
       options.update((current) => {
         let next = current;
         for (const { commodoreId: id, theaterIds } of owners) {
           if (next.commodoreSettingsMigrated?.[id]) continue;
-          const hasSettings = next.claudeCodeCommodoreSystemPrompts?.[id] !== undefined || next.claudeCodeCommodoreSubagents?.[id] !== undefined;
+          const hasSettings = next.claudeCodeCommodoreSystemPrompts?.[id] !== undefined;
           if (!hasSettings && theaterIds.length === 1) {
             const theater = theaterIds[0]!;
             const prompt = current.claudeCodeTheaterSystemPrompts?.[theater];
             if (prompt) next = { ...next, claudeCodeCommodoreSystemPrompts: { ...next.claudeCodeCommodoreSystemPrompts, [id]: prompt } };
-            if (current.claudeCodeTheaterSubagents?.[theater]) next = { ...next, claudeCodeCommodoreSubagents: { ...next.claudeCodeCommodoreSubagents, [id]: true } };
           } else if (!hasSettings) console.warn(`[commodore] settings migration ${id}: ambiguous_theaters; default retained`);
           next = mark(next, id);
         }
@@ -75,10 +61,9 @@ export function createCommodoreSystemPromptService(options: AgentOptionsService,
       // Only retired source settings are purged with a forgotten Theater. UUID settings are independent.
       options.update((current) => {
         const prompts = { ...current.claudeCodeTheaterSystemPrompts };
-        const agents = { ...current.claudeCodeTheaterSubagents };
-        delete prompts[theaterId]; delete agents[theaterId];
-        const { claudeCodeTheaterSystemPrompts: _prompts, claudeCodeTheaterSubagents: _agents, ...rest } = current;
-        return { ...rest, ...(Object.keys(prompts).length ? { claudeCodeTheaterSystemPrompts: prompts } : {}), ...(Object.keys(agents).length ? { claudeCodeTheaterSubagents: agents } : {}) };
+        delete prompts[theaterId];
+        const { claudeCodeTheaterSystemPrompts: _prompts, ...rest } = current;
+        return { ...rest, ...(Object.keys(prompts).length ? { claudeCodeTheaterSystemPrompts: prompts } : {}) };
       });
     },
   };

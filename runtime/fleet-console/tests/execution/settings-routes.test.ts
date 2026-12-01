@@ -57,15 +57,6 @@ describe("terminal settings routes", () => {
     expect(fresh.commodoreSystemPrompts.setBasePromptEnabled("theater-1", false)).toBe(false);
     expect(fresh.commodoreSystemPrompts.setBasePromptEnabled("theater-1", true)).toBe(true);
     expect(fresh.currentData()).toEqual({ commodoreSettingsMigrated: { "theater-1": true } });
-    // 사령관 설정은 Theater 잊기의 원본 정리와 독립적이다.
-    const subagentsUrl = "/api/v1/agent/commodore-subagents?commodoreId=theater-1";
-    const kept = createRouteHarness({ body: { subagentsKept: true }, data: harness.currentData() });
-    await kept.handleCommodoreSubagents({ req: req("PUT", "application/json", subagentsUrl), res: res(), pathname: subagentsUrl });
-    expect(kept.writes.pop()?.body).toEqual({ commodoreId: "theater-1", subagentsKept: true });
-    expect(kept.commodoreSystemPrompts.subagentsKept("theater-1")).toBe(true);
-    kept.commodoreSystemPrompts.purge("theater-1");
-    expect(kept.commodoreSystemPrompts.subagentsKept("theater-1")).toBe(true);
-
     const unknown = createRouteHarness({ body: { basePromptEnabled: false } });
     await unknown.handleTheaterPrompt({ req: req("PUT", "application/json", "/api/v1/agent/commodore-system-prompt?commodoreId=unknown"), res: res(), pathname: "" });
     expect(unknown.writes.pop()?.status).toBe(404);
@@ -80,19 +71,18 @@ describe("terminal settings routes", () => {
 
   it("migrates one Theater once and never resurrects a cleared Commodore setting", () => {
     const original = { mode: "off" as const, body: "legacy rules" };
-    let data: AgentOptionsData = { claudeCodeTheaterSystemPrompts: { t1: original }, claudeCodeTheaterSubagents: { t1: true } };
+    let data = sanitizeAgentOptionsData({ claudeCodeTheaterSystemPrompts: { t1: original }, claudeCodeTheaterSubagents: { t1: true } }).data;
     const service = createCommodoreSystemPromptService({ load: () => data, update: (mutate) => (data = sanitizeAgentOptionsData(mutate(data)).data) }, () => true);
     const owners = [{ commodoreId: "c1", theaterIds: ["t1"] }, { commodoreId: "c2", theaterIds: [] }, { commodoreId: "c3", theaterIds: ["t1", "t2"] }];
     service.migrate(owners);
     expect(data.claudeCodeCommodoreSystemPrompts?.c1).toEqual(original);
     expect(service.basePromptEnabled("c1")).toBe(false);
-    expect(service.subagentsKept("c1")).toBe(true);
     expect(service.basePromptEnabled("c2")).toBe(true); expect(service.basePromptEnabled("c3")).toBe(true);
     const first = JSON.stringify(data); service.migrate(owners); expect(JSON.stringify(data)).toBe(first);
-    service.setBasePromptEnabled("c1", true); service.keepSubagents("c1", false);
+    service.setBasePromptEnabled("c1", true);
     const cleared = JSON.stringify(data); service.migrate(owners); expect(JSON.stringify(data)).toBe(cleared);
     expect(data.claudeCodeTheaterSystemPrompts?.t1).toEqual(original);
-    expect(service.basePromptEnabled("c1")).toBe(true); expect(service.subagentsKept("c1")).toBe(false);
+    expect(service.basePromptEnabled("c1")).toBe(true);
   });
 
   it("drops retired global prompt and subagent keys without migrating them into Theater settings", () => {
@@ -251,7 +241,6 @@ function createRouteHarness(options: HarnessOptions = {}) {
   return {
     handle,
     handleTheaterPrompt: routers.get("agent/commodore-system-prompt")!,
-    handleCommodoreSubagents: routers.get("agent/commodore-subagents")!,
     commodoreSystemPrompts,
     writes,
     currentData: () => data,

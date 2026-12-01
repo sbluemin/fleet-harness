@@ -136,7 +136,6 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
           launch: member.launch ? { mode: member.launch.mode, model: member.launch.model, ...withoutEmpty({ effort: member.launch.effort }) } : null,
           ...withoutEmpty({ brief: member.brief, model: member.model, effort: member.effort }),
           by: member.by,
-          subagents: member.subagents,
           state: obs ? obs.state : ("missing" as const),
           ...(obs?.outcome ? { outcome: obs.outcome } : {}),
           ...(member.failure ? { failure: member.failure } : {}),

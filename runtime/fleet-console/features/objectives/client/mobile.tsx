@@ -6,7 +6,7 @@ import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
 import type { MobileBarMenuItem, PaneContext } from "../../workspace/shared/pane.js";
 import type { RailEntryAttentionItem, RailEntryFinishedItem } from "../../workspace/shared/rail.js";
-import { SettingsCard, SettingsRow, SettingsToggle } from "../../settings/client/preferences-context.js";
+import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 
 import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "../shared/types.js";
@@ -14,7 +14,7 @@ import { bandChoices, bandFailure } from "./board-actions.js";
 import { commodoreBoardOf, livePersonHolds, openAsks, openCommodoreMobile, personTurnAt, subscribeCommodore } from "./board-commodore.js";
 import type { CommodoreAsk } from "../../commodore/shared/contracts/types.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
-import { hasLaunchReason, LaunchControl, launchedWords, MEMBER_LIVE, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, memberSubagents, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
+import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultWindow } from "./result-window.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { LinkText } from "./link-text.js";
@@ -617,7 +617,6 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
           <RetroCard objective={objective} t={t} />
         </> : activeTab === "crew" ? <>
           <CrewSection objective={objective} objectiveRecords={objectiveRecords} t={t} crew={crew} />
-          <SubagentsSection objective={objective} t={t} crew={crew} />
           {/* 임무 — 구성원 탭 맨 아래. 폰은 그래프 대신 글 목록이다 — 머리는 맡은 사람(구성원이 없으면 지휘관), 끝남은 줄 끝의 체크가 말한다. */}
           {objective.missions.length > 0 ? <>
             <h2 className="objectives-m-glab">{t("objectives.missions.title")}</h2>
@@ -902,32 +901,15 @@ function memberNote(member: ObjectiveMember, state: string, rows: ReturnType<typ
 interface CrewActions {
   readonly send: (path: string, body: Record<string, unknown>) => Promise<{ objective?: Objective } | undefined>;
   readonly fail: (error: unknown) => void;
-  readonly saving: ReadonlySet<string>;
   readonly memberState: (member: ObjectiveMember) => string;
-  readonly toggleSubagents: (member: ObjectiveMember) => void;
 }
 
-/** 지휘관·구성원 묶음과 서브에이전트 묶음이 함께 쓰는 저장 경로 — 서브에이전트 저장 중 표시는 두 묶음이 같은 것을 본다. */
 function useCrewActions(objective: Objective | null, objectiveRecords: ObjectiveIndex, t: T, api: PaneContext["api"], language: ConsoleLocale, say: (text: string) => void): CrewActions {
-  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
   const objectiveId = objective?.id ?? "";
   const send = (path: string, body: Record<string, unknown>) => post<{ objective?: Objective }>(api, path, { objectiveId, ...body, language });
   const fail = (error: unknown) => say(launchFailure(t, error));
   const memberState = (member: ObjectiveMember) => (member.sessionName !== null ? activityOf(objectiveRecords, member.id) : "closed");
-  const toggleSubagents = (member: ObjectiveMember) => {
-    if (saving.has(member.id)) return;
-    const live = MEMBER_LIVE.has(memberState(member));
-    const next = !memberSubagents(member);
-    setSaving((current) => new Set(current).add(member.id));
-    const done = () => setSaving((current) => { const updated = new Set(current); updated.delete(member.id); return updated; });
-    send("/member/patch", { memberId: member.id, patch: { subagents: next } }).then((payload) => {
-      done();
-      const echoed = payload?.objective?.members.find((entry) => entry.id === member.id);
-      if (!echoed || memberSubagents(echoed) !== next) { say(t("objectives.toast.failed", { code: "not_stored" })); return; }
-      say(`${t(next ? "objectives.members.subagentsSaved" : "objectives.members.subagentsCleared", { role: member.role })}${live ? ` ${t("objectives.members.subagentsLive")}` : ""}`);
-    }, (error: unknown) => { done(); fail(error); });
-  };
-  return { send, fail, saving, memberState, toggleSubagents };
+  return { send, fail, memberState };
 }
 
 /**
@@ -989,35 +971,17 @@ function CrewSection({ objective, objectiveRecords, t, crew }: { readonly object
         const title = session ? objectiveRecords.get(member.id)?.title ?? member.sessionName ?? undefined : undefined;
         return (
           <SettingsRow key={member.id} label={member.role} icon={<MemberMark objective={objective} member={member} objectiveRecords={objectiveRecords} />}
-            badge={<span className={`objectives-m-badge${badge.failed ? " is-failed" : ""}`}>{badge.text}{memberSubagents(member) ? t("objectives.members.subagentsMark") : ""}</span>}
+            badge={<span className={`objectives-m-badge${badge.failed ? " is-failed" : ""}`}>{badge.text}</span>}
             {...(title ? { hint: title } : {})}>
             <CrewControls open={session ? () => focusObjective(member.id) : null} role={member.role} locked={!touchable} note={memberNote(member, state, rows, t)} t={t}>
               <MemberLaunchControl t={t} objective={objective} member={member} state={state} rows={rows} touchable={touchable}
                 onPickLaunched={(launch) => patchMember(member, launch)}
                 onPatchLaunch={(launch) => patchMember(member, launch)}
-                onClearLaunch={() => { crew.send("/member/patch", { memberId: member.id, patch: { launch: null } }).catch(crew.fail); }}
-                onToggleSubagents={() => crew.toggleSubagents(member)} />
+                onClearLaunch={() => { crew.send("/member/patch", { memberId: member.id, patch: { launch: null } }).catch(crew.fail); }} />
             </CrewControls>
           </SettingsRow>
         );
       })}
-    </SettingsCard>
-  );
-}
-
-/**
- * 서브에이전트 허용 — 데스크톱 메뉴 바닥의 켬/끔은 시트를 닫지 않는 설정이라, 폰에서는 시트 밖의 따로 선 설정 전용 묶음(구성원마다
- * 스위치 하나)으로 맨 아래에 둔다. 켠 상태는 위 행의 배지도 말한다. 끝난 목표에서는 서지 않는다.
- */
-function SubagentsSection({ objective, t, crew }: { readonly objective: Objective; readonly t: T; readonly crew: CrewActions }) {
-  if (objective.done || objective.members.length === 0) return null;
-  return (
-    <SettingsCard title={t("objectives.members.subagents")} description={t("objectives.members.subagentsHint")}>
-      {objective.members.map((member) => (
-        <SettingsRow key={member.id} label={member.role}>
-          <SettingsToggle checked={memberSubagents(member)} busy={crew.saving.has(member.id)} ariaLabel={`${member.role} · ${t("objectives.members.subagents")}`} onChange={() => crew.toggleSubagents(member)} />
-        </SettingsRow>
-      ))}
     </SettingsCard>
   );
 }

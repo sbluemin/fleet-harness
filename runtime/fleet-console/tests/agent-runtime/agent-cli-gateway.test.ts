@@ -57,14 +57,6 @@ describe("claude-gateway profile", () => {
     });
   });
 
-  it("caps subagent spawn depth so a delegated worker cannot re-delegate", async () => {
-    const profile = await resolveAgentCliProfile({
-      CLAUDE_BIN: process.execPath,
-    }, "/tmp", { cliId: "claude" });
-
-    // 1이면 세션 자신만 Agent를 부를 수 있다 — 서브에이전트의 도구 목록에서 Agent가 사라진다.
-    expect(profile.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("1");
-  });
 });
 
 describe("claude-gateway argument composition", () => {
@@ -82,12 +74,11 @@ describe("claude-gateway argument composition", () => {
     }
   });
 
-  it("merges opted-out subagents and disabled tools into one deny list on both surfaces", async () => {
+  it("carries disabled tools on both surfaces", async () => {
     const root = createTempRoot("fleet-admiral-gateway-agent-optout-");
     const profile = baseProfile("claude", { args: [], cwd: root, env: { HOME: root } });
     const injected = await injectAgentCliProfile(profile, baseInjectOptions(root, {
       additionalDirectories: [path.join(root, "project a"), path.join(root, "project-b")],
-      claudeCodeDisabledAgents: ["Explore", "Plan", "Explore"],
       claudeCodeDisabledTools: ["AskUserQuestion"],
     }));
 
@@ -97,7 +88,7 @@ describe("claude-gateway argument composition", () => {
         readonly permissions?: { readonly deny?: readonly string[] };
         readonly skillOverrides?: Record<string, string>;
       };
-      expect(settings.permissions?.deny).toEqual(["Agent(Explore)", "Agent(Plan)", "AskUserQuestion"]);
+      expect(settings.permissions?.deny).toEqual(["AskUserQuestion"]);
       const added = injected.args.flatMap((arg, index) => arg === "--add-dir" ? [injected.args[index + 1]] : []);
       expect(added).toEqual([path.join(root, "project a"), path.join(root, "project-b")]);
       expect(settings.skillOverrides).toBeDefined();
@@ -110,13 +101,11 @@ describe("claude-gateway argument composition", () => {
       cliId: "claude",
       cwd: root,
       origin: { kind: "new" },
-      claudeCodeDisabledAgents: ["*"],
       claudeCodeDisabledTools: ["AskUserQuestion"],
     });
-    // 도구를 끄는 정책이 서브에이전트 차단을 덮지 않는다.
-    expect(session.sdk.request.disallowedTools).toEqual(["Agent", "Task", "AskUserQuestion"]);
+    expect(session.sdk.request.disallowedTools).toEqual(["AskUserQuestion"]);
 
-    // 옵트아웃이 없으면 규칙 키 자체가 실리지 않는다.
+    // 비활성 도구가 없으면 규칙 키 자체가 실리지 않는다.
     const untouched = await prepareClaudeSession({ cliId: "claude", cwd: root, origin: { kind: "new" } });
     expect(untouched.sdk.request).not.toHaveProperty("disallowedTools");
     expect(untouched.sdk.options.disableBundledSkills).toBe(true);
@@ -224,14 +213,12 @@ function baseInjectOptions(
   overrides: {
     readonly claudeCodeSystemPrompt?: "on" | "off";
     readonly additionalDirectories?: readonly string[];
-    readonly claudeCodeDisabledAgents?: readonly string[];
     readonly claudeCodeDisabledTools?: readonly string[];
   } = {},
 ): Parameters<typeof injectAgentCliProfile>[1] {
   return {
     ...(overrides.claudeCodeSystemPrompt ? { claudeCodeSystemPrompt: overrides.claudeCodeSystemPrompt } : {}),
     ...(overrides.additionalDirectories ? { additionalDirectories: overrides.additionalDirectories } : {}),
-    ...(overrides.claudeCodeDisabledAgents ? { claudeCodeDisabledAgents: overrides.claudeCodeDisabledAgents } : {}),
     ...(overrides.claudeCodeDisabledTools ? { claudeCodeDisabledTools: overrides.claudeCodeDisabledTools } : {}),
     dedicatedMcpSession: {
       async getEndpoint() {

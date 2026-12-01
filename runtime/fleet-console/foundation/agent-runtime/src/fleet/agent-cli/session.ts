@@ -60,7 +60,6 @@ export interface ClaudeSessionHandle {
   readonly skillOverrides?: Readonly<Record<string, ClaudeSkillOverride>>;
   readonly claudeCodeSystemPrompt: "on" | "off";
   /** 이 세션에서 끈 내장 서브에이전트 이름들. 생략은 전부 남는다는 뜻이다. */
-  readonly claudeCodeDisabledAgents?: readonly string[];
   /** 이 세션에서 뺀 도구 이름들. 생략은 뺀 것이 없다는 뜻이다. */
   readonly claudeCodeDisabledTools?: readonly string[];
   /** 명시한 auto-memory 정책(true=끔, false=켬). 생략은 사용자·프로젝트 설정을 따른다. */
@@ -91,7 +90,6 @@ export interface PrepareClaudeSessionOptions {
    * 두 표면이 같은 규칙을 받는다 — CLI는 `--settings`의 `permissions.deny`, SDK는
    * `disallowedTools`로, 철자는 `claude-agent-rules.ts`가 소유한다.
    */
-  readonly claudeCodeDisabledAgents?: readonly string[];
   /**
    * 이 세션에서 뺄 도구 이름들(예: `AskUserQuestion`). 무엇을 뺄지는 호출자 정책이다. 서브에이전트 규칙과 합쳐
    * CLI는 `permissions.deny`, SDK는 `disallowedTools`로 같은 목록이 실린다.
@@ -127,9 +125,8 @@ export async function prepareClaudeSession(
 ): Promise<ClaudeSessionHandle> {
   const coordinate = resolveSessionCoordinate(options.origin);
   const claudeCodeSystemPrompt = options.claudeCodeSystemPrompt ?? "on";
-  const claudeCodeDisabledAgents = [...new Set(options.claudeCodeDisabledAgents ?? [])];
   const claudeCodeDisabledTools = [...new Set(options.claudeCodeDisabledTools ?? [])];
-  const denyRules = buildClaudeDenyRules(claudeCodeDisabledAgents, claudeCodeDisabledTools);
+  const denyRules = buildClaudeDenyRules(claudeCodeDisabledTools);
   const skillOverrides = buildDisabledSkillOverrides(GATEWAY_DISABLED_CLAUDE_SKILLS);
   const pluginDirs = [...new Set(options.pluginDirs ?? [])];
   return {
@@ -137,7 +134,6 @@ export async function prepareClaudeSession(
     coordinate,
     ...(skillOverrides ? { skillOverrides } : {}),
     claudeCodeSystemPrompt,
-    ...(claudeCodeDisabledAgents.length > 0 ? { claudeCodeDisabledAgents } : {}),
     ...(claudeCodeDisabledTools.length > 0 ? { claudeCodeDisabledTools } : {}),
     ...(options.disableAutoMemory !== undefined ? { disableAutoMemory: options.disableAutoMemory } : {}),
     ...(pluginDirs.length > 0 ? { pluginDirs } : {}),

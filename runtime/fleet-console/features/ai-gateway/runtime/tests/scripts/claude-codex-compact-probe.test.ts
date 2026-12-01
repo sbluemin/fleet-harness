@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -41,12 +41,8 @@ describe("Claude Code Codex compact probe", () => {
     const result = runScript(fixture.scriptPath, "--help");
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("compaction_trigger");
-    expect(result.stdout).toContain("real Luna quota");
-    expect(result.stdout).toContain("Credentials, prompts, summaries, and opaque blobs are never written");
-    const source = readFileSync(sourceScript, "utf8");
-    expect(source).toContain('CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1"');
-    expect(source).toContain("removeClaudeSessionArtifacts(sessionId)");
+    expect(result.stdout).toContain("--fixture");
+    expect(result.stdout).toContain("--confirm-live-provider");
     expect(result.stderr).toBe("");
   });
 
@@ -59,18 +55,11 @@ describe("Claude Code Codex compact probe", () => {
     expect(result.stdout).toBe("");
   });
 
-  it("rejects unsupported modes and non-Luna models as usage errors", () => {
-    const unsupportedMode = runScript(sourceScript, "--mode", "fixture");
-    expect(unsupportedMode.status).toBe(2);
-    expect(unsupportedMode.stderr).toContain("auto, manual, or both");
-
-    const wrongModel = runScript(
-      sourceScript,
-      "--model",
-      "claude-gateway--codex--gpt-6-sol",
-      "--confirm-live-provider",
-    );
-    expect(wrongModel.status).toBe(2);
-    expect(wrongModel.stderr).toContain("gpt-6-luna");
+  it("refuses conflicting fixture and live options before importing dist", () => {
+    const fixture = copyScriptWithoutDist();
+    const result = runScript(fixture.scriptPath, "--fixture", "--confirm-live-provider", "--scratch-dir", fixture.directory, "--claude-bin", process.execPath);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("did not start");
   });
 });

@@ -271,7 +271,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (assigned) {
         const member = assigned.objective.members.find((candidate) => candidate.id === assigned.memberId)!;
         return text({ role: "member", access: "read-only", objectiveId: assigned.objective.id,
-          member: { id: member.id, role: member.role, subagents: member.subagents, ...(member.brief ? { brief: member.brief } : {}) },
+          member: { id: member.id, role: member.role, ...(member.brief ? { brief: member.brief } : {}) },
           missions: assigned.objective.missions.flatMap((mission, index) => mission.member === member.id ? [{ n: index + 1, missionId: mission.id, ...(mission.title ? { title: mission.title } : {}), text: mission.text, done: mission.done, ...(mission.done ? {} : { ready: missionReady(assigned.objective.missions, mission) }) }] : []),
           objective: objectiveView(assigned.objective) });
       }

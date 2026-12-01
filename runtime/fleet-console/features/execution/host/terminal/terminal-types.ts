@@ -33,7 +33,6 @@ export interface TerminalLaunchContext {
   /** CLI 세션 표시 이름(세션 간 메시지 주소). spawn argv로만 나간다. */
   readonly sessionName?: string;
   /** 서브에이전트 전부 끄기 — 설정의 옵트아웃 목록 대신 `Agent` 도구 자체를 막는다. spawn 인자로만 나간다. */
-  readonly disableSubagents?: boolean;
   /** 명시한 auto-memory 정책(true=끔, false=켬). 생략은 기존 설정이며 spawn 인자로만 나간다. */
   readonly disableAutoMemory?: boolean;
   /** 사람이 그 모델에 고른 속도 — spawn env의 요청 헤더로만 나간다. 생략은 AI Gateway의 설정을 따른다. */
@@ -71,7 +70,6 @@ export interface TerminalTicketContext {
   readonly prompt?: string;
   readonly resumeSessionId?: string;
   readonly sessionName?: string;
-  readonly disableSubagents?: boolean;
   readonly disableAutoMemory?: boolean;
   readonly objectiveMessaging?: boolean;
   readonly colorScheme?: "light" | "dark";

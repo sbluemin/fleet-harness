@@ -8,7 +8,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 
 import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "../../features/settings/shared/experiments.js";
-import { readObjectiveLaunch, withSubagentSpawn, type ObjectiveRecordCreateInput, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "../../features/objectives/shared/records/types.js";
+import { readObjectiveLaunch, type ObjectiveRecordCreateInput, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "../../features/objectives/shared/records/types.js";
 import type { ConsoleRuntimeContext } from "../../features/execution/host/context.js";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -75,7 +75,7 @@ describe("agent chat mode routes", () => {
     expect(launched).not.toBe(sessionId);
     await vi.waitFor(() => expect(harness.sends).toEqual(["Inspect the build", "Run the next check"]));
     // 목표의 지휘관은 휴면 채팅으로 태어나고, 첫 send가 PTY가 아닌 Chat 세션을 깨운다.
-    const commander = (await harness.consoleControl.request(caller, { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", dormant: true, sessionName: "commander", disableSubagents: true })).objectiveId;
+    const commander = (await harness.consoleControl.request(caller, { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", dormant: true, sessionName: "commander" })).objectiveId;
     expect(harness.consoleControl.observe(commander)).toMatchObject({ lifecycle: "live", activity: "idle", supportedActions: ["send"] });
     expect(harness.sends).toHaveLength(2);
     autoMemoryEnabled = true;
@@ -84,12 +84,9 @@ describe("agent chat mode routes", () => {
     await vi.waitFor(() => expect(harness.sends.at(-1)).toBe("Begin the objective"));
     expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBe(false);
     await vi.waitFor(() => expect(readObjectiveLaunch(harness.objectiveRecord(commander)!).started).toBe(true));
-    // 태어날 때의 강제 차단은 채팅 프로세스의 SDK 입력에도 실린다.
-    expect(harness.openSession.mock.calls.at(-1)?.[0]).toMatchObject({ disallowedTools: ["Agent", "Task", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"] });
-    // 다음 기동 정책이 차단을 걷으면, 세션 스냅샷에 옛 차단이 남아 있어도 새 채팅 프로세스에는 서브에이전트 차단 규칙이 없다.
-    const member = (await harness.consoleControl.request(caller, { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", dormant: true, sessionName: "member", disableSubagents: true })).objectiveId;
+    expect(harness.openSession.mock.calls.at(-1)?.[0]).toMatchObject({ disallowedTools: ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"] });
+    const member = (await harness.consoleControl.request(caller, { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", dormant: true, sessionName: "member" })).objectiveId;
     expect(harness.objectiveRecord(member)?.session).toMatchObject({ disableAutoMemory: false });
-    harness.setSubagentSpawn(member, "default");
     await harness.consoleControl.request(caller, { kind: "send", objectiveId: member, text: "Start the mission" });
     await vi.waitFor(() => expect(harness.sends.at(-1)).toBe("Start the mission"));
     expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBe(true);
@@ -708,7 +705,7 @@ ts: { createdAt, updatedAt: createdAt }};
     commodoreAutoMemoryEnabled: () => options.autoMemoryEnabled?.() ?? true,
     // 모델 좌표 후보는 모델 로스터(Settings › AI Gateway)다 — 운영처럼 Claude 항목이 켜진 로스터를 둔다.
     readAiGatewaySettings: () => ({ version: 1, models: [{ id: "claude--sonnet" }, { id: "claude--opus-1m" }] }),
-    ...(options.basePromptEnabled !== undefined ? { commodoreSystemPrompts: { exists: (id: string) => id === "owner-1", basePromptEnabled: (id: string | undefined) => id === "owner-1" ? options.basePromptEnabled! : true, setBasePromptEnabled: () => true, subagentsKept: () => false, keepSubagents: () => false, purge: () => {}, migrate: () => {} } } : {}),
+    ...(options.basePromptEnabled !== undefined ? { commodoreSystemPrompts: { exists: (id: string) => id === "owner-1", basePromptEnabled: (id: string | undefined) => id === "owner-1" ? options.basePromptEnabled! : true, setBasePromptEnabled: () => true, purge: () => {}, migrate: () => {} } } : {}),
   });
   let api = await start();
   cleanups.push(async () => {
@@ -805,12 +802,6 @@ ts: { createdAt, updatedAt: createdAt }};
       const objectiveRecord = objectiveRecords.find((candidate) => candidate.id === sessionId);
       if (!objectiveRecord) throw new Error("Objective not found");
       objectiveRecord.cliId = value;
-    },
-    /** 호스트 포트(setSubagentSpawn)와 같은 SDK 헬퍼로 다음 기동 정책만 바꾼다. */
-    setSubagentSpawn: (sessionId: string, policy: "blocked" | "default") => {
-      const index = objectiveRecords.findIndex((candidate) => candidate.id === sessionId);
-      if (index < 0) throw new Error("Objective not found");
-      objectiveRecords[index] = { ...objectiveRecords[index]!, ...(withSubagentSpawn(objectiveRecords[index]!, policy)) };
     },
     /** 원 트랜스크립트를 밖에서 치운다 — 되쓰기 뒤 파일이 사라진 상태의 재현. */
     removeTranscript: () => {

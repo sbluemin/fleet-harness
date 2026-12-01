@@ -19,7 +19,7 @@ import { CoordinationGraph, MissionNodeIcon, graphMissionStates, setGraphOrienta
 import { actorDid, criterionApproval } from "./actors.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { hasLaunchReason, LaunchControl, launchedWords, MEMBER_LIVE, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, memberSubagents, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
+import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { canOpenLedger, toggleLedger, useLedgerObjective, focusObjective, loadBoard, post, useObjectiveSummaries, objectivesApi, findAnyObjective, subscribeObjectiveOrFinished, loadObjective, openObjectiveOnPhone } from "./objectives-state.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
@@ -276,29 +276,9 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
   const ledgerReady = canOpenLedger();
   // 빼면 맡던 임무는 지휘관 직접으로 돌아간다 — 달성 기준처럼 되돌리기 없이 바로.
   const remove = (member: ObjectiveMember) => void call("/member/remove", { objectiveId: objective.id, memberId: member.id });
-  const saving = useRef(new Set<string>());
   // picked 는 모델 선택이 거절된 경우 — 그 실패는 칩의 말풍선으로 서고, 나머지는 행 아래 안내로 선다.
   const [fault, setFault] = useState<{ id: string; code: string; picked?: { readonly model?: string; readonly effort?: string } } | null>(null);
-  const [notes, setNotes] = useState<ReadonlySet<string>>(new Set());
-  const [announce, setAnnounce] = useState("");
   const cancelNext = (member: ObjectiveMember) => void call("/member/next-cancel", { objectiveId: objective.id, memberId: member.id });
-  // 안내는 구성원마다 따로 사라진다 — 한 타이머를 공유하면 앞서 뜬 구성원의 안내가 남는다.
-  const noteTimers = useRef(new Map<string, number>());
-  const dropNote = (id: string) => {
-    const timer = noteTimers.current.get(id);
-    if (timer !== undefined) window.clearTimeout(timer);
-    noteTimers.current.delete(id);
-    setNotes((current) => { if (!current.has(id)) return current; const updated = new Set(current); updated.delete(id); return updated; });
-  };
-  const showNotes = (ids: readonly string[]) => {
-    setNotes((current) => new Set([...current, ...ids]));
-    for (const id of ids) {
-      const timer = noteTimers.current.get(id);
-      if (timer !== undefined) window.clearTimeout(timer);
-      noteTimers.current.set(id, window.setTimeout(() => dropNote(id), 10_000));
-    }
-  };
-
   // 바뀐 순간의 확인 — 곧바로 적용된 응답이나 이번 턴 뒤 예약의 정산을 보면 그 칩에 잠깐 「바꿨습니다」 말풍선을 세운다. 서버에 남기지 않는 화면의 일시 상태다.
   const [applied, setApplied] = useState<ReadonlyMap<string, { readonly model?: string; readonly effort?: string }>>(new Map());
   const appliedTimers = useRef(new Map<string, number>());
@@ -324,7 +304,6 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
   }, [objective.members]);
 
   useEffect(() => () => {
-    for (const timer of noteTimers.current.values()) window.clearTimeout(timer);
     for (const timer of appliedTimers.current.values()) window.clearTimeout(timer);
   }, []);
 
@@ -340,25 +319,6 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
       },
       (error: unknown) => setFault({ id: member.id, code: error instanceof Error ? error.message : "unknown", picked }));
   };
-  const toggleSubagents = (member: ObjectiveMember, live: boolean) => {
-    if (saving.current.has(member.id)) return;
-    const next = !memberSubagents(member);
-    saving.current.add(member.id);
-    void request("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { subagents: next } }).then((payload) => {
-      saving.current.delete(member.id);
-      const saved = payload as { objective?: Objective } | null;
-      const echoed = saved?.objective?.members.find((entry) => entry.id === member.id);
-      if (!echoed || memberSubagents(echoed) !== next) { setFault({ id: member.id, code: "not_stored" }); return; }
-      setFault((current) => current?.id === member.id ? null : current);
-      setAnnounce(`${t(next ? "objectives.members.subagentsSaved" : "objectives.members.subagentsCleared", { role: member.role })}${live ? ` ${t("objectives.members.subagentsLive")}` : ""}`);
-      if (!live) { dropNote(member.id); return; }
-      showNotes([member.id]);
-    }, (error: unknown) => {
-      saving.current.delete(member.id);
-      setFault({ id: member.id, code: error instanceof Error ? error.message : "unknown" });
-    });
-  };
-
   // 달성 기준·임무 줄과 같은 문법 — 글자 자체가 입력칸이고, 떠나면 저장한다. Enter 는 확정, Escape 는 되돌린다.
   const inlineKeys = (original: string) => (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (submitKey(event)) event.currentTarget.blur();
@@ -388,7 +348,6 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
         : next?.failed ? { model: next.model, effort: next.effort, code: next.failed, cause: next.cause?.message, dismiss: () => cancelNext(member) } : null;
       const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
       const { text: status, failed } = memberStatus(member, state, objective, t);
-      const allowed = memberSubagents(member);
       return (
         <div key={member.id} className="objectives-member-slot">
         <div className={`objectives-member${ledger === member.id ? " is-ledger" : ""}`} {...(readOnly ? { "data-toolbar-tip": "", ...(member.brief ? { "data-tip": member.brief } : {}) } : {})}>
@@ -412,9 +371,8 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
             <MemberLaunchControl key={member.id} t={t} objective={objective} member={member} state={state} rows={rows} touchable={touchable}
               onPickLaunched={(launch) => pickLaunched(member, launch)}
               onPatchLaunch={(launch) => void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { launch } })}
-              onClearLaunch={() => void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { launch: null } })}
-              onToggleSubagents={() => toggleSubagents(member, MEMBER_LIVE.has(state))} />
-            <span className={`objectives-member-status is-${state}${failed ? " is-failed" : ""}`} title={state === "ended" ? t("objectives.members.dormantHint") : undefined}>{status}{allowed ? <span className="objectives-member-subagents">{t("objectives.members.subagentsMark")}</span> : null}</span>
+              onClearLaunch={() => void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { launch: null } })} />
+            <span className={`objectives-member-status is-${state}${failed ? " is-failed" : ""}`} title={state === "ended" ? t("objectives.members.dormantHint") : undefined}>{status}</span>
           </div>
           {/* 모델 변경의 경과는 칩 아래(설명 줄의 오른쪽 칸)에 서서 칩을 가리키는 한 줄 말풍선이다 — 행의 칸이라 다른 행이나 조작을 덮지
               않고 레일 밖으로 넘치지 않는다. 실패의 사유는 길어서 말풍선의 title(과 읽기 도구용 문장)로 싣고, 다른 모델은 칩에서 고른다. */}
@@ -450,13 +408,11 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
             ? <p>{[member.next.cause.errorClass, member.next.cause.code, member.next.cause.exitCode !== undefined ? `exit ${member.next.cause.exitCode}` : undefined, member.next.cause.signal].filter((value) => value !== undefined && value !== "").join(" · ")}</p> : null}
         </details> : null}
         {member.noReportTool ? <p className="objectives-member-note is-warn" role="status">{noteOf("noReportTool")?.text}</p> : null}
-        {notes.has(member.id) ? <p className="objectives-member-note" aria-hidden="true">{t("objectives.members.subagentsLive")}</p> : null}
         {fault?.id === member.id && !picked ? <p className="objectives-member-note is-error" role="alert">{hasLaunchReason(fault.code) ? launchReason(t, fault.code) : t("objectives.toast.failed", { code: fault.code })}</p> : null}
         </div>
       );
     })}
     </div>
-    <p className="objectives-sr" aria-live="polite">{announce}</p>
     {/* 컴팩트 명단의 역할 문구는 채팅 머리 도구와 같은 한 장의 말풍선이 말한다. */}
     {readOnly ? <ToolbarTipLayer rootRef={rosterRef} /> : null}
   </div>;

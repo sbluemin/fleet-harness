@@ -51,7 +51,7 @@ type Saved = {
   readonly id: string;
   readonly rank: number;
   readonly note?: string;
-  readonly members?: readonly { readonly role: string; readonly subagents?: boolean }[];
+  readonly members?: readonly { readonly role: string }[];
   readonly memberHistory?: readonly import("../shared/types.js").ObjectiveMemberHistoryEntry[];
   readonly criteriaProposals?: readonly unknown[];
   readonly followupBatches?: readonly { readonly items: readonly unknown[] }[];
@@ -131,7 +131,7 @@ ts: child.ts};
   // 떠 있는 세션이 init 에서 광고한 도구 — 없으면 호스트가 아직 모른다(null).
   const advertised = new Map<string, readonly string[]>();
   const interrupted: string[] = [];
-  const launches: { title?: string; sessionName?: string; text?: string; dormant?: boolean; disableSubagents?: boolean; disableAutoMemory?: boolean; groupId?: string }[] = [];
+  const launches: { title?: string; sessionName?: string; text?: string; dormant?: boolean; disableAutoMemory?: boolean; groupId?: string }[] = [];
   // 채팅의 다음 프로세스 기동 좌표. 레코드의 session.model 과 따로다 — 미시작 좌표를 거치지 않은 기록 수정은 여기 닿지 않는다.
   const launchCoordinates = new Map<string, { model: string; effort: string | null }>();
   const seedLaunchCoordinate = (id: string, model?: string, effort?: string | null) => {
@@ -140,7 +140,6 @@ ts: child.ts};
   // 휴면 채팅을 깨운 send 가 그 순간 읽은 기동 좌표. 기록 패치만으로는 바뀌지 않는다.
   const woken: { objectiveId: string; model: string; effort: string | null }[] = [];
   const resumed: string[] = [];
-  const subagentSpawns: { objectiveId: string; policy: "blocked" | "default" }[] = [];
   // 호스트처럼 표면은 채팅 표식이 말하고, 살아 있는 세션은 지금 보이는 표면으로 덮을 수 있다.
   const surfaces = new Map<string, "chat" | "terminal">();
   // 떠 있는 채팅의 호스트 좌표 — 호스트처럼 턴이 돌면 예약만, 유휴면 곧바로 적용하고 세션 좌표를 고친다. 강도는 모델의 칩만 받는다.
@@ -255,7 +254,7 @@ title: input.title});
           return { objectiveId: id };
         }
         if (input.newObjectiveId && (objectiveRecords.has(id) || archivedObjectiveRecords.has(id))) throw new Error("objectiveRecord_id_taken");
-        launches.push({ title: input.title, sessionName: input.sessionName, text: input.text, dormant: input.dormant, disableSubagents: input.disableSubagents, disableAutoMemory: input.disableAutoMemory, groupId: input.groupId });
+        launches.push({ title: input.title, sessionName: input.sessionName, text: input.text, dormant: input.dormant, disableAutoMemory: input.disableAutoMemory, groupId: input.groupId });
         // 호스트 관측 — 첫 메시지 없이 띄운 세션은 유휴(대기), dormant 로 만든 것은 휴면.
         activity.set(id, input.dormant ? "dormant" : "idle");
         const payload = { session: { harness: "claude-code", ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}) } };
@@ -270,7 +269,6 @@ title: input.title});
       transcript: async (objectiveId: string, input: { cursor?: string; limit: number; tail?: boolean }) => ({ source: "chat", entries: [{ kind: "assistant", text: `from ${objectiveId}` }], nextCursor: input.tail ? null : "7", truncated: false }),
       observe: observeSession,
       subscribeTurnEnds: (listener: (event: import("../../execution/shared/control.js").ConsoleTurnEnd) => void) => { turnEndListeners.add(listener); return () => { turnEndListeners.delete(listener); }; },
-      setSubagentSpawn: (objectiveId: string, policy: "blocked" | "default") => { subagentSpawns.push({ objectiveId, policy }); },
       setUnstartedPreset: async (objectiveId: string, input: { model: string; effort: string | null }) => {
         const node = objectiveRecords.get(objectiveId)!;
         seedLaunchCoordinate(objectiveId, input.model, input.effort);
@@ -356,7 +354,7 @@ title: input.title});
   return { ctx, store, events, launch, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, activity, outcomes, outputDetails, turnEndListeners, emitTurnEnd: (id: string) => {
     const output = { status: "unavailable" as const, outcome: outcomes.get(id) ?? "unknown", ...outputDetails.get(id) };
     for (const listener of turnEndListeners) listener({ objectiveId: id, output });
-  }, interrupted, resumed, subagentSpawns, surfaces, hostChat, hostFault, removedGroups, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
+  }, interrupted, resumed, surfaces, hostChat, hostFault, removedGroups, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
 }
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000030806000000", "hex");
@@ -657,77 +655,6 @@ describe("Objectives contract", () => {
     expect(h.objectiveRecords.get("legacy-memory")?.session).not.toHaveProperty("disableAutoMemory");
   });
 
-  it("lets a person opt one member into subagents without blocking the others or the live process", async () => {
-    const { store, launch, call, launches, resumed, activity, interrupted, subagentSpawns, savedObjective, objectiveRecords, objectiveRecordsHost, surfaces } = harness();
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Opt in", groupId: null, note: "brief" });
-    const allowed = store.memberAdd(objective.id, { role: "build", subagents: true, launch: SONNET }, "human").members[0]!;
-    const blocked = store.memberAdd(objective.id, { role: "research", launch: SONNET }, "human").members[1]!;
-    expect(store.find(objective.id)!.members.map((member) => member.subagents)).toEqual([true, false]);
-    await launch.requestPlan(objective.id);
-    store.setPlanning(objective.id, false);
-    await launch.muster(objective.id);
-    expect(launches.slice(1).map((entry) => entry.disableSubagents)).toEqual([undefined, true]);
-    // 새 구성원은 지휘관의 뷰와 무관하게 채팅으로 뜬다 — 미기동 지휘관의 저장된 시작 뷰가 터미널이어도.
-    expect(launches.slice(1)).toHaveLength(2);
-    // 기본 켬은 지휘관과 구성원 모두 명시해서 전달한다.
-    expect(launches.map((entry) => entry.disableAutoMemory)).toEqual([false, false, false]);
-    const roster = store.find(objective.id)!;
-    const blockedObjectiveId = blocked.id;
-    activity.set(blockedObjectiveId, "dormant");
-    await objectiveRecordsHost.archive(objective.id);
-    await launch.memberPatched(objective.id, blocked.id, { subagents: true });
-    expect(store.find(objective.id)!.members.find((member) => member.id === blocked.id)!.subagents).toBe(true);
-    const allowedObjectiveId = allowed.id;
-    expect(subagentSpawns).toEqual([
-      { objectiveId: allowedObjectiveId, policy: "default" },
-      { objectiveId: blockedObjectiveId, policy: "blocked" },
-      { objectiveId: blockedObjectiveId, policy: "default" },
-    ]);
-    expect(interrupted).toEqual([]);
-    subagentSpawns.length = 0;
-    expect((await launch.muster(objective.id)).find((member) => member.id === blocked.id)!.state).toBe("ready");
-    expect(subagentSpawns).toEqual([{ objectiveId: allowedObjectiveId, policy: "default" }, { objectiveId: blockedObjectiveId, policy: "default" }]);
-    expect(resumed).toEqual([]);
-    await launch.memberPatched(objective.id, allowed.id, { subagents: false });
-    expect(store.find(objective.id)!.members.find((member) => member.id === allowed.id)!.subagents).toBe(false);
-    expect(subagentSpawns.at(-1)).toEqual({ objectiveId: allowed.id, policy: "blocked" });
-    const stored = savedObjective(objective.id).members!;
-    expect(stored.find((member) => member.role === "research")!.subagents).toBe(true);
-    expect(stored.find((member) => member.role === "build")).not.toHaveProperty("subagents");
-    expect(stored.every((member) => !Object.keys(member).some((key) => ["objectiveId", "session", "sessionName", "model", "effort"].includes(key)))).toBe(true);
-    const refused = await call("plan", { objectiveId: objective.id, missions: [{ title: "next", text: "next" }], members: [{ role: "extra", subagents: true }] }, objective.id);
-    expect(refused.isError).toBe(true);
-    expect(refused.structuredContent.error).toBe("invalid_arguments");
-
-    // 아직 뜨지 않은 구성원의 허용 해제는 첫 기동부터 반영한다. 휴면 지휘관이 채팅으로 저장돼 있어도 새 구성원은 채팅으로 태어난다.
-    const routed = store.memberAdd(objective.id, { role: "review", subagents: true, launch: SONNET }, "human").members.at(-1)!;
-    await launch.memberPatched(objective.id, routed.id, { subagents: false });
-    await launch.muster(objective.id);
-    expect(launches.at(-1)?.disableSubagents).toBe(true);
-
-    // 명단에서 뺀 구성원은 코어 부모의 sessions에서도 없어진다.
-    await objectiveRecordsHost.archive(objective.id);
-    await launch.memberRemoved(objective.id, routed.id);
-    expect(objectiveRecords.has(routed.id)).toBe(false);
-    expect(objectiveRecords.get(objective.id)!.sessions?.some((child) => child.id === routed.id)).toBe(false);
-    // 합류·제거는 새 명부 쓰기의 사실로 저장한다. 제거 뒤에도 같은 구성원 식별자가 남는다.
-    expect(store.find(objective.id)!.memberHistory?.filter((entry) => entry.memberId === routed.id).map((entry) => entry.kind)).toEqual(["joined", "left"]);
-    expect(savedObjective(objective.id).memberHistory).toEqual(store.find(objective.id)!.memberHistory);
-
-    // 살아 있는 지휘관이 터미널로 떠 있어도 새 구성원은 채팅으로 태어난다.
-    activity.set(objective.id, "idle");
-    surfaces.set(objective.id, "terminal");
-    const late = store.memberAdd(objective.id, { role: "late", launch: SONNET }, "human").members.at(-1)!;
-    await launch.muster(objective.id);
-    await launch.memberRemoved(objective.id, late.id);
-
-    // 부모 삭제는 자식 레코드도 함께 거두며, 재기동 대상으로 다시 분리되지 않는다.
-    objectiveRecords.delete(objective.id);
-    expect(objectiveRecords.has(blockedObjectiveId)).toBe(false);
-    expect(objectiveRecords.has(allowedObjectiveId)).toBe(false);
-    launch.objectiveRecordPurged(objective.id);
-    expect(store.find(blockedObjectiveId)).toBeNull();
-  });
 
   // 개시한 구성원의 모델은 세션 좌표가 권위다. 고른 순간 바뀌고(일하는 중이면 그 턴 뒤), 호스트가 한 구성원을 거절해도 개시는 이어져야 한다.
   it("switches a launched member's model now or after its turn and keeps one refused member from stopping the muster", async () => {
@@ -927,8 +854,8 @@ describe("Objectives contract", () => {
     expect(objectiveRecords.get(objective.id)!.consoleUse).toBeUndefined();
     expect(sent).toEqual([{ objectiveId: objective.id, text: expect.stringContaining(objective.id) }]);
     expect(launches.slice(1)).toEqual([
-      expect.objectContaining({ sessionName: `${head}-member-1`, dormant: undefined, disableSubagents: true, text: undefined }),
-      expect.objectContaining({ sessionName: `${head}-member-2`, dormant: undefined, disableSubagents: true, text: undefined }),
+      expect.objectContaining({ sessionName: `${head}-member-1`, dormant: undefined, text: undefined }),
+      expect.objectContaining({ sessionName: `${head}-member-2`, dormant: undefined, text: undefined }),
     ]);
     // 첫 세션이 잡힌 뒤에도 유휴면 모델을 고친다. 턴이 도는 동안은 거절한다. 지휘관은 채팅으로 떴다.
     const node = objectiveRecords.get(objective.id)!;

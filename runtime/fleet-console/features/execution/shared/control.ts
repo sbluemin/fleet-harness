@@ -53,8 +53,6 @@ export interface ConsoleActionInput {
   readonly title?: string;
   /** launch 전용 — CLI 세션의 표시 이름. 세션 목록·터미널 제목에 서고, 다른 세션이 이 세션에 메시지를 보낼 주소가 된다. */
   readonly sessionName?: string;
-  /** launch 전용 — 태어날 때 서브에이전트(Claude Code `Agent` 도구, fleet:execute 포함)를 모두 끈다. 이후 변경은 `setSubagentSpawn`이며 이미 뜬 프로세스는 다음 기동까지 그대로다. */
-  readonly disableSubagents?: boolean;
   /** launch 전용 — 생성 시 auto-memory를 고정한다(true=끔, false=켬). 생략은 생성자의 정책을 따르고, 저장값은 재개·재기동에도 보존된다. */
   readonly disableAutoMemory?: boolean;
   /**

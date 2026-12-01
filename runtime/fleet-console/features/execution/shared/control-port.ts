@@ -16,12 +16,6 @@ export interface ConsoleControlHost {
   /** capture 전인 유휴 채팅의 프리셋. 자식이 없으면 저장 좌표만 바꾸고, 자식이 있으면 기존 소유 검사를 적용한다. */
   setUnstartedPreset?(objectiveId: string, input: { readonly model: string; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
   /**
-   * 이미 있는 Objective의 다음 프로세스 기동(휴면 재개·채팅을 새로 띄우는 실행)에 쓸 서브에이전트 정책.
-   * live 프로세스는 중단하지 않고, 세션 스냅샷도 바꾸지 않는다. 없는 Objective은 무시한다.
-   * `blocked`는 강제 차단, `default`는 그 차단을 걷고 전역 정책만 적용한다.
-   */
-  setSubagentSpawn?(objectiveId: string, policy: "blocked" | "default"): void;
-  /**
    * @deprecated Console이 띄우는 Claude 세션은 사람에게 묻는 도구(`AskUserQuestion`)를 늘 빼므로 정할 정책이 없다.
    * 호스트는 이 메서드를 제공하지 않는다 — 옛 플러그인의 `?.()` 호출은 아무 일도 하지 않는다.
    */

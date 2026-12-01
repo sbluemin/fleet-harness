@@ -7,6 +7,10 @@ import {
   claudeDecisiveRefusalHeaders,
   claudeDecisiveRefusalStatus,
   claudeRetryableUpstreamStatus,
+  formatClaudeCompactReply,
+  readClaudeCompactContinuation,
+  readClaudeCompactRequest,
+  stripClaudeCompactBlock,
   stripClaudeUsageLimitDirectives,
 } from "./context.js";
 import {
@@ -44,6 +48,13 @@ export const claudeCodeHarnessProfile: GatewayHarnessProfile = {
     // 내려가지 않는다: 게이트웨이 대상이 없는 네이티브 Anthropic까지 덮어야 하는 유일한 다듬기다.
     const stripped = stripClaudeUsageLimitDirectives(request.messages);
     return stripped.changed ? { ...request, messages: [...stripped.messages] } : request;
+  },
+  compaction: {
+    readRequest: (request) => (request.tools?.length ?? 0) === 0 ? readClaudeCompactRequest(request.messages) : undefined,
+    readContinuation: readClaudeCompactContinuation,
+    stripBlock: stripClaudeCompactBlock,
+    formatReply: formatClaudeCompactReply,
+    childIdentity: (headers) => headers["x-claude-code-agent-id"],
   },
   retryableStatus: claudeRetryableUpstreamStatus,
   decisiveRefusalHeaders: claudeDecisiveRefusalHeaders,

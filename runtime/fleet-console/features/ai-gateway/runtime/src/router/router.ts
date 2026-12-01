@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   AnthropicMessagesGateway,
@@ -40,23 +40,9 @@ import {
 } from "../models.js";
 import type { GatewayModel } from "../models.js";
 import { FLEET_MODEL_SPEED_HEADER, readModelSpeedHeader } from "../fleet/model-speed.js";
-import {
-  CLAUDE_CODE_AGENT_ID_HEADER,
-  CLAUDE_CODE_SESSION_ID_HEADER,
-  isExecutionVirtualModel,
-  type ExecutionModelFailure,
-  type ExecutionModelResolution,
-} from "../fleet/execution-routing.js";
 import { visibleGatewayModels, type ProviderStatusMap } from "../catalog-access.js";
 import { DEFAULT_XAI_ENDPOINT_PREFERENCE } from "../settings/index.js";
 import type { AiGatewayStoredSettings, XaiEndpointPreference } from "../settings/index.js";
-import {
-  CLAUDE_COMPACT_PROMPT_MARKER,
-  hasClaudeCompactContinuation,
-  isClaudeCompactSummaryRequest,
-  stripClaudeCompactContinuation,
-  stripClaudeCompactPrompt,
-} from "../downstream/harness/claude-code/context.js";
 import { findCauseCode } from "../transport/upstream-sse.js";
 import { createUpstreamGate } from "../transport/upstream-gate.js";
 import type { UpstreamGateOriginStats } from "../transport/upstream-gate.js";
@@ -179,18 +165,6 @@ export interface AiGatewayRouteDeps {
   readonly readModelOverride?: () => string | undefined;
   /** Host-owned durable state for Claude Code -> Codex compaction. Absent keeps legacy behavior. */
   readonly compactionStore?: ClaudeCodexCompactionStore;
-  /**
-   * 위임 실행의 가상 모델 id를 실제 배정으로 바꾼다.
-   *
-   * 호출 시점의 노출을 읽으므로 세션 중 설정 변경이 다음 요청부터 먹는다. 자식이 실행
-   * 정체성을 싣지 않았거나, 그 실행의 의도를 확인할 수 없으면 `{ error }`를 돌려준다 —
-   * 여기서 임의의 기본값을 지어내면 잘못된 배정이 조용히 남는다. 생략하면 가상 id 요청은
-   * 구성 오류로 거절된다.
-   */
-  readonly resolveExecutionModel?: (request: {
-    readonly sessionId: string;
-    readonly agentId: string;
-  }) => Promise<ExecutionModelResolution | ExecutionModelFailure> | ExecutionModelResolution | ExecutionModelFailure;
   readonly fetch?: typeof fetch;
   /**
    * Concurrent upstream calls allowed per provider origin, for every provider reached over `fetch`.
@@ -382,71 +356,23 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
     // 요청이 지목한 모델이 어느 구독으로 가는지 정한다. env 오버라이드가 있으면 그쪽이 이긴다.
     const modelOverride = deps.readModelOverride?.();
     const requested = modelOverride ?? body.model;
-    const virtualRequest = isExecutionVirtualModel(requested);
-    let resolvedExecution: ExecutionModelResolution | undefined;
-    let target: GatewayModel | undefined;
-    if (virtualRequest) {
-      // 가상 id는 자식의 실행 정체성과 짝지어야 실제 모델이 된다. 표식이 없거나 그 실행의
-      // 의도를 확인할 수 없으면 배정하지 않고 멈춘다 — 조용한 기본값은 잘못된 라우팅이다.
-      const resolveExecution = deps.resolveExecutionModel;
-      if (resolveExecution === undefined) {
-        writeClientError(res, 400, "invalid_request_error", "Delegated gateway routing is not configured.");
-        clock?.finish("error", 400);
-        return true;
-      }
-      const headerSessionId = readHeaderValue(req.headers[CLAUDE_CODE_SESSION_ID_HEADER]);
-      const headerAgentId = readHeaderValue(req.headers[CLAUDE_CODE_AGENT_ID_HEADER]);
-      if (headerSessionId === undefined || headerAgentId === undefined) {
-        writeClientError(res, 400, "invalid_request_error", "This delegated run carries no session or agent identity.");
-        clock?.finish("error", 400);
-        return true;
-      }
-      let resolution: ExecutionModelResolution | ExecutionModelFailure;
-      try {
-        resolution = await resolveExecution({ sessionId: headerSessionId, agentId: headerAgentId });
-      } catch {
-        writeClientError(res, 500, "api_error", "Fleet could not assign a model to this delegated run.");
-        clock?.finish("error", 500);
-        return true;
-      }
-      if ("error" in resolution) {
-        writeClientError(res, 400, "invalid_request_error", resolution.error);
-        clock?.finish("error", 400);
-        return true;
-      }
-      resolvedExecution = resolution;
-      target = harness.findModel(resolution.modelId, GATEWAY_MODELS);
-      // 상속·명시 배정이 native Claude 모델이면 비가상 경로와 같은 계약을 지난다.
-      if (resolvesThroughClaudeCli(target) && deps.ensureClaudeNativeModels) {
-        await deps.ensureClaudeNativeModels();
-        target = harness.findModel(resolution.modelId, GATEWAY_MODELS);
-      }
-      if (!target && !harness.relaysUnmatchedModel(resolution.modelId)) {
-        writeClientError(res, 400, "invalid_request_error", `Unknown AI gateway model: ${resolution.modelId}`);
-        clock?.finish("error", 400);
-        return true;
-      }
-      // 버전 고정 native 모델은 카탈로그 alias가 아니다. 일반 요청과 같은 passthrough로 보낸다.
-      if (!target) body = { ...body, model: resolution.modelId };
-    } else {
+    let target = harness.findModel(requested, GATEWAY_MODELS);
+    // Claude alias의 버전은 설치된 CLI가 정한다. 표를 갱신하면 카탈로그가 새로 지어지므로 다시 찾는다.
+    if (resolvesThroughClaudeCli(target) && deps.ensureClaudeNativeModels) {
+      await deps.ensureClaudeNativeModels();
       target = harness.findModel(requested, GATEWAY_MODELS);
-      // Claude alias의 버전은 설치된 CLI가 정한다. 표를 갱신하면 카탈로그가 새로 지어지므로 다시 찾는다.
-      if (resolvesThroughClaudeCli(target) && deps.ensureClaudeNativeModels) {
-        await deps.ensureClaudeNativeModels();
-        target = harness.findModel(requested, GATEWAY_MODELS);
-      }
-      if (!target && !harness.relaysUnmatchedModel(requested)) {
-        writeClientError(res, 400, "invalid_request_error", `Unknown AI gateway model: ${requested}`);
-        clock?.finish("error", 400);
-        return true;
-      }
+    }
+    if (!target && !harness.relaysUnmatchedModel(requested)) {
+      writeClientError(res, 400, "invalid_request_error", `Unknown AI gateway model: ${requested}`);
+      clock?.finish("error", 400);
+      return true;
     }
     // 디스커버리가 로그인된 공급자만 광고해도, 실행 경로가 로그아웃 공급자를 받아 주면 raw id로
     // 그 구독을 쓴다. env 오버라이드는 예외다 — 그 값을 세팅한 주체는 이 프로세스의 운영자이고
     // 호출자 입력과 같은 신뢰 등급이 아니다. Claude 공급자도 같은 규칙이다.
     // 이 거부는 켠 목록이 아니라 공급자 로그인이다. 문구에 "model:"을 넣지 않는다 — 아래 주석.
     if (target && modelOverride === undefined && !isModelExposed(target)) {
-      writeClientError(res, 403, "permission_error", `AI gateway provider is not signed in: ${resolvedExecution === undefined ? requested : target.id}`);
+      writeClientError(res, 403, "permission_error", `AI gateway provider is not signed in: ${requested}`);
       clock?.finish("error", 403);
       return true;
     }
@@ -462,16 +388,15 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
 
     const sessionId = claudeSessionId(body.metadata?.user_id);
     clock?.setRequestBody(body, requested, sessionId);
-    const isCompactRequest = isClaudeCompactSummaryRequest(body.messages);
-    if (resolvedExecution !== undefined) clock?.setResolvedModel(target?.id ?? resolvedExecution.modelId);
-    const compactSummary = target?.provider === "codex"
-      && sessionId !== undefined
-      && isCompactRequest
-      ? deps.compactionStore?.readPending(sessionId)
+    const compaction = harness.compaction;
+    const checkpointStore = compaction && target?.provider === "codex" && sessionId
+      ? deps.compactionStore
       : undefined;
-    if (compactSummary) {
-      body = { ...body, messages: stripClaudeCompactPrompt(body.messages) };
-    }
+    const compactPrompt = checkpointStore ? compaction?.readRequest(body) : undefined;
+    const compactRequestKey = compactPrompt
+      ? createHash("sha256").update(JSON.stringify([body.system, body.messages])).digest("hex")
+      : undefined;
+    if (compactPrompt && compaction) body = { ...body, messages: compaction.stripBlock(body.messages, compactPrompt) };
 
     // 대상을 가리지 않고 모든 요청에 닿아야 하는 다듬기는 하네스가 선언한다. 게이트웨이 대상이
     // 없는 네이티브 Anthropic까지 덮어야 하므로 아래 공급자 정책으로 내려갈 수 없다.
@@ -652,84 +577,70 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
           : {}),
       };
 
-      if (compactSummary && codexAdapter && sessionId) {
-        const binding = compactBinding(target.id, chatgptAccountId);
-        const completedRetry = deps.compactionStore?.readReady(sessionId, binding);
+      const binding = checkpointStore && sessionId
+        ? compactBinding(target.id, chatgptAccountId, sessionId, compaction?.childIdentity(req.headers))
+        : undefined;
+      const continuation = binding && compaction?.readContinuation(body.messages);
+      const candidate = binding && continuation ? checkpointStore?.readCheckpoint(binding, continuation.id) : undefined;
+      // A marker from a different account, child, model, or summary must not replace the client's history.
+      const checkpoint = candidate && continuation && candidate.summary === continuation.summary ? candidate : undefined;
+      const canonicalRequest = (request: AnthropicMessagesRequest) => {
+        const canonical = translateAnthropicRequest(request, {
+          model: upstreamModelId(target),
+          ...(target.serviceTier ? { serviceTier: target.serviceTier } : {}),
+          ...(target.effort.supported ? { reasoningEfforts: target.effort.levels } : {}),
+          nativeTools: codexAdapter?.capabilities.nativeTools,
+        });
+        if (checkpoint) canonical.input = [
+          { type: "compaction", encrypted_content: checkpoint.encryptedContent },
+          ...canonical.input,
+        ] as typeof canonical.input;
+        return canonical;
+      };
+      if (checkpoint && continuation && compaction) body = { ...body, messages: compaction.stripBlock(body.messages, continuation) };
+
+      if (compaction && compactPrompt && compactRequestKey && codexAdapter && checkpointStore && binding) {
+        clock?.setRoute("compaction");
+        const completedRetry = checkpointStore.readRetry(binding, compactRequestKey);
         if (completedRetry) {
-          clock?.setRoute("compaction");
-          writeClaudeCompactMessage(res, body, completedRetry.summary, {
-            id: "msg_fleet_compact_retry",
-            model: upstreamModelId(target),
-            usage: null,
+          writeClaudeCompactMessage(res, body, compaction.formatReply(completedRetry.summary, completedRetry.id), {
+            id: "msg_fleet_compact_retry", model: upstreamModelId(target), usage: null,
           });
           clock?.finish("ok");
           return true;
         }
-        const canonical = translateAnthropicRequest(body, {
-          model: upstreamModelId(target),
-          ...(target.serviceTier ? { serviceTier: target.serviceTier } : {}),
-          ...(target.effort.supported ? { reasoningEfforts: target.effort.levels } : {}),
-          nativeTools: codexAdapter.capabilities.nativeTools,
-        });
-        // 압축을 시도한 기록은 실패해도 압축이다 — flight가 거절하면 아래 setRoute에 닿기 전에 catch로 가서 refused로 남는다.
-        clock?.setRoute("compaction");
-        let compactFlight = codexCompactionFlights.get(sessionId);
+        const flightKey = `${binding}:${compactRequestKey}`;
+        let compactFlight = codexCompactionFlights.get(flightKey);
         if (!compactFlight) {
           compactFlight = compactCodexConversation({
             adapter: codexAdapter,
-            request: canonical,
-            // The flight is shared with the client's own retry of this compaction, so one
-            // request hanging up must not cancel the summary the next one is waiting on.
-            call: {
-              apiKey: credential,
-              ...(modelContextWindow === undefined ? {} : { modelContextWindow }),
-            },
-            customInstructions: compactSummary.customInstructions,
+            request: canonicalRequest(body),
+            // A transport retry can share the flight even if the first client hung up.
+            call: { apiKey: credential, ...(modelContextWindow === undefined ? {} : { modelContextWindow }) },
+            customInstructions: compactPrompt.customInstructions,
             supportedEfforts: target.effort.supported ? target.effort.levels : undefined,
+          }).then((compacted) => {
+            if (!compacted.encryptedContent) return compacted;
+            const id = randomUUID();
+            const summary = (/<summary>([\s\S]*?)<\/summary>/i.exec(compacted.summary)?.[1] ?? compacted.summary).trim();
+            const saved = checkpointStore.writeCheckpoint({
+              id, binding, requestKey: compactRequestKey, summary, encryptedContent: compacted.encryptedContent,
+            });
+            return saved ? { ...compacted, summary: compaction.formatReply(summary, id) } : compacted;
           });
-          codexCompactionFlights.set(sessionId, compactFlight);
+          codexCompactionFlights.set(flightKey, compactFlight);
           void compactFlight.finally(() => {
-            if (codexCompactionFlights.get(sessionId) === compactFlight) {
-              codexCompactionFlights.delete(sessionId);
-            }
+            if (codexCompactionFlights.get(flightKey) === compactFlight) codexCompactionFlights.delete(flightKey);
           }).catch(() => undefined);
         }
         const compacted = await compactFlight;
-        if (compacted.encryptedContent) {
-          deps.compactionStore?.writeReady(sessionId, {
-            binding,
-            encryptedContent: compacted.encryptedContent,
-            summary: compacted.summary,
-          });
-        }
-        // PostCompact is the authority that the client installed this response. Keep
-        // pending until then so a transport retry is still classified as compaction.
-        // PreCompact already invalidated any older ready checkpoint, so plaintext
-        // fallback cannot accidentally replay stale provider state.
-        clock?.setRoute("compaction");
         writeClaudeCompactMessage(res, body, compacted.summary, compacted.summaryResponse);
         clock?.finish("ok");
         return true;
       }
 
       let upstream;
-      if (target.provider === "codex" && sessionId && hasClaudeCompactContinuation(body.messages)) {
-        const ready = deps.compactionStore?.readReady(sessionId, compactBinding(target.id, chatgptAccountId));
-        if (ready) {
-          body = { ...body, messages: stripClaudeCompactContinuation(body.messages) };
-          const canonical = translateAnthropicRequest(body, {
-            model: upstreamModelId(target),
-            ...(target.serviceTier ? { serviceTier: target.serviceTier } : {}),
-            ...(target.effort.supported ? { reasoningEfforts: target.effort.levels } : {}),
-            nativeTools: codexAdapter?.capabilities.nativeTools,
-          });
-          canonical.input = [
-            { type: "compaction", encrypted_content: ready.encryptedContent },
-            ...canonical.input,
-          ] as typeof canonical.input;
-          upstream = await gateway.streamCanonical(body, canonical, callOptions);
-        }
-      }
+      if (checkpoint) upstream = await gateway.streamCanonical(body, canonicalRequest(body), callOptions);
 
       clock?.setRoute("translated");
       upstream ??= await gateway.stream(body, callOptions);
@@ -914,10 +825,6 @@ async function proxyToAnthropicApiKey(
  * 이미 값이 있으면 덮지 않는다. 본문에 직접 싣는 클라이언트(Claude Code)의 값이 언제나
  * 이기며, 그래야 기존 동작이 글자 하나 바뀌지 않는다.
  */
-function readHeaderValue(value: unknown): string | undefined {
-  const raw = Array.isArray(value) ? value[0] : value;
-  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined;
-}
 
 function claudeSessionId(rawUserId: unknown): string | undefined {
   if (typeof rawUserId !== "string" || rawUserId.trim().length === 0) return undefined;
@@ -932,12 +839,9 @@ function claudeSessionId(rawUserId: unknown): string | undefined {
   return rawUserId;
 }
 
-function compactBinding(modelId: string, accountId: string): string {
+function compactBinding(modelId: string, accountId: string, sessionId: string, agentId: unknown): string {
   return createHash("sha256")
-    .update("fleet:codex-compaction:v1:")
-    .update(modelId)
-    .update("\0")
-    .update(accountId)
+    .update(JSON.stringify(["fleet:codex-compaction:v2", modelId, accountId, sessionId, agentId ?? null]))
     .digest("hex");
 }
 
@@ -1039,31 +943,6 @@ function callerWireCredentials(headers: Record<string, unknown>): readonly strin
 export function callerAnthropicCredential(headers: Record<string, unknown>): string | null {
   return callerWireCredentials(headers)
     .find((credential) => claudeCodeHarnessProfile.acceptsCredential(credential)) ?? null;
-}
-
-function extractCompactCustomInstructions(messages: AnthropicMessagesRequest["messages"]): string | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message || message.role !== "user") continue;
-    const text = typeof message.content === "string"
-      ? message.content
-      : Array.isArray(message.content)
-        ? message.content
-            .filter((block): block is { type: "text"; text: string } => (
-              typeof block === "object"
-              && block !== null
-              && (block as { type?: unknown }).type === "text"
-              && typeof (block as { text?: unknown }).text === "string"
-            ))
-            .map((block) => block.text)
-            .join("\n")
-        : "";
-    if (!text.includes(CLAUDE_COMPACT_PROMPT_MARKER)) continue;
-    const match = /\bAdditional Instructions:\s*\n([\s\S]*?)(?=\n\s*CRITICAL:|$)/.exec(text);
-    const instructions = match?.[1]?.trim();
-    if (instructions) return instructions;
-  }
-  return undefined;
 }
 
 async function readJsonBody<T>(req: {

@@ -37,7 +37,7 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
   // 저장소의 읽기/쓰기 응답은 매번 새 투영이다. 기록 시각·결정 요청·실행 좌표가 아닌 보드 내용으로 비교한다.
   const boardContent = (value: Objective | null) => value && ({
     title: value.title, note: value.note, attachments: value.attachments, criteria: value.criteria,
-    members: value.members.map(({ id, role, brief, launch, subagents }) => ({ id, role, brief, launch, subagents })),
+    members: value.members.map(({ id, role, brief, launch }) => ({ id, role, brief, launch })),
     // memberBy 는 누가 정한 배정인지다 — 다시 계획할 때 남길 임무를 가르므로 같은 담당의 재지정도 보드 변경이다.
     missions: value.missions.map(({ id, text, done, prerequisites, why, member, memberBy, unplaced }) => ({ id, text, done, prerequisites, why, member, memberBy, unplaced })),
   });
@@ -137,7 +137,7 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       launch.adoptFollowups(body.objectiveId, { batchId: body.batchId, followups: body.followups }, options(body)).then(objective)),
     followupRetry: ({ objectiveId, batchId, candidateId }: Ref & { batchId: string; candidateId: string }) => objective(launch.retryFollowup(objectiveId, batchId, candidateId)),
     followupAbandon: ({ objectiveId, batchId, candidateId }: Ref & { batchId: string; candidateId: string }) => objective(store.followupAbandon(objectiveId, batchId, candidateId)),
-    memberAdd: steerable(() => true, ({ objectiveId, member }: Ref & { member: { role: string; brief?: string; launch?: MemberLaunch; subagents?: boolean } }) => edited(objectiveId, ["members"], () => store.memberAdd(objectiveId, member, actor))),
+    memberAdd: steerable(() => true, ({ objectiveId, member }: Ref & { member: { role: string; brief?: string; launch?: MemberLaunch } }) => edited(objectiveId, ["members"], () => store.memberAdd(objectiveId, member, actor))),
     memberPatch: steerable(() => true, ({ objectiveId, memberId, patch }: Ref & { memberId: string; patch: MemberPatchInput }) => {
       const reservation = only(patch, ["launch"]) && !!(ctx.objectiveRecords.describe ? ctx.objectiveRecords.describe(memberId) : ctx.objectiveRecords.get(memberId));
       return edited(objectiveId, reservation ? [] : ["members"], () => launch.memberPatched(objectiveId, memberId, patch));

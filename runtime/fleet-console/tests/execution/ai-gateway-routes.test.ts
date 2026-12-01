@@ -12,7 +12,7 @@ describe("AI gateway Console route adapter", () => {
     let cleanup: (() => void | Promise<void>) | undefined;
     const dataDir = "/tmp/fleet-console-test/api/v1";
 
-    const runtime = registerAiGatewayRoutes({
+    registerAiGatewayRoutes({
       dataDir: dataDir,
       basePath: "/api/v1",
       registerRouter,
@@ -31,7 +31,6 @@ describe("AI gateway Console route adapter", () => {
     expect(registerRouter).toHaveBeenCalledTimes(1);
     expect(registerRouter.mock.calls[0]?.[0]).toBe("ai-gateway");
     expect(cleanup).toBeTypeOf("function");
-    expect(runtime.recordCompactEvent).toBeTypeOf("function");
     await cleanup?.();
   });
 });

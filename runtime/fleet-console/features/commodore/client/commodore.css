@@ -83,9 +83,6 @@ html[data-desktop-shell="true"] .objectives-cal { -webkit-app-region: no-drag; }
 .objectives-cal-day.is-cursor { border-color: var(--hairline-strong); }
 .objectives-cal-day.is-selected { background: var(--brass); color: var(--text-on-brass); box-shadow: none; }
 .objectives-menu-hint { font-size: var(--t-sm); color: var(--text-secondary); letter-spacing: 0; text-transform: none; font-family: var(--font-ui); }
-.objectives-menu-check :is(.objectives-menu-label, .fc-coord-menu-label),
-.objectives-menu-check :is(.objectives-menu-hint, .fc-coord-menu-hint) { white-space: normal; overflow: visible; text-overflow: unset; padding-left: 0; }
-.objectives-menu-check :is(.objectives-menu-hint, .fc-coord-menu-hint) { line-height: 1.45; min-height: 2.9em; }
 .objectives-proposal-acts .objectives-btn.is-approve { color: var(--positive); }
 .objectives-proposal-acts .objectives-btn.is-reject:hover { border-color: var(--coral); color: var(--coral); }
 .objectives-proposal-acts .objectives-btn.is-note[aria-expanded="true"] { border-color: var(--brass); color: var(--brass-ink); }

@@ -202,47 +202,6 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
     { method: "PUT", path: "", summary: "Choose whether a Commodore's Claude Code sessions load Claude Code's base system prompt.", category: "Console Execution", gate: "origin-write", transport: "http" },
   ]);
 
-  // 사령관별 지휘관 서브에이전트 허용 — 키가 없으면 비허용이다. 구성원과 사령관 본인 세션에는 적용하지 않는다.
-  // 판단은 호출마다 읽으므로 떠 있는 지휘관도 다음 서브에이전트 호출부터 바뀐 값을 따른다.
-  ctx.registerRouter("agent/commodore-subagents", async ({ req, res }) => {
-    if (req.method !== "GET" && req.method !== "PUT") {
-      ctx.host.http.writeJson(res, 405, { error: "Method not allowed" });
-      return true;
-    }
-    if (req.method === "PUT" && !ctx.host.security.isTerminalAuthorized(req)) {
-      ctx.host.http.writeJson(res, 401, { error: "unauthorized" });
-      return true;
-    }
-    const commodoreId = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("commodoreId");
-    if (!commodoreId || !deps.commodoreSystemPrompts.exists(commodoreId)) {
-      ctx.host.http.writeJson(res, 404, { error: "commodore_not_found" });
-      return true;
-    }
-    if (req.method === "GET") {
-      ctx.host.http.writeJson(res, 200, { commodoreId, subagentsKept: deps.commodoreSystemPrompts.subagentsKept(commodoreId) });
-      return true;
-    }
-    if (!isJsonRequest(req)) {
-      ctx.host.http.writeJson(res, 415, { error: "unsupported_media_type" });
-      return true;
-    }
-    const body = await ctx.host.http.readJsonBody<unknown>(req);
-    const kept = body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 1 ? (body as { subagentsKept?: unknown }).subagentsKept : undefined;
-    if (typeof kept !== "boolean") {
-      ctx.host.http.writeJson(res, 400, { error: "invalid_commodore_subagents" });
-      return true;
-    }
-    // readJsonBody yields: the Commodore may have been removed while the body was arriving.
-    if (!deps.commodoreSystemPrompts.exists(commodoreId)) {
-      ctx.host.http.writeJson(res, 404, { error: "commodore_not_found" });
-      return true;
-    }
-    ctx.host.http.writeJson(res, 200, { commodoreId, subagentsKept: deps.commodoreSystemPrompts.keepSubagents(commodoreId, kept) });
-    return true;
-  }, [
-    { method: "GET", path: "", summary: "Read whether a Commodore allows its Commanders to use Claude Code subagents.", category: "Console Execution", gate: "loopback", transport: "http" },
-    { method: "PUT", path: "", summary: "Choose whether a Commodore allows its Commanders to use Claude Code subagents.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  ]);
 }
 
 const AI_GATEWAY_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "gemini", "muse-code", "opencode", "xai"] as const;
