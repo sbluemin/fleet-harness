@@ -3083,6 +3083,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       });
       commodore = createCommodoreFeature({
         approvals,
+        resolvePluginReviewSession: (req) => {
+          // 이 POST 라우트까지 온 원격 세션은 입장에서 full로 판정됐다. 본문을 읽는 사이 끝난 세션과 세션 없는 루프백은 제외한다.
+          const handle = remoteRequestSessions.get(req);
+          return handle !== undefined && access.isSessionLive(handle) ? handle : undefined;
+        },
         // 사령관 호스트는 아바타 책을 직접 읽지 않는다 — 사령관 키의 모습에서 말투만 건넨다.
         voiceOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? mongleVoiceOf(look.base) : null; },
         rosterLookOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? { base: look.base, tone: look.tone } : null; },
