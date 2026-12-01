@@ -1,4 +1,5 @@
 // Account-free fake for the ACP stdio transport. Never starts the real CLI.
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -15,7 +16,7 @@ if (process.env.FAKE_AGY_STUBBORN === "1") {
 }
 // More than a pipe buffer; an undrained stderr can stall the protocol.
 process.stderr.write("diagnostic\n".repeat(30_000));
-const sessionId = "account-free-fake-session";
+const sessionId = process.env.FAKE_AGY_UNIQUE_SESSION === "1" ? randomUUID() : "account-free-fake-session";
 let pending;
 let permission;
 let model = "fake-carbon";

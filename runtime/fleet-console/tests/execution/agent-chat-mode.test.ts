@@ -1,13 +1,18 @@
+import { createAntigravityRuntime } from "@fleet-console/agent-runtime/antigravity";
 import type { RuntimeModel, RuntimePort } from "@fleet-console/agent-runtime/canonical";
+import type { ExecutorSessionRequest } from "@fleet-console/agent-runtime/mcp";
 import type { AgentOptionsService } from "@fleet-console/infra";
+import type { OwnedChildRequest } from "@fleet-console/process";
 import http from "node:http";
 import { EventEmitter } from "node:events";
 import net from "node:net";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, promises as fs, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, promises as fs, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 
 import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "../../features/settings/shared/experiments.js";
 import { readObjectiveLaunch, type ObjectiveRecordCreateInput, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "../../features/objectives/shared/records/types.js";
@@ -16,6 +21,7 @@ import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { chatOriginLabel, readChatJournalEvent, type AgentChatOrigin } from "../../features/execution/client/agent/chat/chat-events.js";
+import { createObjectiveRuntimeMcpBinder } from "../../features/execution/host/agent/objective-runtime-mcp.js";
 import { registerAgentRoutes } from "../../features/execution/host/agent/routes.js";
 import { attachAgentChatSocket } from "../../features/execution/host/agent/chat-ws.js";
 import { createConsoleControl } from "../../features/execution/host/console-control.js";
@@ -129,6 +135,68 @@ describe("agent chat mode routes", () => {
     await expect(h.consoleControl.prepareChat(owner, commanderId)).rejects.toThrow("chat_runtime_restore_unavailable");
     expect(open).toHaveBeenCalledTimes(2);
     expect(h.openSession).not.toHaveBeenCalled();
+  });
+  it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("carries Objective Commander and member turns from Console routes to a fake ACP child", async () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "fleet-chat-acp-")));
+    temporaryDirectories.push(root);
+    const home = path.join(root, "home");
+    mkdirSync(home, { mode: 0o700 });
+    const executable = path.join(root, "agy");
+    const wireLog = path.join(root, "synthetic-wire.jsonl");
+    const fixture = fileURLToPath(new URL("../../foundation/agent-runtime/tests/fixtures/fake-agy.mjs", import.meta.url));
+    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+    writeFileSync(executable, `#!/bin/sh\nexport FAKE_AGY_UNIQUE_SESSION=1 FAKE_AGY_WIRE_LOG=${quote(wireLog)}\nexec ${quote(process.execPath)} ${quote(fixture)} "$@"\n`, { mode: 0o700 });
+    const digest = createHash("sha256").update(readFileSync(executable)).digest("hex");
+    const spawnOwned = vi.fn((request: OwnedChildRequest) => {
+      expect(request.command).toBe(executable); // Only the account-free fixture can be executed.
+      const child = spawn(executable, [...request.args], { cwd: request.cwd, env: { ...request.env }, stdio: "pipe", detached: true });
+      return Object.assign(child, { killGroup(signal: NodeJS.Signals = "SIGTERM") {
+        return child.pid && child.exitCode === null && child.signalCode === null ? process.kill(-child.pid, signal) : false;
+      } });
+    });
+    const port = createAntigravityRuntime({
+      processes: { spawnOwned }, executablePath: executable, profile: "objective-project", consoleDataDir: root, env: { HOME: home },
+      installedVersion: (resolved) => resolved === executable && createHash("sha256").update(readFileSync(resolved)).digest("hex") === digest ? "1.5.20" : undefined,
+    });
+    const commanderId = "9121a6e0-be95-4779-8bec-e80b19303bfd";
+    const memberId = "a3536518-a0f9-458f-9312-8e274fa3440a";
+    const owner = { kind: "plugin", pluginId: "objectives" } as const;
+    const model = "fake-carbon";
+    const launch = { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", runtime: "antigravity", model, dormant: true } as const;
+    const h = await createHarness({ commanderId, objectiveRuntime: port, discover: async (signal) => { await port.discoverModels(signal); } });
+    expect(await h.models()).toMatchObject({ status: 200, body: { models: [] } });
+    expect(spawnOwned).not.toHaveBeenCalled();
+    expect(await h.confirmModels("POST")).toMatchObject({ status: 200, body: { models: expect.arrayContaining([{ runtime: "antigravity", model, label: model }]) } });
+    expect(spawnOwned).toHaveBeenCalledTimes(1);
+    const readFrames = () => readFileSync(wireLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(readFrames().flatMap(frame => frame.method ?? [])).toEqual(["initialize", "session/new", "session/close"]);
+    await h.consoleControl.request(owner, { ...launch, newObjectiveId: commanderId });
+    await h.consoleControl.request(owner, { ...launch, parentObjectiveId: commanderId, childSessionId: memberId });
+    expect(spawnOwned).toHaveBeenCalledTimes(1);
+    for (const [objectiveId, text] of [[commanderId, "synthetic commander turn"], [memberId, "synthetic member turn"]] as const) {
+      await h.consoleControl.prepareChat(owner, objectiveId);
+      await h.consoleControl.request(owner, { kind: "send", objectiveId, text });
+      await vi.waitFor(() => expect(h.consoleControl.observe(objectiveId)).toMatchObject({ activity: "idle", output: { text: expect.stringContaining("ok") } }));
+    }
+    expect(spawnOwned).toHaveBeenCalledTimes(3);
+    expect(h.openSession).not.toHaveBeenCalled();
+    await h.restart();
+    for (const objectiveId of [commanderId, memberId]) {
+      await expect(h.consoleControl.prepareChat(owner, objectiveId)).rejects.toThrow("chat_runtime_restore_unavailable");
+    }
+    expect(spawnOwned).toHaveBeenCalledTimes(3);
+    for (const child of spawnOwned.mock.results.map(result => result.value)) {
+      expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+    }
+    expect(h.issueMcpSession.mock.calls.map(([request]) => request.label)).toEqual([`chat:${commanderId}`, `chat:${memberId}`]);
+    expect(h.releaseMcpSession.mock.calls.flat().sort()).toEqual([`chat:${commanderId}`, `chat:${memberId}`].sort());
+    const frames = readFrames();
+    expect(frames.filter(frame => frame.method === "session/prompt").map(frame => frame.params.prompt[0].text)).toEqual([
+      expect.stringMatching(/^<fleet-origin plugin="objectives" .*\/>\nsynthetic commander turn$/),
+      expect.stringMatching(/^<fleet-origin plugin="objectives" .*\/>\nsynthetic member turn$/),
+    ]);
+    expect(frames.filter(frame => frame.method === "session/new")).toHaveLength(3);
+    expect(frames.some(frame => frame.method === "session/load" || frame.method === "session/resume")).toBe(false);
   });
   it("routes an opted-in Console message through the existing Chat session and records its result", async () => {
     let autoMemoryEnabled = false;
@@ -688,6 +756,9 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
   lifecycleCleanups.push(() => consoleControl.dispose());
   let experimentSettings: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS };
   const agentOptionsStub: AgentOptionsService = { load: () => ({}), update: (mutate) => mutate({}) };
+  const issueMcpSession = vi.fn((_request: ExecutorSessionRequest) => []);
+  const releaseMcpSession = vi.fn<(label: string) => void>();
+  const bindObjectiveMcp = createObjectiveRuntimeMcpBinder();
   const ctx = {
     consoleControl,
     ...(options.commanderId ? { isCommanderSession: (id: string) => id === options.commanderId } : {}),
@@ -700,8 +771,8 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
     registerWsHandler: () => {},
     host: {
       admiralMcp: { connect: () => ({
-        getEndpoint: async () => ({ servers: [] }), issueSessionToken: () => [],
-        releaseSessionToken: () => {}, cleanup: () => {},
+        getEndpoint: async () => ({ servers: [] }), issueSessionToken: issueMcpSession,
+        releaseSessionToken: releaseMcpSession, cleanup: () => {},
       }) },
       objectiveRecords: {
         isTransitioning: (id: string) => transitioning.has(id),
@@ -795,7 +866,7 @@ ts: { createdAt, updatedAt: createdAt }};
     ...(options.objectiveRuntime ? {
       antigravityRuntime: options.objectiveRuntime,
       ...(options.discover ? { discoverAntigravityModels: options.discover } : {}),
-      bindObjectiveRuntimeMcp: () => ({ bind: async () => ({ endpoints: [], cancelPending() {}, release() {} }), beginTurn: () => ({ cancel() {}, settle() {} }) }),
+      bindObjectiveRuntimeMcp: bindObjectiveMcp,
     } : {}),
     commodoreAutoMemoryEnabled: () => options.autoMemoryEnabled?.() ?? true,
     // 모델 좌표 후보는 모델 로스터(Settings › AI Gateway)다 — 운영처럼 Claude 항목이 켜진 로스터를 둔다.
@@ -832,6 +903,8 @@ ts: { createdAt, updatedAt: createdAt }};
     attach,
     openSession,
     closeChat,
+    issueMcpSession,
+    releaseMcpSession,
     sends,
     modelChanges,
     responses,
