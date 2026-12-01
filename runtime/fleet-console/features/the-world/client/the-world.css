@@ -185,6 +185,74 @@
   user-select: none;
 }
 
+/* Electron Desktop 상단 52px 창 드래그 띠(목표 보드와 동일 규격) — 웹 브라우저에서는 비활성. */
+.the-world-desktop-drag-strip {
+  display: none;
+}
+
+html[data-desktop-shell="true"] .the-world-desktop-drag-strip {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: var(--conversation-caption-reserve, 0px);
+  height: var(--conversation-top-row, 52px);
+  z-index: 4;
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+
+html[data-desktop-shell="true"] .the-world-root.is-modal-open .the-world-desktop-drag-strip {
+  -webkit-app-region: no-drag;
+}
+
+/* 상단 52px 드래그 띠 위에 놓이는 모든 HUD 버튼·배지·배너·팝오버·드로어·오버레이는 창 끌기에서 제외한다. */
+html[data-desktop-shell="true"] .the-world-root :is(
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"],
+  [role="menu"],
+  [role="menuitem"],
+  [role="listbox"],
+  [role="dialog"],
+  [role="alertdialog"],
+  [role="switch"],
+  [tabindex],
+  .the-world-zone-badge,
+  .the-world-hud-cluster,
+  .the-world-bar,
+  .the-world-toast,
+  .the-world-debug-popover,
+  .the-world-env-popover,
+  .the-world-overview-banner,
+  .the-world-campfire-banner,
+  .the-world-photo-studio-bar,
+  .the-world-ring-combo-pill,
+  .the-world-ring-guide-arrow,
+  .the-world-companion-pill,
+  .the-world-focus-timer-pill,
+  .the-world-pond-card,
+  .the-world-sky-hover-card,
+  .the-world-sky-cmd-popover,
+  .the-world-onboarding-hint,
+  .the-world-cinema-exit,
+  .the-world-drawer,
+  .the-world-customizer-sheet,
+  .the-world-panel-backdrop,
+  .the-world-radial-backdrop,
+  .the-world-fallback-veil,
+  .the-world-nametag,
+  .the-world-village-sign,
+  .the-world-notice-sign,
+  .the-world-district-card,
+  .the-world-quick-menu
+) {
+  -webkit-app-region: no-drag;
+}
+
 /* 더 월드가 열린 동안 body 포털 및 형제 콘솔 모달·팝오버에 다크 별빛 유리 토큰을 일관 적용한다(라이트 테마 흰색 플래시 방지). */
 :root[data-the-world-open="true"] :is(
   .approval-surface,

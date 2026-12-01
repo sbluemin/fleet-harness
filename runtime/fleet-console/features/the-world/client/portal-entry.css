@@ -116,6 +116,10 @@
   pointer-events: auto;
 }
 
+html[data-desktop-shell="true"] .the-world-fallback-veil {
+  -webkit-app-region: no-drag;
+}
+
 .the-world-fallback-veil.is-overlay {
   position: absolute;
   z-index: 30;

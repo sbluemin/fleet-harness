@@ -255,7 +255,7 @@ export interface MeadowSceneHandle {
   /** 마을별 바이옴(벚꽃/단풍/설원·성채/초원) 국지 낙화·낙엽·눈송이·민들레 파티클을 동기화한다. */
   syncVillageBiomeParticles(villages: readonly VillageBiomeParticleTarget[]): void;
   getGroundHeight(x: number, z: number): number;
-  isWalkable(x: number, z: number): boolean;
+  isWalkable(x: number, z: number, actorRadius?: number): boolean;
   /** 씬 콜라이더·시냇물·목교에서 자동 베이크된 0-GC 2D 네비게이션 그리드(A* 길찾기용). */
   getNavGrid(): WorldNavGrid;
   resolveMovement(curX: number, curZ: number, nextX: number, nextZ: number, actorRadius?: number): { x: number; z: number };
@@ -2764,11 +2764,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return getTerrainBaseHeight(x, z) < -0.02;
   }
 
-  function isWalkable(x: number, z: number): boolean {
-    if (Math.hypot(x, z) > WORLD_PLAY_RADIUS + 0.5) return false;
+  function isWalkable(x: number, z: number, actorRadius = 0.46): boolean {
+    if (Math.hypot(x, z) > WORLD_PLAY_RADIUS - 0.5) return false;
     if (isWaterBlocked(x, z)) return false;
     for (const col of colliders) {
-      if (Math.hypot(x - col.x, z - col.z) < col.r) return false;
+      if (Math.hypot(x - col.x, z - col.z) < col.r + actorRadius) return false;
     }
     return true;
   }

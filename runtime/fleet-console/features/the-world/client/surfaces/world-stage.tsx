@@ -3139,6 +3139,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onContextMenu={handleCanvasContextMenu}
       />
 
+      {/* Electron Desktop 상단 52px 빈 영역 창 드래그 띠 — 목표 보드와 동일하게 중앙 여백으로 창을 끌고,
+          뒤따르는 모든 HUD·버튼·팝오버·드로어·모달은 no-drag로 클릭·호버를 유지한다. */}
+      <div className="the-world-desktop-drag-strip" aria-hidden="true" />
+
       {runtimeError || contextLost ? (
         <div className="the-world-fallback-veil is-overlay" role="alert" onPointerDown={(e) => e.stopPropagation()}>
           <div className="the-world-fallback-card">

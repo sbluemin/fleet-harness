@@ -1812,6 +1812,13 @@ html[data-desktop-shell="true"] .console-shell.is-objective-records-view :is(.co
   -webkit-app-region: drag;
 }
 
+/* 더 월드가 열린 동안 뒤쪽에 가려진 대화·목표 보드의 상단 드래그 바가 DOM 순서로 더 월드 상단 HUD 클릭을
+   가로채지 않도록 끈다 — 창 이동은 좌측 사이드바(.side-bar-top-strip)와 더 월드 전용 상단 드래그 띠가 담당한다. */
+html[data-desktop-shell="true"][data-the-world-open="true"] .console-shell.is-objective-records-view :is(.conversation-band, .conversation-pill-row, .command-board-shell-bar),
+html[data-desktop-shell="true"] .console-shell.is-objective-records-view .conversation-stage.is-the-world-open :is(.conversation-pill-row, .command-board-shell-bar) {
+  -webkit-app-region: no-drag;
+}
+
 /* 떠 있는 표면(대화상자·메뉴·목록 상자 — 결과물 창, 설정 창, 그래프 팝업 등)은 창 끌기에서 뺀다. Electron 은 drag/no-drag 사각형을
    z-index 와 무관하게 DOM 순서로 합치므로, 맨 위 줄 위에 겹친 표면도 no-drag 를 갖지 않으면 그 자리의 드래그·클릭을 창 끌기가 가져간다.
    이런 표면은 body 끝 포털이라 앞의 drag 사각형 뒤에 합쳐져 그 자리를 뺀다. */

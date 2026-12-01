@@ -28,7 +28,7 @@ import type {
 import { BROOK_BRIDGES, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
-import type { WorldNavGrid } from "./world-nav-grid.js";
+import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
 
 /**
  * 사령관 · 지휘관 · 구성원 자율 생활 생태계 및 합동 연출 디렉터.
@@ -193,6 +193,21 @@ interface ActorPatrolState {
   leisureSpeechCooldown: number;
 }
 
+interface CrewNavState {
+  route: NavPoint[];
+  goalX: number;
+  goalZ: number;
+  mode: "idle" | "huddle" | "campfire" | "returnHome";
+  waitTimer: number;
+  progressCheckX: number;
+  progressCheckZ: number;
+  progressCheckTimer: number;
+  goalDistCheckPrev: number;
+  stuckTimer: number;
+  replanCount: number;
+  recoverCooldown: number;
+}
+
 function brookCenterZAt(x: number): number {
   return brookProfile(x).centerZ;
 }
@@ -334,6 +349,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   let motionList: LiveActorMotion[] = [];
   const villagePatrolPlans = new Map<string, VillagePatrolPlan>();
   const patrolStates = new Map<string, ActorPatrolState>();
+  const crewNavStates = new Map<string, CrewNavState>();
   const navSteerStates = new Map<string, { detourSign: 1 | -1; detourTimer: number; stuckTimer: number }>();
   let navGrid: WorldNavGrid | null = null;
   let lastPlayerX = 0;
@@ -432,19 +448,24 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       nav.detourSign = bestSign;
       nav.detourTimer = Math.max(nav.detourTimer, 0.42);
       nav.stuckTimer = 0;
-    } else {
-      nav.stuckTimer += dt;
-      if (nav.stuckTimer > 0.65) {
-        nav.detourSign = nav.detourSign === 1 ? -1 : 1;
-        nav.detourTimer = 0.55;
-        nav.stuckTimer = 0;
-      }
+      steerOutScratch.x = bestX;
+      steerOutScratch.z = bestZ;
+      steerOutScratch.moved = bestMoved;
+      steerOutScratch.yaw = bestMoved > 0.002 ? Math.atan2(bestX - curX, bestZ - curZ) : Math.atan2(dx, dz);
+      return steerOutScratch;
     }
 
-    steerOutScratch.x = bestX;
-    steerOutScratch.z = bestZ;
-    steerOutScratch.moved = bestMoved;
-    steerOutScratch.yaw = bestMoved > 0.002 ? Math.atan2(bestX - curX, bestZ - curZ) : Math.atan2(dx, dz);
+    // 모든 회피 각도가 막혔으면 제자리 미세 떨림(walking-in-place)을 막기 위해 좌표를 고정하고 반전 타이머만 진행
+    nav.stuckTimer += dt;
+    if (nav.stuckTimer > 0.65) {
+      nav.detourSign = nav.detourSign === 1 ? -1 : 1;
+      nav.detourTimer = 0.55;
+      nav.stuckTimer = 0;
+    }
+    steerOutScratch.x = curX;
+    steerOutScratch.z = curZ;
+    steerOutScratch.moved = 0;
+    steerOutScratch.yaw = Math.atan2(dx, dz);
     return steerOutScratch;
   }
   const animStates = new Map<string, ActorAnimState>();
@@ -913,18 +934,18 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     fromX: number,
     fromZ: number,
     dest: PatrolWaypoint,
-    ownVillage: VillagePatrolPlan,
+    ownVillage: VillagePatrolPlan | null,
     destVillage: VillagePatrolPlan | null,
   ): PatrolWaypoint[] {
     const waypoints: PatrolWaypoint[] = [];
-    const inOwnVillage = Math.hypot(fromX - ownVillage.centerX, fromZ - ownVillage.centerZ) < ownVillage.radius + 0.8;
-    const destInOwnVillage = Math.hypot(dest.x - ownVillage.centerX, dest.z - ownVillage.centerZ) < ownVillage.radius + 0.8;
+    const inOwnVillage = ownVillage !== null && Math.hypot(fromX - ownVillage.centerX, fromZ - ownVillage.centerZ) < ownVillage.radius + 0.8;
+    const destInOwnVillage = ownVillage !== null && Math.hypot(dest.x - ownVillage.centerX, dest.z - ownVillage.centerZ) < ownVillage.radius + 0.8;
 
     let curX = fromX;
     let curZ = fromZ;
 
     // 1. 자기 마을 안에서 바깥으로 외출할 땐 정문 바깥을 경유해 담장을 돌아 나간다
-    if (inOwnVillage && !destInOwnVillage) {
+    if (ownVillage && inOwnVillage && !destInOwnVillage) {
       waypoints.push(ownVillage.gateExit);
       curX = ownVillage.gateExit.x;
       curZ = ownVillage.gateExit.z;
@@ -933,12 +954,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     // 2. 도착지가 특정 마을 안쪽이면 그 마을 정문 바깥을 먼저 경유할 예정
     const targetApproachX = destVillage && destVillage !== ownVillage
       ? destVillage.gateExit.x
-      : destInOwnVillage && !inOwnVillage
+      : ownVillage && destInOwnVillage && !inOwnVillage
         ? ownVillage.gateExit.x
         : dest.x;
     const targetApproachZ = destVillage && destVillage !== ownVillage
       ? destVillage.gateExit.z
-      : destInOwnVillage && !inOwnVillage
+      : ownVillage && destInOwnVillage && !inOwnVillage
         ? ownVillage.gateExit.z
         : dest.z;
 
@@ -967,7 +988,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     // 4. 목적지 마을 정문 진입 경유
     if (destVillage && destVillage !== ownVillage) {
       waypoints.push(destVillage.gateExit);
-    } else if (destInOwnVillage && !inOwnVillage) {
+    } else if (ownVillage && destInOwnVillage && !inOwnVillage) {
       waypoints.push(ownVillage.gateExit);
     }
 
@@ -1195,6 +1216,84 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       patrolStates.set(m.spec.id, st);
     }
     return st;
+  }
+
+  const crewSnapScratch: NavPoint = { x: 0, z: 0 };
+
+  function getOrCreateCrewNavState(m: LiveActorMotion): CrewNavState {
+    let st = crewNavStates.get(m.spec.id);
+    if (!st) {
+      st = {
+        route: [],
+        goalX: m.x,
+        goalZ: m.z,
+        mode: "idle",
+        waitTimer: 1.8 + Math.random() * 2.6,
+        progressCheckX: m.x,
+        progressCheckZ: m.z,
+        progressCheckTimer: 0,
+        goalDistCheckPrev: Infinity,
+        stuckTimer: 0,
+        replanCount: 0,
+        recoverCooldown: 0,
+      };
+      crewNavStates.set(m.spec.id, st);
+    }
+    return st;
+  }
+
+  /**
+   * 지휘관·구성원용 NavGrid 기반 경로 계획(A* + 시냇물 목교 횡단 + 열린 셀 스냅).
+   * 사령관과 동일한 여유공간 비용맵을 통과하므로 브리핑 테이블·울타리 뒤 좁은 틈에 끼이지 않는다.
+   */
+  function planCrewRoute(
+    m: LiveActorMotion,
+    crew: CrewNavState,
+    rawDestX: number,
+    rawDestZ: number,
+    mode: CrewNavState["mode"],
+    isWalkable: (x: number, z: number) => boolean,
+  ): boolean {
+    const destPt = navGrid ? navGrid.snapToOpen(rawDestX, rawDestZ, true, crewSnapScratch) : { x: rawDestX, z: rawDestZ };
+    if (!isWalkable(destPt.x, destPt.z)) {
+      crew.route.length = 0;
+      crew.mode = mode;
+      crew.goalX = m.x;
+      crew.goalZ = m.z;
+      m.tx = m.x;
+      m.tz = m.z;
+      return false;
+    }
+    const route = buildWorldRoute(
+      m.x,
+      m.z,
+      { x: destPt.x, z: destPt.z, faceX: destPt.x, faceZ: destPt.z },
+      null,
+      null,
+    );
+    const first = route.shift();
+    if (!first) {
+      crew.route.length = 0;
+      crew.mode = mode;
+      crew.goalX = destPt.x;
+      crew.goalZ = destPt.z;
+      m.tx = destPt.x;
+      m.tz = destPt.z;
+    } else {
+      m.tx = first.x;
+      m.tz = first.z;
+      crew.route = route.map((wp) => ({ x: wp.x, z: wp.z }));
+      crew.mode = mode;
+      crew.goalX = destPt.x;
+      crew.goalZ = destPt.z;
+    }
+    crew.progressCheckX = m.x;
+    crew.progressCheckZ = m.z;
+    crew.progressCheckTimer = 0;
+    crew.goalDistCheckPrev = Math.hypot(crew.goalX - m.x, crew.goalZ - m.z);
+    crew.stuckTimer = 0;
+    crew.replanCount = 0;
+    return true;
   }
 
   function wrapRallyAzimuth(x: number, z: number, cx: number, cz: number): number {
@@ -1770,6 +1869,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         if (!nextIds.has(id)) {
           motions.delete(id);
           patrolStates.delete(id);
+          crewNavStates.delete(id);
           navSteerStates.delete(id);
           animStates.delete(id);
           huddleActivityTracker.delete(id);
@@ -1788,12 +1888,13 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         if (existing) {
           existing.spec = spec;
         } else {
+          const spawnPt = navGrid ? navGrid.snapToOpen(spec.homeX, spec.homeZ, true, crewSnapScratch) : { x: spec.homeX, z: spec.homeZ };
           motions.set(spec.id, {
             spec,
-            x: spec.homeX,
-            z: spec.homeZ,
-            tx: spec.homeX,
-            tz: spec.homeZ,
+            x: spawnPt.x,
+            z: spawnPt.z,
+            tx: spawnPt.x,
+            tz: spawnPt.z,
             yaw: 0.15,
             moving: false,
             moveSpeed: 0,
@@ -1818,6 +1919,25 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     syncVillagePatrols,
     setNavGrid(grid) {
       navGrid = grid;
+      if (!grid) return;
+      // 씬 리빌드·초기 베이크 직후 장애물 콜라이더나 좁은 틈 안에 놓인 캐릭터는 가장 가까운 열린 셀로 즉시 구출한다.
+      for (let i = 0; i < motionList.length; i += 1) {
+        const m = motionList[i]!;
+        if (!grid.isOpen(m.x, m.z, 1)) {
+          const safe = grid.snapToOpen(m.x, m.z, true, crewSnapScratch);
+          m.x = safe.x;
+          m.z = safe.z;
+          m.tx = safe.x;
+          m.tz = safe.z;
+          const crew = crewNavStates.get(m.spec.id);
+          if (crew) {
+            crew.route.length = 0;
+            crew.goalX = safe.x;
+            crew.goalZ = safe.z;
+            crew.stuckTimer = 0;
+          }
+        }
+      }
     },
     applySpeech(actorId, text) {
       const m = motions.get(actorId);
@@ -1911,8 +2031,18 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
 
           campMembers.forEach((mem, idx) => {
             const ang = idx * 0.85 - 0.8;
-            mem.tx = commander.spec.homeX + Math.cos(ang) * 1.95;
-            mem.tz = commander.spec.homeZ + 0.8 + Math.sin(ang) * 1.45;
+            const rawTx = commander.spec.homeX + Math.cos(ang) * 1.95;
+            const rawTz = commander.spec.homeZ + 0.8 + Math.sin(ang) * 1.45;
+            const snapped = navGrid ? navGrid.snapToOpen(rawTx, rawTz, true, crewSnapScratch) : { x: rawTx, z: rawTz };
+            mem.tx = snapped.x;
+            mem.tz = snapped.z;
+            const crew = crewNavStates.get(mem.spec.id);
+            if (crew) {
+              crew.route.length = 0;
+              crew.goalX = snapped.x;
+              crew.goalZ = snapped.z;
+              crew.stuckTimer = 0;
+            }
             mem.speech = "[cheer] 집결 완료!";
             mem.speechTimer = 2.4;
           });
@@ -1922,8 +2052,16 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
               const rgb = PLUSH_VIVID_TONES[mem.spec.tone];
               const hex = pColor.setRGB(rgb[0], rgb[1], rgb[2]).getHex();
               launchProjectile(commander.x, commander.z, mem.spec.homeX, mem.spec.homeZ, hex, 1.5);
-              mem.tx = mem.spec.homeX;
-              mem.tz = mem.spec.homeZ;
+              const homeSnapped = navGrid ? navGrid.snapToOpen(mem.spec.homeX, mem.spec.homeZ, true, crewSnapScratch) : { x: mem.spec.homeX, z: mem.spec.homeZ };
+              mem.tx = homeSnapped.x;
+              mem.tz = homeSnapped.z;
+              const crew = crewNavStates.get(mem.spec.id);
+              if (crew) {
+                crew.route.length = 0;
+                crew.goalX = homeSnapped.x;
+                crew.goalZ = homeSnapped.z;
+                crew.stuckTimer = 0;
+              }
               mem.hopBoost = 1.15;
             });
           }, 1_600);
@@ -1935,8 +2073,16 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         runner.carrying = true;
         runner.speech = "[gift] 결과물 보고 갑니다!";
         runner.speechTimer = 3.5;
-        runner.tx = commander.x - 1.1;
-        runner.tz = commander.z + 0.45;
+        const repSnapped = navGrid ? navGrid.snapToOpen(commander.x - 1.1, commander.z + 0.45, true, crewSnapScratch) : { x: commander.x - 1.1, z: commander.z + 0.45 };
+        runner.tx = repSnapped.x;
+        runner.tz = repSnapped.z;
+        const runnerCrew = crewNavStates.get(runner.spec.id);
+        if (runnerCrew) {
+          runnerCrew.route.length = 0;
+          runnerCrew.goalX = repSnapped.x;
+          runnerCrew.goalZ = repSnapped.z;
+          runnerCrew.stuckTimer = 0;
+        }
 
         scheduleTimeout(() => {
           runner.carrying = false;
@@ -1948,8 +2094,16 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           commander.speechTimer = 3.0;
           spawnBurst((commander.x + runner.x) * 0.5, 1.6, (commander.z + runner.z) * 0.5, 0xe879f9, 24);
           scheduleTimeout(() => {
-            runner.tx = runner.spec.homeX;
-            runner.tz = runner.spec.homeZ;
+            const backSnapped = navGrid ? navGrid.snapToOpen(runner.spec.homeX, runner.spec.homeZ, true, crewSnapScratch) : { x: runner.spec.homeX, z: runner.spec.homeZ };
+            runner.tx = backSnapped.x;
+            runner.tz = backSnapped.z;
+            const c2 = crewNavStates.get(runner.spec.id);
+            if (c2) {
+              c2.route.length = 0;
+              c2.goalX = backSnapped.x;
+              c2.goalZ = backSnapped.z;
+              c2.stuckTimer = 0;
+            }
           }, 1_400);
         }, 1_650);
         return true;
@@ -2048,9 +2202,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         for (let gi = 0; gi < grp.length; gi += 1) {
           const gm = grp[gi]!;
           const ang = (gi / grp.length) * Math.PI * 2 + 0.35;
+          const rawX = hubX + Math.cos(ang) * huddleRadius;
+          const rawZ = hubZ + Math.sin(ang) * huddleRadius;
+          const snapped = navGrid ? navGrid.snapToOpen(rawX, rawZ, true, crewSnapScratch) : { x: rawX, z: rawZ };
           huddleSlotScratch.set(gm.spec.id, {
-            x: hubX + Math.cos(ang) * huddleRadius,
-            z: hubZ + Math.sin(ang) * huddleRadius,
+            x: snapped.x,
+            z: snapped.z,
             hubX,
             hubZ,
           });
@@ -2904,53 +3061,139 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             patrolFaceX = ps.faceX;
             patrolFaceZ = ps.faceZ;
           }
-        } else if (isFocused) {
-          // 상호작용 중인 대상은 제자리에 멈춰 서서 제독을 바라본다
-          m.tx = m.x;
-          m.tz = m.z;
-        } else if (!m.carrying && huddleSlotScratch.has(m.spec.id)) {
-          // 라이브 Objective 팀 회의 허들: 같은 목표의 지휘관·구성원이 마을 광장(r=1.85m)을 둘러싸고 마주 보며 협업 + 현장 중계!
-          const hSlot = huddleSlotScratch.get(m.spec.id)!;
-          m.tx = hSlot.x;
-          m.tz = hSlot.z;
-          patrolFaceX = hSlot.hubX;
-          patrolFaceZ = hSlot.hubZ;
-          moveSpeed = 3.2;
+        } else {
+          // 지휘관(Commander) · 구성원(Member) NavGrid 기반 자율 이동 및 교착 복구
+          const crew = getOrCreateCrewNavState(m);
+          if (crew.recoverCooldown > 0) crew.recoverCooldown = Math.max(0, crew.recoverCooldown - dt);
+          if (isFocused) {
+            // 상호작용 중인 대상은 제자리에 멈춰 서서 제독을 바라본다 — 상호작용 종료 후 야간 모닥불·허들·귀가 경로를 재개하도록 mode를 초기화한다
+            m.tx = m.x;
+            m.tz = m.z;
+            crew.mode = "idle";
+            crew.route.length = 0;
+            crew.goalX = m.x;
+            crew.goalZ = m.z;
+            crew.stuckTimer = 0;
+          } else if (!m.carrying && huddleSlotScratch.has(m.spec.id)) {
+            // 라이브 Objective 팀 회의 허들: 같은 목표의 지휘관·구성원이 마을 광장(r=1.85m)을 둘러싸고 마주 보며 협업 + 현장 중계!
+            const hSlot = huddleSlotScratch.get(m.spec.id)!;
+            patrolFaceX = hSlot.hubX;
+            patrolFaceZ = hSlot.hubZ;
+            moveSpeed = 3.2;
+            const slotMoved = Math.hypot(hSlot.x - crew.goalX, hSlot.z - crew.goalZ) > 0.4;
+            if ((crew.mode !== "huddle" || slotMoved) && crew.recoverCooldown <= 0) {
+              planCrewRoute(m, crew, hSlot.x, hSlot.z, "huddle", isWalkable);
+            } else if (crew.route.length > 0 && Math.hypot(m.tx - m.x, m.tz - m.z) < 0.35) {
+              const nextHop = crew.route.shift()!;
+              m.tx = nextHop.x;
+              m.tz = nextHop.z;
+              crew.stuckTimer = 0;
+            }
 
-          if (m.spec.state === "running" || m.spec.activity !== null) {
-            const actKey = m.spec.activity ?? "work";
-            let tr = huddleActivityTracker.get(m.spec.id);
-            if (!tr) {
-              tr = { activity: actKey, calloutCooldown: 2.5 + (idx % 4) * 2.2 };
-              huddleActivityTracker.set(m.spec.id, tr);
+            if (m.spec.state === "running" || m.spec.activity !== null) {
+              const actKey = m.spec.activity ?? "work";
+              let tr = huddleActivityTracker.get(m.spec.id);
+              if (!tr) {
+                tr = { activity: actKey, calloutCooldown: 2.5 + (idx % 4) * 2.2 };
+                huddleActivityTracker.set(m.spec.id, tr);
+              }
+              tr.calloutCooldown = Math.max(0, tr.calloutCooldown - dt);
+              const changed = tr.activity !== actKey;
+              if (changed) {
+                tr.activity = actKey;
+                tr.calloutCooldown = Math.min(tr.calloutCooldown, 0.8);
+              }
+              if (tr.calloutCooldown <= 0 && m.speechTimer <= 0) {
+                m.speech = resolveFieldActivityCallout(m.spec.activity);
+                m.speechTimer = 3.8;
+                tr.calloutCooldown = 12.0 + Math.random() * 6.0;
+              }
             }
-            tr.calloutCooldown = Math.max(0, tr.calloutCooldown - dt);
-            const changed = tr.activity !== actKey;
-            if (changed) {
-              tr.activity = actKey;
-              tr.calloutCooldown = Math.min(tr.calloutCooldown, 0.8);
+          } else if (!m.carrying && m.spec.state === "idle" && isNight && Math.hypot(m.spec.homeX - 2.8, m.spec.homeZ - 1.0) < 36) {
+            // 밤이 되면 광장 인근의 유휴(idle) 에이전트들이 모닥불(2.8, 1.0) 둘레 다중 링에 A* 경로로 이동해 둘러앉음
+            const seatAngle = idx * 1.15 + 0.4;
+            const seatRadius = 2.65 + (idx % 3) * 0.85;
+            const seatX = 2.8 + Math.cos(seatAngle) * seatRadius;
+            const seatZ = 1.0 + Math.sin(seatAngle) * seatRadius;
+            patrolFaceX = 2.8;
+            patrolFaceZ = 1.0;
+            moveSpeed = 2.35;
+            const farFromCampfire = Math.hypot(m.x - 2.8, m.z - 1.0) > 4.4;
+            if (crew.mode !== "campfire" && crew.recoverCooldown <= 0 && farFromCampfire) {
+              planCrewRoute(m, crew, seatX, seatZ, "campfire", isWalkable);
+            } else if (crew.route.length > 0 && Math.hypot(m.tx - m.x, m.tz - m.z) < 0.35) {
+              const nextHop = crew.route.shift()!;
+              m.tx = nextHop.x;
+              m.tz = nextHop.z;
+              crew.stuckTimer = 0;
             }
-            if (tr.calloutCooldown <= 0 && m.speechTimer <= 0) {
-              m.speech = resolveFieldActivityCallout(m.spec.activity);
-              m.speechTimer = 3.8;
-              tr.calloutCooldown = 12.0 + Math.random() * 6.0;
+          } else if (!m.carrying && m.spec.state === "idle" && !isNight && Math.hypot(m.x - m.spec.homeX, m.z - m.spec.homeZ) > 3.2) {
+            // 낮이 되거나 본부에서 멀어진 유휴 지휘관·구성원은 A* 경로로 자기 공방 앞 홈 위치로 복귀
+            moveSpeed = 2.45;
+            if (crew.recoverCooldown <= 0 && (crew.mode !== "returnHome" || Math.hypot(m.spec.homeX - crew.goalX, m.spec.homeZ - crew.goalZ) > 1.2)) {
+              planCrewRoute(m, crew, m.spec.homeX, m.spec.homeZ, "returnHome", isWalkable);
+            } else if (crew.route.length > 0 && Math.hypot(m.tx - m.x, m.tz - m.z) < 0.35) {
+              const nextHop = crew.route.shift()!;
+              m.tx = nextHop.x;
+              m.tz = nextHop.z;
+              crew.stuckTimer = 0;
             }
-          }
-        } else if (m.spec.state === "idle" && isNight && Math.hypot(m.spec.homeX - 2.8, m.spec.homeZ - 1.0) < 36) {
-          // 밤이 되면 광장 인근의 유휴(idle) 에이전트들이 모닥불(2.8, 1.0) 둘레에 여유 있는 간격으로 둘러앉음
-          const seatAngle = idx * 0.95 + 0.4;
-          m.tx = 2.8 + Math.cos(seatAngle) * 2.15;
-          m.tz = 1.0 + Math.sin(seatAngle) * 2.15;
-        } else if (m.spec.state === "idle" && !isNight && Math.hypot(m.tx - m.spec.homeX, m.tz - m.spec.homeZ) > 3.0) {
-          m.tx = m.spec.homeX;
-          m.tz = m.spec.homeZ;
-        } else if (!m.carrying && Math.hypot(m.tx - m.x, m.tz - m.z) < 0.14 && Math.random() < dt * 0.36) {
-          const wander = m.spec.role === "member" ? 0.85 : 1.35;
-          const cx = m.spec.homeX + (Math.random() - 0.5) * wander * 2;
-          const cz = m.spec.homeZ + (Math.random() - 0.5) * wander * 2;
-          if (isWalkable(cx, cz)) {
-            m.tx = cx;
-            m.tz = cz;
+          } else if (!m.carrying) {
+            // 공방 앞 열린 마당 산책: 여유도 >= 2 · 직선 시야 · 동료 안전거리(>=1.75m) 확보된 지점만 선택해 테이블/동료 끼임 원천 차단
+            moveSpeed = 1.85;
+            if (crew.mode !== "idle") {
+              crew.mode = "idle";
+              crew.route.length = 0;
+              crew.waitTimer = 1.6 + Math.random() * 2.0;
+            }
+            const distToTarget = Math.hypot(m.tx - m.x, m.tz - m.z);
+            if (distToTarget < 0.32 && crew.route.length > 0) {
+              const nextHop = crew.route.shift()!;
+              m.tx = nextHop.x;
+              m.tz = nextHop.z;
+              crew.stuckTimer = 0;
+            } else if (distToTarget < 0.22) {
+              crew.waitTimer -= dt;
+              if (crew.waitTimer <= 0 && crew.recoverCooldown <= 0) {
+                const wander = m.spec.role === "member" ? 0.95 : 1.35;
+                let picked = false;
+                for (let attempt = 0; attempt < 8; attempt += 1) {
+                  const ang = Math.random() * Math.PI * 2;
+                  const rad = 0.45 + Math.random() * wander;
+                  const cx = m.spec.homeX + Math.cos(ang) * rad;
+                  const cz = m.spec.homeZ + Math.sin(ang) * rad;
+                  if (Math.hypot(cx - m.x, cz - m.z) < 0.55) continue;
+                  if (!isWalkable(cx, cz)) continue;
+                  if (navGrid && (!navGrid.isOpen(cx, cz, 2) || !navGrid.hasLineOfSight(m.x, m.z, cx, cz, true))) {
+                    continue;
+                  }
+                  let nearOther = false;
+                  for (let oi = 0; oi < motionList.length; oi += 1) {
+                    const other = motionList[oi]!;
+                    if (other === m || other.flightAlt > 1.2) continue;
+                    if (Math.hypot(other.x - cx, other.z - cz) < 1.75) {
+                      nearOther = true;
+                      break;
+                    }
+                  }
+                  if (nearOther) continue;
+                  m.tx = cx;
+                  m.tz = cz;
+                  crew.goalX = cx;
+                  crew.goalZ = cz;
+                  crew.route.length = 0;
+                  crew.progressCheckX = m.x;
+                  crew.progressCheckZ = m.z;
+                  crew.progressCheckTimer = 0;
+                  crew.goalDistCheckPrev = Math.hypot(cx - m.x, cz - m.z);
+                  crew.stuckTimer = 0;
+                  crew.replanCount = 0;
+                  picked = true;
+                  break;
+                }
+                crew.waitTimer = picked ? (2.6 + Math.random() * 2.8) : (1.8 + Math.random() * 1.6);
+              }
+            }
           }
         }
 
@@ -2961,7 +3204,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         if (moveSpeed > 0.01 && dist > 0.08) {
           const step = Math.min(dist, moveSpeed * dt);
           const actorPs = patrolPlan ? getOrCreatePatrolState(m) : null;
-          const isFinalLeg = !actorPs || actorPs.route.length === 0;
+          const crewNav = !actorPs ? crewNavStates.get(m.spec.id) ?? null : null;
+          const isFinalLeg = actorPs
+            ? actorPs.route.length === 0
+            : (!crewNav || crewNav.route.length === 0);
           // 최종 목적지 2.2m 이내에서는 우측 편향을 선형 감쇠해 목표 주변 쌍성 공전을 원천 차단한다.
           const goalBiasAtten = isFinalLeg
             ? Math.max(0, Math.min(1, (dist - 0.65) / 1.55))
@@ -3007,8 +3253,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           while (dSteerYaw > Math.PI) dSteerYaw -= Math.PI * 2;
           while (dSteerYaw < -Math.PI) dSteerYaw += Math.PI * 2;
           m.yaw += dSteerYaw * Math.min(1, dt * 11.5);
-          m.moving = moved > 0.002;
-          actualSpeed = dt > 0.0001 ? moved / dt : 0;
+          // 프레임레이트(60Hz~360Hz+)와 무관하게 상대 진행 비율과 실속도 기준으로 장애물 미세 미끄러짐을 걸러낸다.
+          const actualStepSpeed = dt > 0.0001 ? moved / dt : 0;
+          const meaningfulMove = moved > Math.max(0.0001, step * 0.25) && actualStepSpeed > 0.35;
+          m.moving = meaningfulMove;
+          actualSpeed = meaningfulMove ? actualStepSpeed : 0;
 
           // 실질 진행도(Net Progress + 목표 거리 감소량) 기반 교착/공전 감지
           if (actorPs) {
@@ -3117,6 +3366,88 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             }
             ps.lastX = m.x;
             ps.lastZ = m.z;
+          } else if (crewNav) {
+            // 지휘관·구성원 교착/제자리 걷기 감지 및 자동 우회·즉시 안착
+            crewNav.progressCheckTimer += dt;
+            let crewRecover = false;
+            const finalGoalX = crewNav.route.length > 0 ? crewNav.route[crewNav.route.length - 1]!.x : m.tx;
+            const finalGoalZ = crewNav.route.length > 0 ? crewNav.route[crewNav.route.length - 1]!.z : m.tz;
+            const distToFinal = Math.hypot(finalGoalX - m.x, finalGoalZ - m.z);
+
+            if (crewNav.progressCheckTimer >= 0.65) {
+              const netMoved = Math.hypot(m.x - crewNav.progressCheckX, m.z - crewNav.progressCheckZ);
+              const goalProgress = Number.isFinite(crewNav.goalDistCheckPrev)
+                ? crewNav.goalDistCheckPrev - distToFinal
+                : 1.0;
+              crewNav.progressCheckX = m.x;
+              crewNav.progressCheckZ = m.z;
+              crewNav.goalDistCheckPrev = distToFinal;
+              crewNav.progressCheckTimer = 0;
+              if (netMoved < 0.24 || (goalProgress < 0.14 && distToFinal > 1.1)) {
+                crewRecover = true;
+              } else {
+                crewNav.replanCount = 0;
+              }
+            }
+            if (!meaningfulMove) {
+              crewNav.stuckTimer += dt;
+              if (crewNav.stuckTimer > 0.55) crewRecover = true;
+            } else {
+              crewNav.stuckTimer = 0;
+            }
+            if (crewRecover) {
+              if (navGrid && crewNav.replanCount < 1 && distToFinal > 1.15) {
+                const replanned = navGrid.findPath(m.x, m.z, finalGoalX, finalGoalZ);
+                if (replanned.length > 0) {
+                  const first = replanned.shift()!;
+                  m.tx = first.x;
+                  m.tz = first.z;
+                  crewNav.route = replanned;
+                  crewNav.replanCount += 1;
+                  crewNav.stuckTimer = 0;
+                  crewNav.progressCheckX = m.x;
+                  crewNav.progressCheckZ = m.z;
+                  crewNav.goalDistCheckPrev = distToFinal;
+                  crewNav.progressCheckTimer = 0;
+                } else {
+                  m.tx = m.x;
+                  m.tz = m.z;
+                  m.moving = false;
+                  actualSpeed = 0;
+                  crewNav.mode = "idle";
+                  crewNav.route.length = 0;
+                  crewNav.goalX = m.x;
+                  crewNav.goalZ = m.z;
+                  crewNav.waitTimer = 2.4 + Math.random() * 2.4;
+                  crewNav.recoverCooldown = 4.2 + Math.random() * 2.4;
+                  crewNav.stuckTimer = 0;
+                  crewNav.replanCount = 0;
+                  crewNav.goalDistCheckPrev = Infinity;
+                }
+              } else if (crewNav.route.length > 0) {
+                const skipHop = crewNav.route.shift()!;
+                m.tx = skipHop.x;
+                m.tz = skipHop.z;
+                crewNav.stuckTimer = 0;
+                crewNav.replanCount = 0;
+                crewNav.goalDistCheckPrev = Infinity;
+              } else {
+                // 더 이상 뚫을 수 없는 지점이면 제자리 걷기를 즉시 멈추고 현재 열린 자리에 안착 (쿨다운 후 재개 가능하도록 mode 초기화)
+                m.tx = m.x;
+                m.tz = m.z;
+                m.moving = false;
+                actualSpeed = 0;
+                crewNav.mode = "idle";
+                crewNav.route.length = 0;
+                crewNav.goalX = m.x;
+                crewNav.goalZ = m.z;
+                crewNav.waitTimer = 2.4 + Math.random() * 2.4;
+                crewNav.recoverCooldown = 4.2 + Math.random() * 2.4;
+                crewNav.stuckTimer = 0;
+                crewNav.replanCount = 0;
+                crewNav.goalDistCheckPrev = Infinity;
+              }
+            }
           }
         } else {
           m.moving = false;
@@ -3490,6 +3821,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       pendingTimers.clear();
       villagePatrolPlans.clear();
       patrolStates.clear();
+      crewNavStates.clear();
       navSteerStates.clear();
       animStates.clear();
       huddleActivityTracker.clear();
