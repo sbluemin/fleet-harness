@@ -13,7 +13,7 @@ import { useStoreSnapshot } from "@fleet-console/ui/store";
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/ai-gateway";
 import { sanitizeProviderOrder, type ProviderId } from "../shared/provider-order.js";
 import { providerGlyph } from "./cli-glyphs.js";
-import { launchProviderGlyph } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import type { LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import { blockMessage, formatSpendUsd, isSpendProvider, spendSeverity } from "./spend-section.js";
 import {
@@ -283,6 +283,9 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
 
   const popoverId = useId();
   const hoverCardId = useId();
+  const unsupportedTipId = useId();
+  /** 한도를 읽지 않는 공급자의 칸을 겨눈 동안의 앵커. 그 칸의 설명 카드는 사용량 카드와 따로 뜬다. */
+  const [unsupportedTip, setUnsupportedTip] = useState<{ readonly id: LaunchProviderGlyphId; readonly name: string; readonly anchor: HTMLElement } | null>(null);
 
   const clearHoverTimers = useCallback(() => {
     if (showTimerRef.current !== null) {
@@ -536,22 +539,29 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
                 key={id}
                 className="quota-toolbar-summary__ring quota-toolbar-summary__ring--unsupported"
                 data-provider={id}
-                data-toolbar-tip=""
-                data-tip={note}
-                title={note}
                 role="img"
                 aria-label={note}
+                aria-describedby={unsupportedTip?.id === id ? unsupportedTipId : undefined}
                 tabIndex={0}
-                onPointerEnter={() => {
-                  if (hoveredId !== null || cardState !== null) hideHover(false);
+                onPointerEnter={(event) => {
+                  if (event.pointerType === "touch") return;
+                  hideHover(true);
+                  setUnsupportedTip({ id, name, anchor: event.currentTarget });
                 }}
+                onPointerLeave={() => setUnsupportedTip(null)}
+                onFocus={(event) => {
+                  if (!event.currentTarget.matches(":focus-visible")) return;
+                  hideHover(true);
+                  setUnsupportedTip({ id, name, anchor: event.currentTarget });
+                }}
+                onBlur={() => setUnsupportedTip(null)}
               >
                 <span className="quota-toolbar-summary__dial" aria-hidden="true">
                   <svg className="quota-toolbar-summary__svg" viewBox="0 0 24 24">
                     <circle className="quota-toolbar-summary__track quota-toolbar-summary__track--dotted" cx="12" cy="12" r={RING_RADIUS} strokeWidth="1.6" />
                   </svg>
                   <span className={`quota-toolbar-summary__glyph quota-provider__mark quota-provider__mark--${id}`}>
-                    {launchProviderGlyph(id, { width: 16, height: 16 })}
+                    {providerGlyph(id)}
                   </span>
                 </span>
                 <span className="quota-toolbar-summary__pill-slot" aria-hidden="true">
@@ -590,6 +600,15 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           t={t}
         />
       ) : null}
+      {!open && unsupportedTip !== null ? (
+        <UnsupportedQuotaTip
+          id={unsupportedTipId}
+          anchor={unsupportedTip.anchor}
+          providerId={unsupportedTip.id}
+          name={unsupportedTip.name}
+          note={t("quota.hover.unsupported")}
+        />
+      ) : null}
       {open ? (
         <QuotaPopover
           id={popoverId}
@@ -610,6 +629,63 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
         />
       ) : null}
     </>
+  );
+}
+
+/** 한도를 읽지 않는 공급자의 설명 카드 — 사용량 카드와 같은 면·자리 규칙으로, 머리 줄과 한 줄 설명만 싣는다. */
+function UnsupportedQuotaTip({ id, anchor, providerId, name, note }: {
+  readonly id: string;
+  readonly anchor: HTMLElement;
+  readonly providerId: LaunchProviderGlyphId;
+  readonly name: string;
+  readonly note: string;
+}) {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [entered, setEntered] = useState(false);
+  const [placement, setPlacement] = useState<"above" | "below">("above");
+
+  useLayoutEffect(() => {
+    const element = cardRef.current;
+    if (element === null || !anchor.isConnected) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    const center = rect.left + rect.width / 2;
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(center - width / 2, window.innerWidth - width - VIEWPORT_MARGIN));
+    const aboveTop = rect.top - HOVER_GAP - height;
+    const below = aboveTop < VIEWPORT_MARGIN;
+    const top = below ? Math.min(rect.bottom + HOVER_GAP, window.innerHeight - height - VIEWPORT_MARGIN) : aboveTop;
+    const arrowX = Math.max(HOVER_ARROW_INSET, Math.min(center - left, width - HOVER_ARROW_INSET));
+    element.style.setProperty("--quota-hover-x", `${Math.round(left)}px`);
+    element.style.setProperty("--quota-hover-y", `${Math.round(top)}px`);
+    element.style.setProperty("--quota-hover-arrow-x", `${Math.round(arrowX)}px`);
+    setPlacement(below ? "below" : "above");
+  }, [anchor]);
+
+  // 첫 등장은 (0,0)에서 날아오지 않도록 위치를 잡은 다음 프레임에 떠오른다.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setEntered(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  return createPortal(
+    <div
+      {...(entered ? { "data-covers-native-view": "" } : {})}
+      ref={cardRef}
+      id={id}
+      role="tooltip"
+      data-placement={placement}
+      className={`quota-hover-card${entered ? " is-visible" : ""}`}
+    >
+      <div className="quota-hover-card__head">
+        <span className={`quota-hover-card__mark quota-provider__mark quota-provider__mark--${providerId}`}>
+          {providerGlyph(providerId)}
+        </span>
+        <strong className="quota-hover-card__name">{name}</strong>
+      </div>
+      <p className="quota-hover-card__status">{note}</p>
+    </div>,
+    document.body,
   );
 }
 
