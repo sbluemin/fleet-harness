@@ -1,0 +1,205 @@
+/*
+ * 「더 월드 (The World)」 경량 진입 스타일시트 (사이드바 포털 버튼 + 로딩/오류 복구 베일).
+ *
+ * 본체 3D HUD/드로어 스타일시트(`the-world.css`, ~330 KB)는 `world-stage.tsx` 지연 청크와
+ * 함께 로드되도록 분리해, 더 월드를 쓰지 않는 일반 콘솔의 초기 CSS 및 셀렉터 비용을 최소화한다.
+ */
+
+.the-world-portal-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-portal-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.the-world-portal-btn.is-active {
+  background: var(--surface-row-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-portal-btn:focus-visible,
+.the-world-portal-compact:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-portal-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  color: var(--text-primary);
+}
+
+.the-world-portal-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.the-world-portal-attention {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn);
+}
+
+.the-world-portal-compact {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.the-world-portal-compact:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.the-world-portal-compact.is-active {
+  background: var(--surface-row-selected);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+}
+
+.the-world-portal-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn);
+}
+
+/* ── 지연 로드 대기 / WebGL 오류 복구 베일 ── */
+
+.the-world-fallback-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: oklch(11% 0.016 258 / 88%);
+  backdrop-filter: blur(18px) saturate(130%);
+  pointer-events: auto;
+}
+
+.the-world-fallback-veil.is-overlay {
+  position: absolute;
+  z-index: 30;
+}
+
+.the-world-fallback-card {
+  width: min(400px, calc(100% - 32px));
+  padding: 24px 22px 20px;
+  border-radius: var(--radius-lg);
+  background: oklch(16% 0.022 258 / 96%);
+  border: 1px solid oklch(100% 0 0 / 16%);
+  box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 0 / 12%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  color: oklch(97% 0.006 85);
+}
+
+.the-world-fallback-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: color-mix(in oklch, var(--mongle-amber) 18%, oklch(22% 0.02 258));
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 48%, oklch(100% 0 0 / 16%));
+  color: var(--mongle-amber);
+}
+
+.the-world-fallback-icon.is-warn {
+  background: color-mix(in oklch, var(--mongle-rose) 18%, oklch(22% 0.02 258));
+  border-color: color-mix(in oklch, var(--mongle-rose) 48%, oklch(100% 0 0 / 16%));
+  color: var(--mongle-rose);
+}
+
+.the-world-fallback-title {
+  margin: 2px 0 0;
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+  color: oklch(98% 0.006 85);
+}
+
+.the-world-fallback-sub {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  line-height: 1.5;
+  color: oklch(84% 0.012 255);
+}
+
+.the-world-fallback-actions {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.the-world-fallback-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid oklch(100% 0 0 / 16%);
+  border-radius: var(--radius-pill);
+  background: oklch(22% 0.02 258 / 92%);
+  color: oklch(96% 0.005 255);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-fallback-btn:hover {
+  background: oklch(28% 0.022 258 / 96%);
+}
+
+.the-world-fallback-btn.is-primary {
+  background: color-mix(in oklch, var(--mongle-amber) 24%, oklch(22% 0.02 258));
+  border-color: color-mix(in oklch, var(--mongle-amber) 60%, transparent);
+}

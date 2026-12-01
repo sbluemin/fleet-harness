@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { createGlobalSettingsRouter, createSettingsDocumentRouter, sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import type { ConsoleSettingsData, ConsoleGeneralSettings } from "../features/settings/host/settings-domain.js";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "../features/settings/shared/experiments.js";
+import { createTheWorldFeature } from "../features/the-world/host/index.js";
+import { THE_WORLD_METRICS_PATH } from "../features/the-world/shared/world-metrics-contract.js";
 
 const DEFAULT_REMOTE_ACCESS = {
   enabled: false,
@@ -219,6 +221,65 @@ describe("global settings routes", () => {
     const invalid = createRouterHarness({ body: { experiments: { commandBoard: "yes" } } });
     await invalid.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(invalid.writes[0]?.status).toBe(400);
+  });
+
+  it("keeps The World experiment off by default, preserves opt-in across partial saves, and gates its metrics route", async () => {
+    expect(DEFAULT_EXPERIMENT_SETTINGS.theWorld).toBe(false);
+    expect(sanitizeConsoleSettingsData({ version: 1, general: {} }).general?.experiments).toBeUndefined();
+
+    const settings = createRouterHarness({ body: { experiments: { theWorld: true } } });
+    await settings.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(settings.writes[0]?.body).toMatchObject({ experiments: { theWorld: false } });
+
+    let listedCount = 0;
+    const worldWrites: WriteJsonCall[] = [];
+    const worldFeature = createTheWorldFeature({
+      isEnabled: () => settings.currentGeneral()?.experiments?.theWorld === true,
+      listCommodoreTheaters: () => {
+        listedCount += 1;
+        return [];
+      },
+      http: {
+        writeJson: (_res, status, body) => {
+          worldWrites.push({ status, body });
+        },
+        readJsonBody: async () => null,
+        securityHeaders: () => ({}),
+      },
+      security: {
+        validateHost: () => true,
+        isTerminalAuthorized: () => true,
+        isLockAuthorized: () => true,
+        resolveTerminalSocketRole: () => "control",
+        isWriteAdmitted: () => true,
+        expectedOrigin: () => "http://127.0.0.1",
+      },
+    });
+    const metricsRoute = worldFeature.routes[0]!;
+
+    await metricsRoute.handler({ req: jsonReq("GET"), res: res(), pathname: THE_WORLD_METRICS_PATH });
+    expect(worldWrites[0]).toEqual({ status: 403, body: { error: "the_world_disabled" } });
+    expect(listedCount).toBe(0);
+
+    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(settings.writes[1]?.status).toBe(200);
+    expect(settings.currentGeneral()?.experiments?.theWorld).toBe(true);
+
+    // Partial experiment updates that omit `theWorld` must not reset the opted-in value.
+    settings.setBody({ experiments: { taskforce: true } });
+    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(settings.writes[2]?.status).toBe(200);
+    expect(settings.currentGeneral()?.experiments?.theWorld).toBe(true);
+
+    await metricsRoute.handler({ req: jsonReq("GET"), res: res(), pathname: THE_WORLD_METRICS_PATH });
+    expect(worldWrites[1]?.status).toBe(200);
+    expect(worldWrites[1]?.body).toMatchObject({ metrics: {} });
+    expect(listedCount).toBe(1);
+
+    const invalidWorld = createRouterHarness({ body: { experiments: { theWorld: "yes" } } });
+    await invalidWorld.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(invalidWorld.writes[0]?.status).toBe(400);
+    worldFeature.dispose();
   });
 
   it("migrates retired theme ids to dark/light on stored reads and PUT bodies", async () => {

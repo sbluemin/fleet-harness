@@ -4,12 +4,14 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { openSettingsSurface } from "../../settings/client/settings-door.js";
+import { requestTheWorldRowHighlight } from "../../settings/client/taskforce-highlight.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { MONGLE_BASES, PROMOTED_BASES, mongleBase } from "../../workspace/shared/avatars.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
-import "./the-world-coming-soon.css";
+import "./the-world-intro.css";
 
-interface TheWorldComingSoonCopy {
+interface TheWorldIntroCopy {
   readonly eyebrow: string;
   readonly badge: string;
   readonly title: string;
@@ -18,7 +20,7 @@ interface TheWorldComingSoonCopy {
   readonly bodyMid: string;
   readonly bodyEm2: string;
   readonly bodyPost: string;
-  readonly soonNote: string;
+  readonly link: string;
   readonly rosterBtn: string;
   readonly clickHint: string;
   readonly flight: string;
@@ -29,16 +31,16 @@ interface TheWorldComingSoonCopy {
   readonly admiralLine: string;
 }
 
-const copyKo: TheWorldComingSoonCopy = {
-  eyebrow: "✦ Coming Soon",
-  badge: "다음 주 공개",
-  title: "더 월드: 일도 게임처럼, 모든 사령관과 함께하는 3D 마을",
-  bodyPre: "",
-  bodyEm1: "“일도 게임처럼 하라”",
-  bodyMid: "는 취지로 준비 중인 살아 숨 쉬는 3D 초원 마을이에요. ",
-  bodyEm2: "18명의 모든 사령관",
-  bodyPost: "과 마을을 거닐고 하늘을 날며, 대화하듯 목표를 지시하고 일상을 함께 즐길 수 있어요.",
-  soonNote: "✦ 다음 주 데스크톱 콘솔 공개 예정",
+const copyKo: TheWorldIntroCopy = {
+  eyebrow: "새 기능",
+  badge: "실험 기능",
+  title: "더 월드: 일도 게임처럼, 모든 사령관과 함께하는 3D 초원 마을",
+  bodyPre: "사령관과 목표가 살아 숨 쉬는 3D 초원 마을에서 ",
+  bodyEm1: "대화하듯 목표를 지시하고",
+  bodyMid: ", 좌측 사이드바에서 사령관을 눌러 ",
+  bodyEm2: "초원 위에서 바로 만나며 함께 일할 수 있어요",
+  bodyPost: ". 실험 기능이라 기본으로 꺼져 있어요.",
+  link: "설정에서 켜기",
   rosterBtn: "✦ 사령관 18명 전원",
   clickHint: "캐릭터를 눌러 말 걸기",
   flight: "✦ 별빛 비행",
@@ -49,16 +51,16 @@ const copyKo: TheWorldComingSoonCopy = {
   admiralLine: "출격 준비 완료! 일도 게임처럼 신나게 날아볼까요?",
 };
 
-const copyEn: TheWorldComingSoonCopy = {
-  eyebrow: "✦ Coming Soon",
-  badge: "Next Week",
+const copyEn: TheWorldIntroCopy = {
+  eyebrow: "New",
+  badge: "Experimental",
   title: "The World: Work like a game in a living 3D Fleet village",
-  bodyPre: "Built around the idea of ",
-  bodyEm1: "“making work feel like a game.”",
-  bodyMid: " Stroll the sunlit plaza and soar across the sky with ",
-  bodyEm2: "all 18 Commodores",
-  bodyPost: ", directing objectives like an RPG — arriving next week.",
-  soonNote: "✦ Coming to Desktop Console next week",
+  bodyPre: "Step into a living 3D meadow village where Commodores and objectives come alive — ",
+  bodyEm1: "direct objectives like an RPG",
+  bodyMid: " and ",
+  bodyEm2: "click any Commodore in the sidebar",
+  bodyPost: " to meet them right in the world. It is experimental and off by default.",
+  link: "Turn on in Settings",
   rosterBtn: "✦ All 18 Commodores",
   clickHint: "Click any character",
   flight: "✦ Starlight Flight",
@@ -69,7 +71,7 @@ const copyEn: TheWorldComingSoonCopy = {
   admiralLine: "Ready for takeoff! Let’s make work feel like an adventure!",
 };
 
-function worldCopy(locale: ConsoleLocale): TheWorldComingSoonCopy {
+function worldIntroCopy(locale: ConsoleLocale): TheWorldIntroCopy {
   return locale === "ko" ? copyKo : copyEn;
 }
 
@@ -101,7 +103,7 @@ const WORLD_ACTORS: readonly WorldActorPlacement[] = [
   { id: 14, x: 74, y: 194, size: 36, delaySec: 0.3, lineKo: "우편함에 사령관 보고서가 도착했어요", lineEn: "Commander reports waiting in the mailbox!" },
   { id: 13, x: 146, y: 202, size: 37, delaySec: 1.0, lineKo: "E 키로 말 걸면 바로 목표를 시작해요", lineEn: "Press E to talk and launch an objective!" },
   { id: 16, x: 236, y: 186, size: 46, delaySec: 0.0, lineKo: "토리 사령관, 광장 중앙에서 대기 중이에요!", lineEn: "Commodore Tori reporting at the central plaza!" },
-  { id: 17, x: 386, y: 186, size: 46, delaySec: 0.5, lineKo: "보리 준비 완료! 다음 주에 마을에서 만나요", lineEn: "Bori is ready — see you in the village next week!" },
+  { id: 17, x: 386, y: 186, size: 46, delaySec: 0.5, lineKo: "보리 준비 완료! 지금 바로 초원 마을에서 만나요", lineEn: "Bori is ready — see you in the meadow right now!" },
   { id: 18, x: 312, y: 214, size: 48, delaySec: 1.2, lineKo: "도리도 출동! 일도 게임처럼 신나게 해봐요", lineEn: "Dori on deck! Let’s make work feel like a game!" },
   { id: 4, x: 462, y: 196, size: 37, delaySec: 0.8, lineKo: "작은 목표도 차곡차곡 쌓이면 마을이 커져요", lineEn: "Every cleared objective grows our village!" },
   { id: 5, x: 544, y: 200, size: 38, delaySec: 0.25, river: true, lineKo: "시냇가에서 황금 잉어 입질이 왔어요!", lineEn: "Got a nibble by the sparkling stream!" },
@@ -748,10 +750,10 @@ function drawDioramaFrame(
   }
 }
 
-/** 더 월드(Coming Soon) 예고 카드 본문 — 18명의 모든 사령관이 살아 숨 쉬는 초원 마을 디오라마를 보여 준다. */
-export function TheWorldComingSoonCard({ titleId }: FeatureCardContentProps): React.JSX.Element {
+/** 더 월드(실험 기능) 소개 카드 본문 — 18명 사령관 초원 마을 디오라마와 함께 실험 기능을 소개한다. */
+export function TheWorldIntroCard({ titleId }: FeatureCardContentProps): React.JSX.Element {
   const locale: ConsoleLocale = useConsoleLocale();
-  const copy = worldCopy(locale);
+  const copy = worldIntroCopy(locale);
   const osReduced = useOsReducedMotion();
   const settingReduced = useGlobalSettingsStore().state?.lightMotion === true;
   const reduced = osReduced || settingReduced;
@@ -893,15 +895,15 @@ export function TheWorldComingSoonCard({ titleId }: FeatureCardContentProps): Re
   return (
     <>
       <div className="tfi-head">
-        <span className="twc-eyebrow">{copy.eyebrow}</span>
-        <span className="twc-chip">{copy.badge}</span>
+        <span className="tfi-eyebrow">{copy.eyebrow}</span>
+        <span className="tfi-chip">{copy.badge}</span>
       </div>
       <h2 id={titleId} className="tfi-title">{copy.title}</h2>
-      <div className={`twc-stage${reduced ? " is-reduced" : ""}`}>
-        <canvas ref={canvasRef} className="twc-canvas" aria-hidden="true" onClick={handleCanvasClick} />
+      <div className={`twi-stage${reduced ? " is-reduced" : ""}`}>
+        <canvas ref={canvasRef} className="twi-canvas" aria-hidden="true" onClick={handleCanvasClick} />
 
         {/* 플릿 사령관 18명 전원 (실제 3D 플러시 MongleAvatar) */}
-        <div className="twc-actors">
+        <div className="twi-actors">
           {WORLD_ACTORS.map((actor) => {
             const preset = mongleBase(actor.id);
             const name = locale === "ko" ? preset.name.ko : preset.name.en;
@@ -913,7 +915,7 @@ export function TheWorldComingSoonCard({ titleId }: FeatureCardContentProps): Re
               <button
                 key={actor.id}
                 type="button"
-                className={`twc-actor${isJumping ? " is-jumping" : ""}${isFocused ? " is-focused" : ""}`}
+                className={`twi-actor${isJumping ? " is-jumping" : ""}${isFocused ? " is-focused" : ""}`}
                 style={{
                   left: `${(actor.x / STAGE_W) * 100}%`,
                   top: `${(actor.y / STAGE_H) * 100}%`,
@@ -925,8 +927,8 @@ export function TheWorldComingSoonCard({ titleId }: FeatureCardContentProps): Re
                 onMouseLeave={() => setHoveredId((cur) => (cur === actor.id ? null : cur))}
                 onClick={() => focusCommander(actor.id)}
               >
-                <span className="twc-actor-shadow" aria-hidden="true" />
-                {isFocused || isHovered ? <span className="twc-actor-ring" aria-hidden="true" /> : null}
+                <span className="twi-actor-shadow" aria-hidden="true" />
+                {isFocused || isHovered ? <span className="twi-actor-ring" aria-hidden="true" /> : null}
                 <MongleAvatar
                   base={actor.id}
                   role="commodore"
@@ -935,34 +937,34 @@ export function TheWorldComingSoonCard({ titleId }: FeatureCardContentProps): Re
                   label={name}
                   decorative
                 />
-                {isFocused || isHovered ? <span className="twc-nametag">☆ {name}</span> : null}
+                {isFocused || isHovered ? <span className="twi-nametag">☆ {name}</span> : null}
               </button>
             );
           })}
         </div>
 
-        <div className="twc-hud-left">
+        <div className="twi-hud-left">
           <button
             type="button"
-            className={`twc-hud-pill${rosterOpen ? " is-lit" : ""}`}
+            className={`twi-hud-pill${rosterOpen ? " is-lit" : ""}`}
             onClick={() => setRosterOpen((open) => !open)}
           >
             {copy.rosterBtn}
           </button>
-          <span className="twc-hud-pill twc-hud-hint">{copy.clickHint}</span>
+          <span className="twi-hud-pill twi-hud-hint">{copy.clickHint}</span>
         </div>
 
-        <div className="twc-hud-right">
+        <div className="twi-hud-right">
           <button
             type="button"
-            className={`twc-hud-pill${flying ? " is-lit" : ""}`}
+            className={`twi-hud-pill${flying ? " is-lit" : ""}`}
             onClick={triggerFlight}
           >
             {flying ? copy.flying : copy.flight}
           </button>
           <button
             type="button"
-            className={`twc-hud-pill${nightMode ? " is-lit" : ""}`}
+            className={`twi-hud-pill${nightMode ? " is-lit" : ""}`}
             onClick={() => setNightMode((night) => !night)}
           >
             {nightMode ? copy.toDay : copy.toNight}
@@ -970,21 +972,21 @@ export function TheWorldComingSoonCard({ titleId }: FeatureCardContentProps): Re
         </div>
 
         {bubble ? (
-          <div className="twc-bubble" role="status">
-            <span className="twc-bubble-name">{bubble.name}</span>
+          <div className="twi-bubble" role="status">
+            <span className="twi-bubble-name">{bubble.name}</span>
             <span>{bubble.text}</span>
           </div>
         ) : null}
 
         {rosterOpen ? (
-          <div className="twc-roster">
+          <div className="twi-roster">
             {ALL_ROSTER_BASES.map((base) => {
               const name = locale === "ko" ? base.name.ko : base.name.en;
               return (
                 <button
                   key={base.id}
                   type="button"
-                  className={`twc-roster-chip${focusedId === base.id ? " is-active" : ""}`}
+                  className={`twi-roster-chip${focusedId === base.id ? " is-active" : ""}`}
                   onClick={() => focusCommander(base.id)}
                 >
                   <MongleAvatar base={base.id} role="commodore" state="idle" size={16} label={name} decorative />
@@ -1006,8 +1008,17 @@ export function TheWorldComingSoonCard({ titleId }: FeatureCardContentProps): Re
   );
 }
 
-/** 카드 아래 줄 왼쪽의 공개 예정 안내 — 출시 전 카드이므로 이동 링크 대신 일정만 알린다. */
-export function TheWorldComingSoonNote(_props: FeatureCardLinkProps): React.JSX.Element {
-  const copy = worldCopy(useConsoleLocale());
-  return <span className="twc-soon-note">{copy.soonNote}</span>;
+/** 카드 아래 줄 왼쪽의 '설정에서 켜기' — 카드를 닫고 설정 › 실험의 더 월드 행을 짚어 준다. 다시보기에서도 그대로 선다. */
+export function TheWorldIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.Element {
+  const copy = worldIntroCopy(useConsoleLocale());
+  const goSettings = (): void => {
+    onLeave();
+    openSettingsSurface("experiments");
+    requestTheWorldRowHighlight();
+  };
+  return (
+    <button type="button" className="tfi-link" onClick={goSettings}>
+      {copy.link} <span aria-hidden="true">→</span>
+    </button>
+  );
 }

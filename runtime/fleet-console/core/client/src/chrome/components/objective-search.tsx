@@ -114,6 +114,11 @@ export function ObjectiveSearch({
   const registry = useFeatureRegistry();
   const language = useConsoleLocale();
   const desktopView = useViewMode().effective !== "mobile";
+  const theWorldEnabled = useSyncExternalStore(
+    registry.theWorld.subscribeEnabled,
+    registry.theWorld.isEnabled,
+    registry.theWorld.isEnabled,
+  );
   const railBindings = useDesktopRailEntries();
   const navigate = useNavigate();
   const location = useLocation();
@@ -216,9 +221,10 @@ export function ObjectiveSearch({
       canUndoLastClose: undoAvailable,
       commodore,
       undoKind,
+      theWorldEnabled: theWorldEnabled && desktopView,
       theaterSections: sectionEntries.map((section) => ({ theaterId: section.theaterId, sectionId: section.sectionId, pageId: section.pageId, titles: section.titles, icon: section.icon })),
     }),
-    [state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore],
+    [state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled, desktopView],
   );
   const recentCommandIds = useMemo(() => readRecentCommandIds(), [state.objectiveRecordSearchOpen]);
   const commandSections = useMemo<readonly { readonly id: "recent" | PaletteCommandGroup | "matches"; readonly commands: readonly ScoredPaletteCommand[] }[]>(() => {
@@ -460,6 +466,11 @@ export function ObjectiveSearch({
         previousFocusRef.current = null;
         if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
         openCommandBoard();
+        break;
+      }
+      case "toggle-the-world": {
+        previousFocusRef.current = null;
+        registry.theWorld.toggleShortcut();
         break;
       }
       case "open-rail-panel": {

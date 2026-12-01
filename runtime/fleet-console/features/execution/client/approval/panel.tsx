@@ -375,6 +375,7 @@ function visibleApprovalEntry(): HTMLElement | null {
   let best: HTMLElement | null = null;
   let bestArea = 0;
   for (const node of nodes) {
+    if (node.closest("[inert]")) continue;
     const box = node.getBoundingClientRect();
     const width = Math.min(box.right, window.innerWidth) - Math.max(box.left, 0);
     const height = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);

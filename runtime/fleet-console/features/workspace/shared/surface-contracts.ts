@@ -33,6 +33,16 @@ export interface SidebarFooterEntryDescriptor {
   readonly render: (context: SidebarFooterEntryContext) => ReactNode;
 }
 
+/** 왼쪽 사이드바 최상단(「목표」 행 바로 아래)에 고정되는 플러그인 진입 항목. */
+export interface SidebarTopEntryContext {
+  readonly compact: boolean;
+}
+
+export interface SidebarTopEntryDescriptor {
+  readonly id: string;
+  readonly render: (context: SidebarTopEntryContext) => ReactNode;
+}
+
 
 /** 컴포저 부속 항목. 호스트가 명시적으로 켠 대화 표면에만 서며 플러그인끼리 의존하지 않는다. */
 export interface ComposerTopEntryContext {

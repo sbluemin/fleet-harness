@@ -14,13 +14,13 @@ import {
   OBJECTIVES_BOARD_INTRO_SEEN_KEY,
   QUAKER_PROMOTION_SEEN_KEY,
   TASKFORCE_INTRO_SEEN_KEY,
-  THE_WORLD_COMING_SOON_SEEN_KEY,
+  THE_WORLD_INTRO_SEEN_KEY,
   rememberSeen,
 } from "./seen-store.js";
 import { TaskforceIntroCard, TaskforceIntroLink } from "./taskforce-intro.js";
 import { QuakerPromotionCard, QuakerPromotionLink } from "./quaker-promotion-card.js";
 import { ObjectivesBoardIntroCard, ObjectivesBoardIntroLink } from "./objectives-board-intro.js";
-import { TheWorldComingSoonCard, TheWorldComingSoonNote } from "./the-world-coming-soon.js";
+import { TheWorldIntroCard, TheWorldIntroLink } from "./the-world-intro.js";
 
 // 새 기능 카드 — 지금까지 나온 카드의 유일한 목록이다. 첫 실행 노출과 도움말 › 새 기능 다시보기가
 // 같은 목록을 같은 순서로 읽는다. 새 카드는 이 목록 끝에 한 항목을 더하면 두 곳 모두에 이어진다.
@@ -68,11 +68,11 @@ export const FEATURE_CARDS: readonly FeatureCard[] = [
     Link: ObjectivesBoardIntroLink,
   },
   {
-    seenKey: THE_WORLD_COMING_SOON_SEEN_KEY,
-    // 더 월드 공개 예고는 모두에게 보여 준다.
-    autoShow: () => true,
-    Content: TheWorldComingSoonCard,
-    Link: TheWorldComingSoonNote,
+    seenKey: THE_WORLD_INTRO_SEEN_KEY,
+    // 이미 더 월드 실험 기능을 켠 사람에게는 소개할 것이 없다.
+    autoShow: (settings) => settings.experiments.theWorld !== true,
+    Content: TheWorldIntroCard,
+    Link: TheWorldIntroLink,
   },
 ];
 

@@ -1,0 +1,53 @@
+import type { ConsoleLocale } from "@fleet-console/i18n";
+
+/**
+ * 더 월드 진입점(사이드바 버튼 · 지연 로드/오류 베일) 전용 경량 다국어 사전.
+ *
+ * 본체 사전(`i18n/index.ts`, ~131 KB)이 메인 번들로 유입되지 않도록 진입 전 UI에 필요한
+ * 최소 키만 분리한다.
+ */
+export type TheWorldPortalKey =
+  | "portal.label"
+  | "portal.title"
+  | "portal.aria"
+  | "portal.exitTitle"
+  | "portal.exitAria"
+  | "stage.loadingTitle"
+  | "stage.loadingSub"
+  | "stage.returnConsole"
+  | "stage.errorTitle"
+  | "stage.errorSub"
+  | "stage.retry";
+
+const EN: Readonly<Record<TheWorldPortalKey, string>> = {
+  "portal.label": "The World",
+  "portal.title": "Enter The World (⌘⇧W)",
+  "portal.aria": "Enter The World",
+  "portal.exitTitle": "Return to Console (⌘⇧W)",
+  "portal.exitAria": "Return from The World to Fleet Console",
+  "stage.loadingTitle": "Preparing Starlight Meadow",
+  "stage.loadingSub": "Loading 3D villages and gathering Commodores…",
+  "stage.returnConsole": "Return to Console",
+  "stage.errorTitle": "Could not open The World",
+  "stage.errorSub": "The 3D graphics context encountered an issue. You can retry or return safely to Console.",
+  "stage.retry": "Retry",
+};
+
+const KO: Readonly<Record<TheWorldPortalKey, string>> = {
+  "portal.label": "더 월드",
+  "portal.title": "더 월드로 들어가기 (⌘⇧W)",
+  "portal.aria": "더 월드로 들어가기",
+  "portal.exitTitle": "콘솔로 돌아가기 (⌘⇧W)",
+  "portal.exitAria": "더 월드에서 플릿 콘솔로 돌아가기",
+  "stage.loadingTitle": "별빛 초원을 준비하고 있어요",
+  "stage.loadingSub": "3D 마을과 사령관들을 불러오는 중입니다…",
+  "stage.returnConsole": "콘솔로 돌아가기",
+  "stage.errorTitle": "더 월드를 열지 못했어요",
+  "stage.errorSub": "3D 그래픽 컨텍스트를 불러오는 중 문제가 발생했어요. 다시 시도하거나 콘솔로 돌아갈 수 있습니다.",
+  "stage.retry": "다시 시도",
+};
+
+export function getPortalT(locale: ConsoleLocale | undefined): (key: TheWorldPortalKey) => string {
+  const dict = locale === "en" ? EN : KO;
+  return (key) => dict[key];
+}
