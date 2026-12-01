@@ -77,17 +77,10 @@ export interface RuntimeInputsTarget {
   readonly inputSchema?: "antigravity";
 }
 
-/**
- * 세션 좌표의 카탈로그 id. 실행 표기(Claude Code가 부르는 `claude-gateway--…` 별칭 — 라우팅·사령관 좌표가 이 표기로 온다)도 그
- * 카탈로그 모델로 읽는다. 카탈로그 밖 id는 그대로다.
- */
-function catalogId(model: string): string {
-  return findGatewayModel(model)?.id ?? model;
-}
-
 /** 이 모델을 돌리는 런타임 — 모델의 카탈로그 공급자가 정한다. */
 export function runtimeOfModel(model: string): "claude" | "antigravity" {
-  return catalogModelRuntime(catalogId(model));
+  // 실행 표기(Claude Code가 부르는 `claude-gateway--…` 별칭 — 라우팅·사령관 좌표가 이 표기로 온다)도 카탈로그가 그 모델로 읽는다.
+  return catalogModelRuntime(model);
 }
 
 function locateAgy(host: AntigravityHost): AgyExecutable | undefined {
@@ -111,7 +104,7 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
-  const native = runtimeNativeModel(catalogId(request.model), request.effort);
+  const native = runtimeNativeModel(request.model, request.effort);
   if (!native) throw new RuntimeError("invalid-request", "Not an Antigravity model");
   await mkdir(host.geminiDir, { recursive: true, mode: 0o700 });
   const port = createAntigravityRuntime({ executable, spawnProcess: host.spawnProcess, geminiDir: host.geminiDir, env: request.env });
@@ -164,7 +157,7 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
       if (!inner.configure) throw new RuntimeError("unsupported", "This session cannot change its model");
       // agy는 모델을 바꿔도 이전 강도를 이어 받는다 — 바꾸지 않은 강도도 새 모델의 값으로 다시 싣는다.
       const effort = selection.effort === undefined ? fleetEffort : selection.effort ?? undefined;
-      const next = runtimeNativeModel(catalogId(selection.model), effort);
+      const next = runtimeNativeModel(selection.model, effort);
       if (!next) throw new RuntimeError("invalid-request", "Not an Antigravity model");
       await inner.configure({ model: next.model, ...(next.effort === undefined ? {} : { effort: next.effort }) });
       fleetEffort = effort;
@@ -592,7 +585,7 @@ export async function loadRuntimeHistory(
   const executable = locateAgy(agy);
   if (!executable) return null;
   // 지금 좌표가 다른 런타임의 모델이면 그 런타임의 기본 모델로 연다 — 기록만 읽으므로 모델은 열기 요건일 뿐이다.
-  const native = runtimeNativeModel(catalogId(request.model), request.effort)
+  const native = runtimeNativeModel(request.model, request.effort)
     ?? runtimeNativeModel(GATEWAY_MODELS.find((model) => runtimeOfModel(model.id) === "antigravity")?.id ?? "", undefined);
   if (!native) return null;
   await mkdir(agy.geminiDir, { recursive: true, mode: 0o700 });
