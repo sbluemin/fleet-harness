@@ -1,4 +1,4 @@
-import type { ClaudeGatewayContextUsage } from "@fleet-console/agent-runtime/claude";
+import type { RuntimeContextUsage } from "@fleet-console/agent-runtime/canonical";
 
 import type { AgentContextBreakdown } from "../../shared/agent.js";
 
@@ -24,29 +24,31 @@ export interface ContextFrame {
  * 자식의 문맥 내역을 화면 좌표의 내역으로 옮긴다. 총량은 vendor의 `total`이 아니라 카테고리 합이다 — 내역과 총량이
  * 같은 셈을 써야 한 화면에서 모순이 드러나지 않는다(채팅의 문맥 표시와 같은 규율).
  */
-export function contextBreakdownOf(usage: ClaudeGatewayContextUsage, frame?: ContextFrame): AgentContextBreakdown {
+export function contextBreakdownOf(usage: RuntimeContextUsage, frame?: ContextFrame): AgentContextBreakdown {
   const real = (tokens: number) => frame ? frame.unproject(tokens) : tokens;
-  const spent = usage.categories.filter((category) => !category.deferred && category.tokens > 0 && !CONTEXT_UNSPENT.has(category.name));
+  const categories = usage.breakdown ?? [];
+  const spent = categories.filter((category) => !category.deferred && category.tokens > 0 && !CONTEXT_UNSPENT.has(category.label));
+  const usageCompactAt = usage.compactAtTokens ?? null;
   const reserved = frame
-    ? (usage.compactAt !== null && frame.max > frame.compactAt ? frame.max - frame.compactAt : 0)
-    : usage.categories.find((category) => category.name === CONTEXT_RESERVED_NAME)?.tokens ?? 0;
-  const compactAt = usage.compactAt === null ? null : frame ? frame.compactAt : usage.compactAt;
-  const slices = spent.map((category) => ({ name: category.name, tokens: real(category.tokens) }));
+    ? (usageCompactAt !== null && frame.max > frame.compactAt ? frame.max - frame.compactAt : 0)
+    : categories.find((category) => category.label === CONTEXT_RESERVED_NAME)?.tokens ?? 0;
+  const compactAt = usageCompactAt === null ? null : frame ? frame.compactAt : usageCompactAt;
+  const slices = spent.map((category) => ({ name: category.label, tokens: real(category.tokens) }));
   return {
     total: slices.reduce((sum, slice) => sum + slice.tokens, 0),
-    max: frame ? frame.max : usage.max,
+    max: frame ? frame.max : usage.windowTokens ?? 0,
     ...(reserved > 0 ? { reserved } : {}),
     ...(compactAt === null ? {} : { compactAt }),
     slices,
-    memoryFiles: usage.memoryFiles.map((file) => ({ name: file.path, tokens: real(file.tokens) })),
-    mcpTools: usage.mcpTools.map((tool) => ({ name: tool.name, tokens: real(tool.tokens), ...(tool.server ? { server: tool.server } : {}) })),
+    memoryFiles: (usage.memoryFiles ?? []).map((file) => ({ name: file.path, tokens: real(file.tokens) })),
+    mcpTools: (usage.mcpTools ?? []).map((tool) => ({ name: tool.name, tokens: real(tool.tokens), ...(tool.server ? { server: tool.server } : {}) })),
     skills: skillRowsOf(usage, real),
   };
 }
 
 /** 스킬 목록의 행. 채팅 원장과 상주 세션이 같은 모양을 싣는다. */
-export function skillRowsOf(usage: ClaudeGatewayContextUsage, real: (tokens: number) => number = (tokens) => tokens): AgentContextBreakdown["skills"] {
-  return usage.skills.map((skill) => ({
+export function skillRowsOf(usage: RuntimeContextUsage, real: (tokens: number) => number = (tokens) => tokens): AgentContextBreakdown["skills"] {
+  return (usage.skills ?? []).map((skill) => ({
     name: skill.name,
     tokens: real(skill.tokens),
     ...(skill.source ? { source: skill.source } : {}),
