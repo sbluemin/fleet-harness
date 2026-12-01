@@ -85,12 +85,14 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   onOpenRecord,
   openLabel,
   revealedEntryId,
+  revealedNonce,
 }: {
   readonly group: DispatchFlowGroup;
   readonly language: ConsoleLocale | undefined;
   readonly onOpenRecord: ((request: BoardActionRecordRequest) => void) | undefined;
   readonly openLabel?: string | undefined;
   readonly revealedEntryId?: string | null | undefined;
+  readonly revealedNonce?: number | null | undefined;
 }) {
   const t = getGroupT(language);
   const references = React.useContext(ChatReferenceContext);
@@ -99,12 +101,13 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   const [expandedStepTargets, setExpandedStepTargets] = React.useState<Readonly<Record<string, boolean>>>({});
 
   // `reveal` 점프가 들어오면 렌더 단계에서 동기 상태로 1회만 자동 펼침·숨겨진 과거 단계 해제·해당 단계 선택을 반영한다.
-  // 이렇게 해야 부모 `GroupConversation` 의 reveal effect 가 펼쳐진 최종 DOM·대상 칩 좌표를 측정한 뒤 요청을 소비할 수 있고,
-  // 이후 사용자가 「접기」를 누르면 정상적으로 접힌다.
-  const [appliedRevealId, setAppliedRevealId] = React.useState<string | null>(null);
+  // nonce 를 함께 키로 삼아 같은 단계를 접었다가 다시 점프해도 재펼침이 동작하고,
+  // 부모 `GroupConversation` 의 reveal effect 가 펼쳐진 최종 DOM·대상 칩 좌표를 측정한 뒤 요청을 소비한다.
+  const [appliedRevealKey, setAppliedRevealKey] = React.useState<string | null>(null);
   const revealedHere = revealedEntryId != null && group.entryIds.includes(revealedEntryId);
-  if (revealedHere && revealedEntryId && appliedRevealId !== revealedEntryId) {
-    setAppliedRevealId(revealedEntryId);
+  const revealKey = revealedHere && revealedEntryId ? `${revealedNonce ?? ""}:${revealedEntryId}` : null;
+  if (revealKey && appliedRevealKey !== revealKey) {
+    setAppliedRevealKey(revealKey);
     if (userExpanded !== true) setUserExpanded(true);
     for (const target of group.targets) {
       const hit = target.steps.find((step) => step.id === revealedEntryId);
@@ -116,8 +119,8 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
         break;
       }
     }
-  } else if (!revealedHere && appliedRevealId !== null) {
-    setAppliedRevealId(null);
+  } else if (!revealKey && appliedRevealKey !== null) {
+    setAppliedRevealKey(null);
   }
 
   const expanded = group.forceOpen || (userExpanded ?? group.defaultExpanded);
@@ -191,7 +194,6 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
     return () => observer.disconnect();
   }, [expanded, isMultiTarget, group.targets.length, targetKeysSig, selectedStepId, expandedStepTargets]);
 
-  const rootEntryId = revealedHere && revealedEntryId ? revealedEntryId : group.entryIds[0]!;
   const allErrors: readonly DispatchErrorRecord[] = [...group.unrecoveredErrors, ...group.recoveredErrors];
 
   if (!expanded) {
@@ -201,7 +203,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
     return (
       <div
         className="dispatch-flow"
-        data-entry-id={rootEntryId}
+        data-entry-id={group.entryIds[0]!}
         data-entry-ids={group.entryIds.join(" ")}
       >
         <button
@@ -435,7 +437,6 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
     return (
       <div
         className="dispatch-flow"
-        data-entry-id={rootEntryId}
         data-entry-ids={group.entryIds.join(" ")}
       >
         <section
@@ -497,7 +498,6 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   return (
     <div
       className="dispatch-flow"
-      data-entry-id={rootEntryId}
       data-entry-ids={group.entryIds.join(" ")}
     >
       <section

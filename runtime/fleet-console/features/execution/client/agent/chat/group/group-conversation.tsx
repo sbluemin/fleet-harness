@@ -410,6 +410,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                     onOpenRecord={onOpenCommodoreRecord}
                     openLabel={boardActionLabel}
                     revealedEntryId={reveal?.entryId ?? null}
+                    revealedNonce={reveal?.nonce ?? null}
                   />
                 </React.Fragment>
               );
