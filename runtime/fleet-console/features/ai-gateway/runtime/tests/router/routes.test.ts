@@ -2089,6 +2089,31 @@ describe("upper-session routing batch", () => {
     expect(question.instructions).toEqual(routingBatchInstructions);
   });
 
+  it("offers a confirmed Antigravity model to an Objective judge with explicitly unknown quota", async () => {
+    const providerLoad = new Map<string, number>();
+    const exposure = { delegationModels: [models[0]!], providerLoad };
+    const agy = { model: { runtime: "antigravity" as const, id: "opus[1m]" }, label: "Antigravity model", efforts: [{ id: "high", label: "High" }] };
+    const readAntigravityRoutingModels = vi.fn(() => [agy] as readonly typeof agy[] | undefined);
+    type Choose = Parameters<typeof decideGatewayRoutingBatch>[2]["choose"];
+    const choose = vi.fn<Choose>(async (question): ReturnType<Choose> => {
+      const seat = Object.keys(question.criteria).find(key => question.criteria[key] === "antigravity:opus[1m]");
+      if (!seat) return {};
+      return { t0: { seat, difficulty: "high" } };
+    });
+    const [legacy] = await decideGatewayRoutingBatch(items, exposure, { choose, readAntigravityRoutingModels });
+    expect(legacy).toMatchObject({ runtime: "claude", id: "opus[1m]" });
+    expect(readAntigravityRoutingModels).not.toHaveBeenCalled();
+    const [selected] = await decideGatewayRoutingBatch(items, exposure, { choose, targetRole: "member", readAntigravityRoutingModels });
+    expect(selected).toMatchObject({ runtime: "antigravity", id: "opus[1m]", effort: "high", via: "route" });
+    const state = choose.mock.calls.at(-1)![0].state.gateway_models as { quotaPools: Record<string, unknown> };
+    expect(state.quotaPools["antigravity:unobserved"]).toEqual({ observation: "unknown" });
+    expect([...providerLoad]).toEqual([["claude", 1]]);
+
+    readAntigravityRoutingModels.mockReturnValueOnce([agy]).mockReturnValueOnce(undefined);
+    const [stale] = await decideGatewayRoutingBatch(items, exposure, { choose, targetRole: "commander", readAntigravityRoutingModels });
+    expect(stale).toMatchObject({ runtime: "claude", id: "opus[1m]", via: "rule" });
+  });
+
   it("does not commit an interrupted judgment", async () => {
     const controller = new AbortController();
     const providerLoad = new Map<string, number>();

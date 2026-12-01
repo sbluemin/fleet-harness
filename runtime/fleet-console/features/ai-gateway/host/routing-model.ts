@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createClaudeGatewaySdk, type ClaudeGatewaySdk, type ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
-import { claudeGatewayModelPolicy, difficultyQuestionId, type ProviderStatusMap, type RoutingChoice, type RoutingDifficultyQuestion } from "@fleet-console/ai-gateway";
+import { claudeGatewayModelPolicy, difficultyQuestionId, type GatewayRoutingTargetRole, type ProviderStatusMap, type RoutingChoice, type RoutingDifficultyQuestion } from "@fleet-console/ai-gateway";
 import { clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts } from "../shared/models.js";
 import { buildModelRoster, rosterWireModelId } from "./model-roster.js";
 
@@ -22,7 +22,8 @@ export interface RoutingAssignment {
 export interface RoutingAssignRequest {
   readonly objectiveId: string;
   readonly judge: RoutingAssignment;
-  readonly commander?: RoutingAssignment;
+  readonly commander?: RoutingAssignment & { readonly runtime?: "claude" | "antigravity" };
+  readonly targetRole?: GatewayRoutingTargetRole;
   readonly items: { key: string; prompt: string }[];
 }
 
@@ -32,13 +33,15 @@ export interface RoutingAssignRequest {
  */
 export function parseRoutingAssignRequest(body: unknown): RoutingAssignRequest | undefined {
   if (!body || typeof body !== "object") return undefined;
-  const record = body as { objectiveId?: unknown; judge?: unknown; commander?: unknown; items?: unknown };
+  const record = body as { objectiveId?: unknown; judge?: unknown; commander?: unknown; targetRole?: unknown; items?: unknown };
   const objectiveId = routingObjectiveId(record.objectiveId);
   if (!objectiveId) return undefined;
   const judge = readAssignment(record.judge);
-  if (!judge) return undefined;
+  if (!judge || (judge.runtime !== undefined && judge.runtime !== "claude")) return undefined;
   const commander = record.commander === undefined ? undefined : readAssignment(record.commander);
   if (record.commander !== undefined && !commander) return undefined;
+  const targetRole = record.targetRole;
+  if (targetRole !== undefined && targetRole !== "commander" && targetRole !== "member") return undefined;
   if (!Array.isArray(record.items) || record.items.length < 1 || record.items.length > 20) return undefined;
   const seen = new Set<string>();
   let total = 0;
@@ -53,15 +56,16 @@ export function parseRoutingAssignRequest(body: unknown): RoutingAssignRequest |
     seen.add(key);
     items.push({ key, prompt });
   }
-  return { objectiveId, judge, ...(commander ? { commander } : {}), items };
+  return { objectiveId, judge, ...(commander ? { commander } : {}), ...(targetRole ? { targetRole } : {}), items };
 }
 
-function readAssignment(value: unknown): RoutingAssignment | undefined {
+function readAssignment(value: unknown): (RoutingAssignment & { runtime?: "claude" | "antigravity" }) | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { model, effort } = value as { model?: unknown; effort?: unknown };
+  const { model, effort, runtime } = value as { model?: unknown; effort?: unknown; runtime?: unknown };
   if (typeof model !== "string" || !model.trim() || model.length > 512) return undefined;
   if (effort !== undefined && (typeof effort !== "string" || effort.length > 32)) return undefined;
-  return { model, ...(typeof effort === "string" && effort ? { effort } : {}) };
+  if (runtime !== undefined && runtime !== "claude" && runtime !== "antigravity") return undefined;
+  return { model, ...(typeof effort === "string" && effort ? { effort } : {}), ...(runtime ? { runtime } : {}) };
 }
 
 type DisposeReason = "model_change" | "failure" | "archive" | "shutdown";

@@ -5,6 +5,7 @@ import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { CleanupPort } from "@fleet-console/infra/http/host-ports";
 import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
+import type { RuntimeModel } from "@fleet-console/agent-runtime/canonical";
 import path from "node:path";
 import { bundledClaudeExecutablePath, readClaudeSupportedModels } from "@fleet-console/agent-runtime/claude";
 import {
@@ -60,12 +61,10 @@ interface GatewayStartContext {
    * installation; absent leaves them unresolved and native alias relays are refused.
    */
   readonly resolveClaudeExecutable?: () => Promise<string | undefined>;
+  /** Cached model availability for a host-confirmed Antigravity installation. Never probes or launches it. */
+  readonly readAntigravityRoutingModels?: () => readonly RuntimeModel[] | undefined;
   /** Console's owned-process port. The Claude CLI queried for supported models must be a child the Console's deadline ends. */
   readonly spawnAgentProcess: ClaudeProcessSpawner;
-  /**
-   * 위임 실행의 의도를 담아 두는 장부. 호출 전 판정(execution host)이 쓰고 이 게이트웨이가 읽는다.
-   * 생략하면 가상 모델 id 요청은 구성 오류로 거절된다 — 선언 없이 기본 배정을 지어내지 않는다.
-   */
 }
 import { chooseRoutingModels, parseRoutingAssignRequest, releaseAllRoutingSessions, releaseRoutingSession, routingObjectiveId } from "./routing-model.js";
 import { registerAiGatewayRoutes } from "./routes.js";
@@ -376,6 +375,8 @@ export function startAiGateway(ctx: GatewayStartContext) {
           ...(ctx.resolveClaudeExecutable ? { resolveExecutable: ctx.resolveClaudeExecutable } : {}),
         }),
         ...(input.commander ? { commanderAssignment: input.commander } : {}),
+        ...(input.targetRole ? { targetRole: input.targetRole } : {}),
+        ...(ctx.readAntigravityRoutingModels ? { readAntigravityRoutingModels: ctx.readAntigravityRoutingModels } : {}),
         refreshExposure: currentExposure, signal: controller.signal,
       });
       if (!res.destroyed && !controller.signal.aborted) ctx.host.http.writeJson(res, 200, { decisions });

@@ -208,6 +208,6 @@ export { TIER_EFFORT as GATEWAY_TIER_EFFORT } from "./fleet/routing-table.js";
 export { createClaudeNativeModelSync } from "./fleet/claude-native-sync.js";
 export type { ClaudeNativeModelSync, ClaudeNativeModelSyncDeps } from "./fleet/claude-native-sync.js";
 
-export { decideGatewayRoutingBatch, NoEnabledGatewayModelsError, type GatewayRoutingBatchItem, type GatewayRoutingBatchDecision, type GatewayRoutingBatchOptions } from "./fleet/routing-batch.js";
+export { decideGatewayRoutingBatch, NoEnabledGatewayModelsError, type GatewayRoutingBatchItem, type GatewayRoutingBatchDecision, type GatewayRoutingBatchOptions, type GatewayRoutingTargetRole } from "./fleet/routing-batch.js";
 export { difficultyQuestionId, type RoutingChoice, type RoutingDifficultyQuestion } from "./fleet/routing-decision.js";
 export { buildGatewayLoadout, buildGatewayEnabledModels, type GatewayEnabledModelsResponse } from "./fleet/model-loadout.js";
