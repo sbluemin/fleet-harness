@@ -45,6 +45,19 @@ export interface AntigravityHost {
   readonly executableOverride?: () => string | undefined;
 }
 
+/**
+ * 런타임별 호스트 몫을 한 묶음으로 — Claude 밖의 런타임이 Console에서 띄울 때 필요한 것(실행기·자리·transport). 호출부는 이 묶음을
+ * 그대로 포트 고르는 자리에 넘기고, 런타임이 늘어도 이 묶음과 그 자리만 바뀐다.
+ */
+export interface RuntimeHosts {
+  readonly antigravity?: AntigravityHost;
+}
+
+/** 실행 기능 맥락에서 런타임 호스트 묶음을 세운다. */
+export function consoleRuntimeHosts(ctx: Parameters<typeof antigravityRuntimeHost>[0]): RuntimeHosts {
+  return { antigravity: antigravityRuntimeHost(ctx) };
+}
+
 /** 실행 기능 맥락에서 agy 호스트 몫을 세운다. 실행 파일 대체값은 `AGY_BIN`이다(Claude의 `CLAUDE_BIN`과 같은 자리). */
 export function antigravityRuntimeHost(ctx: {
   readonly dataDir: string;
@@ -233,7 +246,7 @@ export interface AgentRuntimeDeps {
   readonly spawnProcess?: ClaudeProcessSpawner;
   readonly resolveExecutablePath?: () => Promise<string>;
   readonly compactCeiling?: () => CompactCeiling | null | undefined;
-  readonly antigravity?: AntigravityHost;
+  readonly runtimes?: RuntimeHosts;
 }
 
 export interface AgentRuntimeRequest {
@@ -260,12 +273,13 @@ export interface AgentRuntimeRequest {
 /** 에이전트 호스트의 세션 하나를 연다. 돌려받은 세션을 닫는 것은 호출자의 몫이다. */
 export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, request: AgentRuntimeRequest): Promise<RuntimeSession> {
   if (runtimeOfModel(request.model) === "antigravity") {
-    const executable = deps.antigravity ? locateAgy(deps.antigravity) : undefined;
-    if (!deps.antigravity || !executable) throw new Error("agent_cli_unavailable");
+    const agy = deps.runtimes?.antigravity;
+    const executable = agy ? locateAgy(agy) : undefined;
+    if (!agy || !executable) throw new Error("agent_cli_unavailable");
     const { inputs } = request;
     const env = { ...stripConsoleInternalEnv(process.env) };
     delete env.FLEET_CONSOLE_SESSION_ID;
-    return await openAntigravity(deps.antigravity, executable, {
+    return await openAntigravity(agy, executable, {
       model: request.model,
       ...(request.effort ? { effort: request.effort } : {}),
       origin: () => ({ mode: "new" }),
@@ -455,7 +469,7 @@ export interface ChatRuntimeHost {
   readonly compactCeiling?: CompactCeiling | null;
   readonly modelSpeed?: ModelSpeedChoice;
   readonly resolveExecutablePath?: () => Promise<string>;
-  readonly antigravity?: AntigravityHost;
+  readonly runtimes?: RuntimeHosts;
   /** 세션을 열기 전에 이 실행기가 선다는 것을 확인할 수 없을 때. 저널에 남길 코드를 받는다. */
   readonly onUnavailable: (code: "chat_cli_unavailable") => void;
 }
@@ -530,15 +544,16 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
  * 기록과 함께 불러오고(load) 이미 세웠으면 기록 없이 잇는다(resume).
  */
 async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRequest): Promise<RuntimeSession> {
-  const executable = host.antigravity ? locateAgy(host.antigravity) : undefined;
-  if (!host.antigravity || !executable) {
+  const agy = host.runtimes?.antigravity;
+  const executable = agy ? locateAgy(agy) : undefined;
+  if (!agy || !executable) {
     host.onUnavailable("chat_cli_unavailable");
     throw new Error("chat_cli_unavailable");
   }
   const inputs = await request.inputs({ inputSchema: "antigravity" });
   const prompt = request.policy.sdk?.request?.systemPrompt;
   const saved = request.saved?.runtime === "antigravity" ? request.saved : undefined;
-  return await openAntigravity(host.antigravity, executable, {
+  return await openAntigravity(agy, executable, {
     model: request.model,
     ...(request.effort ? { effort: request.effort } : {}),
     origin: (port) => !saved ? { mode: "new" }
@@ -568,19 +583,20 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
  * 런타임이 그 좌표를 모르면 `null`이다.
  */
 export async function loadRuntimeHistory(
-  host: Pick<ChatRuntimeHost, "antigravity">,
+  host: Pick<ChatRuntimeHost, "runtimes">,
   session: RuntimeSessionId,
   request: { readonly model: string; readonly effort?: string; readonly cwd: string; readonly signal?: AbortSignal },
 ): Promise<readonly Extract<RuntimeEvent, { kind: "history-message" }>[] | null> {
-  if (session.runtime !== "antigravity" || !host.antigravity) return null;
-  const executable = locateAgy(host.antigravity);
+  const agy = host.runtimes?.antigravity;
+  if (session.runtime !== "antigravity" || !agy) return null;
+  const executable = locateAgy(agy);
   if (!executable) return null;
   // 지금 좌표가 다른 런타임의 모델이면 그 런타임의 기본 모델로 연다 — 기록만 읽으므로 모델은 열기 요건일 뿐이다.
   const native = runtimeNativeModel(catalogId(request.model), request.effort)
     ?? runtimeNativeModel(GATEWAY_MODELS.find((model) => runtimeOfModel(model.id) === "antigravity")?.id ?? "", undefined);
   if (!native) return null;
-  await mkdir(host.antigravity.geminiDir, { recursive: true, mode: 0o700 });
-  const port = createAntigravityRuntime({ executable, spawnProcess: host.antigravity.spawnProcess, geminiDir: host.antigravity.geminiDir, env: chatChildEnv(process.env) });
+  await mkdir(agy.geminiDir, { recursive: true, mode: 0o700 });
+  const port = createAntigravityRuntime({ executable, spawnProcess: agy.spawnProcess, geminiDir: agy.geminiDir, env: chatChildEnv(process.env) });
   if (port.capabilities.load !== true) return null;
   let opened: RuntimeSession;
   try {

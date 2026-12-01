@@ -32,7 +32,7 @@ import { createConsoleObservabilityStore } from "./observability-store.js";
 import { writeAgentSessionEvents } from "./observability-routes.js";
 import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, resolveTranscriptPath, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
-import { antigravityRuntimeHost, loadRuntimeHistory } from "./runtime-port.js";
+import { consoleRuntimeHosts, loadRuntimeHistory } from "./runtime-port.js";
 import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, runtimeHistoryJournal, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
 import { maskChatText, neutralizeChatOriginTag, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
@@ -220,7 +220,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
   const testChatSdkFactory = (globalThis as { __fleetAgentChatSdkFactory?: CreateChatSdk }).__fleetAgentChatSdkFactory;
   const chatRegistry = new AgentChatRegistry(testChatSdkFactory ?? createChatSdkFactory(ctx.spawnAgentProcess), (objectiveId) => terminalRuntime.awaitWriterExit(objectiveId, PRIOR_WRITER_EXIT_WAIT_MS));
   // Antigravity 모델의 세션이 띄우는 설치된 agy — Claude 자식과 같은 owned spawner, Console 데이터 폴더의 고정 자리 하나.
-  const antigravityHost = antigravityRuntimeHost(ctx);
+  const runtimeHosts = consoleRuntimeHosts(ctx);
   const listAllObjectiveRecords = (): ObjectiveRecord[] => {
     const seen = new Set<string>();
     const records: ObjectiveRecord[] = [];
@@ -1551,7 +1551,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     if (!transcriptPath && providerSession?.runtime) {
       const cwd = confirmedObjectiveCwd(sessionId, node) ?? undefined;
       const session = readAgentSession(node);
-      const history = cwd ? await loadRuntimeHistory({ antigravity: antigravityHost }, { runtime: providerSession.runtime, id: providerSession.id }, {
+      const history = cwd ? await loadRuntimeHistory({ runtimes: runtimeHosts }, { runtime: providerSession.runtime, id: providerSession.id }, {
         model: session?.model ?? "", ...(session?.effort ? { effort: session.effort } : {}), cwd,
       }).catch(() => null) : null;
       if (!history?.length) {
@@ -1736,7 +1736,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         ...(previousTranscriptPaths.length > 0 ? { previousTranscriptPaths } : {}),
         ...(savedSession ? { savedSession } : {}),
         ...(previousRuntimeSessions.length > 0 ? { previousRuntimeSessions } : {}),
-        antigravity: antigravityHost,
+        runtimes: runtimeHosts,
         resolveFleetMcpServers: async (target) => {
           const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
           const tokens = await runtime.dedicatedMcpSession.issueSessionToken({

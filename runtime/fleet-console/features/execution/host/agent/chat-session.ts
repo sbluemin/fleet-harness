@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 
 import { compactThresholdTokens, type CompactCeiling } from "@fleet-console/ai-gateway";
-import { createChatSdkFactory, fallbackContextWindow, loadRuntimeHistory, openChatRuntime, providerSessionRecord, runtimeToolName, type AntigravityHost, type CreateChatSdk, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
+import { createChatSdkFactory, fallbackContextWindow, loadRuntimeHistory, openChatRuntime, providerSessionRecord, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { createChatSdkFactory, type CreateChatSdk };
 /** 세션 정책이 고르는 시스템 프롬프트 탑재 방식 — 정책 핸들이 같은 값을 싣는다. */
@@ -161,8 +161,8 @@ export interface AgentChatSessionSeed {
    * 세운다(`previousTranscriptPaths`의 짝).
    */
   readonly previousRuntimeSessions?: readonly RuntimeSessionId[];
-  /** 설치된 agy를 띄우는 호스트 몫. 없으면 Antigravity 모델의 세션은 실행기 없음으로 실패한다. */
-  readonly antigravity?: AntigravityHost;
+  /** Claude 밖 런타임을 띄우는 호스트 몫. 그 런타임의 몫이 없으면 그 모델의 세션은 실행기 없음으로 실패한다. */
+  readonly runtimes?: RuntimeHosts;
   /**
    * 이 세션의 Claude 좌표와 능력 표면을 admiral에서 확정해 온다. 세션 id, 플러그인 트리,
    * 스킬 억제, 설정 층, 시스템 프롬프트 정책이 한 핸들에 함께 실린다 — 터미널 세션이
@@ -1095,7 +1095,7 @@ class AgentChatSession {
     let turns = 0;
     for (const session of this.seed.previousRuntimeSessions ?? []) {
       if (this.disposed) break;
-      const history = await loadRuntimeHistory(this.seed.antigravity ? { antigravity: this.seed.antigravity } : {}, session, {
+      const history = await loadRuntimeHistory(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}, session, {
         model: this.coordinates.model,
         ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
         cwd: this.seed.cwd,
@@ -2592,7 +2592,7 @@ class AgentChatSession {
               ...(this.seed.compactCeiling === undefined ? {} : { compactCeiling: this.seed.compactCeiling }),
               ...(this.seed.modelSpeed ? { modelSpeed: this.seed.modelSpeed } : {}),
               ...(this.seed.resolveExecutablePath ? { resolveExecutablePath: this.seed.resolveExecutablePath } : {}),
-              ...(this.seed.antigravity ? { antigravity: this.seed.antigravity } : {}),
+              ...(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}),
               onUnavailable: (code) => this.push({ kind: "error", code }),
             }, {
               model: this.coordinates.model,
