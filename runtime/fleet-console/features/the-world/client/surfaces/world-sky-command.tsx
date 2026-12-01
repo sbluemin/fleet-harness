@@ -267,7 +267,7 @@ export const WorldSkyCommand = memo(function WorldSkyCommand({
                   e.preventDefault();
                   return;
                 }
-                if (e.key === "Escape") {
+                if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
                   onCloseQuickMenu();
                 }
@@ -417,7 +417,9 @@ export const WorldSkyCommand = memo(function WorldSkyCommand({
                     e.preventDefault();
                     return;
                   }
-                  if (e.key === "Escape") setFlagFormOpen(false);
+                  if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    setFlagFormOpen(false);
+                  }
                 }}
                 onChange={(e) => setFlagDirective(e.target.value)}
               />

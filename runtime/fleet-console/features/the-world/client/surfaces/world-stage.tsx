@@ -331,6 +331,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [controlsGuideOpen, setControlsGuideOpen] = useState(false);
   const [onboardingHintVisible, setOnboardingHintVisible] = useState(false);
   const [focusTimerDocked, setFocusTimerDocked] = useState(false);
+  const [focusTimerStartRequest, setFocusTimerStartRequest] = useState<{
+    readonly minutes: number;
+    readonly nonce: number;
+  } | null>(null);
+  const focusStartNonceRef = useRef(0);
   const [debugPanelVisible, setDebugPanelVisible] = useState(false);
   const [playerHovered, setPlayerHovered] = useState(false);
   const [skyHoverTarget, setSkyHoverTarget] = useState<WorldSkyHoverTarget | null>(null);
@@ -948,8 +953,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (store.lifecycle !== "open" || snapshot.actors.length === 0 || briefingSentRef.current) {
       return;
     }
-    briefingSentRef.current = true;
     const timer = window.setTimeout(() => {
+      if (briefingSentRef.current) return;
+      briefingSentRef.current = true;
       const tNow = getWorldT(deps.commodore.language());
       const { urgent, done } = questSummaryRef.current;
       const line = urgent > 0 && done > 0
@@ -1059,6 +1065,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.toolsMenuOpen
     || store.weatherPopoverOpen
     || store.debugPopoverOpen
+    || store.selectedDistrictId !== null
     || pondViewOpen;
 
   useEffect(() => {
@@ -2037,9 +2044,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       tNow("theWorld.opFlag.deployedToast", { label: input.label, name: input.commodoreName }),
     );
     if (input.commodoreId && input.directive.trim().length > 0) {
-      void deps.sendMessageToCommodore(input.commodoreId, input.directive.trim());
+      void deps.sendMessageToCommodore(input.commodoreId, input.directive.trim()).then(
+        (res) => {
+          if (!res.ok) {
+            const tErr = getWorldT(deps.commodore.language());
+            pushToast(tErr("theWorld.opFlag.sendFailedToast", { reason: res.error ?? "unknown" }));
+          }
+        },
+        (err: unknown) => {
+          const tErr = getWorldT(deps.commodore.language());
+          const reason = err instanceof Error ? err.message : "unknown";
+          pushToast(tErr("theWorld.opFlag.sendFailedToast", { reason }));
+        },
+      );
     }
-  }, [deps, pushCelebrationToast]);
+  }, [deps, pushCelebrationToast, pushToast]);
 
   const handleClearOperationFlag = useCallback(() => {
     const currentFlag = getWorldStoreSnapshot().operationFlag;
@@ -2512,24 +2531,40 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const commodores = snapshot.actors.filter(
       (a) => a.role === "commodore" && a.commodoreId && (!targetSet || targetSet.has(a.commodoreId)),
     );
+    if (commodores.length === 0) return 0;
+    const results = await Promise.allSettled(
+      commodores.map(async (actor) => {
+        const res = await deps.sendMessageToCommodore(actor.commodoreId!, trimmed);
+        return { actor, res };
+      }),
+    );
     let delivered = 0;
+    let failed = 0;
     let lastDeliveredName = "";
-    for (const actor of commodores) {
-      if (!actor.commodoreId) continue;
-      const res = await deps.sendMessageToCommodore(actor.commodoreId, trimmed);
-      if (res.ok) {
+    for (const outcome of results) {
+      if (outcome.status === "fulfilled" && outcome.value.res.ok) {
         delivered += 1;
-        lastDeliveredName = actor.name;
-        pushActorSpeech(actor.id, tNow("theWorld.chat.receivedSpeech", { text: trimmed.slice(0, 22) }));
+        lastDeliveredName = outcome.value.actor.name;
+        pushActorSpeech(
+          outcome.value.actor.id,
+          tNow("theWorld.chat.receivedSpeech", { text: trimmed.slice(0, 22) }),
+        );
+      } else {
+        failed += 1;
       }
     }
-    if (delivered > 0) {
+    if (delivered > 0 && failed === 0) {
       playSend();
       pushToast(
         delivered === 1 && lastDeliveredName
           ? tNow("theWorld.warRoom.broadcastSentOneToast", { name: lastDeliveredName })
           : tNow("theWorld.warRoom.broadcastSentToast", { count: delivered }),
       );
+    } else if (delivered > 0 && failed > 0) {
+      playSend();
+      pushToast(tNow("theWorld.warRoom.broadcastPartialToast", { sent: delivered, failed }));
+    } else if (failed > 0) {
+      pushToast(tNow("theWorld.warRoom.broadcastFailedToast"));
     }
     return delivered;
   }, [deps, pushToast, snapshot.actors]);
@@ -2583,6 +2618,158 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const tNow = getWorldT(deps.commodore.language());
     pushToast(tNow(next ? "theWorld.cinema.enteredToast" : "theWorld.cinema.exitedToast"));
   }, [deps, pushToast]);
+
+  const handleExecuteSlashCommand = useCallback((command: string, rawArg: string): boolean => {
+    const tNow = getWorldT(deps.commodore.language());
+    const arg = rawArg.trim();
+    const q = arg.toLowerCase();
+
+    switch (command) {
+      case "warp": {
+        if (!q || q === "plaza" || q === "hq" || q === "광장" || q === "중앙광장" || q === "중앙 광장") {
+          handleWarpTo(0, -1.5, tNow("theWorld.projection.plazaLabel"));
+          return true;
+        }
+        const villages = villagesRef.current;
+        const exactVillage = villages.find((v) => v.label.toLowerCase() === q)
+          ?? villages.find((v) => v.label.toLowerCase().startsWith(q))
+          ?? villages.find((v) => v.label.toLowerCase().includes(q));
+        if (exactVillage) {
+          handleWarpToVillage(exactVillage);
+          return true;
+        }
+        for (const v of villages) {
+          const district = v.districts.find((d) => d.label.toLowerCase().includes(q));
+          if (district) {
+            handleWarpToDistrict(district, v);
+            return true;
+          }
+        }
+        const actor = actorsRef.current.find((a) => a.name.toLowerCase().includes(q));
+        if (actor) {
+          playWarp();
+          requestApproachActor(actor.id);
+          pushToast(formatWarpToast(actor.name, false, deps.commodore.language()));
+          return true;
+        }
+        pushToast(tNow("theWorld.chat.slashWarpNotFoundToast", { query: arg }));
+        return false;
+      }
+      case "rally": {
+        handleRallyAll();
+        return true;
+      }
+      case "quests": {
+        playDistrictSelect();
+        openQuestBoard();
+        return true;
+      }
+      case "warroom": {
+        handleOpenWarRoom();
+        return true;
+      }
+      case "mail": {
+        handleOpenMailbox();
+        return true;
+      }
+      case "gazette": {
+        handleOpenGazette();
+        return true;
+      }
+      case "focus": {
+        const numMatch = /\d+/.exec(arg);
+        const minutes = numMatch ? Number(numMatch[0]) : 0;
+        playDistrictSelect();
+        if (minutes === 15 || minutes === 25 || minutes === 50) {
+          setFocusTimerOpen(true);
+          focusStartNonceRef.current += 1;
+          setFocusTimerStartRequest({ minutes, nonce: focusStartNonceRef.current });
+          pushToast(tNow("theWorld.chat.slashFocusStartedToast", { minutes }));
+        } else {
+          setFocusTimerOpen(!getWorldStoreSnapshot().focusTimerOpen);
+        }
+        return true;
+      }
+      case "fly": {
+        handleToggleFlight();
+        return true;
+      }
+      case "cinema": {
+        handleToggleCinemaMode();
+        return true;
+      }
+      case "weather": {
+        const WEATHER_ORDER: readonly WorldWeatherMode[] = ["clear", "sakura", "rain", "snow"];
+        let next: WorldWeatherMode | null = null;
+        if (q === "clear" || q === "sun" || q === "sunny" || q === "맑음") next = "clear";
+        else if (q === "sakura" || q === "cherry" || q === "blossom" || q === "벚꽃") next = "sakura";
+        else if (q === "rain" || q === "rainy" || q === "비") next = "rain";
+        else if (q === "snow" || q === "snowy" || q === "눈") next = "snow";
+        if (!next) {
+          const cur = getWorldStoreSnapshot().weatherMode;
+          const idx = WEATHER_ORDER.indexOf(cur);
+          next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length] ?? "clear";
+        }
+        setWeatherMode(next);
+        const weatherKey =
+          next === "clear"
+            ? "theWorld.weather.clear"
+            : next === "sakura"
+              ? "theWorld.weather.sakura"
+              : next === "rain"
+                ? "theWorld.weather.rain"
+                : "theWorld.weather.snow";
+        pushToast(tNow("theWorld.chat.slashWeatherChangedToast", { weather: tNow(weatherKey) }));
+        return true;
+      }
+      case "time": {
+        const TIME_ORDER: readonly WorldTimeMode[] = ["realtime", "day", "sunset", "night"];
+        let next: WorldTimeMode | null = null;
+        if (q === "auto" || q === "realtime" || q === "live" || q === "자동" || q === "현실") next = "realtime";
+        else if (q === "day" || q === "morning" || q === "noon" || q === "낮") next = "day";
+        else if (q === "sunset" || q === "dusk" || q === "evening" || q === "노을") next = "sunset";
+        else if (q === "night" || q === "midnight" || q === "밤") next = "night";
+        else if (q === "cycle" || q === "순환") next = "cycle";
+        if (!next) {
+          const cur = getWorldStoreSnapshot().timeMode;
+          const idx = TIME_ORDER.indexOf(cur);
+          next = TIME_ORDER[(idx + 1) % TIME_ORDER.length] ?? "realtime";
+        }
+        setWorldTimeMode(next);
+        const timeKey =
+          next === "realtime"
+            ? "theWorld.hud.timeRealtime"
+            : next === "day"
+              ? "theWorld.hud.timeDay"
+              : next === "sunset"
+                ? "theWorld.hud.timeSunset"
+                : next === "night"
+                  ? "theWorld.hud.timeNight"
+                  : "theWorld.hud.timeCycle";
+        pushToast(tNow("theWorld.chat.slashTimeChangedToast", { time: tNow(timeKey) }));
+        return true;
+      }
+      case "console": {
+        playDistrictSelect();
+        exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+        return true;
+      }
+      default:
+        return false;
+    }
+  }, [
+    deps,
+    handleOpenGazette,
+    handleOpenMailbox,
+    handleOpenWarRoom,
+    handleRallyAll,
+    handleToggleCinemaMode,
+    handleToggleFlight,
+    handleWarpTo,
+    handleWarpToDistrict,
+    handleWarpToVillage,
+    pushToast,
+  ]);
 
   const handleToggleBgm = useCallback(() => {
     const next = !getWorldStoreSnapshot().bgmEnabled;
@@ -3548,6 +3735,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             belowOnboardingHint={onboardingHintVisible}
             dismissible={store.focusTimerOpen && !store.sittingAtCampfire && !store.cinemaMode}
             todaySessions={store.focusTodaySessions}
+            startRequest={focusTimerStartRequest}
             locale={locale}
             onComplete={handleFocusTimerComplete}
             onDismiss={handleDismissFocusTimer}
@@ -3702,6 +3890,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 || (store.overviewMode && !store.chatActive)
               }
               onStatusBanner={pushToast}
+              onExecuteSlashCommand={handleExecuteSlashCommand}
             />
           ) : null}
           {liveEventChip && !store.photoMode && !store.cinemaMode && !anyModalOpen && !pondViewOpen && panelMode === null && selectedDistrict === null ? (

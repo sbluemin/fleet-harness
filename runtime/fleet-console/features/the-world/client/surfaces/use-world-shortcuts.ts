@@ -191,6 +191,7 @@ export function useWorldShortcuts({
         || guideOpen;
 
       // Tab: 긴급 확인 필요 사령관 즉시 이동 · 대화창 오픈 (순환)
+      // 드로어·방사형 메뉴·구역 인스펙터·HUD 팝오버가 열려 있을 때는 네이티브 키보드 Tab 탐색을 방해하지 않는다.
       if (
         event.key === "Tab"
         && !event.isComposing
@@ -198,7 +199,16 @@ export function useWorldShortcuts({
         && !event.ctrlKey
         && !event.altKey
       ) {
-        if (!anyModalOpen && !snap.chatActive && !snap.photoMode) {
+        if (
+          snap.interactionMode === "closed"
+          && snap.selectedDistrictId === null
+          && !anyModalOpen
+          && !hasOpenHudPopover(snap)
+          && !snap.emoteWheelOpen
+          && !pondViewOpenRef.current
+          && !snap.chatActive
+          && !snap.photoMode
+        ) {
           event.preventDefault();
           onFocusNextUrgentActor();
           return;
@@ -388,7 +398,16 @@ export function useWorldShortcuts({
           targetEl !== null
           && Boolean(targetEl.closest(".the-world-root"))
           && (targetEl.tagName === "BUTTON" || targetEl.tagName === "A");
-        if (!isWorldInteractive && !snap.photoMode && !snap.cinemaMode && snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive) {
+        if (
+          !isWorldInteractive
+          && !snap.photoMode
+          && !snap.cinemaMode
+          && snap.interactionMode === "closed"
+          && snap.selectedDistrictId === null
+          && !hasOpenHudPopover(snap)
+          && !anyModalOpen
+          && !snap.chatActive
+        ) {
           event.preventDefault();
           activateChat();
           return;
@@ -447,7 +466,17 @@ export function useWorldShortcuts({
         && !event.altKey
         && !event.shiftKey
       ) {
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.overviewMode && !snap.cinemaMode && !pondViewOpenRef.current) {
+        if (
+          snap.interactionMode === "closed"
+          && snap.selectedDistrictId === null
+          && !hasOpenHudPopover(snap)
+          && !anyModalOpen
+          && !snap.chatActive
+          && !snap.photoMode
+          && !snap.overviewMode
+          && !snap.cinemaMode
+          && !pondViewOpenRef.current
+        ) {
           event.preventDefault();
           const emote = event.code === "Digit1" ? "wave" : event.code === "Digit2" ? "cheer" : "jump";
           requestPlayerEmote(emote);

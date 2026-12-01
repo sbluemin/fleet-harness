@@ -17,7 +17,7 @@ import {
   useWorldStore,
 } from "../world-store.js";
 import { playSend, playWakeChime } from "../engine/world-audio.js";
-import { WorldIcon, type WorldIconName } from "./world-icons.js";
+import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import type { WorldMailboxItem } from "./world-mailbox.js";
 
 type ChatFilterKey =
@@ -615,6 +615,45 @@ function matchesBroadcastQuery(query: string): boolean {
   return BROADCAST_MENTION_TOKENS.some((token) => token.includes(trimmed));
 }
 
+interface WorldSlashCommandSpec {
+  readonly id: string;
+  readonly aliases?: readonly string[] | undefined;
+  readonly argHint?: string | undefined;
+  readonly takesArg?: boolean | undefined;
+  readonly icon: WorldIconName;
+  readonly tone: WorldIconTone;
+  readonly descKey: TheWorldMessageKey;
+}
+
+const WORLD_SLASH_COMMANDS: readonly WorldSlashCommandSpec[] = [
+  { id: "warp", aliases: ["tp", "go", "이동"], argHint: "[target]", takesArg: true, icon: "compass", tone: "cerulean", descKey: "theWorld.chat.slash.warp" },
+  { id: "rally", aliases: ["소집"], icon: "rally", tone: "amber", descKey: "theWorld.chat.slash.rally" },
+  { id: "quests", aliases: ["quest", "qb", "퀘스트"], icon: "questBoard", tone: "amber", descKey: "theWorld.chat.slash.quests" },
+  { id: "warroom", aliases: ["wr", "상황실"], icon: "warRoom", tone: "teal", descKey: "theWorld.chat.slash.warroom" },
+  { id: "mail", aliases: ["mailbox", "우체통"], icon: "mail", tone: "amber", descKey: "theWorld.chat.slash.mail" },
+  { id: "gazette", aliases: ["news", "일보"], icon: "gazette", tone: "amber", descKey: "theWorld.chat.slash.gazette" },
+  { id: "focus", aliases: ["timer", "집중"], argHint: "[15|25|50]", takesArg: true, icon: "clock", tone: "teal", descKey: "theWorld.chat.slash.focus" },
+  { id: "fly", aliases: ["flight", "비행"], icon: "mapOverview", tone: "moss", descKey: "theWorld.chat.slash.fly" },
+  { id: "cinema", aliases: ["관전"], icon: "cinema", tone: "teal", descKey: "theWorld.chat.slash.cinema" },
+  { id: "weather", aliases: ["날씨"], argHint: "[clear|sakura|rain|snow]", takesArg: true, icon: "weather", tone: "cerulean", descKey: "theWorld.chat.slash.weather" },
+  { id: "time", aliases: ["시간"], argHint: "[auto|day|sunset|night]", takesArg: true, icon: "sun", tone: "amber", descKey: "theWorld.chat.slash.time" },
+  { id: "console", aliases: ["exit", "콘솔"], icon: "portalExit", tone: "cerulean", descKey: "theWorld.chat.slash.console" },
+];
+
+function parseSlashDraft(text: string): { readonly cmdQuery: string; readonly hasSpace: boolean; readonly arg: string } | null {
+  if (!text.startsWith("/")) return null;
+  const rest = text.slice(1);
+  const spaceIdx = rest.search(/\s/);
+  if (spaceIdx === -1) {
+    return { cmdQuery: rest.toLowerCase(), hasSpace: false, arg: "" };
+  }
+  return {
+    cmdQuery: rest.slice(0, spaceIdx).toLowerCase(),
+    hasSpace: true,
+    arg: rest.slice(spaceIdx + 1).trim(),
+  };
+}
+
 /** 입력 문자열 끝의 활성 `@검색어` 토큰(공백 포함 이름 지원)을 추출한다. */
 function findTrailingMentionToken(text: string): { readonly start: number; readonly query: string } | null {
   const match = /(?:^|\s)@([^\n@]*)$/.exec(text);
@@ -721,12 +760,14 @@ export const WorldChatLog = memo(function WorldChatLog({
   deps,
   hidden = false,
   onStatusBanner,
+  onExecuteSlashCommand,
 }: {
   readonly actors: readonly WorldActorSpec[];
   readonly feed?: readonly WorldChatFeedEntry[] | undefined;
   readonly deps: TheWorldClientDeps;
   readonly hidden?: boolean | undefined;
   readonly onStatusBanner: (msg: string) => void;
+  readonly onExecuteSlashCommand?: ((command: string, arg: string) => boolean) | undefined;
 }) {
   const store = useWorldStore();
   const ambientCollapsed = useAmbientChatCollapsed();
@@ -743,6 +784,8 @@ export const WorldChatLog = memo(function WorldChatLog({
   const [mentionIds, setMentionIds] = useState<readonly string[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissedAt, setMentionDismissedAt] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissedAt, setSlashDismissedAt] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -815,18 +858,20 @@ export const WorldChatLog = memo(function WorldChatLog({
   // 채팅창 활성 ↔ 앰비언트 전환 시 입력 포커스·설정 팝오버·스크롤을 동기화한다.
   useEffect(() => {
     if (chatActive) {
-      window.requestAnimationFrame(() => {
+      const rafId = window.requestAnimationFrame(() => {
         inputRef.current?.focus({ preventScroll: true });
         const el = listRef.current;
         if (el && stickToBottomRef.current) {
           el.scrollTop = el.scrollHeight;
         }
       });
+      return () => window.cancelAnimationFrame(rafId);
     } else {
       setSettingsOpen(false);
       setSearchOpen(false);
       setSearchQuery("");
       setMentionDismissedAt(null);
+      setSlashDismissedAt(null);
       if (document.activeElement === inputRef.current) {
         inputRef.current?.blur();
       }
@@ -1077,8 +1122,33 @@ export const WorldChatLog = memo(function WorldChatLog({
     [actors, store.nearActorId],
   );
 
+  const slashParsed = useMemo(
+    () => (onExecuteSlashCommand && mentionIds.length === 0 ? parseSlashDraft(draft) : null),
+    [draft, mentionIds.length, onExecuteSlashCommand],
+  );
+  const slashOpen =
+    slashParsed !== null
+    && !slashParsed.hasSpace
+    && slashDismissedAt !== draft;
+
+  const slashCandidates = useMemo<readonly WorldSlashCommandSpec[]>(() => {
+    if (!slashOpen || !slashParsed) return [];
+    const q = slashParsed.cmdQuery;
+    if (!q) return WORLD_SLASH_COMMANDS;
+    return WORLD_SLASH_COMMANDS.filter((cmd) => {
+      if (cmd.id.includes(q)) return true;
+      if (cmd.aliases?.some((alias) => alias.toLowerCase().includes(q))) return true;
+      if (t(cmd.descKey).toLowerCase().includes(q)) return true;
+      return false;
+    });
+  }, [slashOpen, slashParsed, t]);
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashParsed?.cmdQuery, slashCandidates.length]);
+
   const trailingToken = useMemo(() => findTrailingMentionToken(draft), [draft]);
-  const mentionOpen = trailingToken !== null && mentionDismissedAt !== draft;
+  const mentionOpen = !slashOpen && trailingToken !== null && mentionDismissedAt !== draft;
 
   const mentionCandidates = useMemo<readonly MentionCandidate[]>(() => {
     if (!mentionOpen || !trailingToken) return [];
@@ -1192,9 +1262,44 @@ export const WorldChatLog = memo(function WorldChatLog({
     }));
   };
 
+  const resolveSlashCommandSpec = useCallback((token: string): WorldSlashCommandSpec | null => {
+    const normalized = token.trim().toLowerCase();
+    if (!normalized) return null;
+    for (const cmd of WORLD_SLASH_COMMANDS) {
+      if (cmd.id === normalized || cmd.aliases?.some((a) => a.toLowerCase() === normalized)) {
+        return cmd;
+      }
+    }
+    return null;
+  }, []);
+
+  const executeSlashDraft = useCallback((commandId: string, arg: string) => {
+    if (!onExecuteSlashCommand) return false;
+    const ok = onExecuteSlashCommand(commandId, arg);
+    setDraft("");
+    setSlashDismissedAt(null);
+    setMentionDismissedAt(null);
+    if (ok) {
+      deactivateChat();
+      inputRef.current?.blur();
+    }
+    return ok;
+  }, [onExecuteSlashCommand]);
+
   const handleSend = async () => {
     const raw = draft.trim();
     if (!raw || sending) return;
+
+    if (onExecuteSlashCommand && mentionIds.length === 0 && raw.startsWith("/")) {
+      const parsed = parseSlashDraft(raw);
+      const spec = parsed ? resolveSlashCommandSpec(parsed.cmdQuery) : null;
+      if (spec) {
+        executeSlashDraft(spec.id, parsed?.arg ?? "");
+      } else {
+        onStatusBanner(t("theWorld.chat.slashUnknownToast", { cmd: parsed?.cmdQuery || "" }));
+      }
+      return;
+    }
 
     const inline = extractInlineMentions(raw, actors);
     const recipients: WorldActorSpec[] = broadcastMentionActive
@@ -1607,6 +1712,51 @@ export const WorldChatLog = memo(function WorldChatLog({
 
               {actors.length > 0 ? (
                 <div className="the-world-chat-composer-wrap">
+                  {/* `/` 월드 슬래시 명령어 자동완성 팝오버 */}
+                  {chatActive && slashOpen && slashCandidates.length > 0 ? (
+                    <div
+                      className="the-world-chat-mention-popover"
+                      role="listbox"
+                      aria-label={t("theWorld.chat.slashListAria")}
+                    >
+                      <div className="the-world-crest" aria-hidden="true" />
+                      <div className="the-world-chat-mention-list">
+                        {slashCandidates.map((cmd, idx) => {
+                          const active = idx === slashIndex;
+                          return (
+                            <button
+                              key={cmd.id}
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
+                              onMouseEnter={() => setSlashIndex(idx)}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                if (cmd.takesArg) {
+                                  setDraft(`/${cmd.id} `);
+                                  setSlashDismissedAt(null);
+                                  window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+                                } else {
+                                  executeSlashDraft(cmd.id, "");
+                                }
+                              }}
+                            >
+                              <span className="the-world-chat-slash-icon" aria-hidden="true">
+                                <WorldIcon name={cmd.icon} size={13} tone={cmd.tone} />
+                              </span>
+                              <span className="the-world-chat-slash-cmd">/{cmd.id}</span>
+                              {cmd.argHint ? (
+                                <span className="the-world-chat-slash-arg">{cmd.argHint}</span>
+                              ) : null}
+                              <span className="the-world-chat-mention-role">{t(cmd.descKey)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
                   {/* `@` 멘션 자동완성 다크 크리스탈 팝오버 */}
                   {chatActive && mentionOpen && mentionCandidates.length > 0 ? (
                     <div
@@ -1759,17 +1909,53 @@ export const WorldChatLog = memo(function WorldChatLog({
                         onChange={(e) => {
                           setDraft(e.target.value);
                           setMentionDismissedAt(null);
+                          setSlashDismissedAt(null);
                           historyCursorRef.current = -1;
                         }}
                         onKeyDown={(e) => {
                           const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+                          if (slashOpen && slashCandidates.length > 0) {
+                            if (!composing && e.key === "ArrowDown") {
+                              e.preventDefault();
+                              setSlashIndex((prev) => (prev + 1) % slashCandidates.length);
+                              return;
+                            }
+                            if (!composing && e.key === "ArrowUp") {
+                              e.preventDefault();
+                              setSlashIndex((prev) => (prev - 1 + slashCandidates.length) % slashCandidates.length);
+                              return;
+                            }
+                            if (!composing && e.key === "Tab") {
+                              e.preventDefault();
+                              const chosen = slashCandidates[slashIndex];
+                              if (chosen) {
+                                setDraft(chosen.takesArg ? `/${chosen.id} ` : `/${chosen.id}`);
+                              }
+                              return;
+                            }
+                            if (!composing && e.key === "Enter") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const chosen = slashCandidates[slashIndex];
+                              if (chosen) {
+                                executeSlashDraft(chosen.id, "");
+                              }
+                              return;
+                            }
+                            if (!composing && e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSlashDismissedAt(draft);
+                              return;
+                            }
+                          }
                           if (mentionOpen && mentionCandidates.length > 0) {
-                            if (e.key === "ArrowDown") {
+                            if (!composing && e.key === "ArrowDown") {
                               e.preventDefault();
                               setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
                               return;
                             }
-                            if (e.key === "ArrowUp") {
+                            if (!composing && e.key === "ArrowUp") {
                               e.preventDefault();
                               setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
                               return;
@@ -1780,7 +1966,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                               if (chosen) commitMentionCandidate(chosen);
                               return;
                             }
-                            if (e.key === "Escape") {
+                            if (!composing && e.key === "Escape") {
                               e.preventDefault();
                               e.stopPropagation();
                               setMentionDismissedAt(draft);
@@ -1814,7 +2000,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                             }
                             return;
                           }
-                          if (e.key === "Escape") {
+                          if (!composing && e.key === "Escape") {
                             e.preventDefault();
                             e.stopPropagation();
                             if (settingsOpen) {
@@ -1828,7 +2014,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                             }
                             return;
                           }
-                          if (e.key === "Backspace" && draft.length === 0 && mentionIds.length > 0) {
+                          if (!composing && e.key === "Backspace" && draft.length === 0 && mentionIds.length > 0) {
                             e.preventDefault();
                             setMentionIds((prev) => prev.slice(0, -1));
                             return;

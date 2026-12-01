@@ -3,6 +3,7 @@ import {
   forwardRef,
   memo,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useRef,
 } from "react";
@@ -38,7 +39,9 @@ const COLLIDE_X_THRESHOLD_PX = 122;
 const COLLIDE_Y_THRESHOLD_PX = 28;
 const SPEECH_EXTRA_HEIGHT_PX = 46;
 const SPEECH_BOX_WIDTH_PX = 210;
-const VILLAGE_BOX_WIDTH_PX = 168;
+const VILLAGE_BOX_WIDTH_PX = 192;
+const LANDMARK_BOX_WIDTH_PX = 148;
+const LANDMARK_WIDE_BOX_WIDTH_PX = 176;
 const COLLIDE_MAX_SHIFT_PX = 30;
 const COLLIDE_SPEECH_MAX_SHIFT_PX = 72;
 const COLLIDE_FAR_DISTANCE_M = 18;
@@ -264,6 +267,13 @@ export const WorldLabelsOverlay = memo(
     meadowLabelRef.current = t("theWorld.hud.zoneMeadow");
     const lastZoneIdRef = useRef<string>("");
 
+    const labelsRootRef = useRef<HTMLDivElement | null>(null);
+    const viewportSizeRef = useRef<{ width: number; height: number }>({
+      width: typeof window !== "undefined" ? window.innerWidth : 1280,
+      height: typeof window !== "undefined" ? window.innerHeight : 800,
+    });
+    const totalUrgentCountRef = useRef(totalUrgentCount);
+    totalUrgentCountRef.current = totalUrgentCount;
     const actorAnchorRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const villageAnchorRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const playerAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -284,6 +294,26 @@ export const WorldLabelsOverlay = memo(
     const lastActorDistanceRef = useRef<Map<string, number>>(new Map());
     const priorityActorIdsRef = useRef<Set<string>>(new Set());
     const speechActorIdsRef = useRef<Set<string>>(new Set());
+
+    // 60Hz 프레임 루프에서 DOM 쿼리·레이아웃 재계산을 피하기 위해 ResizeObserver로 스테이지 크기를 캐시한다.
+    useEffect(() => {
+      const el = labelsRootRef.current;
+      if (!el) return;
+      const sync = () => {
+        if (el.clientWidth > 0 && el.clientHeight > 0) {
+          viewportSizeRef.current.width = el.clientWidth;
+          viewportSizeRef.current.height = el.clientHeight;
+        }
+      };
+      sync();
+      if (typeof ResizeObserver === "undefined") {
+        window.addEventListener("resize", sync, { passive: true });
+        return () => window.removeEventListener("resize", sync);
+      }
+      const ro = new ResizeObserver(sync);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, []);
 
     // Keep priority & active-speech actor lookups fresh for 0-GC frame decluttering without adding hook deps.
     priorityActorIdsRef.current.clear();
@@ -517,9 +547,8 @@ export const WorldLabelsOverlay = memo(
         const distMap = lastActorDistanceRef.current;
         const priorityActors = priorityActorIdsRef.current;
         const speechActors = speechActorIdsRef.current;
-        const stageEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".the-world-root") : null;
-        const vw = stageEl?.clientWidth || (typeof window !== "undefined" ? window.innerWidth : 1280);
-        const vh = stageEl?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 800);
+        const vw = viewportSizeRef.current.width;
+        const vh = viewportSizeRef.current.height;
         let slotCount = 0;
 
         // Edge-triggered current zone resolution (0-GC when zone ID unchanged).
@@ -737,12 +766,15 @@ export const WorldLabelsOverlay = memo(
           if (!lm[4] || !lm[1]) {
             applyAnchorPosition(lm[0], lm[1], lm[2], lm[3], false);
           } else {
+            const isWideSign =
+              lm[0] === "roundtable"
+              || (lm[0] === "notice-board" && totalUrgentCountRef.current > 0);
             pushSlot(
               lm[0],
               lm[1],
               lm[2],
               lm[3],
-              COLLIDE_X_THRESHOLD_PX,
+              isWideSign ? LANDMARK_WIDE_BOX_WIDTH_PX : LANDMARK_BOX_WIDTH_PX,
               COLLIDE_Y_THRESHOLD_PX,
               COLLIDE_MAX_SHIFT_PX,
               2,
@@ -951,7 +983,7 @@ export const WorldLabelsOverlay = memo(
     }
 
     return (
-      <div className="the-world-labels">
+      <div ref={labelsRootRef} className="the-world-labels">
         {showPlayerLabel ? (
           <div
             ref={setPlayerAnchorRef}

@@ -125,12 +125,27 @@ export const WorldMailbox = memo(function WorldMailbox({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Escape") return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        target
+        && !target.closest(".the-world-mailbox-modal")
+        && target.closest('[aria-modal="true"], .approval-surface, .fc-coord-menu, .fc-select__popup, .quota-popover')
+      ) {
+        return;
       }
+      event.preventDefault();
+      event.stopPropagation();
+      if (
+        target
+        && target.closest(".the-world-mailbox-modal")
+        && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
+      ) {
+        target.blur();
+        return;
+      }
+      onClose();
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
@@ -479,7 +494,7 @@ export const WorldMailbox = memo(function WorldMailbox({
                         }}
                       >
                         <WorldIcon name="bell" size={13} tone="amber" />
-                        <span>{t("theWorld.questBoard.openMission")}</span>
+                        <span>{t("theWorld.questBoard.openApprovals")}</span>
                       </button>
                     </div>
                   ) : null}

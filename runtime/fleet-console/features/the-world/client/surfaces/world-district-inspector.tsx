@@ -233,9 +233,12 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
 
   useEffect(() => {
     setNoteDraft(districtNote);
+  }, [district.id, districtNote]);
+
+  useEffect(() => {
     setOpFlagFormOpen(false);
     setOpFlagDirective("");
-  }, [district.id, districtNote]);
+  }, [district.id]);
 
   useEffect(() => {
     activeDistrictPillRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -643,7 +646,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                   e.preventDefault();
                   return;
                 }
-                if (e.key === "Escape") {
+                if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   (e.currentTarget as HTMLInputElement).blur();
                 }
               }}
@@ -739,7 +742,9 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                         e.preventDefault();
                         return;
                       }
-                      if (e.key === "Escape") setOpFlagFormOpen(false);
+                      if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                        setOpFlagFormOpen(false);
+                      }
                     }}
                     onChange={(e) => setOpFlagDirective(e.target.value)}
                   />

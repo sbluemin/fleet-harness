@@ -1374,9 +1374,12 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
   if (typeof window !== "undefined") {
     transitionTimer = window.setTimeout(() => {
       transitionTimer = null;
+      if (state.lifecycle !== "escaping") return;
       state = {
         ...state,
+        ...CLOSED_HUD_POPOVERS,
         lifecycle: "closed",
+        currentZone: null,
         nearActorId: null,
         selectedActorId: null,
         interactionMode: "closed",
@@ -1524,6 +1527,7 @@ export function setHoveredDistrict(districtId: string | null): void {
 export function openDistrictContextMenu(districtId: string, clientX: number, clientY: number): void {
   state = {
     ...state,
+    ...CLOSED_HUD_POPOVERS,
     districtContextMenu: { districtId, clientX, clientY },
     photoMode: false,
   };
@@ -1540,8 +1544,10 @@ export function requestChatMention(actorId: string, prefillText?: string): void 
   nonceCounter += 1;
   state = {
     ...state,
+    ...CLOSED_HUD_POPOVERS,
     chatActive: true,
     photoMode: false,
+    selectedDistrictId: null,
     districtContextMenu: null,
     pendingChatMention: {
       nonce: nonceCounter,
@@ -1559,9 +1565,11 @@ export function requestChatMentions(actorIds: readonly string[], prefillText?: s
   nonceCounter += 1;
   state = {
     ...state,
+    ...CLOSED_HUD_POPOVERS,
     chatActive: true,
     photoMode: false,
     overviewMode: false,
+    selectedDistrictId: null,
     districtContextMenu: null,
     pendingChatMention: {
       nonce: nonceCounter,
@@ -1586,6 +1594,7 @@ export function setPhotoMode(enabled: boolean): void {
     photoMode: enabled,
     ...(enabled
       ? {
+          ...CLOSED_HUD_POPOVERS,
           selectedActorId: null,
           interactionMode: "closed" as const,
           inspectedObjectiveId: null,
@@ -1653,6 +1662,7 @@ export function openWarRoom(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...CINEMA_RESET,
+    chatActive: false,
     photoMode: false,
     overviewMode: false,
   };
@@ -1729,6 +1739,7 @@ export function openGazette(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...CINEMA_RESET,
+    chatActive: false,
     photoMode: false,
     overviewMode: false,
   };
@@ -1798,6 +1809,7 @@ export function setStampBookOpen(open: boolean): void {
     admiralCustomizerOpen: false,
     gazetteOpen: false,
     ...CINEMA_RESET,
+    chatActive: false,
     photoMode: false,
     overviewMode: false,
   };
@@ -1822,6 +1834,7 @@ export function setCinemaMode(enabled: boolean): void {
     ...state,
     ...(enabled
       ? {
+          ...CLOSED_HUD_POPOVERS,
           cinemaMode: true,
           cinemaPaused: false,
           selectedActorId: null,
@@ -2170,6 +2183,7 @@ export function openQuestBoard(): void {
     mailboxOpen: false,
     roundtableOpen: false,
     ...CINEMA_RESET,
+    chatActive: false,
     photoMode: false,
     overviewMode: false,
   };
@@ -2192,7 +2206,7 @@ export function setChatActive(active: boolean): void {
   state = {
     ...state,
     chatActive: active,
-    ...(active ? { photoMode: false, districtContextMenu: null } : {}),
+    ...(active ? { ...CLOSED_HUD_POPOVERS, photoMode: false, selectedDistrictId: null, districtContextMenu: null } : {}),
   };
   emit();
 }
@@ -2212,6 +2226,7 @@ export function setOverviewMode(enabled: boolean): void {
     overviewMode: enabled,
     ...(enabled
       ? {
+          ...CLOSED_HUD_POPOVERS,
           selectedActorId: null,
           interactionMode: "closed" as const,
           inspectedObjectiveId: null,
@@ -2399,6 +2414,7 @@ export function setEmoteWheelOpen(open: boolean): void {
     emoteWheelOpen: open,
     ...(open
       ? {
+          ...CLOSED_HUD_POPOVERS,
           districtContextMenu: null,
           skyQuickMenu: null,
           interactionMode: "closed" as const,
@@ -2410,6 +2426,7 @@ export function setEmoteWheelOpen(open: boolean): void {
           stampBookOpen: false,
           mailboxOpen: false,
           roundtableOpen: false,
+          chatActive: false,
           photoMode: false,
           ...CINEMA_RESET,
         }
@@ -2427,7 +2444,7 @@ export function setSkyQuickMenu(menu: WorldSkyQuickMenu | null): void {
   state = {
     ...state,
     skyQuickMenu: menu,
-    ...(menu ? { districtContextMenu: null, emoteWheelOpen: false } : {}),
+    ...(menu ? { ...CLOSED_HUD_POPOVERS, districtContextMenu: null, emoteWheelOpen: false } : {}),
   };
   emit();
 }
@@ -2659,6 +2676,7 @@ export function setMailboxOpen(open: boolean): void {
     stampBookOpen: false,
     roundtableOpen: false,
     ...CINEMA_RESET,
+    chatActive: false,
     photoMode: false,
     overviewMode: false,
   };
@@ -2720,6 +2738,7 @@ export function setRoundtableOpen(open: boolean): void {
     stampBookOpen: false,
     mailboxOpen: false,
     ...CINEMA_RESET,
+    chatActive: false,
     photoMode: false,
     overviewMode: false,
   };

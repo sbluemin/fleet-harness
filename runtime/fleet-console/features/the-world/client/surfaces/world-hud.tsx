@@ -738,6 +738,8 @@ export const WorldHud = memo(function WorldHud({
     !onboardingDismissed
     && !hideBottom
     && !store.focusTimerOpen
+    && !store.sittingAtCampfire
+    && store.selectedDistrictId === null
     && store.interactionMode === "closed"
     && !store.photoMode
     && !store.cinemaMode
@@ -756,7 +758,11 @@ export const WorldHud = memo(function WorldHud({
     let dragStartY = 0;
     let dragging = false;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
+      if (event.target instanceof HTMLElement) {
+        const tag = event.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) return;
+      }
       const code = event.code;
       if (
         code === "KeyW"
@@ -1086,7 +1092,8 @@ export const WorldHud = memo(function WorldHud({
                 value={fastTravelQuery}
                 onChange={(e) => setFastTravelQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "ArrowDown" && fastTravelNavItems.length > 0) {
+                  const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+                  if (!composing && e.key === "ArrowDown" && fastTravelNavItems.length > 0) {
                     e.preventDefault();
                     e.stopPropagation();
                     const nextIdx = (fastTravelActiveIdx + 1) % fastTravelNavItems.length;
@@ -1094,7 +1101,7 @@ export const WorldHud = memo(function WorldHud({
                     window.requestAnimationFrame(() => scrollFastTravelActiveIntoView(nextIdx));
                     return;
                   }
-                  if (e.key === "ArrowUp" && fastTravelNavItems.length > 0) {
+                  if (!composing && e.key === "ArrowUp" && fastTravelNavItems.length > 0) {
                     e.preventDefault();
                     e.stopPropagation();
                     const nextIdx = (fastTravelActiveIdx - 1 + fastTravelNavItems.length) % fastTravelNavItems.length;
@@ -1102,7 +1109,7 @@ export const WorldHud = memo(function WorldHud({
                     window.requestAnimationFrame(() => scrollFastTravelActiveIntoView(nextIdx));
                     return;
                   }
-                  if (e.key === "ArrowRight" && normalizedQuery.length === 0) {
+                  if (!composing && e.key === "ArrowRight" && normalizedQuery.length === 0) {
                     const chosen = fastTravelNavItems[fastTravelActiveIdx];
                     if (chosen?.kind === "village" && chosen.village.districts.length > 0 && !expandedVillageIds.has(chosen.village.id)) {
                       e.preventDefault();
@@ -1111,7 +1118,7 @@ export const WorldHud = memo(function WorldHud({
                       return;
                     }
                   }
-                  if (e.key === "ArrowLeft" && normalizedQuery.length === 0) {
+                  if (!composing && e.key === "ArrowLeft" && normalizedQuery.length === 0) {
                     const chosen = fastTravelNavItems[fastTravelActiveIdx];
                     if (chosen?.kind === "village" && expandedVillageIds.has(chosen.village.id)) {
                       e.preventDefault();
@@ -1939,7 +1946,7 @@ export const WorldHud = memo(function WorldHud({
               <button
                 type="button"
                 className="the-world-chat-icon-btn"
-                aria-label={t("theWorld.hud.debugAria")}
+                aria-label={t("theWorld.panel.closeAria")}
                 onClick={() => setDebugPopoverOpen(false)}
               >
                 <WorldIcon name="close" size={14} />

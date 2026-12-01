@@ -11,6 +11,7 @@ import type {
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
+import { exitTheWorld } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 
 type QuestBoardTab = "urgent" | "active" | "completed" | "chronicle";
@@ -299,6 +300,21 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               <span>{t("theWorld.questBoard.openMission")}</span>
             </button>
           ) : null}
+          {mission.commodoreId && mission.objectiveId ? (
+            <button
+              type="button"
+              className="the-world-btn is-icon-only"
+              aria-label={t("theWorld.questBoard.openInConsoleAria", { title: mission.title })}
+              title={t("theWorld.drawer.openInConsole")}
+              onClick={() => {
+                playDistrictSelect();
+                deps.openObjectiveInConsole(mission.commodoreId!, mission.objectiveId!);
+                exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+              }}
+            >
+              <WorldIcon name="portalExit" size={13} tone="cerulean" />
+            </button>
+          ) : null}
         </div>
       </article>
     );
@@ -467,7 +483,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                         }}
                       >
                         <WorldIcon name="bell" size={13} tone="amber" />
-                        <span>{t("theWorld.questBoard.openMission")}</span>
+                        <span>{t("theWorld.questBoard.openApprovals")}</span>
                       </button>
                     </div>
                   </div>

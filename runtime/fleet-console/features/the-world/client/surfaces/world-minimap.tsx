@@ -243,6 +243,7 @@ export const WorldMinimap = memo(
                 }}
               >
                 <title>{t("theWorld.projection.plazaLabel")}</title>
+                <circle r={5.5} className="the-world-minimap-hit" />
                 <circle r={4.2} className="the-world-minimap-plaza-dot" />
               </g>
 
@@ -278,6 +279,7 @@ export const WorldMinimap = memo(
                 }}
               >
                 <title>{t("theWorld.roundtable.label")}</title>
+                <circle r={4.8} className="the-world-minimap-hit" />
                 <circle r={3.2} className="the-world-minimap-roundtable-dot" />
               </g>
 
@@ -331,6 +333,7 @@ export const WorldMinimap = memo(
                     }}
                   >
                     <title>{`${v.label} (${tooltipSub})`}</title>
+                    <circle r={8} className="the-world-minimap-hit" />
                     {isAttention || isWorking ? (
                       <circle r={7.5} className="the-world-minimap-pulse" />
                     ) : null}
@@ -375,15 +378,17 @@ export const WorldMinimap = memo(
                   }}
                 >
                   <title>{`${operationFlag.label} (${t("theWorld.minimap.opFlagSub", { name: operationFlag.commodoreName })})`}</title>
+                  <circle r={8.5} className="the-world-minimap-hit" />
                   <circle r={8.2} className="the-world-minimap-opflag-pulse" />
                   <polygon points="0,-5.4 4.8,0 0,5.4 -4.8,0" className="the-world-minimap-opflag-diamond" />
                 </g>
               ) : null}
 
-              {/* 별 제독 실시간 위치 + FOV 방향 화살표 (0Hz Direct-DOM) */}
+              {/* 별 제독 실시간 위치 + FOV 방향 화살표 (0Hz Direct-DOM, 하위 핀 클릭 방해 금지) */}
               <g
                 ref={playerMarkerRef}
                 className="the-world-minimap-player"
+                pointerEvents="none"
                 transform={`translate(${MAP_CENTER},${MAP_CENTER})`}
               >
                 <path d="M0 0 L-10 -18 A20 20 0 0 1 10 -18 Z" className="the-world-minimap-fov" />

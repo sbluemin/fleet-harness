@@ -94,13 +94,6 @@ function activeLocale(): ConsoleLocale {
   return "ko";
 }
 
-function activeTheme(): ConsoleTheme {
-  if (typeof document !== "undefined" && document.documentElement.dataset.theme === "dark") {
-    return "dark";
-  }
-  return "light";
-}
-
 function projectCommodoreEntries(
   actor: WorldActorSpec,
   entries: readonly CommodoreTranscriptEntry[],
@@ -828,7 +821,8 @@ function WorldCommodoreConversationHost({
   readonly onClose: () => void;
 }) {
   const locale = activeLocale();
-  const theme = activeTheme();
+  // `.the-world-real-chat-host`는 콘솔 테마와 무관하게 다크 별빛 유리 표면을 사용하므로 JS 계산 색도 다크로 정렬한다.
+  const theme: ConsoleTheme = "dark";
 
   useEffect(() => {
     ensureCommodoreTranscript(commodoreId);
@@ -1497,7 +1491,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           title: cluster.title,
           commodoreId: cluster.commodoreId ?? null,
           commodoreActorId: ownerActor?.id ?? null,
-          commodoreName: ownerActor?.name ?? "Commodore",
+          commodoreName: ownerActor?.name ?? getWorldT(activeLocale())("theWorld.role.commodore"),
           commodoreTone: ownerActor?.tone ?? "moss",
           status: isDone ? "completed" : personWaiting ? "review" : "active",
           progressDone,

@@ -12,6 +12,7 @@ import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   addCompanionActorId,
   closeActorInteraction,
+  exitTheWorld,
   openActorPanel,
   removeCompanionActorId,
   setInspectedObjectiveId,
@@ -136,6 +137,19 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     openActorPanel(actor.id, "goals", objectiveId);
   };
 
+  const canOpenInConsole = Boolean(actor.commodoreId && (isCommodore || activeObjectiveId));
+  const handleOpenInConsole = () => {
+    if (!actor.commodoreId) return;
+    playDistrictSelect();
+    if (activeObjectiveId) {
+      deps.openObjectiveInConsole(actor.commodoreId, activeObjectiveId);
+    } else if (isCommodore) {
+      const consoleTab = mode === "chat" ? "log" : mode;
+      deps.openCommodoreInConsole(actor.commodoreId, { tab: consoleTab });
+    }
+    exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+  };
+
   return (
     <aside
       className={`the-world-drawer${isChatMode ? " is-chat-mode" : ""}`}
@@ -196,6 +210,17 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             >
               <WorldIcon name={isCompanion ? "close" : "approach"} size={13} tone={isCompanion ? "amber" : "teal"} />
               <span>{isCompanion ? t("theWorld.companion.endWalk") : t("theWorld.companion.walkTogether")}</span>
+            </button>
+          ) : null}
+          {canOpenInConsole ? (
+            <button
+              type="button"
+              className="the-world-btn is-icon-only"
+              aria-label={t("theWorld.drawer.openInConsoleAria", { name: actor.name })}
+              title={t("theWorld.drawer.openInConsole")}
+              onClick={handleOpenInConsole}
+            >
+              <WorldIcon name="portalExit" size={14} tone="cerulean" />
             </button>
           ) : null}
           <button

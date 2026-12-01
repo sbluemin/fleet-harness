@@ -65,6 +65,7 @@ const GUIDE_GROUPS: readonly {
       { keysKey: "theWorld.controls.cinemaControlsKeys", descKey: "theWorld.controls.cinemaControlsDesc", icon: "cinema", tone: "amber" },
       { keysKey: "theWorld.controls.stampBookKeys", isMenuLocation: true, descKey: "theWorld.controls.stampBookDesc", icon: "trophy", tone: "amber" },
       { keys: "Enter", descKey: "theWorld.guide.chatDesc", icon: "chat", tone: "teal" },
+      { keysKey: "theWorld.controls.slashCommandsKeys", descKey: "theWorld.controls.slashCommandsDesc", icon: "sparkle", tone: "amber" },
       { keysKey: "theWorld.controls.chatSearchKeys", descKey: "theWorld.controls.chatSearchDesc", icon: "inspect", tone: "cerulean" },
       { keys: "? / H", descKey: "theWorld.guide.guideDesc", icon: "question", tone: "amber" },
     ],

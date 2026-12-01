@@ -635,24 +635,45 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      // macOS에서는 Meta 조합 중 keyup이 누락되어 이동 키가 고착될 수 있으므로 수정자 입력 시 눌린 키를 즉시 비운다.
+      if (event.key === "Meta" || event.key === "Control" || event.metaKey || event.ctrlKey) {
+        keys.clear();
+      }
+      return;
+    }
+    if (event.isComposing || event.keyCode === 229) return;
     if (isEditableTarget(event.target)) return;
     if (prevLifecycle !== "open" || lastInputLocked) return;
-    if (event.code === "Space" && isInteractiveDialogTarget(event.target)) return;
+    if (isInteractiveDialogTarget(event.target)) return;
+    if (event.target instanceof HTMLElement && !event.target.closest(".the-world-root") && event.target !== document.body && event.target !== document.documentElement) {
+      return;
+    }
     keys.add(event.code);
     if (event.code === "Space") {
       event.preventDefault();
     }
   };
   const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key === "Meta" || event.key === "Control") {
+      keys.clear();
+      return;
+    }
     keys.delete(event.code);
   };
   const onBlur = () => {
     keys.clear();
   };
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      keys.clear();
+    }
+  };
 
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   return {
     player,
@@ -2325,6 +2346,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       if (reducedMotionMq) {
         reducedMotionMq.removeEventListener("change", onReducedMotionChange);
         reducedMotionMq = null;

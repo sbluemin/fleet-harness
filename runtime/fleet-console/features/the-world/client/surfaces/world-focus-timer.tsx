@@ -15,6 +15,7 @@ export interface WorldFocusTimerProps {
   readonly belowOnboardingHint?: boolean | undefined;
   readonly dismissible?: boolean | undefined;
   readonly todaySessions?: number | undefined;
+  readonly startRequest?: { readonly minutes: number; readonly nonce: number } | null | undefined;
   readonly locale?: ConsoleLocale | undefined;
   readonly onComplete: (minutes: number) => void;
   readonly onDismiss?: (() => void) | undefined;
@@ -46,6 +47,7 @@ export const WorldFocusTimer = memo(function WorldFocusTimer({
   belowOnboardingHint = false,
   dismissible = false,
   todaySessions = 0,
+  startRequest = null,
   locale,
   onComplete,
   onDismiss,
@@ -97,6 +99,13 @@ export const WorldFocusTimer = memo(function WorldFocusTimer({
     setRemainingSec(totalSec);
     setRunning(true);
   }, []);
+
+  const lastStartNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!startRequest || startRequest.nonce === lastStartNonceRef.current) return;
+    lastStartNonceRef.current = startRequest.nonce;
+    handleStartPreset(startRequest.minutes);
+  }, [handleStartPreset, startRequest]);
 
   const handleTogglePause = useCallback(() => {
     playDistrictHover();
