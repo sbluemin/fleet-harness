@@ -973,7 +973,7 @@ function matchTool(name: string | undefined, servers: ReadonlyMap<string, string
 function isSubagentRequest(name: string, kind: unknown): boolean {
   // Request-level fallback only: the vendor can run previously allowed tools without asking.
   const normalize = (value: string) => value.toLowerCase().replace(/[-_.:]/g, "");
-  return ["agent", "task", "subagent", "spawnagent", "spawnsubagent", "runsubagent", "delegatetoagent"].includes(normalize(name))
+  return ["agent", "task", "subagent", "invokesubagent", "spawnagent", "spawnsubagent", "runsubagent", "delegatetoagent"].includes(normalize(name))
     || (typeof kind === "string" && normalize(kind) === "subagent");
 }
 

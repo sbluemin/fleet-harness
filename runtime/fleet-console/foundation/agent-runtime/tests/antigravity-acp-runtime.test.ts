@@ -233,7 +233,7 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
       await session.respondToPermission(registered.request.id, { decision: "allow-once" });
       if (initiallyKept) {
         const subagent = await next("permission-requested");
-        expect(subagent.request.call.id).toBe("subagent");
+        expect(subagent.request.call).toEqual({ id: "subagent", tool: { source: "builtin", name: "invoke_subagent" } });
         await session.respondToPermission(subagent.request.id, { decision: "allow-once" });
       }
       expect((await next("turn-ended")).result).toMatchObject({
