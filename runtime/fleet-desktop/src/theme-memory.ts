@@ -30,13 +30,13 @@ export function createThemeMemory(statePath: string, fileSystem: ThemeMemoryFile
     load() {
       try {
         const snapshot = readDesktopThemeSnapshot(JSON.parse(fileSystem.readFileSync(statePath, "utf8")));
-        return snapshot ? retireDarkPalette(snapshot) : null;
+        return snapshot ? normalizeRememberedTheme(retireDarkPalette(snapshot)) : null;
       } catch {
         return null;
       }
     },
     save(snapshot) {
-      const serialized = `${JSON.stringify(snapshot)}\n`;
+      const serialized = `${JSON.stringify(normalizeRememberedTheme(snapshot))}\n`;
       if (serialized === written) return;
       try {
         fileSystem.mkdirSync(path.dirname(statePath), { recursive: true });
@@ -65,4 +65,27 @@ function retireDarkPalette(snapshot: DesktopThemeSnapshot): DesktopThemeSnapshot
     return snapshot;
   }
   return { theme: "dark", titleBarOverlay: { ...INITIAL_WINDOWS_TITLE_BAR_OVERLAY }, ...(snapshot.chrome ? { chrome: snapshot.chrome } : {}) };
+}
+
+function isTranslucentHexColor(color: string): boolean {
+  if (color.length === 5) return color[4]!.toLowerCase() !== "f";
+  if (color.length === 9) return color.slice(7).toLowerCase() !== "ff";
+  return false;
+}
+
+/**
+ * '더 월드'가 열려 있는 동안의 투명 오버레이(#00000000)는 일시 상태다.
+ * 다음 실행의 첫 프레임 기억과 분리된 Fleet Browser 창은 언제나 불투명 바탕색을 유지한다.
+ */
+export function opaqueTitleBarOverlay(snapshot: DesktopThemeSnapshot): DesktopThemeSnapshot["titleBarOverlay"] {
+  if (!isTranslucentHexColor(snapshot.titleBarOverlay.color)) return snapshot.titleBarOverlay;
+  return {
+    ...snapshot.titleBarOverlay,
+    color: snapshot.entry?.canvas ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY.color,
+  };
+}
+
+function normalizeRememberedTheme(snapshot: DesktopThemeSnapshot): DesktopThemeSnapshot {
+  const overlay = opaqueTitleBarOverlay(snapshot);
+  return overlay === snapshot.titleBarOverlay ? snapshot : { ...snapshot, titleBarOverlay: overlay };
 }

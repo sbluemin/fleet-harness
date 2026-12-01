@@ -677,7 +677,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, data);
     },
   });
-  const desktopThemeSseSubscribers = new Set<http.ServerResponse>();
+  const desktopThemeSseSubscribers = new Map<http.ServerResponse, string | null>();
+  /** 지금 Windows 캡션 버튼 바탕을 투명으로 띄워 둔 셸 주인('local' 또는 원격 세션 핸들). */
+  const desktopTransparentOverlayOwners = new Set<string>();
   const desktopUpdateSseSubscribers = new Set<http.ServerResponse>();
   /**
    * 셸 자신의 갱신 — 상태는 셸이 게시하고 창이 읽으며, 명령은 창이 보내고 셸이 읽는다. 두 방향 모두
@@ -1402,16 +1404,28 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const desktopThemeRouter = createDesktopThemeRouter({
     getTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
     getFonts: () => resolveConsoleFonts(consoleSettingsStore.load()),
+    isTransparentOverlay: (req) => {
+      const owner = shellOwnerOf(req);
+      return owner !== null && desktopTransparentOverlayOwners.has(owner);
+    },
+    setTransparentOverlay: (req, transparent) => {
+      const owner = shellOwnerOf(req);
+      if (owner === null) return;
+      setDesktopTransparentOverlay(owner, transparent);
+    },
+    readJsonBody,
     isAuthorized: isExactConsoleOrigin,
     writeJson,
-    subscribe: (res, snapshot) => {
+    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
+    subscribe: (req, res, snapshot) => {
+      const owner = shellOwnerOf(req);
       res.writeHead(200, withSecurityHeaders({
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
       }));
       res.write(":connected\n\n");
       res.write(encodeSseData(DESKTOP_THEME_EVENT, snapshot));
-      desktopThemeSseSubscribers.add(res);
+      desktopThemeSseSubscribers.set(res, owner);
       res.on("close", () => {
         desktopThemeSseSubscribers.delete(res);
       });
@@ -1535,6 +1549,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         logComputerCapture({ captureReason: "screen_recording_settings", admitted });
         if (!admitted) return;
       }
+      // 새로 적재된 화면은 '더 월드'가 닫힌 채 시작하므로, 이전 화면이 남긴 투명 오버레이가 있으면 여기서 걷는다.
+      if (command === "console-ready") setDesktopTransparentOverlay(owner, false);
       publishDesktopWindowCommand(owner, command, spaceId);
     },
     subscribe: (req, res) => {
@@ -2833,12 +2849,40 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
   }
 
+  function broadcastDesktopThemeToOwner(owner: string): void {
+    if (desktopThemeSseSubscribers.size === 0) return;
+    settleRemoteExpiry();
+    const theme = consoleSettingsStore.load().general?.theme ?? "dark";
+    const fonts = resolveConsoleFonts(consoleSettingsStore.load());
+    const data = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, {
+      transparentOverlay: desktopTransparentOverlayOwners.has(owner),
+    }));
+    for (const [res, subscriberOwner] of desktopThemeSseSubscribers) {
+      if (subscriberOwner === owner && !res.destroyed) res.write(data);
+    }
+  }
+
+  function setDesktopTransparentOverlay(owner: string, transparent: boolean): void {
+    const changed = transparent
+      ? !desktopTransparentOverlayOwners.has(owner) && (desktopTransparentOverlayOwners.add(owner), true)
+      : desktopTransparentOverlayOwners.delete(owner);
+    if (changed) broadcastDesktopThemeToOwner(owner);
+  }
+
   function broadcastDesktopThemeChanged(theme: ConsoleThemeId): void {
     if (desktopThemeSseSubscribers.size === 0) return;
     settleRemoteExpiry();
-    const data = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, resolveConsoleFonts(consoleSettingsStore.load())));
-    for (const res of desktopThemeSseSubscribers) {
-      if (!res.destroyed) res.write(data);
+    const fonts = resolveConsoleFonts(consoleSettingsStore.load());
+    const defaultData = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts));
+    let transparentData: string | null = null;
+    for (const [res, owner] of desktopThemeSseSubscribers) {
+      if (res.destroyed) continue;
+      if (owner !== null && desktopTransparentOverlayOwners.has(owner)) {
+        transparentData ??= encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, { transparentOverlay: true }));
+        res.write(transparentData);
+      } else {
+        res.write(defaultData);
+      }
     }
   }
 
@@ -2878,6 +2922,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     desktopShellsByOwner.delete(owner);
     desktopShellUpdatesByOwner.delete(owner);
     desktopShellUpdateCommandsByOwner.delete(owner);
+    desktopTransparentOverlayOwners.delete(owner);
   }
 
   function readDesktopShellUpdateCommand(owner: string | "local"): DesktopShellUpdateCommandSnapshot {
@@ -3508,7 +3553,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // A listener stop ends live sessions, but unused grants remain valid unless public identity changes.
     // 그 종료 신호가 세션별 채널과 셸 상태를 걷는다. 아래 루프는 세션 없이 남은 원격 셸 상태의 잔여분이다.
     access.revokeSessions("remote");
-    for (const owner of desktopShellsByOwner.keys()) {
+    for (const owner of new Set([...desktopShellsByOwner.keys(), ...desktopTransparentOverlayOwners])) {
       if (owner === "local") continue;
       forgetShellOwner(owner);
     }

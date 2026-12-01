@@ -11,8 +11,8 @@ import WebSocket from "ws";
 import { deliverConsoleStop, readConsoleLockFile } from "@fleet-console/lifecycle";
 import { CONSOLE_STOP_REQUEST_REVISION } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
-import { DESKTOP_THEME_EVENTS_PATH, DESKTOP_THEME_PATH } from "../core/host/shell/desktop-contract.js";
-import { DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
+import { DESKTOP_THEME_EVENTS_PATH, DESKTOP_THEME_OVERLAY_PATH, DESKTOP_THEME_PATH, TRANSPARENT_TITLE_BAR_OVERLAY_COLOR } from "../core/host/shell/desktop-contract.js";
+import { DESKTOP_RESOURCE_ROOT_MARKER, DESKTOP_WINDOW_COMMAND_PATH, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
 import { deriveObjectiveLabel } from "../features/execution/host/agent/auto-name.js";
 import { createConsoleObservabilityStore } from "../features/execution/host/agent/observability-store.js";
 import { retireConsoleData } from "../core/host/bootstrap/retired-data.js";
@@ -1215,6 +1215,66 @@ describe("console static and terminal ticket boundary", () => {
     expect(killed).toBe(0);
     await socketClosed;
   }, 10_000);
+
+  it("toggles Desktop title-bar overlay transparency on the theme stream, survives transient stream drops, and resets on false or console-ready", async () => {
+    const fixture = await startFixture();
+    const origin = new URL(fixture.endpoint).origin;
+    const headers = { Origin: origin, "Content-Type": "application/json" };
+
+    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transparent: true }) })).status).toBe(401);
+    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: "yes" }) })).status).toBe(400);
+
+    const controller = new AbortController();
+    const sse = await fetch(`${origin}${DESKTOP_THEME_EVENTS_PATH}`, { headers: { Origin: origin }, signal: controller.signal });
+    expect(sse.status).toBe(200);
+    const reader = sse.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const nextThemeEvent = async (): Promise<{ readonly titleBarOverlay: { readonly color: string; readonly symbolColor: string }; readonly entry: { readonly canvas: string } }> => {
+      for (;;) {
+        const boundary = buffer.indexOf("\n\n");
+        if (boundary >= 0) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const dataLine = frame.split("\n").find((line) => line.startsWith("data: "));
+          if (dataLine) return JSON.parse(dataLine.slice(6));
+          continue;
+        }
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error("theme_sse_closed_early");
+        buffer += decoder.decode(chunk.value, { stream: true });
+      }
+    };
+
+    const initial = await nextThemeEvent();
+    expect(initial.titleBarOverlay.color).toBe("#121212");
+
+    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: true }) })).status).toBe(204);
+    const opened = await nextThemeEvent();
+    expect(opened.titleBarOverlay.color).toBe(TRANSPARENT_TITLE_BAR_OVERLAY_COLOR);
+    expect(opened.titleBarOverlay.symbolColor).toBe(initial.titleBarOverlay.symbolColor);
+    expect(opened.entry.canvas).toBe("#121212");
+
+    // 일시적인 테마 스트림 끊김 뒤 재연결돼도 열려 있는 투명 상태가 유지된다.
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+    const afterTransientDrop = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
+    expect(afterTransientDrop.status).toBe(200);
+    expect((await afterTransientDrop.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe(TRANSPARENT_TITLE_BAR_OVERLAY_COLOR);
+
+    // 새로 적재된 화면(console-ready)은 이전 화면이 남긴 투명 상태를 걷어 원래 색으로 돌린다.
+    expect((await fetch(`${origin}${DESKTOP_WINDOW_COMMAND_PATH}`, { method: "POST", headers, body: JSON.stringify({ command: "console-ready" }) })).status).toBe(204);
+    const afterReady = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
+    expect(afterReady.status).toBe(200);
+    expect((await afterReady.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe("#121212");
+
+    // 명시적 false 복원도 즉시 불투명 색으로 되돌린다.
+    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: true }) })).status).toBe(204);
+    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: false }) })).status).toBe(204);
+    const afterClose = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
+    expect(afterClose.status).toBe(200);
+    expect((await afterClose.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe("#121212");
+  });
 });
 
 // 현재 writer로 명부와 owner별 objective/groups/archive를 함께 심는다. 폐기된 위치 이주에 기대지 않는다.

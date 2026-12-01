@@ -187,3 +187,79 @@ function readHomeOrigin(value: unknown): string | null {
 export function isDesktopShell(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.desktopShell === "true";
 }
+
+const DESKTOP_THEME_OVERLAY_PATH = "/api/v1/desktop/theme/overlay";
+let transparentOverlayDesired = false;
+let transparentOverlaySent = false;
+let transparentOverlayInFlight = false;
+let transparentOverlayReconcilePending = false;
+
+function isWindowsDesktopShell(): boolean {
+  return isDesktopShell() && document.documentElement.dataset.desktopPlatform === "win32";
+}
+
+function flushDesktopTitleBarOverlay(): void {
+  if (transparentOverlayInFlight || transparentOverlayDesired === transparentOverlaySent) return;
+  const target = transparentOverlayDesired;
+  transparentOverlayInFlight = true;
+  transparentOverlayReconcilePending = false;
+  void fetch(DESKTOP_THEME_OVERLAY_PATH, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ transparent: target }),
+    signal: AbortSignal.timeout(3_000),
+  })
+    .then((response) => {
+      if (response.ok) transparentOverlaySent = target;
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      transparentOverlayInFlight = false;
+      // 요청 중 목표가 바뀌었거나 재연결 보정이 들어온 경우에만 이어 보내고, 같은 목표의 연속 실패는 반복하지 않는다.
+      if (transparentOverlayDesired !== transparentOverlaySent && (transparentOverlayDesired !== target || transparentOverlayReconcilePending)) {
+        flushDesktopTitleBarOverlay();
+      }
+    });
+}
+
+function setDesktopTitleBarOverlayTransparent(transparent: boolean): void {
+  if (!isWindowsDesktopShell()) return;
+  transparentOverlayDesired = transparent;
+  flushDesktopTitleBarOverlay();
+}
+
+/** Console 재기동·SSE 재연결 뒤에도 '더 월드'가 열려 있으면 투명 오버레이 상태를 서버에 다시 맞춘다. */
+export function reconcileDesktopTitleBarOverlay(): void {
+  if (!isWindowsDesktopShell() || !transparentOverlayDesired) return;
+  transparentOverlaySent = false;
+  transparentOverlayReconcilePending = true;
+  flushDesktopTitleBarOverlay();
+}
+
+/**
+ * Windows Desktop 창에서 '더 월드'처럼 전체 캔버스가 맨 오른쪽 위까지 차는 동안 캡션 버튼 바탕만
+ * 투명으로 비운다. 닫히거나 오른쪽 패널·브라우저 칸이 캡션 아래를 덮거나 화면을 떠나면 원래 테마 색으로 돌린다.
+ */
+export function useDesktopTransparentTitleBarOverlay(active: boolean): void {
+  useEffect(() => {
+    if (!isWindowsDesktopShell()) return;
+    setDesktopTitleBarOverlayTransparent(active);
+    if (!active) return;
+    const restoreOnUnload = (): void => {
+      if (!transparentOverlayDesired && !transparentOverlaySent) return;
+      transparentOverlayDesired = false;
+      transparentOverlaySent = false;
+      void fetch(DESKTOP_THEME_OVERLAY_PATH, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ transparent: false }),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+    window.addEventListener("pagehide", restoreOnUnload);
+    return () => {
+      window.removeEventListener("pagehide", restoreOnUnload);
+      setDesktopTitleBarOverlayTransparent(false);
+    };
+  }, [active]);
+}
