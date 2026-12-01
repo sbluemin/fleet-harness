@@ -408,21 +408,41 @@ html[data-desktop-shell="true"] .the-world-root :is(
 }
 
 .the-world-root.is-diving {
-  animation: the-world-fade-in var(--duration-slow) var(--ease-spring);
+  opacity: 1;
+}
+
+.the-world-root.is-diving .the-world-canvas {
+  animation: the-world-canvas-emerge 860ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .the-world-root.is-escaping {
-  opacity: 0;
-  transition: opacity var(--duration-slow) var(--ease-glide);
   pointer-events: none;
+  animation: the-world-root-escape 800ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
-@keyframes the-world-fade-in {
-  from {
-    opacity: 0;
+@keyframes the-world-canvas-emerge {
+  0% {
+    opacity: 0.18;
+    transform: scale(1.07);
   }
-  to {
+  40% {
+    opacity: 0.85;
+  }
+  100% {
     opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes the-world-root-escape {
+  0% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
   }
 }
 
@@ -450,17 +470,310 @@ html[data-desktop-shell="true"] .the-world-root :is(
   cursor: var(--tw-cursor-grabbing);
 }
 
+/* ── 웜홀 진입 다이브 버스트 & 퇴장 수렴 전환 베일 ── */
 .the-world-warp-veil {
   position: absolute;
   inset: 0;
+  z-index: 25;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(circle at center, transparent 22%, oklch(0% 0 0 / 52%) 100%);
-  transition: opacity var(--duration-slow) var(--ease-soft);
+  visibility: hidden;
 }
 
-.the-world-warp-veil.is-active {
+.the-world-warp-veil.is-diving,
+.the-world-warp-veil.is-escaping {
+  visibility: visible;
+}
+
+.the-world-warp-veil.is-diving {
   opacity: 1;
+  background: radial-gradient(
+    circle at 50% 48%,
+    color-mix(in oklch, var(--mongle-indigo) 42%, oklch(10% 0.024 260 / 92%)) 0%,
+    color-mix(in oklch, var(--mongle-cerulean) 20%, oklch(7% 0.02 258 / 92%)) 42%,
+    oklch(5% 0.016 258 / 96%) 100%
+  );
+  animation: the-world-warp-dive-veil 1060ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.the-world-warp-veil.is-escaping {
+  opacity: 1;
+  background: radial-gradient(
+    circle at 50% 48%,
+    color-mix(in oklch, var(--mongle-indigo) 38%, oklch(10% 0.024 260 / 72%)) 0%,
+    oklch(5% 0.016 258 / 92%) 100%
+  );
+  animation: the-world-warp-escape-veil 800ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.the-world-warp-vortex {
+  position: absolute;
+  width: min(128vmax, 1280px);
+  height: min(128vmax, 1280px);
+  border-radius: 50%;
+  mask-image: radial-gradient(circle at center, transparent 5%, oklch(0% 0 0 / 96%) 24%, oklch(0% 0 0 / 56%) 56%, transparent 74%);
+  -webkit-mask-image: radial-gradient(circle at center, transparent 5%, oklch(0% 0 0 / 96%) 24%, oklch(0% 0 0 / 56%) 56%, transparent 74%);
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.the-world-warp-vortex.is-outer {
+  background: repeating-conic-gradient(
+    from 10deg,
+    color-mix(in oklch, var(--mongle-cerulean) 66%, transparent) 0deg 14deg,
+    transparent 14deg 32deg,
+    color-mix(in oklch, var(--mongle-indigo) 64%, transparent) 32deg 46deg,
+    transparent 46deg 60deg
+  );
+}
+
+.the-world-warp-vortex.is-inner {
+  width: min(90vmax, 880px);
+  height: min(90vmax, 880px);
+  background: repeating-conic-gradient(
+    from 24deg,
+    color-mix(in oklch, var(--mongle-teal) 58%, transparent) 0deg 10deg,
+    transparent 10deg 28deg,
+    color-mix(in oklch, var(--mongle-amber) 54%, transparent) 28deg 38deg,
+    transparent 38deg 60deg
+  );
+}
+
+.the-world-warp-veil.is-diving .the-world-warp-vortex.is-outer {
+  animation: the-world-warp-vortex-burst 980ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.the-world-warp-veil.is-diving .the-world-warp-vortex.is-inner {
+  animation: the-world-warp-vortex-burst-rev 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.the-world-warp-veil.is-escaping .the-world-warp-vortex.is-outer {
+  animation: the-world-warp-vortex-collapse 780ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.the-world-warp-streaks {
+  position: absolute;
+  width: min(104vmax, 960px);
+  height: min(104vmax, 960px);
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.the-world-warp-streak {
+  stroke: color-mix(in oklch, var(--mongle-cerulean) 82%, oklch(98% 0.004 255));
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.the-world-warp-streak.is-warm {
+  stroke: color-mix(in oklch, var(--mongle-amber) 84%, oklch(99% 0.01 85));
+  stroke-width: 2.2;
+}
+
+.the-world-warp-veil.is-diving .the-world-warp-streaks {
+  animation: the-world-warp-streaks-burst 860ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.the-world-warp-veil.is-escaping .the-world-warp-streaks {
+  animation: the-world-warp-streaks-collapse 760ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.the-world-warp-ring {
+  position: absolute;
+  width: min(58vmin, 440px);
+  height: min(58vmin, 440px);
+  border-radius: 50%;
+  border: 2.5px solid color-mix(in oklch, var(--mongle-cerulean) 80%, oklch(98% 0.006 255));
+  box-shadow:
+    0 0 40px color-mix(in oklch, var(--mongle-cerulean) 68%, transparent),
+    inset 0 0 28px color-mix(in oklch, var(--mongle-indigo) 46%, transparent);
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.the-world-warp-ring.is-secondary {
+  border-color: color-mix(in oklch, var(--mongle-amber) 80%, oklch(99% 0.01 85));
+  box-shadow:
+    0 0 36px color-mix(in oklch, var(--mongle-amber) 60%, transparent),
+    inset 0 0 24px color-mix(in oklch, var(--mongle-teal) 44%, transparent);
+}
+
+.the-world-warp-ring.is-tertiary {
+  border-width: 1.5px;
+  border-color: color-mix(in oklch, var(--mongle-teal) 76%, oklch(98% 0.006 255));
+  box-shadow: 0 0 28px color-mix(in oklch, var(--mongle-teal) 54%, transparent);
+}
+
+.the-world-warp-veil.is-diving .the-world-warp-ring.is-primary {
+  animation: the-world-warp-ring-burst 820ms cubic-bezier(0.14, 0.92, 0.28, 1) forwards;
+}
+
+.the-world-warp-veil.is-diving .the-world-warp-ring.is-secondary {
+  animation: the-world-warp-ring-burst 940ms cubic-bezier(0.14, 0.92, 0.28, 1) 80ms forwards;
+}
+
+.the-world-warp-veil.is-diving .the-world-warp-ring.is-tertiary {
+  animation: the-world-warp-ring-burst 1040ms cubic-bezier(0.14, 0.92, 0.28, 1) 160ms forwards;
+}
+
+.the-world-warp-veil.is-escaping .the-world-warp-ring.is-primary {
+  animation: the-world-warp-ring-collapse 760ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.the-world-warp-veil.is-escaping .the-world-warp-ring.is-secondary {
+  animation: the-world-warp-ring-collapse 760ms cubic-bezier(0.4, 0, 0.2, 1) 90ms forwards;
+}
+
+.the-world-warp-flash {
+  position: absolute;
+  width: min(68vmin, 540px);
+  height: min(68vmin, 540px);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at center,
+    oklch(99% 0.014 85 / 96%) 0%,
+    color-mix(in oklch, var(--mongle-cerulean) 56%, transparent) 42%,
+    transparent 74%
+  );
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.the-world-warp-veil.is-diving .the-world-warp-flash {
+  animation: the-world-warp-flash-open 780ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes the-world-warp-dive-veil {
+  0% { opacity: 1; }
+  36% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+@keyframes the-world-warp-escape-veil {
+  0% { opacity: 0; }
+  55% { opacity: 0.92; }
+  100% { opacity: 1; }
+}
+
+@keyframes the-world-warp-vortex-burst {
+  0% {
+    transform: scale(0.28) rotate(0deg);
+    opacity: 0.96;
+  }
+  100% {
+    transform: scale(2.45) rotate(115deg);
+    opacity: 0;
+  }
+}
+
+@keyframes the-world-warp-vortex-burst-rev {
+  0% {
+    transform: scale(0.22) rotate(95deg);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.3) rotate(0deg);
+    opacity: 0;
+  }
+}
+
+@keyframes the-world-warp-vortex-collapse {
+  0% {
+    transform: scale(2.15) rotate(90deg);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(0.32) rotate(0deg);
+    opacity: 0.92;
+  }
+}
+
+@keyframes the-world-warp-streaks-burst {
+  0% {
+    transform: scale(0.16) rotate(0deg);
+    opacity: 0.96;
+  }
+  40% {
+    opacity: 0.84;
+  }
+  100% {
+    transform: scale(2.5) rotate(18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes the-world-warp-streaks-collapse {
+  0% {
+    transform: scale(2.3) rotate(16deg);
+    opacity: 0;
+  }
+  65% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(0.2) rotate(0deg);
+    opacity: 0.9;
+  }
+}
+
+@keyframes the-world-warp-ring-burst {
+  0% {
+    transform: scale(0.08) rotate(0deg);
+    opacity: 0.98;
+  }
+  38% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: scale(3.2) rotate(42deg);
+    opacity: 0;
+  }
+}
+
+@keyframes the-world-warp-ring-collapse {
+  0% {
+    transform: scale(2.6) rotate(32deg);
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.88;
+  }
+  100% {
+    transform: scale(0.12) rotate(0deg);
+    opacity: 0.96;
+  }
+}
+
+@keyframes the-world-warp-flash-open {
+  0% {
+    transform: scale(0.26);
+    opacity: 0.95;
+  }
+  26% {
+    transform: scale(1.22);
+    opacity: 0.98;
+  }
+  100% {
+    transform: scale(2.9);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .the-world-root.is-diving .the-world-canvas,
+  .the-world-warp-veil.is-diving .the-world-warp-vortex,
+  .the-world-warp-veil.is-diving .the-world-warp-streaks,
+  .the-world-warp-veil.is-diving .the-world-warp-ring,
+  .the-world-warp-veil.is-diving .the-world-warp-flash,
+  .the-world-warp-veil.is-escaping .the-world-warp-vortex,
+  .the-world-warp-veil.is-escaping .the-world-warp-streaks,
+  .the-world-warp-veil.is-escaping .the-world-warp-ring {
+    animation: none;
+    opacity: 0;
+  }
 }
 
 .the-world-labels {

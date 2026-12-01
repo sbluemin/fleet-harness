@@ -22,10 +22,34 @@ function readWorldOpen(): boolean {
   return getWorldStoreSnapshot().lifecycle !== "closed";
 }
 
-function SparkleGlyph() {
+const WORMHOLE_RING_INDICES = [0, 1, 2, 3, 4, 5] as const;
+const WORMHOLE_STREAK_RAYS = Array.from({ length: 16 }, (_, idx) => {
+  const rad = (idx * 22.5 * Math.PI) / 180;
+  const innerR = idx % 2 === 0 ? 44 : 62;
+  const outerR = idx % 2 === 0 ? 186 : 164;
+  return {
+    key: idx,
+    x1: +(200 + Math.cos(rad) * innerR).toFixed(2),
+    y1: +(200 + Math.sin(rad) * innerR).toFixed(2),
+    x2: +(200 + Math.cos(rad) * outerR).toFixed(2),
+    y2: +(200 + Math.sin(rad) * outerR).toFixed(2),
+    warm: idx % 3 === 0,
+  };
+});
+
+function WormholeStreaksSvg({ className }: { readonly className: string }) {
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z" />
+    <svg className={className} viewBox="0 0 400 400" fill="none" aria-hidden="true">
+      {WORMHOLE_STREAK_RAYS.map((ray) => (
+        <line
+          key={ray.key}
+          x1={ray.x1}
+          y1={ray.y1}
+          x2={ray.x2}
+          y2={ray.y2}
+          className={ray.warm ? "the-world-wormhole-streak is-warm" : "the-world-wormhole-streak"}
+        />
+      ))}
     </svg>
   );
 }
@@ -42,22 +66,41 @@ function WarnGlyph() {
 function WorldLoadingVeil({ deps }: { readonly deps: TheWorldBootstrapDeps }) {
   const t = getPortalT(deps.commodore.language());
   return (
-    <div className="the-world-fallback-veil" role="status" aria-live="polite">
-      <div className="the-world-fallback-card">
-        <span className="the-world-fallback-icon" aria-hidden="true">
-          <SparkleGlyph />
-        </span>
-        <h2 className="the-world-fallback-title">{t("stage.loadingTitle")}</h2>
-        <p className="the-world-fallback-sub">{t("stage.loadingSub")}</p>
-        <div className="the-world-fallback-actions">
-          <button
-            type="button"
-            className="the-world-fallback-btn"
-            onClick={() => exitTheWorld({ reducedMotion: true })}
-          >
-            <span>{t("stage.returnConsole")}</span>
-          </button>
+    <div
+      className="the-world-wormhole-splash"
+      data-motion-scope="independent"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="the-world-wormhole-stage" aria-hidden="true">
+        <div className="the-world-wormhole-vortex is-outer" />
+        <div className="the-world-wormhole-vortex is-inner" />
+        <WormholeStreaksSvg className="the-world-wormhole-streaks is-wave-a" />
+        <WormholeStreaksSvg className="the-world-wormhole-streaks is-wave-b" />
+        {WORMHOLE_RING_INDICES.map((idx) => (
+          <span
+            key={idx}
+            className={`the-world-wormhole-ring${idx % 2 === 1 ? " is-warm" : ""}`}
+            style={{ animationDelay: `${(-idx * 0.35).toFixed(2)}s` }}
+          />
+        ))}
+        <div className="the-world-wormhole-core">
+          <span className="the-world-wormhole-core-halo" />
+          <span className="the-world-wormhole-core-sigil">
+            <TheWorldGlyph size={28} />
+          </span>
         </div>
+      </div>
+      <div className="the-world-wormhole-caption">
+        <h2 className="the-world-wormhole-title">{t("stage.loadingTitle")}</h2>
+        <p className="the-world-wormhole-sub">{t("stage.loadingSub")}</p>
+        <button
+          type="button"
+          className="the-world-wormhole-cancel"
+          onClick={() => exitTheWorld({ reducedMotion: true })}
+        >
+          <span>{t("stage.returnConsole")}</span>
+        </button>
       </div>
     </div>
   );

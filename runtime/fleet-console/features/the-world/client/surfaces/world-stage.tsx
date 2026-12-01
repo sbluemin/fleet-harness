@@ -203,6 +203,20 @@ function useFallbackTaskforces(): readonly WorldTaskforceSummary[] {
   return EMPTY_TASKFORCES;
 }
 
+const WARP_STREAK_RAYS = Array.from({ length: 16 }, (_, idx) => {
+  const rad = (idx * 22.5 * Math.PI) / 180;
+  const innerR = idx % 2 === 0 ? 36 : 56;
+  const outerR = idx % 2 === 0 ? 192 : 168;
+  return {
+    key: idx,
+    x1: +(200 + Math.cos(rad) * innerR).toFixed(2),
+    y1: +(200 + Math.sin(rad) * innerR).toFixed(2),
+    x2: +(200 + Math.cos(rad) * outerR).toFixed(2),
+    y2: +(200 + Math.sin(rad) * outerR).toFixed(2),
+    warm: idx % 3 === 0,
+  };
+});
+
 const TONE_ARCH_HEX: Readonly<Record<string, number>> = {
   crimson: 0xe66a6a,
   amber: 0xf4b942,
@@ -3179,9 +3193,32 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       ) : null}
 
       <div
-        className={`the-world-warp-veil${store.lifecycle === "diving" || store.lifecycle === "escaping" ? " is-active" : ""}`}
+        className={`the-world-warp-veil${store.lifecycle === "diving" ? " is-diving" : store.lifecycle === "escaping" ? " is-escaping" : ""}`}
         aria-hidden="true"
-      />
+      >
+        {store.lifecycle === "diving" || store.lifecycle === "escaping" ? (
+          <>
+            <div className="the-world-warp-vortex is-outer" />
+            <div className="the-world-warp-vortex is-inner" />
+            <svg className="the-world-warp-streaks" viewBox="0 0 400 400" fill="none">
+              {WARP_STREAK_RAYS.map((ray) => (
+                <line
+                  key={ray.key}
+                  x1={ray.x1}
+                  y1={ray.y1}
+                  x2={ray.x2}
+                  y2={ray.y2}
+                  className={ray.warm ? "the-world-warp-streak is-warm" : "the-world-warp-streak"}
+                />
+              ))}
+            </svg>
+            <span className="the-world-warp-ring is-primary" />
+            <span className="the-world-warp-ring is-secondary" />
+            <span className="the-world-warp-ring is-tertiary" />
+            <div className="the-world-warp-flash" />
+          </>
+        ) : null}
+      </div>
 
       <WorldLabelsOverlay
         ref={labelsOverlayRef}
