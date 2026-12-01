@@ -183,6 +183,18 @@ describe("agent chat mode routes", () => {
         expect.objectContaining({ name: "compact" }), expect.objectContaining({ name: "rename" }),
       ] });
     });
+    const stream = await h.openChatSocket(commanderId);
+    const offset = stream.length;
+    const liveEvents = () => stream.slice(offset).flatMap(({ raw }) => readChatJournalEvent(raw)?.event ?? []);
+    await h.post(commanderId, "message", { text: "hold-after-output" });
+    await vi.waitFor(() => expect(liveEvents()).toContainEqual(expect.objectContaining({ kind: "text-delta", text: "before steer." })));
+    await h.post(commanderId, "message", { text: "late-steer" });
+    await vi.waitFor(() => expect(liveEvents()).toContainEqual(expect.objectContaining({ kind: "turn-end", ok: true })));
+    const ledger = liveEvents().filter(event => ["dispatch", "turn-start", "text", "turn-inject", "turn-end"].includes(event.kind));
+    expect(ledger.map(event => event.kind)).toEqual(["dispatch", "turn-start", "text", "turn-inject", "text", "turn-end"]);
+    expect(ledger[2]).toMatchObject({ text: "before steer. more old output." });
+    expect(ledger[3]).toMatchObject({ text: "late-steer" });
+    expect(ledger[4]).toMatchObject({ text: "after steer." });
     await h.post(commanderId, "chat-coordinates", { model: "antigravity--fake-neon", effort: null });
     expect(h.responses.at(-1)).toMatchObject({ status: 200, body: { ok: true, applied: "now" } });
     expect(h.consoleControl.readCoordinates(commanderId)).toMatchObject({ model: "antigravity--fake-neon" });
@@ -205,7 +217,7 @@ describe("agent chat mode routes", () => {
     expect(frames.filter(frame => frame.method === "session/prompt").map(frame => frame.params.prompt[0].text)).toEqual([
       expect.stringMatching(/^<fleet-origin plugin="objectives" .*\/>\nsynthetic commander turn$/),
       expect.stringMatching(/^<fleet-origin plugin="objectives" .*\/>\nsynthetic member turn$/),
-      "/schedule later",
+      "/schedule later", "hold-after-output", "late-steer",
     ]);
     expect(frames.filter(frame => frame.method === "session/new")).toHaveLength(3);
     expect(frames.some(frame => frame.method === "session/load" || frame.method === "session/resume")).toBe(false);

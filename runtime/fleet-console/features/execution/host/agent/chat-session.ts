@@ -2714,6 +2714,11 @@ class AgentChatSession {
             throw new Error("chat_runtime_unexpected_replay");
           case "input-started":
           case "input-cancelled":
+            // Preserve completed output before the injected message in the durable journal.
+            if (event.kind === "input-started" && this.hostedDispatches.has(event.inputId) && liveText && !this.settlingStoppedTurn) {
+              this.ingest({ kind: "text", text: safe(liveText) });
+              liveText = "";
+            }
             this.noteHandover(event.inputId, event.kind === "input-started" ? "started" : "cancelled");
             break;
           case "text":

@@ -374,7 +374,7 @@ type Event = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "se
 type RpcId = string | number;
 const commandToken = /^[A-Za-z0-9:_-]{1,128}$/;
 const promptCommand = /^\s*\/([A-Za-z0-9:_-]{1,128})(?:\s|$)/;
-interface InputWire { readonly id: string; started: boolean; output: boolean }
+interface InputWire { readonly id: string; started: boolean }
 interface TurnState {
   readonly id: string;
   readonly command?: string;
@@ -384,6 +384,7 @@ interface TurnState {
   readonly finished: () => void;
   readonly permissions: Map<string, { wireId: RpcId; deny?: string; allow?: string }>;
   readonly calls: Map<string, { call: RuntimeToolCall; ended: boolean }>;
+  readonly toolOwners: Map<string, InputWire>;
   current: InputWire;
   incoming?: InputWire;
   steerTimer?: ReturnType<typeof setTimeout>;
@@ -495,11 +496,12 @@ class AcpSession implements RuntimeSession {
     if (turn.signal?.aborted) throw cancelled();
     const { blocks, command } = this.prompt(turn, true);
     this.reserve(turn.id);
+    if (command === "compact") this.thresholdReached = true; // don't immediately repeat it as an automatic request
     let finished!: () => void;
     const state: TurnState = {
       id: turn.id, ...(command ? { command } : {}), startedAt: Date.now(), inputIds: new Set([turn.id]),
       done: new Promise<void>(resolve => { finished = resolve; }), finished: () => finished(),
-      current: { id: turn.id, started: false, output: false }, permissions: new Map(), calls: new Map(), answer: "", tails: { text: "", thinking: "" },
+      current: { id: turn.id, started: false }, permissions: new Map(), calls: new Map(), toolOwners: new Map(), answer: "", tails: { text: "", thinking: "" },
     };
     this.turn = state;
     const abort = () => { void this.interrupt().catch(() => {}); };
@@ -511,13 +513,13 @@ class AcpSession implements RuntimeSession {
   async steer(input: RuntimeInput): Promise<void> {
     this.ensureOpen();
     const turn = this.turn;
-    if (!turn || turn.incoming || turn.current.output || turn.permissions.size || turn.interrupting || turn.settling) {
-      throw invalid("ACP can steer only before the active request has emitted turn output or permissions.");
+    if (!turn || turn.incoming || turn.command || turn.interrupting || turn.settling) {
+      throw invalid("ACP requires an active ordinary turn without a pending handoff.");
     }
     const { blocks } = this.prompt(input, false);
     this.reserve(input.id);
     turn.inputIds.add(input.id);
-    const next: InputWire = { id: input.id, started: false, output: false };
+    const next: InputWire = { id: input.id, started: false };
     turn.incoming = next;
     turn.steerTimer = setTimeout(() => this.wire.end(disconnected()), deadlineMs);
     this.dispatch(turn, next, blocks);
@@ -528,11 +530,14 @@ class AcpSession implements RuntimeSession {
       if (this.turn !== turn || this.closing || turn.interrupting) return;
       const stop = text(reply?.stopReason);
       if (turn.incoming) {
-        // Observed handoff is a reply to the old request, end_turn with no output, before
-        // any replacement reply. Other orderings cannot safely be attributed in ACP v1.
-        if (turn.incoming === input || error || stop !== "end_turn" || input.output) { this.wire.end(disconnected()); return; }
+        // The provider's reply to the previous prompt is the wire boundary. ACP v1
+        // updates don't carry a prompt ID: before this reply they belong to the old
+        // segment, after it to the replacement. A reversed reply is ambiguous.
+        if (turn.incoming === input || error || (stop !== "end_turn" && stop !== "cancelled")) { this.wire.end(disconnected()); return; }
         clearTimeout(turn.steerTimer);
-        this.started(turn, input); // absorbed into replacement, not a separate logical turn
+        this.clearPermissions(turn); // requests from the old prompt cannot authorize its replacement
+        if (stop === "end_turn") this.started(turn, input);
+        else if (turn.inputIds.delete(input.id)) this.emit({ kind: "input-cancelled", turnId: turn.id, inputId: input.id });
         turn.current = turn.incoming;
         turn.incoming = undefined;
         return;
@@ -763,15 +768,16 @@ class AcpSession implements RuntimeSession {
     const row = object(params.toolCall);
     const tool = matchTool(text(row.name), this.mcp.names);
     const toolCallId = text(row.toolCallId);
-    if (this.closing || !turn || turn.interrupting || turn.settling || turn.incoming || params.sessionId !== this.coordinate || !tool || !toolCallId
-      || this.redact(toolCallId) !== toolCallId || this.redact(tool.name) !== tool.name || !allow || !deny
+    const owner = toolCallId && turn?.toolOwners.get(toolCallId);
+    if (this.closing || !turn || turn.interrupting || turn.settling || params.sessionId !== this.coordinate || !tool || !toolCallId
+      || (owner && owner !== turn.current) || this.redact(toolCallId) !== toolCallId || this.redact(tool.name) !== tool.name || !allow || !deny
       || (this.denyDirectEdits && tool.source === "builtin" && (tool.name === "write_file" || row.kind === "edit"))) {
       this.permissionReply(rpcId, deny); return;
     }
     // This mediates permission requests, not tool execution. Never infer a shell approval
     // from the role's edit policy or from the provider's reported tool kind.
+    turn.toolOwners.set(toolCallId, turn.current);
     this.started(turn, turn.current);
-    turn.current.output = true;
     const requestId = String(++this.nextPermission);
     const call = { id: toolCallId, tool };
     turn.permissions.set(requestId, { wireId: rpcId, allow, deny });
@@ -815,18 +821,18 @@ class AcpSession implements RuntimeSession {
     if (row.sessionUpdate === "agent_message_chunk" || row.sessionUpdate === "agent_thought_chunk") {
       const entry = object(row.content);
       if (entry.type !== "text" || typeof entry.text !== "string") return;
-      if (turn.incoming) { this.wire.end(disconnected()); return; }
       this.started(turn, turn.current);
-      turn.current.output = true;
       this.streamText(turn, row.sessionUpdate === "agent_message_chunk" ? "text" : "thinking", entry.text);
       return;
     }
     if (row.sessionUpdate !== "tool_call" && row.sessionUpdate !== "tool_call_update") return;
-    if (turn.incoming) { this.wire.end(disconnected()); return; }
     const callId = text(row.toolCallId);
     if (!callId || this.redact(callId) !== callId) return;
-    this.started(turn, turn.current);
-    turn.current.output = true;
+    const owner = turn.toolOwners.get(callId) ?? turn.current;
+    turn.toolOwners.set(callId, owner);
+    // A late tool update still belongs to its original segment, so it cannot
+    // acknowledge consumption of the replacement input.
+    this.started(turn, owner);
     let seen = turn.calls.get(callId);
     if (!seen) {
       const toolName = this.maybeRedact(row.name);

@@ -240,7 +240,7 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
   });
 
   it("advertises distinct native commands, executes their literal arguments and rejects withdrawn commands", async () => {
-    const active = await open();
+    const active = await open({}, 100);
     await next("commands-changed");
     expect(await active.listCommands?.()).toEqual([
       { name: "compact", description: "Compact" },
@@ -254,6 +254,8 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
     await expect(active.send({ id: "withdrawn", content: "/schedule later" })).rejects.toMatchObject({ code: "invalid-request" });
     await active.send({ id: "manual-compact", content: "/compact" });
     expect(await next("turn-ended")).toMatchObject({ turnId: "manual-compact", result: { status: "failed", failure: { code: "incomplete" } } });
+    await active.close();
+    await next("session-ended");
     expect(frames().filter(frame => frame.method === "session/prompt").map(frame => frame.params.prompt[0].text)).toEqual(["/schedule later", "/compact"]);
     expect(captured.filter(event => event.kind === "turn-ended").map(event => event.turnId)).toEqual(["command", "manual-compact"]);
   });
@@ -270,6 +272,57 @@ describe.skipIf(!supportsAntigravityAcpPlatform())("Antigravity ACP canonical se
     expect(captured.filter(event => event.kind === "turn-ended")).toHaveLength(1);
     expect(captured.some(event => event.kind === "compaction" || event.kind === "history-end")).toBe(false);
     expect(captured.map(event => event.sequence)).toEqual(captured.map((_, i) => i + 1));
+  });
+
+  it.each([false, true])("steers after prior output and optional outstanding permission (%s) without a second logical turn", async (withPermission) => {
+    const active = await open();
+    await active.send({ id: "original", content: withPermission ? "hold-after-permission" : "hold-after-output" });
+    expect((await next("text")).text).toBe("before steer. ");
+    const permission = withPermission ? await next("permission-requested") : undefined;
+    await active.steer!({ id: "replacement", content: "late-steer" });
+    expect(await next("turn-ended")).toMatchObject({ turnId: "original", result: { status: "success", answer: "before steer. more old output. after steer." } });
+    await expect(active.steer!({ id: "replacement", content: "ignored" })).rejects.toMatchObject({ code: "invalid-request" });
+    if (permission) {
+      await expect(active.respondToPermission(permission.request.id, { decision: "allow-once" })).rejects.toMatchObject({ code: "invalid-request" });
+      await vi.waitFor(() => expect(frames().filter(frame => frame.id === "held-permission")).toEqual([
+        { jsonrpc: "2.0", id: "held-permission", result: { outcome: { outcome: "cancelled" } } },
+      ]));
+      expect(captured.filter(event => event.kind === "permission-ended")).toMatchObject([{ outcome: "cancelled" }]);
+      expect(captured.filter(event => event.kind === "tool-end")).toMatchObject([{ callId: "held-permission", status: "cancelled" }]);
+      const toolEnd = captured.findIndex(event => event.kind === "tool-end");
+      const replacementStart = captured.findIndex(event => event.kind === "input-started" && event.inputId === "replacement");
+      expect(toolEnd).toBeLessThan(replacementStart);
+    }
+    await active.close();
+    await next("session-ended");
+    expect(captured.filter(event => event.kind === "input-started").map(event => event.inputId)).toEqual(["original", "replacement"]);
+    expect(captured.filter(event => event.kind === "turn-ended")).toHaveLength(1);
+  });
+
+  it("cancels both outstanding wire prompts once and can send a subsequent turn", async () => {
+    const active = await open();
+    await active.send({ id: "original", content: "hold-after-output" });
+    await next("text");
+    await active.steer!({ id: "replacement", content: "hold-steer" });
+    await Promise.all([active.interrupt(), active.interrupt()]);
+    expect(await next("turn-ended")).toMatchObject({ turnId: "original", result: { status: "cancelled" } });
+    await expect(active.send({ id: "replacement", content: "duplicate" })).rejects.toMatchObject({ code: "invalid-request" });
+    await active.send({ id: "after", content: "followup" });
+    expect(await next("turn-ended")).toMatchObject({ turnId: "after", result: { status: "success" } });
+    expect(captured.filter(event => event.kind === "input-cancelled").map(event => event.inputId)).toEqual(["replacement"]);
+    expect(captured.filter(event => event.kind === "turn-ended").map(event => event.turnId)).toEqual(["original", "after"]);
+    expect(frames().filter(frame => frame.method === "session/cancel")).toHaveLength(1);
+  });
+
+  it("fails once rather than guessing when the replacement replies before the original", async () => {
+    const active = await open();
+    await active.send({ id: "original", content: "hold-after-output" });
+    await next("text");
+    await active.steer!({ id: "replacement", content: "reverse-steer" });
+    expect(await next("turn-ended")).toMatchObject({ turnId: "original", result: { status: "failed" } });
+    await next("session-ended");
+    expect(captured.filter(event => event.kind === "input-cancelled").map(event => event.inputId)).toEqual(["replacement"]);
+    expect(captured.filter(event => event.kind === "turn-ended")).toHaveLength(1);
   });
 
   it("waits for wire cancellation, clears pending authority, and revokes the lease on process loss", async () => {

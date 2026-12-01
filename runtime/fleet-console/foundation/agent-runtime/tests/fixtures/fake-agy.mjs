@@ -18,6 +18,7 @@ if (process.env.FAKE_AGY_STUBBORN === "1") {
 process.stderr.write("diagnostic\n".repeat(30_000));
 const sessionId = process.env.FAKE_AGY_UNIQUE_SESSION === "1" ? randomUUID() : "account-free-fake-session";
 let pending;
+let heldReplacement;
 let permission;
 let model = "fake-carbon";
 let effort = "high";
@@ -88,18 +89,39 @@ async function handle(req) {
       break;
     case "session/cancel": {
       const old = pending;
-      pending = undefined;
+      const replacement = heldReplacement;
+      heldReplacement = pending = undefined;
       if (old) setTimeout(() => {
         if (process.env.FAKE_AGY_WIRE_LOG) appendFileSync(process.env.FAKE_AGY_WIRE_LOG, JSON.stringify({ cancelReplySent: true }) + "\n");
-        write(complete(old.id, "cancelled"));
+        write(complete(old.id, "cancelled"), ...(replacement ? [complete(replacement.id, "cancelled")] : []));
       }, 80);
       break;
     }
     case "session/prompt": {
       const input = req.params.prompt[0].text;
       if (input === "hold") { pending = req; return; }
+      if (input === "hold-after-output" || input === "hold-after-permission") {
+        pending = req;
+        write(message("before steer. "));
+        if (input === "hold-after-permission") {
+          const call = { toolCallId: "held-permission", name: "run_command", kind: "execute" };
+          write(update("tool_call", { ...call, status: "pending" }), { method: "session/request_permission", id: call.toolCallId,
+            params: { sessionId, toolCall: call, options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }] } });
+        }
+        return;
+      }
+      if (input === "late-steer" && pending) {
+        const old = pending;
+        pending = undefined;
+        const toolResult = update("tool_call_update", { toolCallId: "held-permission", status: "cancelled" });
+        write(message("more old output. "), complete(old.id), complete(old.id),
+          ...(old.params.prompt[0].text === "hold-after-permission" ? [toolResult, toolResult] : []), message("after steer."), complete(req.id), complete(req.id));
+        return;
+      }
+      if (input === "hold-steer" && pending) { heldReplacement = req; return; }
+      if (input === "reverse-steer" && pending) { write(complete(req.id), complete(pending.id)); pending = undefined; return; }
       if (input === "exit") process.exit(3);
-      if (input === "/compact") { write(complete(req.id)); return; }
+      if (input === "/compact") { write(update("usage_update", { used: 100, size: 200 }), complete(req.id)); return; }
       if (input === "/schedule later") {
         write(message("fixture scheduled"), complete(req.id), update("available_commands_update", {
           availableCommands: [{ name: "compact", description: "Compact" }, { name: "rename", description: "Rename a fixture" }],
