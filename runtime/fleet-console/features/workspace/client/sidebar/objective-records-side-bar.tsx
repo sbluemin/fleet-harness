@@ -40,6 +40,7 @@ import { useFeatureRegistry } from "../../../../core/client/src/integration/feat
 import { resolveTheaterInboxLanding, TheaterContributionMenuItems, useTheaterContributionMark, useTheaterHeaderLive, useTheaterHeaderSelected } from "../theater-contributions.js";
 import { openTheaterInbox } from "../theater-inbox/store.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
+import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
 import { commodoreSectionDropFromPoint, type CommodoreSectionDrop, reorderTheaterIds, theaterDropIndexFromPoint } from "./objective-records-side-bar-hit-test.js";
 import { CommodoreSidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarSections, type SidebarSectionsController } from "./commodore-sidebar-sections.js";
 import { UnifiedSidebarList, type UnifiedStandingMenu } from "./unified-sidebar-sections.js";
@@ -788,8 +789,9 @@ export function ObjectiveRecordsSideBar({
         {topStripTrailing}
       </div>
 
-      {commandBoardEnabled ? <div className={`side-bar-command-board-wrap${compact ? " is-compact" : ""}`}>
-        {compact ? (
+      <div className={`side-bar-nav-wrap${compact ? " is-compact" : ""}`}>
+        <ApprovalSidebarEntry compact={compact} />
+        {commandBoardEnabled ? (compact ? (
           <button
             type="button"
             className={`side-bar-command-board-compact${commandBoardOpen ? " is-active" : ""}`}
@@ -813,8 +815,8 @@ export function ObjectiveRecordsSideBar({
             <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
             {commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-overdue" aria-hidden="true" /> : null}
           </button>
-        )}
-      </div> : null}
+        )) : null}
+      </div>
 
       <div className="side-bar-wide">
       {addFailure ? <p className="side-bar-theater-error" role="alert">{addFailure}</p> : null}

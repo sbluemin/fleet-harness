@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
+import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { loadCommodore, useCommodore } from "../../../commodore/client/commodore-state.js";
 import { readCommodoreList, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
@@ -7,41 +8,127 @@ import { readCommodoreList, subscribeCommodoreList } from "../../../commodore/cl
 import { NATIVE_VIEW_COVER_ATTRIBUTE } from "@fleet-console/ui/native-view";
 
 import "./approval.css";
-import { ApprovalActions, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, IntelGlyph, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
-import { approvalAnnounce, approvalArrival, approvalItems, approvalOpen, approvalToasts, closeApprovalList, installApprovals, subscribeApprovals, toggleApprovalList, type ApprovalItem } from "./store.js";
+import { ApprovalActions, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, IntelGlyph, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
+import { approvalAnnounce, approvalArrival, approvalItems, approvalOpen, approvalToasts, closeApprovalList, installApprovals, openApprovalList, subscribeApprovals, toggleApprovalList, type ApprovalItem } from "./store.js";
 
-/** 데스크톱 오른쪽 위 캡슐. 새 요청이 와도 초점을 가져가지 않는다. */
-export function ApprovalCapsule() {
+const COMPACT_RING_PERIM = 148;
+const PEEK_DURATION_MS = 5500;
+
+/**
+ * 좌측 사이드바 최상단(목표 버튼 위)의 승인 진입점.
+ * 평상시(0건)에는 목표 행과 같은 36px 중립 행으로 조용히 서고,
+ * 대기·긴급 요청이 생기면 상태 색·요약·카운트다운 바로 승격된다. 새 요청이 와도 초점을 가져가지 않는다.
+ */
+export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean }) {
   const t = useT();
+  const state = useConsoleState();
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
   const pending = items.length;
   const clock = useClock(items.some((item) => item.expiresAt !== undefined));
-  const urgent = items.filter((item) => item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!)[0];
+  const urgent = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!)[0];
+  const waiting = items.filter((item) => item.type !== "computer.use").sort((a, b) => a.createdAt - b.createdAt);
   const left = urgent ? approvalSecondsLeft(urgent.expiresAt, clock) : undefined;
-  const low = left !== undefined && left <= 30;
+  const low = left !== undefined && left <= LOW_SECONDS;
+  const portion = left !== undefined ? Math.max(0, Math.min(1, left / HOLD_SECONDS)) : 1;
   const arrive = useArrivalSwing(items);
+
+  const ariaLabel = pending === 0
+    ? t("approval.capsuleAriaEmpty")
+    : left !== undefined
+      ? t("approval.capsuleAriaUrgent", { count: String(pending), time: formatApprovalTime(left) })
+      : t("approval.capsuleAriaCount", { count: String(pending) });
+
+  const className = [
+    "approval-entry",
+    compact ? "is-compact" : "is-expanded",
+    pending === 0 ? "is-idle" : urgent ? "is-urgent" : "is-waiting",
+    low ? "is-low" : "",
+    arrive ? "is-arrive" : "",
+    open ? "is-active" : "",
+  ].filter(Boolean).join(" ");
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        className={className}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={ariaLabel}
+        title={ariaLabel}
+        onClick={() => toggleApprovalList()}
+      >
+        {urgent && left !== undefined ? (
+          <svg className="approval-compact-ring" viewBox="0 0 42 42" aria-hidden="true">
+            <rect
+              className="approval-compact-ring-arc"
+              x="1.5"
+              y="1.5"
+              width="39"
+              height="39"
+              rx="10"
+              fill="none"
+              strokeWidth="2"
+              strokeDasharray={COMPACT_RING_PERIM}
+              strokeDashoffset={(COMPACT_RING_PERIM * (1 - portion)).toFixed(1)}
+            />
+          </svg>
+        ) : null}
+        <ShieldCheckGlyph />
+        {pending > 0 ? <span className="approval-compact-count num">{pending}</span> : null}
+      </button>
+    );
+  }
+
+  let summary = "";
+  if (urgent && left !== undefined) {
+    const objectiveId = text(urgent.payload.objectiveId);
+    const objectiveTitle = objectiveId ? state.objectiveRecords.find((record) => record.id === objectiveId)?.title : undefined;
+    const base = objectiveTitle ? t("approval.sidebarUrgentWithTitle", { title: objectiveTitle }) : t("approval.capsuleUrgent");
+    summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
+  } else if (pending > 0) {
+    const first = waiting[0];
+    const base = first?.type === "commodore.intel" ? t("approval.intelTitle") : t("approval.descTitle");
+    summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
+  }
+
   return (
     <button
       type="button"
-      className={`approval-entry${pending === 0 ? " is-idle" : ""}${urgent ? " is-urgent" : ""}${arrive ? " is-arrive" : ""}`}
+      className={className}
       aria-expanded={open}
       aria-haspopup="dialog"
-      aria-label={pending === 0
-        ? t("approval.capsuleAriaEmpty")
-        : left !== undefined
-          ? t("approval.capsuleAriaUrgent", { count: String(pending), time: formatApprovalTime(left) })
-          : t("approval.capsuleAriaCount", { count: String(pending) })}
+      aria-label={ariaLabel}
+      title={ariaLabel}
       onClick={() => toggleApprovalList()}
     >
-      <BellGlyph />
-      {pending > 0 ? <span className="approval-count num">{pending}</span> : null}
-      {urgent && left !== undefined ? <><span className="approval-entry-sep" /><span className={`approval-entry-urgent${low ? " is-low" : ""}`}><LifeRing seconds={left} /><span>{t("approval.capsuleUrgent")}</span><span className="num">{formatApprovalTime(left)}</span></span></> : null}
+      <span className="approval-entry-main">
+        <span className="approval-entry-icon" aria-hidden="true"><ShieldCheckGlyph /></span>
+        <span className="approval-entry-label">{t("approval.title")}</span>
+        {pending > 0 ? <span className="approval-count num">{pending}</span> : null}
+      </span>
+      {urgent && left !== undefined ? (
+        <>
+          <span className="approval-entry-sub">
+            <span className="approval-entry-summary">{summary}</span>
+            <span className="approval-entry-timer"><LifeRing seconds={left} /><span className="num">{formatApprovalTime(left)}</span></span>
+          </span>
+          <span className="approval-entry-track" aria-hidden="true">
+            <span className="approval-entry-bar" style={{ width: `${(portion * 100).toFixed(1)}%` }} />
+          </span>
+        </>
+      ) : pending > 0 ? (
+        <span className="approval-entry-sub">
+          <span className="approval-entry-summary">{summary}</span>
+          <span className="approval-entry-status">{t("approval.sidebarNeedsReview")}</span>
+        </span>
+      ) : null}
     </button>
   );
 }
 
-/** 목록·알림·낭독. 앱이 살아있는 동안 한 번 붙는다. */
+/** 목록·도착 피크·알림·낭독. 앱이 살아있는 동안 한 번 붙는다. */
 export function ApprovalHost() {
   const t = useT();
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
@@ -60,8 +147,95 @@ export function ApprovalHost() {
     <>
       <div className="approval-live" aria-live="polite">{live || toastLive}</div>
       {open ? <ApprovalList /> : null}
+      <ApprovalPeekChip />
       {toasts.length > 0 ? <div className="approval-toasts" role="status">{toasts.map((toast) => <p key={toast.key}>{toastText(t, toast)}</p>)}</div> : null}
     </>
+  );
+}
+
+/**
+ * 데스크톱에서 새 긴급(컴퓨터 사용) 요청이 도착했을 때 시선 사각지대를 메우는 비침습 피크 칩.
+ * 초점을 빼앗지 않고 5.5초 뒤 자동으로 물러나며, 사이드바 진입점이 없는 모바일에서는 뜨지 않는다.
+ */
+function ApprovalPeekChip() {
+  const t = useT();
+  const state = useConsoleState();
+  const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
+  const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
+  const arrival = useSyncExternalStore(subscribeApprovals, approvalArrival, approvalArrival);
+  const seenArrival = useRef<number | null>(null);
+  const seenUrgentIds = useRef<ReadonlySet<string>>(new Set());
+  const timer = useRef(0);
+  const [peekId, setPeekId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const urgentIds = new Set(items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).map((item) => item.id));
+    if (seenArrival.current === null) {
+      seenArrival.current = arrival;
+      seenUrgentIds.current = urgentIds;
+      return;
+    }
+    if (arrival !== seenArrival.current) {
+      seenArrival.current = arrival;
+      const freshUrgent = items.find((item) => item.type === "computer.use" && item.expiresAt !== undefined && !seenUrgentIds.current.has(item.id));
+      if (freshUrgent && !open && !window.matchMedia(MOBILE_LAYOUT).matches && visibleApprovalEntry() !== null) {
+        setPeekId(freshUrgent.id);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setPeekId(null), PEEK_DURATION_MS);
+      }
+    }
+    seenUrgentIds.current = urgentIds;
+  }, [arrival, items, open]);
+
+  useEffect(() => {
+    if (open) {
+      window.clearTimeout(timer.current);
+      setPeekId(null);
+    }
+  }, [open]);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const peekItem = peekId ? items.find((item) => item.id === peekId && item.expiresAt !== undefined) ?? null : null;
+  const clock = useClock(peekItem !== null);
+  if (!peekItem || open) return null;
+
+  const left = approvalSecondsLeft(peekItem.expiresAt, clock) ?? 0;
+  const low = left <= LOW_SECONDS;
+  const objectiveId = text(peekItem.payload.objectiveId);
+  const objectiveTitle = objectiveId ? state.objectiveRecords.find((record) => record.id === objectiveId)?.title : undefined;
+
+  return (
+    <div className={`approval-peek${low ? " is-low" : ""}`} role="status" {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }}>
+      <span className="approval-peek-dot" aria-hidden="true" />
+      <span className="approval-peek-copy">
+        <strong>{t("approval.peekUrgent")}</strong>
+        {objectiveTitle ? <span className="approval-peek-title"> · {objectiveTitle}</span> : null}
+      </span>
+      <span className="approval-peek-time num">{formatApprovalTime(left)}</span>
+      <button
+        type="button"
+        className="approval-peek-open"
+        onClick={() => {
+          window.clearTimeout(timer.current);
+          setPeekId(null);
+          openApprovalList();
+        }}
+      >
+        {t("approval.peekOpen")}
+      </button>
+      <button
+        type="button"
+        className="approval-peek-close"
+        aria-label={t("approval.peekDismiss")}
+        onClick={() => {
+          window.clearTimeout(timer.current);
+          setPeekId(null);
+        }}
+      >
+        ✕
+      </button>
+    </div>
   );
 }
 
@@ -187,7 +361,9 @@ function text(value: unknown): string {
 }
 
 const ANCHOR_EDGE = 8;
+const SIDE_ANCHOR_GAP = 10;
 const NIB = 10;
+const NIB_MIN_INSET = 14;
 const MOBILE_LAYOUT = "(max-width: 420px)";
 
 /**
@@ -212,16 +388,16 @@ function visibleApprovalEntry(): HTMLElement | null {
 }
 
 function clearAnchor(panel: HTMLElement, nib: HTMLElement): void {
-  panel.classList.remove("is-anchored");
+  panel.classList.remove("is-anchored", "is-side");
   panel.style.top = "";
   panel.style.right = "";
   panel.style.left = "";
-  nib.style.right = "";
+  nib.style.top = "";
 }
 
 /**
- * 패널 오른쪽 끝을 벨 오른쪽 끝에 맞추고, 위는 벨 아래 8px.
- * 왼쪽이 8px보다 좁아지면 안쪽으로 민다. 꼬리는 밀린 뒤에도 벨 가운데를 가리킨다.
+ * 좌측 사이드바의 승인 진입점 오른쪽 바깥에 팝오버를 붙인다.
+ * 창이 좁아 오른쪽이 모자라면 뷰포트 안쪽으로 밀고, 겹칠 때는 꼬리를 숨긴다.
  * 사이드바 폭 전환과 창 크기 변화는 열린 동안 매 프레임 다시 읽는다.
  * 420px 이하(모바일 레이아웃)는 손대지 않는다.
  */
@@ -236,24 +412,30 @@ function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, 
       frame = requestAnimationFrame(place);
       const anchor = mobile.matches ? null : visibleApprovalEntry();
       if (!anchor) {
-        if (panel.classList.contains("is-anchored") || panel.style.top !== "" || panel.style.right !== "") clearAnchor(panel, nib);
+        if (panel.classList.contains("is-anchored") || panel.style.top !== "" || panel.style.left !== "") clearAnchor(panel, nib);
         return;
       }
       const box = anchor.getBoundingClientRect();
+      const sideBar = anchor.closest<HTMLElement>(".objective-records-side-bar");
+      const sideRight = sideBar ? sideBar.getBoundingClientRect().right : box.right;
       const width = panel.offsetWidth;
-      let right = window.innerWidth - box.right;
-      if (window.innerWidth - right - width < ANCHOR_EDGE) right = Math.max(ANCHOR_EDGE, window.innerWidth - width - ANCHOR_EDGE);
-      if (right < ANCHOR_EDGE) right = ANCHOR_EDGE;
-      const nibRight = window.innerWidth - (box.left + box.width / 2) - right - NIB / 2;
-      const nibLimit = Math.max(NIB, width - NIB - ANCHOR_EDGE);
-      const topText = `${box.bottom + ANCHOR_EDGE}px`;
-      const rightText = `${right}px`;
-      const nibText = `${Math.min(Math.max(NIB, nibRight), nibLimit)}px`;
+      const height = panel.offsetHeight;
+      const maxLeft = Math.max(ANCHOR_EDGE, window.innerWidth - width - ANCHOR_EDGE);
+      const left = Math.min(Math.max(ANCHOR_EDGE, sideRight + SIDE_ANCHOR_GAP), maxLeft);
+      const maxTop = Math.max(ANCHOR_EDGE, window.innerHeight - height - ANCHOR_EDGE);
+      const top = Math.min(Math.max(ANCHOR_EDGE, box.top - 4), maxTop);
+      const sideAttached = left >= box.right - 2;
+      const nibMax = Math.max(NIB_MIN_INSET, height - NIB_MIN_INSET - NIB);
+      const nibTop = Math.min(Math.max(NIB_MIN_INSET, box.top + box.height / 2 - top - NIB / 2), nibMax);
+      const topText = `${top}px`;
+      const leftText = `${left}px`;
+      const nibText = `${nibTop}px`;
       if (panel.style.top !== topText) panel.style.top = topText;
-      if (panel.style.right !== rightText) panel.style.right = rightText;
-      if (panel.style.left !== "auto") panel.style.left = "auto";
+      if (panel.style.left !== leftText) panel.style.left = leftText;
+      if (panel.style.right !== "auto") panel.style.right = "auto";
       if (!panel.classList.contains("is-anchored")) panel.classList.add("is-anchored");
-      if (nib.style.right !== nibText) nib.style.right = nibText;
+      panel.classList.toggle("is-side", sideAttached);
+      if (nib.style.top !== nibText) nib.style.top = nibText;
     };
     place();
     return () => {
@@ -304,6 +486,11 @@ function useClock(active: boolean): number {
   return now;
 }
 
-function BellGlyph() {
-  return <svg className="approval-bell" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z" /><path d="M6.5 14h3" /></svg>;
+function ShieldCheckGlyph() {
+  return (
+    <svg className="approval-shield" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 1.8 13 3.9v3.8c0 3.2-2.1 5.6-5 6.6-2.9-1-5-3.4-5-6.6V3.9L8 1.8Z" />
+      <path d="m5.8 8.2 1.6 1.6 3-3.2" />
+    </svg>
+  );
 }

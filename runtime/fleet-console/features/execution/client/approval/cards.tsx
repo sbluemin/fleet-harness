@@ -8,8 +8,8 @@ import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/i
 import { wordDiff } from "./diff.js";
 import { answerApproval } from "./store.js";
 
-const HOLD_SECONDS = 240;
-const LOW_SECONDS = 30;
+export const HOLD_SECONDS = 240;
+export const LOW_SECONDS = 30;
 
 export function ignoreApprovalRepeat(event: KeyboardEvent<HTMLElement>): void {
   if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
