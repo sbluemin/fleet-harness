@@ -609,7 +609,7 @@
   box-shadow: var(--focus-face);
 }
 
-/* ── 본문 래퍼 (캔버스 + 넓은 창 우측 피크 드로어) ── */
+/* ── 본문 래퍼 ── */
 .command-board-body {
   flex: 1;
   min-height: 0;
@@ -1333,18 +1333,7 @@
   outline: none;
 }
 
-/* ── 카드 상세 · 지시 인스펙터 (넓은 창: 우측 드로어 / 좁은 창: 중앙 모달) ── */
-.command-board-drawer {
-  width: 380px;
-  flex: none;
-  border-left: 1px solid var(--hairline-column);
-  background: var(--popover-face);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
+/* ── 카드 상세 · 지시 팝업 ── */
 .command-board-inspector-modal {
   width: min(540px, 100%);
   max-height: min(86vh, 720px);
@@ -1508,12 +1497,6 @@
 .command-board-inspector-mission-dot svg {
   width: 9px;
   height: 9px;
-}
-
-.command-board-inspector-moves {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 .command-board-inspector-composer-sec {
@@ -1863,7 +1846,7 @@
   gap: var(--space-2);
 }
 
-/* ── 모달 (새 목표 지시 · 완료 일괄 정리 · 좁은 창 인스펙터) ── */
+/* ── 모달 (새 목표 지시 · 완료 일괄 정리 · 카드 상세 팝업) ── */
 .command-board-scrim {
   position: absolute;
   inset: 0;
