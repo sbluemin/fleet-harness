@@ -35,6 +35,7 @@ import { createPluginTerminalUpgradeHandler } from "../features/execution/host/t
 const fleetAdmiralMock = vi.hoisted(() => ({
   agentRuntimeQueue: [] as unknown[],
   startupGate: null as null | (() => Promise<void>),
+  antigravityOverride: undefined as unknown,
   cleanupHooks: new Map<string, () => void | Promise<void>>(),
   resolveProfile: null as null | ((...args: readonly unknown[]) => unknown),
 }));
@@ -55,6 +56,9 @@ vi.mock("../core/host/bootstrap/execution.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/host/bootstrap/execution.js")>();
   return { ...actual, startConsoleExecution: async (...args: Parameters<typeof actual.startConsoleExecution>) => {
     await fleetAdmiralMock.startupGate?.();
+    if (fleetAdmiralMock.antigravityOverride) {
+      args[4] = fleetAdmiralMock.antigravityOverride as typeof args[4];
+    }
     return actual.startConsoleExecution(...args);
   } };
 });
@@ -122,6 +126,7 @@ const CONSOLE_PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta
 
 afterEach(async () => {
   fleetAdmiralMock.startupGate = null;
+  fleetAdmiralMock.antigravityOverride = undefined;
   fleetAdmiralMock.cleanupHooks.clear();
   for (const server of servers.splice(0)) await server.stop();
   fleetAdmiralMock.agentRuntimeQueue.length = 0;
@@ -135,6 +140,64 @@ afterEach(async () => {
 });
 
 describe("console terminal observability", () => {
+
+  it("keeps a verified ACP model in the ordinary role roster and explicit routing pool after Console restart", async () => {
+    const id = "antigravity--opus[1m]";
+    const models = [{ model: { runtime: "antigravity", id: "opus[1m]" }, label: "Synthetic Opus" }] as const;
+    let available = false;
+    const discoverModels = vi.fn(async () => { available = true; });
+    const restoreModels = vi.fn(async () => { available = true; });
+    const clearModels = vi.fn(() => { available = false; });
+    const open = vi.fn(() => { throw new Error("provider open not expected from settings or routing"); });
+    fleetAdmiralMock.antigravityOverride = {
+      runtime: { id: "antigravity", capabilities: {}, open },
+      readModels: () => available ? models : [], discoverModels, restoreModels, clearModels,
+    };
+    const fixture = await startFixture({ compactPaths: true });
+    let endpoint = fixture.endpoint;
+    const get = (route: string) => fetch(new URL(`api/v1/${route}`, endpoint));
+    const send = (route: string, method: "POST" | "PUT", body: unknown) => fetch(new URL(`api/v1/${route}`, endpoint), {
+      method, headers: { "content-type": "application/json", origin: new URL(endpoint).origin }, body: JSON.stringify(body),
+    });
+    const rosterIds = async (query: string) => (await (await get(`models/roster?${query}`)).json()).roster.flatMap((group: { rows: { id: string }[] }) => group.rows.map(row => row.id));
+    const settings = () => get("agent/settings");
+    const routeBody = { objectiveId: "ad2dd9fc-b526-4ca0-a278-92a09d4b87c8", judge: { model: "sonnet[1m]" }, items: [{ key: "test", prompt: "synthetic task" }] };
+    const route = (targetRole?: "commander" | "member") => send("ai-gateway/routing-assign", "POST", { ...routeBody, ...(targetRole ? { targetRole } : {}) });
+    expect((await get("agent/runtime-models")).status).toBe(404);
+    expect(await rosterIds("target=launch&role=commander")).not.toContain(id);
+    expect(await (await settings()).json()).toMatchObject({ antigravityAcp: { enabled: false, status: "off" } });
+    expect(restoreModels).not.toHaveBeenCalled();
+    expect(discoverModels).not.toHaveBeenCalled();
+    expect(await (await send("agent/settings", "PUT", { antigravityAcpEnabled: true })).json()).toMatchObject({ antigravityAcp: { enabled: true, status: "ready" } });
+    expect(await rosterIds("target=launch&role=commander")).toContain(id);
+    expect(await rosterIds("target=launch&role=member")).toContain(id);
+    expect(await rosterIds("target=agent")).not.toContain(id);
+    expect(await rosterIds("target=launch")).not.toContain(id);
+    expect((await send("agent/settings", "PUT", { aiGateway: { models: [] } })).status).toBe(200);
+    expect((await route("commander")).status).toBe(409);
+    expect((await send("agent/settings", "PUT", { aiGateway: { models: [{ id }] } })).status).toBe(200);
+    expect((await route()).status).toBe(409);
+    expect(await (await route("member")).json()).toMatchObject({ decisions: [{ key: "test", model: id, via: "route" }] });
+    const result = await (await route("commander")).json();
+    expect(result.decisions[0]).not.toHaveProperty("runtime");
+    expect(result.decisions[0]).not.toHaveProperty("id");
+    await fixture.server.stop();
+    available = false;
+    const restarted = createConsoleServer({ port: 0, version: "test", dataDir: fixture.fleetDataDir });
+    servers.push(restarted);
+    endpoint = await restarted.start({ dir: fixture.dir, lockFile: fixture.lockFile });
+    expect(await rosterIds("target=launch&role=commander")).toContain(id);
+    expect(await (await settings()).json()).toMatchObject({ aiGateway: { models: [{ id }] }, antigravityAcp: { enabled: true, status: "ready" } });
+    expect(await (await route("commander")).json()).toMatchObject({ decisions: [{ key: "test", model: id }] });
+    expect((await send("agent/settings", "PUT", { antigravityAcpEnabled: false })).status).toBe(200);
+    expect(await rosterIds("target=launch&role=member")).not.toContain(id);
+    expect((await route("member")).status).toBe(409);
+    expect(restoreModels).toHaveBeenCalledOnce();
+    expect(discoverModels).toHaveBeenCalledOnce();
+    expect(clearModels).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+  });
+
 
   it("reports the Objective browser as unavailable without an attached Desktop", async () => {
     const fixture = await startFixture({ release: { channel: "local", version: "test", packageRoot: CONSOLE_PACKAGE_ROOT } });

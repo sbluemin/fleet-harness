@@ -1,3 +1,4 @@
+import { isAntigravityModelId, toAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import { readObjectiveLaunchSource } from "../../shared/records/launch-source.js";
 const EXECUTION_FIELDS = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage"];
 function executionFields(value: object): Record<string, unknown> {
@@ -114,9 +115,11 @@ function sanitizeChildPayload(input: Record<string, unknown>, sensitiveFields: R
   const payload = sanitizeRecord(input, new Set([...sensitiveFields, "providerTitle"]));
   if (isRecord(payload.session)) {
     const session = payload.session;
+    const model = typeof session.model !== "string" ? undefined
+      : session.runtime === "antigravity" ? toAntigravityModelId(session.model) : session.model;
     payload.session = {
       ...(session.harness === "claude-code" ? { harness: "claude-code" } : {}),
-      ...(typeof session.model === "string" ? { model: session.model } : {}),
+      ...(model !== undefined ? { model } : {}),
       ...(typeof session.effort === "string" ? { effort: session.effort } : {}),
       ...(options.includeSessionNames && typeof session.sessionName === "string" ? { sessionName: session.sessionName } : {}),
     };
@@ -126,9 +129,15 @@ function sanitizeChildPayload(input: Record<string, unknown>, sensitiveFields: R
   return payload;
 }
 
+/** The generic record API cannot set provider coordinates or manufacture a saved ACP session. */
+function hasPrivateAntigravitySelection(value: unknown): boolean {
+  return isRecord(value) && (value.runtime === "antigravity" || value.runtimeSession !== undefined
+    || (typeof value.model === "string" && isAntigravityModelId(value.model.trim())));
+}
+
 function isResumableSession(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  return value.harness === "claude-code" && typeof value.id === "string" && value.id.length > 0;
+  return value.runtime !== "antigravity" && value.harness === "claude-code" && typeof value.id === "string" && value.id.length > 0;
 }
 
 function sanitizeRecord(value: Record<string, unknown>, sensitiveFields: ReadonlySet<string>): Record<string, unknown> {
@@ -483,6 +492,7 @@ type ObjectiveRenameEvent = {
 
 type CreateObjectiveBody = Partial<ObjectiveRecordCreateInput>;
 type PatchObjectiveBody = {
+  readonly session?: unknown;
   readonly title?: unknown;
   readonly groupId?: unknown;
 };
@@ -591,6 +601,10 @@ async function handleCollection(req: http.IncomingMessage, res: http.ServerRespo
     deps.writeJson(res, 400, { error: "invalid_objectiveRecord" });
     return;
   }
+  if (hasPrivateAntigravitySelection(body.session)) {
+    deps.writeJson(res, 400, { error: "invalid_objectiveRecord" });
+    return;
+  }
   if (typeof body.id === "string" && deps.isPendingDeletion?.(body.id)) {
     deps.writeJson(res, 409, { error: "pending_deletion" });
     return;
@@ -635,7 +649,7 @@ async function handleItem(req: http.IncomingMessage, res: http.ServerResponse, i
     return;
   }
   const body = await deps.readJsonBody<PatchObjectiveBody>(req);
-  if (!body) {
+  if (!body || hasPrivateAntigravitySelection(body.session)) {
     deps.writeJson(res, 400, { error: "invalid_objectiveRecord_patch" });
     return;
   }

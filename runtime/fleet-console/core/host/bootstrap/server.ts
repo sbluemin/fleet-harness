@@ -1348,6 +1348,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 떠 있는 채팅의 모델·강도 — 채팅 화면의 메뉴와 같은 길. 적용되면 실행 호스트가 세션 좌표(payload)를 고친다.
     setCoordinates: (objectiveId, input) => consoleControl.coordinates({ kind: "plugin", pluginId }, objectiveId, input),
     coordinates: (objectiveId) => consoleControl.readCoordinates(objectiveId),
+    checkObjectiveAntigravityModel: (model, effort) => consoleControl.checkObjectiveAntigravityModel(model, effort),
     prepareChat: (objectiveId) => consoleControl.prepareChat({ kind: "plugin", pluginId }, objectiveId),
     setUnstartedPreset: (objectiveId, input) => consoleControl.unstartedPreset({ kind: "plugin", pluginId }, objectiveId, input),
     advertisedTools: (objectiveId) => consoleControl.advertisedTools({ kind: "plugin", pluginId }, objectiveId),
@@ -3100,6 +3101,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       });
       commodore = createCommodoreFeature({
         approvals,
+        checkObjectiveAntigravityModel: (model, effort) => consoleControl.checkObjectiveAntigravityModel(model, effort),
         resolvePluginReviewSession: (req) => {
           // 이 POST 라우트까지 온 원격 세션은 입장에서 full로 판정됐다. 본문을 읽는 사이 끝난 세션과 세션 없는 루프백은 제외한다.
           const handle = remoteRequestSessions.get(req);

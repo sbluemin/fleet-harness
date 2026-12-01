@@ -7,7 +7,7 @@ import { sanitizeLaunchPrompt } from "@fleet-console/agent-runtime/fleet";
 import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
 import type { ConsoleCaller, ConsoleActionInput, ConsoleActionResult, ConsoleActivity, ConsoleAutomation, ConsoleAutomationInput, ConsoleControlState, ConsoleCoordinates, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnEnd } from "../shared/control.js";
 import { z } from "zod";
-import { roleRuntimeSchema, runtimeModelIdSchema, type RuntimeId } from "../shared/role-model.js";
+import { fromAntigravityModelId, isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 
 const callerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("objectiveRecord"), objectiveId: z.string().min(1).max(128) }).strict(),
@@ -22,7 +22,6 @@ const actionObjectSchema = z.object({
   theaterId: z.string().min(1).max(128).optional(), objectiveId: z.string().min(1).max(128).optional(),
   // send 는 첨부가 있으면 빈 문면도 받는다(자식은 첨부 지시 줄만 받는다). 그 밖의 빈 문면은 아래 `empty_prompt`가 거절한다.
   text: z.string().max(32_000).optional(), model: z.string().max(200).optional(), effort: z.string().max(32).optional(),
-  runtime: roleRuntimeSchema.optional(),
   modelSpeed: z.object({ model: z.string().min(1).max(200), speed: z.enum(["standard", "fast", "ultrafast"]) }).strict().optional(),
   liveOnly: z.boolean().optional(),
   humanInput: z.object({ id: z.uuid(), targetObjectiveId: z.string().min(1).max(128).optional(), copy: z.boolean().optional(), act: z.enum(["start", "plan", "steer"]).optional(), author: z.literal("commodore").optional() }).strict().optional(),
@@ -40,8 +39,9 @@ const actionObjectSchema = z.object({
 export const actionSchema = actionObjectSchema.superRefine((value, ctx) => {
   // launch 는 첫 프롬프트 없이도 선다 — 시스템 지침만 싣고 다른 세션의 메시지를 기다리는 담당 세션이 그렇다.
   if (value.kind === "launch" ? !value.theaterId || value.objectiveId : !value.objectiveId || value.theaterId || (value.kind === "send" && value.text === undefined)) ctx.addIssue({ code: "custom", message: "invalid_action_target" });
-  if (value.kind !== "launch" && (value.commodoreId || value.runtime || value.model || value.effort || value.modelSpeed || value.groupId || value.title || value.sessionName || value.disableAutoMemory !== undefined || value.disableUserQuestions || value.dormant !== undefined || value.parentObjectiveId !== undefined || value.childSessionId !== undefined || value.newObjectiveId !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
-  if (value.runtime === "antigravity" && (!runtimeModelIdSchema.safeParse(value.model).success || value.modelSpeed !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
+  if (value.kind !== "launch" && (value.commodoreId || value.model || value.effort || value.modelSpeed || value.groupId || value.title || value.sessionName || value.disableAutoMemory !== undefined || value.disableUserQuestions || value.dormant !== undefined || value.parentObjectiveId !== undefined || value.childSessionId !== undefined || value.newObjectiveId !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
+  if (value.model && isAntigravityModelId(value.model.trim())
+    && (fromAntigravityModelId(value.model) === undefined || value.modelSpeed !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
   if (value.kind !== "send" && (value.liveOnly !== undefined || value.humanInput !== undefined || value.attachmentIds !== undefined || value.rosterSpeaker !== undefined)) ctx.addIssue({ code: "custom", message: "invalid_send_option" });
   if ((value.parentObjectiveId === undefined) !== (value.childSessionId === undefined)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
   if (value.childSessionId && (value.newObjectiveId || value.title || value.groupId)) ctx.addIssue({ code: "custom", message: "invalid_launch_option" });
@@ -79,11 +79,12 @@ export interface ConsoleExecutionAdapter {
   observe(objectiveId: string): ConsoleObjectiveObservation | null;
   execute(input: ConsoleActionInput, assertCurrent: () => void, settled: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void, caller: ConsoleCaller): Promise<{ readonly objectiveId: string; readonly delivery: "queued" | "confirmed" | "requested" }>;
   /** 떠 있는 채팅의 모델·강도 변경 — 채팅 화면의 라우트와 같은 검증·같은 세션 메서드를 지난다. 소유는 여기서 이미 따졌다. */
-  coordinates?(objectiveId: string, input: { readonly model: string; readonly runtime?: RuntimeId; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
+  coordinates?(objectiveId: string, input: { readonly model: string; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
   readCoordinates?(objectiveId: string): ConsoleCoordinates | null;
+  checkObjectiveAntigravityModel?(model: string, effort?: string): boolean;
   /** 명시적으로 채팅의 SDK 주소를 준비한다. 관측은 이 포트를 호출하지 않는다. */
   prepareChat?(objectiveId: string): Promise<void>;
-  unstartedPreset?(objectiveId: string, input: { readonly model: string; readonly runtime?: RuntimeId; readonly effort: string | null }, owned: boolean): Promise<ConsoleCoordinatesResult>;
+  unstartedPreset?(objectiveId: string, input: { readonly model: string; readonly effort: string | null }, owned: boolean): Promise<ConsoleCoordinatesResult>;
   /** 떠 있는 채팅 세션이 init 에서 광고한 도구 이름. 모르면 null. */
   advertisedTools?(objectiveId: string): readonly string[] | null;
   /** 전사 한 쪽. 소유는 여기서 이미 따졌다. */
@@ -415,7 +416,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
    * 떠 있는 채팅의 모델·강도를 바꾼다. 돈이 드는 살아 있는 프로세스를 바꾸므로 그 플러그인이 띄운 Objective(또는 그 자식)만 받는다 —
    * 자식 지우기와 같은 소유 규칙(`launchedBy`)이다. 검증과 적용은 실행 어댑터가 채팅 화면의 라우트와 같은 길로 한다.
    */
-  async function coordinates(caller: ConsoleCaller, objectiveId: string, input: { readonly model: string; readonly runtime?: RuntimeId; readonly effort: string | null }): Promise<ConsoleCoordinatesResult> {
+  async function coordinates(caller: ConsoleCaller, objectiveId: string, input: { readonly model: string; readonly effort: string | null }): Promise<ConsoleCoordinatesResult> {
     const op = node(objectiveId);
     if (!op) return { ok: false, error: "unknown_objectiveRecord" };
     if (!launchedByPlugin(caller, op)) return { ok: false, error: "forbidden" };
@@ -469,7 +470,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
       }
     },
     coordinates, transcript,
-    async unstartedPreset(caller: ConsoleCaller, objectiveId: string, input: { readonly model: string; readonly runtime?: RuntimeId; readonly effort: string | null }): Promise<ConsoleCoordinatesResult> {
+    async unstartedPreset(caller: ConsoleCaller, objectiveId: string, input: { readonly model: string; readonly effort: string | null }): Promise<ConsoleCoordinatesResult> {
       const op = node(objectiveId);
       if (!op) return { ok: false, error: "unknown_objectiveRecord" };
       if (caller.kind !== "plugin") return { ok: false, error: "forbidden" };
@@ -484,6 +485,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
       await adapter.prepareChat(objectiveId);
     },
     readCoordinates(objectiveId: string): ConsoleCoordinates | null { return adapter?.readCoordinates?.(objectiveId) ?? null; },
+    checkObjectiveAntigravityModel(model: string, effort?: string): boolean { return adapter?.checkObjectiveAntigravityModel?.(model, effort) === true; },
     /** 광고한 도구 목록 — 그 플러그인이 띄운 Objective(또는 그 자식)만. 남의 세션이거나 모르면 null. */
     advertisedTools(caller: ConsoleCaller, objectiveId: string): readonly string[] | null {
       const op = node(objectiveId);

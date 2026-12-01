@@ -6,11 +6,13 @@ import type { RouteHandler } from "@fleet-console/infra/http/routing";
 interface ExecutionSettingsContext {
   readonly host: {
     readonly http: Pick<HttpPort, "readJsonBody" | "writeJson">;
-    readonly security: Pick<HttpSecurityPort, "isTerminalAuthorized">;
+    readonly security: Pick<HttpSecurityPort, "isTerminalAuthorized" | "validateHost" | "expectedOrigin" | "isWriteAdmitted">;
+    readonly requestLifetime?: (req: http.IncomingMessage) => { touch(): boolean; isLive(): boolean } | undefined;
   };
   registerRouter(path: string, handler: RouteHandler, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]): void;
 }
 import type http from "node:http";
+import type { AntigravityModels } from "../../ai-gateway/host/antigravity-models.js";
 import type { CommodoreSystemPromptService } from "./agent-options.js";
 
 import {
@@ -41,10 +43,12 @@ interface TerminalSettingsRouteDeps {
   readonly onAiGatewayChanged?: () => void;
   /** 공급자 로그인 상태. 없으면 화면은 미상(로그인 필요로 보지 않음)으로 그린다. */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
+  readonly antigravityModels?: AntigravityModels;
 }
 
 interface TerminalSettingsBody {
   readonly aiGateway?: unknown;
+  readonly antigravityAcpEnabled?: unknown;
   readonly wireLogEnabled?: unknown;
   readonly compactCeiling?: unknown;
   readonly xaiEndpoint?: unknown;
@@ -52,17 +56,20 @@ interface TerminalSettingsBody {
 
 type TerminalSettingsUpdate =
   | { readonly aiGateway: AiGatewayUpdateValue | undefined }
+  | { readonly antigravityAcpEnabled: boolean }
   | { readonly wireLogEnabled: boolean }
   | { readonly compactCeiling: CompactCeiling | undefined }
   | { readonly xaiEndpoint: XaiEndpointPreference };
 
 export interface TerminalSettingsState {
   readonly aiGateway: AiGatewayUpdateValue | null;
-  readonly aiGatewayCatalog: AiGatewayCatalog;
+  readonly aiGatewayCatalog: Omit<AiGatewayCatalog, "providers"> & {
+    readonly providers: readonly (AiGatewayCatalog["providers"][number] | ReturnType<AntigravityModels["provider"]>)[];
+  };
   readonly wireLogEnabled: boolean;
   readonly compactCeiling: CompactCeiling | null;
   readonly xaiEndpoint: XaiEndpointPreference;
-  /** 퇴역한 공급자 키. 서버가 더 이상 내보내지 않으며, 읽힘은 꺼짐과 같다. */
+  readonly antigravityAcp?: ReturnType<AntigravityModels["state"]>;
   /** 공급자별 로그인 상태. null은 아직 모름(숨기지 않음). */
   readonly aiGatewayLogin: Readonly<Record<string, string | null>>;
 }
@@ -70,6 +77,9 @@ export interface TerminalSettingsState {
 const CLAUDE_CATALOG_WAIT_MS = 5_000;
 
 export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, deps: TerminalSettingsRouteDeps): void {
+  const settingsState = (stored: AiGatewayStoredSettings) => toTerminalSettingsState(
+    stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses, deps.antigravityModels,
+  );
   ctx.registerRouter("agent/settings", async ({ req, res }) => {
     if (req.method === "GET") {
       // 첫 조회만 CLI를 띄운다. 느리면 기다리지 않고 지금 아는 표로 그린다.
@@ -84,11 +94,7 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
       // 세션 없는 요청은 상류가 이미 걷어냈다. 다만 상류가 보장하는 것은 loopback이 아니다 —
       // 원격 리스너에서 온 GET도 여기 닿고, 원격 세션은 이 콘솔의 설정 화면을 그리는 주체이므로
       // 그래야 한다. 플러그인 컨텍스트에는 콘솔 포트가 없어 여기서 Host를 다시 볼 수도 없다.
-      ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-        deps.aiGatewayStore.read(),
-        deps.wireLogRuntime.enabled(),
-        deps.readProviderStatuses,
-      ));
+      ctx.host.http.writeJson(res, 200, settingsState(deps.aiGatewayStore.read()));
       return true;
     }
     if (req.method === "PUT") {
@@ -101,18 +107,43 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
         return true;
       }
       const body = await ctx.host.http.readJsonBody<TerminalSettingsBody>(req);
-      const update = parseTerminalSettingsBody(body);
+      const antigravity = deps.antigravityModels;
+      const update = parseTerminalSettingsBody(body, antigravity ? {
+        confirmed: new Map(antigravity.provider().models.map(row => [row.id, row.effort?.levels ?? []])),
+        stored: deps.aiGatewayStore.read().models ?? [],
+      } : undefined);
       if (!update) {
         ctx.host.http.writeJson(res, 400, { error: "invalid_terminal_settings" });
+        return true;
+      }
+      if ("antigravityAcpEnabled" in update) {
+        const { security, http } = ctx.host;
+        const origin = security.expectedOrigin(req);
+        const lifetime = ctx.host.requestLifetime?.(req);
+        if (res.destroyed) return true;
+        if (!security.validateHost(req) || !security.isWriteAdmitted(req) || !origin
+          || req.headers.origin !== origin || !lifetime?.touch()) {
+          http.writeJson(res, 401, { error: "unauthorized" });
+          return true;
+        }
+        if (!antigravity) {
+          http.writeJson(res, 409, { error: "chat_runtime_unavailable" });
+          return true;
+        }
+        const opening = new AbortController();
+        const disconnected = () => opening.abort();
+        res.once("close", disconnected);
+        try {
+          await antigravity.setEnabled(update.antigravityAcpEnabled, opening.signal);
+          if (!res.destroyed && lifetime.isLive()) http.writeJson(res, 200, settingsState(deps.aiGatewayStore.read()));
+        } finally { res.off("close", disconnected); }
         return true;
       }
       if ("aiGateway" in update) {
         // AI Gateway 선별은 Fleet 전역 옵션이 아니라 core-ai-gateway가 소유하는 자기 축이다.
         const stored = deps.aiGatewayStore.write(update.aiGateway);
         deps.onAiGatewayChanged?.();
-        ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
-        ));
+        ctx.host.http.writeJson(res, 200, settingsState(stored));
         return true;
       }
       if ("wireLogEnabled" in update) {
@@ -132,23 +163,17 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
           ctx.host.http.writeJson(res, 500, { error: "wire_log_runtime_apply_failed" });
           return true;
         }
-        ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
-        ));
+        ctx.host.http.writeJson(res, 200, settingsState(stored));
         return true;
       }
       if ("compactCeiling" in update) {
         const stored = deps.aiGatewayStore.writeCompactCeiling(update.compactCeiling);
-        ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
-        ));
+        ctx.host.http.writeJson(res, 200, settingsState(stored));
         return true;
       }
       if ("xaiEndpoint" in update) {
         const stored = deps.aiGatewayStore.writeXaiEndpoint(update.xaiEndpoint);
-        ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
-        ));
+        ctx.host.http.writeJson(res, 200, settingsState(stored));
         return true;
       }
       // 모든 필드가 위에서 처리된다 — 파서에 필드를 더하고 분기를 빠뜨리면 이 줄이 컴파일에서 막는다.
@@ -249,7 +274,9 @@ function toTerminalSettingsState(
   aiGateway: AiGatewayStoredSettings,
   wireLogEnabled: boolean,
   readProviderStatuses?: () => ProviderStatusMap | undefined,
+  antigravity?: AntigravityModels,
 ): TerminalSettingsState {
+  const catalog = buildAiGatewayCatalog();
   const configured = (aiGateway.models?.length ?? 0) > 0
     || (aiGateway.providerPriority?.length ?? 0) > 0;
   return {
@@ -259,7 +286,8 @@ function toTerminalSettingsState(
         ...(aiGateway.providerPriority?.length ? { providerPriority: aiGateway.providerPriority } : {}),
       }
       : null,
-    aiGatewayCatalog: buildAiGatewayCatalog(),
+    aiGatewayCatalog: antigravity ? { ...catalog, providers: [...catalog.providers, antigravity.provider()] } : catalog,
+    ...(antigravity ? { antigravityAcp: antigravity.state() } : {}),
     wireLogEnabled,
     compactCeiling: aiGateway.compactCeiling ?? null,
     xaiEndpoint: aiGateway.xaiEndpoint ?? DEFAULT_XAI_ENDPOINT_PREFERENCE,
@@ -277,15 +305,18 @@ function aiGatewayLogin(read: (() => ProviderStatusMap | undefined) | undefined)
   return Object.fromEntries(AI_GATEWAY_LOGIN_PROVIDERS.map((id) => [id, statuses?.[id] ?? null]));
 }
 
-function parseTerminalSettingsBody(value: unknown): TerminalSettingsUpdate | null {
+function parseTerminalSettingsBody(value: unknown, acp?: Parameters<typeof parseAiGatewayUpdate>[1]): TerminalSettingsUpdate | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   // 계약: 알려진 설정 키 중 정확히 하나만 허용한다(추가 키와 복수 키는 거부).
   const keys = Object.keys(value);
   if (keys.length !== 1) return null;
   const body = value as TerminalSettingsBody;
   if (keys[0] === "aiGateway") {
-    const parsed = parseAiGatewayUpdate(body.aiGateway);
+    const parsed = parseAiGatewayUpdate(body.aiGateway, acp);
     return parsed.ok ? { aiGateway: parsed.value } : null;
+  }
+  if (keys[0] === "antigravityAcpEnabled") {
+    return typeof body.antigravityAcpEnabled === "boolean" ? { antigravityAcpEnabled: body.antigravityAcpEnabled } : null;
   }
   if (keys[0] === "wireLogEnabled") {
     return typeof body.wireLogEnabled === "boolean"

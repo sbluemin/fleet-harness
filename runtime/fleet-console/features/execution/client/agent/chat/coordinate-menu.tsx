@@ -1,3 +1,6 @@
+import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
+import { useModelRoster } from "../../../../ai-gateway/client/use-model-roster.js";
+import type { ClientModelsCapability } from "../../../../ai-gateway/shared/model-ports.js";
 import { isRosterFallbackGroup, RosterFallbackNotice } from "../../../../ai-gateway/client/roster-fallback.js";
 import * as React from "react";
 import { createPortal } from "react-dom";
@@ -53,6 +56,7 @@ const Chevron = ({ back }: { readonly back?: boolean }) => (
 export function SessionCoordinateMenu({
   objectiveId,
   payload,
+  models,
   pending,
   occupied,
   working,
@@ -63,6 +67,7 @@ export function SessionCoordinateMenu({
 }: {
   readonly objectiveId: string;
   readonly payload: Record<string, unknown> | undefined;
+  readonly models?: ClientModelsCapability | undefined;
   /** 턴이 닫히면 적용될 예약. 서버가 권위다. */
   readonly pending: AgentChatCoordinatePair | null;
   /** 지금 문맥 점유. 창이 작은 모델을 고를 수 있는지 가르는 근거이며, 모르면 `null`이다. */
@@ -91,6 +96,8 @@ export function SessionCoordinateMenu({
 
   const coordinates = readAgentChatSessionCoordinates(payload);
   const current = readCurrentPair(payload);
+  const nativeAcp = current !== null && isAntigravityModelId(current.model);
+  const nativeRoster = useModelRoster(open && nativeAcp ? models : undefined, "launch", "commander");
   // 체크와 트랙은 "다음 턴에 도는 것"을 가리킨다. 예약이 없으면 지금 도는 것이다.
   const target: AgentChatCoordinatePair | null = pending ?? current;
 
@@ -117,25 +124,24 @@ export function SessionCoordinateMenu({
     if (!open) return;
     setFailed(false);
     const abort = new AbortController();
-    void fetchObjectiveCatalog(abort.signal)
+    const variants = nativeAcp
+      ? Promise.resolve(nativeRoster?.filter(group => launchProviderFromGroupId(group.id) === "antigravity") ?? [])
+      : fetchObjectiveCatalog(abort.signal).then(catalog => catalog.flatMap(plugin => plugin.kinds.flatMap(kind => kind.variants ?? [])));
+    void variants
       .then((catalog) => {
         if (abort.signal.aborted) return;
         const next: LaunchGroup[] = [];
         const seen = new Set<string>();
-        for (const plugin of catalog) {
-          for (const kind of plugin.kinds) {
-            for (const group of kind.variants ?? []) {
-              const rows = group.rows.filter((row) => {
-                const model = row.launch.model;
-                if (!model || seen.has(model)) return false;
-                seen.add(model);
-                return true;
-              });
-              if (rows.length === 0) continue;
-              const provider = launchProviderFromGroupId(group.id) ?? launchProviderFromModelId(rows[0]!.launch.model);
-              next.push({ id: group.id, provider, caption: provider ? launchProviderCaption(provider) : group.label, rows });
-            }
-          }
+        for (const group of catalog) {
+          const rows = group.rows.filter((row) => {
+            const model = row.launch.model;
+            if (!model || seen.has(model)) return false;
+            seen.add(model);
+            return true;
+          });
+          if (rows.length === 0) continue;
+          const provider = launchProviderFromGroupId(group.id) ?? launchProviderFromModelId(rows[0]!.launch.model);
+          next.push({ id: group.id, provider, caption: provider ? launchProviderCaption(provider) : group.label, rows });
         }
         setGroups(next);
       })
@@ -143,7 +149,7 @@ export function SessionCoordinateMenu({
         if (!abort.signal.aborted) setGroups([]);
       });
     return () => abort.abort();
-  }, [open, catalogEpoch]);
+  }, [open, catalogEpoch, nativeAcp, nativeRoster]);
 
   // 메뉴는 body 포털의 고정 위치다 — 패널은 확대 표면의 transform 조상 안에 있어 그 안의 fixed는 갇히고 잘린다.
   // 좌표는 패널 바닥에 앉으므로 아래 자리가 모자라면 위로 연다.

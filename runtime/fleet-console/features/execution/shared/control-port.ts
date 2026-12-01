@@ -1,4 +1,3 @@
-import type { RuntimeId } from "./role-model.js";
 import type { ConsoleActionInput, ConsoleActionResult, ConsoleCoordinates, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnEnd } from "./control.js";
 /**
  * 플러그인 제어 경로로 Objective 을 시작하거나 그 입력창에 메시지를 넣는 능력. 호출자는 이 플러그인
@@ -17,7 +16,7 @@ export interface ConsoleControlHost {
   /** Read-only admission check for Objective roles. This never starts discovery or a child. */
   checkObjectiveAntigravityModel?(model: string, effort?: string): boolean;
   /** capture 전인 유휴 채팅의 프리셋. 자식이 없으면 저장 좌표만 바꾸고, 자식이 있으면 기존 소유 검사를 적용한다. */
-  setUnstartedPreset?(objectiveId: string, input: { readonly model: string; readonly runtime?: RuntimeId; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
+  setUnstartedPreset?(objectiveId: string, input: { readonly model: string; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
   /**
    * @deprecated Console이 띄우는 Claude 세션은 사람에게 묻는 도구(`AskUserQuestion`)를 늘 빼므로 정할 정책이 없다.
    * 호스트는 이 메서드를 제공하지 않는다 — 옛 플러그인의 `?.()` 호출은 아무 일도 하지 않는다.
@@ -28,7 +27,7 @@ export interface ConsoleControlHost {
    * 경계로 미루고(`scheduled`), 지금 실행값을 다시 고르면 예약을 거둔다. 이 플러그인이 띄운 Objective(또는 그 자식)만 받는다 —
    * 아니면 `forbidden`. `effort` 는 런치 어휘이며 null 은 모델 기본이다. 자식이 없으면 저장 좌표만 바꾸고 다음 기동에 적용한다. 터미널은 `chat_not_active` 다.
    */
-  setCoordinates?(objectiveId: string, input: { readonly model: string; readonly runtime?: RuntimeId; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
+  setCoordinates?(objectiveId: string, input: { readonly model: string; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
   /** 떠 있는 채팅 세션의 지금 좌표와 예약. 떠 있는 채팅이 아니면 null. */
   coordinates?(objectiveId: string): ConsoleCoordinates | null;
   /**

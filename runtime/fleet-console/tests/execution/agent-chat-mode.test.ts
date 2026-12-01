@@ -61,29 +61,6 @@ afterEach(async () => {
 });
 
 describe("agent chat mode routes", () => {
-  it("confirms ACP models only from an admitted same-origin POST", async () => {
-    let catalog: readonly RuntimeModel[] = [];
-    let live = true;
-    const discover = vi.fn(async (_signal: AbortSignal) => {
-      catalog = [{ model: { runtime: "antigravity", id: "agy/model" }, label: "Verified" }];
-    });
-    const open = vi.fn<RuntimePort["open"]>();
-    const h = await createHarness({ objectiveRuntime: { id: "antigravity", capabilities: {}, listModels: async () => catalog, open },
-      discover, requestLive: () => live });
-    expect(await h.models()).toMatchObject({ status: 200, body: { models: [] } });
-    expect(await h.confirmModels("GET")).toMatchObject({ status: 405 });
-    expect(await h.confirmModels("POST", "https://wrong.test")).toMatchObject({ status: 401 });
-    expect(await h.confirmModels("POST", undefined, { model: "client-claimed" })).toMatchObject({ status: 400 });
-    live = false;
-    expect(await h.confirmModels("POST")).toMatchObject({ status: 401 });
-    expect(discover).not.toHaveBeenCalled();
-    live = true;
-    expect(await h.confirmModels("POST")).toMatchObject({ status: 200, body: { models: [{ runtime: "antigravity", model: "agy/model", label: "Verified" }] } });
-    expect(discover).toHaveBeenCalledOnce();
-    expect(open).not.toHaveBeenCalled();
-    expect(await h.models()).toMatchObject({ status: 200, body: { models: [{ runtime: "antigravity", model: "agy/model", label: "Verified" }] } });
-  });
-
   it("only admits verified ACP models into authorized Objective Commander and member chats", async () => {
     const commanderId = "9121a6e0-be95-4779-8bec-e80b19303bfd";
     const memberId = "a3536518-a0f9-458f-9312-8e274fa3440a";
@@ -99,11 +76,10 @@ describe("agent chat mode routes", () => {
         send: async () => {}, interrupt: async () => {}, respondToPermission: async () => {}, close: async () => { end(); },
       };
     });
-    const h = await createHarness({ commanderId, objectiveRuntime: { id: "antigravity", capabilities: {}, listModels: async () => catalog, open } });
+    const h = await createHarness({ commanderId, readAntigravity: () => catalog, objectiveRuntime: { id: "antigravity", capabilities: {}, listModels: async () => catalog, open } });
     const owner = { kind: "plugin", pluginId: "objectives" } as const;
     const generic = { kind: "plugin", pluginId: "fleet-todo" } as const;
-    const launch = { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", runtime: "antigravity", model, dormant: true } as const;
-    expect(await h.models()).toMatchObject({ status: 200, body: { models: [] } });
+    const launch = { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", model: `antigravity--${model}`, dormant: true } as const;
     await expect(h.consoleControl.request(owner, { ...launch, newObjectiveId: commanderId })).rejects.toThrow("chat_runtime_model_unavailable");
     expect(h.objectiveRecord(commanderId)).toBeUndefined();
     catalog = [
@@ -112,7 +88,9 @@ describe("agent chat mode routes", () => {
       { model: { runtime: "claude", id: "claude" }, label: "wrong runtime" },
       { model: { runtime: "antigravity", id: model }, label: "Verified" },
     ];
-    expect(await h.models()).toMatchObject({ status: 200, body: { models: [{ runtime: "antigravity", model, label: "Verified" }] } });
+    expect(h.consoleControl.checkObjectiveAntigravityModel(launch.model)).toBe(true);
+    expect(h.consoleControl.checkObjectiveAntigravityModel(launch.model, "invalid")).toBe(false);
+    expect(h.consoleControl.checkObjectiveAntigravityModel(model)).toBe(false);
     await expect(h.consoleControl.request(generic, { ...launch, newObjectiveId: commanderId })).rejects.toThrow("chat_runtime_role_unsupported");
     await expect(h.consoleControl.request(owner, launch)).rejects.toThrow("chat_runtime_role_unsupported");
     expect(open).not.toHaveBeenCalled();
@@ -167,11 +145,11 @@ describe("agent chat mode routes", () => {
     const memberId = "a3536518-a0f9-458f-9312-8e274fa3440a";
     const owner = { kind: "plugin", pluginId: "objectives" } as const;
     const model = "fake-carbon";
-    const launch = { kind: "launch", commodoreId, theaterId: "theater-1", runtime: "antigravity", model, dormant: true } as const;
-    const h = await createHarness({ commanderId, commodoreId, objectiveCwd, syntheticMcp: true, objectiveRuntime: port, discover: async (signal) => { await port.discoverModels(signal); } });
-    expect(await h.models()).toMatchObject({ status: 200, body: { models: [] } });
+    const launch = { kind: "launch", commodoreId, theaterId: "theater-1", model: `antigravity--${model}`, dormant: true } as const;
+    const h = await createHarness({ commanderId, commodoreId, objectiveCwd, syntheticMcp: true, objectiveRuntime: port, readAntigravity: port.readConfirmedModels });
     expect(spawnOwned).not.toHaveBeenCalled();
-    expect(await h.confirmModels("POST")).toMatchObject({ status: 200, body: { models: expect.arrayContaining([{ runtime: "antigravity", model, label: model }]) } });
+    await port.discoverModels();
+    expect(h.consoleControl.checkObjectiveAntigravityModel(launch.model)).toBe(true);
     expect(spawnOwned).toHaveBeenCalledTimes(1);
     const readFrames = () => readFileSync(wireLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
     expect(readFrames().flatMap(frame => frame.method ?? [])).toEqual(["initialize", "session/new", "session/close"]);
@@ -195,6 +173,12 @@ describe("agent chat mode routes", () => {
       await vi.waitFor(() => expect(h.consoleControl.observe(objectiveId)).toMatchObject({ activity: "idle", output: { text: expect.stringContaining("allow,allow,allow,deny,deny,deny") } }));
     }
     expect(spawnOwned).toHaveBeenCalledTimes(3);
+    await h.post(commanderId, "chat-coordinates", { model: "antigravity--fake-neon", effort: null });
+    expect(h.responses.at(-1)).toMatchObject({ status: 200, body: { ok: true, applied: "now" } });
+    expect(h.consoleControl.readCoordinates(commanderId)).toMatchObject({ model: "antigravity--fake-neon" });
+    expect(h.objectiveRecord(commanderId)?.session).toMatchObject({ model: "fake-neon", runtime: "antigravity" });
+    await h.post(commanderId, "chat-coordinates", { model: "sonnet[1m]", effort: null });
+    expect(h.responses.at(-1)).toMatchObject({ status: 409, body: { error: "coordinates_unsupported" } });
     if (objectiveCwd) expect(spawnOwned.mock.calls.slice(1).map(([request]) => request.cwd)).toEqual([objectiveCwd, objectiveCwd]);
     expect(h.openSession).not.toHaveBeenCalled();
     await h.restart();
@@ -645,7 +629,7 @@ describe("agent chat mode routes", () => {
 });
 
 
-async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly basePromptEnabled?: boolean; readonly autoMemoryEnabled?: () => boolean; readonly objectiveRuntime?: RuntimePort; readonly commanderId?: string; readonly discover?: (signal: AbortSignal) => Promise<void>; readonly requestLive?: () => boolean; readonly objectiveCwd?: string; readonly syntheticMcp?: boolean; readonly commodoreId?: string } = {}) {
+async function createHarness(options: { readonly cliId?: string; readonly holdAttachAfterFirst?: Promise<void>; readonly holdChatTurn?: boolean; readonly basePromptEnabled?: boolean; readonly autoMemoryEnabled?: () => boolean; readonly objectiveRuntime?: RuntimePort; readonly commanderId?: string; readonly readAntigravity?: () => readonly RuntimeModel[] | undefined; readonly objectiveCwd?: string; readonly syntheticMcp?: boolean; readonly commodoreId?: string } = {}) {
   const cliId = options.cliId ?? "claude-gateway";
   const commodoreId = options.commodoreId ?? "owner-1";
   const transitioning = new Set<string>();
@@ -843,7 +827,7 @@ ts: { createdAt, updatedAt: createdAt }};
         subscribe: () => () => {},
       },
       server: { origin: () => "http://127.0.0.1:4400" },
-      requestLifetime: () => ({ isLive: () => options.requestLive?.() ?? true, touch: () => options.requestLive?.() ?? true }),
+      requestLifetime: () => ({ isLive: () => true, touch: () => true }),
       paths: {
         fleetDataDir,
         consoleDataDir: fleetDataDir,
@@ -884,7 +868,7 @@ ts: { createdAt, updatedAt: createdAt }};
     agentOptionsService: agentOptionsStub,
     ...(options.objectiveRuntime ? {
       antigravityRuntime: options.objectiveRuntime,
-      ...(options.discover ? { discoverAntigravityModels: options.discover } : {}),
+      resolveAntigravityModel: (id) => options.readAntigravity?.()?.find(row => row.model.runtime === "antigravity" && `antigravity--${row.model.id}` === id),
       bindObjectiveRuntimeMcp: bindObjectiveMcp,
     } : {}),
     commodoreAutoMemoryEnabled: () => options.autoMemoryEnabled?.() ?? true,
@@ -933,17 +917,6 @@ ts: { createdAt, updatedAt: createdAt }};
       const objectiveRecord = objectiveRecords.find((row) => row.id === sessionId);
       if (!objectiveRecord) throw new Error(`Session create failed: ${sessionId}`);
       return objectiveRecord.id;
-    },
-    models: async () => {
-      await route!({ req: { method: "GET", url: "/api/v1/agent/runtime-models" } as http.IncomingMessage, res: { setHeader() {} } as unknown as http.ServerResponse, pathname: "/api/v1/agent/runtime-models" });
-      return responses.at(-1);
-    },
-    confirmModels: async (method: string, origin = "http://127.0.0.1:1", body: Record<string, unknown> = {}) => {
-      const pathname = "/api/v1/agent/runtime-models/discover";
-      const req = { method, url: pathname, headers: { origin, "content-type": "application/json" }, __body: body } as unknown as TestRequest;
-      const res = Object.assign(new EventEmitter(), { setHeader() {}, destroyed: false }) as unknown as http.ServerResponse;
-      await route!({ req, res, pathname });
-      return responses.at(-1);
     },
     sessions: async (): Promise<readonly Record<string, unknown>[]> => {
       if (!route) throw new Error("Agent route was not registered");

@@ -6,7 +6,9 @@ import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { ModelRosterHost } from "./model-ports.js";
 import type { ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "../../objectives/shared/records/types.js";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { MODEL_ROSTER_CHANGED_CHANNEL, ROSTER_FALLBACK_GROUP_ID, ROSTER_FALLBACK_MODEL, isModelRosterTarget, resolveRosterCoordinate, type ModelCoordinate, type ModelRoster, type ModelRosterRow, type ModelRosterTarget, type ResolvedWireCoordinate } from "../shared/models.js";
+import { MODEL_ROSTER_CHANGED_CHANNEL, ROSTER_FALLBACK_GROUP_ID, ROSTER_FALLBACK_MODEL, isModelRosterRole, isModelRosterTarget, resolveRosterCoordinate, type ModelCoordinate, type ModelRoster, type ModelRosterRole, type ModelRosterRow, type ModelRosterTarget, type ResolvedWireCoordinate } from "../shared/models.js";
+import type { RuntimeModel } from "@fleet-console/agent-runtime/canonical";
+import { toAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import {
   bareModelName,
   buildGatewayModelQuota,
@@ -49,7 +51,7 @@ export const EFFORT_LABELS: Readonly<Record<string, string>> = {
 /** launch 대상의 일상 축. max는 모델이 실제로 내놓을 때만 선다. */
 const LAUNCH_ORDINARY_AXIS = ["low", "medium", "high", "xhigh", "max"] as const;
 
-export function modelRosterGroupId(provider: GatewayProvider): string {
+export function modelRosterGroupId(provider: GatewayProvider | "antigravity"): string {
   return `gateway:${provider}`;
 }
 
@@ -186,10 +188,11 @@ export function createModelRosterHost(deps: {
   readonly subscribe?: (listener: () => void) => () => void;
   /** Gateway 저장 설정. 켠 모델 목록(`enabled`)을 읽는다. 없거나 읽기에 실패하면 `enabled`는 null이다. */
   readonly readGatewaySettings?: () => AiGatewayStoredSettings | undefined;
+  readonly readAntigravityModels?: () => readonly RuntimeModel[];
   /** 설치된 Claude Code에게 별칭이 가리키는 버전을 묻는다. 없으면 별칭 고정은 받은 값을 돌려준다. */
   readonly ensureClaudeNativeModels?: () => Promise<void>;
 }): ModelRosterHost {
-  const roster = (target: ModelRosterTarget): ModelRoster => {
+  const roster = (target: ModelRosterTarget, role?: ModelRosterRole): ModelRoster => {
     let statuses: ProviderStatusMap | undefined;
     try {
       statuses = deps.readProviderStatuses?.();
@@ -197,7 +200,19 @@ export function createModelRosterHost(deps: {
       // 상태 조회 실패는 숨기지 않는다 — 모르는 공급자는 카탈로그에 남긴다.
       statuses = undefined;
     }
-    return buildModelRoster(target, statuses);
+    const groups = buildModelRoster(target, statuses);
+    if (target !== "launch" || !isModelRosterRole(role)) return groups;
+    const rows = deps.readAntigravityModels?.().map((row): ModelRosterRow => {
+      const id = toAntigravityModelId(row.model.id);
+      return {
+        id, label: row.label, launch: { model: id },
+        ...(row.efforts?.length ? {
+          effortAxis: row.efforts.map(level => level.id),
+          chips: row.efforts.map(level => ({ id: level.id, label: level.label, launch: { model: id, effort: level.id } })),
+        } : {}),
+      };
+    }) ?? [];
+    return rows.length ? [...groups, { id: modelRosterGroupId("antigravity"), label: "Antigravity ACP", rows }] : groups;
   };
   return {
     roster,
@@ -251,9 +266,12 @@ export function registerModelRosterRoutes(ctx: ModelRosterRouteContext, models: 
   ctx.registerRouter("models/roster", async ({ req, res }) => {
     if (req.method !== "GET") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
-    const target = new URL(req.url ?? "/", "http://localhost").searchParams.get("target") ?? "launch";
+    const query = new URL(req.url ?? "/", "http://localhost").searchParams;
+    const target = query.get("target") ?? "launch";
+    const role = query.get("role");
     if (!isModelRosterTarget(target)) { ctx.host.http.writeJson(res, 400, { error: "invalid_target" }); return true; }
-    const roster = models.roster(target);
+    if (role !== null && !isModelRosterRole(role)) { ctx.host.http.writeJson(res, 400, { error: "invalid_role" }); return true; }
+    const roster = models.roster(target, role ?? undefined);
     // Claude 행이 있으면 버전 이름을 채우러 간다 — 응답은 기다리지 않고, 표가 바뀌면 변경 알림이 다시 읽게 한다.
     // Anthropic API 키 행도 같은 동기화에서 버전을 받는다.
     if (roster.some((group) => group.id === modelRosterGroupId("claude") || group.id === modelRosterGroupId("anthropic"))) models.warmClaudeVersions?.();

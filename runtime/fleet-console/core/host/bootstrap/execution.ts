@@ -1,5 +1,6 @@
 import { startAiGateway } from "../../../features/ai-gateway/host/start.js";
-import type { RuntimeModel, RuntimePort } from "@fleet-console/agent-runtime/canonical";
+import type { RuntimePort } from "@fleet-console/agent-runtime/canonical";
+import { createAntigravityModels, type AntigravityCatalogueSource, type AntigravityModels } from "../../../features/ai-gateway/host/antigravity-models.js";
 import { createObjectiveRuntimeMcpBinder } from "../../../features/execution/host/agent/objective-runtime-mcp.js";
 
 /** Console이 제어 보유자 변화를 알리는 채널. 이름은 core/host/access-control-contract.ts와 한 벌이다. */
@@ -35,11 +36,8 @@ export async function startConsoleExecution(
     /** 사람이 전역으로 설치한 플러그인 — 독립 CLI(Claude Code)가 런치마다 읽는다. */
     readonly globalPlugins?: () => readonly StandaloneCliPlugin[];
   },
-  objectiveAntigravity?: {
+  objectiveAntigravity?: AntigravityCatalogueSource & {
     readonly runtime: RuntimePort;
-    /** Only a previously confirmed Objective catalog; the routing judge must never start ACP discovery. */
-    readonly readModels: () => readonly RuntimeModel[] | undefined;
-    readonly discoverModels: (signal: AbortSignal) => Promise<void>;
     readonly compose?: ComposeObjectiveRuntime;
   },
 ) {
@@ -70,17 +68,24 @@ export async function startConsoleExecution(
     if (!executable) return { status: "missing" };
     return { status: await probeClaudeAuth(executable, { home: "shared" }) };
   };
+  let antigravityModels: AntigravityModels | undefined;
   const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels } = startAiGateway({
     ...ctx,
     host: { ...ctx.host, storage: quotaStorage },
     // Claude alias의 버전은 런치가 쓰는 바로 그 실행 파일에게 묻는다.
     resolveClaudeExecutable,
-    ...(acp ? { readAntigravityRoutingModels: acp.readModels } : {}),
+    ...(acp ? { readAntigravityRoutingModels: () => antigravityModels?.read() ?? [] } : {}),
   });
   // 모든 모델 선택지가 읽는 로스터 — 같은 Gateway 설정 파일의 투영이다. 저장 직후 열린 화면 전부에 다시 읽으라고 알린다.
   // Claude 별칭의 버전 이름도 같은 CLI 표에서 온다. 표가 바뀌면(어느 경로가 물었든) 열린 화면이 다시 읽는다.
-  const models = createModelRosterHost({ readProviderStatuses, readGatewaySettings: aiGatewayStore.read, ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}) });
+  const models = createModelRosterHost({
+    readProviderStatuses, readGatewaySettings: aiGatewayStore.read,
+    readAntigravityModels: () => antigravityModels?.read() ?? [],
+    ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}),
+  });
   const modelRoster = registerModelRosterRoutes(ctx, models);
+  const antigravity = createAntigravityModels(acp, aiGatewayStore, modelRoster.notify);
+  antigravityModels = antigravity;
   ctx.host.lifecycle.registerCleanup(onClaudeNativeModelsChanged(modelRoster.notify));
   ctx.host.lifecycle.registerCleanup(subscribeProviderStatus(modelRoster.notify));
   registerTerminalSettingsRoutes(ctx, {
@@ -90,7 +95,10 @@ export async function startConsoleExecution(
     ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}),
     wireLogRuntime: wireLog,
     onAiGatewayChanged: modelRoster.notify,
+    antigravityModels: antigravity,
   });
+  // Attest cached metadata without a provider process before restoring schedulable work.
+  await antigravity.restore();
   const runtime = createTerminalRuntime(ctx);
   registerWsHandler(ctx, "/", runtime.handleUpgrade, { method: "GET", path: "", summary: "Open the Terminal WebSocket transport.", category: "Console Execution", gate: "one-use-ticket", transport: "websocket" });
   ctx.host.lifecycle.registerCleanup(() => runtime.stop());
@@ -125,7 +133,7 @@ export async function startConsoleExecution(
     organize,
     agentOptionsService: ctx.agentOptions,
     ...(acp ? {
-      antigravityRuntime: acp.runtime, discoverAntigravityModels: acp.discoverModels,
+      antigravityRuntime: acp.runtime, resolveAntigravityModel: antigravity.resolve,
       bindObjectiveRuntimeMcp: createObjectiveRuntimeMcpBinder(),
       ...(acp.compose ? { composeObjectiveRuntime: acp.compose } : {}),
     } : {}),

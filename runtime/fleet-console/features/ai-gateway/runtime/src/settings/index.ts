@@ -22,7 +22,7 @@ import type {
   GatewayProvider,
   GatewayReasoningEffort,
 } from "../models.js";
-import { aiGatewayModelFamilyKey, canonicalEffortSelection, gatewayModelSuccessor, isAiGatewaySpeedTier, type AiGatewayRoleThresholds, type AiGatewaySpeedTier } from "../model-family.js";
+import { aiGatewayModelFamilyKey, canonicalEffortSelection, fromAntigravityModelId, gatewayModelSuccessor, isAiGatewaySpeedTier, type AiGatewayRoleThresholds, type AiGatewaySpeedTier } from "../model-family.js";
 
 // AI Gateway 모델 선별의 저장 형태·카탈로그 대조·검증은 이 패키지가 소유한다. 카탈로그를 아는
 // 계층만이 "지금 고를 수 있는 모델·강도"를 판정할 수 있기 때문이다. 호스트는 저장 위치와 HTTP
@@ -129,6 +129,8 @@ export interface AiGatewayStoredSettings {
   readonly xaiEndpoint?: XaiEndpointPreference;
   /** Retained on disk for compatibility; no runtime behavior reads this flag. */
   readonly antigravityEnabled?: boolean;
+  /** Explicit opt-in to native ACP. The retired gateway flag does not opt in. */
+  readonly antigravityAcpEnabled?: true;
 }
 
 /** Where an xAI subscription turn is sent first. */
@@ -187,6 +189,7 @@ export function normalizeAiGatewaySettings(value: unknown): AiGatewayStoredSetti
     ...(xaiEndpoint !== undefined ? { xaiEndpoint } : {}),
     // false는 키 부재와 같다. 기본은 꺼짐이고, 기존 파일에 키가 없어도 꺼짐이다.
     ...(value.antigravityEnabled === true ? { antigravityEnabled: true } : {}),
+    ...(value.antigravityAcpEnabled === true ? { antigravityAcpEnabled: true } : {}),
   };
 }
 
@@ -249,6 +252,12 @@ function mergeStoredModels(entries: readonly LegacyStoredModel[], keepHostOnly: 
 function canonicalizeStoredModels(entries: readonly LegacyStoredModel[], rosterSeedVersion: number, selectableHigh: boolean): AiGatewayStoredModel[] {
   const keepHostOnly = rosterSeedVersion < 4;
   const folded = mergeStoredModels(entries.flatMap((entry) => {
+    if (fromAntigravityModelId(entry.id) !== undefined) {
+      const efforts = Array.isArray(entry.efforts)
+        ? [...new Set(entry.efforts.filter((level) => typeof level === "string" && level.length > 0 && level.length <= 32))]
+        : [];
+      return [{ id: entry.id, ...(efforts.length ? { efforts } : {}) }];
+    }
     const model = findGatewayModel(entry.id);
     if (!model) return [];
     const efforts = Array.isArray(entry.efforts)
@@ -407,7 +416,10 @@ function sortGatewayModelsByProvider(models: readonly GatewayModel[]): GatewayMo
 }
 
 /** 설정 PUT 본문의 aiGateway 값을 카탈로그에 대조 검증한다. `undefined` 값은 설정 해제를 뜻한다. */
-export function parseAiGatewayUpdate(value: unknown):
+export function parseAiGatewayUpdate(value: unknown, acp?: {
+  readonly confirmed: ReadonlyMap<string, readonly string[]>;
+  readonly stored: readonly AiGatewayStoredModel[];
+}):
   | { readonly ok: true; readonly value: AiGatewayUpdateValue | undefined }
   | { readonly ok: false } {
   if (value === null) return { ok: true, value: undefined };
@@ -434,6 +446,22 @@ export function parseAiGatewayUpdate(value: unknown):
         return { ok: false };
       }
       if (typeof entry.id !== "string") return { ok: false };
+      if (fromAntigravityModelId(entry.id) !== undefined) {
+        if (!acp || rawIds.has(entry.id) || entry.fast !== undefined || entry.speed !== undefined) return { ok: false };
+        const levels = acp.confirmed.get(entry.id);
+        const saved = acp.stored.find((item) => item.id === entry.id);
+        // A stale/off model may be carried over unchanged during edits to other models,
+        // but it cannot be added or changed without a live confirmed catalogue entry.
+        const allowed = levels !== undefined
+          ? entry.efforts === undefined || (Array.isArray(entry.efforts) && entry.efforts.length > 0
+            && new Set(entry.efforts).size === entry.efforts.length && entry.efforts.every((level) => levels.includes(level)))
+          : saved !== undefined && JSON.stringify(entry.efforts) === JSON.stringify(saved.efforts);
+        if (!allowed) return { ok: false };
+        rawIds.add(entry.id);
+        const efforts = entry.efforts as readonly string[] | undefined;
+        models.push({ id: entry.id, ...(efforts ? { efforts } : {}) });
+        continue;
+      }
       const model = findGatewayModel(entry.id);
       if (!model) return { ok: false };
       if (entry.fast !== undefined && typeof entry.fast !== "boolean") return { ok: false };

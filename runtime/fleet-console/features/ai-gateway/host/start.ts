@@ -6,6 +6,7 @@ import type { CleanupPort } from "@fleet-console/infra/http/host-ports";
 import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import type { RuntimeModel } from "@fleet-console/agent-runtime/canonical";
+import { toAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import path from "node:path";
 import { bundledClaudeExecutablePath, readClaudeSupportedModels } from "@fleet-console/agent-runtime/claude";
 import {
@@ -350,6 +351,18 @@ export function startAiGateway(ctx: GatewayStartContext) {
     void quota.getSummary().catch(() => undefined);
     return buildGatewayEnabledModels(currentExposure());
   };
+  const readAntigravityPool = () => {
+    const settings = aiGatewayStore.read();
+    if (!settings.antigravityAcpEnabled) return [];
+    const selected = new Map(settings.models?.map(row => [row.id, row]));
+    return (ctx.readAntigravityRoutingModels?.() ?? []).flatMap(row => {
+      const selection = selected.get(toAntigravityModelId(row.model.id));
+      if (!selection) return [];
+      if (!selection.efforts) return [row];
+      const efforts = row.efforts?.filter(effort => selection.efforts!.includes(effort.id)) ?? [];
+      return efforts.length ? [{ ...row, efforts }] : [];
+    });
+  };
   ctx.registerRouter("ai-gateway/enabled-models", async ({ req, res }) => {
     if (req.method !== "GET") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
@@ -376,10 +389,15 @@ export function startAiGateway(ctx: GatewayStartContext) {
         }),
         ...(input.commander ? { commanderAssignment: input.commander } : {}),
         ...(input.targetRole ? { targetRole: input.targetRole } : {}),
-        ...(ctx.readAntigravityRoutingModels ? { readAntigravityRoutingModels: ctx.readAntigravityRoutingModels } : {}),
+        readAntigravityRoutingModels: readAntigravityPool,
         refreshExposure: currentExposure, signal: controller.signal,
       });
-      if (!res.destroyed && !controller.signal.aborted) ctx.host.http.writeJson(res, 200, { decisions });
+      if (!res.destroyed && !controller.signal.aborted) {
+        const seats = decisions.map(({ runtime, id, model, ...decision }) => ({
+          ...decision, model: runtime === "antigravity" ? toAntigravityModelId(id) : model,
+        }));
+        ctx.host.http.writeJson(res, 200, { decisions: seats });
+      }
     } catch (error) {
       if (res.destroyed || controller.signal.aborted) return true;
       if (error instanceof NoEnabledGatewayModelsError) ctx.host.http.writeJson(res, 409, { error: "no_enabled_models" });

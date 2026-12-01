@@ -1,6 +1,7 @@
 import { createObjectiveRuntimeMcpCredentials, type BindObjectiveRuntimeMcp } from "./objective-runtime-mcp.js";
-import { RuntimeError, type RuntimePort, type RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
-import { runtimeModelIdSchema, type RuntimeId } from "../../shared/role-model.js";
+import { RuntimeError, type RuntimeModel, type RuntimePort, type RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
+import { isAntigravityModelId, toAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
+import type { RuntimeId } from "../../shared/role-model.js";
 import { readObjectiveLaunchSource } from "../../../objectives/shared/records/launch-source.js";
 import crypto from "node:crypto";
 import os from "node:os";
@@ -74,8 +75,8 @@ interface AgentRouteDeps {
   readonly composeObjectiveRuntime?: ComposeObjectiveRuntime;
   /** Inject only when the installed runtime can enforce these role policies without hooks. */
   readonly antigravityRuntime?: RuntimePort;
-  /** Called only by a person-initiated, write-admitted model confirmation. */
-  readonly discoverAntigravityModels?: (signal: AbortSignal) => Promise<void>;
+  /** Resolve an admitted provider-qualified model; never opens a runtime. */
+  readonly resolveAntigravityModel?: (model: string) => RuntimeModel | undefined;
   /** Required for ACP: credentials alone do not establish turn-scoped handler cancellation. */
   readonly bindObjectiveRuntimeMcp?: BindObjectiveRuntimeMcp;
   readonly organize?: AgentOrganizeActions;
@@ -142,8 +143,6 @@ export async function registerAgentRoutes(
   ctx.host.lifecycle.registerCleanup(api.cleanup);
   registerRouter(ctx, "agent", api.handle, [
     { method: "GET", path: "/state", summary: "Read Agent session state.", category: "Console Execution", gate: "loopback", transport: "http" },
-    { method: "GET", path: "/runtime-models", summary: "Read runtime models for role selection without opening a session.", category: "Console Execution", gate: "loopback", transport: "http" },
-    { method: "POST", path: "/runtime-models/discover", summary: "Confirm Antigravity Objective models from an explicitly requested, isolated ACP session.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/cli-status", summary: "Read whether Agent chat can answer: the Claude Code CLI is missing, signed out, or ready. Read-only.", category: "Console Execution", gate: "loopback", transport: "http" },
     { method: "GET", path: "/events", summary: "Stream Agent session events.", category: "Console Execution", gate: "loopback", transport: "sse" },
     { method: "GET", path: "/sessions", summary: "List Agent sessions.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -179,19 +178,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     const parent = ctx.host.objectiveRecords.get(node.parentObjectiveId);
     return parent?.commodoreId === node.commodoreId && !parent.parentObjectiveId && isCommander(parent.id);
   };
-  async function objectiveRuntimeModels() {
-    const models = new Map<string, { runtime: "antigravity"; model: string; label: string }>();
-    try {
-      const catalog = await objectiveRuntime()?.listModels?.();
-      for (const row of catalog?.slice(0, 128) ?? []) {
-        if (row.model.runtime !== "antigravity" || !runtimeModelIdSchema.safeParse(row.model.id).success || typeof row.label !== "string") continue;
-        const label = row.label.trim();
-        if (!label || models.has(row.model.id)) continue;
-        models.set(row.model.id, { runtime: "antigravity", model: row.model.id, label: label.slice(0, 128) });
-      }
-    } catch { return new Map<string, never>(); }
-    return models;
-  }
+  const resolveAntigravity = (model: string) => objectiveRuntime() && deps.resolveAntigravityModel?.(model);
+  const checkAntigravity = (model: string, effort?: string) => {
+    const confirmed = resolveAntigravity(model);
+    return !!confirmed && (effort === undefined || confirmed.efforts?.some(level => level.id === effort) === true);
+  };
 
   const readProviderStatuses = (): ProviderStatusMap | undefined => {
     if (!deps.readProviderStatuses) return undefined;
@@ -741,7 +732,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         if (locationId && ctx.host.paths.resolveObjectiveOwner(locationId) !== input.commodoreId) throw new ConsoleControlError("objective_owner_mismatch");
         const cwd = locationId ? ctx.host.paths.resolveObjectivePath?.(locationId) : ctx.host.paths.resolveCommodoreTheaterPath(input.commodoreId, input.theaterId!);
         if (!cwd) throw new ConsoleControlError("unknown_theater");
-        if (input.runtime === "antigravity") {
+        if (input.model && isAntigravityModelId(input.model.trim())) {
           const roleId = input.parentObjectiveId ?? input.newObjectiveId;
           if (caller.kind !== "plugin" || caller.pluginId !== "objectives" || !roleId || !isCommander(roleId)
             || (input.parentObjectiveId !== undefined && !input.childSessionId)) {
@@ -805,22 +796,30 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
       const node = ctx.host.objectiveRecords.get(objectiveId);
       if (!node) return { ok: false, error: "unknown_objectiveRecord" };
       if (ctx.host.objectiveRecords.isTransitioning?.(objectiveId)) return { ok: false, error: "chat_not_active" };
-      return applyObjectiveChatCoordinates(objectiveId, input.model, input.effort, input.runtime);
+      return applyObjectiveChatCoordinates(objectiveId, input.model, input.effort);
     },
     prepareChat: prepareChatObjective,
+    checkObjectiveAntigravityModel: checkAntigravity,
     async unstartedPreset(objectiveId, input, owned) {
       const node = ctx.host.objectiveRecords.get(objectiveId);
       if (!node) return { ok: false, error: "unknown_objectiveRecord" };
       if (readObjectiveLaunch(node).started || ctx.host.objectiveRecords.isTransitioning?.(objectiveId) || chatRegistry.isBusy(objectiveId)) throw new ConsoleControlError("objective_busy");
       if (chatRegistry.get(objectiveId)?.hasChild && !owned) return { ok: false, error: "forbidden" };
-      return applyObjectiveChatCoordinates(objectiveId, input.model, input.effort, input.runtime, owned);
+      return applyObjectiveChatCoordinates(objectiveId, input.model, input.effort, owned);
     },
     readCoordinates: (objectiveId) => {
       const chat = chatRegistry.get(objectiveId);
-      if (chat) return chat.readCoordinates();
+      if (chat) {
+        const { runtime, model, pending, refused, effort } = chat.readCoordinates();
+        const identify = runtime === "antigravity" ? toAntigravityModelId : (id: string) => id;
+        return { model: identify(model), effort,
+          pending: pending && { ...pending, model: identify(pending.model) },
+          ...(refused ? { refused: { ...refused, model: identify(refused.model) } } : {}),
+        };
+      }
       const node = ctx.host.objectiveRecords.get(objectiveId);
       const session = readAgentSession(node);
-      if (session?.runtime === "antigravity") return { runtime: session.runtime, model: session.model ?? "", effort: session.effort ?? null, pending: null };
+      if (session?.runtime === "antigravity") return { model: session.model ? toAntigravityModelId(session.model) : "", effort: session.effort ?? null, pending: null };
       return { model: resolveNativeClaudeModelAlias(session?.model ?? "") ?? session?.model ?? "opus[1m]", effort: session?.effort ?? null, pending: null };
     },
     advertisedTools: (objectiveId) => chatRegistry.get(objectiveId)?.readAdvertisedTools() ?? null,
@@ -843,50 +842,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     if (path === "/state") {
       if (req.method !== "GET") return methodNotAllowed(res);
       ctx.host.http.writeJson(res, 200, { agentClis: await buildAgentCliLaunchMetadata() });
-      return true;
-    }
-    if (path === "/runtime-models") {
-      if (req.method !== "GET") return methodNotAllowed(res);
-      res.setHeader("Cache-Control", "no-store");
-      ctx.host.http.writeJson(res, 200, { models: [...(await objectiveRuntimeModels()).values()] });
-      return true;
-    }
-    if (path === "/runtime-models/discover") {
-      if (req.method !== "POST") return methodNotAllowed(res);
-      const { security, http } = ctx.host;
-      const origin = security.expectedOrigin(req);
-      if (!security.validateHost(req) || !security.isTerminalAuthorized(req) || !security.isWriteAdmitted(req)
-        || !origin || req.headers.origin !== origin) return unauthorized(res);
-      res.setHeader("Cache-Control", "no-store");
-      if (!/^application\/json\s*(?:;|$)/i.test(req.headers["content-type"] ?? "")) {
-        http.writeJson(res, 415, { error: "invalid_request" });
-        return true;
-      }
-      const body = await http.readJsonBody<unknown>(req);
-      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
-        http.writeJson(res, 400, { error: "invalid_request" });
-        return true;
-      }
-      if (res.destroyed) return true;
-      const requestLifetime = ctx.host.requestLifetime?.(req);
-      if (!requestLifetime?.touch()) return unauthorized(res);
-      const discover = deps.discoverAntigravityModels;
-      if (!discover || !objectiveRuntime()) {
-        http.writeJson(res, 409, { error: "chat_runtime_unavailable" });
-        return true;
-      }
-      const opening = new AbortController();
-      const disconnected = () => opening.abort();
-      res.once("close", disconnected);
-      try {
-        await discover(opening.signal);
-        if (!res.destroyed && requestLifetime.isLive()) http.writeJson(res, 200, { models: [...(await objectiveRuntimeModels()).values()] });
-      } catch (error) {
-        if (!res.destroyed && requestLifetime.isLive()) {
-          const unavailable = error instanceof RuntimeError && (error.code === "policy-unavailable" || error.code === "unsupported");
-          http.writeJson(res, unavailable ? 409 : 502, { error: unavailable ? "chat_runtime_unavailable" : "chat_runtime_discovery_failed" });
-        }
-      } finally { res.off("close", disconnected); }
       return true;
     }
     if (path === "/cli-status") {
@@ -1083,25 +1038,25 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     const model = body?.model;
     const effort = body?.effort;
-    if (body?.runtime === "antigravity") {
+    if (body?.runtime !== undefined) {
+      reply(400, { error: "invalid_launch_option" });
+      return false;
+    }
+    if (model !== undefined && isAntigravityModelId(model.trim())) {
       if (!objectiveRuntime()) {
         reply(409, { error: "chat_runtime_unavailable" });
         return false;
       }
-      const parsed = runtimeModelIdSchema.safeParse(model);
-      if (!parsed.success || cliId !== CLAUDE_HARNESS_ID) {
-        reply(400, { error: "invalid_launch_option" });
-        return false;
-      }
-      if (!(await objectiveRuntimeModels()).has(parsed.data)) {
+      const selected = resolveAntigravity(model);
+      if (!selected || cliId !== CLAUDE_HARNESS_ID) {
         reply(409, { error: "chat_runtime_model_unavailable" });
         return false;
       }
-      return { runtime: "antigravity", model: parsed.data, ...(effort !== undefined ? { effort } : {}) };
-    }
-    if (body?.runtime !== undefined && body.runtime !== "claude") {
-      reply(400, { error: "invalid_launch_option" });
-      return false;
+      if (effort !== undefined && selected.efforts?.some(level => level.id === effort) !== true) {
+        reply(400, { error: "invalid_effort" });
+        return false;
+      }
+      return { runtime: selected.model.runtime, model: selected.model.id, ...(effort !== undefined ? { effort } : {}) };
     }
     if (model === undefined && effort === undefined) return {};
     if (cliId !== "claude") {
@@ -1532,7 +1487,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
       return true;
     }
     const body = await ctx.host.http.readJsonBody<{ readonly model?: unknown; readonly effort?: unknown }>(req);
-    const model = typeof body?.model === "string" ? body.model : "";
+    if (!body || Object.keys(body).some(key => key !== "model" && key !== "effort")) {
+      ctx.host.http.writeJson(res, 400, { error: "invalid_request" });
+      return true;
+    }
+    const model = typeof body.model === "string" ? body.model : "";
     const effort = typeof body?.effort === "string" && body.effort.length > 0 ? body.effort : null;
     const result = await applyObjectiveChatCoordinates(sessionId, model, effort);
     if (!result.ok) {
@@ -1548,25 +1507,27 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
    * 채팅 화면의 모델 메뉴와 플러그인의 Console 제어가 함께 지나는 변경 — 후보는 런치 메뉴가 세우는 그 행과 칩이다.
    * 두 표면이 다른 목록으로 다루면 런치에서 끈 모델을 한쪽에서만 고를 수 있게 된다.
    */
-  async function applyObjectiveChatCoordinates(objectiveId: string, model: string, effort: string | null, requestedRuntime?: RuntimeId, unstartedOwner?: boolean): Promise<ConsoleCoordinatesResult> {
+  async function applyObjectiveChatCoordinates(objectiveId: string, model: string, effort: string | null, unstartedOwner?: boolean): Promise<ConsoleCoordinatesResult> {
     const stored = ctx.host.objectiveRecords.get(objectiveId);
     if (!stored) return { ok: false, error: "unknown_objectiveRecord" };
     const previous = readAgentSession(stored);
     const runtime = previous?.runtime ?? "claude";
-    const wanted = requestedRuntime ?? runtime;
+    const wanted = isAntigravityModelId(model.trim()) ? "antigravity" : "claude";
     if (wanted === "antigravity" && !isObjectiveRole(stored)) return { ok: false, error: "coordinates_unsupported" };
     if (wanted !== runtime) {
       if (unstartedOwner === undefined || readObjectiveLaunch(stored).started || chatRegistry.get(objectiveId)?.hasChild) return { ok: false, error: "coordinates_unsupported" };
       let selected: { readonly model?: string; readonly effort?: string; readonly runtime?: RuntimeId } | false;
       let refusal: "invalid_model" | "invalid_effort" = "invalid_model";
-      selected = await readLaunchOptions({ model, runtime: wanted, ...(effort === null ? {} : { effort }) }, "claude", (_, value) => {
+      selected = await readLaunchOptions({ model, ...(effort === null ? {} : { effort }) }, "claude", (_, value) => {
         if (value && typeof value === "object" && "error" in value && value.error === "invalid_effort") refusal = "invalid_effort";
       });
       if (!selected || !selected.model) return { ok: false, error: refusal };
       await chatRegistry.dispose(objectiveId);
       const current = ctx.host.objectiveRecords.get(objectiveId);
       if (!current || readObjectiveLaunch(current).started || chatRegistry.has(objectiveId)) return { ok: false, error: "chat_not_active" };
-      if (wanted === "antigravity" && !isObjectiveRole(current)) return { ok: false, error: "coordinates_unsupported" };
+      if (wanted === "antigravity" && (!isObjectiveRole(current) || !checkAntigravity(model, effort ?? undefined))) {
+        return { ok: false, error: "coordinates_unsupported" };
+      }
       const { effort: _effort, modelSpeed: _speed, ...rest } = current.session as Record<string, unknown>;
       ctx.host.objectiveRecords.patch(objectiveId, { session: { ...rest, runtime: wanted, model: selected.model, ...(selected.effort ? { effort: selected.effort } : {}) } });
       return { ok: true, applied: "now" };
@@ -1594,8 +1555,10 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
 
   async function applyChatCoordinates(chat: NonNullable<ReturnType<AgentChatRegistry["get"]>>, model: string, effort: string | null): Promise<AgentChatCoordinatesResult | { readonly ok: false; readonly error: "invalid_model" }> {
     if (chat.readCoordinates().runtime === "antigravity") {
-      if (!(await objectiveRuntimeModels()).has(model)) return { ok: false, error: "invalid_model" };
-      return chat.changeCoordinates(model, effort);
+      const selected = resolveAntigravity(model);
+      if (!selected) return { ok: false, error: "invalid_model" };
+      if (effort !== null && selected.efforts?.some(level => level.id === effort) !== true) return { ok: false, error: "invalid_effort" };
+      return chat.changeCoordinates(selected.model.id, effort);
     }
     // 런치 메뉴와 같은 행을 세우되 CLI 설치 탐지는 건너뛴다 — 채팅이 이미 돌고 있으니 CLI는 있고,
     // 탐지는 바꿀 때마다 자식 프로세스를 띄워 응답을 초 단위로 늦춘다.
@@ -1747,7 +1710,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     if (isAntigravity) {
       if (!isObjectiveRole(node)) return { ok: false, status: 409, error: "chat_runtime_role_unsupported" };
       if (!acp || !stored.model) return { ok: false, status: 409, error: "chat_runtime_unavailable" };
-      if (!stored.runtimeSession && !(await objectiveRuntimeModels()).has(stored.model)) return { ok: false, status: 409, error: "chat_runtime_model_unavailable" };
+      if (!stored.runtimeSession && !checkAntigravity(toAntigravityModelId(stored.model), stored.effort)) return { ok: false, status: 409, error: "chat_runtime_model_unavailable" };
     }
     const providerSession = isAntigravity ? undefined : readProviderSession(node);
     if (providerSession && findDuplicateBindingOwner(node.id, { id: providerSession.id, transcriptPath: providerSession.transcriptPath })) {
@@ -1862,6 +1825,17 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
       seed: {
         ...(acpParts ? { runtime: {
           ...acpParts,
+          port: {
+            ...acpParts.port,
+            async open(request) {
+              const current = ctx.host.objectiveRecords.get(node.id);
+              if (!current || !isObjectiveRole(current) || readAgentSession(current)?.runtime !== "antigravity"
+                || !checkAntigravity(toAntigravityModelId(request.model.id), request.effort ?? undefined)) {
+                throw new RuntimeError("policy-unavailable", "The selected Antigravity model is unavailable for this Objective.");
+              }
+              return acpParts.port.open(request);
+            },
+          },
           savedSession: stored.runtimeSession,
           newOnly: true as const,
           allowOnce: true as const,

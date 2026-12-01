@@ -127,7 +127,8 @@ export function AgentChatView({
   const isMemberChat = isMember || commanderLedger;
   // 원장 분할 칸 안에 선 본문이면 그 칸 주인 — 바닥 줄 왼쪽이 모델 좌표 대신 이 아바타·이름을 말한다(분할 칸 밖은 null).
   const splitPaneSpeaker = useLedgerSplitPaneSpeaker(context.objectiveId);
-  const splitRoster = useModelRoster(splitPaneSpeaker ? models : undefined, "launch");
+  const splitRole = splitPaneSpeaker?.kind === "commander" || splitPaneSpeaker?.kind === "member" ? splitPaneSpeaker.kind : undefined;
+  const splitRoster = useModelRoster(splitRole ? models : undefined, "launch", splitRole);
   const splitOwnerCoord = React.useMemo(
     () => (splitPaneSpeaker && (splitPaneSpeaker.kind === "commander" || splitPaneSpeaker.kind === "member")
       ? readSpeakerSessionCoordinate(context.objectiveRecord, splitRoster, t("terminal.chat.coordAutoLabel"))
@@ -646,6 +647,7 @@ export function AgentChatView({
       <SessionCoordinateMenu
         objectiveId={context.objectiveId}
         payload={context.objectiveRecord}
+        models={models}
         pending={state.coordinatesPending}
         occupied={state.context ? contextOccupied(state.context) : null}
         working={turnRunning}

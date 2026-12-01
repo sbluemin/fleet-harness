@@ -3,6 +3,7 @@ import { buildGatewayLoadout, buildGatewayEnabledModels, canonicalGatewayCandida
 import { evaluateGatewayCandidateModels, evaluateModelAllowance } from "./routing-allowance.js";
 import { visibleDelegationModels, type GatewayAssignmentExposure } from "./routing-assignment.js";
 import { buildGatewayModelConstraints, type GatewayProvider } from "../models.js";
+import { toAntigravityModelId } from "../model-family.js";
 import { routingBatchInstructions, routingDifficulty, routingSeatEffort, type RoutingChoice } from "./routing-decision.js";
 
 export type GatewayRoutingTargetRole = "commander" | "member";
@@ -30,7 +31,7 @@ export interface GatewayRoutingBatchOptions {
   /** Host-confirmed, cached availability. This read never probes accounts, quota or starts a runtime. */
   readonly readAntigravityRoutingModels?: () => readonly RuntimeModel[] | undefined;
   /** 실제로 확정·저장된 지휘관 모델·강도. 앞 턴의 판단 답이 아니다. */
-  readonly commanderAssignment?: { readonly model: string; readonly runtime?: RuntimeModelId["runtime"]; readonly effort?: string };
+  readonly commanderAssignment?: { readonly model: string; readonly effort?: string };
 }
 export class NoEnabledGatewayModelsError extends Error {}
 
@@ -66,7 +67,7 @@ function readCandidates(exposure: GatewayAssignmentExposure, options: GatewayRou
   const candidates = [
     ...evaluateGatewayCandidateModels(exposure).map(entry => claude(entry.model)),
     ...antigravity.map(({ model, efforts = [], defaultEffort }): Candidate => ({
-      ...model, judgeId: `antigravity:${model.id}`, efforts: efforts.map(effort => effort.id),
+      ...model, judgeId: toAntigravityModelId(model.id), efforts: efforts.map(effort => effort.id),
       ...(defaultEffort && efforts.some(effort => effort.id === defaultEffort) ? { defaultEffort } : {}),
     })),
   ];
@@ -110,7 +111,7 @@ export async function decideGatewayRoutingBatch(
               modelId: candidate.judgeId, provider: "antigravity", quotaPool: ANTIGRAVITY_POOL, efforts: candidate.efforts,
             }))],
           }, tasks,
-          ...(commander ? { commanderAssignment: { model: commander.runtime === "antigravity" ? `antigravity:${commander.model}` : commander.model, ...(commander.effort ? { effort: commander.effort } : {}) } } : {}),
+          ...(commander ? { commanderAssignment: commander } : {}),
         },
         instructions: routingBatchInstructions, difficulty: routingDifficulty,
         criteria: Object.fromEntries(candidates.map((entry, index) => [`c${index}`, entry.judgeId])),

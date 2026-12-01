@@ -10,6 +10,7 @@
  * 모델 이름을 추측하지 않고 "기본"이라고 말한다.
  */
 
+import { fromAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import { launchProviderFromModelId, type LaunchProviderGlyphId } from "../../../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { prettyModelId, rosterCoordinateWords, rosterProviderOf } from "../../../../ai-gateway/client/components/model-coordinate-picker.js";
 import { canonicalModelId, findRosterRow, type ModelRoster } from "../../../../ai-gateway/shared/models.js";
@@ -59,6 +60,8 @@ export interface AgentChatSessionCoordinates {
 
 /** payload의 `launchModel`을 표시 이름으로 옮긴다. 알 수 없는 게이트웨이 id는 접두만 벗긴다. */
 function modelLabel(model: string): string {
+  const acp = fromAntigravityModelId(model);
+  if (acp !== undefined) return acp;
   const named = NATIVE_MODEL_LABELS[canonicalModelId(model)] ?? NATIVE_MODEL_LABELS[model];
   if (named) return named;
   const bare = model.startsWith(GATEWAY_MODEL_PREFIX) ? model.slice(GATEWAY_MODEL_PREFIX.length) : model;

@@ -1,7 +1,7 @@
-import type { ModelCoordinate, ModelRoster, ModelRosterTarget, ResolvedWireCoordinate } from "../shared/models.js";
+import type { ModelCoordinate, ModelRoster, ModelRosterRole, ModelRosterTarget, ResolvedWireCoordinate } from "../shared/models.js";
 /** 서버 쪽 모델 로스터 읽기. 저장값을 매번 읽으므로 Gateway를 저장한 직후의 요청부터 새 로스터를 본다. */
 export interface ModelRosterHost {
-  roster(target: ModelRosterTarget): ModelRoster;
+  roster(target: ModelRosterTarget, role?: ModelRosterRole): ModelRoster;
   /**
    * 저장 좌표를 로스터에 대조해 실행 좌표를 정한다. 저장값은 고쳐 쓰지 않는다. 로스터 밖이면 `fallback`
    * 좌표(생략하면 sonnet) 쪽으로 서고 `fallback:true`다 — 소비자는 그 사실을 실행 기록에 남긴다.

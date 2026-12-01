@@ -35,6 +35,7 @@ export interface AiGatewaySettingsStore {
   readonly writeWireLogEnabled: (enabled: boolean | undefined) => AiGatewayStoredSettings;
   /** `undefined`는 Auto(키 제거). models 선별은 보존한다. */
   readonly writeCompactCeiling: (ceiling: CompactCeiling | undefined) => AiGatewayStoredSettings;
+  readonly writeAntigravityAcpEnabled: (enabled: boolean) => AiGatewayStoredSettings;
   /** `undefined`는 xaiEndpoint 키를 제거해 기본(direct)으로 돌아간다. */
   readonly writeXaiEndpoint: (endpoint: XaiEndpointPreference | undefined) => AiGatewayStoredSettings;
   /**
@@ -166,6 +167,7 @@ export function createAiGatewaySettingsStore(
       ...(current.compactCeiling !== undefined ? { compactCeiling: current.compactCeiling } : {}),
       ...(current.xaiEndpoint !== undefined ? { xaiEndpoint: current.xaiEndpoint } : {}),
       ...(current.antigravityEnabled === true ? { antigravityEnabled: true } : {}),
+      ...(current.antigravityAcpEnabled === true ? { antigravityAcpEnabled: true } : {}),
       // 새 강도 선택의 의미만 표시한다. 로스터 표식은 그대로 이월하여 아직 끝내지 않은 이행을 건너뛰지 않는다.
       effortSelectionVersion: 1,
       ...(current.rosterSeedVersion !== undefined ? { rosterSeedVersion: current.rosterSeedVersion } : {}),
@@ -238,6 +240,9 @@ export function createAiGatewaySettingsStore(
       delete withoutCeiling.compactCeiling;
       return withoutCeiling as AiGatewayStoredSettings;
     }),
+    writeAntigravityAcpEnabled: (enabled) => update((current) => normalizeAiGatewaySettings({
+      ...current, antigravityAcpEnabled: enabled,
+    })),
     writeXaiEndpoint: (endpoint) => update((current) => {
       const next = normalizeAiGatewaySettings({
         ...current,
@@ -263,5 +268,6 @@ function hasStoredValue(settings: AiGatewayStoredSettings): boolean {
     || settings.providerPriority !== undefined
     || settings.compactCeiling !== undefined
     || settings.xaiEndpoint !== undefined
-    || settings.antigravityEnabled === true;
+    || settings.antigravityEnabled === true
+    || settings.antigravityAcpEnabled === true;
 }

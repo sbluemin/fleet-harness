@@ -1,3 +1,4 @@
+import { toAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import type { ResidentRuntimeMcpBinding } from "./canonical-resident.js";
 import type { RuntimeEvent, RuntimePolicy, RuntimePort, RuntimeSession, RuntimeSessionId, RuntimeSessionOrigin } from "@fleet-console/agent-runtime/canonical";
 import { CONTEXT_RESERVED_NAME, CONTEXT_UNSPENT, skillRowsOf } from "./context-breakdown.js";
@@ -1503,7 +1504,7 @@ class AgentChatSession {
    * 지금 좌표와 턴 경계를 기다리는 예약. 예약은 적용하는 비행 내내 남고, 성공하면 같은 동기 블록에서 좌표가 바뀐 뒤에야 비워진다 —
    * 그래서 "예약 없음 + 옛 좌표"는 적용 중이 아니라 적용되지 않았다는 뜻이다(버림·실패·취소).
    */
-  readCoordinates(): import("../../shared/control.js").ConsoleCoordinates {
+  readCoordinates(): import("../../shared/control.js").ConsoleCoordinates & { readonly runtime?: import("../../shared/role-model.js").RuntimeId } {
     const pending = this.pendingCoordinates;
     const refused = this.coordinatesRefusal;
     return {
@@ -1542,13 +1543,17 @@ class AgentChatSession {
    * 예약 표시는 모든 탭이 함께 본다. 저널에는 최신 하나만 남긴다 — 재접속한 탭은 그 하나로
    * 지금의 예약을 안다.
    */
+  private publicModel(id: string): string {
+    return this.seed.runtime?.port.id === "antigravity" ? toAntigravityModelId(id) : id;
+  }
+
   private setPendingCoordinates(next: ChatCoordinates | null): void {
     this.pendingCoordinates = next;
     const at = this.journal.findIndex((held) => held.event.kind === "coordinates-pending");
     if (at >= 0) this.journal.splice(at, 1);
     this.push({
       kind: "coordinates-pending",
-      pending: next === null ? null : { model: next.model, effort: next.launchEffort },
+      pending: next === null ? null : { model: this.publicModel(next.model), effort: next.launchEffort },
     });
   }
 
@@ -1594,9 +1599,9 @@ class AgentChatSession {
       this.seed.onCoordinatesApplied?.({ model: target.model, effort: target.launchEffort });
       this.push({
         kind: "coordinates",
-        model: target.model,
+        model: this.publicModel(target.model),
         effort: target.launchEffort,
-        from: { model: previous.model, effort: previous.launchEffort },
+        from: { model: this.publicModel(previous.model), effort: previous.launchEffort },
         at: Date.now(),
       });
       return true;
@@ -2628,7 +2633,10 @@ class AgentChatSession {
       ...(session.steer ? { steer: (text: string, id: string) => session.steer!({ id, content: text }) } : {}),
       async configure(target) {
         if (!session.configure) throw new Error("chat_coordinates_unsupported");
-        await session.configure({ model: { runtime: runtime.port.id, id: target.model }, effort: target.launchEffort });
+        await session.configure({ model: { runtime: runtime.port.id, id: target.model },
+          // A model-only selection does not ask the vendor to reset an unknown default.
+          ...(target.launchEffort === null && runtime.port.id === "antigravity" ? {} : { effort: target.launchEffort }),
+        });
       },
       interrupt: async () => { finishTools(true); await session.interrupt(); },
       close: async () => { finishTools(true); await session.close(); },

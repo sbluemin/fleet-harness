@@ -1,3 +1,4 @@
+import { fromAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
@@ -141,6 +142,8 @@ const Chevron = ({ back }: { readonly back?: boolean }) => (
 
 /** 로스터 밖 id의 읽을 수 있는 이름 — 접두와 공급자 칸을 벗긴 뒤 다듬는다. */
 export function prettyModelId(model: string): string {
+  const acp = fromAntigravityModelId(model);
+  if (acp !== undefined) return acp;
   const id = canonicalModelId(model);
   const bare = id.includes("--") ? id.slice(id.lastIndexOf("--") + 2) : id;
   return bare.replace(/\[1m\]$/u, "-1M").split(/[-_]+/u).filter(Boolean)

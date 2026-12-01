@@ -1,8 +1,11 @@
 import type http from "node:http";
+import { EventEmitter } from "node:events";
+import { createAntigravityModels, type AntigravityCatalogueSource } from "../../features/ai-gateway/host/antigravity-models.js";
+import { createModelRosterHost } from "../../features/ai-gateway/host/model-roster.js";
 
 import { sanitizeAgentOptionsData, type AgentOptionsData } from "@fleet-console/infra";
 import type { ConsoleRuntimeContext } from "../../features/execution/host/context.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { normalizeAiGatewaySettings, type AiGatewayStoredSettings } from "@fleet-console/ai-gateway";
 import { registerTerminalSettingsRoutes } from "../../features/settings/host/execution-settings-routes.js";
@@ -21,6 +24,8 @@ interface HarnessOptions {
   readonly aiGateway?: AiGatewayStoredSettings;
   readonly wireLogEnabled?: boolean;
   readonly applyError?: boolean;
+  readonly antigravity?: AntigravityCatalogueSource;
+  readonly live?: boolean;
 }
 
 describe("terminal settings routes", () => {
@@ -147,6 +152,51 @@ describe("terminal settings routes", () => {
     expect(harness.writes).toEqual([{ status: 401, body: { error: "unauthorized" } }]);
     expect(harness.updateCalls).toBe(0);
   });
+
+  it("admits ACP only through the explicit existing settings switch, without selecting its models for the pool", async () => {
+    const row = { model: { runtime: "antigravity", id: "opus[1m]" }, label: "Fixture Opus" } as const;
+    let rows: readonly typeof row[] = [];
+    const discover = vi.fn(async () => { rows = [row]; });
+    const restore = vi.fn(async () => { rows = [row]; });
+    const clear = vi.fn(() => { rows = []; });
+    const antigravity = { discoverModels: discover, restoreModels: restore, clearModels: clear, readModels: () => rows };
+    const h = createRouteHarness({ aiGateway: { version: 1, antigravityEnabled: true }, antigravity });
+    const pathname = "/api/v1/agent/settings";
+    const send = async (method: string, body?: unknown, origin = "http://127.0.0.1:1", harness = h) => {
+      const request = { method, headers: { origin, "content-type": "application/json" }, body } as unknown as http.IncomingMessage;
+      await harness.handle({ req: request, res: new EventEmitter() as http.ServerResponse, pathname });
+      return harness.writes.pop();
+    };
+    await h.antigravity.restore();
+    expect(await send("GET")).toMatchObject({ status: 200, body: { antigravityAcp: { enabled: false, status: "off" } } });
+    expect(await send("PUT", { antigravityAcpEnabled: true }, "https://wrong.test")).toMatchObject({ status: 401 });
+    expect(await send("PUT", { antigravityAcpEnabled: true, aiGateway: null })).toMatchObject({ status: 400 });
+    expect(await send("PUT", { aiGateway: { models: [{ id: "antigravity--opus[1m]" }] } })).toMatchObject({ status: 400 });
+    expect(discover).not.toHaveBeenCalled();
+    expect(restore).not.toHaveBeenCalled();
+    expect(await send("PUT", { antigravityAcpEnabled: true })).toMatchObject({ status: 200, body: {
+      aiGateway: null, antigravityAcp: { enabled: true, status: "ready" },
+      aiGatewayCatalog: { providers: expect.arrayContaining([{ id: "antigravity", models: [expect.objectContaining({ id: "antigravity--opus[1m]", name: "Fixture Opus" })] }]) },
+    } });
+    const roleRoster = createModelRosterHost({ readAntigravityModels: h.antigravity.read });
+    const ids = (target: "launch" | "agent", role?: "commander" | "member") => roleRoster.roster(target, role).flatMap(group => group.rows.map(row => row.id));
+    expect(ids("launch", "commander")).toContain("antigravity--opus[1m]");
+    expect(ids("launch", "member")).toContain("antigravity--opus[1m]");
+    expect(ids("launch")).not.toContain("antigravity--opus[1m]");
+    expect(ids("agent", "commander")).not.toContain("antigravity--opus[1m]");
+    const selection = { models: [{ id: "antigravity--opus[1m]" }] };
+    expect(await send("PUT", { aiGateway: selection })).toMatchObject({ status: 200, body: { aiGateway: selection } });
+    expect(discover).toHaveBeenCalledOnce();
+    const restarted = createRouteHarness({ antigravity, aiGateway: h.currentAiGateway() });
+    rows = [];
+    await restarted.antigravity.restore();
+    expect(await send("GET", undefined, undefined, restarted)).toMatchObject({ status: 200, body: { aiGateway: selection, antigravityAcp: { status: "ready" } } });
+    expect(discover).toHaveBeenCalledOnce();
+    expect(restore).toHaveBeenCalledOnce();
+    expect(await send("PUT", { antigravityAcpEnabled: false })).toMatchObject({ status: 200, body: { aiGateway: selection, antigravityAcp: { status: "off" } } });
+    expect(clear).toHaveBeenCalledOnce();
+    expect(ids("launch", "commander")).not.toContain("antigravity--opus[1m]");
+  });
 });
 
 function createRouteHarness(options: HarnessOptions = {}) {
@@ -164,9 +214,10 @@ function createRouteHarness(options: HarnessOptions = {}) {
     registerWsHandler: () => undefined,
     host: {
       http: {
-        readJsonBody: async () => (options.bodyNull ? null : (options.body ?? {})),
+        readJsonBody: async (req: http.IncomingMessage & { body?: unknown }) => (options.bodyNull ? null : (req.body ?? options.body ?? {})),
         writeJson: (_res: http.ServerResponse, status: number, body: unknown) => { writes.push({ status, body }); },
       },
+      requestLifetime: () => ({ touch: () => options.live !== false, isLive: () => options.live !== false }),
       security: {
         validateHost: () => true,
         isTerminalAuthorized: () => options.terminalAuthorized ?? true,
@@ -183,9 +234,7 @@ function createRouteHarness(options: HarnessOptions = {}) {
   };
   const isRegisteredTheater = (id: string) => id === "theater-1";
   const commodoreSystemPrompts = createCommodoreSystemPromptService(agentOptionsService, isRegisteredTheater);
-  registerTerminalSettingsRoutes(ctx, {
-    commodoreSystemPrompts,
-    aiGatewayStore: {
+  const aiGatewayStore: Parameters<typeof registerTerminalSettingsRoutes>[1]["aiGatewayStore"] = {
       path: "/test/ai-gateway.json",
       read: () => aiGateway,
       // 실 store(core-ai-gateway settings-store)의 write와 같은 보존 규칙을 지킨다.
@@ -207,6 +256,7 @@ function createRouteHarness(options: HarnessOptions = {}) {
           ...(aiGateway.xaiEndpoint !== undefined
             ? { xaiEndpoint: aiGateway.xaiEndpoint }
             : {}),
+          antigravityAcpEnabled: aiGateway.antigravityAcpEnabled,
           models: [],
           ...(value ?? {}),
         });
@@ -239,6 +289,10 @@ function createRouteHarness(options: HarnessOptions = {}) {
         }
         return aiGateway;
       },
+      writeAntigravityAcpEnabled: (enabled) => {
+        updateCalls += 1;
+        return (aiGateway = normalizeAiGatewaySettings({ ...aiGateway, antigravityAcpEnabled: enabled }));
+      },
       writeXaiEndpoint: (endpoint) => {
         updateCalls += 1;
         aiGateway = normalizeAiGatewaySettings({
@@ -252,7 +306,11 @@ function createRouteHarness(options: HarnessOptions = {}) {
         }
         return aiGateway;
       },
-    },
+  };
+  const antigravity = createAntigravityModels(options.antigravity, aiGatewayStore, () => {});
+  registerTerminalSettingsRoutes(ctx, {
+    commodoreSystemPrompts, aiGatewayStore,
+    ...(options.antigravity ? { antigravityModels: antigravity } : {}),
     wireLogRuntime: {
       enabled: () => options.wireLogEnabled ?? aiGateway.wireLogEnabled === true,
       apply: (enabled) => {
@@ -268,6 +326,7 @@ function createRouteHarness(options: HarnessOptions = {}) {
     handleTheaterPrompt: routers.get("agent/commodore-system-prompt")!,
     handleSubagents: routers.get("agent/commodore-subagents")!,
     commodoreSystemPrompts,
+    antigravity,
     writes,
     currentData: () => data,
     currentAiGateway: () => aiGateway,

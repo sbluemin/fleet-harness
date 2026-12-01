@@ -5,6 +5,7 @@ import path from "node:path";
 import { createClaudeRuntimePort, type ClaudeRuntimeOptions, type ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import { RuntimeError, type RuntimeSession, type RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
 import { claudeGatewayModelPolicy, difficultyQuestionId, type GatewayRoutingTargetRole, type ProviderStatusMap, type RoutingChoice, type RoutingDifficultyQuestion } from "@fleet-console/ai-gateway";
+import { isAntigravityModelId } from "@fleet-console/ai-gateway/model-family";
 import { clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts } from "../shared/models.js";
 import { buildModelRoster, rosterWireModelId } from "./model-roster.js";
 
@@ -23,7 +24,7 @@ export interface RoutingAssignment {
 export interface RoutingAssignRequest {
   readonly objectiveId: string;
   readonly judge: RoutingAssignment;
-  readonly commander?: RoutingAssignment & { readonly runtime?: "claude" | "antigravity" };
+  readonly commander?: RoutingAssignment;
   readonly targetRole?: GatewayRoutingTargetRole;
   readonly items: { key: string; prompt: string }[];
 }
@@ -38,7 +39,7 @@ export function parseRoutingAssignRequest(body: unknown): RoutingAssignRequest |
   const objectiveId = routingObjectiveId(record.objectiveId);
   if (!objectiveId) return undefined;
   const judge = readAssignment(record.judge);
-  if (!judge || (judge.runtime !== undefined && judge.runtime !== "claude")) return undefined;
+  if (!judge || isAntigravityModelId(judge.model.trim())) return undefined;
   const commander = record.commander === undefined ? undefined : readAssignment(record.commander);
   if (record.commander !== undefined && !commander) return undefined;
   const targetRole = record.targetRole;
@@ -60,13 +61,13 @@ export function parseRoutingAssignRequest(body: unknown): RoutingAssignRequest |
   return { objectiveId, judge, ...(commander ? { commander } : {}), ...(targetRole ? { targetRole } : {}), items };
 }
 
-function readAssignment(value: unknown): (RoutingAssignment & { runtime?: "claude" | "antigravity" }) | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const { model, effort, runtime } = value as { model?: unknown; effort?: unknown; runtime?: unknown };
+function readAssignment(value: unknown): RoutingAssignment | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || Object.keys(value).some(key => key !== "model" && key !== "effort")) return undefined;
+  const { model, effort } = value as { model?: unknown; effort?: unknown };
   if (typeof model !== "string" || !model.trim() || model.length > 512) return undefined;
   if (effort !== undefined && (typeof effort !== "string" || effort.length > 32)) return undefined;
-  if (runtime !== undefined && runtime !== "claude" && runtime !== "antigravity") return undefined;
-  return { model, ...(typeof effort === "string" && effort ? { effort } : {}), ...(runtime ? { runtime } : {}) };
+  return { model, ...(typeof effort === "string" && effort ? { effort } : {}) };
 }
 
 type DisposeReason = "model_change" | "failure" | "archive" | "shutdown";

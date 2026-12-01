@@ -2096,7 +2096,7 @@ describe("upper-session routing batch", () => {
     const readAntigravityRoutingModels = vi.fn(() => [agy] as readonly typeof agy[] | undefined);
     type Choose = Parameters<typeof decideGatewayRoutingBatch>[2]["choose"];
     const choose = vi.fn<Choose>(async (question): ReturnType<Choose> => {
-      const seat = Object.keys(question.criteria).find(key => question.criteria[key] === "antigravity:opus[1m]");
+      const seat = Object.keys(question.criteria).find(key => question.criteria[key] === "antigravity--opus[1m]");
       if (!seat) return {};
       return { t0: { seat, difficulty: "high" } };
     });
