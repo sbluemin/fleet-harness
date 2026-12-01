@@ -654,6 +654,44 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   font-size: var(--t-sm);
   line-height: 1.55;
 }
+.commodore-edge-completed h3 {
+  margin: 0 0 var(--space-1);
+  padding-inline: 6px;
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+}
+.commodore-edge-completed-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  max-block-size: calc(3 * (1.4em + 8px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.commodore-edge-completed-list button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.commodore-edge-completed-list button:hover {
+  background: var(--wash-hover);
+}
+.commodore-edge-completed-list button:focus-visible {
+  box-shadow: var(--focus-face);
+}
 .commodore-edge-board-link {
   display: flex;
   align-items: center;
