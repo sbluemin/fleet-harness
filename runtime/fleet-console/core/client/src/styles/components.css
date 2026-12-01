@@ -3015,21 +3015,20 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   flex: 1;
 }
 
-/* 사이드바 최상단 고정 유틸리티 영역(승인 · 목표 보드) — 스크롤되는 사령관 목록 위에 항상 고정한다. */
+/* 사이드바 최상단 고정 유틸리티 영역(승인 · 목표 보드) — 스크롤되는 사령관 목록 위에 항상 고정하고, 구분선 없이 여백으로 목록과 가른다. */
 .side-bar-nav-wrap {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 0 var(--space-2) var(--space-2);
-  margin-bottom: var(--space-1);
-  border-bottom: 1px solid var(--hairline-column);
+  padding: 0 var(--space-2);
+  margin-bottom: var(--space-3);
 }
 
 .side-bar-nav-wrap.is-compact {
   align-items: center;
   gap: 6px;
-  padding: 0 var(--space-1) var(--space-2);
+  padding: 0 var(--space-1);
 }
 
 .side-bar-command-board-row {
