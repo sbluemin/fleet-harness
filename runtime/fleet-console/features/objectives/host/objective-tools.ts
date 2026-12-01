@@ -301,6 +301,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (!objective || caller?.kind !== "objectiveRecord") return refuse("not_participant");
       const root = store.sharedDir(objective.commodoreId, objective.id);
       const bytes = await readSharedEvidence(path.isAbsolute(source) ? source : path.join(root, source), root, context.signal);
+      context.signal?.throwIfAborted();
       // 읽기를 기다리는 동안 명단이 바뀌었다면 그 목표에 bytes를 남기지 않는다.
       const current = participated(caller);
       if (!current || current.id !== objective.id) return refuse("not_participant");
@@ -318,6 +319,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       async (args, before, _caller, context) => {
         // 모델 제안을 먼저 확인한다 — 카탈로그를 읽는 동안 보드가 바뀌었을 수 있으니 판정은 다시 읽은 보드로 한다.
         const roster = args.members ? await rosterOf(args.members, context.signal) : undefined;
+        context.signal?.throwIfAborted();
         const objective = find(before.id);
         if (args.criteria !== undefined && !objective.criteriaOpen) return refuse("criteria_not_planning");
         if (objective.edited) return refuse("board_changed", { hint: BOARD_CHANGED });
@@ -374,6 +376,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       async ({ members }, before, _caller, context) => {
         // 모델 제안을 모두 확인한 뒤에 더한다 — 한 명이라도 거절되면 아무도 더하지 않는다.
         const roster = await rosterOf(members, context.signal);
+        context.signal?.throwIfAborted();
         const objective = find(before.id);
         // 한 명씩 저장하므로 상한을 넘길 요청은 아무도 더하기 전에 거절한다 — 일부만 남은 채 실패로 답하지 않는다.
         if (objective.members.length + members.length > MAX_MEMBERS) return refuse("too_many_members");
@@ -387,6 +390,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       async ({ member, model, effort }, before, _caller, context) => {
         const memberId = resolveMember(find(before.id), member);
         const [proposal] = await rosterOf([{ role: "member", model, effort }], context.signal);
+        context.signal?.throwIfAborted();
         if (!proposal || !("launch" in proposal) || !proposal.launch) throw new ObjectiveStoreError("gateway_models_unavailable");
         const updated = await launch.memberPatched(before.id, memberId, { launch: proposal.launch }, "commander");
         return text({ ok: true, memberId, launch: updated.members.find((entry) => entry.id === memberId)!.launch });

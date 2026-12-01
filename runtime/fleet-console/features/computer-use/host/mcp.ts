@@ -465,7 +465,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           // Objective의 허용을 받지 않았으면 패널에서 사람의 답을 기다린다.
           const denied = await holdComputerUse(deps, context.sessionLabel, spec.id, AbortSignal.any([controller.signal, ...(context.signal ? [context.signal] : [])]));
           if (denied) return denied;
-          if (controller.signal.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
+          if (controller.signal.aborted || context.signal?.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
           const scope = scopeOf(deps, objectiveIdFromSessionLabel(context.sessionLabel));
           if (scope.shared) return runShared(spec, args, context, scope);
           const sessionLabel = owner(context.sessionLabel);

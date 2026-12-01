@@ -34,18 +34,19 @@ export function specToMcpTool(spec: AgentToolSpec): McpTool {
 export function installExecutorToolCallRouter(
   runtime: McpRouterRuntime,
   sessionToken: string,
-  ctx: { cwd: string; sessionLabel?: string; signal?: AbortSignal },
+  ctx: { cwd: string; sessionLabel?: string; signal?: AbortSignal; acquireToolCallSignal?: () => AbortSignal | undefined },
 ): void {
   runtime.server.setOnToolCallArrived(sessionToken, (toolName, args) => {
     const toolCallId = crypto.randomUUID();
-    void runtime.registry.invoke(toolName, args, {
-      cwd: ctx.cwd,
-      sessionLabel: ctx.sessionLabel,
-      toolCallId,
-      signal: ctx.signal,
-    })
-      .then((result) => runtime.server.resolveToolCall(sessionToken, toolCallId, result), (err) => {
-        runtime.server.resolveToolCall(sessionToken, toolCallId, {
+    const scoped = ctx.acquireToolCallSignal;
+    const turn = scoped?.();
+    const signal = turn && ctx.signal ? AbortSignal.any([turn, ctx.signal]) : turn ?? ctx.signal;
+    const invoke = () => runtime.registry.invoke(toolName, args, { cwd: ctx.cwd, sessionLabel: ctx.sessionLabel, toolCallId, signal });
+    const result = !scoped ? invoke() : turn && signal ? invokeUntilAborted(signal, invoke) : Promise.resolve(callUnavailable());
+    void result.then((value) => {
+        runtime.server.resolveToolCall(sessionToken, toolCallId, scoped && signal?.aborted ? callUnavailable() : value);
+      }, (err) => {
+        runtime.server.resolveToolCall(sessionToken, toolCallId, scoped && signal?.aborted ? callUnavailable() : {
           content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
           isError: true,
         });
@@ -61,6 +62,23 @@ export function installExecutorToolCallRouter(
         catch { /* Logging cannot reject another detached Promise. */ }
       });
     return toolCallId;
+  });
+}
+
+const callUnavailable = (): McpCallToolResult => ({
+  content: [{ type: "text", text: "Tool call unavailable outside its active turn" }], isError: true,
+});
+
+/** Abandon a reply immediately, even if an already-dispatched operation cannot itself be interrupted. */
+function invokeUntilAborted(signal: AbortSignal, invoke: () => Promise<McpCallToolResult>): Promise<McpCallToolResult> {
+  if (signal.aborted) return Promise.resolve(callUnavailable());
+  return new Promise((resolve, reject) => {
+    const stop = () => resolve(callUnavailable());
+    signal.addEventListener("abort", stop, { once: true });
+    void invoke().then(
+      (result) => { signal.removeEventListener("abort", stop); resolve(result); },
+      (error) => { signal.removeEventListener("abort", stop); reject(error); },
+    );
   });
 }
 

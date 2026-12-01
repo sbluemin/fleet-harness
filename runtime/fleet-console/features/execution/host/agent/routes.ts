@@ -1,5 +1,5 @@
-import type { ResidentRuntimeMcpBinding } from "./canonical-resident.js";
-import type { RuntimeMcpBinding, RuntimePort, RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
+import { createObjectiveRuntimeMcpCredentials, type BindObjectiveRuntimeMcp } from "./objective-runtime-mcp.js";
+import type { RuntimePort, RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
 import { runtimeModelIdSchema, type RuntimeId } from "../../shared/role-model.js";
 import { readObjectiveLaunchSource } from "../../../objectives/shared/records/launch-source.js";
 import crypto from "node:crypto";
@@ -67,12 +67,7 @@ interface AgentRouteDeps {
   /** Inject only when the installed runtime can enforce these role policies without hooks. */
   readonly antigravityRuntime?: RuntimePort;
   /** Required for ACP: credentials alone do not establish turn-scoped handler cancellation. */
-  readonly bindObjectiveRuntimeMcp?: (input: {
-    readonly objectiveId: string;
-    readonly label: string;
-    readonly cwd: string;
-    readonly credentials: RuntimeMcpBinding;
-  }) => ResidentRuntimeMcpBinding & Required<Pick<ResidentRuntimeMcpBinding, "beginTurn">>;
+  readonly bindObjectiveRuntimeMcp?: BindObjectiveRuntimeMcp;
   readonly organize?: AgentOrganizeActions;
   readonly agentOptionsService: AgentOptionsService;
   readonly commodoreSystemPrompts?: CommodoreSystemPromptService;
@@ -1743,39 +1738,16 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     const chatModelSpeed = readAgentSession(node)?.modelSpeed;
     const mcpTokenLabel = `chat:${node.id}`;
     let freshConsumed = false;
-    const acpMcp: RuntimeMcpBinding = {
-      async bind({ runtime: runtimeId, signal }) {
-        if (runtimeId !== "antigravity") throw new Error("chat_runtime_mismatch");
-        // The label identifies the Objective to its existing role gates. The bearer, not the
-        // label, changes on every connection. Do not let an old release touch a later lease.
-        const label = mcpTokenLabel;
-        const calls = new AbortController();
-        let released = false;
-        let issued = false;
-        const cancelPending = () => {
-          if (!released) { computerUseMcp?.cancelSession(label); browserMcp?.cancelSession(label); }
-        };
-        const release = () => {
-          if (released) return;
-          cancelPending();
-          released = true;
-          calls.abort();
-          if (issued) runtime.dedicatedMcpSession.releaseSessionToken(label);
-        };
-        try {
-          const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
-          signal.throwIfAborted();
-          issued = true;
-          const tokens = await runtime.dedicatedMcpSession.issueSessionToken({ cwd, includeTool: isHostSessionToolAllowed, label, signal: calls.signal });
-          const endpoints = tokens.map(({ name, token }) => {
-            const server = endpoint.servers.find((entry) => entry.name === name);
-            if (!server) throw new Error("chat_fleet_tools_unavailable");
-            return { name, transport: "http" as const, url: server.url, headers: { Authorization: `Bearer ${token}` } };
-          });
-          return { endpoints, cancelPending, release };
-        } catch (error) { release(); throw error; }
+    const acpMcp = createObjectiveRuntimeMcpCredentials({
+      session: runtime.dedicatedMcpSession,
+      origin,
+      onTurnFinished(label) {
+        // Lease cleanup owns ACP turn resources, including the pending Objective grant broker.
+        computerUseMcp?.cancelSession(label);
+        browserMcp?.cancelSession(label);
+        deps.onTurnSettled?.(node.id);
       },
-    };
+    });
     const saveRuntimeSession = (coordinate: RuntimeSessionId): boolean => {
       if (coordinate.runtime !== "antigravity" || !coordinate.id || listAllObjectiveRecords().some((record) => record.id !== node.id && readAgentSession(record)?.runtimeSession?.id === coordinate.id)) return false;
       const current = ctx.host.objectiveRecords.get(node.id);
@@ -1830,28 +1802,33 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         claudeConfigDir,
         origin: sessionOrigin,
         ...(previousTranscriptPaths.length > 0 ? { previousTranscriptPaths } : {}),
-        resolveFleetMcpServers: async () => {
-          const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
-          const tokens = await runtime.dedicatedMcpSession.issueSessionToken({
-            cwd,
-            // PTY 주입과 같은 필터다. 이 세션에 허용된 호스트 도구만 실린다.
-            includeTool: (toolId) => isHostSessionToolAllowed(toolId),
-            label: mcpTokenLabel,
-          });
-          // 토큰을 기준으로 싣는다 — 이번 런치에 토큰을 내지 않은 서버(꺼진 실험 기능)는 빠지고, 토큰은 있는데
-          // 주소가 없으면 조립 오류다. PTY 주입(`injectAgentCliProfile`)과 같은 규칙이다.
-          return tokens.map(({ name, token }) => {
-            const server = endpoint.servers.find((entry) => entry.name === name);
-            if (!server) throw new Error(`Dedicated MCP endpoint missing for ${name}`);
-            return {
-              name: server.name,
-              url: server.url,
-              headers: [{ name: "Authorization", value: `Bearer ${token}` }],
-              ...(server.alwaysLoad ? { alwaysLoad: true } : {}),
-            };
-          });
-        },
-        releaseFleetMcpServers: () => runtime.dedicatedMcpSession.releaseSessionToken(mcpTokenLabel),
+        ...(!isAntigravity ? {
+          // ACP의 철회는 lease가 소유한다 — 이전 세션의 라벨 회수가 새 자격에 닿지 않는다.
+          resolveFleetMcpServers: async () => {
+            const endpoint = await runtime.dedicatedMcpSession.getEndpoint();
+            const tokens = await runtime.dedicatedMcpSession.issueSessionToken({
+              cwd,
+              // PTY 주입과 같은 필터다. 이 세션에 허용된 호스트 도구만 실린다.
+              includeTool: (toolId) => isHostSessionToolAllowed(toolId),
+              label: mcpTokenLabel,
+            });
+            // 토큰을 기준으로 싣는다 — 이번 런치에 토큰을 내지 않은 서버(꺼진 실험 기능)는 빠지고, 토큰은 있는데
+            // 주소가 없으면 조립 오류다. PTY 주입(`injectAgentCliProfile`)과 같은 규칙이다.
+            return tokens.map(({ name, token }) => {
+              const server = endpoint.servers.find((entry) => entry.name === name);
+              if (!server) throw new Error(`Dedicated MCP endpoint missing for ${name}`);
+              return {
+                name: server.name,
+                url: server.url,
+                headers: [{ name: "Authorization", value: `Bearer ${token}` }],
+                ...(server.alwaysLoad ? { alwaysLoad: true } : {}),
+              };
+            });
+          },
+          releaseFleetMcpServers: () => runtime.dedicatedMcpSession.releaseSessionToken(mcpTokenLabel),
+          cancelComputerUse: () => { computerUseMcp?.cancelSession(mcpTokenLabel); browserMcp?.cancelSession(mcpTokenLabel); },
+          onTurnSettled: () => deps.onTurnSettled?.(node.id),
+        } : {}),
         // 재생이 만난 첨부 경로를 미리보기 좌표로 되돌리는 유일한 문. 스토어가 모르는 경로(지난
         // 프로세스가 만든 것)는 null이고, 그 자리는 바이트 없는 첨부로 선다.
         resolveAttachmentId: (filePath: string) => launchAttachments.idForPath(filePath),
@@ -1868,7 +1845,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           // 이미 있는 원장에만 전달하고 잠든 세션은 깨우지 않는다.
           chatRegistry.get(recipientObjectiveId)?.noteReceived({ id: `${node.id}:${toolUseId}`, from, senderObjectiveId: node.id, text });
         },
-        cancelComputerUse: () => { computerUseMcp?.cancelSession(mcpTokenLabel); browserMcp?.cancelSession(mcpTokenLabel); },
         ...(chatModelSpeed ? { modelSpeed: chatModelSpeed } : {}),
         // Read at SDK launch (including a new child on resume), not when the resident chat is created.
         resolveAdditionalDisallowedTools: () => {
@@ -1942,7 +1918,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           observability.updateTerminalSessionProviderSession(node.id, updated);
         },
         canReportActivity: () => observability.getTerminalSessionInfo(node.id)?.chatActive === true,
-        onTurnSettled: () => deps.onTurnSettled?.(node.id),
         onTurnEnd: (output) => ctx.consoleControl?.reportTurnEnd(node.id, output),
         // 채팅 자식의 cwd도 같은 이유로 세션이 직접 알린다 — "지금 어디" 축이 두 얼굴에서 같이 따라간다.
         onCwdChanged: (nextCwd) => workspaceContext.observe(node.id, node.theaterId, nextCwd),

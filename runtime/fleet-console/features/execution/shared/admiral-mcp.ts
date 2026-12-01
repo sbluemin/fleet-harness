@@ -1,13 +1,9 @@
+import type { ExecutorSessionRequest } from "@fleet-console/agent-runtime/mcp";
 import type { ConsoleMcpTool } from "./tools.js";
 /** 서버 내부 연결 계약. URL과 토큰은 브라우저 DTO에 포함하지 않는다. */
 export interface AdmiralMcpSession {
   getEndpoint(): Promise<{ readonly servers: readonly { readonly name: string; readonly url: string; readonly alwaysLoad?: boolean }[] }>;
-  issueSessionToken(request: {
-    readonly label: string;
-    readonly cwd: string;
-    readonly signal?: AbortSignal;
-    readonly includeTool?: (toolId: string) => boolean;
-  }): readonly { readonly name: string; readonly token: string }[];
+  issueSessionToken(request: ExecutorSessionRequest): readonly { readonly name: string; readonly token: string }[];
   releaseSessionToken(label: string): void;
   cleanup(): void;
 }

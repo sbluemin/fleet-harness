@@ -31,6 +31,11 @@ import { DesktopEngine } from "../../features/browser/host/desktop-engine.js";
 import { BrowserService } from "../../features/browser/host/service.js";
 import { BROWSER_GLOBAL_ID } from "../../features/browser/shared/browser-id.js";
 import { createCommodoreMcpPort, type OpenCommodoreMcpLease } from "../../features/execution/host/commodore-mcp.js";
+import { createAdmiralMcpHost } from "../../features/execution/host/admiral-mcp.js";
+import { createObjectiveRuntimeMcpBinder, createObjectiveRuntimeMcpCredentials } from "../../features/execution/host/agent/objective-runtime-mcp.js";
+import { createFleetGatewayAgentRuntimeLifecycle } from "@fleet-console/agent-runtime/fleet";
+import type { RuntimeMcpLease } from "@fleet-console/agent-runtime/canonical";
+import type { ConsoleMcpTool } from "../../features/execution/shared/tools.js";
 
 const fixture = String.raw`
 const readline = require('node:readline');
@@ -140,6 +145,183 @@ async function connect(host: ReturnType<typeof createComputerUseMcpHost>) {
 }
 const objective = (id: string, computerUse?: ObjectiveRecord["computerUse"]): ObjectiveRecord => ({ id, commodoreId: "c", theaterId: "t", type: "agent", pluginId: null, title: id, geometry: null, ts: { createdAt: 0, updatedAt: 0 }, computerUse });
 const allowed = { enabled: true, language: "en" } as const;
+
+it("revokes Objective ACP turns through the real loopback dispatchers while preserving other participants and unscoped Claude calls", async () => {
+  const f = setup();
+  let origin = "";
+  const transport = createMcpHttpTransport(() => origin);
+  const listener = http.createServer((req, res) => { if (!transport.handle(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${(listener.address() as { port: number }).port}`;
+  const records = [objective("commander", allowed), objective("member")];
+  const scope = (id: string) => ({ contextId: "commander", participantId: id, shared: true });
+  const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
+  engine.subscriberOpened("fixture");
+  engine.setHost("fixture");
+  const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, reason: null, host: "fixture" }), desktop: engine, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
+  const browser = createBrowserMcpHost({ transport: transport.transport, service, objectiveRecords: () => records, useContext: scope,
+    screenshots: { save: () => { throw new Error("unexpected screenshot write"); }, release: () => {}, cleanup: () => {} } });
+  const desktop = createComputerUseMcpHost({ transport: transport.transport, service: f.service, experimentEnabled: () => true, objectiveRecords: () => records, useContext: scope });
+  let commanderAdmitted = true;
+  const admiral = createAdmiralMcpHost(transport.transport, { resolveCaller: (label) => label.startsWith("chat:") ? { kind: "objectiveRecord", objectiveId: label.slice(5) } : null });
+  const calls = new Map<string, { signal: AbortSignal; reply(): void }>();
+  const board: ConsoleMcpTool = {
+    name: "board", description: "Objective fixture", inputSchema: { type: "object", properties: { wait: { type: "string" } } },
+    execute: async (args, context) => {
+      const answer = { content: [{ type: "text", text: context.caller?.kind === "objectiveRecord" ? context.caller.objectiveId : "invalid" }], isError: false };
+      const { wait } = args as { wait?: string };
+      if (!wait) return answer;
+      return new Promise((resolve) => calls.set(wait, { signal: context.signal!, reply: () => resolve(answer) }));
+    },
+  };
+  const admitCommander = (caller: Parameters<Parameters<typeof admiral.registerReserved>[2]["admit"]>[0]) => caller.kind === "objectiveRecord" && caller.objectiveId === "commander" && commanderAdmitted;
+  admiral.registerReserved("fleet-commander", [board], { admit: admitCommander, refusal: "not_commander" });
+  admiral.registerReserved("fleet-member", [board], { admit: (caller) => caller.kind === "objectiveRecord" && caller.objectiveId === "member", refusal: "not_member" });
+  admiral.registerReserved("fleet-ai-gateway", [createGatewayModelsTool(() => ({ models: [] }))], { admit: admitCommander, refusal: "not_commander" });
+  const browserConnection = browser.connect();
+  const desktopConnection = desktop.connect();
+  const runtime = await createFleetGatewayAgentRuntimeLifecycle({ additionalMcpSessions: [admiral.connect(), browserConnection, desktopConnection] });
+  const credentials = createObjectiveRuntimeMcpCredentials({ session: runtime.dedicatedMcpSession, origin, onTurnFinished(label) {
+    browserConnection.cancelSession(label);
+    desktopConnection.cancelSession(label);
+  } });
+  const bind = createObjectiveRuntimeMcpBinder();
+  const input = { objectiveId: "commander", label: "chat:commander", cwd: "/fixture", credentials };
+  const binding = bind(input);
+  const memberBinding = bind({ ...input, objectiveId: "member", label: "chat:member" });
+  const opening = { runtime: "antigravity", origin: { mode: "new" }, signal: new AbortController().signal } as const;
+  function endpoint(lease: RuntimeMcpLease, name: string) {
+    const found = lease.endpoints.find((item) => item.name === name);
+    if (!found || found.transport !== "http") throw new Error(`Missing ${name}`);
+    return found;
+  }
+  const rpc = (ep: ReturnType<typeof endpoint>, method: string, params = {}, headers = ep.headers) => fetch(ep.url, {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const call = async (ep: ReturnType<typeof endpoint>, name: string, args = {}): Promise<McpResult> => (await (await rpc(ep, "tools/call", { name, arguments: args })).json()).result;
+  const driving = () => service.state(BROWSER_GLOBAL_ID).driving;
+  const start = async (ep: ReturnType<typeof endpoint>, key: string) => {
+    const result = call(ep, "board", { wait: key });
+    await vi.waitFor(() => expect(calls.has(key)).toBe(true));
+    return { result, call: calls.get(key)! };
+  };
+  let first: RuntimeMcpLease | undefined;
+  let member: RuntimeMcpLease | undefined;
+  let fresh: RuntimeMcpLease | undefined;
+  try {
+    expect(() => bind({ ...input, label: "chat:member" })).toThrow("scope_invalid");
+    await expect(binding.bind({ ...opening, runtime: "claude" })).rejects.toThrow("runtime_mismatch");
+    const wrongOrigin = createObjectiveRuntimeMcpCredentials({ session: runtime.dedicatedMcpSession, origin: "http://127.0.0.1:1", onTurnFinished() {} });
+    await expect(bind({ ...input, credentials: wrongOrigin }).bind(opening)).rejects.toThrow("not_loopback");
+    first = await binding.bind(opening); // Failed publication must not retain the label or its credentials.
+    member = await memberBinding.bind(opening);
+    await expect(bind(input).bind(opening)).rejects.toThrow("already_bound");
+    const commander = endpoint(first, "fleet-commander");
+    const gateway = endpoint(first, "fleet-ai-gateway");
+    const browserOne = endpoint(first, "fleet-browser");
+    const computerOne = endpoint(first, "fleet-computer-use");
+    const memberTool = endpoint(member, "fleet-member");
+    expect(member.endpoints.map(({ name }) => name)).not.toContain("fleet-ai-gateway");
+    expect((await rpc(gateway, "tools/list", {}, memberTool.headers)).status).toBe(401);
+    expect((await rpc(commander, "tools/list", {}, { ...commander.headers, Origin: origin })).status).toBe(404);
+    expect((await rpc(commander, "tools/list")).status).toBe(200);
+    expect((await call(commander, "board")).isError).toBe(true);
+    expect((await call(gateway, "models")).isError).toBe(true);
+    expect((await call(browserOne, "tabs_context")).isError).toBe(true);
+    expect((await call(computerOne, "computer_apps")).isError).toBe(true);
+
+    const one = binding.beginTurn();
+    const two = memberBinding.beginTurn();
+    expect(text(await call(gateway, "models"))).toBe('{"models":[]}');
+    expect(text(await call(memberTool, "board"))).toBe("member");
+    commanderAdmitted = false;
+    expect((await call(gateway, "models")).isError).toBe(true);
+    commanderAdmitted = true;
+    for (const lease of [first, member]) {
+      const web = await call(endpoint(lease, "fleet-browser"), "tabs_context");
+      expect(web.isError, text(web)).toBe(false);
+      const desk = await call(endpoint(lease, "fleet-computer-use"), "computer_apps");
+      expect(desk.isError, text(desk)).toBe(false);
+    }
+    const sharedOwner = f.service.activeOwner();
+    expect(sharedOwner).toBeTruthy();
+    const stopped = await start(commander, "stop");
+    const other = await start(memberTool, "other");
+    const browserWait = call(browserOne, "handoff", { action: "request", reason: "fixture handoff" });
+    await vi.waitFor(() => expect(service.state(BROWSER_GLOBAL_ID).spaces.some((item) => item.attention?.reason === "fixture handoff")).toBe(true));
+    const windowsBefore = f.calls("windows").length;
+    let sendWindows!: (result: FakeResponse) => void;
+    const blockedWindows = new Promise<FakeResponse>((resolve) => { sendWindows = resolve; });
+    const reply = f.replies.getMockImplementation()!;
+    f.replies.mockImplementation((request) => request.method === "windows" ? blockedWindows : reply(request));
+    const deviceWait = call(computerOne, "computer_apps");
+    await vi.waitFor(() => expect(f.calls("windows")).toHaveLength(windowsBefore + 1));
+    one.cancel();
+    expect(stopped.call.signal.aborted).toBe(true);
+    for (const pending of [stopped.result, browserWait, deviceWait]) expect((await pending).isError).toBe(true);
+    f.replies.mockImplementation(reply);
+    sendWindows({ windows: [sample] });
+    expect(other.call.signal.aborted).toBe(false);
+    expect(driving()).toBe(true);
+    expect(f.service.activeOwner()).toBe(sharedOwner);
+    stopped.call.reply();
+    other.call.reply();
+    expect(text(await other.result)).toBe("member");
+    two.settle();
+    expect(f.service.activeOwner()).toBeNull();
+    expect(driving()).toBe(false);
+    await f.service.waitForRelease();
+
+    const next = binding.beginTurn();
+    one.settle(); // Late result of a stopped turn must not revoke the next turn.
+    expect(text(await call(commander, "board"))).toBe("commander");
+    const settled = await start(commander, "settle");
+    await first.cancelPending(); // Adapter ends pending work before emitting turn-ended.
+    next.settle();
+    expect(settled.call.signal.aborted).toBe(true);
+    expect((await settled.result).isError).toBe(true);
+    settled.call.reply();
+
+    binding.beginTurn();
+    expect((await call(computerOne, "computer_apps")).isError).toBe(false);
+    expect((await call(browserOne, "tabs_context")).isError).toBe(false);
+    const closed = await start(commander, "close");
+    await first.release();
+    expect(closed.call.signal.aborted).toBe(true);
+    expect((await closed.result).isError).toBe(true);
+    expect(f.service.activeOwner()).toBeNull();
+    expect(driving()).toBe(false);
+    closed.call.reply();
+    await f.service.waitForRelease();
+
+    const abort = new AbortController();
+    fresh = await binding.bind({ ...opening, signal: abort.signal });
+    for (const old of first.endpoints) {
+      const replacement = endpoint(fresh, old.name);
+      expect(replacement.url).toBe(endpoint(first, old.name).url);
+      expect(replacement.headers).not.toEqual(endpoint(first, old.name).headers);
+      expect((await rpc(endpoint(first, old.name), "tools/list")).status).toBe(401);
+    }
+    binding.beginTurn();
+    await first.release();
+    expect(text(await call(endpoint(fresh, "fleet-commander"), "board"))).toBe("commander");
+    abort.abort();
+    expect((await rpc(endpoint(fresh, "fleet-commander"), "tools/list")).status).toBe(401);
+
+    // The SDK's ordinary pre-existing credential path needs no per-turn scope and keeps Objective authorization.
+    const tokens = runtime.dedicatedMcpSession.issueSessionToken({ label: input.label, cwd: input.cwd });
+    const claude = { ...commander, headers: { Authorization: `Bearer ${tokens.find(({ name }) => name === commander.name)!.token}` } };
+    expect(text(await call(claude, "board"))).toBe("commander");
+    commanderAdmitted = false;
+    expect((await call(claude, "board")).isError).toBe(true);
+    runtime.dedicatedMcpSession.releaseSessionToken(input.label);
+  } finally {
+    for (const pending of calls.values()) pending.reply();
+    await first?.release(); await member?.release(); await fresh?.release();
+    await runtime.cleanup(); await admiral.dispose(); await browser.dispose(); await desktop.dispose(); await transport.dispose();
+    await new Promise<void>((resolve) => { listener.close(() => resolve()); listener.closeAllConnections(); });
+  }
+});
 
 describe("Commodore served MCP lease", () => {
   it("binds resident tools and their grants to a host lease, not persisted MCP settings or model input", async () => {

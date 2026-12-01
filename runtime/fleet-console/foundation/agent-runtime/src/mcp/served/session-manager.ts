@@ -64,6 +64,8 @@ export interface ExecutorSessionRequest {
   readonly label: string;
   readonly cwd: string;
   readonly signal?: AbortSignal;
+  /** Optional host policy sampled once per tool call. No signal means no active turn; discovery still works. */
+  readonly acquireToolCallSignal?: () => AbortSignal | undefined;
   /**
    * Narrows which registered agent tools this host session may call.
    * Omit to expose every registered agent tool.
@@ -260,6 +262,7 @@ function issueSessionToken(
         cwd,
         sessionLabel: label,
         signal: request.signal,
+        acquireToolCallSignal: request.acquireToolCallSignal,
       });
       tokens.push({ name, token });
     }
