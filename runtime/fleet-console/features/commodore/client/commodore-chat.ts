@@ -551,9 +551,19 @@ function actionReason(theaterId: string, index: CommodoreObjectiveIndex, tool: E
   }
   const allowedKinds = tool.action && Object.hasOwn(TOOL_ACTION_BOARD_KINDS, tool.action) ? TOOL_ACTION_BOARD_KINDS[tool.action] : undefined;
   if (tool.action === "criteria_approve" || tool.action === "criteria_reject") {
-    const matched = (objective.actions ?? []).filter(
+    const windowMatches = (objective.actions ?? []).filter(
       (action) => mine(action.by) && (allowedKinds === undefined || allowedKinds.includes(action.kind)) && Math.abs(action.at - tool.at) <= 60_000,
     );
+    let best: (typeof windowMatches)[number] | undefined;
+    for (const candidate of windowMatches) {
+      if (!best || Math.abs(candidate.at - tool.at) < Math.abs(best.at - tool.at)) best = candidate;
+    }
+    if (!best) return undefined;
+    // approve("all") 는 보드에서 한 번의 동기 reduce 로 같은 시각(수 ms 안)에 여러 건을 기록한다.
+    // 1분 안에 따로 호출한 다른 승인·거절 호출과 섞이지 않도록 가장 가까운 호출 묶음만 취한다.
+    const matched = tool.action === "criteria_approve"
+      ? windowMatches.filter((action) => Math.abs(action.at - best.at) <= 500)
+      : [best];
     const whys = matched.map((action) => (mine(action.by) ? action.by.why?.trim() : "")).filter((v): v is string => Boolean(v));
     if (whys.length > 0) return whys.join("\n");
     const proposals = matched.map((action) => action.proposalText?.trim()).filter((v): v is string => Boolean(v));

@@ -98,27 +98,27 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   const [selectedStepId, setSelectedStepId] = React.useState<string | null>(null);
   const [expandedStepTargets, setExpandedStepTargets] = React.useState<Readonly<Record<string, boolean>>>({});
 
-  // `reveal` 점프가 들어오면 1회만 자동 펼침·숨겨진 과거 단계 해제·해당 단계 선택을 수행하고,
-  // 이후 사용자가 「접기」를 누르면 정상적으로 접히도록 `revealedHere` 를 `expanded` 에 영구 OR 하지 않는다.
-  const lastRevealRef = React.useRef<string | null>(null);
+  // `reveal` 점프가 들어오면 렌더 단계에서 동기 상태로 1회만 자동 펼침·숨겨진 과거 단계 해제·해당 단계 선택을 반영한다.
+  // 이렇게 해야 부모 `GroupConversation` 의 reveal effect 가 펼쳐진 최종 DOM·대상 칩 좌표를 측정한 뒤 요청을 소비할 수 있고,
+  // 이후 사용자가 「접기」를 누르면 정상적으로 접힌다.
+  const [appliedRevealId, setAppliedRevealId] = React.useState<string | null>(null);
   const revealedHere = revealedEntryId != null && group.entryIds.includes(revealedEntryId);
-  React.useEffect(() => {
-    if (!revealedHere || !revealedEntryId) {
-      lastRevealRef.current = null;
-      return;
-    }
-    if (lastRevealRef.current === revealedEntryId) return;
-    lastRevealRef.current = revealedEntryId;
-    setUserExpanded(true);
+  if (revealedHere && revealedEntryId && appliedRevealId !== revealedEntryId) {
+    setAppliedRevealId(revealedEntryId);
+    if (userExpanded !== true) setUserExpanded(true);
     for (const target of group.targets) {
       const hit = target.steps.find((step) => step.id === revealedEntryId);
       if (hit) {
-        setExpandedStepTargets((prev) => (prev[target.key] ? prev : { ...prev, [target.key]: true }));
-        if (hit.reason.length > 0) setSelectedStepId(hit.id);
+        if (!expandedStepTargets[target.key]) {
+          setExpandedStepTargets((prev) => (prev[target.key] ? prev : { ...prev, [target.key]: true }));
+        }
+        if (hit.reason.length > 0 && selectedStepId !== hit.id) setSelectedStepId(hit.id);
         break;
       }
     }
-  }, [revealedHere, revealedEntryId, group.targets]);
+  } else if (!revealedHere && appliedRevealId !== null) {
+    setAppliedRevealId(null);
+  }
 
   const expanded = group.forceOpen || (userExpanded ?? group.defaultExpanded);
   const isMultiTarget = group.targets.length >= 2;

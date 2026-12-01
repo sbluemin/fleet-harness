@@ -114,6 +114,7 @@
 .dispatch-flow.is-revealed .dispatch-flow-ribbon,
 .dispatch-flow.is-revealed .dispatch-flow-compact,
 .dispatch-flow.is-revealed .dispatch-flow-canvas,
+.dispatch-flow-step.is-revealed,
 .dispatch-exchange.is-revealed,
 .dispatch-alert.is-revealed {
   animation: group-chat-reveal 1.4s ease-out;
@@ -137,12 +138,11 @@
   font-size: var(--t-xs);
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide), border-color var(--duration-fast) var(--ease-glide);
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
 }
 
 .dispatch-flow-ribbon:hover {
   background: var(--wash-hover);
-  border-color: var(--hairline-strong);
   color: var(--text-primary);
 }
 

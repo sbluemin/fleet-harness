@@ -4533,4 +4533,26 @@ it("projects Commodore board actions into per-objective consolidated dispatch fl
   expect(wakes).toHaveLength(1);
   expect(wakes[0]!.entry.id).toBe("c9");
   expect(wakes[0]!.entry.text).toContain("기준 제안 1");
+
+  // 1분 안에 따로 실행한 criteria_approve 호출은 서로의 기준 문구를 섞지 않고,
+  // 단일 approve("all") 호출이 같은 시각에 기록한 묶음은 함께 표시한다.
+  const criteriaObjectives = [
+    {
+      ...boardObjectives[0]!,
+      actions: [
+        { id: "ca1", at: 10_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 A" },
+        { id: "ca2", at: 30_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 B" },
+        { id: "ca3", at: 30_002, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 C" },
+      ],
+    },
+  ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+  const criteriaTranscript: CommodoreTranscriptEntry[] = [
+    { seq: 1, at: 10_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
+    { seq: 2, at: 30_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
+  ];
+  const criteriaEntries = commodoreConversationEntries(t, "c1", criteriaTranscript, [], criteriaObjectives, undefined, null, "보리");
+  const ca1Entry = criteriaEntries.find((entry) => entry.id === "c1" && entry.kind === "board-action");
+  const ca2Entry = criteriaEntries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
+  expect(ca1Entry?.kind === "board-action" ? ca1Entry.text : "").toBe("기준 A");
+  expect(ca2Entry?.kind === "board-action" ? ca2Entry.text : "").toBe("- 기준 B\n- 기준 C");
 });
