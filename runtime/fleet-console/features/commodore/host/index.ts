@@ -65,6 +65,8 @@ export interface CommodoreFeatureDeps {
   readonly attachments: (AttachmentHost | undefined);
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
+  /** 호스트가 이미 인증한 full 접속 세션만 돌려준다. 로컬 무인증 요청은 undefined다. */
+  readonly resolvePluginReviewSession?: (req: import("node:http").IncomingMessage) => string | undefined;
   readonly agent: ConsoleResidentAgentDeps;
   /** 마켓플레이스 받기·설치에 쓰는 `claude` CLI 를 Console 수명에 묶어 띄운다. */
   readonly processes?: OwnedProcessPort;
@@ -337,6 +339,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   });
   const commodoreRoutes = createCommodoreRoutes(context, store, {
     sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
+    ...(deps.resolvePluginReviewSession ? { resolvePluginReviewSession: deps.resolvePluginReviewSession } : {}),
     ...(deps.readCliStatus ? { cliStatus: deps.readCliStatus } : {}),
     theaterIds, summary, list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map(summary),
     order: orderedIds,

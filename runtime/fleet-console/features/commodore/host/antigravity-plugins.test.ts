@@ -1,9 +1,14 @@
 import fs from "node:fs";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, antigravityPluginReviewSchema } from "../shared/contracts/plugins.js";
 import { prepareAntigravityPlugins } from "./antigravity-plugins.js";
 import { createCommodorePlugins } from "./plugins.js";
+import { createCommodoreRoutes, type CommodoreRouteContext } from "./routes.js";
+import type { CommodoreStore } from "./store.js";
 
 const alpha = "alpha@team";
 const script = '"${CLAUDE_PLUGIN_ROOT}/bin/review.sh"';
@@ -77,6 +82,78 @@ const fixture = () => {
 };
 
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+
+it("binds the HTTP confirmation to the admitted connection and the Commodore's current selected installation", async () => {
+  const f = fixture();
+  const expectedOrigin = "https://fleet.example.test:443";
+  const selected = new Map([ ["owner", [alpha]], ["other-commodore", [alpha]], ["not-selected", []] ]);
+  const admitted = new WeakMap<IncomingMessage, string>();
+  const calls = new WeakMap<IncomingMessage, { body: unknown; safe: boolean; write: boolean }>();
+  let answer: { status: number; body: unknown } | undefined;
+  const context = { host: {
+    security: {
+      validateHost: (req: IncomingMessage) => calls.get(req)?.safe === true,
+      isTerminalAuthorized: (req: IncomingMessage) => req.headers.origin === expectedOrigin,
+      isWriteAdmitted: (req: IncomingMessage) => calls.get(req)?.write === true,
+      expectedOrigin: () => expectedOrigin,
+    },
+    http: {
+      readJsonBody: async (req: IncomingMessage) => calls.get(req)?.body,
+      writeJson: (_res: ServerResponse, status: number, body: unknown) => { answer = { status, body }; },
+    },
+  } } as unknown as CommodoreRouteContext;
+  const store = { read: (id: string) => selected.has(id) ? { plugins: selected.get(id) } : null } as unknown as CommodoreStore;
+  const assertWritable = vi.fn((id: string) => { expect(selected.has(id)).toBe(true); });
+  const routes = createCommodoreRoutes(context, store, { plugins: f.plugins, resolvePluginReviewSession: req => admitted.get(req), assertWritable });
+  const request = async (route: string, body: unknown, { origin = expectedOrigin, handle = "viewer-a/session-1", safe = true, write = true } = {}) => {
+    const req = new IncomingMessage(new Socket());
+    req.method = "POST";
+    req.headers = { origin, "content-type": "application/json", "x-authenticated-session": "viewer-a/session-1" };
+    if (handle) admitted.set(req, handle);
+    calls.set(req, { body, safe, write });
+    answer = undefined;
+    const res = new ServerResponse(req);
+    await routes.find(target => target.name === route)!.handler({ req, res, pathname: route });
+    expect(answer).toBeDefined();
+    return { ...answer!, cacheControl: res.getHeader("Cache-Control") };
+  };
+  const body = { commodoreId: "owner", pluginId: alpha };
+  const review = async () => {
+    const answer = await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body);
+    expect(answer.status).toBe(200);
+    expect(answer.cacheControl).toBe("no-store");
+    return antigravityPluginReviewSchema.parse(answer.body);
+  };
+  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body, { handle: "" })).body).toEqual({ error: "review_session_unavailable" });
+  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, { ...body, reviewerScope: "viewer-a/session-1" })).status).toBe(400);
+  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body, { origin: "https://other.example.test" })).status).toBe(401);
+  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body, { safe: false })).status).toBe(401);
+  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, body, { write: false })).status).toBe(401);
+  expect((await request(ANTIGRAVITY_PLUGIN_REVIEW_ROUTE, { ...body, commodoreId: "not-selected" })).body).toEqual({ error: "plugin_not_found" });
+
+  const first = await review();
+  expect(first).toMatchObject({ id: alpha, version: "1.0", runs: expect.arrayContaining([{ kind: "hook", label: "SessionStart", command: script }]) });
+  const confirm = { ...body, reviewId: first.reviewId };
+  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm, { handle: "viewer-b/session-1" })).status).toBe(400);
+  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm, { handle: "viewer-a/session-2" })).status).toBe(400);
+  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, { ...confirm, commodoreId: "other-commodore" })).status).toBe(400);
+  selected.set("owner", []);
+  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm)).body).toEqual({ error: "plugin_not_found" });
+  selected.set("owner", [alpha]);
+  expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "review-required" });
+  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm)).body).toEqual({ ok: true });
+  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, confirm)).status).toBe(400);
+  expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "approved" });
+
+  const expired = await review();
+  f.advance(300_001);
+  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, { ...body, reviewId: expired.reviewId })).body).toEqual({ error: "trust_required" });
+  const changed = await review();
+  f.put(path.join(f.installed, "bin/review.sh"), "#!/bin/sh\n# same version but different bytes\n");
+  expect((await request(ANTIGRAVITY_PLUGIN_APPROVAL_ROUTE, { ...body, reviewId: changed.reviewId })).body).toEqual({ error: "trust_required" });
+  expect(f.plugins.antigravityInputs([alpha])[0]).toMatchObject({ trust: "review-required" });
+  expect(f.executable).not.toHaveBeenCalled();
+});
 
 describe("Antigravity selected plugin staging", () => {
   it("requires a specific same-owner, current installation review without promoting old Claude trust", async () => {
