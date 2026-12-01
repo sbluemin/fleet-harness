@@ -84,10 +84,20 @@ async function composePostcardDataUrl(
   });
 }
 
-async function dataUrlToPngBlob(dataUrl: string): Promise<Blob | null> {
+function dataUrlToPngBlob(dataUrl: string): Blob | null {
   try {
-    const res = await fetch(dataUrl);
-    return await res.blob();
+    const comma = dataUrl.indexOf(",");
+    if (comma < 0) return null;
+    const header = dataUrl.slice(0, comma);
+    const payload = dataUrl.slice(comma + 1);
+    const mimeMatch = /^data:([^;,]+)/i.exec(header);
+    const mime = mimeMatch?.[1] || "image/png";
+    const binary = /;base64$/i.test(header) ? atob(payload) : decodeURIComponent(payload);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
   } catch {
     return null;
   }
@@ -195,7 +205,7 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
       try {
         const ClipboardItemCtor = (window as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
         if (navigator.clipboard?.write && ClipboardItemCtor) {
-          const blob = await dataUrlToPngBlob(finalUrl);
+          const blob = dataUrlToPngBlob(finalUrl);
           if (blob) {
             await navigator.clipboard.write([new ClipboardItemCtor({ "image/png": blob })]);
             onStatusBanner(t("theWorld.photo.copiedToast"));

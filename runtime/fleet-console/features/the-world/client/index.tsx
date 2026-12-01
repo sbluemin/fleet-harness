@@ -124,13 +124,14 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
         },
         (err) => {
           stagePromise = null;
+          LazyWorldStage = lazy(loadStage);
           throw err;
         },
       );
     }
     return stagePromise;
   };
-  const LazyWorldStage = lazy(loadStage);
+  let LazyWorldStage = lazy(loadStage);
 
   const descriptor: ClientFeatureDescriptor = {
     id: THE_WORLD_PLUGIN_ID,
@@ -152,13 +153,23 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
       }
     }, [enabled, worldOpen]);
     if (!enabled || !worldOpen) return null;
+    const StageComponent = LazyWorldStage;
     return (
       <FeatureErrorBoundary
         key={retryKey}
-        fallback={<WorldErrorVeil deps={deps} onRetry={() => setRetryKey((n) => n + 1)} />}
+        fallback={(
+          <WorldErrorVeil
+            deps={deps}
+            onRetry={() => {
+              stagePromise = null;
+              LazyWorldStage = lazy(loadStage);
+              setRetryKey((n) => n + 1);
+            }}
+          />
+        )}
       >
         <Suspense fallback={<WorldLoadingVeil deps={deps} />}>
-          <LazyWorldStage />
+          <StageComponent />
         </Suspense>
       </FeatureErrorBoundary>
     );
