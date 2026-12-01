@@ -1,4 +1,4 @@
-import { useRuntimeModels } from "../../execution/client/components/runtime-model-select.js";
+import { discoverRuntimeModels, useRuntimeModelDiscovery, useRuntimeModels } from "../../execution/client/components/runtime-model-select.js";
 import type { RuntimeId } from "../../execution/shared/role-model.js";
 import type { ReactNode } from "react";
 
@@ -171,6 +171,23 @@ function useLaunchRoster(): ModelRoster | null {
   return useModelRoster(models, "launch");
 }
 
+function RuntimeDiscoveryAction({ t }: { readonly t: Translate<ObjectiveMessageKey> }) {
+  const status = useRuntimeModelDiscovery();
+  const message = status.phase === "failed"
+    ? t(status.error === "unauthorized" ? "objectives.launch.runtimeDiscoveryUnauthorized"
+      : status.error === "chat_runtime_unavailable" ? "objectives.launch.runtimeDiscoveryUnavailable" : "objectives.launch.runtimeDiscoveryFailed")
+    : status.phase === "checking" ? t("objectives.launch.runtimeDiscoveryChecking")
+    : status.phase === "ready" ? t("objectives.launch.runtimeDiscoveryReady")
+    : status.phase === "empty" ? t("objectives.launch.runtimeDiscoveryEmpty") : null;
+  return <div className="fc-coord-menu-group">
+    <div className="fc-coord-menu-divider" role="separator" />
+    <button type="button" role="menuitem" className="fc-coord-menu-item" disabled={status.phase === "checking"} onClick={() => { void discoverRuntimeModels(); }}>
+      <span className="fc-coord-menu-label">{t("objectives.launch.runtimeDiscovery")}</span>
+    </button>
+    <p role="status" className={message ? "fc-coord-menu-caption fc-coord-menu-note" : "objectives-sr"}>{message}</p>
+  </div>;
+}
+
 export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, startAtList = false, head, extras, runtime, canPickAntigravity = false, reconfirm = false }: LaunchControlProps) {
   const roster = useLaunchRoster();
   const runtimeModels = useRuntimeModels(canPickAntigravity && !locked);
@@ -211,6 +228,7 @@ export function LaunchControl({ t, model, effort, locked, onChange, trigger, tri
         className: `objectives-launch${trigger ? " objectives-glyph" : ""}`,
       }}
       {...(head ? { head } : {})}
+      {...(canPickAntigravity && !locked ? { footer: <RuntimeDiscoveryAction t={t} /> } : {})}
       {...((extras?.length || runtimeExtras.length) ? { extras: [...(extras ?? []), ...runtimeExtras] } : {})}
     />
   );
