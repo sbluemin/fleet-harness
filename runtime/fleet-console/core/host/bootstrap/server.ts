@@ -4,7 +4,7 @@ import type { ConsoleControlHost } from "../../../features/execution/shared/cont
 import type { ConsoleHostPorts } from "./host-ports.js";
 import { createObjectiveStorage, createObjectivesFeature, type ObjectivesFeature } from "../../../features/objectives/host/index.js";
 import { createQuotaFeature } from "../../../features/quota/host/index.js";
-import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, userClaudeHome, type CommodoreFeature } from "../../../features/commodore/host/index.js";
+import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, createObjectivePluginMcpRelay, userClaudeHome, type CommodoreFeature } from "../../../features/commodore/host/index.js";
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { withoutSidebarCommodore } from "../../../features/commodore/shared/contracts/sidebar-layout.js";
 import { CONSOLE_SIDEBAR_PATH, sidebarTarget, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "../../../protocol/desktop/console-section.js";
@@ -3043,6 +3043,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         } },
       });
       if (objectiveAntigravity) executionCleanupCallbacks.add(objectiveAntigravity.close);
+      const objectiveMcpOrigin = consoleFeaturePorts.server.origin();
+      const objectivePluginMcp = objectiveAntigravity && objectiveMcpOrigin ? createObjectivePluginMcpRelay({
+        origin: objectiveMcpOrigin,
+        transport: mcpHttp.transport,
+        processes: { spawnOwned(request) {
+          const child = ownedProcesses.spawn({ ...request, env: request.env ?? {}, stdin: request.stdin ?? "pipe", owner: "agent:antigravity-plugin" });
+          return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => ownedProcesses.killGroup(child, signal) });
+        } },
+      }) : undefined;
       const execution = await startConsoleExecution(createConsoleRuntimeContext({
         consoleControl,
         isCommanderSession: (sessionId) => {
@@ -3069,6 +3078,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           return commodore.composeObjectiveAntigravity(input, {
             ...objectiveAntigravity.staging,
             subagentsKept: (commodoreId) => commodoreSystemPrompts.subagentsKept(commodoreId),
+            ...(objectivePluginMcp ? { pluginMcp: objectivePluginMcp } : {}),
           });
         },
       });
