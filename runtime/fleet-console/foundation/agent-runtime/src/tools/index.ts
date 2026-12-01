@@ -5,6 +5,7 @@ export type {
   McpTool,
   RegisteredTool,
   RegisterExecutorToolOptions,
+  ToolInputSchemaVariant,
 } from "../tools/spec.js";
 export type {
   McpToolRegistry,

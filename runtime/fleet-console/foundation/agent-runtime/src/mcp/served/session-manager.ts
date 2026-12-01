@@ -8,7 +8,7 @@ import {
   type McpRouterRuntime,
   registerExecutorSessionTools,
 } from "./router.js";
-import type { AgentToolSpec } from "../../tools/spec.js";
+import type { AgentToolSpec, ToolInputSchemaVariant } from "../../tools/spec.js";
 
 export interface ExecutorMcpRouterRuntime {
   readonly name: string;
@@ -35,6 +35,8 @@ export interface ExecutorMcpSessionRequest {
   readonly specs: readonly AgentToolSpec[];
   readonly cwd: string;
   readonly signal?: AbortSignal;
+  /** 이 세션의 `tools/list`에 낼 스키마 계열. 생략은 기본 정의다. */
+  readonly inputSchema?: ToolInputSchemaVariant;
 }
 
 export interface ExecutorMcpSession {
@@ -69,6 +71,8 @@ export interface ExecutorSessionRequest {
    * Omit to expose every registered agent tool.
    */
   readonly includeTool?: (toolId: string) => boolean;
+  /** 이 세션의 `tools/list`에 낼 스키마 계열(agy 세션이면 `antigravity`). 생략은 기본 정의다. 호출 검증은 바뀌지 않는다. */
+  readonly inputSchema?: ToolInputSchemaVariant;
 }
 
 export interface ExecutorServerToken {
@@ -201,7 +205,7 @@ function createExecutorMcpSession(
   assertNonEmptyExecutorTools(request.serverName, request.specs);
 
   const token = crypto.randomUUID();
-  registerExecutorSessionTools(runtime.runtime, token, [...request.specs]);
+  registerExecutorSessionTools(runtime.runtime, token, [...request.specs], request.inputSchema);
   installExecutorToolCallRouter(runtime.runtime, token, {
     cwd,
     signal: request.signal,
@@ -255,7 +259,7 @@ function issueSessionToken(
         : allTools;
       if (!runtime.resources?.length) assertNonEmptyExecutorTools(name, tools);
       const token = crypto.randomUUID();
-      registerExecutorSessionTools(runtime, token, tools);
+      registerExecutorSessionTools(runtime, token, tools, request.inputSchema);
       installExecutorToolCallRouter(runtime, token, {
         cwd,
         sessionLabel: label,

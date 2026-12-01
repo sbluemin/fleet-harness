@@ -60,6 +60,11 @@ export interface ConsoleMcpTool {
   readonly description: string;
   readonly inputSchema: Readonly<Record<string, unknown>>;
   /**
+   * agy(Antigravity CLI)가 읽지 못하는 `inputSchema`를 대신해 agy 세션의 `tools/list`에만 내는 정의. 없으면 `inputSchema` 그대로다.
+   * 인자 검증은 언제나 `inputSchema`로 한다.
+   */
+  readonly antigravityInputSchema?: Readonly<Record<string, unknown>>;
+  /**
    * 도구의 action 선언 — `defineConsoleTool(...).plugin(...)` 이 채운다.
    */
   readonly actionSchema?: ConsoleActionSchema;

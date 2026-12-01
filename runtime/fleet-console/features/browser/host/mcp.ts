@@ -4,6 +4,7 @@ import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTran
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
 import { z } from "zod";
 import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
+import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID, commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop";
 import { GLOBAL_BROWSER_OWNER_ID, invalidTargetMessage, type BrowserCaller, type BrowserService } from "./service.js";
@@ -142,6 +143,8 @@ export interface BrowserPluginOptions {
 
 export interface BrowserPluginConnection {
   readonly embeddedServer: ClaudeGatewayMcpServer;
+  /** `embeddedServer`와 같은 도구·같은 핸들러를 정의 목록으로 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP 로 내줄 때 쓴다. */
+  readonly tools: readonly ConsoleMcpTool[];
   readonly toolNames: readonly string[];
   endTurn(): void;
   dispose(): Promise<void>;
@@ -276,9 +279,10 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
         deps.service.interrupt(BROWSER_GLOBAL_ID, participantId);
         deps.service.endAgentSession(BROWSER_GLOBAL_ID, "turn", participantId);
       };
-      const tools = createBrowserToolSpecs({ ...deps, screenshotDelivery: "inline" }).map((spec) => {
+      // 한 도구의 핸들러는 하나다 — 프로세스 안 서버(Claude)와 HTTP 로 내주는 목록(`tools`)이 같은 함수를 부른다.
+      const handlers = createBrowserToolSpecs({ ...deps, screenshotDelivery: "inline" }).map((spec) => {
         const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
-        return defineTool(spec.id, spec.description, schema.shape, async (args) => {
+        const run = async (args: unknown) => {
           if (closed || controller.signal.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
           const availability = deps.service.availability();
           const refusal = refusalForAvailability(availability);
@@ -294,10 +298,12 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
             if (closed || call.signal.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
             return result as { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
           } finally { calls.delete(call); }
-        });
+        };
+        return { spec, schema, run };
       });
       const connection: BrowserPluginConnection = {
-        embeddedServer: createEmbeddedMcpServer({ name: FLEET_BROWSER_MCP_SERVER, tools, instructions: BROWSER_MCP_INSTRUCTIONS }),
+        embeddedServer: createEmbeddedMcpServer({ name: FLEET_BROWSER_MCP_SERVER, tools: handlers.map(({ spec, schema, run }) => defineTool(spec.id, spec.description, schema.shape, run)), instructions: BROWSER_MCP_INSTRUCTIONS }),
+        tools: handlers.map(({ spec, run }): ConsoleMcpTool => ({ name: spec.id, description: spec.description, inputSchema: spec.parameters as Readonly<Record<string, unknown>>, execute: run })),
         toolNames: specs.map((spec) => spec.id),
         endTurn,
         dispose() {

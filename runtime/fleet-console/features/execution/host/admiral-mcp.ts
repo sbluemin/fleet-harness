@@ -85,6 +85,7 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
         registry.registerAgentTool({
           id: tool.name, tag: tool.name, title: tool.name, description: tool.description,
           promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [], parameters: tool.inputSchema,
+          ...(tool.antigravityInputSchema ? { antigravityParameters: tool.antigravityInputSchema } : {}),
           execute: async (args, context) => {
             const label = unscopedLabel(context.sessionLabel);
             const caller = callerOf(label);
@@ -135,6 +136,7 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
         name,
         tools: entry.commodoreTools.map(({ tool, run }): ConsoleMcpTool => ({
           name: tool.name, description: tool.description, inputSchema: tool.inputSchema,
+          ...(tool.antigravityInputSchema ? { antigravityInputSchema: tool.antigravityInputSchema } : {}),
           execute: (args, context) => run(args, { cwd: directory, commodoreId, ...(context.toolCallId ? { toolCallId: context.toolCallId } : {}), ...(context.signal ? { signal: context.signal } : {}) }),
         })),
       }] : []);
@@ -187,4 +189,71 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
       if (errors.length) throw new AggregateError(errors.map((result) => result.reason), "Admiral MCP cleanup failed");
     },
   };
+}
+
+/** `serveToolGroups`가 세션 하나에 내준 HTTP 서버 — 이름은 도구 묶음 이름 그대로, 헤더는 그 세션의 Bearer. */
+export interface ServedToolGroup {
+  readonly name: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+/**
+ * 프로세스 안 서버로 싣던 도구 묶음(`AgentToolGroup`)을 세션 하나에 HTTP MCP 서버로 내준다 — 프로세스 안 서버를 받지 못하는
+ * 런타임(agy)용이다. 등록부(`add`)와 같은 served 경로·같은 규칙을 쓴다: 묶음마다 `createServedMcpEndpoint`를 공유 transport 에
+ * 걸고, 세션 라벨로 토큰을 하나 낸다. 인자는 도구의 `inputSchema`로 검증하고, 목록에는 `inputSchema` 선택값을 낸다.
+ * 무엇을 싣는지는 정하지 않는다 — 호출자가 Claude 세션에 싣던 묶음을 그대로 넘긴다. 돌려준 `dispose`가 토큰과 서버를 거둔다.
+ */
+export async function serveToolGroups(options: {
+  readonly transport: McpHttpTransport;
+  readonly groups: readonly { readonly name: string; readonly tools: readonly ConsoleMcpTool[] }[];
+  readonly label: string;
+  readonly cwd: string;
+  /** 세션 수명 — 걸리면 진행 중 호출이 끊긴다. */
+  readonly signal?: AbortSignal;
+  readonly inputSchema?: "antigravity";
+  readonly onFailure?: (kind: string, error: unknown) => void;
+}): Promise<{ readonly servers: readonly ServedToolGroup[]; dispose(): Promise<void> }> {
+  const controller = new AbortController();
+  const lifetime = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+  const opened: { manager: ReturnType<typeof createExecutorSessionManager>; server: ReturnType<typeof createServedMcpEndpoint> }[] = [];
+  const dispose = async () => {
+    controller.abort();
+    const closing = opened.splice(0).map(({ manager, server }) => { manager.cleanup(); return server.stop(); });
+    await Promise.allSettled(closing);
+  };
+  try {
+    const servers: ServedToolGroup[] = [];
+    for (const group of options.groups) {
+      if (!group.tools.length) continue;
+      const registry = createMcpToolRegistry();
+      const snapshotStore = createMcpToolSnapshotStore();
+      for (const tool of group.tools) {
+        const schema = z.fromJSONSchema(tool.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
+        registry.registerAgentTool({
+          id: tool.name, tag: tool.name, title: tool.name, description: tool.description,
+          promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [], parameters: tool.inputSchema,
+          ...(tool.antigravityInputSchema ? { antigravityParameters: tool.antigravityInputSchema } : {}),
+          execute: async (args, context) => {
+            if (lifetime.aborted) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
+            const parsed = schema.safeParse(args);
+            if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: inputIssues(parsed.error.issues) }) }], isError: true };
+            const signal = context.signal ? AbortSignal.any([context.signal, lifetime]) : lifetime;
+            return tool.execute(parsed.data, { cwd: options.cwd, signal, ...(context.toolCallId ? { toolCallId: context.toolCallId } : {}) });
+          },
+        });
+      }
+      const server = createServedMcpEndpoint({ transport: options.transport, serverInfo: { name: group.name }, toolSnapshotStore: snapshotStore });
+      const manager = createExecutorSessionManager({ runtimes: [{ name: group.name, runtime: { registry, snapshotStore, server, onFailure: options.onFailure } }] });
+      opened.push({ manager, server });
+      const url = (await manager.getEndpoint()).servers[0]?.url;
+      const token = manager.issueSessionToken({ label: options.label, cwd: options.cwd, signal: lifetime, ...(options.inputSchema ? { inputSchema: options.inputSchema } : {}) })[0]?.token;
+      if (!url || !token) throw new Error(`Served tool group unavailable: ${group.name}`);
+      servers.push({ name: group.name, url, headers: { Authorization: `Bearer ${token}` } });
+    }
+    return { servers, dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
 }
