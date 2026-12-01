@@ -175,9 +175,13 @@ type TurnEvent = { readonly turnId: string } & (
 );
 
 /** Replay is transcript data only, not a source of live tools, permissions, or turn settlements. */
-export type RuntimeHistoryEvent =
+export type RuntimeHistoryEntry =
   | { readonly kind: "history-message"; readonly role: "user" | "assistant"; readonly content: RuntimeInput["content"] }
-  | { readonly kind: "history-end" };
+  | { readonly kind: "history-tool"; readonly call: RuntimeToolCall; readonly input?: unknown;
+      /** Absent when the provider did not record a terminal outcome. */
+      readonly result?: { readonly status: "success" | "failed" | "cancelled"; readonly output?: unknown } };
+
+export type RuntimeHistoryEvent = RuntimeHistoryEntry | { readonly kind: "history-end" };
 
 export type RuntimeEvent = { readonly sequence: number } & (
   | TurnEvent

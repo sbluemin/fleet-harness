@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import type { RuntimeEvent, RuntimeTaskStep, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
+import type { RuntimeEvent, RuntimeHistoryEntry, RuntimeTaskStep, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
 import type { ConsoleActionInput } from "../../shared/control.js";
 
 import { isChatCommandLane, type ChatCommandConsoleTarget } from "./chat-command-policy.js";
@@ -929,6 +929,17 @@ export function chatEventsFromRuntimeEvent(event: RuntimeEvent, options: ChatEve
   }
 }
 
+/** 재생 도구는 표시만 한다. 라이브 호출 추적은 거치지 않고, 같은 입력·결과 마스킹을 쓴다. */
+export function chatEventsFromHistoryTool(event: Extract<RuntimeHistoryEntry, { kind: "history-tool" }>, options: ChatEventMapOptions): readonly AgentChatStreamEvent[] {
+  if (event.call.parentToolCallId) return [];
+  const { id, tool } = event.call;
+  const name = runtimeToolDisplayName(tool);
+  const start: AgentChatStreamEvent = event.input === undefined
+    ? { kind: "tool-start", id, name }
+    : toolCallEvent(id, name, event.input, options);
+  return event.result ? [start, toolResultEvent(id, event.result.status !== "success", event.result.output, options, name)] : [start];
+}
+
 /** Fleet가 도구를 부르는 이름 — MCP 도구는 `mcp__<서버>__<도구>`다. 원장·세션 간 메시지 규칙이 이 이름 위에 있다. */
 export function runtimeToolDisplayName(tool: RuntimeTool): string {
   return tool.source === "mcp" ? `mcp__${tool.server}__${tool.name}` : tool.name;
@@ -1540,8 +1551,7 @@ function toolResultsFrom(content: unknown, options: ChatEventMapOptions): readon
 }
 
 /** 도구 호출 하나의 결말. 원천(전사록·런타임 사건)과 무관하게 같은 요약·상세 규칙을 지난다. */
-function toolResultEvent(id: string, isError: boolean, content: unknown, options: ChatEventMapOptions): AgentChatStreamEvent {
-  const tool = options.toolNames?.get(id);
+function toolResultEvent(id: string, isError: boolean, content: unknown, options: ChatEventMapOptions, tool = options.toolNames?.get(id)): AgentChatStreamEvent {
   const refusal = tool === "SendMessage" && !isError ? sessionMessageRefusal(content) : null;
   const ok = !isError && refusal === null;
   // 성공한 전달의 영수증(JSON)은 보낸 본문을 되풀이할 뿐이라 요약도 상세도 싣지 않는다.

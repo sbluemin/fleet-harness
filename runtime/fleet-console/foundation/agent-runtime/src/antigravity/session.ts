@@ -133,8 +133,19 @@ export class AgySession implements RuntimeSession {
     await this.applySelection(request);
   }
 
-  /** Load streams the transcript before its reply; contiguous chunks of one role become one history message. */
+  /** Load streams transcript snapshots before its reply. Keep each call at its first appearance, with its final data. */
   private replay(updates: readonly Fields[]): void {
+    const tools = new Map<string, { row: Fields; status: ReturnType<typeof toolOutcome> }>();
+    for (const update of updates) {
+      if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") continue;
+      const id = text(update.toolCallId);
+      if (!id) continue;
+      const previous = tools.get(id);
+      const row = previous ? { ...previous.row, ...update } : update;
+      const status = toolOutcome(update.status) ?? previous?.status;
+      tools.set(id, { row, status });
+    }
+
     let role: "user" | "assistant" | undefined;
     let blocks: RuntimeInputBlock[] = [];
     const flush = (): void => {
@@ -147,6 +158,19 @@ export class AgySession implements RuntimeSession {
       blocks = [];
     };
     for (const update of updates) {
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+        const id = text(update.toolCallId);
+        if (!id) continue;
+        const saved = tools.get(id);
+        if (!saved) continue;
+        tools.delete(id);
+        flush();
+        const { row, status } = saved;
+        const result = status && { status, ...optional("output", row.rawOutput ?? contentText(array(row.content))) };
+        this.emit({ kind: "history-tool", call: { id, tool: this.tool(row) },
+          ...optional("input", row.rawInput), ...optional("result", result) });
+        continue;
+      }
       const next = update.sessionUpdate === "user_message_chunk" ? "user"
         : update.sessionUpdate === "agent_message_chunk" ? "assistant" : undefined;
       if (!next) continue;
@@ -411,6 +435,8 @@ export class AgySession implements RuntimeSession {
     if (method !== "session/update") return;
     const update = object(params.update);
     if (this.opening) {
+      const origin = this.request.origin;
+      if (origin.mode === "load" && params.sessionId !== origin.session.id) return;
       if (this.openingUpdates.length >= MAX_OPENING_UPDATES) { this.wire.end(disconnected()); return; }
       this.openingUpdates.push(update);
       return;
@@ -491,9 +517,10 @@ export class AgySession implements RuntimeSession {
         if (known || row.sessionUpdate === "tool_call_update" || diff) {
           this.emit({ kind: "tool-update", turnId: turn.id, callId, ...optional("status", status), ...optional("title", text(row.title)), ...optional("diff", diff) });
         }
-        if (status === "completed" || status === "failed" || status === "cancelled") {
+        const outcome = toolOutcome(status);
+        if (outcome) {
           seen.ended = true;
-          this.emit({ kind: "tool-end", turnId: turn.id, callId, status: status === "completed" ? "success" : status,
+          this.emit({ kind: "tool-end", turnId: turn.id, callId, status: outcome,
             ...optional("output", row.rawOutput ?? contentText(array(row.content))) });
         }
         return;
@@ -552,6 +579,10 @@ function wireMcp(endpoint: RuntimeMcpEndpoint): Fields {
   return endpoint.transport === "http"
     ? { type: "http", name: endpoint.name, url: endpoint.url, headers: pairs(endpoint.headers) }
     : { name: endpoint.name, command: endpoint.command, args: [...(endpoint.args ?? [])], env: pairs(endpoint.env) };
+}
+
+function toolOutcome(status: unknown): "success" | "failed" | "cancelled" | undefined {
+  return status === "completed" ? "success" : status === "failed" || status === "cancelled" ? status : undefined;
 }
 
 function toolName(row: Fields): string {
