@@ -14,6 +14,8 @@ export interface ConsoleControlHost {
   subscribeTurnEnds?(listener: (event: ConsoleTurnEnd) => void): () => void;
   /** 소유한 채팅의 SDK 주소를 명시적으로 준비한다. 모델 턴이나 lifecycle 전이는 없으며 실패는 코드로 던진다. */
   prepareChat?(objectiveId: string): Promise<void>;
+  /** Read-only admission check for Objective roles. This never starts discovery or a child. */
+  checkObjectiveAntigravityModel?(model: string, effort?: string): boolean;
   /** capture 전인 유휴 채팅의 프리셋. 자식이 없으면 저장 좌표만 바꾸고, 자식이 있으면 기존 소유 검사를 적용한다. */
   setUnstartedPreset?(objectiveId: string, input: { readonly model: string; readonly runtime?: RuntimeId; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
   /**

@@ -45,6 +45,24 @@ export function aiGatewayModelFamilyKey(id: string): string {
   return id;
 }
 
+const ANTIGRAVITY_MODEL_PREFIX = "antigravity--";
+
+export function toAntigravityModelId(raw: string): string {
+  return `${ANTIGRAVITY_MODEL_PREFIX}${raw}`;
+}
+
+/** The whole namespace is reserved, including malformed or no longer admitted IDs. */
+export function isAntigravityModelId(model: string): boolean {
+  return model.startsWith(ANTIGRAVITY_MODEL_PREFIX);
+}
+
+/** Identity decoding does not admit a model; callers must check the confirmed catalogue. */
+export function fromAntigravityModelId(model: string): string | undefined {
+  if (!isAntigravityModelId(model)) return undefined;
+  const raw = model.slice(ANTIGRAVITY_MODEL_PREFIX.length);
+  return raw.length > 0 && raw.length <= 128 && /^[^\u0000- \u007f]+$/u.test(raw) ? raw : undefined;
+}
+
 /**
  * 카탈로그에서 뺀 모델 → 그 자리를 이어받는 모델(둘 다 `공급자--모델` 정준 id).
  * 구형을 고른 저장값(사령관·지휘관·구성원·라우팅 풀)은 읽을 때 후속 모델로 이어진다. 카탈로그는 구형 표기를
