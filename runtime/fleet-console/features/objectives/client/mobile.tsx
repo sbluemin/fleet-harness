@@ -960,7 +960,7 @@ function CrewSection({ objective, objectiveRecords, t, crew }: { readonly object
         {...(commanderTitle ? { hint: commanderTitle } : {})}>
         <CrewControls open={commanderSession ? () => focusObjective(objective.id) : null} role={t("objectives.commander.title")} locked={commanderLocked} note={null} t={t}
           {...(commanderLocked && touchable ? { lockedNote: t("objectives.commander.locked") } : {})}>
-          {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} model={objective.commander.model} effort={objective.commander.effort} locked={commanderLocked}
+          {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} model={objective.commander.model} runtime={objective.commander.runtime} canPickAntigravity={!objective.commander.started || objective.commander.runtime === "antigravity"} effort={objective.commander.effort} locked={commanderLocked}
             onChange={(next) => { crew.send("/objective/patch", { patch: { launch: next } }).catch(crew.fail); }} />}
         </CrewControls>
       </SettingsRow>

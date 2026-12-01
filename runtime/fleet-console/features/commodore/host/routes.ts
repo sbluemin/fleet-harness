@@ -1,3 +1,4 @@
+import { roleRuntimeSchema, runtimeModelIdSchema } from "../../execution/shared/role-model.js";
 import type { ConsoleCommodoreSummary } from "../shared/contracts/theaters.js";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "../../../protocol/desktop/console-section.js";
 import { consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle } from "./roster.js";
@@ -389,7 +390,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/marketplaces/icon", method: "GET", summary: "Read a marketplace's icon image from its local manifest folder or its cached GitHub owner avatar.", handler: marketplaceIcon },
     { name: "commodore/state", method: "POST", summary: "Read a Commodore's state: routines, description, intel, sources and model coordinates.", handler: json(commodoreRef, ({ commodoreId }) => view(commodoreId, read(commodoreId))) },
     { name: "commodore/cli-status", method: "POST", summary: "Read whether this Commodore's chat can answer: the Claude Code CLI is missing, signed out, or ready. Read-only; credentials are checked, never written.", handler: json(commodoreRef.strict(), async ({ commodoreId }) => {
-      read(commodoreId);
+      if (read(commodoreId).antigravity) return { status: "ready" } satisfies CommodoreCliStatusView;
       if (!hooks.cliStatus) return { status: "ready" } satisfies CommodoreCliStatusView;
       return hooks.cliStatus();
     }, false) },
@@ -410,13 +411,18 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       // 실행만 폴백한다(감독자가 턴마다 로스터에 대조한다).
       return view(commodoreId, store.setCoordinates(commodoreId, model !== null && effort !== null ? { model: canonicalModelId(model), effort, ...(selectedSpeed !== undefined ? { speed: selectedSpeed } : {}) } : null));
     }) },
-    { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, AI Gateway routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ model: z.string().trim().min(1).max(128).nullable().optional(), effort: z.string().trim().min(1).max(32).nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, effort, speed, fast }) => {
+    { name: "commodore/antigravity", method: "POST", summary: "Select Antigravity for this Commodore without changing its Claude routing judge model.", handler: json(commodoreRef.extend({ selection: z.object({ model: runtimeModelIdSchema, effort: z.string().trim().min(1).max(32).optional() }).strict().nullable() }).strict(), ({ commodoreId, selection }) => {
+      read(commodoreId);
+      return view(commodoreId, store.setAntigravity(commodoreId, selection ?? undefined));
+    }) },
+    { name: "commodore/commander", method: "POST", summary: "Set or clear the Commander model for objectives the Commodore creates. A model keeps that coordinate; cleared, AI Gateway routing chooses the Commander model for each objective unless the Commodore passes one.", handler: json(commodoreRef.extend({ runtime: roleRuntimeSchema.optional(), model: z.string().trim().min(1).max(128).nullable().optional(), effort: z.string().trim().min(1).max(32).nullable().optional(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), ({ commodoreId, model, runtime, effort, speed, fast }) => {
       read(commodoreId);
       if (model === undefined) throw new CommodoreStoreError("invalid_request");
       if (speed !== undefined && fast !== undefined) throw new CommodoreStoreError("invalid_request");
       const selectedSpeed = speed ?? (fast === true ? "fast" : fast === false ? "standard" : undefined);
       if (model === null && (effort || selectedSpeed !== undefined)) throw new CommodoreStoreError("invalid_request");
-      return view(commodoreId, store.setCommander(commodoreId, model === null ? null : { model: canonicalModelId(model), ...(effort ? { effort } : {}), ...(selectedSpeed !== undefined ? { speed: selectedSpeed } : {}) }));
+      if (runtime === "antigravity" && (!runtimeModelIdSchema.safeParse(model).success || selectedSpeed !== undefined)) throw new CommodoreStoreError("invalid_request");
+      return view(commodoreId, store.setCommander(commodoreId, model === null ? null : { model: runtime === "antigravity" ? model : canonicalModelId(model), ...(runtime === "antigravity" ? { runtime } : {}), ...(effort ? { effort } : {}), ...(selectedSpeed !== undefined ? { speed: selectedSpeed } : {}) }));
     }) },
     { name: "commodore/routine-toggle", method: "POST", summary: "Enable or pause a routine as the person.", handler: json(commodoreRef.extend({ routineId: ids, enabled: z.boolean() }).strict(), ({ commodoreId, routineId, enabled }) => {
       read(commodoreId);

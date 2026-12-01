@@ -257,7 +257,7 @@ title: input.title});
         launches.push({ title: input.title, sessionName: input.sessionName, text: input.text, dormant: input.dormant, disableAutoMemory: input.disableAutoMemory, groupId: input.groupId });
         // 호스트 관측 — 첫 메시지 없이 띄운 세션은 유휴(대기), dormant 로 만든 것은 휴면.
         activity.set(id, input.dormant ? "dormant" : "idle");
-        const payload = { session: { harness: "claude-code", ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}) } };
+        const payload = { session: { harness: "claude-code", ...(input.runtime ? { runtime: input.runtime } : {}), ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}), ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}), ...(input.modelSpeed ? { modelSpeed: input.modelSpeed } : {}), ...(input.sessionName ? { sessionName: input.sessionName } : {}) } };
         if (input.childSessionId && input.parentObjectiveId) {
           const parent = objectiveRecords.get(input.parentObjectiveId)!;
           parent.sessions = [...(parent.sessions ?? []), { id, ...payload, ts: { createdAt: clock++, updatedAt: clock } }];
@@ -718,7 +718,7 @@ describe("Objectives contract", () => {
     expect(brought.find((member) => member.id === routedMember.id)).toMatchObject({ state: "launched" });
     expect(store.find(objective.id)!.members.find((member) => member.id === routedMember.id)!.launch).toBeNull();
     expect(JSON.parse(routingBodies[0] ?? "{}")).toMatchObject({
-      objectiveId: objective.id, judge: commodoreJudge, commander: { model: "opus[1m]", effort: "high" },
+      objectiveId: objective.id, targetRole: "member", judge: commodoreJudge, commander: { model: "opus[1m]", effort: "high" },
       items: [expect.objectContaining({ key: routedMember.id })],
     });
     expect(objectiveRecords.get(objective.id)!.sessions?.find((child) => child.id === routedMember.id)?.session).toMatchObject({ model: "sonnet[1m]", effort: "low" });
@@ -730,7 +730,7 @@ describe("Objectives contract", () => {
     vi.stubGlobal("fetch", async (url: string) => {
       if (!String(url).endsWith("/api/v1/ai-gateway/routing-assign")) return new Response("", { status: 404 });
       store.memberPatch(objective.id, racedMember.id, { launch: { mode: "model", model: "opus[1m]", effort: "high" } }, "human");
-      return Response.json({ decisions: [{ key: racedMember.id, model: "sonnet[1m]", effort: "low", via: "route", because: "fit" }] });
+      return Response.json({ decisions: [{ key: racedMember.id, runtime: "antigravity", id: "agy/model", model: "sonnet[1m]", via: "route", because: "fit" }] });
     });
     expect((await launch.muster(objective.id)).find((member) => member.id === racedMember.id)).toMatchObject({ state: "launched" });
     expect(objectiveRecords.get(objective.id)!.sessions?.find((child) => child.id === racedMember.id)?.session).toMatchObject({ model: "opus[1m]", effort: "high" });
@@ -2000,7 +2000,7 @@ describe("Objectives contract", () => {
   it("chooses the Commander model at plan or commence and edits it only after a session exists", async () => {
     let configured: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null = null;
     const judge = { model: "codex--gpt-6.2-sol", effort: "medium" };
-    let running: { readonly model: string; readonly effort?: string } | null = judge;
+    let running: { readonly runtime?: "antigravity"; readonly model: string; readonly effort?: string } | null = judge;
     const coordinates = { model: "xai--grok-4.7", effort: "low" };
     const { ctx, store, launch, workspace, launches, activity, surfaces, objectiveRecords, objectivesDir, objectiveRecordsHost } = harness(() => "http://console.invalid", { commodoreCommander: () => configured, commodoreSession: () => running, commodoreCoordinates: () => coordinates });
     const catalog = { plugins: [{ id: "terminal", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
@@ -2014,6 +2014,7 @@ describe("Objectives contract", () => {
       { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
     ] };
     let routingStatus = 503;
+    let tagged = false;
     const routingBodies: string[] = [];
     const disposed: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
@@ -2025,7 +2026,7 @@ describe("Objectives contract", () => {
         routingBodies.push(String(init?.body ?? ""));
         if (routingStatus !== 200) return new Response("unavailable", { status: routingStatus });
         const body = JSON.parse(String(init?.body ?? "{}")) as { items?: { key: string }[] };
-        return Response.json({ decisions: (body.items ?? []).map((item) => ({ key: item.key, model: "sonnet[1m]", effort: "low", via: "route", because: "fit" })) });
+        return Response.json({ decisions: (body.items ?? []).map((item) => ({ key: item.key, ...(tagged ? { runtime: "antigravity", id: "claude-gateway--opaque/agy-id" } : {}), model: "sonnet[1m]", effort: "low", via: "route", because: "fit" })) });
       }
       return new Response("", { status: 404 });
     });
@@ -2122,8 +2123,9 @@ describe("Objectives contract", () => {
     expect(objectiveRecords.get(routedId)!.session).toMatchObject({ model: "sonnet[1m]", effort: "low" });
     expect(JSON.parse(routingBodies[asked] ?? "{}")).toMatchObject({ objectiveId: routedId, judge, items: [expect.objectContaining({ key: routedId })] });
     expect(launches).toHaveLength(beforeRoute + 1);
-    // 세션이 없으면 해석된 좌표로 묻고, 지휘관 모델로는 돌아가지 않는다.
-    running = null;
+    // 사령관의 실행이 ACP여도 판정 요청은 별도의 Claude 좌표를 쓴다.
+    running = { runtime: "antigravity", model: "agy-commodore" };
+    tagged = true;
     const fallback = await again({ action: "add", theaterId: "t1", title: "Coordinates" });
     const fallbackId = fallback.structuredContent.objectiveId as string;
     const askedCoordinates = routingBodies.length;
@@ -2131,6 +2133,16 @@ describe("Objectives contract", () => {
     const coordinatesBody = JSON.parse(routingBodies[askedCoordinates] ?? "{}") as { commander?: unknown };
     expect(coordinatesBody).toMatchObject({ objectiveId: fallbackId, judge: coordinates, items: [expect.objectContaining({ key: fallbackId })] });
     expect(coordinatesBody).not.toHaveProperty("commander");
+    expect(coordinatesBody).toMatchObject({ targetRole: "commander" });
+    expect(objectiveRecords.get(fallbackId)!.session).toMatchObject({ runtime: "antigravity", model: "claude-gateway--opaque/agy-id" });
+    const selected = reloaded.memberAdd(fallbackId, { role: "Human pick", launch: { mode: "model", model: "opus[1m]" } }, "human").members.at(-1)!;
+    const automatic = reloaded.memberAdd(fallbackId, { role: "Automatic" }, "human").members.at(-1)!;
+    // The same Objective sends a separate role-tagged decision and does not ask about the human seat.
+    reloaded.setPlanning(fallbackId, false);
+    expect(await relaunch.muster(fallbackId)).toMatchObject([{ id: selected.id, state: "launched" }, { id: automatic.id, state: "launched" }]);
+    expect(JSON.parse(routingBodies.at(-1)!)).toMatchObject({ objectiveId: fallbackId, judge: coordinates, targetRole: "member", items: [expect.objectContaining({ key: automatic.id })] });
+    expect(JSON.parse(routingBodies.at(-1)!)).not.toHaveProperty("commander");
+    expect(reloaded.find(fallbackId)!.members).toMatchObject([{ launch: { model: "opus[1m]" } }, { launch: null, runtime: "antigravity", model: "claude-gateway--opaque/agy-id" }]);
     // 레코드 보관 사건만으로 판단 세션을 버린다. 이 테스트의 보관 포트는 사건을 내지 않으므로 기능이 구독하는 사건을 직접 낸다.
     const listeners = new Map<string, Array<(payload: unknown) => void>>();
     const bus = {

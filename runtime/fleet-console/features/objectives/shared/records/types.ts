@@ -1,3 +1,4 @@
+import type { RuntimeId } from "../../../execution/shared/role-model.js";
 export * from "./archive.js";
 
 export interface ObjectiveGeometry {
@@ -38,10 +39,16 @@ export interface ObjectiveRecord {
 
 export interface ObjectiveLaunchInfo {
   readonly sessionName: string | null;
+  readonly runtime?: RuntimeId;
   readonly model?: string;
   readonly effort?: string;
   /** launch 때 예약한 좌표가 아니라 첫 턴의 provider 세션이 실제로 잡혔는가. */
   readonly started: boolean;
+}
+
+function hasAntigravitySession(value: unknown): boolean {
+  return !!value && typeof value === "object" && "runtime" in value && value.runtime === "antigravity"
+    && "id" in value && typeof value.id === "string" && value.id.length > 0;
 }
 
 /** 휴면 launch로 태어난 Objective인지 나타내는 영속 마커. */
@@ -64,9 +71,12 @@ export function readObjectiveLaunch(payload: Record<string, unknown>): Objective
   const session = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   return {
     sessionName: typeof session.sessionName === "string" && session.sessionName.length > 0 ? session.sessionName : null,
+    ...(session.runtime === "antigravity" ? { runtime: "antigravity" as const } : {}),
     ...(typeof session.model === "string" && session.model.length > 0 ? { model: session.model } : {}),
     ...(typeof session.effort === "string" && session.effort.length > 0 ? { effort: session.effort } : {}),
-    started: typeof session.id === "string" && session.id.length > 0
+    started: session.runtime === "antigravity"
+      ? hasAntigravitySession(session.runtimeSession)
+      : typeof session.id === "string" && session.id.length > 0
       && typeof session.capturedAt === "string" && session.capturedAt.length > 0
       && session.source !== "launch",
   };
@@ -104,10 +114,10 @@ export function retainUserQuestions(written: Record<string, unknown>, live: Reco
 }
 
 /** 기존 세션 좌표·이름·실행 정책을 유지하며 프리셋을 바꾼다. */
-export function withObjectiveLaunchPreset(payload: Record<string, unknown>, preset: { readonly model?: string; readonly effort?: string }): Record<string, unknown> {
+export function withObjectiveLaunchPreset(payload: Record<string, unknown>, preset: { readonly model?: string; readonly effort?: string; readonly runtime?: RuntimeId }): Record<string, unknown> {
   const value = payload.session;
   const session = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-  return { ...payload, session: { ...session, ...(preset.model !== undefined ? { model: preset.model } : {}), ...(preset.effort !== undefined ? { effort: preset.effort } : {}) } };
+  return { ...payload, session: { ...session, ...(preset.model !== undefined ? { model: preset.model } : {}), ...(preset.runtime !== undefined ? { runtime: preset.runtime } : {}), ...(preset.effort !== undefined ? { effort: preset.effort } : {}) } };
 }
 
 export interface ObjectiveRecordCreateInput {

@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation } from "../../execution/shared/control.js";
 import { canonicalModelId } from "../../ai-gateway/shared/models.js";
+import { roleModelId } from "../shared/types.js";
+import { runtimeModelIdSchema, type RoleModel, type RuntimeId } from "../../execution/shared/role-model.js";
 import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset, type ObjectiveGroupedEvent } from "../shared/records/types.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
@@ -85,7 +87,7 @@ export interface LaunchService {
   rename(objectiveId: string, title: string): Promise<Objective>;
   regroup(objectiveId: string, groupId: string | null): Promise<Objective>;
   /** 지휘관의 모델·강도 — 미기동·휴면·유휴일 때만 고친다. 턴이 도는 동안은 거절한다. */
-  setPreset(objectiveId: string, preset: { readonly model?: string; readonly effort?: string }): Promise<Objective>;
+  setPreset(objectiveId: string, preset: MemberPreset): Promise<Objective>;
   /** 개시 — 구성원을 모은 뒤 지휘관에게 첫 알림을 보낸다. 띄우지 못한 구성원은 failed 로 알리고 개시는 이어 간다. */
   startCommander(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly failed: readonly { readonly id: string; readonly role: string; readonly error: string }[]; readonly notice?: string }>;
   /** 「이번 턴 뒤」 예약을 거둔다 — 세션은 실행값 그대로이고 예약 전 선택으로 돌아간다. 실패 표시도 같은 길로 닫는다. */
@@ -176,7 +178,7 @@ export interface LaunchOptions {
   /** 사람이 개시·스티어링에 덧붙인 말 — 그 알림 아래 인용으로 한 번 간다(저장하지 않는다). 구상의 말은 목표의 `planRequest` 에 산다. */
   readonly context?: string;
   /** 세션이 아직 없는 목표의 첫 구상·개시에서만 쓴다. 세션이 있으면 적용하지 않는다. */
-  readonly commander?: { readonly model?: string; readonly effort?: string };
+  readonly commander?: MemberPreset;
   readonly signal?: AbortSignal;
 }
 
@@ -204,11 +206,11 @@ const memberSession = (objectiveId: string, commander: string | null, index: num
 
 export interface LaunchServiceOptions {
   /** 사람이 그 사령관에 정한 지휘관 모델·강도. 첫 구상·개시가 호출이 넘긴 모델보다 이 설정을 먼저 쓴다. 없으면 null. */
-  readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null;
+  readonly commodoreCommander?: (commodoreId: string) => (RoleModel & { readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean }) | null;
   /** 그 사령관 세션의 모델·강도. 돌고 있으면 판단 모델이다. 세션이 없으면 null. */
-  readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null;
+  readonly commodoreSession?: (commodoreId: string) => RoleModel | null;
   /** 세션이 없을 때 쓰는 그 사령관의 해석된 모델·강도. 지휘관 모델로 돌아가지 않는다. */
-  readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null;
+  readonly commodoreCoordinates?: (commodoreId: string) => RoleModel | null;
   /** 지휘관 레코드 생성 시에만 읽는다. 지연 최초 기동·구성원 생성에는 저장값을 쓴다. */
   readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
   /** 무보고 깨움까지 기다리는 시간. 기본은 25분. 테스트가 짧은 값을 넣는다. */
@@ -223,13 +225,14 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     catch { /* 소유 폴더가 없어도 기동 정산이 기능 시작을 막지 않는다. */ }
   }
   const modelCatalog = createModelCatalog(ctx);
-  type RoutedSeat = { readonly model: string; readonly effort?: string };
+  type RoutedSeat = RoleModel;
+  type TargetRole = "commander" | "member";
   /** 판단 모델 — 도는 사령관 세션, 없으면 그 사령관의 해석된 좌표. 지휘관 모델은 쓰지 않는다. */
   const routingJudge = (commodoreId: string): { readonly model: string; readonly effort?: string } | null => {
     const running = serviceOptions.commodoreSession?.(commodoreId) ?? null;
-    if (running?.model) return { model: running.model, ...(running.effort ? { effort: running.effort } : {}) };
+    if (running?.model && running.runtime !== "antigravity") return { model: running.model, ...(running.effort ? { effort: running.effort } : {}) };
     const resolved = serviceOptions.commodoreCoordinates?.(commodoreId) ?? null;
-    if (resolved?.model) return { model: resolved.model, ...(resolved.effort ? { effort: resolved.effort } : {}) };
+    if (resolved?.model && resolved.runtime !== "antigravity") return { model: resolved.model, ...(resolved.effort ? { effort: resolved.effort } : {}) };
     return null;
   };
   /** 목표 보관이 그 목표의 판단 세션을 버린다. 게이트웨이가 없어도 보관은 유지한다. */
@@ -248,7 +251,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     } catch { /* 세션이 없거나 게이트웨이가 닫혀도 보관은 남는다. */ }
   };
   /** routing-assign 한 번. 실패·409·모델 없는 항목은 맵에 없다. origin 이 없으면 null. 폴백 모델로 대신 채우지 않는다. */
-  const postRouting = async (origin: string, objectiveId: string, judge: { readonly model: string; readonly effort?: string }, items: readonly { readonly key: string; readonly prompt: string }[], signal?: AbortSignal, commander?: { readonly model: string; readonly effort?: string }): Promise<Map<string, RoutedSeat> | null> => {
+  const postRouting = async (origin: string, objectiveId: string, judge: { readonly model: string; readonly effort?: string }, items: readonly { readonly key: string; readonly prompt: string }[], targetRole: TargetRole, signal?: AbortSignal, commander?: RoleModel): Promise<Map<string, RoutedSeat> | null> => {
     const timeout = AbortSignal.timeout(ROUTING_TIMEOUT_MS);
     try {
       const response = await fetch(`${origin}${ROUTING_ASSIGN_PATH}`, {
@@ -256,6 +259,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         headers: { "content-type": "application/json", origin, accept: "application/json" },
         body: JSON.stringify({
           objectiveId,
+          targetRole,
           judge: { model: judge.model, ...(judge.effort ? { effort: judge.effort } : {}) },
           ...(commander ? { commander } : {}),
           items,
@@ -270,22 +274,26 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const seats = new Map<string, RoutedSeat>();
       for (const decision of body.decisions) {
         if (!decision || typeof decision !== "object") continue;
-        const row = decision as { key?: unknown; model?: unknown; effort?: unknown };
+        const row = decision as { key?: unknown; runtime?: unknown; id?: unknown; model?: unknown; effort?: unknown };
         if (typeof row.key !== "string" || !known.has(row.key) || seats.has(row.key)) continue;
-        if (typeof row.model !== "string" || row.model.length === 0) continue;
-        seats.set(row.key, { model: canonicalModelId(row.model), ...(typeof row.effort === "string" && row.effort ? { effort: row.effort } : {}) });
+        const tagged = row.runtime !== undefined || row.id !== undefined;
+        if (tagged && row.runtime !== "claude" && row.runtime !== "antigravity") continue;
+        const id = runtimeModelIdSchema.safeParse(tagged ? row.id : row.model);
+        if (!id.success) continue;
+        const runtime = row.runtime === "antigravity" ? row.runtime : undefined;
+        seats.set(row.key, { model: roleModelId(id.data, runtime), ...(runtime ? { runtime } : {}), ...(typeof row.effort === "string" && row.effort ? { effort: row.effort } : {}) });
       }
       return seats;
     } catch { return null; }
   };
-  const assignRouting = async (objectiveId: string, judge: { readonly model: string; readonly effort?: string }, items: readonly { readonly key: string; readonly prompt: string }[], signal?: AbortSignal, commander?: { readonly model: string; readonly effort?: string }): Promise<Map<string, RoutedSeat> | null> => {
+  const assignRouting = async (objectiveId: string, judge: { readonly model: string; readonly effort?: string }, items: readonly { readonly key: string; readonly prompt: string }[], targetRole: TargetRole, signal?: AbortSignal, commander?: RoleModel): Promise<Map<string, RoutedSeat> | null> => {
     if (items.length === 0) return new Map();
     const origin = ctx.server.origin();
     if (!origin) return null;
     const decisions = new Map<string, RoutedSeat>();
     for (let start = 0; start < items.length; start += ROUTING_ASSIGN_MAX_ITEMS) {
       const chunk = items.slice(start, start + ROUTING_ASSIGN_MAX_ITEMS);
-      const seats = await postRouting(origin, objectiveId, judge, chunk, signal, commander);
+      const seats = await postRouting(origin, objectiveId, judge, chunk, targetRole, signal, commander);
       if (!seats) continue;
       for (const [key, seat] of seats) decisions.set(key, seat);
     }
@@ -423,7 +431,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (!groupId || !groups) return groupId ?? null;
     return groups.get(groupId)?.commodoreId === commodoreId ? groupId : null;
   };
-  const launch = async (input: { objectiveId: string; newObjectiveId?: string; commodoreId: string; cwd?: string; theaterId: string; title?: string; sessionName: string; model?: string; effort?: string; modelSpeed?: ObjectiveModelSpeed; groupId?: string | null; dormant?: boolean; disableAutoMemory?: boolean; parentObjectiveId?: string; childSessionId?: string }): Promise<string> => {
+  const launch = async (input: { objectiveId: string; newObjectiveId?: string; commodoreId: string; cwd?: string; theaterId: string; title?: string; sessionName: string; runtime?: RuntimeId; model?: string; effort?: string; modelSpeed?: ObjectiveModelSpeed; groupId?: string | null; dormant?: boolean; disableAutoMemory?: boolean; parentObjectiveId?: string; childSessionId?: string }): Promise<string> => {
     const groupId = liveGroupId(input.commodoreId, input.groupId);
     const result = await control().request({
       kind: "launch",
@@ -434,8 +442,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       ...(input.dormant ? { dormant: true } : {}),
       // 명시한 켬·끔을 모두 보존한다. 생략은 옛 지휘관의 기존 설정이다.
       ...(input.disableAutoMemory !== undefined ? { disableAutoMemory: input.disableAutoMemory } : {}),
-      ...(input.model && input.model !== "default" ? { model: input.model } : {}),
-      ...(input.effort && input.effort !== "auto" ? { effort: input.effort } : {}),
+      ...(input.runtime ? { runtime: input.runtime } : {}),
+      ...(input.model && (input.runtime === "antigravity" || input.model !== "default") ? { model: input.model } : {}),
+      ...(input.effort && (input.runtime === "antigravity" || input.effort !== "auto") ? { effort: input.effort } : {}),
       ...(input.modelSpeed && input.model === input.modelSpeed.model ? { modelSpeed: input.modelSpeed } : {}),
       ...(groupId ? { groupId } : {}),
       // 구성원은 태어날 때부터 지휘관 아래 선다 — 코어가 목록 표면에서 빼고 지휘관이 대표한다.
@@ -468,7 +477,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
   // 최초 기동은 목표의 UUID 에 묶는다. 실패 후 재시도는 기존 Objective 을 되찾는다.
   // choice 가 없으면(구성원 전달이 세션 없는 지휘관을 깨울 때) 같은 순서로 고른다. 호출자가 사령관이 아니면 보드 기본이다.
-  const ensureCommander = async (objectiveId: string, choice?: { readonly model: string; readonly effort?: string; readonly modelSpeed?: ObjectiveModelSpeed }): Promise<void> => {
+  const ensureCommander = async (objectiveId: string, choice?: (RoleModel & { readonly modelSpeed?: ObjectiveModelSpeed })): Promise<void> => {
     // 에이전트가 지운 목표는 사람이 되돌리기 전에는 기동하지 않는다.
     if (store.find(objectiveId)?.removed) throw new ObjectiveStoreError("objective_removed");
     const pendingCommander = store.pending(objectiveId);
@@ -488,7 +497,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const { model: _ignoredModel, effort: _ignoredEffort, modelSpeed: _ignoredSpeed, ...rest } = pendingCommander;
     // 지휘관은 늘 채팅으로 선다 — 구성원 채팅 입력창이 보드 동작을 받는다. 옛 터미널 프리셋이 저장된 목표도 채팅으로 띄운다.
     const launchedId = await launch({
-      ...rest, model: preset.model, ...(preset.effort ? { effort: preset.effort } : {}), ...(preset.modelSpeed ? { modelSpeed: preset.modelSpeed } : {}),
+      ...rest, model: preset.model, ...(preset.runtime ? { runtime: preset.runtime } : {}), ...(preset.effort ? { effort: preset.effort } : {}), ...(preset.modelSpeed ? { modelSpeed: preset.modelSpeed } : {}),
       objectiveId, dormant: true, newObjectiveId: objectiveId,
     }).catch(asStoreError);
     if (launchedId !== objectiveId) throw new ObjectiveStoreError("objectiveRecord_id_taken");
@@ -496,12 +505,12 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
   };
 
   /** 지금 기동에 쓸 지휘관 모델 — 아직 안 떴으면 pending, 아니면 세션 좌표. */
-  const commanderPresetOf = (objectiveId: string): { readonly model?: string; readonly effort?: string } => {
+  const commanderPresetOf = (objectiveId: string): MemberPreset => {
     const pendingCommander = store.pending(objectiveId);
     const node = pendingCommander ? null : referenceNode(objectiveId);
     const source = pendingCommander ?? (node ? readObjectiveLaunch(node) : store.find(objectiveId)?.commander);
     if (!source?.model) return {};
-    return { model: source.model, ...(source.effort ? { effort: source.effort } : {}) };
+    return { model: source.model, ...("runtime" in source && source.runtime ? { runtime: source.runtime } : {}), ...(source.effort ? { effort: source.effort } : {}) };
   };
   /**
    * 구상·개시 직전에 이미 있는 지휘관 모델이 아직 켜져 있는지 확인한다. 사람이 사령관 설정에 명시한 모델은 생성 때와 같이
@@ -510,7 +519,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
    */
   const assertCommanderCandidate = async (objectiveId: string): Promise<void> => {
     const choice = commanderPresetOf(objectiveId);
-    if (!choice.model) return;
+    if (!choice.model || choice.runtime === "antigravity") return;
     const current = store.find(objectiveId);
     const configured = current ? serviceOptions.commodoreCommander?.(current.commodoreId) ?? null : null;
     if (configured && canonicalModelId(configured.model) === canonicalModelId(choice.model)) {
@@ -530,13 +539,14 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
    * 세션이 아직 없는 목표의 첫 구상·개시에서 모델을 고른다. 사람 설정, 호출이 넘긴 모델, 사령관이면 라우팅, 그 밖은 보드 기본.
    * 강도만 넘기면 거절한다. 라우팅이 모델을 주지 못하면 세션을 만들지 않는다.
    */
-  const resolveFirstCommander = async (objectiveId: string, options?: LaunchOptions): Promise<{ readonly choice: { readonly model: string; readonly effort?: string; readonly modelSpeed?: ObjectiveModelSpeed }; readonly notice?: string }> => {
+  const resolveFirstCommander = async (objectiveId: string, options?: LaunchOptions): Promise<{ readonly choice: (RoleModel & { readonly modelSpeed?: ObjectiveModelSpeed }); readonly notice?: string }> => {
     const current = objective(objectiveId);
     const suppliedModel = options?.commander?.model;
     const suppliedEffort = options?.commander?.effort;
     const supplied = suppliedModel !== undefined || suppliedEffort !== undefined;
     const configured = serviceOptions.commodoreCommander?.(current.commodoreId) ?? null;
     if (configured) {
+      if (configured.runtime === "antigravity") return { choice: configured, ...(supplied ? { notice: PERSON_COMMANDER_NOTICE } : {}) };
       await modelCatalog.checkAvailable({ model: configured.model }, options?.signal);
       const configuredSpeed = configured.speed ?? (configured.fast === true ? "fast" as const : configured.fast === false ? "standard" as const : undefined);
       return {
@@ -549,6 +559,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       };
     }
     if (suppliedModel !== undefined) {
+      if (options?.commander?.runtime === "antigravity") {
+        if (!runtimeModelIdSchema.safeParse(suppliedModel).success) throw new ObjectiveStoreError("invalid_arguments");
+        return { choice: { runtime: "antigravity", model: suppliedModel, ...(suppliedEffort ? { effort: suppliedEffort } : {}) } };
+      }
       const checked = await modelCatalog.checkCommander({ model: suppliedModel, ...(suppliedEffort !== undefined ? { effort: suppliedEffort } : {}) }, options?.signal);
       return { choice: { model: checked.model, ...(checked.effort ? { effort: checked.effort } : {}) } };
     }
@@ -556,7 +570,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (typeof options?.actor === "object" && options.actor.kind === "commodore") {
       const judge = routingJudge(current.commodoreId);
       if (!judge) throw routingUnavailable();
-      const decided = await assignRouting(current.id, judge, [{ key: objectiveId, prompt: commanderRoutingPrompt(current) }], options.signal);
+      const decided = await assignRouting(current.id, judge, [{ key: objectiveId, prompt: commanderRoutingPrompt(current) }], "commander", options.signal);
       const seat = decided?.get(objectiveId);
       if (!seat) throw routingUnavailable();
       return { choice: seat };
@@ -572,15 +586,15 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     return !info.started && !info.model;
   };
   /** 이미 있는 미시작 레코드에 고른 모델을 쓴다. 거절은 이 함수 앞에서 나므로 모델 없는 깨움은 없다. */
-  const writeUnstartedModel = async (objectiveId: string, choice: { readonly model: string; readonly effort?: string; readonly modelSpeed?: ObjectiveModelSpeed }): Promise<void> => {
+  const writeUnstartedModel = async (objectiveId: string, choice: (RoleModel & { readonly modelSpeed?: ObjectiveModelSpeed })): Promise<void> => {
     await accessObjective(objectiveId);
     const active = ctx.objectiveRecords.get(objectiveId);
     if (!active) throw new ObjectiveStoreError("unknown_objective");
     const apply = ctx.consoleControl?.setUnstartedPreset;
     if (apply) {
-      const result = await apply(objectiveId, { model: choice.model, effort: choice.effort ?? null });
+      const result = await apply(objectiveId, { model: choice.model, ...(choice.runtime ? { runtime: choice.runtime } : {}), effort: choice.effort ?? null });
       if (!result.ok) throw coordinatesError(result);
-    } else patchObjective(objectiveId, withObjectiveLaunchPreset(active, { model: choice.model, ...(choice.effort ? { effort: choice.effort } : {}) }));
+    } else patchObjective(objectiveId, withObjectiveLaunchPreset(active, choice));
     if (choice.modelSpeed) {
       const node = ctx.objectiveRecords.get(objectiveId);
       if (!node) throw new ObjectiveStoreError("unknown_objective");
@@ -625,15 +639,16 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const next = withObjectiveLaunchPreset(payload, preset);
     const session = { ...(next.session as Record<string, unknown>) };
     if (!preset.model) delete session.model;
+    if (preset.runtime === undefined) delete session.runtime;
     if (!preset.effort) delete session.effort;
     return { ...next, session };
   };
-  const samePreset = (a: MemberPreset, b: MemberPreset) => canonicalModelId(a.model ?? "") === canonicalModelId(b.model ?? "") && (a.effort ?? "") === (b.effort ?? "");
+  const samePreset = (a: MemberPreset, b: MemberPreset) => (a.runtime ?? "claude") === (b.runtime ?? "claude") && roleModelId(a.model ?? "", a.runtime) === roleModelId(b.model ?? "", b.runtime) && (a.effort ?? "") === (b.effort ?? "");
   const sameLaunch = (a: MemberLaunch | null | undefined, b: MemberLaunch | null | undefined) => {
     if (!a || !b) return !a && !b;
     return samePreset(a, b);
   };
-  const presetOf = (value: MemberPreset): MemberPreset => ({ ...(value.model ? { model: value.model } : {}), ...(value.effort ? { effort: value.effort } : {}) });
+  const presetOf = (value: MemberPreset): MemberPreset => ({ ...(value.runtime ? { runtime: value.runtime } : {}), ...(value.model ? { model: value.model } : {}), ...(value.effort ? { effort: value.effort } : {}) });
   /** 호스트의 거절 코드 — 형식에 맞지 않으면 launch_failed. */
   const failureCode = (error: unknown): string => { const code = error instanceof Error ? error.message : ""; return /^[a-z_]{1,64}$/.test(code) ? code : "launch_failed"; };
   const WORKING = new Set(["running", "background"]);
@@ -759,11 +774,11 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (member.launch) return false;
       return !referenceNode(member.id) && !ctx.objectiveRecords.get(member.id);
     });
-    let routed = new Map<string, { readonly model: string; readonly effort?: string }>();
+    let routed = new Map<string, RoutedSeat>();
     if (needsRoute.length > 0) {
       const judge = routingJudge(current.commodoreId);
       const stored = commanderPresetOf(objectiveId);
-      const commander = stored.model ? { model: stored.model, ...(stored.effort ? { effort: stored.effort } : {}) } : undefined;
+      const commander = stored.model && stored.runtime !== "antigravity" ? { model: stored.model, ...(stored.effort ? { effort: stored.effort } : {}) } : undefined;
       const items: { key: string; prompt: string }[] = [];
       if (judge) {
         for (let start = 0; start < needsRoute.length; start += ROUTING_ASSIGN_MAX_ITEMS) {
@@ -771,7 +786,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           const max = Math.floor(ROUTING_ASSIGN_MAX_PROMPT_SUM / chunk.length);
           for (const member of chunk) items.push({ key: member.id, prompt: memberRoutingPrompt(current, member, max) });
         }
-        routed = (await assignRouting(current.id, judge, items, undefined, commander)) ?? routed;
+        routed = (await assignRouting(current.id, judge, items, "member", undefined, commander)) ?? routed;
       }
     }
     const members: MusterMember[] = [];
@@ -881,15 +896,15 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       return { preserveNext: true, syncNext: { model: canonicalModelId(pending.model), ...(pending.effort ? { effort: pending.effort } : {}),
         from: { model: host.model, ...(host.effort ? { effort: host.effort } : {}) }, ...(was ? { was } : {}), held: "host" } };
     }
-    const running = host ? { model: host.model, effort: host.effort ?? undefined } : readObjectiveLaunch(node);
+    const running = host ? { model: host.model, runtime: host.runtime, effort: host.effort ?? undefined } : readObjectiveLaunch(node);
     return samePreset(target, running) ? { preserveNext: false, appliedNext: !!before.next && samePreset(before.next, running) } : false;
   };
   /** 호스트가 거절한 좌표 변경 — 자식이 던진 원 예외가 있으면 자르지 않고 응답의 cause 로 싣는다. */
   const coordinatesError = (result: Extract<ConsoleCoordinatesResult, { ok: false }>) =>
     new ObjectiveStoreError(result.error, undefined, result.error === "coordinates_apply_failed" && result.cause ? { cause: result.cause } : undefined);
-  const setCoordinates = (sessionId: string, preset: { readonly model: string; readonly effort?: string }) =>
-    ctx.consoleControl!.setCoordinates!(sessionId, { model: preset.model, effort: preset.effort ?? null });
-  const goalOf = (next: MemberNext) => ({ model: next.model, ...(next.effort ? { effort: next.effort } : {}) });
+  const setCoordinates = (sessionId: string, preset: RoleModel) =>
+    ctx.consoleControl!.setCoordinates!(sessionId, { model: preset.model, ...(preset.runtime ? { runtime: preset.runtime } : {}), effort: preset.effort ?? null });
+  const goalOf = (next: MemberNext) => ({ model: next.model, ...(next.runtime ? { runtime: next.runtime } : {}), ...(next.effort ? { effort: next.effort } : {}) });
 
   /** 메뉴의 후보는 모두 Claude Code 의 모델이다 — 다른 하네스의 세션에 실으면 그 CLI 가 모르는 모델로 깬다. */
   const assertSwitchable = (payload: Record<string, unknown>) => {
@@ -909,21 +924,24 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const running = presetOf(readObjectiveLaunch(node));
     const target = selection === null ? null : presetOf(selection);
     const was = before.next ? before.next.was : before.launch;
-    if (target?.model) assertSwitchable(node);
+    if (target?.model) {
+      assertSwitchable(node);
+      if ((target.runtime ?? "claude") !== (running.runtime ?? "claude")) throw new ObjectiveStoreError("coordinates_unsupported");
+    }
     // 바뀌었다 — 이제 그것이 실행값이다. 실행값은 세션 좌표에만 있어 저장할 것이 없을 수 있다 — 행이 새
     // 실행값을 말하도록 합친 모양을 다시 방송한다.
     const applied = () => { store.memberLaunchState(current.id, memberId, { next: null }); store.refresh(current.id); };
     const host = hostCoordinates(memberId);
     if (host) {
-      const live = { model: host.model, ...(host.effort ? { effort: host.effort } : {}) };
+      const live = { model: host.model, ...(host.runtime ? { runtime: host.runtime } : {}), ...(host.effort ? { effort: host.effort } : {}) };
       // 고른 값이 없으면(선택 비움) 지금 실행값을 다시 고른다 — 호스트는 그것을 예약을 거두는 것으로 받는다.
       let goal = target?.model ? { ...target, model: target.model } : live;
       let result = await setCoordinates(memberId, goal);
       // 행만 고르면 메뉴가 지금 강도를 이어 싣는다 — 그 강도가 새 모델의 칩에 없으면 모델 기본으로 보낸다. 사람이 고른 칩은 언제나 그 모델의 것이다.
       if (!result.ok && result.error === "invalid_effort" && goal.effort) {
-        goal = { model: goal.model };
+        goal = { model: goal.model, ...(goal.runtime ? { runtime: goal.runtime } : {}) };
         result = await setCoordinates(memberId, goal);
-        if (result.ok && selection?.mode === "model") store.memberLaunchState(current.id, memberId, { launch: { mode: "model", model: goal.model } });
+        if (result.ok && selection?.mode === "model") store.memberLaunchState(current.id, memberId, { launch: { mode: "model", ...goal } });
       }
       if (result.ok) {
         if (result.applied === "scheduled") {
@@ -1785,7 +1803,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (!active) throw new ObjectiveStoreError("unknown_objective");
       if (!commanderModelMutable(objectiveId, active)) throw new ObjectiveStoreError("objective_busy");
       const session = readObjectiveLaunch(active);
-      const coordinates = { model: preset.model ?? session.model ?? "opus[1m]", effort: preset.effort ?? session.effort ?? null };
+      const runtime = preset.runtime ?? session.runtime;
+      const coordinates = { model: preset.model ?? session.model ?? "opus[1m]", ...(runtime ? { runtime } : {}), effort: preset.effort ?? (runtime === session.runtime ? session.effort : undefined) ?? null };
+      if (session.started && (runtime ?? "claude") !== (session.runtime ?? "claude")) throw new ObjectiveStoreError("coordinates_unsupported");
       if (!session.started) {
         const apply = ctx.consoleControl?.setUnstartedPreset;
         if (!apply) throw new ObjectiveStoreError("capability_unavailable");
@@ -1904,7 +1924,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (patch.launch !== undefined && !reaffirmed && ctx.objectiveRecords.get(memberId)) {
         // 호스트가 바꾸지 못한 선택은 남기지 않는다 — 고른 값과 실행값이 갈린 채 행이 서면 사람은 바뀐 줄 안다.
         // 저장값과 같은 정준 좌표로 세션을 바꾼다 — bare 별칭이 그대로 세션에 실리면 200k 좌표로 실행된다.
-        const selection = patch.launch && patch.launch.mode === "model" ? { ...patch.launch, model: canonicalModelId(patch.launch.model) } : patch.launch;
+        const selection = patch.launch && patch.launch.mode === "model" ? { ...patch.launch, model: roleModelId(patch.launch.model, patch.launch.runtime) } : patch.launch;
         try { await reserve(latest, memberId, selection, before); }
         catch (error) { store.memberLaunchState(objectiveId, memberId, { launch: before.launch ?? null, launchBy: before.launchBy ?? "human" }); throw error; }
         next = objective(objectiveId);

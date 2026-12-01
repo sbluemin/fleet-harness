@@ -673,8 +673,9 @@ export function useCommodoreIntelEdits(theaterId: string, intel: readonly { read
 export const setCommodoreCoordinates = (theaterId: string, coordinates: { readonly model: string; readonly effort: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
   write(theaterId, "/commodore/coordinates", coordinates ? { model: coordinates.model, effort: coordinates.effort, ...(coordinates.speed !== undefined ? { speed: coordinates.speed } : {}) } : { model: null, effort: null });
 /** 사령관이 만드는 목표의 지휘관 — 모델·강도(·속도), 또는 null(「라우팅」). */
-export const setCommodoreCommander = (theaterId: string, commander: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
-  write(theaterId, "/commodore/commander", commander ? { model: commander.model, effort: commander.effort ?? null, ...(commander.speed !== undefined ? { speed: commander.speed } : {}) } : { model: null });
+export const setCommodoreAntigravity = (commodoreId: string, selection: { readonly model: string } | null) => write(commodoreId, "/commodore/antigravity", { selection });
+export const setCommodoreCommander = (theaterId: string, commander: { readonly runtime?: "claude" | "antigravity"; readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
+  write(theaterId, "/commodore/commander", commander ? { model: commander.model, ...(commander.runtime ? { runtime: commander.runtime } : {}), effort: commander.effort ?? null, ...(commander.speed !== undefined ? { speed: commander.speed } : {}) } : { model: null });
 export const setCommodoreAutoMemory = (commodoreId: string, autoMemoryEnabled: boolean) => write(commodoreId, "/commodore/auto-memory", { autoMemoryEnabled });
 export const toggleCommodoreRoutine = (commodoreId: string, routineId: string, enabled: boolean) => write(commodoreId, "/commodore/routine-toggle", { routineId, enabled });
 export const removeCommodoreRoutine = (commodoreId: string, routineId: string) => write(commodoreId, "/commodore/routine-remove", { routineId });

@@ -6,7 +6,8 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { canonicalModelId } from "../../ai-gateway/shared/models.js";
+import { roleModelId } from "../shared/types.js";
+import type { RuntimeId } from "../../execution/shared/role-model.js";
 import { readObjectiveLaunch, type ObjectiveRecord } from "../shared/records/types.js";
 import { type ObjectiveDescription } from "../shared/records/archive.js";
 import type { ConsoleTurnFailure } from "../../execution/shared/control.js";
@@ -607,20 +608,20 @@ function storedNext(value: StoredMember["next"]): MemberNext | null {
   const cause = value.cause && typeof value.cause === "object" && typeof value.cause.message === "string"
     ? { message: value.cause.message, ...(typeof value.cause.name === "string" ? { name: value.cause.name } : {}), ...(typeof value.cause.code === "string" ? { code: value.cause.code } : {}),
       ...(typeof value.cause.errorClass === "string" ? { errorClass: value.cause.errorClass } : {}), ...(typeof value.cause.exitCode === "number" ? { exitCode: value.cause.exitCode } : {}), ...(typeof value.cause.signal === "string" ? { signal: value.cause.signal } : {}) } : undefined;
-  return { ...rest, model: canonicalModelId(rest.model), ...(shortText(value.effort, 32) ? {} : { effort: undefined }), ...(shortText(value.failed, 64) ? {} : { failed: undefined }), cause: shortText(value.failed, 64) ? cause : undefined, ...(value.held === "host" || value.held === "plugin" ? {} : { held: undefined }) };
+  return { ...rest, model: roleModelId(rest.model, rest.runtime), ...(shortText(value.effort, 32) ? {} : { effort: undefined }), ...(shortText(value.failed, 64) ? {} : { failed: undefined }), cause: shortText(value.failed, 64) ? cause : undefined, ...(value.held === "host" || value.held === "plugin" ? {} : { held: undefined }) };
 }
 
-function canonicalStoredLaunch(launch: { readonly mode?: string; readonly model?: string; readonly effort?: string } | null | undefined): MemberLaunch | undefined {
+function canonicalStoredLaunch(launch: { readonly mode?: string; readonly model?: string; readonly runtime?: RuntimeId; readonly effort?: string } | null | undefined): MemberLaunch | undefined {
   // 모델이 아닌 옛 저장(라우팅 등)은 선택 없음으로 접는다. 디스크를 다시 쓰지 않는다.
   if (!launch || launch.mode !== "model" || typeof launch.model !== "string" || launch.model.length === 0) return undefined;
-  const model = canonicalModelId(launch.model);
+  const model = roleModelId(launch.model, launch.runtime);
   const effort = typeof launch.effort === "string" ? launch.effort : undefined;
-  return { mode: "model", model, ...(effort !== undefined ? { effort } : {}) };
+  return { mode: "model", model, ...(launch.runtime === "antigravity" ? { runtime: launch.runtime } : {}), ...(effort !== undefined ? { effort } : {}) };
 }
 
 function canonicalStoredNext(next: MemberNext | null | undefined): MemberNext | null | undefined {
   if (!next) return next;
-  const model = canonicalModelId(next.model);
+  const model = roleModelId(next.model, next.runtime);
   return model === next.model ? next : { ...next, model };
 }
 
@@ -810,7 +811,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const memberOutcome = options.observe ? deriveFailedOutcome(options.observe(member.id)) : undefined;
       return { id: member.id, role: member.role, by: member.by, ...(member.brief ? { brief: member.brief } : {}), ...(member.proposal ? { proposal: member.proposal } : {}),
         launch: canonicalStoredLaunch(member.launch) ?? null,
-        sessionName: preset?.sessionName ?? null, ...(preset?.model ? { model: canonicalModelId(preset.model) } : {}), ...(preset?.effort ? { effort: preset.effort } : {}),
+        sessionName: preset?.sessionName ?? null, ...(preset?.runtime ? { runtime: preset.runtime } : {}), ...(preset?.model ? { model: roleModelId(preset.model, preset.runtime) } : {}), ...(preset?.effort ? { effort: preset.effort } : {}),
         switchesLive: options.liveSwitch === true,
         next: next ? { model: next.model, ...(next.effort ? { effort: next.effort } : {}), failed: next.failed ?? null, ...(next.failed && next.cause ? { cause: next.cause } : {}) } : null,
         ...(memberOutcome ? { outcome: memberOutcome } : {}),
@@ -832,7 +833,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       groupId: node ? node.groupId ?? null : liveGroup(pending!.commodoreId, pending!.groupId),
       title: node?.title ?? pending!.title,
       createdAt: node?.ts.createdAt ?? pending!.createdAt,
-      commander: { sessionName: launch.sessionName, ...(launch.model ? { model: canonicalModelId(launch.model) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}) },
+      commander: { sessionName: launch.sessionName, ...("runtime" in launch && launch.runtime ? { runtime: launch.runtime } : {}), ...(launch.model ? { model: roleModelId(launch.model, "runtime" in launch ? launch.runtime : undefined) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}) },
       note: stored.note,
       attachments: stored.attachments ?? [],
       results: stored.results ?? [],
@@ -908,7 +909,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
           ...(mission.by ? { by: mission.by } : {}),
           objectiveId: member && options.objectiveRecords.get(member.id) ? member.id : null,
           sessionName: member?.sessionName ?? null,
-          ...(member?.launch && member.model ? { model: canonicalModelId(member.model) } : {}),
+          ...(member?.launch && member.model ? { model: roleModelId(member.model, member.runtime) } : {}),
           ...(member?.launch && member.effort ? { effort: member.effort } : {}),
           records: (mission.records ?? []).map((record, index) => ({ ...record, kind: index === 0 ? "done" as const : "redone" as const })),
           seen: mission.seen ?? 0,

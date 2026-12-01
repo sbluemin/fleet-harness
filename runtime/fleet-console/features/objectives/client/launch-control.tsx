@@ -1,3 +1,5 @@
+import { useRuntimeModels } from "../../execution/client/components/runtime-model-select.js";
+import type { RuntimeId } from "../../execution/shared/role-model.js";
 import type { ReactNode } from "react";
 
 import { ModelCoordinatePicker, type ModelCoordinatePickerExtra } from "../../ai-gateway/client/components/model-coordinate-picker.js";
@@ -142,7 +144,9 @@ interface LaunchControlProps {
   readonly model: string | undefined;
   readonly effort: string | undefined;
   readonly locked: boolean;
-  readonly onChange: (next: { model?: string; effort?: string }) => void;
+  readonly onChange: (next: { runtime?: RuntimeId; model?: string; effort?: string }) => void;
+  readonly runtime?: RuntimeId;
+  readonly canPickAntigravity?: boolean;
   /** 트리거를 글리프 하나로 — 모델 낱말을 쓸 자리가 없을 때. */
   readonly trigger?: ReactNode;
   readonly triggerLabel?: string;
@@ -167,15 +171,21 @@ function useLaunchRoster(): ModelRoster | null {
   return useModelRoster(models, "launch");
 }
 
-export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, startAtList = false, head, extras, reconfirm = false }: LaunchControlProps) {
+export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, startAtList = false, head, extras, runtime, canPickAntigravity = false, reconfirm = false }: LaunchControlProps) {
   const roster = useLaunchRoster();
+  const runtimeModels = useRuntimeModels(canPickAntigravity && !locked);
+  const runtimeExtras: readonly ModelCoordinatePickerExtra[] = runtimeModels.map((row) => ({
+    id: `antigravity:${row.model}`, label: `Antigravity · ${row.label}`,
+    active: runtime === "antigravity" && model === row.model,
+    onPick: () => onChange({ runtime: "antigravity", model: row.model }),
+  }));
   return (
     <ModelCoordinatePicker
       roster={roster}
-      value={{ ...(model ? { model } : {}), ...(effort ? { effort } : {}) }}
+      value={{ ...(model && runtime !== "antigravity" ? { model } : {}), ...(effort ? { effort } : {}) }}
       // 비어 있으면 Console 기본 좌표를 보인다. 아직 고르지 않은 메뉴는 기본 모델을 추정하지 않는다.
       {...(unset ? {} : { fallback: DEFAULT_LAUNCH })}
-      onChange={onChange}
+      onChange={(next) => onChange(runtime === "antigravity" ? { ...next, runtime: "claude" } : next)}
       startAt={startAtList ? "list" : "focused"}
       locked={locked}
       {...(reconfirm ? { reconfirm } : {})}
@@ -195,13 +205,13 @@ export function LaunchControl({ t, model, effort, locked, onChange, trigger, tri
       trigger={{
         variant: trigger ? "glyph" : "inline",
         ...(trigger ? { node: trigger } : {}),
-        ...(triggerText ? { text: triggerText } : {}),
+        ...(runtime === "antigravity" ? { text: <span className="objectives-launch-model">Antigravity · {runtimeModels.find((row) => row.model === model)?.label ?? model}</span> } : triggerText ? { text: triggerText } : {}),
         ...(triggerTitle ? { title: triggerTitle } : {}),
         // 행 배치 오버라이드(objectives.css)가 이 이름으로 자리를 잡는다.
         className: `objectives-launch${trigger ? " objectives-glyph" : ""}`,
       }}
       {...(head ? { head } : {})}
-      {...(extras ? { extras } : {})}
+      {...((extras?.length || runtimeExtras.length) ? { extras: [...(extras ?? []), ...runtimeExtras] } : {})}
     />
   );
 }
@@ -276,7 +286,7 @@ export function memberStatus(member: ObjectiveMember, state: string, objective: 
 export const memberLaunched = (member: ObjectiveMember, objectiveRecordState: (objectiveId: string) => string): boolean => member.sessionName !== null && objectiveRecordState(member.id) !== "closed";
 /** 저장값만. false와 키 없음은 꺼짐. 실행 중 세션에 적용됐는지는 여기서 말하지 않는다. */
 
-export type MemberLaunchChoice = { readonly mode: "model"; readonly model: string; readonly effort?: string | undefined };
+export type MemberLaunchChoice = { readonly mode: "model"; readonly runtime?: RuntimeId; readonly model: string; readonly effort?: string | undefined };
 
 interface MemberLaunchControlProps {
   readonly t: Translate<ObjectiveMessageKey>;
@@ -308,16 +318,16 @@ export function MemberLaunchControl({ t, objective: _objective, member, state, r
     // 띄운 구성원 — 행은 실행값이다. 고른 값은 곧바로 또는 이번 턴 뒤 바뀌고, 그 경과는 칩 곁 말풍선(폰은 행의 설명 줄)이 말한다.
     const reserved = member.next && !member.next.failed ? member.next : null;
     return (
-      <LaunchControl t={t} model={reserved ? reserved.model : member.model} effort={reserved ? reserved.effort : member.effort} locked={!touchable} startAtList reconfirm triggerLabel={triggerLabel} extras={routing}
+      <LaunchControl t={t} model={reserved ? reserved.model : member.model} runtime={member.runtime} canPickAntigravity={member.runtime === "antigravity"} effort={reserved ? reserved.effort : member.effort} locked={!touchable} startAtList reconfirm triggerLabel={triggerLabel} extras={routing}
         triggerText={display.text} triggerTitle={display.title}
         head={<><b>{t(state === "ended" ? "objectives.members.menuHead.last" : "objectives.members.menuHead.running", { model: display.label })}</b><span>{t(state === "ended" ? "objectives.members.menuHead.dormant" : state === "idle" ? "objectives.members.menuHead.idle" : "objectives.members.menuHead.working")}</span></>}
-        onChange={(choice) => { const model = choice.model ?? reserved?.model ?? member.model; if (model) onPickLaunched({ mode: "model", model, effort: choice.effort }); }} />
+        onChange={(choice) => { const model = choice.model ?? reserved?.model ?? member.model; if (model) onPickLaunched({ mode: "model", model, ...(choice.runtime ? { runtime: choice.runtime } : {}), effort: choice.effort }); }} />
     );
   }
   const picked = pickedLaunch(member);
   return (
-    <LaunchControl t={t} model={picked?.model} effort={picked?.effort} locked={!touchable} startAtList={!picked} unset={!picked} reconfirm triggerLabel={triggerLabel} extras={routing}
+    <LaunchControl t={t} model={picked?.model} runtime={picked?.runtime} canPickAntigravity effort={picked?.effort} locked={!touchable} startAtList={!picked} unset={!picked} reconfirm triggerLabel={triggerLabel} extras={routing}
       triggerText={picked ? display.text : <span className="objectives-launch-model">{display.label}</span>} triggerTitle={display.title}
-      onChange={(next) => { const model = next.model ?? picked?.model; if (model) onPatchLaunch({ mode: "model", model, effort: next.effort }); }} />
+      onChange={(next) => { const model = next.model ?? picked?.model; if (model) onPatchLaunch({ mode: "model", model, ...(next.runtime ? { runtime: next.runtime } : {}), effort: next.effort }); }} />
   );
 }

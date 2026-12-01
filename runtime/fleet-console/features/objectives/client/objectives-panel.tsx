@@ -1146,7 +1146,7 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
         {readOnly ? <span className="objectives-sr">{t("objectives.commander.brief")}</span> : <span className="objectives-member-brief">{t("objectives.commander.brief")}</span>}
       </div>
       <div className="objectives-member-meta">
-        {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} model={objective.commander.model} effort={objective.commander.effort} locked={locked || !editable}
+        {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} model={objective.commander.model} runtime={objective.commander.runtime} canPickAntigravity={!objective.commander.started || objective.commander.runtime === "antigravity"} effort={objective.commander.effort} locked={locked || !editable}
           onChange={(next) => void call("/objective/patch", { objectiveId: objective.id, patch: { launch: next } })} />}
         {commanderState !== "closed" ? <span className={`objectives-member-status is-${commanderState}${objective.commander.outcome === "failed" && commanderState !== "running" && commanderState !== "awaiting" ? " is-failed" : ""}`}>{memberStateWord(commanderState, objective.commander.outcome)}</span> : null}
       </div>

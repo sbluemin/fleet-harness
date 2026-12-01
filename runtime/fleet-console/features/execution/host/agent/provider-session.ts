@@ -15,8 +15,11 @@ export function readAgentSession(payload: Record<string, unknown> | null | undef
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const candidate = value as Record<string, unknown>;
   if (candidate.harness !== "claude-code") return undefined;
+  const runtimeSession = candidate.runtimeSession;
   return {
     harness: "claude-code",
+    ...(candidate.runtime === "antigravity" ? { runtime: "antigravity" as const } : {}),
+    ...(candidate.runtime === "antigravity" && runtimeSession && typeof runtimeSession === "object" && "runtime" in runtimeSession && runtimeSession.runtime === "antigravity" && "id" in runtimeSession && typeof runtimeSession.id === "string" && runtimeSession.id.length > 0 ? { runtimeSession: { runtime: "antigravity" as const, id: runtimeSession.id } } : {}),
     ...(readString(candidate.model) ? { model: readString(candidate.model)! } : {}),
     ...(readString(candidate.effort) ? { effort: readString(candidate.effort)! } : {}),
     ...(readString(candidate.sessionName) ? { sessionName: readString(candidate.sessionName)! } : {}),
@@ -46,7 +49,7 @@ function normalizeCapturedSession(item: CapturedAgentSession): CapturedAgentSess
 
 export function readProviderSession(payload: Record<string, unknown> | null | undefined): CapturedAgentSession | undefined {
   const session = readAgentSession(payload);
-  if (!session?.id || !session.capturedAt) return undefined;
+  if (session?.runtime === "antigravity" || !session?.id || !session.capturedAt) return undefined;
   return { ...session, id: session.id, capturedAt: session.capturedAt };
 }
 

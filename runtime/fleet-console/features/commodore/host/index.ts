@@ -255,6 +255,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     commander(id) {
       const state = id ? store.read(id) : null;
       if (!state?.commanderModel) return null;
+      if (state.commanderRuntime === "antigravity") return { runtime: state.commanderRuntime, model: state.commanderModel, ...(state.commanderEffort ? { effort: state.commanderEffort } : {}) };
       // 저장된 지휘관 모델이 로스터 밖이면(제거된 모델·꺼진 공급자) 지휘관 로스터의 기존 폴백으로 선다 —
       // 사령관 자신의 좌표(supervisor.resolveCoordinates)와 같은 models.resolve 규칙이다. 저장값은 고쳐 쓰지 않는다.
       const resolved = deps.models?.resolve(
@@ -267,7 +268,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     },
     session(id) {
       const running = id ? supervisor.status(id)?.session : undefined;
-      return running?.model ? { model: running.model, ...(running.effort ? { effort: running.effort } : {}) } : null;
+      return running?.model ? { model: running.model, ...(running.runtime ? { runtime: running.runtime } : {}), ...(running.effort ? { effort: running.effort } : {}) } : null;
     },
     coordinates(id) {
       return id ? supervisor.coordinates(id) : null;

@@ -1,3 +1,5 @@
+import type { RuntimeId, RuntimePort } from "@fleet-console/agent-runtime/canonical";
+import { createCanonicalResident, type ResidentRuntimeMcpBinding } from "./canonical-resident.js";
 import { contextBreakdownOf } from "./context-breakdown.js";
 import { SDK_CLAUDE_SKILL_OVERRIDES } from "@fleet-console/agent-runtime/fleet";
 import { CLAUDE_AUTO_COMPACT_RESERVE, claudeAutoCompactTarget, claudeAutoCompactWindowTokens, claudeGatewayModelPolicy, claudeModelAutoCompactWindows, compactThresholdTokens, findGatewayModel, GATEWAY_MODELS, type CompactCeiling } from "@fleet-console/ai-gateway";
@@ -12,6 +14,9 @@ import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type C
 export { CLAUDE_AUTO_COMPACT_RESERVE };
 
 export interface AgentSessionHostDeps {
+  readonly antigravityRuntime?: RuntimePort;
+  readonly bindResidentRuntimeMcp?: (options: InternalSessionOptions) => ResidentRuntimeMcpBinding;
+
   readonly baseUrl: () => string | null;
   /** 컴퓨터 사용 서버. 없는 호스트(테스트·실험 없는 구성)나 실험이 꺼진 동안에는 `tools.computerUse` 요청이 조용히 빠진다. */
   readonly computerUseMcp?: { connectPlugin(options: ComputerUsePluginOptions): ComputerUsePluginConnection | null };
@@ -71,6 +76,8 @@ export interface InternalSessionOptions extends Omit<AgentSessionOptions, "tools
   readonly workspace?: AgentWorkspace;
   /** Console 내부 소유자가 명시하는 SDK 자동 메모리. 생략하면 기존 실행 정책을 유지한다. */
   readonly autoMemoryEnabled?: boolean;
+  readonly runtime?: RuntimeId;
+  readonly runtimeEffort?: string;
 }
 /** 호스트가 스스로 싣는 MCP 서버 이름 — 호출자의 도구 묶음·외부 서버는 이 이름을 쓸 수 없다. */
 export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
@@ -101,6 +108,26 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
   async function create(options: InternalSessionOptions): Promise<InternalAgentSession> {
     validateOptions(options, policy);
     const baseUrl = deps.baseUrl();
+    if (options.runtime === "antigravity") {
+      const port = deps.antigravityRuntime;
+      if (!policy.workspace || port?.id !== "antigravity" || !deps.bindResidentRuntimeMcp) throw new Error("agent_runtime_unavailable");
+      const resources = await prepare(options);
+      if (disposed) { await resources.release(); throw new Error("agent_host_disposed"); }
+      try {
+        const mcp = deps.bindResidentRuntimeMcp(options);
+        const session = createCanonicalResident(port, {
+          model: { runtime: port.id, id: options.model },
+          ...(options.runtimeEffort ? { effort: options.runtimeEffort } : {}),
+          cwd: resources.cwd,
+          ...(options.workspace ? { additionalRoots: options.workspace.additionalDirectories } : {}),
+          ...(options.sessionName ? { title: options.sessionName } : {}),
+          instructions: { mode: "append", text: options.systemPrompt },
+          policy: { settings: "isolated", ambientMcp: "deny", tools: { mode: "restrict", allowBuiltins: options.tools?.builtins ?? [] } },
+        }, options, mcp, async () => { sessions.delete(session); await resources.release(); });
+        sessions.add(session);
+        return session;
+      } catch (error) { await resources.release(); throw error; }
+    }
     if (!baseUrl) throw new Error("agent_gateway_unavailable");
     if (disposed) throw new Error("agent_host_disposed");
     const resources = await prepare(options);

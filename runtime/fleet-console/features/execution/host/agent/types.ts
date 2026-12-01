@@ -1,3 +1,4 @@
+import type { RuntimeId, RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
 export type AgentSessionStatus = "starting" | "registered" | "closed" | "error" | "dormant";
 
 export type AgentTurnState = "none" | "running" | "ended";
@@ -41,6 +42,8 @@ export interface AgentProviderTitleMarker {
 
 export interface AgentSession {
   readonly harness: "claude-code";
+  readonly runtime?: RuntimeId;
+  readonly runtimeSession?: RuntimeSessionId;
   readonly model?: string;
   readonly effort?: string;
   readonly sessionName?: string;

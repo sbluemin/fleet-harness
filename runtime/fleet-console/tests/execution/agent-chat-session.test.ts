@@ -1,3 +1,4 @@
+import type { RuntimeEvent, RuntimeOpenRequest, RuntimePort, RuntimeSessionId, RuntimeTurn } from "@fleet-console/agent-runtime/canonical";
 import { appendFileSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -269,6 +270,74 @@ function kinds(events: readonly AgentChatJournalEvent[]): readonly string[] {
 function withoutSnapshotEnd(events: readonly AgentChatJournalEvent[]): readonly AgentChatJournalEvent[] {
   return events.filter((entry) => entry.event.kind !== "snapshot-end");
 }
+
+describe("AgentChatRegistry — Canonical runtime", () => {
+  it("loads a saved tagged coordinate without a second writer or a live replay settlement", async () => {
+    const home = tempDir("chat-runtime-");
+    const opened: RuntimeOpenRequest[] = [];
+    const saved: RuntimeSessionId = { runtime: "antigravity", id: "private-opaque-provider-coordinate" };
+    let captured: RuntimeSessionId | undefined;
+    const close = vi.fn(async () => {});
+    const port: RuntimePort = {
+      id: "antigravity", capabilities: { load: "supported", resume: "supported" },
+      async open(request) {
+        opened.push(request);
+        let deliver!: (turn: RuntimeTurn) => void;
+        const input = new Promise<RuntimeTurn>((resolve) => { deliver = resolve; });
+        return {
+          id: saved, capabilities: port.capabilities,
+          events: (async function* (): AsyncIterable<RuntimeEvent> {
+            let seq = 0;
+            if (request.origin.mode === "load") {
+              yield { sequence: ++seq, kind: "history-message", role: "user", content: "old question" };
+              yield { sequence: ++seq, kind: "history-message", role: "assistant", content: "old answer" };
+              yield { sequence: ++seq, kind: "history-end" };
+            }
+            const turn = await input;
+            yield { sequence: ++seq, kind: "input-started", inputId: turn.id, turnId: turn.id };
+            yield { sequence: ++seq, kind: "text", text: "fresh answer", turnId: turn.id };
+            yield { sequence: ++seq, kind: "turn-ended", turnId: turn.id, result: { status: "success" } };
+            yield { sequence: ++seq, kind: "session-ended" };
+          })(),
+          send: async (turn) => { deliver(turn); },
+          interrupt: async () => {}, respondToPermission: async () => {}, close,
+        };
+      },
+    };
+    const createSdk = vi.fn(async () => { throw new Error("Claude is not this runtime"); });
+    const makeRegistry = () => new AgentChatRegistry(createSdk);
+    const seed = (savedSession?: RuntimeSessionId): AgentChatSessionSeed => ({
+      ...freshSeedFor(home), model: "claude-gateway--opaque/agy-id", onTurnEnd: ends,
+      runtime: { port, savedSession, policy: { settings: "isolated" },
+        mcp: { bind: async () => ({ endpoints: [], cancelPending() {}, release() {} }) },
+        saveSession: (value) => { captured = value; return true; } },
+    });
+    const ends = vi.fn();
+    const first = makeRegistry();
+    try {
+      const chat = await first.ensure("runtime-objective", () => seed());
+      expect(opened).toHaveLength(0);
+      chat.send("first message");
+      await drainTurn(first, "runtime-objective");
+      expect(captured).toEqual(saved);
+      expect(opened[0]).toMatchObject({ model: { runtime: "antigravity", id: "claude-gateway--opaque/agy-id" }, origin: { mode: "new" } });
+    } finally { await first.disposeAll(); }
+    ends.mockClear();
+    const restored = makeRegistry();
+    try {
+      const chat = await restored.ensure("runtime-objective", () => seed(captured));
+      const events: AgentChatJournalEvent[] = [];
+      chat.subscribe((event) => events.push(event));
+      chat.send("new question");
+      await drainTurn(restored, "runtime-objective");
+      expect(opened[1]).toMatchObject({ origin: { mode: "load", session: saved } });
+      expect(ends).toHaveBeenCalledTimes(1);
+      expect(events.map(({ event }) => event).filter((event) => event.kind === "text")).toEqual([{ kind: "text", text: "old answer" }, { kind: "text", text: "fresh answer" }]);
+      expect(JSON.stringify(events)).not.toContain(saved.id);
+      expect(createSdk).not.toHaveBeenCalled();
+    } finally { await restored.disposeAll(); }
+  });
+});
 
 describe("AgentChatRegistry — chat-born sessions", () => {
   it("starts the first turn without a resume coordinate after an empty replay boundary", async () => {

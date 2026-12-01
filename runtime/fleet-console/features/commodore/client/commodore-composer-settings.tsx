@@ -1,3 +1,4 @@
+import { RuntimeModelSelect } from "../../execution/client/components/runtime-model-select.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -16,7 +17,7 @@ import { CommodoreJudgmentMark } from "./commodore-glyphs.js";
 import { CommodoreSessionSettings } from "./commodore-inbox-section.js";
 import { ProviderMark, RoutingPoolGlyphStack, RoutingPoolHelpButton, RoutingPoolPanel, useRoutingPoolData, type RoutingPoolData } from "./commodore-routing-pool.js";
 import { effortWord, qualifying, RankMark, roleGuide, RowIntelligence, rowLadder, rowScores, ScoreReadout, type RoleGuide } from "./commodore-intelligence.js";
-import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
+import { setCommodoreAntigravity, setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import { useCommodoreList } from "./commodore-list.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
@@ -682,7 +683,8 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
               </button>
             </div>
             <div className="commodore-composer-panel-body" role="tabpanel"><div key={open}>
-              {open === "commodore" ? (
+              {open === "commodore" ? (<>
+                <RuntimeModelSelect selected={state?.antigravity?.model} onPick={(model) => act(() => setCommodoreAntigravity(commodoreId, model ? { model } : null))} />
                 <CoordinateList
                   t={t}
                   roster={agentRoster}
@@ -693,8 +695,9 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
                   guide={commodoreGuide}
                   onPick={(next) => act(() => setCommodoreCoordinates(commodoreId, commodoreCoordinates(state, defaults, next)))}
                 />
-              ) : null}
-              {open === "commander" ? (
+              </>) : null}
+              {open === "commander" ? (<>
+                <RuntimeModelSelect selected={state?.commanderRuntime === "antigravity" ? state.commanderModel : undefined} onPick={(model) => act(() => setCommodoreCommander(commodoreId, model ? { runtime: "antigravity", model } : null))} />
                 <CoordinateList
                   t={t}
                   roster={launchRoster}
@@ -708,7 +711,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
                   autoEffort
                   onPick={(next) => act(() => setCommodoreCommander(commodoreId, commanderCoordinates(state, next)))}
                 />
-              ) : null}
+              </>) : null}
               {open === "pool" ? (
                 <RoutingPoolPanel
                   t={t}
