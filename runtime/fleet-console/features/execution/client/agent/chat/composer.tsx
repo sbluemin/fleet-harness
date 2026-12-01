@@ -208,7 +208,7 @@ export function AgentChatComposer({
   const t = getT(language);
   const cliT = getCommodoreT(language);
   const ct = composerT(language);
-  const cli = useCliStatusProbe(context.objectiveId, !disabled, cliFailure, fetchAgentCliStatus);
+  const cli = useCliStatusProbe(context.objectiveId, !disabled, cliFailure, () => fetchAgentCliStatus(undefined, context.objectiveId));
   const cliBlocked = !disabled && cliGateBlocks(cli.status);
   /* 채팅 폭 — 대화 컬럼과 입력창이 함께 따르는 하나의 값이고, 이 글리프가 그 유일한 문이다
      (설정에도 같은 값을 고르는 Select가 선다). 글리프가 현재 값을 그리고, 누르면 다음 단으로

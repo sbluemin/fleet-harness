@@ -2,17 +2,23 @@ import { useEffect, useState } from "react";
 
 interface RuntimeModelRow { readonly runtime: "antigravity"; readonly model: string; readonly label: string }
 
+let catalogFlight: Promise<readonly RuntimeModelRow[]> | undefined;
+function readRuntimeModels(): Promise<readonly RuntimeModelRow[]> {
+  if (!catalogFlight) catalogFlight = fetch("/api/v1/agent/runtime-models", { signal: AbortSignal.timeout(5_000) }).then(async (response) => {
+    if (!response.ok) return [];
+    const body = await response.json() as { models?: readonly RuntimeModelRow[] };
+    return Array.isArray(body.models) ? body.models : [];
+  }).catch(() => []).finally(() => { catalogFlight = undefined; });
+  return catalogFlight;
+}
+
 export function useRuntimeModels(enabled = true): readonly RuntimeModelRow[] {
   const [models, setModels] = useState<readonly RuntimeModelRow[]>([]);
   useEffect(() => {
     if (!enabled) return;
-    const controller = new AbortController();
-    void fetch("/api/v1/agent/runtime-models", { signal: controller.signal }).then(async (response) => {
-      if (!response.ok) return;
-      const body = await response.json() as { models?: readonly RuntimeModelRow[] };
-      if (!controller.signal.aborted && Array.isArray(body.models)) setModels(body.models);
-    }).catch(() => undefined);
-    return () => controller.abort();
+    let subscribed = true;
+    void readRuntimeModels().then((catalog) => { if (subscribed) setModels(catalog); });
+    return () => { subscribed = false; };
   }, [enabled]);
   return enabled ? models : [];
 }

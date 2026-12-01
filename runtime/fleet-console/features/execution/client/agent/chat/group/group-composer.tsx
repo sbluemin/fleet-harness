@@ -157,10 +157,12 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const cliT = getCommodoreT(language);
   // 첨부·「+」 메뉴 문구는 사령관 입력창과 한 벌이다(SDK).
   const ct = composerT(language);
-  const cli = useCliStatusProbe(rootObjectiveId, Boolean(actions), cliFailure, fetchAgentCliStatus);
-  const cliBlocked = Boolean(actions) && cliGateBlocks(cli.status);
   const draft = groupDraft(rootObjectiveId);
   const { text, target, busy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const cliObjective = target?.kind === "member" ? target.speaker.objectiveId ?? rootObjectiveId : rootObjectiveId;
+  const checkClaude = Boolean(actions) && target?.kind !== "commodore";
+  const cli = useCliStatusProbe(cliObjective, checkClaude, cliFailure, () => fetchAgentCliStatus(undefined, cliObjective));
+  const cliBlocked = checkClaude && cliGateBlocks(cli.status);
   const attachmentSnap = useComposerAttachmentSnapshot(draft.attachments);
   const attachments = attachmentSnap.items;
   // 인용 칩은 지휘관 Objective 의 초안이 가진다 — 채팅 원장과 이 그룹 입력창이 같은 묶음을 읽어, 어느 화면으로 열어도 칩이 서 있다.

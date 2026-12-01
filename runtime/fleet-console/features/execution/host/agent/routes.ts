@@ -811,6 +811,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     if (path === "/cli-status") {
       if (req.method !== "GET") return methodNotAllowed(res);
+      const objectiveId = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("objectiveId");
+      if (objectiveId && readAgentSession(ctx.host.objectiveRecords.get(objectiveId))?.runtime === "antigravity") {
+        // This is a Claude preflight, not evidence that the selected runtime will open.
+        ctx.host.http.writeJson(res, 200, { status: "ready" });
+        return true;
+      }
       const status = deps.readCliStatus
         ? await deps.readCliStatus().catch(() => ({ status: "ready" as const }))
         : { status: "ready" as const };
