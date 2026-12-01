@@ -94,7 +94,7 @@ describe("terminal settings save lifecycle", () => {
   it("keeps ACP activation and model selection separate across failed checks, roster refresh, and stale settings reads", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("prefers-reduced-motion"), addEventListener() {}, removeEventListener() {} }));
-    const model = { id: "antigravity--synthetic", name: "Synthetic ACP model", contextWindow: null, fast: false, description: null, effort: null };
+    const model = { id: "antigravity--synthetic", name: "Synthetic ACP model", contextWindow: null, fast: false, description: null, effort: { levels: ["low", "adaptive-v2"] } };
     const catalog = { providers: [{ id: "antigravity" as const, models: [model] }] };
     let server = BASE;
     let nextGet: ((signal: AbortSignal | null | undefined) => Promise<Response>) | undefined;
@@ -169,10 +169,21 @@ describe("terminal settings save lifecycle", () => {
       expect(group.querySelector("button[aria-pressed]")).toBeNull();
       const chip = () => host.querySelector(`[data-pool-id="${model.id}"]`);
       expect(chip()?.textContent).toContain(t("commodore.pool.acpUnconfirmed"));
+      await act(async () => { chip()!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click(); });
+      const effort = (id: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${id}"][aria-pressed]`);
+      expect(effort("adaptive-v2")?.getAttribute("aria-pressed")).toBe("true");
+      await act(async () => { effort("low")!.click(); });
+      expect(writes.at(-1)).toEqual({ aiGateway: { models: [{ id: model.id, efforts: ["adaptive-v2"] }] } });
+      expect(effort("adaptive-v2")?.disabled).toBe(true);
+      await act(async () => { effort("low")!.click(); });
+      expect(writes.at(-1)).toEqual({ aiGateway: { models: [{ id: model.id }] } });
+      await act(async () => { effort("adaptive-v2")!.click(); });
+      expect(writes.at(-1)).toEqual({ aiGateway: { models: [{ id: model.id, efforts: ["low"] }] } });
       await act(async () => { toggle()!.click(); });
       expect(writes.at(-1)).toEqual({ antigravityAcpEnabled: false });
       expect(chip()?.textContent).toContain(t("commodore.pool.acpOff"));
-      expect(store.getSystemPromptSettingsStoreState().state?.aiGateway?.models).toEqual([{ id: model.id }]);
+      expect(effort("low")).toBeNull();
+      expect(store.getSystemPromptSettingsStoreState().state?.aiGateway?.models).toEqual([{ id: model.id, efforts: ["low"] }]);
     } finally {
       await act(async () => { root.unmount(); });
     }

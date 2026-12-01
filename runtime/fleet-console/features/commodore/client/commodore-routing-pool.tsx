@@ -225,7 +225,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       const provider = found?.provider.id ?? launchProviderFromModelId(entry.id) ?? "claude";
       const rosterRow = findRosterRow(launchRoster, entry.id);
       const name = found?.model.name ?? rosterRow?.label ?? prettyModelId(entry.id);
-      const ladder = found?.model.effort?.levels ?? [];
+      const ladder = provider === "antigravity" && !acpReady ? [] : found?.model.effort?.levels ?? [];
       const fastSupported = found?.model.fast === true || rosterRow?.fastSupported === true;
       const ultrafastSupported = found?.model.ultrafast === true || rosterRow?.ultrafastSupported === true;
       // 발견은 사용량 데이터가 아니다. ACP는 quota 여유나 로그인 상태를 추정하지 않는다.
@@ -241,7 +241,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       const lead = thresholds ? qualifying(scores, exposed, thresholds.lead) : null;
       return { entry, provider, name, ladder, fastSupported, ultrafastSupported, status, scores, exposed, lead };
     });
-  }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds, acpStatus]);
+  }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds, acpStatus, acpReady]);
 
   const poolProviders = useMemo(() => {
     const result: Array<RoutingPoolData["poolProviders"][number]> = [];
@@ -268,10 +268,10 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     void setSystemPromptSettingsField("aiGateway", providerPriority !== undefined ? { models, providerPriority } : { models });
   }, []);
 
-  const addModel = useCallback((_provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel) => {
+  const addModel = useCallback((provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel) => {
     const latest = getSystemPromptSettingsStoreState().state?.aiGateway?.models ?? enabled;
     if (latest.some((item) => item.id === model.id)) return;
-    const efforts = defaultEffortSelection(model.effort?.levels ?? []);
+    const efforts = provider.id === "antigravity" ? undefined : defaultEffortSelection(model.effort?.levels ?? []);
     saveModels([...latest, { id: model.id, ...(efforts ? { efforts } : {}) }]);
   }, [enabled, saveModels]);
 
@@ -325,9 +325,24 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   }, [enabled, catalogByModelId, launchRoster, saveModels]);
 
   const toggleEffort = useCallback((view: PoolEntryView, level: string) => {
-    const latestModels = getSystemPromptSettingsStoreState().state?.aiGateway?.models ?? enabled;
+    const latest = getSystemPromptSettingsStoreState().state;
+    const latestModels = latest?.aiGateway?.models ?? enabled;
     const current = latestModels.find((item) => item.id === view.entry.id);
-    if (!current || view.ladder.length === 0) return;
+    if (!current) return;
+    if (view.provider === "antigravity") {
+      if (!latest?.antigravityAcp?.enabled || latest.antigravityAcp.status !== "ready") return;
+      const ladder = latest.aiGatewayCatalog.providers.find((provider) => provider.id === "antigravity")
+        ?.models.find((model) => model.id === current.id)?.effort?.levels ?? [];
+      if (!ladder.includes(level)) return;
+      const exposed = current.efforts ?? ladder;
+      const selected = ladder.filter((rung) => rung === level ? !exposed.includes(rung) : exposed.includes(rung));
+      // The host accepts a nonempty subset, or no override to expose the full ladder.
+      if (selected.length === 0) return;
+      const replacement = selected.length === ladder.length ? { id: current.id } : { id: current.id, efforts: selected };
+      saveModels(latestModels.map((item) => item.id === current.id ? replacement : item));
+      return;
+    }
+    if (view.ladder.length === 0) return;
     const exposed = current.efforts ?? view.ladder;
     const on = !exposed.includes(level);
     const opted = OPT_IN.filter((candidate) => (candidate === level ? on : exposed.includes(candidate)));
@@ -744,6 +759,7 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
   readonly onOpenQuota: () => void;
 }) {
   const exposed = view.entry.efforts ?? view.ladder;
+  const acp = view.provider === "antigravity";
   return (
     <div className="commodore-pool-detail">
       {view.status.kind === "unknown" ? (
@@ -768,13 +784,13 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
       <div className="commodore-pool-detail-row">
         <span>{t("commodore.pool.detailEffort")}</span>
         {view.ladder.length === 0 ? (
-          <span className="commodore-pool-detail-muted">{t("commodore.pool.detailNoEffort")}</span>
+          <span className="commodore-pool-detail-muted">{t(acp ? "commodore.pool.acpNoEffort" : "commodore.pool.detailNoEffort")}</span>
         ) : (
           view.ladder.map((level) => {
             const score = view.scores[level];
             const met = leadThreshold !== null && typeof score === "number" && score >= leadThreshold;
             const scoreTag = leadThreshold !== null ? <em className={`commodore-pool-opt-score${typeof score === "number" ? "" : " is-none"}`}>{typeof score === "number" ? score : "–"}</em> : null;
-            if (BASE_EFFORTS.has(level)) {
+            if (!acp && BASE_EFFORTS.has(level)) {
               return <span key={level} className={`commodore-pool-opt is-fixed${met ? " is-met" : ""}`}>{level.toUpperCase()}{scoreTag}</span>;
             }
             const on = exposed.includes(level);
@@ -784,10 +800,11 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
                 type="button"
                 className={`commodore-pool-opt${met ? " is-met" : ""}`}
                 aria-pressed={on}
-                disabled={saving}
+                aria-label={acp ? level : undefined}
+                disabled={saving || (acp && on && view.exposed.length === 1)}
                 onClick={() => onToggleEffort(level)}
               >
-                {on ? "✓ " : "+ "}{level.toUpperCase()}{scoreTag}
+                {on ? "✓ " : "+ "}{acp ? level : level.toUpperCase()}{scoreTag}
               </button>
             );
           })
@@ -819,7 +836,7 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
         </div>
       ) : null}
       {leadThreshold !== null ? <p className="commodore-pool-detail-intel">{detailIntelligenceNote(t, view, leadThreshold)}</p> : null}
-      <p className="commodore-pool-detail-hint">{t("commodore.pool.detailEffortHint")}</p>
+      {!acp || view.ladder.length > 0 ? <p className="commodore-pool-detail-hint">{t(acp ? "commodore.pool.acpEffortHint" : "commodore.pool.detailEffortHint")}</p> : null}
     </div>
   );
 }
