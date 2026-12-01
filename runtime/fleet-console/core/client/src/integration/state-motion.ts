@@ -9,11 +9,14 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
   const originals = new WeakMap<Animation, { timing: OptionalEffectTiming; startTime: Animation["startTime"] }>();
   const pending = new WeakSet<Animation>();
   let stopped = false;
+  // 더 월드처럼 자체 3D/HUD 모션을 유지하는 영역은 콘솔의 '가벼운 모션' 10 FPS 스텝 전환에서 제외한다.
+  const isIndependentMotion = (target: Element | null): boolean =>
+    target !== null && target.closest('[data-motion-scope="independent"]') !== null;
   const apply = (animation: Animation) => {
     if (stopped || !(animation instanceof CSSAnimation) || !(animation.effect instanceof KeyframeEffect)) return;
     const effect = animation.effect;
     const original = originals.get(animation);
-    if (root.dataset.stateMotion !== "stepped") {
+    if (root.dataset.stateMotion !== "stepped" || isIndependentMotion(effect.target)) {
       if (original) {
         effect.updateTiming(original.timing);
         if (animation.playState !== "paused") animation.startTime = original.startTime;
@@ -52,7 +55,7 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
   // CSS에 연결하고 원래 시각을 돌려준다 — 혼합 목록의 일회성 등장 효과는 none gate 밖이다.
   const restore = () => {
     const phases = new WeakMap<Element, Map<string, { startTime: Animation["startTime"]; currentTime: Animation["currentTime"]; paused: boolean }>>();
-    const records = document.getAnimations().filter((animation): animation is CSSAnimation => animation instanceof CSSAnimation && animation.effect instanceof KeyframeEffect && animation.effect.getTiming().iterations === Infinity);
+    const records = document.getAnimations().filter((animation): animation is CSSAnimation => animation instanceof CSSAnimation && animation.effect instanceof KeyframeEffect && animation.effect.getTiming().iterations === Infinity && !isIndependentMotion(animation.effect.target));
     for (const animation of records) {
       const effect = animation.effect as KeyframeEffect;
       if (!effect.target) continue;
