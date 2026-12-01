@@ -78,7 +78,16 @@ void main() {
 }
 `;
 
-const FRAG_SRC = `#version 300 es
+/**
+ * 프래그먼트 셰이더 변형 생성기 (`IS_QUAKER`: 0=일반 몽글, 1=진급 퀘이커).
+ *
+ * Windows ANGLE(Direct3D11/FXC)는 모든 헬퍼 함수를 인라인 전개하고 소형 고정 루프를 풀어 쓰므로,
+ * `mapScene`·`sdPlushOnly` 호출을 단일 비전개 루프로 통합하고 전처리기로 미사용 분기를 제거하며
+ * 균일(uniform) 기반 `AnimRig` 계산은 CPU로 옮겨 링크 시간 폭발과 GPU 프로세스 행을 막는다.
+ */
+function buildFragSrc(isQuaker: boolean): string {
+  return `#version 300 es
+#define IS_QUAKER ${isQuaker ? 1 : 0}
 precision highp float;
 
 in vec2 vUv;
@@ -96,13 +105,23 @@ uniform int   uState;     // 0=idle,1=run,2=await,3=dec,4=rev,5=unseen,6=done,7=
 uniform int   uActivity;  // 0=def,1=think,2=read,3=edit,4=run,5=fetch,6=delegate,7=text,8=compact,9=background
 uniform int   uPrevState;
 uniform int   uPrevActivity;
-uniform float uTransBlend; // 0..1 상태/활동 전이 보간 진행도
 uniform int   uRole;      // 0=commodore, 1=commander, 2=member
 uniform int   uMini;      // 1 = mini tier (<=12px, simple squish without props/badges)
 uniform int   uStatic;    // 1 = frozen resting pose (reduced-motion / still transcript marker)
 uniform int   uLightBg;   // 1 = light theme ambient lift
 uniform vec3  uBaseCol;
 uniform vec2  uFragOffset; // atlas slot -> legacy 320px canvas pixel coords (keeps fur jitter identical)
+uniform int   uLoopZero;   // 항상 0 — FXC가 루프를 강제 전개(unroll)하지 못하게 막는 가드
+uniform int   uPropPasses;
+uniform float uPropScaleIn;
+uniform float uPropScaleOut;
+uniform int   uBadgePasses;
+uniform float uBadgeScaleIn;
+uniform float uBadgeScaleOut;
+uniform vec4  uRig0; // offset.xyz, roll
+uniform vec4  uRig1; // scale.xyz, yawAdd
+uniform vec4  uRig2; // pitchAdd, eyeShift.xy, eyeBlink
+uniform vec4  uRig3; // floorGlow, floorScale, floorShiftX, wingFlap
 
 ${MONGLE_SDF_MATH_GLSL}
 
@@ -120,222 +139,38 @@ struct AnimRig {
   float wingFlap;
 };
 
-AnimRig mixAnimRig(AnimRig a, AnimRig b, float k) {
+AnimRig unpackAnimRig() {
   AnimRig r;
-  r.offset = mix(a.offset, b.offset, k);
-  r.scale = mix(a.scale, b.scale, k);
-  r.roll = mix(a.roll, b.roll, k);
-  r.yawAdd = mix(a.yawAdd, b.yawAdd, k);
-  r.pitchAdd = mix(a.pitchAdd, b.pitchAdd, k);
-  r.eyeShift = mix(a.eyeShift, b.eyeShift, k);
-  r.eyeBlink = mix(a.eyeBlink, b.eyeBlink, k);
-  r.floorGlow = mix(a.floorGlow, b.floorGlow, k);
-  r.floorScale = mix(a.floorScale, b.floorScale, k);
-  r.floorShiftX = mix(a.floorShiftX, b.floorShiftX, k);
-  r.wingFlap = mix(a.wingFlap, b.wingFlap, k);
+  r.offset = uRig0.xyz;
+  r.roll = uRig0.w;
+  r.scale = uRig1.xyz;
+  r.yawAdd = uRig1.w;
+  r.pitchAdd = uRig2.x;
+  r.eyeShift = uRig2.yz;
+  r.eyeBlink = uRig2.w;
+  r.floorGlow = uRig3.x;
+  r.floorScale = uRig3.y;
+  r.floorShiftX = uRig3.z;
+  r.wingFlap = uRig3.w;
   return r;
 }
 
-AnimRig computeAnimFor(int state, int activity, float t) {
-  AnimRig r;
-  r.offset = vec3(0.0);
-  r.scale = vec3(1.0);
-  r.roll = 0.0;
-  r.yawAdd = 0.0;
-  r.pitchAdd = 0.0;
-  r.eyeShift = vec2(0.0);
-  r.eyeBlink = 1.0;
-  r.floorGlow = 0.0;
-  r.floorScale = 1.0;
-  r.floorShiftX = 0.0;
-  r.wingFlap = 0.0;
-
-  if (uStatic == 1) {
-    // 정지 자세 — 움직임을 꺼도 상태와 활동의 실루엣은 읽힌다.
-    if (state == 1) {
-      if (activity == 1) r.eyeShift = vec2(-0.04, 0.04);
-      else if (activity == 2) r.eyeShift = vec2(0.0, -0.04);
-      else if (activity == 3) { r.eyeShift = vec2(-0.03, -0.04); r.eyeBlink = 0.8; }
-      else if (activity == 4) r.scale = vec3(1.05, 0.93, 1.02);
-      else if (activity == 5) r.eyeShift = vec2(0.04, 0.025);
-      else if (activity == 6) r.eyeShift = vec2(0.045, 0.0);
-      else if (activity == 7) r.eyeBlink = 0.76;
-      else if (activity == 8) { r.scale = vec3(0.90, 1.08, 0.94); r.eyeBlink = 0.36; }
-      else if (activity == 9) r.eyeBlink = 0.56;
-    } else if (state == 2) {
-      r.eyeShift = vec2(0.0, 0.04);
-      r.floorGlow = 0.85;
-    } else if (state == 3) {
-      r.roll = -0.14;
-      r.eyeShift = vec2(-0.04, 0.0);
-      r.floorGlow = 0.85;
-      r.floorShiftX = -0.10;
-    } else if (state == 4) {
-      r.scale = vec3(0.95, 1.07, 1.0);
-      r.offset.y = 0.04;
-      r.floorGlow = 0.92;
-      r.floorScale = 1.15;
-    } else if (state == 6 || state == 7) {
-      r.scale = vec3(1.06, 0.92, 1.03);
-      r.offset.y = -0.05;
-    }
-    return r;
-  }
-
-  if (uQuaker > 0) {
-    float wAmp = (state == 1 || state == 2) ? 0.30 : (state == 7 || state == 9 ? 0.03 : 0.14);
-    float wSpd = (state == 1 || state == 2) ? 6.8 : 3.2;
-    r.wingFlap = sin(t * wSpd) * wAmp;
-  }
-
-  if (uMini == 1) {
-    if (state == 1) {
-      float b = sin(t * 4.4);
-      r.scale = vec3(1.0 + b * 0.06, 1.0 - b * 0.07, 1.0 + b * 0.04);
-    }
-    return r;
-  }
-
-  if (state == 0) {
-    float breath = sin(t * 2.1);
-    r.scale = vec3(1.0 + breath * 0.022, 1.0 - breath * 0.024, 1.0 + breath * 0.015);
-    r.offset.y = sin(t * 1.45) * 0.030;
-    r.roll = sin(t * 1.15) * 0.042;
-    r.yawAdd = sin(t * 0.9) * 0.055;
-    float bt = fract(t / 4.8);
-    if (bt > 0.92 && bt < 0.98) {
-      float bp = sin((bt - 0.92) / 0.06 * 3.14159);
-      r.eyeBlink = mix(1.0, 0.10, bp);
-    }
-  } else if (state == 1) {
-    r.roll = sin(t * 1.65) * 0.065;
-    if (activity == 0) {
-      float cyc = fract(t / 3.8);
-      if (cyc < 0.72) {
-        float b = sin(cyc / 0.72 * 3.14159 * 4.0);
-        r.scale = vec3(1.0 + b * 0.06, 1.0 - b * 0.07, 1.0 + b * 0.04);
-        r.offset.y = max(0.0, -b) * 0.05;
-      } else {
-        float hp = (cyc - 0.72) / 0.28;
-        float jump = sin(hp * 3.14159);
-        r.offset.y = jump * 0.19;
-        r.scale = vec3(1.0 - jump * 0.07, 1.0 + jump * 0.09, 1.0 - jump * 0.05);
-      }
-      r.eyeShift = vec2(sin(t * 1.7) * 0.045, cos(t * 1.1) * 0.015);
-      float bt = fract(t / 4.2);
-      if (bt > 0.92 && bt < 0.98) r.eyeBlink = 0.12;
-    } else if (activity == 1) {
-      float w = sin(t * 2.2);
-      r.roll = -0.14 + w * 0.06;
-      r.pitchAdd = -0.06;
-      r.scale = vec3(1.0 + w * 0.025, 1.0 - w * 0.025, 1.0);
-      r.eyeShift = vec2(sin(t * 1.5) * 0.045, 0.045);
-    } else if (activity == 2) {
-      float scan = sin(t * 2.6);
-      r.pitchAdd = 0.08 + sin(t * 5.2) * 0.025;
-      r.scale = vec3(1.02, 0.98, 1.0);
-      r.eyeShift = vec2(scan * 0.055, -0.04);
-    } else if (activity == 3) {
-      float w = sin(t * 7.8);
-      r.scale = vec3(1.0 + w * 0.075, 1.0 - w * 0.085, 1.0 + w * 0.04);
-      r.offset.y = max(0.0, -w) * 0.045;
-      r.eyeShift = vec2(-0.02, -0.035);
-      r.eyeBlink = 0.82;
-    } else if (activity == 4) {
-      float p = fract(t * 0.85);
-      float j = sin(p * 3.14159);
-      float sq = sin(p * 6.28318);
-      r.offset.y = pow(j, 0.85) * 0.22;
-      r.scale = vec3(1.0 - sq * 0.09, 1.0 + sq * 0.10, 1.0 - sq * 0.06);
-      r.eyeBlink = (p < 0.18 || p > 0.82) ? 0.45 : 1.0;
-    } else if (activity == 5) {
-      float sc = sin(t * 2.6);
-      r.offset.x = sc * 0.11;
-      r.yawAdd = sc * 0.22;
-      r.scale = vec3(0.97, 1.04, 1.0);
-      r.eyeShift = vec2(sc * 0.055, 0.025);
-    } else if (activity == 6) {
-      float w = sin(t * 4.2);
-      r.offset.y = max(0.0, w) * 0.09;
-      r.scale = vec3(1.0 - w * 0.05, 1.0 + w * 0.06, 1.0);
-      r.yawAdd = 0.14;
-      r.eyeShift = vec2(0.045, 0.01);
-    } else if (activity == 7) {
-      float talk = abs(sin(t * 5.8));
-      r.offset.y = talk * 0.065;
-      r.scale = vec3(1.0 - talk * 0.035, 1.0 + talk * 0.045, 1.0);
-      r.eyeBlink = 0.78;
-    } else if (activity == 8) {
-      float sq = 0.5 + 0.5 * sin(t * 3.8);
-      r.scale = vec3(mix(1.05, 0.84, sq), mix(0.95, 1.12, sq), mix(1.02, 0.90, sq));
-      r.roll = sin(t * 1.9) * 0.16;
-      r.eyeBlink = mix(0.9, 0.32, sq);
-    } else {
-      // background: 느린 호흡과 반쯤 감은 눈
-      float bg = sin(t * 2.2);
-      r.scale = vec3(1.0 + bg * 0.045, 1.0 - bg * 0.05, 1.0 + bg * 0.02);
-      r.eyeBlink = 0.56;
-    }
-  } else if (state == 2) {
-    float cyc = fract(t / 2.2);
-    float hop = 0.0;
-    if (cyc < 0.22) hop = sin(cyc / 0.22 * 3.14159);
-    else if (cyc > 0.26 && cyc < 0.44) hop = sin((cyc - 0.26) / 0.18 * 3.14159) * 0.62;
-    r.offset.y = hop * 0.22;
-    r.scale = vec3(1.0 - hop * 0.08, 1.0 + hop * 0.10, 1.0 - hop * 0.05);
-    r.eyeShift = vec2(0.0, 0.04);
-    r.floorGlow = 0.95 - hop * 0.45;
-    r.floorScale = 1.05 - hop * 0.30;
-  } else if (state == 3) {
-    float sw = sin(t * 2.0);
-    r.roll = sw * 0.19;
-    r.yawAdd = sw * 0.12;
-    r.eyeShift = vec2(sw * 0.04, 0.01);
-    r.floorGlow = 0.85;
-    r.floorShiftX = -sw * 0.12;
-  } else if (state == 4) {
-    float pr = 0.5 + 0.5 * sin(t * 2.1);
-    r.scale = vec3(mix(1.03, 0.93, pr), mix(0.96, 1.09, pr), 1.0);
-    r.offset.y = pr * 0.07;
-    r.floorGlow = mix(0.65, 1.0, pr);
-    r.floorScale = mix(0.95, 1.22, pr);
-  } else if (state == 5) {
-    float b = sin(t * 2.5);
-    r.offset.y = b * 0.045 + 0.02;
-    r.scale = vec3(1.0 - b * 0.025, 1.0 + b * 0.03, 1.0);
-    r.roll = sin(t * 1.4) * 0.05;
-  } else if (state == 6) {
-    float b = sin(t * 1.5);
-    r.scale = vec3(1.07 + b * 0.015, 0.91 - b * 0.015, 1.04);
-    r.offset.y = -0.05;
-  } else if (state == 7) {
-    float sl = sin(t * 1.15);
-    r.scale = vec3(1.05 + sl * 0.03, 0.92 - sl * 0.03, 1.03);
-    r.offset.y = -0.06;
-    r.pitchAdd = 0.08;
-  } else if (state == 8) {
-    float cyc = fract(t / 2.6);
-    if (cyc < 0.22) {
-      r.offset.x = sin(cyc * 95.0) * 0.055 * (1.0 - cyc / 0.22);
-      r.roll = sin(cyc * 70.0) * 0.07;
-    }
-    r.scale = vec3(1.02, 0.97, 1.0);
-  }
-
-  return r;
+#if IS_QUAKER == 1
+float sdQuakerBody(vec3 p) {
+  vec3 pq = p - vec3(0.0, 0.08, 0.0);
+  float head = sdSphere(pq - vec3(0.0, -0.05, 0.0), 0.50);
+  float chL  = sdSphere(pq - vec3(-0.22, -0.21, 0.13), 0.27);
+  float chR  = sdSphere(pq - vec3( 0.22, -0.21, 0.13), 0.27);
+  float bust = sdEllipsoid(pq - vec3(0.0, -0.54, -0.03), vec3(0.42, 0.32, 0.36));
+  float d = smin(head, smin(chL, chR, 0.16), 0.18);
+  d = smin(d, bust, 0.16);
+  return d;
 }
 
-AnimRig computeAnim() {
-  float t = (uTime + uPhase) / max(uTempo, 0.5);
-  AnimRig currRig = computeAnimFor(uState, uActivity, t);
-  if (uStatic == 1 || uTransBlend >= 0.999 || (uPrevState == uState && uPrevActivity == uActivity)) {
-    return currRig;
-  }
-  AnimRig prevRig = computeAnimFor(uPrevState, uPrevActivity, t);
-  return mixAnimRig(prevRig, currRig, smoothstep(0.0, 1.0, clamp(uTransBlend, 0.0, 1.0)));
-}
-
+vec2 opU(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
+#else
 ${MONGLE_BODY_GLSL}
+#endif
 
 vec3 toLocal(vec3 p, AnimRig rig) {
   vec3 q = p - rig.offset;
@@ -349,20 +184,22 @@ vec3 toLocal(vec3 p, AnimRig rig) {
 float sdPlushOnly(vec3 p, AnimRig rig) {
   vec3 q = toLocal(p, rig);
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
-  float d = sdMongleBody(q, uShape) * sMin;
-  if (uQuaker > 0) {
-    vec3 pq = q - vec3(0.0, 0.08, 0.0);
-    vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
-    wl.xy = rot2(0.28 + rig.wingFlap) * wl.xy;
-    float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-    vec3 wr = pq - vec3(0.44, -0.43, -0.03);
-    wr.xy = rot2(-0.28 - rig.wingFlap) * wr.xy;
-    float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-    d = min(d, min(dwL, dwR));
-  }
-  return d;
+#if IS_QUAKER == 1
+  float d = sdQuakerBody(q) * sMin;
+  vec3 pq = q - vec3(0.0, 0.08, 0.0);
+  vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
+  wl.xy = rot2(0.28 + rig.wingFlap) * wl.xy;
+  float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
+  vec3 wr = pq - vec3(0.44, -0.43, -0.03);
+  wr.xy = rot2(-0.28 - rig.wingFlap) * wr.xy;
+  float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
+  return min(d, min(dwL, dwR));
+#else
+  return sdMongleBody(q, uShape) * sMin;
+#endif
 }
 
+#if IS_QUAKER == 0
 float thoughtBubbleScale(float cyc, float inA, float inB, float outA, float outB, float bounceAmp) {
   if (cyc < inA || cyc > outB) return 0.0;
   float popIn = smoothstep(inA, inB, cyc);
@@ -455,6 +292,7 @@ vec2 mapActivityProps(vec2 res, vec3 q, float sMin, float t, int state, int acti
   }
   return res;
 }
+#endif
 
 vec2 mapStateBadge(vec2 res, vec3 p, float t, int state, float propScale) {
   if (propScale <= 0.02) return res;
@@ -487,58 +325,59 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
   float t = (uStatic == 1) ? 0.0 : ((uTime + uPhase) / max(uTempo, 0.5));
 
+#if IS_QUAKER == 1
+  vec2 res = vec2(sdQuakerBody(q) * sMin, 0.0);
+  vec3 pq = q - vec3(0.0, 0.08, 0.0);
+
+  vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
+  wl.xy = rot2(0.28 + rig.wingFlap) * wl.xy;
+  float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
+  vec3 wr = pq - vec3(0.44, -0.43, -0.03);
+  wr.xy = rot2(-0.28 - rig.wingFlap) * wr.xy;
+  float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
+  res = opU(res, vec2(min(dwL, dwR), 7.0));
+
+  vec3 el = pq - vec3(-0.38, -0.39, 0.06);
+  el.xy = rot2(0.32) * el.xy;
+  float depL = sdRoundBox(el, vec3(0.105, 0.036, 0.072), 0.024) * sMin;
+  vec3 er = pq - vec3(0.38, -0.39, 0.06);
+  er.xy = rot2(-0.32) * er.xy;
+  float depR = sdRoundBox(er, vec3(0.105, 0.036, 0.072), 0.024) * sMin;
+  res = opU(res, vec2(min(depL, depR), 4.0));
+
+  vec3 bp = pq - vec3(0.0, -0.16, 0.47);
+  float dBeak = sdRoundCone(bp, vec3(0.0, 0.048, -0.02), vec3(0.0, -0.082, 0.105), 0.090, 0.030) * sMin;
+  res = opU(res, vec2(dBeak, 6.0));
+
+  vec3 cp = pq - vec3(0.0, 0.41, 0.0);
+  cp.yz = rot2(-0.14) * cp.yz;
+
+  float saucer = sdEllipsoid(cp - vec3(0.0, 0.17, -0.02), vec3(0.55, 0.165, 0.49));
+  float crest  = sdEllipsoid(cp - vec3(0.0, 0.22,  0.22), vec3(0.26, 0.12,  0.22));
+  float crown  = smin(saucer, crest, 0.10);
+  res = opU(res, vec2(crown * sMin, 3.0));
+
+  float band = sdEllipsoid(cp - vec3(0.0, -0.015, 0.0), vec3(0.45, 0.092, 0.42));
+  res = opU(res, vec2(band * sMin, 5.0));
+
+  vec3 vp = cp - vec3(0.0, -0.095, 0.30);
+  vp.yz = rot2(0.24) * vp.yz;
+  float visor = sdEllipsoid(vp, vec3(0.30, 0.040, 0.185));
+  res = opU(res, vec2(visor * sMin, 2.0));
+
+  vec3 ap = cp - vec3(0.0, 0.055, 0.435);
+  float ancStem = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3(0.0, 0.055, 0.0), 0.017);
+  float ancBar  = sdCapsule(ap, vec3(-0.044, 0.02, 0.0), vec3(0.044, 0.02, 0.0), 0.014);
+  float ancArcL = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3(-0.058, -0.022, -0.01), 0.016);
+  float ancArcR = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3( 0.058, -0.022, -0.01), 0.016);
+  float cord    = sdCapsule(cp - vec3(0.0, -0.058, 0.41), vec3(-0.24, 0.018, -0.06), vec3(0.24, 0.018, -0.06), 0.017);
+  float btnL    = sdSphere(cp - vec3(-0.25, -0.04, 0.35), 0.030);
+  float btnR    = sdSphere(cp - vec3( 0.25, -0.04, 0.35), 0.030);
+  float dBrass  = min(min(min(ancStem, ancBar), min(ancArcL, ancArcR)), min(cord, min(btnL, btnR)));
+  res = opU(res, vec2(dBrass * sMin, 4.0));
+#else
   vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
-
-  if (uQuaker > 0) {
-    vec3 pq = q - vec3(0.0, 0.08, 0.0);
-
-    vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
-    wl.xy = rot2(0.28 + rig.wingFlap) * wl.xy;
-    float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-    vec3 wr = pq - vec3(0.44, -0.43, -0.03);
-    wr.xy = rot2(-0.28 - rig.wingFlap) * wr.xy;
-    float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-    res = opU(res, vec2(min(dwL, dwR), 7.0));
-
-    vec3 el = pq - vec3(-0.38, -0.39, 0.06);
-    el.xy = rot2(0.32) * el.xy;
-    float depL = sdRoundBox(el, vec3(0.105, 0.036, 0.072), 0.024) * sMin;
-    vec3 er = pq - vec3(0.38, -0.39, 0.06);
-    er.xy = rot2(-0.32) * er.xy;
-    float depR = sdRoundBox(er, vec3(0.105, 0.036, 0.072), 0.024) * sMin;
-    res = opU(res, vec2(min(depL, depR), 4.0));
-
-    vec3 bp = pq - vec3(0.0, -0.16, 0.47);
-    float dBeak = sdRoundCone(bp, vec3(0.0, 0.048, -0.02), vec3(0.0, -0.082, 0.105), 0.090, 0.030) * sMin;
-    res = opU(res, vec2(dBeak, 6.0));
-
-    vec3 cp = pq - vec3(0.0, 0.41, 0.0);
-    cp.yz = rot2(-0.14) * cp.yz;
-
-    float saucer = sdEllipsoid(cp - vec3(0.0, 0.17, -0.02), vec3(0.55, 0.165, 0.49));
-    float crest  = sdEllipsoid(cp - vec3(0.0, 0.22,  0.22), vec3(0.26, 0.12,  0.22));
-    float crown  = smin(saucer, crest, 0.10);
-    res = opU(res, vec2(crown * sMin, 3.0));
-
-    float band = sdEllipsoid(cp - vec3(0.0, -0.015, 0.0), vec3(0.45, 0.092, 0.42));
-    res = opU(res, vec2(band * sMin, 5.0));
-
-    vec3 vp = cp - vec3(0.0, -0.095, 0.30);
-    vp.yz = rot2(0.24) * vp.yz;
-    float visor = sdEllipsoid(vp, vec3(0.30, 0.040, 0.185));
-    res = opU(res, vec2(visor * sMin, 2.0));
-
-    vec3 ap = cp - vec3(0.0, 0.055, 0.435);
-    float ancStem = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3(0.0, 0.055, 0.0), 0.017);
-    float ancBar  = sdCapsule(ap, vec3(-0.044, 0.02, 0.0), vec3(0.044, 0.02, 0.0), 0.014);
-    float ancArcL = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3(-0.058, -0.022, -0.01), 0.016);
-    float ancArcR = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3( 0.058, -0.022, -0.01), 0.016);
-    float cord    = sdCapsule(cp - vec3(0.0, -0.058, 0.41), vec3(-0.24, 0.018, -0.06), vec3(0.24, 0.018, -0.06), 0.017);
-    float btnL    = sdSphere(cp - vec3(-0.25, -0.04, 0.35), 0.030);
-    float btnR    = sdSphere(cp - vec3( 0.25, -0.04, 0.35), 0.030);
-    float dBrass  = min(min(min(ancStem, ancBar), min(ancArcL, ancArcR)), min(cord, min(btnL, btnR)));
-    res = opU(res, vec2(dBrass * sMin, 4.0));
-  } else if (uMini == 0) {
+  if (uMini == 0) {
     if (uRole == 0) {
       vec3 sp = q - vec3(-0.56, 0.54, 0.22);
       sp.yz = rot2(0.08) * sp.yz;
@@ -555,60 +394,26 @@ vec2 mapScene(vec3 p, AnimRig rig) {
       res = opU(res, vec2(bulb * sMin, 6.0));
     }
 
-    if (uStatic == 1 || uTransBlend >= 0.999 || (uPrevState == uState && uPrevActivity == uActivity)) {
-      res = mapActivityProps(res, q, sMin, t, uState, uActivity, 1.0);
-    } else {
-      float tb = smoothstep(0.0, 1.0, clamp(uTransBlend, 0.0, 1.0));
-      float scaleOut = 1.0 - smoothstep(0.0, 0.65, tb);
-      float scaleIn = smoothstep(0.25, 1.0, tb);
-      res = mapActivityProps(res, q, sMin, t, uPrevState, uPrevActivity, scaleOut);
-      res = mapActivityProps(res, q, sMin, t, uState, uActivity, scaleIn);
+    for (int k = min(uLoopZero, 0); k < 2; k++) {
+      if (k >= uPropPasses) break;
+      int st = (k == 0) ? uState : uPrevState;
+      int ac = (k == 0) ? uActivity : uPrevActivity;
+      float sc = (k == 0) ? uPropScaleIn : uPropScaleOut;
+      res = mapActivityProps(res, q, sMin, t, st, ac, sc);
     }
   }
+#endif
 
   if (uMini == 0) {
-    if (uStatic == 1 || uTransBlend >= 0.999 || uPrevState == uState) {
-      res = mapStateBadge(res, p, t, uState, 1.0);
-    } else {
-      float tb = smoothstep(0.0, 1.0, clamp(uTransBlend, 0.0, 1.0));
-      res = mapStateBadge(res, p, t, uPrevState, 1.0 - smoothstep(0.0, 0.65, tb));
-      res = mapStateBadge(res, p, t, uState, smoothstep(0.25, 1.0, tb));
+    for (int k = min(uLoopZero, 0); k < 2; k++) {
+      if (k >= uBadgePasses) break;
+      int st = (k == 0) ? uState : uPrevState;
+      float sc = (k == 0) ? uBadgeScaleIn : uBadgeScaleOut;
+      res = mapStateBadge(res, p, t, st, sc);
     }
   }
 
   return res;
-}
-
-vec3 calcNormal(vec3 p, AnimRig rig) {
-  vec2 e = vec2(0.0024, -0.0024);
-  return normalize(
-    e.xyy * mapScene(p + e.xyy, rig).x +
-    e.yyx * mapScene(p + e.yyx, rig).x +
-    e.yxy * mapScene(p + e.yxy, rig).x +
-    e.xxx * mapScene(p + e.xxx, rig).x
-  );
-}
-
-vec3 calcPlushGrad(vec3 p, AnimRig rig) {
-  vec2 e = vec2(0.004, -0.004);
-  return normalize(
-    e.xyy * sdPlushOnly(p + e.xyy, rig) +
-    e.yyx * sdPlushOnly(p + e.yyx, rig) +
-    e.yxy * sdPlushOnly(p + e.yxy, rig) +
-    e.xxx * sdPlushOnly(p + e.xxx, rig)
-  );
-}
-
-float calcAO(vec3 pos, vec3 nor, AnimRig rig) {
-  float occ = 0.0;
-  float sca = 1.0;
-  for (int i = 0; i < 4; i++) {
-    float h = 0.035 + 0.075 * float(i);
-    float d = mapScene(pos + h * nor, rig).x;
-    occ += (h - d) * sca;
-    sca *= 0.68;
-  }
-  return clamp(1.0 - 2.1 * occ, 0.25, 1.0);
 }
 
 struct FaceSample {
@@ -632,47 +437,46 @@ FaceSample sampleFace(vec3 q, vec3 norLocal, AnimRig rig) {
   if (q.z < 0.08 || norLocal.z < 0.14) return f;
   float frontFade = smoothstep(0.14, 0.34, norLocal.z);
 
-  if (uQuaker > 0) {
-    vec3 pq = q - vec3(0.0, 0.08, 0.0);
-    vec2 ep = pq.xy - vec2(0.0, -0.015) - rig.eyeShift * 0.55;
-    vec2 eL = ep - vec2(-0.185, 0.0);
-    vec2 eR = ep - vec2( 0.185, 0.0);
-    vec2 eLb = vec2(eL.x, eL.y / max(rig.eyeBlink, 0.10));
-    vec2 eRb = vec2(eR.x, eR.y / max(rig.eyeBlink, 0.10));
-    float dRing = min(length(eLb), length(eRb)) - 0.112;
-    float dPupil = min(length(eLb), length(eRb)) - 0.090;
+#if IS_QUAKER == 1
+  vec3 pq = q - vec3(0.0, 0.08, 0.0);
+  vec2 ep = pq.xy - vec2(0.0, -0.015) - rig.eyeShift * 0.55;
+  vec2 eL = ep - vec2(-0.185, 0.0);
+  vec2 eR = ep - vec2( 0.185, 0.0);
+  vec2 eLb = vec2(eL.x, eL.y / max(rig.eyeBlink, 0.10));
+  vec2 eRb = vec2(eR.x, eR.y / max(rig.eyeBlink, 0.10));
+  float dRing = min(length(eLb), length(eRb)) - 0.112;
+  float dPupil = min(length(eLb), length(eRb)) - 0.090;
 
-    if (uState == 5 || uState == 6) {
-      float aL = abs(eL.y - (0.045 - 6.5 * eL.x * eL.x));
-      float aR = abs(eR.y - (0.045 - 6.5 * eR.x * eR.x));
-      float dArc = min(max(aL, abs(eL.x) - 0.088), max(aR, abs(eR.x) - 0.088)) - 0.022;
-      f.eyeMask = (1.0 - smoothstep(-0.008, 0.010, dArc)) * frontFade;
-    } else if (uState == 7) {
-      float dSl = min(sdSeg2(eL, vec2(-0.08,0.0), vec2(0.08,0.0)), sdSeg2(eR, vec2(-0.08,0.0), vec2(0.08,0.0))) - 0.022;
-      f.eyeMask = (1.0 - smoothstep(-0.008, 0.010, dSl)) * frontFade;
-    } else if (uState == 8) {
-      float xL = min(sdSeg2(eL, vec2(-0.06,-0.06), vec2(0.06,0.06)), sdSeg2(eL, vec2(-0.06,0.06), vec2(0.06,-0.06)));
-      float xR = min(sdSeg2(eR, vec2(-0.06,-0.06), vec2(0.06,0.06)), sdSeg2(eR, vec2(-0.06,0.06), vec2(0.06,-0.06)));
-      f.eyeMask = (1.0 - smoothstep(-0.008, 0.010, min(xL, xR) - 0.020)) * frontFade;
-    } else {
-      f.eyeRingMask = (1.0 - smoothstep(-0.008, 0.008, dRing)) * frontFade;
-      f.eyeMask = (1.0 - smoothstep(-0.008, 0.008, dPupil)) * frontFade;
-      f.eyeRimAO = (1.0 - smoothstep(0.0, 0.050, max(dRing, 0.0))) * frontFade;
-      vec2 nearE = (length(eLb) < length(eRb)) ? eLb : eRb;
-      f.eyeLocal = nearE / 0.090;
-      float g1 = 1.0 - smoothstep(0.024, 0.034, length(nearE - vec2(-0.028, 0.028)));
-      float g2 = (1.0 - smoothstep(0.012, 0.019, length(nearE - vec2(0.028, -0.026)))) * 0.72;
-      f.eyeGlint = clamp(g1 + g2, 0.0, 1.0) * f.eyeMask;
-    }
-
-    if (uQuaker != 2 && uState != 7 && uState != 9) {
-      float bL = length((pq.xy - vec2(-0.29, -0.18)) / vec2(0.095, 0.058));
-      float bR = length((pq.xy - vec2( 0.29, -0.18)) / vec2(0.095, 0.058));
-      f.blushMask = (1.0 - smoothstep(0.30, 1.0, min(bL, bR))) * 0.48 * frontFade;
-    }
-    return f;
+  if (uState == 5 || uState == 6) {
+    float aL = abs(eL.y - (0.045 - 6.5 * eL.x * eL.x));
+    float aR = abs(eR.y - (0.045 - 6.5 * eR.x * eR.x));
+    float dArc = min(max(aL, abs(eL.x) - 0.088), max(aR, abs(eR.x) - 0.088)) - 0.022;
+    f.eyeMask = (1.0 - smoothstep(-0.008, 0.010, dArc)) * frontFade;
+  } else if (uState == 7) {
+    float dSl = min(sdSeg2(eL, vec2(-0.08,0.0), vec2(0.08,0.0)), sdSeg2(eR, vec2(-0.08,0.0), vec2(0.08,0.0))) - 0.022;
+    f.eyeMask = (1.0 - smoothstep(-0.008, 0.010, dSl)) * frontFade;
+  } else if (uState == 8) {
+    float xL = min(sdSeg2(eL, vec2(-0.06,-0.06), vec2(0.06,0.06)), sdSeg2(eL, vec2(-0.06,0.06), vec2(0.06,-0.06)));
+    float xR = min(sdSeg2(eR, vec2(-0.06,-0.06), vec2(0.06,0.06)), sdSeg2(eR, vec2(-0.06,0.06), vec2(0.06,-0.06)));
+    f.eyeMask = (1.0 - smoothstep(-0.008, 0.010, min(xL, xR) - 0.020)) * frontFade;
+  } else {
+    f.eyeRingMask = (1.0 - smoothstep(-0.008, 0.008, dRing)) * frontFade;
+    f.eyeMask = (1.0 - smoothstep(-0.008, 0.008, dPupil)) * frontFade;
+    f.eyeRimAO = (1.0 - smoothstep(0.0, 0.050, max(dRing, 0.0))) * frontFade;
+    vec2 nearE = (length(eLb) < length(eRb)) ? eLb : eRb;
+    f.eyeLocal = nearE / 0.090;
+    float g1 = 1.0 - smoothstep(0.024, 0.034, length(nearE - vec2(-0.028, 0.028)));
+    float g2 = (1.0 - smoothstep(0.012, 0.019, length(nearE - vec2(0.028, -0.026)))) * 0.72;
+    f.eyeGlint = clamp(g1 + g2, 0.0, 1.0) * f.eyeMask;
   }
 
+  if (uQuaker != 2 && uState != 7 && uState != 9) {
+    float bL = length((pq.xy - vec2(-0.29, -0.18)) / vec2(0.095, 0.058));
+    float bR = length((pq.xy - vec2( 0.29, -0.18)) / vec2(0.095, 0.058));
+    f.blushMask = (1.0 - smoothstep(0.30, 1.0, min(bL, bR))) * 0.48 * frontFade;
+  }
+  return f;
+#else
   // 일반 몽글 — 미니멀 눈만 적용 (레퍼런스 플러시 스타일)
   float eyeY = (uShape == 4) ? -0.10 : (uShape == 9 ? -0.04 : 0.01);
   vec2 ep = q.xy - vec2(0.0, eyeY) - rig.eyeShift;
@@ -723,6 +527,7 @@ FaceSample sampleFace(vec3 q, vec3 norLocal, AnimRig rig) {
   }
 
   return f;
+#endif
 }
 
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0005)), vec3(2.2)); }
@@ -797,7 +602,8 @@ vec3 shadeSolidMat(int matId, vec3 p, vec3 q, vec3 N, vec3 V, float ao) {
     float spec = pow(max(dot(N, H1), 0.0), 32.0);
     float rim = pow(max(dot(N, L3), 0.0), 3.0);
     vec3 col = mix(darkGold, gold, 0.22 + 0.88 * wrap) + vec3(1.0, 0.88, 0.56) * spec * 0.85 + gold * rim * 0.40;
-    if (uQuaker == 0 && uRole == 0) {
+#if IS_QUAKER == 0
+    if (uRole == 0) {
       vec3 sp = q - vec3(-0.56, 0.54, 0.22);
       sp.yz = rot2(0.08) * sp.yz;
       sp.xz = rot2(-0.18) * sp.xz;
@@ -807,13 +613,14 @@ vec3 shadeSolidMat(int matId, vec3 p, vec3 q, vec3 N, vec3 V, float ao) {
         col = mix(col, vec3(0.012, 0.010, 0.018), sm * 0.96);
       }
     }
+#endif
     return col * ao;
   } else if (matId == 5) {
     vec3 base = toLinear(vec3(0.16, 0.20, 0.30));
     float spec = pow(max(dot(N, H1), 0.0), 22.0);
     return (base * (0.32 + 0.82 * wrap) + vec3(0.45, 0.54, 0.72) * spec * 0.24 + vec3(0.15, 0.22, 0.38) * fres * 0.25) * ao;
   } else if (matId == 6) {
-    vec3 base = toLinear((uQuaker > 0) ? vec3(0.97, 0.67, 0.30) : vec3(0.99, 0.84, 0.32));
+    vec3 base = toLinear((IS_QUAKER == 1) ? vec3(0.97, 0.67, 0.30) : vec3(0.99, 0.84, 0.32));
     float spec = pow(max(dot(N, H1), 0.0), 28.0);
     return (base * (0.30 + 0.82 * wrap) + vec3(1.0, 0.94, 0.80) * spec * 0.40 + vec3(0.95, 0.80, 0.45) * fres * 0.20) * ao;
   } else if (matId == 8) {
@@ -831,24 +638,26 @@ vec3 shadeSolidMat(int matId, vec3 p, vec3 q, vec3 N, vec3 V, float ao) {
 
 vec3 plushColorAt(vec3 q, bool isWing) {
   vec3 col = uBaseCol;
-  if (uQuaker > 0) {
-    // 진급 사령관 3종 — Fleet Pastel 팔레트
-    if (uQuaker == 1) {
-      col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.34), 0.28) : uBaseCol;
-    } else if (uQuaker == 2) {
-      col = isWing ? vec3(0.92, 0.89, 0.88) : vec3(0.95, 0.93, 0.92);
-    } else {
-      col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.72), 0.26) : uBaseCol;
-    }
-    vec3 pq = q - vec3(0.0, 0.08, 0.0);
-    float bibFace = 1.0 - smoothstep(0.26, 0.40, length((pq.xy - vec2(0.0, -0.23)) / vec2(0.90, 0.60)));
-    float bibChest = 1.0 - smoothstep(0.25, 0.37, length((pq.xy - vec2(0.0, -0.55)) / vec2(0.84, 0.78)));
-    float bibMask = max(bibFace, bibChest) * smoothstep(0.05, 0.26, pq.z);
-    vec3 bibCol = (uQuaker == 2) ? vec3(0.99, 0.98, 0.97) : mix(col, vec3(0.96, 0.96, 0.94), 0.78);
-    if (!isWing) col = mix(col, bibCol, bibMask);
-  } else if (isWing) {
+#if IS_QUAKER == 1
+  // 진급 사령관 3종 — Fleet Pastel 팔레트
+  if (uQuaker == 1) {
+    col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.34), 0.28) : uBaseCol;
+  } else if (uQuaker == 2) {
+    col = isWing ? vec3(0.92, 0.89, 0.88) : vec3(0.95, 0.93, 0.92);
+  } else {
+    col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.72), 0.26) : uBaseCol;
+  }
+  vec3 pq = q - vec3(0.0, 0.08, 0.0);
+  float bibFace = 1.0 - smoothstep(0.26, 0.40, length((pq.xy - vec2(0.0, -0.23)) / vec2(0.90, 0.60)));
+  float bibChest = 1.0 - smoothstep(0.25, 0.37, length((pq.xy - vec2(0.0, -0.55)) / vec2(0.84, 0.78)));
+  float bibMask = max(bibFace, bibChest) * smoothstep(0.05, 0.26, pq.z);
+  vec3 bibCol = (uQuaker == 2) ? vec3(0.99, 0.98, 0.97) : mix(col, vec3(0.96, 0.96, 0.94), 0.78);
+  if (!isWing) col = mix(col, bibCol, bibMask);
+#else
+  if (isWing) {
     col = mix(col, vec3(0.14, 0.14, 0.20), 0.16);
   }
+#endif
 
   if (uState == 6 || uState == 7) {
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
@@ -871,7 +680,7 @@ void main() {
   ro.yz = rP * ro.yz; rd.yz = rP * rd.yz;
   ro.xz = rY * ro.xz; rd.xz = rY * rd.xz;
 
-  AnimRig rig = computeAnim();
+  AnimRig rig = unpackAnimRig();
 
   vec3 floorCol = vec3(0.0);
   float floorAlpha = 0.0;
@@ -910,23 +719,75 @@ void main() {
   float tHit = tEnd;
   float minPlushD = 9.9;
   float minPlushT = tStart;
+  vec3 hitP = vec3(0.0);
+  vec3 N = vec3(0.0, 0.0, 1.0);
+  float aoOcc = 0.0;
+  float aoSca = 1.0;
 
-  for (int i = 0; i < 56; i++) {
-    vec3 p = ro + rd * t;
-    vec2 h = mapScene(p, rig);
-    if (h.y == 0.0 || h.y == 7.0) {
-      if (h.x < minPlushD) {
-        minPlushD = h.x;
-        minPlushT = t;
-      }
-    }
-    if (h.x < 0.0020) {
-      hitMat = h.y;
-      tHit = t;
+  // 단일 mapScene 호출 루프: phase 0=레이마칭(최대 56), 1=사면체 노멀(4), 2=AO(4)
+  int phase = 0;
+  int stepIdx = 0;
+  int maxIter = 64 + min(uLoopZero, 0);
+  for (int iter = 0; iter < 64; iter++) {
+    if (iter >= maxIter) break;
+    vec3 evalP = vec3(0.0);
+    vec3 tetE = vec3(0.0);
+    float hAO = 0.0;
+    if (phase == 0) {
+      evalP = ro + rd * t;
+    } else if (phase == 1) {
+      tetE = 0.0024 * (2.0 * vec3(float(((stepIdx + 3) >> 1) & 1), float((stepIdx >> 1) & 1), float(stepIdx & 1)) - 1.0);
+      evalP = hitP + tetE;
+    } else if (phase == 2) {
+      hAO = 0.035 + 0.075 * float(stepIdx);
+      evalP = hitP + hAO * N;
+    } else {
       break;
     }
-    t += max(h.x * 0.88, 0.0065);
-    if (t > tEnd) break;
+
+    vec2 h = mapScene(evalP, rig);
+
+    if (phase == 0) {
+      if (h.y == 0.0 || h.y == 7.0) {
+        if (h.x < minPlushD) {
+          minPlushD = h.x;
+          minPlushT = t;
+        }
+      }
+      bool doneRay = false;
+      if (h.x < 0.0020) {
+        hitMat = h.y;
+        tHit = t;
+        hitP = evalP;
+        doneRay = true;
+      } else {
+        t += max(h.x * 0.88, 0.0065);
+        stepIdx++;
+        if (t > tEnd || stepIdx >= 56) doneRay = true;
+      }
+      if (doneRay) {
+        stepIdx = 0;
+        if (hitMat >= 0.0) {
+          N = vec3(0.0);
+          phase = 1;
+        } else {
+          phase = 3;
+        }
+      }
+    } else if (phase == 1) {
+      N += tetE * h.x;
+      stepIdx++;
+      if (stepIdx >= 4) {
+        N = normalize(N);
+        stepIdx = 0;
+        phase = 2;
+      }
+    } else if (phase == 2) {
+      aoOcc += (hAO - h.x) * aoSca;
+      aoSca *= 0.68;
+      stepIdx++;
+      if (stepIdx >= 4) phase = 3;
+    }
   }
 
   vec3 coreCol = vec3(0.0);
@@ -934,11 +795,10 @@ void main() {
   float grazeMask = 1.0;
 
   if (hitMat >= 0.0) {
-    vec3 p = ro + rd * tHit;
+    vec3 p = hitP;
     vec3 q = toLocal(p, rig);
-    vec3 N = calcNormal(p, rig);
     vec3 V = -rd;
-    float ao = calcAO(p, N, rig);
+    float ao = clamp(1.0 - 2.1 * aoOcc, 0.25, 1.0);
     int mId = int(hitMat + 0.5);
 
     if (mId == 0 || mId == 7) {
@@ -976,12 +836,12 @@ void main() {
         vec3 eyeN = normalize(N + vec3(face.eyeLocal * 0.24, 0.15));
         vec3 L1 = normalize(vec3(-0.62, 0.82, 0.80));
         vec3 H1 = normalize(L1 + V);
-        vec3 eyeBase = (uQuaker == 2)
+        vec3 eyeBase = (IS_QUAKER == 1 && uQuaker == 2)
           ? toLinear(vec3(0.76, 0.30, 0.34))
           : (uState == 9 ? toLinear(vec3(0.38, 0.40, 0.48)) : vec3(0.011, 0.009, 0.024));
-        float eyeSpec = pow(max(dot(eyeN, H1), 0.0), (uQuaker > 0) ? 52.0 : 28.0);
+        float eyeSpec = pow(max(dot(eyeN, H1), 0.0), (IS_QUAKER == 1) ? 52.0 : 28.0);
         float eyeWrap = clamp((dot(eyeN, L1) + 0.45) / 1.45, 0.0, 1.0);
-        vec3 eyeCol = eyeBase * (0.55 + 0.55 * eyeWrap) + vec3(0.45, 0.52, 0.72) * eyeSpec * ((uQuaker > 0) ? 0.32 : 0.06);
+        vec3 eyeCol = eyeBase * (0.55 + 0.55 * eyeWrap) + vec3(0.45, 0.52, 0.72) * eyeSpec * ((IS_QUAKER == 1) ? 0.32 : 0.06);
         eyeCol = mix(eyeCol, vec3(1.05, 1.05, 1.08), face.eyeGlint);
         coreCol = mix(coreCol, eyeCol, face.eyeMask);
       }
@@ -998,27 +858,44 @@ void main() {
 
   if (furLen > 0.004 && minPlushD < furLen && grazeMask > 0.02) {
     vec3 pNear = ro + rd * minPlushT;
-    vec3 gN = calcPlushGrad(pNear, rig);
-    vec3 gNLoc = gN;
-    gNLoc.xz = rot2(-rig.yawAdd) * gNLoc.xz;
-    gNLoc.yz = rot2(-rig.pitchAdd) * gNLoc.yz;
-    gNLoc.xy = rot2(-rig.roll) * gNLoc.xy;
-    gNLoc = normalize(gNLoc);
+    vec3 gN = vec3(0.0);
+    vec3 gNLoc = vec3(0.0, 0.0, 1.0);
     vec3 L1 = normalize(vec3(-0.62, 0.82, 0.80));
     vec3 L3 = normalize(vec3( 0.48, 0.70,-0.80));
     float jitter = hash12(gl_FragCoord.xy + uFragOffset);
-
     float span = (hitMat >= 0.0) ? min(0.09, furLen * 1.25) : 0.26;
     float t0 = (hitMat >= 0.0) ? max(tStart, tHit - span) : max(tStart, minPlushT - span * 0.5);
     float t1 = (hitMat >= 0.0) ? tHit : min(tEnd, minPlushT + span * 0.5);
     float dt = (t1 - t0) / 8.0;
 
-    for (int s = 0; s < 8; s++) {
-      float ts = t0 + (float(s) + jitter) * dt;
-      vec3 ps = ro + rd * ts;
-      float dp = sdPlushOnly(ps, rig);
-      if (dp > 0.0 && dp < furLen) {
-        vec3 qs = toLocal(ps, rig);
+    // 단일 sdPlushOnly 호출 루프: 0..3=그라디언트, 4..11=털 샘플링
+    int furMax = 12 + min(uLoopZero, 0);
+    for (int fIdx = 0; fIdx < 12; fIdx++) {
+      if (fIdx >= furMax) break;
+      vec3 evalF = vec3(0.0);
+      vec3 tetF = vec3(0.0);
+      if (fIdx < 4) {
+        tetF = 0.004 * (2.0 * vec3(float(((fIdx + 3) >> 1) & 1), float((fIdx >> 1) & 1), float(fIdx & 1)) - 1.0);
+        evalF = pNear + tetF;
+      } else {
+        float ts = t0 + (float(fIdx - 4) + jitter) * dt;
+        evalF = ro + rd * ts;
+      }
+
+      float dp = sdPlushOnly(evalF, rig);
+
+      if (fIdx < 4) {
+        gN += tetF * dp;
+        if (fIdx == 3) {
+          gN = normalize(gN);
+          gNLoc = gN;
+          gNLoc.xz = rot2(-rig.yawAdd) * gNLoc.xz;
+          gNLoc.yz = rot2(-rig.pitchAdd) * gNLoc.yz;
+          gNLoc.xy = rot2(-rig.roll) * gNLoc.xy;
+          gNLoc = normalize(gNLoc);
+        }
+      } else if (dp > 0.0 && dp < furLen) {
+        vec3 qs = toLocal(evalF, rig);
         vec3 qSurf = qs - gNLoc * dp;
         float clump = smoothstep(0.18, 0.82, noise3(qSurf * 22.0));
         float strand = smoothstep(0.24, 0.84, noise3(qSurf * 82.0) * 0.65 + noise3(qSurf * 155.0) * 0.35);
@@ -1063,6 +940,10 @@ void main() {
   fragColor = vec4(outRgb, clamp(outA, 0.0, 1.0));
 }
 `;
+}
+
+const FRAG_SRC_MONGLE = buildFragSrc(false);
+const FRAG_SRC_QUAKER = buildFragSrc(true);
 
 export interface Mongle3DSpec {
   readonly baseId: number;
@@ -1088,6 +969,8 @@ export type MonglePlacement = "live" | "transcript";
 /** 그리기 예산 등급 — 계측 카운터가 등급별 복사 횟수를 센다. */
 type BudgetTier = "active" | "idle" | "frozen";
 
+type ShaderVariant = "mongle" | "quaker";
+
 interface Uniforms {
   readonly uTime: WebGLUniformLocation | null;
   readonly uTempo: WebGLUniformLocation | null;
@@ -1101,13 +984,338 @@ interface Uniforms {
   readonly uActivity: WebGLUniformLocation | null;
   readonly uPrevState: WebGLUniformLocation | null;
   readonly uPrevActivity: WebGLUniformLocation | null;
-  readonly uTransBlend: WebGLUniformLocation | null;
   readonly uRole: WebGLUniformLocation | null;
   readonly uMini: WebGLUniformLocation | null;
   readonly uStatic: WebGLUniformLocation | null;
   readonly uLightBg: WebGLUniformLocation | null;
   readonly uBaseCol: WebGLUniformLocation | null;
   readonly uFragOffset: WebGLUniformLocation | null;
+  readonly uLoopZero: WebGLUniformLocation | null;
+  readonly uPropPasses: WebGLUniformLocation | null;
+  readonly uPropScaleIn: WebGLUniformLocation | null;
+  readonly uPropScaleOut: WebGLUniformLocation | null;
+  readonly uBadgePasses: WebGLUniformLocation | null;
+  readonly uBadgeScaleIn: WebGLUniformLocation | null;
+  readonly uBadgeScaleOut: WebGLUniformLocation | null;
+  readonly uRig0: WebGLUniformLocation | null;
+  readonly uRig1: WebGLUniformLocation | null;
+  readonly uRig2: WebGLUniformLocation | null;
+  readonly uRig3: WebGLUniformLocation | null;
+}
+
+interface ParallelShaderCompileExt {
+  readonly COMPLETION_STATUS_KHR: number;
+}
+
+type ProgramSlot =
+  | { readonly status: "linking"; readonly program: WebGLProgram; readonly vs: WebGLShader; readonly fs: WebGLShader }
+  | { readonly status: "ready"; readonly program: WebGLProgram; readonly uniforms: Uniforms }
+  | { readonly status: "failed" };
+
+interface MongleAnimRig {
+  offX: number;
+  offY: number;
+  offZ: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  roll: number;
+  yawAdd: number;
+  pitchAdd: number;
+  eyeX: number;
+  eyeY: number;
+  eyeBlink: number;
+  floorGlow: number;
+  floorScale: number;
+  floorShiftX: number;
+  wingFlap: number;
+}
+
+const GLSL_PI = 3.14159;
+const GLSL_TAU = 6.28318;
+
+function clamp(x: number, lo: number, hi: number): number {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
+function mix(a: number, b: number, k: number): number {
+  return a + (b - a) * k;
+}
+
+function fract(x: number): number {
+  return x - Math.floor(x);
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function computeAnimRigFor(
+  state: number,
+  activity: number,
+  t: number,
+  frozen: number,
+  quaker: number,
+  mini: number,
+): MongleAnimRig {
+  const r: MongleAnimRig = {
+    offX: 0,
+    offY: 0,
+    offZ: 0,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+    roll: 0,
+    yawAdd: 0,
+    pitchAdd: 0,
+    eyeX: 0,
+    eyeY: 0,
+    eyeBlink: 1,
+    floorGlow: 0,
+    floorScale: 1,
+    floorShiftX: 0,
+    wingFlap: 0,
+  };
+
+  if (frozen === 1) {
+    // 정지 자세 — 움직임을 꺼도 상태와 활동의 실루엣은 읽힌다.
+    if (state === 1) {
+      if (activity === 1) { r.eyeX = -0.04; r.eyeY = 0.04; }
+      else if (activity === 2) { r.eyeX = 0.0; r.eyeY = -0.04; }
+      else if (activity === 3) { r.eyeX = -0.03; r.eyeY = -0.04; r.eyeBlink = 0.8; }
+      else if (activity === 4) { r.scaleX = 1.05; r.scaleY = 0.93; r.scaleZ = 1.02; }
+      else if (activity === 5) { r.eyeX = 0.04; r.eyeY = 0.025; }
+      else if (activity === 6) { r.eyeX = 0.045; r.eyeY = 0.0; }
+      else if (activity === 7) { r.eyeBlink = 0.76; }
+      else if (activity === 8) { r.scaleX = 0.90; r.scaleY = 1.08; r.scaleZ = 0.94; r.eyeBlink = 0.36; }
+      else if (activity === 9) { r.eyeBlink = 0.56; }
+    } else if (state === 2) {
+      r.eyeY = 0.04;
+      r.floorGlow = 0.85;
+    } else if (state === 3) {
+      r.roll = -0.14;
+      r.eyeX = -0.04;
+      r.floorGlow = 0.85;
+      r.floorShiftX = -0.10;
+    } else if (state === 4) {
+      r.scaleX = 0.95; r.scaleY = 1.07; r.scaleZ = 1.0;
+      r.offY = 0.04;
+      r.floorGlow = 0.92;
+      r.floorScale = 1.15;
+    } else if (state === 6 || state === 7) {
+      r.scaleX = 1.06; r.scaleY = 0.92; r.scaleZ = 1.03;
+      r.offY = -0.05;
+    }
+    return r;
+  }
+
+  if (quaker > 0) {
+    const wAmp = (state === 1 || state === 2) ? 0.30 : (state === 7 || state === 9 ? 0.03 : 0.14);
+    const wSpd = (state === 1 || state === 2) ? 6.8 : 3.2;
+    r.wingFlap = Math.sin(t * wSpd) * wAmp;
+  }
+
+  if (mini === 1) {
+    if (state === 1) {
+      const b = Math.sin(t * 4.4);
+      r.scaleX = 1.0 + b * 0.06;
+      r.scaleY = 1.0 - b * 0.07;
+      r.scaleZ = 1.0 + b * 0.04;
+    }
+    return r;
+  }
+
+  if (state === 0) {
+    const breath = Math.sin(t * 2.1);
+    r.scaleX = 1.0 + breath * 0.022;
+    r.scaleY = 1.0 - breath * 0.024;
+    r.scaleZ = 1.0 + breath * 0.015;
+    r.offY = Math.sin(t * 1.45) * 0.030;
+    r.roll = Math.sin(t * 1.15) * 0.042;
+    r.yawAdd = Math.sin(t * 0.9) * 0.055;
+    const bt = fract(t / 4.8);
+    if (bt > 0.92 && bt < 0.98) {
+      const bp = Math.sin(((bt - 0.92) / 0.06) * GLSL_PI);
+      r.eyeBlink = mix(1.0, 0.10, bp);
+    }
+  } else if (state === 1) {
+    r.roll = Math.sin(t * 1.65) * 0.065;
+    if (activity === 0) {
+      const cyc = fract(t / 3.8);
+      if (cyc < 0.72) {
+        const b = Math.sin((cyc / 0.72) * GLSL_PI * 4.0);
+        r.scaleX = 1.0 + b * 0.06;
+        r.scaleY = 1.0 - b * 0.07;
+        r.scaleZ = 1.0 + b * 0.04;
+        r.offY = Math.max(0.0, -b) * 0.05;
+      } else {
+        const hp = (cyc - 0.72) / 0.28;
+        const jump = Math.sin(hp * GLSL_PI);
+        r.offY = jump * 0.19;
+        r.scaleX = 1.0 - jump * 0.07;
+        r.scaleY = 1.0 + jump * 0.09;
+        r.scaleZ = 1.0 - jump * 0.05;
+      }
+      r.eyeX = Math.sin(t * 1.7) * 0.045;
+      r.eyeY = Math.cos(t * 1.1) * 0.015;
+      const bt = fract(t / 4.2);
+      if (bt > 0.92 && bt < 0.98) r.eyeBlink = 0.12;
+    } else if (activity === 1) {
+      const w = Math.sin(t * 2.2);
+      r.roll = -0.14 + w * 0.06;
+      r.pitchAdd = -0.06;
+      r.scaleX = 1.0 + w * 0.025;
+      r.scaleY = 1.0 - w * 0.025;
+      r.eyeX = Math.sin(t * 1.5) * 0.045;
+      r.eyeY = 0.045;
+    } else if (activity === 2) {
+      const scan = Math.sin(t * 2.6);
+      r.pitchAdd = 0.08 + Math.sin(t * 5.2) * 0.025;
+      r.scaleX = 1.02;
+      r.scaleY = 0.98;
+      r.eyeX = scan * 0.055;
+      r.eyeY = -0.04;
+    } else if (activity === 3) {
+      const w = Math.sin(t * 7.8);
+      r.scaleX = 1.0 + w * 0.075;
+      r.scaleY = 1.0 - w * 0.085;
+      r.scaleZ = 1.0 + w * 0.04;
+      r.offY = Math.max(0.0, -w) * 0.045;
+      r.eyeX = -0.02;
+      r.eyeY = -0.035;
+      r.eyeBlink = 0.82;
+    } else if (activity === 4) {
+      const p = fract(t * 0.85);
+      const j = Math.max(0.0, Math.sin(p * GLSL_PI));
+      const sq = Math.sin(p * GLSL_TAU);
+      r.offY = Math.pow(j, 0.85) * 0.22;
+      r.scaleX = 1.0 - sq * 0.09;
+      r.scaleY = 1.0 + sq * 0.10;
+      r.scaleZ = 1.0 - sq * 0.06;
+      r.eyeBlink = (p < 0.18 || p > 0.82) ? 0.45 : 1.0;
+    } else if (activity === 5) {
+      const sc = Math.sin(t * 2.6);
+      r.offX = sc * 0.11;
+      r.yawAdd = sc * 0.22;
+      r.scaleX = 0.97;
+      r.scaleY = 1.04;
+      r.eyeX = sc * 0.055;
+      r.eyeY = 0.025;
+    } else if (activity === 6) {
+      const w = Math.sin(t * 4.2);
+      r.offY = Math.max(0.0, w) * 0.09;
+      r.scaleX = 1.0 - w * 0.05;
+      r.scaleY = 1.0 + w * 0.06;
+      r.yawAdd = 0.14;
+      r.eyeX = 0.045;
+      r.eyeY = 0.01;
+    } else if (activity === 7) {
+      const talk = Math.abs(Math.sin(t * 5.8));
+      r.offY = talk * 0.065;
+      r.scaleX = 1.0 - talk * 0.035;
+      r.scaleY = 1.0 + talk * 0.045;
+      r.eyeBlink = 0.78;
+    } else if (activity === 8) {
+      const sq = 0.5 + 0.5 * Math.sin(t * 3.8);
+      r.scaleX = mix(1.05, 0.84, sq);
+      r.scaleY = mix(0.95, 1.12, sq);
+      r.scaleZ = mix(1.02, 0.90, sq);
+      r.roll = Math.sin(t * 1.9) * 0.16;
+      r.eyeBlink = mix(0.9, 0.32, sq);
+    } else {
+      // background: 느린 호흡과 반쯤 감은 눈
+      const bg = Math.sin(t * 2.2);
+      r.scaleX = 1.0 + bg * 0.045;
+      r.scaleY = 1.0 - bg * 0.05;
+      r.scaleZ = 1.0 + bg * 0.02;
+      r.eyeBlink = 0.56;
+    }
+  } else if (state === 2) {
+    const cyc = fract(t / 2.2);
+    let hop = 0.0;
+    if (cyc < 0.22) hop = Math.sin((cyc / 0.22) * GLSL_PI);
+    else if (cyc > 0.26 && cyc < 0.44) hop = Math.sin(((cyc - 0.26) / 0.18) * GLSL_PI) * 0.62;
+    r.offY = hop * 0.22;
+    r.scaleX = 1.0 - hop * 0.08;
+    r.scaleY = 1.0 + hop * 0.10;
+    r.scaleZ = 1.0 - hop * 0.05;
+    r.eyeY = 0.04;
+    r.floorGlow = 0.95 - hop * 0.45;
+    r.floorScale = 1.05 - hop * 0.30;
+  } else if (state === 3) {
+    const sw = Math.sin(t * 2.0);
+    r.roll = sw * 0.19;
+    r.yawAdd = sw * 0.12;
+    r.eyeX = sw * 0.04;
+    r.eyeY = 0.01;
+    r.floorGlow = 0.85;
+    r.floorShiftX = -sw * 0.12;
+  } else if (state === 4) {
+    const pr = 0.5 + 0.5 * Math.sin(t * 2.1);
+    r.scaleX = mix(1.03, 0.93, pr);
+    r.scaleY = mix(0.96, 1.09, pr);
+    r.offY = pr * 0.07;
+    r.floorGlow = mix(0.65, 1.0, pr);
+    r.floorScale = mix(0.95, 1.22, pr);
+  } else if (state === 5) {
+    const b = Math.sin(t * 2.5);
+    r.offY = b * 0.045 + 0.02;
+    r.scaleX = 1.0 - b * 0.025;
+    r.scaleY = 1.0 + b * 0.03;
+    r.roll = Math.sin(t * 1.4) * 0.05;
+  } else if (state === 6) {
+    const b = Math.sin(t * 1.5);
+    r.scaleX = 1.07 + b * 0.015;
+    r.scaleY = 0.91 - b * 0.015;
+    r.scaleZ = 1.04;
+    r.offY = -0.05;
+  } else if (state === 7) {
+    const sl = Math.sin(t * 1.15);
+    r.scaleX = 1.05 + sl * 0.03;
+    r.scaleY = 0.92 - sl * 0.03;
+    r.scaleZ = 1.03;
+    r.offY = -0.06;
+    r.pitchAdd = 0.08;
+  } else if (state === 8) {
+    const cyc = fract(t / 2.6);
+    if (cyc < 0.22) {
+      r.offX = Math.sin(cyc * 95.0) * 0.055 * (1.0 - cyc / 0.22);
+      r.roll = Math.sin(cyc * 70.0) * 0.07;
+    }
+    r.scaleX = 1.02;
+    r.scaleY = 0.97;
+  }
+
+  return r;
+}
+
+function computeMongleAnimRig(p: DrawParams): MongleAnimRig {
+  const t = (p.time + p.phase) / Math.max(p.tempo, 0.5);
+  const curr = computeAnimRigFor(p.state, p.activity, t, p.frozen, p.quaker, p.mini);
+  if (p.frozen === 1 || p.transBlend >= 0.999 || (p.prevState === p.state && p.prevActivity === p.activity)) {
+    return curr;
+  }
+  const prev = computeAnimRigFor(p.prevState, p.prevActivity, t, p.frozen, p.quaker, p.mini);
+  const k = smoothstep(0.0, 1.0, clamp(p.transBlend, 0.0, 1.0));
+  return {
+    offX: mix(prev.offX, curr.offX, k),
+    offY: mix(prev.offY, curr.offY, k),
+    offZ: mix(prev.offZ, curr.offZ, k),
+    scaleX: mix(prev.scaleX, curr.scaleX, k),
+    scaleY: mix(prev.scaleY, curr.scaleY, k),
+    scaleZ: mix(prev.scaleZ, curr.scaleZ, k),
+    roll: mix(prev.roll, curr.roll, k),
+    yawAdd: mix(prev.yawAdd, curr.yawAdd, k),
+    pitchAdd: mix(prev.pitchAdd, curr.pitchAdd, k),
+    eyeX: mix(prev.eyeX, curr.eyeX, k),
+    eyeY: mix(prev.eyeY, curr.eyeY, k),
+    eyeBlink: mix(prev.eyeBlink, curr.eyeBlink, k),
+    floorGlow: mix(prev.floorGlow, curr.floorGlow, k),
+    floorScale: mix(prev.floorScale, curr.floorScale, k),
+    floorShiftX: mix(prev.floorShiftX, curr.floorShiftX, k),
+    wingFlap: mix(prev.wingFlap, curr.wingFlap, k),
+  };
 }
 
 interface MountedAvatar {
@@ -1129,7 +1337,9 @@ type GlSurface = HTMLCanvasElement | OffscreenCanvas;
 interface SharedEngine {
   surface: GlSurface;
   gl: WebGL2RenderingContext;
-  uniforms: Uniforms;
+  parallelCompile: ParallelShaderCompileExt | null;
+  programs: Record<ShaderVariant, ProgramSlot | null>;
+  activeProgram: WebGLProgram | null;
   /** OffscreenCanvas 면 한 묶음을 `transferToImageBitmap()` 한 번으로 떠서 모든 아바타 캔버스에 나눠 붙인다. */
   bitmapSnapshot: boolean;
   /** 아틀라스가 필요한 크기보다 크게 남아 있기 시작한 시각 — 잠깐의 큰 묶음 뒤에 바로 줄였다 늘리는 재할당을 막는다. */
@@ -1139,6 +1349,7 @@ interface SharedEngine {
 /** 한 번 그린 모습 — 같은 모습(사양+시각+해상도)의 아바타는 이 결과 하나를 함께 복사한다. */
 interface DrawJob {
   readonly key: string;
+  readonly variant: ShaderVariant;
   readonly res: number;
   readonly params: DrawParams;
   readonly targets: MountedAvatar[];
@@ -1348,16 +1559,114 @@ function ensureDocumentObservers(): void {
   }
 }
 
-function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (!shader) return null;
-  gl.shaderSource(shader, src);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return null;
+const LINK_POLL_MS = 40;
+
+function readUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Uniforms {
+  return {
+    uTime: gl.getUniformLocation(program, "uTime"),
+    uTempo: gl.getUniformLocation(program, "uTempo"),
+    uPhase: gl.getUniformLocation(program, "uPhase"),
+    uFuzz: gl.getUniformLocation(program, "uFuzz"),
+    uYaw: gl.getUniformLocation(program, "uYaw"),
+    uPitch: gl.getUniformLocation(program, "uPitch"),
+    uShape: gl.getUniformLocation(program, "uShape"),
+    uQuaker: gl.getUniformLocation(program, "uQuaker"),
+    uState: gl.getUniformLocation(program, "uState"),
+    uActivity: gl.getUniformLocation(program, "uActivity"),
+    uPrevState: gl.getUniformLocation(program, "uPrevState"),
+    uPrevActivity: gl.getUniformLocation(program, "uPrevActivity"),
+    uRole: gl.getUniformLocation(program, "uRole"),
+    uMini: gl.getUniformLocation(program, "uMini"),
+    uStatic: gl.getUniformLocation(program, "uStatic"),
+    uLightBg: gl.getUniformLocation(program, "uLightBg"),
+    uBaseCol: gl.getUniformLocation(program, "uBaseCol"),
+    uFragOffset: gl.getUniformLocation(program, "uFragOffset"),
+    uLoopZero: gl.getUniformLocation(program, "uLoopZero"),
+    uPropPasses: gl.getUniformLocation(program, "uPropPasses"),
+    uPropScaleIn: gl.getUniformLocation(program, "uPropScaleIn"),
+    uPropScaleOut: gl.getUniformLocation(program, "uPropScaleOut"),
+    uBadgePasses: gl.getUniformLocation(program, "uBadgePasses"),
+    uBadgeScaleIn: gl.getUniformLocation(program, "uBadgeScaleIn"),
+    uBadgeScaleOut: gl.getUniformLocation(program, "uBadgeScaleOut"),
+    uRig0: gl.getUniformLocation(program, "uRig0"),
+    uRig1: gl.getUniformLocation(program, "uRig1"),
+    uRig2: gl.getUniformLocation(program, "uRig2"),
+    uRig3: gl.getUniformLocation(program, "uRig3"),
+  };
+}
+
+function finalizeProgramSlot(
+  activeEngine: SharedEngine,
+  variant: ShaderVariant,
+  program: WebGLProgram,
+  vs: WebGLShader,
+  fs: WebGLShader,
+): ProgramSlot | null {
+  const { gl } = activeEngine;
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    if (gl.isContextLost?.() === true) {
+      activeEngine.programs[variant] = null;
+      return null;
+    }
+    const failed: ProgramSlot = { status: "failed" };
+    activeEngine.programs[variant] = failed;
+    return failed;
   }
-  return shader;
+  const ready: ProgramSlot = { status: "ready", program, uniforms: readUniforms(gl, program) };
+  activeEngine.programs[variant] = ready;
+  return ready;
+}
+
+/**
+ * 변형별(일반 몽글 / 퀘이커) WebGL 프로그램을 필요 시점에 1회 생성한다.
+ * `KHR_parallel_shader_compile` 지원 시 메인 스레드를 막지 않고 백그라운드 링크 완료를 폴링한다.
+ */
+function ensureProgram(activeEngine: SharedEngine, variant: ShaderVariant): ProgramSlot | null {
+  const existing = activeEngine.programs[variant];
+  const { gl, parallelCompile } = activeEngine;
+  if (existing) {
+    if (existing.status !== "linking") return existing;
+    if (parallelCompile && gl.isContextLost?.() !== true) {
+      if (!gl.getProgramParameter(existing.program, parallelCompile.COMPLETION_STATUS_KHR)) {
+        return existing;
+      }
+    }
+    return finalizeProgramSlot(activeEngine, variant, existing.program, existing.vs, existing.fs);
+  }
+
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  const program = gl.createProgram();
+  if (!vs || !fs || !program) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
+    if (gl.isContextLost?.() === true) return null;
+    const failed: ProgramSlot = { status: "failed" };
+    activeEngine.programs[variant] = failed;
+    return failed;
+  }
+
+  gl.shaderSource(vs, VERT_SRC);
+  gl.compileShader(vs);
+  gl.shaderSource(fs, variant === "quaker" ? FRAG_SRC_QUAKER : FRAG_SRC_MONGLE);
+  gl.compileShader(fs);
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+
+  if (parallelCompile && gl.isContextLost?.() !== true) {
+    if (!gl.getProgramParameter(program, parallelCompile.COMPLETION_STATUS_KHR)) {
+      const linking: ProgramSlot = { status: "linking", program, vs, fs };
+      activeEngine.programs[variant] = linking;
+      return linking;
+    }
+  }
+
+  return finalizeProgramSlot(activeEngine, variant, program, vs, fs);
 }
 
 const GL_ATTRIBUTES = {
@@ -1395,35 +1704,11 @@ function initEngine(): SharedEngine | null {
     return null;
   }
   const { surface, gl, bitmapSnapshot } = created;
+  if (gl.isContextLost?.() === true) return null;
 
-  const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-  if (!vs || !fs) {
-    if (vs) gl.deleteShader(vs);
-    if (fs) gl.deleteShader(fs);
-    engineUnavailable = true;
-    return null;
-  }
+  const rawExt = gl.getExtension("KHR_parallel_shader_compile") as ParallelShaderCompileExt | null | undefined;
+  const parallelCompile = rawExt && typeof rawExt.COMPLETION_STATUS_KHR === "number" ? rawExt : null;
 
-  const program = gl.createProgram();
-  if (!program) {
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    engineUnavailable = true;
-    return null;
-  }
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    engineUnavailable = true;
-    return null;
-  }
-
-  gl.useProgram(program);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   gl.enable(gl.SCISSOR_TEST);
@@ -1436,32 +1721,19 @@ function initEngine(): SharedEngine | null {
   });
   surface.addEventListener("webglcontextrestored", () => {
     engine = null;
+    engineUnavailable = false;
     invalidateAllStatic();
   });
 
-  const uniforms: Uniforms = {
-    uTime: gl.getUniformLocation(program, "uTime"),
-    uTempo: gl.getUniformLocation(program, "uTempo"),
-    uPhase: gl.getUniformLocation(program, "uPhase"),
-    uFuzz: gl.getUniformLocation(program, "uFuzz"),
-    uYaw: gl.getUniformLocation(program, "uYaw"),
-    uPitch: gl.getUniformLocation(program, "uPitch"),
-    uShape: gl.getUniformLocation(program, "uShape"),
-    uQuaker: gl.getUniformLocation(program, "uQuaker"),
-    uState: gl.getUniformLocation(program, "uState"),
-    uActivity: gl.getUniformLocation(program, "uActivity"),
-    uPrevState: gl.getUniformLocation(program, "uPrevState"),
-    uPrevActivity: gl.getUniformLocation(program, "uPrevActivity"),
-    uTransBlend: gl.getUniformLocation(program, "uTransBlend"),
-    uRole: gl.getUniformLocation(program, "uRole"),
-    uMini: gl.getUniformLocation(program, "uMini"),
-    uStatic: gl.getUniformLocation(program, "uStatic"),
-    uLightBg: gl.getUniformLocation(program, "uLightBg"),
-    uBaseCol: gl.getUniformLocation(program, "uBaseCol"),
-    uFragOffset: gl.getUniformLocation(program, "uFragOffset"),
+  engine = {
+    surface,
+    gl,
+    parallelCompile,
+    programs: { mongle: null, quaker: null },
+    activeProgram: null,
+    bitmapSnapshot,
+    oversizedSince: null,
   };
-
-  engine = { surface, gl, uniforms, bitmapSnapshot, oversizedSince: null };
   if (startTime === 0) startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
   return engine;
 }
@@ -1576,7 +1848,44 @@ function fitSurface(activeEngine: SharedEngine, width: number, height: number, n
   activeEngine.oversizedSince = null;
 }
 
+function isBadgeState(state: number): boolean {
+  return state === 5 || state === 7 || state === 8;
+}
+
 function applyUniforms(gl: WebGL2RenderingContext, uniforms: Uniforms, p: DrawParams): void {
+  const rig = computeMongleAnimRig(p);
+  const hasStateProps = p.state === 1 && p.activity !== 0;
+  const hasPrevProps = p.prevState === 1 && p.prevActivity !== 0;
+  const propsBlending = p.frozen === 0 && p.transBlend < 0.999 && (p.prevState !== p.state || p.prevActivity !== p.activity);
+  let propPasses = 0;
+  let propScaleIn = 1.0;
+  let propScaleOut = 0.0;
+  if (p.mini === 0 && p.quaker === 0) {
+    if (!propsBlending) {
+      if (hasStateProps) propPasses = 1;
+    } else if (hasStateProps || hasPrevProps) {
+      const tb = smoothstep(0.0, 1.0, clamp(p.transBlend, 0.0, 1.0));
+      propPasses = 2;
+      propScaleIn = smoothstep(0.25, 1.0, tb);
+      propScaleOut = 1.0 - smoothstep(0.0, 0.65, tb);
+    }
+  }
+
+  const badgeBlending = p.frozen === 0 && p.transBlend < 0.999 && p.prevState !== p.state;
+  let badgePasses = 0;
+  let badgeScaleIn = 1.0;
+  let badgeScaleOut = 0.0;
+  if (p.mini === 0) {
+    if (!badgeBlending) {
+      if (isBadgeState(p.state)) badgePasses = 1;
+    } else if (isBadgeState(p.state) || isBadgeState(p.prevState)) {
+      const tb = smoothstep(0.0, 1.0, clamp(p.transBlend, 0.0, 1.0));
+      badgePasses = 2;
+      badgeScaleIn = smoothstep(0.25, 1.0, tb);
+      badgeScaleOut = 1.0 - smoothstep(0.0, 0.65, tb);
+    }
+  }
+
   gl.uniform1f(uniforms.uTime, p.time);
   gl.uniform1f(uniforms.uTempo, p.tempo);
   gl.uniform1f(uniforms.uPhase, p.phase);
@@ -1589,12 +1898,22 @@ function applyUniforms(gl: WebGL2RenderingContext, uniforms: Uniforms, p: DrawPa
   gl.uniform1i(uniforms.uActivity, p.activity);
   gl.uniform1i(uniforms.uPrevState, p.prevState);
   gl.uniform1i(uniforms.uPrevActivity, p.prevActivity);
-  gl.uniform1f(uniforms.uTransBlend, p.transBlend);
   gl.uniform1i(uniforms.uRole, p.role);
   gl.uniform1i(uniforms.uMini, p.mini);
   gl.uniform1i(uniforms.uStatic, p.frozen);
   gl.uniform1i(uniforms.uLightBg, p.lightBg);
   gl.uniform3f(uniforms.uBaseCol, p.color[0], p.color[1], p.color[2]);
+  gl.uniform1i(uniforms.uLoopZero, 0);
+  gl.uniform1i(uniforms.uPropPasses, propPasses);
+  gl.uniform1f(uniforms.uPropScaleIn, propScaleIn);
+  gl.uniform1f(uniforms.uPropScaleOut, propScaleOut);
+  gl.uniform1i(uniforms.uBadgePasses, badgePasses);
+  gl.uniform1f(uniforms.uBadgeScaleIn, badgeScaleIn);
+  gl.uniform1f(uniforms.uBadgeScaleOut, badgeScaleOut);
+  gl.uniform4f(uniforms.uRig0, rig.offX, rig.offY, rig.offZ, rig.roll);
+  gl.uniform4f(uniforms.uRig1, rig.scaleX, rig.scaleY, rig.scaleZ, rig.yawAdd);
+  gl.uniform4f(uniforms.uRig2, rig.pitchAdd, rig.eyeX, rig.eyeY, rig.eyeBlink);
+  gl.uniform4f(uniforms.uRig3, rig.floorGlow, rig.floorScale, rig.floorShiftX, rig.wingFlap);
 }
 
 function copyToTarget(entry: MountedAvatar, source: CanvasImageSource, x: number, y: number, res: number): void {
@@ -1616,20 +1935,26 @@ function copyToTarget(entry: MountedAvatar, source: CanvasImageSource, x: number
 
 /** 이번 프레임의 모습들을 아틀라스에 모아 그린 뒤, 묶음마다 스냅숏 한 번으로 아바타 캔버스에 나눠 붙인다. */
 function renderJobs(activeEngine: SharedEngine, jobs: readonly DrawJob[], now: number): void {
-  const { gl, uniforms } = activeEngine;
+  const { gl } = activeEngine;
   for (const batch of planAtlasBatches(jobs.map((job) => job.res))) {
     fitSurface(activeEngine, batch.width, batch.height, now);
     const surfaceHeight = activeEngine.surface.height;
     for (const slot of batch.slots) {
       const job = jobs[slot.index];
       if (!job) continue;
+      const programSlot = activeEngine.programs[job.variant];
+      if (!programSlot || programSlot.status !== "ready") continue;
+      if (activeEngine.activeProgram !== programSlot.program) {
+        gl.useProgram(programSlot.program);
+        activeEngine.activeProgram = programSlot.program;
+      }
       const vpY = surfaceHeight - slot.y - job.res;
       gl.viewport(slot.x, vpY, job.res, job.res);
       gl.scissor(slot.x, vpY, job.res, job.res);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      applyUniforms(gl, uniforms, job.params);
+      applyUniforms(gl, programSlot.uniforms, job.params);
       // 예전 단일 캔버스(좌하단 원점, 320px)에서와 똑같은 gl_FragCoord 로 털 지터를 계산해 픽셀을 그대로 둔다.
-      gl.uniform2f(uniforms.uFragOffset, -slot.x, MAX_GL_SIZE - job.res - vpY);
+      gl.uniform2f(programSlot.uniforms.uFragOffset, -slot.x, MAX_GL_SIZE - job.res - vpY);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       renderStats.draws += 1;
       renderStats.sharedDraws += job.targets.length - 1;
@@ -1743,7 +2068,7 @@ function tick(now: number): void {
   if (mounted.size === 0) return;
 
   const activeEngine = initEngine();
-  if (!activeEngine) return;
+  if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
 
   const elapsedSec = (now - startTime) * 0.001;
   const lightBg = isLightTheme();
@@ -1751,21 +2076,30 @@ function tick(now: number): void {
   const stepped = isSteppedMotion();
 
   const jobs = new Map<string, DrawJob>();
-  const enqueue = (entry: MountedAvatar, frozen: boolean, time: number) => {
+  const enqueue = (entry: MountedAvatar, variant: ShaderVariant, frozen: boolean, time: number) => {
     entry.tier = frozen ? "frozen" : isActiveSpec(entry.spec) ? "active" : "idle";
     const res = resolveCanvasResolution(entry.spec.size);
     const params = resolveDrawParams(entry, frozen, time, lightBg, fuzz);
     const key = drawKey(res, params);
     const job = jobs.get(key);
     if (job) job.targets.push(entry);
-    else jobs.set(key, { key, res, params, targets: [entry] });
+    else jobs.set(key, { key, variant, res, params, targets: [entry] });
   };
 
   const plain: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
   const anchored: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
+  let hasLinking = false;
 
   for (const entry of mounted.values()) {
     if (!entry.visible) continue;
+    const variant: ShaderVariant = entry.spec.quaker ? "quaker" : "mongle";
+    const programSlot = ensureProgram(activeEngine, variant);
+    if (!programSlot || programSlot.status === "failed") continue;
+    if (programSlot.status === "linking") {
+      hasLinking = true;
+      continue;
+    }
+
     const frozen = isMotionFrozenFor(entry.spec, stepped);
     if (frozen) {
       entry.prevState = entry.spec.state;
@@ -1773,7 +2107,7 @@ function tick(now: number): void {
       entry.transProgress = 1;
       const key = staticSignature(entry.spec, lightBg, fuzz);
       if (entry.staticKey !== key) {
-        enqueue(entry, true, 0);
+        enqueue(entry, variant, true, 0);
         entry.staticKey = key;
         entry.lastRenderedAt = now;
       }
@@ -1801,13 +2135,17 @@ function tick(now: number): void {
       next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
       continue;
     }
-    enqueue(entry, false, elapsedSec);
+    enqueue(entry, variant, false, elapsedSec);
     entry.lastRenderedAt = entryNow;
     entry.staticKey = null;
     next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
     next.target = Math.min(next.target, pacing.period + (entryNow - now));
   }
 
+  if (hasLinking) {
+    plain.gate = Math.min(plain.gate, LINK_POLL_MS);
+    plain.target = Math.min(plain.target, LINK_POLL_MS);
+  }
   if (jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
   sleepFor(plain, anchored, now);
 }

@@ -14,6 +14,7 @@ import {
   ShaderMaterial,
   SphereGeometry,
   Vector3,
+  Vector4,
 } from "three";
 
 import {
@@ -52,7 +53,18 @@ void main() {
 }
 `;
 
+/**
+ * 액터 종류(`ACTOR_KIND`: 0=일반 몽글, 1=진급 퀘이커, 2=별빛 요정)별로 전처리기 분기하는 프래그먼트 셰이더.
+ *
+ * Windows ANGLE(Direct3D11/FXC)에서 헬퍼 인라인·루프 전개로 인한 링크 시간 폭발과 GPU 프로세스 행을 막기 위해
+ * 균일(uniform) 기반 `AnimRig` 계산은 CPU로 옮기고, `mapScene` 호출은 단일 비전개 루프로 통합하며,
+ * 미사용 외형·소품·털 분기는 `ACTOR_KIND` 전처리기로 컴파일 전에 제거한다.
+ */
 const ACTOR_FRAGMENT = /* glsl */ `
+#ifndef ACTOR_KIND
+#define ACTOR_KIND 0
+#endif
+
 in vec3 vWorldPos;
 out vec4 fragColor;
 
@@ -66,7 +78,6 @@ uniform float uPhase;
 uniform float uFuzz;
 uniform int uShape;
 uniform int uQuaker;
-uniform float uStarlight;
 uniform int uState;
 uniform int uActivity;
 uniform int uPrevState;
@@ -77,26 +88,46 @@ uniform int uGiftHat;
 uniform int uCape;
 uniform int uWorldAnim;
 uniform int uPrevWorldAnim;
-uniform float uAnimBlend;
-uniform int uExpression;
 uniform float uAnimPhase;
 uniform float uMoveSpeed;
 uniform float uJumpVel;
-uniform float uLandSquash;
-uniform float uLookYaw;
-uniform float uLookPitch;
 uniform float uBlush;
-uniform float uHatBounce;
-uniform float uFlightRoll;
-uniform float uFlightPitch;
 uniform float uRainUmbrella;
 uniform float uNightGlow;
 uniform vec3 uBaseCol;
 uniform vec3 uWorldLightDir;
 uniform vec3 uWorldTint;
+uniform int uLoopZero; // 항상 0 — FXC가 루프를 강제 전개(unroll)하지 못하게 막는 가드
+uniform int uPropPasses;
+uniform float uPropScaleIn;
+uniform float uPropScaleOut;
+uniform vec4 uRig0; // offset.xyz, roll
+uniform vec4 uRig1; // scale.xyz, yawAdd
+uniform vec4 uRig2; // pitchAdd, eyeShift.xy, eyeBlink
+uniform vec4 uRig3; // wingFlapL, wingFlapR, hatBounce, supermanPose
+uniform vec4 uRig4; // fightPose, legStride, auraBoost, blushAdd
+uniform int uRigExprMode;
 
 ${MONGLE_SDF_MATH_GLSL}
+
+#if ACTOR_KIND == 0
 ${MONGLE_BODY_GLSL}
+#else
+vec2 opU(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
+#endif
+
+#if ACTOR_KIND == 1
+float sdQuakerBody(vec3 p) {
+  vec3 pq = p - vec3(0.0, 0.08, 0.0);
+  float head = sdSphere(pq - vec3(0.0, -0.05, 0.0), 0.50);
+  float chL  = sdSphere(pq - vec3(-0.22, -0.21, 0.13), 0.27);
+  float chR  = sdSphere(pq - vec3( 0.22, -0.21, 0.13), 0.27);
+  float bust = sdEllipsoid(pq - vec3(0.0, -0.54, -0.03), vec3(0.42, 0.32, 0.36));
+  float d = smin(head, smin(chL, chR, 0.16), 0.18);
+  d = smin(d, bust, 0.16);
+  return d;
+}
+#endif
 
 struct AnimRig {
   vec3 offset;
@@ -117,6 +148,27 @@ struct AnimRig {
   int exprMode;
 };
 
+AnimRig unpackAnimRig() {
+  AnimRig r;
+  r.offset = uRig0.xyz;
+  r.roll = uRig0.w;
+  r.scale = uRig1.xyz;
+  r.yawAdd = uRig1.w;
+  r.pitchAdd = uRig2.x;
+  r.eyeShift = uRig2.yz;
+  r.eyeBlink = uRig2.w;
+  r.wingFlapL = uRig3.x;
+  r.wingFlapR = uRig3.y;
+  r.hatBounce = uRig3.z;
+  r.supermanPose = uRig3.w;
+  r.fightPose = uRig4.x;
+  r.legStride = uRig4.y;
+  r.auraBoost = uRig4.z;
+  r.blushAdd = uRig4.w;
+  r.exprMode = uRigExprMode;
+  return r;
+}
+
 float sdHappyEyeArc(vec2 p) {
   vec2 q = vec2(abs(p.x), p.y);
   float xC = clamp(q.x, 0.0, 0.084);
@@ -131,513 +183,6 @@ float sdSleepyEyeLine(vec2 p) {
   return length(q - vec2(xC, yC)) - 0.017;
 }
 
-AnimRig mixAnimRig(AnimRig a, AnimRig b, float k) {
-  AnimRig r;
-  r.offset = mix(a.offset, b.offset, k);
-  r.scale = mix(a.scale, b.scale, k);
-  r.roll = mix(a.roll, b.roll, k);
-  r.yawAdd = mix(a.yawAdd, b.yawAdd, k);
-  r.pitchAdd = mix(a.pitchAdd, b.pitchAdd, k);
-  r.eyeShift = mix(a.eyeShift, b.eyeShift, k);
-  r.eyeBlink = mix(a.eyeBlink, b.eyeBlink, k);
-  r.wingFlapL = mix(a.wingFlapL, b.wingFlapL, k);
-  r.wingFlapR = mix(a.wingFlapR, b.wingFlapR, k);
-  r.hatBounce = mix(a.hatBounce, b.hatBounce, k);
-  r.supermanPose = mix(a.supermanPose, b.supermanPose, k);
-  r.fightPose = mix(a.fightPose, b.fightPose, k);
-  r.legStride = mix(a.legStride, b.legStride, k);
-  r.auraBoost = mix(a.auraBoost, b.auraBoost, k);
-  r.blushAdd = mix(a.blushAdd, b.blushAdd, k);
-  r.exprMode = (k < 0.5) ? a.exprMode : b.exprMode;
-  return r;
-}
-
-AnimRig computeAnimRigFor(int worldAnim, int state, int activity, float t) {
-  AnimRig r;
-  r.offset = vec3(0.0);
-  r.scale = vec3(1.0);
-  r.roll = 0.0;
-  r.yawAdd = 0.0;
-  r.pitchAdd = 0.0;
-  r.eyeShift = vec2(0.0);
-  r.eyeBlink = 1.0;
-  r.wingFlapL = 0.0;
-  r.wingFlapR = 0.0;
-  r.hatBounce = clamp(uHatBounce, -0.18, 0.18);
-  r.supermanPose = 0.0;
-  r.fightPose = 0.0;
-  r.legStride = 0.0;
-  r.auraBoost = 0.0;
-  r.blushAdd = 0.0;
-  r.exprMode = uExpression;
-
-  if (uQuaker > 0 || uStarlight > 0.5) {
-    float wAmp = (state == 1 || state == 2) ? 0.30 : 0.14;
-    float wSpd = (state == 1 || state == 2) ? 7.0 : 3.2;
-    float wf = sin(t * wSpd) * wAmp;
-    r.wingFlapL = wf;
-    r.wingFlapR = wf;
-  }
-
-  float bt = fract(t / 4.4);
-  if (bt > 0.92 && bt < 0.98) {
-    r.eyeBlink = mix(1.0, 0.12, sin((bt - 0.92) / 0.06 * 3.14159));
-  }
-
-  if (worldAnim == 0) {
-    // 기본 대기/상태 모션 (하위 호환)
-    if (state == 0) {
-      float breath = sin(t * 2.2);
-      r.scale = vec3(1.0 + breath * 0.025, 1.0 - breath * 0.026, 1.0 + breath * 0.018);
-      r.roll = sin(t * 1.2) * 0.04;
-    } else if (state == 1) {
-      r.roll = sin(t * 1.8) * 0.06;
-      if (activity == 1) {
-        float w = sin(t * 2.2);
-        r.roll = -0.12 + w * 0.05;
-        r.eyeShift = vec2(sin(t * 1.5) * 0.04, 0.04);
-      } else if (activity == 2) {
-        r.pitchAdd = 0.07;
-        r.eyeShift = vec2(sin(t * 2.6) * 0.05, -0.04);
-      } else if (activity == 3) {
-        float w = sin(t * 7.8);
-        r.scale = vec3(1.0 + w * 0.06, 1.0 - w * 0.07, 1.0 + w * 0.03);
-        r.eyeShift = vec2(-0.02, -0.035);
-      } else if (activity == 4) {
-        float p = fract(t * 0.9);
-        float sq = sin(p * 6.28318);
-        r.scale = vec3(1.0 - sq * 0.08, 1.0 + sq * 0.09, 1.0 - sq * 0.05);
-      } else if (activity == 5) {
-        float sc = sin(t * 2.6);
-        r.yawAdd = sc * 0.18;
-        r.eyeShift = vec2(sc * 0.05, 0.025);
-      } else if (activity == 6) {
-        float w = sin(t * 4.2);
-        r.scale = vec3(1.0 - w * 0.04, 1.0 + w * 0.05, 1.0);
-      }
-    } else if (state == 2 || state == 3) {
-      float sw = sin(t * 2.4);
-      r.roll = sw * 0.16;
-      r.eyeShift = vec2(0.0, 0.035);
-    }
-  } else if (worldAnim == 1) {
-    // walk: 동물의숲/펭귄식 좌우 뒤뚱 + 통통 발걸음 바운스
-    float spd = clamp(uMoveSpeed / 3.4, 0.40, 1.50);
-    float g = t * (7.2 + spd * 3.6);
-    float stepBounce = abs(sin(g));
-    float st = (stepBounce - 0.5) * 0.075 * spd;
-    r.roll = sin(g) * (0.11 + 0.05 * spd);
-    r.pitchAdd = 0.055 * spd;
-    r.offset.y += stepBounce * 0.068 * spd;
-    r.scale = vec3(1.0 - st * 0.65, 1.0 + st, 1.0 - st * 0.65);
-    r.wingFlapL = sin(g) * 0.34;
-    r.wingFlapR = -sin(g) * 0.34;
-  } else if (worldAnim == 2) {
-    // sprint: 상체 전방 기울임(+0.26 rad) + 하단 별 발 경쾌한 교차 발구름 + 망토 펼침
-    float g = t * 15.2;
-    float sb = abs(sin(g));
-    float st = (sb - 0.45) * 0.13;
-    r.pitchAdd = 0.26;
-    r.roll = sin(g) * 0.13;
-    r.offset.y += sb * 0.095;
-    r.scale = vec3(1.0 - st * 0.70, 1.0 + st, 1.0 + 0.05 - st * 0.45);
-    r.wingFlapL = 0.18 + sin(g * 1.15) * 0.42;
-    r.wingFlapR = -0.18 - sin(g * 1.15) * 0.42;
-    r.legStride = sin(g);
-  } else if (worldAnim == 3) {
-    // jump: 상승 세로 스트레치 + 공중 날개 펼침
-    float jv = clamp(uJumpVel * 0.13, -0.22, 0.24);
-    float stretch = abs(jv);
-    r.scale = vec3(1.0 - stretch * 0.42, 1.0 + stretch * 0.64, 1.0 - stretch * 0.42);
-    r.pitchAdd = -jv * 0.42;
-    r.wingFlapL = 0.44 + sin(t * 14.0) * 0.16;
-    r.wingFlapR = r.wingFlapL;
-  } else if (worldAnim == 4) {
-    // sit: 푹신한 착석 스쿼시 + 은은한 불멍 살랑임
-    float br = sin(t * 1.8);
-    r.offset.y = -0.10;
-    r.scale = vec3(1.10 + br * 0.022, 0.87 - br * 0.020, 1.10 + br * 0.018);
-    r.roll = sin(t * 1.3) * 0.055;
-    r.pitchAdd = -0.04;
-    r.wingFlapL = -0.10;
-    r.wingFlapR = -0.10;
-  } else if (worldAnim == 5) {
-    // doze: 서서히 고개가 숙여졌다 깜짝 놀라며 드는 졸음 루프
-    float cyc = fract(t / 3.6);
-    float br = sin(t * 1.5);
-    r.offset.y = -0.09;
-    r.scale = vec3(1.08 + br * 0.025, 0.88 - br * 0.022, 1.08);
-    if (cyc < 0.78) {
-      float droop = smoothstep(0.05, 0.76, cyc);
-      r.pitchAdd = droop * 0.30;
-      r.roll = sin(t * 1.1) * 0.06 + droop * 0.08;
-      if (droop > 0.28) r.exprMode = 2;
-    } else if (cyc < 0.90) {
-      float jolt = sin(((cyc - 0.78) / 0.12) * 3.14159);
-      r.pitchAdd = mix(0.28, -0.09, jolt);
-      r.offset.y += jolt * 0.06;
-      r.scale *= vec3(1.0 - jolt * 0.06, 1.0 + jolt * 0.08, 1.0 - jolt * 0.06);
-      r.exprMode = 3;
-    } else {
-      float settle = (cyc - 0.90) / 0.10;
-      r.pitchAdd = mix(-0.06, 0.02, settle);
-    }
-  } else if (worldAnim == 6) {
-    // sleep: 깊은 호흡 + 옆으로 기댄 평온한 잠
-    float br = sin(t * 1.25);
-    r.offset.y = -0.12;
-    r.roll = 0.23 + br * 0.025;
-    r.pitchAdd = 0.10;
-    r.scale = vec3(1.11 + br * 0.045, 0.84 - br * 0.038, 1.09 + br * 0.032);
-    r.wingFlapL = -0.14;
-    r.wingFlapR = -0.14;
-    r.exprMode = 2;
-  } else if (worldAnim == 7) {
-    // talk: 길 위 수다 리듬 끄덕임 + 고개 갸웃
-    float nod = sin(t * 6.8);
-    r.pitchAdd = nod * 0.10;
-    r.roll = sin(t * 3.1) * 0.13;
-    r.yawAdd = sin(t * 2.4) * 0.10;
-    r.offset.y += max(0.0, nod) * 0.038;
-    r.scale = vec3(1.0 - nod * 0.03, 1.0 + nod * 0.04, 1.0 - nod * 0.03);
-    r.wingFlapL = sin(t * 6.8) * 0.26;
-    r.wingFlapR = -sin(t * 6.8 + 0.6) * 0.26;
-  } else if (worldAnim == 8) {
-    // wave: 고개 갸웃 + 오른 날개/손 신나게 인사 흔들기
-    float ph = uAnimPhase;
-    float wv = sin(ph * 11.5);
-    float sq = sin(ph * 5.8) * 0.05;
-    r.roll = -0.14 + wv * 0.10;
-    r.yawAdd = 0.08 + sin(ph * 5.5) * 0.07;
-    r.offset.y += abs(sin(ph * 5.8)) * 0.055;
-    r.scale = vec3(1.0 - sq, 1.0 + sq, 1.0 - sq);
-    r.wingFlapR = 0.54 + wv * 0.34;
-    r.wingFlapL = -0.06 + sin(ph * 4.0) * 0.06;
-  } else if (worldAnim == 9) {
-    // cheer: 예비 웅크림 → 신나는 2단 화이팅 점프 + 양 팔/날개 번쩍
-    float ph = uAnimPhase;
-    if (ph < 0.18) {
-      float dip = sin((ph / 0.18) * 3.1415926);
-      r.offset.y -= dip * 0.09;
-      r.scale = vec3(1.0 + dip * 0.14, 1.0 - dip * 0.16, 1.0 + dip * 0.14);
-      r.fightPose = -0.22 * dip;
-    } else {
-      float hp = ph - 0.18;
-      float hop = abs(sin(hp * 7.6));
-      float st = (hop - 0.32) * 0.16;
-      r.offset.y += hop * 0.19;
-      r.scale = vec3(1.0 - st * 0.62, 1.0 + st, 1.0 - st * 0.62);
-      r.roll = sin(hp * 7.6) * 0.14;
-      r.wingFlapL = 0.50 + sin(hp * 16.0) * 0.34;
-      r.wingFlapR = r.wingFlapL;
-      r.fightPose = 0.68 + hop * 0.32;
-      r.blushAdd = 0.55;
-      r.exprMode = 1;
-    }
-  } else if (worldAnim == 10) {
-    // spin: 360도 공중 회전 + 탄성 스트레치
-    float u = clamp(uAnimPhase / 0.85, 0.0, 1.0);
-    float easeU = u * u * (3.0 - 2.0 * u);
-    float arc = sin(u * 3.1415926);
-    r.yawAdd = easeU * 6.2831853;
-    r.offset.y += arc * 0.18;
-    r.scale = vec3(1.0 - arc * 0.12, 1.0 + arc * 0.18, 1.0 - arc * 0.12);
-    r.wingFlapL = arc * 0.56;
-    r.wingFlapR = arc * 0.56;
-  } else if (worldAnim == 11) {
-    // shake: 빗물 털어내기 고속 부르르 진동
-    float ph = uAnimPhase;
-    float env = sin(clamp(ph / 0.85, 0.0, 1.0) * 3.1415926);
-    float sh = sin(ph * 36.0) * env;
-    r.roll = sh * 0.24;
-    r.yawAdd = cos(ph * 36.0) * env * 0.20;
-    r.scale = vec3(1.0 + abs(sh) * 0.08, 1.0 - abs(sh) * 0.07, 1.0 + abs(sh) * 0.06);
-    r.wingFlapL = sh * 0.44;
-    r.wingFlapR = -sh * 0.44;
-    r.exprMode = 2;
-  } else if (worldAnim == 12) {
-    // work-edit: 리드미컬한 망치/코딩 끄덕임
-    float w = sin(t * 8.4);
-    float hit = pow(max(0.0, w), 2.0);
-    r.pitchAdd = 0.06 + hit * 0.16;
-    r.scale = vec3(1.0 + hit * 0.08, 1.0 - hit * 0.09, 1.0 + hit * 0.05);
-    r.eyeShift = vec2(-0.02, -0.04);
-    r.wingFlapR = 0.18 + hit * 0.38;
-  } else if (worldAnim == 13) {
-    // work-read: 좌우 훑기 + 아래 시선
-    float sc = sin(t * 2.8);
-    r.pitchAdd = 0.12;
-    r.yawAdd = sc * 0.12;
-    r.eyeShift = vec2(sc * 0.065, -0.055);
-  } else if (worldAnim == 14) {
-    // work-think: 고개 갸웃 사색
-    float w = sin(t * 2.1);
-    r.roll = -0.15 + w * 0.06;
-    r.pitchAdd = -0.05;
-    r.eyeShift = vec2(sin(t * 1.4) * 0.05, 0.055);
-  } else if (worldAnim == 15) {
-    // work-run: 신속 집중 펄스
-    float p = sin(t * 6.4);
-    r.scale = vec3(1.0 - p * 0.07, 1.0 + p * 0.08, 1.0 - p * 0.05);
-    r.offset.y += max(0.0, p) * 0.045;
-    r.wingFlapL = p * 0.25;
-    r.wingFlapR = p * 0.25;
-  } else if (worldAnim == 16) {
-    // fly: 정지 호버 ↔ 이동/부스트 비행 자세 (별빛 제독 슈퍼맨 비행 + 퀘이커/일반 몽글이 윙맨 비행 호환)
-    float superman = smoothstep(0.8, 5.5, uMoveSpeed);
-    float boost = smoothstep(20.0, 32.0, uMoveSpeed);
-    float hover = sin(t * 3.3);
-    r.offset.y += hover * mix(0.095, 0.035, superman);
-    if (uStarlight > 0.5) {
-      r.pitchAdd = mix(0.0, 1.15 + boost * 0.13, superman);
-      r.roll = sin(t * 2.1) * mix(0.055, 0.025, superman);
-      r.scale = mix(
-        vec3(1.0 + hover * 0.015, 1.0 - hover * 0.015, 1.0 + hover * 0.012),
-        vec3(0.95, 1.08 + boost * 0.06, 0.96),
-        superman
-      );
-      r.wingFlapL = mix(0.16 + sin(t * 4.4) * 0.12, 0.06, superman);
-      r.wingFlapR = mix(0.16 + sin(t * 4.4) * 0.12, 0.06, superman);
-    } else if (uQuaker > 0) {
-      // 퀘이커 윙맨: 호버 시 부드러운 날갯짓 ↔ 비행 이동 시 전방 기울임 + 경쾌한 고속 날갯짓
-      float flapSpd = mix(9.2, 15.5 + boost * 3.5, superman);
-      float flap = sin(t * flapSpd) * mix(0.34, 0.50, superman);
-      r.pitchAdd = mix(0.04, 0.62 + boost * 0.16, superman);
-      r.roll = sin(t * 2.4) * mix(0.06, 0.035, superman);
-      r.scale = mix(
-        vec3(1.0 + hover * 0.018, 1.0 - hover * 0.018, 1.0 + hover * 0.014),
-        vec3(0.96, 1.06 + boost * 0.04, 0.96),
-        superman
-      );
-      r.wingFlapL = 0.24 + flap;
-      r.wingFlapR = 0.24 + flap;
-    } else {
-      // 일반 몽글이 윙맨: 정지 둥실 호버 ↔ 비행 시 사랑스러운 전방 기울임 + 솜손 뻗기
-      float paddle = sin(t * mix(6.5, 12.0, superman)) * 0.28;
-      r.pitchAdd = mix(0.02, 0.68 + boost * 0.16, superman);
-      r.roll = sin(t * 2.3) * mix(0.06, 0.03, superman);
-      r.scale = mix(
-        vec3(1.0 + hover * 0.020, 1.0 - hover * 0.020, 1.0 + hover * 0.015),
-        vec3(0.95, 1.06 + boost * 0.05, 0.96),
-        superman
-      );
-      r.wingFlapL = 0.22 + paddle;
-      r.wingFlapR = 0.22 + paddle;
-    }
-    r.supermanPose = superman;
-    r.auraBoost = 0.42 + superman * 0.24 + boost * 0.24;
-    if (boost > 0.35 && r.exprMode == 0) r.exprMode = 1;
-  } else if (worldAnim == 17) {
-    // dive: 별똥별 유성 급강하 — 빠른 360° 코멧 회전 + 강렬한 황금 오라
-    float ph = (uAnimPhase > 0.001) ? uAnimPhase : t;
-    r.yawAdd = ph * 12.6;
-    r.pitchAdd = (uStarlight > 0.5) ? 0.88 : 0.68;
-    r.roll = sin(ph * 9.0) * 0.10;
-    r.scale = vec3(0.88, 1.18, 0.90);
-    float dFlap = (uQuaker > 0) ? (0.52 + sin(t * 18.0) * 0.24) : 0.58;
-    r.wingFlapL = dFlap;
-    r.wingFlapR = dFlap;
-    r.supermanPose = 0.55;
-    r.auraBoost = 1.0;
-    r.exprMode = 1;
-  } else if (worldAnim == 20) {
-    // takeoff-charge: 1단계 제자리 줌인 화이팅 자세 (0..0.34 예비 웅크림 → 0.34..1.0 힘찬 만세/화이팅!)
-    float ph = clamp(uAnimPhase, 0.0, 1.0);
-    if (ph < 0.34) {
-      float u = smoothstep(0.0, 0.34, ph);
-      r.offset.y -= u * 0.11;
-      r.scale = mix(vec3(1.0), vec3(1.16, 0.82, 1.16), u);
-      r.pitchAdd = 0.14 * u;
-      r.fightPose = -0.28 * u;
-      r.auraBoost = u * 0.25;
-      r.exprMode = 4;
-    } else {
-      float u = smoothstep(0.34, 0.62, ph);
-      float hold = smoothstep(0.34, 1.0, ph);
-      float pulse = sin(ph * 26.0) * 0.022 * u;
-      r.offset.y += mix(-0.11, 0.11, u) + pulse;
-      r.scale = mix(vec3(1.16, 0.82, 1.16), vec3(0.95, 1.15, 0.95), u);
-      r.pitchAdd = mix(0.14, -0.06, u);
-      r.roll = sin(ph * 18.0) * 0.045 * u;
-      r.hatBounce += sin(u * 3.1415926) * 0.07;
-      r.wingFlapL = 0.65 * u;
-      r.wingFlapR = 0.65 * u;
-      r.fightPose = u;
-      r.auraBoost = mix(0.28, 0.86, hold);
-      r.blushAdd = 0.82 * u;
-      r.exprMode = 1;
-    }
-  } else if (worldAnim == 21) {
-    // takeoff-ascend: 2단계 빙글빙글 회오리 수직 상승 (360°×2.5 회전 + 세로 스트레치 + 강렬한 별빛 오라)
-    float ph = (uAnimPhase > 0.001) ? clamp(uAnimPhase, 0.0, 1.0) : fract(t * 1.4);
-    float ease = smoothstep(0.0, 0.18, ph);
-    r.yawAdd = ph * 15.707963;
-    r.pitchAdd = -0.06 * ease;
-    r.scale = mix(vec3(0.96, 1.12, 0.96), vec3(0.86, 1.24, 0.86), ease);
-    r.wingFlapL = 0.72;
-    r.wingFlapR = 0.72;
-    r.fightPose = 0.88;
-    r.auraBoost = 1.0;
-    r.blushAdd = 0.65;
-    r.exprMode = 1;
-  } else if (worldAnim == 22) {
-    // hero-land: 유성 착지 히어로 폼(0..0.44 탄성 스쿼시) → 화이팅 피니시(0.44..1.0 뿌듯한 착지 포즈)
-    float ph = clamp(uAnimPhase, 0.0, 1.0);
-    if (ph < 0.44) {
-      float u = sin((ph / 0.44) * 3.1415926);
-      r.offset.y -= u * 0.16;
-      r.scale = mix(vec3(1.0), vec3(1.22, 0.72, 1.22), u);
-      r.pitchAdd = 0.22 * u;
-      r.fightPose = -0.24 * u;
-      r.auraBoost = (1.0 - ph / 0.44) * 0.65;
-      r.exprMode = 4;
-    } else {
-      float u = smoothstep(0.44, 0.72, ph);
-      float tail = 1.0 - smoothstep(0.85, 1.0, ph);
-      float pop = sin(u * 3.1415926);
-      r.offset.y += pop * 0.15 * tail;
-      r.scale = mix(vec3(1.0), vec3(0.94, 1.13, 0.94), pop * 0.75 * tail);
-      r.pitchAdd = -0.05 * u * tail;
-      r.hatBounce += pop * 0.06 * tail;
-      r.wingFlapL = 0.62 * u * tail;
-      r.wingFlapR = 0.62 * u * tail;
-      r.fightPose = u * tail;
-      r.auraBoost = 0.32 * tail;
-      r.blushAdd = 0.72 * tail;
-      r.exprMode = 1;
-    }
-  } else if (worldAnim == 23) {
-    // clap: 경쾌한 박수 리듬 + 미니 점프 + 반달 웃는 눈
-    float ph = (uAnimPhase > 0.001) ? uAnimPhase : t;
-    float clapWave = sin(ph * 12.6);
-    float clapHit = pow(max(0.0, clapWave), 2.0);
-    float hop = abs(sin(ph * 6.3));
-    r.offset.y += hop * 0.085;
-    r.scale = vec3(1.0 + clapHit * 0.055 - hop * 0.04, 1.0 - clapHit * 0.055 + hop * 0.07, 1.0 + clapHit * 0.04);
-    r.roll = sin(ph * 6.3) * 0.11;
-    r.pitchAdd = -0.04 + clapHit * 0.05;
-    r.wingFlapL = 0.24 + clapWave * 0.36;
-    r.wingFlapR = 0.24 + clapWave * 0.36;
-    r.fightPose = 0.22 + clapHit * 0.24;
-    r.blushAdd = 0.56;
-    r.exprMode = 1;
-  } else if (worldAnim == 24) {
-    // twirl: 흥겨운 360° 별빛 피루엣 회전 + 양팔 펼침 + 은은한 글로우
-    float u = (uAnimPhase > 0.001) ? fract(uAnimPhase / 1.15) : fract(t * 0.85);
-    float easeU = u * u * (3.0 - 2.0 * u);
-    float arc = sin(u * 3.1415926);
-    r.yawAdd = easeU * 6.2831853;
-    r.offset.y += arc * 0.16;
-    r.roll = sin(u * 6.2831853) * 0.10;
-    r.scale = vec3(1.0 - arc * 0.10, 1.0 + arc * 0.14, 1.0 - arc * 0.10);
-    r.wingFlapL = 0.42 + arc * 0.34;
-    r.wingFlapR = 0.42 + arc * 0.34;
-    r.fightPose = 0.45 + arc * 0.40;
-    r.auraBoost = 0.32 + arc * 0.38;
-    r.blushAdd = 0.65;
-    r.exprMode = 1;
-  } else if (worldAnim == 25) {
-    // fish-cast: 0..0.38 뒤로 크게 젖히며 백스윙 → 0.38..0.68 힘찬 전방 채찍 캐스팅 → 0.68..1.0 자세 안정
-    float ph = clamp(uAnimPhase, 0.0, 1.0);
-    if (ph < 0.38) {
-      float u = smoothstep(0.0, 0.38, ph);
-      r.pitchAdd = -0.24 * u;
-      r.yawAdd = -0.18 * u;
-      r.roll = 0.06 * u;
-      r.scale = mix(vec3(1.0), vec3(0.96, 1.06, 0.96), u);
-      r.wingFlapR = 0.62 * u;
-      r.exprMode = 4;
-    } else if (ph < 0.68) {
-      float u = smoothstep(0.38, 0.68, ph);
-      r.pitchAdd = mix(-0.24, 0.26, u);
-      r.yawAdd = mix(-0.18, 0.14, u);
-      r.roll = mix(0.06, -0.07, u);
-      r.offset.y += sin(u * 3.1415926) * 0.055;
-      r.scale = mix(vec3(0.96, 1.06, 0.96), vec3(1.05, 0.94, 1.05), u);
-      r.wingFlapR = mix(0.62, -0.34, u);
-      r.wingFlapL = -0.18 * u;
-      r.exprMode = 4;
-    } else {
-      float u = smoothstep(0.68, 1.0, ph);
-      r.pitchAdd = mix(0.26, 0.04, u);
-      r.yawAdd = mix(0.14, 0.0, u);
-      r.roll = mix(-0.07, 0.0, u);
-      r.scale = mix(vec3(1.05, 0.94, 1.05), vec3(1.0), u);
-      r.wingFlapR = mix(-0.34, 0.12, u);
-      r.exprMode = 4;
-    }
-  } else if (worldAnim == 26) {
-    // fish-wait: 찌를 바라보며 잔잔한 호흡 + 오른팔로 낚싯대 지탱 + 간헐적 살짝 끄덕임
-    float br = sin(t * 2.1);
-    float nod = pow(max(0.0, sin(t * 0.65)), 6.0) * 0.065;
-    r.offset.y += br * 0.014;
-    r.scale = vec3(1.0 + br * 0.012, 1.0 - br * 0.014, 1.0 + br * 0.010);
-    r.pitchAdd = 0.04 + nod;
-    r.roll = sin(t * 1.15) * 0.025;
-    r.eyeShift = vec2(sin(t * 0.9) * 0.022, -0.045);
-    r.wingFlapR = 0.12 + sin(t * 1.8) * 0.04;
-    r.wingFlapL = -0.06;
-  } else if (worldAnim == 27) {
-    // fish-bite: 입질! 뒤로 몸을 젖히며 버티고 양팔로 힘껏 당기는 긴장 릴링 자세
-    float pull = 0.5 + 0.5 * sin(t * 17.5);
-    r.offset.y -= 0.055 + pull * 0.032;
-    r.pitchAdd = -0.26 - pull * 0.08;
-    r.roll = sin(t * 12.0) * 0.095;
-    r.yawAdd = cos(t * 11.0) * 0.055;
-    r.scale = vec3(1.06 + pull * 0.04, 0.91 - pull * 0.03, 1.05);
-    r.wingFlapL = -0.32 - pull * 0.20;
-    r.wingFlapR = -0.36 - pull * 0.24;
-    r.blushAdd = 0.45;
-    r.exprMode = 3;
-  }
-
-  return r;
-}
-
-AnimRig computeAnim() {
-  float t = uTime + uPhase;
-  AnimRig r = computeAnimRigFor(uWorldAnim, uState, uActivity, t);
-  if (
-    uAnimBlend < 0.999
-    && (uPrevWorldAnim != uWorldAnim || uPrevState != uState || uPrevActivity != uActivity)
-  ) {
-    AnimRig prevRig = computeAnimRigFor(uPrevWorldAnim, uPrevState, uPrevActivity, t);
-    r = mixAnimRig(prevRig, r, smoothstep(0.0, 1.0, clamp(uAnimBlend, 0.0, 1.0)));
-  }
-
-  // 비행 뱅킹/배럴롤(±2π 전체 지원) · 피치 기울기 (player-controller 물리 연동)
-  r.roll += uFlightRoll;
-  if (uWorldAnim == 16) {
-    r.pitchAdd = clamp(r.pitchAdd + uFlightPitch * 0.18, -0.45, 1.32);
-  } else if (uWorldAnim == 17) {
-    r.pitchAdd = clamp(r.pitchAdd + uFlightPitch * 0.22, -0.45, 1.32);
-  } else if (uWorldAnim != 20 && uWorldAnim != 21 && uWorldAnim != 22) {
-    r.pitchAdd += clamp(uFlightPitch, -0.75, 0.85);
-  }
-
-  // 착지 스쿼시-앤-스트레치 (히어로 착지 자체 스쿼시와 이중 중첩 방지)
-  float ls = (uWorldAnim == 22) ? 0.0 : clamp(uLandSquash, 0.0, 1.0);
-  if (ls > 0.001) {
-    r.scale *= vec3(1.0 + ls * 0.18, 1.0 - ls * 0.22, 1.0 + ls * 0.18);
-    r.offset.y -= ls * 0.09;
-  }
-  if (uWorldAnim != 3 && uWorldAnim != 16 && uWorldAnim != 17 && uWorldAnim != 21 && abs(uJumpVel) > 0.05) {
-    float jv = clamp(uJumpVel * 0.09, -0.16, 0.18);
-    r.scale *= vec3(1.0 - abs(jv) * 0.34, 1.0 + abs(jv) * 0.48, 1.0 - abs(jv) * 0.34);
-  }
-
-  // 부드러운 시선 추적 (눈동자 + 은은한 고개 회선 — 회오리·화이팅·스핀 중엔 고정 유지)
-  float ly = clamp(uLookYaw, -1.0, 1.0);
-  float lp = clamp(uLookPitch, -1.0, 1.0);
-  r.eyeShift += vec2(ly * 0.058, lp * 0.048);
-  if (uWorldAnim != 10 && uWorldAnim != 11 && uWorldAnim != 17 && uWorldAnim != 20 && uWorldAnim != 21 && uWorldAnim != 22 && uWorldAnim != 24 && uWorldAnim != 25 && uWorldAnim != 27) {
-    r.yawAdd += ly * 0.14;
-    r.pitchAdd -= lp * 0.09;
-  }
-
-  return r;
-}
-
 vec3 toLocal(vec3 p, AnimRig rig) {
   vec3 q = p - rig.offset;
   q.xz = rot2(-rig.yawAdd) * q.xz;
@@ -648,6 +193,7 @@ vec3 toLocal(vec3 p, AnimRig rig) {
   return q;
 }
 
+#if ACTOR_KIND == 2
 float sdMarioStar(vec3 q, AnimRig rig) {
   // 각진 능선 없이 말랑·몽글몽글한 마시멜로 쿠션 5각 별 (호버 · 슈퍼맨 비행 · 화이팅 포즈 · 질주 발구름 부드러운 블렌딩)
   vec3 sp = q - vec3(0.0, 0.01, 0.0);
@@ -774,6 +320,7 @@ float sdStarlightCape(vec3 q, float t, AnimRig rig) {
   vec3 cp = vec3(q.x, q.y - midY, q.z - curveZ);
   return sdRoundBox(cp, vec3(halfW, halfH, 0.015), 0.022) * 0.65;
 }
+#endif
 
 vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode) {
   if (hatCode == 0) {
@@ -850,25 +397,27 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
   return res;
 }
 
+#if ACTOR_KIND != 2
 float sdPlushOnly(vec3 p, AnimRig rig) {
-  // 슈퍼마리오 스타 주인공은 털뭉치(퍼 쉘) 완전 비활성 — 매끈한 광택 3D 재질 유지
-  if (uStarlight > 0.5) return 99.0;
   vec3 q = toLocal(p, rig);
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
-  float d = sdMongleBody(q, uShape) * sMin;
-  if (uQuaker > 0) {
-    vec3 pq = q - vec3(0.0, 0.08, 0.0);
-    vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
-    wl.xy = rot2(0.28 + rig.wingFlapL) * wl.xy;
-    float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-    vec3 wr = pq - vec3(0.44, -0.43, -0.03);
-    wr.xy = rot2(-0.28 - rig.wingFlapR) * wr.xy;
-    float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-    d = min(d, min(dwL, dwR));
-  }
-  return d;
+#if ACTOR_KIND == 1
+  float d = sdQuakerBody(q) * sMin;
+  vec3 pq = q - vec3(0.0, 0.08, 0.0);
+  vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
+  wl.xy = rot2(0.28 + rig.wingFlapL) * wl.xy;
+  float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
+  vec3 wr = pq - vec3(0.44, -0.43, -0.03);
+  wr.xy = rot2(-0.28 - rig.wingFlapR) * wr.xy;
+  float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
+  return min(d, min(dwL, dwR));
+#else
+  return sdMongleBody(q, uShape) * sMin;
+#endif
 }
+#endif
 
+#if ACTOR_KIND == 0
 float thoughtBubbleScale(float cyc, float inA, float inB, float outA, float outB, float bounceAmp) {
   if (cyc < inA || cyc > outB) return 0.0;
   float popIn = smoothstep(inA, inB, cyc);
@@ -974,6 +523,7 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
   }
   return res;
 }
+#endif
 
 vec2 mapRainLeafUmbrella(vec2 res, vec3 q, float topY, float hb, float sMin, float t) {
   if (uRainUmbrella <= 0.02 || uWorldAnim == 16 || uWorldAnim == 17 || uWorldAnim == 21) return res;
@@ -1003,129 +553,118 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
   float t = uTime + uPhase;
 
-  if (uStarlight > 0.5) {
-    // mId == 11: 몽글몽글 소프트 새틴 쿠션 마리오 스타
-    vec2 res = vec2(sdMarioStar(q, rig) * sMin, 11.0);
+#if ACTOR_KIND == 2
+  // mId == 11: 몽글몽글 소프트 새틴 쿠션 마리오 스타
+  vec2 res = vec2(sdMarioStar(q, rig) * sMin, 11.0);
 
-    // 등 뒤에서만 펄럭이는 3종 미니 망토 (uCape == 3이면 망토 없음)
-    if (uCape != 3) {
-      res = opU(res, vec2(sdStarlightCape(q, t, rig) * sMin, 9.0));
-    }
-
-    // 4종 모자 100% 호환 + 모자 없음 전용: 별 꼭짓점 주변을 은은히 맴도는 작은 별빛 반짝임 2기
-    float hb = rig.hatBounce;
-    if (uHat == 3) {
-      vec3 sp = q - vec3(0.0, 0.68 + hb * 0.5, 0.0);
-      vec3 m1 = vec3(cos(t * 2.2) * 0.29, sin(t * 3.1) * 0.052 + 0.03, sin(t * 2.2) * 0.29);
-      vec3 m2 = vec3(cos(t * 2.2 + 3.14159) * 0.25, -sin(t * 2.7) * 0.042 - 0.02, sin(t * 2.2 + 3.14159) * 0.25);
-      float motes = min(sdSphere(sp - m1, 0.033), sdSphere(sp - m2, 0.024));
-      res = opU(res, vec2(motes * sMin, 10.0));
-    } else {
-      float hatY = (uHat == 4) ? 0.41 : ((uHat == 1) ? 0.52 : 0.49);
-      res = mapAdmiralHats(res, q - vec3(0.0, hatY, 0.0), hb, sMin, uHat);
-    }
-    if (uRainUmbrella > 0.02) {
-      float umbTop = (uHat == 3 || uHat == 4) ? 0.58 : 0.72;
-      res = mapRainLeafUmbrella(res, q, umbTop, hb, sMin, t);
-    }
-    return res;
+  // 등 뒤에서만 펄럭이는 3종 미니 망토 (uCape == 3이면 망토 없음)
+  if (uCape != 3) {
+    res = opU(res, vec2(sdStarlightCape(q, t, rig) * sMin, 9.0));
   }
 
-  vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
-
-  if (uQuaker > 0) {
-    vec3 pq = q - vec3(0.0, 0.08, 0.0);
-    vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
-    wl.xy = rot2(0.28 + rig.wingFlapL) * wl.xy;
-    float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-    vec3 wr = pq - vec3(0.44, -0.43, -0.03);
-    wr.xy = rot2(-0.28 - rig.wingFlapR) * wr.xy;
-    float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-    res = opU(res, vec2(min(dwL, dwR), 7.0));
-
-    vec3 el = pq - vec3(-0.38, -0.39, 0.06); el.xy = rot2(0.32) * el.xy;
-    vec3 er = pq - vec3( 0.38, -0.39, 0.06); er.xy = rot2(-0.32) * er.xy;
-    res = opU(res, vec2(min(sdRoundBox(el, vec3(0.105,0.036,0.072), 0.024), sdRoundBox(er, vec3(0.105,0.036,0.072), 0.024)) * sMin, 4.0));
-
-    vec3 bp = pq - vec3(0.0, -0.16, 0.47);
-    res = opU(res, vec2(sdRoundCone(bp, vec3(0.0, 0.048, -0.02), vec3(0.0, -0.082, 0.105), 0.090, 0.030) * sMin, 6.0));
-
-    res = mapAdmiralHats(res, pq - vec3(0.0, 0.41, 0.0), rig.hatBounce, sMin, uHat);
-    if (uRainUmbrella > 0.02) {
-      float umbTop = (uHat == 3 || uHat == 4) ? 0.56 : 0.70;
-      res = mapRainLeafUmbrella(res, q, umbTop, rig.hatBounce, sMin, t);
-    }
+  // 4종 모자 100% 호환 + 모자 없음 전용: 별 꼭짓점 주변을 은은히 맴도는 작은 별빛 반짝임 2기
+  float hb = rig.hatBounce;
+  if (uHat == 3) {
+    vec3 sp = q - vec3(0.0, 0.68 + hb * 0.5, 0.0);
+    vec3 m1 = vec3(cos(t * 2.2) * 0.29, sin(t * 3.1) * 0.052 + 0.03, sin(t * 2.2) * 0.29);
+    vec3 m2 = vec3(cos(t * 2.2 + 3.14159) * 0.25, -sin(t * 2.7) * 0.042 - 0.02, sin(t * 2.2 + 3.14159) * 0.25);
+    float motes = min(sdSphere(sp - m1, 0.033), sdSphere(sp - m2, 0.024));
+    res = opU(res, vec2(motes * sMin, 10.0));
   } else {
-    if (uGiftHat >= 0 && uGiftHat != 3) {
-      // 사령관 선물 모자 착용 (제독모·황금 왕관·탐험가 모자·들꽃 화관)
-      float topY = shapeCrownY(uShape);
-      float giftY = (uGiftHat == 1) ? (topY + 0.01) : (topY - 0.03);
-      res = mapAdmiralHats(res, q - vec3(0.0, giftY, 0.0), rig.hatBounce, sMin, uGiftHat);
-    } else if (uRole == 0) {
-      vec3 sp = q - vec3(-0.56, 0.54 + rig.hatBounce * 0.6, 0.22);
-      sp.yz = rot2(0.08) * sp.yz; sp.xz = rot2(-0.18) * sp.xz;
-      res = opU(res, vec2(sdEllipsoid(sp, vec3(0.185, 0.185, 0.068)) * sMin, 4.0));
-    } else if (uRole == 1) {
-      float topY = shapeCrownY(uShape);
-      vec3 tip = vec3(sin(t * 3.0) * 0.04, topY + 0.27 + rig.hatBounce * 0.5, 0.0);
-      res = opU(res, vec2(sdCapsule(q, vec3(0.0, topY - 0.06, 0.0), tip, 0.032) * sMin, 5.0));
-      res = opU(res, vec2(sdSphere(q - tip, 0.115) * sMin, 6.0));
-    }
-
-    if (
-      uAnimBlend >= 0.999
-      || (uPrevWorldAnim == uWorldAnim && uPrevState == uState && uPrevActivity == uActivity)
-    ) {
-      res = mapWorldActivityProps(res, q, sMin, t, uWorldAnim, uState, uActivity, 1.0);
-    } else {
-      float tb = smoothstep(0.0, 1.0, clamp(uAnimBlend, 0.0, 1.0));
-      float scaleOut = 1.0 - smoothstep(0.0, 0.65, tb);
-      float scaleIn = smoothstep(0.25, 1.0, tb);
-      res = mapWorldActivityProps(res, q, sMin, t, uPrevWorldAnim, uPrevState, uPrevActivity, scaleOut);
-      res = mapWorldActivityProps(res, q, sMin, t, uWorldAnim, uState, uActivity, scaleIn);
-    }
-
-    if (uRainUmbrella > 0.02) {
-      float topY = shapeCrownY(uShape);
-      float umbTop = (uGiftHat >= 0 && uGiftHat != 3)
-        ? (topY + 0.22)
-        : ((uRole == 1) ? (topY + 0.24) : (topY + 0.06));
-      res = mapRainLeafUmbrella(res, q, umbTop, rig.hatBounce, sMin, t);
-    }
+    float hatY = (uHat == 4) ? 0.41 : ((uHat == 1) ? 0.52 : 0.49);
+    res = mapAdmiralHats(res, q - vec3(0.0, hatY, 0.0), hb, sMin, uHat);
+  }
+  if (uRainUmbrella > 0.02) {
+    float umbTop = (uHat == 3 || uHat == 4) ? 0.58 : 0.72;
+    res = mapRainLeafUmbrella(res, q, umbTop, hb, sMin, t);
   }
   return res;
-}
+#elif ACTOR_KIND == 1
+  vec2 res = vec2(sdQuakerBody(q) * sMin, 0.0);
+  vec3 pq = q - vec3(0.0, 0.08, 0.0);
+  vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
+  wl.xy = rot2(0.28 + rig.wingFlapL) * wl.xy;
+  float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
+  vec3 wr = pq - vec3(0.44, -0.43, -0.03);
+  wr.xy = rot2(-0.28 - rig.wingFlapR) * wr.xy;
+  float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
+  res = opU(res, vec2(min(dwL, dwR), 7.0));
 
-vec3 calcNormal(vec3 p, AnimRig rig) {
-  vec2 e = vec2(0.003, -0.003);
-  return normalize(
-    e.xyy * mapScene(p + e.xyy, rig).x +
-    e.yyx * mapScene(p + e.yyx, rig).x +
-    e.yxy * mapScene(p + e.yxy, rig).x +
-    e.xxx * mapScene(p + e.xxx, rig).x
-  );
+  vec3 el = pq - vec3(-0.38, -0.39, 0.06); el.xy = rot2(0.32) * el.xy;
+  vec3 er = pq - vec3( 0.38, -0.39, 0.06); er.xy = rot2(-0.32) * er.xy;
+  res = opU(res, vec2(min(sdRoundBox(el, vec3(0.105,0.036,0.072), 0.024), sdRoundBox(er, vec3(0.105,0.036,0.072), 0.024)) * sMin, 4.0));
+
+  vec3 bp = pq - vec3(0.0, -0.16, 0.47);
+  res = opU(res, vec2(sdRoundCone(bp, vec3(0.0, 0.048, -0.02), vec3(0.0, -0.082, 0.105), 0.090, 0.030) * sMin, 6.0));
+
+  res = mapAdmiralHats(res, pq - vec3(0.0, 0.41, 0.0), rig.hatBounce, sMin, uHat);
+  if (uRainUmbrella > 0.02) {
+    float umbTop = (uHat == 3 || uHat == 4) ? 0.56 : 0.70;
+    res = mapRainLeafUmbrella(res, q, umbTop, rig.hatBounce, sMin, t);
+  }
+  return res;
+#else
+  vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
+  if (uGiftHat >= 0 && uGiftHat != 3) {
+    // 사령관 선물 모자 착용 (제독모·황금 왕관·탐험가 모자·들꽃 화관)
+    float topY = shapeCrownY(uShape);
+    float giftY = (uGiftHat == 1) ? (topY + 0.01) : (topY - 0.03);
+    res = mapAdmiralHats(res, q - vec3(0.0, giftY, 0.0), rig.hatBounce, sMin, uGiftHat);
+  } else if (uRole == 0) {
+    vec3 sp = q - vec3(-0.56, 0.54 + rig.hatBounce * 0.6, 0.22);
+    sp.yz = rot2(0.08) * sp.yz; sp.xz = rot2(-0.18) * sp.xz;
+    res = opU(res, vec2(sdEllipsoid(sp, vec3(0.185, 0.185, 0.068)) * sMin, 4.0));
+  } else if (uRole == 1) {
+    float topY = shapeCrownY(uShape);
+    vec3 tip = vec3(sin(t * 3.0) * 0.04, topY + 0.27 + rig.hatBounce * 0.5, 0.0);
+    res = opU(res, vec2(sdCapsule(q, vec3(0.0, topY - 0.06, 0.0), tip, 0.032) * sMin, 5.0));
+    res = opU(res, vec2(sdSphere(q - tip, 0.115) * sMin, 6.0));
+  }
+
+  for (int k = min(uLoopZero, 0); k < 2; k++) {
+    if (k >= uPropPasses) break;
+    int wa = (k == 0) ? uWorldAnim : uPrevWorldAnim;
+    int st = (k == 0) ? uState : uPrevState;
+    int ac = (k == 0) ? uActivity : uPrevActivity;
+    float sc = (k == 0) ? uPropScaleIn : uPropScaleOut;
+    res = mapWorldActivityProps(res, q, sMin, t, wa, st, ac, sc);
+  }
+
+  if (uRainUmbrella > 0.02) {
+    float topY = shapeCrownY(uShape);
+    float umbTop = (uGiftHat >= 0 && uGiftHat != 3)
+      ? (topY + 0.22)
+      : ((uRole == 1) ? (topY + 0.24) : (topY + 0.06));
+    res = mapRainLeafUmbrella(res, q, umbTop, rig.hatBounce, sMin, t);
+  }
+  return res;
+#endif
 }
 
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0005)), vec3(2.2)); }
 
+#if ACTOR_KIND != 2
 vec3 plushColorAt(vec3 q, bool isWing) {
   vec3 col = uBaseCol;
-  if (uQuaker > 0) {
-    if (uQuaker == 1) col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.34), 0.28) : uBaseCol;
-    else if (uQuaker == 2) col = isWing ? vec3(0.92, 0.89, 0.88) : vec3(0.95, 0.93, 0.92);
-    else col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.72), 0.26) : uBaseCol;
+#if ACTOR_KIND == 1
+  if (uQuaker == 1) col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.34), 0.28) : uBaseCol;
+  else if (uQuaker == 2) col = isWing ? vec3(0.92, 0.89, 0.88) : vec3(0.95, 0.93, 0.92);
+  else col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.72), 0.26) : uBaseCol;
 
-    vec3 pq = q - vec3(0.0, 0.08, 0.0);
-    float bibFace = 1.0 - smoothstep(0.26, 0.40, length((pq.xy - vec2(0.0, -0.23)) / vec2(0.90, 0.60)));
-    float bibChest = 1.0 - smoothstep(0.25, 0.37, length((pq.xy - vec2(0.0, -0.55)) / vec2(0.84, 0.78)));
-    float bibMask = max(bibFace, bibChest) * smoothstep(0.05, 0.26, pq.z);
-    vec3 bibCol = (uQuaker == 2) ? vec3(0.99, 0.98, 0.97) : mix(col, vec3(0.96, 0.96, 0.94), 0.78);
-    if (!isWing) col = mix(col, bibCol, bibMask);
-  } else if (isWing) {
+  vec3 pq = q - vec3(0.0, 0.08, 0.0);
+  float bibFace = 1.0 - smoothstep(0.26, 0.40, length((pq.xy - vec2(0.0, -0.23)) / vec2(0.90, 0.60)));
+  float bibChest = 1.0 - smoothstep(0.25, 0.37, length((pq.xy - vec2(0.0, -0.55)) / vec2(0.84, 0.78)));
+  float bibMask = max(bibFace, bibChest) * smoothstep(0.05, 0.26, pq.z);
+  vec3 bibCol = (uQuaker == 2) ? vec3(0.99, 0.98, 0.97) : mix(col, vec3(0.96, 0.96, 0.94), 0.78);
+  if (!isWing) col = mix(col, bibCol, bibMask);
+#else
+  if (isWing) {
     col = mix(col, vec3(0.14, 0.14, 0.20), 0.16);
   }
+#endif
   return col;
 }
+#endif
 
 vec3 worldToLocalPos(vec3 wp) {
   vec3 d = (wp - uCharCenter) / uCharScale;
@@ -1158,7 +697,7 @@ void main() {
   float camDist = length(ro) * uCharScale;
   int maxSteps = (camDist > 26.0) ? 28 : 52;
   float minStep = (camDist > 26.0) ? 0.014 : 0.008;
-  AnimRig rig = computeAnim();
+  AnimRig rig = unpackAnimRig();
   float tAnim = uTime + uPhase;
 
   float t = tStart;
@@ -1166,22 +705,63 @@ void main() {
   float tHit = tEnd;
   float minPlushD = 9.9;
   float minPlushT = tStart;
+  vec3 hitP = vec3(0.0);
+  vec3 N = vec3(0.0, 0.0, 1.0);
 
-  for (int i = 0; i < 52; i++) {
-    if (i >= maxSteps) break;
-    vec3 p = ro + rd * t;
-    vec2 h = mapScene(p, rig);
-    if ((h.y == 0.0 || h.y == 7.0) && h.x < minPlushD) {
-      minPlushD = h.x;
-      minPlushT = t;
-    }
-    if (h.x < 0.0028) {
-      hitMat = h.y;
-      tHit = t;
+  // 단일 mapScene 호출 루프: phase 0=레이마칭(최대 52), 1=사면체 노멀(4)
+  int phase = 0;
+  int stepIdx = 0;
+  int maxIter = maxSteps + 4 + min(uLoopZero, 0);
+  for (int iter = 0; iter < 56; iter++) {
+    if (iter >= maxIter) break;
+    vec3 evalP = vec3(0.0);
+    vec3 tetE = vec3(0.0);
+    if (phase == 0) {
+      evalP = ro + rd * t;
+    } else if (phase == 1) {
+      tetE = 0.003 * (2.0 * vec3(float(((stepIdx + 3) >> 1) & 1), float((stepIdx >> 1) & 1), float(stepIdx & 1)) - 1.0);
+      evalP = hitP + tetE;
+    } else {
       break;
     }
-    t += max(h.x * 0.88, minStep);
-    if (t > tEnd) break;
+
+    vec2 h = mapScene(evalP, rig);
+
+    if (phase == 0) {
+#if ACTOR_KIND != 2
+      if ((h.y == 0.0 || h.y == 7.0) && h.x < minPlushD) {
+        minPlushD = h.x;
+        minPlushT = t;
+      }
+#endif
+      bool doneRay = false;
+      if (h.x < 0.0028) {
+        hitMat = h.y;
+        tHit = t;
+        hitP = evalP;
+        doneRay = true;
+      } else {
+        t += max(h.x * 0.88, minStep);
+        stepIdx++;
+        if (t > tEnd || stepIdx >= maxSteps) doneRay = true;
+      }
+      if (doneRay) {
+        stepIdx = 0;
+        if (hitMat >= 0.0) {
+          N = vec3(0.0);
+          phase = 1;
+        } else {
+          phase = 2;
+        }
+      }
+    } else if (phase == 1) {
+      N += tetE * h.x;
+      stepIdx++;
+      if (stepIdx >= 4) {
+        N = normalize(N);
+        phase = 2;
+      }
+    }
   }
 
   vec3 L1 = worldToLocalDir(uWorldLightDir);
@@ -1192,11 +772,11 @@ void main() {
   float grazeMask = 1.0;
 
   if (hitMat >= 0.0) {
-    vec3 p = ro + rd * tHit;
+    vec3 p = hitP;
     vec3 q = toLocal(p, rig);
-    vec3 N = calcNormal(p, rig);
     int mId = int(hitMat + 0.5);
 
+#if ACTOR_KIND == 2
     if (mId == 11) {
       // 슈퍼마리오 스타 (Power Star) 전용 매끈·광택·반짝이는 3D 플라스틱/세라믹 재질 (털 노이즈 0!)
       grazeMask = 0.0;
@@ -1296,7 +876,9 @@ void main() {
         eyeGloss = mix(eyeGloss, vec3(1.12, 1.11, 1.08), eyeGlint);
         coreCol = mix(coreCol, eyeGloss, eyeMask);
       }
-    } else if (mId == 0 || mId == 7) {
+    } else
+#else
+    if (mId == 0 || mId == 7) {
       bool isWing = (mId == 7);
       vec3 pCol = plushColorAt(q, isWing);
       grazeMask = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5) * 0.78;
@@ -1313,106 +895,106 @@ void main() {
         float frontFade = smoothstep(0.14, 0.34, nLoc.z);
         int expr = rig.exprMode;
         float blushAmt = clamp(max(max(uBlush, rig.blushAdd), (expr == 1) ? 0.78 : 0.0), 0.0, 1.0);
-        if (uQuaker > 0) {
-          vec3 pq = q - vec3(0.0, 0.08, 0.0);
-          vec2 ep = pq.xy - vec2(0.0, -0.015) - rig.eyeShift * 0.55;
-          vec2 eL = vec2(ep.x + 0.185, ep.y);
-          vec2 eR = vec2(ep.x - 0.185, ep.y);
-          if (expr == 1) {
-            // happy (^ ^ 반달 웃는 눈)
-            float dArc = min(sdHappyEyeArc(eL), sdHappyEyeArc(eR));
-            eyeMask = (1.0 - smoothstep(-0.008, 0.009, dArc)) * frontFade;
-          } else if (expr == 2) {
-            // sleepy (- - 평온히 감은 눈)
-            float dSlp = min(sdSleepyEyeLine(eL), sdSleepyEyeLine(eR));
-            eyeMask = (1.0 - smoothstep(-0.008, 0.009, dSlp)) * frontFade;
-          } else if (expr == 3) {
-            // surprised (◉ ◉ 크게 뜬 반짝 눈)
-            float dRing = min(length(eL), length(eR)) - 0.128;
-            float dPupil = min(length(eL), length(eR)) - 0.104;
-            pCol = mix(pCol, vec3(0.98, 0.98, 0.96), (1.0 - smoothstep(-0.008, 0.008, dRing)) * frontFade);
-            eyeMask = (1.0 - smoothstep(-0.008, 0.008, dPupil)) * frontFade;
-            vec2 nearE = (length(eL) < length(eR)) ? eL : eR;
-            float g1 = 1.0 - smoothstep(0.026, 0.040, length(nearE - vec2(-0.032, 0.034)));
-            float g2 = 1.0 - smoothstep(0.012, 0.022, length(nearE - vec2(0.034, -0.028)));
-            eyeGlint = clamp(g1 + g2 * 0.85, 0.0, 1.0) * eyeMask;
-          } else if (expr == 4) {
-            // focused (작업 집중 눈 — 살짝 내린 윗눈꺼풀)
-            float dRing = min(length(eL), length(eR)) - 0.108;
-            float dPupil = min(length(eL), length(eR)) - 0.088;
-            float browCutL = eL.y - (0.026 - eL.x * 0.24);
-            float browCutR = eR.y - (0.026 + eR.x * 0.24);
-            float browCut = (length(eL) < length(eR)) ? browCutL : browCutR;
-            dRing = max(dRing, browCut);
-            dPupil = max(dPupil, browCut);
-            pCol = mix(pCol, vec3(0.97, 0.97, 0.95), (1.0 - smoothstep(-0.008, 0.008, dRing)) * frontFade);
-            eyeMask = (1.0 - smoothstep(-0.008, 0.008, dPupil)) * frontFade;
-            vec2 nearE = (length(eL) < length(eR)) ? eL : eR;
-            eyeGlint = (1.0 - smoothstep(0.018, 0.030, length(nearE - vec2(-0.024, 0.006)))) * eyeMask;
-          } else {
-            // normal (기본 둥근 눈 + 자연 깜빡임)
-            vec2 eLb = vec2(eL.x, eL.y / max(rig.eyeBlink, 0.10));
-            vec2 eRb = vec2(eR.x, eR.y / max(rig.eyeBlink, 0.10));
-            float dRing = min(length(eLb), length(eRb)) - 0.112;
-            float dPupil = min(length(eLb), length(eRb)) - 0.090;
-            pCol = mix(pCol, vec3(0.97, 0.97, 0.95), (1.0 - smoothstep(-0.008, 0.008, dRing)) * frontFade);
-            eyeMask = (1.0 - smoothstep(-0.008, 0.008, dPupil)) * frontFade;
-            vec2 nearE = (length(eLb) < length(eRb)) ? eLb : eRb;
-            eyeGlint = (1.0 - smoothstep(0.022, 0.034, length(nearE - vec2(-0.028, 0.028)))) * eyeMask;
-          }
-          float baseBlush = (uQuaker != 2) ? 0.44 : 0.0;
-          float finalBlush = max(baseBlush, blushAmt * 0.68);
-          if (finalBlush > 0.02) {
-            float bM = min(
-              length((pq.xy - vec2(-0.29, -0.18)) / vec2(0.105, 0.064)),
-              length((pq.xy - vec2( 0.29, -0.18)) / vec2(0.105, 0.064))
-            );
-            pCol = mix(pCol, vec3(0.97, 0.52, 0.62), (1.0 - smoothstep(0.25, 1.0, bM)) * finalBlush * frontFade);
-          }
+#if ACTOR_KIND == 1
+        vec3 pq = q - vec3(0.0, 0.08, 0.0);
+        vec2 ep = pq.xy - vec2(0.0, -0.015) - rig.eyeShift * 0.55;
+        vec2 eL = vec2(ep.x + 0.185, ep.y);
+        vec2 eR = vec2(ep.x - 0.185, ep.y);
+        if (expr == 1) {
+          // happy (^ ^ 반달 웃는 눈)
+          float dArc = min(sdHappyEyeArc(eL), sdHappyEyeArc(eR));
+          eyeMask = (1.0 - smoothstep(-0.008, 0.009, dArc)) * frontFade;
+        } else if (expr == 2) {
+          // sleepy (- - 평온히 감은 눈)
+          float dSlp = min(sdSleepyEyeLine(eL), sdSleepyEyeLine(eR));
+          eyeMask = (1.0 - smoothstep(-0.008, 0.009, dSlp)) * frontFade;
+        } else if (expr == 3) {
+          // surprised (◉ ◉ 크게 뜬 반짝 눈)
+          float dRing = min(length(eL), length(eR)) - 0.128;
+          float dPupil = min(length(eL), length(eR)) - 0.104;
+          pCol = mix(pCol, vec3(0.98, 0.98, 0.96), (1.0 - smoothstep(-0.008, 0.008, dRing)) * frontFade);
+          eyeMask = (1.0 - smoothstep(-0.008, 0.008, dPupil)) * frontFade;
+          vec2 nearE = (length(eL) < length(eR)) ? eL : eR;
+          float g1 = 1.0 - smoothstep(0.026, 0.040, length(nearE - vec2(-0.032, 0.034)));
+          float g2 = 1.0 - smoothstep(0.012, 0.022, length(nearE - vec2(0.034, -0.028)));
+          eyeGlint = clamp(g1 + g2 * 0.85, 0.0, 1.0) * eyeMask;
+        } else if (expr == 4) {
+          // focused (작업 집중 눈 — 살짝 내린 윗눈꺼풀)
+          float dRing = min(length(eL), length(eR)) - 0.108;
+          float dPupil = min(length(eL), length(eR)) - 0.088;
+          float browCutL = eL.y - (0.026 - eL.x * 0.24);
+          float browCutR = eR.y - (0.026 + eR.x * 0.24);
+          float browCut = (length(eL) < length(eR)) ? browCutL : browCutR;
+          dRing = max(dRing, browCut);
+          dPupil = max(dPupil, browCut);
+          pCol = mix(pCol, vec3(0.97, 0.97, 0.95), (1.0 - smoothstep(-0.008, 0.008, dRing)) * frontFade);
+          eyeMask = (1.0 - smoothstep(-0.008, 0.008, dPupil)) * frontFade;
+          vec2 nearE = (length(eL) < length(eR)) ? eL : eR;
+          eyeGlint = (1.0 - smoothstep(0.018, 0.030, length(nearE - vec2(-0.024, 0.006)))) * eyeMask;
         } else {
-          float eyeY = (uShape == 4) ? -0.10 : (uShape == 9 ? -0.04 : 0.01);
-          vec2 ep = q.xy - vec2(0.0, eyeY) - rig.eyeShift;
-          vec2 eL = ep - vec2(-0.182, 0.0);
-          vec2 eR = ep - vec2( 0.182, 0.0);
-          if (expr == 1) {
-            // happy (^ ^ 반달 웃는 눈)
-            float dArc = min(sdHappyEyeArc(eL), sdHappyEyeArc(eR));
-            eyeMask = (1.0 - smoothstep(-0.008, 0.009, dArc)) * frontFade;
-          } else if (expr == 2) {
-            // sleepy (- - 감은 눈)
-            float dSlp = min(sdSleepyEyeLine(eL), sdSleepyEyeLine(eR));
-            eyeMask = (1.0 - smoothstep(-0.008, 0.009, dSlp)) * frontFade;
-          } else if (expr == 3) {
-            // surprised (◉ ◉ 크게 뜬 반짝 눈)
-            float dEye = min(length(eL), length(eR)) - 0.106;
-            eyeMask = (1.0 - smoothstep(-0.008, 0.009, dEye)) * frontFade;
-            vec2 nearE = (length(eL) < length(eR)) ? eL : eR;
-            float g1 = 1.0 - smoothstep(0.024, 0.038, length(nearE - vec2(-0.030, 0.032)));
-            float g2 = 1.0 - smoothstep(0.012, 0.020, length(nearE - vec2(0.032, -0.026)));
-            eyeGlint = clamp(g1 + g2 * 0.80, 0.0, 1.0) * eyeMask;
-          } else if (expr == 4) {
-            // focused (집중 눈)
-            float dEyeL = max(sdRoundedBox2(eL, vec2(0.080, 0.084), 0.068), eL.y - (0.036 - eL.x * 0.22));
-            float dEyeR = max(sdRoundedBox2(eR, vec2(0.080, 0.084), 0.068), eR.y - (0.036 + eR.x * 0.22));
-            float dEye = min(dEyeL, dEyeR);
-            eyeMask = (1.0 - smoothstep(-0.008, 0.009, dEye)) * frontFade;
-          } else {
-            // normal (기본 알약형 눈 + 자연 깜빡임)
-            float hE = max(0.018, 0.122 * rig.eyeBlink);
-            float dEye = min(sdRoundedBox2(eL, vec2(0.078, hE), 0.074),
-                             sdRoundedBox2(eR, vec2(0.078, hE), 0.074));
-            eyeMask = (1.0 - smoothstep(-0.008, 0.009, dEye)) * frontFade;
-            vec2 nearE = (length(eL) < length(eR)) ? eL : eR;
-            eyeGlint = (1.0 - smoothstep(0.016, 0.028, length(nearE - vec2(-0.024, 0.040 * rig.eyeBlink)))) * eyeMask * 0.72;
-          }
-          if (blushAmt > 0.02) {
-            float bM = min(
-              length((q.xy - vec2(-0.285, eyeY - 0.135)) / vec2(0.112, 0.066)),
-              length((q.xy - vec2( 0.285, eyeY - 0.135)) / vec2(0.112, 0.066))
-            );
-            pCol = mix(pCol, vec3(0.98, 0.50, 0.62), (1.0 - smoothstep(0.22, 1.0, bM)) * blushAmt * 0.58 * frontFade);
-          }
+          // normal (기본 둥근 눈 + 자연 깜빡임)
+          vec2 eLb = vec2(eL.x, eL.y / max(rig.eyeBlink, 0.10));
+          vec2 eRb = vec2(eR.x, eR.y / max(rig.eyeBlink, 0.10));
+          float dRing = min(length(eLb), length(eRb)) - 0.112;
+          float dPupil = min(length(eLb), length(eRb)) - 0.090;
+          pCol = mix(pCol, vec3(0.97, 0.97, 0.95), (1.0 - smoothstep(-0.008, 0.008, dRing)) * frontFade);
+          eyeMask = (1.0 - smoothstep(-0.008, 0.008, dPupil)) * frontFade;
+          vec2 nearE = (length(eLb) < length(eRb)) ? eLb : eRb;
+          eyeGlint = (1.0 - smoothstep(0.022, 0.034, length(nearE - vec2(-0.028, 0.028)))) * eyeMask;
         }
+        float baseBlush = (uQuaker != 2) ? 0.44 : 0.0;
+        float finalBlush = max(baseBlush, blushAmt * 0.68);
+        if (finalBlush > 0.02) {
+          float bM = min(
+            length((pq.xy - vec2(-0.29, -0.18)) / vec2(0.105, 0.064)),
+            length((pq.xy - vec2( 0.29, -0.18)) / vec2(0.105, 0.064))
+          );
+          pCol = mix(pCol, vec3(0.97, 0.52, 0.62), (1.0 - smoothstep(0.25, 1.0, bM)) * finalBlush * frontFade);
+        }
+#else
+        float eyeY = (uShape == 4) ? -0.10 : (uShape == 9 ? -0.04 : 0.01);
+        vec2 ep = q.xy - vec2(0.0, eyeY) - rig.eyeShift;
+        vec2 eL = ep - vec2(-0.182, 0.0);
+        vec2 eR = ep - vec2( 0.182, 0.0);
+        if (expr == 1) {
+          // happy (^ ^ 반달 웃는 눈)
+          float dArc = min(sdHappyEyeArc(eL), sdHappyEyeArc(eR));
+          eyeMask = (1.0 - smoothstep(-0.008, 0.009, dArc)) * frontFade;
+        } else if (expr == 2) {
+          // sleepy (- - 감은 눈)
+          float dSlp = min(sdSleepyEyeLine(eL), sdSleepyEyeLine(eR));
+          eyeMask = (1.0 - smoothstep(-0.008, 0.009, dSlp)) * frontFade;
+        } else if (expr == 3) {
+          // surprised (◉ ◉ 크게 뜬 반짝 눈)
+          float dEye = min(length(eL), length(eR)) - 0.106;
+          eyeMask = (1.0 - smoothstep(-0.008, 0.009, dEye)) * frontFade;
+          vec2 nearE = (length(eL) < length(eR)) ? eL : eR;
+          float g1 = 1.0 - smoothstep(0.024, 0.038, length(nearE - vec2(-0.030, 0.032)));
+          float g2 = 1.0 - smoothstep(0.012, 0.020, length(nearE - vec2(0.032, -0.026)));
+          eyeGlint = clamp(g1 + g2 * 0.80, 0.0, 1.0) * eyeMask;
+        } else if (expr == 4) {
+          // focused (집중 눈)
+          float dEyeL = max(sdRoundedBox2(eL, vec2(0.080, 0.084), 0.068), eL.y - (0.036 - eL.x * 0.22));
+          float dEyeR = max(sdRoundedBox2(eR, vec2(0.080, 0.084), 0.068), eR.y - (0.036 + eR.x * 0.22));
+          float dEye = min(dEyeL, dEyeR);
+          eyeMask = (1.0 - smoothstep(-0.008, 0.009, dEye)) * frontFade;
+        } else {
+          // normal (기본 알약형 눈 + 자연 깜빡임)
+          float hE = max(0.018, 0.122 * rig.eyeBlink);
+          float dEye = min(sdRoundedBox2(eL, vec2(0.078, hE), 0.074),
+                           sdRoundedBox2(eR, vec2(0.078, hE), 0.074));
+          eyeMask = (1.0 - smoothstep(-0.008, 0.009, dEye)) * frontFade;
+          vec2 nearE = (length(eL) < length(eR)) ? eL : eR;
+          eyeGlint = (1.0 - smoothstep(0.016, 0.028, length(nearE - vec2(-0.024, 0.040 * rig.eyeBlink)))) * eyeMask * 0.72;
+        }
+        if (blushAmt > 0.02) {
+          float bM = min(
+            length((q.xy - vec2(-0.285, eyeY - 0.135)) / vec2(0.112, 0.066)),
+            length((q.xy - vec2( 0.285, eyeY - 0.135)) / vec2(0.112, 0.066))
+          );
+          pCol = mix(pCol, vec3(0.98, 0.50, 0.62), (1.0 - smoothstep(0.22, 1.0, bM)) * blushAmt * 0.58 * frontFade);
+        }
+#endif
       }
       grazeMask *= (1.0 - eyeMask);
 
@@ -1436,11 +1018,13 @@ void main() {
       if (isWing) coreCol *= 0.88;
 
       if (eyeMask > 0.001) {
-        vec3 eyeCol = (uQuaker == 2) ? toLinear(vec3(0.76, 0.30, 0.34)) : vec3(0.012, 0.010, 0.025);
+        vec3 eyeCol = (ACTOR_KIND == 1 && uQuaker == 2) ? toLinear(vec3(0.76, 0.30, 0.34)) : vec3(0.012, 0.010, 0.025);
         eyeCol = mix(eyeCol, vec3(1.05), eyeGlint);
         coreCol = mix(coreCol, eyeCol, eyeMask);
       }
-    } else {
+    } else
+#endif
+    {
       grazeMask = 0.0;
       float wrap = clamp((dot(N, L1) + 0.35) / 1.35, 0.0, 1.0);
       vec3 H1 = normalize(L1 + V);
@@ -1452,23 +1036,30 @@ void main() {
       }
       else if (mId == 4) {
         vec3 gold = mix(toLinear(vec3(0.38, 0.24, 0.06)), toLinear(vec3(0.94, 0.72, 0.25)), 0.25 + 0.78 * wrap) + vec3(0.95, 0.84, 0.50) * spec * 0.55;
-        if (uQuaker == 0 && uStarlight < 0.5 && uRole == 0 && (uGiftHat < 0 || uGiftHat >= 3)) {
+#if ACTOR_KIND == 0
+        if (uRole == 0 && (uGiftHat < 0 || uGiftHat >= 3)) {
           vec3 sp = q - vec3(-0.56, 0.54 + rig.hatBounce * 0.6, 0.22); sp.yz = rot2(0.08)*sp.yz; sp.xz = rot2(-0.18)*sp.xz;
           if (sp.z > 0.02) {
             float sm = 1.0 - smoothstep(-0.008, 0.008, sdStar5_2D(vec2(sp.x, -sp.y), 0.132, 0.45));
             gold = mix(gold, vec3(0.015, 0.012, 0.022), sm * 0.95);
           }
         }
+#endif
         coreCol = gold;
       }
       else if (mId == 5) coreCol = toLinear(vec3(0.16, 0.20, 0.32)) * (0.35 + 0.82 * wrap);
       else if (mId == 6) {
-        float antennaBoost = (uQuaker == 0 && uRole == 1 && (uGiftHat < 0 || uGiftHat >= 3)) ? 1.25 : 1.0;
-        coreCol = toLinear((uQuaker > 0) ? vec3(0.97, 0.67, 0.30) : vec3(1.0, 0.88, 0.34)) * (0.45 + 0.70 * wrap) * antennaBoost;
+#if ACTOR_KIND == 0
+        float antennaBoost = (uRole == 1 && (uGiftHat < 0 || uGiftHat >= 3)) ? 1.25 : 1.0;
+#else
+        float antennaBoost = 1.0;
+#endif
+        coreCol = toLinear((ACTOR_KIND == 1) ? vec3(0.97, 0.67, 0.30) : vec3(1.0, 0.88, 0.34)) * (0.45 + 0.70 * wrap) * antennaBoost;
       }
       else if (mId == 8) {
         coreCol = toLinear(vec3(0.54, 0.33, 0.17)) * (0.36 + 0.80 * wrap) + vec3(0.35, 0.22, 0.10) * spec * 0.18;
       }
+#if ACTOR_KIND == 2
       else if (mId == 9) {
         // 4종 벨벳/오로라 미니 망토 (0=별빛 딥네이비 · 1=영웅 진홍 · 2=숲 에메랄드 · 4=오로라 별빛) + 황금 트림 + 등 중앙 황금 문양
         float capeRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
@@ -1531,6 +1122,7 @@ void main() {
           emissiveCol += vec3(1.0, 0.90, 0.48) * 0.52 * ngMote * pulse;
         }
       }
+#endif
       else if (mId == 12) {
         // 우천 시 초록 연잎 우산 캐노피: 잎맥 하이라이트 + 빗물 광택 + 반투명 라임 림
         float leafRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2);
@@ -1561,28 +1153,35 @@ void main() {
     coreAlpha = 1.0;
   }
 
-  float furLod = 1.0 - smoothstep(16.0, 22.0, camDist);
-  float furLen = (uStarlight > 0.5) ? 0.0 : 0.082 * uFuzz * furLod;
   vec3 furAccum = vec3(0.0);
   float furAlpha = 0.0;
+#if ACTOR_KIND != 2
+  float furLod = 1.0 - smoothstep(16.0, 22.0, camDist);
+  float furLen = 0.082 * uFuzz * furLod;
   if (furLen > 0.004 && minPlushD < furLen && grazeMask > 0.02) {
     float jitter = hash12(gl_FragCoord.xy);
     float span = (hitMat >= 0.0) ? min(0.088, furLen * 1.22) : 0.22;
     float t0 = (hitMat >= 0.0) ? max(tStart, tHit - span) : max(tStart, minPlushT - span * 0.5);
     float t1 = (hitMat >= 0.0) ? tHit : min(tEnd, minPlushT + span * 0.5);
     float dtS = (t1 - t0) / 6.0;
+    int furMax = 6 + min(uLoopZero, 0);
     for (int s = 0; s < 6; s++) {
+      if (s >= furMax) break;
       float ts = t0 + (float(s) + jitter) * dtS;
       vec3 ps = ro + rd * ts;
       float dp = sdPlushOnly(ps, rig);
       if (dp > 0.0 && dp < furLen) {
         vec3 qs = toLocal(ps, rig);
         // 모자 챙 위쪽으로는 몸통 솜결이 새어 나오지 않도록 마스킹 (선물 모자 착용 일반 몽글이 포함)
-        float capMask = ((uQuaker > 0 || uStarlight > 0.5) && uHat != 3)
+#if ACTOR_KIND == 1
+        float capMask = (uHat != 3)
           ? smoothstep(0.42 + rig.hatBounce, 0.28 + rig.hatBounce, qs.y)
-          : ((uGiftHat >= 0 && uGiftHat != 3)
-            ? smoothstep(shapeCrownY(uShape) + 0.04 + rig.hatBounce, shapeCrownY(uShape) - 0.10 + rig.hatBounce, qs.y)
-            : 1.0);
+          : 1.0;
+#else
+        float capMask = (uGiftHat >= 0 && uGiftHat != 3)
+          ? smoothstep(shapeCrownY(uShape) + 0.04 + rig.hatBounce, shapeCrownY(uShape) - 0.10 + rig.hatBounce, qs.y)
+          : 1.0;
+#endif
         float strand = smoothstep(0.24, 0.84, noise3(qs * 78.0));
         float tipLen = furLen * (0.25 + 0.75 * strand);
         float h = dp / max(tipLen, 0.001);
@@ -1595,6 +1194,7 @@ void main() {
       }
     }
   }
+#endif
 
   float outA = furAlpha + coreAlpha * (1.0 - furAlpha);
   if (outA < 0.02) discard;
@@ -1846,9 +1446,590 @@ function resolveRigTransitionDuration(prevAnim: number, nextAnim: number): numbe
   return 0.34;
 }
 
+interface ActorAnimRig {
+  offX: number;
+  offY: number;
+  offZ: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  roll: number;
+  yawAdd: number;
+  pitchAdd: number;
+  eyeX: number;
+  eyeY: number;
+  eyeBlink: number;
+  wingFlapL: number;
+  wingFlapR: number;
+  hatBounce: number;
+  supermanPose: number;
+  fightPose: number;
+  legStride: number;
+  auraBoost: number;
+  blushAdd: number;
+  exprMode: number;
+}
+
+function createEmptyActorRig(): ActorAnimRig {
+  return {
+    offX: 0,
+    offY: 0,
+    offZ: 0,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+    roll: 0,
+    yawAdd: 0,
+    pitchAdd: 0,
+    eyeX: 0,
+    eyeY: 0,
+    eyeBlink: 1,
+    wingFlapL: 0,
+    wingFlapR: 0,
+    hatBounce: 0,
+    supermanPose: 0,
+    fightPose: 0,
+    legStride: 0,
+    auraBoost: 0,
+    blushAdd: 0,
+    exprMode: 0,
+  };
+}
+
+function clampNum(x: number, lo: number, hi: number): number {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
+function mixNum(a: number, b: number, k: number): number {
+  return a + (b - a) * k;
+}
+
+function fractNum(x: number): number {
+  return x - Math.floor(x);
+}
+
+function smoothstepNum(edge0: number, edge1: number, x: number): number {
+  const t = clampNum((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+interface ActorAnimInputs {
+  readonly isStarlight: boolean;
+  readonly isQuaker: boolean;
+  readonly expression: number;
+  readonly animPhase: number;
+  readonly moveSpeed: number;
+  readonly jumpVel: number;
+  readonly hatBounce: number;
+}
+
+function computeActorAnimRigFor(
+  out: ActorAnimRig,
+  worldAnim: number,
+  state: number,
+  activity: number,
+  t: number,
+  inp: ActorAnimInputs,
+): void {
+  out.offX = 0;
+  out.offY = 0;
+  out.offZ = 0;
+  out.scaleX = 1;
+  out.scaleY = 1;
+  out.scaleZ = 1;
+  out.roll = 0;
+  out.yawAdd = 0;
+  out.pitchAdd = 0;
+  out.eyeX = 0;
+  out.eyeY = 0;
+  out.eyeBlink = 1;
+  out.wingFlapL = 0;
+  out.wingFlapR = 0;
+  out.hatBounce = clampNum(inp.hatBounce, -0.18, 0.18);
+  out.supermanPose = 0;
+  out.fightPose = 0;
+  out.legStride = 0;
+  out.auraBoost = 0;
+  out.blushAdd = 0;
+  out.exprMode = inp.expression;
+
+  if (inp.isQuaker || inp.isStarlight) {
+    const wAmp = (state === 1 || state === 2) ? 0.30 : 0.14;
+    const wSpd = (state === 1 || state === 2) ? 7.0 : 3.2;
+    const wf = Math.sin(t * wSpd) * wAmp;
+    out.wingFlapL = wf;
+    out.wingFlapR = wf;
+  }
+
+  const bt = fractNum(t / 4.4);
+  if (bt > 0.92 && bt < 0.98) {
+    out.eyeBlink = mixNum(1.0, 0.12, Math.sin(((bt - 0.92) / 0.06) * 3.14159));
+  }
+
+  if (worldAnim === 0) {
+    if (state === 0) {
+      const breath = Math.sin(t * 2.2);
+      out.scaleX = 1.0 + breath * 0.025;
+      out.scaleY = 1.0 - breath * 0.026;
+      out.scaleZ = 1.0 + breath * 0.018;
+      out.roll = Math.sin(t * 1.2) * 0.04;
+    } else if (state === 1) {
+      out.roll = Math.sin(t * 1.8) * 0.06;
+      if (activity === 1) {
+        const w = Math.sin(t * 2.2);
+        out.roll = -0.12 + w * 0.05;
+        out.eyeX = Math.sin(t * 1.5) * 0.04;
+        out.eyeY = 0.04;
+      } else if (activity === 2) {
+        out.pitchAdd = 0.07;
+        out.eyeX = Math.sin(t * 2.6) * 0.05;
+        out.eyeY = -0.04;
+      } else if (activity === 3) {
+        const w = Math.sin(t * 7.8);
+        out.scaleX = 1.0 + w * 0.06;
+        out.scaleY = 1.0 - w * 0.07;
+        out.scaleZ = 1.0 + w * 0.03;
+        out.eyeX = -0.02;
+        out.eyeY = -0.035;
+      } else if (activity === 4) {
+        const p = fractNum(t * 0.9);
+        const sq = Math.sin(p * 6.28318);
+        out.scaleX = 1.0 - sq * 0.08;
+        out.scaleY = 1.0 + sq * 0.09;
+        out.scaleZ = 1.0 - sq * 0.05;
+      } else if (activity === 5) {
+        const sc = Math.sin(t * 2.6);
+        out.yawAdd = sc * 0.18;
+        out.eyeX = sc * 0.05;
+        out.eyeY = 0.025;
+      } else if (activity === 6) {
+        const w = Math.sin(t * 4.2);
+        out.scaleX = 1.0 - w * 0.04;
+        out.scaleY = 1.0 + w * 0.05;
+      }
+    } else if (state === 2 || state === 3) {
+      const sw = Math.sin(t * 2.4);
+      out.roll = sw * 0.16;
+      out.eyeY = 0.035;
+    }
+  } else if (worldAnim === 1) {
+    const spd = clampNum(inp.moveSpeed / 3.4, 0.40, 1.50);
+    const g = t * (7.2 + spd * 3.6);
+    const stepBounce = Math.abs(Math.sin(g));
+    const st = (stepBounce - 0.5) * 0.075 * spd;
+    out.roll = Math.sin(g) * (0.11 + 0.05 * spd);
+    out.pitchAdd = 0.055 * spd;
+    out.offY += stepBounce * 0.068 * spd;
+    out.scaleX = 1.0 - st * 0.65;
+    out.scaleY = 1.0 + st;
+    out.scaleZ = 1.0 - st * 0.65;
+    out.wingFlapL = Math.sin(g) * 0.34;
+    out.wingFlapR = -Math.sin(g) * 0.34;
+  } else if (worldAnim === 2) {
+    const g = t * 15.2;
+    const sb = Math.abs(Math.sin(g));
+    const st = (sb - 0.45) * 0.13;
+    out.pitchAdd = 0.26;
+    out.roll = Math.sin(g) * 0.13;
+    out.offY += sb * 0.095;
+    out.scaleX = 1.0 - st * 0.70;
+    out.scaleY = 1.0 + st;
+    out.scaleZ = 1.0 + 0.05 - st * 0.45;
+    out.wingFlapL = 0.18 + Math.sin(g * 1.15) * 0.42;
+    out.wingFlapR = -0.18 - Math.sin(g * 1.15) * 0.42;
+    out.legStride = Math.sin(g);
+  } else if (worldAnim === 3) {
+    const jv = clampNum(inp.jumpVel * 0.13, -0.22, 0.24);
+    const stretch = Math.abs(jv);
+    out.scaleX = 1.0 - stretch * 0.42;
+    out.scaleY = 1.0 + stretch * 0.64;
+    out.scaleZ = 1.0 - stretch * 0.42;
+    out.pitchAdd = -jv * 0.42;
+    out.wingFlapL = 0.44 + Math.sin(t * 14.0) * 0.16;
+    out.wingFlapR = out.wingFlapL;
+  } else if (worldAnim === 4) {
+    const br = Math.sin(t * 1.8);
+    out.offY = -0.10;
+    out.scaleX = 1.10 + br * 0.022;
+    out.scaleY = 0.87 - br * 0.020;
+    out.scaleZ = 1.10 + br * 0.018;
+    out.roll = Math.sin(t * 1.3) * 0.055;
+    out.pitchAdd = -0.04;
+    out.wingFlapL = -0.10;
+    out.wingFlapR = -0.10;
+  } else if (worldAnim === 5) {
+    const cyc = fractNum(t / 3.6);
+    const br = Math.sin(t * 1.5);
+    out.offY = -0.09;
+    out.scaleX = 1.08 + br * 0.025;
+    out.scaleY = 0.88 - br * 0.022;
+    out.scaleZ = 1.08;
+    if (cyc < 0.78) {
+      const droop = smoothstepNum(0.05, 0.76, cyc);
+      out.pitchAdd = droop * 0.30;
+      out.roll = Math.sin(t * 1.1) * 0.06 + droop * 0.08;
+      if (droop > 0.28) out.exprMode = 2;
+    } else if (cyc < 0.90) {
+      const jolt = Math.sin(((cyc - 0.78) / 0.12) * 3.14159);
+      out.pitchAdd = mixNum(0.28, -0.09, jolt);
+      out.offY += jolt * 0.06;
+      out.scaleX *= 1.0 - jolt * 0.06;
+      out.scaleY *= 1.0 + jolt * 0.08;
+      out.scaleZ *= 1.0 - jolt * 0.06;
+      out.exprMode = 3;
+    } else {
+      const settle = (cyc - 0.90) / 0.10;
+      out.pitchAdd = mixNum(-0.06, 0.02, settle);
+    }
+  } else if (worldAnim === 6) {
+    const br = Math.sin(t * 1.25);
+    out.offY = -0.12;
+    out.roll = 0.23 + br * 0.025;
+    out.pitchAdd = 0.10;
+    out.scaleX = 1.11 + br * 0.045;
+    out.scaleY = 0.84 - br * 0.038;
+    out.scaleZ = 1.09 + br * 0.032;
+    out.wingFlapL = -0.14;
+    out.wingFlapR = -0.14;
+    out.exprMode = 2;
+  } else if (worldAnim === 7) {
+    const nod = Math.sin(t * 6.8);
+    out.pitchAdd = nod * 0.10;
+    out.roll = Math.sin(t * 3.1) * 0.13;
+    out.yawAdd = Math.sin(t * 2.4) * 0.10;
+    out.offY += Math.max(0.0, nod) * 0.038;
+    out.scaleX = 1.0 - nod * 0.03;
+    out.scaleY = 1.0 + nod * 0.04;
+    out.scaleZ = 1.0 - nod * 0.03;
+    out.wingFlapL = Math.sin(t * 6.8) * 0.26;
+    out.wingFlapR = -Math.sin(t * 6.8 + 0.6) * 0.26;
+  } else if (worldAnim === 8) {
+    const ph = inp.animPhase;
+    const wv = Math.sin(ph * 11.5);
+    const sq = Math.sin(ph * 5.8) * 0.05;
+    out.roll = -0.14 + wv * 0.10;
+    out.yawAdd = 0.08 + Math.sin(ph * 5.5) * 0.07;
+    out.offY += Math.abs(Math.sin(ph * 5.8)) * 0.055;
+    out.scaleX = 1.0 - sq;
+    out.scaleY = 1.0 + sq;
+    out.scaleZ = 1.0 - sq;
+    out.wingFlapR = 0.54 + wv * 0.34;
+    out.wingFlapL = -0.06 + Math.sin(ph * 4.0) * 0.06;
+  } else if (worldAnim === 9) {
+    const ph = inp.animPhase;
+    if (ph < 0.18) {
+      const dip = Math.sin((ph / 0.18) * 3.1415926);
+      out.offY -= dip * 0.09;
+      out.scaleX = 1.0 + dip * 0.14;
+      out.scaleY = 1.0 - dip * 0.16;
+      out.scaleZ = 1.0 + dip * 0.14;
+      out.fightPose = -0.22 * dip;
+    } else {
+      const hp = ph - 0.18;
+      const hop = Math.abs(Math.sin(hp * 7.6));
+      const st = (hop - 0.32) * 0.16;
+      out.offY += hop * 0.19;
+      out.scaleX = 1.0 - st * 0.62;
+      out.scaleY = 1.0 + st;
+      out.scaleZ = 1.0 - st * 0.62;
+      out.roll = Math.sin(hp * 7.6) * 0.14;
+      out.wingFlapL = 0.50 + Math.sin(hp * 16.0) * 0.34;
+      out.wingFlapR = out.wingFlapL;
+      out.fightPose = 0.68 + hop * 0.32;
+      out.blushAdd = 0.55;
+      out.exprMode = 1;
+    }
+  } else if (worldAnim === 10) {
+    const u = clampNum(inp.animPhase / 0.85, 0.0, 1.0);
+    const easeU = u * u * (3.0 - 2.0 * u);
+    const arc = Math.sin(u * 3.1415926);
+    out.yawAdd = easeU * 6.2831853;
+    out.offY += arc * 0.18;
+    out.scaleX = 1.0 - arc * 0.12;
+    out.scaleY = 1.0 + arc * 0.18;
+    out.scaleZ = 1.0 - arc * 0.12;
+    out.wingFlapL = arc * 0.56;
+    out.wingFlapR = arc * 0.56;
+  } else if (worldAnim === 11) {
+    const ph = inp.animPhase;
+    const env = Math.sin(clampNum(ph / 0.85, 0.0, 1.0) * 3.1415926);
+    const sh = Math.sin(ph * 36.0) * env;
+    out.roll = sh * 0.24;
+    out.yawAdd = Math.cos(ph * 36.0) * env * 0.20;
+    out.scaleX = 1.0 + Math.abs(sh) * 0.08;
+    out.scaleY = 1.0 - Math.abs(sh) * 0.07;
+    out.scaleZ = 1.0 + Math.abs(sh) * 0.06;
+    out.wingFlapL = sh * 0.44;
+    out.wingFlapR = -sh * 0.44;
+    out.exprMode = 2;
+  } else if (worldAnim === 12) {
+    const w = Math.sin(t * 8.4);
+    const hit = Math.pow(Math.max(0.0, w), 2.0);
+    out.pitchAdd = 0.06 + hit * 0.16;
+    out.scaleX = 1.0 + hit * 0.08;
+    out.scaleY = 1.0 - hit * 0.09;
+    out.scaleZ = 1.0 + hit * 0.05;
+    out.eyeX = -0.02;
+    out.eyeY = -0.04;
+    out.wingFlapR = 0.18 + hit * 0.38;
+  } else if (worldAnim === 13) {
+    const sc = Math.sin(t * 2.8);
+    out.pitchAdd = 0.12;
+    out.yawAdd = sc * 0.12;
+    out.eyeX = sc * 0.065;
+    out.eyeY = -0.055;
+  } else if (worldAnim === 14) {
+    const w = Math.sin(t * 2.1);
+    out.roll = -0.15 + w * 0.06;
+    out.pitchAdd = -0.05;
+    out.eyeX = Math.sin(t * 1.4) * 0.05;
+    out.eyeY = 0.055;
+  } else if (worldAnim === 15) {
+    const p = Math.sin(t * 6.4);
+    out.scaleX = 1.0 - p * 0.07;
+    out.scaleY = 1.0 + p * 0.08;
+    out.scaleZ = 1.0 - p * 0.05;
+    out.offY += Math.max(0.0, p) * 0.045;
+    out.wingFlapL = p * 0.25;
+    out.wingFlapR = p * 0.25;
+  } else if (worldAnim === 16) {
+    const superman = smoothstepNum(0.8, 5.5, inp.moveSpeed);
+    const boost = smoothstepNum(20.0, 32.0, inp.moveSpeed);
+    const hover = Math.sin(t * 3.3);
+    out.offY += hover * mixNum(0.095, 0.035, superman);
+    if (inp.isStarlight) {
+      out.pitchAdd = mixNum(0.0, 1.15 + boost * 0.13, superman);
+      out.roll = Math.sin(t * 2.1) * mixNum(0.055, 0.025, superman);
+      out.scaleX = mixNum(1.0 + hover * 0.015, 0.95, superman);
+      out.scaleY = mixNum(1.0 - hover * 0.015, 1.08 + boost * 0.06, superman);
+      out.scaleZ = mixNum(1.0 + hover * 0.012, 0.96, superman);
+      const wf = mixNum(0.16 + Math.sin(t * 4.4) * 0.12, 0.06, superman);
+      out.wingFlapL = wf;
+      out.wingFlapR = wf;
+    } else if (inp.isQuaker) {
+      const flapSpd = mixNum(9.2, 15.5 + boost * 3.5, superman);
+      const flap = Math.sin(t * flapSpd) * mixNum(0.34, 0.50, superman);
+      out.pitchAdd = mixNum(0.04, 0.62 + boost * 0.16, superman);
+      out.roll = Math.sin(t * 2.4) * mixNum(0.06, 0.035, superman);
+      out.scaleX = mixNum(1.0 + hover * 0.018, 0.96, superman);
+      out.scaleY = mixNum(1.0 - hover * 0.018, 1.06 + boost * 0.04, superman);
+      out.scaleZ = mixNum(1.0 + hover * 0.014, 0.96, superman);
+      out.wingFlapL = 0.24 + flap;
+      out.wingFlapR = 0.24 + flap;
+    } else {
+      const paddle = Math.sin(t * mixNum(6.5, 12.0, superman)) * 0.28;
+      out.pitchAdd = mixNum(0.02, 0.68 + boost * 0.16, superman);
+      out.roll = Math.sin(t * 2.3) * mixNum(0.06, 0.03, superman);
+      out.scaleX = mixNum(1.0 + hover * 0.020, 0.95, superman);
+      out.scaleY = mixNum(1.0 - hover * 0.020, 1.06 + boost * 0.05, superman);
+      out.scaleZ = mixNum(1.0 + hover * 0.015, 0.96, superman);
+      out.wingFlapL = 0.22 + paddle;
+      out.wingFlapR = 0.22 + paddle;
+    }
+    out.supermanPose = superman;
+    out.auraBoost = 0.42 + superman * 0.24 + boost * 0.24;
+    if (boost > 0.35 && out.exprMode === 0) out.exprMode = 1;
+  } else if (worldAnim === 17) {
+    const ph = inp.animPhase > 0.001 ? inp.animPhase : t;
+    out.yawAdd = ph * 12.6;
+    out.pitchAdd = inp.isStarlight ? 0.88 : 0.68;
+    out.roll = Math.sin(ph * 9.0) * 0.10;
+    out.scaleX = 0.88;
+    out.scaleY = 1.18;
+    out.scaleZ = 0.90;
+    const dFlap = inp.isQuaker ? (0.52 + Math.sin(t * 18.0) * 0.24) : 0.58;
+    out.wingFlapL = dFlap;
+    out.wingFlapR = dFlap;
+    out.supermanPose = 0.55;
+    out.auraBoost = 1.0;
+    out.exprMode = 1;
+  } else if (worldAnim === 20) {
+    const ph = clampNum(inp.animPhase, 0.0, 1.0);
+    if (ph < 0.34) {
+      const u = smoothstepNum(0.0, 0.34, ph);
+      out.offY -= u * 0.11;
+      out.scaleX = mixNum(1.0, 1.16, u);
+      out.scaleY = mixNum(1.0, 0.82, u);
+      out.scaleZ = mixNum(1.0, 1.16, u);
+      out.pitchAdd = 0.14 * u;
+      out.fightPose = -0.28 * u;
+      out.auraBoost = u * 0.25;
+      out.exprMode = 4;
+    } else {
+      const u = smoothstepNum(0.34, 0.62, ph);
+      const hold = smoothstepNum(0.34, 1.0, ph);
+      const pulse = Math.sin(ph * 26.0) * 0.022 * u;
+      out.offY += mixNum(-0.11, 0.11, u) + pulse;
+      out.scaleX = mixNum(1.16, 0.95, u);
+      out.scaleY = mixNum(0.82, 1.15, u);
+      out.scaleZ = mixNum(1.16, 0.95, u);
+      out.pitchAdd = mixNum(0.14, -0.06, u);
+      out.roll = Math.sin(ph * 18.0) * 0.045 * u;
+      out.hatBounce += Math.sin(u * 3.1415926) * 0.07;
+      out.wingFlapL = 0.65 * u;
+      out.wingFlapR = 0.65 * u;
+      out.fightPose = u;
+      out.auraBoost = mixNum(0.28, 0.86, hold);
+      out.blushAdd = 0.82 * u;
+      out.exprMode = 1;
+    }
+  } else if (worldAnim === 21) {
+    const ph = inp.animPhase > 0.001 ? clampNum(inp.animPhase, 0.0, 1.0) : fractNum(t * 1.4);
+    const ease = smoothstepNum(0.0, 0.18, ph);
+    out.yawAdd = ph * 15.707963;
+    out.pitchAdd = -0.06 * ease;
+    out.scaleX = mixNum(0.96, 0.86, ease);
+    out.scaleY = mixNum(1.12, 1.24, ease);
+    out.scaleZ = mixNum(0.96, 0.86, ease);
+    out.wingFlapL = 0.72;
+    out.wingFlapR = 0.72;
+    out.fightPose = 0.88;
+    out.auraBoost = 1.0;
+    out.blushAdd = 0.65;
+    out.exprMode = 1;
+  } else if (worldAnim === 22) {
+    const ph = clampNum(inp.animPhase, 0.0, 1.0);
+    if (ph < 0.44) {
+      const u = Math.sin((ph / 0.44) * 3.1415926);
+      out.offY -= u * 0.16;
+      out.scaleX = mixNum(1.0, 1.22, u);
+      out.scaleY = mixNum(1.0, 0.72, u);
+      out.scaleZ = mixNum(1.0, 1.22, u);
+      out.pitchAdd = 0.22 * u;
+      out.fightPose = -0.24 * u;
+      out.auraBoost = (1.0 - ph / 0.44) * 0.65;
+      out.exprMode = 4;
+    } else {
+      const u = smoothstepNum(0.44, 0.72, ph);
+      const tail = 1.0 - smoothstepNum(0.85, 1.0, ph);
+      const pop = Math.sin(u * 3.1415926);
+      const kScale = pop * 0.75 * tail;
+      out.offY += pop * 0.15 * tail;
+      out.scaleX = mixNum(1.0, 0.94, kScale);
+      out.scaleY = mixNum(1.0, 1.13, kScale);
+      out.scaleZ = mixNum(1.0, 0.94, kScale);
+      out.pitchAdd = -0.05 * u * tail;
+      out.hatBounce += pop * 0.06 * tail;
+      out.wingFlapL = 0.62 * u * tail;
+      out.wingFlapR = 0.62 * u * tail;
+      out.fightPose = u * tail;
+      out.auraBoost = 0.32 * tail;
+      out.blushAdd = 0.72 * tail;
+      out.exprMode = 1;
+    }
+  } else if (worldAnim === 23) {
+    const ph = inp.animPhase > 0.001 ? inp.animPhase : t;
+    const clapWave = Math.sin(ph * 12.6);
+    const clapHit = Math.pow(Math.max(0.0, clapWave), 2.0);
+    const hop = Math.abs(Math.sin(ph * 6.3));
+    out.offY += hop * 0.085;
+    out.scaleX = 1.0 + clapHit * 0.055 - hop * 0.04;
+    out.scaleY = 1.0 - clapHit * 0.055 + hop * 0.07;
+    out.scaleZ = 1.0 + clapHit * 0.04;
+    out.roll = Math.sin(ph * 6.3) * 0.11;
+    out.pitchAdd = -0.04 + clapHit * 0.05;
+    out.wingFlapL = 0.24 + clapWave * 0.36;
+    out.wingFlapR = 0.24 + clapWave * 0.36;
+    out.fightPose = 0.22 + clapHit * 0.24;
+    out.blushAdd = 0.56;
+    out.exprMode = 1;
+  } else if (worldAnim === 24) {
+    const u = inp.animPhase > 0.001 ? fractNum(inp.animPhase / 1.15) : fractNum(t * 0.85);
+    const easeU = u * u * (3.0 - 2.0 * u);
+    const arc = Math.sin(u * 3.1415926);
+    out.yawAdd = easeU * 6.2831853;
+    out.offY += arc * 0.16;
+    out.roll = Math.sin(u * 6.2831853) * 0.10;
+    out.scaleX = 1.0 - arc * 0.10;
+    out.scaleY = 1.0 + arc * 0.14;
+    out.scaleZ = 1.0 - arc * 0.10;
+    out.wingFlapL = 0.42 + arc * 0.34;
+    out.wingFlapR = 0.42 + arc * 0.34;
+    out.fightPose = 0.45 + arc * 0.40;
+    out.auraBoost = 0.32 + arc * 0.38;
+    out.blushAdd = 0.65;
+    out.exprMode = 1;
+  } else if (worldAnim === 25) {
+    const ph = clampNum(inp.animPhase, 0.0, 1.0);
+    if (ph < 0.38) {
+      const u = smoothstepNum(0.0, 0.38, ph);
+      out.pitchAdd = -0.24 * u;
+      out.yawAdd = -0.18 * u;
+      out.roll = 0.06 * u;
+      out.scaleX = mixNum(1.0, 0.96, u);
+      out.scaleY = mixNum(1.0, 1.06, u);
+      out.scaleZ = mixNum(1.0, 0.96, u);
+      out.wingFlapR = 0.62 * u;
+      out.exprMode = 4;
+    } else if (ph < 0.68) {
+      const u = smoothstepNum(0.38, 0.68, ph);
+      out.pitchAdd = mixNum(-0.24, 0.26, u);
+      out.yawAdd = mixNum(-0.18, 0.14, u);
+      out.roll = mixNum(0.06, -0.07, u);
+      out.offY += Math.sin(u * 3.1415926) * 0.055;
+      out.scaleX = mixNum(0.96, 1.05, u);
+      out.scaleY = mixNum(1.06, 0.94, u);
+      out.scaleZ = mixNum(0.96, 1.05, u);
+      out.wingFlapR = mixNum(0.62, -0.34, u);
+      out.wingFlapL = -0.18 * u;
+      out.exprMode = 4;
+    } else {
+      const u = smoothstepNum(0.68, 1.0, ph);
+      out.pitchAdd = mixNum(0.26, 0.04, u);
+      out.yawAdd = mixNum(0.14, 0.0, u);
+      out.roll = mixNum(-0.07, 0.0, u);
+      out.scaleX = mixNum(1.05, 1.0, u);
+      out.scaleY = mixNum(0.94, 1.0, u);
+      out.scaleZ = mixNum(1.05, 1.0, u);
+      out.wingFlapR = mixNum(-0.34, 0.12, u);
+      out.exprMode = 4;
+    }
+  } else if (worldAnim === 26) {
+    const br = Math.sin(t * 2.1);
+    const nod = Math.pow(Math.max(0.0, Math.sin(t * 0.65)), 6.0) * 0.065;
+    out.offY += br * 0.014;
+    out.scaleX = 1.0 + br * 0.012;
+    out.scaleY = 1.0 - br * 0.014;
+    out.scaleZ = 1.0 + br * 0.010;
+    out.pitchAdd = 0.04 + nod;
+    out.roll = Math.sin(t * 1.15) * 0.025;
+    out.eyeX = Math.sin(t * 0.9) * 0.022;
+    out.eyeY = -0.045;
+    out.wingFlapR = 0.12 + Math.sin(t * 1.8) * 0.04;
+    out.wingFlapL = -0.06;
+  } else if (worldAnim === 27) {
+    const pull = 0.5 + 0.5 * Math.sin(t * 17.5);
+    out.offY -= 0.055 + pull * 0.032;
+    out.pitchAdd = -0.26 - pull * 0.08;
+    out.roll = Math.sin(t * 12.0) * 0.095;
+    out.yawAdd = Math.cos(t * 11.0) * 0.055;
+    out.scaleX = 1.06 + pull * 0.04;
+    out.scaleY = 0.91 - pull * 0.03;
+    out.scaleZ = 1.05;
+    out.wingFlapL = -0.32 - pull * 0.20;
+    out.wingFlapR = -0.36 - pull * 0.24;
+    out.blushAdd = 0.45;
+    out.exprMode = 3;
+  }
+}
+
+function hasWorldActivityProp(worldAnim: number, state: number, activity: number): boolean {
+  if (
+    worldAnim === 8 || worldAnim === 9 || worldAnim === 10
+    || worldAnim === 16 || worldAnim === 17
+    || (worldAnim >= 20 && worldAnim <= 24)
+  ) {
+    return true;
+  }
+  return state === 1 && activity >= 1 && activity <= 6;
+}
+
 export function createMongleActorRig(params: MongleActorRigParams): MongleActorRig {
   const group = new Group();
   const isStarlight = params.starlight === true;
+  const isQuaker = !isStarlight && Boolean(params.quaker);
+  const actorKind = isStarlight ? 2 : isQuaker ? 1 : 0;
+  const phaseVal = params.baseId * 1.73;
   const boundRad = isStarlight ? 1.62 : 1.56;
   const initRgb = isStarlight
     ? resolveStarlightRgb(params.tone)
@@ -1860,11 +2041,22 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   const initB = initRgb[2];
 
   const charCenter = new Vector3();
+  const rig0 = new Vector4(0, 0, 0, 0);
+  const rig1 = new Vector4(1, 1, 1, 0);
+  const rig2 = new Vector4(0, 0, 0, 1);
+  const rig3 = new Vector4(0, 0, 0, 0);
+  const rig4 = new Vector4(0, 0, 0, 0);
+  const rigCurr = createEmptyActorRig();
+  const rigPrev = createEmptyActorRig();
+
   const mat = new ShaderMaterial({
     glslVersion: GLSL3,
     side: BackSide,
     transparent: true,
     depthWrite: true,
+    defines: {
+      ACTOR_KIND: actorKind,
+    },
     uniforms: {
       uViewProj: { value: new Matrix4() },
       uCharCenter: { value: charCenter },
@@ -1872,11 +2064,10 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uBoundRad: { value: boundRad },
       uCharYaw: { value: 0 },
       uTime: { value: 0 },
-      uPhase: { value: params.baseId * 1.73 },
+      uPhase: { value: phaseVal },
       uFuzz: { value: 1.05 },
       uShape: { value: params.quaker ? 10 : MONGLE_SHAPE_CODE[params.shape] },
       uQuaker: { value: params.quaker ? QUAKER_MORPH_CODE[params.quaker] : 0 },
-      uStarlight: { value: isStarlight ? 1.0 : 0.0 },
       uState: { value: 0 },
       uActivity: { value: 0 },
       uPrevState: { value: 0 },
@@ -1887,27 +2078,30 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uCape: { value: 0 },
       uWorldAnim: { value: 0 },
       uPrevWorldAnim: { value: 0 },
-      uAnimBlend: { value: 1.0 },
-      uExpression: { value: 0 },
       uAnimPhase: { value: 0 },
       uMoveSpeed: { value: 0 },
       uJumpVel: { value: 0 },
-      uLandSquash: { value: 0 },
-      uLookYaw: { value: 0 },
-      uLookPitch: { value: 0 },
       uBlush: { value: 0 },
-      uHatBounce: { value: 0 },
-      uFlightRoll: { value: 0 },
-      uFlightPitch: { value: 0 },
       uRainUmbrella: { value: 0 },
       uNightGlow: { value: 0 },
       uBaseCol: { value: new Vector3(initR, initG, initB) },
       uWorldLightDir: { value: new Vector3(0.5, 0.85, 0.4) },
       uWorldTint: { value: new Vector3(1, 1, 1) },
+      uLoopZero: { value: 0 },
+      uPropPasses: { value: 0 },
+      uPropScaleIn: { value: 1.0 },
+      uPropScaleOut: { value: 0.0 },
+      uRig0: { value: rig0 },
+      uRig1: { value: rig1 },
+      uRig2: { value: rig2 },
+      uRig3: { value: rig3 },
+      uRig4: { value: rig4 },
+      uRigExprMode: { value: 0 },
     },
     vertexShader: ACTOR_VERTEX,
     fragmentShader: ACTOR_FRAGMENT,
   });
+  mat.customProgramCacheKey = () => `mongle-actor-${actorKind}`;
 
   // 실제 바운딩 큐브 크기(boundRad * scale)와 일치시켜 카메라 프러스텀 컬링을 정확히 활성화한다.
   const volumeMesh = new Mesh(sharedCubeGeo, mat);
@@ -2090,6 +2284,122 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         }
       }
 
+      const exprCode = opts.expression ? WORLD_EXPRESSION_CODE[opts.expression] : 0;
+      const animPhase = opts.animPhase ?? 0;
+      const moveSpeed = opts.moveSpeed ?? 0;
+      const jumpVel = opts.jumpVel ?? 0;
+      const landSquash = opts.landSquash ?? 0;
+      const lookYaw = opts.lookYaw ?? 0;
+      const lookPitch = opts.lookPitch ?? 0;
+      const hatBounce = opts.hatBounce ?? 0;
+      const flightRoll = opts.flightRoll ?? 0;
+      const flightPitch = opts.flightPitch ?? 0;
+      const tAnim = opts.elapsed + phaseVal;
+      const animInputs: ActorAnimInputs = {
+        isStarlight,
+        isQuaker,
+        expression: exprCode,
+        animPhase,
+        moveSpeed,
+        jumpVel,
+        hatBounce,
+      };
+      computeActorAnimRigFor(rigCurr, nextWorldAnimCode, nextStateCode, nextActivityCode, tAnim, animInputs);
+      const isBlending =
+        animBlend < 0.999
+        && (prevWorldAnimCode !== nextWorldAnimCode || prevStateCode !== nextStateCode || prevActivityCode !== nextActivityCode);
+      if (isBlending) {
+        computeActorAnimRigFor(rigPrev, prevWorldAnimCode, prevStateCode, prevActivityCode, tAnim, animInputs);
+        const k = smoothstepNum(0.0, 1.0, clampNum(animBlend, 0.0, 1.0));
+        rigCurr.offX = mixNum(rigPrev.offX, rigCurr.offX, k);
+        rigCurr.offY = mixNum(rigPrev.offY, rigCurr.offY, k);
+        rigCurr.offZ = mixNum(rigPrev.offZ, rigCurr.offZ, k);
+        rigCurr.scaleX = mixNum(rigPrev.scaleX, rigCurr.scaleX, k);
+        rigCurr.scaleY = mixNum(rigPrev.scaleY, rigCurr.scaleY, k);
+        rigCurr.scaleZ = mixNum(rigPrev.scaleZ, rigCurr.scaleZ, k);
+        rigCurr.roll = mixNum(rigPrev.roll, rigCurr.roll, k);
+        rigCurr.yawAdd = mixNum(rigPrev.yawAdd, rigCurr.yawAdd, k);
+        rigCurr.pitchAdd = mixNum(rigPrev.pitchAdd, rigCurr.pitchAdd, k);
+        rigCurr.eyeX = mixNum(rigPrev.eyeX, rigCurr.eyeX, k);
+        rigCurr.eyeY = mixNum(rigPrev.eyeY, rigCurr.eyeY, k);
+        rigCurr.eyeBlink = mixNum(rigPrev.eyeBlink, rigCurr.eyeBlink, k);
+        rigCurr.wingFlapL = mixNum(rigPrev.wingFlapL, rigCurr.wingFlapL, k);
+        rigCurr.wingFlapR = mixNum(rigPrev.wingFlapR, rigCurr.wingFlapR, k);
+        rigCurr.hatBounce = mixNum(rigPrev.hatBounce, rigCurr.hatBounce, k);
+        rigCurr.supermanPose = mixNum(rigPrev.supermanPose, rigCurr.supermanPose, k);
+        rigCurr.fightPose = mixNum(rigPrev.fightPose, rigCurr.fightPose, k);
+        rigCurr.legStride = mixNum(rigPrev.legStride, rigCurr.legStride, k);
+        rigCurr.auraBoost = mixNum(rigPrev.auraBoost, rigCurr.auraBoost, k);
+        rigCurr.blushAdd = mixNum(rigPrev.blushAdd, rigCurr.blushAdd, k);
+        rigCurr.exprMode = k < 0.5 ? rigPrev.exprMode : rigCurr.exprMode;
+      }
+
+      // 비행 뱅킹/배럴롤(±2π 전체 지원) · 피치 기울기 (player-controller 물리 연동)
+      rigCurr.roll += flightRoll;
+      if (nextWorldAnimCode === 16) {
+        rigCurr.pitchAdd = clampNum(rigCurr.pitchAdd + flightPitch * 0.18, -0.45, 1.32);
+      } else if (nextWorldAnimCode === 17) {
+        rigCurr.pitchAdd = clampNum(rigCurr.pitchAdd + flightPitch * 0.22, -0.45, 1.32);
+      } else if (nextWorldAnimCode !== 20 && nextWorldAnimCode !== 21 && nextWorldAnimCode !== 22) {
+        rigCurr.pitchAdd += clampNum(flightPitch, -0.75, 0.85);
+      }
+
+      // 착지 스쿼시-앤-스트레치 (히어로 착지 자체 스쿼시와 이중 중첩 방지)
+      const ls = nextWorldAnimCode === 22 ? 0.0 : clampNum(landSquash, 0.0, 1.0);
+      if (ls > 0.001) {
+        rigCurr.scaleX *= 1.0 + ls * 0.18;
+        rigCurr.scaleY *= 1.0 - ls * 0.22;
+        rigCurr.scaleZ *= 1.0 + ls * 0.18;
+        rigCurr.offY -= ls * 0.09;
+      }
+      if (
+        nextWorldAnimCode !== 3 && nextWorldAnimCode !== 16
+        && nextWorldAnimCode !== 17 && nextWorldAnimCode !== 21
+        && Math.abs(jumpVel) > 0.05
+      ) {
+        const jv = clampNum(jumpVel * 0.09, -0.16, 0.18);
+        const absJv = Math.abs(jv);
+        rigCurr.scaleX *= 1.0 - absJv * 0.34;
+        rigCurr.scaleY *= 1.0 + absJv * 0.48;
+        rigCurr.scaleZ *= 1.0 - absJv * 0.34;
+      }
+
+      // 부드러운 시선 추적 (눈동자 + 은은한 고개 회선 — 회오리·화이팅·스핀 중엔 고정 유지)
+      const ly = clampNum(lookYaw, -1.0, 1.0);
+      const lp = clampNum(lookPitch, -1.0, 1.0);
+      rigCurr.eyeX += ly * 0.058;
+      rigCurr.eyeY += lp * 0.048;
+      if (
+        nextWorldAnimCode !== 10 && nextWorldAnimCode !== 11 && nextWorldAnimCode !== 17
+        && nextWorldAnimCode !== 20 && nextWorldAnimCode !== 21 && nextWorldAnimCode !== 22
+        && nextWorldAnimCode !== 24 && nextWorldAnimCode !== 25 && nextWorldAnimCode !== 27
+      ) {
+        rigCurr.yawAdd += ly * 0.14;
+        rigCurr.pitchAdd -= lp * 0.09;
+      }
+
+      let propPasses = 0;
+      let propScaleIn = 1.0;
+      let propScaleOut = 0.0;
+      if (actorKind === 0) {
+        const hasCurrProp = hasWorldActivityProp(nextWorldAnimCode, nextStateCode, nextActivityCode);
+        const hasPrevProp = hasWorldActivityProp(prevWorldAnimCode, prevStateCode, prevActivityCode);
+        if (!isBlending) {
+          if (hasCurrProp) propPasses = 1;
+        } else if (hasCurrProp || hasPrevProp) {
+          const tb = smoothstepNum(0.0, 1.0, clampNum(animBlend, 0.0, 1.0));
+          propPasses = 2;
+          propScaleIn = smoothstepNum(0.25, 1.0, tb);
+          propScaleOut = 1.0 - smoothstepNum(0.0, 0.65, tb);
+        }
+      }
+
+      rig0.set(rigCurr.offX, rigCurr.offY, rigCurr.offZ, rigCurr.roll);
+      rig1.set(rigCurr.scaleX, rigCurr.scaleY, rigCurr.scaleZ, rigCurr.yawAdd);
+      rig2.set(rigCurr.pitchAdd, rigCurr.eyeX, rigCurr.eyeY, rigCurr.eyeBlink);
+      rig3.set(rigCurr.wingFlapL, rigCurr.wingFlapR, rigCurr.hatBounce, rigCurr.supermanPose);
+      rig4.set(rigCurr.fightPose, rigCurr.legStride, rigCurr.auraBoost, rigCurr.blushAdd);
+
       mat.uniforms["uViewProj"]!.value = opts.viewProj;
       mat.uniforms["uCharYaw"]!.value = opts.yaw;
       mat.uniforms["uTime"]!.value = opts.elapsed;
@@ -2100,18 +2410,14 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       mat.uniforms["uPrevActivity"]!.value = prevActivityCode;
       mat.uniforms["uWorldAnim"]!.value = nextWorldAnimCode;
       mat.uniforms["uPrevWorldAnim"]!.value = prevWorldAnimCode;
-      mat.uniforms["uAnimBlend"]!.value = animBlend;
-      mat.uniforms["uExpression"]!.value = opts.expression ? WORLD_EXPRESSION_CODE[opts.expression] : 0;
-      mat.uniforms["uAnimPhase"]!.value = opts.animPhase ?? 0;
-      mat.uniforms["uMoveSpeed"]!.value = opts.moveSpeed ?? 0;
-      mat.uniforms["uJumpVel"]!.value = opts.jumpVel ?? 0;
-      mat.uniforms["uLandSquash"]!.value = opts.landSquash ?? 0;
-      mat.uniforms["uLookYaw"]!.value = opts.lookYaw ?? 0;
-      mat.uniforms["uLookPitch"]!.value = opts.lookPitch ?? 0;
+      mat.uniforms["uAnimPhase"]!.value = animPhase;
+      mat.uniforms["uMoveSpeed"]!.value = moveSpeed;
+      mat.uniforms["uJumpVel"]!.value = jumpVel;
       mat.uniforms["uBlush"]!.value = opts.blush ?? 0;
-      mat.uniforms["uHatBounce"]!.value = opts.hatBounce ?? 0;
-      mat.uniforms["uFlightRoll"]!.value = opts.flightRoll ?? 0;
-      mat.uniforms["uFlightPitch"]!.value = opts.flightPitch ?? 0;
+      mat.uniforms["uPropPasses"]!.value = propPasses;
+      mat.uniforms["uPropScaleIn"]!.value = propScaleIn;
+      mat.uniforms["uPropScaleOut"]!.value = propScaleOut;
+      mat.uniforms["uRigExprMode"]!.value = rigCurr.exprMode;
       if (opts.rainUmbrella !== undefined) {
         mat.uniforms["uRainUmbrella"]!.value = Math.max(0, Math.min(1, opts.rainUmbrella));
       }
