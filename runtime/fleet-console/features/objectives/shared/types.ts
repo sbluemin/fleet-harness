@@ -1223,8 +1223,7 @@ export const planSchema = z.object({
 }).strict();
 
 /** 한 줄 본문 — 줄바꿈·제어 문자 없이. */
-// This schema is sent to MCP clients. Two-digit hex escapes work in both ECMAScript and Rust regex.
-const oneLine = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\x00-\x1f\x7f]+$/);
+const oneLine = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\u0000-\u001f\u007f]+$/);
 /**
  * Theater 루트 기준 상대 경로 — 어휘 검사만 한다(파일을 열지 않는다). 절대 경로·홈(`~`)·드라이브·역슬래시·`..` 구간은
  * 받지 않는다. 브라우저에 가는 근거에 이 기계의 경로가 실리지 않게 하는 경계다.

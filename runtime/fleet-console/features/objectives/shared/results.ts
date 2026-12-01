@@ -57,7 +57,7 @@ export const prErrorSchema = z.enum(["gh_unavailable", "auth_required", "forbidd
 const prState = z.enum(["open", "merged", "closed"]);
 const timestamp = z.number().finite().nonnegative();
 const lastSuccess = z.object({ state: prState, checkedAt: timestamp }).strict();
-const prTitle = z.string().min(1).max(RESULT_LIMITS.prTitle).regex(/^[^\x00-\x1f\x7f]+$/).optional();
+const prTitle = z.string().min(1).max(RESULT_LIMITS.prTitle).regex(/^[^\u0000-\u001f\u007f]+$/).optional();
 export const prObservationSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("unchecked"), checkedAt: z.null(), stale: z.boolean(), title: prTitle, lastSuccess: lastSuccess.optional() }).strict(),
   z.object({ state: prState, checkedAt: timestamp, stale: z.boolean(), title: prTitle, lastSuccess: lastSuccess.optional(), }).strict(),
@@ -68,7 +68,7 @@ export type PrObservation = z.output<typeof prObservationSchema>;
 /** 파일 형식·크기는 seal 서비스가 확인한 값만 저장한다. 원본 경로는 없다. */
 export const evidenceMetadataSchema = z.object({
   evidenceId: id,
-  name: z.string().min(1).max(RESULT_LIMITS.label).regex(/^[^/\\\x00-\x1f\x7f]+$/),
+  name: z.string().min(1).max(RESULT_LIMITS.label).regex(/^[^/\\\u0000-\u001f\u007f]+$/),
   mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif", "text/plain"]),
   bytes: z.number().int().positive().max(RESULT_LIMITS.imageBytes),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
