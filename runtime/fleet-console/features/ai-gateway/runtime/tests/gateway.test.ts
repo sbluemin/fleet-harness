@@ -34,6 +34,7 @@ import {
   translateAnthropicRequest,
   withSseKeepAlive
 } from "../src/index.js";
+import { catalogAntigravityModelIntelligence } from "../src/settings/index.js";
 import type {
   AiGatewayAdapter,
   AnthropicMessagesRequest,
@@ -223,6 +224,17 @@ describe("model catalog", () => {
     applyClaudeNativeModels([row("opus[1m]", "claude-opus-5-6[1m]")]);
     expect(pair("opus").anthropic).toMatchObject({ id: "anthropic--opus-1m", displayName: "Anthropic-Opus 5.6", upstreamId: "claude-opus-5-6" });
     applyClaudeNativeModels([]);
+  });
+
+  it("uses ACP intelligence only for an exact upstream ID and an advertised scored effort", () => {
+    const neon = GATEWAY_MODELS.find(model => model.provider === "gemini" && model.upstreamId === "gemini-4-neon")!;
+    const low = gatewayModelIntelligence(neon.id)?.scores.low;
+    expect(low).toBeTypeOf("number");
+    expect(catalogAntigravityModelIntelligence(neon.upstreamId, ["low", "unpublished"])).toEqual({ low });
+    expect(catalogAntigravityModelIntelligence(neon.upstreamId, ["unpublished"])).toBeNull();
+    expect(catalogAntigravityModelIntelligence(neon.upstreamId, [])).toBeNull();
+    expect(catalogAntigravityModelIntelligence(`antigravity--${neon.upstreamId}`, ["low"])).toBeNull();
+    expect(catalogAntigravityModelIntelligence("gemini-pro-orchestrator-neon", ["low"])).toBeNull();
   });
 
   it("recommends the highest role whose threshold a model's score reaches", () => {
