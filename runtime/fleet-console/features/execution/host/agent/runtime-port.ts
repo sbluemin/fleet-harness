@@ -58,6 +58,17 @@ export function antigravityRuntimeHost(ctx: {
   };
 }
 
+/**
+ * Claude 거절 목록(`disallowedTools`)의 이름 → 같은 일을 하는 agy 내장 도구. 대응이 있는 것만 둔다 — 서브에이전트 호출 하나다.
+ * 나머지(AskUserQuestion·EnterPlanMode·ExitPlanMode·SendMessage·ListAgents·`Agent(<이름>)`)는 agy에 같은 도구가 없다.
+ */
+const ANTIGRAVITY_TOOL_FOR_CLAUDE_TOOL: Readonly<Record<string, string>> = { Agent: "invoke_subagent", Task: "invoke_subagent" };
+
+/** 같은 세션의 Claude 거절 목록이 막는 agy 내장 도구. */
+export function deniedAntigravityTools(claudeDenied: readonly string[]): ReadonlySet<string> {
+  return new Set(claudeDenied.flatMap((name) => Object.hasOwn(ANTIGRAVITY_TOOL_FOR_CLAUDE_TOOL, name) ? [ANTIGRAVITY_TOOL_FOR_CLAUDE_TOOL[name]!] : []));
+}
+
 /** 런타임이 이 세션의 Fleet MCP 도구 정의를 어떤 스키마 계열로 받는가 — 발급 측(served 토큰)이 읽는다. */
 export interface RuntimeInputsTarget {
   readonly inputSchema?: "antigravity";
@@ -95,6 +106,8 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
   readonly inputs: ClaudeSessionInputs;
   readonly label: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** agy 내장 도구 중 이 세션이 거절하는 것(`deniedAntigravityTools`). 권한 요청이 오면 여기서 거절로 답한다. */
+  readonly deniedTools?: ReadonlySet<string>;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
   const native = runtimeNativeModel(catalogId(request.model), request.effort);
@@ -143,7 +156,19 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
     // agy 세션의 좌표는 열릴 때 정해진다 — 그 좌표를 첫 사건으로 알린다.
     events: (async function* (): AsyncIterable<RuntimeEvent> {
       yield { kind: "session", session: inner.id, sequence: 0 };
-      yield* inner.events;
+      const denied = request.deniedTools;
+      if (!denied?.size) { yield* inner.events; return; }
+      // 같은 세션의 Claude 자식이 받지 않는 도구는 agy에서도 거절한다 — 호출자는 이 요청을 보지 않는다.
+      const refused = new Set<string>();
+      for await (const event of inner.events) {
+        if (event.kind === "permission-requested" && event.request.call.tool.source === "builtin" && denied.has(event.request.call.tool.name)) {
+          refused.add(event.request.id);
+          void inner.respondToPermission(event.request.id, { decision: "deny", reason: "This tool is not available in this session." }).catch(() => undefined);
+          continue;
+        }
+        if (event.kind === "permission-ended" && refused.delete(event.requestId)) continue;
+        yield event;
+      }
     })(),
     async configure(selection: RuntimeModelSelection) {
       if (runtimeOfModel(selection.model) !== "antigravity") throw new RuntimeError("unsupported", "The model runs on another runtime");
@@ -536,6 +561,8 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
   }
   const inputs = await request.inputs({ inputSchema: "antigravity" });
   const prompt = request.policy.sdk?.request?.systemPrompt;
+  // Claude 자식이 받는 거절 목록과 같은 원천(정책 핸들 + 호스트가 더 빼는 도구)이다.
+  const deniedTools = deniedAntigravityTools([...(request.policy.sdk?.request?.disallowedTools ?? []), ...(request.disallowedTools ?? [])]);
   const saved = request.saved?.runtime === "antigravity" ? request.saved : undefined;
   return await openAntigravity(host.antigravity, executable, {
     model: request.model,
@@ -552,6 +579,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
       ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
     },
     label: request.label,
+    deniedTools,
     env: chatChildEnv(process.env),
     signal: request.signal,
   });
