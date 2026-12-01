@@ -144,9 +144,22 @@ async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: 
     const env: NodeJS.ProcessEnv = { ...baseEnv, HOME: home, USERPROFILE: home };
     delete env.ANTIGRAVITY_CONFIG_REL_DIR;
     const taken = new Set<string>();
-    for (const plugin of plugins) {
+    const sources = path.join(base, "sources");
+    for (const [index, plugin] of plugins.entries()) {
       if (deps.signal?.aborted) break;
-      const result = await runAgy(deps, [...(deps.agy.prefixArgs ?? []), "plugin", "install", plugin.path], env, home);
+      // agy 변환기는 플러그인 폴더 밖을 가리키는 링크가 있으면 통째로 거절한다(agy 1.5.21: "symlink … points outside"). 사령관 홈
+      // 오버레이는 사람의 설치본을 링크로 비춰 세우므로, 링크를 따라간 실제 파일 사본에서 변환한다 — Claude 자식이 그 링크를 따라
+      // 읽는 것과 같은 내용이다. 무엇을 실을지는 바꾸지 않는다.
+      const source = path.join(sources, `${index}-${path.basename(plugin.path)}`);
+      try {
+        await fs.cp(plugin.path, source, { recursive: true, dereference: true });
+      } catch (error) {
+        warn(`plugin ${path.basename(plugin.path)} skipped: could not copy it for conversion (${messageOf(error)})`);
+        await fs.rm(source, { recursive: true, force: true });
+        continue;
+      }
+      const result = await runAgy(deps, [...(deps.agy.prefixArgs ?? []), "plugin", "install", source], env, home);
+      await fs.rm(source, { recursive: true, force: true });
       for (const line of converterWarnings(result.output)) warn(`plugin ${path.basename(plugin.path)}: ${line}`);
       const produced = await fs.readdir(installed);
       if (!result.ok || produced.length !== 1 || taken.has(produced[0]!)) {
@@ -164,6 +177,7 @@ async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: 
       taken.add(folder);
     }
     await fs.rm(home, { recursive: true, force: true });
+    await fs.rm(sources, { recursive: true, force: true });
     if (taken.size === 0) { await release(); return null; }
     return { root, release };
   } catch (error) {
