@@ -811,11 +811,7 @@ export function ObjectiveRecordsSideBar({
           >
             <span className="side-bar-command-board-icon" aria-hidden="true"><CommandBoardGlyph size={14} /></span>
             <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
-            <span className="side-bar-command-board-meta">
-              {commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-overdue" aria-hidden="true" /> : null}
-              {commandBoardCounts.review > 0 ? <span className="side-bar-command-board-review">{t("commandBoard.sidebarReview", { n: commandBoardCounts.review })}</span> : null}
-              <span className="side-bar-command-board-count">{commandBoardCounts.totalOpen}</span>
-            </span>
+            {commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-overdue" aria-hidden="true" /> : null}
           </button>
         )}
       </div> : null}

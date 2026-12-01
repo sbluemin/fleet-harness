@@ -3070,13 +3070,7 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   width: 24px;
   height: 24px;
   flex: none;
-  border-radius: var(--radius-xs);
-  background: var(--control-rest);
   color: var(--text-primary);
-}
-
-.side-bar-command-board-row.is-active .side-bar-command-board-icon {
-  background: var(--control-wash);
 }
 
 .side-bar-command-board-label {
@@ -3087,34 +3081,12 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   text-overflow: ellipsis;
 }
 
-.side-bar-command-board-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 .side-bar-command-board-overdue {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: var(--radius-pill);
   background: var(--coral);
-}
-
-.side-bar-command-board-review {
-  color: var(--warn-ink);
-  font-weight: var(--weight-bold);
-}
-
-.side-bar-command-board-count {
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--control-wash);
-  color: var(--text-secondary);
 }
 
 .side-bar-command-board-compact {
