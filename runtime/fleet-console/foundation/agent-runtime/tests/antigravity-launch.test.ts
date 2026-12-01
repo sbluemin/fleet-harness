@@ -1,15 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, it } from "vitest";
 
-import { agyCandidates } from "../src/antigravity/index.js";
+import { locateAgyExecutable } from "../src/antigravity/index.js";
 
-describe("Antigravity launch on Windows", () => {
-  it("checks the official install after PATH without guessing a Windows home location", () => {
-    expect(agyCandidates({
-      platform: "win32",
-      env: { Path: "C:\\Windows\\System32", LOCALAPPDATA: "D:\\Local App Data", USERPROFILE: "C:\\Users\\tester" },
-    })).toEqual([
-      "agy",
-      "D:\\Local App Data\\agy\\bin\\agy.exe",
-    ]);
-  });
+it.runIf(process.platform === "win32")("resolves the official Antigravity install when Windows PATH is stale", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fleet-agy-locate-"));
+  try {
+    const localAppData = path.join(root, "Local App Data");
+    const installed = path.join(localAppData, "agy", "bin", "agy.exe");
+    const stalePath = path.join(root, "old PATH");
+    mkdirSync(stalePath);
+    mkdirSync(path.dirname(installed), { recursive: true });
+    writeFileSync(installed, "");
+
+    expect(locateAgyExecutable({ env: { Path: stalePath, LOCALAPPDATA: localAppData } }))
+      .toEqual({ command: installed, prefixArgs: [] });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
