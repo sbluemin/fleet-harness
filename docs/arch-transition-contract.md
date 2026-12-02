@@ -307,7 +307,12 @@ export interface ShellSlot {
   setLocale(locale: string): void;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
-  /** Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind the tokens `SystemBars` names. */
+  /**
+   * Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind
+   * the tokens `SystemBars` names. Every colour (`background`, `foreground`, each `surfaces.*`) is sRGB hex, `#rrggbb` or
+   * `#rrggbbaa`: the screen computes it and passes it in that form, and the test double refuses anything else. A runtime that
+   * still receives a value in another form keeps its last valid value for that colour and applies the rest of the call.
+   */
   setAppearance(appearance: {
     readonly scheme: "light" | "dark";
     readonly background: string;
@@ -843,4 +848,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.38 | 2026-12-03 | Leaving `incompatible` (Commodore decision, screen-web proposal): section 5 lets an incompatible connection check once more on the runtime's `wake()` or the person's `reopen()` and open from the start when the answer changed, without polling; section 6.1 `reopen()` serves `closed` (attach again) and `incompatible` (check again), only from a person's action. `unauthorized` is still left only by pairing again. |
 | v0.39 | 2026-12-03 | Section 3: a `vectors/` directory may sit beside the contract it exercises, one level below `shared/` (core lane's `execution/shared/conversation/vectors/`). |
 | v0.40 | 2026-12-03 | Section 6.5 gains `FontSlot.deviceFonts` (Commodore decision, screen-web proposal): `granted`, `prompt`, `denied` or `unavailable`, known before `listDeviceFonts()` is called. Section 6.3 rule 5: the screen mirrors `data-theme`, `lang` and `data-view-mode` onto the popup layer document's `<html>`. The slot file follows in the screen-web lane's next hand-over. |
-| v0.41 | 2026-12-03 | Section 7.1: named `heartbeat` events every 30 seconds on the SSE streams the screen reads (core lane, Commodore approved); shell streams unchanged. Section 6.1: an event stream object lives across `closed`, `unauthorized` and `incompatible` and is attached again by the connection, while sockets are closed and reopened by the consumer (screen-web lane). |
+| v0.41 | 2026-12-03 | Section 7.1: named `heartbeat` events every 30 seconds on the SSE streams the screen reads (core lane, Commodore approved); shell streams unchanged. Section 6.1: an event stream object lives across `closed`, `unauthorized` and `incompatible` and is attached again by the connection, while sockets are closed and reopened by the consumer (screen-web lane). Section 6.2: `setAppearance` colours are sRGB hex `#rrggbb` or `#rrggbbaa`; a runtime keeps its last valid value for a colour that arrives in another form (mobile lane, Commodore decision). |
