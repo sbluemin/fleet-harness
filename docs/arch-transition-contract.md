@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.39, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.40, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -432,7 +432,7 @@ Rules:
 2. **Congruent viewports.** The layer's viewport has the same size, origin and zoom as the screen document's viewport. A rectangle measured in the screen document is valid in the layer without conversion. Keeping this true is the runtime's duty; no coordinate crosses the slot.
 3. **`hold()` brackets a popup's life.** While the count is above zero the layer is visible and takes input over its whole area; a press outside every popup reaches the screen's own dismiss handling in the layer. At zero the layer takes no input and what is below it does.
 4. **`show()` is for popups that stay out of the way.** While the hold count is zero and the show count is above zero, the layer takes pointer input only over elements of the layer document that accept it (CSS `pointer-events` other than `none`); everywhere else, and over a popup with `pointer-events: none`, input goes to what is below. The runtime keeps `root` itself from taking input. A popup raised with `show()` alone never takes keyboard focus: when the person presses a button in it, focus stays where it was. A popup that needs typed input uses `hold()`. On web and mobile the layer is the same document, so `show()` does nothing.
-5. **The layer may be another document.** Popup code uses `element.ownerDocument` and its `defaultView`, never the global `document` or `window`, for listeners, focus and measurement. The runtime guarantees the layer document carries the same stylesheets and the same origin as the screen document.
+5. **The layer may be another document.** Popup code uses `element.ownerDocument` and its `defaultView`, never the global `document` or `window`, for listeners, focus and measurement. The runtime guarantees the layer document carries the same stylesheets and the same origin as the screen document. The attributes on the layer document's `<html>` that styles depend on — `data-theme`, `lang`, `data-view-mode` — are the screen's to keep: it mirrors the screen document's values onto the layer document and updates them when they change.
 6. **The cover marker is gone.** `data-covers-native-view`, `NATIVE_VIEW_COVER_SELECTOR` and the observer in `foundation/ui/native-view.ts` are removed from `fleet-screen`. They are already dead: no released shell since Desktop 0.33.0 reads the marker.
 
 Implementations: web and mobile return an element in the same document and a no-op `hold`. Desktop returns the root of its popup-layer surface. The legacy web implementation for old Desktop shells is described in [section 9](#9-old-app-compatibility).
@@ -509,6 +509,14 @@ The measuring of `host` and the bounds message to the main process live entirely
 
 ```ts
 export interface FontSlot {
+  /**
+   * Whether `listDeviceFonts()` can be called, known before calling it.
+   * "granted": it answers without asking, so the screen calls it by itself.
+   * "prompt": calling it asks the person, so the screen calls it only from a click.
+   * "denied": the person declined; the screen shows how to undo that and draws no button.
+   * "unavailable": this runtime cannot list fonts; the screen shows nothing.
+   */
+  readonly deviceFonts: SlotValue<"granted" | "prompt" | "denied" | "unavailable">;
   /** Font families installed on this device. Resolves null when the runtime cannot list them or the person declined. May ask for permission. */
   listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>;
   /** Families the entry bundles and has already made loadable. */
@@ -517,6 +525,8 @@ export interface FontSlot {
   readonly scale: SlotValue<number>;
 }
 ```
+
+`deviceFonts` keeps today's behaviour: canary loads the list by itself when it is already allowed and draws no button in a browser without the API, and neither can be decided by calling `listDeviceFonts()` first. Web reads the Permissions API, Mobile answers the constant `"unavailable"`, Desktop answers per window.
 
 The screen never asks a server for the fonts of the device it is drawn on. A server's own font list stays an API of that server for settings that concern the server.
 
@@ -830,3 +840,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.37 | 2026-12-03 | Section 3 (screen-web lane): a test reading a fixed data JSON with `fs` is not an import; shared fixed data lives at `fleet-protocol/features/<feature>/shared/vectors/<topic>.json`, values only, never read by product code. |
 | v0.38 | 2026-12-03 | Leaving `incompatible` (Commodore decision, screen-web proposal): section 5 lets an incompatible connection check once more on the runtime's `wake()` or the person's `reopen()` and open from the start when the answer changed, without polling; section 6.1 `reopen()` serves `closed` (attach again) and `incompatible` (check again), only from a person's action. `unauthorized` is still left only by pairing again. |
 | v0.39 | 2026-12-03 | Section 3: a `vectors/` directory may sit beside the contract it exercises, one level below `shared/` (core lane's `execution/shared/conversation/vectors/`). |
+| v0.40 | 2026-12-03 | Section 6.5 gains `FontSlot.deviceFonts` (Commodore decision, screen-web proposal): `granted`, `prompt`, `denied` or `unavailable`, known before `listDeviceFonts()` is called. Section 6.3 rule 5: the screen mirrors `data-theme`, `lang` and `data-view-mode` onto the popup layer document's `<html>`. The slot file follows in the screen-web lane's next hand-over. |
