@@ -8,6 +8,7 @@
 // The seam sits above every secret. Tickets, socket addresses, cookies, fingerprints and server origins stay on the
 // runtime's side of it: nothing in this file carries one, and the shared part never asks for one. The Desktop main
 // process and the Mobile gateway keep credentials, relay, and enforce `closed`; they do not decide connection status.
+// The connection decides when to attach again; the side that holds the credential sends the join.
 //
 // This file is types only.
 import type { OpenedSocket, ServerConnection } from "../slots/index.js";
@@ -17,7 +18,11 @@ import type { OpenedSocket, ServerConnection } from "../slots/index.js";
  * credential it holds) and reports which row of the section 7.1 table the answer was.
  */
 export type JoinOutcome =
-  /** 2xx. `access` is the success body's level; null when the server sent none (a server older than the contract). */
+  /**
+   * 2xx. `access` is the success body's level; null when the server sent none (a server older than the contract). Null is
+   * not `full`: the connection's `access` stays null, so the screen opens no write, until the contract answer settles
+   * what this server is.
+   */
   | { readonly kind: "joined"; readonly access: "full" | "monitoring" | null }
   /**
    * Pairing is needed again: 401 to a join without a token, 403 `forbidden` or `host_mismatch`, or a certificate that does
@@ -95,7 +100,10 @@ export interface ConnectionTransport {
    * The returned socket keeps frames and a close that arrive before `onmessage` and `onclose` are set.
    */
   openSocket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
-  /** An address the document may open directly for a contract path: <img>, downloads. */
+  /**
+   * An address the document may open directly for a contract path: <img>, downloads. It lies under the document's own
+   * origin (web) or is the runtime's relay address; it never carries another console's origin, host or port.
+   */
   mediaUrl(path: string): string;
   readonly closedFlag: ClosedFlag;
 }
