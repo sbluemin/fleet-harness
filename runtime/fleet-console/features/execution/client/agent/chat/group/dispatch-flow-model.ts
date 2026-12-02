@@ -16,9 +16,10 @@ import { speakerKey } from "./speaker-mark.js";
  *
  * 불변식:
  * - 순수 함수 — React·DOM·전역 상태에 의존하지 않는다.
+ * - 실패한 보드 도구 시도(`status.failed === true`)는 실제 보드 변화를 만들지 않으므로 플로우에서 생략한다.
  * - 이월된 과거 턴 항목까지 모든 원본 `entry.id` 를 `entryIds` 에 보존해 `reveal` 점프가
  *   통합 카드와 해당 과거 단계 칩을 바로 찾아 펼칠 수 있다.
- * - 복구되지 않은 오류(`unrecoveredErrors`)나 진행 중(`isLive`) 그룹은 `forceOpen = true` 로 절대 자동 접지 않는다.
+ * - 진행 중(`isLive`) 그룹은 `forceOpen = true` 로 자동 접지 않는다.
  */
 
 export type BoardActionEntry = Extract<GroupTimelineEntry, { kind: "board-action" }>;
@@ -40,10 +41,6 @@ export interface DispatchStep {
   readonly tone: DispatchTone;
   readonly reason: string;
   readonly statusText: string | null;
-  readonly errorText: string | null;
-  readonly failed: boolean;
-  readonly recovered: boolean;
-  readonly recoveredAfterMs: number | null;
   /** 이 목표에 병합된 턴 순번(0부터). 최신 턴보다 앞선 단계는 `isEarlier = true` 다. */
   readonly turnIndex: number;
   readonly isEarlier: boolean;
@@ -60,21 +57,6 @@ export interface DispatchObjectiveNode {
   readonly liveStatus: DispatchLiveStatus | null;
   readonly finalLabel: string;
   readonly finalTone: DispatchTone;
-  readonly hasFailure: boolean;
-  readonly hasUnrecoveredFailure: boolean;
-  readonly openableEntry: BoardActionEntry | null;
-}
-
-export interface DispatchErrorRecord {
-  readonly id: string;
-  readonly targetKey: string;
-  readonly targetId: string | null;
-  readonly targetTitle: string;
-  readonly action: string;
-  readonly message: string;
-  readonly at: number | null;
-  readonly recovered: boolean;
-  readonly recoveredAfterMs: number | null;
   readonly openableEntry: BoardActionEntry | null;
 }
 
@@ -86,8 +68,6 @@ export interface DispatchFlowGroup {
   readonly endedAt: number | null;
   readonly targets: readonly DispatchObjectiveNode[];
   readonly totalSteps: number;
-  readonly unrecoveredErrors: readonly DispatchErrorRecord[];
-  readonly recoveredErrors: readonly DispatchErrorRecord[];
   readonly isLive: boolean;
   readonly forceOpen: boolean;
   readonly defaultExpanded: boolean;
@@ -147,8 +127,7 @@ const DONE_ACTIONS = new Set(["complete", "criteria_approve", "restore"]);
 const ACTIVE_ACTIONS = new Set(["commence", "plan", "steer", "hand_off", "extend", "message", "create", "followup", "followup_retry"]);
 const WARN_ACTIONS = new Set(["criteria_reject", "stop", "reopen", "hand_to_person", "discard", "followup_discard", "followup_abandon", "archive", "purge", "remove"]);
 
-function actionTone(actionKey: string | null, failed: boolean): DispatchTone {
-  if (failed) return "fail";
+function actionTone(actionKey: string | null): DispatchTone {
   if (!actionKey) return "neutral";
   if (DONE_ACTIONS.has(actionKey)) return "done";
   if (ACTIVE_ACTIONS.has(actionKey)) return "active";
@@ -226,8 +205,6 @@ function buildDispatchGroup(
     bucket.items.push(tagged);
   }
 
-  const unrecoveredErrors: DispatchErrorRecord[] = [];
-  const recoveredErrors: DispatchErrorRecord[] = [];
   const targets: DispatchObjectiveNode[] = [];
 
   for (const bucket of orderedBuckets) {
@@ -241,25 +218,7 @@ function buildDispatchGroup(
     }
     const maxTurnIndex = Math.max(0, distinctStages.length - 1);
 
-    const resolvedSteps = bucket.items.map(({ entry, sourceStageIdx }) => {
-      const action = resolveLocalizedText(entry.action, locale).trim();
-      const status = entry.status ? resolveLocalizedText(entry.status.text, locale).trim() : null;
-      const failed = entry.status?.failed === true;
-      const actionKey = entry.actionKey ?? null;
-      const turnIndex = stageToTurn.get(sourceStageIdx) ?? 0;
-      return {
-        entry,
-        action,
-        actionKey,
-        status,
-        failed,
-        turnIndex,
-        reason: entry.text.trim(),
-      };
-    });
-
     const openableEntry = [...bucket.items].reverse().find(({ entry }) => Boolean(entry.target?.id || entry.objectiveId))?.entry ?? null;
-    const title = bucket.title || resolvedSteps[0]?.action || "";
 
     let liveStatus: DispatchLiveStatus | null = null;
     for (let i = bucket.items.length - 1; i >= 0; i -= 1) {
@@ -273,63 +232,27 @@ function buildDispatchGroup(
       }
     }
 
-    const steps: DispatchStep[] = resolvedSteps.map((current, index) => {
-      let recovered = false;
-      let recoveredAfterMs: number | null = null;
-      if (current.failed) {
-        const matchKey = current.actionKey ?? current.action;
-        for (let next = index + 1; next < resolvedSteps.length; next += 1) {
-          const later = resolvedSteps[next]!;
-          if (later.failed) continue;
-          if ((later.actionKey ?? later.action) === matchKey) {
-            recovered = true;
-            if (current.entry.at !== null && later.entry.at !== null && later.entry.at >= current.entry.at) {
-              recoveredAfterMs = later.entry.at - current.entry.at;
-            }
-            break;
-          }
-        }
-      }
-      const errorText = current.failed ? (current.status || current.action) : null;
-      const statusText = !current.failed ? current.status : null;
-      const step: DispatchStep = {
-        id: current.entry.id,
-        at: current.entry.at,
-        action: current.action,
-        actionKey: current.actionKey,
-        tone: actionTone(current.actionKey, current.failed),
-        reason: current.reason,
+    const steps: DispatchStep[] = bucket.items.map(({ entry, sourceStageIdx }) => {
+      const action = resolveLocalizedText(entry.action, locale).trim();
+      const statusText = entry.status ? resolveLocalizedText(entry.status.text, locale).trim() || null : null;
+      const actionKey = entry.actionKey ?? null;
+      const turnIndex = stageToTurn.get(sourceStageIdx) ?? 0;
+      return {
+        id: entry.id,
+        at: entry.at,
+        action,
+        actionKey,
+        tone: actionTone(actionKey),
+        reason: entry.text.trim(),
         statusText,
-        errorText,
-        failed: current.failed,
-        recovered,
-        recoveredAfterMs,
-        turnIndex: current.turnIndex,
-        isEarlier: current.turnIndex < maxTurnIndex,
-        sourceEntry: current.entry,
+        turnIndex,
+        isEarlier: turnIndex < maxTurnIndex,
+        sourceEntry: entry,
       };
-      if (current.failed && errorText) {
-        const record: DispatchErrorRecord = {
-          id: current.entry.id,
-          targetKey: bucket.key,
-          targetId: bucket.targetId,
-          targetTitle: title,
-          action: current.action,
-          message: errorText,
-          at: current.entry.at,
-          recovered,
-          recoveredAfterMs,
-          openableEntry,
-        };
-        if (recovered) recoveredErrors.push(record);
-        else unrecoveredErrors.push(record);
-      }
-      return step;
     });
 
+    const title = bucket.title || steps[0]?.action || "";
     const lastStep = steps[steps.length - 1]!;
-    const hasFailure = steps.some((step) => step.failed);
-    const hasUnrecoveredFailure = steps.some((step) => step.failed && !step.recovered);
 
     targets.push({
       key: bucket.key,
@@ -339,9 +262,7 @@ function buildDispatchGroup(
       turnCount: distinctStages.length,
       liveStatus,
       finalLabel: lastStep.action,
-      finalTone: hasUnrecoveredFailure ? "fail" : (liveStatus?.tone ?? lastStep.tone),
-      hasFailure,
-      hasUnrecoveredFailure,
+      finalTone: liveStatus?.tone ?? lastStep.tone,
       openableEntry,
     });
   }
@@ -354,11 +275,9 @@ function buildDispatchGroup(
     endedAt,
     targets,
     totalSteps: taggedEntries.length,
-    unrecoveredErrors,
-    recoveredErrors,
     isLive: false,
-    forceOpen: unrecoveredErrors.length > 0,
-    defaultExpanded: unrecoveredErrors.length > 0,
+    forceOpen: false,
+    defaultExpanded: false,
   };
 }
 
@@ -388,6 +307,7 @@ export function buildDispatchTimeline(
     const entry = entries[index]!;
 
     if (entry.kind === "board-action" && !isAskAction(entry)) {
+      if (entry.status?.failed === true) continue;
       boardBuffer.push(entry);
       continue;
     }
@@ -632,7 +552,7 @@ export function buildDispatchTimeline(
     const isLatestGroup = idx === lastGroupIndex;
     // 도구 실행 직후 답장 스트리밍이 시작되더라도 같은 턴이 끝날 때까지 isLive 를 유지해 급접힘 점프를 막는다.
     const isLive = isWorking && (idx === rawItems.length - 1 || (trailingStreamingMessage && idx === rawItems.length - 2));
-    const forceOpen = item.group.unrecoveredErrors.length > 0 || isLive;
+    const forceOpen = isLive;
     const defaultExpanded = forceOpen || isLatestGroup;
     if (isLive === item.group.isLive && forceOpen === item.group.forceOpen && defaultExpanded === item.group.defaultExpanded) {
       return item;
