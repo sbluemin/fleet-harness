@@ -48,6 +48,19 @@ export {
   type ChromeSnapshotTarget,
 } from "./snapshot-publisher.js";
 export {
+  CHROME_FRAME_STREAM_PREFIX,
+  CHROME_FRAME_TAB_HEADER,
+  createRemoteFrameHub,
+  parseChromeFrameStreamUrl,
+  type ParsedChromeFrameStreamPath,
+  type RemoteFrameHub,
+  type RemoteFrameHubDeps,
+  type RemoteFrameHubStats,
+  type RemoteFrameInput,
+  type RemoteFrameStreamAuthorizer,
+  type RemoteFrameStreamAuthResult,
+} from "./remote-frames.js";
+export {
   authorizeChromeSurfaceCall,
   createSingleConsoleSurfaceResolver,
   sameSurfaceRef,
