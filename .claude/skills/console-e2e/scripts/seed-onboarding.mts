@@ -6,7 +6,7 @@
 // first-run keys in features/onboarding/client/seen-store.ts. Run it
 // with the Console package's tsx so the TypeScript sources resolve:
 //
-//   pnpm --dir <worktree>/runtime/fleet-console exec tsx \
+//   pnpm --dir <worktree>/runtime/fleet-screen exec tsx \
 //     <worktree>/.claude/skills/console-e2e/scripts/seed-onboarding.mts \
 //     --console-dir "$E2E_DIR/console" [--keep <key> ...] [--dry-run]
 //
@@ -18,7 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const consoleSrc = join(root, "runtime/fleet-console");
+const consoleSrc = join(root, "runtime/fleet-screen");
 const load = (path: string) => import(pathToFileURL(path).href);
 
 const args = process.argv.slice(2);

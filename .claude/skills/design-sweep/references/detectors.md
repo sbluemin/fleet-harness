@@ -4,8 +4,8 @@
 
 Living sources — read these for the target scope. The figures below are detector leads, not acceptance thresholds; verify every token, count, dimension, and exception against these sources before classifying a defect:
 
-- `runtime/fleet-console/core/client/src/styles/theme.css` — token vocabulary and per-theme envelopes.
-- `runtime/fleet-console/tests/design-contract.test.ts` — the machine-readable charter: what is already pinned and enforced.
+- `runtime/fleet-screen/core/client/src/styles/theme.css` — token vocabulary and per-theme envelopes.
+- `runtime/fleet-core/tests/design-contract.test.ts` — the machine-readable charter: what is already pinned and enforced.
 - `runtime/fleet-console/AGENTS.md` + doctrine comments inside `components.css` — approved exceptions and channel rules.
 
 **Three-channel color charter.** Every color speaks on exactly one channel:
@@ -29,7 +29,7 @@ Living sources — read these for the target scope. The figures below are detect
 
 Run the detectors over `<scope>` — for `full` depth, sweep each surface family (in parallel when useful); for `quick`, run directly:
 
-- **Raw color literals**: `oklch\([0-9]` and hex literals in any CSS outside `theme.css` token definitions. Near-achromatic shadow/scrim/sheen literals are doctrine-sanctioned depth effects (console AGENTS.md Design invariants) — classify them out instead of reporting them. Always include features (`runtime/fleet-console/features/*`); most raw literals live there.
+- **Raw color literals**: `oklch\([0-9]` and hex literals in any CSS outside `theme.css` token definitions. Near-achromatic shadow/scrim/sheen literals are doctrine-sanctioned depth effects (console AGENTS.md Design invariants) — classify them out instead of reporting them. Always include features (`runtime/fleet-screen/features/*`); most raw literals live there.
 - **Signal misuse**: `warn|aurora|positive|coral` tokens on non-state surfaces (badges, chips, avatars, identity marks, version labels).
 - **Brass misuse**: brass on permanently-lit ornaments or identity roles (its only roles: location and primary action), or a chromatic brass literal in any theme block.
 - **Focus outlines**: `outline:` or ring `box-shadow` in `:focus`/`:focus-visible`/`:focus-within` rules outside `forced-colors` blocks.

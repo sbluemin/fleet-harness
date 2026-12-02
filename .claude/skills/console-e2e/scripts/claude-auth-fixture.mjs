@@ -6,7 +6,7 @@
  *
  *   1. Node: `import { createClaudeAuthFixture } from ".../claude-auth-fixture.mjs"`; hand it a nativeFetch and call
  *      `fixture.install(globalThis)` (or use `fixture.fetch` directly). Used by the real-client check,
- *      runtime/fleet-console/tests/claude-auth-client-fixture.test.ts.
+ *      runtime/fleet-screen/tests/claude-auth-client-fixture.test.ts.
  *   2. Page: `node claude-auth-fixture.mjs --state <state> --out <abs>/claude-auth-init.js` writes a pre-navigation
  *      init-script (the stringified `createClaudeAuthFixture` plus a few install lines, so the page runs the same code
  *      the test ran). Load it where references/agent-browser.md#mock-page-api-responses-before-navigation loads an
@@ -39,7 +39,7 @@
  *   numbers stay each objective's own mock).
  *
  * Verify without a browser or host:
- *   pnpm --filter @dotobokuri/fleet-console exec vitest run tests/claude-auth-client-fixture.test.ts
+ *   pnpm --filter @fleet-console/screen exec vitest run tests/claude-auth-client-fixture.test.ts
  *   (nativeFetch is a sentinel that fails when called; the real client functions run against this fixture.)
  * Generate and clean up:
  *   node .claude/skills/console-e2e/scripts/claude-auth-fixture.mjs --state success --out <abs-owned-run>/claude-auth-init.js
