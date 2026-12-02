@@ -1428,7 +1428,7 @@ function TheaterActionsMenu({ sections, theater, anchor, atCursor = false, onDel
 
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div className="group-context-menu-overlay" data-native-browser-transparent role="presentation" onPointerDown={(event) => event.stopPropagation()}>
+      <div className="group-context-menu-overlay" role="presentation" onPointerDown={(event) => event.stopPropagation()}>
         <div
           ref={menuRef}
           className="theater-menu side-bar-theater-menu"

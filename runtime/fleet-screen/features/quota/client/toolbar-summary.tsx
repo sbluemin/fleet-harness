@@ -687,7 +687,6 @@ function UnsupportedQuotaTip({ id, anchor, providerId, name, note }: {
   return (
     <PopupPortal open mode="passive">
       <div
-        {...(entered ? { "data-covers-native-view": "" } : {})}
         ref={cardRef}
         id={id}
         role="tooltip"
@@ -806,7 +805,6 @@ function QuotaHoverCard({
   return (
     <PopupPortal open mode="passive">
       <div
-        {...(isShown ? { "data-covers-native-view": "" } : {})}
         ref={cardRef}
         id={id}
         role="tooltip"
@@ -1033,7 +1031,7 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
   if (api === null) return null;
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div data-covers-native-view=""
+      <div
         ref={popoverRef}
         id={id}
         className={`quota-popover${placement?.bottom !== undefined ? " quota-popover--above" : ""}`}

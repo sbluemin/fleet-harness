@@ -6,7 +6,6 @@ import { loadCommodore, useCommodore } from "../../../commodore/client/commodore
 import { readCommodoreList, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
 
 import { getConsoleAreaRect, getConsoleAreaWidth, getFixedOrigin } from "@fleet-console/ui/console-area";
-import { NATIVE_VIEW_COVER_ATTRIBUTE } from "@fleet-console/ui/native-view";
 import {
   PopupPortal,
   getOwnerDocument,
@@ -218,7 +217,7 @@ function ApprovalPeekChip() {
 
   return (
     <PopupPortal open mode="passive" interactive>
-      <div className={`approval-peek${low ? " is-low" : ""}`} role="status" {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }}>
+      <div className={`approval-peek${low ? " is-low" : ""}`} role="status">
         <span className="approval-peek-dot" aria-hidden="true" />
         <span className="approval-peek-copy">
           <strong>{t("approval.peekUrgent")}</strong>
@@ -282,7 +281,7 @@ function ApprovalList() {
   });
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div ref={panelRef} className="approval-surface" role="dialog" aria-modal="false" {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }} aria-labelledby="approval-surface-title">
+      <div ref={panelRef} className="approval-surface" role="dialog" aria-modal="false" aria-labelledby="approval-surface-title">
         <span ref={nibRef} className="approval-nib" aria-hidden="true" />
         <header className="approval-surface-head">
           <h2 id="approval-surface-title">{t("approval.title")}</h2>
