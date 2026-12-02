@@ -1,3 +1,4 @@
+import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import type {
   BackNavigation,
   DevicePreferences,
@@ -153,24 +154,13 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
       return lastValidColors[field] ?? defaults[field];
     };
 
-    const backgroundValid = typeof appearance.background === "string" && isValidHexColor(appearance.background);
     const background = resolveField("background", appearance.background);
     const foreground = resolveField("foreground", appearance.foreground);
-    const bg = resolveField(
-      "bg",
-      appearance.surfaces?.bg,
-      backgroundValid ? background : (lastValidColors.bg ?? background),
-    );
-    const bgDeep = resolveField(
-      "bgDeep",
-      appearance.surfaces?.bgDeep,
-      backgroundValid ? background : (lastValidColors.bgDeep ?? background),
-    );
-    const surface = resolveField(
-      "surface",
-      appearance.surfaces?.surface,
-      backgroundValid ? background : (lastValidColors.surface ?? background),
-    );
+    // When `surfaces` is omitted (e.g., screen could not resolve scrim), keep the last valid
+    // surface values if available, falling back to `background` / default scrim on first paint.
+    const bg = resolveField("bg", appearance.surfaces?.bg, lastValidColors.bg ?? background);
+    const bgDeep = resolveField("bgDeep", appearance.surfaces?.bgDeep, lastValidColors.bgDeep ?? background);
+    const surface = resolveField("surface", appearance.surfaces?.surface, lastValidColors.surface ?? background);
     const scrim = resolveField(
       "scrim",
       appearance.surfaces?.scrim,
@@ -317,7 +307,7 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     // Contract v0.40: mobile cannot list device fonts, so the value never changes.
     deviceFonts: readonlySlotValue(createSlotValue<"granted" | "prompt" | "denied" | "unavailable">("unavailable")),
     listDeviceFonts: async () => null,
-    bundled: Object.freeze([...(options.bundledFonts ?? [])]),
+    bundled: Object.freeze([...(options.bundledFonts ?? SCREEN_BUNDLED_FONTS)]),
     scale: readonlySlotValue(fontScale),
   };
 

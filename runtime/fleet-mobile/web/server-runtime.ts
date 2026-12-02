@@ -1,6 +1,7 @@
 import {
   createConnection,
   type ManagedConnection,
+  type RawSocket,
 } from "@fleet-console/screen/connection";
 import type {
   ConnectionSlot,
@@ -65,7 +66,7 @@ export interface CreateMobileServerRuntimeOptions {
   readonly fetch?: typeof globalThis.fetch;
   readonly createEventSource?: (url: string) => EventSourceLike;
   readonly locationHost?: () => string;
-  readonly createWebSocket?: (url: string) => WebSocket;
+  readonly createWebSocket?: (url: string) => RawSocket;
   readonly storage?: MobileDeviceStorage;
   /** Optional clock override for deterministic tests (`online` wake deduplication). */
   readonly now?: () => number;

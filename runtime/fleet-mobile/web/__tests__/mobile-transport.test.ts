@@ -1,5 +1,6 @@
 import type {
   ConnectionTransport,
+  RawSocket,
   TransportError,
 } from "@fleet-console/screen/connection";
 import type { ScreenSlots, SocketOpenError } from "@fleet-console/screen/slots";
@@ -7,7 +8,7 @@ import { createFakeScreenSlots } from "@fleet-console/screen/testing";
 import { describe, expect, it } from "vitest";
 import { type MobileBridgeWindow, type NativeLinkResult } from "../bridge.js";
 import { createMobileDeviceStorage } from "../device-storage.js";
-import { createMobileEntryRuntime } from "../main.js";
+import { createMobileEntryRuntime } from "../mobile-runtime.js";
 import {
   createMobileServerManagement,
   createMobileServerTransport,
@@ -269,6 +270,111 @@ describe("createMobileServerTransport", () => {
     }
     expect((busyErr as SocketOpenError).kind).toBe("unreachable");
     expect((busyErr as SocketOpenError).code).toBe("busy");
+
+    eventClient.dispose();
+  });
+
+  it("wires openSocket through shared openTicketedSocket with relay URL, grant filtering, pre-handler buffering, and error mapping", async () => {
+    const ticketCalls: Array<{ url: string; body: unknown }> = [];
+    const openedUrls: string[] = [];
+    const createdSockets: Array<RawSocket & { emitOpen(): void; emitMessage(data: unknown): void }> = [];
+
+    let nextTicketResponse: () => Response = () =>
+      new Response(JSON.stringify({ ticket: "tk-1", ttlMs: 10_000, sessionId: "sess-1" }), { status: 200 });
+
+    const fakeFetch: typeof globalThis.fetch = async (input, init) => {
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+      ticketCalls.push({ url: String(input), body });
+      return nextTicketResponse();
+    };
+
+    const createFakeSocket = (url: string): RawSocket => {
+      openedUrls.push(url);
+      const sock = {
+        binaryType: "blob",
+        readyState: 0,
+        onopen: null as RawSocket["onopen"],
+        onmessage: null as RawSocket["onmessage"],
+        onclose: null as RawSocket["onclose"],
+        onerror: null as RawSocket["onerror"],
+        send() {},
+        close() {
+          sock.readyState = 3;
+        },
+        emitOpen() {
+          sock.readyState = 1;
+          sock.onopen?.({});
+        },
+        emitMessage(data: unknown) {
+          sock.onmessage?.({ data });
+        },
+      };
+      createdSockets.push(sock);
+      return sock;
+    };
+
+    const eventClient = createMultiplexedEventClient({ fetch: fakeFetch });
+    const transport = createMobileServerTransport({
+      serverId: "srv-ws",
+      initiallyClosed: false,
+      eventClient,
+      fetch: fakeFetch,
+      locationHost: () => "127.10.20.30:40000",
+      createWebSocket: createFakeSocket,
+    });
+
+    // 1. Terminal socket: ticket POST -> wss relay upgrade -> early frames buffered before onmessage attaches
+    const termPromise = transport.openSocket("terminal", { sessionId: "sess-1" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ticketCalls[0]).toEqual({
+      url: "/s/srv-ws/api/v1/standalone-cli/ticket",
+      body: { sessionId: "sess-1" },
+    });
+    expect(openedUrls[0]).toBe("wss://127.10.20.30:40000/s/srv-ws/api/v1/terminal/ws?ticket=tk-1");
+    createdSockets[0]!.emitOpen();
+    createdSockets[0]!.emitMessage("early-banner");
+    const termOpened = await termPromise;
+    expect(termOpened.grant).toEqual({ sessionId: "sess-1" });
+    const received: unknown[] = [];
+    termOpened.socket.onmessage = (ev) => received.push(ev.data);
+    expect(received).toEqual(["early-banner"]);
+
+    // 2. Chat socket adds channel: "chat" and still upgrades via /s/<id>/api/v1/terminal/ws
+    nextTicketResponse = () =>
+      new Response(JSON.stringify({ ticket: "tk-chat", ttlMs: 10_000, cursor: 42 }), { status: 200 });
+    const chatPromise = transport.openSocket("chat", { conversationId: "conv-1" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ticketCalls[1]).toEqual({
+      url: "/s/srv-ws/api/v1/agent/ticket",
+      body: { conversationId: "conv-1", channel: "chat" },
+    });
+    expect(openedUrls[1]).toBe("wss://127.10.20.30:40000/s/srv-ws/api/v1/terminal/ws?ticket=tk-chat");
+    createdSockets[1]!.emitOpen();
+    const chatOpened = await chatPromise;
+    expect(chatOpened.grant).toEqual({ cursor: 42 });
+
+    // 3. Server 401 -> unreachable/unauthorized; server 403 -> refused; gateway pin_mismatch -> unreachable/unauthorized
+    nextTicketResponse = () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+    await expect(transport.openSocket("terminal", {})).rejects.toMatchObject({
+      kind: "unreachable",
+      code: "unauthorized",
+    });
+
+    nextTicketResponse = () => new Response(JSON.stringify({ error: "read_only" }), { status: 403 });
+    await expect(transport.openSocket("terminal", {})).rejects.toMatchObject({
+      kind: "refused",
+      code: "read_only",
+    });
+
+    nextTicketResponse = () =>
+      new Response(JSON.stringify({ error: { code: "pin_mismatch" } }), {
+        status: 502,
+        headers: { "X-Fleet-Gateway-Error": "pin_mismatch" },
+      });
+    await expect(transport.openSocket("terminal", {})).rejects.toMatchObject({
+      kind: "unreachable",
+      code: "unauthorized",
+    });
 
     eventClient.dispose();
   });

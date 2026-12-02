@@ -1,3 +1,4 @@
+import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import { describe, expect, it } from "vitest";
 import {
   type MobileBridgeWindow,
@@ -92,6 +93,8 @@ describe("createMobileShellSlots", () => {
     expect(shell.preferences?.colorMode.get()).toBe("dark");
     expect(shell.preferences?.textSize.get()).toBe("large");
     expect(shell.preferences?.systemScheme.get()).toBe("light");
+    expect(fonts.deviceFonts.get()).toBe("unavailable");
+    expect(fonts.bundled).toEqual(SCREEN_BUNDLED_FONTS);
     expect(fonts.scale.get()).toBe(1.25);
     expect(shell.storage?.get("fleet-console.theme-hint")).toBe("dark");
 
@@ -119,6 +122,13 @@ describe("createMobileShellSlots", () => {
     expect(warnings[0]).toContain("background");
     expect(warnings[0]).toContain("bgDeep");
     expect(warnings[0]).toContain("scrim");
+    // Omitted `surfaces` (e.g., handoff 8 when scrim cannot be resolved) keeps last valid surfaces with no warning.
+    shell.setAppearance({
+      scheme: "dark",
+      background: "#131313",
+      foreground: "#fefefe",
+    });
+    expect(warnings).toHaveLength(1);
     shell.systemBars?.setSurfaces({ top: "bg-deep", bottom: "surface" });
     shell.systemBars?.setEdgeToEdge(true);
     shell.systemBars?.setEdgeToEdge(false);
@@ -158,6 +168,17 @@ describe("createMobileShellSlots", () => {
         scheme: "dark",
         background: "#111111",
         foreground: "#fafafa",
+        bg: "#121212",
+        bgDeep: "#080808",
+        surface: "#202020",
+        scrim: "#00000080",
+      },
+      {
+        v: 1,
+        type: "colors",
+        scheme: "dark",
+        background: "#131313",
+        foreground: "#fefefe",
         bg: "#121212",
         bgDeep: "#080808",
         surface: "#202020",
