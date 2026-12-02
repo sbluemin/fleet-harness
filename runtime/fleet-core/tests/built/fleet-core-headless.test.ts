@@ -41,9 +41,10 @@ function isolatedEnv(root: string, slot: string): NodeJS.ProcessEnv {
   const xdgCache = path.join(root, "xdg-cache");
   const xdgData = path.join(root, "xdg-data");
   const claudeConfig = path.join(root, "claude-config");
+  const claudeTmp = path.join(root, "claude-tmp");
   const codexHome = path.join(root, "codex-home");
   const stubBinDir = path.join(root, "stub-bin");
-  for (const dir of [home, xdgConfig, xdgCache, xdgData, claudeConfig, codexHome, stubBinDir]) {
+  for (const dir of [home, xdgConfig, xdgCache, xdgData, claudeConfig, claudeTmp, codexHome, stubBinDir]) {
     fs.mkdirSync(dir, { recursive: true });
   }
   const claudeBin = createNoopCliStub(stubBinDir, "claude");
@@ -71,6 +72,7 @@ function isolatedEnv(root: string, slot: string): NodeJS.ProcessEnv {
   env.XDG_CACHE_HOME = xdgCache;
   env.XDG_DATA_HOME = xdgData;
   env.CLAUDE_CONFIG_DIR = claudeConfig;
+  env.CLAUDE_CODE_TMPDIR = claudeTmp;
   env.CLAUDE_SECURESTORAGE_CONFIG_DIR = "";
   env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
   env.CODEX_HOME = codexHome;
