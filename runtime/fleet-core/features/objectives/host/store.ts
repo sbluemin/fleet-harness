@@ -17,7 +17,7 @@ import { RESULT_LIMITS, type CompletionResultInput, type EvidenceMetadata, type 
 import { artifactTarget, checkedResultInput, completionResultsSchema, evidenceMetadataSchema, patchedResultInput, prObservationSchema, prTarget, resultIdentity, ResultValidationError, storedEvidenceSchema, storedResultsSchema } from "./schemas/results.js";
 import { EVIDENCE_EXTENSIONS, type EvidenceBytes } from "./evidence.js";
 import { deriveFailedOutcome } from "./views.js";
-import { storedDecisionHeader } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { storedDecisionHeader } from "../../commodore/host/schemas/questions.js";
 import {
   objectiveActionSchema,
   objectiveActorSchema,

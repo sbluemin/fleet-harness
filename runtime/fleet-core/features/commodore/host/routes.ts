@@ -27,7 +27,7 @@ import { CommodoreStoreError, safeErrorCode } from "./errors.js";
 import { effectiveCommodorePlugins, MAX_COMMODORE_PLUGINS } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { EffectiveCommodorePluginsView, GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { commodorePluginSetSchema, effectivePluginsQuerySchema, globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
-import { decisionAnswersSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { decisionAnswersSchema } from "./schemas/questions.js";
 import type { CommodoreStore } from "./store.js";
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_COMMODORE_REFERENCES, MAX_DESCRIPTION, MAX_INTEL_TEXT, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";

@@ -19,12 +19,6 @@
   },
   {
     "rule": "R1",
-    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/questions.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-protocol/features/commodore/shared/contracts/taskforce.ts",
     "to": "zod",
     "owner": "core"

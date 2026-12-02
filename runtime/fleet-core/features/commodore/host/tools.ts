@@ -6,7 +6,8 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { defineConsoleTool } from "../../execution/shared/actions.js";
 import { z } from "zod";
 
-import { decisionQuestionSchema, MAX_DECISION_QUESTIONS, ownAnswer } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { MAX_DECISION_QUESTIONS, ownAnswer } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { decisionQuestionSchema } from "./schemas/questions.js";
 import { commodoreSessionToolName } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { parseFail, refuse, text } from "./tool-results.js";
 import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_LINKS, MAX_MEMORY_SOURCES, MAX_MEMORY_TITLE, memoryBranchSchema, memoryRefSchema, type MemoryEntry, type MemorySource } from "./memory.js";

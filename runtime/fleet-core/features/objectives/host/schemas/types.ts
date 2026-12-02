@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { storedDecisionHeader } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { storedDecisionHeader } from "../../../commodore/host/schemas/questions.js";
 import { taskforceIdSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import {
   MAX_COMMODORE_WHY,

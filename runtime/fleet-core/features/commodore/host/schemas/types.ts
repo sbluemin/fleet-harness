@@ -9,8 +9,8 @@ import {
   MAX_DECISION_OPTIONS,
   MAX_DECISION_QUESTION,
   MAX_DECISION_QUESTIONS,
-  storedDecisionHeader,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { storedDecisionHeader } from "./questions.js";
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import {
   COMMODORE_EFFORTS,
