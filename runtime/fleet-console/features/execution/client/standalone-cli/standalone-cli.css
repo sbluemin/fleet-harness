@@ -35,8 +35,9 @@
 }
 
 /* 열린 동안 칸의 나머지(밑의 대화, 그 맨 위 줄 pill, 칸에 꽂힌 독)는 마운트·크기를 둔 채 가린다 — 가려진 것은
-   그려지지도, 포인터를 받지도 않는다. 칸 밖의 사이드바와 맨 위 줄 공용 도구모음(.conversation-band)은 그대로다. */
-.conversation-stage:has(> .standalone-cli-layer.is-open) > :not(.standalone-cli-layer):not(.standalone-cli-palette-overlay) {
+   그려지지도, 포인터를 받지도 않는다. 칸 밖의 사이드바와 맨 위 줄 공용 도구모음(.conversation-band)은 그대로다.
+   `:has()` 대신 스테이지 클래스(`.has-standalone-cli-open`)로 제어해 하위 DOM 변이마다 전체 스테이지 스타일 무효화를 막는다. */
+.conversation-stage.has-standalone-cli-open > :not(.standalone-cli-layer):not(.standalone-cli-palette-overlay) {
   visibility: hidden;
 }
 

@@ -1,5 +1,5 @@
 import type { Translate } from "@fleet-console/i18n";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type { WorldActorSpec, WorldChatChannel, WorldChatFeedEntry } from "../../shared/world-types.js";
@@ -512,6 +512,7 @@ const ChatLogLine = memo(function ChatLogLine({
                 size={avatarSize}
                 label={entry.actorName}
                 decorative
+                placement="transcript"
               />
             ) : (
               <span className="the-world-chat-avatar-fallback">{avatarInitial}</span>
@@ -747,6 +748,698 @@ function extractInlineMentions(
   return { matched: found, body: remaining.trim(), isBroadcast };
 }
 
+const QUICK_DIRECTIVE_PRESETS = [
+  { labelKey: "theWorld.chat.quickBriefingLabel", textKey: "theWorld.chat.quickBriefingText" },
+  { labelKey: "theWorld.chat.quickGoalsLabel", textKey: "theWorld.chat.quickGoalsText" },
+  { labelKey: "theWorld.chat.quickRoutineLabel", textKey: "theWorld.chat.quickRoutineText" },
+] as const;
+
+interface WorldChatComposerHandle {
+  readonly focusInput: (moveCaretToEnd?: boolean) => void;
+  readonly blurInput: () => void;
+  readonly resetPopovers: () => void;
+  readonly addReplyMention: (actorId: string) => void;
+}
+
+interface WorldChatComposerProps {
+  readonly actors: readonly WorldActorSpec[];
+  readonly nearActor: WorldActorSpec | null;
+  readonly chatActive: boolean;
+  readonly pendingChatMention: ReturnType<typeof useWorldStore>["pendingChatMention"];
+  readonly deps: TheWorldClientDeps;
+  readonly t: Translate<TheWorldMessageKey>;
+  readonly onStatusBanner: (msg: string) => void;
+  readonly onExecuteSlashCommand?: ((command: string, arg: string) => boolean) | undefined;
+  readonly onAddOptimistic: (entries: readonly WorldChatFeedEntry[]) => void;
+  readonly onRemoveOptimistic: (ids: ReadonlySet<string>) => void;
+  readonly onEscapeFromInput: () => void;
+}
+
+/**
+ * 입력창·멘션/슬래시 자동완성·빠른 지시 칩을 별도 경계로 분리해 타이핑마다 채팅 로그 전체가 다시 그려지지 않게 한다.
+ */
+const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComposerProps>(function WorldChatComposer({
+  actors,
+  nearActor,
+  chatActive,
+  pendingChatMention,
+  deps,
+  t,
+  onStatusBanner,
+  onExecuteSlashCommand,
+  onAddOptimistic,
+  onRemoveOptimistic,
+  onEscapeFromInput,
+}, ref) {
+  const [mentionIds, setMentionIds] = useState<readonly string[]>([]);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionDismissedAt, setMentionDismissedAt] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissedAt, setSlashDismissedAt] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const sentHistoryRef = useRef<string[]>([]);
+  const historyCursorRef = useRef(-1);
+  const historySavedDraftRef = useRef("");
+  const optimisticSeqRef = useRef(0);
+  const actorsRef = useRef(actors);
+  actorsRef.current = actors;
+
+  useImperativeHandle(ref, () => ({
+    focusInput(moveCaretToEnd = false) {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      if (moveCaretToEnd) {
+        const end = input.value.length;
+        try {
+          input.setSelectionRange(end, end);
+        } catch {
+          // 선택 범위 설정 미지원 환경 무시
+        }
+      }
+    },
+    blurInput() {
+      if (document.activeElement === inputRef.current) {
+        inputRef.current?.blur();
+      }
+    },
+    resetPopovers() {
+      setMentionDismissedAt(null);
+      setSlashDismissedAt(null);
+    },
+    addReplyMention(actorId: string) {
+      if (!actorsRef.current.some((a) => a.id === actorId)) return;
+      setMentionDismissedAt(null);
+      setMentionIds((prev) => {
+        const cleaned = prev.filter((id) => id !== MENTION_ALL_ID);
+        return cleaned.includes(actorId) ? cleaned : [...cleaned, actorId];
+      });
+      window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    },
+  }), []);
+
+  // SimCity 구역 Inspector·우클릭 퀵메뉴·하늘 조망 합동 드래그 등의 `@사령관` 멘션 요청을 수신해 칩 삽입 + 프리필 + 자동 활성화 + 포커스한다.
+  useEffect(() => {
+    const req = pendingChatMention;
+    if (!req) return;
+    consumeChatMention(req.nonce);
+    setMentionDismissedAt(null);
+    const nextIds = req.actorIds && req.actorIds.length > 0 ? req.actorIds : [req.actorId];
+    setMentionIds((prev) => {
+      const merged = prev.filter((id) => id !== MENTION_ALL_ID);
+      for (const id of nextIds) {
+        if (id && !merged.includes(id)) merged.push(id);
+      }
+      return merged;
+    });
+    if (req.prefillText && req.prefillText.trim().length > 0) {
+      const formatted = req.prefillText.endsWith(" ") ? req.prefillText : `${req.prefillText} `;
+      setDraft((prev) => (prev.trim().length === 0 ? formatted : prev));
+    }
+    activateChat();
+    window.requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      const end = input.value.length;
+      try {
+        input.setSelectionRange(end, end);
+      } catch {
+        // 선택 범위 설정 미지원 환경 무시
+      }
+    });
+  }, [pendingChatMention]);
+
+  const commodoreActors = useMemo(
+    () => actors.filter((a) => a.role === "commodore" && Boolean(a.commodoreId)),
+    [actors],
+  );
+  const broadcastMentionActive = mentionIds.includes(MENTION_ALL_ID) && commodoreActors.length > 0;
+
+  // 사라진 캐릭터가 멘션 칩에 남아 있지 않도록 정리한다.
+  const mentionedActors = useMemo(
+    () => mentionIds
+      .filter((id) => id !== MENTION_ALL_ID)
+      .map((id) => actors.find((a) => a.id === id))
+      .filter((a): a is WorldActorSpec => a !== undefined),
+    [actors, mentionIds],
+  );
+
+  const slashParsed = useMemo(
+    () => (onExecuteSlashCommand && mentionIds.length === 0 ? parseSlashDraft(draft) : null),
+    [draft, mentionIds.length, onExecuteSlashCommand],
+  );
+  const slashOpen =
+    slashParsed !== null
+    && !slashParsed.hasSpace
+    && slashDismissedAt !== draft;
+
+  const slashCandidates = useMemo<readonly WorldSlashCommandSpec[]>(() => {
+    if (!slashOpen || !slashParsed) return [];
+    const q = slashParsed.cmdQuery;
+    if (!q) return WORLD_SLASH_COMMANDS;
+    return WORLD_SLASH_COMMANDS.filter((cmd) => {
+      if (cmd.id.includes(q)) return true;
+      if (cmd.aliases?.some((alias) => alias.toLowerCase().includes(q))) return true;
+      if (t(cmd.descKey).toLowerCase().includes(q)) return true;
+      return false;
+    });
+  }, [slashOpen, slashParsed, t]);
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashParsed?.cmdQuery, slashCandidates.length]);
+
+  const trailingToken = useMemo(() => findTrailingMentionToken(draft), [draft]);
+  const mentionOpen = !slashOpen && trailingToken !== null && mentionDismissedAt !== draft;
+
+  const mentionCandidates = useMemo<readonly MentionCandidate[]>(() => {
+    if (!mentionOpen || !trailingToken) return [];
+    const list: MentionCandidate[] = [];
+    if (
+      commodoreActors.length >= 2
+      && !mentionIds.includes(MENTION_ALL_ID)
+      && matchesBroadcastQuery(trailingToken.query)
+    ) {
+      list.push({ kind: "broadcast", id: MENTION_ALL_ID, count: commodoreActors.length });
+    }
+    for (const actor of actors) {
+      if (mentionIds.includes(actor.id)) continue;
+      if (broadcastMentionActive && actor.role === "commodore" && actor.commodoreId) continue;
+      if (!matchesActorQuery(actor, trailingToken.query)) continue;
+      list.push({ kind: "actor", id: actor.id, actor });
+    }
+    return list;
+  }, [actors, broadcastMentionActive, commodoreActors.length, mentionIds, mentionOpen, trailingToken]);
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [trailingToken?.query, mentionCandidates.length]);
+
+  const commitMentionCandidate = (candidate: MentionCandidate) => {
+    if (candidate.kind === "broadcast") {
+      setMentionIds([MENTION_ALL_ID]);
+    } else {
+      setMentionIds((prev) => {
+        const cleaned = prev.filter((id) => id !== MENTION_ALL_ID);
+        return cleaned.includes(candidate.actor.id) ? cleaned : [...cleaned, candidate.actor.id];
+      });
+    }
+    if (trailingToken) {
+      const before = draft.slice(0, trailingToken.start).trimEnd();
+      setDraft(before ? `${before} ` : "");
+    }
+    setMentionDismissedAt(null);
+    window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+  };
+
+  const triggerMentionPicker = () => {
+    setMentionDismissedAt(null);
+    if (!trailingToken) {
+      setDraft((prev) => (prev.length === 0 || /\s$/.test(prev) ? `${prev}@` : `${prev} @`));
+    }
+    window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+  };
+
+  const resolveSlashCommandSpec = useCallback((token: string): WorldSlashCommandSpec | null => {
+    const normalized = token.trim().toLowerCase();
+    if (!normalized) return null;
+    for (const cmd of WORLD_SLASH_COMMANDS) {
+      if (cmd.id === normalized || cmd.aliases?.some((a) => a.toLowerCase() === normalized)) {
+        return cmd;
+      }
+    }
+    return null;
+  }, []);
+
+  const executeSlashDraft = useCallback((commandId: string, arg: string) => {
+    if (!onExecuteSlashCommand) return false;
+    const ok = onExecuteSlashCommand(commandId, arg);
+    setDraft("");
+    setSlashDismissedAt(null);
+    setMentionDismissedAt(null);
+    if (ok) {
+      deactivateChat();
+      inputRef.current?.blur();
+    }
+    return ok;
+  }, [onExecuteSlashCommand]);
+
+  const handleSend = async () => {
+    const raw = draft.trim();
+    if (!raw || sending) return;
+
+    if (onExecuteSlashCommand && mentionIds.length === 0 && raw.startsWith("/")) {
+      const parsed = parseSlashDraft(raw);
+      const spec = parsed ? resolveSlashCommandSpec(parsed.cmdQuery) : null;
+      if (spec) {
+        executeSlashDraft(spec.id, parsed?.arg ?? "");
+      } else {
+        onStatusBanner(t("theWorld.chat.slashUnknownToast", { cmd: parsed?.cmdQuery || "" }));
+      }
+      return;
+    }
+
+    const inline = extractInlineMentions(raw, actors);
+    const recipients: WorldActorSpec[] = broadcastMentionActive
+      ? [...commodoreActors]
+      : [...mentionedActors];
+    for (const candidate of inline.matched) {
+      if (!recipients.some((r) => r.id === candidate.id)) recipients.push(candidate);
+    }
+    const usedBroadcast = (broadcastMentionActive || inline.isBroadcast) && commodoreActors.length >= 2;
+
+    const body = inline.matched.length > 0 ? inline.body : raw;
+    if (!body) return;
+
+    if (recipients.length === 0) {
+      if (nearActor) {
+        recipients.push(nearActor);
+      } else {
+        triggerMentionPicker();
+        onStatusBanner(t("theWorld.chat.mentionRequiredToast"));
+        return;
+      }
+    }
+
+    const prevDraft = draft;
+    const prevMentionIds = mentionIds;
+    const sendAt = Date.now();
+    const senderLabel = t("theWorld.chat.admiralSender");
+    const pendingByRecipient = new Map<string, WorldChatFeedEntry>();
+    const newOptimistic: WorldChatFeedEntry[] = [];
+    for (const recipient of recipients) {
+      optimisticSeqRef.current += 1;
+      const optEntry: WorldChatFeedEntry = {
+        id: `optimistic-player-${sendAt}-${optimisticSeqRef.current}`,
+        channel: "chat",
+        kind: "player",
+        actorId: "player",
+        actorName: senderLabel,
+        actorRole: "commodore",
+        actorTone: "amber",
+        targetName: recipient.name,
+        text: body,
+        at: sendAt,
+      };
+      pendingByRecipient.set(recipient.id, optEntry);
+      newOptimistic.push(optEntry);
+    }
+
+    // 전송 직후 우측 말풍선을 즉시 표시하고 입력창을 비워 반응성을 높인다 (실패 시 해당 항목만 롤백)
+    if (sentHistoryRef.current[0] !== body) {
+      sentHistoryRef.current = [body, ...sentHistoryRef.current].slice(0, 25);
+    }
+    historyCursorRef.current = -1;
+    historySavedDraftRef.current = "";
+    onAddOptimistic(newOptimistic);
+    setDraft("");
+    setMentionIds([]);
+    setMentionDismissedAt(null);
+    playSend();
+
+    setSending(true);
+    try {
+      const delivered: string[] = [];
+      const failed: string[] = [];
+      const failedIds = new Set<string>();
+      for (const recipient of recipients) {
+        const result = recipient.role === "commodore" && recipient.commodoreId
+          ? await deps.sendMessageToCommodore(recipient.commodoreId, body)
+          : recipient.objectiveId
+            ? await deps.sendMessageToObjective(recipient.objectiveId, body)
+            : { ok: false, error: "no_target" };
+        if (result.ok) {
+          pushActorSpeech(recipient.id, t("theWorld.chat.receivedSpeech", { text: body.slice(0, 24) }));
+          delivered.push(recipient.name);
+        } else {
+          const opt = pendingByRecipient.get(recipient.id);
+          if (opt) failedIds.add(opt.id);
+          failed.push(`${recipient.name} (${result.error ?? "unknown"})`);
+        }
+      }
+
+      if (failedIds.size > 0) {
+        onRemoveOptimistic(failedIds);
+      }
+      if (delivered.length > 0) {
+        onStatusBanner(
+          usedBroadcast
+            ? t("theWorld.chat.broadcastSentToast", { count: delivered.length })
+            : t("theWorld.chat.sentToast", { names: delivered.join(", ") }),
+        );
+      } else {
+        setDraft((cur) => (cur.length === 0 ? prevDraft : cur));
+        setMentionIds((cur) => (cur.length === 0 ? prevMentionIds : cur));
+      }
+      if (failed.length > 0) {
+        onStatusBanner(t("theWorld.chat.sendFailedToast", { errors: failed.join(", ") }));
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (actors.length === 0) return null;
+
+  const quickDirectivesVisible = chatActive && draft.trim().length === 0 && !mentionOpen;
+  const placeholderText = broadcastMentionActive
+    ? t("theWorld.chat.inputTargetedPlaceholder", {
+        names: t("theWorld.chat.mentionAllChip", { count: commodoreActors.length }),
+      })
+    : mentionedActors.length > 0
+      ? t("theWorld.chat.inputTargetedPlaceholder", { names: mentionedActors.map((a) => a.name).join(", ") })
+      : nearActor
+        ? t("theWorld.chat.inputNearPlaceholder", { name: nearActor.name })
+        : t("theWorld.chat.inputPlaceholder");
+
+  return (
+    <div className="the-world-chat-composer-wrap">
+      {/* `/` 월드 슬래시 명령어 자동완성 팝오버 */}
+      {chatActive && slashOpen && slashCandidates.length > 0 ? (
+        <div
+          className="the-world-chat-mention-popover"
+          role="listbox"
+          aria-label={t("theWorld.chat.slashListAria")}
+        >
+          <div className="the-world-crest" aria-hidden="true" />
+          <div className="the-world-chat-mention-list">
+            {slashCandidates.map((cmd, idx) => {
+              const active = idx === slashIndex;
+              return (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
+                  onMouseEnter={() => setSlashIndex(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    if (cmd.takesArg) {
+                      setDraft(`/${cmd.id} `);
+                      setSlashDismissedAt(null);
+                      window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+                    } else {
+                      executeSlashDraft(cmd.id, "");
+                    }
+                  }}
+                >
+                  <span className="the-world-chat-slash-icon" aria-hidden="true">
+                    <WorldIcon name={cmd.icon} size={13} tone={cmd.tone} />
+                  </span>
+                  <span className={`the-world-chat-slash-cmd${cmd.argHint ? "" : " is-grow"}`}>/{cmd.id}</span>
+                  {cmd.argHint ? (
+                    <span className="the-world-chat-slash-arg">{cmd.argHint}</span>
+                  ) : null}
+                  <span className="the-world-chat-mention-role">{t(cmd.descKey)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {/* `@` 멘션 자동완성 다크 크리스탈 팝오버 */}
+      {chatActive && mentionOpen && mentionCandidates.length > 0 ? (
+        <div
+          className="the-world-chat-mention-popover"
+          role="listbox"
+          aria-label={t("theWorld.chat.mentionListAria")}
+        >
+          <div className="the-world-crest" aria-hidden="true" />
+          <div className="the-world-chat-mention-list">
+            {mentionCandidates.map((candidate, idx) => {
+              const active = idx === mentionIndex;
+              if (candidate.kind === "broadcast") {
+                return (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
+                    onMouseEnter={() => setMentionIndex(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      commitMentionCandidate(candidate);
+                    }}
+                  >
+                    <span className="the-world-chat-mention-all-badge" aria-hidden="true">
+                      <WorldIcon name="rally" size={12} tone="amber" />
+                    </span>
+                    <span className="the-world-chat-mention-name">
+                      {t("theWorld.chat.mentionAllLabel")}
+                    </span>
+                    <span className="the-world-chat-mention-role">
+                      {t("theWorld.chat.mentionAllRole", { count: candidate.count })}
+                    </span>
+                  </button>
+                );
+              }
+              const { actor } = candidate;
+              return (
+                <button
+                  key={actor.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
+                  onMouseEnter={() => setMentionIndex(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    commitMentionCandidate(candidate);
+                  }}
+                >
+                  <MongleAvatar
+                    base={actor.baseId}
+                    tone={actor.tone}
+                    role={actor.role}
+                    state={actor.state}
+                    activity={actor.activity}
+                    size={18}
+                    label={actor.name}
+                    decorative
+                    placement="transcript"
+                  />
+                  <span className="the-world-chat-mention-name">{actor.name}</span>
+                  <span className="the-world-chat-mention-role">{t(ROLE_LABEL_KEY[actor.role])}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      <div
+        className={`the-world-chat-quick-directives${quickDirectivesVisible ? "" : " is-hidden"}`}
+        role="group"
+        aria-label={t("theWorld.chat.quickDirectivesAria")}
+        aria-hidden={!quickDirectivesVisible}
+      >
+        {QUICK_DIRECTIVE_PRESETS.map((preset) => (
+          <button
+            key={preset.labelKey}
+            type="button"
+            tabIndex={quickDirectivesVisible ? 0 : -1}
+            className="the-world-chat-quick-chip"
+            onClick={() => {
+              setDraft(t(preset.textKey));
+              window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+            }}
+          >
+            <WorldIcon name="sparkle" size={11} tone="amber" />
+            <span>{t(preset.labelKey)}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="the-world-chat-composer">
+        <button
+          type="button"
+          tabIndex={chatActive ? 0 : -1}
+          className={`the-world-chat-at-btn${mentionOpen ? " is-active" : ""}`}
+          aria-label={t("theWorld.chat.mentionTriggerAria")}
+          title={t("theWorld.chat.mentionTriggerAria")}
+          onClick={triggerMentionPicker}
+        >
+          @
+        </button>
+
+        <div className="the-world-chat-field">
+          {broadcastMentionActive ? (
+            <span className="the-world-chat-mention-chip is-broadcast">
+              <WorldIcon name="rally" size={11} tone="amber" />
+              <span>@{t("theWorld.chat.mentionAllChip", { count: commodoreActors.length })}</span>
+              <button
+                type="button"
+                tabIndex={chatActive ? 0 : -1}
+                className="the-world-chat-mention-chip-x"
+                aria-label={t("theWorld.chat.mentionAllRemoveAria")}
+                onClick={() => setMentionIds((prev) => prev.filter((id) => id !== MENTION_ALL_ID))}
+              >
+                <WorldIcon name="close" size={10} />
+              </button>
+            </span>
+          ) : null}
+          {mentionedActors.map((actor) => (
+            <span key={actor.id} className="the-world-chat-mention-chip" data-tone={actor.tone}>
+              <span>@{actor.name}</span>
+              <button
+                type="button"
+                tabIndex={chatActive ? 0 : -1}
+                className="the-world-chat-mention-chip-x"
+                aria-label={t("theWorld.chat.mentionRemoveAria", { name: actor.name })}
+                onClick={() => setMentionIds((prev) => prev.filter((id) => id !== actor.id))}
+              >
+                <WorldIcon name="close" size={10} />
+              </button>
+            </span>
+          ))}
+
+          <input
+            ref={inputRef}
+            type="text"
+            tabIndex={chatActive ? 0 : -1}
+            className="the-world-chat-input"
+            value={draft}
+            placeholder={placeholderText}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setMentionDismissedAt(null);
+              setSlashDismissedAt(null);
+              historyCursorRef.current = -1;
+            }}
+            onKeyDown={(e) => {
+              const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+              if (slashOpen && slashCandidates.length > 0) {
+                if (!composing && e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSlashIndex((prev) => (prev + 1) % slashCandidates.length);
+                  return;
+                }
+                if (!composing && e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSlashIndex((prev) => (prev - 1 + slashCandidates.length) % slashCandidates.length);
+                  return;
+                }
+                if (!composing && e.key === "Tab") {
+                  e.preventDefault();
+                  const chosen = slashCandidates[slashIndex];
+                  if (chosen) {
+                    setDraft(chosen.takesArg ? `/${chosen.id} ` : `/${chosen.id}`);
+                  }
+                  return;
+                }
+                if (!composing && e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const chosen = slashCandidates[slashIndex];
+                  if (chosen) {
+                    executeSlashDraft(chosen.id, "");
+                  }
+                  return;
+                }
+                if (!composing && e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSlashDismissedAt(draft);
+                  return;
+                }
+              }
+              if (mentionOpen && mentionCandidates.length > 0) {
+                if (!composing && e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
+                  return;
+                }
+                if (!composing && e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
+                  return;
+                }
+                if ((e.key === "Tab" || e.key === "Enter") && !composing) {
+                  e.preventDefault();
+                  const chosen = mentionCandidates[mentionIndex];
+                  if (chosen) commitMentionCandidate(chosen);
+                  return;
+                }
+                if (!composing && e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMentionDismissedAt(draft);
+                  return;
+                }
+              }
+              if (!composing && e.key === "ArrowUp") {
+                const history = sentHistoryRef.current;
+                if (history.length > 0 && (historyCursorRef.current >= 0 || draft.length === 0)) {
+                  e.preventDefault();
+                  if (historyCursorRef.current === -1) {
+                    historySavedDraftRef.current = draft;
+                    historyCursorRef.current = 0;
+                  } else {
+                    historyCursorRef.current = Math.min(history.length - 1, historyCursorRef.current + 1);
+                  }
+                  const nextText = history[historyCursorRef.current];
+                  if (nextText !== undefined) setDraft(nextText);
+                  return;
+                }
+              }
+              if (!composing && e.key === "ArrowDown" && historyCursorRef.current >= 0) {
+                e.preventDefault();
+                const nextCursor = historyCursorRef.current - 1;
+                historyCursorRef.current = nextCursor;
+                if (nextCursor < 0) {
+                  setDraft(historySavedDraftRef.current);
+                } else {
+                  const nextText = sentHistoryRef.current[nextCursor];
+                  if (nextText !== undefined) setDraft(nextText);
+                }
+                return;
+              }
+              if (!composing && e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                onEscapeFromInput();
+                return;
+              }
+              if (!composing && e.key === "Backspace" && draft.length === 0 && mentionIds.length > 0) {
+                e.preventDefault();
+                setMentionIds((prev) => prev.slice(0, -1));
+                return;
+              }
+              if (e.key === "Enter" && !composing) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (draft.trim().length === 0 && mentionIds.length === 0) {
+                  deactivateChat();
+                  e.currentTarget.blur();
+                  return;
+                }
+                void handleSend();
+              }
+            }}
+          />
+        </div>
+
+        <button
+          type="button"
+          tabIndex={chatActive ? 0 : -1}
+          className="the-world-chat-send"
+          disabled={sending || draft.trim().length === 0}
+          onClick={() => void handleSend()}
+        >
+          {t("theWorld.chat.sendBtn")}
+        </button>
+      </div>
+    </div>
+  );
+}));
+
 /**
  * 가운데 하단 MMORPG 스타일 앰비언트/확장 채팅·시스템 오버레이 + `@` 멘션 자동완성 + 「채팅 설정」 창.
  *
@@ -781,16 +1474,9 @@ export const WorldChatLog = memo(function WorldChatLog({
   const [channel, setChannel] = useState<WorldChatChannel>("all");
   const [settingsTab, setSettingsTab] = useState<WorldChatChannel>("all");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [mentionIds, setMentionIds] = useState<readonly string[]>([]);
-  const [mentionIndex, setMentionIndex] = useState(0);
-  const [mentionDismissedAt, setMentionDismissedAt] = useState<string | null>(null);
-  const [slashIndex, setSlashIndex] = useState(0);
-  const [slashDismissedAt, setSlashDismissedAt] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [isAtBottom, setIsAtBottom] = useState(true);
-  const [sending, setSending] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [channelAlerts, setChannelAlerts] = useState<{
     readonly system: "none" | "info" | "error";
@@ -801,7 +1487,6 @@ export const WorldChatLog = memo(function WorldChatLog({
   const [ambientActivityNonce, setAmbientActivityNonce] = useState(0);
   const [expandedEntryIds, setExpandedEntryIds] = useState<Readonly<Record<string, boolean>>>({});
   const [optimisticEntries, setOptimisticEntries] = useState<readonly WorldChatFeedEntry[]>([]);
-  const optimisticSeqRef = useRef(0);
   const mountedAtRef = useRef(Date.now());
   const seenRailIdsRef = useRef<Set<string>>(new Set());
 
@@ -810,56 +1495,25 @@ export const WorldChatLog = memo(function WorldChatLog({
   }, []);
 
   const listRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<WorldChatComposerHandle | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const settingsRef = useRef<HTMLElement | null>(null);
   const settingsToggleRef = useRef<HTMLButtonElement | null>(null);
-  const sentHistoryRef = useRef<string[]>([]);
-  const historyCursorRef = useRef(-1);
-  const historySavedDraftRef = useRef("");
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
+  const searchOpenRef = useRef(searchOpen);
+  searchOpenRef.current = searchOpen;
   const stickToBottomRef = useRef(true);
   const lastSeenIdRef = useRef<string | null>(null);
   const unreadBaselineReadyRef = useRef(false);
   const actorsRef = useRef(actors);
   actorsRef.current = actors;
 
-  // SimCity 구역 Inspector·우클릭 퀵메뉴·하늘 조망 합동 드래그 등의 `@사령관` 멘션 요청을 수신해 칩 삽입 + 프리필 + 자동 활성화 + 포커스한다.
-  useEffect(() => {
-    const req = store.pendingChatMention;
-    if (!req) return;
-    consumeChatMention(req.nonce);
-    setMentionDismissedAt(null);
-    const nextIds = req.actorIds && req.actorIds.length > 0 ? req.actorIds : [req.actorId];
-    setMentionIds((prev) => {
-      const merged = prev.filter((id) => id !== MENTION_ALL_ID);
-      for (const id of nextIds) {
-        if (id && !merged.includes(id)) merged.push(id);
-      }
-      return merged;
-    });
-    if (req.prefillText && req.prefillText.trim().length > 0) {
-      const formatted = req.prefillText.endsWith(" ") ? req.prefillText : `${req.prefillText} `;
-      setDraft((prev) => (prev.trim().length === 0 ? formatted : prev));
-    }
-    activateChat();
-    window.requestAnimationFrame(() => {
-      const input = inputRef.current;
-      if (!input) return;
-      input.focus({ preventScroll: true });
-      const end = input.value.length;
-      try {
-        input.setSelectionRange(end, end);
-      } catch {
-        // 선택 범위 설정 미지원 환경 무시
-      }
-    });
-  }, [store.pendingChatMention]);
-
   // 채팅창 활성 ↔ 앰비언트 전환 시 입력 포커스·설정 팝오버·스크롤을 동기화한다.
   useEffect(() => {
     if (chatActive) {
       const rafId = window.requestAnimationFrame(() => {
-        inputRef.current?.focus({ preventScroll: true });
+        composerRef.current?.focusInput();
         const el = listRef.current;
         if (el && stickToBottomRef.current) {
           el.scrollTop = el.scrollHeight;
@@ -870,11 +1524,8 @@ export const WorldChatLog = memo(function WorldChatLog({
       setSettingsOpen(false);
       setSearchOpen(false);
       setSearchQuery("");
-      setMentionDismissedAt(null);
-      setSlashDismissedAt(null);
-      if (document.activeElement === inputRef.current) {
-        inputRef.current?.blur();
-      }
+      composerRef.current?.resetPopovers();
+      composerRef.current?.blurInput();
       if (document.activeElement === searchInputRef.current) {
         searchInputRef.current?.blur();
       }
@@ -899,7 +1550,7 @@ export const WorldChatLog = memo(function WorldChatLog({
           event.preventDefault();
           event.stopPropagation();
           setSettingsOpen(false);
-          window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+          window.requestAnimationFrame(() => composerRef.current?.focusInput());
           return;
         }
         if (searchOpen && document.activeElement !== searchInputRef.current) {
@@ -907,7 +1558,7 @@ export const WorldChatLog = memo(function WorldChatLog({
           event.stopPropagation();
           setSearchOpen(false);
           setSearchQuery("");
-          window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+          window.requestAnimationFrame(() => composerRef.current?.focusInput());
         }
       }
     };
@@ -1016,21 +1667,6 @@ export const WorldChatLog = memo(function WorldChatLog({
     return () => window.clearTimeout(timer);
   }, [ambientEntries.length, ambientHovered, ambientActivityNonce, chatActive, hidden, latestAmbientId]);
 
-  const commodoreActors = useMemo(
-    () => actors.filter((a) => a.role === "commodore" && Boolean(a.commodoreId)),
-    [actors],
-  );
-  const broadcastMentionActive = mentionIds.includes(MENTION_ALL_ID) && commodoreActors.length > 0;
-
-  // 사라진 캐릭터가 멘션 칩에 남아 있지 않도록 정리한다.
-  const mentionedActors = useMemo(
-    () => mentionIds
-      .filter((id) => id !== MENTION_ALL_ID)
-      .map((id) => actors.find((a) => a.id === id))
-      .filter((a): a is WorldActorSpec => a !== undefined),
-    [actors, mentionIds],
-  );
-
   // 비활성 채널(`system` · `action`)에 마운트 이후 새 이벤트가 도착하면 레일 알림 점을 표시한다.
   useEffect(() => {
     const mountAt = mountedAtRef.current;
@@ -1122,57 +1758,6 @@ export const WorldChatLog = memo(function WorldChatLog({
     [actors, store.nearActorId],
   );
 
-  const slashParsed = useMemo(
-    () => (onExecuteSlashCommand && mentionIds.length === 0 ? parseSlashDraft(draft) : null),
-    [draft, mentionIds.length, onExecuteSlashCommand],
-  );
-  const slashOpen =
-    slashParsed !== null
-    && !slashParsed.hasSpace
-    && slashDismissedAt !== draft;
-
-  const slashCandidates = useMemo<readonly WorldSlashCommandSpec[]>(() => {
-    if (!slashOpen || !slashParsed) return [];
-    const q = slashParsed.cmdQuery;
-    if (!q) return WORLD_SLASH_COMMANDS;
-    return WORLD_SLASH_COMMANDS.filter((cmd) => {
-      if (cmd.id.includes(q)) return true;
-      if (cmd.aliases?.some((alias) => alias.toLowerCase().includes(q))) return true;
-      if (t(cmd.descKey).toLowerCase().includes(q)) return true;
-      return false;
-    });
-  }, [slashOpen, slashParsed, t]);
-
-  useEffect(() => {
-    setSlashIndex(0);
-  }, [slashParsed?.cmdQuery, slashCandidates.length]);
-
-  const trailingToken = useMemo(() => findTrailingMentionToken(draft), [draft]);
-  const mentionOpen = !slashOpen && trailingToken !== null && mentionDismissedAt !== draft;
-
-  const mentionCandidates = useMemo<readonly MentionCandidate[]>(() => {
-    if (!mentionOpen || !trailingToken) return [];
-    const list: MentionCandidate[] = [];
-    if (
-      commodoreActors.length >= 2
-      && !mentionIds.includes(MENTION_ALL_ID)
-      && matchesBroadcastQuery(trailingToken.query)
-    ) {
-      list.push({ kind: "broadcast", id: MENTION_ALL_ID, count: commodoreActors.length });
-    }
-    for (const actor of actors) {
-      if (mentionIds.includes(actor.id)) continue;
-      if (broadcastMentionActive && actor.role === "commodore" && actor.commodoreId) continue;
-      if (!matchesActorQuery(actor, trailingToken.query)) continue;
-      list.push({ kind: "actor", id: actor.id, actor });
-    }
-    return list;
-  }, [actors, broadcastMentionActive, commodoreActors.length, mentionIds, mentionOpen, trailingToken]);
-
-  useEffect(() => {
-    setMentionIndex(0);
-  }, [trailingToken?.query, mentionCandidates.length]);
-
   const handleFocusActor = useCallback((actorId: string) => {
     if (!actorsRef.current.some((a) => a.id === actorId)) return;
     requestApproachActor(actorId);
@@ -1180,13 +1765,7 @@ export const WorldChatLog = memo(function WorldChatLog({
   }, []);
 
   const handleQuickReply = useCallback((actorId: string) => {
-    if (!actorsRef.current.some((a) => a.id === actorId)) return;
-    setMentionDismissedAt(null);
-    setMentionIds((prev) => {
-      const cleaned = prev.filter((id) => id !== MENTION_ALL_ID);
-      return cleaned.includes(actorId) ? cleaned : [...cleaned, actorId];
-    });
-    window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    composerRef.current?.addReplyMention(actorId);
   }, []);
 
   const scrollToLatest = useCallback(() => {
@@ -1197,30 +1776,28 @@ export const WorldChatLog = memo(function WorldChatLog({
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, []);
 
-  const commitMentionCandidate = (candidate: MentionCandidate) => {
-    if (candidate.kind === "broadcast") {
-      setMentionIds([MENTION_ALL_ID]);
-    } else {
-      setMentionIds((prev) => {
-        const cleaned = prev.filter((id) => id !== MENTION_ALL_ID);
-        return cleaned.includes(candidate.actor.id) ? cleaned : [...cleaned, candidate.actor.id];
-      });
-    }
-    if (trailingToken) {
-      const before = draft.slice(0, trailingToken.start).trimEnd();
-      setDraft(before ? `${before} ` : "");
-    }
-    setMentionDismissedAt(null);
-    window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-  };
+  const handleAddOptimistic = useCallback((entries: readonly WorldChatFeedEntry[]) => {
+    stickToBottomRef.current = true;
+    setIsAtBottom(true);
+    setOptimisticEntries((prev) => [...prev, ...entries]);
+    setAmbientActivityNonce((n) => n + 1);
+  }, []);
 
-  const triggerMentionPicker = () => {
-    setMentionDismissedAt(null);
-    if (!trailingToken) {
-      setDraft((prev) => (prev.length === 0 || /\s$/.test(prev) ? `${prev}@` : `${prev} @`));
+  const handleRemoveOptimistic = useCallback((failedIds: ReadonlySet<string>) => {
+    setOptimisticEntries((prev) => prev.filter((e) => !failedIds.has(e.id)));
+  }, []);
+
+  const handleEscapeFromInput = useCallback(() => {
+    if (settingsOpenRef.current) {
+      setSettingsOpen(false);
+    } else if (searchOpenRef.current) {
+      setSearchOpen(false);
+      setSearchQuery("");
+    } else {
+      deactivateChat();
+      composerRef.current?.blurInput();
     }
-    window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-  };
+  }, []);
 
   const toggleFilter = (tab: WorldChatChannel, key: ChatFilterKey) => {
     setPrefs((prev) => ({
@@ -1262,159 +1839,8 @@ export const WorldChatLog = memo(function WorldChatLog({
     }));
   };
 
-  const resolveSlashCommandSpec = useCallback((token: string): WorldSlashCommandSpec | null => {
-    const normalized = token.trim().toLowerCase();
-    if (!normalized) return null;
-    for (const cmd of WORLD_SLASH_COMMANDS) {
-      if (cmd.id === normalized || cmd.aliases?.some((a) => a.toLowerCase() === normalized)) {
-        return cmd;
-      }
-    }
-    return null;
-  }, []);
-
-  const executeSlashDraft = useCallback((commandId: string, arg: string) => {
-    if (!onExecuteSlashCommand) return false;
-    const ok = onExecuteSlashCommand(commandId, arg);
-    setDraft("");
-    setSlashDismissedAt(null);
-    setMentionDismissedAt(null);
-    if (ok) {
-      deactivateChat();
-      inputRef.current?.blur();
-    }
-    return ok;
-  }, [onExecuteSlashCommand]);
-
-  const handleSend = async () => {
-    const raw = draft.trim();
-    if (!raw || sending) return;
-
-    if (onExecuteSlashCommand && mentionIds.length === 0 && raw.startsWith("/")) {
-      const parsed = parseSlashDraft(raw);
-      const spec = parsed ? resolveSlashCommandSpec(parsed.cmdQuery) : null;
-      if (spec) {
-        executeSlashDraft(spec.id, parsed?.arg ?? "");
-      } else {
-        onStatusBanner(t("theWorld.chat.slashUnknownToast", { cmd: parsed?.cmdQuery || "" }));
-      }
-      return;
-    }
-
-    const inline = extractInlineMentions(raw, actors);
-    const recipients: WorldActorSpec[] = broadcastMentionActive
-      ? [...commodoreActors]
-      : [...mentionedActors];
-    for (const candidate of inline.matched) {
-      if (!recipients.some((r) => r.id === candidate.id)) recipients.push(candidate);
-    }
-    const usedBroadcast = (broadcastMentionActive || inline.isBroadcast) && commodoreActors.length >= 2;
-
-    const body = inline.matched.length > 0 ? inline.body : raw;
-    if (!body) return;
-
-    if (recipients.length === 0) {
-      if (nearActor) {
-        recipients.push(nearActor);
-      } else {
-        triggerMentionPicker();
-        onStatusBanner(t("theWorld.chat.mentionRequiredToast"));
-        return;
-      }
-    }
-
-    const prevDraft = draft;
-    const prevMentionIds = mentionIds;
-    const sendAt = Date.now();
-    const senderLabel = t("theWorld.chat.admiralSender");
-    const pendingByRecipient = new Map<string, WorldChatFeedEntry>();
-    const newOptimistic: WorldChatFeedEntry[] = [];
-    for (const recipient of recipients) {
-      optimisticSeqRef.current += 1;
-      const optEntry: WorldChatFeedEntry = {
-        id: `optimistic-player-${sendAt}-${optimisticSeqRef.current}`,
-        channel: "chat",
-        kind: "player",
-        actorId: "player",
-        actorName: senderLabel,
-        actorRole: "commodore",
-        actorTone: "amber",
-        targetName: recipient.name,
-        text: body,
-        at: sendAt,
-      };
-      pendingByRecipient.set(recipient.id, optEntry);
-      newOptimistic.push(optEntry);
-    }
-
-    // 전송 직후 우측 말풍선을 즉시 표시하고 입력창을 비워 반응성을 높인다 (실패 시 해당 항목만 롤백)
-    if (sentHistoryRef.current[0] !== body) {
-      sentHistoryRef.current = [body, ...sentHistoryRef.current].slice(0, 25);
-    }
-    historyCursorRef.current = -1;
-    historySavedDraftRef.current = "";
-    stickToBottomRef.current = true;
-    setIsAtBottom(true);
-    setOptimisticEntries((prev) => [...prev, ...newOptimistic]);
-    setDraft("");
-    setMentionIds([]);
-    setMentionDismissedAt(null);
-    setAmbientActivityNonce((n) => n + 1);
-    playSend();
-
-    setSending(true);
-    try {
-      const delivered: string[] = [];
-      const failed: string[] = [];
-      const failedIds = new Set<string>();
-      for (const recipient of recipients) {
-        const result = recipient.role === "commodore" && recipient.commodoreId
-          ? await deps.sendMessageToCommodore(recipient.commodoreId, body)
-          : recipient.objectiveId
-            ? await deps.sendMessageToObjective(recipient.objectiveId, body)
-            : { ok: false, error: "no_target" };
-        if (result.ok) {
-          pushActorSpeech(recipient.id, t("theWorld.chat.receivedSpeech", { text: body.slice(0, 24) }));
-          delivered.push(recipient.name);
-        } else {
-          const opt = pendingByRecipient.get(recipient.id);
-          if (opt) failedIds.add(opt.id);
-          failed.push(`${recipient.name} (${result.error ?? "unknown"})`);
-        }
-      }
-
-      if (failedIds.size > 0) {
-        setOptimisticEntries((prev) => prev.filter((e) => !failedIds.has(e.id)));
-      }
-      if (delivered.length > 0) {
-        onStatusBanner(
-          usedBroadcast
-            ? t("theWorld.chat.broadcastSentToast", { count: delivered.length })
-            : t("theWorld.chat.sentToast", { names: delivered.join(", ") }),
-        );
-      } else {
-        setDraft((cur) => (cur.length === 0 ? prevDraft : cur));
-        setMentionIds((cur) => (cur.length === 0 ? prevMentionIds : cur));
-      }
-      if (failed.length > 0) {
-        onStatusBanner(t("theWorld.chat.sendFailedToast", { errors: failed.join(", ") }));
-      }
-    } finally {
-      setSending(false);
-    }
-  };
-
   const activeChannelMeta = CHANNELS.find((c) => c.id === channel) ?? CHANNELS[0]!;
   const editingFilters = prefs.filters[settingsTab];
-  const placeholderText = broadcastMentionActive
-    ? t("theWorld.chat.inputTargetedPlaceholder", {
-        names: t("theWorld.chat.mentionAllChip", { count: commodoreActors.length }),
-      })
-    : mentionedActors.length > 0
-      ? t("theWorld.chat.inputTargetedPlaceholder", { names: mentionedActors.map((a) => a.name).join(", ") })
-      : nearActor
-        ? t("theWorld.chat.inputNearPlaceholder", { name: nearActor.name })
-        : t("theWorld.chat.inputPlaceholder");
 
   return (
     <div
@@ -1566,7 +1992,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                           window.requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
                         } else {
                           setSearchQuery("");
-                          window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+                          window.requestAnimationFrame(() => composerRef.current?.focusInput());
                         }
                         return next;
                       });
@@ -1638,7 +2064,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                           setSearchQuery("");
                         } else {
                           setSearchOpen(false);
-                          window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+                          window.requestAnimationFrame(() => composerRef.current?.focusInput());
                         }
                       }
                     }}
@@ -1710,341 +2136,20 @@ export const WorldChatLog = memo(function WorldChatLog({
                 ) : null}
               </div>
 
-              {actors.length > 0 ? (
-                <div className="the-world-chat-composer-wrap">
-                  {/* `/` 월드 슬래시 명령어 자동완성 팝오버 */}
-                  {chatActive && slashOpen && slashCandidates.length > 0 ? (
-                    <div
-                      className="the-world-chat-mention-popover"
-                      role="listbox"
-                      aria-label={t("theWorld.chat.slashListAria")}
-                    >
-                      <div className="the-world-crest" aria-hidden="true" />
-                      <div className="the-world-chat-mention-list">
-                        {slashCandidates.map((cmd, idx) => {
-                          const active = idx === slashIndex;
-                          return (
-                            <button
-                              key={cmd.id}
-                              type="button"
-                              role="option"
-                              aria-selected={active}
-                              className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
-                              onMouseEnter={() => setSlashIndex(idx)}
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                if (cmd.takesArg) {
-                                  setDraft(`/${cmd.id} `);
-                                  setSlashDismissedAt(null);
-                                  window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-                                } else {
-                                  executeSlashDraft(cmd.id, "");
-                                }
-                              }}
-                            >
-                              <span className="the-world-chat-slash-icon" aria-hidden="true">
-                                <WorldIcon name={cmd.icon} size={13} tone={cmd.tone} />
-                              </span>
-                              <span className="the-world-chat-slash-cmd">/{cmd.id}</span>
-                              {cmd.argHint ? (
-                                <span className="the-world-chat-slash-arg">{cmd.argHint}</span>
-                              ) : null}
-                              <span className="the-world-chat-mention-role">{t(cmd.descKey)}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* `@` 멘션 자동완성 다크 크리스탈 팝오버 */}
-                  {chatActive && mentionOpen && mentionCandidates.length > 0 ? (
-                    <div
-                      className="the-world-chat-mention-popover"
-                      role="listbox"
-                      aria-label={t("theWorld.chat.mentionListAria")}
-                    >
-                      <div className="the-world-crest" aria-hidden="true" />
-                      <div className="the-world-chat-mention-list">
-                        {mentionCandidates.map((candidate, idx) => {
-                          const active = idx === mentionIndex;
-                          if (candidate.kind === "broadcast") {
-                            return (
-                              <button
-                                key={candidate.id}
-                                type="button"
-                                role="option"
-                                aria-selected={active}
-                                className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
-                                onMouseEnter={() => setMentionIndex(idx)}
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  commitMentionCandidate(candidate);
-                                }}
-                              >
-                                <span className="the-world-chat-mention-all-badge" aria-hidden="true">
-                                  <WorldIcon name="rally" size={12} tone="amber" />
-                                </span>
-                                <span className="the-world-chat-mention-name">
-                                  {t("theWorld.chat.mentionAllLabel")}
-                                </span>
-                                <span className="the-world-chat-mention-role">
-                                  {t("theWorld.chat.mentionAllRole", { count: candidate.count })}
-                                </span>
-                              </button>
-                            );
-                          }
-                          const { actor } = candidate;
-                          return (
-                            <button
-                              key={actor.id}
-                              type="button"
-                              role="option"
-                              aria-selected={active}
-                              className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
-                              onMouseEnter={() => setMentionIndex(idx)}
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                commitMentionCandidate(candidate);
-                              }}
-                            >
-                              <MongleAvatar
-                                base={actor.baseId}
-                                tone={actor.tone}
-                                role={actor.role}
-                                state={actor.state}
-                                activity={actor.activity}
-                                size={18}
-                                label={actor.name}
-                                decorative
-                              />
-                              <span className="the-world-chat-mention-name">{actor.name}</span>
-                              <span className="the-world-chat-mention-role">{t(ROLE_LABEL_KEY[actor.role])}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {chatActive && draft.trim().length === 0 && !mentionOpen ? (
-                    <div
-                      className="the-world-chat-quick-directives"
-                      role="group"
-                      aria-label={t("theWorld.chat.quickDirectivesAria")}
-                    >
-                      {(
-                        [
-                          { labelKey: "theWorld.chat.quickBriefingLabel", textKey: "theWorld.chat.quickBriefingText" },
-                          { labelKey: "theWorld.chat.quickGoalsLabel", textKey: "theWorld.chat.quickGoalsText" },
-                          { labelKey: "theWorld.chat.quickRoutineLabel", textKey: "theWorld.chat.quickRoutineText" },
-                        ] as const
-                      ).map((preset) => (
-                        <button
-                          key={preset.labelKey}
-                          type="button"
-                          className="the-world-chat-quick-chip"
-                          onClick={() => {
-                            setDraft(t(preset.textKey));
-                            window.requestAnimationFrame(() => inputRef.current?.focus());
-                          }}
-                        >
-                          <WorldIcon name="sparkle" size={11} tone="amber" />
-                          <span>{t(preset.labelKey)}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  <div className="the-world-chat-composer">
-                    <button
-                      type="button"
-                      tabIndex={chatActive ? 0 : -1}
-                      className={`the-world-chat-at-btn${mentionOpen ? " is-active" : ""}`}
-                      aria-label={t("theWorld.chat.mentionTriggerAria")}
-                      title={t("theWorld.chat.mentionTriggerAria")}
-                      onClick={triggerMentionPicker}
-                    >
-                      @
-                    </button>
-
-                    <div className="the-world-chat-field">
-                      {broadcastMentionActive ? (
-                        <span className="the-world-chat-mention-chip is-broadcast">
-                          <WorldIcon name="rally" size={11} tone="amber" />
-                          <span>@{t("theWorld.chat.mentionAllChip", { count: commodoreActors.length })}</span>
-                          <button
-                            type="button"
-                            tabIndex={chatActive ? 0 : -1}
-                            className="the-world-chat-mention-chip-x"
-                            aria-label={t("theWorld.chat.mentionAllRemoveAria")}
-                            onClick={() => setMentionIds((prev) => prev.filter((id) => id !== MENTION_ALL_ID))}
-                          >
-                            <WorldIcon name="close" size={10} />
-                          </button>
-                        </span>
-                      ) : null}
-                      {mentionedActors.map((actor) => (
-                        <span key={actor.id} className="the-world-chat-mention-chip" data-tone={actor.tone}>
-                          <span>@{actor.name}</span>
-                          <button
-                            type="button"
-                            tabIndex={chatActive ? 0 : -1}
-                            className="the-world-chat-mention-chip-x"
-                            aria-label={t("theWorld.chat.mentionRemoveAria", { name: actor.name })}
-                            onClick={() => setMentionIds((prev) => prev.filter((id) => id !== actor.id))}
-                          >
-                            <WorldIcon name="close" size={10} />
-                          </button>
-                        </span>
-                      ))}
-
-                      <input
-                        ref={inputRef}
-                        type="text"
-                        tabIndex={chatActive ? 0 : -1}
-                        className="the-world-chat-input"
-                        value={draft}
-                        placeholder={placeholderText}
-                        onChange={(e) => {
-                          setDraft(e.target.value);
-                          setMentionDismissedAt(null);
-                          setSlashDismissedAt(null);
-                          historyCursorRef.current = -1;
-                        }}
-                        onKeyDown={(e) => {
-                          const composing = e.nativeEvent.isComposing || e.keyCode === 229;
-                          if (slashOpen && slashCandidates.length > 0) {
-                            if (!composing && e.key === "ArrowDown") {
-                              e.preventDefault();
-                              setSlashIndex((prev) => (prev + 1) % slashCandidates.length);
-                              return;
-                            }
-                            if (!composing && e.key === "ArrowUp") {
-                              e.preventDefault();
-                              setSlashIndex((prev) => (prev - 1 + slashCandidates.length) % slashCandidates.length);
-                              return;
-                            }
-                            if (!composing && e.key === "Tab") {
-                              e.preventDefault();
-                              const chosen = slashCandidates[slashIndex];
-                              if (chosen) {
-                                setDraft(chosen.takesArg ? `/${chosen.id} ` : `/${chosen.id}`);
-                              }
-                              return;
-                            }
-                            if (!composing && e.key === "Enter") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              const chosen = slashCandidates[slashIndex];
-                              if (chosen) {
-                                executeSlashDraft(chosen.id, "");
-                              }
-                              return;
-                            }
-                            if (!composing && e.key === "Escape") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setSlashDismissedAt(draft);
-                              return;
-                            }
-                          }
-                          if (mentionOpen && mentionCandidates.length > 0) {
-                            if (!composing && e.key === "ArrowDown") {
-                              e.preventDefault();
-                              setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
-                              return;
-                            }
-                            if (!composing && e.key === "ArrowUp") {
-                              e.preventDefault();
-                              setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
-                              return;
-                            }
-                            if ((e.key === "Tab" || e.key === "Enter") && !composing) {
-                              e.preventDefault();
-                              const chosen = mentionCandidates[mentionIndex];
-                              if (chosen) commitMentionCandidate(chosen);
-                              return;
-                            }
-                            if (!composing && e.key === "Escape") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setMentionDismissedAt(draft);
-                              return;
-                            }
-                          }
-                          if (!composing && e.key === "ArrowUp") {
-                            const history = sentHistoryRef.current;
-                            if (history.length > 0 && (historyCursorRef.current >= 0 || draft.length === 0)) {
-                              e.preventDefault();
-                              if (historyCursorRef.current === -1) {
-                                historySavedDraftRef.current = draft;
-                                historyCursorRef.current = 0;
-                              } else {
-                                historyCursorRef.current = Math.min(history.length - 1, historyCursorRef.current + 1);
-                              }
-                              const nextText = history[historyCursorRef.current];
-                              if (nextText !== undefined) setDraft(nextText);
-                              return;
-                            }
-                          }
-                          if (!composing && e.key === "ArrowDown" && historyCursorRef.current >= 0) {
-                            e.preventDefault();
-                            const nextCursor = historyCursorRef.current - 1;
-                            historyCursorRef.current = nextCursor;
-                            if (nextCursor < 0) {
-                              setDraft(historySavedDraftRef.current);
-                            } else {
-                              const nextText = sentHistoryRef.current[nextCursor];
-                              if (nextText !== undefined) setDraft(nextText);
-                            }
-                            return;
-                          }
-                          if (!composing && e.key === "Escape") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (settingsOpen) {
-                              setSettingsOpen(false);
-                            } else if (searchOpen) {
-                              setSearchOpen(false);
-                              setSearchQuery("");
-                            } else {
-                              deactivateChat();
-                              e.currentTarget.blur();
-                            }
-                            return;
-                          }
-                          if (!composing && e.key === "Backspace" && draft.length === 0 && mentionIds.length > 0) {
-                            e.preventDefault();
-                            setMentionIds((prev) => prev.slice(0, -1));
-                            return;
-                          }
-                          if (e.key === "Enter" && !composing) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (draft.trim().length === 0 && mentionIds.length === 0) {
-                              deactivateChat();
-                              e.currentTarget.blur();
-                              return;
-                            }
-                            void handleSend();
-                          }
-                        }}
-                      />
-                    </div>
-
-                    <button
-                      type="button"
-                      tabIndex={chatActive ? 0 : -1}
-                      className="the-world-chat-send"
-                      disabled={sending || draft.trim().length === 0}
-                      onClick={() => void handleSend()}
-                    >
-                      {t("theWorld.chat.sendBtn")}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
+              <WorldChatComposer
+                ref={composerRef}
+                actors={actors}
+                nearActor={nearActor}
+                chatActive={chatActive}
+                pendingChatMention={store.pendingChatMention}
+                deps={deps}
+                t={t}
+                onStatusBanner={onStatusBanner}
+                onExecuteSlashCommand={onExecuteSlashCommand}
+                onAddOptimistic={handleAddOptimistic}
+                onRemoveOptimistic={handleRemoveOptimistic}
+                onEscapeFromInput={handleEscapeFromInput}
+              />
             </div>
 
             {/* 채팅창 상단에 정확히 도킹되는 AAA MMORPG 스타일 「채팅 설정」 팝오버 (활성 패널 위, 미니맵 비충돌) */}

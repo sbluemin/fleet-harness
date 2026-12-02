@@ -540,6 +540,11 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const chipClass = (action: GroupBoardAction) => `group-composer-action${action.emphasis === "primary" ? " is-primary" : action.emphasis === "review" ? " is-review" : ""}${armed === action.id ? " is-armed" : ""}`;
   const panel = board?.renderPanel ? board.renderPanel({ language: language === "ko" ? "ko" : "en", layout: phone ? "mobile" : "desktop", settle: settlePanel }) : null;
   const more = board ? board.more ?? [] : [];
+  const trailingControls = !phone && renderControls
+    ? renderControls({ language: language ?? "en", onFailure: (message) => setNotice(message ? { tone: "warn", text: message } : null) })
+    : null;
+  const hasTrailing = Boolean(trailingControls);
+  const inputEmpty = text.length === 0 && placeholder.length > 0;
 
   return (
     <div ref={wrapRef} className="group-composer-wrap" style={accent}>
@@ -668,7 +673,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       ) : null}
       {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
-        className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}
+        className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${hasTrailing ? " has-trailing" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}
         onDragOver={attachmentInput.onDragOver}
         onDragLeave={attachmentInput.onDragLeave}
         onDrop={attachmentInput.onDrop}
@@ -704,7 +709,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             onRemove={() => { setTarget(null); inputRef.current?.focus(); }}
           />
         ) : null}
-        <span className="group-composer-input-wrap" data-placeholder={placeholder}>
+        <span className={`group-composer-input-wrap${inputEmpty ? " is-empty" : ""}`} data-placeholder={placeholder}>
           <SyncedTextarea
             ref={inputRef}
             className="fc-composer-input group-composer-input"
@@ -728,7 +733,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             }}
           />
         </span>
-        {!phone && renderControls ? <ComposerTrailingControls>{renderControls({ language: language ?? "en", onFailure: (message) => setNotice(message ? { tone: "warn", text: message } : null) })}</ComposerTrailingControls> : null}
+        {trailingControls ? <ComposerTrailingControls>{trailingControls}</ComposerTrailingControls> : null}
         {stopMode ? (
           <ComposerSendButton className="is-stop" aria-label={t("group.composer.stop")} title={t("group.composer.stop")} aria-haspopup="menu" aria-expanded={stopOpen} onClick={() => setStopOpen((open) => !open)}>
             <span className="group-composer-stop-mark" aria-hidden="true" />
