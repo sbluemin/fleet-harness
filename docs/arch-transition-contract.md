@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.6, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.7, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -222,6 +222,7 @@ Who draws what:
 - **Zero connections is a screen state.** When `connections.all` is empty (a Mobile app before its first pairing, where `home` is `null`), `fleet-screen` draws the first-run screen and offers `manage.add` and, when present, `manage.scanAccessLink`. The entry mounts the screen in that state; it does not put its own page in front.
 
 - The runtime creates connections. The screen never learns addresses, certificates or credentials.
+- **`access` is what the join success response said** ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The runtime sets `full` for the home server.
 - **Several connections stay alive at once.** Switching servers changes which one the screen shows; the document is not reloaded and the streams of the server that was left stay open.
 - How the screen keeps per-server state (stores keyed by connection id) is internal to `fleet-screen`.
 - Device preferences stay global. Browser storage keys tied to a server's data take the connection id as a prefix.
@@ -413,7 +414,7 @@ How a runtime reaches a server sits behind `ServerConnection` and belongs to tha
 | Web | Same origin as its server. One connection, `kind: "home"`. Browser cookies as today. |
 | Desktop document origin | `fleet-desktop://app` |
 | Desktop HTTP and SSE | Same-origin `/s/<connectionId>/api/v1/…`, relayed in the main process over a fingerprint-checked connection. Credentials live only in the main process. |
-| Desktop terminal socket | Opened by the document directly to the server; the shell attaches the session credential. The server's terminal-socket Origin gate additionally accepts exactly `fleet-desktop://app`. |
+| Desktop terminal and chat sockets | Opened by the document directly to the server; the shell attaches the session credential. The server's Origin gate for the terminal and chat sockets additionally accepts an Origin that equals `fleet-desktop://app` exactly — no prefix or pattern match. |
 | Mobile | One app-owned local origin; `/s/<connectionId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
 | `<connectionId>` | `ServerConnection.id`, issued by the runtime when the server is registered. A server never chooses its own routing key: the contract answer itself travels through the relay, a server that predates the contract endpoint has no `server.id` at all, and a self-declared key would let one server claim another's path. |
 
@@ -426,6 +427,51 @@ Rules for relays (Desktop main process, Mobile gateway):
 
 A lane that needs a different value requests a revision; the server-side half of any admission change belongs to the core lane.
 
+### 7.1 Remote attach: credentials, flow and signals
+
+What a relay (Desktop main process, Mobile gateway) and a server say to each other. Requested by the core lane from the server code at the base commit and the released old apps (Desktop 0.49.2, Mobile 0.10.0).
+
+**Credentials.** Names and form stay as they are today.
+
+- Session credential: cookie `fleet_console_session_<port>`. Pairing credential: cookie `fleet_console_pairing_<port>`, renewed on every join. `<port>` is the endpoint port of the access link. The values are opaque.
+- A relay keeps both cookies in its own store, sends them as a `Cookie` header on requests to the server, and stores what the server sends in `Set-Cookie`. Neither direction reaches the document.
+- No new header credential (Bearer or other) is introduced for remote attach.
+
+**Join.** `POST /api/v1/join` with body `{ "token"?: string, "device"?: string }`, admitted without a session. `Origin` is absent or equals the server listener's origin.
+
+- The first pairing carries the access link's `token`. Attaching again carries no `token`, only the pairing cookie.
+- Success is **`200` with body `{ "access": "full" | "monitoring" }`** and `Set-Cookie` for the session cookie and the renewed pairing cookie. (Before this contract it was `204` with no body; the released old apps accept any 2xx and ignore the body.)
+- Failures:
+
+  | Status | Body | Meaning |
+  |---|---|---|
+  | 401 | `{"error":"unauthorized"}` | The credential is not accepted. When the request carried no `token`, a `Set-Cookie` that clears the pairing cookie comes with it. |
+  | 403 | `{"error":"forbidden"}` | `Origin` is not this listener's. |
+  | 409 | `{"error":"paired_device_limit"}` | The server remembers as many devices as it can. |
+  | 429 | `{"error":"too_many_attempts"}` with `Retry-After` | Attempt budget. |
+  | 503 | `{"error":"busy"}` with `Retry-After` | Not now. |
+
+- A device that joins with a new `token` while holding a valid pairing cookie has its old pairing and that pairing's session replaced by the new one. The device list never shows one device twice. This is the server half of "pairing again" in [section 6.1](#61-server-connection).
+
+**Access level.** The runtime reads `ServerConnection.access` from the join success body. The level is fixed when the pairing is made; changing it means pairing again. The home server has no join; the runtime sets `full`.
+
+**Opening a connection.** In this order: TLS against the pinned fingerprint; `POST /api/v1/join` (attach again); `GET /api/v1/contract`. A `404` on the last makes the connection `incompatible` ([section 5](#5-api-contract-version)). `GET /api/v1/status`, which old apps use as a readiness check, stays served under [section 9](#9-old-app-compatibility); a new relay does not use it.
+
+**Signals.** A request without a session is answered `401 {"error":"unauthorized"}`, with `"reason"` only when there is one.
+
+| The server answers | What happened | What the relay does | Connection status |
+|---|---|---|---|
+| 401, no `reason` | Idle expiry, server restart, or this device's own newer session silently replacing this one | Joins again **once** and, on success, carries on with the original request. A 401 right after that join is not answered with another join. | Not shown to the person when the join succeeds; `reconnecting` when the 401 repeats |
+| 401, `"reason":"reclaimed"` | The server's owner ended this session with "disconnect" in Settings | Does not attach again by itself. When the person reopens the connection, joins again. | `closed` |
+| 401 to a join without `token` | The pairing was revoked, or the server does not know this device | **Pairing is needed again.** The way out is `manage.add` ([section 6.1](#61-server-connection)). | `unauthorized` |
+| A certificate that does not match the pinned fingerprint | The server's certificate was replaced | **Pairing is needed again.** No request is sent. | `unauthorized` |
+| 429 or 503 to a join | Temporary refusal | Tries again after `Retry-After`. This is not a re-pairing case. | `reconnecting` |
+
+- Idle expiry closes that session's open transports and nothing more. While the pairing is alive the relay attaches again by itself, as in the first row.
+- A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
+
+**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
+
 ## 8. Concurrent access rules
 
 Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The core lane owns the server side, screen-web the screens.
@@ -433,8 +479,8 @@ Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The
 - Different devices attach at the same time. One device holds one session; its new session silently replaces its old one.
 - Each terminal has **one input right**. Pressing a key or "take input" on another screen moves it there; the rest watch. The terminal grid follows the screen holding the input right; watchers render that grid scaled or letterboxed and show where the input right is.
 - Chat sends stay open to every `full` session. The local screen is never curtained. `monitoring` stays read-only.
-- Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. The Settings "disconnect" action stays.
-- Removed **from the new screen and the new shells** (what a server still answers for old shells is governed by [section 9](#9-old-app-compatibility), which wins where the two meet — `/api/v1/console-roster`, for instance, stays served while old Desktop and old Mobile apps call it): the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason; confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.
+- Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. Idle expiry only closes them: while the pairing is alive the relay attaches again by itself ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The Settings "disconnect" action stays.
+- Removed **from the new screen and the new shells** (what a server still answers for old shells is governed by [section 9](#9-old-app-compatibility), which wins where the two meet — `/api/v1/console-roster`, for instance, stays served while old Desktop and old Mobile apps call it): the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason that reclaiming control produced (the `reclaimed` that the Settings "disconnect" action sends stays, with the meaning section 7.1 gives it); confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.
 - Kept: pairing by single-use access link; certificate fingerprint confirmation; the join failure budget; sensitive-data boundaries (provider session identities, raw transcripts and real paths stay out of screen DTOs).
 - Fleet Browser and Computer Use person/agent control is unchanged.
 
@@ -539,3 +585,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.4 | 2026-12-02 | Slot members requested by the mobile lane, all additive: `ServerConnection.access`, `ConnectionSlot.preferred`, `ServerManagement.rename`, re-pairing through `add` keeps the connection id; `ShellSlot.systemBars`, `preferences`, `storage`, and `surfaces` on `setAppearance`. |
 | v0.5 | 2026-12-02 | Section 6.4 (desktop lane): the host holds the whole Fleet Browser surface including the runtime-drawn chrome; `viewport` is the page area; `attach` takes `PageSurface { connectionId, surfaceId }`; the split of duties between screen and runtime. Rules table: the single `contextBridge` bridge for the Desktop's own document. |
 | v0.6 | 2026-12-02 | Section 2 rewritten to what the move did: the shared split with counts, `link` and `i18n` whole in the protocol, seven pure files moved to the protocol, the entry files, tests, and the first allow-list. Slot types and `api/contract.ts` landed. |
+| v0.7 | 2026-12-02 | Section 7.1 added (core lane): remote-attach credentials, the join request and its `200 {access}` answer, the order of opening a connection, the session-end and re-pairing signals, one re-join per reason-less 401. Section 7: the socket Origin gate covers terminal and chat and matches `fleet-desktop://app` exactly. Section 6.1: where `access` comes from. Section 8: only the control-reclaim `reclaimed` is removed; idle expiry and re-attach. |
