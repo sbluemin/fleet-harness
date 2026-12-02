@@ -1,4 +1,4 @@
-import { parseAccessLink, type ValidatedAccessLink } from "@fleet-console/protocol/remote";
+import { normalizeFingerprint, parseAccessLink, type ValidatedAccessLink } from "@fleet-console/protocol/remote";
 
 import {
   RelayPinMismatchError,
@@ -39,9 +39,53 @@ export type AddRemoteConnectionResult =
     readonly ok: true;
     readonly id: string;
     readonly repaired?: boolean;
-    readonly access?: "full" | "monitoring" | null;
   }
-  | { readonly ok: false; readonly reason: string };
+  | {
+    readonly ok: false;
+    readonly reason: string;
+    readonly retryAfterMs?: number;
+  };
+
+/**
+ * 화면 계약 `ServerAddResult`와 1:1 대응하는 공개 결과 모양.
+ * 링크·토큰·출처·지문·내부 `repaired` 플래그를 절대 싣지 않는다.
+ */
+export type ExternalAddResult =
+  | { readonly ok: true; readonly id: string }
+  | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number };
+
+export function toPublicAddResult(result: AddRemoteConnectionResult): ExternalAddResult {
+  if (result.ok) {
+    return { ok: true, id: result.id };
+  }
+  return typeof result.retryAfterMs === "number" && Number.isFinite(result.retryAfterMs)
+    ? { ok: false, reason: result.reason, retryAfterMs: result.retryAfterMs }
+    : { ok: false, reason: result.reason };
+}
+
+export interface ExternalAccessLinkCoordinatorDeps {
+  readonly joinExecutor: Pick<ConnectionJoinExecutor, "add">;
+  /** OS 링크 처리 직전 창을 드러내는 등 메인 준비 훅(실패해도 링크 처리는 이어간다). */
+  readonly onBeforeHandleLink?: () => Promise<void> | void;
+  /**
+   * OS 링크 추가 결과를 화면 문서로 push한다(`connections.externalAdd`).
+   * 성공 시 `registry.commitRemotePairing`이 이미 `connections.changed`를 방출한 뒤 호출되므로,
+   * 문서는 `connections.all`에 `id`가 들어간 뒤에 이 결과를 받는다.
+   */
+  readonly emitExternalAdd: (result: ExternalAddResult) => void;
+  readonly log?: (message: string) => void;
+}
+
+export interface ExternalAccessLinkCoordinator {
+  /** OS(`open-url`·`second-instance`·시작 argv)가 넘긴 `fleet://join…` 링크를 접수한다. */
+  enqueue(accessLink: string): void;
+  /** 화면 문서가 준비되면 보류된 OS 링크와 미전달 최신 결과를 흘려보낸다. */
+  markDocumentReady(): void;
+  /** 화면 문서 재적재·종료 시 준비 상태를 내린다(이후 링크는 다시 보류). */
+  markDocumentNotReady(): void;
+  /** 진행 중인 모든 외부 링크 처리가 끝날 때까지 대기한다(테스트·정리용). */
+  whenIdle(): Promise<void>;
+}
 
 export interface RemoteApprovalPrompt {
   readonly label: string;
@@ -49,6 +93,11 @@ export interface RemoteApprovalPrompt {
   readonly port: number;
   readonly fingerprint: string;
   readonly repairing: boolean;
+}
+
+export interface SelfTargetCandidate {
+  readonly origin: string;
+  readonly fingerprint: string;
 }
 
 export interface JoinRateBudget {
@@ -78,6 +127,11 @@ export interface ConnectionJoinExecutorDeps {
   readonly joinBudget?: JoinRateBudget;
   readonly joinTimeoutMs?: number;
   readonly now?: () => number;
+  /**
+   * 이 Desktop이 이미 집(로컬) 서버로 들고 있는 대상인지 확인한다(원격 HTTPS 리스너의 지문·출처 포함).
+   * 일치하면 자기 자신을 원격으로 추가하지 않도록 `remote_host_is_self`로 거절한다.
+   */
+  readonly isSelfOrigin?: (target: SelfTargetCandidate) => Promise<boolean> | boolean;
   /** 기존 `known-hosts.json` / 집 Console과 호환 동기화가 필요할 때 호출한다. */
   readonly onKnownHostSync?: {
     readonly added?: (link: ValidatedAccessLink, connection: RegisteredConnection) => Promise<void> | void;
@@ -322,8 +376,8 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       }
 
       if (response.status === 409) {
-        // 409(paired_device_limit·control_held)는 네트워크 장애("unreachable")가 아니다.
-        // 공용 JoinOutcome에 전용 conflict 종류가 없으므로 재시도 루프를 피하기 위해 ended로 보고한다.
+        // 1.0 서버는 토큰 없는 join에 409를 내지 않는다(`control_held`는 core `12f07d026`에서 제거된
+        // 옛 서버 규칙). 계약 밖 409 응답은 재시도 루프("unreachable")를 피하기 위해 ended로 닫아 둔다.
         const errorCode = typeof json?.error === "string" && json.error.trim().length > 0
           ? json.error.trim()
           : "conflict";
@@ -362,10 +416,21 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       return { ok: false, reason: "pairing_target_invalid" };
     }
 
-    // 자기 집 서버나 관리 대상 출처를 원격으로 추가하는 것은 거절한다.
+    // 자기 집 서버나 관리 대상 출처(집 서버의 원격 HTTPS 리스너 포함)를 원격으로 추가하는 것은 거절한다.
     const existingByOrigin = registry.findByOrigin(link.origin);
     if (existingByOrigin && (!existingByOrigin.requiresJoin || existingByOrigin.kind === "home")) {
       return { ok: false, reason: "remote_host_is_self" };
+    }
+    if (deps.isSelfOrigin) {
+      let isSelf = false;
+      try {
+        isSelf = await deps.isSelfOrigin({ origin: link.origin, fingerprint: link.fingerprint });
+      } catch {
+        isSelf = false;
+      }
+      if (isSelf) {
+        return { ok: false, reason: "remote_host_is_self" };
+      }
     }
 
     // 1. 평문 TLS 소켓으로 라이브 인증서 지문을 먼저 대조한다(HTTP 요청 없음).
@@ -374,9 +439,9 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
     } catch (error: unknown) {
       const code = error instanceof Error ? error.message : "";
       if (code === "remote_link_fingerprint_mismatch") {
-        return { ok: false, reason: "remote_link_fingerprint_mismatch" };
+        return { ok: false, reason: "pin_mismatch" };
       }
-      return { ok: false, reason: "remote_link_unreachable" };
+      return { ok: false, reason: "unreachable" };
     }
 
     // 2. 메인의 네이티브 지문 확인 대화상자. 승인 전에는 서버로 어떤 HTTP 요청도 보내지 않는다.
@@ -405,9 +470,16 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
-      // 이미 등록된 원격을 다시 페어링할 때는 기존 페어링 쿠키를 함께 실어 서버가 자기 교체로 처리하게 한다
-      // (PAIRED_DEVICE_LIMIT에 닿아 있어도 순증가 0으로 통과).
-      if (latestExisting) {
+      // 이미 등록된 원격을 다시 페어링할 때, 옛 페어링 쿠키는 새 링크의 지문이 저장된 지문과 같을 때만 싣는다.
+      // - 지문이 같으면 core 토큰 join(`features/remote-access/host/pairing-routes.ts` 122~149행)이
+      //   같은 기기의 자기 교체로 처리해 PAIRED_DEVICE_LIMIT에 닿아 있어도 순증가 0으로 통과한다.
+      // - 지문이 다르면 옛 쿠키는 옛 신원이 발급한 자격이므로 가짜 링크·다른 서버로 새지 않게 싣지 않고
+      //   토큰만으로 join한다(409 `paired_device_limit`가 돌아오면 아래에서 `paired_device_limit`로 안내).
+      const normalizedLinkFp = normalizeFingerprint(link.fingerprint);
+      const sameIdentityRepair = latestExisting !== null
+        && latestExisting.fingerprint !== null
+        && normalizeFingerprint(latestExisting.fingerprint) === normalizedLinkFp;
+      if (sameIdentityRepair) {
         const creds = registry.snapshotRequestCredentials(latestExisting.id);
         if (creds?.cookieHeader) {
           headers.Cookie = creds.cookieHeader;
@@ -439,9 +511,9 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
         bodyBuffer = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
       } catch (error: unknown) {
         if (error instanceof RelayPinMismatchError) {
-          return { ok: false, reason: "remote_link_fingerprint_mismatch" };
+          return { ok: false, reason: "pin_mismatch" };
         }
-        return { ok: false, reason: "remote_link_unreachable" };
+        return { ok: false, reason: "unreachable" };
       } finally {
         if (activeJoinAbortByServer.get(link.origin) === attemptAbort) {
           activeJoinAbortByServer.delete(link.origin);
@@ -450,36 +522,63 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
 
       const json = parseJsonRecord(bodyBuffer);
 
-      if (response.status === 409) {
-        const errCode = typeof json?.error === "string" && json.error.length > 0 ? json.error : "remote_link_control_held";
-        return {
-          ok: false,
-          reason: errCode === "paired_device_limit" ? "paired_device_limit" : errCode,
-        };
-      }
+      // 실패 사유는 `ServerAddResult` 표의 12개 코드로만 정규화해 원격 서버의 임의 문자열이 문서로 넘어가게 두지 않는다.
       if (response.status === 401) {
         return { ok: false, reason: "remote_link_rejected" };
       }
       if (response.status === 403) {
-        return { ok: false, reason: "remote_link_host_mismatch" };
+        return { ok: false, reason: "host_mismatch" };
+      }
+      if (response.status === 409) {
+        if (json?.error === "paired_device_limit") {
+          return { ok: false, reason: "paired_device_limit" };
+        }
+        // 1.0 계약 밖 409(알 수 없는 코드·누락)는 서버 임의 문자열을 넘기지 않고 unreachable로 닫는다.
+        return { ok: false, reason: "unreachable" };
+      }
+      if (response.status === 429) {
+        const retryAfterMs = parseRetryAfterHeader(response.headers["retry-after"], now());
+        return retryAfterMs !== null
+          ? { ok: false, reason: "too_many_attempts", retryAfterMs }
+          : { ok: false, reason: "too_many_attempts" };
+      }
+      if (response.status === 503) {
+        const retryAfterMs = parseRetryAfterHeader(response.headers["retry-after"], now());
+        return retryAfterMs !== null
+          ? { ok: false, reason: "busy", retryAfterMs }
+          : { ok: false, reason: "busy" };
       }
       if (response.status < 200 || response.status >= 300) {
-        return { ok: false, reason: "remote_link_unverified" };
+        return { ok: false, reason: "unreachable" };
       }
 
-      const access = json?.access === "full" || json?.access === "monitoring" ? json.access : null;
-      const { connection, repaired } = registry.upsertRemote({
-        origin: link.origin,
-        hostname: link.hostname,
-        port: link.port,
-        fingerprint: link.fingerprint,
-        label: link.label,
-        approved: true,
-        clearClosed: true,
-      });
+      // 2xx라도 본문이 계약 밖(JSON이 아니거나 access가 full/monitoring이 아님)이면 등록하지 않고 unreachable로 끝낸다.
+      if (json === null || (json.access !== "full" && json.access !== "monitoring")) {
+        return { ok: false, reason: "unreachable" };
+      }
 
-      // 새 쿠키 저장 + 세대 증가 + closed 해제(재페어링 시).
-      await registry.commitJoinCookies(connection.id, response.setCookies, { clearClosed: true });
+      // 쿠키 정책 검증 + 명부 등록/재페어링 + 영속 저장을 원자적으로 커밋한다.
+      // 실패 시 반쯤 등록된 항목이나 쿠키를 남기지 않고 예외도 밖으로 던지지 않는다.
+      let committed;
+      try {
+        committed = await registry.commitRemotePairing({
+          origin: link.origin,
+          hostname: link.hostname,
+          port: link.port,
+          fingerprint: link.fingerprint,
+          label: link.label,
+          setCookieHeaders: response.setCookies,
+          clearClosed: true,
+        });
+      } catch (error: unknown) {
+        deps.log?.(`connection-join commitRemotePairing failed: ${error instanceof Error ? error.message : String(error)}`);
+        return { ok: false, reason: "remote_target_persist_failed" };
+      }
+      if (!committed.ok) {
+        return { ok: false, reason: committed.reason };
+      }
+
+      const { connection, repaired } = committed;
       deps.relay?.cancelConnection(connection.id);
 
       try {
@@ -488,12 +587,9 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
         deps.log?.(`known-hosts sync on add failed: ${error instanceof Error ? error.message : String(error)}`);
       }
 
-      return {
-        ok: true,
-        id: connection.id,
-        ...(repaired ? { repaired: true } : {}),
-        access,
-      };
+      return repaired
+        ? { ok: true, id: connection.id, repaired: true }
+        : { ok: true, id: connection.id };
     });
   };
 
@@ -537,5 +633,144 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
     add,
     rename,
     forget,
+  };
+}
+
+/**
+ * OS가 앱으로 넘긴 `fleet://join…` 링크를 화면의 `connections.add`와 완전히 같은 `joinExecutor.add()`
+ * 경로(평문 TLS 지문 대조 → 네이티브 지문 확인 대화상자 → 서버별 직렬 join 큐)로 처리하고,
+ * 끝난 순서대로 `ServerAddResult` 모양의 결과를 화면 문서로 push한다.
+ */
+export function createExternalAccessLinkCoordinator(
+  deps: ExternalAccessLinkCoordinatorDeps,
+): ExternalAccessLinkCoordinator {
+  let documentReady = false;
+  const pendingLinks: string[] = [];
+  const inFlight = new Set<Promise<void>>();
+  let pendingResultWhileNotReady: ExternalAddResult | null = null;
+
+  const deliverResult = (result: ExternalAddResult): void => {
+    if (!documentReady) {
+      // 문서가 재적재 중이면 마지막 결과 하나만 보관했다가 준비 직후 전달한다.
+      pendingResultWhileNotReady = result;
+      return;
+    }
+    deps.emitExternalAdd(result);
+  };
+
+  const processLink = (accessLink: string): void => {
+    const task = (async () => {
+      try {
+        await deps.onBeforeHandleLink?.();
+      } catch (error: unknown) {
+        deps.log?.(`external access link prep failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      let outcome: AddRemoteConnectionResult;
+      try {
+        outcome = await deps.joinExecutor.add(accessLink);
+      } catch (error: unknown) {
+        deps.log?.(`external access link add failed: ${error instanceof Error ? error.message : String(error)}`);
+        outcome = { ok: false, reason: "unreachable" };
+      }
+      deliverResult(toPublicAddResult(outcome));
+    })().finally(() => {
+      inFlight.delete(task);
+    });
+    inFlight.add(task);
+  };
+
+  return {
+    enqueue(accessLink: string): void {
+      if (typeof accessLink !== "string" || accessLink.trim().length === 0) return;
+      if (!documentReady) {
+        pendingLinks.push(accessLink);
+        return;
+      }
+      processLink(accessLink);
+    },
+
+    markDocumentReady(): void {
+      documentReady = true;
+      if (pendingResultWhileNotReady !== null) {
+        const latest = pendingResultWhileNotReady;
+        pendingResultWhileNotReady = null;
+        deps.emitExternalAdd(latest);
+      }
+      if (pendingLinks.length > 0) {
+        for (const link of pendingLinks.splice(0)) {
+          processLink(link);
+        }
+      }
+    },
+
+    markDocumentNotReady(): void {
+      documentReady = false;
+    },
+
+    async whenIdle(): Promise<void> {
+      while (inFlight.size > 0) {
+        await Promise.all([...inFlight]);
+      }
+    },
+  };
+}
+
+/**
+ * 집 서버의 루프백 `GET /api/v1/access-links` 응답(`fingerprint`와 `listener.origin`)을 조회해
+ * 액세스 링크가 이 Desktop의 집 서버(다른 LAN IP·호스트 이름·인터페이스로 접속하는 경우 포함)인지 판정한다.
+ * - 링크의 정규화된 지문이 집 서버 원격 리스너 지문과 같거나, 출처가 같으면 `true` → `remote_host_is_self`(요청 0건).
+ * - 이 GET은 루프백 게이트만 요구하므로 메인에서 인증 없이 읽으며, 응답의 다른 값(기기·링크·주소 등)은
+ *   판정에만 쓰고 저장하거나 문서로 보내지 않는다.
+ * - 집 서버가 아직 없거나 조회 실패 시에는 `false`를 돌려 정상 원격 추가를 막지 않는다.
+ */
+export function createHomeSelfOriginChecker(
+  getHomeOrigin: () => string | null,
+  options: { readonly timeoutMs?: number } = {},
+): (target: SelfTargetCandidate) => Promise<boolean> {
+  const timeoutMs = options.timeoutMs ?? 2_000;
+  return async (target: SelfTargetCandidate): Promise<boolean> => {
+    const homeOrigin = getHomeOrigin();
+    if (!homeOrigin) return false;
+    if (target.origin === homeOrigin) return true;
+    let targetFingerprint: string | null = null;
+    try {
+      targetFingerprint = normalizeFingerprint(target.fingerprint);
+    } catch {
+      targetFingerprint = null;
+    }
+    try {
+      const response = await executePinnedHttpRequest({
+        origin: homeOrigin,
+        expectedFingerprint: null,
+        method: "GET",
+        pathWithSearch: "/api/v1/access-links",
+        headers: { Accept: "application/json" },
+        agent: false,
+        timeoutMs,
+      });
+      const body = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
+      if (response.status < 200 || response.status >= 300) return false;
+      const parsed = parseJsonRecord(body);
+      if (!parsed) return false;
+      if (targetFingerprint !== null && typeof parsed.fingerprint === "string" && parsed.fingerprint.length > 0) {
+        try {
+          if (normalizeFingerprint(parsed.fingerprint) === targetFingerprint) {
+            return true;
+          }
+        } catch {
+          // ignore malformed fingerprint
+        }
+      }
+      const listener = parsed.listener;
+      if (typeof listener === "object" && listener !== null && !Array.isArray(listener)) {
+        const remoteOrigin = (listener as { readonly origin?: unknown }).origin;
+        if (typeof remoteOrigin === "string" && remoteOrigin === target.origin) {
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    }
   };
 }

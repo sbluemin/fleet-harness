@@ -141,6 +141,20 @@ export interface RegisterRemoteInput {
   readonly clearClosed?: boolean;
 }
 
+export interface CommitRemotePairingInput {
+  readonly origin: string;
+  readonly hostname: string;
+  readonly port: number;
+  readonly fingerprint: string;
+  readonly label: string;
+  readonly setCookieHeaders: readonly string[];
+  readonly clearClosed?: boolean;
+}
+
+export type CommitRemotePairingResult =
+  | { readonly ok: true; readonly connection: RegisteredConnection; readonly repaired: boolean }
+  | { readonly ok: false; readonly reason: "remote_link_cookie_failed" | "remote_target_persist_failed" };
+
 export interface ConnectionRegistry {
   /** 문서(렌더러)에 내려 줄 안전한 목록 투영. */
   listProjections(): readonly ConnectionProjection[];
@@ -164,6 +178,14 @@ export interface ConnectionRegistry {
   importKnownHosts(hosts: readonly KnownHostEntry[]): void;
   /** 승인된(또는 명시된 상태의) 원격 서버 등록·재페어링. 같은 origin이면 기존 `connectionId` 유지. */
   upsertRemote(input: RegisterRemoteInput): { readonly connection: RegisteredConnection; readonly repaired: boolean };
+  /**
+   * 토큰 join 2xx 응답의 쿠키 정책 검증 + 원격 서버 등록/재페어링 + 영속 저장을 원자적으로 커밋한다.
+   * - 쿠키 정책 위반(`Domain`, 포트 불일치, 비보안 쿠키, 쿠키 부재) 시 명부·쿠키를 전혀 건드리지 않고
+   *   `remote_link_cookie_failed`를 돌려준다.
+   * - 상태·쿠키 파일 저장 또는 핀 저장 실패 시 메모리·파일 변경을 모두 되돌리고
+   *   `remote_target_persist_failed`를 돌려준다.
+   */
+  commitRemotePairing(input: CommitRemotePairingInput): Promise<CommitRemotePairingResult>;
   /** 이름 변경(문서 `connections.rename`). */
   rename(id: string, label: string): RegisteredConnection | null;
   /** 원격 서버 삭제(집·관리 대상은 거절). */
@@ -236,12 +258,27 @@ interface PersistedRegistryFile {
   readonly connections: readonly PersistedConnectionMeta[];
 }
 
-interface PersistedCookiesFile {
+interface PersistedCookieBucketV2 {
+  /** 이 쿠키들을 받은 서버의 정규화된 SHA-256 지문(상태 파일과 어긋나면 기동 시 폐기). */
+  readonly fingerprint: string | null;
+  readonly cookies: readonly StoredConnectionCookie[];
+}
+
+interface PersistedCookiesFileV1 {
   readonly schemaVersion: 1;
   readonly encrypted: boolean;
   /** encrypted=true이면 cipher.encrypt(JSON), false이면 평문 JSON record. */
   readonly data: string | Readonly<Record<string, readonly StoredConnectionCookie[]>>;
 }
+
+interface PersistedCookiesFileV2 {
+  readonly schemaVersion: 2;
+  readonly encrypted: boolean;
+  /** encrypted=true이면 cipher.encrypt(JSON), false이면 평문 JSON record. */
+  readonly data: string | Readonly<Record<string, PersistedCookieBucketV2>>;
+}
+
+type PersistedCookiesFile = PersistedCookiesFileV1 | PersistedCookiesFileV2;
 
 interface InternalEntry {
   id: string;
@@ -420,7 +457,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
     }
   };
 
-  const persistState = (): void => {
+  const persistStateStrict = (): void => {
     if (!options.statePath) return;
     const payload: PersistedRegistryFile = {
       schemaVersion: 1,
@@ -444,16 +481,20 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           knownHostId: e.knownHostId,
         })),
     };
+    writeAtomicJson(fileSystem, options.statePath, payload);
+  };
+
+  const persistState = (): void => {
     try {
-      writeAtomicJson(fileSystem, options.statePath, payload);
+      persistStateStrict();
     } catch (error: unknown) {
       options.log?.(`connection-registry state save failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
-  const persistCookies = (): void => {
+  const persistCookiesStrict = (): void => {
     if (!options.cookiesPath) return;
-    const byId: Record<string, StoredConnectionCookie[]> = {};
+    const byId: Record<string, PersistedCookieBucketV2> = {};
     const currentMs = now();
     for (const entry of entries.values()) {
       const live: StoredConnectionCookie[] = [];
@@ -462,14 +503,21 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         live.push(cookie);
       }
       if (live.length > 0) {
-        byId[entry.id] = live;
+        byId[entry.id] = {
+          fingerprint: entry.fingerprint,
+          cookies: live,
+        };
       }
     }
-    const payload: PersistedCookiesFile = options.cookieCipher
-      ? { schemaVersion: 1, encrypted: true, data: options.cookieCipher.encrypt(JSON.stringify(byId)) }
-      : { schemaVersion: 1, encrypted: false, data: byId };
+    const payload: PersistedCookiesFileV2 = options.cookieCipher
+      ? { schemaVersion: 2, encrypted: true, data: options.cookieCipher.encrypt(JSON.stringify(byId)) }
+      : { schemaVersion: 2, encrypted: false, data: byId };
+    writeAtomicJson(fileSystem, options.cookiesPath, payload);
+  };
+
+  const persistCookies = (): void => {
     try {
-      writeAtomicJson(fileSystem, options.cookiesPath, payload);
+      persistCookiesStrict();
     } catch (error: unknown) {
       options.log?.(`connection-registry cookie save failed: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -605,11 +653,11 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       }
     }
 
-    // 쿠키 저장소 복원
+    // 쿠키 저장소 복원 (schemaVersion 2는 id별 지문 대조, 구 1판은 지문 없이 하위 호환 읽기)
     if (options.cookiesPath && fileSystem.existsSync(options.cookiesPath)) {
       try {
         const parsed = JSON.parse(fileSystem.readFileSync(options.cookiesPath, "utf8")) as Partial<PersistedCookiesFile>;
-        if (parsed && parsed.schemaVersion === 1) {
+        if (parsed && (parsed.schemaVersion === 1 || parsed.schemaVersion === 2)) {
           let decoded: unknown = null;
           if (parsed.encrypted === true && typeof parsed.data === "string" && options.cookieCipher) {
             decoded = JSON.parse(options.cookieCipher.decrypt(parsed.data));
@@ -618,9 +666,37 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           }
           if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
             const currentMs = now();
-            for (const [id, list] of Object.entries(decoded as Record<string, unknown>)) {
+            for (const [id, rawValue] of Object.entries(decoded as Record<string, unknown>)) {
               const entry = entries.get(id);
-              if (!entry || !Array.isArray(list)) continue;
+              if (!entry) continue;
+
+              let list: unknown;
+              if (parsed.schemaVersion === 2) {
+                if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) continue;
+                const bucket = rawValue as { readonly fingerprint?: unknown; readonly cookies?: unknown };
+                let bucketFp: string | null = null;
+                if (typeof bucket.fingerprint === "string") {
+                  try {
+                    bucketFp = normalizeFingerprint(bucket.fingerprint);
+                  } catch {
+                    continue;
+                  }
+                } else if (bucket.fingerprint !== null) {
+                  continue;
+                }
+                const entryFp = entry.fingerprint !== null ? normalizeFingerprint(entry.fingerprint) : null;
+                // 상태 파일과 쿠키 파일 쓰기 사이의 강제 종료로 새 지문 항목에 옛 신원 쿠키가
+                // 남는 것을 막기 위해 지문이 다르면(또는 원격인데 지문이 없으면) 그 id의 쿠키를 버린다.
+                if (entryFp !== bucketFp || (entry.requiresJoin && bucketFp === null)) {
+                  options.log?.(`connection-registry discarded mismatched-fingerprint cookies on load id=${id}`);
+                  continue;
+                }
+                list = bucket.cookies;
+              } else {
+                list = rawValue;
+              }
+
+              if (!Array.isArray(list)) continue;
               for (const rawCookie of list) {
                 if (!rawCookie || typeof rawCookie !== "object") continue;
                 const c = rawCookie as Partial<StoredConnectionCookie>;
@@ -923,10 +999,16 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
 
       const existing = [...entries.values()].find((e) => e.origin === input.origin && e.kind === "remote");
       if (existing) {
+        const fingerprintChanged = existing.fingerprint !== null && existing.fingerprint !== fingerprint;
         existing.hostname = parsed.hostname;
         existing.port = parsed.port;
         existing.fingerprint = fingerprint;
         existing.approved = approved;
+        if (fingerprintChanged && existing.cookies.size > 0) {
+          // 지문이 바뀌면 옛 신원이 발급한 쿠키는 새 신원에 전달되지 않게 비운다.
+          existing.cookies.clear();
+          persistCookies();
+        }
         if (input.clearClosed) {
           existing.closed = false;
         }
@@ -962,6 +1044,162 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       persistState();
       notifyIfChanged();
       return { connection: toRegistered(entry), repaired: false };
+    },
+
+    async commitRemotePairing(input: CommitRemotePairingInput): Promise<CommitRemotePairingResult> {
+      if (!isRemoteConsoleOrigin(input.origin)) {
+        return { ok: false, reason: "remote_target_persist_failed" };
+      }
+      const parsedOrigin = parseOriginHostPort(input.origin);
+      if (!parsedOrigin) {
+        return { ok: false, reason: "remote_target_persist_failed" };
+      }
+      let fingerprint: string;
+      try {
+        fingerprint = normalizeFingerprint(input.fingerprint);
+      } catch {
+        return { ok: false, reason: "remote_target_persist_failed" };
+      }
+
+      // 1. 쿠키 정책을 명부·디스크 변경 전에 전부 선검증한다.
+      //    원격 HTTPS join은 하나 이상의 유효한 Secure 쿠키를 내려야 하며,
+      //    Domain 속성·포트 불일치·잘못된 형식의 쿠키가 하나라도 있으면 전체를 거절한다.
+      if (input.setCookieHeaders.length === 0) {
+        return { ok: false, reason: "remote_link_cookie_failed" };
+      }
+      const currentMs = now();
+      const parsedCookies: Array<
+        | { readonly action: "set"; readonly cookie: StoredConnectionCookie }
+        | { readonly action: "delete"; readonly name: string }
+      > = [];
+      let setCount = 0;
+      for (const line of input.setCookieHeaders) {
+        const parsedCookie = parseSetCookieForPort(line, parsedOrigin.port, currentMs);
+        if (!parsedCookie) {
+          return { ok: false, reason: "remote_link_cookie_failed" };
+        }
+        if (parsedCookie.action === "set") {
+          if (!parsedCookie.cookie.secure) {
+            return { ok: false, reason: "remote_link_cookie_failed" };
+          }
+          setCount += 1;
+        }
+        parsedCookies.push(parsedCookie);
+      }
+      if (setCount === 0) {
+        return { ok: false, reason: "remote_link_cookie_failed" };
+      }
+
+      // 2. 기존 항목 여부 확인 및 잠금 키 결정(같은 연결의 중계 Set-Cookie와 직렬화).
+      const existingBeforeLock = [...entries.values()].find((e) => e.origin === input.origin && e.kind === "remote");
+      const lockKey = existingBeforeLock?.id ?? `new:${input.origin}`;
+
+      return withCookieLock(lockKey, (): CommitRemotePairingResult => {
+        const existing = [...entries.values()].find((e) => e.origin === input.origin && e.kind === "remote");
+        const hadIdByOrigin = idByOrigin.has(input.origin);
+        const prevIdByOrigin = idByOrigin.get(input.origin);
+
+        if (existing) {
+          // 기존 항목 스냅샷(저장 실패 시 완전 롤백용)
+          const snapshot = {
+            hostname: existing.hostname,
+            port: existing.port,
+            fingerprint: existing.fingerprint,
+            approved: existing.approved,
+            closed: existing.closed,
+            cookieGeneration: existing.cookieGeneration,
+            cookies: new Map(existing.cookies),
+          };
+          const fingerprintChanged = existing.fingerprint !== null && existing.fingerprint !== fingerprint;
+          existing.hostname = parsedOrigin.hostname;
+          existing.port = parsedOrigin.port;
+          existing.fingerprint = fingerprint;
+          existing.approved = true;
+          if (input.clearClosed) {
+            existing.closed = false;
+          }
+          if (fingerprintChanged) {
+            existing.cookies.clear();
+          }
+          for (const item of parsedCookies) {
+            if (item.action === "delete") existing.cookies.delete(item.name);
+            else existing.cookies.set(item.cookie.name, item.cookie);
+          }
+          existing.cookieGeneration += 1;
+
+          let stateWritten = false;
+          try {
+            persistStateStrict();
+            stateWritten = true;
+            persistCookiesStrict();
+            syncPinForEntry(existing);
+          } catch (error: unknown) {
+            options.log?.(`connection-registry commitRemotePairing persist failed: ${error instanceof Error ? error.message : String(error)}`);
+            existing.hostname = snapshot.hostname;
+            existing.port = snapshot.port;
+            existing.fingerprint = snapshot.fingerprint;
+            existing.approved = snapshot.approved;
+            existing.closed = snapshot.closed;
+            existing.cookieGeneration = snapshot.cookieGeneration;
+            existing.cookies.clear();
+            for (const [k, v] of snapshot.cookies.entries()) existing.cookies.set(k, v);
+            if (stateWritten) {
+              try { persistStateStrict(); } catch { /* best-effort rollback */ }
+            }
+            // syncPinForEntry는 메모리 장부(createPinLedger)라 실제로 예외를 던지지 않는다.
+            try { syncPinForEntry(existing); } catch { /* best-effort rollback */ }
+            return { ok: false, reason: "remote_target_persist_failed" };
+          }
+          notifyIfChanged();
+          return { ok: true, connection: toRegistered(existing), repaired: true };
+        }
+
+        const id = allocateRemoteId(input.origin);
+        const label = sanitizeLabel(sanitizeAccessLabel(input.label) || input.label, parsedOrigin.hostname);
+        const newCookies = new Map<string, StoredConnectionCookie>();
+        for (const item of parsedCookies) {
+          if (item.action === "delete") newCookies.delete(item.name);
+          else newCookies.set(item.cookie.name, item.cookie);
+        }
+        const entry: InternalEntry = {
+          id,
+          kind: "remote",
+          label,
+          origin: input.origin,
+          hostname: parsedOrigin.hostname,
+          port: parsedOrigin.port,
+          fingerprint,
+          approved: true,
+          closed: false,
+          requiresJoin: true,
+          managedKey: null,
+          knownHostId: null,
+          cookieGeneration: 1,
+          cookies: newCookies,
+        };
+        entries.set(id, entry);
+
+        let stateWritten = false;
+        try {
+          persistStateStrict();
+          stateWritten = true;
+          persistCookiesStrict();
+          syncPinForEntry(entry);
+        } catch (error: unknown) {
+          options.log?.(`connection-registry commitRemotePairing persist failed: ${error instanceof Error ? error.message : String(error)}`);
+          entries.delete(id);
+          if (hadIdByOrigin && prevIdByOrigin !== undefined) idByOrigin.set(input.origin, prevIdByOrigin);
+          else idByOrigin.delete(input.origin);
+          if (stateWritten) {
+            try { persistStateStrict(); } catch { /* best-effort rollback */ }
+          }
+          // pins.unpin은 메모리 장부(createPinLedger)라 실제로 예외를 던지지 않는다.
+          try { options.pins?.unpin(input.origin); } catch { /* best-effort rollback */ }
+          return { ok: false, reason: "remote_target_persist_failed" };
+        }
+        notifyIfChanged();
+        return { ok: true, connection: toRegistered(entry), repaired: false };
+      });
     },
 
     rename(id: string, label: string): RegisteredConnection | null {

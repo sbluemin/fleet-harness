@@ -69,6 +69,8 @@ import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/brows
 import { type DesktopShellWindow } from "./shell-window.js";
 import { applyOwnScreenWindowPolicy, applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
 import { createDesktopAppProtocolHandler, DESKTOP_APP_SCHEME, DESKTOP_SCREEN_ENTRY_URL, DESKTOP_SCREEN_PARTITION, installScreenSessionRequestGate, isDesktopAppOrigin, registerDesktopAppScheme } from "./app-scheme.js";
+import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, type RemoteApprovalPrompt } from "./connection-join.js";
+import { createConnectionRegistry, type ConnectionProjection } from "./connection-registry.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { createOwnScreenController, isOwnScreenMode } from "./own-screen-controller.js";
 import { createScreenBridge } from "./screen-bridge.js";
@@ -1186,6 +1188,7 @@ async function boot(): Promise<void> {
   let consoleShown = false;
   let ownScreenDisposeHook: (() => void) | null = null;
   let ownScreenCutoutsHook: (() => void) | null = null;
+  let ownScreenExternalAddHook: ((link: string) => void) | null = null;
   const createEntryView = (): WebContentsView => {
     const view = new WebContentsView({
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false },
@@ -1234,13 +1237,16 @@ async function boot(): Promise<void> {
         onBlocked: (originOrScheme) => logger.info(`own-screen blocked external request: ${originOrScheme}`),
       });
     }
+    const ownScreenDeviceStorage = ownScreenMode
+      ? createDeviceStorage(path.join(app.getPath("userData"), "desktop-device-storage.json"))
+      : null;
     const ownScreenController = ownScreenMode
       ? createOwnScreenController({
         platform: process.platform,
         appVersion: app.getVersion(),
         initialLocale: entryLanguage,
         ...(chromeBand !== undefined ? { initialBandHeight: chromeBand } : {}),
-        deviceStorage: createDeviceStorage(path.join(app.getPath("userData"), "desktop-device-storage.json")),
+        deviceStorage: ownScreenDeviceStorage!,
         desktopState,
         openExternal: (external) => shell.openExternal(external),
         getWindow: () => window,
@@ -1276,9 +1282,105 @@ async function boot(): Promise<void> {
         log: (message) => logger.info(message),
       })
       : null;
+    const toBridgeConnectionRecords = (projections: readonly ConnectionProjection[]) => projections.map((entry) => ({
+      id: entry.id,
+      kind: entry.kind,
+      label: entry.label,
+      status: entry.closed ? "closed" as const : "connecting" as const,
+      contract: null,
+      access: null,
+      closed: entry.closed,
+      requiresJoin: entry.requiresJoin,
+    }));
+    const ownScreenRegistry = ownScreenMode
+      ? createConnectionRegistry({
+        statePath: path.join(app.getPath("userData"), "desktop-connections.json"),
+        cookiesPath: path.join(app.getPath("userData"), "desktop-relay-cookies.json"),
+        knownHostsPath: path.join(os.homedir(), ".fleet", "console", "remote", "known-hosts.json"),
+        ...(safeStorage.isEncryptionAvailable()
+          ? {
+            cookieCipher: {
+              encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
+              decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, "base64")),
+            },
+          }
+          : {}),
+        pins: remotePins,
+        log: (message) => logger.info(message),
+      })
+      : null;
+    const confirmOwnScreenRemoteApproval = async (prompt: RemoteApprovalPrompt): Promise<boolean> => {
+      const formattedFingerprint = prompt.fingerprint.match(/.{1,4}/gu)?.join(" ") ?? prompt.fingerprint;
+      const isKo = (desktopState.locale.load() ?? entryLanguage).toLowerCase().startsWith("ko");
+      const options: Electron.MessageBoxOptions = isKo
+        ? {
+          type: "question",
+          title: prompt.repairing ? "원격 콘솔 다시 연결" : "원격 콘솔 연결 확인",
+          message: prompt.repairing
+            ? `"${prompt.label}"에 다시 연결할까요?`
+            : `"${prompt.label}"에 연결할까요?`,
+          detail: `주소: ${prompt.hostname}:${prompt.port}\n인증서 SHA-256 지문:\n${formattedFingerprint}\n\n서버 화면에 표시된 지문과 일치할 때만 연결하세요.`,
+          buttons: ["취소", "연결"],
+          defaultId: 0,
+          cancelId: 0,
+        }
+        : {
+          type: "question",
+          title: prompt.repairing ? "Reconnect remote console" : "Confirm remote console",
+          message: prompt.repairing
+            ? `Reconnect to "${prompt.label}"?`
+            : `Connect to "${prompt.label}"?`,
+          detail: `Address: ${prompt.hostname}:${prompt.port}\nCertificate SHA-256 fingerprint:\n${formattedFingerprint}\n\nConnect only if this matches the fingerprint shown on the server.`,
+          buttons: ["Cancel", "Connect"],
+          defaultId: 0,
+          cancelId: 0,
+        };
+      const parent = window && !window.isDestroyed() ? window.base : null;
+      const answer = parent
+        ? await withOwnModal(parent, () => dialog.showMessageBox(parent, options))
+        : await dialog.showMessageBox(options);
+      return answer.response === 1;
+    };
+    const ownScreenJoinExecutor = ownScreenRegistry
+      ? createConnectionJoinExecutor({
+        registry: ownScreenRegistry,
+        isSelfOrigin: createHomeSelfOriginChecker(() => localConsoleOrigin),
+        confirmApproval: confirmOwnScreenRemoteApproval,
+        deviceName: os.hostname(),
+        onRemoveStoragePrefix: (prefix) => {
+          ownScreenDeviceStorage?.removePrefix(prefix);
+          screenBridge?.emit("shell.storagePrefixRemoved", { prefix });
+        },
+        log: (message) => logger.info(message),
+      })
+      : null;
+    const unsubOwnScreenRegistry = ownScreenRegistry && screenBridge
+      ? ownScreenRegistry.subscribe(() => {
+        screenBridge.emit("connections.changed", {
+          all: toBridgeConnectionRecords(ownScreenRegistry.listProjections()),
+          homeId: ownScreenRegistry.homeId(),
+        });
+      })
+      : null;
+    const ownScreenExternalAdd = ownScreenJoinExecutor && screenBridge
+      ? createExternalAccessLinkCoordinator({
+        joinExecutor: ownScreenJoinExecutor,
+        onBeforeHandleLink: async () => {
+          await lifecycle.show();
+        },
+        emitExternalAdd: (result) => {
+          screenBridge.emit("connections.externalAdd", result);
+        },
+        log: (message) => logger.info(message),
+      })
+      : null;
+    ownScreenExternalAddHook = ownScreenExternalAdd ? (link) => ownScreenExternalAdd.enqueue(link) : null;
     let detachScreenBridge: (() => void) | null = null;
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
+      ownScreenExternalAdd?.markDocumentNotReady();
+      ownScreenExternalAddHook = null;
+      unsubOwnScreenRegistry?.();
       detachScreenBridge?.();
       detachScreenBridge = null;
       unbindOwnScreenWindow?.();
@@ -1319,6 +1421,7 @@ async function boot(): Promise<void> {
           })
           : null;
         createdWindow.base.once("closed", () => {
+          ownScreenExternalAdd?.markDocumentNotReady();
           detachScreenBridge?.();
           detachScreenBridge = null;
           unbindOwnScreenWindow?.();
@@ -1356,6 +1459,9 @@ async function boot(): Promise<void> {
           });
           detachScreenBridge = screenBridge.attach(createdWindow.consoleContents, { role: "main" });
           unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
+          createdWindow.consoleContents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
+            if (isMainFrame) ownScreenExternalAdd?.markDocumentNotReady();
+          });
           createdWindow.consoleContents.on("did-navigate", (_event, url) => {
             if (isDesktopAppOrigin(url)) controls.onConsoleCommitted(createdWindow.consoleContents);
           });
@@ -1426,6 +1532,7 @@ async function boot(): Promise<void> {
         waitForScreenReady: async () => {
           const signaled = await ownScreenController.waitForSignalReady(3_000);
           logger.info(`own-screen signalReady ${signaled ? "received" : "timed out; continuing dismiss"}`);
+          ownScreenExternalAdd?.markDocumentReady();
         },
       } : {}),
       dev: !isPackaged,
@@ -1450,7 +1557,8 @@ async function boot(): Promise<void> {
       handoffOrigin: (origin) => {
         localConsoleOrigin = origin;
         if (ownScreenController) {
-          // 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매로 넘긴다.
+          // 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매와 연결 명부에 넘긴다.
+          ownScreenRegistry?.registerHome({ origin });
           ownScreenController.registerHomeServerConnection({ origin });
           controls.handoffStarted();
           placeTrafficLights();
@@ -1463,7 +1571,7 @@ async function boot(): Promise<void> {
       },
       ...(ownScreenController ? {} : { synchronizeTheme: (origin: string) => followConsole(origin, () => true, true) }),
       // 프로그램이 건 줌은 zoom-changed를 내지 않는다 — 저장 줌을 건 뒤 신호등을 실제 줌에 다시 맞춘다(Windows 오버레이는 손대지 않는다).
-      onConsoleLoaded: () => { consoleShown = true; controls.onConsoleLoaded(); placeTrafficLights(); ownScreenController?.notifyCutoutsChanged(); },
+      onConsoleLoaded: () => { consoleShown = true; controls.onConsoleLoaded(); placeTrafficLights(); ownScreenController?.notifyCutoutsChanged(); ownScreenExternalAdd?.markDocumentReady(); },
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
@@ -1539,8 +1647,13 @@ async function boot(): Promise<void> {
   };
   refreshNativeUpdateActions();
   await lifecycle.start();
-  // 링크는 창을 하나 더 만들지 않는다 — 이미 떠 있는 Console에 넘겨 목록에 들이게 할 뿐이다.
+  // 링크는 창을 하나 더 만들지 않는다 — 새 셸(`--own-screen`)은 메인 `add()` + `connections.externalAdd`로,
+  // 구 셸은 이미 떠 있는 Console의 remote-bridge 경로로 넘긴다.
   deliverAccessLink = (link) => {
+    if (ownScreenMode) {
+      ownScreenExternalAddHook?.(link);
+      return;
+    }
     void lifecycle.show()
       .then(() => bridge.receiveLink(link))
       .catch((error: unknown) => bridge.report(error));

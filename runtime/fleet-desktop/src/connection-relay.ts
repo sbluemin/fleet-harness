@@ -76,6 +76,11 @@ export interface ConnectionRelayDeps {
    * 문서가 보낸 `User-Agent`는 절대 전달하지 않으며, 메인 전용 보고 에이전트 문자열도 거부한다.
    */
   readonly userAgent?: string;
+  /**
+   * Electron `session.resolveProxy(url)` 조회기.
+   * 원격 중계가 TCP/TLS 연결에 실패했을 때 OS 프록시 설정 여부를 확인해 연결 id당 한 줄만 기록한다.
+   */
+  readonly resolveProxy?: (url: string) => Promise<string>;
   readonly requestTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
@@ -571,6 +576,24 @@ function createAbortError(): Error {
   return err;
 }
 
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+/**
+ * Electron `session.resolveProxy(url)`가 돌려주는 PAC 형식 문자열(예: `"DIRECT"`,
+ * `"PROXY host:8080; DIRECT"`, `"SOCKS5 10.0.0.1:1080"`)에 `DIRECT`가 아닌 프록시 항목이
+ * 하나라도 있는지 판정한다.
+ */
+export function hasConfiguredOsProxy(resolvedProxy: string): boolean {
+  if (typeof resolvedProxy !== "string") return false;
+  const parts = resolvedProxy
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  return parts.some((part) => !/^DIRECT$/iu.test(part));
+}
+
 interface ActiveRelayEntry {
   readonly connectionId: string;
   readonly controller: AbortController;
@@ -593,7 +616,33 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
   /** `(connectionId, origin, fingerprint)`별 전용 keep-alive agent. 다른 포트·지문과 절대 섞이지 않는다. */
   const httpsAgents = new Map<string, { readonly connectionId: string; readonly agent: PinnedHttpsAgent }>();
   const httpAgents = new Map<string, { readonly connectionId: string; readonly agent: http.Agent }>();
+  const proxyLoggedConnections = new Set<string>();
+  const proxyCheckInFlight = new Set<string>();
   let disposed = false;
+
+  const noteOsProxyIfConfigured = (connectionId: string, origin: string): void => {
+    if (!deps.resolveProxy || !deps.log) return;
+    if (proxyLoggedConnections.has(connectionId) || proxyCheckInFlight.has(connectionId)) return;
+    proxyCheckInFlight.add(connectionId);
+    void Promise.resolve()
+      .then(() => deps.resolveProxy!(origin))
+      .then((resolved) => {
+        if (disposed || proxyLoggedConnections.has(connectionId)) return;
+        if (hasConfiguredOsProxy(resolved)) {
+          proxyLoggedConnections.add(connectionId);
+          // 프록시 주소·포트·자격과 서버 주소는 일절 로그에 찍지 않는다.
+          deps.log?.(
+            `connection-relay unreachable: OS proxy is configured for connection id=${connectionId} (relay does not use proxy)`,
+          );
+        }
+      })
+      .catch(() => {
+        // resolveProxy 실패는 중계 동작에 영향을 주지 않는다.
+      })
+      .finally(() => {
+        proxyCheckInFlight.delete(connectionId);
+      });
+  };
 
   const getAgentFor = (connection: RegisteredConnection): http.Agent | https.Agent | false => {
     if (!connection.origin) return false;
@@ -914,6 +963,9 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         destroyAgentsForConnection(connection.id);
         deps.log?.(`connection-relay pin mismatch id=${connection.id}`);
         return createRelayErrorResponse("pairing-needed");
+      }
+      if (isRemote && !controller.signal.aborted && !isAbortError(error)) {
+        noteOsProxyIfConfigured(connection.id, connection.origin);
       }
       return createRelayErrorResponse("unreachable");
     }

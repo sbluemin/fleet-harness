@@ -556,6 +556,17 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       fake.setNextAddResult({ ok: true, id: "remote-repair", repaired: true });
       const addRes = await slot.manage!.add("fleet://join?code=fresh");
       expect(addRes).toEqual({ ok: true, id: "remote-repair" });
+      expect(Object.keys(addRes).sort()).toEqual(["id", "ok"]);
+
+      // Failures carry only { ok: false, reason } plus optional retryAfterMs (zero extra fields).
+      fake.setNextAddResult({ ok: false, reason: "too_many_attempts", retryAfterMs: 12_000 });
+      const rateLimited = await slot.manage!.add("fleet://join?code=slow");
+      expect(rateLimited).toEqual({ ok: false, reason: "too_many_attempts", retryAfterMs: 12_000 });
+      expect(Object.keys(rateLimited).sort()).toEqual(["ok", "reason", "retryAfterMs"]);
+      fake.setNextAddResult({ ok: false, reason: "paired_device_limit" });
+      const limitErr = await slot.manage!.add("fleet://join?code=limit");
+      expect(limitErr).toEqual({ ok: false, reason: "paired_device_limit" });
+      expect(Object.keys(limitErr).sort()).toEqual(["ok", "reason"]);
       await flushMicrotasks();
       expect(slot.all.get()[0]).toBe(conn);
       expect(conn.status.get()).toBe("open");
@@ -639,6 +650,89 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
         code: "unauthorized",
       });
       expect(conn.status.get()).toBe("unauthorized");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("delivers manage.onExternalAdd results per contract: latest-only pre-listener buffer, duplicate failures in order, success only after connections.all holds id, and re-pair triggers paired()", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{ id: "remote-existing", kind: "remote", label: "Existing", status: "connecting", contract: null, access: null, closed: false, requiresJoin: true }],
+          homeId: null,
+          preferredId: "remote-existing",
+        },
+      },
+    });
+    let pairedNow = false;
+    const origJoin = fake.bridge.connections.join!.bind(fake.bridge.connections);
+    (fake.bridge.connections as { join: typeof origJoin }).join = async (input) => {
+      if (!pairedNow) return { kind: "pairing-needed" };
+      return { kind: "joined", access: "full" };
+    };
+    const fetchMock = vi.fn(async () => makeJsonResponse(CONTRACT_OK, 200));
+
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock, reconnectBaseMs: 60_000 });
+    try {
+      const existingConn = slot.all.get()[0]!;
+      await flushMicrotasks();
+      expect(existingConn.status.get()).toBe("unauthorized");
+
+      // 1. Two results arrive BEFORE any listener attaches -> only the LATEST one is kept and delivered ONCE.
+      fake.emitExternalAdd({ ok: false, reason: "pairing_target_invalid" });
+      fake.emitExternalAdd({ ok: false, reason: "approval_canceled" });
+
+      const seen1: Array<{ readonly result: unknown; readonly inAll: boolean }> = [];
+      const unsub1 = slot.manage.onExternalAdd((result) => {
+        seen1.push({
+          result,
+          inAll: result.ok ? slot.all.get().some((c) => c.id === result.id) : false,
+        });
+      });
+      expect(seen1).toEqual([
+        { result: { ok: false, reason: "approval_canceled" }, inAll: false },
+      ]);
+
+      // A second listener attached next does NOT see the already-consumed buffered result.
+      const seen2: unknown[] = [];
+      const unsub2 = slot.manage.onExternalAdd((r) => seen2.push(r));
+      expect(seen2).toEqual([]);
+      unsub2();
+
+      // 2. Identical consecutive failures fire twice in completion order with retryAfterMs preserved.
+      fake.emitExternalAdd({ ok: false, reason: "too_many_attempts", retryAfterMs: 5_000 });
+      fake.emitExternalAdd({ ok: false, reason: "too_many_attempts", retryAfterMs: 5_000 });
+      expect(seen1.slice(1).map((x) => x.result)).toEqual([
+        { ok: false, reason: "too_many_attempts", retryAfterMs: 5_000 },
+        { ok: false, reason: "too_many_attempts", retryAfterMs: 5_000 },
+      ]);
+
+      // 3. Success arriving before connections.all has the id is held until connectionsChanged inserts id!
+      const countBeforeNew = seen1.length;
+      fake.emitExternalAdd({ ok: true, id: "remote-brand-new" });
+      expect(seen1).toHaveLength(countBeforeNew);
+      fake.setConnections([
+        { id: "remote-existing", kind: "remote", label: "Existing", status: "connecting", contract: null, access: null, closed: false, requiresJoin: true },
+        { id: "remote-brand-new", kind: "remote", label: "Brand New", status: "connecting", contract: null, access: null, closed: false, requiresJoin: true },
+      ]);
+      expect(seen1).toHaveLength(countBeforeNew + 1);
+      expect(seen1.at(-1)).toEqual({
+        result: { ok: true, id: "remote-brand-new" },
+        inAll: true,
+      });
+
+      // 4. Re-pair via OS external link on an unauthorized connection calls paired() -> transitions back to open!
+      pairedNow = true;
+      fake.emitExternalAdd({ ok: true, id: "remote-existing" });
+      expect(seen1.at(-1)).toEqual({
+        result: { ok: true, id: "remote-existing" },
+        inAll: true,
+      });
+      await flushMicrotasks();
+      expect(existingConn.status.get()).toBe("open");
+
+      unsub1();
     } finally {
       dispose();
     }
