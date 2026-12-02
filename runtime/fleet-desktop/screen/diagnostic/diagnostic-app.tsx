@@ -2,7 +2,12 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-import type { DesktopBridgeClient } from "../bridge-client.js";
+import {
+  createAllFakeDomainSources,
+  type BridgeDomainKey,
+  type BridgeDomainSources,
+  type DesktopBridgeClient,
+} from "../bridge-client.js";
 import type {
   MountScreen,
   PageSurface,
@@ -28,6 +33,12 @@ export interface DiagnosticActionResult {
 export interface DiagnosticRuntimeContext {
   readonly mode: "preload" | "memory-fake";
   readonly bridge: DesktopBridgeClient;
+  readonly domainSources?: BridgeDomainSources;
+  readonly preloadDomains?: readonly BridgeDomainKey[];
+  readonly fakeFallbackDomains?: readonly BridgeDomainKey[];
+  readonly shellFakeMethods?: readonly string[];
+  readonly onPreloadTopics?: readonly string[];
+  readonly onFakeTopics?: readonly string[];
 }
 
 const FORBIDDEN_PATTERNS: readonly { readonly name: string; readonly re: RegExp }[] = [
@@ -92,6 +103,12 @@ function scanStringsForForbiddenData(root: unknown, pathPrefix: string, hits: Ar
   }
 }
 
+function extractBridgeRejectionReason(err: unknown): string | null {
+  if (!(err instanceof Error)) return null;
+  const match = /bridge_rejected:([a-z_]+)/u.exec(err.message);
+  return match?.[1] ?? null;
+}
+
 function serializeError(err: unknown): Record<string, unknown> {
   if (err instanceof DesktopSocketOpenError) {
     return {
@@ -102,10 +119,12 @@ function serializeError(err: unknown): Record<string, unknown> {
     };
   }
   if (err instanceof Error) {
+    const rejectionReason = extractBridgeRejectionReason(err);
     return {
       name: err.name,
       message: err.message,
       code: (err as { code?: unknown }).code ?? null,
+      ...(rejectionReason ? { rejectionReason } : {}),
     };
   }
   return { message: String(err) };
@@ -113,7 +132,7 @@ function serializeError(err: unknown): Record<string, unknown> {
 
 function isBridgeRejection(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  return err.message.startsWith("bridge_rejected:") || err.name === "BridgeRejectionError";
+  return err.message.includes("bridge_rejected:") || err.name === "BridgeRejectionError";
 }
 
 function ConnectionSnapshotRow({
@@ -185,7 +204,19 @@ function DiagnosticApp({
   const [selectedConnId, setSelectedConnId] = useState<string>(
     slots.connections.home?.id ?? connections[0]?.id ?? "",
   );
-  const [locale, setLocale] = useState<"en" | "ko">("en");
+  const [locale, setLocale] = useState<"en" | "ko">(
+    context.bridge.bootstrap.locale.toLowerCase().startsWith("ko") ? "ko" : "en",
+  );
+  const domainSources: BridgeDomainSources = context.domainSources ?? createAllFakeDomainSources();
+  const preloadDomains: readonly BridgeDomainKey[] =
+    context.preloadDomains
+    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] !== "fake-fallback");
+  const fakeFallbackDomains: readonly BridgeDomainKey[] =
+    context.fakeFallbackDomains
+    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] === "fake-fallback");
+  const shellFakeMethods = context.shellFakeMethods ?? [];
+  const onPreloadTopics = context.onPreloadTopics ?? [];
+  const onFakeTopics = context.onFakeTopics ?? [];
   const [theme, setTheme] = useState<"dark" | "light">(
     typeof document !== "undefined" && document.documentElement.dataset.theme === "light" ? "light" : "dark",
   );
@@ -403,6 +434,10 @@ function DiagnosticApp({
       {
         name: "shell.openExternal(file://)",
         run: () => context.bridge.shell.openExternal({ url: "file:///etc/passwd" }),
+      },
+      {
+        name: "shell.setLocale(invalid)",
+        run: () => context.bridge.shell.setLocale({ locale: "invalid locale!!!" }),
       },
       {
         name: "connections.add(empty)",
@@ -680,6 +715,23 @@ function DiagnosticApp({
     });
   };
 
+  const runStoragePersist = (): void => {
+    const storage = slots.shell.storage;
+    if (!storage) {
+      recordResult("shell-storage-persist", "error", { reason: "storage_null" });
+      return;
+    }
+    const key = "fleet-console.diagnostic.persisted";
+    const value = `persisted-${Date.now()}`;
+    storage.set(key, value);
+    const readBack = storage.get(key);
+    recordResult("shell-storage-persist", readBack === value ? "ok" : "error", {
+      key,
+      value,
+      readBackMatches: readBack === value,
+    });
+  };
+
   const runStorageQuotaTest = (): void => {
     const storage = slots.shell.storage;
     if (!storage) {
@@ -794,6 +846,9 @@ function DiagnosticApp({
       className="diag-root"
       data-fleet-diagnostic="ready"
       data-bridge-mode={context.mode}
+      data-preload-domains={preloadDomains.join(",")}
+      data-fake-domains={fakeFallbackDomains.join(",")}
+      data-bridge-domain-sources={JSON.stringify(domainSources)}
       data-ready-signaled={String(readySignaled)}
       data-app-version={slots.shell.appVersion ?? ""}
       data-layout={slots.shell.layout}
@@ -810,6 +865,12 @@ function DiagnosticApp({
         <h1 className="diag-title">Fleet Desktop Screen Diagnostic</h1>
         <div className="diag-badges">
           <span className="diag-badge" data-testid="badge-mode">mode:{context.mode}</span>
+          <span className="diag-badge is-ok" data-testid="badge-preload-count">
+            real:{preloadDomains.length}
+          </span>
+          <span className={`diag-badge${fakeFallbackDomains.length > 0 ? " is-rejected" : " is-ok"}`} data-testid="badge-fake-count">
+            fake:{fakeFallbackDomains.length}
+          </span>
           <span className="diag-badge" data-testid="badge-version">v{slots.shell.appVersion ?? "null"}</span>
           <span className="diag-badge" data-testid="badge-layout">layout:{slots.shell.layout}</span>
           <span className="diag-badge" data-testid="badge-theme">theme:{theme}</span>
@@ -819,6 +880,37 @@ function DiagnosticApp({
           </span>
         </div>
       </header>
+
+      <section className="diag-card" data-testid="section-bridge-domains">
+        <h2>Bridge Domains (Real Preload vs Fake Fill-In)</h2>
+        <div className="diag-badges" data-testid="bridge-domain-sources">
+          {(Object.entries(domainSources) as Array<[BridgeDomainKey, string]>).map(([domain, source]) => (
+            <span
+              key={domain}
+              className={`diag-badge ${source === "preload" ? "is-ok" : "is-rejected"}`}
+              data-testid={`domain-source-${domain}`}
+              data-source={source}
+            >
+              {domain}:{source}
+            </span>
+          ))}
+        </div>
+        {(fakeFallbackDomains.length > 0 || shellFakeMethods.length > 0 || onFakeTopics.length > 0) && (
+          <pre className="diag-pre" data-testid="bridge-domain-details-json">
+            {JSON.stringify(
+              {
+                preloadDomains,
+                fakeFallbackDomains,
+                shellFakeMethods,
+                onPreloadTopics,
+                onFakeTopics,
+              },
+              null,
+              2,
+            )}
+          </pre>
+        )}
+      </section>
 
       <div className="diag-grid">
         <section className="diag-card" data-testid="section-security">
@@ -973,6 +1065,9 @@ function DiagnosticApp({
             </button>
             <button type="button" className="diag-btn" data-testid="btn-shell-storage" onClick={runStorageRoundtrip}>
               storage roundtrip
+            </button>
+            <button type="button" className="diag-btn" data-testid="btn-shell-storage-persist" onClick={runStoragePersist}>
+              storage persist
             </button>
             <button type="button" className="diag-btn" data-testid="btn-shell-storage-quota" onClick={runStorageQuotaTest}>
               storage quota error

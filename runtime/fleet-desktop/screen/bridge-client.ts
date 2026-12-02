@@ -8,19 +8,64 @@
  * - Rejection errors use the unified `bridge_rejected:<reason>` convention.
  * - Zero Node or Electron imports (Contract R4).
  */
-import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import type { JoinCause } from "@fleet-console/screen/connection";
-import type { ApiContractInfo, AppUpdateState, ConnectionStatus } from "./slots/contract.js";
+import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
+import {
+  bridgeRejectionError,
+  DEFAULT_DEVICE_STORAGE_MAX_BYTES,
+  MAX_STORAGE_KEY_LENGTH,
+  utf8ByteLength,
+  type BridgeApiContractInfo,
+  type BridgeAppearanceInput,
+  type BridgeAppearanceSurfaces,
+  type BridgeAppUpdateState,
+  type BridgeConnectionRecord as PreloadBridgeConnectionRecord,
+  type BridgeConnectionStatus,
+  type BridgeInsets,
+  type BridgeOpenExternalResult,
+  type BridgePageBounds,
+  type BridgePagePresentation,
+  type BridgePagePresentationEntry,
+  type BridgePageViewport,
+  type BridgeRejectionReason,
+  type BridgeStorageEntry,
+  type BridgeStorageSetInput,
+  type BridgeStorageSetResult,
+  type BridgeTitleBarCutouts,
+  type BridgeWindowState,
+  type DesktopBootstrapData as PreloadDesktopBootstrapData,
+  type DesktopPreloadApi,
+} from "../bridge/index.js";
 
-export type BridgePlatform = "darwin" | "win32" | "linux";
+export {
+  bridgeRejectionError,
+  DEFAULT_DEVICE_STORAGE_MAX_BYTES,
+  MAX_STORAGE_KEY_LENGTH,
+  utf8ByteLength,
+  type BridgeApiContractInfo,
+  type BridgeAppearanceInput,
+  type BridgeAppearanceSurfaces,
+  type BridgeAppUpdateState,
+  type BridgeConnectionStatus,
+  type BridgeInsets,
+  type BridgeOpenExternalResult,
+  type BridgePageBounds,
+  type BridgePagePresentation,
+  type BridgePagePresentationEntry,
+  type BridgePageViewport,
+  type BridgeRejectionReason,
+  type BridgeStorageEntry,
+  type BridgeStorageSetInput,
+  type BridgeStorageSetResult,
+  type BridgeTitleBarCutouts,
+  type BridgeWindowState,
+  type DesktopPreloadApi,
+};
 
-export interface BridgeConnectionRecord {
-  readonly id: string;
-  readonly kind: "home" | "remote";
-  readonly label: string;
-  readonly status: ConnectionStatus;
-  readonly contract: ApiContractInfo | null;
-  readonly access: "full" | "monitoring" | null;
+export type BridgePlatform = PreloadDesktopBootstrapData["platform"];
+export type BridgeStorageMutation = BridgeStorageEntry;
+
+export interface BridgeConnectionRecord extends PreloadBridgeConnectionRecord {
   /** Persisted `closed` flag read synchronously by shared `createConnection` (`ClosedFlag.get`). */
   readonly closed?: boolean;
   /** Whether this connection uses pairing-cookie `POST /api/v1/join` (false for home server -> `join: null`). */
@@ -37,32 +82,6 @@ export interface BridgeConnectionsWakeEvent {
   readonly reason: "online" | "resume";
   /** Optional connection id when a single managed server (e.g. home/WSL) came back online. */
   readonly id?: string;
-}
-
-export interface BridgeWindowState {
-  readonly fullscreen: boolean;
-  readonly maximized: boolean;
-  readonly focused: boolean;
-}
-
-export interface BridgeInsets {
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly left: number;
-}
-
-export interface BridgeTitleBarCutouts {
-  readonly bandHeight: number;
-  readonly leading: { readonly width: number; readonly height: number } | null;
-  readonly trailing: { readonly width: number; readonly height: number } | null;
-}
-
-export interface BridgePageBounds {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 export type BridgePopupHitTestMode = "regions" | "point-query" | "mousemove";
@@ -84,19 +103,6 @@ export interface BridgePopupHitTestQuery {
 export interface BridgePopupHitTestResult {
   readonly seq: number;
   readonly hit: boolean;
-}
-
-export interface BridgePageViewport {
-  readonly width: number;
-  readonly height: number;
-}
-
-export type BridgePagePresentation = "attached" | "detached" | "none";
-
-export interface BridgePagePresentationEntry {
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly presentation: BridgePagePresentation;
 }
 
 export interface BridgeHostRequestEvent {
@@ -141,71 +147,18 @@ export interface BridgeSocketClosedEvent {
   readonly hadError?: boolean;
 }
 
-export interface BridgeAppearanceInput {
-  readonly scheme: "light" | "dark";
-  readonly background: string;
-  readonly foreground: string;
-  readonly surfaces?: {
-    readonly bg: string;
-    readonly bgDeep: string;
-    readonly surface: string;
-    readonly scrim: string;
-  };
-}
-
-export interface BridgeStorageMutation {
-  readonly key: string;
-  readonly value: string | null;
-}
-
 export interface BridgeDeviceFont {
   readonly family: string;
   readonly monospace: boolean;
 }
 
-export interface DesktopBootstrapData {
-  readonly schemaVersion: 1;
-  readonly platform: BridgePlatform;
-  readonly appVersion: string;
-  readonly locale: string;
-  readonly storage: {
-    readonly entries: Readonly<Record<string, string>>;
-    readonly maxBytes: number;
-  };
+export interface DesktopBootstrapData extends Omit<PreloadDesktopBootstrapData, "connections" | "popupLayer"> {
   readonly connections: {
     readonly all: readonly BridgeConnectionRecord[];
     readonly homeId: string | null;
     readonly preferredId: string | null;
   };
-  readonly window: {
-    readonly state: BridgeWindowState;
-    readonly insets: BridgeInsets;
-    readonly titleBar: {
-      readonly supported: boolean;
-      readonly supportsBackdropTransparent: boolean;
-      readonly cutouts: BridgeTitleBarCutouts;
-    };
-  };
-  readonly managed: {
-    readonly targets: readonly string[];
-    readonly canAddManaged: boolean;
-    readonly canRequestPermission: boolean;
-    readonly canCaptureWindow: boolean;
-  };
-  readonly pages: {
-    readonly viewport: BridgePageViewport | null;
-    readonly presentations: readonly BridgePagePresentationEntry[];
-  };
-  readonly fonts: {
-    readonly scale: number;
-  };
-  readonly updates: {
-    readonly enabled: boolean;
-    readonly state: AppUpdateState;
-  };
-  readonly popupLayer: {
-    readonly mode: "same-document" | "child-window";
-    readonly layerUrl?: string;
+  readonly popupLayer: PreloadDesktopBootstrapData["popupLayer"] & {
     /**
      * Main-selected hit-test materials produced while `showCount > 0 && holdCount === 0`.
      * Omitted defaults to `["mousemove"]`; `[]` disables all three.
@@ -219,7 +172,7 @@ export type BridgeUnsubscribe = () => void;
 export interface DesktopBridgeClient {
   readonly bootstrap: DesktopBootstrapData;
   readonly connections: {
-    add(input: { readonly accessLink: string }): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string }>;
+    add(input: { readonly accessLink: string }): Promise<{ readonly ok: true; readonly id: string; readonly repaired?: boolean } | { readonly ok: false; readonly reason: string }>;
     forget(input: { readonly id: string }): Promise<{ readonly ok: true }>;
     rename(input: { readonly id: string; readonly label: string }): Promise<{ readonly ok: true }>;
     reopen(input: { readonly id: string }): Promise<{ readonly ok: true }>;
@@ -241,8 +194,8 @@ export interface DesktopBridgeClient {
     signalReady(): Promise<{ readonly ok: true }>;
     setLocale(input: { readonly locale: string }): Promise<{ readonly ok: true }>;
     setAppearance(input: BridgeAppearanceInput): Promise<{ readonly ok: true }>;
-    storageSet(input: { readonly entries: readonly BridgeStorageMutation[] }): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: "quota_exceeded" | "invalid" }>;
-    openExternal(input: { readonly url: string }): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+    storageSet(input: BridgeStorageSetInput): Promise<BridgeStorageSetResult>;
+    openExternal(input: { readonly url: string }): Promise<BridgeOpenExternalResult>;
     windowMinimize(): Promise<{ readonly ok: true }>;
     windowToggleMaximize(): Promise<{ readonly ok: true }>;
     windowClose(): Promise<{ readonly ok: true }>;
@@ -300,25 +253,18 @@ export interface DesktopBridgeClient {
     popupHitTestConfigChanged?(listener: (payload: { readonly modes: readonly BridgePopupHitTestMode[] }) => void): BridgeUnsubscribe;
     popupHitTestQuery?(listener: (payload: BridgePopupHitTestQuery) => void): BridgeUnsubscribe;
     fontsScaleChanged(listener: (payload: { readonly scale: number }) => void): BridgeUnsubscribe;
-    updatesStateChanged(listener: (payload: AppUpdateState) => void): BridgeUnsubscribe;
+    updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
   };
 }
 
 declare global {
   interface Window {
-    fleetDesktop?: DesktopBridgeClient;
+    fleetDesktop?: DesktopPreloadApi | DesktopBridgeClient;
   }
 }
 
-export const DEFAULT_STORAGE_MAX_BYTES = 512 * 1024;
-export const MAX_STORAGE_KEY_LENGTH = 256;
+export const DEFAULT_STORAGE_MAX_BYTES = DEFAULT_DEVICE_STORAGE_MAX_BYTES;
 export const MAX_CONNECTION_ID_LENGTH = 64;
-
-const utf8Encoder = new TextEncoder();
-
-export function utf8ByteLength(value: string): number {
-  return utf8Encoder.encode(value).byteLength;
-}
 
 export function computeStorageBytes(entries: Iterable<readonly [string, string]>): number {
   let total = 0;
@@ -328,25 +274,256 @@ export function computeStorageBytes(entries: Iterable<readonly [string, string]>
   return total;
 }
 
-export function createBridgeRejectionError(reason: "unknown_action" | "invalid_args" | "rate_limited" | "unauthorized_frame"): Error {
-  return new Error(`bridge_rejected:${reason}`);
+export function createBridgeRejectionError(reason: BridgeRejectionReason): Error {
+  return bridgeRejectionError(reason);
 }
+
+export type BridgeDomainKey =
+  | "bootstrap"
+  | "shell"
+  | "connections"
+  | "popups"
+  | "pages"
+  | "chrome"
+  | "fonts"
+  | "updates"
+  | "on";
+
+export type BridgeDomainSource = "preload" | "preload-partial" | "fake-fallback";
+
+export type BridgeDomainSources = Readonly<Record<BridgeDomainKey, BridgeDomainSource>>;
 
 export interface ResolvedDesktopBridge {
   readonly mode: "preload" | "memory-fake";
   readonly bridge: DesktopBridgeClient;
-  /** Present only when `mode === "memory-fake"` (for diagnostic controls and tests). */
+  /** Per-domain provenance showing which domains come from real preload vs in-memory fake fill-in. */
+  readonly domainSources: BridgeDomainSources;
+  /** Domains backed by real preload (fully or partially). */
+  readonly preloadDomains: readonly BridgeDomainKey[];
+  /** Domains currently filled in by the in-memory fake because preload does not expose them yet. */
+  readonly fakeFallbackDomains: readonly BridgeDomainKey[];
+  /** Shell methods filled in by fake when `shell` is `"preload-partial"`. */
+  readonly shellFakeMethods: readonly string[];
+  /** Event topics wired to real preload `on.*`. */
+  readonly onPreloadTopics: readonly string[];
+  /** Event topics filled in by fake `on.*`. */
+  readonly onFakeTopics: readonly string[];
+  /** In-memory fake controller (present in `"memory-fake"` mode or when any domain uses fake fill-in). */
   readonly fake?: MemoryDesktopBridgeController;
 }
 
+const ALL_BRIDGE_DOMAINS: readonly BridgeDomainKey[] = [
+  "bootstrap",
+  "shell",
+  "connections",
+  "popups",
+  "pages",
+  "chrome",
+  "fonts",
+  "updates",
+  "on",
+];
+
+const SHELL_METHODS: readonly (keyof DesktopBridgeClient["shell"])[] = [
+  "signalReady",
+  "setLocale",
+  "setAppearance",
+  "storageSet",
+  "openExternal",
+  "windowMinimize",
+  "windowToggleMaximize",
+  "windowClose",
+  "titleBarSetBand",
+  "titleBarSetBackdropTransparent",
+  "managedRun",
+  "managedRequestPermission",
+  "managedPrepareCapture",
+  "managedClearCapture",
+];
+
+interface OnTopicMapping {
+  readonly clientMethod: keyof DesktopBridgeClient["on"];
+  /** Preload `on.*` method names accepted in priority order (`bridge/shell.ts` prefixes `shell*`). */
+  readonly preloadMethods: readonly string[];
+}
+
+const ON_TOPIC_MAPPINGS: readonly OnTopicMapping[] = [
+  { clientMethod: "insetsChanged", preloadMethods: ["shellInsetsChanged", "insetsChanged"] },
+  { clientMethod: "windowStateChanged", preloadMethods: ["shellWindowStateChanged", "windowStateChanged"] },
+  { clientMethod: "titleBarCutoutsChanged", preloadMethods: ["shellTitleBarCutoutsChanged", "titleBarCutoutsChanged"] },
+  { clientMethod: "storagePrefixRemoved", preloadMethods: ["shellStoragePrefixRemoved", "storagePrefixRemoved"] },
+  { clientMethod: "connectionsChanged", preloadMethods: ["connectionsChanged"] },
+  { clientMethod: "connectionsWake", preloadMethods: ["connectionsWake"] },
+  { clientMethod: "socketMessage", preloadMethods: ["connectionsSocketMessage", "socketMessage"] },
+  { clientMethod: "socketClosed", preloadMethods: ["connectionsSocketClosed", "socketClosed"] },
+  { clientMethod: "managedTargetsChanged", preloadMethods: ["shellManagedTargetsChanged", "managedTargetsChanged"] },
+  { clientMethod: "viewportChanged", preloadMethods: ["pagesViewportChanged", "viewportChanged"] },
+  { clientMethod: "presentationChanged", preloadMethods: ["pagesPresentationChanged", "presentationChanged"] },
+  { clientMethod: "hostRequest", preloadMethods: ["pagesHostRequest", "hostRequest"] },
+  { clientMethod: "attachment", preloadMethods: ["pagesAttachment", "attachment"] },
+  { clientMethod: "chromeSnapshot", preloadMethods: ["chromeSnapshot"] },
+  { clientMethod: "popupHitTestConfigChanged", preloadMethods: ["popupsHitTestConfigChanged", "popupHitTestConfigChanged"] },
+  { clientMethod: "popupHitTestQuery", preloadMethods: ["popupsHitTestQuery", "popupHitTestQuery"] },
+  { clientMethod: "fontsScaleChanged", preloadMethods: ["fontsScaleChanged"] },
+  { clientMethod: "updatesStateChanged", preloadMethods: ["updatesStateChanged"] },
+];
+
+export function createAllFakeDomainSources(): BridgeDomainSources {
+  return {
+    bootstrap: "fake-fallback",
+    shell: "fake-fallback",
+    connections: "fake-fallback",
+    popups: "fake-fallback",
+    pages: "fake-fallback",
+    chrome: "fake-fallback",
+    fonts: "fake-fallback",
+    updates: "fake-fallback",
+    on: "fake-fallback",
+  };
+}
+
+/**
+ * Resolves `window.fleetDesktop` exposed by `preload/screen.ts` (`DesktopPreloadApi`) into a
+ * full `DesktopBridgeClient`. Domains already implemented in preload (currently `bootstrap`,
+ * `shell` core actions, and `on.shell*` events) call directly into the real IPC bridge; domains
+ * not yet added to preload are filled in by an in-memory fake seeded with the real bootstrap,
+ * and every domain's exact provenance is reported in `domainSources`.
+ */
 export function resolveDesktopBridge(
-  targetWindow: Pick<Window, "fleetDesktop"> | undefined = typeof window !== "undefined" ? window : undefined,
+  targetWindow: { readonly fleetDesktop?: unknown } | undefined = typeof window !== "undefined" ? window : undefined,
 ): ResolvedDesktopBridge {
-  if (targetWindow?.fleetDesktop) {
-    return { mode: "preload", bridge: targetWindow.fleetDesktop };
+  const raw = targetWindow?.fleetDesktop as Record<string, unknown> | undefined;
+  if (!raw || typeof raw !== "object" || !raw.bootstrap || typeof raw.bootstrap !== "object") {
+    const fake = createMemoryDesktopBridge();
+    const domainSources = createAllFakeDomainSources();
+    return {
+      mode: "memory-fake",
+      bridge: fake.bridge,
+      domainSources,
+      preloadDomains: [],
+      fakeFallbackDomains: [...ALL_BRIDGE_DOMAINS],
+      shellFakeMethods: [...SHELL_METHODS],
+      onPreloadTopics: [],
+      onFakeTopics: ON_TOPIC_MAPPINGS.map((m) => m.clientMethod),
+      fake,
+    };
   }
-  const fake = createMemoryDesktopBridge();
-  return { mode: "memory-fake", bridge: fake.bridge, fake };
+
+  const realBootstrap = raw.bootstrap as DesktopBootstrapData;
+  const fallback = createMemoryDesktopBridge({ bootstrap: realBootstrap });
+
+  // Adapt `shell`: prefer real preload methods, fill in not-yet-landed `managed*` from fake.
+  const rawShell = (raw.shell && typeof raw.shell === "object" ? raw.shell : null) as Record<string, unknown> | null;
+  const mergedShell: Record<string, unknown> = {};
+  const shellRealMethods: string[] = [];
+  const shellFakeMethods: string[] = [];
+  for (const method of SHELL_METHODS) {
+    if (rawShell && typeof rawShell[method] === "function") {
+      mergedShell[method] = (rawShell[method] as (...a: unknown[]) => unknown).bind(rawShell);
+      shellRealMethods.push(method);
+    } else {
+      mergedShell[method] = fallback.bridge.shell[method];
+      shellFakeMethods.push(method);
+    }
+  }
+  const shellSource: BridgeDomainSource =
+    shellRealMethods.length === SHELL_METHODS.length
+      ? "preload"
+      : shellRealMethods.length > 0
+        ? "preload-partial"
+        : "fake-fallback";
+
+  // Adapt `on`: map `bridge/shell.ts` subscribe names (`shellInsetsChanged`, etc.) and fill missing topics.
+  const rawOn = (raw.on && typeof raw.on === "object" ? raw.on : null) as Record<string, unknown> | null;
+  const mergedOn: Record<string, unknown> = {};
+  const onPreloadTopics: string[] = [];
+  const onFakeTopics: string[] = [];
+  for (const mapping of ON_TOPIC_MAPPINGS) {
+    let matchedFn: ((...a: unknown[]) => unknown) | null = null;
+    if (rawOn) {
+      for (const candidate of mapping.preloadMethods) {
+        if (typeof rawOn[candidate] === "function") {
+          matchedFn = (rawOn[candidate] as (...a: unknown[]) => unknown).bind(rawOn);
+          break;
+        }
+      }
+    }
+    if (matchedFn) {
+      mergedOn[mapping.clientMethod] = matchedFn;
+      onPreloadTopics.push(mapping.clientMethod);
+    } else {
+      mergedOn[mapping.clientMethod] = fallback.bridge.on[mapping.clientMethod];
+      onFakeTopics.push(mapping.clientMethod);
+    }
+  }
+  const onSource: BridgeDomainSource =
+    onPreloadTopics.length === ON_TOPIC_MAPPINGS.length
+      ? "preload"
+      : onPreloadTopics.length > 0
+        ? "preload-partial"
+        : "fake-fallback";
+
+  const hasDomain = (key: "connections" | "popups" | "pages" | "chrome" | "fonts" | "updates"): boolean =>
+    Boolean(raw[key] && typeof raw[key] === "object");
+
+  const connectionsSource: BridgeDomainSource = hasDomain("connections") ? "preload" : "fake-fallback";
+  const popupsSource: BridgeDomainSource = hasDomain("popups") ? "preload" : "fake-fallback";
+  const pagesSource: BridgeDomainSource = hasDomain("pages") ? "preload" : "fake-fallback";
+  const chromeSource: BridgeDomainSource = hasDomain("chrome") ? "preload" : "fake-fallback";
+  const fontsSource: BridgeDomainSource = hasDomain("fonts") ? "preload" : "fake-fallback";
+  const updatesSource: BridgeDomainSource = hasDomain("updates") ? "preload" : "fake-fallback";
+
+  const domainSources: BridgeDomainSources = {
+    bootstrap: "preload",
+    shell: shellSource,
+    connections: connectionsSource,
+    popups: popupsSource,
+    pages: pagesSource,
+    chrome: chromeSource,
+    fonts: fontsSource,
+    updates: updatesSource,
+    on: onSource,
+  };
+
+  const preloadDomains = ALL_BRIDGE_DOMAINS.filter((d) => domainSources[d] !== "fake-fallback");
+  const fakeFallbackDomains = ALL_BRIDGE_DOMAINS.filter((d) => domainSources[d] === "fake-fallback");
+
+  const bridge: DesktopBridgeClient = {
+    bootstrap: realBootstrap,
+    connections: connectionsSource === "preload"
+      ? (raw.connections as DesktopBridgeClient["connections"])
+      : fallback.bridge.connections,
+    shell: mergedShell as unknown as DesktopBridgeClient["shell"],
+    popups: popupsSource === "preload"
+      ? (raw.popups as DesktopBridgeClient["popups"])
+      : fallback.bridge.popups,
+    pages: pagesSource === "preload"
+      ? (raw.pages as DesktopBridgeClient["pages"])
+      : fallback.bridge.pages,
+    chrome: chromeSource === "preload"
+      ? (raw.chrome as ChromeBridgeClient)
+      : fallback.bridge.chrome,
+    fonts: fontsSource === "preload"
+      ? (raw.fonts as DesktopBridgeClient["fonts"])
+      : fallback.bridge.fonts,
+    updates: updatesSource === "preload"
+      ? (raw.updates as DesktopBridgeClient["updates"])
+      : fallback.bridge.updates,
+    on: mergedOn as unknown as DesktopBridgeClient["on"],
+  };
+
+  const hasAnyFake = fakeFallbackDomains.length > 0 || shellFakeMethods.length > 0 || onFakeTopics.length > 0;
+  return {
+    mode: "preload",
+    bridge,
+    domainSources,
+    preloadDomains,
+    fakeFallbackDomains,
+    shellFakeMethods,
+    onPreloadTopics,
+    onFakeTopics,
+    ...(hasAnyFake ? { fake: fallback } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -378,7 +555,7 @@ export interface MemoryDesktopBridgeController {
   readonly persistedClosed: Map<string, boolean>;
   readonly capturePrepared: { target: string; windowId: string } | null;
   setConnections(all: readonly BridgeConnectionRecord[], homeId?: string | null): void;
-  setConnectionStatus(id: string, status: ConnectionStatus): void;
+  setConnectionStatus(id: string, status: BridgeConnectionStatus): void;
   emitConnectionsWake(event: BridgeConnectionsWakeEvent): void;
   setNextJoinOutcome(outcome: BridgeJoinOutcome | null): void;
   emitSocketMessage(socketId: string, data: string | Uint8Array): void;
@@ -395,7 +572,7 @@ export interface MemoryDesktopBridgeController {
   emitPopupHitTestConfig(modes: readonly BridgePopupHitTestMode[]): void;
   emitPopupHitTestQuery(query: BridgePopupHitTestQuery): void;
   emitFontsScale(scale: number): void;
-  emitUpdateState(state: AppUpdateState): void;
+  emitUpdateState(state: BridgeAppUpdateState): void;
   setNextCapturePrepareResult(
     result:
       | { readonly ok: true; readonly expiresInMs: number }
@@ -578,7 +755,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   let currentHomeId: string | null = bootstrap.connections.homeId;
   let windowState: BridgeWindowState = { ...bootstrap.window.state };
   let currentCutouts: BridgeTitleBarCutouts = { ...bootstrap.window.titleBar.cutouts };
-  let updateState: AppUpdateState = bootstrap.updates.state;
+  let updateState: BridgeAppUpdateState = bootstrap.updates.state;
   let nextSocketSeq = 1;
   let nextRemoteSeq = 1;
   let capturePrepared: { target: string; windowId: string } | null = null;
@@ -633,7 +810,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const popupHitTestConfigChanged = createTopicEmitter<{ readonly modes: readonly BridgePopupHitTestMode[] }>();
   const popupHitTestQuery = createTopicEmitter<BridgePopupHitTestQuery>();
   const fontsScaleChanged = createTopicEmitter<{ readonly scale: number }>();
-  const updatesStateChanged = createTopicEmitter<AppUpdateState>();
+  const updatesStateChanged = createTopicEmitter<BridgeAppUpdateState>();
 
   const bridge: DesktopBridgeClient = {
     bootstrap,
