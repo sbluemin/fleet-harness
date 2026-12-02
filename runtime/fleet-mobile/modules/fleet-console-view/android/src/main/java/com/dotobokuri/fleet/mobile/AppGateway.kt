@@ -162,6 +162,7 @@ internal class AppGateway(
   private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
   private val socketsByTarget = ConcurrentHashMap<String, MutableSet<Socket>>()
   private val inFlightAttach = ConcurrentHashMap<String, CompletableFuture<AttachServerOutcome>>()
+  private val activeAttachAborts = ConcurrentHashMap<String, JoinAbortHandle>()
   private val pendingForgetCounts = ConcurrentHashMap<String, AtomicInteger>()
   private val localInFlight = AtomicInteger(0)
   private val workers: ExecutorService = Executors.newCachedThreadPool { task ->
@@ -333,6 +334,9 @@ internal class AppGateway(
     val target = targetStore.findById(id) ?: return false
     val counter = pendingForgetCounts.computeIfAbsent(id) { AtomicInteger(0) }
     counter.incrementAndGet()
+    // Spec §5.1 item 6: abort any in-flight attach/reopen join for this target immediately so
+    // the origin join lock frees without waiting for the 8s timeout; never aborts in-flight add.
+    activeAttachAborts[id]?.abort()
     return try {
       cookieLedger.withOriginJoinLock(target.origin) {
         val removed = targetStore.removeById(id) ?: return@withOriginJoinLock false
@@ -407,7 +411,20 @@ internal class AppGateway(
         if (!reopen && latest.closed) {
           return@withOriginJoinLock AttachServerOutcome.Result(JoinOutcome.Failure("closed"))
         }
-        val outcome = remote.joinWithAccess(latest, token = null, deviceName = deviceNameProvider())
+        val abortHandle = JoinAbortHandle()
+        activeAttachAborts[id] = abortHandle
+        val outcome = try {
+          // Re-check after registering abortHandle so forgetServer cannot slip past without aborting.
+          if (isForgetPending(id)) return@withOriginJoinLock AttachServerOutcome.NotFound
+          remote.joinWithAccess(
+            target = latest,
+            token = null,
+            deviceName = deviceNameProvider(),
+            abortHandle = abortHandle,
+          )
+        } finally {
+          activeAttachAborts.remove(id, abortHandle)
+        }
         // Spec §5.1 5-가: if target was forgotten (or forget is queued) while join was in flight,
         // never return success and never write/clear `closed` on a missing record.
         if (isForgetPending(id)) return@withOriginJoinLock AttachServerOutcome.NotFound

@@ -25,6 +25,7 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
 internal class RemoteConnection(
@@ -117,7 +118,12 @@ internal class RemoteConnection(
    * verification rule; parses `access` (`full` | `monitoring` | null) from 2xx JSON body and
    * surfaces Contract 7.1 failure codes.
    */
-  fun joinWithAccess(target: PersistedTarget, token: String?, deviceName: String): JoinOutcome {
+  fun joinWithAccess(
+    target: PersistedTarget,
+    token: String?,
+    deviceName: String,
+    abortHandle: JoinAbortHandle? = null,
+  ): JoinOutcome {
     return try {
       request(
         target = target,
@@ -128,6 +134,7 @@ internal class RemoteConnection(
           put("device", deviceName)
         }.toString(),
         advanceGenerationOnSuccess = true,
+        abortHandle = abortHandle,
       ).use { response ->
         when (response.code) {
           in 200..299 -> JoinOutcome.Success(response.accessLevel())
@@ -196,6 +203,7 @@ internal class RemoteConnection(
     method: String,
     body: String?,
     advanceGenerationOnSuccess: Boolean = false,
+    abortHandle: JoinAbortHandle? = null,
   ): Response {
     requireExpectedAuthority(target, url)
     val connection = URL(url).openConnection() as? HttpsURLConnection
@@ -204,9 +212,15 @@ internal class RemoteConnection(
     connection.connectTimeout = TIMEOUT_MS
     connection.readTimeout = TIMEOUT_MS
     connection.requestMethod = method
-    connection.sslSocketFactory = SSLContext.getInstance("TLS").apply {
+    abortHandle?.attach(connection)
+    val pinnedFactory = SSLContext.getInstance("TLS").apply {
       init(null, arrayOf(StrictPinnedTrustManager(target)), null)
     }.socketFactory
+    connection.sslSocketFactory = if (abortHandle != null) {
+      AbortableSslSocketFactory(pinnedFactory, abortHandle)
+    } else {
+      pinnedFactory
+    }
     connection.hostnameVerifier = StrictHostnameVerifier(target)
     connection.setRequestProperty("Accept", "application/json")
     // CookieManager is the only cookie store. Read at the last possible moment alongside its generation.
@@ -540,3 +554,65 @@ internal class ConnectionFailure(
   cause: Throwable? = null,
   val retryAfterSeconds: Int? = null,
 ) : Exception(code, cause)
+
+/**
+ * Cancellation handle used ONLY for in-flight `attach`/`reopen` joins (spec §5.1 item 6) so
+ * `forgetServer` interrupts a hung TLS handshake or silent HTTP read immediately without touching
+ * TLS pinning or cookie verification policies, and without affecting any in-flight `add`.
+ */
+internal class JoinAbortHandle {
+  private val lock = Any()
+  private var aborted = false
+  private var connection: HttpsURLConnection? = null
+  private val sockets = mutableListOf<Socket>()
+
+  fun attach(conn: HttpsURLConnection) {
+    val abortNow = synchronized(lock) {
+      connection = conn
+      aborted
+    }
+    if (abortNow) {
+      try { conn.disconnect() } catch (_: Exception) { }
+    }
+  }
+
+  fun track(socket: Socket): Socket {
+    val abortNow = synchronized(lock) {
+      sockets += socket
+      aborted
+    }
+    if (abortNow) {
+      try { socket.close() } catch (_: Exception) { }
+    }
+    return socket
+  }
+
+  fun abort() {
+    val (conn, list) = synchronized(lock) {
+      if (aborted) return
+      aborted = true
+      connection to sockets.toList()
+    }
+    list.forEach { s -> try { s.close() } catch (_: Exception) { } }
+    try { conn?.disconnect() } catch (_: Exception) { }
+  }
+}
+
+private class AbortableSslSocketFactory(
+  private val delegate: SSLSocketFactory,
+  private val abortHandle: JoinAbortHandle,
+) : SSLSocketFactory() {
+  override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+  override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+  override fun createSocket(): Socket = abortHandle.track(delegate.createSocket())
+  override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+    abortHandle.track(delegate.createSocket(s, host, port, autoClose))
+  override fun createSocket(host: String, port: Int): Socket =
+    abortHandle.track(delegate.createSocket(host, port))
+  override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+    abortHandle.track(delegate.createSocket(host, port, localHost, localPort))
+  override fun createSocket(host: InetAddress, port: Int): Socket =
+    abortHandle.track(delegate.createSocket(host, port))
+  override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+    abortHandle.track(delegate.createSocket(address, port, localAddress, localPort))
+}

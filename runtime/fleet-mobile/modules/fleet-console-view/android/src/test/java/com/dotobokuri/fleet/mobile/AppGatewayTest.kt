@@ -1379,18 +1379,17 @@ class AppGatewayTest {
       assertTrue(joinEntered.get().await(5, TimeUnit.SECONDS))
 
       val fForget1 = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${t1.id}") })
-      assertTrue(awaitCondition { gw.isForgetPending(t1.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
-
-      releaseJoin.get().countDown()
+      // Spec §5.1 item 6: forget aborts the in-flight attach immediately rather than waiting for releaseJoin.
       val rAttach = fAttach.get(5, TimeUnit.SECONDS)
       val rForget1 = fForget1.get(5, TimeUnit.SECONDS)
+      releaseJoin.get().countDown()
       assertEquals(404, rAttach.code)
       assertEquals("unknown_server", rAttach.headers.first("X-Fleet-Gateway-Error"))
       assertEquals(204, rForget1.code)
       assertNull(TargetStore(context).findById(t1.id))
       assertNull(cookies.readRemote(srv.origin, srv.port))
 
-      // Case 2: reopen on a closed target in flight -> forget arrives -> reopen returns 404 unknown_server and does not resurrect/write closed.
+      // Case 2: reopen on a closed target in flight -> forget arrives -> reopen aborts & returns 404 unknown_server.
       joinEntered.set(CountDownLatch(1))
       releaseJoin.set(CountDownLatch(1))
       val t2 = requireNotNull(targetStore.upsertServer(srv.target("ForgetReopen", id = "id-forget-reopen")))
@@ -1401,11 +1400,9 @@ class AppGatewayTest {
       assertTrue(joinEntered.get().await(5, TimeUnit.SECONDS))
 
       val fForget2 = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${t2.id}") })
-      assertTrue(awaitCondition { gw.isForgetPending(t2.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
-
-      releaseJoin.get().countDown()
       val rReopen = fReopen.get(5, TimeUnit.SECONDS)
       val rForget2 = fForget2.get(5, TimeUnit.SECONDS)
+      releaseJoin.get().countDown()
       assertEquals(404, rReopen.code)
       assertEquals("unknown_server", rReopen.headers.first("X-Fleet-Gateway-Error"))
       assertEquals(204, rForget2.code)
@@ -1462,10 +1459,19 @@ class AppGatewayTest {
     gw.start()
     val pool = Executors.newFixedThreadPool(3)
     try {
-      val fAttach = pool.submit(Callable { GatewayTestClient.request(gw, "POST", "/app/v1/servers/${oldTarget.id}/attach") })
+      // Hold the origin join lock with an initial `add` (which forget must NOT abort per §5.1 item 6)
+      // so forget (#1 queued) and a fresh `add` (#2 queued) overlap strictly on the origin join queue.
+      val fAddFirst = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("OldTarget", token = "tok_first_add_123456")).toString(),
+        )
+      })
       assertTrue(attachEntered.await(5, TimeUnit.SECONDS))
 
-      // Queue forget first, then immediately queue add on the SAME origin while forget is waiting.
+      // Queue forget first, then immediately queue fresh add on the SAME origin while forget is waiting.
       val fForget = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${oldTarget.id}") })
       assertTrue(awaitCondition { gw.isForgetPending(oldTarget.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
 
@@ -1480,11 +1486,11 @@ class AppGatewayTest {
       assertTrue(awaitCondition { cookieLedger.joinQueueLength(srv.origin) >= 2 })
 
       releaseAttach.countDown()
-      val rAttach = fAttach.get(5, TimeUnit.SECONDS)
+      val rAddFirst = fAddFirst.get(5, TimeUnit.SECONDS)
       val rForget = fForget.get(5, TimeUnit.SECONDS)
       val rAdd = fAdd.get(5, TimeUnit.SECONDS)
 
-      assertEquals(404, rAttach.code)
+      assertEquals(200, rAddFirst.code)
       assertEquals(204, rForget.code)
       assertEquals(200, rAdd.code)
       val addJson = JSONObject(rAdd.body)
@@ -1764,6 +1770,128 @@ class AppGatewayTest {
       assertEquals("conflict", reopen409.getString("serverReason"))
       assertTrue(TargetStore(context).findById(id)!!.closed)
     } finally {
+      gw.close()
+      srv.close()
+    }
+  }
+
+  /**
+   * Spec §5.1 item 6: forgetting a server while `attach`/`reopen` is stuck on a silent server
+   * MUST abort that target's in-flight attach/reopen connection so forget completes in < 1s
+   * (instead of blocking for the 8s read timeout) while NEVER aborting an in-flight `add` on the
+   * same origin.
+   */
+  @Test
+  fun forgetAbortsStuckAttachAndReopenPromptlyWithoutAbortingInFlightAdd() {
+    val attachEntered = CountDownLatch(1)
+    val reopenLatch = CountDownLatch(1)
+    val releaseSilentAttach = CountDownLatch(1)
+    val addEntered = CountDownLatch(1)
+    val releaseAdd = CountDownLatch(1)
+    val stage = AtomicReference("silent_attach")
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      when (stage.get()) {
+        "silent_attach" -> {
+          attachEntered.countDown()
+          // Simulate a silent server that accepted TLS/HTTP request and never sends any response bytes.
+          releaseSilentAttach.await(15, TimeUnit.SECONDS)
+        }
+        "silent_reopen" -> {
+          reopenLatch.countDown()
+          releaseSilentAttach.await(15, TimeUnit.SECONDS)
+        }
+        "slow_add" -> {
+          addEntered.countDown()
+          releaseAdd.await(5, TimeUnit.SECONDS)
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            """{"access":"full"}""",
+            extraHeaders = listOf(
+              Header("Set-Cookie", "fleet_console_session_$port=s_after_forget; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              Header("Set-Cookie", "fleet_console_pairing_$port=p_after_forget; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            ),
+          )
+        }
+      }
+    }
+
+    val target = requireNotNull(targetStore.upsertServer(srv.target("SilentSrv", id = "id-silent-1")))
+    srv.seedCookies(cookies, session = "s_old", pairing = "p_old")
+    val serverChanges = AtomicInteger(0)
+    val gw = newGateway(onServersChanged = { serverChanges.incrementAndGet() })
+    gw.start()
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      // 1. Start attach against silent server; once server received the request, call forgetServer.
+      val attachFuture = pool.submit(Callable {
+        GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/attach")
+      })
+      assertTrue("Attach did not reach silent server", attachEntered.await(5, TimeUnit.SECONDS))
+
+      val changesBeforeForget = serverChanges.get()
+      val t0 = System.nanoTime()
+      val forgetResp = GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${target.id}")
+      val forgetElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+      println("METRIC forget_stuck_attach_ms=$forgetElapsedMs")
+      assertEquals(204, forgetResp.code)
+      assertNull(TargetStore(context).findById(target.id))
+      assertTrue("forgetServer must notify onServersChanged", serverChanges.get() > changesBeforeForget)
+      assertTrue("Expected forget of stuck attach < 1000ms, took ${forgetElapsedMs}ms", forgetElapsedMs < 1_000L)
+
+      val attachResp = attachFuture.get(3, TimeUnit.SECONDS)
+      assertEquals(404, attachResp.code)
+      assertEquals("unknown_server", attachResp.headers.first("X-Fleet-Gateway-Error"))
+
+      // 1b. Same check for a stuck `reopen` on a closed target -> also aborts in < 1s!
+      val closedTarget = requireNotNull(targetStore.upsertServer(srv.target("SilentReopen", id = "id-silent-reopen")))
+      assertNotNull(targetStore.setClosed(closedTarget.id, true))
+      srv.seedCookies(cookies, session = "s_old_r", pairing = "p_old_r")
+      stage.set("silent_reopen")
+      val reopenFuture = pool.submit(Callable {
+        GatewayTestClient.request(gw, "POST", "/app/v1/servers/${closedTarget.id}/reopen")
+      })
+      assertTrue("Reopen did not reach silent server", reopenLatch.await(5, TimeUnit.SECONDS))
+      val tReopen0 = System.nanoTime()
+      val forgetReopenResp = GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${closedTarget.id}")
+      val forgetReopenMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tReopen0)
+      println("METRIC forget_stuck_reopen_ms=$forgetReopenMs")
+      assertEquals(204, forgetReopenResp.code)
+      assertNull(TargetStore(context).findById(closedTarget.id))
+      assertTrue("Expected forget of stuck reopen < 1000ms, took ${forgetReopenMs}ms", forgetReopenMs < 1_000L)
+      assertEquals(404, reopenFuture.get(3, TimeUnit.SECONDS).code)
+
+      // 2. Same check for an in-flight `add` on the same origin: forget on an existing target MUST NOT abort `add`!
+      val target2 = requireNotNull(targetStore.upsertServer(srv.target("SilentSrv2", id = "id-silent-2")))
+      srv.seedCookies(cookies, session = "s_old2", pairing = "p_old2")
+      stage.set("slow_add")
+      val addFuture = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("Repaired", token = "tok_keep_add_123456")).toString(),
+        )
+      })
+      assertTrue("Add did not reach server", addEntered.await(5, TimeUnit.SECONDS))
+
+      val forget2Future = pool.submit(Callable {
+        GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${target2.id}")
+      })
+      // Give forget2 time to queue behind add's origin lock; add MUST still be alive and NOT aborted!
+      Thread.sleep(150)
+      assertFalse("forget must NOT abort an in-flight add on the same origin", addFuture.isDone)
+      releaseAdd.countDown()
+
+      val addResp = addFuture.get(5, TimeUnit.SECONDS)
+      assertEquals(200, addResp.code)
+      assertTrue("In-flight add must succeed", JSONObject(addResp.body).getBoolean("ok"))
+      assertEquals(204, forget2Future.get(5, TimeUnit.SECONDS).code)
+    } finally {
+      releaseSilentAttach.countDown()
+      releaseAdd.countDown()
+      pool.shutdownNow()
       gw.close()
       srv.close()
     }
