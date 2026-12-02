@@ -1,0 +1,740 @@
+// @vitest-environment jsdom
+
+import { act, useRef, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PopupLayerProvider, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
+import { bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
+import { bindTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
+import type { TheWorldClientDeps } from "../deps.js";
+import type {
+  WorldActorSpec,
+  WorldDistrictSpec,
+  WorldQuestBoardData,
+  WorldSnapshot,
+  WorldVillageSpec,
+} from "../../shared/world-types.js";
+import { activateChat, closeActorInteraction, closeAllHudPopovers, deactivateChat, getWorldStoreSnapshot, openActorRadialMenu } from "../world-store.js";
+import { useWorldShortcuts } from "./use-world-shortcuts.js";
+import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
+import { WorldChatLog } from "./world-chat-log.js";
+import { WorldControlsGuide } from "./world-controls-guide.js";
+import { WorldDistrictInspector } from "./world-district-inspector.js";
+import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
+import { WorldEmoteWheel } from "./world-emote-wheel.js";
+import { WorldHud } from "./world-hud.js";
+import { WorldMailbox } from "./world-mailbox.js";
+import { WorldRadialMenu } from "./world-radial-menu.js";
+import { WorldSkyCommand } from "./world-sky-command.js";
+import { WorldWarRoom } from "./world-war-room.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let mountNode: HTMLDivElement | null = null;
+let popupHost: HTMLDivElement | null = null;
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  act(() => { root?.unmount(); });
+  mountNode?.remove();
+  popupHost?.remove();
+  root = null;
+  mountNode = null;
+  popupHost = null;
+  deactivateChat();
+  closeAllHudPopovers();
+  closeActorInteraction();
+  document.documentElement.removeAttribute("data-modal-open");
+  while (cleanups.length > 0) cleanups.pop()?.();
+  vi.restoreAllMocks();
+});
+
+function setupHost(withProvider: boolean) {
+  const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const prevRaf = window.requestAnimationFrame;
+  const prevCancelRaf = window.cancelAnimationFrame;
+  let rafId = 0;
+  const rafQueue = new Map<number, FrameRequestCallback>();
+  window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    const id = ++rafId;
+    rafQueue.set(id, cb);
+    return id;
+  }) as typeof window.requestAnimationFrame;
+  window.cancelAnimationFrame = ((id: number) => {
+    rafQueue.delete(id);
+  }) as typeof window.cancelAnimationFrame;
+  const flushRaf = () => {
+    act(() => {
+      const pending = [...rafQueue.values()];
+      rafQueue.clear();
+      for (const cb of pending) cb(0);
+    });
+  };
+  cleanups.push(() => {
+    rafQueue.clear();
+    HTMLElement.prototype.scrollIntoView = prevScrollIntoView;
+    window.requestAnimationFrame = prevRaf;
+    window.cancelAnimationFrame = prevCancelRaf;
+  });
+
+  const testStorage = bindTestStorage();
+  cleanups.push(() => testStorage.unbind());
+
+  const fake = createFakeScreenSlots();
+  cleanups.push(bindTransitionalSlots(fake.slots));
+
+  popupHost = document.createElement("div");
+  document.body.append(popupHost);
+  fake.popups.root.set(popupHost);
+
+  mountNode = document.createElement("div");
+  document.body.append(mountNode);
+  root = createRoot(mountNode);
+
+  const wrap = (node: React.ReactNode) =>
+    withProvider
+      ? <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>{node}</PopupLayerProvider>
+      : node;
+
+  const hostContainer = withProvider ? popupHost : document.body;
+  return { fake, wrap, hostContainer, flushRaf };
+}
+
+function pointerDown(target: Element) {
+  act(() => {
+    target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+  });
+}
+
+function pressKey(target: EventTarget, key: string, init: KeyboardEventInit = {}) {
+  act(() => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
+  });
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function ExternalBlockingModal({ open, onClose }: { readonly open: boolean; readonly onClose: () => void }) {
+  const layerId = usePopupLayerId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  usePopupDismiss({
+    open,
+    layerId,
+    surfaceRef: dialogRef,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
+  return (
+    <PopupPortal open={open} layerId={layerId} mode="modal" blocking>
+      <div className="external-modal-scrim">
+        <div ref={dialogRef} className="external-modal-dialog" role="dialog" aria-modal="true">
+          <button type="button" onClick={onClose}>Close external</button>
+        </div>
+      </div>
+    </PopupPortal>
+  );
+}
+
+const SAMPLE_DISTRICT: WorldDistrictSpec = {
+  id: "dist-1",
+  villageId: "village:cmd-1",
+  commodoreId: "cmd-1",
+  commodoreName: "Admiral Alpha",
+  theaterId: "theater-alpha",
+  label: "Harbor District",
+  status: "available",
+  x: 10,
+  z: 10,
+  radius: 4,
+  rotationY: 0,
+  tone: "amber",
+  fileCount: 12,
+  dirCount: 3,
+  totalEntries: 15,
+  truncated: false,
+  metricsLoaded: true,
+  tier: 1,
+  tierCode: "camp",
+  progress01: 0.5,
+  remainingToNext: 10,
+  nextTierThreshold: 25,
+  linkedObjectiveIds: [],
+  activeWorkStep: null,
+  needsAttention: false,
+  hasError: false,
+};
+
+const SAMPLE_VILLAGE: WorldVillageSpec = {
+  id: "village:cmd-1",
+  commodoreId: "cmd-1",
+  label: "Alpha Village",
+  tone: "amber",
+  biome: "meadow",
+  x: 10,
+  z: 10,
+  radius: 8,
+  gateAngle: 0,
+  overallTier: 1,
+  overallTierCode: "camp",
+  maxDistrictTier: 1,
+  totalFiles: 12,
+  totalDirs: 3,
+  totalEntries: 15,
+  routineCount: 0,
+  completedObjectiveCount: 1,
+  activeObjectiveCount: 1,
+  workStep: null,
+  needsAttention: false,
+  hasError: false,
+  openAsksCount: 1,
+  districts: [SAMPLE_DISTRICT],
+};
+
+const SAMPLE_ACTOR: WorldActorSpec = {
+  id: "commodore:cmd-1",
+  role: "commodore",
+  name: "Admiral Alpha",
+  subtitle: "Harbor",
+  zoneId: "village:cmd-1",
+  homeX: 10,
+  homeZ: 10,
+  baseId: 1,
+  shape: "bang",
+  tone: "amber",
+  quaker: null,
+  state: "idle",
+  activity: null,
+  needsAttention: false,
+  commodoreId: "cmd-1",
+  summaryLines: [],
+};
+
+const SAMPLE_SNAPSHOT: WorldSnapshot = {
+  zones: [],
+  villages: [SAMPLE_VILLAGE],
+  actors: [SAMPLE_ACTOR],
+  activeCount: 1,
+  totalPopulation: 1,
+  attentionCount: 1,
+};
+
+const SAMPLE_QUEST_DATA: WorldQuestBoardData = {
+  asks: [
+    {
+      id: "ask-1",
+      askId: "ask-1",
+      commodoreId: "cmd-1",
+      commodoreActorId: "commodore:cmd-1",
+      commodoreName: "Admiral Alpha",
+      commodoreTone: "amber",
+      reason: "Need direction",
+      firstQuestion: "Proceed with harbor build?",
+      questionCount: 1,
+      at: 1_700_000_000_000,
+      objectiveId: null,
+    },
+  ],
+  pendingApprovalsCount: 0,
+  pendingApprovals: [],
+  reviewMissions: [],
+  activeMissions: [],
+  completedMissions: [],
+  totalUrgentCount: 1,
+};
+
+function createStubDeps(): TheWorldClientDeps {
+  return {
+    commodore: { language: () => "en" },
+    sendMessageToCommodore: vi.fn(async () => ({ ok: true })),
+    sendMessageToObjective: vi.fn(async () => ({ ok: true })),
+    useWorldChatFeed: () => [],
+  } as unknown as TheWorldClientDeps;
+}
+
+describe("P4 the-world inline overlays popup-layer migration", () => {
+  for (const withProvider of [false, true]) {
+    const mode = withProvider ? "with PopupLayerProvider" : "unprovided fallback";
+
+    it(`preserves WorldControlsGuide 2-stage Escape, backdrop-only click, and external modal LIFO (${mode})`, () => {
+      const { wrap } = setupHost(withProvider);
+      const onGuideClose = vi.fn();
+
+      function Harness() {
+        const [guideOpen, setGuideOpen] = useState(true);
+        const [externalOpen, setExternalOpen] = useState(false);
+        return (
+          <>
+            <button type="button" className="console-sidebar-btn" onClick={() => setExternalOpen(true)}>
+              Open External
+            </button>
+            <div className="the-world-root">
+              <WorldControlsGuide
+                open={guideOpen}
+                locale="en"
+                onClose={() => {
+                  onGuideClose();
+                  setGuideOpen(false);
+                }}
+              />
+            </div>
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </>
+        );
+      }
+
+      act(() => { root!.render(wrap(<Harness />)); });
+
+      const input = mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!;
+      expect(input).not.toBeNull();
+      setInputValue(input, "walk");
+      expect(input.value).toBe("walk");
+
+      // Clicking a console sidebar button outside `.the-world-panel-backdrop` must NOT close WorldControlsGuide.
+      const sidebarBtn = mountNode!.querySelector<HTMLButtonElement>(".console-sidebar-btn")!;
+      pointerDown(sidebarBtn);
+      act(() => { sidebarBtn.click(); });
+      expect(onGuideClose).toHaveBeenCalledTimes(0);
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+
+      // With external modal on top, Escape closes ONLY the external modal (guide query & dialog stay intact).
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(onGuideClose).toHaveBeenCalledTimes(0);
+      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!.value).toBe("walk");
+
+      // Re-open external modal and click the world backdrop -> closes ONLY the external modal (no double close).
+      act(() => { sidebarBtn.click(); });
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+      const backdrop = mountNode!.querySelector(".the-world-panel-backdrop")!;
+      pointerDown(backdrop);
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(onGuideClose).toHaveBeenCalledTimes(0);
+
+      // Now guide is topmost: 1st Escape clears query, 2nd Escape closes guide.
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!.value).toBe("");
+      expect(onGuideClose).toHaveBeenCalledTimes(0);
+
+      pressKey(document, "Escape");
+      expect(onGuideClose).toHaveBeenCalledTimes(1);
+    });
+
+    it(`preserves WorldMailbox input-blur Escape and WorldWarRoom draft-clear Escape (${mode})`, () => {
+      const { wrap } = setupHost(withProvider);
+      const onMailboxClose = vi.fn();
+      const onWarRoomClose = vi.fn();
+
+      function MailboxHarness() {
+        const [open, setOpen] = useState(true);
+        return (
+          <WorldMailbox
+            open={open}
+            locale="en"
+            questData={SAMPLE_QUEST_DATA}
+            snapshot={SAMPLE_SNAPSHOT}
+            onClose={() => {
+              onMailboxClose();
+              setOpen(false);
+            }}
+          />
+        );
+      }
+
+      act(() => { root!.render(wrap(<MailboxHarness />)); });
+      const askInput = mountNode!.querySelector<HTMLInputElement>(".the-world-mailbox-modal input")!;
+      expect(askInput).not.toBeNull();
+      act(() => { askInput.focus(); });
+      expect(document.activeElement).toBe(askInput);
+
+      // 1st Escape inside mailbox input blurs the input without closing the modal.
+      pressKey(askInput, "Escape");
+      expect(document.activeElement).not.toBe(askInput);
+      expect(onMailboxClose).toHaveBeenCalledTimes(0);
+
+      // 2nd Escape closes mailbox.
+      pressKey(document, "Escape");
+      expect(onMailboxClose).toHaveBeenCalledTimes(1);
+
+      // WorldWarRoom: 1st Escape clears focused broadcast draft, 2nd Escape closes modal.
+      function WarRoomHarness() {
+        const [open, setOpen] = useState(true);
+        if (!open) return null;
+        return (
+          <WorldWarRoom
+            snapshot={SAMPLE_SNAPSHOT}
+            locale="en"
+            onClose={() => {
+              onWarRoomClose();
+              setOpen(false);
+            }}
+            onRallyAll={vi.fn()}
+            onVisitVillage={vi.fn()}
+            onBroadcastAll={vi.fn(async () => 1)}
+          />
+        );
+      }
+
+      act(() => { root!.render(wrap(<WarRoomHarness />)); });
+      const broadcastInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room input")!;
+      expect(broadcastInput).not.toBeNull();
+      setInputValue(broadcastInput, "All hands");
+      act(() => { broadcastInput.focus(); });
+      pressKey(broadcastInput, "Escape");
+      expect(broadcastInput.value).toBe("");
+      expect(onWarRoomClose).toHaveBeenCalledTimes(0);
+
+      pressKey(broadcastInput, "Escape");
+      expect(onWarRoomClose).toHaveBeenCalledTimes(1);
+    });
+
+    it(`preserves non-scrim sheets (AdmiralCustomizer, DistrictInspector) and popovers (QuickMenu, SkyCommand) (${mode})`, () => {
+      const { wrap, flushRaf } = setupHost(withProvider);
+      const onCustomizerClose = vi.fn();
+      const onInspectorClose = vi.fn();
+      const onQuickClose = vi.fn();
+      const onSkyClose = vi.fn();
+
+      // 1. WorldAdmiralCustomizer: outside click stays open; Escape yields to external modal then closes.
+      function CustomizerHarness() {
+        const [externalOpen, setExternalOpen] = useState(true);
+        return (
+          <div className="the-world-root">
+            <div className="world-meadow-canvas" />
+            <WorldAdmiralCustomizer
+              style={{ tone: "amber", hat: "none", cape: "none", trail: "none" }}
+              locale="en"
+              onChangeStyle={vi.fn()}
+              onClose={onCustomizerClose}
+            />
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+      act(() => { root!.render(wrap(<CustomizerHarness />)); });
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(onCustomizerClose).toHaveBeenCalledTimes(0);
+
+      pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
+      expect(onCustomizerClose).toHaveBeenCalledTimes(0);
+
+      pressKey(document, "Escape");
+      expect(onCustomizerClose).toHaveBeenCalledTimes(1);
+
+      // 2. WorldDistrictInspector: outside click stays open; note input Escape blurs; next Escape closes.
+      act(() => {
+        root!.render(wrap(
+          <div className="the-world-root">
+            <div className="world-meadow-canvas" />
+            <WorldDistrictInspector
+              district={SAMPLE_DISTRICT}
+              village={SAMPLE_VILLAGE}
+              commodoreActor={SAMPLE_ACTOR}
+              linkedObjectives={[]}
+              locale="en"
+              onClose={onInspectorClose}
+              onRefreshMetrics={vi.fn()}
+              onMentionCommodore={vi.fn()}
+              onTeleportToDistrict={vi.fn()}
+              onOpenDialogue={vi.fn()}
+              onFocusCommodore={vi.fn()}
+              onOpenObjective={vi.fn()}
+            />
+          </div>,
+        ));
+      });
+      pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
+      expect(onInspectorClose).toHaveBeenCalledTimes(0);
+
+      const noteInput = mountNode!.querySelector<HTMLInputElement>(".the-world-district-note-input")!;
+      act(() => { noteInput.focus(); });
+      pressKey(noteInput, "Escape");
+      expect(document.activeElement).not.toBe(noteInput);
+      expect(onInspectorClose).toHaveBeenCalledTimes(0);
+
+      pressKey(document, "Escape");
+      expect(onInspectorClose).toHaveBeenCalledTimes(1);
+
+      // 3. WorldDistrictQuickMenu: outside pointerdown closes.
+      act(() => {
+        root!.render(wrap(
+          <div className="the-world-root">
+            <div className="world-meadow-canvas" />
+            <WorldDistrictQuickMenu
+              district={SAMPLE_DISTRICT}
+              clientX={100}
+              clientY={100}
+              locale="en"
+              onClose={onQuickClose}
+              onPlantFlagAndOrder={vi.fn()}
+              onInspectDistrict={vi.fn()}
+              onOpenDialogue={vi.fn()}
+              onOpenGoals={vi.fn()}
+            />
+          </div>,
+        ));
+      });
+      pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
+      expect(onQuickClose).toHaveBeenCalledTimes(1);
+
+      // 4. WorldSkyCommand: focuses order input on open; flag form opens & 1st Escape closes flag form only, 2nd closes popover.
+      const deps = createStubDeps();
+      act(() => {
+        root!.render(wrap(
+          <div className="the-world-root">
+            <WorldSkyCommand
+              overviewMode
+              hoverTarget={null}
+              quickMenu={{
+                commodoreId: "cmd-1",
+                districtId: "dist-1",
+                actorId: "commodore:cmd-1",
+                x: 80,
+                y: 80,
+              }}
+              villages={[SAMPLE_VILLAGE]}
+              actors={[SAMPLE_ACTOR]}
+              deps={deps}
+              locale="en"
+              onCloseQuickMenu={onSkyClose}
+              onAnswerAsk={vi.fn()}
+              onDiveToTarget={vi.fn()}
+              onOpenNotebook={vi.fn()}
+              onStatusBanner={vi.fn()}
+            />
+          </div>,
+        ));
+      });
+      flushRaf();
+      const orderInput = mountNode!.querySelector<HTMLInputElement>(".the-world-sky-cmd-input")!;
+      expect(document.activeElement).toBe(orderInput);
+
+      const flagToggle = mountNode!.querySelector<HTMLButtonElement>(".the-world-sky-cmd-btn.is-opflag")!;
+      act(() => { flagToggle.click(); });
+      flushRaf();
+      const flagInput = mountNode!.querySelector<HTMLInputElement>(".the-world-opflag-form input")!;
+      expect(flagInput).not.toBeNull();
+      expect(document.activeElement).toBe(flagInput);
+
+      pressKey(flagInput, "Escape");
+      expect(mountNode!.querySelector(".the-world-opflag-form")).toBeNull();
+      expect(onSkyClose).toHaveBeenCalledTimes(0);
+
+      pressKey(document, "Escape");
+      expect(onSkyClose).toHaveBeenCalledTimes(1);
+    });
+
+    it(`preserves WorldChatLog settings/search LIFO, EmoteWheel modal yield, and useWorldShortcuts cross-document guard (${mode})`, () => {
+      const { wrap, flushRaf } = setupHost(withProvider);
+      const deps = createStubDeps();
+      const onEmoteSelect = vi.fn();
+      const onEmoteClose = vi.fn();
+      const onToggleMinimap = vi.fn();
+
+      // 1. WorldChatLog active chat: search 2-stage Escape + settings popover Escape & focus return + external modal LIFO.
+      activateChat();
+      function ChatHarness() {
+        const [externalOpen, setExternalOpen] = useState(false);
+        return (
+          <div className="the-world-root">
+            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
+            <WorldChatLog
+              actors={[SAMPLE_ACTOR]}
+              feed={[]}
+              deps={deps}
+              onStatusBanner={vi.fn()}
+            />
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+
+      act(() => { root!.render(wrap(<ChatHarness />)); });
+      flushRaf();
+      // Open search via Ctrl+F
+      pressKey(document, "f", { code: "KeyF", ctrlKey: true });
+      flushRaf();
+      const searchInput = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!;
+      expect(searchInput).not.toBeNull();
+      expect(document.activeElement).toBe(searchInput);
+      setInputValue(searchInput, "hello");
+
+      // Open external modal over search bar -> Escape closes ONLY external modal.
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!.value).toBe("hello");
+
+      // Back in search bar: 1st Escape clears query, 2nd Escape closes search bar and focuses composer.
+      act(() => { searchInput.focus(); });
+      pressKey(searchInput, "Escape");
+      expect(searchInput.value).toBe("");
+      expect(mountNode!.querySelector(".the-world-chat-search-bar")).not.toBeNull();
+
+      pressKey(searchInput, "Escape");
+      flushRaf();
+      expect(mountNode!.querySelector(".the-world-chat-search-bar")).toBeNull();
+      const composerInput = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-input")!;
+      expect(document.activeElement).toBe(composerInput);
+
+      // Open chat settings popover -> Escape closes settings popover and restores composer focus; outside click also closes.
+      const settingsBtn = mountNode!.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+      expect(settingsBtn).not.toBeNull();
+      act(() => { settingsBtn.click(); });
+      expect(mountNode!.querySelector(".the-world-chat-settings")).not.toBeNull();
+      pressKey(document, "Escape");
+      flushRaf();
+      expect(mountNode!.querySelector(".the-world-chat-settings")).toBeNull();
+      expect(document.activeElement).toBe(composerInput);
+
+      act(() => { settingsBtn.click(); });
+      expect(mountNode!.querySelector(".the-world-chat-settings")).not.toBeNull();
+      pointerDown(mountNode!.querySelector(".open-ext")!);
+      expect(mountNode!.querySelector(".the-world-chat-settings")).toBeNull();
+
+      // 2. WorldEmoteWheel + useWorldShortcuts yield when external blocking modal is open.
+      function WheelAndShortcutHarness() {
+        const rootRef = useRef<HTMLDivElement | null>(null);
+        const falseRef = useRef(false);
+        const [externalOpen, setExternalOpen] = useState(true);
+        useWorldShortcuts({
+          rootRef,
+          controlsGuideOpenRef: falseRef,
+          fastTravelOpenRef: falseRef,
+          pondViewOpenRef: falseRef,
+          nearMailboxRef: falseRef,
+          nearParadeBellRef: falseRef,
+          nearCampfireRef: falseRef,
+          nearPondRef: falseRef,
+          nearFishingWaterRef: falseRef,
+          onToggleControlsGuide: vi.fn(),
+          onCloseControlsGuide: vi.fn(),
+          onToggleFastTravel: vi.fn(),
+          onCloseFastTravel: vi.fn(),
+          onToggleMinimap,
+          onTogglePondView: vi.fn(),
+          onClosePondView: vi.fn(),
+          onToggleDebugPanel: vi.fn(),
+          onFocusNextUrgentActor: vi.fn(),
+          onOpenMailbox: vi.fn(),
+          onRingParadeBell: vi.fn(),
+          onStartFishing: vi.fn(),
+          onReelFishing: vi.fn(),
+          onCancelFishing: vi.fn(),
+        });
+        return (
+          <div ref={rootRef} className="the-world-root">
+            <WorldEmoteWheel open locale="en" onSelectEmote={onEmoteSelect} onClose={onEmoteClose} />
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+
+      act(() => { root!.render(wrap(<WheelAndShortcutHarness />)); });
+      // Digit1 & m must be blocked while external modal is open.
+      pressKey(document, "1", { code: "Digit1" });
+      pressKey(window, "m", { code: "KeyM" });
+      expect(onEmoteSelect).toHaveBeenCalledTimes(0);
+      expect(onToggleMinimap).toHaveBeenCalledTimes(0);
+
+      // Escape closes external modal first, leaving EmoteWheel open.
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(onEmoteClose).toHaveBeenCalledTimes(0);
+
+      // Now Digit1 triggers emote and closes wheel.
+      pressKey(document, "1", { code: "Digit1" });
+      expect(onEmoteSelect).toHaveBeenCalledTimes(1);
+      expect(onEmoteClose).toHaveBeenCalledTimes(1);
+    });
+
+    it(`preserves WorldHud fast-travel 2-stage Escape and WorldRadialMenu LIFO + hotkey yield (${mode})`, () => {
+      const { wrap, flushRaf } = setupHost(withProvider);
+      const deps = createStubDeps();
+
+      // 1. WorldHud fast-travel: focuses search input, yields to external modal, 1st Escape clears query, 2nd closes popover.
+      function HudHarness() {
+        const [fastTravelOpen, setFastTravelOpen] = useState(true);
+        const [externalOpen, setExternalOpen] = useState(false);
+        return (
+          <div className="the-world-root">
+            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
+            <WorldHud
+              snapshot={SAMPLE_SNAPSHOT}
+              locale="en"
+              reducedMotion={false}
+              toastMessage={null}
+              hideBottom
+              onCreateCommodore={vi.fn()}
+              onStatusBanner={vi.fn()}
+              fastTravelOpen={fastTravelOpen}
+              onToggleFastTravel={() => setFastTravelOpen((prev) => !prev)}
+            />
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+
+      act(() => { root!.render(wrap(<HudHarness />)); });
+      flushRaf();
+      const ftInput = mountNode!.querySelector<HTMLInputElement>(".the-world-fast-travel-search input")!;
+      expect(ftInput).not.toBeNull();
+      expect(document.activeElement).toBe(ftInput);
+      setInputValue(ftInput, "alpha");
+
+      // Open external modal -> Escape closes ONLY external modal.
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-fast-travel-search input")!.value).toBe("alpha");
+
+      // Topmost: 1st Escape clears query, 2nd closes fast-travel popover.
+      pressKey(ftInput, "Escape");
+      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-fast-travel-search input")!.value).toBe("");
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-fast-travel-search")).toBeNull();
+
+      // 2. WorldRadialMenu: yields number keys and Escape to external modal, then closes on Escape when topmost.
+      act(() => { openActorRadialMenu(SAMPLE_ACTOR.id); });
+      const onStatusBanner = vi.fn();
+      function RadialHarness() {
+        const [externalOpen, setExternalOpen] = useState(true);
+        return (
+          <div className="the-world-root">
+            <WorldRadialMenu
+              actor={SAMPLE_ACTOR}
+              anchorLabel={null}
+              isNear
+              deps={deps}
+              onStatusBanner={onStatusBanner}
+            />
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+      act(() => { root!.render(wrap(<RadialHarness />)); });
+      expect(getWorldStoreSnapshot().interactionMode).toBe("radial");
+
+      // While external modal is open, pressing '1' or Escape must NOT act on or close the radial menu.
+      pressKey(document, "1");
+      expect(getWorldStoreSnapshot().interactionMode).toBe("radial");
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(getWorldStoreSnapshot().interactionMode).toBe("radial");
+
+      // Now radial menu is topmost: Escape closes it.
+      pressKey(document, "Escape");
+      expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
+    });
+  }
+});

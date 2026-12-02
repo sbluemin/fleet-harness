@@ -1,5 +1,6 @@
 import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
-import { useEffect, useMemo, useState } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type { WorldActorSpec, WorldScreenLabel } from "../../shared/world-types.js";
@@ -265,10 +266,24 @@ export function WorldRadialMenu({
     setActiveIndex(0);
   }, [actor.id]);
 
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  usePopupDismiss({
+    open: true,
+    surfaceRef: rootRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside" && event?.target !== backdropRef.current) return;
+      closeActorInteraction();
+    },
+  });
+
   // 숫자키(1~9) · 방향키 · Tab · Enter 키보드 빠른 선택 (CJK IME 조합 및 수정자 키 조합 차단)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (document.documentElement.hasAttribute("data-modal-open")) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.target instanceof HTMLElement) {
         const tag = event.target.tagName;
@@ -303,8 +318,8 @@ export function WorldRadialMenu({
         }
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [actions, activeIndex]);
 
   // 스테이지 경계·상단 HUD·하단 도크 밖으로 페탈이 잘리지 않도록 중심 좌표를 안전 영역으로 클램프
@@ -335,16 +350,15 @@ export function WorldRadialMenu({
 
   return (
     <div
+      ref={backdropRef}
       className="the-world-radial-backdrop"
       role="dialog"
       aria-label={t("theWorld.radial.aria", { name: actor.name })}
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) {
-          closeActorInteraction();
-        }
+        event.stopPropagation();
       }}
     >
-      <div className="the-world-radial-root" style={{ left: `${cx}px`, top: `${cy}px` }}>
+      <div ref={rootRef} className="the-world-radial-root" style={{ left: `${cx}px`, top: `${cy}px` }}>
         <svg className="the-world-radial-svg" viewBox="-220 -180 440 360" aria-hidden="true">
           <ellipse className="the-world-radial-ring" cx="0" cy="0" rx={rx * 0.68} ry={ry * 0.68} />
           {petalCoords.map((pt, idx) => (
