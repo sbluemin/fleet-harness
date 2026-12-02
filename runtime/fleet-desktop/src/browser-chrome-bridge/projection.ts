@@ -21,7 +21,7 @@ import type {
   ChromeViewOnly,
 } from "../../bridge/chrome.js";
 import type { PasswordPrompt } from "../browser-password-page.js";
-import { chromeControlFor } from "../browser-surface.js";
+import { chromeControlFor } from "./control.js";
 import { createChromeBridgeTranslator, type ChromeBridgeTranslator } from "./messages.js";
 
 const MAC_TRAFFIC_LIGHTS_PX = 76;

@@ -617,7 +617,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
   it("scans bootstrap, EVERY declared bridge action response, EVERY declared push topic, and relay HTTP/SSE responses for zero leaked secrets", async () => {
     // Pin the exact audited catalogs from DESKTOP_BRIDGE_DOMAINS & DESKTOP_BRIDGE_EVENTS so adding ANY
     // future domain, action, or push topic breaks this test until audited here.
-    expect(Object.keys(DESKTOP_BRIDGE_DOMAINS).sort()).toEqual(["connections", "shell"]);
+    expect(Object.keys(DESKTOP_BRIDGE_DOMAINS).sort()).toEqual(["connections", "pages", "popups", "shell"]);
     const declaredActionsFromDomains = Object.values(DESKTOP_BRIDGE_DOMAINS)
       .flatMap((catalog) => Object.values(catalog).map((spec) => spec.name))
       .sort();
@@ -628,6 +628,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketClosed",
       "connections.socketMessage",
       "connections.wake",
+      "pages.attachment",
+      "pages.hostRequest",
+      "pages.presentationChanged",
+      "pages.viewportChanged",
       "shell.insetsChanged",
       "shell.managedTargetsChanged",
       "shell.storagePrefixRemoved",
@@ -645,6 +649,15 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketClose",
       "connections.socketOpen",
       "connections.socketSend",
+      "pages.attach",
+      "pages.attachmentResult",
+      "pages.detach",
+      "pages.focusWindow",
+      "pages.selectSpace",
+      "pages.setBounds",
+      "pages.setForwardedShortcuts",
+      "popups.setSlots",
+      "popups.setState",
       "shell.managedRun",
       "shell.openExternal",
       "shell.setAppearance",
@@ -970,6 +983,37 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("connections.socketClose", { socketId, code: 1000, reason: "done" });
     await vi.waitFor(() => {
       expect(mainDoc.sent.some((m) => m.topic === "connections.socketClosed")).toBe(true);
+    });
+
+    // Exercise pages.* and popups.* actions + push topics for 100% coverage & zero-secret scan.
+    await callAction("pages.attach", {
+      connectionId: "home",
+      surfaceId: "default",
+      bounds: { x: 640, y: 52, width: 560, height: 748 },
+    });
+    await callAction("pages.setBounds", {
+      connectionId: "home",
+      surfaceId: "default",
+      bounds: { x: 600, y: 52, width: 600, height: 748 },
+    });
+    await callAction("pages.selectSpace", { connectionId: "home", surfaceId: "default", spaceId: "default" });
+    await callAction("pages.focusWindow", { connectionId: "home", surfaceId: "default" });
+    await callAction("pages.setForwardedShortcuts", { chords: ["Mod+K"] });
+    await callAction("pages.attachmentResult", { requestId: "att-req-1", accepted: true });
+    await callAction("pages.detach", { connectionId: "home", surfaceId: "default" });
+    await callAction("popups.setState", { holdCount: 0, showCount: 0 });
+    await callAction("popups.setSlots", {
+      slots: [{ slot: "primary", rect: { x: 640, y: 52, width: 560, height: 748 }, zIndex: 10, inputMode: "hold" }],
+    });
+    bridge.emit("pages.viewportChanged", { width: 600, height: 748 });
+    bridge.emit("pages.presentationChanged", { connectionId: "home", surfaceId: "default", presentation: "attached" });
+    bridge.emit("pages.hostRequest", { connectionId: "home", surfaceId: "default", action: "show" });
+    bridge.emit("pages.attachment", {
+      requestId: "att-req-1",
+      connectionId: "home",
+      surfaceId: "default",
+      kind: "screenshot",
+      pngBytes: new Uint8Array([137, 80, 78, 71]),
     });
 
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).

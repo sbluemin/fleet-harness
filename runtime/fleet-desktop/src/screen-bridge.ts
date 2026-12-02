@@ -14,6 +14,7 @@ import {
   type DesktopBridgeEventPayload,
   type DesktopBridgeEventTopic,
   type DesktopBridgeHandlers,
+  type DetachedWindowBootstrapData,
 } from "../bridge/index.js";
 import { DESKTOP_APP_ORIGIN, isDesktopAppOrigin } from "./app-scheme.js";
 
@@ -141,7 +142,10 @@ export interface ScreenBridgeDispatcher {
 
 export interface ScreenBridgeDeps {
   readonly ipcMain?: BridgeIpcMainLike;
-  readonly getBootstrap: (role: ScreenBridgeRole, caller: ScreenBridgeCaller) => DesktopBootstrapData;
+  readonly getBootstrap: (
+    role: ScreenBridgeRole,
+    caller: ScreenBridgeCaller,
+  ) => DesktopBootstrapData | DetachedWindowBootstrapData;
   readonly handlers: DesktopBridgeHandlers;
   /** `bridge/chrome.ts` 등 추가 도메인 동작을 한 분배기에 합칠 때 넘긴다. */
   readonly extraActions?: ReadonlyMap<string, BridgeActionSpec>;
