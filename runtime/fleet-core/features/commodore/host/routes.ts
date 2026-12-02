@@ -1,7 +1,7 @@
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle } from "./roster.js";
-import { commodoreSidebarCommandSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { commodoreSidebarCommandSchema } from "./schemas/sidebar-layout.js";
 import type { createCommodoreSidebar } from "./sidebar-layout.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
@@ -24,9 +24,10 @@ import { z } from "zod";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
-import { commodorePluginSetSchema, effectiveCommodorePlugins, effectivePluginsQuerySchema, globalPluginSetSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginKeySetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, MAX_COMMODORE_PLUGINS, pluginIconQuerySchema, pluginInspectSchema, pluginUpdateSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { effectiveCommodorePlugins, MAX_COMMODORE_PLUGINS } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { EffectiveCommodorePluginsView, GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { decisionAnswersSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { commodorePluginSetSchema, effectivePluginsQuerySchema, globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
+import { decisionAnswersSchema } from "./schemas/questions.js";
 import type { CommodoreStore } from "./store.js";
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_COMMODORE_REFERENCES, MAX_DESCRIPTION, MAX_INTEL_TEXT, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";

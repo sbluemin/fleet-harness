@@ -17,7 +17,6 @@ import {
   MAX_PLUGIN_PARTS,
   MAX_PLUGIN_README_BYTES,
   PRESET_MARKETPLACES,
-  pluginIdSchema,
   splitPluginId,
   type MarketplaceErrorCode,
   type MarketplaceSourceKind,
@@ -28,6 +27,7 @@ import {
   type PluginContents,
   type PluginDetail,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { pluginIdSchema } from "./schemas/plugins.js";
 import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
 
 /**

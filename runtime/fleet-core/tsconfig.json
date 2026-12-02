@@ -37,6 +37,9 @@
       ],
       "@fleet-console/protocol/lifecycle": [
         "../fleet-protocol/lifecycle/index.ts"
+      ],
+      "@fleet-console/lifecycle": [
+        "../fleet-protocol/foundation/lifecycle/index.ts"
       ]
     }
   },
@@ -50,7 +53,6 @@
     "features/*/host/**/*.ts",
     "features/*/shared/**/*.ts",
     "features/*/tests/**/*.ts",
-    "features/*/tests/**/*.tsx",
     "features/updates/runtime/**/*.ts"
   ]
 }

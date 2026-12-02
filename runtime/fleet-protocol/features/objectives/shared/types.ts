@@ -1,14 +1,9 @@
-import { MAX_DECISION_QUESTIONS, MAX_DECISION_OPTIONS, MAX_DECISION_QUESTION, MAX_DECISION_LABEL, MAX_DECISION_DESCRIPTION, MAX_DECISION_ANSWER, MAX_SHORT_INPUT, MAX_DECISION_QUESTION_INPUT, MAX_DECISION_HEADER_INPUT, MAX_DECISION_ANSWER_INPUT, decisionQuestionSchema, type DecisionQuestionInput, decisionAnswersSchema, type DecisionAnswersInput, storedDecisionHeader, ownAnswer } from "../../commodore/shared/contracts/questions.js";
-export { MAX_DECISION_QUESTIONS, MAX_DECISION_OPTIONS, MAX_DECISION_QUESTION, MAX_DECISION_LABEL, MAX_DECISION_DESCRIPTION, MAX_DECISION_ANSWER, MAX_SHORT_INPUT, MAX_DECISION_QUESTION_INPUT, MAX_DECISION_HEADER_INPUT, MAX_DECISION_ANSWER_INPUT, decisionQuestionSchema, type DecisionQuestionInput, decisionAnswersSchema, type DecisionAnswersInput, storedDecisionHeader, ownAnswer } from "../../commodore/shared/contracts/questions.js";
-import { z } from "zod";
-import { taskforceIdSchema } from "../../commodore/shared/contracts/taskforce.js";
+export { MAX_DECISION_QUESTIONS, MAX_DECISION_OPTIONS, MAX_DECISION_QUESTION, MAX_DECISION_LABEL, MAX_DECISION_DESCRIPTION, MAX_DECISION_ANSWER, MAX_SHORT_INPUT, MAX_DECISION_QUESTION_INPUT, MAX_DECISION_HEADER_INPUT, MAX_DECISION_ANSWER_INPUT, type DecisionQuestionInput, type DecisionAnswersInput, ownAnswer } from "../../commodore/shared/contracts/questions.js";
 
 /** 요청이 시작된 대화의 좌표 — 생성자·후속 파생 관계·현재 발언 권한과는 별개다. */
-export const objectiveRequestSourceSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("direct") }).strict(),
-  z.object({ kind: z.literal("taskforce"), taskforceId: taskforceIdSchema, seq: z.number().int().positive().safe().optional() }).strict(),
-]);
-export type ObjectiveRequestSource = z.output<typeof objectiveRequestSourceSchema>;
+export type ObjectiveRequestSource =
+  | { kind: "direct" }
+  | { kind: "taskforce"; taskforceId: string; seq?: number | undefined };
 import type { ConsoleCoordinatesFailureCause, ConsoleTurnFailure } from "../../execution/shared/control.js";
 import { canonicalModelId } from "../../ai-gateway/shared/models.js";
 
@@ -1125,136 +1120,19 @@ export function hasCycle(missions: readonly GraphMission[]): boolean {
   return missions.some((mission) => visit(mission.id));
 }
 
-// ═══ wire schemas ═════════════════════════════════════════════════════════════
+// ═══ wire input types & pure helpers ══════════════════════════════════════════
 
-const ids = z.string().min(1).max(128);
-export const objectiveReviewerSchema = z.union([
-  z.literal("human"),
-  z.object({ kind: z.literal("commodore"), commodoreId: ids, why: z.string().max(MAX_COMMODORE_WHY).optional() }).strict(),
-  z.object({ kind: z.literal("objectiveRecord"), objectiveId: ids, title: z.string().nullable() }).strict(),
-]);
-export const objectiveActorSchema = z.union([objectiveReviewerSchema, z.literal("commander")]);
-/** 저장된 넘김 하나 — 어긋난 항목은 목표를 격리하지 않고 그 항목만 버린다(넘김이 없던 것과 같다). */
-export const storedPersonHoldSchema = z.object({
-  target: z.enum(PERSON_HOLD_TARGETS), requestId: ids.optional(), reason: z.string().min(1).max(MAX_PERSON_HOLD_REASON), at: z.number().finite(),
-  by: z.object({ kind: z.literal("commodore"), commodoreId: ids, why: z.string().max(MAX_COMMODORE_WHY).optional() }).strict(),
-  settled: z.object({ at: z.number().finite(), by: objectiveReviewerSchema, outcome: z.enum(["answered", "returned"]) }).strict().optional(),
-}).strict();
-export const objectiveMemberHistorySchema = z.array(z.object({
-  id: ids, at: z.number().finite(), kind: z.enum(["joined", "left"]), memberId: ids,
-  name: z.string().max(40), number: z.number().int().min(1),
-}).strict()).max(MAX_OBJECTIVE_ACTIONS);
-export const objectiveActionSchema = z.object({
-  id: ids, at: z.number().finite(), by: objectiveActorSchema,
-  kind: z.enum(["edit", "criteria-approved", "criteria-rejected", "hand-off", "complete", "reopen", "followup-selected", "followup-discarded", "extend", "steer", "mission-reopened", "plan", "commence", "decision"]),
-  kinds: z.array(z.enum(["title", "note", "missions", "lineup", "members", "member", "criteria", "decision"])).optional(),
-  targetId: ids.optional(),
-  handoff: z.lazy(() => storedHandoffSchema).optional(),
-  proposal: z.object({ id: ids, kind: z.enum(["add", "revise", "retire", "recheck"]), target: ids.optional(), text: z.string().optional(), reason: z.string().optional(), annotation: z.string().optional(), annotationBy: objectiveActorSchema.optional() }).strict().optional(),
-}).strict();
-const title = z.string().trim().min(1).max(MAX_TITLE);
-const note = z.string().max(MAX_NOTE);
-export const missionTextSchema = z.string().trim().min(1).max(MAX_MISSION_TEXT);
-export const missionTitleSchema = z.string().trim().min(1).max(MAX_MISSION_TITLE);
-const dueDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
-
-export const patchObjectiveSchema = z.object({
-  title: title.optional(),
-  note: note.optional(),
-  planRequest: z.string().max(MAX_CONTEXT).optional(),
-  dueDate: dueDate.optional(),
-  today: z.boolean().optional(),
-  groupId: ids.nullable().optional(),
-  /** 지휘관 모델·강도 — 지휘관 Objective 에 쓴다. */
-  launch: z.object({ model: z.string().max(128).optional(), effort: z.string().max(32).optional() }).strict().optional(),
-}).strict();
-
-export const memberLaunchSchema = z.object({ mode: z.literal("model"), model: z.string().trim().min(1).max(128), effort: z.string().max(32).optional() }).strict();
 export interface MemberProposal { readonly model: string; readonly effort?: string }
-export const memberAddSchema = z.object({ role: z.string().trim().min(1).max(MAX_ROLE), brief: z.string().max(300).optional(), launch: memberLaunchSchema.optional() }).strict();
-export const memberPatchSchema = z.object({ role: memberAddSchema.shape.role.optional(), brief: z.string().max(300).nullable().optional(), launch: memberLaunchSchema.nullable().optional() }).strict();
-const criterionText = z.string().trim().min(1).max(MAX_CRITERION_TEXT);
 
-export const criterionAddSchema = z.object({ text: criterionText }).strict();
-export const criterionPatchSchema = z.object({ text: criterionText }).strict();
-export const criterionProposalSchema = z.union([
-  z.object({ text: criterionText }).strict(),
-  z.object({ revise: z.union([z.number().int().min(1), ids]), text: criterionText }).strict(),
-  z.object({ retire: z.union([z.number().int().min(1), ids]), reason: criterionText }).strict(),
-  z.object({ recheck: z.union([z.number().int().min(1), ids]), reason: criterionText }).strict(),
-]);
-export type CriterionProposalInput = z.output<typeof criterionProposalSchema>;
+export type CriterionProposalInput =
+  | { text: string }
+  | { revise: number | string; text: string }
+  | { retire: number | string; reason: string }
+  | { recheck: number | string; reason: string };
 
-export const missionAddSchema = z.object({ title: missionTitleSchema.optional(), text: missionTextSchema, prerequisites: z.array(ids).max(MAX_PREREQUISITES).optional(), why: z.record(ids, z.string().max(300)).optional(), member: ids.nullable().optional() }).strict();
-export const missionPatchSchema = z.object({
-  /** null 이면 이름을 지워 상세 앞부분으로 돌아간다. */
-  title: missionTitleSchema.nullable().optional(),
-  text: missionTextSchema.optional(),
-  done: z.boolean().optional(),
-  prerequisites: z.array(ids).max(MAX_PREREQUISITES).optional(),
-  why: z.record(ids, z.string().max(300)).optional(),
-  /** null 이면 지휘관 직접. */
-  member: ids.nullable().optional(),
-}).strict();
-
-export const planSchema = z.object({
-  // 생략하면 기준만 제출한다. 빈 배열은 편성이 아니다.
-  missions: z.array(z.object({
-    title: missionTitleSchema.optional(),
-    text: missionTextSchema,
-    // n 은 이 plan 의 missions 안 1-based 번호, missionId 는 이미 있는(완료·배정된) 임무 — 새 임무가 기존 임무 뒤에 설 수 있다.
-    prerequisites: z.array(z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(300).optional() })).max(MAX_PREREQUISITES).optional(),
-    /** 구성원 id 또는 역할 이름. 없으면 지휘관 직접. */
-    member: ids.optional(),
-  })).min(1).max(MAX_MISSIONS).optional(),
-  /** 지휘관이 짠 구성원 — candidates로 확인한 모델을 launch에 저장한다. */
-  members: z.array(memberAddSchema.pick({ role: true, brief: true, launch: true })).max(MAX_MEMBERS).optional(),
-  criteria: z.array(criterionProposalSchema).max(MAX_CRITERIA).optional(),
-}).strict();
-
-/** 한 줄 본문 — 줄바꿈·제어 문자 없이. */
-const oneLine = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\u0000-\u001f\u007f]+$/);
-/**
- * Theater 루트 기준 상대 경로 — 어휘 검사만 한다(파일을 열지 않는다). 절대 경로·홈(`~`)·드라이브·역슬래시·`..` 구간은
- * 받지 않는다. 브라우저에 가는 근거에 이 기계의 경로가 실리지 않게 하는 경계다.
- */
-export const relativePath = oneLine(MAX_FOLLOWUP_EVIDENCE_TEXT).refine((value) => !/^[/~\\]/.test(value) && !/^[A-Za-z]:/.test(value) && !value.includes("\\") && !value.split("/").some((segment) => segment === ".."), { message: "relative_path" });
-const evidenceNote = oneLine(MAX_FOLLOWUP_NOTE).optional();
-/** 회고의 한 칸 — 줄바꿈 없는 한 줄, 100자 이내. */
-const retroText = oneLine(MAX_RETRO_TEXT);
-export const retrospectiveSchema = z.object({
-  wentWell: z.array(z.object({ point: retroText, because: retroText }).strict()).min(1).max(MAX_RETRO_PAIRS),
-  fellShort: z.array(z.object({ point: retroText, ifOnly: retroText }).strict()).min(1).max(MAX_RETRO_PAIRS),
-}).strict();
-const storedHandoffSchema = z.union([
-  z.object({ by: objectiveReviewerSchema, at: z.number().finite() }).strict(),
-  z.object({ by: z.literal("commander"), at: z.number().finite(), retrospective: retrospectiveSchema }).strict(),
-]);
-/** 회차는 개수로 자르지 않는다 — 반복 확장의 번호와 이전 회고를 끝까지 보존한다. */
-export const storedExtensionsSchema = z.array(z.object({
-  by: objectiveActorSchema.optional(),
-  n: z.number().int().positive(), at: z.number().finite(), context: z.string().trim().min(1).max(MAX_CONTEXT),
-  missionIds: z.array(ids).max(MAX_MISSIONS), criterionIds: z.array(ids).max(MAX_CRITERIA),
-  previousHandoff: storedHandoffSchema.nullable(),
-}).strict()).refine((rounds) => rounds.every((round, index) => round.n === index + 1), { message: "extension_sequence" });
-
-export const followupEvidenceSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("file"), path: relativePath, line: z.number().int().min(1).optional(), note: evidenceNote }).strict(),
-  z.object({ kind: z.literal("command"), text: oneLine(MAX_FOLLOWUP_EVIDENCE_TEXT), note: evidenceNote }).strict(),
-  z.object({ kind: z.literal("artifact"), path: relativePath, note: evidenceNote }).strict(),
-]);
 /** 관찰할 수 있는 근거 — 줄 번호가 있는 파일, 또는 명령. */
 export const observableEvidence = (evidence: FollowupEvidence): boolean => evidence.kind === "command" || (evidence.kind === "file" && evidence.line !== undefined);
-const followupFields = {
-  title,
-  summary: oneLine(MAX_FOLLOWUP_SUMMARY),
-  userImpact: oneLine(MAX_FOLLOWUP_IMPACT),
-  fromMission: ids.describe("The mission it came from (missionId)."),
-  brief: z.string().trim().min(1).max(MAX_FOLLOWUP_BRIEF),
-  evidence: z.array(followupEvidenceSchema).min(1).max(MAX_FOLLOWUP_EVIDENCE),
-};
-export const followupBodySchema = z.object(followupFields).strict();
-export const followupReviseSchema = z.object({ title: followupFields.title.optional(), summary: followupFields.summary.optional(), userImpact: followupFields.userImpact.optional(), fromMission: followupFields.fromMission.optional(), brief: followupFields.brief.optional(), evidence: followupFields.evidence.optional() }).strict();
+
 /**
  * 진행 중 지휘관이 옛 스키마로 criteria 를 넣어도 그 키만 버린다. 다른 모르는 키는 strict 가 그대로 거절한다.
  * 광고 JSON 에는 criteria 가 없다. 그 스키마를 호스트가 fromJSONSchema 로 다시 검사하므로, add·revise 는
@@ -1265,46 +1143,83 @@ export const withoutLegacyCriteria = (value: unknown): unknown => {
   const { criteria: _criteria, ...rest } = value as Record<string, unknown>;
   return rest;
 };
-export type FollowupBodyInput = z.output<typeof followupBodySchema>;
-export type FollowupReviseInput = z.output<typeof followupReviseSchema>;
-/** 완료와 함께 고른 후보 — 화면이 본 rev 와 함께. batchId 는 화면이 주거나 호스트가 선택에서 유도한 멱등 키(UUID). */
-export const followupSelectionSchema = z.object({
-  batchId: z.string().uuid(),
-  followups: z.array(z.object({ id: ids, rev: z.number().int().min(1) }).strict()).min(1).max(MAX_FOLLOWUPS),
-});
 
-const storedDecisionOption = z.object({ id: ids, label: z.string().min(1).max(MAX_DECISION_LABEL), description: z.string().max(MAX_DECISION_DESCRIPTION).optional() }).strict();
-const storedDecisionAnswer = z.object({ questionId: ids, selectedOptionIds: z.array(ids).max(MAX_DECISION_OPTIONS), text: z.string().max(MAX_DECISION_ANSWER) }).strict();
-/** 저장된 결정 필드 — 모양이 어긋난 파일은 다른 손상과 같이 비켜 둔다. */
-export const storedDecisionFieldsSchema = z.object({
-  decisionRequest: z.object({ id: ids, createdAt: z.number(), questions: z.array(z.object({ id: ids, header: storedDecisionHeader.optional(), text: z.string().min(1).max(MAX_DECISION_QUESTION), options: z.array(storedDecisionOption).max(MAX_DECISION_OPTIONS), multiSelect: z.boolean(), missionId: ids.optional(), memberId: ids.optional() }).strict()).min(1).max(MAX_DECISION_QUESTIONS) }).strict().optional(),
-  decisionRequestRevision: z.number().int().min(0).optional(),
-  decisionDelivery: z.object({ by: objectiveActorSchema.optional(), requestId: ids, at: z.number(), answers: z.array(storedDecisionAnswer).min(1).max(MAX_DECISION_QUESTIONS), declined: z.literal(true).optional() }).strict().optional(),
-  decisions: z.array(z.object({ by: objectiveActorSchema.optional(), id: ids, requestId: ids.optional(), questionId: ids.optional(), consultId: ids.optional(), updatedAt: z.number().optional(), at: z.number(), missionId: ids.optional(), memberId: ids.optional(), declined: z.literal(true).optional(),
-    question: z.object({ header: storedDecisionHeader.optional(), text: z.string().min(1).max(MAX_DECISION_QUESTION), options: z.array(storedDecisionOption).max(MAX_DECISION_OPTIONS), multiSelect: z.boolean() }).strict(),
-    answer: storedDecisionAnswer.omit({ questionId: true }) }).strict()).optional(),
-});
+export interface FollowupBodyInput {
+  title: string;
+  summary: string;
+  userImpact: string;
+  fromMission: string;
+  brief: string;
+  evidence: (
+    | { kind: "file"; path: string; line?: number | undefined; note?: string | undefined }
+    | { kind: "command"; text: string; note?: string | undefined }
+    | { kind: "artifact"; path: string; note?: string | undefined }
+  )[];
+}
 
-const storedCommodoreActor = z.object({ kind: z.literal("commodore"), commodoreId: ids, why: z.string().max(MAX_COMMODORE_WHY).optional() }).strict();
-/** 저장된 자문 — 필드가 없으면 빈 기록이다. 모양이 어긋나면 다른 손상과 같이 파일을 비켜 둔다. */
-export const storedConsultationsSchema = z.array(z.object({
-  id: ids,
-  question: z.string().min(1).max(MAX_CONSULTATION_TEXT),
-  at: z.number(),
-  by: z.literal("commander"),
-  missionId: ids.optional(),
-  reply: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("advice"), text: z.string().min(1).max(MAX_CONSULTATION_TEXT), at: z.number(), by: storedCommodoreActor }).strict(),
-    z.object({ kind: z.literal("no-additional-advice"), at: z.number(), by: storedCommodoreActor }).strict(),
-  ]).optional(),
-  delivery: z.object({ state: z.enum(["pending", "sending", "submitted", "uncertain"]), at: z.number().optional() }).strict().optional(),
-}).strict());
+export interface FollowupReviseInput {
+  title?: string | undefined;
+  summary?: string | undefined;
+  userImpact?: string | undefined;
+  fromMission?: string | undefined;
+  brief?: string | undefined;
+  evidence?: (
+    | { kind: "file"; path: string; line?: number | undefined; note?: string | undefined }
+    | { kind: "command"; text: string; note?: string | undefined }
+    | { kind: "artifact"; path: string; note?: string | undefined }
+  )[] | undefined;
+}
 
-export type PatchObjectiveInput = z.output<typeof patchObjectiveSchema>;
-export type MemberPatchInput = z.output<typeof memberPatchSchema>;
-export type MissionAddInput = z.output<typeof missionAddSchema>;
-export type MissionPatchInput = z.output<typeof missionPatchSchema>;
-export type PlanInput = z.output<typeof planSchema>;
+export interface PatchObjectiveInput {
+  title?: string | undefined;
+  note?: string | undefined;
+  planRequest?: string | undefined;
+  dueDate?: string | null | undefined;
+  today?: boolean | undefined;
+  groupId?: string | null | undefined;
+  /** 지휘관 모델·강도 — 지휘관 Objective 에 쓴다. */
+  launch?: { model?: string | undefined; effort?: string | undefined } | undefined;
+}
+
+export interface MemberPatchInput {
+  role?: string | undefined;
+  brief?: string | null | undefined;
+  launch?: { mode: "model"; model: string; effort?: string | undefined } | null | undefined;
+}
+
+export interface MissionAddInput {
+  title?: string | undefined;
+  text: string;
+  prerequisites?: string[] | undefined;
+  why?: Record<string, string> | undefined;
+  member?: string | null | undefined;
+}
+
+export interface MissionPatchInput {
+  /** null 이면 이름을 지워 상세 앞부분으로 돌아간다. */
+  title?: string | null | undefined;
+  text?: string | undefined;
+  done?: boolean | undefined;
+  prerequisites?: string[] | undefined;
+  why?: Record<string, string> | undefined;
+  /** null 이면 지휘관 직접. */
+  member?: string | null | undefined;
+}
+
+export interface PlanInput {
+  missions?: {
+    title?: string | undefined;
+    text: string;
+    prerequisites?: { n?: number | undefined; missionId?: string | undefined; why?: string | undefined }[] | undefined;
+    member?: string | undefined;
+  }[] | undefined;
+  members?: {
+    role: string;
+    brief?: string | undefined;
+    launch?: { mode: "model"; model: string; effort?: string | undefined } | undefined;
+  }[] | undefined;
+  criteria?: CriterionProposalInput[] | undefined;
+}
 
 /** 브라우저와 구독자 양쪽으로 나가는 사건 프레임. */
 export const OBJECTIVE_CHANNEL = "objectives:objective";
