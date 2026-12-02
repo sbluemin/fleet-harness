@@ -2,7 +2,7 @@ import Foundation
 
 // 규격 4.1·4.2절 셸↔문서 통로(`fleetAppearance`, `window.__fleetMobileAppearance`).
 // 받는 쪽 문: 보여 주고 있는 웹뷰의 주 프레임, 정확한 앱 출처, 엄격한 JSON 객체, 키가 정확히 일치.
-// 어긋나면 조용히 버린다. (레거시 consoles/roster/switch/arrived는 임무 4 삭제 전까지 컴파일 유지.)
+// 어긋나면 조용히 버린다.
 
 public enum ColorMode: String, Equatable, Sendable { case system, dark, light }
 public enum FontScale: String, Equatable, Sendable { case small, `default`, large }
@@ -50,33 +50,6 @@ public struct ShellColors: Equatable, Sendable {
   }
 }
 
-/// 레거시 Console 표시값(임무 4 삭제 전까지 유지).
-public struct ConsolePresentation: Equatable {
-  public let label: String
-  public let monogram: String
-  public let tone: String
-  public let address: String
-  private static let tones = ["crimson", "amber", "moss", "teal", "cerulean", "indigo", "plum", "rose"]
-
-  public static func of(label rawLabel: String, origin: String, hostname: String, port: Int) -> ConsolePresentation? {
-    let scalars = Array(rawLabel.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(64))
-    guard let first = scalars.first else { return nil }
-    var label = String.UnicodeScalarView()
-    label.append(contentsOf: scalars)
-    var hash: UInt32 = 0x811c9dc5
-    for unit in origin.utf16 {
-      hash ^= UInt32(unit)
-      hash = hash &* 0x01000193
-    }
-    let host = hostname.contains(":") ? "[\(hostname)]" : hostname
-    return ConsolePresentation(
-      label: String(label),
-      monogram: String(Character(first)).uppercased(),
-      tone: tones[Int(hash % UInt32(tones.count))],
-      address: String("\(host):\(port)".prefix(128)))
-  }
-}
-
 /// 시스템 바 + 디스플레이 컷아웃, CSS px. 유한하고 0 이상이며 키보드는 넣지 않는다.
 public struct AppearanceInsets: Equatable, Sendable {
   public let top: Double
@@ -113,12 +86,6 @@ public enum AppearanceMessage: Equatable {
   case locale(String)
   /// 규격 4.1절 신설: shell.signalReady (문서당 1회)
   case ready
-
-  // 레거시(임무 4 삭제 전까지 컴파일 유지)
-  case consoles
-  case roster
-  case switchConsole(console: String, commodore: String, commander: String?, scrollTop: Double?)
-  case arrived
 }
 
 public enum AppearanceBridge {
@@ -215,37 +182,12 @@ public enum AppearanceBridge {
     case "ready":
       return keys == ["v", "type"] ? .ready : nil
 
-    // 레거시(임무 4에서 제거)
-    case "consoles":
-      return keys == ["v", "type"] ? .consoles : nil
-    case "roster":
-      return keys == ["v", "type"] ? .roster : nil
-    case "arrived":
-      return keys == ["v", "type"] ? .arrived : nil
-    case "switch":
-      guard keys.isSuperset(of: ["v", "type", "console", "commodore"]),
-            keys.isSubset(of: ["v", "type", "console", "commodore", "commander", "scrollTop"]),
-            let console = json["console"] as? String, TargetStore.isValidId(console),
-            let commodore = cleanText(json["commodore"], 128) else { return nil }
-      var commander: String?
-      if keys.contains("commander") {
-        guard let value = cleanText(json["commander"], 128) else { return nil }
-        commander = value
-      }
-      var scrollTop: Double?
-      if keys.contains("scrollTop") {
-        guard let value = jsonNumber(json["scrollTop"]), value >= 0, value <= 100_000 else { return nil }
-        scrollTop = value
-      }
-      return .switchConsole(console: console, commodore: commodore, commander: commander, scrollTop: scrollTop)
-
     default:
       return nil
     }
   }
 
-  /// 규격 4.2절 v1.1 `window.__fleetMobileAppearance` 스크립트.
-  /// `systemFontScale`을 포함하고, 레거시 `console.{...}`과 `consoles.{roster,seamless}`는 뺀다.
+  /// 규격 4.2절 v1.1 `window.__fleetMobileAppearance` 스크립트(`systemFontScale` 포함).
   public static func appScript(
     _ appearance: Appearance,
     systemDark: Bool,
@@ -275,28 +217,6 @@ public enum AppearanceBridge {
     return "(() => { if (window.top !== window || location.origin !== \(origin)) return; "
       + "const v = JSON.parse(\(literal)); "
       + "if (v.app) Object.freeze(v.app); if (v.chrome) Object.freeze(v.chrome); if (v.insets) Object.freeze(v.insets); Object.freeze(v); "
-      + "Object.defineProperty(window, \"__fleetMobileAppearance\", { value: v, configurable: true, enumerable: false, writable: false }); "
-      + "window.dispatchEvent(new CustomEvent(\"fleet-mobile-appearance\", { detail: v })); })();"
-  }
-
-  /// 레거시 스크립트(임무 4 삭제 전까지 기존 테스트 컴파일 유지).
-  public static func script(_ appearance: Appearance, systemDark: Bool, console: ConsolePresentation?, appVersion: String? = nil, insets: AppearanceInsets = .zero) -> String {
-    var value: [String: Any] = [
-      "v": 1,
-      "colorMode": appearance.colorMode.rawValue,
-      "systemScheme": systemDark ? "dark" : "light",
-      "fontScale": appearance.fontScale.rawValue,
-    ]
-    if let console {
-      value["console"] = ["label": console.label, "monogram": console.monogram, "tone": console.tone, "address": console.address]
-    }
-    if let appVersion, !appVersion.isEmpty { value["app"] = ["version": String(appVersion.prefix(64))] }
-    value["chrome"] = ["scrim": true, "edge": true]
-    value["consoles"] = ["roster": true, "seamless": true]
-    value["insets"] = ["top": insets.top, "right": insets.right, "bottom": insets.bottom, "left": insets.left]
-    let json = (try? JSONSerialization.data(withJSONObject: value)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-    let literal = (try? JSONEncoder().encode(json)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"{}\""
-    return "(() => { const v = JSON.parse(\(literal)); if (v.console) Object.freeze(v.console); if (v.chrome) Object.freeze(v.chrome); if (v.consoles) Object.freeze(v.consoles); Object.freeze(v); "
       + "Object.defineProperty(window, \"__fleetMobileAppearance\", { value: v, configurable: true, enumerable: false, writable: false }); "
       + "window.dispatchEvent(new CustomEvent(\"fleet-mobile-appearance\", { detail: v })); })();"
   }

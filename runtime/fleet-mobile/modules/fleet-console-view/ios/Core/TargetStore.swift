@@ -247,24 +247,6 @@ public final class TargetStore {
     return writeLocked(current)
   }
 
-  // MARK: - Legacy loopback helpers (임무 4 삭제 전까지 컴파일 유지)
-
-  public func identityFor(_ candidate: AccessTarget, live: PersistedTarget?, hasLiveGateway: Bool, fresh: () -> LoopbackIdentity) -> LoopbackIdentity {
-    let stored = find(candidate.origin)
-    let occupied = hasLiveGateway && live != nil && stored != nil && live!.loopback == stored!.loopback
-    return Self.selectIdentity(candidate, stored, occupied, fresh)
-  }
-
-  public func resumeIdentity(_ stored: PersistedTarget, live: PersistedTarget?, hasLiveGateway: Bool, fresh: () -> LoopbackIdentity) -> LoopbackIdentity {
-    if hasLiveGateway, let live, live.loopback == stored.loopback { return fresh() }
-    return stored.loopback
-  }
-
-  public static func selectIdentity(_ candidate: AccessTarget, _ active: PersistedTarget?, _ hasLiveActive: Bool, _ fresh: () -> LoopbackIdentity) -> LoopbackIdentity {
-    let sameTarget = active != nil && active!.origin == candidate.origin && active!.fingerprint == candidate.fingerprint
-    return (sameTarget && !hasLiveActive) ? active!.loopback : fresh()
-  }
-
   // MARK: - State & v3 -> v4 Migration
 
   private struct State {

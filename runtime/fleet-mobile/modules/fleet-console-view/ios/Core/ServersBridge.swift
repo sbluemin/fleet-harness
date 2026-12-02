@@ -26,7 +26,7 @@ public struct ServerPresentationItem: Equatable, Sendable {
   private static let tones = ["crimson", "amber", "moss", "teal", "cerulean", "indigo", "plum", "rose"]
 
   /// 규격 4.2절: 글자는 이름 첫 글자 대문자, 색은 원격 출처 문자열의 FNV-1a 해시로 8색 이름만 계산한다.
-  /// 기존 ConsolePresentation.of 및 shell/palette.ts의 toneFor/monogramFor와 바이트 단위 동일.
+  /// 이름의 첫 글자(대문자)와 원격 출처 문자열의 FNV-1a 해시 기반 8색 계산(규격 4.2절).
   public static func from(record: ConsoleRecord, state: ServerLinkState) -> ServerPresentationItem {
     let trimmed = record.target.label.trimmingCharacters(in: .whitespacesAndNewlines)
     let scalars = Array(trimmed.unicodeScalars.prefix(64))

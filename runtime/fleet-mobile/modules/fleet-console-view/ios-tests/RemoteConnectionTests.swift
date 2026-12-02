@@ -33,13 +33,13 @@ final class RemoteConnectionTests: XCTestCase {
   func testRequireExpectedAuthorityAcceptsTheTargetsOwnUrls() throws {
     let t = target("https://fleet.example:7443", "fleet.example", 7443)
     XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(t, t.joinUrl))
-    XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(t, t.readinessUrl))
+    XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(t, "\(t.origin)/api/v1/contract"))
     // 443 생략 오리진.
     let d = target("https://fleet.example", "fleet.example", 443)
     XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(d, d.joinUrl))
     // IPv6 브래킷 오리진.
     let v6 = target("https://[fd00::1]:4310", "fd00::1", 4310)
-    XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(v6, v6.readinessUrl))
+    XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(v6, "\(v6.origin)/api/v1/contract"))
   }
 
   func testRequireExpectedAuthorityRejectsForeignAuthority() {
@@ -174,17 +174,17 @@ final class PinnedSocketRefusalTests: XCTestCase {
     return (Int((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000), failure)
   }
 
-  func testSeamlessPreflightFailsAtOnceWhenTheConsoleRefuses() {
+  func testFailFastSocketRefusalFailsAtOnceWhenTheConsoleRefuses() {
     let connection = RemoteConnection(cookies: FleetCookieJar(store: InMemoryKeyValueStore()))
-    let (ms, failure) = elapsedMs { try connection.preflight(closedLoopbackTarget(), failFastOnRefusal: true) }
+    let (ms, failure) = elapsedMs { _ = try connection.openPinnedSocket(closedLoopbackTarget(), failFastOnRefusal: true) }
     XCTAssertEqual(failure?.code, "remote_link_unreachable")
     XCTAssertLessThan(ms, 2_000)
   }
 
-  func testDefaultPreflightStillWaitsForTheDeadlineWhenTheConsoleRefuses() {
-    // 페어링·재연결 경로(기본값)는 바뀌지 않는다: 거부돼도 RemoteConnection.timeoutMs까지 기다린다.
+  func testDefaultSocketStillWaitsForTheDeadlineWhenTheConsoleRefuses() {
+    // 기본값(failFastOnRefusal: false)은 거부돼도 RemoteConnection.timeoutMs까지 기다린다.
     let connection = RemoteConnection(cookies: FleetCookieJar(store: InMemoryKeyValueStore()))
-    let (ms, failure) = elapsedMs { try connection.preflight(closedLoopbackTarget()) }
+    let (ms, failure) = elapsedMs { _ = try connection.openPinnedSocket(closedLoopbackTarget()) }
     XCTAssertEqual(failure?.code, "remote_link_unreachable")
     XCTAssertGreaterThanOrEqual(ms, RemoteConnection.timeoutMs - 250)
   }

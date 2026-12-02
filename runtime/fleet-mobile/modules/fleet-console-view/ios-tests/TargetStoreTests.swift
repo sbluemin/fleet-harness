@@ -412,31 +412,6 @@ final class TargetStoreTests: XCTestCase {
     XCTAssertEqual(mixedLogs, ["gw store legacy_partial 2/3"])
   }
 
-  func testResumeIdentityReusesSavedIdentityUnlessTheLiveGatewayHoldsIt() {
-    let kv = InMemoryKeyValueStore()
-    let deck = TargetStore(store: kv)
-    let stored = target("https://one.example:1001", "one.example", 1001)
-    let other = target("https://two.example:1002", "two.example", 1002)
-    let fresh = LoopbackIdentity(host: "127.0.0.1", port: 49999)
-
-    XCTAssertEqual(deck.resumeIdentity(stored, live: nil, hasLiveGateway: false) { fresh }, stored.loopback)
-    XCTAssertEqual(deck.resumeIdentity(stored, live: other, hasLiveGateway: true) { fresh }, stored.loopback)
-    XCTAssertEqual(deck.resumeIdentity(stored, live: stored, hasLiveGateway: true) { fresh }, fresh)
-  }
-
-  func testLiveSameTargetGetsFreshIdentityButColdRestartReusesPersistedIdentity() {
-    let activeIdentity = LoopbackIdentity(host: "127.0.0.1", port: 43871)
-    let active = PersistedTarget(
-      origin: "https://fleet.example", hostname: "fleet.example", port: 443, label: "Fleet",
-      fingerprint: String(repeating: "A", count: 64), loopback: activeIdentity)
-    let candidate = AccessTarget(
-      origin: "https://fleet.example", hostname: "fleet.example", port: 443, label: "Fleet",
-      token: "token-token-token-1", fingerprint: String(repeating: "A", count: 64))
-    let freshIdentity = LoopbackIdentity(host: "127.0.0.1", port: 43872)
-    XCTAssertEqual(TargetStore.selectIdentity(candidate, active, false) { freshIdentity }, activeIdentity)
-    XCTAssertEqual(TargetStore.selectIdentity(candidate, active, true) { freshIdentity }, freshIdentity)
-  }
-
   func testStableLoopbackOriginsAreHostScopedAndHttps() {
     let restored = LoopbackIdentity(host: "127.0.0.1", port: 43871)
     let candidate = LoopbackIdentity(host: "127.0.0.1", port: 43872)

@@ -193,7 +193,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       } catch {
         self.pendingLinks.onStartFailed()
         FleetLog.failed("app-gateway-boot", String(describing: error))
-        self.emitPayload(["type": "error", "code": "gateway_bind_failed", "active": false])
+        self.emitPayload(["type": "error", "code": "gateway_bind_failed"])
       }
     }
   }
@@ -363,7 +363,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     revealTimer?.cancel()
     revealTimer = nil
     webView?.alpha = 1
-    var payload: [String: Any] = ["type": "connected", "active": true]
+    var payload: [String: Any] = ["type": "connected"]
     if recovered { payload["recovered"] = true }
     emitPayload(payload)
   }
@@ -505,12 +505,6 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
         }
         dispatchLinkResultEvent(buffered)
       }
-
-    case .consoles:
-      emitPayload(["type": "consoles"])
-
-    case .roster, .switchConsole, .arrived:
-      break
     }
   }
 
@@ -658,46 +652,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     main {
       if self.webViewRevealed {
         self.dispatchLifecycleEvent(type: "resume")
-        self.emitPayload(["type": "connected", "active": true])
+        self.emitPayload(["type": "connected"])
       }
-    }
-  }
-
-  public func dismissLinkError() {}
-
-  public func submitAccessLink(_ link: String) {
-    receiveOsDeepLink(link)
-  }
-
-  public func connectTo(_ origin: String) {}
-
-  public func removeTarget(_ origin: String) {
-    guard let gw = gateway else { return }
-    gw.controlQueue.async {
-      if let rec = self.targetStore.records().first(where: { $0.target.origin == origin }) {
-        gw.control?.handleDeleteServer(id: rec.id) { _, _ in }
-      }
-    }
-  }
-
-  public func renameTarget(_ origin: String, _ label: String, done: @escaping (Bool) -> Void) {
-    let ok = targetStore.rename(origin, to: label) != nil
-    if ok { main { self.republishServers() } }
-    done(ok)
-  }
-
-  public func listTargets() -> [[String: Any]] {
-    let preferred = targetStore.preferredId()
-    return targetStore.records().map { rec in
-      let t = rec.target
-      return [
-        "origin": t.origin,
-        "label": t.label,
-        "host": t.hostname,
-        "port": t.port,
-        "fingerprint": String(t.fingerprint.prefix(8)),
-        "active": rec.id == preferred,
-      ]
     }
   }
 

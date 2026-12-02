@@ -2845,3 +2845,39 @@ private final class TestMuxStream {
 
   func close() { conn.cancel() }
 }
+
+private final class GatewayClientStream: ByteInput, ByteOutput {
+  private let connection: NWConnection
+  private var readTimeoutMs: Int? = 30_000
+  init(_ connection: NWConnection) { self.connection = connection }
+
+  func read(_ maxLength: Int) throws -> [UInt8] {
+    if maxLength <= 0 { return [] }
+    let done = DispatchSemaphore(value: 0)
+    var result: [UInt8] = []
+    var failed = false
+    connection.receive(minimumIncompleteLength: 1, maximumLength: maxLength) { data, _, isComplete, error in
+      if error != nil { failed = true }
+      else if let data, !data.isEmpty { result = [UInt8](data) }
+      _ = isComplete
+      done.signal()
+    }
+    let timeout: DispatchTime = readTimeoutMs.map { .now() + .milliseconds($0) } ?? .distantFuture
+    if done.wait(timeout: timeout) == .timedOut { connection.cancel(); throw HttpCodecError("client_timeout") }
+    if failed { throw HttpCodecError("client_closed") }
+    return result
+  }
+
+  func setReadTimeout(milliseconds: Int?) { readTimeoutMs = milliseconds }
+
+  func write(_ bytes: [UInt8]) throws {
+    let done = DispatchSemaphore(value: 0)
+    var failed = false
+    connection.send(content: Data(bytes), completion: .contentProcessed { error in failed = (error != nil); done.signal() })
+    if done.wait(timeout: .now() + .milliseconds(30_000)) == .timedOut { connection.cancel(); throw HttpCodecError("client_timeout") }
+    if failed { throw HttpCodecError("client_closed") }
+  }
+
+  func flush() throws {}
+  func close() { connection.cancel() }
+}

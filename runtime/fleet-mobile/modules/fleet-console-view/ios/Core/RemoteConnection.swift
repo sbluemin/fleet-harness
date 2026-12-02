@@ -4,9 +4,8 @@ import Security
 
 // RemoteConnection.kt의 이식. 원격 콘솔로의 모든 연결은 시스템 CA를 쓰지 않는 leaf-only
 // 핀 TLS다: TLS 1.2/1.3만, IP 리터럴엔 SNI 생략, ALPN 미제공(HTTP/2 회피), 8초 타임아웃,
-// 리다이렉트 거부. join/verifyReachable은 Android의 HttpsURLConnection 대신 같은 핀 소켓
-// 위에서 HttpCodec으로 HTTP/1.1을 직접 말한다 — TLS 경로가 하나로 유지되고 리다이렉트
-// 미추적·헤더 통제가 코드로 보장된다.
+// 리다이렉트 거부. join은 같은 핀 소켓 위에서 HttpCodec으로 HTTP/1.1을 직접 말한다 —
+// TLS 경로가 하나로 유지되고 리다이렉트 미추적·헤더 통제가 코드로 보장된다.
 //
 // 실제 핸드셰이크·검증 블록·릴레이는 물리 iPad 페어링으로 검증했다. CI는 컴파일과
 // 순수 로직(authority 검사·실패 매핑)을 별도로 증명한다.
@@ -22,91 +21,7 @@ public final class RemoteConnection {
     self.cookieStore = cookieStore ?? GenerationalCookieStore(jar: cookies)
   }
 
-  // MARK: - Public surface (Kotlin과 동일)
-
-  /// failFastOnRefusal은 페이지가 시작한 심리스 전환만 켠다: 연결 거부·호스트 도달 불가를 8초 마감까지
-  /// 기다리지 않고 바로 remote_link_unreachable로 확정한다. 페어링·재연결은 기본값(false)으로 기존 마감을 쓴다.
-  public func preflight(_ target: PersistedTarget, failFastOnRefusal: Bool = false) throws {
-    let socket = try PinnedSocket.connect(target, failFastOnRefusal: failFastOnRefusal)
-    socket.close()
-  }
-
-  public func join(_ target: PersistedTarget, token: String?, deviceName: String) throws {
-    var body: [String: Any] = ["device": deviceName]
-    if let token { body["token"] = token }
-    let payload = try JSONSerialization.data(withJSONObject: body)
-    let response = try request(target, path: "/api/v1/join", method: "POST", body: payload)
-    switch response.code {
-    case 200...299:
-      return
-    case 401:
-      throw ConnectionFailure(token == nil ? "remote_host_not_paired" : "remote_link_rejected")
-    case 403:
-      throw ConnectionFailure("remote_link_host_mismatch")
-    case 409:
-      throw ConnectionFailure(response.errorCode() == "paired_device_limit" ? "remote_link_device_limit" : "remote_link_control_held")
-    // join 가드는 바디를 읽기 전에 거절한다 — 유효한 토큰도 Retry-After가 지나기 전엔 거부되는
-    // 대기 상태이지 identity 실패가 아니다.
-    case 429:
-      throw ConnectionFailure("remote_link_throttled", retryAfterSeconds: response.retryAfterSeconds())
-    case 503:
-      throw ConnectionFailure("remote_host_busy", retryAfterSeconds: response.retryAfterSeconds())
-    default:
-      throw ConnectionFailure("remote_link_unverified")
-    }
-  }
-
-  public func verifyReachable(_ target: PersistedTarget) throws {
-    let response = try request(target, path: "/api/v1/status", method: "GET", body: nil)
-    if response.code == 401 { throw ConnectionFailure("remote_host_session_expired") }
-    if !(200...299).contains(response.code) || !response.isConsoleStatus() {
-      throw ConnectionFailure("remote_host_unavailable")
-    }
-  }
-
-  // MARK: - Console roster (모바일 심리스, 계약 3절·r2)
-
-  public static let rosterPath = "/api/v1/console-roster"
-
-  /// 비활성 대상의 최소 명부를 읽는다. join/status의 request()와 다른 전용 경로다: 페어링 쿠키만 싣고,
-  /// 응답의 Set-Cookie는 jar에 반영하지 않으며(세션·페어링 상태 무변경), 3xx는 실패다. 핸드셰이크를 포함해
-  /// 8초 안에 끝나지 않으면 소켓을 닫고 unavailable이다. 던지지 않는다.
-  public func readRoster(_ target: PersistedTarget) -> RosterOutcome {
-    let started = DispatchTime.now()
-    do {
-      try Self.requireExpectedAuthority(target, "\(target.origin)\(Self.rosterPath)")
-      let socket = try openPinnedSocket(target)
-      defer { socket.close() }
-      let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000)
-      let remainingMs = Self.timeoutMs - elapsedMs
-      if remainingMs <= 0 { return .unavailable }
-      let deadline = DispatchWorkItem { socket.close() }
-      DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(remainingMs), execute: deadline)
-      defer { deadline.cancel() }
-      return try rosterExchange(target, socket)
-    } catch {
-      FleetLog.failed("console-roster", String(describing: error))
-      return .unavailable
-    }
-  }
-
-  /// 소켓 위의 요청·응답 한 번. 테스트가 가짜 소켓으로 같은 코드를 돌린다.
-  func rosterExchange(_ target: PersistedTarget, _ socket: ByteInput & ByteOutput) throws -> RosterOutcome {
-    var headers = Headers()
-    headers.append(name: "Host", value: target.authority)
-    headers.append(name: "Accept", value: "application/json")
-    if let cookie = try cookies.readPairing(target.origin, target.port) {
-      headers.append(name: "Cookie", value: cookie)
-    }
-    headers.append(name: "Connection", value: "close")
-    try HttpCodec.writeHead(socket, startLine: "GET \(Self.rosterPath) HTTP/1.1", headers: headers)
-    try socket.flush()
-    let response = try HttpCodec.readResponse(socket, requestMethod: "GET")
-    // 3xx는 따라가지 않고 실패다. Set-Cookie는 어느 상태에서도 읽지 않는다.
-    if (300...399).contains(response.code) { return .unavailable }
-    guard (200...299).contains(response.code) else { return RosterOutcome.classify(code: response.code, body: Data()) }
-    return RosterOutcome.classify(code: response.code, body: try Self.readBody(socket, response))
-  }
+  // MARK: - Single-gateway join & pinned TLS sockets
 
   /// 단일 게이트웨이의 첫 페어링(add) 및 다시 붙기(attach/reopen) 전용 join 결과(규격 4.3·5.1절).
   public enum GatewayJoinOutcome: Equatable, Sendable {
@@ -282,15 +197,6 @@ public final class RemoteConnection {
         !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       else { return nil }
       return reason
-    }
-
-    func isConsoleStatus() -> Bool {
-      guard
-        let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-        let name = object["name"] as? String, !name.isEmpty,
-        let version = object["version"] as? String, !version.isEmpty
-      else { return false }
-      return true
     }
   }
 
