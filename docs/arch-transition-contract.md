@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.24, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.25, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -699,10 +699,16 @@ The core keeps the server endpoints an old shell calls until the compatibility f
 
 - **Boot:** the lock file an old shell reads (`console.lock` with `owner.kind: "desktop"` and protocol version 1), `GET /api/v1/health` (fallback `GET /health`) with the lock token, and `GET /console/` returning a document that finishes loading.
 - **Entry cover:** the document sets `data-fleet-console-ready` on `<html>` and shows a `[data-fleet-brand-mark]` element once fonts have loaded; without them the old shell waits two seconds before lifting its cover. This is the legacy web implementation's use of `shell.signalReady`.
-- **Before the document loads:** `GET /api/v1/desktop/theme`, `/desktop/update`, `/desktop/shell-update/command`, `/desktop/window/command` and `/desktop/browser` answer at once — with 404 if the core no longer supports one, never with silence, which costs the old shell a second each.
+- **Before the document loads:** `GET /api/v1/desktop/theme`, `/desktop/update`, `/desktop/shell-update/command`, `/desktop/window/command` and `/desktop/browser` answer at once, never with silence, which costs the old shell a second each. All five stay supported (see Status and Fleet Browser below); none is answered with 404.
 - **Main screen and browser:** `PUT` and `GET /api/v1/desktop/shell` and the `desktop:shell` event on `/api/v1/objectives/events`.
 - **Shell update, the way out of the old shell:** `PUT` and `GET /api/v1/desktop/shell-update`, the `desktop:shell-update` event, `POST` and `GET /api/v1/desktop/shell-update/command` and its `/events` stream.
 - **Switching hosts:** `POST /api/v1/desktop/window/command` with `console-ready` and the `desktop:window-command` event.
+- **Stop and restart:** `POST /api/v1/lifecycle/stop` with the lock token, answered `202`; the `stopRequest` and `lifecycleWire` fields of the health answer; `POST /api/v1/updates/apply` answering `202 {"status":"delegated"}` to a managed Console, with `GET /api/v1/desktop/update` and its `desktop:update` events carrying the request to the shell.
+- **Fleet Browser:** the engine relay between shell and server (`GET /api/v1/desktop/browser` and its `desktop:browser` events, `POST /api/v1/desktop/browser/relay`, `POST /api/v1/desktop/browser/frame`, the `x-fleet-browser-view` header on the event stream); the surface state the old screen and shell exchange (`browser:state` with its `surface` field, `POST /api/v1/browser/objectives/:id/surface`, `POST /api/v1/browser/attach` and the `browser:attach` event, the `toggle-browser-viewer` and `select-browser-space` window commands); the chrome's REST calls; the remote viewer (`GET /api/v1/browser`, `browser:availability`, `POST /api/v1/browser/shortcuts`); and the Computer Use relay. Section 6.4 rule 6 keeps all of this out of the new screen and runtimes.
+- **Remote attach and roster:** `GET`, `POST`, `PATCH` and `DELETE /api/v1/remote-hosts` and `POST /api/v1/remote-hosts/:id/probes`; `GET /api/v1/local-consoles`; `POST /api/v1/desktop/handoff`; `POST /api/v1/join` with the answers of section 7.1 (an old shell reads only that it is 2xx); `GET /api/v1/console-roster`; `GET` and `POST /api/v1/desktop/unified-sidebar`; the eighteen `/api/v1/console-sidebar/<operation>` relays with their pairing-only admission exception; `POST /api/v1/commodore/create` and `PUT /api/v1/avatars` as the shell calls them.
+- **Status:** `GET /api/v1/status` with `name`, `version`, `updateAvailable`, `latestVersion` and `shellUpdateRequired`; `GET /api/v1/desktop/theme` with its events and `PUT /api/v1/desktop/theme/overlay`.
+
+The path-by-path list — who calls each, which fields the shell reads, and what the person loses without it — is section 7 of the core lane's `measure/old-shell-requirements.md`.
 
 A new shell that meets an old core (a remote server not yet updated) sees 404 on the contract endpoint and reports that one connection as `incompatible` ([section 5](#5-api-contract-version)).
 
@@ -790,3 +796,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.22 | 2026-12-02 | Section 7, relay rule 5: at most two event streams per connection from the screen; the runtime keeps 2N streams clear of the origin's connection limit (mobile lane's measurement). |
 | v0.23 | 2026-12-02 | Section 7.2 added (core lane): per-kind ticket fields, the terminal ticket's `generation`, refusal codes and socket close codes; relays do not interpret frames. Section 8: input-right frames inside the terminal socket; `4002`, `4000` and the global demotion are gone. Section 9: the OPEN inventory is closed with the desktop lane's survey of old-shell signals. |
 | v0.24 | 2026-12-02 | Section 6.1 (screen-web request 04 A, with the answers of core, desktop and mobile): `socket()` resolves an `OpenedSocket { socket, grant }` and rejects with `SocketOpenError { kind, code }`; early frames are buffered; binary frames are `ArrayBuffer`. |
+| v0.25 | 2026-12-02 | Section 9 inventory completed from the core lane's cross-check: Stop and restart, Fleet Browser, Remote attach and roster, and Status are added to the six groups; the five pre-load `desktop/*` snapshots stay supported instead of answering 404. |
