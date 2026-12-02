@@ -490,18 +490,12 @@ importers:
 
   runtime/fleet-screen:
     dependencies:
-      '@fleet-console/ai-gateway':
-        specifier: workspace:*
-        version: link:../fleet-core/features/ai-gateway/runtime
       '@fleet-console/font-picker':
         specifier: workspace:*
         version: link:foundation/font-picker
       '@fleet-console/i18n':
         specifier: workspace:*
         version: link:../fleet-protocol/foundation/i18n
-      '@fleet-console/infra':
-        specifier: workspace:*
-        version: link:../fleet-core/foundation/infra
       '@fleet-console/link':
         specifier: workspace:*
         version: link:../fleet-protocol/foundation/link
