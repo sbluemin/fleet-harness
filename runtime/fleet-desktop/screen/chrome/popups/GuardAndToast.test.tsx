@@ -63,6 +63,7 @@ function createMockActions() {
     pickPassword: make(),
     answerPasswordPrompt: make(),
     setPasswordRevealRect: make(),
+    openRemoteFrames: make(),
   } as unknown as ChromeBridgeClient;
 }
 

@@ -52,11 +52,13 @@ export {
   CHROME_FRAME_TAB_HEADER,
   createRemoteFrameHub,
   parseChromeFrameStreamUrl,
+  type IssueRemoteFrameTicketInput,
   type ParsedChromeFrameStreamPath,
   type RemoteFrameHub,
   type RemoteFrameHubDeps,
   type RemoteFrameHubStats,
   type RemoteFrameInput,
+  type RemoteFrameStreamAuthContext,
   type RemoteFrameStreamAuthorizer,
   type RemoteFrameStreamAuthResult,
 } from "./remote-frames.js";

@@ -28,6 +28,7 @@ describe("chrome bridge contract", () => {
     expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.reattach")).toBe(true);
     expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.requestHide")).toBe(true);
     expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.setPasswordRevealRect")).toBe(true);
+    expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.openRemoteFrames")).toBe(true);
   });
 
   it("enforces surface ref boundaries (connectionId <= 64, safe id characters)", () => {
@@ -101,6 +102,13 @@ describe("chrome bridge contract", () => {
         rect: { x: -1, y: 0, width: 100, height: 20 },
       }),
     ).toBeNull();
+
+    // Remote frame stream ticket request requires valid surface + safe tabId
+    expect(
+      validateChromeBridgeCall("chrome.openRemoteFrames", { surface, tabId: "tab-1" })?.args,
+    ).toEqual({ surface, tabId: "tab-1" });
+    expect(validateChromeBridgeCall("chrome.openRemoteFrames", { surface, tabId: "" })).toBeNull();
+    expect(validateChromeBridgeCall("chrome.openRemoteFrames", { surface, tabId: "../bad" })).toBeNull();
 
     // Password prompt decisions & picker
     expect(

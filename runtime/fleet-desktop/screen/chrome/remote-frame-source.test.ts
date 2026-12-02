@@ -15,11 +15,17 @@ function makeJpeg(tag: number): Uint8Array {
 }
 
 describe("createAppSchemeRemoteFrameSource (renderer consumer)", () => {
-  it("decodes FBF1 binary chunks, keeps latest frame per chunk, revokes superseded blob URLs, and clears on tab switch", async () => {
+  it("requests a fresh single-use ticket per open, decodes FBF1 binary chunks, revokes superseded blob URLs, and clears on tab switch", async () => {
     const requestedUrls: string[] = [];
     const createdUrls: string[] = [];
     const revokedUrls: string[] = [];
     let urlSeq = 0;
+    let ticketSeq = 0;
+
+    const openRemoteFrames = vi.fn(async ({ tabId }: { readonly surface: unknown; readonly tabId: string }) => ({
+      ticket: `ticket-${tabId}-${++ticketSeq}-abcdef0123456789`,
+      expiresInMs: 5_000,
+    }));
 
     let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
     const fakeFetch: typeof globalThis.fetch = vi.fn(async (input) => {
@@ -37,6 +43,7 @@ describe("createAppSchemeRemoteFrameSource (renderer consumer)", () => {
 
     const source = createAppSchemeRemoteFrameSource({
       surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
+      openRemoteFrames,
       fetch: fakeFetch,
       createObjectUrl: () => {
         const next = `blob:fleet-desktop://app/frame-${++urlSeq}`;
@@ -53,11 +60,19 @@ describe("createAppSchemeRemoteFrameSource (renderer consumer)", () => {
 
     source.setActiveTab("tab-1");
     await vi.waitFor(() => expect(streamController).not.toBeNull());
+    expect(openRemoteFrames).toHaveBeenCalledWith({
+      surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
+      tabId: "tab-1",
+    });
     expect(requestedUrls[0]).toBe(
-      buildChromeFrameStreamPath({ connectionId: "remote-1", surfaceId: "viewer-1" }, "tab-1"),
+      buildChromeFrameStreamPath(
+        { connectionId: "remote-1", surfaceId: "viewer-1" },
+        "tab-1",
+        "ticket-tab-1-1-abcdef0123456789",
+      ),
     );
 
-    // Send 2 frames packed inside a single network chunk -> only the latest frame (seq 2) creates a Blob URL!
+    // Send 2 frames packed inside a single network chunk -> only the latest frame (seq 2) creates a Blob URL.
     const f1 = encodeRemoteBrowserFrame(
       { seq: 1, at: 100, width: 1280, height: 800, cssWidth: 1280, cssHeight: 800 },
       makeJpeg(0x01),
@@ -95,12 +110,14 @@ describe("createAppSchemeRemoteFrameSource (renderer consumer)", () => {
     });
     expect(revokedUrls).toEqual(["blob:fleet-desktop://app/frame-1"]);
 
-    // Switching tabs clears stale packet, revokes frame-2, and requests tab-2 stream.
+    // Switching tabs clears stale packet, revokes frame-2, and acquires a fresh ticket for tab-2.
     source.setActiveTab("tab-2");
     expect(source.getCurrent()).toBeNull();
     expect(revokedUrls).toEqual(["blob:fleet-desktop://app/frame-1", "blob:fleet-desktop://app/frame-2"]);
     await vi.waitFor(() => expect(requestedUrls).toHaveLength(2));
-    expect(requestedUrls[1]).toBe("/chrome-frames/remote-1/viewer-1?tabId=tab-2");
+    expect(requestedUrls[1]).toBe(
+      "/chrome-frames/remote-1/viewer-1?tabId=tab-2&ticket=ticket-tab-2-2-abcdef0123456789",
+    );
 
     unsub();
     source.dispose();

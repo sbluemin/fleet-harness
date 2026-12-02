@@ -661,6 +661,10 @@ export function createFallbackChromeBridgeClient(
     pickPassword: noop("chrome.pickPassword"),
     answerPasswordPrompt: noop("chrome.answerPasswordPrompt"),
     setPasswordRevealRect: noop("chrome.setPasswordRevealRect"),
+    async openRemoteFrames(args) {
+      onCall?.("chrome.openRemoteFrames", args);
+      return null;
+    },
   };
 }
 

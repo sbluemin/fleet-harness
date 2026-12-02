@@ -9,6 +9,7 @@ import type {
   ChromeControl,
   ChromeCssRect,
   ChromeInfoNotice,
+  ChromeRemoteFrameTicket,
   ChromeSuggestSettings,
   ChromeSurfaceMode,
   ChromeSurfaceRef,
@@ -141,6 +142,8 @@ export interface ResolvedChromeSurface {
     origin?: string,
   ): Promise<void>;
   setPasswordReveal?(promptId: string, rect: ChromeCssRect | null): void;
+  /** Issue a single-use local stream ticket bound to (caller window, surface, tabId) for remote frame streaming. */
+  issueRemoteFrameTicket?(input: { readonly tabId: string; readonly windowId: string }): ChromeRemoteFrameTicket | null;
   fetchConsole?(path: string, init?: ChromeConsoleRequestInit): Promise<Response>;
   pickRemoteFiles?(options: { readonly multiple: boolean }): Promise<ChromeRemoteFilePickResult>;
   openExternal(url: string): void;

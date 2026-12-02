@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   DESKTOP_BROWSER_FRAME_MAX_BYTES,
   REMOTE_FRAME_STREAM_CONTENT_TYPE,
@@ -6,40 +7,50 @@ import {
 } from "@fleet-console/protocol/desktop";
 
 import { CONNECTION_ID_PATTERN } from "../../bridge/index.js";
-import type { ChromeSurfaceRef } from "../../bridge/chrome.js";
+import type { ChromeRemoteFrameTicket, ChromeSurfaceRef } from "../../bridge/chrome.js";
 import { DESKTOP_APP_ORIGIN, isDesktopAppOrigin } from "../app-scheme.js";
 import { surfaceRefKey } from "./surface-resolver.js";
 
 /**
  * Main-process remote browser frame hub serving `RemoteFrameStage` over the Desktop app scheme
- * (`fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>`).
+ * (`fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>&ticket=<ticket>`).
  *
- * Transport choice (app-scheme binary `ReadableStream` vs bridge IPC push):
- * - Reuses `application/x-fleet-browser-stream` (`FBF1`) binary framing without Base64 or V8
- *   structured-clone IPC overhead on `fleet-desktop:event`, preventing head-of-line blocking of
- *   `chrome.snapshot` and terminal `socketMessage` at 30fps `high` (~9 MB/s).
- * - Uses native `ReadableStream` `pull()` backpressure with a 1-frame latest-only slot (`O(1)`
- *   memory), dropping superseded frames automatically without per-frame IPC ACK round-trips.
- * - Keeps upstream HTTP/1.1 connections inside `browser-viewer-stream.ts` (separate shell session,
- *   legacy 404/405 long-poll fallback, `unwatch` POST, outside the 6-slot `/s/` relay pool).
- * - Mitigates the Windows `protocol.handle` `request.signal` non-abort behavior by replacing any
- *   existing stream controller for the same `(windowId, surface)` on new open and closing controllers
- *   immediately on `clearSurface`, `closeWindow`, or `dispose`.
+ * Caller authorization:
+ * - Electron's `protocol.handle` does not report which `webContents` sent the fetch, and the main
+ *   screen document and detached browser window share the same session and `fleet-desktop://app`
+ *   origin. To bind every frame stream to an authorized document:
+ *   1. The document calls bridge action `chrome.openRemoteFrames({ surface, tabId })`, which runs
+ *      through the bridge dispatcher's frame/origin/role checks and `authorizeChromeSurfaceCall`.
+ *   2. Main issues a single-use, unguessable, short-lived ticket bound to `(windowId, surface, tabId)`.
+ *   3. `handleRequest(request, authorize)` requires BOTH a valid matching ticket (consumed atomically
+ *      on first use) AND a mandatory `authorize` callback confirming `windowId` still owns `surface`.
  */
 
 export const CHROME_FRAME_STREAM_PREFIX = "/chrome-frames/";
 export const CHROME_FRAME_TAB_HEADER = "X-Fleet-Frame-Tab-Id";
 
+const DEFAULT_TICKET_TTL_MS = 5_000;
+const MAX_PENDING_TICKETS = 256;
 const SAFE_SEGMENT_RE = /^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$/u;
+const TICKET_RE = /^[A-Za-z0-9_-]{16,128}$/u;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
 
 export interface ParsedChromeFrameStreamPath {
   readonly surface: ChromeSurfaceRef;
   readonly tabId: string;
+  /** Validated ticket query parameter, or `null` if missing/malformed. */
+  readonly ticket: string | null;
 }
 
 export interface RemoteFrameInput extends RemoteBrowserStreamFrameMeta {
   readonly jpeg: Uint8Array;
+}
+
+export interface RemoteFrameStreamAuthContext {
+  readonly surface: ChromeSurfaceRef;
+  readonly tabId: string;
+  /** Verified windowId bound to the consumed one-time ticket. */
+  readonly windowId: string;
 }
 
 export type RemoteFrameStreamAuthResult =
@@ -47,39 +58,55 @@ export type RemoteFrameStreamAuthResult =
   | { readonly ok: false; readonly status: 403 | 404 };
 
 export type RemoteFrameStreamAuthorizer = (
-  target: ParsedChromeFrameStreamPath,
+  context: RemoteFrameStreamAuthContext,
 ) => RemoteFrameStreamAuthResult;
+
+export interface IssueRemoteFrameTicketInput {
+  readonly surface: ChromeSurfaceRef;
+  readonly tabId: string;
+  readonly windowId: string;
+}
 
 export interface RemoteFrameHubStats {
   readonly activeStreams: number;
   readonly cachedTabs: number;
+  readonly pendingTickets: number;
   readonly deliveredFrames: number;
   readonly droppedFrames: number;
 }
 
 export interface RemoteFrameHubDeps {
   readonly maxFrameBytes?: number;
+  readonly ticketTtlMs?: number;
+  readonly now?: () => number;
+  readonly generateTicket?: () => string;
 }
 
 export interface RemoteFrameHub {
+  /**
+   * Issue a single-use, unguessable, short-lived channel key bound to `(windowId, surface, tabId)`.
+   * Must only be called after bridge frame + surface authorization (`chrome.openRemoteFrames`).
+   */
+  issueTicket(input: IssueRemoteFrameTicketInput): ChromeRemoteFrameTicket;
   /**
    * Ingest one decoded JPEG frame from `browser-viewer-stream.ts` for `(surface, tabId)`.
    * Enforces JPEG magic, byte budget, and monotonic `seq`. Returns `true` if accepted.
    */
   pushFrame(surface: ChromeSurfaceRef, tabId: string, frame: RemoteFrameInput): boolean;
   /**
-   * Serve `GET fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>`
+   * Serve `GET fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>&ticket=<ticket>`
    * as an `application/x-fleet-browser-stream` `ReadableStream` response.
-   * Plugs directly into `src/app-scheme.ts`'s `protocol.handle`.
+   *
+   * `authorize` is REQUIRED — there is no unauthenticated fallback path.
    */
-  handleRequest(request: Request, authorize?: RemoteFrameStreamAuthorizer): Response;
-  /** Drop cached frame & close streams targeting one tab on a surface. */
+  handleRequest(request: Request, authorize: RemoteFrameStreamAuthorizer): Response;
+  /** Drop cached frame, revoke pending tickets, and close streams targeting one tab on a surface. */
   clearTab(surface: ChromeSurfaceRef, tabId: string): void;
-  /** Drop all cached frames & close all streams for a surface (e.g. detach, close, unwatch). */
+  /** Drop all cached frames, revoke pending tickets, and close all streams for a surface. */
   clearSurface(surface: ChromeSurfaceRef): void;
-  /** Close all active frame streams belonging to a closed/reloaded window. */
+  /** Revoke pending tickets and close all active frame streams belonging to a closed/reloaded window. */
   closeWindow(windowId: string): void;
-  /** Close every active stream and release all cached JPEG buffers. */
+  /** Close every active stream, revoke all tickets, and release all cached JPEG buffers. */
   dispose(): void;
   stats(): RemoteFrameHubStats;
 }
@@ -106,7 +133,7 @@ function decodeStrictSegment(raw: string): string | null {
 }
 
 /**
- * Parse and validate `fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>`
+ * Parse and validate `fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>&ticket=<ticket>`
  * before WHATWG URL normalization can collapse path traversal segments.
  */
 export function parseChromeFrameStreamUrl(rawUrl: string): ParsedChromeFrameStreamPath | null {
@@ -134,9 +161,13 @@ export function parseChromeFrameStreamUrl(rawUrl: string): ParsedChromeFrameStre
   const tabId = params.get("tabId");
   if (!tabId || !SAFE_SEGMENT_RE.test(tabId)) return null;
 
+  const rawTicket = params.get("ticket");
+  const ticket = rawTicket !== null && TICKET_RE.test(rawTicket) ? rawTicket : null;
+
   return {
     surface: { connectionId, surfaceId },
     tabId,
+    ticket,
   };
 }
 
@@ -155,6 +186,13 @@ function emptyErrorResponse(status: number, text: string): Response {
 
 function tabCacheKey(surfaceKey: string, tabId: string): string {
   return `${surfaceKey}\0${tabId}`;
+}
+
+interface PendingStreamTicket {
+  readonly surfaceKey: string;
+  readonly tabId: string;
+  readonly windowId: string;
+  readonly expiresAt: number;
 }
 
 interface ActiveFrameSubscriber {
@@ -178,6 +216,11 @@ interface CachedLatestFrame {
 
 export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrameHub {
   const maxFrameBytes = deps.maxFrameBytes ?? DESKTOP_BROWSER_FRAME_MAX_BYTES;
+  const ticketTtlMs = Math.max(100, deps.ticketTtlMs ?? DEFAULT_TICKET_TTL_MS);
+  const now = deps.now ?? (() => Date.now());
+  const generateTicket = deps.generateTicket ?? (() => randomBytes(24).toString("base64url"));
+
+  const tickets = new Map<string, PendingStreamTicket>();
   const cachedByTab = new Map<string, CachedLatestFrame>();
   const subscribers = new Set<ActiveFrameSubscriber>();
   /** At most one open stream per (windowId, surfaceKey) — replacing old streams prevents Windows leaks. */
@@ -186,6 +229,13 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
   let nextSubscriberId = 0;
   let deliveredFrames = 0;
   let droppedFrames = 0;
+
+  const sweepExpiredTickets = (): void => {
+    const current = now();
+    for (const [token, entry] of [...tickets]) {
+      if (current > entry.expiresAt) tickets.delete(token);
+    }
+  };
 
   const closeSubscriber = (sub: ActiveFrameSubscriber): void => {
     if (sub.closed) return;
@@ -232,6 +282,29 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
   };
 
   return {
+    issueTicket(input) {
+      if (!SAFE_SEGMENT_RE.test(input.tabId) || !input.windowId) {
+        throw new Error("remote_frame_ticket_invalid_input");
+      }
+      sweepExpiredTickets();
+      while (tickets.size >= MAX_PENDING_TICKETS) {
+        const oldest = tickets.keys().next().value;
+        if (oldest === undefined) break;
+        tickets.delete(oldest);
+      }
+      const ticket = generateTicket();
+      if (!TICKET_RE.test(ticket)) {
+        throw new Error("remote_frame_ticket_generator_invalid");
+      }
+      tickets.set(ticket, {
+        surfaceKey: surfaceRefKey(input.surface),
+        tabId: input.tabId,
+        windowId: input.windowId,
+        expiresAt: now() + ticketTtlMs,
+      });
+      return { ticket, expiresInMs: ticketTtlMs };
+    },
+
     pushFrame(surface, tabId, frame) {
       if (!SAFE_SEGMENT_RE.test(tabId)) return false;
       if (!Number.isFinite(frame.seq) || frame.seq <= 0) return false;
@@ -254,7 +327,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       const encoded = encodeRemoteBrowserFrame(
         {
           seq: frame.seq,
-          at: Number.isFinite(frame.at) ? frame.at : Date.now(),
+          at: Number.isFinite(frame.at) ? frame.at : now(),
           width: frame.width,
           height: frame.height,
           cssWidth: frame.cssWidth,
@@ -273,6 +346,9 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     },
 
     handleRequest(request, authorize) {
+      if (typeof authorize !== "function") {
+        return emptyErrorResponse(403, "Forbidden");
+      }
       if (request.method.toUpperCase() !== "GET") {
         return emptyErrorResponse(405, "Method Not Allowed");
       }
@@ -280,18 +356,36 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       if (!parsed) {
         return emptyErrorResponse(400, "Bad Request");
       }
-
-      let windowId = "default";
-      if (authorize) {
-        const verdict = authorize(parsed);
-        if (!verdict.ok) {
-          return emptyErrorResponse(verdict.status, verdict.status === 403 ? "Forbidden" : "Not Found");
-        }
-        windowId = verdict.windowId;
+      if (parsed.ticket === null) {
+        return emptyErrorResponse(403, "Forbidden");
       }
 
+      sweepExpiredTickets();
+      const entry = tickets.get(parsed.ticket);
+      if (!entry) {
+        return emptyErrorResponse(403, "Forbidden");
+      }
+      // Single-use: consume immediately before checking bindings or opening the stream.
+      tickets.delete(parsed.ticket);
+
       const sKey = surfaceRefKey(parsed.surface);
-      const streamSlotKey = `${windowId}\0${sKey}`;
+      if (now() > entry.expiresAt || entry.surfaceKey !== sKey || entry.tabId !== parsed.tabId) {
+        return emptyErrorResponse(403, "Forbidden");
+      }
+
+      const verdict = authorize({
+        surface: parsed.surface,
+        tabId: parsed.tabId,
+        windowId: entry.windowId,
+      });
+      if (!verdict.ok) {
+        return emptyErrorResponse(verdict.status, verdict.status === 403 ? "Forbidden" : "Not Found");
+      }
+      if (verdict.windowId !== entry.windowId) {
+        return emptyErrorResponse(403, "Forbidden");
+      }
+
+      const streamSlotKey = `${entry.windowId}\0${sKey}`;
       const existing = activeBySlot.get(streamSlotKey);
       if (existing) {
         closeSubscriber(existing);
@@ -300,7 +394,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       const cached = cachedByTab.get(tabCacheKey(sKey, parsed.tabId));
       const sub: ActiveFrameSubscriber = {
         id: ++nextSubscriberId,
-        windowId,
+        windowId: entry.windowId,
         surfaceKey: sKey,
         tabId: parsed.tabId,
         streamSlotKey,
@@ -342,6 +436,9 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     clearTab(surface, tabId) {
       const sKey = surfaceRefKey(surface);
       cachedByTab.delete(tabCacheKey(sKey, tabId));
+      for (const [token, entry] of [...tickets]) {
+        if (entry.surfaceKey === sKey && entry.tabId === tabId) tickets.delete(token);
+      }
       for (const sub of [...subscribers]) {
         if (sub.surfaceKey === sKey && sub.tabId === tabId) {
           closeSubscriber(sub);
@@ -354,6 +451,9 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       for (const [key, entry] of [...cachedByTab]) {
         if (entry.surfaceKey === sKey) cachedByTab.delete(key);
       }
+      for (const [token, entry] of [...tickets]) {
+        if (entry.surfaceKey === sKey) tickets.delete(token);
+      }
       for (const sub of [...subscribers]) {
         if (sub.surfaceKey === sKey) {
           closeSubscriber(sub);
@@ -362,6 +462,9 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     },
 
     closeWindow(windowId) {
+      for (const [token, entry] of [...tickets]) {
+        if (entry.windowId === windowId) tickets.delete(token);
+      }
       for (const sub of [...subscribers]) {
         if (sub.windowId === windowId) {
           closeSubscriber(sub);
@@ -370,6 +473,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     },
 
     dispose() {
+      tickets.clear();
       for (const sub of [...subscribers]) {
         closeSubscriber(sub);
       }
@@ -377,9 +481,11 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     },
 
     stats() {
+      sweepExpiredTickets();
       return {
         activeStreams: subscribers.size,
         cachedTabs: cachedByTab.size,
+        pendingTickets: tickets.size,
         deliveredFrames,
         droppedFrames,
       };
