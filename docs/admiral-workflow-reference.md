@@ -4,20 +4,27 @@ This document is the operational doctrine for agents working inside this reposit
 
 ## 1. Ownership
 
-Package ownership and dependency boundaries live in the root `AGENTS.md` and in the child `AGENTS.md` along each path (`runtime/fleet-console/`, its `features/` and `foundation/` packages, `runtime/fleet-desktop/`). This reference does not restate them; read the owner file for the path you change.
+Package ownership and dependency boundaries live in the root `AGENTS.md` and in the child `AGENTS.md` along each path (`runtime/fleet-core/`, `runtime/fleet-screen/`, `runtime/fleet-protocol/`, `runtime/fleet-console/`, `runtime/fleet-desktop/`). This reference does not restate them; read the owner file for the path you change.
 
-One launcher boundary is easy to miss: the `fleet` launcher under `runtime/fleet-console/cli` keeps argv dispatch, process lifecycle, and host adapters, and must not own PTY, TUI, terminal I/O interception, host-agnostic infrastructure internals, or generic MCP transport internals.
+One launcher boundary is easy to miss: the `fleet` launcher under `runtime/fleet-core/cli` keeps argv dispatch, process lifecycle, and host adapters, and must not own PTY, TUI, terminal I/O interception, host-agnostic infrastructure internals, or generic MCP transport internals.
 
 ## 2. Allowed Dependency Direction
 
 ```text
-@dotobokuri/fleet-console
-  (package-local: cli/ launcher + core/ composition + features/)
+@dotobokuri/fleet-console (packaging only: packs @fleet-console/core + @fleet-console/web)
+
+@fleet-console/core
+  (package-local: cli/ launcher + core/host/ composition + features/*/host/)
   -> @fleet-console/ai-gateway, @fleet-console/updates
   -> @fleet-console/agent-runtime, @fleet-console/infra, @fleet-console/process,
-     @fleet-console/markdown, @fleet-console/font-picker,
-     @fleet-console/i18n, @fleet-console/ui
-  -> @fleet-console/protocol
+     @fleet-console/approval
+  -> @fleet-console/protocol, @fleet-console/lifecycle, @fleet-console/openui
+
+@fleet-console/screen
+  (package-local: core/client/ + features/*/client/ + slots/)
+  -> @fleet-console/ui, @fleet-console/markdown, @fleet-console/font-picker
+  -> @fleet-console/protocol (non-Node-only), @fleet-console/i18n, @fleet-console/link,
+     @fleet-console/openui
 
 @fleet-console/ai-gateway
   -> @fleet-console/agent-runtime
@@ -37,8 +44,8 @@ Forbidden patterns:
 ## 3. Operational Guidance For Agents
 
 1. Ask whether the behavior belongs to host assembly, generic infrastructure, or generic MCP transport.
-2. Keep shared Fleet execution policy under `runtime/fleet-console/foundation/agent-runtime/src/fleet/`, and Gateway model exposure and the routing decision under `runtime/fleet-console/features/ai-gateway/runtime/src/fleet/`. Fleet hooks and agent registration use the SDK's in-process ports; no Fleet hook asset or routing Mod is shipped.
-3. Keep the Admiral runtime boot explicit in `createFleetGatewayAgentRuntimeLifecycle` (`runtime/fleet-console/foundation/agent-runtime/src/fleet/agent-runtime/gateway-runtime.ts`). Console starts it from `runtime/fleet-console/features/execution/host/agent/routes.ts`.
+2. Keep shared Fleet execution policy under `runtime/fleet-core/foundation/agent-runtime/src/fleet/`, and Gateway model exposure and the routing decision under `runtime/fleet-core/features/ai-gateway/runtime/src/fleet/`. Fleet hooks and agent registration use the SDK's in-process ports; no Fleet hook asset or routing Mod is shipped.
+3. Keep the Admiral runtime boot explicit in `createFleetGatewayAgentRuntimeLifecycle` (`runtime/fleet-core/foundation/agent-runtime/src/fleet/agent-runtime/gateway-runtime.ts`). Console starts it from `runtime/fleet-core/features/execution/host/agent/routes.ts`.
 4. Keep the routing decision in Console, not in a prompt or a hook: SDK callbacks record dispatch intent and enforce the subagent guard, while AI Gateway resolves the execution's virtual model once and retains that assignment. Workflow stage-by-stage model assignment is retired. Never gate a hook on `Skill(<name>)` — Claude Code evaluates `if` as a permission rule whose content match needs the tool's `preparePermissionMatcher`, which the Skill tool lacks, so such a hook is silently skipped forever.
 5. Keep graph mechanics in the live Workflow tool contract rather than restating them in Fleet documentation; after meaningful returns, prune branches that can no longer change the host decision.
 6. Keep implementation on the host by default; delegate only fully specified, mechanical, disjoint, independently checkable batches in isolated worktrees.

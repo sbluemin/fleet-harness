@@ -9,7 +9,7 @@ Audit whether the product reads as one design system. Raw code values are candid
 
 ## Inputs and scope
 
-Default `<scope>` is core client styles plus all `runtime/fleet-console/features/*` CSS; honor a user-narrowed scope. Default `<depth>` is `full`; `quick` reports static candidates only and never repaints. Consult a prior sweep when available to avoid relitigating approved exceptions.
+Default `<scope>` is core client styles plus all `runtime/fleet-screen/features/*` CSS; honor a user-narrowed scope. Default `<depth>` is `full`; `quick` reports static candidates only and never repaints. Consult a prior sweep when available to avoid relitigating approved exceptions.
 
 ## Execution
 

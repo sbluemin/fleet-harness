@@ -23,9 +23,9 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const ROSTER_SOURCE = 'runtime/fleet-console/features/ai-gateway/host/model-roster.ts';
-const TSX_REGISTER = 'runtime/fleet-console/node_modules/tsx/dist/esm/index.mjs';
-const GATEWAY_SRC = 'runtime/fleet-console/features/ai-gateway/runtime/src';
+const ROSTER_SOURCE = 'runtime/fleet-core/features/ai-gateway/host/model-roster.ts';
+const TSX_REGISTER = 'runtime/fleet-core/node_modules/tsx/dist/esm/index.mjs';
+const GATEWAY_SRC = 'runtime/fleet-core/features/ai-gateway/runtime/src';
 const SYNTHETIC_IDS = ['gateway:codex', 'gateway:xai'];
 
 function fail(message) {

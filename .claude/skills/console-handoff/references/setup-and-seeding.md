@@ -3,7 +3,7 @@
 ### 1. Build the branch you are handing over
 
 ```bash
-cd <worktree> && pnpm --filter @dotobokuri/fleet-console build
+cd <worktree> && pnpm --filter @dotobokuri/fleet-console... build
 ```
 
 Rebuild any workspace package the change touched first (`pnpm --filter @fleet-console/agent-runtime build`), because the Console bundle resolves those from `dist/`.
