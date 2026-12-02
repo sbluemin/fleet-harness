@@ -4,6 +4,7 @@ import { createTranslator } from "@fleet-console/i18n/translate";
 export const browserEn = {
   "terminal.browser.title": "Fleet Browser",
   "terminal.browser.open": "Open Fleet Browser",
+  "terminal.browser.resizeColumn": "Resize Fleet Browser column",
   "terminal.browser.focus": "Focus the Fleet Browser window",
   "terminal.browser.exit": "Close Fleet Browser",
   "terminal.browser.agentUsing": "The agent is using the Fleet Browser — click to open it",
@@ -69,6 +70,7 @@ export const browserEn = {
 export const browserKo: Record<keyof typeof browserEn, string> = {
   "terminal.browser.title": "플릿 브라우저",
   "terminal.browser.open": "플릿 브라우저 열기",
+  "terminal.browser.resizeColumn": "플릿 브라우저 칸 너비 조절",
   "terminal.browser.focus": "플릿 브라우저 창으로 이동",
   "terminal.browser.exit": "플릿 브라우저 닫기",
   "terminal.browser.agentUsing": "에이전트가 플릿 브라우저를 쓰는 중이에요. 누르면 열려요",
