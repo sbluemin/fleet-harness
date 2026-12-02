@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { intersects, type Rect } from "./graph-layout.js";
 
 const rect = (r: DOMRect): Rect => ({ x: r.left, y: r.top, w: r.width, h: r.height });
@@ -143,5 +143,5 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
   return createPortal(<><div ref={ref} id={id} role="dialog" aria-label={label} data-graph-popup data-side={position?.side} className={`objectives-graph-popup${pinned ? " is-pinned" : ""}${closing ? " is-closing" : ""}`} style={{ left: position?.x ?? 0, top: position?.y ?? 0, width: position?.width ?? 280, maxHeight: position?.height ?? 490, visibility: !position || hidden ? "hidden" : undefined }} onPointerEnter={onKeep} onPointerMove={onMove} onPointerLeave={onLeave} onPointerDown={onPin} onFocus={onKeep} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onEscape(); } }}>
     <span className={`objectives-popup-tail is-${position?.side ?? "below"}`} style={position?.side === "left" || position?.side === "right" ? { top: position.tail } : { left: position?.tail ?? 20 }} />
     <div className="objectives-popup-body" style={{ maxHeight: position ? position.height - 22 : 468 }}>{children}</div>
-  </div>{position && !hidden && !closing ? <svg className="objectives-popup-links" aria-hidden="true"><defs><clipPath id={clipId}><rect x={position.x} y={position.y} width={position.width} height={position.height} rx={8} /></clipPath></defs><g clipPath={`url(#${clipId})`}>{links.map((link, i) => <path key={i} d={link.d} className={link.down ? "is-down" : undefined} />)}</g></svg> : null}</>, boundary.closest(".objectives-zoom") ?? document.body);
+  </div>{position && !hidden && !closing ? <svg className="objectives-popup-links" aria-hidden="true"><defs><clipPath id={clipId}><rect x={position.x} y={position.y} width={position.width} height={position.height} rx={8} /></clipPath></defs><g clipPath={`url(#${clipId})`}>{links.map((link, i) => <path key={i} d={link.d} className={link.down ? "is-down" : undefined} />)}</g></svg> : null}</>, boundary.closest(".objectives-zoom") ?? getConsoleAreaPopupRoot() ?? document.body);
 }

@@ -1,6 +1,6 @@
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
@@ -558,7 +558,9 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
       {followupSheet && followupCount > 0 ? <FollowupSheet objective={objective} finish={actions.finish} t={t} api={api} language={language} onClose={() => setFollowupSheet(false)} /> : null}
       {extendSheet ? <ExtendSheet t={t} objectiveId={objective.id} api={api} language={language} say={say} onClose={() => setExtendSheet(false)} /> : null}
       {sheet ? <MessageSheet t={t} objectiveId={objective.id} recipients={actions.recipients} api={api} language={language} say={say} onClose={() => setSheet(false)} /> : null}
-      {toast ? createPortal(<div key={toast.at} className="objectives-m-toast" role="status">{toast.text}</div>, document.body) : null}
+      <PopupPortal open={toast !== null} mode="passive">
+        {toast ? <div key={toast.at} className="objectives-m-toast" role="status">{toast.text}</div> : null}
+      </PopupPortal>
     </>
   );
   const attention = (
@@ -1163,20 +1165,21 @@ function useBottomSheet(onClose: () => void): SheetControl {
 function BottomSheet({ sheet, t, title, busy, focusOnOpen, children, foot }: { readonly sheet: SheetControl; readonly t: T; readonly title: string; readonly busy?: boolean; readonly focusOnOpen?: boolean; readonly children: ReactNode; readonly foot: ReactNode }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (focusOnOpen) dialogRef.current?.focus({ preventScroll: true }); }, [focusOnOpen]);
-  return createPortal(
-    <div className={`objectives-m-sheet-layer${sheet.closing ? " is-closing" : ""}`}>
-      <div className="objectives-m-scrim" onClick={sheet.close} />
-      <div ref={dialogRef} tabIndex={focusOnOpen ? -1 : undefined} className={`objectives-m-sheet${sheet.drag > 0 ? " is-dragging" : ""}`} role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} style={sheet.drag > 0 ? { transform: `translateY(${sheet.drag}px)` } : undefined}>
-        <div className="objectives-m-sheet-handle" {...sheet.handle}><i /></div>
-        <div className="objectives-m-sheet-head">
-          <h2>{title}</h2>
-          <button type="button" data-press="r1" className="objectives-m-sheet-x" aria-label={t("objectives.detail.close")} onClick={sheet.close}><CloseIcon /></button>
+  return (
+    <PopupPortal open mode="modal" blocking>
+      <div className={`objectives-m-sheet-layer${sheet.closing ? " is-closing" : ""}`}>
+        <div className="objectives-m-scrim" onClick={sheet.close} />
+        <div ref={dialogRef} tabIndex={focusOnOpen ? -1 : undefined} className={`objectives-m-sheet${sheet.drag > 0 ? " is-dragging" : ""}`} role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} style={sheet.drag > 0 ? { transform: `translateY(${sheet.drag}px)` } : undefined}>
+          <div className="objectives-m-sheet-handle" {...sheet.handle}><i /></div>
+          <div className="objectives-m-sheet-head">
+            <h2>{title}</h2>
+            <button type="button" data-press="r1" className="objectives-m-sheet-x" aria-label={t("objectives.detail.close")} onClick={sheet.close}><CloseIcon /></button>
+          </div>
+          <div className="objectives-m-sheet-body">{children}</div>
+          <div className="objectives-m-sheet-ft">{foot}</div>
         </div>
-        <div className="objectives-m-sheet-body">{children}</div>
-        <div className="objectives-m-sheet-ft">{foot}</div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

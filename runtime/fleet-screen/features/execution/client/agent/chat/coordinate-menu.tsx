@@ -1,8 +1,14 @@
 import { isRosterFallbackGroup, RosterFallbackNotice } from "../../../../ai-gateway/client/roster-fallback.js";
 import * as React from "react";
-import { createPortal } from "react-dom";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import {
+  PopupPortal,
+  getOwnerDocument,
+  isDomNode,
+  usePopupDismiss,
+  usePopupLayerId,
+} from "@fleet-console/ui/popup-layer";
 import { fetchObjectiveCatalog, OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../objective-records.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../../../ai-gateway/client/components/launch-provider-glyphs.js";
 
@@ -167,22 +173,27 @@ export function SessionCoordinateMenu({
     menuItems(menuRef.current)[0]?.focus();
   }, [open, stage, groups]);
 
+  const layerId = usePopupLayerId();
+  usePopupDismiss({
+    open: open && !mobile,
+    layerId,
+    surfaceRef: menuRef,
+    anchorRefs: [triggerRef],
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      setOpen(false);
+      if (reason === "escape") triggerRef.current?.focus();
+    },
+  });
+
   React.useEffect(() => {
     if (!open || mobile) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const node = event.target as Node;
-      if (!menuRef.current?.contains(node) && !triggerRef.current?.contains(node)) setOpen(false);
-    };
+    const ownerDoc = getOwnerDocument(menuRef.current) ?? document;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-        return;
-      }
       const menu = menuRef.current;
-      if (!menu || !(event.target instanceof Node) || !menu.contains(event.target)) return;
+      if (!menu || !isDomNode(event.target) || !menu.contains(event.target)) return;
       const items = menuItems(menu);
       const index = items.indexOf(event.target as HTMLButtonElement);
       if (index < 0) return;
@@ -200,11 +211,9 @@ export function SessionCoordinateMenu({
         triggerRef.current?.focus();
       }
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
+    ownerDoc.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
+      ownerDoc.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open, mobile]);
 
@@ -291,7 +300,7 @@ export function SessionCoordinateMenu({
           onClose={() => setOpen(false)}
         />
       ) : null}
-      {open && !mobile ? createPortal(
+      <PopupPortal open={open && !mobile} layerId={layerId} mode="modal">
         <div
           data-covers-native-view=""
           ref={menuRef}
@@ -413,9 +422,8 @@ export function SessionCoordinateMenu({
               {failed ? t("terminal.chat.coordMenuFailed") : t("terminal.chat.coordMenuNextTurn")}
             </p>
           ) : null}
-        </div>,
-        document.body,
-      ) : null}
+        </div>
+      </PopupPortal>
     </div>
   );
 }
