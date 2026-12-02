@@ -6,6 +6,9 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
+import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalServerStores, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { serverStatusMessageKey } from "../../../core/client/src/runtime/server-navigation.js";
+import { resolveServerMark, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { AddHostDialog } from "./add-host-dialog.js";
 import { REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, buildRemoteEndpointPresentation, generateRemoteAutoPort, isCommittableRemotePortDraft, isValidRemoteAdvertisedHost, isValidRemoteListenAddress, isWarnableLocalPort, remoteAccessStateEquals, remoteEndpointImpact, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessPort, type RemoteAccessState, type RemoteAccessStatus, type RemoteEndpointRequirement, type RemoteForwardRule } from "./contracts.js";
@@ -51,6 +54,9 @@ function useRemoteAccessStatus(remote: RemoteAccessState): { readonly status: Re
 
 function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccessState; readonly saving: boolean }) {
   const t = useT();
+  const runtime = useOptionalScreenRuntime();
+  const serverStores = useOptionalServerStores();
+  const useSlotServers = runtime !== null && (runtime.slots.connections.manage !== null || serverStores.length > 1);
   const hosts = useRemoteHosts();
   const { status, refresh } = useRemoteAccessStatus(remote);
   const [subTab, setSubTab] = useState<RemoteSubTab>("share");
@@ -66,10 +72,11 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
   const showQrRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    if (useSlotServers) return undefined;
     const controller = new AbortController();
     void refreshRemoteHosts(controller.signal).catch(() => undefined);
     return () => controller.abort();
-  }, []);
+  }, [useSlotServers]);
 
   useEffect(() => {
     if (!rotateArmed) return;
@@ -160,7 +167,9 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
             onClick={() => setSubTab("connect")}
           >
             <span>{t("settings.remote.tab.connect")}</span>
-            {hosts.length > 0 ? <span className="remote-subtab-count">{hosts.length}</span> : null}
+            {(useSlotServers ? serverStores.length : hosts.length) > 0 ? (
+              <span className="remote-subtab-count">{useSlotServers ? serverStores.length : hosts.length}</span>
+            ) : null}
           </button>
         </div>
 
@@ -263,11 +272,17 @@ function RemoteDetailScreen() {
  */
 function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
   const t = useT();
+  const runtime = useOptionalScreenRuntime();
+  const serverStores = useOptionalServerStores();
+  const activeStore = useOptionalActiveServerStore();
+  const manage = runtime?.slots.connections.manage ?? null;
+  const useSlotServers = runtime !== null && (manage !== null || serverStores.length > 1);
   const [addOpen, setAddOpen] = useState(false);
   const [reach, setReach] = useState<Readonly<Record<string, RemoteHostReach | "checking">>>({});
   const addRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    if (useSlotServers) return undefined;
     const controller = new AbortController();
     for (const host of hosts) {
       void probeRemoteHost(host.id, controller.signal)
@@ -280,7 +295,9 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
         });
     }
     return () => controller.abort();
-  }, [hosts]);
+  }, [hosts, useSlotServers]);
+
+  const showAddButton = !useSlotServers || manage !== null;
 
   return (
     <div className="remote-group" data-remote-card="hosts">
@@ -291,13 +308,25 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
             {t("settings.remote.hosts.help")}
           </SettingsHelp>
         </p>
-        <button ref={addRef} type="button" className="remote-create is-primary" onClick={() => setAddOpen(true)}>
-          {t("chrome.hosts.add")}
-        </button>
+        {showAddButton ? (
+          <button ref={addRef} type="button" className="remote-create is-primary" onClick={() => setAddOpen(true)}>
+            {t("chrome.hosts.add")}
+          </button>
+        ) : null}
       </div>
 
       <div className="remote-card">
-        {hosts.length === 0 ? (
+        {useSlotServers ? (
+          serverStores.length === 0 ? (
+            <p className="remote-hosts-empty">{t("settings.remote.hosts.empty")}</p>
+          ) : (
+            <ul className="remote-hosts">
+              {serverStores.map((store) => (
+                <ManagedServerHostRow key={store.id} store={store} isActive={activeStore?.id === store.id} />
+              ))}
+            </ul>
+          )
+        ) : hosts.length === 0 ? (
           <p className="remote-hosts-empty">{t("settings.remote.hosts.empty")}</p>
         ) : (
           <ul className="remote-hosts">
@@ -311,6 +340,92 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
       <p className="remote-card-help">{t("settings.remote.hosts.pinned")}</p>
       {addOpen ? <AddHostDialog openerRef={addRef} onClose={() => setAddOpen(false)} /> : null}
     </div>
+  );
+}
+
+/**
+ * `ServerStoreRegistry`와 `slots.connections.manage` 기반 정식 서버 관리 행(M2).
+ * 계약 v0.11에 따라 호스트명·포트·origin·인증서 지문은 일절 노출하지 않는다.
+ */
+function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore; readonly isActive: boolean }) {
+  const t = useT();
+  const runtime = useOptionalScreenRuntime();
+  const manage = runtime?.slots.connections.manage ?? null;
+  const label = useSlotValue(store.connection.label);
+  const detail = useSlotValue(store.connection.detail);
+  const status = useSlotValue(store.connection.status);
+  const access = useSlotValue(store.connection.access);
+  useSlotValue(store.connection.mark);
+  const mark = resolveServerMark(store.connection);
+  const [draft, setDraft] = useState(label);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setDraft(label);
+  }, [label]);
+
+  const statusText = t(serverStatusMessageKey(status));
+  const detailParts = [
+    ...(detail ? [detail] : []),
+    statusText,
+    ...(access === "monitoring" ? [t("screen.servers.readOnly")] : []),
+  ];
+  const canRename = manage !== null;
+  const canForget = manage !== null && store.connection.kind !== "home";
+  const needsReopen = status === "closed" || status === "incompatible";
+
+  return (
+    <li className="remote-host is-slot-server" data-server-id={store.id} data-status={status}>
+      <span className="screen-server-mark remote-host-mark" data-tone={mark.tone} aria-hidden="true">
+        {mark.letters}
+      </span>
+      <span className="remote-host-text">
+        {canRename ? (
+          <input
+            className="remote-host-name"
+            value={draft}
+            aria-label={t("settings.remote.hosts.rename")}
+            maxLength={48}
+            disabled={busy}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={() => {
+              const next = draft.trim();
+              if (next === label || next.length === 0) { setDraft(label); return; }
+              setBusy(true);
+              void manage.rename(store.id, next).catch(() => setDraft(label)).finally(() => setBusy(false));
+            }}
+          />
+        ) : (
+          <span className="remote-host-name">{label}</span>
+        )}
+        <small>{detailParts.join(" · ")}</small>
+      </span>
+      {isActive ? (
+        <span className="remote-host-current">{t("screen.servers.current")}</span>
+      ) : (
+        <button
+          type="button"
+          className="remote-host-open"
+          disabled={busy}
+          onClick={() => {
+            if (needsReopen) store.connection.reopen();
+            runtime?.servers.select(store.id);
+          }}
+        >
+          {needsReopen ? t("screen.servers.reconnect") : t("screen.servers.switchHere")}
+        </button>
+      )}
+      {canForget ? (
+        <button
+          type="button"
+          className="remote-revoke"
+          disabled={busy}
+          onClick={() => { setBusy(true); void manage.forget(store.id).finally(() => setBusy(false)); }}
+        >
+          {t("settings.remote.hosts.forget")}
+        </button>
+      ) : null}
+    </li>
   );
 }
 

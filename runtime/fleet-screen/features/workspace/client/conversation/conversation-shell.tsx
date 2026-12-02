@@ -44,6 +44,8 @@ import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
 import { desktopPickerAnchor, desktopPickerUrl, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
 import { getTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
+import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import { setChatReadingWidthDefault } from "../../../execution/client/terminal/shared/terminal-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
@@ -171,11 +173,13 @@ export function ConversationSideBarActions() {
   const compact = useSideBarState().compact;
   // 목록 쪽 훅이 상태를 묻는다. 여기서는 능력만 읽어 주기를 겹치지 않는다.
   const consoles = useConsoleSections({ refresh: false });
+  const slots = useOptionalScreenSlots();
+  const canAddServer = slots?.connections.manage !== null && slots !== null;
   const home = useDesktopHomeOrigin();
   // 좁은 열은 아바타 열만 남기되, 플릿 브라우저 버튼 하나는 유지한다 — 여는 문이 화면이 붐빌 때 사라지면
   // 그 가치(늘 같은 자리)가 가장 필요한 순간에 없어진다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿는다.
   if (compact) return <span className="conversation-side-actions is-compact"><SideBarBrowserButton /></span>;
-  const menu = enabled || consoles.capable;
+  const menu = enabled || canAddServer || consoles.capable;
   // 콘솔이 둘 이상이면 지금 콘솔에 머리글이 없다. 관리·이름 바꾸기가 가능할 때만 메뉴에 둔다.
   const active = consoles.capable && consoles.entries.length > 1 ? consoles.active : null;
   const canManage = active !== null && consoleSectionManageable(active);
@@ -187,14 +191,19 @@ export function ConversationSideBarActions() {
     url.searchParams.set("intent", "manage");
     location.assign(url.toString());
   };
-  const trailing = consoles.capable ? 1 + (canManage || canRename ? 1 : 0) : 0;
+  const trailing = canAddServer ? 1 : (consoles.capable ? 1 + (canManage || canRename ? 1 : 0) : 0);
   return (
     <span className="conversation-side-actions">
       <SideBarBrowserButton />
       <button type="button" className="conversation-round" onClick={toggleObjectiveSearch} aria-label={t("conversation.side.search")} title={t("conversation.side.search")}>
         <SearchGlyph />
       </button>
-      {menu ? <TaskforceCreateMenu taskforce={enabled} extraCount={trailing} extra={consoles.capable ? (close, trigger) => <>
+      {menu ? <TaskforceCreateMenu taskforce={enabled} extraCount={trailing} extra={canAddServer ? (close) => (
+        <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); openAddServerModal(); }}>
+          <span className="theater-menu-check" aria-hidden="true"><ConsoleGlyph remote /></span>
+          <span className="theater-menu-label">{t("chrome.hosts.add")}</span>
+        </button>
+      ) : consoles.capable ? (close, trigger) => <>
         <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); consoles.command({ add: true }); }}>
           <span className="theater-menu-check" aria-hidden="true"><ConsoleGlyph remote /></span>
           <span className="theater-menu-label">{t("chrome.hosts.add")}</span>

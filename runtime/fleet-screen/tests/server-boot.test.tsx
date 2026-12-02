@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
+import { pushMobileSheet } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
 import { getServerConsoleState, getState, openKeyboardShortcuts, setState } from "../core/client/src/integration/store.js";
@@ -246,10 +247,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(connA.openStreams.size).toBeLessThanOrEqual(2);
       expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
 
-      // Click Closed Beta chip in server bar
-      const closedBetaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Closed Beta"));
-      expect(closedBetaBtn).not.toBeUndefined();
+      // Click Closed Beta switch button in M2 formal Wide sidebar section
+      const closedBetaBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-closed-b"]');
+      expect(closedBetaBtn).not.toBeNull();
       act(() => { closedBetaBtn!.click(); });
 
       // Advance 10 full seconds (past the 6s cold-start status recheck timer too!)
@@ -272,10 +272,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(root.querySelector(".screen-add-notice")).toBeNull();
       expect(root.querySelector(".screen-readonly-notice")).toBeNull();
 
-      // Switching back to Open Alpha restores its retained records immediately without reopening core:sse
-      const openAlphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Open Alpha"));
-      expect(openAlphaBtn).not.toBeUndefined();
+      // Switching back to Open Alpha via the StoppedConnectionCard server switcher restores retained records immediately without reopening core:sse
+      const openAlphaBtn = root.querySelector<HTMLButtonElement>('.screen-status-switch-btn[data-server-id="srv-open"]');
+      expect(openAlphaBtn).not.toBeNull();
       act(() => { openAlphaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(connA.openStreams.get("/api/v1/objectives/events")).toBe(alphaObjectivesStream);
@@ -432,10 +431,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         (error: unknown) => ({ ok: false as const, error }),
       );
 
-      // Switch Alpha -> Beta BEFORE Alpha's boot snapshots and deferred body resolve
-      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Clean Beta"));
-      expect(betaBtn).not.toBeUndefined();
+      // Switch Alpha -> Beta via M2 formal Wide sidebar BEFORE Alpha's boot snapshots and deferred body resolve
+      const betaBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-late-b"]');
+      expect(betaBtn).not.toBeNull();
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       const storeB = getTransitionalServer()!;
@@ -633,10 +631,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(connectingOverlay?.getAttribute("data-screen-state")).toBe("connecting");
       expect(connectingOverlay?.querySelector<HTMLButtonElement>("button:disabled")).not.toBeNull();
 
-      // Server switcher bar sits outside the overlay and stays clickable to jump straight to Beta
-      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Overlay Beta"));
-      expect(betaBtn).not.toBeUndefined();
+      // In-card server switcher sits inside the StoppedConnectionOverlay above inert App and stays clickable to jump straight to Beta
+      const betaBtn = root.querySelector<HTMLButtonElement>('.screen-status-switch-btn[data-server-id="srv-ov-b"]');
+      expect(betaBtn).not.toBeNull();
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(root.querySelector(".screen-stop-overlay")).toBeNull();
@@ -857,13 +854,23 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toContain("obj-alpha-secret");
 
-      // Switch to unvisited Server B -> URL immediately moves to B's home (/console/objectives, clean query)
-      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Route Beta"));
-      expect(betaBtn).not.toBeUndefined();
-      act(() => { betaBtn!.click(); });
+      // Switch via M2 Mobile ConsoleSheet (uses visible [data-mobile-console-switcher] pill/card on Home & Settings, or ConsoleSheet directly when deep-linked)
+      const pickServerInSheet = async (serverId: string, expectVisibleTrigger: boolean) => {
+        const trigger = root.querySelector<HTMLButtonElement>("[data-mobile-console-switcher]");
+        if (expectVisibleTrigger) {
+          expect(trigger).not.toBeNull();
+          act(() => { trigger!.click(); });
+        } else {
+          act(() => { pushMobileSheet({ kind: "console" }); });
+        }
+        await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+        const rowBtn = root.querySelector<HTMLButtonElement>(`[data-server-id="${serverId}"] .mobile-sheet-row-main`);
+        expect(rowBtn).not.toBeNull();
+        act(() => { rowBtn!.click(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+      };
 
-      // Synchronously right after switch (before async timers): URL is already clean home for B!
+      await pickServerInSheet("srv-route-b", false);
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toBe("");
 
@@ -886,24 +893,24 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(resetErrors.length).toBeGreaterThanOrEqual(2);
       expect(resetErrors.every((err) => isNoActiveConnectionError(err))).toBe(true);
 
+      // Verify MobileHome renders the M2 console switcher pill ([data-mobile-console-switcher]) on Server B's clean Home
+      expect(root.querySelector(".mobile-home-console[data-mobile-console-switcher]")).not.toBeNull();
+
       // Navigate Server B to /settings?section=advanced
       act(() => { navigateConsoleRoute("/settings", "?section=advanced"); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(window.location.pathname).toBe("/console/settings");
       expect(window.location.search).toBe("?section=advanced");
 
-      // Return to Server A -> restores A's saved route (including A's query params)
-      const alphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Route Alpha"));
-      expect(alphaBtn).not.toBeUndefined();
-      act(() => { alphaBtn!.click(); });
+      // Return to Server A via ConsoleSheet -> restores A's saved route (including A's query params)
+      await pickServerInSheet("srv-route-a", false);
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toContain("obj-alpha-secret");
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
       expect(root.querySelector(".console-shell")).toBe(initialShell);
 
       // Switch back to Server B -> restores B's saved /settings?section=advanced route
-      act(() => { betaBtn!.click(); });
+      await pickServerInSheet("srv-route-b", false);
       expect(window.location.pathname).toBe("/console/settings");
       expect(window.location.search).toBe("?section=advanced");
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });

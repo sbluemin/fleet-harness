@@ -56,6 +56,18 @@ import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-
 import { useUnifiedSidebar } from "./unified-sidebar.js";
 import { closeRailPanel, getRailStoreSnapshot, openRailPanel } from "../../../../core/client/src/chrome/rail/rail-store.js";
 import { ConsoleRosterSection } from "./console-roster.js";
+import {
+  ActiveServerSidebarSection,
+  InactiveServerSidebarSection,
+  SidebarAddServerRow,
+  useFoldedServerSections,
+} from "./server-sidebar-sections.js";
+import {
+  useOptionalActiveServerStore,
+  useOptionalServerStores,
+} from "../../../../core/client/src/runtime/screen-context.js";
+import { consumePendingServerJump, usePendingServerJump } from "../../../../core/client/src/runtime/server-navigation.js";
+import { focusObjective } from "../../../../core/client/src/integration/store.js";
 import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
 import { useAvatarClaims } from "../avatars.js";
 import { useLongPress } from "../long-press.js";
@@ -237,8 +249,13 @@ export function ObjectiveRecordsSideBar({
   const sidebarSections = useCommodoreSidebarSections();
   const consoles = useConsoleSections();
   const unified = useUnifiedSidebar();
+  const serverStores = useOptionalServerStores();
+  const activeServerStore = useOptionalActiveServerStore();
+  const [foldedServers, toggleServerFold] = useFoldedServerSections();
+  const hasMultiServer = serverStores.length > 1 && activeServerStore !== null;
+  const pendingJump = usePendingServerJump(activeServerStore?.id ?? null);
   // 셸이 통합 배치를 건네면 머신 머리글·머신별 섹션 반복 없이 한 벌로 그린다. 브라우저·모바일·옛 셸은 아래 옛 경로 그대로다.
-  const unifiedReady = unified.active && unified.layout !== null;
+  const unifiedReady = !hasMultiServer && unified.active && unified.layout !== null;
   const sidebarSectionsRef = useRef(sidebarSections);
   const { objectiveRecordRuntime, objectiveRecordsHydrated, pendingSideBarAddTheater, groups, activeObjectiveId } = useConsoleState();
   const [drag, setDrag] = useState<TheaterDragState | null>(null);
@@ -784,6 +801,28 @@ export function ObjectiveRecordsSideBar({
     },
   };
 
+  // 비활성 서버의 사령관·지휘관 클릭으로 전환 도착한 경우, 대상 서버 목록이 수화되는 즉시 그 대화로 이동한다.
+  useEffect(() => {
+    if (!pendingJump || !activeServerStore || pendingJump.serverId !== activeServerStore.id) return;
+    if (!commodoresLoaded) return;
+    if (pendingJump.commanderId !== null && !objectiveRecordsHydrated) return;
+    const consumed = consumePendingServerJump(activeServerStore.id);
+    if (!consumed) return;
+    if (registry.theWorld.isActive()) registry.theWorld.close();
+    if (commandBoardOpen) closeCommandBoard();
+    if (consumed.commanderId !== null) {
+      const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);
+      if (targetRecord) {
+        focusObjective(targetRecord.id);
+        return;
+      }
+    }
+    const targetCommodore = commodoreSections.find((item) => item.commodoreId === consumed.commodoreId);
+    if (targetCommodore) {
+      openCommodoreConversation(targetCommodore.commodoreId);
+    }
+  }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld]);
+
   // 심리스 셸은 entries 순서 그대로 그리고, 지금 콘솔의 목록만 그 자리에 둔다. 옛 셸은 지금 콘솔을 맨 위에 둔다.
   // 집 콘솔의 머리글은 사령관 묶음이 대신한다. 집이 아닌 활성 콘솔만 자기 이름 머리글을 제자리에 세운다.
   const seamOrder = consoles.seamless && consoles.sectioned && consoles.active !== null;
@@ -798,7 +837,7 @@ export function ObjectiveRecordsSideBar({
 
   return (
     <aside
-      className={`objective-records-side-bar${compact ? " is-compact" : ""}${consoles.sectioned ? " has-consoles" : ""}`}
+      className={`objective-records-side-bar${compact ? " is-compact" : ""}${consoles.sectioned || hasMultiServer ? " has-consoles" : ""}`}
       ref={rootRef}
       data-resizing={resizing ? "true" : undefined}
       data-snapping={snapping ? "true" : undefined}
@@ -866,7 +905,132 @@ export function ObjectiveRecordsSideBar({
       {orderError ? <p className="side-bar-theater-error" role="alert">{orderError}</p> : null}
       {sidebarSections.error ? <p className="side-bar-theater-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
       <ol className="objective-records-side-bar-chips" ref={listRef} aria-label={t("sidebar.list.aria")} data-scroll-hold={scrollHoldOn ? "1" : undefined}>
-        {unifiedReady ? <>
+        {hasMultiServer && activeServerStore ? (
+          <>
+            {serverStores.map((serverStore) => {
+              if (serverStore.id !== activeServerStore.id) {
+                return (
+                  <InactiveServerSidebarSection
+                    key={serverStore.id}
+                    store={serverStore}
+                    folded={foldedServers.has(serverStore.id)}
+                    onToggleFold={() => toggleServerFold(serverStore.id)}
+                    compact={compact}
+                  />
+                );
+              }
+              return (
+                <ActiveServerSidebarSection
+                  key={serverStore.id}
+                  store={serverStore}
+                  folded={foldedServers.has(serverStore.id)}
+                  onToggleFold={() => toggleServerFold(serverStore.id)}
+                  count={faces.length}
+                  compact={compact}
+                >
+                  {sidebarBuckets.map((bucket) => {
+                    const rows = bucket.rows.map((face) => {
+                      const theaterIndex = faces.indexOf(face);
+                      const isTheaterDragging = drag?.sourceTheaterId === face.id && drag.dragging;
+                      const theaterDragOffsetY = isTheaterDragging ? drag.currentY - drag.startY : 0;
+                      const theaterDropBefore = hasSections ? drag?.sectionDrop?.targetId === face.id && !drag.sectionDrop.after
+                        : drag !== null && drag.dragging && drag.sourceTheaterId !== face.id && drag.dropIndex === theaterIndex;
+                      const theaterDropAfter = hasSections ? drag?.sectionDrop?.targetId === face.id && drag.sectionDrop.after === true
+                        : drag !== null && drag.dragging && drag.sourceTheaterId !== face.id && theaterIndex === faces.length - 1 && drag.dropIndex === faces.length;
+                      if (face.kind === "taskforce") {
+                        const selected = !commandBoardOpen && face.id === selectedTaskforceId;
+                        return (
+                          <TaskforceFaceRow
+                            key={face.id}
+                            face={face}
+                            selected={selected}
+                            dragging={isTheaterDragging}
+                            dragOffsetY={theaterDragOffsetY}
+                            dropBefore={theaterDropBefore}
+                            dropAfter={theaterDropAfter}
+                            menuTarget={activeContextMenu?.theaterId === face.id}
+                            clampAlias={clampAlias}
+                            onOpen={() => { if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(face.id); }}
+                            onMenu={(anchor, returnFocus, atCursor, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, atCursor, focusFirst)}
+                            onPointerDragStart={beginTheaterPointerDrag}
+                          />
+                        );
+                      }
+                      const theater: SideBarHead = {
+                        id: face.section.commodoreId,
+                        label: face.section.alias ?? face.section.label,
+                        createdAt: "",
+                        lastOpenedAt: "",
+                        activeAdmiralCount: 0,
+                        commodore: { id: face.section.commodoreId, ...(face.section.alias ? { alias: face.section.alias } : {}) },
+                      };
+                      const commanderRecords = objectiveRecords.filter((objectiveRecord) => objectiveRecord.commodoreId === theater.id);
+                      const waitingCount = countAwaitingObjectiveRecords(commanderRecords, objectiveRecordRuntime);
+                      const sectionExpanded = !compact && expandedCommanders.has(theater.id);
+                      const selectedCommanderId = commandBoardOpen ? null : (
+                        typeof surface?.params.objectiveId === "string" && surface.params.commodoreId === theater.id
+                          ? surface.params.objectiveId
+                          : objectiveOwner === theater.id ? activeObjectiveId : null);
+                      return (
+                        <li
+                          key={theater.id}
+                          className={[
+                            "side-bar-theater-section",
+                            !commandBoardOpen && theater.id === owningCommodoreId ? "side-bar-theater-section--active" : "",
+                            theaterDropBefore ? "side-bar-theater-section--drop-before" : "",
+                            theaterDropAfter ? "side-bar-theater-section--drop-after" : "",
+                          ].filter(Boolean).join(" ")}
+                          data-theater-id={theater.id}
+                        >
+                          <TheaterSectionHeader
+                            theater={theater}
+                            active={!commandBoardOpen && theater.id === owningCommodoreId}
+                            selectedOverride={commandBoardOpen ? false : undefined}
+                            lastResponse={commodoreSections.find((section) => section.commodoreId === theater.id)?.lastResponse?.text}
+                            dock={!compact}
+                            onReselect={() => reselectActiveCommodore(theater.id)}
+                            onMarkSelect={() => selectBrowserSpaceForCommodore(theater.id)}
+                            {...aliasEditingFor(theater.id)}
+                            showStatusLiveTick={waitingCount > 0}
+                            hasPersonDecision={personDecisionOwners.has(theater.id)}
+                            dragging={isTheaterDragging}
+                            dropTarget={theaterDropBefore}
+                            dragOffsetY={theaterDragOffsetY}
+                            onOpenInbox={openTheaterHeaderInbox}
+                            onContextMenu={(anchor, returnFocus, atCursor, focusFirst) => openTheaterMenu(theater.id, anchor, returnFocus, atCursor, focusFirst)}
+                            menuTarget={activeContextMenu?.theaterId === theater.id}
+                            onPointerDragStart={beginTheaterPointerDrag}
+                          />
+                          {(!compact && sectionExpanded) ? (
+                            <div className="side-bar-commander-list" data-keep-objective-active="">
+                              <SidebarCommanderList
+                                commodoreId={theater.id}
+                                selectedId={selectedCommanderId}
+                              />
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    });
+                    return bucket.id === undefined ? rows : (
+                      <CommodoreSidebarSection
+                        key={bucket.id ?? "none"}
+                        id={bucket.id}
+                        controller={sidebarSections}
+                        count={bucket.rows.length}
+                        dropTarget={!!drag?.dragging && !!drag.sectionDrop && !drag.sectionDrop.targetId && drag.sectionDrop.sectionId === bucket.id}
+                      >
+                        {rows}
+                      </CommodoreSidebarSection>
+                    );
+                  })}
+                  {faces.length === 0 && commodoresLoaded ? <SideBarStarter compact={compact} /> : null}
+                </ActiveServerSidebarSection>
+              );
+            })}
+            <SidebarAddServerRow compact={compact} />
+          </>
+        ) : unifiedReady ? <>
           <UnifiedSidebarList consoles={consoles} list={() => listRef.current} unified={unified}
             standingCommodores={faces.map((face): SidebarCommodore => face.kind === "commodore" ? face.section : { commodoreId: `taskforce:${face.id}`, label: face.row.name, theaters: [] })}
             owningCommodoreId={selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId} onOpenHomeCommodore={openUnifiedHomeCommodore} standingMenu={standingMenu} />

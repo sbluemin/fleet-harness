@@ -71,10 +71,10 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
   { path: "core/client/src/runtime/layout-policy.ts", category: "device", owner: "skeleton", note: "slots.shell.layout 반응형 배치 정책" },
+  { path: "core/client/src/runtime/server-navigation.ts", category: "device", owner: "skeleton", note: "다중 서버 도착 이동·서버 추가 모달 일시 UI 상태" },
   { path: "core/client/src/runtime/server-store.ts", category: "device", owner: "skeleton", note: "ServerStoreRegistry (모든 서버 인스턴스의 컨테이너)" },
   { path: "core/client/src/integration/view-mode-store.ts", category: "device", owner: "skeleton", note: "wide/mobile 배치 모드" },
   { path: "core/client/src/integration/mobile-appearance-store.ts", category: "device", owner: "skeleton", note: "모바일 색상·글자 배율·안전 영역" },
-  { path: "core/client/src/integration/mobile-consoles-store.ts", category: "device", owner: "skeleton", note: "옛 모바일 네이티브 브리지(M2에서 삭제 예정)" },
   { path: "core/client/src/integration/desktop-shell.ts", category: "device", owner: "skeleton", note: "slots.shell.appVersion·window 어댑터" },
   { path: "core/client/src/integration/desktop-shell-update.ts", category: "device", owner: "skeleton", note: "slots.updates 앱 업데이트 상태" },
   { path: "core/client/src/integration/shortcut-bindings.ts", category: "device", owner: "skeleton", note: "기기 단축키 등록부" },

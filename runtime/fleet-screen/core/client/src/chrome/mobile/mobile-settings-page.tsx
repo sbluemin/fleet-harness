@@ -22,6 +22,9 @@ import { useConsoleState } from "../../hooks/use-store.js";
 import { openConsoleSwitcher, setMobileColorMode, setMobileFontScale, useMobileAppearance, type MobileAppearanceSnapshot, type MobileColorMode, type MobileFontScale } from "../../integration/mobile-appearance-store.js";
 import { openWhatsNew } from "../../integration/store.js";
 import type { GlobalSettingsState } from "../../integration/types.js";
+import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
+import { serverStatusMessageKey } from "../../runtime/server-navigation.js";
+import { resolveServerMark } from "../../runtime/server-store.js";
 import { MobileIcon, type MobileIconName } from "./mobile-icons.js";
 import { MobileMonogram } from "./mobile-monogram.js";
 import { refreshConsole, resolveUpdateApplyCopyFor, useVersionRefresh, type VersionRefreshState } from "../components/console-update-action.js";
@@ -214,20 +217,32 @@ export function MobileSettingsPage({ embedded = false }: {
     );
   }
 
+  const activeServerStore = useOptionalActiveServerStore();
+  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
+  const activeServerDetail = useOptionalSlotValue(activeServerStore?.connection.detail ?? null, null);
+  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
+  useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
+  const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
+
   const connected = consoleState.connection === "live";
-  const consoleName = appearance.console?.label ?? (consoleState.consoleName || "Fleet Console");
+  const consoleName = activeServerLabel?.trim() || appearance.console?.label || (consoleState.consoleName || "Fleet Console");
   // 계약 v0.11: 화면은 주소를 받지 않는다. 런타임이 준 표시 전용 보조 글(`detail`)이 있을 때만 보조 줄을 그린다.
-  const consoleAddress = appearance.console?.address ?? null;
+  const consoleAddress = activeServerStore ? activeServerDetail : (appearance.console?.address ?? null);
+  const consoleTone = activeMark?.tone ?? appearance.console?.tone ?? null;
+  const consoleMonogram = activeMark?.letters ?? appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase();
+  const consoleStateText = activeServerStatus !== null && activeServerStatus !== "open"
+    ? t(serverStatusMessageKey(activeServerStatus))
+    : t(connected ? "mobile.settings.connected" : "mobile.settings.reconnecting");
   return (
     <section className={`mobile-settings-page${embedded ? " is-embedded" : ""}`} aria-labelledby="mobile-settings-title">
       <h1 id="mobile-settings-title" className="mobile-visually-hidden">{t("mobile.home.settings")}</h1>
       <div className="mobile-settings-scroll">
         <div className="mobile-settings-groups">
           {settings.error !== null ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
-          <button type="button" className="mobile-console-card" onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}>
-            <MobileMonogram label={consoleName} toneKey={consoleName} tone={appearance.console?.tone ?? null} letters={appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase()} round size={36} />
+          <button type="button" className="mobile-console-card" data-mobile-console-switcher="" onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}>
+            <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={36} />
             <span className="mobile-console-card-copy"><strong>{consoleName}</strong>{consoleAddress === null ? null : <small>{consoleAddress}</small>}</span>
-            <span className="mobile-state-chip">{t(connected ? "mobile.settings.connected" : "mobile.settings.reconnecting")}</span>
+            <span className="mobile-state-chip">{consoleStateText}</span>
             <MobileIcon name="down" size={18} className="mobile-group-row-caret" />
           </button>
           <div className="mobile-settings-group">
