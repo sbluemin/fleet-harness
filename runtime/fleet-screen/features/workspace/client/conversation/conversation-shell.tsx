@@ -24,6 +24,9 @@ export { ConversationSideBarBottom } from "./conversation-dock.js";
 import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from "../../../../core/client/src/chrome/rail/right-rail.js";
 import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { closeRailPanel, dismissRailPanel, getRailStoreSnapshot, openRailPanel, presentRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 import { conversationRailTab, mayAutoOpenConversationRail, useConversationRailMemory } from "./conversation-rail-memory.js";
 import { mountConversationObjectiveTabsHost, registerConversationObjectiveTab, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
 import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js";
@@ -94,19 +97,25 @@ export const CONVERSATION_MIN_WIDTH = 480;
 export const CONVERSATION_RESERVED_ARENA_WIDTH = CONVERSATION_MIN_WIDTH;
 
 const RETIRED_LAST_PANELS = new Set(["commodore-info", "commodore-routines", "conversation.members"]);
+let activeShellServer: ServerStore | null = null;
+subscribeTransitionalServer((store) => {
+  activeShellServer = store;
+});
 
-function readLastPanel(): string | null {
+function readLastPanel(server?: ServerStore | null): string | null {
   try {
-    const stored = window.localStorage.getItem(LAST_PANEL_KEY);
+    const resolved = server === undefined ? activeShellServer : server;
+    const stored = resolved?.storage.get(LAST_PANEL_KEY) ?? null;
     return stored !== null && RETIRED_LAST_PANELS.has(stored) ? null : stored;
   } catch {
     return null;
   }
 }
 
-function writeLastPanel(id: string): void {
+function writeLastPanel(id: string, server?: ServerStore | null): void {
   try {
-    window.localStorage.setItem(LAST_PANEL_KEY, id);
+    const resolved = server === undefined ? activeShellServer : server;
+    resolved?.storage.set(LAST_PANEL_KEY, id);
   } catch {
     // 기억하지 못해도 이번 화면의 패널은 선다.
   }
@@ -114,14 +123,15 @@ function writeLastPanel(id: string): void {
 
 /** 셸이 서 있는 동안 오른쪽 패널 앞 묶음(Objective 탭)을 레일 목록에 싣는다. 그리는 것은 없다. */
 export function ConversationShellHost(): null {
+  const activeServer = useOptionalActiveServerStore();
   useEffect(() => mountConversationObjectiveTabsHost(), []);
   // 이 화면의 채팅은 가운데 칸 폭에 맞춘다(Fit) — 사람이 「채팅 폭」을 직접 골랐으면 그 값이 그대로 선다. 셸이 걷히면 기본 읽기 폭으로 돌아간다.
   useEffect(() => setChatReadingWidthDefault("full"), []);
   // 마지막으로 연 오른쪽 패널을 기억한다 — 헤더 pill 이 다시 열 때 쓴다(설정은 문으로만 연다).
   const activePanelId = useRailActivePanelId();
   useEffect(() => {
-    if (activePanelId !== null && activePanelId !== SETTINGS_RAIL_ENTRY_ID) writeLastPanel(activePanelId);
-  }, [activePanelId]);
+    if (activePanelId !== null && activePanelId !== SETTINGS_RAIL_ENTRY_ID) writeLastPanel(activePanelId, activeServer ?? undefined);
+  }, [activePanelId, activeServer]);
   return null;
 }
 
@@ -134,6 +144,7 @@ export function isWorkbenchToolBinding(binding: RailEntryBinding): boolean {
 }
 
 function useToggleDetails(): () => void {
+  const activeServer = useOptionalActiveServerStore();
   const bindings = useDesktopRailEntries();
   return useCallback(() => {
     const active = getRailStoreSnapshot().activePanelId;
@@ -143,10 +154,10 @@ function useToggleDetails(): () => void {
     }
     // 도구 칸이 소유한 도구는 오른쪽 사이드바가 아니라 대화 옆 도구 칸에 열린다 — 사이드바가 여는 것은 대상의 탭과 대화 탭뿐이다.
     const panes = bindings.filter((binding) => binding.panes.length > 0 && binding.entry.id !== SETTINGS_RAIL_ENTRY_ID && binding.entry.visible?.() !== false && !isWorkbenchToolBinding(binding));
-    const last = readLastPanel();
+    const last = readLastPanel(activeServer ?? undefined);
     const target = panes.find((binding) => binding.entry.id === last) ?? panes.find((binding) => binding.core) ?? panes[0];
     if (target) presentRailPanel(target.entry.id);
-  }, [bindings]);
+  }, [activeServer, bindings]);
 }
 
 // ── 사이드바 위·아래 줄 ────────────────────────────────────────────────────
@@ -1349,6 +1360,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
   }, []);
   // 사람이 이 대화에서 사이드바를 여닫은 것과 마지막으로 선 탭을 기억한다 — 위 cleanup 의 닫힘과 아래 자동 열림은 사람의 것이 아니라
   // 여닫힘으로 남지 않는다.
+  const activeServerForRail = useOptionalActiveServerStore();
   const railActivePanelId = useRailActivePanelId();
   useConversationRailMemory(descriptor.id, descriptor.defaultTab !== undefined, railActivePanelId, tabIdsRef.current);
   // 연 순간(같은 대화를 다시 연 때도) 패널이 닫혀 있거나 앞 Objective 대화의 탭을 보이던 중이면 이 대화에서 마지막으로 선 탭(없으면 기본 탭)을 연다.
@@ -1364,7 +1376,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
     if (previous && previous.id !== descriptor.id && previous.group !== undefined && previous.group === descriptor.railContinuityGroup) {
       if (activeBeforeTransition !== null && previous.tabs.includes(activeBeforeTransition)) {
         const fallback = descriptor.defaultTab;
-        if (fallback !== undefined) openRailPanel(conversationRailTab(descriptor.id, tabIdsRef.current, fallback));
+        if (fallback !== undefined) openRailPanel(conversationRailTab(descriptor.id, tabIdsRef.current, fallback, activeServerForRail ?? undefined));
       }
       return;
     }
@@ -1372,11 +1384,11 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
     if (active !== null && !tabIdsRef.current.includes(active)) {
       const binding = bindingsRef.current.find((candidate) => candidate.entry.id === active && candidate.panes.length > 0);
       if (binding !== undefined && !isConversationTab(binding.entry)) return;
-    } else if (active !== null || !mayAutoOpenConversationRail(descriptor.id)) return;
+    } else if (active !== null || !mayAutoOpenConversationRail(descriptor.id, activeServerForRail ?? undefined)) return;
     const fallback = descriptor.defaultTab;
     if (fallback === undefined) return;
-    openRailPanel(conversationRailTab(descriptor.id, tabIdsRef.current, fallback));
-  }, [descriptor.defaultTab, descriptor.railContinuityGroup, descriptor.id, selection.nonce]);
+    openRailPanel(conversationRailTab(descriptor.id, tabIdsRef.current, fallback, activeServerForRail ?? undefined));
+  }, [activeServerForRail, descriptor.defaultTab, descriptor.railContinuityGroup, descriptor.id, selection.nonce]);
   const title = descriptor.title(context);
   const subtitle = descriptor.subtitle?.(context) ?? null;
   const actions = descriptor.actions?.(context) ?? null;
