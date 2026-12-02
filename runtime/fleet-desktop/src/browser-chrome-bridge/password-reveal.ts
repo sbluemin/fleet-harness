@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { BROWSER_PASSWORD_SECRET_MAX_LENGTH } from "@fleet-console/protocol/desktop/browser-passwords";
 
 import type { ChromeCssRect, ChromeSurfaceRef } from "../../bridge/chrome.js";
@@ -8,19 +9,30 @@ import { surfaceRefKey } from "./surface-resolver.js";
  * Isolated password-reveal overlay controller (lane design §6.1 item 2).
  *
  * Security invariants:
- * - Password plaintext NEVER enters the screen document or popup-layer document.
- * - Reveal text is rendered inside a dedicated ephemeral, scriptless, JS-disabled,
- *   channel-free view backed by a static `data:text/html` document with `script-src 'none'`.
- * - Every character of the plaintext is HTML-escaped; CSS color inputs are strictly validated.
- * - Stacking placement above the popup layer is delegated through `PasswordRevealOverlayMount`
- *   so the exact z-order adapts cleanly once the popup-layer implementation is finalized.
+ * - Password plaintext NEVER enters the screen document, popup-layer document, or ANY URL.
+ * - The isolated view loads only a constant, secret-free static skeleton document with
+ *   `javascript: false`, `style-src 'none'`, `script-src 'none'`, and zero channels/scripts.
+ * - Plaintext is injected strictly through `webContents.insertCSS` (`cssOrigin: "author"`) as a
+ *   CSS-hex-escaped `.pw::after { content: "..."; }` rule (empirically verified in Electron 43:
+ *   renders with `javascript: false` and `style-src 'none'`, and `removeInsertedCSS` clears it).
+ * - Main does not retain an extra plaintext copy in `contentDigest` (stores only an ephemeral
+ *   per-controller HMAC-SHA256 digest used for change detection).
+ * - Any URL logged by the lockdown layer redacts `data:` URLs to `data:<byteLength>B`.
  */
 
 /** Non-persistent memory-only partition — zero disk cache or cookie persistence. */
 export const PASSWORD_REVEAL_PARTITION = "fleet-browser-password-reveal";
 
 export const PASSWORD_REVEAL_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; style-src 'none'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
+
+/** Constant, secret-free static skeleton document loaded into the isolated reveal view. */
+export const PASSWORD_REVEAL_DOCUMENT_HTML =
+  `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PASSWORD_REVEAL_CSP}"><span class="pw"></span>`;
+
+/** Constant URL loaded by the reveal view — contains zero password plaintext. */
+export const PASSWORD_REVEAL_DOCUMENT_URL =
+  `data:text/html;charset=utf-8,${encodeURIComponent(PASSWORD_REVEAL_DOCUMENT_HTML)}`;
 
 export interface PasswordRevealWebPreferences {
   readonly sandbox: true;
@@ -71,6 +83,8 @@ export interface PasswordRevealDipBounds {
 /** Minimal view handle owned by main so unit tests run without Electron. */
 export interface PasswordRevealViewHandle {
   loadUrl(url: string): Promise<void> | void;
+  insertCss(css: string, options?: { readonly cssOrigin?: "author" | "user" }): Promise<string> | string;
+  removeInsertedCss?(key: string): Promise<void> | void;
   setBounds(bounds: PasswordRevealDipBounds): void;
   setZoomFactor?(zoom: number): void;
   setBackgroundColor?(color: string): void;
@@ -80,7 +94,7 @@ export interface PasswordRevealViewHandle {
 
 /**
  * Host mounting seam placing the isolated password-reveal view above the popup layer.
- * Implemented by the host window once the popup-layer backend (child window vs top view) is finalized.
+ * Implemented by the host window once the popup-layer backend is finalized.
  */
 export interface PasswordRevealOverlayMount {
   attach(windowId: string, view: PasswordRevealViewHandle, bounds: PasswordRevealDipBounds): void;
@@ -122,17 +136,56 @@ export interface PasswordRevealController {
 const SAFE_CSS_COLOR_RE =
   /^(?:transparent|#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla|oklch)\(\s*[0-9.%deg\s,/+-]{1,64}\))$/iu;
 
-function escapeHtmlText(text: string): string {
-  return text.replace(/[&<>"']/gu, (ch) => {
-    switch (ch) {
-      case "&": return "&amp;";
-      case "<": return "&lt;";
-      case ">": return "&gt;";
-      case '"': return "&quot;";
-      case "'": return "&#39;";
-      default: return ch;
+/**
+ * Format a URL safely for diagnostic logging:
+ * - `data:` URLs are redacted to `data:<byteLength>B` so payload content can never reach logs.
+ * - Other URLs retain only origin or scheme (no path, query, fragment, or credentials).
+ */
+export function redactUrlForLog(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (/^data:/iu.test(trimmed)) {
+    return `data:${Buffer.byteLength(rawUrl, "utf8")}B`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.origin !== "null" ? parsed.origin : parsed.protocol;
+  } catch {
+    return "invalid_url";
+  }
+}
+
+/**
+ * Escape plaintext for inclusion inside a double-quoted CSS string (`content: "..."`).
+ * Only a small safe ASCII subset passes verbatim; every other character (quotes, backslashes,
+ * braces, parens, semicolons, slashes, control chars, non-ASCII) is encoded as a CSS Syntax
+ * Level 3 hex escape (`\<hex> `) so CSS breakout or `url(...)` injection is impossible.
+ */
+export function escapePasswordRevealCssString(plaintext: string): string {
+  const bounded = plaintext.slice(0, BROWSER_PASSWORD_SECRET_MAX_LENGTH);
+  let out = "";
+  for (const ch of bounded) {
+    const cp = ch.codePointAt(0)!;
+    if (cp === 0) {
+      out += "\\fffd ";
+      continue;
     }
-  });
+    if (
+      (cp >= 0x30 && cp <= 0x39)
+      || (cp >= 0x41 && cp <= 0x5a)
+      || (cp >= 0x61 && cp <= 0x7a)
+      || ch === " "
+      || ch === "-"
+      || ch === "_"
+      || ch === "."
+      || ch === "!"
+      || ch === "?"
+    ) {
+      out += ch;
+    } else {
+      out += `\\${cp.toString(16)} `;
+    }
+  }
+  return out;
 }
 
 function safeCssColor(raw: string | undefined, fallback: string): string {
@@ -147,33 +200,22 @@ function safeFontSizePx(raw: number | undefined): number {
 }
 
 /**
- * Build a static, scriptless HTML document displaying only the escaped plaintext password.
- * Contains zero `<script>` tags, zero event handlers, zero interactive elements, and strict CSP.
+ * Build the injected stylesheet that renders the CSS-escaped plaintext via `.pw::after`.
+ * Color and font size inputs are strictly validated; plaintext never enters any URL or script.
  */
-export function buildPasswordRevealHtml(plaintext: string, style: PasswordRevealStyle = {}): string {
+export function buildPasswordRevealCss(plaintext: string, style: PasswordRevealStyle = {}): string {
   const scheme = style.scheme === "light" ? "light" : "dark";
   const fg = safeCssColor(style.foreground, scheme === "light" ? "#1c1c1e" : "#f5f5f7");
   const bg = safeCssColor(style.background, "transparent");
   const fontSize = safeFontSizePx(style.fontSizePx);
-  const bounded = plaintext.slice(0, BROWSER_PASSWORD_SECRET_MAX_LENGTH);
-  const escaped = escapeHtmlText(bounded);
+  const escaped = escapePasswordRevealCssString(plaintext);
 
   return [
-    "<!doctype html>",
-    `<meta charset="utf-8">`,
-    `<meta http-equiv="Content-Security-Policy" content="${PASSWORD_REVEAL_CSP}">`,
-    `<meta name="color-scheme" content="${scheme}">`,
-    "<style>",
-    `html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${bg};color:${fg};}`,
+    `html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${bg};color:${fg};color-scheme:${scheme};}`,
     `body{display:flex;align-items:center;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:${fontSize}px;line-height:1.25;user-select:none;-webkit-user-select:none;}`,
     `.pw{display:block;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;letter-spacing:0.02em;}`,
-    "</style>",
-    `<body><span class="pw">${escaped}</span></body>`,
+    `.pw::after{content:"${escaped}";}`,
   ].join("");
-}
-
-export function buildPasswordRevealDataUrl(plaintext: string, style: PasswordRevealStyle = {}): string {
-  return `data:text/html;charset=utf-8,${encodeURIComponent(buildPasswordRevealHtml(plaintext, style))}`;
 }
 
 /** Convert viewport-relative CSS px rect into DIP bounds, clamped inside optional host bounds. */
@@ -205,8 +247,17 @@ export function computePasswordRevealDipBounds(
 /** Narrow structural interface matching Electron `WebContentsView` for locked-down creation. */
 export interface ElectronLikeWebContents {
   setWindowOpenHandler(handler: () => { action: "deny" }): void;
-  on(event: "will-navigate" | "will-attach-webview", listener: (event: { preventDefault(): void }) => void): void;
+  on(
+    event: "will-navigate" | "will-attach-webview",
+    listener: (event: { preventDefault(): void }) => void,
+  ): void;
+  on(
+    event: "did-fail-load",
+    listener: (event: unknown, errorCode: number, errorDescription: string, validatedURL: string) => void,
+  ): void;
   loadURL(url: string): Promise<void>;
+  insertCSS(css: string, options?: { readonly cssOrigin?: "author" | "user" }): Promise<string>;
+  removeInsertedCSS(key: string): Promise<void>;
   setZoomFactor(factor: number): void;
   close(): void;
   isDestroyed(): boolean;
@@ -228,14 +279,24 @@ export interface ElectronLikeWebContentsView {
   setBackgroundColor(color: string): void;
 }
 
+export interface LockedPasswordRevealViewOptions {
+  /** Receives redacted URL (`data:<N>B` or origin/scheme only) when a request is blocked. */
+  readonly onBlockedRequest?: (redactedUrl: string) => void;
+  /** Receives load failure details with redacted URL (`data:<N>B` or origin/scheme only). */
+  readonly onLoadFailed?: (info: { readonly errorCode: number; readonly description: string; readonly url: string }) => void;
+}
+
 const lockedSessions = new WeakSet<object>();
 
 /**
  * Wrap an Electron `WebContentsView` factory with full lockdown:
- * denies popups, navigation, webviews, permissions, and every non-`data:` network request.
+ * denies popups, navigation, webviews, permissions, and every request other than the exact
+ * secret-free skeleton URL (`PASSWORD_REVEAL_DOCUMENT_URL`) and `about:blank`.
+ * Any diagnostic callback receives strictly redacted URLs (`data:<N>B`).
  */
 export function createLockedPasswordRevealViewFactory(
   constructView: (preferences: PasswordRevealWebPreferences) => ElectronLikeWebContentsView,
+  options: LockedPasswordRevealViewOptions = {},
 ): (preferences: PasswordRevealWebPreferences) => PasswordRevealViewHandle {
   return (preferences) => {
     const view = constructView(preferences);
@@ -243,13 +304,23 @@ export function createLockedPasswordRevealViewFactory(
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-navigate", (event) => event.preventDefault());
     contents.on("will-attach-webview", (event) => event.preventDefault());
+    contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+      options.onLoadFailed?.({
+        errorCode,
+        description: errorDescription,
+        url: redactUrlForLog(typeof validatedURL === "string" ? validatedURL : ""),
+      });
+    });
 
     if (!lockedSessions.has(contents.session)) {
       lockedSessions.add(contents.session);
       contents.session.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
       contents.session.setPermissionCheckHandler(() => false);
       contents.session.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
-        const allowed = details.url === "about:blank" || details.url.startsWith("data:text/html;charset=utf-8,");
+        const allowed = details.url === "about:blank" || details.url === PASSWORD_REVEAL_DOCUMENT_URL;
+        if (!allowed) {
+          options.onBlockedRequest?.(redactUrlForLog(details.url));
+        }
         callback({ cancel: !allowed });
       });
     }
@@ -258,6 +329,8 @@ export function createLockedPasswordRevealViewFactory(
 
     return {
       loadUrl: (url) => contents.loadURL(url),
+      insertCss: (css, cssOptions) => contents.insertCSS(css, cssOptions),
+      removeInsertedCss: (key) => contents.removeInsertedCSS(key),
       setBounds: (bounds) => view.setBounds(bounds),
       setZoomFactor: (z) => contents.setZoomFactor(z),
       setBackgroundColor: (color) => view.setBackgroundColor(color),
@@ -273,9 +346,25 @@ interface ActiveRevealEntry {
   readonly windowId: string;
   readonly promptId: string;
   readonly view: PasswordRevealViewHandle;
-  contentKey: string;
+  /** Ephemeral HMAC-SHA256 digest of `(promptId, password, style)` — holds zero plaintext. */
+  contentDigest: string;
   boundsKey: string;
   zoom: number;
+  loaded: boolean;
+  loadReady: Promise<void> | null;
+  renderSeq: number;
+  cssKey: string | null;
+  disposed: boolean;
+}
+
+function isThenable<T>(value: T | Promise<T>): value is Promise<T> {
+  return typeof value === "object" && value !== null && "then" in value && typeof (value as Promise<T>).then === "function";
+}
+
+function settleQuietly(maybePromise: Promise<unknown> | unknown): void {
+  if (isThenable(maybePromise)) {
+    void maybePromise.catch(() => undefined);
+  }
 }
 
 function promptMatchesId(prompt: PasswordPrompt | null, promptId: string): prompt is Extract<PasswordPrompt, { kind: "save-prompt" }> {
@@ -289,10 +378,74 @@ function promptMatchesId(prompt: PasswordPrompt | null, promptId: string): promp
 
 export function createPasswordRevealController(deps: PasswordRevealControllerDeps): PasswordRevealController {
   const active = new Map<string, ActiveRevealEntry>();
+  /** Ephemeral per-controller HMAC key so `contentDigest` never stores or reveals plaintext. */
+  const digestSecret = randomBytes(32);
+
+  const computeContentDigest = (promptId: string, password: string, style: PasswordRevealStyle): string => {
+    const hmac = createHmac("sha256", digestSecret);
+    hmac.update(promptId);
+    hmac.update("\0");
+    hmac.update(password);
+    hmac.update("\0");
+    hmac.update(style.scheme ?? "dark");
+    hmac.update("\0");
+    hmac.update(style.foreground ?? "");
+    hmac.update("\0");
+    hmac.update(style.background ?? "");
+    hmac.update("\0");
+    hmac.update(String(style.fontSizePx ?? 12));
+    return hmac.digest("hex");
+  };
+
+  const removeCssKey = (view: PasswordRevealViewHandle, key: string | null): void => {
+    if (!key || view.isDestroyed() || !view.removeInsertedCss) return;
+    try {
+      settleQuietly(view.removeInsertedCss(key));
+    } catch {
+      /* View already closing. */
+    }
+  };
+
+  const applyCss = (entry: ActiveRevealEntry, seq: number, css: string): void => {
+    const run = (): void => {
+      if (entry.disposed || entry.renderSeq !== seq || entry.view.isDestroyed()) return;
+      const previousKey = entry.cssKey;
+      entry.cssKey = null;
+      removeCssKey(entry.view, previousKey);
+      let inserted: Promise<string> | string;
+      try {
+        inserted = entry.view.insertCss(css, { cssOrigin: "author" });
+      } catch {
+        return;
+      }
+      if (isThenable(inserted)) {
+        void inserted.then(
+          (key) => {
+            if (entry.disposed || entry.renderSeq !== seq || entry.view.isDestroyed()) {
+              removeCssKey(entry.view, key);
+              return;
+            }
+            entry.cssKey = key;
+          },
+          () => undefined,
+        );
+      } else {
+        entry.cssKey = inserted;
+      }
+    };
+
+    if (entry.loaded || !entry.loadReady) {
+      run();
+      return;
+    }
+    void entry.loadReady.then(run, () => undefined);
+  };
 
   const teardownKey = (key: string): void => {
     const entry = active.get(key);
     if (!entry) return;
+    entry.disposed = true;
+    entry.renderSeq += 1;
     active.delete(key);
     try {
       deps.mount.detach(entry.windowId, entry.view);
@@ -300,8 +453,11 @@ export function createPasswordRevealController(deps: PasswordRevealControllerDep
       /* Host window may already be closing. */
     }
     if (!entry.view.isDestroyed()) {
+      const staleKey = entry.cssKey;
+      entry.cssKey = null;
+      removeCssKey(entry.view, staleKey);
       try {
-        void entry.view.loadUrl("about:blank");
+        settleQuietly(entry.view.loadUrl("about:blank"));
       } catch {
         /* Ignore wipe failures on closing view. */
       }
@@ -327,14 +483,7 @@ export function createPasswordRevealController(deps: PasswordRevealControllerDep
       const bounds = computePasswordRevealDipBounds(input.rect, zoom, input.viewportBounds);
       const boundsKey = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`;
       const style = input.style ?? {};
-      const contentKey = JSON.stringify([
-        input.promptId,
-        input.prompt.password,
-        style.scheme ?? "dark",
-        style.foreground ?? "",
-        style.background ?? "",
-        style.fontSizePx ?? 12,
-      ]);
+      const contentDigest = computeContentDigest(input.promptId, input.prompt.password, style);
 
       const existing = active.get(key);
       if (
@@ -347,9 +496,10 @@ export function createPasswordRevealController(deps: PasswordRevealControllerDep
           existing.zoom = zoom;
           existing.view.setZoomFactor?.(zoom);
         }
-        if (existing.contentKey !== contentKey) {
-          existing.contentKey = contentKey;
-          void existing.view.loadUrl(buildPasswordRevealDataUrl(input.prompt.password, style));
+        if (existing.contentDigest !== contentDigest) {
+          existing.contentDigest = contentDigest;
+          existing.renderSeq += 1;
+          applyCss(existing, existing.renderSeq, buildPasswordRevealCss(input.prompt.password, style));
         }
         if (existing.boundsKey !== boundsKey) {
           existing.boundsKey = boundsKey;
@@ -363,16 +513,34 @@ export function createPasswordRevealController(deps: PasswordRevealControllerDep
       const view = deps.createView(PASSWORD_REVEAL_WEB_PREFERENCES);
       view.setZoomFactor?.(zoom);
       view.setBounds(bounds);
-      void view.loadUrl(buildPasswordRevealDataUrl(input.prompt.password, style));
-      deps.mount.attach(input.windowId, view, bounds);
-      active.set(key, {
+
+      const entry: ActiveRevealEntry = {
         windowId: input.windowId,
         promptId: input.promptId,
         view,
-        contentKey,
+        contentDigest,
         boundsKey,
         zoom,
-      });
+        loaded: false,
+        loadReady: null,
+        renderSeq: 1,
+        cssKey: null,
+        disposed: false,
+      };
+
+      const loadResult = view.loadUrl(PASSWORD_REVEAL_DOCUMENT_URL);
+      if (isThenable(loadResult)) {
+        entry.loadReady = loadResult.then(
+          () => { entry.loaded = true; },
+          () => { entry.loaded = false; },
+        );
+      } else {
+        entry.loaded = true;
+      }
+
+      deps.mount.attach(input.windowId, view, bounds);
+      active.set(key, entry);
+      applyCss(entry, entry.renderSeq, buildPasswordRevealCss(input.prompt.password, style));
       return true;
     },
 
