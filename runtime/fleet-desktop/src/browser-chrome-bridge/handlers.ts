@@ -174,7 +174,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
               }),
             );
           }
-          break;
+          return sanitize(t("error.tabLimit"));
         case "browser_url_invalid": {
           const isFileUrl =
             (typeof body.url === "string" && /^\s*file:/iu.test(body.url))
@@ -185,8 +185,35 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
           return sanitize(t("error.agentInControl"));
         case "browser_engine_busy":
           return sanitize(t("error.engineBusy"));
+        case "browser_surface_busy":
+          return sanitize(t("error.surfaceBusy"));
         case "browser_file_stage_failed":
           return sanitize(t("error.fileStageFailed"));
+        case "browser_viewer_read_only":
+          return sanitize(t("error.viewerReadOnly"));
+        case "browser_tab_not_found":
+          return sanitize(t("error.tabNotFound"));
+        case "browser_space_not_found":
+          return sanitize(t("error.spaceNotFound"));
+        case "browser_call_interrupted":
+          return sanitize(t("error.callInterrupted"));
+        case "browser_profile_unknown":
+          return sanitize(t("error.profileUnknown"));
+        case "browser_capture_not_ready":
+          return sanitize(t("error.captureNotReady"));
+        case "browser_capture_changed":
+          return sanitize(t("error.captureChanged"));
+        case "browser_capture_invalid_image":
+          return sanitize(t("error.captureFailed"));
+        case "browser_remote_input_unavailable":
+          return sanitize(t("error.remoteInputUnavailable"));
+        case "browser_history_invalid":
+          return sanitize(t("error.historyInvalid"));
+        case "browser_id_invalid":
+        case "objectiveRecord_not_found":
+          return sanitize(t("error.sessionNotFound"));
+        case "unauthorized":
+          return sanitize(t("error.unauthorized"));
         case "chrome_required":
           return sanitize(t("import.chromeRequired"));
         case "chrome_profile_not_found":
@@ -198,6 +225,11 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         case "chrome_import_invalid":
         case "chrome_import_failed":
           return sanitize(t("import.failed"));
+        case "invalid_request":
+        case "method_not_allowed":
+        case "not_found":
+        case "browser_request_failed":
+          return sanitize(t("requestFailed"));
         default:
           break;
       }
@@ -800,7 +832,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         const files = picked.cancelled || !picked.files || picked.files.length === 0 ? undefined : picked.files;
         const response = await postFileChoice(surface, args.chooserId, args.tabId, files);
         if (response && !response.ok) {
-          surface.notify(t("requestFailed"), "error");
+          surface.notify(await failureText(response), "error");
         }
       } catch {
         surface.notify(t("requestFailed"), "error");
