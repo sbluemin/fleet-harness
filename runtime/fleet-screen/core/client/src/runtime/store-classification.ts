@@ -70,10 +70,14 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/the-world/client/world-store.ts", category: "per-server", owner: "feature-b", retainKey: "the-world:state" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
+  { path: "features/execution/client/agent/chat/group/commander-ledger.ts", category: "per-server", owner: "feature-a", retainKey: "execution:commander-ledger" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
   { path: "features/execution/client/agent/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent" },
+  { path: "features/execution/client/approval/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:approvals" },
+  { path: "features/execution/client/objective-marks.ts", category: "per-server", owner: "feature-a", retainKey: "execution:marks" },
   { path: "features/execution/client/objective-view-state.ts", category: "per-server", owner: "feature-a", retainKey: "execution:view-state" },
+  { path: "features/execution/client/standalone-cli/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:standalone-cli" },
   { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:conversation-surface" },
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
@@ -99,13 +103,9 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 A 소유, M3·M4 이관 예정) ──
   { path: "features/ai-gateway/client/model-roster-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('ai-gateway:model-roster') 등록" },
   { path: "features/execution/client/agent/chat/group-timeline-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:group-timeline') 등록" },
-  { path: "features/execution/client/agent/chat/group/commander-ledger.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:commander-ledger') 등록(임시 비움, 배치 3b retain 예정)" },
   { path: "features/execution/client/agent/chat/group/conversation-view.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:conversation-view') 등록(임시 비움, 배치 4b retain 예정)" },
   { path: "features/execution/client/agent/chat/group/ledger-split-panes.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:ledger-split-panes') 등록" },
   { path: "features/execution/client/agent/experiments-api.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:objective-reveals') 등록" },
-  { path: "features/execution/client/approval/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:approvals') 등록(임시 비움, 배치 3b retain 예정)" },
-  { path: "features/execution/client/objective-marks.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:marks') 등록(임시 비움, 배치 3b retain 예정)" },
-  { path: "features/execution/client/standalone-cli/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:standalone-cli') 등록(임시 비움, 배치 3b retain 예정)" },
   { path: "features/objectives/client/followups.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:followups') 등록(임시 비움, 배치 3c retain 예정)" },
   { path: "features/objectives/client/objectives-state.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:state') 등록(임시 비움, 배치 3c retain 예정)" },
   { path: "features/objectives/client/result-window.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:result-window') 등록" },

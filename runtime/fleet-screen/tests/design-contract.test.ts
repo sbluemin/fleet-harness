@@ -1169,7 +1169,7 @@ describe("Console core design contract", () => {
     expect(components).not.toMatch(/(^|\n)\.side-bar-row-fold/);
     // 활동 전이 추적은 사이드바와 무관하게 앱 수명에 묶인다 — 출발·도착 표식은 전이 순간에만 붙는다.
     expect(app).toContain("useEffect(() => subscribeObjectiveActivityTracking(), []);");
-    expect(idleArrival).toContain("let idleArrivalIds = new Set<string>();");
+    expect(idleArrival).toContain("idleArrivalIds: new Set(),");
     expect(idleArrival).toContain("export function subscribeIdleArrival(");
     expect(sideBarStore).toContain("let previousActivityById = new Map<string, SideBarStatus>();");
     expect(sideBarStore).toContain("let baselinedLiveActivityIds = new Set<string>();");
