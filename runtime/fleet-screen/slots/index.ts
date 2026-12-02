@@ -104,6 +104,12 @@ export interface ShellSlot {
   readonly layout: "auto" | "compact" | "wide";
   /** The screen calls this once, after its first meaningful frame has painted. Null when the runtime does not wait for it. */
   readonly signalReady: (() => void) | null;
+  /**
+   * The language the screen is showing, as a BCP 47 tag ("en", "ko"). The screen calls it at mount and whenever it changes, so
+   * that what the runtime draws itself (fingerprint confirmation, QR capture, permission prompts, native menus) uses the same
+   * language. The runtime remembers the last value for what it draws before a mount. Every runtime implements it; web does nothing.
+   */
+  setLocale(locale: string): void;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
   /** Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind the tokens `SystemBars` names. */
@@ -208,6 +214,11 @@ export interface PopupLayerSlot {
   readonly root: SlotValue<HTMLElement | null>;
   /** Keep the layer shown and receiving input. Counted; call the returned function to release. */
   hold(): () => void;
+  /**
+   * Keep the layer shown for a popup that must not take over input: a toast, a tooltip, a floating button. Counted apart
+   * from `hold`; call the returned function to release.
+   */
+  show(): () => void;
 }
 
 /** One Fleet Browser surface of one server. */
