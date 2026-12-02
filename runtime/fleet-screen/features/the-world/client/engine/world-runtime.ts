@@ -77,9 +77,11 @@ import {
   type SkyRingPositionOut,
   type WorkingVillageFxInput,
 } from "./living-workflow-fx.js";
+import { disposeUnitGeometries } from "./instanced-buckets.js";
 import { createMeadowScene, MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import {
   createMongleActorRig,
+  disposeSharedMongleRigResources,
   type MongleActorRig,
   type WorldAnimMode,
   type WorldExpression,
@@ -4123,7 +4125,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         bloomPipeline.composer.dispose();
         bloomPipeline = null;
       }
+      disposeSharedMongleRigResources();
+      disposeUnitGeometries();
       renderer.dispose();
+      if (!config.canvas.isConnected) {
+        renderer.forceContextLoss();
+        config.canvas.width = 0;
+        config.canvas.height = 0;
+      }
     },
   };
 }

@@ -249,6 +249,14 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
   return unitGeometries;
 }
 
+/** 더 월드 종료 시 공유 단위 지오메트리를 dispose해 이전 WebGLRenderer dispose 리스너 누적을 끊는다. */
+export function disposeUnitGeometries(): void {
+  if (!unitGeometries) return;
+  const geometries = Object.values(unitGeometries);
+  unitGeometries = null;
+  for (const geo of geometries) geo.dispose();
+}
+
 interface BucketEntry {
   readonly geoKey: UnitGeometryKey;
   readonly material: Material;
