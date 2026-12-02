@@ -225,6 +225,58 @@ function readActivity(value: unknown): ObjectiveUseActivity {
   return { computer: ids(record.computer), computerActor: typeof record.computerActor === "string" ? record.computerActor : null, computerCommodores: ids(record.computerCommodores), browser: ids(record.browser), browserCommodores: ids(record.browserCommodores), requests };
 }
 
+/**
+ * 시간 제한(선택적으로 부모 중단 신호와 결합) `AbortSignal`을 만든다.
+ * `AbortSignal.any`(iOS 17.4 미만)·`AbortSignal.timeout`(iOS 16.4 미만)이 없는 WebView에서도
+ * 둘 중 먼저 끝나는 쪽에서 중단하고 `dispose()`로 타이머·리스너를 정리한다.
+ */
+function createRequestSignal(
+  timeoutMs: number,
+  parent?: AbortSignal,
+): { readonly signal: AbortSignal; readonly dispose: () => void } {
+  const hasTimeout = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function";
+  const hasAny = typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function";
+  if (!parent && hasTimeout) {
+    return { signal: AbortSignal.timeout(timeoutMs), dispose: () => undefined };
+  }
+  if (parent && hasTimeout && hasAny) {
+    return { signal: AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]), dispose: () => undefined };
+  }
+  const controller = new AbortController();
+  if (parent?.aborted) {
+    controller.abort(parent.reason);
+    return { signal: controller.signal, dispose: () => undefined };
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const onParentAbort = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!controller.signal.aborted) {
+      controller.abort(parent?.reason);
+    }
+  };
+  timer = setTimeout(() => {
+    timer = null;
+    parent?.removeEventListener("abort", onParentAbort);
+    if (!controller.signal.aborted) {
+      controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
+    }
+  }, timeoutMs);
+  parent?.addEventListener("abort", onParentAbort, { once: true });
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      parent?.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
+
 /** 영상 수명은 Console가, 표시 위치는 해당 Objective이 소유한다. */
 export function ComputerScreenShareProvider({
   children,
@@ -282,14 +334,17 @@ export function ComputerScreenShareProvider({
     });
     // 최초 mount 는 connectObjectiveRecordsSse 가 연 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
     // 이후 변화는 스트림이, 재연결은 서버가 다시 보내는 핸드셰이크 스냅샷이 채운다.
-    void serverRequest("/api/v1/objective-use", { signal: AbortSignal.timeout(3000) })
+    const initial = new AbortController();
+    const initialRequest = createRequestSignal(3000, initial.signal);
+    void serverRequest("/api/v1/objective-use", { signal: initialRequest.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("objectiveRecord_use_unavailable");
         const body = await response.json();
         if (!streamed) apply(body);
       })
-      .catch(() => undefined);
-    return () => { disposed = true; unsubscribe(); setObjectiveUseRequestIds([]); };
+      .catch(() => undefined)
+      .finally(initialRequest.dispose);
+    return () => { disposed = true; initial.abort(); unsubscribe(); setObjectiveUseRequestIds([]); };
   }, []);
   useEffect(() => {
     if (!localCaptureEnabled || resolvedManaged === null || resolvedConnectionId === null) return;
@@ -315,7 +370,12 @@ export function ComputerScreenShareProvider({
       try {
         const jpeg = await grabRemotePreviewJpeg(track);
         if (!jpeg || disposed || stream !== owner || currentId !== targetId || viewers === 0) return;
-        await uploadPreviewStill(targetId, jpeg, AbortSignal.timeout(3000));
+        const uploadRequest = createRequestSignal(3000, controller.signal);
+        try {
+          await uploadPreviewStill(targetId, jpeg, uploadRequest.signal);
+        } finally {
+          uploadRequest.dispose();
+        }
       } catch { /* 한 장을 놓쳐도 다음 장이 따라온다. 원격은 갱신 멈춤으로 안다. */ }
       finally { sendingFrame = false; }
     };
@@ -416,13 +476,15 @@ export function ComputerScreenShareProvider({
     const unsubscribeConnection = subscribeStore(releaseOfflineCapture);
     releaseOfflineCapture();
     // mount가 핸드셰이크보다 늦으면 한 번만 보정한다. 재연결과 이후 변화는 SSE가 맡는다.
-    void serverRequest("/api/v1/desktop/computer-capture", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]) })
+    const initialCapture = createRequestSignal(3000, controller.signal);
+    void serverRequest("/api/v1/desktop/computer-capture", { signal: initialCapture.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("capture_target_unavailable");
         const body: unknown = await response.json();
         if (!streamed) apply(body);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(initialCapture.dispose);
     return () => { disposed = true; controller.abort(); unsubscribe(); unsubscribeViewers(); unsubscribeConnection(); stop(); setCapture(null); setRemoteViewers(0); };
   }, [localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
   const stillId = capture?.target.offscreen ? capture.target.id : null;
@@ -443,12 +505,18 @@ export function ComputerScreenShareProvider({
       if (!demand.visibleStill && !demand.hasRemoteViewers) return;
       fetching = true;
       try {
-        const response = await serverRequest(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, stillId), {
-          method: "POST", cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-        });
-        if (controller.signal.aborted) return;
-        if (response.status !== 200) return;
-        const jpeg = await response.blob();
+        let jpeg: Blob;
+        const fetchRequest = createRequestSignal(5000, controller.signal);
+        try {
+          const response = await serverRequest(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, stillId), {
+            method: "POST", cache: "no-store", signal: fetchRequest.signal,
+          });
+          if (controller.signal.aborted) return;
+          if (response.status !== 200) return;
+          jpeg = await response.blob();
+        } finally {
+          fetchRequest.dispose();
+        }
         if (controller.signal.aborted) return;
         if (stillDemand.current.visibleStill) {
           if (url) URL.revokeObjectURL(url);
@@ -456,7 +524,12 @@ export function ComputerScreenShareProvider({
           setLocalStill({ id: stillId, url });
         }
         if (stillDemand.current.hasRemoteViewers) {
-          await uploadPreviewStill(stillId, jpeg, AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]));
+          const uploadRequest = createRequestSignal(3000, controller.signal);
+          try {
+            await uploadPreviewStill(stillId, jpeg, uploadRequest.signal);
+          } finally {
+            uploadRequest.dispose();
+          }
         }
       } catch { /* 실패한 장은 다음 간격에 다시 시도한다. */ }
       finally { fetching = false; }
@@ -544,13 +617,15 @@ export function ComputerScreenShareProvider({
     // 채널은 지난 프레임을 다시 보내지 않는다 — 핸드셰이크 뒤에 붙은 화면이 진행 중인 사용을 놓치지 않게 1회 읽는다.
     // 원격 full이 아니면(로컬 화면 404, monitoring 403) 아무것도 하지 않는다.
     const initial = new AbortController();
-    void serverRequest(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: AbortSignal.any([initial.signal, AbortSignal.timeout(3000)]) })
+    const initialRequest = createRequestSignal(3000, initial.signal);
+    void serverRequest(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: initialRequest.signal })
       .then(async (response) => {
         if (!response.ok) return;
         const body: unknown = await response.json();
         if (!streamed) apply(body);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(initialRequest.dispose);
     const releaseOffline = () => {
       if (getState().connection !== "offline" || target === null) return;
       // 끊기면 다시 붙을 때 서버가 지금 상태를 다시 보낸다. 그 사이 낡은 이미지를 남기지 않는다.
