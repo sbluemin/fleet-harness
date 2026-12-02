@@ -31,6 +31,14 @@ import {
 } from "../src/screen-bridge.js";
 import { createBrowserSpaceView } from "../src/browser-spaces.js";
 import {
+  createOwnScreenChromeController,
+  createOwnScreenManagedConsoleFetcher,
+  createOwnScreenManagedOriginRouter,
+  type OwnScreenManagedConsoleRecord,
+} from "../src/own-screen-chrome-controller.js";
+import { createPageSlotController } from "../src/page-slot-controller.js";
+import { createPopupLayerPoolRegistry } from "../src/popup-layer-pool.js";
+import {
   createChromeAttachmentBroker,
   createChromeBridgeHandlers,
   createSingleConsoleSurfaceResolver,
@@ -793,5 +801,273 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     await invoke(mainEvent, "chrome.clearProfile", { surface: ref });
 
     dispatcher.dispose();
+  });
+
+  it("rejects fetchManagedConsole with 0 shellNetwork.fetch calls when managedKey is null and refuses managed fallback", async () => {
+    const shellNetworkFetch = vi.fn(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
+    const getManagedConnection = vi.fn(async () => ({ token: "lock-token", ownerId: "owner-1" }));
+    const records = new Map<string, OwnScreenManagedConsoleRecord>([
+      ["home", { id: "home", managedKey: "home", origin: "http://127.0.0.1:41111" }],
+      ["remote-1", { id: "remote-1", managedKey: null, origin: "https://remote-peer.example:44443" }],
+    ]);
+
+    const fetchManagedConsole = createOwnScreenManagedConsoleFetcher({
+      getConnection: (id) => records.get(id) ?? null,
+      getManagedConnection,
+      buildHeaders: (origin) => ({ Origin: origin }),
+      fetch: shellNetworkFetch,
+    });
+
+    await expect(
+      fetchManagedConsole("remote-1", "/api/v1/browser/objectives/global/navigate", {
+        method: "POST",
+        body: { url: "https://example.com" },
+      }),
+    ).rejects.toThrow("managed_connection_required");
+    await expect(fetchManagedConsole("unknown-id", "/api/v1/browser/objectives/global/navigate")).rejects.toThrow(
+      "managed_connection_required",
+    );
+    expect(shellNetworkFetch).toHaveBeenCalledTimes(0);
+    expect(getManagedConnection).toHaveBeenCalledTimes(0);
+
+    // OwnScreenChromeController also never classifies a non-managed connection as "managed",
+    // even if applyManagedSurface is mistakenly invoked for it.
+    const logs: string[] = [];
+    const popupPools = createPopupLayerPoolRegistry<object>();
+    let controller!: ReturnType<typeof createOwnScreenChromeController>;
+    const pageSlots = createPageSlotController<object>({
+      popupPools,
+      getMainWindow: () => ({
+        windowId: "main",
+        pageHost: {
+          isDestroyed: () => false,
+          contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+          scale: () => 1,
+          present: () => {},
+          park: () => {},
+          remove: () => {},
+          reclaimFocus: () => {},
+        },
+        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+        getZoomFactor: () => 1,
+        isDestroyed: () => false,
+      }),
+      events: {
+        emitViewportChanged: () => {},
+        emitPresentationChanged: () => {},
+        emitHostRequest: () => {},
+        emitAttachment: () => {},
+      },
+      onSurfaceChanged: (surface) => {
+        controller.syncSurfacePresentation(surface);
+      },
+    });
+
+    controller = createOwnScreenChromeController({
+      platform: "darwin",
+      lang: () => "en",
+      pageSlots,
+      getConnectionInfo: (id) => {
+        const rec = records.get(id);
+        return rec ? { connectionId: rec.id, managed: rec.managedKey !== null, origin: rec.origin } : null;
+      },
+      fetchManagedConsole,
+      createRemoteFetch: () => (async () => new Response("{}", { status: 404 })) as typeof fetch,
+      getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
+      emitHostRequest: () => {},
+      emitAttachment: () => {},
+      openExternal: () => {},
+      log: (msg) => logs.push(msg),
+    });
+
+    try {
+      const remoteSurface: ChromeSurfaceRef = { connectionId: "remote-1", surfaceId: "global" };
+      pageSlots.attach(
+        { connectionId: "remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 800, height: 600 } },
+        { sender: {}, role: "main", windowId: "main", surface: null },
+      );
+      controller.applyManagedSurface(remoteSurface, null, makeChrome(), "https://remote-peer.example:44443");
+      expect(logs.some((line) => line.includes("non-managed"))).toBe(true);
+      await controller.byActionName["chrome.navigate"](
+        { surface: remoteSurface, url: "https://example.com" },
+        { kind: "screen", windowId: "main" },
+      );
+      expect(shellNetworkFetch).toHaveBeenCalledTimes(0);
+    } finally {
+      controller.dispose();
+      pageSlots.dispose();
+    }
+  });
+
+  it("routes WSL snapshots, actions, and password prompts strictly to WSL and ignores unknown origins without home fallback", async () => {
+    const HOME_ORIGIN = "http://127.0.0.1:41111";
+    const WSL_ORIGIN = "http://127.0.0.1:42222";
+    const UNKNOWN_ORIGIN = "http://127.0.0.1:49999";
+    const HOME_SURFACE: ChromeSurfaceRef = { connectionId: "home", surfaceId: "global" };
+    const WSL_SURFACE: ChromeSurfaceRef = { connectionId: "wsl-ubuntu", surfaceId: "global" };
+
+    const records = new Map<string, OwnScreenManagedConsoleRecord>([
+      ["home", { id: "home", managedKey: "home", origin: HOME_ORIGIN }],
+      ["wsl-ubuntu", { id: "wsl-ubuntu", managedKey: "wsl:Ubuntu", origin: WSL_ORIGIN }],
+    ]);
+
+    const fetchedUrls: string[] = [];
+    const logs: string[] = [];
+    const snapshots = new Map<string, Array<import("../bridge/chrome.js").ChromeSnapshot>>();
+
+    const fetchManagedConsole = createOwnScreenManagedConsoleFetcher({
+      getConnection: (id) => records.get(id) ?? null,
+      getManagedConnection: async (origin) => ({ token: `tok-${origin}`, ownerId: "owner-1" }),
+      buildHeaders: (origin, managed) => ({
+        Origin: origin,
+        ...(managed ? { Authorization: `Bearer ${managed.token}` } : {}),
+      }),
+      fetch: (async (input: string | URL | Request) => {
+        const href = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        fetchedUrls.push(href);
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch,
+    });
+
+    const popupPools = createPopupLayerPoolRegistry<object>();
+    const pageSlots = createPageSlotController<object>({
+      popupPools,
+      getMainWindow: () => ({
+        windowId: "main",
+        pageHost: {
+          isDestroyed: () => false,
+          contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+          scale: () => 1,
+          present: () => {},
+          park: () => {},
+          remove: () => {},
+          reclaimFocus: () => {},
+        },
+        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+        getZoomFactor: () => 1,
+        isDestroyed: () => false,
+      }),
+      events: {
+        emitViewportChanged: () => {},
+        emitPresentationChanged: () => {},
+        emitHostRequest: () => {},
+        emitAttachment: () => {},
+      },
+    });
+
+    let controller!: ReturnType<typeof createOwnScreenChromeController>;
+    const router = createOwnScreenManagedOriginRouter({
+      listConnections: () => [...records.values()],
+      getDefaultSurfaceId: () => "global",
+      onSurfacePrompt: (surface, prompt) => {
+        controller.updateManagedPasswordPrompt(surface, prompt);
+      },
+      log: (msg) => logs.push(msg),
+    });
+
+    controller = createOwnScreenChromeController({
+      platform: "win32",
+      lang: () => "en",
+      pageSlots,
+      getConnectionInfo: (id) => {
+        const rec = records.get(id);
+        return rec ? { connectionId: rec.id, managed: rec.managedKey !== null, origin: rec.origin } : null;
+      },
+      fetchManagedConsole,
+      createRemoteFetch: () => (async () => new Response("{}", { status: 404 })) as typeof fetch,
+      getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
+      emitHostRequest: () => {},
+      emitAttachment: () => {},
+      openExternal: () => {},
+      log: (msg) => logs.push(msg),
+    });
+
+    const detachMain = controller.attachMainWindow("main", (_topic, snap) => {
+      const list = snapshots.get(snap.surface.connectionId) ?? [];
+      list.push(snap);
+      snapshots.set(snap.surface.connectionId, list);
+    });
+
+    try {
+      // Attach both home and WSL surfaces.
+      pageSlots.attach(
+        { connectionId: "home", surfaceId: "global", bounds: { x: 0, y: 0, width: 600, height: 500 } },
+        { sender: {}, role: "main", windowId: "main", surface: null },
+      );
+      pageSlots.attach(
+        { connectionId: "wsl-ubuntu", surfaceId: "global", bounds: { x: 0, y: 0, width: 600, height: 500 } },
+        { sender: {}, role: "main", windowId: "main", surface: null },
+      );
+
+      // 1. Unknown origin resolves to null (logs once, never falls back to home, attaches to no surface).
+      expect(router.resolveSurfaceForOrigin(UNKNOWN_ORIGIN)).toBeNull();
+      expect(logs.some((line) => line.includes("unmatched origin"))).toBe(true);
+      expect(snapshots.get("home") ?? []).toHaveLength(0);
+      expect(snapshots.get("wsl-ubuntu") ?? []).toHaveLength(0);
+
+      // 2. WSL origin snapshot routes strictly to WSL surface; home receives nothing.
+      const wslTarget = router.resolveSurfaceForOrigin(WSL_ORIGIN);
+      expect(wslTarget).toEqual(WSL_SURFACE);
+      const wslChrome = makeChrome({
+        tabs: [
+          {
+            id: "wsl-tab-1",
+            spaceId: "default",
+            url: "https://wsl.internal/app",
+            title: "WSL App",
+            favicon: null,
+            loading: false,
+            canGoBack: false,
+            canGoForward: false,
+          },
+        ],
+        activeTabId: "wsl-tab-1",
+      });
+      controller.applyManagedSurface(wslTarget!, null, wslChrome, WSL_ORIGIN);
+      expect(snapshots.get("wsl-ubuntu")?.at(-1)?.chrome?.activeTabId).toBe("wsl-tab-1");
+      expect(snapshots.get("home") ?? []).toHaveLength(0);
+
+      // 3. Chrome action on WSL surface hits ONLY WSL_ORIGIN (never HOME_ORIGIN).
+      await controller.byActionName["chrome.navigate"](
+        { surface: WSL_SURFACE, url: "https://wsl.internal/next" },
+        { kind: "screen", windowId: "main" },
+      );
+      expect(fetchedUrls.some((u) => u.startsWith(`${WSL_ORIGIN}/api/v1/browser/objectives/global/navigate`))).toBe(true);
+      expect(fetchedUrls.some((u) => u.startsWith(HOME_ORIGIN))).toBe(false);
+
+      // 4. Password prompt from a WSL view attaches ONLY to WSL surface; unknown-origin view attaches to NO surface.
+      router.bindViewOrigin("wsl-tab-1", WSL_ORIGIN);
+      router.bindViewOrigin("rogue-tab-9", UNKNOWN_ORIGIN);
+      const wslPrompt = {
+        kind: "save-prompt" as const,
+        viewId: "wsl-tab-1",
+        origin: "https://wsl.internal",
+        username: "wsl-user",
+        password: "secret-wsl-value",
+        mode: "save" as const,
+      };
+      expect(router.syncPasswordPrompt(wslPrompt)).toEqual(WSL_SURFACE);
+      expect(snapshots.get("wsl-ubuntu")?.at(-1)?.passwordPrompt?.username).toBe("wsl-user");
+      expect(snapshots.get("home") ?? []).toHaveLength(0);
+      expect(router.promptForSurface(WSL_SURFACE, wslPrompt)).toBe(wslPrompt);
+      expect(router.promptForSurface(HOME_SURFACE, wslPrompt)).toBeNull();
+
+      const roguePrompt = {
+        kind: "save-prompt" as const,
+        viewId: "rogue-tab-9",
+        origin: "https://rogue.internal",
+        username: "rogue-user",
+        password: "secret-rogue-value",
+        mode: "save" as const,
+      };
+      expect(router.syncPasswordPrompt(roguePrompt)).toBeNull();
+      expect(snapshots.get("wsl-ubuntu")?.at(-1)?.passwordPrompt).toBeNull();
+      expect(snapshots.get("home") ?? []).toHaveLength(0);
+    } finally {
+      detachMain();
+      router.clear();
+      controller.dispose();
+      pageSlots.dispose();
+    }
   });
 });
