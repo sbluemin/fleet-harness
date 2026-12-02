@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 import { ApiError } from "../../../core/client/src/integration/api.js";
+import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 이 콘솔에서 건너갈 수 있는 다른 콘솔들. 목록은 서버가 들고 있고 화면은 그것을 그대로 비춘다 —
@@ -41,7 +43,13 @@ function getRemoteHosts(): readonly RemoteHost[] {
 }
 
 export async function refreshRemoteHosts(signal?: AbortSignal): Promise<readonly RemoteHost[]> {
-  const response = await fetch(HOSTS_PATH, { signal });
+  let response: Response;
+  try {
+    response = await serverRequest(HOSTS_PATH, { signal });
+  } catch (error) {
+    if (isConnectionSwitchedError(error)) return snapshot;
+    throw error;
+  }
   await assertOk(response);
   const payload = await response.json() as { readonly hosts?: unknown };
   publish(Array.isArray(payload.hosts) ? payload.hosts.filter(isRemoteHost) : EMPTY);
@@ -50,7 +58,7 @@ export async function refreshRemoteHosts(signal?: AbortSignal): Promise<readonly
 
 /** 링크는 서버가 연다 — 화면은 봉투를 열지 않고 문자열 그대로 넘긴다. */
 export async function addRemoteHost(link: string, signal?: AbortSignal): Promise<RemoteHost> {
-  const response = await fetch(HOSTS_PATH, {
+  const response = await serverRequest(HOSTS_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ link: link.trim() }),
@@ -64,7 +72,7 @@ export async function addRemoteHost(link: string, signal?: AbortSignal): Promise
 }
 
 export async function renameRemoteHost(id: string, label: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`${HOSTS_PATH}/${encodeURIComponent(id)}`, {
+  const response = await serverRequest(`${HOSTS_PATH}/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ label }),
@@ -75,14 +83,14 @@ export async function renameRemoteHost(id: string, label: string, signal?: Abort
 }
 
 export async function forgetRemoteHost(id: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`${HOSTS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE", signal });
+  const response = await serverRequest(`${HOSTS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE", signal });
   // 이미 사라진 호스트를 지운 것은 실패가 아니다 — 사용자가 원한 상태는 이미 참이다.
   if (response.status !== 404) await assertOk(response);
   await refreshRemoteHosts();
 }
 
 export async function probeRemoteHost(id: string, signal?: AbortSignal): Promise<RemoteHostReach> {
-  const response = await fetch(`${HOSTS_PATH}/${encodeURIComponent(id)}/probes`, { method: "POST", signal });
+  const response = await serverRequest(`${HOSTS_PATH}/${encodeURIComponent(id)}/probes`, { method: "POST", signal });
   await assertOk(response);
   const payload = await response.json() as Partial<RemoteHostReach>;
   return { reachable: payload.reachable === true, trusted: payload.trusted === true };
@@ -109,7 +117,13 @@ export type LocalConsoleState = "ready" | "stopping" | "unresponsive";
  * 가리키므로, 빈 목록이 정답이다.
  */
 export async function fetchLocalConsoles(signal?: AbortSignal): Promise<readonly LocalConsole[]> {
-  const response = await fetch("/api/v1/local-consoles", { signal });
+  let response: Response;
+  try {
+    response = await serverRequest("/api/v1/local-consoles", { signal });
+  } catch (error) {
+    if (isConnectionSwitchedError(error)) return [];
+    throw error;
+  }
   if (!response.ok) return [];
   const payload = await response.json() as { readonly consoles?: unknown };
   return Array.isArray(payload.consoles) ? payload.consoles.filter(isLocalConsole).map(withState) : [];

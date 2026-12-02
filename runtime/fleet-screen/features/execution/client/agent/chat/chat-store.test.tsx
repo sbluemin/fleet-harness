@@ -62,10 +62,17 @@ function mount(objectiveId: string, live: boolean): void {
 }
 
 let testStorage: BoundTestStorage | null = null;
+let httpHandler: ((path: string, init?: RequestInit) => Promise<Response> | Response) | null = null;
+
+/** HTTP answers for this test. Sockets and HTTP both go through the one fake connection bound in `beforeEach`. */
+function bindFakeServer(onRequest: (path: string, init?: RequestInit) => Promise<Response> | Response): void {
+  httpHandler = onRequest;
+}
 
 beforeEach(() => {
   testStorage = bindTestStorage();
   httpFetches.length = 0;
+  httpHandler = null;
   monitoringNotices = [];
   nextSocketHandler = null;
   latest = null;
@@ -73,6 +80,12 @@ beforeEach(() => {
     id: "srv-chat-test",
     kind: "home",
     status: "open",
+    onRequest: async (path, init) => {
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+      httpFetches.push({ url: path, body });
+      if (httpHandler) return await httpHandler(path, init);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
     onSocket: (kind, fields) => {
       if (nextSocketHandler) return nextSocketHandler(kind, fields);
       return { socket: createFakeSocket(), grant: { role: "control" } };
@@ -109,8 +122,8 @@ afterEach(() => {
 describe("Objective composer lifetime", () => {
   it("keeps a send alive without a view and does not resend or erase a newer draft", async () => {
     let finish!: (response: Response) => void;
-    const fetch = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
-    vi.stubGlobal("fetch", fetch);
+    const onRequest = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    bindFakeServer(onRequest);
     const draft = getComposerDraft("op-send-lifetime");
     const unsubscribe = draft.subscribe(() => {});
     draft.setText("send once");
@@ -120,9 +133,9 @@ describe("Objective composer lifetime", () => {
     expect(returned.read()).toMatchObject({ text: "send once", sending: true });
     expect(await returned.send("send once")).toBe(false);
     returned.setText("next instruction");
-    finish({ ok: true } as Response);
+    finish(new Response(null, { status: 200 }));
     expect(await sending).toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(onRequest).toHaveBeenCalledTimes(1);
     expect(returned.read()).toMatchObject({ text: "next instruction", sending: false, failed: false });
     disposeObjectiveViewState("op-send-lifetime");
   });
@@ -131,10 +144,10 @@ describe("Objective composer lifetime", () => {
     const revoke = vi.fn();
     vi.stubGlobal("URL", { createObjectURL: () => "blob:owned-draft", revokeObjectURL: revoke });
     let finish!: (response: Response) => void;
-    const fetch = vi.fn((input: RequestInfo | URL) => String(input) === "/api/v1/agent/attachments"
+    const onRequest = vi.fn((path: string) => path === "/api/v1/agent/attachments"
       ? new Promise<Response>((resolve) => { finish = resolve; })
-      : Promise.resolve({ ok: true } as Response));
-    vi.stubGlobal("fetch", fetch);
+      : Promise.resolve(new Response(null, { status: 200 })));
+    bindFakeServer(onRequest);
     let ids = ["op-upload-lifetime"];
     let changed!: () => void;
     const dispose = installObjectiveViewState({
@@ -150,11 +163,10 @@ describe("Objective composer lifetime", () => {
     expect(revoke).toHaveBeenCalledWith("blob:owned-draft");
     saveTerminalViewPosition("op-upload-lifetime", { following: false, bottomDistance: 20 });
     expect(readTerminalViewPosition("op-upload-lifetime")).toBeUndefined();
-    finish({ ok: true, json: async () => ({ id: "late-attachment" }) } as Response);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(fetch).toHaveBeenCalledWith("/api/v1/agent/attachments/late-attachment", expect.objectContaining({ method: "DELETE" }));
+    finish(new Response(JSON.stringify({ id: "late-attachment" }), { status: 200, headers: { "content-type": "application/json" } }));
+    await vi.waitFor(() => {
+      expect(onRequest).toHaveBeenCalledWith("/api/v1/agent/attachments/late-attachment", expect.objectContaining({ method: "DELETE" }));
+    });
     expect(draft.read()).toMatchObject({ text: "", attachments: [] });
     dispose();
   });
@@ -460,14 +472,16 @@ it("keeps independent group journals alive across view closure, merges only conf
   setObjectiveRuntime("waking", { lifecycle: "dormant" });
   const dormant = (id: string) => ({ ...session(id), status: "dormant" as const, chatActive: false });
   setAgentState({ sessions: { root: session("root"), member: session("member"), archived: dormant("archived"), waking: dormant("waking") } });
-  // 휴면 참여자의 지난 대화는 파일 읽기 라우트로만 온다. 응답 시점은 테스트가 쥔다.
+  // 휴면 참여자의 지난 대화는 연결 객체의 파일 읽기 라우트로만 온다. 응답 시점은 테스트가 쥔다.
   const histories = new Map<string, (text: string) => void>();
-  const defaultFetch = fetch;
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const history = /\/sessions\/([^/]+)\/chat-history$/.exec(String(input));
-    if (!history) return defaultFetch(input, init);
+  bindFakeServer(async (path) => {
+    const history = /\/sessions\/([^/]+)\/chat-history$/.exec(path);
+    if (!history) return new Response(null, { status: 404 });
     const text = await new Promise<string>((resolve) => histories.set(history[1]!, resolve));
-    return { ok: true, json: async () => ({ entries: [{ seq: 1, at: 50, event: { kind: "text", text } }], truncated: false }) } as Response;
+    return new Response(JSON.stringify({ entries: [{ seq: 1, at: 50, event: { kind: "text", text } }], truncated: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
   });
   const dispose = installGroupTimeline({ experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} } });
   function GroupProbe() { group = useGroupTimeline("root"); return null; }
@@ -562,6 +576,14 @@ it("keeps group timeline sockets and dormant history closed until the conversati
   setObjectiveRuntime("archived", { lifecycle: "dormant" });
   const session = { sessionId: "root", terminalSessionId: "root", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
   setAgentState({ sessions: { root: session, archived: { ...session, sessionId: "archived", terminalSessionId: "archived", status: "dormant" as const, chatActive: false }, unviewed: { ...session, sessionId: "unviewed", terminalSessionId: "unviewed" } } });
+  const historyRequests: string[] = [];
+  bindFakeServer(async (path) => {
+    historyRequests.push(path);
+    return new Response(JSON.stringify({ entries: [], truncated: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
   const dispose = installGroupTimeline({
     experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} },
     conversation: { isActive: () => active, subjectObjectiveId: () => subject, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },

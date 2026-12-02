@@ -6,6 +6,8 @@ import type { ObjectiveClusterSource } from "../../../../objectives/shared/objec
 import { getState, ownObjectiveRuntime, subscribe as subscribeConsole } from "../../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
+import { isConnectionSwitchedError } from "../../../../../core/client/src/runtime/server-store.js";
+import { serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { getAgentState, subscribe as subscribeAgent } from "../store.js";
 import { readChatJournalEvent, type AgentChatContext } from "./chat-events.js";
 import { createChatSocketSession } from "./chat-store.js";
@@ -81,7 +83,7 @@ const HISTORY_PATH = (objectiveId: string) => `/api/v1/agent/sessions/${encodeUR
 
 /** 서버가 트랜스크립트에서 투영한 지난 대화. 응답 줄은 소켓 저널과 같은 모양이라 같은 해석기를 지난다. */
 async function fetchHistory(objectiveId: string, signal: AbortSignal): Promise<ConversationJournal | null> {
-  const response = await fetch(HISTORY_PATH(objectiveId), { signal });
+  const response = await serverRequest(HISTORY_PATH(objectiveId), { signal });
   if (!response.ok) return null;
   const payload = await response.json() as { readonly entries?: unknown; readonly truncated?: unknown };
   if (!Array.isArray(payload.entries)) return null;
@@ -160,11 +162,15 @@ export function installGroupTimeline(ctx: {
         const pending = record;
         const abort = new AbortController();
         pending.history = "loading"; pending.historyAbort = abort; pending.loading = true;
-        void fetchHistory(objectiveRecord.id, abort.signal).catch(() => null).then((journal) => {
+        void fetchHistory(objectiveRecord.id, abort.signal).then(
+          (journal) => ({ kind: "ok" as const, journal }),
+          (error: unknown) => ({ kind: isConnectionSwitchedError(error) ? "switched" as const : "error" as const, journal: null }),
+        ).then((outcome) => {
           // 그새 live 소켓이 섰거나 대화 화면을 떠났다면 abort가 이 응답을 버린다 — 늦은 이력이 live 스냅숏을 덮지 않는다.
           if (disposed || abort.signal.aborted || held.get(objectiveRecord.id) !== pending || pending.historyAbort !== abort) return;
           pending.historyAbort = undefined; pending.loading = false;
-          if (journal) { pending.journal = journal; pending.history = "done"; } else pending.history = "failed";
+          if (outcome.kind === "switched") { pending.history = "idle"; notify(); return; }
+          if (outcome.journal) { pending.journal = outcome.journal; pending.history = "done"; } else pending.history = "failed";
           notify();
         });
       }
