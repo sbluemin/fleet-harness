@@ -205,9 +205,11 @@ function describeMissingObjectiveRecords(): void {
   if (changed) { describedRevision += 1; }
   for (const id of referencedObjectiveIds()) {
     if (active.has(id) || described.has(id) || describing.has(id)) continue;
+    const capturedGeneration = switchGeneration;
     describing.add(id);
     void describeObjective(id)
       .then((description) => {
+        if (capturedGeneration !== switchGeneration) return;
         if (description && removedOwners.has(description.objectiveRecord.commodoreId)) return;
         described.set(id, description === null ? null : {
           id: description.objectiveRecord.id,
@@ -226,6 +228,7 @@ function describeMissingObjectiveRecords(): void {
       })
       .catch(() => { /* 읽지 못하면 이번에는 닫힘으로 두고 다음 변화 때 다시 묻는다 */ })
       .finally(() => {
+        if (capturedGeneration !== switchGeneration) return;
         describing.delete(id);
         describedRevision += 1;
         notify();

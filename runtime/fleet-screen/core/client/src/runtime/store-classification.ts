@@ -60,6 +60,11 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   // ── (가) 기능 서버 범위 — 이미 ServerStore.retain 분리 완료 ───────────────────────────
   { path: "features/browser/client/browser-surface.ts", category: "per-server", owner: "feature-b", retainKey: "browser-surface" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
+  { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
+  { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
+  { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
+  { path: "features/execution/client/objective-view-state.ts", category: "per-server", owner: "feature-a", retainKey: "execution:view-state" },
+  { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:conversation-surface" },
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
   { path: "core/client/src/runtime/layout-policy.ts", category: "device", owner: "skeleton", note: "slots.shell.layout 반응형 배치 정책" },
@@ -83,16 +88,14 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 A 소유, M3·M4 이관 예정) ──
   { path: "features/ai-gateway/client/model-roster-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('ai-gateway:model-roster') 등록" },
-  { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:composer-inbox') 등록(임시 비움, 배치 1 retain 예정)" },
   { path: "features/execution/client/agent/chat/group-timeline-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:group-timeline') 등록" },
   { path: "features/execution/client/agent/chat/group/commander-ledger.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:commander-ledger') 등록(임시 비움, 배치 3b retain 예정)" },
-  { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:group-drafts') 등록(임시 비움, 배치 1 retain 예정)" },
+  { path: "features/execution/client/agent/chat/group/conversation-view.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:conversation-view') 등록(임시 비움, 배치 4b retain 예정)" },
   { path: "features/execution/client/agent/chat/group/ledger-split-panes.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:ledger-split-panes') 등록" },
   { path: "features/execution/client/agent/experiments-api.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:objective-reveals') 등록" },
   { path: "features/execution/client/agent/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:agent') 등록(임시 비움, 배치 3a retain 예정)" },
   { path: "features/execution/client/approval/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:approvals') 등록(임시 비움, 배치 3b retain 예정)" },
   { path: "features/execution/client/objective-marks.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:marks') 등록(임시 비움, 배치 3b retain 예정)" },
-  { path: "features/execution/client/objective-view-state.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:view-state') 등록(임시 비움, 배치 1 retain 예정)" },
   { path: "features/execution/client/standalone-cli/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:standalone-cli') 등록(임시 비움, 배치 3b retain 예정)" },
   { path: "features/objectives/client/followups.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:followups') 등록(임시 비움, 배치 3c retain 예정)" },
   { path: "features/objectives/client/objectives-state.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:state') 등록(임시 비움, 배치 3c retain 예정)" },
@@ -108,7 +111,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workspace/client/conversation/context-rail/mobile.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:mobile-context-rail') 등록" },
   { path: "features/workspace/client/conversation/context-rail/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:context-rail') 등록(임시 비움, 배치 4a retain 예정)" },
   { path: "features/workspace/client/conversation/conversation-slots.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:conversation-slots') 등록(거울 3종만 초기화)" },
-  { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:conversation-surface') 등록(임시 비움, 배치 1 retain 예정)" },
   { path: "features/workspace/client/conversation/workbench/workbench-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:workbench') 등록(임시 비움, 배치 4a retain 예정)" },
   { path: "features/workspace/client/sidebar/commander-expansion.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:commander-expansion') 등록(임시 비움, 배치 4b retain 예정)" },
   { path: "features/workspace/client/sidebar/group-collapse-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:group-collapse') 등록(배치 4c serverStore.storage 분리 예정)" },

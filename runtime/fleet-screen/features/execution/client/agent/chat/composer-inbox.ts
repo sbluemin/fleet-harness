@@ -5,62 +5,88 @@
  * 로 자리를 쥔다. 보내는 일은 하지 않는다 — 발사는 언제나 사람의 Enter 다.
  */
 
-import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
+import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
+
+export const COMPOSER_INBOX_RETAIN_KEY = "execution:composer-inbox";
 
 export interface ComposerInboxEntry {
   readonly files: readonly File[];
 }
 
-const pending = new Map<string, ComposerInboxEntry[]>();
-const listeners = new Map<string, Set<() => void>>();
-const claims = new Map<string, Array<(entry: ComposerInboxEntry) => void>>();
-
-registerConnectionSwitchReset("execution:composer-inbox", () => {
-  if (pending.size === 0) return;
-  const affected = [...pending.keys()];
-  pending.clear();
-  for (const objectiveId of affected) {
-    for (const listener of [...(listeners.get(objectiveId) ?? [])]) listener();
-  }
-});
-
-export function pushComposerInbox(objectiveId: string, entry: ComposerInboxEntry): void {
-  // 이 Objective 의 입력창 자리를 다른 입력창이 쥐고 있으면(대화 중심 화면의 그룹 입력창) 그쪽이 받는다 — 주차된 원장 채팅의
-  // 컴포저는 화면에 없으므로 거기에 쌓지 않는다.
-  const stack = claims.get(objectiveId);
-  const claim = stack?.[stack.length - 1];
-  if (claim) { claim(entry); return; }
-  const queue = pending.get(objectiveId) ?? [];
-  queue.push(entry);
-  pending.set(objectiveId, queue);
-  for (const listener of listeners.get(objectiveId) ?? []) listener();
+interface ComposerInboxBucket {
+  readonly pending: Map<string, ComposerInboxEntry[]>;
+  readonly listeners: Map<string, Set<() => void>>;
+  readonly claims: Map<string, Array<(entry: ComposerInboxEntry) => void>>;
 }
 
-export function drainComposerInbox(objectiveId: string): ComposerInboxEntry[] {
-  const queue = pending.get(objectiveId) ?? [];
-  pending.delete(objectiveId);
+function createBucket(): ComposerInboxBucket {
+  return {
+    pending: new Map(),
+    listeners: new Map(),
+    claims: new Map(),
+  };
+}
+
+function disposeBucket(bucket: ComposerInboxBucket): void {
+  bucket.pending.clear();
+  bucket.listeners.clear();
+  bucket.claims.clear();
+}
+
+const unboundBucket: ComposerInboxBucket = createBucket();
+
+function getBucket(targetStore?: ServerStore | null): ComposerInboxBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundBucket;
+  return store.retain<ComposerInboxBucket>(COMPOSER_INBOX_RETAIN_KEY, createBucket, disposeBucket);
+}
+
+export function pushComposerInbox(objectiveId: string, entry: ComposerInboxEntry, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  // 이 Objective 의 입력창 자리를 다른 입력창이 쥐고 있으면(대화 중심 화면의 그룹 입력창) 그쪽이 받는다 — 주차된 원장 채팅의
+  // 컴포저는 화면에 없으므로 거기에 쌓지 않는다.
+  const stack = bucket.claims.get(objectiveId);
+  const claim = stack?.[stack.length - 1];
+  if (claim) { claim(entry); return; }
+  const queue = bucket.pending.get(objectiveId) ?? [];
+  queue.push(entry);
+  bucket.pending.set(objectiveId, queue);
+  for (const listener of [...(bucket.listeners.get(objectiveId) ?? [])]) listener();
+}
+
+export function drainComposerInbox(objectiveId: string, targetStore?: ServerStore | null): ComposerInboxEntry[] {
+  const bucket = getBucket(targetStore);
+  const queue = bucket.pending.get(objectiveId) ?? [];
+  bucket.pending.delete(objectiveId);
   return queue;
 }
 
-export function subscribeComposerInbox(objectiveId: string, listener: () => void): () => void {
-  const set = listeners.get(objectiveId) ?? new Set<() => void>();
+export function subscribeComposerInbox(objectiveId: string, listener: () => void, targetStore?: ServerStore | null): () => void {
+  const bucket = getBucket(targetStore);
+  const set = bucket.listeners.get(objectiveId) ?? new Set<() => void>();
   set.add(listener);
-  listeners.set(objectiveId, set);
-  return () => { set.delete(listener); if (set.size === 0) listeners.delete(objectiveId); };
+  bucket.listeners.set(objectiveId, set);
+  return () => { set.delete(listener); if (set.size === 0) bucket.listeners.delete(objectiveId); };
 }
 
 /**
  * 이 Objective 의 입력창 자리를 쥔다 — 쥔 동안 맡겨진 첨부는 줄을 서지 않고 곧장 `receive` 로 간다(나중에 쥔 쪽이 먼저다).
  * 쥘 때 이미 쌓여 있던 것도 꺼내 준다. 돌려준 함수로 놓는다.
  */
-export function claimComposerInbox(objectiveId: string, receive: (entry: ComposerInboxEntry) => void): () => void {
-  const stack = claims.get(objectiveId) ?? [];
+export function claimComposerInbox(
+  objectiveId: string,
+  receive: (entry: ComposerInboxEntry) => void,
+  targetStore?: ServerStore | null,
+): () => void {
+  const bucket = getBucket(targetStore);
+  const stack = bucket.claims.get(objectiveId) ?? [];
   stack.push(receive);
-  claims.set(objectiveId, stack);
-  for (const entry of drainComposerInbox(objectiveId)) receive(entry);
+  bucket.claims.set(objectiveId, stack);
+  for (const entry of drainComposerInbox(objectiveId, targetStore)) receive(entry);
   return () => {
     const index = stack.lastIndexOf(receive);
     if (index >= 0) stack.splice(index, 1);
-    if (stack.length === 0 && claims.get(objectiveId) === stack) claims.delete(objectiveId);
+    if (stack.length === 0 && bucket.claims.get(objectiveId) === stack) bucket.claims.delete(objectiveId);
   };
 }

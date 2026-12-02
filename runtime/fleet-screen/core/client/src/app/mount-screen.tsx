@@ -21,7 +21,7 @@ import { closeStandaloneCliPalette } from "../../../../features/execution/client
 import { hydrateUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
 import { clearCommandBoardCommodoreFilter, closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
-import { bindConversationSurfaceLayout, closeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { bindConversationSurfaceLayout, notifyConversationSurfaceActiveServerChanged } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeCommanderRowMenu } from "../../../../features/workspace/client/sidebar/commander-row-menu-store.js";
 import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
@@ -582,7 +582,6 @@ function StoppedConnectionOverlay({
 
 function resetBuiltinUnmigratedFeatureStores(): void {
   abortReleaseNotesFetch();
-  closeConversationSurface();
   closeTheaterInbox();
   closeCommandBoard();
   clearCommandBoardCommodoreFilter();
@@ -1008,6 +1007,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     notifyPaneStoreActiveServerChanged();
     notifyExpandedSurfacesActiveServerChanged();
     notifyMobileStoreActiveServerChanged();
+    notifyConversationSurfaceActiveServerChanged();
     notifySseActiveServerChanged(next);
   }));
   cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
