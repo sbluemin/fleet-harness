@@ -315,6 +315,64 @@ describe("session-manager terminal query replay", () => {
     await manager.stop();
   });
 
+  it("closes orphaned sockets with 4001 when a session disappears during attach or attachViewer without writing to the PTY", async () => {
+    // 1. attach가 기동을 기다리는(마이크로태스크 대기) 동안 PTY가 종료되면 소켓을 4001로 닫고 버퍼 입력을 쓰지 않는다.
+    const { manager: m1, pty: pty1 } = await createHarness();
+    const orphanWait = createMockSocket();
+    const waitAttach = m1.attach(orphanWait, CONTEXT);
+    orphanWait.emitMessage(Buffer.from("must-not-write", "utf8"), true);
+    pty1.emitExit();
+    await waitAttach;
+    expect(orphanWait.closed).toEqual([{ code: 4001, reason: "terminal_closed" }]);
+    expect(orphanWait.sent).toEqual([]);
+    expect(pty1.written).toEqual([]);
+
+    // 이미 넘침(1008)으로 닫힌 소켓이나 이미 닫힌 소켓에는 세션이 사라져도 4001을 중복 전송하지 않는다.
+    const { manager: m1b, pty: pty1b } = await createHarness();
+    const overflowSocket = createMockSocket();
+    const alreadyClosedSocket = createMockSocket();
+    const overflowAttach = m1b.attach(overflowSocket, CONTEXT);
+    const closedAttach = m1b.attach(alreadyClosedSocket, CONTEXT);
+    for (let i = 0; i <= 64; i += 1) overflowSocket.emitMessage(Buffer.from("x", "utf8"), true);
+    alreadyClosedSocket.emitClose();
+    pty1b.emitExit();
+    await Promise.all([overflowAttach, closedAttach]);
+    expect(overflowSocket.closed).toEqual([{ code: 1008, reason: "terminal_buffer_overflow" }]);
+    expect(alreadyClosedSocket.closed).toEqual([]);
+    expect(pty1b.written).toEqual([]);
+
+    // 2. attach가 재생 프레임을 보내는 동안 세션이 사라지면 controls에 들어가지 못한 소켓을 4001로 닫고 버퍼를 쓰지 않는다.
+    const { manager: m2, pty: pty2 } = await createHarness();
+    let terminatedDuringReplay = false;
+    const orphanReplay = createMockSocket({
+      onSend: () => {
+        if (terminatedDuringReplay) return;
+        terminatedDuringReplay = true;
+        m2.terminate(CONTEXT.sessionId);
+      },
+    });
+    const replayAttach = m2.attach(orphanReplay, CONTEXT);
+    orphanReplay.emitMessage(Buffer.from("must-not-write-replay", "utf8"), true);
+    await replayAttach;
+    expect(orphanReplay.closed).toEqual([{ code: 4001, reason: "terminal_closed" }]);
+    expect(pty2.written).toEqual([]);
+
+    // 3. attachViewer가 재생을 보내는 동안 세션이 사라져 viewers에 들어가지 못한 소켓도 4001로 닫는다.
+    const { manager: m3 } = await createHarness();
+    let terminatedDuringViewerReplay = false;
+    const orphanViewer = createMockSocket({
+      onSend: () => {
+        if (terminatedDuringViewerReplay) return;
+        terminatedDuringViewerReplay = true;
+        m3.terminate(CONTEXT.sessionId);
+      },
+    });
+    expect(m3.attachViewer(orphanViewer, CONTEXT.sessionId)).toBe(true);
+    expect(orphanViewer.closed).toEqual([{ code: 4001, reason: "terminal_closed" }]);
+
+    await Promise.all([m1.stop(), m1b.stop(), m2.stop(), m3.stop()]);
+  });
+
 });
 
 interface MockPty extends TerminalPtyHandle {
@@ -322,6 +380,7 @@ interface MockPty extends TerminalPtyHandle {
   readonly written: Array<string | Buffer>;
   readonly resizes: Array<{ readonly cols: number; readonly rows: number }>;
   emitData(data: string): void;
+  emitExit(): void;
 }
 
 interface SentFrame {
@@ -363,6 +422,9 @@ function createMockPty(): MockPty {
     emitData(data) {
       for (const listener of dataListeners) listener(data);
     },
+    emitExit() {
+      for (const listener of [...exitListeners]) listener();
+    },
     onData(callback) {
       dataListeners.push(callback);
       return { dispose: () => removeListener(dataListeners, callback) };
@@ -381,15 +443,16 @@ function createMockPty(): MockPty {
   };
 }
 
-function createMockSocket(): MockSocket {
+function createMockSocket(options: { readonly onSend?: () => void } = {}): MockSocket {
   const messageListeners: Array<(data: TerminalSocketData, isBinary: boolean) => void> = [];
   const closeListeners: Array<() => void> = [];
   return {
     readyState: 1,
     sent: [],
     closed: [],
-    send(data, options) {
-      this.sent.push({ data: Buffer.from(data), binary: options.binary });
+    send(data, sendOptions) {
+      this.sent.push({ data: Buffer.from(data), binary: sendOptions.binary });
+      options.onSend?.();
     },
     close(code, reason) {
       this.closed.push({ code, reason });

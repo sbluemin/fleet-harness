@@ -204,10 +204,20 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
       throw error;
     }
 
-    if (closed || overflowed || socket.readyState !== WS_OPEN_STATE || sessions.get(session.id) !== session) {
+    const abortOrphanedAttach = () => {
       attaching = false;
       preAttachFrames.length = 0;
       preAttachBytes = 0;
+      // 이미 닫혔거나 넘침(1008)으로 닫는 중이면 건드리지 않는다.
+      // 세션이 사라졌는데 소켓만 열려 있으면 controls에 들어가지 못해 영영 열려 남으므로 4001로 닫는다.
+      if (!closed && !overflowed && socket.readyState === WS_OPEN_STATE) {
+        closed = true;
+        closeTerminalSocket(socket);
+      }
+    };
+
+    if (closed || overflowed || socket.readyState !== WS_OPEN_STATE || sessions.get(session.id) !== session) {
+      abortOrphanedAttach();
       return;
     }
 
@@ -220,9 +230,7 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     sendGridFrame(session, socket);
 
     if (closed || overflowed || socket.readyState !== WS_OPEN_STATE || sessions.get(session.id) !== session) {
-      attaching = false;
-      preAttachFrames.length = 0;
-      preAttachBytes = 0;
+      abortOrphanedAttach();
       return;
     }
 
@@ -270,9 +278,13 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     sendReplayEnd(session, socket);
     sendInputFrame(socket, false);
     sendGridFrame(session, socket);
-    if (!closed && socket.readyState === WS_OPEN_STATE && sessions.get(session.id) === session) {
-      session.viewers.add(socket);
+    if (closed || socket.readyState !== WS_OPEN_STATE) return true;
+    if (sessions.get(session.id) !== session) {
+      closed = true;
+      closeTerminalSocket(socket);
+      return true;
     }
+    session.viewers.add(socket);
     return true;
   }
 
@@ -792,21 +804,22 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     await deps.onSessionExit?.(sessionId);
   }
 
+  function closeTerminalSocket(socket: TerminalSocket): void {
+    try { socket.close(4001, "terminal_closed"); }
+    catch (error) { reportFailure("terminal_socket_cleanup_failed", error); }
+  }
+
   async function killSession(session: TerminalSession, options: KillSessionOptions = {}): Promise<void> {
     const killPty = options.killPty ?? true;
-    const closeSocket = (socket: TerminalSocket) => {
-      try { socket.close(4001, "terminal_closed"); }
-      catch (error) { reportFailure("terminal_socket_cleanup_failed", error); }
-    };
     const controls = [...session.controls];
     if (session.activeSocket && !session.controls.has(session.activeSocket)) controls.push(session.activeSocket);
     session.controls.clear();
     session.activeSocket = null;
-    for (const control of controls) closeSocket(control);
+    for (const control of controls) closeTerminalSocket(control);
     // 관전자도 같은 이유로 끝난다 — 남겨 두면 죽은 PTY를 보며 살아 있는 화면인 척한다.
     const viewers = [...session.viewers];
     session.viewers.clear();
-    for (const viewer of viewers) closeSocket(viewer);
+    for (const viewer of viewers) closeTerminalSocket(viewer);
     for (const disposable of session.disposables) {
       try { disposable.dispose(); }
       catch (error) { reportFailure("terminal_disposable_cleanup_failed", error); }
