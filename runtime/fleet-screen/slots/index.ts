@@ -193,6 +193,14 @@ export interface ManagedConsoleControls {
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
   readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
+  /** Open the runtime's own flow for adding a managed server. Null where there is none. */
+  readonly openAddManaged: (() => void) | null;
+  /** Open the runtime's own details view of a managed server. Null where there is none. */
+  readonly openDetails: ((target: string) => void) | null;
+  /** Capture one window of this device for a managed server. `windowId` is the window's name as that server's API gives it. Null where the runtime cannot capture. */
+  readonly captureWindow:
+    | ((target: string, windowId: string) => Promise<{ readonly ok: true; readonly stream: MediaStream } | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }>)
+    | null;
 }
 
 export interface PopupLayerSlot {
@@ -223,6 +231,20 @@ export interface PageSlot {
    * and so does the next open of a closed column. `spaceId` is the space's identifier as that server's API names it.
    */
   selectSpace(surface: PageSurface, spaceId: string): void;
+  /** Where the surface is shown now: in a host the screen attached, in a detached window the runtime owns, or nowhere. */
+  presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
+  /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
+  focusWindow(surface: PageSurface): void;
+  /**
+   * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
+   * calling the detach function. Returns unsubscribe.
+   */
+  onHostRequest(listener: (request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void): () => void;
+  /**
+   * An image made in the runtime's chrome (a screenshot, an annotation) for the screen to attach to what the person is
+   * writing. PNG. It goes only to the screen on this device. The listener returns true when the screen took it. Returns unsubscribe.
+   */
+  onAttachment(listener: (attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean): () => void;
   /**
    * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
    * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.

@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.14, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.15, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -344,6 +344,14 @@ export interface ManagedConsoleControls {
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
   readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
+  /** Open the runtime's own flow for adding a managed server. Null where there is none. */
+  readonly openAddManaged: (() => void) | null;
+  /** Open the runtime's own details view of a managed server. Null where there is none. */
+  readonly openDetails: ((target: string) => void) | null;
+  /** Capture one window of this device for a managed server. `windowId` is the window's name as that server's API gives it. Null where the runtime cannot capture. */
+  readonly captureWindow:
+    | ((target: string, windowId: string) => Promise<{ readonly ok: true; readonly stream: MediaStream } | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }>)
+    | null;
 }
 ```
 
@@ -400,6 +408,20 @@ export interface PageSlot {
    * and so does the next open of a closed column. `spaceId` is the space's identifier as that server's API names it.
    */
   selectSpace(surface: PageSurface, spaceId: string): void;
+  /** Where the surface is shown now: in a host the screen attached, in a detached window the runtime owns, or nowhere. */
+  presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
+  /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
+  focusWindow(surface: PageSurface): void;
+  /**
+   * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
+   * calling the detach function. Returns unsubscribe.
+   */
+  onHostRequest(listener: (request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void): () => void;
+  /**
+   * An image made in the runtime's chrome (a screenshot, an annotation) for the screen to attach to what the person is
+   * writing. PNG. It goes only to the screen on this device. The listener returns true when the screen took it. Returns unsubscribe.
+   */
+  onAttachment(listener: (attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean): () => void;
   /**
    * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
    * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.
@@ -422,7 +444,9 @@ Rules:
 2. **One surface per host, one host per surface.** Attaching a surface that is attached elsewhere moves it.
 3. **Hidden means detached.** The screen detaches when the surface should not show; it does not move the host off-screen or zero its size to hide it.
 4. **Popups never negotiate with pages.** Anything that must appear above a page goes to the popup layer.
-5. `pages` is `null` where the runtime has no native page views. The screen then shows the feature's non-native presentation (remote viewer or nothing), decided by server capabilities.
+5. **Detaching is the runtime's act; the column is the screen's.** "Detach into a window" in the chrome runs at once in the runtime. When `presentation` stops being `attached` the screen collapses the host. Closing the detached window makes the runtime set `none` and then send a `show` request. Attaching a surface that is detached brings it back into the column. Remote surfaces behave the same way.
+6. **Whether a surface is open, and whether it sits in a column or a window, is state of this device.** The new screen and the runtimes do not use the server's surface state, its window commands or `browser:attach` for it; those stay served only under [section 9](#9-old-app-compatibility).
+7. `pages` is `null` where the runtime has no native page views. The screen then shows the feature's non-native presentation (remote viewer or nothing), decided by server capabilities.
 
 The measuring of `host` and the bounds message to the main process live entirely inside `fleet-desktop`.
 
@@ -658,3 +682,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.12 | 2026-12-02 | Section 7: Desktop terminal and chat sockets are relayed by the main process and the document reaches only the app origin, so it never learns a server's host and port (desktop lane; the person's decision of 2026-11-28). The server's socket Origin gate is no longer widened. Section 6.1: optional `ServerConnection.mark` (mobile lane). |
 | v0.13 | 2026-12-02 | Section 7.1 (core lane, four supplements): `403 monitoring_read_only` for a monitoring session's write, status unchanged; only HTTP answers decide connection status, not the SSE `control:reclaimed` event; join failures `403 host_mismatch` (403 means pair again) and `503` without `Retry-After`; sockets end without a close frame (1006) and the reason is read over HTTP. |
 | v0.14 | 2026-12-02 | Section 7.1 (core lane): after a transport drops, the reason is read with one `GET /api/v1/contract`; it is not a polling endpoint. Sections 6.1 and 6.2 (desktop and mobile lanes): `shell.storage` may be capped and a `set` over the cap throws; per-server keys start with `c:<connectionId>:` and are removed on `manage.forget`. |
+| v0.15 | 2026-12-02 | Screen-web request 03 in the shape the desktop lane gave it. Section 6.4: `presentation`, `focusWindow`, `onHostRequest`, `onAttachment`; detaching is the runtime's act and the screen answers host requests; open and column-or-window state is per device, not server state. Section 6.2: `managed.openAddManaged`, `openDetails`, `captureWindow`. |
