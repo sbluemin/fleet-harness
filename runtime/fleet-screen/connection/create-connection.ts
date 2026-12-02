@@ -33,6 +33,8 @@ export const REQUIRED_API_MINOR = 0;
 
 const DEFAULT_RECONNECT_BASE_MS = 1_000;
 const DEFAULT_RECONNECT_MAX_MS = 15_000;
+const STREAM_STALE_AFTER_MS = 75_000;
+const STREAM_FRESHNESS_GRACE_MS = 1_500;
 
 type HaltedStatus = "closed" | "unauthorized" | "incompatible";
 type ContractProbeOutcome = "reopen-transport" | "wait-reconnect" | "stop";
@@ -879,11 +881,21 @@ export const createConnection: CreateConnection = (
     const listenersByEvent = new Map<string, Set<(data: string) => void>>();
     let underlying: TransportEventStream | null = null;
     let underlyingUnsubs = new Map<string, () => void>();
+    let heartbeatUnsub: (() => void) | null = null;
     let streamClosed = false;
     let retryTimer: unknown = null;
     let hasRetryTimer = false;
     let retryDelayMs = baseMs;
     let statusUnsubscribe: (() => void) | null = null;
+
+    // Freshness watch arms per stream only after observing at least one `heartbeat` event.
+    let heartbeatSeen = false;
+    let frameSeq = 0;
+    let lastFrameWallAt = 0;
+    let freshnessTimer: unknown = null;
+    let hasFreshnessTimer = false;
+    let freshnessDueWallAt = 0;
+    let freshnessArmedSeq = 0;
 
     const clearRetry = (): void => {
       if (!hasRetryTimer) return;
@@ -893,14 +905,27 @@ export const createConnection: CreateConnection = (
       timers.clearTimeout(handle);
     };
 
+    const clearFreshness = (): void => {
+      if (!hasFreshnessTimer) return;
+      hasFreshnessTimer = false;
+      const handle = freshnessTimer;
+      freshnessTimer = null;
+      timers.clearTimeout(handle);
+    };
+
     const closeUnderlying = (): void => {
+      clearFreshness();
+      heartbeatSeen = false;
       if (underlying === null) return;
       const active = underlying;
       underlying = null;
       const unsubs = underlyingUnsubs;
       underlyingUnsubs = new Map();
+      const hb = heartbeatUnsub;
+      heartbeatUnsub = null;
       active.onopen = null;
       active.onerror = null;
+      hb?.();
       for (const unsub of unsubs.values()) unsub();
       try {
         active.close();
@@ -917,10 +942,16 @@ export const createConnection: CreateConnection = (
       streamState.set("connecting");
     };
 
+    const recordFrame = (): void => {
+      frameSeq += 1;
+      lastFrameWallAt = Date.now();
+    };
+
     const attachEventOnUnderlying = (active: TransportEventStream, eventName: string): void => {
       if (underlyingUnsubs.has(eventName)) return;
       const unsub = active.on(eventName, (data) => {
         if (streamClosed || underlying !== active) return;
+        recordFrame();
         const set = listenersByEvent.get(eventName);
         if (!set) return;
         for (const listener of [...set]) {
@@ -952,7 +983,7 @@ export const createConnection: CreateConnection = (
       }
 
       let errorReported = false;
-      next.onerror = () => {
+      const handleUnderlyingDrop = (): void => {
         if (errorReported || streamClosed || underlying !== next) return;
         errorReported = true;
         closeUnderlying();
@@ -977,6 +1008,46 @@ export const createConnection: CreateConnection = (
           // When outcome is "wait-reconnect", the status subscription reopens the stream on `open`.
         });
       };
+
+      const scheduleFreshnessCheck = (delayMs: number, settled: boolean, armedSeq: number): void => {
+        if (streamClosed || disposed || underlying !== next) return;
+        clearFreshness();
+        freshnessArmedSeq = armedSeq;
+        freshnessDueWallAt = Date.now() + delayMs;
+        hasFreshnessTimer = true;
+        freshnessTimer = timers.setTimeout(() => {
+          hasFreshnessTimer = false;
+          freshnessTimer = null;
+          if (streamClosed || disposed || underlying !== next || !heartbeatSeen) return;
+
+          // Any frame received since this check was armed keeps the stream alive.
+          if (frameSeq !== freshnessArmedSeq) {
+            const wallSilentMs = Math.max(0, Date.now() - lastFrameWallAt);
+            if (wallSilentMs < STREAM_STALE_AFTER_MS) {
+              scheduleFreshnessCheck(STREAM_STALE_AFTER_MS - wallSilentMs, false, frameSeq);
+              return;
+            }
+          }
+
+          // A timer firing late (sleep or hidden-tab throttling) gets one grace window for buffered frames.
+          if (!settled && Date.now() - freshnessDueWallAt > STREAM_FRESHNESS_GRACE_MS) {
+            scheduleFreshnessCheck(STREAM_FRESHNESS_GRACE_MS, true, frameSeq);
+            return;
+          }
+
+          // Silent past threshold: drop through the exact same single path as `onerror`.
+          handleUnderlyingDrop();
+        }, delayMs);
+      };
+
+      heartbeatUnsub = next.on("heartbeat", () => {
+        if (streamClosed || underlying !== next) return;
+        heartbeatSeen = true;
+        recordFrame();
+        scheduleFreshnessCheck(STREAM_STALE_AFTER_MS, false, frameSeq);
+      });
+
+      next.onerror = handleUnderlyingDrop;
 
       next.onopen = () => {
         if (streamClosed || underlying !== next) return;
