@@ -122,7 +122,9 @@ export type ServerAddResult =
        * fingerprint; nothing was sent), `unreachable` (not reached, or an answer outside the contract), `remote_link_rejected`
        * (join 401: the link expired or was used), `host_mismatch` (join 403), `paired_device_limit` (join 409),
        * `too_many_attempts` (join 429), `busy` (join 503), `remote_link_cookie_failed` (the server's cookie breaks the policy),
-       * `remote_target_persist_failed` (the device could not store the server). A runtime may also pass a code the server
+       * `remote_target_persist_failed` (the device could not store the server), `remote_host_is_self` (the link is for the
+       * server this device already holds as its home), `approval_canceled` (the person cancelled the runtime's own confirmation,
+       * such as the fingerprint check; the screen shows no failure for it). A runtime may also pass a code the server
        * gave. The screen treats the value as a code only: it shows its own sentence for the codes above and a general one for any
        * other value, and never shows the value itself.
        */
