@@ -14,7 +14,6 @@ import { createDurableJsonStore } from "@fleet-console/infra";
 import { sanitizeDurableConsoleState } from "../../workspace/host/durable-state.js";
 import { createObjectiveStorage } from "../host/storage.js";
 import { createObjectivesFeature, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "../host/index.js";
-import { clustersOf } from "../../../../fleet-screen/features/objectives/client/clusters.js";
 import { imageInfo } from "../host/attachments.js";
 import { criteriaSettleAdvice, inboxReasons } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK, MAX_TOOL_TITLE } from "../host/console-tools.js";
@@ -27,6 +26,51 @@ import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITE
 import { RESULT_LIMITS, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/results";
 import { createGhPrLookup, createPrStatusService } from "../host/pr-status.js";
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
+
+const OBJECTIVE_CLUSTERS_VECTOR = JSON.parse(
+  fs.readFileSync(
+    new URL("../../../../fleet-protocol/features/objectives/shared/vectors/objective-clusters.json", import.meta.url),
+    "utf8",
+  ),
+) as { readonly beforeDone: unknown; readonly afterDone: unknown };
+
+function normalizeObjectiveForVector(
+  raw: Objective,
+  ids: Readonly<Record<string, string>>,
+  head: string,
+): unknown {
+  const normStr = (s: string): string => {
+    if (s in ids) return ids[s]!;
+    if (s.startsWith(`${head}-`)) return `obj-head-${s.slice(head.length + 1)}`;
+    return s;
+  };
+  const walk = (value: unknown, key?: string): unknown => {
+    if (typeof value === "string") return normStr(value);
+    if (Array.isArray(value)) {
+      return value.map((item, idx) => {
+        const mapped = walk(item);
+        if (
+          mapped &&
+          typeof mapped === "object" &&
+          !Array.isArray(mapped) &&
+          "id" in mapped &&
+          (key === "actions" || key === "memberHistory" || key === "records")
+        ) {
+          const prefix = key === "actions" ? "action-" : key === "memberHistory" ? "history-" : "record-";
+          return { ...mapped, id: `${prefix}${idx + 1}` };
+        }
+        return mapped;
+      });
+    }
+    if (value && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) out[normStr(k)] = walk(v, k);
+      return out;
+    }
+    return value;
+  };
+  return walk(raw);
+}
 
 /**
  * 목표의 필수 계약 — 목표 레코드는 Objective 없이 태어나고, 개시·구상 때 같은 id 의 지휘관이 한 번만 선다.
@@ -866,12 +910,16 @@ describe("Objectives contract", () => {
     expect((await launch.setPreset(objective.id, { model: "sonnet" })).commander).toMatchObject({ model: "sonnet[1m]" });
     // 위임할 때마다 새 Objective 을 만들지 않는다 — 같은 구성원의 임무는 같은 Objective 이다.
     expect(store.find(objective.id)!.missions.map((mission) => mission.objectiveId)).toEqual([research, build, build]);
-    // 임무 진행(blocked/done)은 그대로 두되, 실제 구성원 입력 대기를 별도 신호로 cluster 서술자에 전달한다.
-    const clusterMember = (id: string) => clustersOf([store.find(objective.id)!], new Map([...activity].map(([key, value]) => [key, value])))[0]!.members.find((member) => member.objectiveId === id)!;
-    activity.set(build, "awaiting");
-    expect(clusterMember(build)).toMatchObject({ progress: "blocked", awaitingInput: true });
-    activity.set(build, "idle");
-    expect(clusterMember(build)).toMatchObject({ progress: "blocked", awaitingInput: false });
+    const vectorIds = {
+      [objective.id]: "obj-1",
+      [research]: "member-research",
+      [build]: "member-build",
+      [a!.id]: "mission-a",
+      [b!.id]: "mission-b",
+      [c!.id]: "mission-c",
+    };
+    // 임무 진행(blocked/done)과 화면 cluster 투영이 대조하는 서버 Objective 스냅숏을 프로토콜 고정 자료와 대조한다.
+    expect(normalizeObjectiveForVector(store.find(objective.id)!, vectorIds, head)).toEqual(OBJECTIVE_CLUSTERS_VECTOR.beforeDone);
     // 다시 세워도 살아 있는 구성원은 그대로, 휴면한 구성원은 새로 띄우지 않고 세션째 재개한다.
     activity.set(research, "dormant");
     expect((await launch.muster(objective.id)).map((member) => member.state)).toEqual(["ready", "ready"]);
@@ -879,8 +927,7 @@ describe("Objectives contract", () => {
     // 다시 작업해 다시 완료하면 기록이 쌓인다(종류는 위치로).
     store.missionDone(objective.id, a!.id, ["a done"]);
     store.missionDone(objective.id, a!.id, ["a redone", "fixed the gap"]);
-    activity.set(research, "awaiting");
-    expect(clusterMember(research)).toMatchObject({ progress: "done", awaitingInput: true });
+    expect(normalizeObjectiveForVector(store.find(objective.id)!, vectorIds, head)).toEqual(OBJECTIVE_CLUSTERS_VECTOR.afterDone);
     activity.set(research, "idle");
     // 사령관의 완료도 보관하지 않는다 — 지휘관 Objective 은 제자리에 남고 active 목록에 done 으로 서며 기록·연결도 그대로 보인다.
     activity.set(objective.id, "awaiting");
