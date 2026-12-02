@@ -630,6 +630,7 @@ code.hljs {
   margin: 0;
   padding: var(--space-6);
   border: none;
+  overscroll-behavior: contain;
   background: var(--ink-abyss);
   color: var(--text-primary);
 }
