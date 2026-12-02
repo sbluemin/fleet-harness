@@ -230,7 +230,7 @@ function readActivity(value: unknown): ObjectiveUseActivity {
  * `AbortSignal.any`(iOS 17.4 미만)·`AbortSignal.timeout`(iOS 16.4 미만)이 없는 WebView에서도
  * 둘 중 먼저 끝나는 쪽에서 중단하고 `dispose()`로 타이머·리스너를 정리한다.
  */
-function createRequestSignal(
+export function createRequestSignal(
   timeoutMs: number,
   parent?: AbortSignal,
 ): { readonly signal: AbortSignal; readonly dispose: () => void } {

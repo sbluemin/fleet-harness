@@ -24,7 +24,7 @@ vi.mock("../core/client/src/integration/objective-records-sse.js", () => ({
 }));
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
 
-const { ComputerScreenShare, ComputerScreenShareProvider } = await import("../features/computer-use/client/computer-screen-share.js");
+const { ComputerScreenShare, ComputerScreenShareProvider, createRequestSignal } = await import("../features/computer-use/client/computer-screen-share.js");
 const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
 
 const target = { id: "target-1", ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
@@ -470,44 +470,39 @@ it("maps ManagedConsoleControls captureWindow permission failures and routes bot
 it("mounts and aborts initial remote preview state on timeout or unmount when AbortSignal.any and AbortSignal.timeout are unavailable", async () => {
   const anyDesc = Object.getOwnPropertyDescriptor(AbortSignal, "any");
   const timeoutDesc = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
-  const origAdd = AbortSignal.prototype.addEventListener;
-  const origRemove = AbortSignal.prototype.removeEventListener;
-  const activeListeners = new Map<AbortSignal, Set<EventListenerOrEventListenerObject>>();
-  const leakedOnLiveSignals = () =>
-    [...activeListeners.entries()].filter(([sig, set]) => !sig.aborted && set.size > 0);
 
   Object.defineProperty(AbortSignal, "any", { value: undefined, configurable: true, writable: true });
   Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true, writable: true });
-  AbortSignal.prototype.addEventListener = function (
-    this: AbortSignal,
-    type: string,
-    listener: EventListenerOrEventListenerObject,
-    options?: boolean | AddEventListenerOptions,
-  ) {
-    if (type === "abort") {
-      let set = activeListeners.get(this);
-      if (!set) {
-        set = new Set();
-        activeListeners.set(this, set);
-      }
-      set.add(listener);
-    }
-    return origAdd.call(this, type, listener, options);
-  } as typeof AbortSignal.prototype.addEventListener;
-  AbortSignal.prototype.removeEventListener = function (
-    this: AbortSignal,
-    type: string,
-    listener: EventListenerOrEventListenerObject,
-    options?: boolean | EventListenerOptions,
-  ) {
-    if (type === "abort") {
-      activeListeners.get(this)?.delete(listener);
-    }
-    return origRemove.call(this, type, listener, options);
-  } as typeof AbortSignal.prototype.removeEventListener;
 
   try {
-    // 1. Timeout aborts before unmount, rejecting the in-flight read and cleaning up parent listeners.
+    // 0. Direct createRequestSignal contract: whichever finishes first aborts and detaches parent listener + timer.
+    const parent1 = new AbortController();
+    const addSpy1 = vi.spyOn(parent1.signal, "addEventListener");
+    const removeSpy1 = vi.spyOn(parent1.signal, "removeEventListener");
+    const req1 = createRequestSignal(3000, parent1.signal);
+    expect(addSpy1).toHaveBeenCalledTimes(1);
+    await flush(3000);
+    expect(req1.signal.aborted).toBe(true);
+    expect((req1.signal.reason as DOMException).name).toBe("TimeoutError");
+    expect(removeSpy1).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const parent2 = new AbortController();
+    const removeSpy2 = vi.spyOn(parent2.signal, "removeEventListener");
+    const req2 = createRequestSignal(3000, parent2.signal);
+    req2.dispose();
+    expect(removeSpy2).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(req2.signal.aborted).toBe(false);
+
+    const parent3 = new AbortController();
+    const req3 = createRequestSignal(3000, parent3.signal);
+    parent3.abort("unmounted");
+    expect(req3.signal.aborted).toBe(true);
+    expect(req3.signal.reason).toBe("unmounted");
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 1. Timeout aborts before unmount on real provider mount.
     let timeoutSignal: AbortSignal | undefined;
     initialState = (signal) => {
       timeoutSignal = signal;
@@ -525,11 +520,9 @@ it("mounts and aborts initial remote preview state on timeout or unmount when Ab
     expect(timeoutSignal!.reason).toBeInstanceOf(DOMException);
     expect((timeoutSignal!.reason as DOMException).name).toBe("TimeoutError");
     expect(vi.getTimerCount()).toBe(0);
-    expect(leakedOnLiveSignals()).toHaveLength(0);
     mounted.pop()!();
 
-    // 2. Unmount aborts before timeout and clears the pending timeout timer and listeners.
-    activeListeners.clear();
+    // 2. Unmount aborts before timeout and clears the pending timeout timer.
     let unmountSignal: AbortSignal | undefined;
     initialState = (signal) => {
       unmountSignal = signal;
@@ -546,10 +539,8 @@ it("mounts and aborts initial remote preview state on timeout or unmount when Ab
     expect(unmountSignal!.aborted).toBe(true);
     expect((unmountSignal!.reason as { name?: string } | undefined)?.name).not.toBe("TimeoutError");
     expect(vi.getTimerCount()).toBe(0);
-    expect(leakedOnLiveSignals()).toHaveLength(0);
 
-    // 3. Settling before either applies initial state and cleans up timers and listeners.
-    activeListeners.clear();
+    // 3. Settling before either applies initial state and clears timers.
     initialState = async () => new Response(JSON.stringify({ target, sending: false }), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -558,10 +549,7 @@ it("mounts and aborts initial remote preview state on timeout or unmount when Ab
     await flush(0);
     expect(node.querySelector(".computer-screen-share")?.textContent).toBe("Remote preview is off in the host settings.");
     expect(vi.getTimerCount()).toBe(0);
-    expect(leakedOnLiveSignals()).toHaveLength(0);
   } finally {
-    AbortSignal.prototype.addEventListener = origAdd;
-    AbortSignal.prototype.removeEventListener = origRemove;
     if (anyDesc) Object.defineProperty(AbortSignal, "any", anyDesc);
     if (timeoutDesc) Object.defineProperty(AbortSignal, "timeout", timeoutDesc);
   }
