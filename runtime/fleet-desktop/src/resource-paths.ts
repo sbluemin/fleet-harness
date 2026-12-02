@@ -13,6 +13,10 @@ export interface DesktopResourcePaths {
   readonly switchPagePath: string;
   /** 브라우저 크롬 문서(bar.html·rail.html)와 주입 프로그램(chrome.js)이 있는 폴더. */
   readonly browserChromeDir: string;
+  /** Desktop 자기 화면 번들(`fleet-desktop://app`)이 놓이는 폴더(`dist/screen`). */
+  readonly screenDistDir: string;
+  /** 화면 문서 전용 샌드박스 preload 스크립트(`dist/preload/screen.cjs`). */
+  readonly screenPreloadPath: string;
 }
 
 const sourceDir = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +35,8 @@ export function resolveDesktopResourcePaths(isPackaged: boolean, resourcesPath?:
     entryPagePath: path.join(sourceDir, "assets", "entry", "index.html"),
     switchPagePath: path.join(sourceDir, "assets", "entry", "switch.html"),
     browserChromeDir: path.join(sourceDir, "assets", "browser-chrome"),
+    screenDistDir: path.join(sourceDir, "screen"),
+    screenPreloadPath: path.join(sourceDir, "preload", "screen.cjs"),
   };
 }
 

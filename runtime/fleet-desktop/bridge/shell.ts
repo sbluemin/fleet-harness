@@ -1,0 +1,329 @@
+/**
+ * `shell` 도메인 브리지 동작·푸시 주제 목록과 순수 인자 검증.
+ *
+ * Node·DOM·Electron을 가져오지 않는다 — 메인 프로세스·샌드박스 preload·화면 렌더러가
+ * 모두 같은 계약과 같은 바이트 계산식을 공유한다.
+ * 동작 명세 모양(`{ name, validate, budget: { capacity, refillPerSecond }, detachedAllowed }`)은
+ * `bridge/chrome.ts`와 동일해 메인 분배기가 어떤 도메인 표든 그대로 받는다.
+ */
+
+export interface BridgeRateBudget {
+  /** 토큰 버킷 최대 용량(순간 버스트 허용 수). */
+  readonly capacity: number;
+  /** 초당 토큰 보충 속도(요청/초). */
+  readonly refillPerSecond: number;
+}
+
+export interface BridgeActionSpec<
+  TName extends string = string,
+  TArgs = unknown,
+  TResult = unknown,
+> {
+  readonly name: TName;
+  readonly validate: (raw: unknown) => TArgs | null;
+  readonly budget: BridgeRateBudget;
+  /** 분리 브라우저 창(`detached` 역할 webContents)에서 호출을 허용할지 여부. */
+  readonly detachedAllowed: boolean;
+  /** Phantom type marker for extracting result types from the catalog. */
+  readonly _result?: TResult;
+}
+
+export type BridgeActionCatalog = Readonly<Record<string, BridgeActionSpec>>;
+
+export interface BridgeEventSpec<
+  TTopic extends string = string,
+  TSubscribeMethod extends string = string,
+  TPayload = unknown,
+> {
+  readonly topic: TTopic;
+  readonly subscribeMethod: TSubscribeMethod;
+  /** Phantom type marker for extracting payload types from the catalog. */
+  readonly _payload?: TPayload;
+}
+
+export interface BridgeWindowState {
+  readonly fullscreen: boolean;
+  readonly maximized: boolean;
+  readonly focused: boolean;
+}
+
+export interface BridgeInsets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+export interface BridgeTitleBarCutouts {
+  readonly bandHeight: number;
+  readonly leading: { readonly width: number; readonly height: number } | null;
+  readonly trailing: { readonly width: number; readonly height: number } | null;
+}
+
+export interface BridgeAppearanceSurfaces {
+  readonly bg: string;
+  readonly bgDeep: string;
+  readonly surface: string;
+  readonly scrim: string;
+}
+
+export interface BridgeAppearanceInput {
+  readonly scheme: "light" | "dark";
+  readonly background: string;
+  readonly foreground: string;
+  readonly surfaces?: BridgeAppearanceSurfaces;
+}
+
+export interface BridgeStorageEntry {
+  readonly key: string;
+  readonly value: string | null;
+}
+
+export interface BridgeStorageSetInput {
+  readonly entries: readonly BridgeStorageEntry[];
+}
+
+export type BridgeStorageSetResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: "quota_exceeded" | "invalid" };
+
+export type BridgeOpenExternalResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };
+
+export const DEFAULT_DEVICE_STORAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const MAX_STORAGE_BATCH_ENTRIES = 64;
+export const MAX_STORAGE_KEY_LENGTH = 256;
+export const MIN_TITLE_BAR_BAND_HEIGHT = 24;
+export const MAX_TITLE_BAR_BAND_HEIGHT = 128;
+
+const BCP47_LOCALE_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
+const SAFE_COLOR_PATTERN = /^(?:#[\da-fA-F]{3,4}|#[\da-fA-F]{6}|#[\da-fA-F]{8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-zA-Z.,%\s/+-]{1,54}\))$/u;
+const MAX_URL_LENGTH = 4096;
+
+/**
+ * Node `Buffer`와 브라우저 `TextEncoder` 없이 동일한 UTF-8 바이트 수를 센다.
+ * 렌더러(`shell.storage.set` 동기 상한 검사)와 메인(`device-storage.ts`)이 같은 결과를 낸다.
+ */
+export function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+export function computeStorageBytes(entries: Readonly<Record<string, string>>): number {
+  let total = 0;
+  for (const [key, value] of Object.entries(entries)) {
+    total += utf8ByteLength(key) + utf8ByteLength(value);
+  }
+  return total;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validateEmptyObject(raw: unknown): Record<string, never> | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  return Object.keys(raw).length === 0 ? {} : null;
+}
+
+function isSafeColorString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 64 && SAFE_COLOR_PATTERN.test(value);
+}
+
+function validateLocaleArgs(raw: unknown): { readonly locale: string } | null {
+  if (!isPlainRecord(raw)) return null;
+  const { locale } = raw;
+  if (typeof locale !== "string" || locale.length === 0 || locale.length > 32 || !BCP47_LOCALE_PATTERN.test(locale)) {
+    return null;
+  }
+  return { locale };
+}
+
+function validateAppearanceArgs(raw: unknown): BridgeAppearanceInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { scheme, background, foreground, surfaces } = raw;
+  if (scheme !== "light" && scheme !== "dark") return null;
+  if (!isSafeColorString(background) || !isSafeColorString(foreground)) return null;
+  if (surfaces === undefined) {
+    return { scheme, background, foreground };
+  }
+  if (!isPlainRecord(surfaces)) return null;
+  const { bg, bgDeep, surface, scrim } = surfaces;
+  if (!isSafeColorString(bg) || !isSafeColorString(bgDeep) || !isSafeColorString(surface) || !isSafeColorString(scrim)) {
+    return null;
+  }
+  return { scheme, background, foreground, surfaces: { bg, bgDeep, surface, scrim } };
+}
+
+function validateStorageSetArgs(raw: unknown): BridgeStorageSetInput | null {
+  if (!isPlainRecord(raw) || !Array.isArray(raw.entries)) return null;
+  if (raw.entries.length === 0 || raw.entries.length > MAX_STORAGE_BATCH_ENTRIES) return null;
+  const entries: BridgeStorageEntry[] = [];
+  for (const item of raw.entries) {
+    if (!isPlainRecord(item)) return null;
+    const { key, value } = item;
+    if (typeof key !== "string" || key.length === 0 || key.length > MAX_STORAGE_KEY_LENGTH || key.includes("\0")) {
+      return null;
+    }
+    if (value !== null && typeof value !== "string") return null;
+    entries.push({ key, value });
+  }
+  return { entries };
+}
+
+/** `src/window-policy.ts`의 바깥 링크 정책(`http:`·`https:`만 허용)과 같은 허용 범위. */
+export function isAllowedExternalUrl(raw: string): boolean {
+  if (raw.length === 0 || raw.length > MAX_URL_LENGTH || /[\u0000-\u001f\u007f\s]/u.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function validateOpenExternalArgs(raw: unknown): { readonly url: string } | null {
+  if (!isPlainRecord(raw) || typeof raw.url !== "string") return null;
+  if (!isAllowedExternalUrl(raw.url)) return null;
+  return { url: raw.url };
+}
+
+function validateTitleBarSetBandArgs(raw: unknown): { readonly height: number } | null {
+  if (!isPlainRecord(raw)) return null;
+  const { height } = raw;
+  if (typeof height !== "number" || !Number.isFinite(height) || height < MIN_TITLE_BAR_BAND_HEIGHT || height > MAX_TITLE_BAR_BAND_HEIGHT) {
+    return null;
+  }
+  return { height: Math.round(height) };
+}
+
+function validateTitleBarSetBackdropTransparentArgs(raw: unknown): { readonly transparent: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.transparent !== "boolean") return null;
+  return { transparent: raw.transparent };
+}
+
+function defineShellAction<TName extends string, TArgs, TResult>(
+  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
+): BridgeActionSpec<TName, TArgs, TResult> {
+  return spec;
+}
+
+function defineEvent<TTopic extends string, TSubscribeMethod extends string, TPayload>(
+  topic: TTopic,
+  subscribeMethod: TSubscribeMethod,
+): BridgeEventSpec<TTopic, TSubscribeMethod, TPayload> {
+  return { topic, subscribeMethod };
+}
+
+/**
+ * `shell` 도메인 고정 동작 목록.
+ * 처리기가 구현된 동작만 올린다(처리기가 없는 동작은 목록에 넣지 않는다).
+ * 키 이름은 `window.fleetDesktop.shell.<method>`와 1:1로 대응한다.
+ */
+export const SHELL_BRIDGE_ACTIONS = {
+  signalReady: defineShellAction<"shell.signalReady", Record<string, never>, { readonly ok: true }>({
+    name: "shell.signalReady",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
+  }),
+  setLocale: defineShellAction<"shell.setLocale", { readonly locale: string }, { readonly ok: true }>({
+    name: "shell.setLocale",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    validate: validateLocaleArgs,
+  }),
+  setAppearance: defineShellAction<"shell.setAppearance", BridgeAppearanceInput, { readonly ok: true }>({
+    name: "shell.setAppearance",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    validate: validateAppearanceArgs,
+  }),
+  storageSet: defineShellAction<"shell.storageSet", BridgeStorageSetInput, BridgeStorageSetResult>({
+    name: "shell.storageSet",
+    budget: { capacity: 60, refillPerSecond: 60 },
+    detachedAllowed: false,
+    validate: validateStorageSetArgs,
+  }),
+  openExternal: defineShellAction<"shell.openExternal", { readonly url: string }, BridgeOpenExternalResult>({
+    name: "shell.openExternal",
+    budget: { capacity: 5, refillPerSecond: 2 },
+    detachedAllowed: false,
+    validate: validateOpenExternalArgs,
+  }),
+  windowMinimize: defineShellAction<"shell.windowMinimize", Record<string, never>, { readonly ok: true }>({
+    name: "shell.windowMinimize",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
+  }),
+  windowToggleMaximize: defineShellAction<"shell.windowToggleMaximize", Record<string, never>, { readonly ok: true }>({
+    name: "shell.windowToggleMaximize",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
+  }),
+  windowClose: defineShellAction<"shell.windowClose", Record<string, never>, { readonly ok: true }>({
+    name: "shell.windowClose",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
+  }),
+  titleBarSetBand: defineShellAction<"shell.titleBarSetBand", { readonly height: number }, { readonly ok: true }>({
+    name: "shell.titleBarSetBand",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    validate: validateTitleBarSetBandArgs,
+  }),
+  titleBarSetBackdropTransparent: defineShellAction<
+    "shell.titleBarSetBackdropTransparent",
+    { readonly transparent: boolean },
+    { readonly ok: true }
+  >({
+    name: "shell.titleBarSetBackdropTransparent",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    validate: validateTitleBarSetBackdropTransparentArgs,
+  }),
+} as const;
+
+export const SHELL_BRIDGE_EVENTS = {
+  "shell.insetsChanged": defineEvent<"shell.insetsChanged", "shellInsetsChanged", BridgeInsets>(
+    "shell.insetsChanged",
+    "shellInsetsChanged",
+  ),
+  "shell.windowStateChanged": defineEvent<"shell.windowStateChanged", "shellWindowStateChanged", BridgeWindowState>(
+    "shell.windowStateChanged",
+    "shellWindowStateChanged",
+  ),
+  "shell.titleBarCutoutsChanged": defineEvent<
+    "shell.titleBarCutoutsChanged",
+    "shellTitleBarCutoutsChanged",
+    BridgeTitleBarCutouts
+  >("shell.titleBarCutoutsChanged", "shellTitleBarCutoutsChanged"),
+  "shell.storagePrefixRemoved": defineEvent<
+    "shell.storagePrefixRemoved",
+    "shellStoragePrefixRemoved",
+    { readonly prefix: string }
+  >("shell.storagePrefixRemoved", "shellStoragePrefixRemoved"),
+} as const;

@@ -8,7 +8,25 @@ import { applyDesktopIdentity } from "../src/identity.js";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sourceRoot = path.join(desktopRoot, "src");
+const preloadRoot = path.join(desktopRoot, "preload");
+const bridgeRoot = path.join(desktopRoot, "bridge");
+const screenRoot = path.join(desktopRoot, "screen");
 const entryRoot = path.join(desktopRoot, "assets", "entry");
+
+const stripComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
+
+function listFiles(root: string, extensions: readonly string[]): string[] {
+  if (!fs.existsSync(root)) return [];
+  return fs
+    .readdirSync(root, { recursive: true })
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.replaceAll("\\", "/"))
+    .filter((entry) => extensions.some((ext) => entry.endsWith(ext)))
+    .sort();
+}
+
+const NODE_BUILTIN_IMPORT = /from\s+["'](?:node:|fs|path|os|child_process|http|https|net|tls|crypto|stream|url|util|worker_threads|module)["']|require\(\s*["'](?:node:|fs|path|os|child_process|http|https|net|tls|crypto)["']\s*\)/u;
 
 describe("desktop package boundary", () => {
   it("separates development app identity and forwards only explicit development data overrides", () => {
@@ -26,13 +44,66 @@ describe("desktop package boundary", () => {
       .toEqual(["-W", "-n", "--env", "FLEET_CONSOLE_DATA_DIR=/isolated/console", "--env", "FLEET_COMPUTER_USE_FAULT=self_check", "/dev/Fleet Console Dev.app", "--args", "/checkout/desktop"]);
   });
 
-  it("has no copied renderer, HTTP server, PTY, preload, or raw IPC surface", () => {
-    const source = fs.readdirSync(sourceRoot, { recursive: true })
-      .filter((entry): entry is string => typeof entry === "string" && entry.endsWith(".ts"))
-      .map((entry) => fs.readFileSync(path.join(sourceRoot, entry), "utf8"))
-      .join("\n");
-    expect(source).not.toMatch(/from ["'](?:react|vite|xterm|node-pty|ws)["']/);
-    expect(source).not.toMatch(/\b(ipcMain|ipcRenderer|contextBridge|preload|createServer)\b/);
+  it("keeps src/** free of renderer frameworks, HTTP servers, PTYs, and stray IPC/preload surfaces", () => {
+    const files = listFiles(sourceRoot, [".ts"]);
+    expect(files.length).toBeGreaterThan(0);
+
+    const preloadWiringAllowed = new Set(["resource-paths.ts", "window-policy.ts", "main.ts"]);
+    const allowedMainWorkspaceSpecifiers = /^@fleet-console\/(?:protocol(?:\/.*)?|lifecycle(?:\/.*)?)$/u;
+    for (const rel of files) {
+      const content = stripComments(fs.readFileSync(path.join(sourceRoot, rel), "utf8"));
+      expect(content, rel).not.toMatch(/from\s+["'](?:react|react-dom|vite|xterm|node-pty|ws)["']/u);
+      expect(content, rel).not.toMatch(/\bcreateServer\b/u);
+      expect(content, rel).not.toMatch(/\b(?:ipcRenderer|contextBridge)\b/u);
+      if (rel !== "screen-bridge.ts") {
+        expect(content, rel).not.toMatch(/\bipcMain\b/u);
+      }
+      if (!preloadWiringAllowed.has(rel)) {
+        expect(content, rel).not.toMatch(/\bpreload\b/u);
+      }
+      // 계약 R5 & R6: Desktop 메인(src/**)은 fleet-protocol(하위 @fleet-console/lifecycle 포함) 외의
+      // 작업공간 패키지(@fleet-console/process, @fleet-console/openui, @fleet-console/screen 등)를 가져오지 않는다.
+      for (const match of content.matchAll(/from\s+["'](@(?:fleet-console|dotobokuri)\/[^"']+)["']/gu)) {
+        const specifier = match[1]!;
+        expect(specifier, `${rel} imports forbidden workspace package ${specifier}`).not.toMatch(/^@fleet-console\/openui(?:\/|$)/u);
+        expect(specifier, `${rel} violates R5 by importing ${specifier}`).toMatch(allowedMainWorkspaceSpecifiers);
+      }
+    }
+  });
+
+  it("keeps preload/** sandboxed and bridge/** pure (no Electron, Node, React, or DOM)", () => {
+    const preloadFiles = listFiles(preloadRoot, [".ts"]);
+    expect(preloadFiles.length).toBeGreaterThan(0);
+    for (const rel of preloadFiles) {
+      const content = stripComments(fs.readFileSync(path.join(preloadRoot, rel), "utf8"));
+      expect(content, `preload/${rel}`).not.toMatch(NODE_BUILTIN_IMPORT);
+      expect(content, `preload/${rel}`).not.toMatch(/from\s+["'](?:react|react-dom|vite)["']/u);
+      expect(content, `preload/${rel}`).not.toMatch(/\b(?:ipcMain|createServer)\b/u);
+      if (rel !== "screen.ts") {
+        expect(content, `preload/${rel}`).not.toMatch(/from\s+["']electron["']/u);
+      }
+    }
+
+    const bridgeFiles = listFiles(bridgeRoot, [".ts"]);
+    expect(bridgeFiles.length).toBeGreaterThan(0);
+    for (const rel of bridgeFiles) {
+      const content = stripComments(fs.readFileSync(path.join(bridgeRoot, rel), "utf8"));
+      expect(content, `bridge/${rel}`).not.toMatch(NODE_BUILTIN_IMPORT);
+      expect(content, `bridge/${rel}`).not.toMatch(/from\s+["'](?:electron|react|react-dom|vite)["']/u);
+      expect(content, `bridge/${rel}`).not.toMatch(/\b(?:ipcMain|ipcRenderer|contextBridge|window\.|document\.|createServer)\b/u);
+    }
+  });
+
+  it("keeps screen/** free of Electron and Node built-ins (excluding Vite build configs)", () => {
+    const screenFiles = listFiles(screenRoot, [".ts", ".tsx"]).filter(
+      (rel) => !rel.endsWith("vite.config.ts") && rel !== "vite.screen.config.ts",
+    );
+    for (const rel of screenFiles) {
+      const content = stripComments(fs.readFileSync(path.join(screenRoot, rel), "utf8"));
+      expect(content, `screen/${rel}`).not.toMatch(/from\s+["']electron["']/u);
+      expect(content, `screen/${rel}`).not.toMatch(NODE_BUILTIN_IMPORT);
+      expect(content, `screen/${rel}`).not.toMatch(/\b(?:ipcMain|ipcRenderer|contextBridge|createServer)\b/u);
+    }
   });
 
   it("keeps desktop dependencies lean and free of workspace runtime dependencies", () => {
