@@ -30,6 +30,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private var pathMonitor: NWPathMonitor?
   private let sawNetworkLoss = Atomic(false)
   private let pendingLinks = PendingLinkQueue<AppGateway>()
+  private let linkResults = OsLinkResultBuffer()
   private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveOsDeepLink(link) }
 
   private var gateway: AppGateway?
@@ -117,6 +118,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     guard !detached else { return }
     detached = true
     let activeGateway = pendingLinks.onDetached()
+    linkResults.clear()
     revealTimer?.cancel()
     revealTimer = nil
     stopNetworkMonitor()
@@ -215,6 +217,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     }
 
     readyReceivedForDocument = false
+    linkResults.markDocumentUnready()
     webViewRevealed = false
     localCertificateObserved = false
 
@@ -314,6 +317,12 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private func dispatchLifecycleEvent(type: String) {
     guard !detached, let gw = gateway, let view = webView,
           let script = ServersBridge.lifecycleEventScript(type: type, gatewayOrigin: gw.origin) else { return }
+    view.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func dispatchLinkResultEvent(_ event: OsLinkResultEvent) {
+    guard !detached, let gw = gateway, let view = webView,
+          let script = ServersBridge.linkResultEventScript(event, gatewayOrigin: gw.origin) else { return }
     view.evaluateJavaScript(script, completionHandler: nil)
   }
 
@@ -489,6 +498,13 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       readyReceivedForDocument = true
       revealWebView(recovered: recoveringTermination)
       recoveringTermination = false
+      if let buffered = linkResults.markDocumentReady() {
+        // 성공 결과라면 문서가 해당 id를 이미 알 수 있도록 목록을 먼저 맞춘다(규격 4.2절).
+        if case .ok = buffered.result {
+          republishServers()
+        }
+        dispatchLinkResultEvent(buffered)
+      }
 
     case .consoles:
       emitPayload(["type": "consoles"])
@@ -560,6 +576,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     readyReceivedForDocument = false
+    linkResults.markDocumentUnready()
     if edgeToEdge {
       edgeToEdge = false
       layoutWebView()
@@ -601,7 +618,15 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
 
   private func runOsDeepLinkSync(on gw: AppGateway, rawLink: String) {
     guard let ctrl = gw.control else { return }
-    _ = ctrl.addAccessLink(rawLink)
+    let result = ctrl.addAccessLink(rawLink)
+    // addAccessLink는 성공 시 반환 전에 onServersChanged(-> main republishServers)를 먼저 예약한다.
+    // main 큐 FIFO 순서에 따라 결과 이벤트는 목록 갱신 뒤에 도착한다.
+    main { [weak self] in
+      guard let self, !self.detached else { return }
+      if let immediate = self.linkResults.submit(result) {
+        self.dispatchLinkResultEvent(immediate)
+      }
+    }
   }
 
   // MARK: - Expo module surface

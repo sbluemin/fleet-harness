@@ -103,6 +103,7 @@ public enum ServersBridge {
   public static let event = "fleet-mobile-servers"
   public static let callEvent = "fleet-mobile-call"
   public static let lifecycleEvent = "fleet-mobile-lifecycle"
+  public static let linkResultEvent = "fleet-mobile-link-result"
 
   /// 문서 시작 스크립트와 실시간 갱신이 같은 스크립트를 쓴다(JSON 인코딩 후 JS 문자열 이중 인용).
   public static func script(_ snapshot: MobileServersSnapshot, gatewayOrigin: String) -> String {
@@ -142,9 +143,108 @@ public enum ServersBridge {
       + "window.dispatchEvent(new CustomEvent(\"\(lifecycleEvent)\", { detail: d })); })();"
   }
 
+  /// 규격 4.2절: OS 딥링크 추가/재페어링 결과를 `fleet-mobile-link-result`로 문서에 알린다.
+  /// 링크 원문·페어링 토큰·원격 출처는 절대 싣지 않으며 window.* 전역을 두지 않는다.
+  public static func linkResultEventScript(_ event: OsLinkResultEvent, gatewayOrigin: String) -> String? {
+    guard event.seq > 0 else { return nil }
+    var payload: [String: Any] = [
+      "v": 1,
+      "seq": event.seq,
+    ]
+    switch event.result {
+    case .ok(let id):
+      guard TargetStore.isValidId(id) else { return nil }
+      payload["ok"] = true
+      payload["id"] = id
+    case .failed(let reason, let retryAfterSeconds):
+      guard !reason.isEmpty else { return nil }
+      payload["ok"] = false
+      payload["reason"] = reason
+      if let retryAfterSeconds, retryAfterSeconds > 0 {
+        payload["retryAfterSeconds"] = retryAfterSeconds
+      }
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+          let json = String(data: data, encoding: .utf8) else { return nil }
+    let literal = jsQuote(json)
+    let origin = jsQuote(gatewayOrigin)
+    return "(() => { if (window.top !== window || location.origin !== \(origin)) return; "
+      + "const d = Object.freeze(JSON.parse(\(literal))); "
+      + "window.dispatchEvent(new CustomEvent(\"\(linkResultEvent)\", { detail: d })); })();"
+  }
+
   private static func jsQuote(_ value: String) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.withoutEscapingSlashes]
     return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+  }
+}
+
+/// 규격 4.2절 `fleet-mobile-link-result` 1건(일련번호 포함).
+public struct OsLinkResultEvent: Equatable, Sendable {
+  public let result: AppControlHandler.AddResult
+  public let seq: Int
+
+  public init(result: AppControlHandler.AddResult, seq: Int) {
+    self.result = result
+    self.seq = seq
+  }
+}
+
+/// 규격 4.2절 `fleet-mobile-link-result` 발행·보관 상태기.
+/// - 뷰 생애마다 `seq`를 1부터 단조 증가시킨다.
+/// - 문서 `ready` 전에 끝난 결과는 가장 마지막 하나만 보관했다가 `ready` 직후 한 번 꺼내 발행한다.
+/// - `ready` 이후 결과는 즉시 돌려준다.
+/// - 뷰 분리/종료(`clear`) 시 보관분과 이후 발행을 비운다.
+public final class OsLinkResultBuffer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var nextSeq = 0
+  private var documentReady = false
+  private var closed = false
+  private var pending: OsLinkResultEvent?
+
+  public init() {}
+
+  public func submit(_ result: AppControlHandler.AddResult) -> OsLinkResultEvent? {
+    lock.lock(); defer { lock.unlock() }
+    if closed { return nil }
+    nextSeq += 1
+    let event = OsLinkResultEvent(result: result, seq: nextSeq)
+    if documentReady {
+      return event
+    }
+    pending = event
+    return nil
+  }
+
+  /// 문서가 `ready`를 보낸 직후 호출한다. 보관 중이던 마지막 결과(있으면)를 꺼내 비운다.
+  public func markDocumentReady() -> OsLinkResultEvent? {
+    lock.lock(); defer { lock.unlock() }
+    if closed { return nil }
+    documentReady = true
+    let out = pending
+    pending = nil
+    return out
+  }
+
+  /// 문서 재적재/커밋 시 `ready` 상태를 되돌린다(차가운 시작 보관분은 유지해 `ready` 뒤 전달).
+  public func markDocumentUnready() {
+    lock.lock()
+    documentReady = false
+    lock.unlock()
+  }
+
+  /// 뷰 분리·종료 시 보관분을 비우고 닫는다.
+  public func clear() {
+    lock.lock()
+    closed = true
+    documentReady = false
+    pending = nil
+    lock.unlock()
+  }
+
+  func pendingForTesting() -> OsLinkResultEvent? {
+    lock.lock(); defer { lock.unlock() }
+    return pending
   }
 }

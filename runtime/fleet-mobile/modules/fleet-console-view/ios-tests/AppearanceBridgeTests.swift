@@ -169,6 +169,65 @@ final class AppearanceBridgeTests: XCTestCase {
     XCTAssertNil(ServersBridge.lifecycleEventScript(type: "", gatewayOrigin: "https://127.0.0.1:41234"))
   }
 
+  /// 규격 4.2절 `fleet-mobile-link-result`: 모양·seq 단조 증가·ready 전 마지막 1건 보관·분리 시 비움·비밀 비노출.
+  func testOsLinkResultEventScriptAndPreReadyBuffer() throws {
+    let origin = "https://127.0.0.1:41234"
+    let buffer = OsLinkResultBuffer()
+
+    // ready 전 두 건이 끝나면 마지막 1건만 보관하고 seq는 1, 2로 단조 증가한다.
+    XCTAssertNil(buffer.submit(.failed(reason: "too_many_attempts", retryAfterSeconds: 30)))
+    XCTAssertEqual(buffer.pendingForTesting()?.seq, 1)
+    XCTAssertNil(buffer.submit(.ok(id: "srv-abc-123")))
+    XCTAssertEqual(buffer.pendingForTesting()?.seq, 2)
+
+    // 커밋(unready)은 차가운 시작 보관분을 지우지 않는다.
+    buffer.markDocumentUnready()
+    XCTAssertEqual(buffer.pendingForTesting()?.seq, 2)
+
+    // ready 직후 마지막 1건을 한 번 꺼내고 비운다.
+    let flushed = try XCTUnwrap(buffer.markDocumentReady())
+    XCTAssertEqual(flushed, OsLinkResultEvent(result: .ok(id: "srv-abc-123"), seq: 2))
+    XCTAssertNil(buffer.pendingForTesting())
+
+    let okScript = try XCTUnwrap(ServersBridge.linkResultEventScript(flushed, gatewayOrigin: origin))
+    XCTAssertTrue(okScript.contains("fleet-mobile-link-result"))
+    XCTAssertTrue(okScript.contains(origin))
+    XCTAssertTrue(okScript.contains("\\\"id\\\":\\\"srv-abc-123\\\""))
+    XCTAssertTrue(okScript.contains("\\\"ok\\\":true"))
+    XCTAssertTrue(okScript.contains("\\\"seq\\\":2"))
+    XCTAssertTrue(okScript.contains("\\\"v\\\":1"))
+    XCTAssertFalse(okScript.contains("__fleetMobile"))
+
+    // ready 이후 실패 결과(같은 사유 반복 포함)는 즉시 반환되고 seq가 증가한다.
+    let fail1 = try XCTUnwrap(buffer.submit(.failed(reason: "too_many_attempts", retryAfterSeconds: 45)))
+    let fail2 = try XCTUnwrap(buffer.submit(.failed(reason: "pin_mismatch", retryAfterSeconds: nil)))
+    XCTAssertEqual(fail1.seq, 3)
+    XCTAssertEqual(fail2.seq, 4)
+
+    let fail1Script = try XCTUnwrap(ServersBridge.linkResultEventScript(fail1, gatewayOrigin: origin))
+    XCTAssertTrue(fail1Script.contains("\\\"ok\\\":false"))
+    XCTAssertTrue(fail1Script.contains("\\\"reason\\\":\\\"too_many_attempts\\\""))
+    XCTAssertTrue(fail1Script.contains("\\\"retryAfterSeconds\\\":45"))
+    XCTAssertTrue(fail1Script.contains("\\\"seq\\\":3"))
+
+    let fail2Script = try XCTUnwrap(ServersBridge.linkResultEventScript(fail2, gatewayOrigin: origin))
+    XCTAssertTrue(fail2Script.contains("\\\"reason\\\":\\\"pin_mismatch\\\""))
+    XCTAssertFalse(fail2Script.contains("retryAfterSeconds"))
+
+    // 잘못된 id/빈 reason은 거부한다.
+    XCTAssertNil(ServersBridge.linkResultEventScript(OsLinkResultEvent(result: .ok(id: "bad id!"), seq: 5), gatewayOrigin: origin))
+    XCTAssertNil(ServersBridge.linkResultEventScript(OsLinkResultEvent(result: .failed(reason: "", retryAfterSeconds: nil), seq: 6), gatewayOrigin: origin))
+
+    // 뷰 분리/종료(clear) 시 보관분을 비우고 이후 발행을 막는다.
+    let detachedBuffer = OsLinkResultBuffer()
+    XCTAssertNil(detachedBuffer.submit(.ok(id: "srv-1")))
+    XCTAssertNotNil(detachedBuffer.pendingForTesting())
+    detachedBuffer.clear()
+    XCTAssertNil(detachedBuffer.pendingForTesting())
+    XCTAssertNil(detachedBuffer.markDocumentReady())
+    XCTAssertNil(detachedBuffer.submit(.ok(id: "srv-2")))
+  }
+
   func testAcceptsTheSeamlessShapesKeyForKey() {
     let accept = { (body: String) in AppearanceBridge.accept(fromCommittedView: true, isMainFrame: true, fromGatewayOrigin: true, body: body) }
     let id = "0F8E3A52-1C2B-4C11-9E3F-0123456789AB"
