@@ -27,10 +27,12 @@ internal data class PersistedTarget(
   val port: Int,
   val label: String,
   val fingerprint: String,
-  val loopback: LoopbackIdentity,
+  val loopback: LoopbackIdentity = LoopbackIdentity.PLACEHOLDER,
   val id: String = java.util.UUID.randomUUID().toString(),
   /** The person renamed this console on this device; re-adding the same address keeps that name. */
   val renamed: Boolean = false,
+  /** Server owner ended this session (`reclaimed`); stays closed across restarts until reopen or re-add. */
+  val closed: Boolean = false,
 ) {
   val consoleUrl: String get() = "$origin/console/"
   val joinUrl: String get() = "$origin/api/v1/join"

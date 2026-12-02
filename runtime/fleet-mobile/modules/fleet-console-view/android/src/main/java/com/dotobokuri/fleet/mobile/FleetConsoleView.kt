@@ -1,11 +1,17 @@
 package com.dotobokuri.fleet.mobile
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -73,10 +79,16 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   private val onFleetEvent by EventDispatcher()
   private val targetStore = TargetStore(context)
+  private val deviceStorage = DeviceStorageStore(context)
   private val cookies = FleetCookieStore()
   private val connection = RemoteConnection(cookies)
+  private val embeddedAssets: ConsoleAssets? = ConsoleAssets.tryLoad(context.assets)
+  private val embeddedMode: Boolean = embeddedAssets != null
   private val worker = Executors.newSingleThreadExecutor { task ->
     Thread(task, "fleet-mobile-connection").apply { isDaemon = true }
+  }
+  private val storageWorker = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "fleet-mobile-storage").apply { isDaemon = true }
   }
   private val main = Handler(Looper.getMainLooper())
   private val seamless = SeamlessSwitch()
@@ -96,6 +108,16 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private var activeGateway: LoopbackGateway? = null
   private var activeAppearanceChannelReady = false
   private var staging: StagedLoad? = null
+  @Volatile private var appGateway: AppGateway? = null
+  private var embeddedView: StagedConsoleWebView? = null
+  private var embeddedReadyRevealed = false
+  private var embeddedReadyFallback: Runnable? = null
+  private var embeddedPendingRecovery = false
+  private var embeddedRendererReloadStopped = false
+  @Volatile private var embeddedInitialLink: String? = null
+  private var embeddedSurfaceColors: AppearanceMessage.Colors? = null
+  private var embeddedNetworkCallback: ConnectivityManager.NetworkCallback? = null
+  private val embeddedSawNetworkLoss = AtomicBoolean(false)
   private val rendererRecovery = RendererRecovery()
   // The console whose committed page lost its renderer, until a page commits again.
   private var lostPageOrigin: String? = null
@@ -107,7 +129,9 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private val appVersion: String? = try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (_: Exception) { null }
   // Read by JS on the module thread, written on main.
   @Volatile private var appearance = appearanceStore.load()
+  @Volatile private var localeTag: String? = appearanceStore.loadLocale()
   private var systemDark = isSystemDark(resources.configuration)
+  private var systemFontScale = readSystemFontScale(resources.configuration)
   // The document-start script of each view, replaced whenever the value changes so the next load starts right.
   private val startScripts = WeakHashMap<WebView, ScriptHandler>()
   private var documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
@@ -137,7 +161,9 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       )
       insets
     }
-    if (!linkDelivered) {
+    if (embeddedMode) {
+      startEmbeddedHost()
+    } else if (!linkDelivered) {
       activeTarget?.let {
         emit("connecting", label = it.label, origin = it.origin)
         beginAttempt(it, null)
@@ -238,6 +264,15 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   }
 
   private fun receiveLink(rawLink: String) {
+    if (embeddedMode) {
+      val gateway = appGateway
+      if (gateway != null) {
+        worker.execute { gateway.addServerFromLink(rawLink) }
+      } else {
+        embeddedInitialLink = rawLink
+      }
+      return
+    }
     val parsed = try {
       AccessLink.parse(rawLink)
     } catch (_: IllegalArgumentException) {
@@ -252,8 +287,26 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     }
   }
 
+  fun completeScan(requestId: String, accessLink: String?) {
+    worker.execute {
+      appGateway?.scanCoordinator?.complete(requestId, accessLink)
+    }
+  }
+
+  fun getLocale(): String? = localeTag
+
   fun retry() {
     dismissLinkError()
+    if (embeddedMode) {
+      main.post {
+        val gateway = appGateway ?: return@post
+        if (embeddedView == null && !detached) {
+          embeddedRendererReloadStopped = false
+          mountEmbeddedWebView(gateway, recovered = true)
+        }
+      }
+      return
+    }
     val current = activeTarget ?: run {
       emit("error", "pairing_target_invalid")
       return
@@ -264,6 +317,26 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   fun resume() {
     if (Looper.myLooper() != main.looper) {
       main.post(::resume)
+      return
+    }
+    if (embeddedMode) {
+      if (embeddedPendingRecovery && !detached) {
+        embeddedPendingRecovery = false
+        val gateway = appGateway
+        if (gateway != null && embeddedView == null) {
+          if (rendererRecovery.allowsAutomaticReload()) {
+            mountEmbeddedWebView(gateway, recovered = true)
+          } else {
+            embeddedRendererReloadStopped = true
+            emit("error", RendererRecovery.CODE)
+          }
+        }
+        return
+      }
+      if (embeddedReadyRevealed) {
+        emitEmbeddedLifecycle("resume")
+        emit("connected")
+      }
       return
     }
     if (activeView != null) requestRosters()
@@ -374,7 +447,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
    */
   fun navigateBack(promise: Promise) {
     main.post {
-      val view = activeView ?: run {
+      val view: WebView = (if (embeddedMode) embeddedView else activeView) ?: run {
         promise.resolve(false)
         return@post
       }
@@ -385,7 +458,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       view.evaluateJavascript(PAGE_BACK_SCRIPT) { result ->
         when {
           settled.get() -> Unit
-          result == "\"absent\"" -> settle(legacyObjectiveBack(view))
+          result == "\"absent\"" -> settle(if (embeddedMode) false else legacyObjectiveBack(view))
           else -> settle(result == "true")
         }
       }
@@ -444,7 +517,17 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onDetachedFromWindow() {
     detached = true
+    unregisterEmbeddedNetworkCallback()
     FleetLinkInbox.detach(linkReceiver)
+    embeddedReadyFallback?.let(main::removeCallbacks)
+    embeddedReadyFallback = null
+    embeddedView?.let {
+      startScripts.remove(it)?.remove()
+      it.destroySafely()
+    }
+    embeddedView = null
+    appGateway?.close()
+    appGateway = null
     attempt.incrementAndGet()
     seamless.cancel()
     rosterQueue.clear()
@@ -454,8 +537,356 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     activeView = null
     activeGateway?.close()
     activeGateway = null
+    storageWorker.shutdown()
     worker.shutdownNow()
     super.onDetachedFromWindow()
+  }
+
+  // ---- Embedded single-gateway host mode (mobile-internal-spec v1.1) ----
+
+  private fun startEmbeddedHost() {
+    val assets = embeddedAssets ?: return
+    worker.execute {
+      if (detached) return@execute
+      // Spec §6: finish legacy screen-memory migration BEFORE loading the embedded document.
+      LegacyScreenMemoryMigrator.migrateIfNeeded(context, this, targetStore, deviceStorage)
+      if (detached) return@execute
+      val gateway = AppGateway(
+        assets = assets,
+        targetStore = targetStore,
+        deviceStorage = deviceStorage,
+        remote = connection,
+        cookies = cookies,
+        deviceNameProvider = ::deviceName,
+        onServersChanged = { main.post(::publishEmbeddedServers) },
+        onScanRequested = { requestId -> emitPayload(mapOf("type" to "scan-request", "request" to requestId)) },
+        onScanReady = { requestId -> main.post { deliverEmbeddedCallReady(requestId) } },
+      )
+      try {
+        gateway.start()
+        gateway.installLocalCookie()
+      } catch (_: Exception) {
+        gateway.close()
+        emit("error", "remote_host_unavailable")
+        return@execute
+      }
+      if (detached) {
+        gateway.close()
+        return@execute
+      }
+      appGateway = gateway
+      main.post {
+        if (!detached && appGateway === gateway) {
+          registerEmbeddedNetworkCallback()
+          mountEmbeddedWebView(gateway)
+        }
+      }
+      val initialLink = embeddedInitialLink
+      embeddedInitialLink = null
+      if (initialLink != null && !detached) {
+        gateway.addServerFromLink(initialLink)
+      }
+    }
+  }
+
+  private fun mountEmbeddedWebView(gateway: AppGateway, recovered: Boolean = false) {
+    if (detached) return
+    embeddedReadyRevealed = false
+    embeddedReadyFallback?.let(main::removeCallbacks)
+    embeddedReadyFallback = null
+    embeddedView?.let { old ->
+      startScripts.remove(old)?.remove()
+      removeView(old)
+      old.destroySafely()
+    }
+    val webView = try { StagedConsoleWebView(context) } catch (_: Exception) {
+      emit("error", "remote_host_unavailable")
+      return
+    }
+    embeddedView = webView
+    with(webView.settings) {
+      javaScriptEnabled = true
+      domStorageEnabled = true
+      databaseEnabled = false
+      allowFileAccess = false
+      allowContentAccess = true
+      allowFileAccessFromFileURLs = false
+      allowUniversalAccessFromFileURLs = false
+      javaScriptCanOpenWindowsAutomatically = false
+      setSupportMultipleWindows(false)
+      setSupportZoom(false)
+      mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+      mediaPlaybackRequiresUserGesture = true
+      builtInZoomControls = false
+      displayZoomControls = false
+      cacheMode = WebSettings.LOAD_NO_CACHE
+      setGeolocationEnabled(false)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) safeBrowsingEnabled = true
+      userAgentString = "$userAgentString $USER_AGENT_PRODUCT"
+    }
+    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
+    webView.setBackgroundColor(effectiveEmbeddedBackground())
+    try {
+      WebViewCompat.addWebMessageListener(
+        webView,
+        AppearanceBridge.MESSAGE_OBJECT,
+        setOf(gateway.origin),
+        object : WebViewCompat.WebMessageListener {
+          override fun onPostMessage(
+            view: WebView,
+            message: WebMessageCompat,
+            sourceOrigin: Uri,
+            isMainFrame: Boolean,
+            replyProxy: JavaScriptReplyProxy,
+          ) {
+            val accepted = AppearanceBridge.accept(
+              fromCommittedView = view === embeddedView,
+              isMainFrame = isMainFrame,
+              fromGatewayOrigin = isAppGatewayOrigin(sourceOrigin, gateway),
+              body = message.data,
+            ) ?: return
+            onAppearanceMessage(accepted)
+          }
+        },
+      )
+    } catch (_: Exception) {
+    }
+    installEmbeddedStartScripts(webView, gateway)
+    webView.setDownloadListener { _, _, _, _, _ -> }
+    webView.webChromeClient = object : WebChromeClient() {
+      override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean = false
+      override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
+      override fun onShowFileChooser(webView: WebView?, filePathCallback: ValueCallback<Array<Uri>>?, fileChooserParams: FileChooserParams?): Boolean {
+        val callback = filePathCallback ?: return true
+        val view = webView ?: return true
+        val answer = FileChooserAnswer(view, fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE, callback)
+        val pick = ImagePick.from(
+          fromActiveConsole = isActiveConsolePage(view),
+          mode = fileChooserParams?.mode ?: -1,
+          acceptTypes = fileChooserParams?.acceptTypes,
+        )
+        if (pick == null || !openImagePicker(pick, answer)) answer.deliver(null)
+        return true
+      }
+      override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean = true
+    }
+    webView.webViewClient = object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean {
+        if (!request.isForMainFrame) return !isAppGatewayOrigin(request.url, gateway)
+        if (isAllowedAppMainFrame(request.url, gateway)) return false
+        if (request.hasGesture() && isForeignWebFromEmbedded(request.url, gateway)) {
+          delegateExternally(request.url)
+        }
+        return true
+      }
+
+      @Deprecated("Deprecated by Android")
+      override fun shouldOverrideUrlLoading(view: WebView?, url: String): Boolean {
+        val uri = Uri.parse(url)
+        return !isAllowedAppMainFrame(uri, gateway)
+      }
+
+      override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? =
+        if (isAppGatewayOrigin(request.url, gateway)) null else deniedResponse()
+
+      override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+        if (url == null || !isAllowedAppMainFrame(Uri.parse(url), gateway)) {
+          view?.stopLoading()
+          return
+        }
+        if (view === embeddedView) leaveEdgeToEdge()
+        super.onPageStarted(view, url, favicon)
+      }
+
+      override fun onPageCommitVisible(view: WebView?, url: String?) {
+        super.onPageCommitVisible(view, url)
+        if (!documentStartSupported && view != null && url != null && isAllowedAppMainFrame(Uri.parse(url), gateway)) {
+          view.evaluateJavascript(embeddedDocumentStartScript(gateway), null)
+        }
+      }
+
+      override fun onPageFinished(view: WebView?, url: String?) {
+        if (view === embeddedView) republishAppearance()
+      }
+
+      override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: SslError) {
+        val errorUri = try { Uri.parse(error.url) } catch (_: Exception) { null }
+        val presented = certificateOf(error.certificate)
+        val onlyUntrusted = error.primaryError == SslError.SSL_UNTRUSTED &&
+          error.hasError(SslError.SSL_UNTRUSTED) &&
+          !error.hasError(SslError.SSL_NOTYETVALID) && !error.hasError(SslError.SSL_EXPIRED) &&
+          !error.hasError(SslError.SSL_IDMISMATCH) && !error.hasError(SslError.SSL_DATE_INVALID) &&
+          !error.hasError(SslError.SSL_INVALID)
+        val accepted = onlyUntrusted && errorUri != null && isAppGatewayOrigin(errorUri, gateway) &&
+          presented != null && LocalCertificatePolicy.matches(presented, gateway.localCertificate, gateway.host)
+        if (accepted) handler.proceed() else handler.cancel()
+      }
+
+      override fun onSafeBrowsingHit(view: WebView?, request: WebResourceRequest?, threatType: Int, callback: SafeBrowsingResponse) {
+        callback.backToSafety(true)
+      }
+
+      override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+        if (view != null) onEmbeddedRendererGone(view)
+        return true
+      }
+    }
+    addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    layoutWebViews()
+    post(::layoutWebViews)
+    val fallback = Runnable { revealEmbeddedWebView(recovered) }
+    embeddedReadyFallback = fallback
+    main.postDelayed(fallback, READY_TIMEOUT_MS)
+    webView.loadUrl(gateway.consoleUrl)
+  }
+
+  private fun revealEmbeddedWebView(recovered: Boolean = false) {
+    if (detached || embeddedReadyRevealed) return
+    embeddedReadyRevealed = true
+    embeddedReadyFallback?.let(main::removeCallbacks)
+    embeddedReadyFallback = null
+    val view = embeddedView ?: return
+    view.reveal()
+    view.requestFocus()
+    layoutWebViews()
+    post(::layoutWebViews)
+    emit("connected", recovered = recovered)
+  }
+
+  private fun onEmbeddedRendererGone(view: WebView) {
+    if (detached) return
+    if (view !== embeddedView) {
+      discardDeadView(view)
+      return
+    }
+    embeddedReadyFallback?.let(main::removeCallbacks)
+    embeddedReadyFallback = null
+    embeddedReadyRevealed = false
+    discardDeadView(view)
+    embeddedView = null
+    val gateway = appGateway ?: return
+    if (!hostResumed()) {
+      embeddedPendingRecovery = true
+      return
+    }
+    if (rendererRecovery.allowsAutomaticReload()) {
+      mountEmbeddedWebView(gateway, recovered = true)
+    } else {
+      embeddedRendererReloadStopped = true
+      emit("error", RendererRecovery.CODE)
+    }
+  }
+
+  private fun embeddedServersScript(gateway: AppGateway): String {
+    val serialized = ServersBridge.serialize(
+      targets = targetStore.list(),
+      preferredId = targetStore.preferred(),
+      hasPairingCookie = { target -> cookies.readRemote(target.origin, target.port) != null },
+    )
+    return ServersBridge.script(gateway.origin, serialized)
+  }
+
+  private fun appearanceScriptForEmbedded(): String = AppearanceBridge.script(
+    appearance = appearance,
+    systemDark = systemDark,
+    console = null,
+    appVersion = appVersion,
+    insets = advertisedInsets(),
+    seamlessConsoles = false,
+    systemFontScale = systemFontScale,
+  )
+
+  private fun embeddedDocumentStartScript(gateway: AppGateway): String =
+    appearanceScriptForEmbedded() + deviceStorage.script(gateway.origin) + embeddedServersScript(gateway)
+
+  private fun installEmbeddedStartScripts(webView: WebView, gateway: AppGateway) {
+    if (!documentStartSupported) return
+    try {
+      startScripts.remove(webView)?.remove()
+      startScripts[webView] = WebViewCompat.addDocumentStartJavaScript(
+        webView,
+        embeddedDocumentStartScript(gateway),
+        setOf(gateway.origin),
+      )
+    } catch (_: Exception) {
+      documentStartSupported = false
+    }
+  }
+
+  private fun publishEmbeddedServers() {
+    val view = embeddedView ?: return
+    val gateway = appGateway ?: return
+    val serversScript = embeddedServersScript(gateway)
+    installEmbeddedStartScripts(view, gateway)
+    view.evaluateJavascript(serversScript, null)
+  }
+
+  private fun deliverEmbeddedCallReady(requestId: String) {
+    val view = embeddedView ?: return
+    val gateway = appGateway ?: return
+    view.evaluateJavascript(ServersBridge.callReadyScript(gateway.origin, requestId), null)
+  }
+
+  private fun emitEmbeddedLifecycle(type: String) {
+    if (detached || !embeddedMode) return
+    val view = embeddedView ?: return
+    val gateway = appGateway ?: return
+    view.evaluateJavascript(ServersBridge.lifecycleScript(gateway.origin, type), null)
+  }
+
+  private fun registerEmbeddedNetworkCallback() {
+    if (embeddedNetworkCallback != null) return
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) return
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+    val callback = object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) {
+        if (embeddedSawNetworkLoss.compareAndSet(true, false)) {
+          main.post { emitEmbeddedLifecycle("online") }
+        }
+      }
+
+      override fun onLost(network: Network) {
+        embeddedSawNetworkLoss.set(true)
+      }
+    }
+    try {
+      val req = NetworkRequest.Builder()
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .build()
+      cm.registerNetworkCallback(req, callback)
+      embeddedNetworkCallback = callback
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun unregisterEmbeddedNetworkCallback() {
+    val callback = embeddedNetworkCallback ?: return
+    embeddedNetworkCallback = null
+    try {
+      val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+      cm.unregisterNetworkCallback(callback)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun effectiveEmbeddedBackground(): Int =
+    embeddedSurfaceColors?.background?.let(AppearanceBridge::parseCssHexColor)
+      ?: AppearanceBridge.backgroundColor(appearance.dark(systemDark))
+
+  private fun isAppGatewayOrigin(uri: Uri, gateway: AppGateway): Boolean =
+    uri.scheme == "https" && uri.host == gateway.host && uri.port == gateway.port && uri.encodedUserInfo == null
+
+  private fun isAllowedAppMainFrame(uri: Uri, gateway: AppGateway): Boolean {
+    if (!isAppGatewayOrigin(uri, gateway) || uri.encodedUserInfo != null || uri.fragment != null) return false
+    val path = uri.path.orEmpty()
+    return path == "/console" || path.startsWith("/console/")
+  }
+
+  private fun isForeignWebFromEmbedded(uri: Uri, gateway: AppGateway): Boolean {
+    val scheme = uri.scheme?.lowercase()
+    if ((scheme != "https" && scheme != "http") || uri.host.isNullOrEmpty() || uri.encodedUserInfo != null) return false
+    if (isAppGatewayOrigin(uri, gateway)) return false
+    return targetStore.list().none { sameRemoteOrigin(uri, it) }
   }
 
   private fun beginAttempt(candidate: PersistedTarget, token: String?, arrival: ConsoleArrival? = null) {
@@ -789,18 +1220,25 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     val dark = isSystemDark(newConfig)
-    if (dark == systemDark) return
+    val fontScale = readSystemFontScale(newConfig)
+    if (dark == systemDark && fontScale == systemFontScale) return
     systemDark = dark
+    systemFontScale = fontScale
     refreshAppearance()
   }
 
   private fun isSystemDark(configuration: Configuration): Boolean =
     (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
+  private fun readSystemFontScale(configuration: Configuration): Double {
+    val scale = configuration.fontScale.toDouble()
+    return if (scale.isFinite() && scale > 0.0) scale else 1.0
+  }
+
   private fun consolesReady(channelReady: Boolean) = documentStartSupported && channelReady
 
   private fun appearanceScriptFor(target: PersistedTarget, channelReady: Boolean = false): String =
-    AppearanceBridge.script(appearance, systemDark, ConsolePresentation.of(target), appVersion, advertisedInsets(), consolesReady(channelReady))
+    AppearanceBridge.script(appearance, systemDark, ConsolePresentation.of(target), appVersion, advertisedInsets(), consolesReady(channelReady), systemFontScale)
 
   private fun consolesScriptFor(gateway: LoopbackGateway, target: PersistedTarget, pending: SeamlessSwitch.Pending? = null): String {
     val targets = targetStore.list()
@@ -846,6 +1284,15 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   /** Tell every live page again: the next load through its document-start script, the open page right now. */
   private fun republishAppearance(announceConsoles: Boolean = false) {
+    if (embeddedMode) {
+      val view = embeddedView
+      val gateway = appGateway
+      if (view != null && gateway != null) {
+        installEmbeddedStartScripts(view, gateway)
+        view.evaluateJavascript(appearanceScriptForEmbedded(), null)
+      }
+      return
+    }
     staging?.takeIf { !it.released }?.let(::installStagedScript)
     val view = activeView
     val gateway = activeGateway
@@ -862,6 +1309,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     val background = AppearanceBridge.backgroundColor(appearance.dark(systemDark))
     staging?.takeIf { !it.released }?.view?.setBackgroundColor(background)
     activeView?.setBackgroundColor(background)
+    embeddedView?.setBackgroundColor(effectiveEmbeddedBackground())
     republishAppearance()
     emitPayload(mapOf("type" to "appearance", "colorMode" to appearance.colorMode.wire, "fontScale" to appearance.fontScale.wire))
   }
@@ -877,7 +1325,52 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         refreshAppearance()
       }
       is AppearanceMessage.Chrome -> emitPayload(mapOf("type" to "chrome", "top" to message.top, "bottom" to message.bottom))
-      AppearanceMessage.Edge -> enterEdgeToEdge()
+      is AppearanceMessage.Edge -> if (message.on) enterEdgeToEdge() else leaveEdgeToEdge()
+      is AppearanceMessage.Colors -> {
+        embeddedSurfaceColors = message
+        AppearanceBridge.parseCssHexColor(message.background)?.let { color ->
+          embeddedView?.setBackgroundColor(color)
+          activeView?.setBackgroundColor(color)
+        }
+        emitPayload(
+          mapOf(
+            "type" to "colors",
+            "scheme" to message.scheme,
+            "background" to message.background,
+            "foreground" to message.foreground,
+            "bg" to message.bg,
+            "bgDeep" to message.bgDeep,
+            "surface" to message.surface,
+            "scrim" to message.scrim,
+          ),
+        )
+      }
+      is AppearanceMessage.Store -> {
+        storageWorker.execute {
+          deviceStorage.set(message.key, message.value)
+        }
+      }
+      is AppearanceMessage.Open -> {
+        val uri = try { Uri.parse(message.url) } catch (_: Exception) { null } ?: return
+        val gateway = appGateway
+        val allowed = if (gateway != null) {
+          isForeignWebFromEmbedded(uri, gateway)
+        } else {
+          val activeGw = activeGateway
+          val activeT = activeTarget
+          val scheme = uri.scheme?.lowercase()
+          (scheme == "https" || scheme == "http") && !uri.host.isNullOrEmpty() && uri.encodedUserInfo == null &&
+            (activeGw == null || !isLocalOrigin(uri, activeGw)) &&
+            (activeT == null || !sameRemoteOrigin(uri, activeT))
+        }
+        if (allowed) delegateExternally(uri)
+      }
+      is AppearanceMessage.Locale -> {
+        localeTag = message.locale
+        appearanceStore.saveLocale(message.locale)
+        emitPayload(mapOf("type" to "locale", "locale" to message.locale))
+      }
+      AppearanceMessage.Ready -> if (embeddedMode) revealEmbeddedWebView()
       AppearanceMessage.Consoles -> emitPayload(mapOf("type" to "consoles"))
       AppearanceMessage.Roster -> if (consolesReady(activeAppearanceChannelReady)) requestRosters()
       is AppearanceMessage.Switch -> switchConsole(message)
@@ -1142,6 +1635,12 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   /** The chooser answers only the committed view while it shows a gateway-origin page. */
   private fun isActiveConsolePage(view: WebView): Boolean {
+    if (embeddedMode) {
+      val gateway = appGateway ?: return false
+      if (view !== embeddedView) return false
+      val url = view.url ?: return false
+      return try { isAppGatewayOrigin(Uri.parse(url), gateway) } catch (_: Exception) { false }
+    }
     val gateway = activeGateway ?: return false
     if (view !== activeView) return false
     val url = view.url ?: return false
@@ -1259,7 +1758,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     seamless: Boolean = false,
   ) {
     main.post {
-      val payload = mutableMapOf<String, Any>("type" to type, "active" to (activeView != null))
+      val payload = mutableMapOf<String, Any>("type" to type, "active" to (activeView != null || embeddedView != null))
       if (code != null) payload["code"] = code
       if (label != null) payload["label"] = label
       if (origin != null) payload["origin"] = origin
@@ -1272,6 +1771,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   private companion object {
     const val PAGE_BACK_BUDGET_MS = 300L
+    const val READY_TIMEOUT_MS = 2_500L
 
     /** Only a literal `true` counts as handled; anything else the page does is the shell's press. */
     const val PAGE_BACK_SCRIPT =

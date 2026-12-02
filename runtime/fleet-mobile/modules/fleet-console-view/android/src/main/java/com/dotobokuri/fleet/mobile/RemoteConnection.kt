@@ -109,6 +109,63 @@ internal class RemoteConnection(
     }
   }
 
+  /**
+   * Contract 7.1 / mobile-internal-spec v1 §5.1 join wrapper.
+   * Uses the exact same pinned TLS + cookie validation [request] path without altering any
+   * verification rule; parses `access` (`full` | `monitoring` | null) from 2xx JSON body and
+   * surfaces Contract 7.1 failure codes.
+   */
+  fun joinWithAccess(target: PersistedTarget, token: String?, deviceName: String): JoinOutcome {
+    return try {
+      request(
+        target = target,
+        url = target.joinUrl,
+        method = "POST",
+        body = JSONObject().apply {
+          if (token != null) put("token", token)
+          put("device", deviceName)
+        }.toString(),
+      ).use { response ->
+        when (response.code) {
+          in 200..299 -> JoinOutcome.Success(response.accessLevel())
+          401 -> JoinOutcome.Failure(
+            reason = if (token == null) "unauthorized" else "remote_link_rejected",
+            httpStatus = 401,
+            serverReason = response.reasonField(),
+          )
+          403 -> JoinOutcome.Failure(
+            reason = response.errorCode() ?: "host_mismatch",
+            httpStatus = 403,
+          )
+          409 -> JoinOutcome.Failure(
+            reason = response.errorCode() ?: "paired_device_limit",
+            httpStatus = 409,
+          )
+          429 -> JoinOutcome.Failure(
+            reason = response.errorCode() ?: "too_many_attempts",
+            httpStatus = 429,
+            retryAfterSeconds = response.retryAfterSeconds(),
+          )
+          503 -> JoinOutcome.Failure(
+            reason = response.errorCode() ?: "busy",
+            httpStatus = 503,
+            retryAfterSeconds = response.retryAfterSeconds(),
+          )
+          else -> JoinOutcome.Failure(reason = "unreachable", httpStatus = response.code)
+        }
+      }
+    } catch (failure: ConnectionFailure) {
+      val mapped = when (failure.code) {
+        "remote_link_fingerprint_mismatch", "remote_link_unverified" -> "pin_mismatch"
+        "remote_link_host_mismatch" -> "host_mismatch"
+        else -> "unreachable"
+      }
+      JoinOutcome.Failure(reason = mapped, retryAfterSeconds = failure.retryAfterSeconds)
+    } catch (_: Exception) {
+      JoinOutcome.Failure(reason = "unreachable")
+    }
+  }
+
   fun verifyReachable(target: PersistedTarget) {
     request(target, target.readinessUrl, "GET", null).use { response ->
       if (response.code == 401) throw ConnectionFailure("remote_host_session_expired")
@@ -190,13 +247,32 @@ internal class RemoteConnection(
   }
 
   private class Response(private val connection: HttpsURLConnection, val code: Int) : AutoCloseable {
+    private var cachedBody: String? = null
+    private var bodyRead = false
+
     private fun body(): String? {
+      if (bodyRead) return cachedBody
+      bodyRead = true
       val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
-      return try { stream?.bufferedReader()?.use { it.readText() } } catch (_: Exception) { null }
+      cachedBody = try { stream?.bufferedReader()?.use { it.readText() } } catch (_: Exception) { null }
+      return cachedBody
     }
 
     fun errorCode(): String? = try {
       body()?.let { JSONObject(it).optString("error").takeIf(String::isNotEmpty) }
+    } catch (_: Exception) { null }
+
+    fun reasonField(): String? = try {
+      body()?.let { JSONObject(it).opt("reason") as? String }?.takeIf(String::isNotBlank)
+    } catch (_: Exception) { null }
+
+    fun accessLevel(): String? = try {
+      body()?.let {
+        when (val v = JSONObject(it).optString("access")) {
+          "full", "monitoring" -> v
+          else -> null
+        }
+      }
     } catch (_: Exception) { null }
 
     fun retryAfterSeconds(): Int? = RetryAfterHeader.seconds(connection.getHeaderField("Retry-After"))
@@ -410,6 +486,16 @@ internal object CertificatePolicy {
 /** Only the delta-seconds form is trusted; an HTTP-date or out-of-range value yields no countdown. */
 internal object RetryAfterHeader {
   fun seconds(value: String?): Int? = value?.trim()?.toLongOrNull()?.takeIf { it in 0..86_400 }?.toInt()
+}
+
+internal sealed interface JoinOutcome {
+  data class Success(val access: String?) : JoinOutcome
+  data class Failure(
+    val reason: String,
+    val httpStatus: Int? = null,
+    val retryAfterSeconds: Int? = null,
+    val serverReason: String? = null,
+  ) : JoinOutcome
 }
 
 internal class ConnectionFailure(

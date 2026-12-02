@@ -34,9 +34,19 @@ const NO_INSETS: WindowInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** The surfaces the page reports behind the status bar and the gesture bar (impl-spec S-03). */
 type Chrome = { readonly top: "bg" | "bg-deep" | "scrim"; readonly bottom: "bg" | "bg-deep" | "surface" | "scrim" };
+type CustomColors = {
+  readonly scheme: "dark" | "light";
+  readonly background: string;
+  readonly foreground: string;
+  readonly bg: string;
+  readonly bgDeep: string;
+  readonly surface: string;
+  readonly scrim: string;
+};
 
 const PLAIN_CHROME: Chrome = { top: "bg", bottom: "bg" };
 const CHROME_FILL = { "bg": "bg", "bg-deep": "bgDeep", "surface": "surface", "scrim": "bgUnderScrim" } as const;
+const CUSTOM_CHROME_FILL = { "bg": "bg", "bg-deep": "bgDeep", "surface": "surface", "scrim": "scrim" } as const;
 
 const RECOVERED_NOTICE_MS = 8000;
 const SWITCH_NOTICE_MS = 5000;
@@ -72,6 +82,8 @@ export default function App(): React.JSX.Element {
   const [scanError, setScanError] = useState<string | null>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [appearance, setAppearance] = useState<FleetAppearance>({ colorMode: "system", fontScale: "default" });
+  const [customColors, setCustomColors] = useState<CustomColors | null>(null);
+  const [shellLocale, setShellLocale] = useState<string | null>(null);
   const [chrome, setChrome] = useState<Chrome>(PLAIN_CHROME);
   // Set only after the page opts in. While it is on, chrome tokens pick icon contrast and nothing else.
   const [edge, setEdge] = useState(false);
@@ -84,13 +96,17 @@ export default function App(): React.JSX.Element {
   const [addFromConsoles, setAddFromConsoles] = useState(false);
   const systemScheme = useColorScheme();
   // The device owns the mode: "system" follows the OS, a chosen mode holds whatever the OS says.
-  const dark = appearance.colorMode === "system" ? systemScheme !== "light" : appearance.colorMode === "dark";
+  const dark = customColors
+    ? customColors.scheme === "dark"
+    : (appearance.colorMode === "system" ? systemScheme !== "light" : appearance.colorMode === "dark");
   const palette = PALETTE[dark ? "dark" : "light"];
-  const strings = useMemo(() => shellStrings(), []);
+  const strings = useMemo(() => shellStrings(shellLocale ?? undefined), [shellLocale]);
   const still = useReducedMotion();
   const styles = useMemo(() => paint(palette), [palette]);
   // A latch rather than state: the camera callback fires faster than a re-render would settle.
   const scannedRef = useRef(false);
+  // Active async QR scan request id from POST /app/v1/scan (mobile-internal-spec §4.3).
+  const pendingScanRequestRef = useRef<string | null>(null);
   const stateEventSeenRef = useRef(false);
   // Set when the opening state was rebuilt as "no console" before native spoke. A cold-start link
   // can still be in flight then, and its first surviving event must win the screen back.
@@ -109,6 +125,7 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     consoleRef.current?.getAppearance().then(setAppearance, () => {});
+    consoleRef.current?.getLocale().then((loc) => { if (loc) setShellLocale(loc); }, () => {});
   }, []);
 
   useEffect(() => {
@@ -172,6 +189,35 @@ export default function App(): React.JSX.Element {
     }
     if (nativeEvent.type === "edge") {
       setEdge(nativeEvent.on === true);
+      return;
+    }
+    if (nativeEvent.type === "colors") {
+      if (nativeEvent.scheme && nativeEvent.background && nativeEvent.foreground &&
+        nativeEvent.bg && nativeEvent.bgDeep && nativeEvent.surface && nativeEvent.scrim) {
+        setCustomColors({
+          scheme: nativeEvent.scheme,
+          background: nativeEvent.background,
+          foreground: nativeEvent.foreground,
+          bg: nativeEvent.bg,
+          bgDeep: nativeEvent.bgDeep,
+          surface: nativeEvent.surface,
+          scrim: nativeEvent.scrim,
+        });
+      }
+      return;
+    }
+    if (nativeEvent.type === "locale") {
+      if (nativeEvent.locale) setShellLocale(nativeEvent.locale);
+      return;
+    }
+    if (nativeEvent.type === "scan-request") {
+      if (nativeEvent.request) {
+        pendingScanRequestRef.current = nativeEvent.request;
+        scannedRef.current = false;
+        setScanError(null);
+        setScreen("scanner");
+        if (permission?.granted !== true) void requestPermission();
+      }
       return;
     }
     if (nativeEvent.type === "consoles") {
@@ -256,7 +302,7 @@ export default function App(): React.JSX.Element {
         if (invalidLink || returnable) setScreen("console");
         return;
     }
-  }, [refreshTargets, strings]);
+  }, [refreshTargets, strings, permission?.granted, requestPermission]);
 
   const retry = useCallback((): void => {
     setInvalidLinkError(false);
@@ -273,10 +319,21 @@ export default function App(): React.JSX.Element {
     consoleRef.current?.retry();
   }, [canReturnToConsole]);
 
+  const cancelPendingScan = useCallback((): boolean => {
+    const reqId = pendingScanRequestRef.current;
+    if (!reqId) return false;
+    pendingScanRequestRef.current = null;
+    setScanError(null);
+    setScreen("console");
+    consoleRef.current?.completeScan(reqId, null);
+    return true;
+  }, []);
+
   const showAllConsoles = useCallback((): void => {
+    if (cancelPendingScan()) return;
     consoleRef.current?.dismissLinkError();
     setScreen("landing");
-  }, []);
+  }, [cancelPendingScan]);
 
   const openConsole = useCallback((origin: string): void => {
     setArmRemove(null);
@@ -356,9 +413,10 @@ export default function App(): React.JSX.Element {
   }, [acceptLink, linkDraft]);
 
   const pasteInstead = useCallback((): void => {
+    if (cancelPendingScan()) return;
     setScreen("landing");
     setAddOpen(true);
-  }, []);
+  }, [cancelPendingScan]);
 
   const openScanner = useCallback((): void => {
     setAddOpen(false);
@@ -384,6 +442,13 @@ export default function App(): React.JSX.Element {
     }
     scannedRef.current = true;
     setScanError(null);
+    const pendingReq = pendingScanRequestRef.current;
+    if (pendingReq) {
+      pendingScanRequestRef.current = null;
+      setScreen("console");
+      consoleRef.current?.completeScan(pendingReq, link);
+      return;
+    }
     acceptLink(link);
   }, [acceptLink, strings]);
 
@@ -423,7 +488,7 @@ export default function App(): React.JSX.Element {
         return true;
       }
       if (screen === "scanner") {
-        setScreen("landing");
+        if (!cancelPendingScan()) setScreen("landing");
         return true;
       }
       if (screen === "console") {
@@ -447,7 +512,7 @@ export default function App(): React.JSX.Element {
     };
     const subscription = BackHandler.addEventListener("hardwareBackPress", onBack);
     return () => subscription.remove();
-  }, [renaming, closeRename, addOpen, closeAdd, consolesOpen, armRemove, screen, state, showAllConsoles]);
+  }, [renaming, closeRename, addOpen, closeAdd, consolesOpen, armRemove, screen, state, showAllConsoles, cancelPendingScan]);
 
   const connectionOverlayVisible = screen === "console" && state !== "connected";
   // 랜딩·스캐너처럼 Console을 덮는 전체 화면이 떠 있으면 뒤 WebView를 스크린 리더에서 숨긴다.
@@ -491,8 +556,8 @@ export default function App(): React.JSX.Element {
       </View>
       {pageShown && !edge ? (
         <>
-          <View pointerEvents="none" style={[styles.band, { top: 0, height: insets.top, backgroundColor: palette[CHROME_FILL[chrome.top]] }]} />
-          <View pointerEvents="none" style={[styles.band, { bottom: 0, height: insets.bottom, backgroundColor: palette[CHROME_FILL[chrome.bottom]] }]} />
+          <View pointerEvents="none" style={[styles.band, { top: 0, height: insets.top, backgroundColor: customColors ? customColors[CUSTOM_CHROME_FILL[chrome.top]] : palette[CHROME_FILL[chrome.top]] }]} />
+          <View pointerEvents="none" style={[styles.band, { bottom: 0, height: insets.bottom, backgroundColor: customColors ? customColors[CUSTOM_CHROME_FILL[chrome.bottom]] : palette[CHROME_FILL[chrome.bottom]] }]} />
         </>
       ) : null}
       {pageShown && switchNotice ? (
