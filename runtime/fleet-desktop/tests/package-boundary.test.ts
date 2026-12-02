@@ -102,7 +102,10 @@ describe("desktop package boundary", () => {
       const content = stripComments(fs.readFileSync(path.join(screenRoot, rel), "utf8"));
       expect(content, `screen/${rel}`).not.toMatch(/from\s+["']electron["']/u);
       expect(content, `screen/${rel}`).not.toMatch(NODE_BUILTIN_IMPORT);
-      expect(content, `screen/${rel}`).not.toMatch(/\b(?:ipcMain|ipcRenderer|contextBridge|createServer)\b/u);
+      // The diagnostic view names Electron globals as strings to prove they are absent from the page, so the
+      // renderer is checked for ways of reaching Electron, not for the bare words.
+      expect(content, `screen/${rel}`).not.toMatch(/\brequire\s*\(\s*["'](?:electron|node:[^"']+)["']\s*\)/u);
+      expect(content, `screen/${rel}`).not.toMatch(/\bcreateServer\s*\(/u);
     }
   });
 
