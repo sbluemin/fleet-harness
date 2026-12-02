@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 import { createListenerSet } from "../../integration/listener-set.js";
 import type { ScreenStorage } from "../../runtime/screen-storage.js";
 import { getTransitionalServer, getTransitionalStorage, hasTransitionalStorage } from "../../runtime/transitional/index.js";
@@ -196,7 +197,8 @@ export function requestRailPanelExtraWidth(panelId: string, px: number | null): 
   if (store.activePanelId !== panelId) return;
   const raw = (px === null || !Number.isFinite(px)) ? 0 : px;
   const normalized = Math.max(0, Math.round(raw));
-  const clamped = typeof window !== "undefined" ? Math.min(normalized, Math.max(0, window.innerWidth - 548)) : normalized;
+  const areaWidth = typeof window !== "undefined" ? getConsoleAreaWidth() : 0;
+  const clamped = areaWidth > 0 ? Math.min(normalized, Math.max(0, areaWidth - 548)) : normalized;
   if (clamped === store.panelExtraWidth) return;
   setStore({ ...store, panelExtraWidth: clamped });
 }
