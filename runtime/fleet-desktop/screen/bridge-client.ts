@@ -1,0 +1,1069 @@
+/**
+ * Desktop renderer ↔ main bridge client interface, preload adapter, and in-memory fake.
+ *
+ * Matches `design/bridge-needs-screen.md` and `design/lane-design.md` §4 / §4.1:
+ * - Domain 1-level grouping on `window.fleetDesktop` (`bootstrap`, `connections`, `shell`,
+ *   `popups`, `pages`, `fonts`, `updates`, `on`).
+ * - No `ipcRenderer`, no generic `invoke(name, ...)`, no generic `on(name, ...)`.
+ * - Rejection errors use the unified `bridge_rejected:<reason>` convention.
+ * - Zero Node or Electron imports (Contract R4).
+ */
+import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
+import type { ApiContractInfo, AppUpdateState, ConnectionStatus } from "./slots/contract.js";
+
+export type BridgePlatform = "darwin" | "win32" | "linux";
+
+export interface BridgeConnectionRecord {
+  readonly id: string;
+  readonly kind: "home" | "remote";
+  readonly label: string;
+  readonly status: ConnectionStatus;
+  readonly contract: ApiContractInfo | null;
+  readonly access: "full" | "monitoring" | null;
+}
+
+export interface BridgeWindowState {
+  readonly fullscreen: boolean;
+  readonly maximized: boolean;
+  readonly focused: boolean;
+}
+
+export interface BridgeInsets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+export interface BridgeTitleBarCutouts {
+  readonly bandHeight: number;
+  readonly leading: { readonly width: number; readonly height: number } | null;
+  readonly trailing: { readonly width: number; readonly height: number } | null;
+}
+
+export interface BridgePageBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BridgePageViewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+export type BridgePagePresentation = "attached" | "detached" | "none";
+
+export interface BridgePagePresentationEntry {
+  readonly connectionId: string;
+  readonly surfaceId: string;
+  readonly presentation: BridgePagePresentation;
+}
+
+export interface BridgeHostRequestEvent {
+  readonly connectionId: string;
+  readonly surfaceId: string;
+  readonly action: "show" | "hide";
+}
+
+export interface BridgeAttachmentEvent {
+  readonly requestId: string;
+  readonly connectionId: string;
+  readonly surfaceId: string;
+  readonly kind: "screenshot" | "annotation";
+  readonly pngBytes: Uint8Array;
+}
+
+export interface BridgeSocketOpenSuccess {
+  readonly ok: true;
+  readonly socketId: string;
+  readonly grant: Readonly<Record<string, string | number>>;
+}
+
+export interface BridgeSocketOpenFailure {
+  readonly ok: false;
+  readonly kind: "refused" | "unreachable" | "unavailable";
+  readonly code: string | null;
+  readonly message?: string;
+}
+
+export type BridgeSocketOpenResult = BridgeSocketOpenSuccess | BridgeSocketOpenFailure;
+
+export interface BridgeSocketMessageEvent {
+  readonly socketId: string;
+  readonly data: string | Uint8Array;
+  readonly byteLength: number;
+}
+
+export interface BridgeSocketClosedEvent {
+  readonly socketId: string;
+  readonly code: number;
+  readonly reason: string;
+  readonly hadError?: boolean;
+}
+
+export interface BridgeAppearanceInput {
+  readonly scheme: "light" | "dark";
+  readonly background: string;
+  readonly foreground: string;
+  readonly surfaces?: {
+    readonly bg: string;
+    readonly bgDeep: string;
+    readonly surface: string;
+    readonly scrim: string;
+  };
+}
+
+export interface BridgeStorageMutation {
+  readonly key: string;
+  readonly value: string | null;
+}
+
+export interface BridgeDeviceFont {
+  readonly family: string;
+  readonly monospace: boolean;
+}
+
+export interface DesktopBootstrapData {
+  readonly schemaVersion: 1;
+  readonly platform: BridgePlatform;
+  readonly appVersion: string;
+  readonly locale: string;
+  readonly storage: {
+    readonly entries: Readonly<Record<string, string>>;
+    readonly maxBytes: number;
+  };
+  readonly connections: {
+    readonly all: readonly BridgeConnectionRecord[];
+    readonly homeId: string | null;
+    readonly preferredId: string | null;
+  };
+  readonly window: {
+    readonly state: BridgeWindowState;
+    readonly insets: BridgeInsets;
+    readonly titleBar: {
+      readonly supported: boolean;
+      readonly supportsBackdropTransparent: boolean;
+      readonly cutouts: BridgeTitleBarCutouts;
+    };
+  };
+  readonly managed: {
+    readonly targets: readonly string[];
+    readonly canAddManaged: boolean;
+    readonly canRequestPermission: boolean;
+    readonly canCaptureWindow: boolean;
+  };
+  readonly pages: {
+    readonly viewport: BridgePageViewport | null;
+    readonly presentations: readonly BridgePagePresentationEntry[];
+  };
+  readonly fonts: {
+    readonly scale: number;
+  };
+  readonly updates: {
+    readonly enabled: boolean;
+    readonly state: AppUpdateState;
+  };
+  readonly popupLayer: {
+    readonly mode: "same-document" | "child-window";
+    readonly layerUrl?: string;
+  };
+}
+
+export type BridgeUnsubscribe = () => void;
+
+export interface DesktopBridgeClient {
+  readonly bootstrap: DesktopBootstrapData;
+  readonly connections: {
+    add(input: { readonly accessLink: string }): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string }>;
+    forget(input: { readonly id: string }): Promise<{ readonly ok: true }>;
+    rename(input: { readonly id: string; readonly label: string }): Promise<{ readonly ok: true }>;
+    reopen(input: { readonly id: string }): Promise<{ readonly ok: true }>;
+    cancelRelay(input: { readonly relayId: string }): Promise<{ readonly ok: true }>;
+    socketOpen(input: {
+      readonly id: string;
+      readonly kind: "terminal" | "chat";
+      readonly fields: Readonly<Record<string, string>>;
+    }): Promise<BridgeSocketOpenResult>;
+    socketSend(input: { readonly socketId: string; readonly data: string | Uint8Array }): Promise<{ readonly ok: boolean }>;
+    socketAck(input: { readonly socketId: string; readonly bytes: number }): Promise<{ readonly ok: true }>;
+    socketClose(input: { readonly socketId: string; readonly code?: number; readonly reason?: string }): Promise<{ readonly ok: true }>;
+  };
+  readonly shell: {
+    signalReady(): Promise<{ readonly ok: true }>;
+    setLocale(input: { readonly locale: string }): Promise<{ readonly ok: true }>;
+    setAppearance(input: BridgeAppearanceInput): Promise<{ readonly ok: true }>;
+    storageSet(input: { readonly entries: readonly BridgeStorageMutation[] }): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: "quota_exceeded" | "invalid" }>;
+    openExternal(input: { readonly url: string }): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+    windowMinimize(): Promise<{ readonly ok: true }>;
+    windowToggleMaximize(): Promise<{ readonly ok: true }>;
+    windowClose(): Promise<{ readonly ok: true }>;
+    titleBarSetBand(input: { readonly height: number }): Promise<{ readonly ok: true }>;
+    titleBarSetBackdropTransparent(input: { readonly transparent: boolean }): Promise<{ readonly ok: true }>;
+    managedRun(input: { readonly target: string; readonly action: "start" | "restart" | "stop" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedRequestPermission(input: { readonly target: string; readonly kind: "screen-recording" | "accessibility" }): Promise<{ readonly ok: boolean }>;
+    managedPrepareCapture(input: { readonly target: string; readonly windowId: string }): Promise<
+      | { readonly ok: true; readonly expiresInMs: number }
+      | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
+    >;
+    managedClearCapture(): Promise<{ readonly ok: true }>;
+  };
+  readonly popups: {
+    setState(input: { readonly holdCount: number; readonly showCount: number }): Promise<{ readonly ok: true }>;
+    setPointerPassThrough?(input: { readonly ignore: boolean }): Promise<{ readonly ok: true }>;
+  };
+  readonly pages: {
+    attach(input: { readonly connectionId: string; readonly surfaceId: string; readonly bounds: BridgePageBounds | null }): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+    setBounds(input: { readonly connectionId: string; readonly surfaceId: string; readonly bounds: BridgePageBounds }): Promise<{ readonly ok: true }>;
+    detach(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
+    selectSpace(input: { readonly connectionId: string; readonly surfaceId: string; readonly spaceId: string }): Promise<{ readonly ok: true }>;
+    focusWindow(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
+    setForwardedShortcuts(input: { readonly chords: readonly string[] }): Promise<{ readonly ok: true }>;
+    attachmentResult(input: { readonly requestId: string; readonly accepted: boolean }): Promise<{ readonly ok: true }>;
+  };
+  /** Optional Fleet Browser React chrome bridge domain (`bridge/chrome.ts`). */
+  readonly chrome?: ChromeBridgeClient;
+  readonly fonts?: {
+    /** Optional fallback if window.queryLocalFonts() is unavailable on fleet-desktop://app. */
+    listDeviceFonts?(): Promise<{ readonly fonts: readonly BridgeDeviceFont[] | null }>;
+  };
+  readonly updates: {
+    check(): Promise<{ readonly ok: true }>;
+    download(): Promise<{ readonly ok: true }>;
+    install(): Promise<{ readonly ok: true }>;
+  };
+  readonly on: {
+    connectionsChanged(listener: (payload: { readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }) => void): BridgeUnsubscribe;
+    socketMessage(listener: (payload: BridgeSocketMessageEvent) => void): BridgeUnsubscribe;
+    socketClosed(listener: (payload: BridgeSocketClosedEvent) => void): BridgeUnsubscribe;
+    insetsChanged(listener: (payload: BridgeInsets) => void): BridgeUnsubscribe;
+    windowStateChanged(listener: (payload: BridgeWindowState) => void): BridgeUnsubscribe;
+    titleBarCutoutsChanged(listener: (payload: BridgeTitleBarCutouts) => void): BridgeUnsubscribe;
+    managedTargetsChanged(listener: (payload: { readonly targets: readonly string[] }) => void): BridgeUnsubscribe;
+    storagePrefixRemoved(listener: (payload: { readonly prefix: string }) => void): BridgeUnsubscribe;
+    viewportChanged(listener: (payload: BridgePageViewport | null) => void): BridgeUnsubscribe;
+    presentationChanged(listener: (payload: BridgePagePresentationEntry) => void): BridgeUnsubscribe;
+    hostRequest(listener: (payload: BridgeHostRequestEvent) => void): BridgeUnsubscribe;
+    attachment(listener: (payload: BridgeAttachmentEvent) => void): BridgeUnsubscribe;
+    chromeSnapshot?(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
+    fontsScaleChanged(listener: (payload: { readonly scale: number }) => void): BridgeUnsubscribe;
+    updatesStateChanged(listener: (payload: AppUpdateState) => void): BridgeUnsubscribe;
+  };
+}
+
+declare global {
+  interface Window {
+    fleetDesktop?: DesktopBridgeClient;
+  }
+}
+
+export const DEFAULT_STORAGE_MAX_BYTES = 512 * 1024;
+export const MAX_STORAGE_KEY_LENGTH = 256;
+export const MAX_CONNECTION_ID_LENGTH = 64;
+
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).byteLength;
+}
+
+export function computeStorageBytes(entries: Iterable<readonly [string, string]>): number {
+  let total = 0;
+  for (const [key, value] of entries) {
+    total += utf8ByteLength(key) + utf8ByteLength(value);
+  }
+  return total;
+}
+
+export function createBridgeRejectionError(reason: "unknown_action" | "invalid_args" | "rate_limited" | "unauthorized_frame"): Error {
+  return new Error(`bridge_rejected:${reason}`);
+}
+
+export interface ResolvedDesktopBridge {
+  readonly mode: "preload" | "memory-fake";
+  readonly bridge: DesktopBridgeClient;
+  /** Present only when `mode === "memory-fake"` (for diagnostic controls and tests). */
+  readonly fake?: MemoryDesktopBridgeController;
+}
+
+export function resolveDesktopBridge(
+  targetWindow: Pick<Window, "fleetDesktop"> | undefined = typeof window !== "undefined" ? window : undefined,
+): ResolvedDesktopBridge {
+  if (targetWindow?.fleetDesktop) {
+    return { mode: "preload", bridge: targetWindow.fleetDesktop };
+  }
+  const fake = createMemoryDesktopBridge();
+  return { mode: "memory-fake", bridge: fake.bridge, fake };
+}
+
+// ---------------------------------------------------------------------------
+// In-memory fake bridge (unit tests + standalone diagnostic preview)
+// ---------------------------------------------------------------------------
+
+export interface MemoryDesktopBridgeOptions {
+  readonly bootstrap?: Partial<DesktopBootstrapData>;
+  /** Optional simulated rate-limit ceiling per action key for refusal testing. */
+  readonly rateLimitBurst?: number;
+}
+
+export interface MemoryBridgeCallRecord {
+  readonly action: string;
+  readonly args: unknown;
+  readonly at: number;
+}
+
+export interface MemoryDesktopBridgeController {
+  readonly bridge: DesktopBridgeClient;
+  readonly calls: readonly MemoryBridgeCallRecord[];
+  readonly storageMap: Map<string, string>;
+  readonly canceledRelayIds: string[];
+  readonly sentSocketFrames: Array<{ readonly socketId: string; readonly data: string | Uint8Array }>;
+  readonly ackedSocketBytes: Array<{ readonly socketId: string; readonly bytes: number }>;
+  readonly closedSockets: Array<{ readonly socketId: string; readonly code?: number; readonly reason?: string }>;
+  readonly forwardedShortcuts: string[][];
+  readonly attachmentReplies: Array<{ readonly requestId: string; readonly accepted: boolean }>;
+  readonly capturePrepared: { target: string; windowId: string } | null;
+  setConnections(all: readonly BridgeConnectionRecord[], homeId?: string | null): void;
+  setConnectionStatus(id: string, status: ConnectionStatus): void;
+  emitSocketMessage(socketId: string, data: string | Uint8Array): void;
+  emitSocketClosed(socketId: string, code: number, reason: string, hadError?: boolean): void;
+  emitWindowState(state: BridgeWindowState): void;
+  emitInsets(insets: BridgeInsets): void;
+  emitCutouts(cutouts: BridgeTitleBarCutouts): void;
+  emitManagedTargets(targets: readonly string[]): void;
+  emitViewport(viewport: BridgePageViewport | null): void;
+  emitPresentation(entry: BridgePagePresentationEntry): void;
+  emitHostRequest(request: BridgeHostRequestEvent): void;
+  emitAttachment(event: BridgeAttachmentEvent): void;
+  emitChromeSnapshot(snapshot: ChromeSnapshot): void;
+  emitFontsScale(scale: number): void;
+  emitUpdateState(state: AppUpdateState): void;
+  setNextCapturePrepareResult(
+    result:
+      | { readonly ok: true; readonly expiresInMs: number }
+      | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
+      | null,
+  ): void;
+  setNextSocketOpenResult(result: BridgeSocketOpenResult | null): void;
+  setDeviceFonts(fonts: readonly BridgeDeviceFont[] | null): void;
+}
+
+function createTopicEmitter<T>() {
+  const listeners = new Set<(payload: T) => void>();
+  return {
+    subscribe(listener: (payload: T) => void): BridgeUnsubscribe {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    emit(payload: T): void {
+      for (const listener of [...listeners]) {
+        listener(payload);
+      }
+    },
+  };
+}
+
+export function createFallbackChromeBridgeClient(
+  onCall?: (action: string, args: unknown) => void,
+): ChromeBridgeClient {
+  const noop = (name: string) => async (args: unknown): Promise<void> => {
+    onCall?.(name, args);
+  };
+  return {
+    navigate: noop("chrome.navigate"),
+    newTab: noop("chrome.newTab"),
+    selectTab: noop("chrome.selectTab"),
+    closeTab: noop("chrome.closeTab"),
+    selectSpace: noop("chrome.selectSpace"),
+    setStripPrefs: noop("chrome.setStripPrefs"),
+    detach: noop("chrome.detach"),
+    reattach: noop("chrome.reattach"),
+    requestHide: noop("chrome.requestHide"),
+    openExternal: noop("chrome.openExternal"),
+    setDraft: noop("chrome.setDraft"),
+    async suggest(args) {
+      onCall?.("chrome.suggest", args);
+      return { suggestions: [], settings: null };
+    },
+    async setSuggestEnabled(args) {
+      onCall?.("chrome.setSuggestEnabled", args);
+      return null;
+    },
+    async captureScreenshot(args) {
+      onCall?.("chrome.captureScreenshot", args);
+      return null;
+    },
+    async annotateInspect(args) {
+      onCall?.("chrome.annotateInspect", args);
+      return null;
+    },
+    async deliverAttachment(args) {
+      onCall?.("chrome.deliverAttachment", args);
+      return { delivered: false };
+    },
+    setViewport: noop("chrome.setViewport"),
+    setViewerQuality: noop("chrome.setViewerQuality"),
+    setProfile: noop("chrome.setProfile"),
+    setDefaultProfile: noop("chrome.setDefaultProfile"),
+    async listImportSources(args) {
+      onCall?.("chrome.listImportSources", args);
+      return { available: false, reason: "chrome_required", profiles: [] };
+    },
+    async importChromeProfile(args) {
+      onCall?.("chrome.importChromeProfile", args);
+      return null;
+    },
+    clearProfile: noop("chrome.clearProfile"),
+    answerPageDialog: noop("chrome.answerPageDialog"),
+    setControl: noop("chrome.setControl"),
+    sendRemoteInput: noop("chrome.sendRemoteInput"),
+    answerSelectPopup: noop("chrome.answerSelectPopup"),
+    answerPermission: noop("chrome.answerPermission"),
+    openFileChooser: noop("chrome.openFileChooser"),
+    cancelFileChooser: noop("chrome.cancelFileChooser"),
+    pickPassword: noop("chrome.pickPassword"),
+    answerPasswordPrompt: noop("chrome.answerPasswordPrompt"),
+    setPasswordRevealRect: noop("chrome.setPasswordRevealRect"),
+  };
+}
+
+const DEFAULT_HOME_CONNECTION: BridgeConnectionRecord = {
+  id: "home",
+  kind: "home",
+  label: "This computer",
+  status: "open",
+  contract: {
+    contract: { major: 1, minor: 0 },
+    server: { id: "fake-home-server", version: "1.325.0-dev" },
+    capabilities: [],
+  },
+  access: "full",
+};
+
+export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = {}): MemoryDesktopBridgeController {
+  const baseBootstrap: DesktopBootstrapData = {
+    schemaVersion: 1,
+    platform: "darwin",
+    appVersion: "0.50.0-dev",
+    locale: "en",
+    storage: {
+      entries: {
+        "fleet-console.theme-hint": "dark",
+      },
+      maxBytes: DEFAULT_STORAGE_MAX_BYTES,
+    },
+    connections: {
+      all: [DEFAULT_HOME_CONNECTION],
+      homeId: "home",
+      preferredId: "home",
+    },
+    window: {
+      state: { fullscreen: false, maximized: false, focused: true },
+      insets: { top: 0, right: 0, bottom: 0, left: 0 },
+      titleBar: {
+        supported: true,
+        supportsBackdropTransparent: false,
+        cutouts: {
+          bandHeight: 52,
+          leading: { width: 76, height: 28 },
+          trailing: null,
+        },
+      },
+    },
+    managed: {
+      targets: ["home"],
+      canAddManaged: false,
+      canRequestPermission: true,
+      canCaptureWindow: true,
+    },
+    pages: {
+      viewport: null,
+      presentations: [],
+    },
+    fonts: {
+      scale: 1,
+    },
+    updates: {
+      enabled: true,
+      state: { phase: "idle" },
+    },
+    popupLayer: {
+      mode: "same-document",
+    },
+  };
+
+  const bootstrap: DesktopBootstrapData = {
+    ...baseBootstrap,
+    ...options.bootstrap,
+    storage: { ...baseBootstrap.storage, ...options.bootstrap?.storage },
+    connections: { ...baseBootstrap.connections, ...options.bootstrap?.connections },
+    window: {
+      ...baseBootstrap.window,
+      ...options.bootstrap?.window,
+      titleBar: {
+        ...baseBootstrap.window.titleBar,
+        ...options.bootstrap?.window?.titleBar,
+      },
+    },
+    managed: { ...baseBootstrap.managed, ...options.bootstrap?.managed },
+    pages: { ...baseBootstrap.pages, ...options.bootstrap?.pages },
+    fonts: { ...baseBootstrap.fonts, ...options.bootstrap?.fonts },
+    updates: { ...baseBootstrap.updates, ...options.bootstrap?.updates },
+    popupLayer: { ...baseBootstrap.popupLayer, ...options.bootstrap?.popupLayer },
+  };
+
+  const calls: MemoryBridgeCallRecord[] = [];
+  const storageMap = new Map<string, string>(Object.entries(bootstrap.storage.entries));
+  let connectionsList: BridgeConnectionRecord[] = [...bootstrap.connections.all];
+  let currentHomeId: string | null = bootstrap.connections.homeId;
+  let windowState: BridgeWindowState = { ...bootstrap.window.state };
+  let currentCutouts: BridgeTitleBarCutouts = { ...bootstrap.window.titleBar.cutouts };
+  let updateState: AppUpdateState = bootstrap.updates.state;
+  let nextSocketSeq = 1;
+  let nextRemoteSeq = 1;
+  let capturePrepared: { target: string; windowId: string } | null = null;
+  let nextCapturePrepareResult:
+    | { readonly ok: true; readonly expiresInMs: number }
+    | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
+    | null = null;
+  let nextSocketOpenResult: BridgeSocketOpenResult | null = null;
+  let fakeDeviceFonts: readonly BridgeDeviceFont[] | null = [
+    { family: "Menlo", monospace: true },
+    { family: "SF Pro", monospace: false },
+  ];
+
+  const canceledRelayIds: string[] = [];
+  const sentSocketFrames: Array<{ readonly socketId: string; readonly data: string | Uint8Array }> = [];
+  const ackedSocketBytes: Array<{ readonly socketId: string; readonly bytes: number }> = [];
+  const closedSockets: Array<{ readonly socketId: string; readonly code?: number; readonly reason?: string }> = [];
+  const forwardedShortcuts: string[][] = [];
+  const attachmentReplies: Array<{ readonly requestId: string; readonly accepted: boolean }> = [];
+
+  const rateLimitBurst = options.rateLimitBurst ?? 200;
+  const burstCounts = new Map<string, number>();
+
+  const record = (action: string, args: unknown): void => {
+    calls.push({ action, args, at: Date.now() });
+    const count = (burstCounts.get(action) ?? 0) + 1;
+    burstCounts.set(action, count);
+    if (count > rateLimitBurst) {
+      throw createBridgeRejectionError("rate_limited");
+    }
+  };
+
+  const connectionsChanged = createTopicEmitter<{ readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }>();
+  const socketMessage = createTopicEmitter<BridgeSocketMessageEvent>();
+  const socketClosed = createTopicEmitter<BridgeSocketClosedEvent>();
+  const insetsChanged = createTopicEmitter<BridgeInsets>();
+  const windowStateChanged = createTopicEmitter<BridgeWindowState>();
+  const titleBarCutoutsChanged = createTopicEmitter<BridgeTitleBarCutouts>();
+  const managedTargetsChanged = createTopicEmitter<{ readonly targets: readonly string[] }>();
+  const storagePrefixRemoved = createTopicEmitter<{ readonly prefix: string }>();
+  const viewportChanged = createTopicEmitter<BridgePageViewport | null>();
+  const presentationChanged = createTopicEmitter<BridgePagePresentationEntry>();
+  const hostRequest = createTopicEmitter<BridgeHostRequestEvent>();
+  const attachment = createTopicEmitter<BridgeAttachmentEvent>();
+  const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
+  const fontsScaleChanged = createTopicEmitter<{ readonly scale: number }>();
+  const updatesStateChanged = createTopicEmitter<AppUpdateState>();
+
+  const bridge: DesktopBridgeClient = {
+    bootstrap,
+    connections: {
+      async add(input) {
+        record("connections.add", input);
+        if (typeof input?.accessLink !== "string" || input.accessLink.trim().length === 0 || input.accessLink.length > 4096) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        if (!/^fleet:\/\/join\?/u.test(input.accessLink.trim())) {
+          return { ok: false, reason: "invalid_access_link" };
+        }
+        const id = `remote-${nextRemoteSeq++}`;
+        const created: BridgeConnectionRecord = {
+          id,
+          kind: "remote",
+          label: `Remote ${nextRemoteSeq - 1}`,
+          status: "open",
+          contract: {
+            contract: { major: 1, minor: 0 },
+            server: { id: `srv-${id}`, version: "1.325.0-dev" },
+            capabilities: [],
+          },
+          access: "full",
+        };
+        connectionsList = [...connectionsList, created];
+        connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+        return { ok: true, id };
+      },
+      async forget(input) {
+        record("connections.forget", input);
+        if (typeof input?.id !== "string" || input.id.length === 0 || input.id.length > MAX_CONNECTION_ID_LENGTH) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        if (input.id === currentHomeId) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const exists = connectionsList.some((c) => c.id === input.id);
+        if (!exists) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        connectionsList = connectionsList.filter((c) => c.id !== input.id);
+        const prefix = `c:${input.id}:`;
+        let removedAny = false;
+        for (const key of [...storageMap.keys()]) {
+          if (key.startsWith(prefix)) {
+            storageMap.delete(key);
+            removedAny = true;
+          }
+        }
+        if (removedAny) {
+          storagePrefixRemoved.emit({ prefix });
+        }
+        connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+        return { ok: true };
+      },
+      async rename(input) {
+        record("connections.rename", input);
+        const label = typeof input?.label === "string" ? input.label.trim() : "";
+        if (typeof input?.id !== "string" || input.id.length === 0 || label.length === 0 || label.length > 120) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const idx = connectionsList.findIndex((c) => c.id === input.id);
+        if (idx === -1) throw createBridgeRejectionError("invalid_args");
+        const prev = connectionsList[idx]!;
+        connectionsList = connectionsList.map((c, i) => (i === idx ? { ...prev, label } : c));
+        connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+        return { ok: true };
+      },
+      async reopen(input) {
+        record("connections.reopen", input);
+        if (typeof input?.id !== "string" || input.id.length === 0) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const target = connectionsList.find((c) => c.id === input.id);
+        if (!target || target.status !== "closed") {
+          return { ok: true };
+        }
+        connectionsList = connectionsList.map((c) => (c.id === input.id ? { ...c, status: "connecting" } : c));
+        connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+        connectionsList = connectionsList.map((c) => (c.id === input.id ? { ...c, status: "open" } : c));
+        connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+        return { ok: true };
+      },
+      async cancelRelay(input) {
+        record("connections.cancelRelay", input);
+        if (typeof input?.relayId !== "string" || input.relayId.length === 0 || input.relayId.length > 128) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        canceledRelayIds.push(input.relayId);
+        return { ok: true };
+      },
+      async socketOpen(input) {
+        record("connections.socketOpen", input);
+        if (
+          typeof input?.id !== "string"
+          || input.id.length === 0
+          || (input.kind !== "terminal" && input.kind !== "chat")
+          || !input.fields
+          || typeof input.fields !== "object"
+        ) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        if (nextSocketOpenResult) {
+          const forced = nextSocketOpenResult;
+          nextSocketOpenResult = null;
+          return forced;
+        }
+        const conn = connectionsList.find((c) => c.id === input.id);
+        if (!conn) {
+          return { ok: false, kind: "unavailable", code: "unknown_connection" };
+        }
+        if (conn.status === "closed" || conn.status === "unauthorized" || conn.status === "incompatible") {
+          return { ok: false, kind: "unavailable", code: conn.status };
+        }
+        if (conn.access === "monitoring") {
+          return { ok: false, kind: "refused", code: "monitoring_read_only" };
+        }
+        const socketId = `sock-${nextSocketSeq++}`;
+        const grant: Record<string, string | number> = input.kind === "terminal"
+          ? { role: input.fields.role === "viewer" ? "viewer" : "control", cli: input.fields.cli ?? "claude", generation: 1 }
+          : { role: "control" };
+        return { ok: true, socketId, grant };
+      },
+      async socketSend(input) {
+        record("connections.socketSend", input);
+        if (typeof input?.socketId !== "string" || input.socketId.length === 0) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        sentSocketFrames.push({ socketId: input.socketId, data: input.data });
+        return { ok: true };
+      },
+      async socketAck(input) {
+        record("connections.socketAck", input);
+        if (typeof input?.socketId !== "string" || !Number.isSafeInteger(input.bytes) || input.bytes <= 0) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        ackedSocketBytes.push({ socketId: input.socketId, bytes: input.bytes });
+        return { ok: true };
+      },
+      async socketClose(input) {
+        record("connections.socketClose", input);
+        if (typeof input?.socketId !== "string" || input.socketId.length === 0) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        closedSockets.push({ socketId: input.socketId, code: input.code, reason: input.reason });
+        return { ok: true };
+      },
+    },
+    shell: {
+      async signalReady() {
+        record("shell.signalReady", {});
+        return { ok: true };
+      },
+      async setLocale(input) {
+        record("shell.setLocale", input);
+        if (typeof input?.locale !== "string" || !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u.test(input.locale)) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async setAppearance(input) {
+        record("shell.setAppearance", input);
+        if (input?.scheme !== "light" && input?.scheme !== "dark") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async storageSet(input) {
+        record("shell.storageSet", input);
+        if (!Array.isArray(input?.entries) || input.entries.length === 0 || input.entries.length > 64) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const candidate = new Map(storageMap);
+        for (const entry of input.entries) {
+          if (typeof entry.key !== "string" || entry.key.length === 0 || entry.key.length > MAX_STORAGE_KEY_LENGTH) {
+            throw createBridgeRejectionError("invalid_args");
+          }
+          if (entry.value === null) candidate.delete(entry.key);
+          else if (typeof entry.value === "string") candidate.set(entry.key, entry.value);
+          else throw createBridgeRejectionError("invalid_args");
+        }
+        if (computeStorageBytes(candidate) > bootstrap.storage.maxBytes) {
+          return { ok: false, reason: "quota_exceeded" };
+        }
+        storageMap.clear();
+        for (const [k, v] of candidate) storageMap.set(k, v);
+        return { ok: true };
+      },
+      async openExternal(input) {
+        record("shell.openExternal", input);
+        if (typeof input?.url !== "string" || input.url.length === 0 || input.url.length > 4096) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        let parsed: URL;
+        try {
+          parsed = new URL(input.url);
+        } catch {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async windowMinimize() {
+        record("shell.windowMinimize", {});
+        return { ok: true };
+      },
+      async windowToggleMaximize() {
+        record("shell.windowToggleMaximize", {});
+        windowState = { ...windowState, maximized: !windowState.maximized };
+        windowStateChanged.emit(windowState);
+        return { ok: true };
+      },
+      async windowClose() {
+        record("shell.windowClose", {});
+        return { ok: true };
+      },
+      async titleBarSetBand(input) {
+        record("shell.titleBarSetBand", input);
+        if (typeof input?.height !== "number" || !Number.isFinite(input.height) || input.height < 24 || input.height > 128) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        currentCutouts = { ...currentCutouts, bandHeight: input.height };
+        titleBarCutoutsChanged.emit(currentCutouts);
+        return { ok: true };
+      },
+      async titleBarSetBackdropTransparent(input) {
+        record("shell.titleBarSetBackdropTransparent", input);
+        if (typeof input?.transparent !== "boolean") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async managedRun(input) {
+        record("shell.managedRun", input);
+        if (
+          typeof input?.target !== "string"
+          || (input.action !== "start" && input.action !== "restart" && input.action !== "stop")
+        ) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        if (!bootstrap.managed.targets.includes(input.target)) {
+          return { ok: false, reason: "unmanaged_target" };
+        }
+        return { ok: true };
+      },
+      async managedRequestPermission(input) {
+        record("shell.managedRequestPermission", input);
+        if (
+          typeof input?.target !== "string"
+          || (input.kind !== "screen-recording" && input.kind !== "accessibility")
+        ) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: bootstrap.managed.targets.includes(input.target) };
+      },
+      async managedPrepareCapture(input) {
+        record("shell.managedPrepareCapture", input);
+        if (typeof input?.target !== "string" || typeof input?.windowId !== "string" || input.windowId.length === 0) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        if (nextCapturePrepareResult) {
+          const res = nextCapturePrepareResult;
+          nextCapturePrepareResult = null;
+          if (res.ok) capturePrepared = { target: input.target, windowId: input.windowId };
+          return res;
+        }
+        if (!bootstrap.managed.targets.includes(input.target)) {
+          return { ok: false, reason: "unavailable" };
+        }
+        capturePrepared = { target: input.target, windowId: input.windowId };
+        return { ok: true, expiresInMs: 5_000 };
+      },
+      async managedClearCapture() {
+        record("shell.managedClearCapture", {});
+        capturePrepared = null;
+        return { ok: true };
+      },
+    },
+    popups: {
+      async setState(input) {
+        record("popups.setState", input);
+        if (
+          !Number.isSafeInteger(input?.holdCount)
+          || input.holdCount < 0
+          || input.holdCount > 1024
+          || !Number.isSafeInteger(input?.showCount)
+          || input.showCount < 0
+          || input.showCount > 1024
+        ) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async setPointerPassThrough(input) {
+        record("popups.setPointerPassThrough", input);
+        if (typeof input?.ignore !== "boolean") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+    },
+    pages: {
+      async attach(input) {
+        record("pages.attach", input);
+        if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string" || !input.connectionId || !input.surfaceId) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        presentationChanged.emit({ connectionId: input.connectionId, surfaceId: input.surfaceId, presentation: "attached" });
+        if (input.bounds) {
+          viewportChanged.emit({ width: input.bounds.width, height: input.bounds.height });
+        }
+        return { ok: true };
+      },
+      async setBounds(input) {
+        record("pages.setBounds", input);
+        const b = input?.bounds;
+        if (
+          typeof input?.connectionId !== "string"
+          || typeof input?.surfaceId !== "string"
+          || !b
+          || !Number.isFinite(b.x)
+          || !Number.isFinite(b.y)
+          || !Number.isFinite(b.width)
+          || !Number.isFinite(b.height)
+          || b.width < 0
+          || b.height < 0
+        ) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        viewportChanged.emit({ width: b.width, height: b.height });
+        return { ok: true };
+      },
+      async detach(input) {
+        record("pages.detach", input);
+        if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        presentationChanged.emit({ connectionId: input.connectionId, surfaceId: input.surfaceId, presentation: "none" });
+        viewportChanged.emit(null);
+        return { ok: true };
+      },
+      async selectSpace(input) {
+        record("pages.selectSpace", input);
+        if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string" || typeof input?.spaceId !== "string") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async focusWindow(input) {
+        record("pages.focusWindow", input);
+        if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async setForwardedShortcuts(input) {
+        record("pages.setForwardedShortcuts", input);
+        if (!Array.isArray(input?.chords) || input.chords.length > 128) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        forwardedShortcuts.push([...input.chords]);
+        return { ok: true };
+      },
+      async attachmentResult(input) {
+        record("pages.attachmentResult", input);
+        if (typeof input?.requestId !== "string" || typeof input?.accepted !== "boolean") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        attachmentReplies.push({ requestId: input.requestId, accepted: input.accepted });
+        return { ok: true };
+      },
+    },
+    chrome: createFallbackChromeBridgeClient(record),
+    fonts: {
+      async listDeviceFonts() {
+        record("fonts.listDeviceFonts", {});
+        return { fonts: fakeDeviceFonts };
+      },
+    },
+    updates: {
+      async check() {
+        record("updates.check", {});
+        updatesStateChanged.emit(updateState);
+        return { ok: true };
+      },
+      async download() {
+        record("updates.download", {});
+        if (updateState.phase === "available") {
+          updateState = { phase: "downloading", version: updateState.version, progress: 50 };
+          updatesStateChanged.emit(updateState);
+          updateState = { phase: "ready", version: updateState.version };
+          updatesStateChanged.emit(updateState);
+        }
+        return { ok: true };
+      },
+      async install() {
+        record("updates.install", {});
+        return { ok: true };
+      },
+    },
+    on: {
+      connectionsChanged: connectionsChanged.subscribe,
+      socketMessage: socketMessage.subscribe,
+      socketClosed: socketClosed.subscribe,
+      insetsChanged: insetsChanged.subscribe,
+      windowStateChanged: windowStateChanged.subscribe,
+      titleBarCutoutsChanged: titleBarCutoutsChanged.subscribe,
+      managedTargetsChanged: managedTargetsChanged.subscribe,
+      storagePrefixRemoved: storagePrefixRemoved.subscribe,
+      viewportChanged: viewportChanged.subscribe,
+      presentationChanged: presentationChanged.subscribe,
+      hostRequest: hostRequest.subscribe,
+      attachment: attachment.subscribe,
+      chromeSnapshot: chromeSnapshot.subscribe,
+      fontsScaleChanged: fontsScaleChanged.subscribe,
+      updatesStateChanged: updatesStateChanged.subscribe,
+    },
+  };
+
+  return {
+    bridge,
+    calls,
+    storageMap,
+    canceledRelayIds,
+    sentSocketFrames,
+    ackedSocketBytes,
+    closedSockets,
+    forwardedShortcuts,
+    attachmentReplies,
+    get capturePrepared() {
+      return capturePrepared;
+    },
+    setConnections(all, homeId = currentHomeId) {
+      connectionsList = [...all];
+      currentHomeId = homeId;
+      connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+    },
+    setConnectionStatus(id, status) {
+      connectionsList = connectionsList.map((c) => (c.id === id ? { ...c, status } : c));
+      connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+    },
+    emitSocketMessage(socketId, data) {
+      const byteLength = typeof data === "string" ? utf8ByteLength(data) : data.byteLength;
+      socketMessage.emit({ socketId, data, byteLength });
+    },
+    emitSocketClosed(socketId, code, reason, hadError) {
+      socketClosed.emit({ socketId, code, reason, ...(hadError ? { hadError } : {}) });
+    },
+    emitWindowState(state) {
+      windowState = state;
+      windowStateChanged.emit(state);
+    },
+    emitInsets(insets) {
+      insetsChanged.emit(insets);
+    },
+    emitCutouts(cutouts) {
+      currentCutouts = cutouts;
+      titleBarCutoutsChanged.emit(cutouts);
+    },
+    emitManagedTargets(targets) {
+      managedTargetsChanged.emit({ targets });
+    },
+    emitViewport(viewport) {
+      viewportChanged.emit(viewport);
+    },
+    emitPresentation(entry) {
+      presentationChanged.emit(entry);
+    },
+    emitHostRequest(request) {
+      hostRequest.emit(request);
+    },
+    emitAttachment(event) {
+      attachment.emit(event);
+    },
+    emitChromeSnapshot(snapshot) {
+      chromeSnapshot.emit(snapshot);
+    },
+    emitFontsScale(scale) {
+      fontsScaleChanged.emit({ scale });
+    },
+    emitUpdateState(state) {
+      updateState = state;
+      updatesStateChanged.emit(state);
+    },
+    setNextCapturePrepareResult(result) {
+      nextCapturePrepareResult = result;
+    },
+    setNextSocketOpenResult(result) {
+      nextSocketOpenResult = result;
+    },
+    setDeviceFonts(fonts) {
+      fakeDeviceFonts = fonts;
+    },
+  };
+}

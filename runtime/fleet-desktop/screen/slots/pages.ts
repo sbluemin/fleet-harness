@@ -1,0 +1,369 @@
+import type { ChromeBridgeClient, ChromeLang, ChromeSnapshot } from "../../bridge/chrome.js";
+import {
+  mountBrowserChrome as defaultMountBrowserChrome,
+  type BrowserChromeHandle,
+  type BrowserChromePopupHost,
+  type MountBrowserChromeDeps,
+  type RemoteFrameSource,
+} from "../chrome/index.js";
+import {
+  createFallbackChromeBridgeClient,
+  type BridgePageBounds,
+  type BridgePagePresentation,
+  type BridgePageViewport,
+  type DesktopBridgeClient,
+} from "../bridge-client.js";
+import type { PageSlot, PageSurface, PopupLayerSlot, SlotValue } from "./contract.js";
+import { createSlotValue, type MutableSlotValue } from "./slot-value.js";
+
+export type MountBrowserChromeFn = (host: HTMLElement, deps: MountBrowserChromeDeps) => BrowserChromeHandle;
+
+export interface PageSlotOptions {
+  /** Shared popup layer slot adapted into `BrowserChromePopupHost` until chrome aligns directly to `PopupLayerSlot`. */
+  readonly popups?: PopupLayerSlot | null;
+  /** Override `mountBrowserChrome` (defaults to `screen/chrome/index.ts`'s React chrome). */
+  readonly mountBrowserChrome?: MountBrowserChromeFn;
+  /** Optional remote frame source factory per surface (for remote view-only / control modes). */
+  readonly getRemoteFrames?: (surface: PageSurface) => RemoteFrameSource | null;
+  readonly requestAnimationFrame?: typeof globalThis.requestAnimationFrame;
+  readonly cancelAnimationFrame?: typeof globalThis.cancelAnimationFrame;
+}
+
+/**
+ * Thin adapter from Contract §6.3 `PopupLayerSlot` (`root`, `hold`, `show`) to the current
+ * `screen/chrome/types.ts` `BrowserChromePopupHost` shape. Removed once chrome-dev aligns
+ * `MountBrowserChromeDeps.popups` to `PopupLayerSlot` directly.
+ */
+export function toBrowserChromePopupHost(popups: PopupLayerSlot): BrowserChromePopupHost {
+  return {
+    getRoot: () => popups.root.get(),
+    subscribeRoot: (listener) => popups.root.subscribe(listener),
+    hold: () => popups.hold(),
+  };
+}
+
+function surfaceKey(surface: PageSurface): string {
+  return `${surface.connectionId}\0${surface.surfaceId}`;
+}
+
+function viewportEqual(a: BridgePageViewport | null, b: BridgePageViewport | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.width === b.width && a.height === b.height;
+}
+
+function boundsEqual(a: BridgePageBounds | null, b: BridgePageBounds | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function measureElementBounds(element: HTMLElement): BridgePageBounds {
+  const rect = element.getBoundingClientRect();
+  return {
+    x: Math.round(rect.left),
+    y: Math.round(rect.top),
+    width: Math.max(0, Math.round(rect.width)),
+    height: Math.max(0, Math.round(rect.height)),
+  };
+}
+
+function resolveChromeLang(locale: string): ChromeLang {
+  return locale.toLowerCase().startsWith("ko") ? "ko" : "en";
+}
+
+function createInitialChromeSnapshot(surface: PageSurface, bridge: DesktopBridgeClient): ChromeSnapshot {
+  return {
+    surface: { connectionId: surface.connectionId, surfaceId: surface.surfaceId },
+    lang: resolveChromeLang(bridge.bootstrap.locale),
+    platform: bridge.bootstrap.platform,
+    mode: "pane",
+    chrome: null,
+    spaceId: "default",
+    pinned: false,
+    orientation: "horizontal",
+    autoExpand: false,
+    leading: 0,
+    trailing: 0,
+    zoom: 1,
+    busy: false,
+    notice: null,
+    info: null,
+    suggest: null,
+    captureAvailable: false,
+    importUnavailable: false,
+    draft: null,
+    control: null,
+    passwordPrompt: null,
+    passwordPicker: null,
+    viewOnly: null,
+  };
+}
+
+interface ActiveAttachment {
+  readonly key: string;
+  readonly surface: PageSurface;
+  readonly host: HTMLElement;
+  readonly teardown: () => void;
+}
+
+export function createPageSlot(
+  bridge: DesktopBridgeClient,
+  options: PageSlotOptions = {},
+): { readonly slot: PageSlot; readonly dispose: () => void } {
+  const mountChrome: MountBrowserChromeFn = options.mountBrowserChrome ?? defaultMountBrowserChrome;
+  const chromeActions: ChromeBridgeClient = bridge.chrome ?? createFallbackChromeBridgeClient();
+  const popupHost: BrowserChromePopupHost | null = options.popups ? toBrowserChromePopupHost(options.popups) : null;
+
+  const raf = options.requestAnimationFrame
+    ?? (typeof globalThis.requestAnimationFrame === "function"
+      ? globalThis.requestAnimationFrame.bind(globalThis)
+      : (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0) as unknown as number);
+  const cancelRaf = options.cancelAnimationFrame
+    ?? (typeof globalThis.cancelAnimationFrame === "function"
+      ? globalThis.cancelAnimationFrame.bind(globalThis)
+      : (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>));
+
+  const viewport = createSlotValue<BridgePageViewport | null>(bridge.bootstrap.pages.viewport, viewportEqual);
+  const unsubViewport = bridge.on.viewportChanged((next) => viewport.set(next));
+
+  const presentations = new Map<string, MutableSlotValue<BridgePagePresentation>>();
+  for (const entry of bridge.bootstrap.pages.presentations) {
+    presentations.set(surfaceKey(entry), createSlotValue<BridgePagePresentation>(entry.presentation));
+  }
+  const getPresentationSlot = (surface: PageSurface): MutableSlotValue<BridgePagePresentation> => {
+    const key = surfaceKey(surface);
+    let slot = presentations.get(key);
+    if (!slot) {
+      slot = createSlotValue<BridgePagePresentation>("none");
+      presentations.set(key, slot);
+    }
+    return slot;
+  };
+  const unsubPresentation = bridge.on.presentationChanged((entry) => {
+    getPresentationSlot(entry).set(entry.presentation);
+  });
+
+  // Per-surface chrome snapshot store driven by `chrome.snapshot` topic push from main.
+  const snapshotsBySurface = new Map<string, MutableSlotValue<ChromeSnapshot>>();
+  const getSnapshotSlot = (surface: PageSurface): MutableSlotValue<ChromeSnapshot> => {
+    const key = surfaceKey(surface);
+    let slot = snapshotsBySurface.get(key);
+    if (!slot) {
+      slot = createSlotValue<ChromeSnapshot>(createInitialChromeSnapshot(surface, bridge));
+      snapshotsBySurface.set(key, slot);
+    }
+    return slot;
+  };
+  const unsubChromeSnapshot = bridge.on.chromeSnapshot?.((snapshot) => {
+    getSnapshotSlot(snapshot.surface).set(snapshot);
+  }) ?? (() => {});
+
+  const hostRequestListeners = new Set<(request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void>();
+  const unsubHostRequest = bridge.on.hostRequest((ev) => {
+    const request = {
+      surface: { connectionId: ev.connectionId, surfaceId: ev.surfaceId },
+      action: ev.action,
+    };
+    for (const listener of [...hostRequestListeners]) listener(request);
+  });
+
+  const attachmentListeners = new Set<(attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean>();
+  const unsubAttachment = bridge.on.attachment((ev) => {
+    const bytesCopy = new Uint8Array(ev.pngBytes.byteLength);
+    bytesCopy.set(ev.pngBytes);
+    const image = new Blob([bytesCopy], { type: "image/png" });
+    const payload = {
+      surface: { connectionId: ev.connectionId, surfaceId: ev.surfaceId },
+      kind: ev.kind,
+      image,
+    };
+    let accepted = false;
+    for (const listener of [...attachmentListeners]) {
+      if (listener(payload) === true) {
+        accepted = true;
+        break;
+      }
+    }
+    void bridge.pages.attachmentResult({ requestId: ev.requestId, accepted });
+  });
+
+  // Contract §6.4 rule 2: one surface per host, one host per surface.
+  const bySurface = new Map<string, ActiveAttachment>();
+  const byHost = new Map<HTMLElement, ActiveAttachment>();
+
+  const slot: PageSlot = {
+    attach(surface, host) {
+      const key = surfaceKey(surface);
+      bySurface.get(key)?.teardown();
+      byHost.get(host)?.teardown();
+
+      const snapshotSlot = getSnapshotSlot(surface);
+      const win = host.ownerDocument.defaultView;
+
+      let detached = false;
+      let attachedSent = false;
+      let currentPageArea: HTMLElement | null = null;
+      let pendingRafId: number | null = null;
+      let lastSentBounds: BridgePageBounds | null = null;
+
+      const emitBoundsIfChanged = (target: HTMLElement): void => {
+        if (detached) return;
+        const next = measureElementBounds(target);
+        if (boundsEqual(lastSentBounds, next)) return;
+        lastSentBounds = next;
+        void bridge.pages.setBounds({
+          connectionId: surface.connectionId,
+          surfaceId: surface.surfaceId,
+          bounds: next,
+        });
+      };
+
+      const flushBounds = (): void => {
+        pendingRafId = null;
+        if (detached || !currentPageArea) return;
+        emitBoundsIfChanged(currentPageArea);
+      };
+
+      const scheduleMeasure = (): void => {
+        if (detached || !currentPageArea || pendingRafId !== null) return;
+        let ranSynchronously = false;
+        const rafId = raf(() => {
+          ranSynchronously = true;
+          flushBounds();
+        });
+        if (!ranSynchronously) {
+          pendingRafId = rafId;
+        }
+      };
+
+      const resizeObserver = typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => scheduleMeasure())
+        : null;
+      resizeObserver?.observe(host);
+
+      // Track position shifts caused by sibling layout / ancestor style / scroll / window resize.
+      const mutationObserver = typeof MutationObserver !== "undefined" && host.parentElement
+        ? new MutationObserver(() => scheduleMeasure())
+        : null;
+      if (mutationObserver && host.ownerDocument.body) {
+        mutationObserver.observe(host.ownerDocument.body, {
+          attributes: true,
+          attributeFilter: ["style", "class"],
+          subtree: true,
+          childList: true,
+        });
+      }
+
+      win?.addEventListener("resize", scheduleMeasure);
+      win?.addEventListener("scroll", scheduleMeasure, true);
+
+      const onPageAreaElement = (element: HTMLElement | null): void => {
+        if (detached) return;
+        if (currentPageArea && currentPageArea !== element) {
+          resizeObserver?.unobserve(currentPageArea);
+        }
+        currentPageArea = element;
+        if (element) {
+          resizeObserver?.observe(element);
+          if (attachedSent) {
+            emitBoundsIfChanged(element);
+          }
+        }
+      };
+
+      const mounted = mountChrome(host, {
+        getSnapshot: () => snapshotSlot.get(),
+        subscribe: (listener) => snapshotSlot.subscribe(listener),
+        actions: chromeActions,
+        popups: popupHost,
+        onPageAreaElement,
+        remoteFrames: options.getRemoteFrames?.(surface) ?? null,
+      });
+
+      const initialTarget = currentPageArea ?? host;
+      lastSentBounds = measureElementBounds(initialTarget);
+      attachedSent = true;
+      void bridge.pages.attach({
+        connectionId: surface.connectionId,
+        surfaceId: surface.surfaceId,
+        bounds: lastSentBounds,
+      });
+
+      const teardown = (): void => {
+        if (detached) return;
+        detached = true;
+        currentPageArea = null;
+        if (pendingRafId !== null) {
+          cancelRaf(pendingRafId);
+          pendingRafId = null;
+        }
+        resizeObserver?.disconnect();
+        mutationObserver?.disconnect();
+        win?.removeEventListener("resize", scheduleMeasure);
+        win?.removeEventListener("scroll", scheduleMeasure, true);
+        if (bySurface.get(key)?.teardown === teardown) bySurface.delete(key);
+        if (byHost.get(host)?.teardown === teardown) byHost.delete(host);
+        mounted.unmount();
+        void bridge.pages.detach({
+          connectionId: surface.connectionId,
+          surfaceId: surface.surfaceId,
+        });
+      };
+
+      const record: ActiveAttachment = { key, surface, host, teardown };
+      bySurface.set(key, record);
+      byHost.set(host, record);
+
+      return teardown;
+    },
+    viewport,
+    selectSpace(surface, spaceId) {
+      void bridge.pages.selectSpace({
+        connectionId: surface.connectionId,
+        surfaceId: surface.surfaceId,
+        spaceId,
+      });
+    },
+    presentation(surface): SlotValue<BridgePagePresentation> {
+      return getPresentationSlot(surface);
+    },
+    focusWindow(surface) {
+      void bridge.pages.focusWindow({
+        connectionId: surface.connectionId,
+        surfaceId: surface.surfaceId,
+      });
+    },
+    onHostRequest(listener) {
+      hostRequestListeners.add(listener);
+      return () => {
+        hostRequestListeners.delete(listener);
+      };
+    },
+    onAttachment(listener) {
+      attachmentListeners.add(listener);
+      return () => {
+        attachmentListeners.delete(listener);
+      };
+    },
+    setForwardedShortcuts(chords) {
+      void bridge.pages.setForwardedShortcuts({ chords: [...chords] });
+    },
+  };
+
+  return {
+    slot,
+    dispose() {
+      for (const active of [...bySurface.values()]) active.teardown();
+      bySurface.clear();
+      byHost.clear();
+      hostRequestListeners.clear();
+      attachmentListeners.clear();
+      unsubViewport();
+      unsubPresentation();
+      unsubChromeSnapshot();
+      unsubHostRequest();
+      unsubAttachment();
+    },
+  };
+}
