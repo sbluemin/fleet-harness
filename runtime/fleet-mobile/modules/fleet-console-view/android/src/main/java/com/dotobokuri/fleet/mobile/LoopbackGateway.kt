@@ -359,11 +359,13 @@ internal object BidirectionalRelay {
 
 internal data class LocalTlsIdentity(val context: SSLContext, val certificate: X509Certificate) {
   companion object {
-    fun create(host: String, now: Date = Date()): LocalTlsIdentity {
+    const val DEFAULT_TTL_MS = 30L * 24 * 60 * 60 * 1000L
+
+    fun create(host: String, now: Date = Date(), ttlMs: Long = DEFAULT_TTL_MS): LocalTlsIdentity {
       val keys = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
       val subject = X500Name("CN=$host")
       val notBefore = Date(now.time - 60_000)
-      val notAfter = Date(now.time + 24 * 60 * 60 * 1000L)
+      val notAfter = Date(now.time + ttlMs)
       val certificate = JcaX509CertificateConverter().getCertificate(
         JcaX509v3CertificateBuilder(
           subject,

@@ -1,0 +1,379 @@
+package com.dotobokuri.fleet.mobile
+
+import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLSocket
+
+@RunWith(RobolectricTestRunner::class)
+class MultiplexedEventHubTest {
+  private val context: Context = RuntimeEnvironment.getApplication()
+  private lateinit var cookieThread: HandlerThread
+  private lateinit var cookies: FleetCookieStore
+  private lateinit var targetStore: TargetStore
+  private lateinit var deviceStorage: DeviceStorageStore
+  private lateinit var remote: RemoteConnection
+  private val logs = CopyOnWriteArrayList<String>()
+
+  private val assets = ConsoleAssets.fromMemory(
+    mapOf("index.html" to ("text/html; charset=utf-8" to "<!doctype html><html></html>".toByteArray())),
+  )
+
+  @Before
+  fun setUp() {
+    context.getSharedPreferences("fleet-mobile-target", Context.MODE_PRIVATE).edit().clear().commit()
+    cookieThread = HandlerThread("sse-cookie-test").apply { start() }
+    cookies = FleetCookieStore(HostKeyedCookieManager(), Handler(cookieThread.looper))
+    targetStore = TargetStore(context)
+    val file = File(Files.createTempDirectory("fleet-sse-test").toFile().apply { deleteOnExit() }, DeviceStorageStore.FILE_NAME)
+    deviceStorage = DeviceStorageStore(file)
+    remote = RemoteConnection(cookies)
+    logs.clear()
+  }
+
+  @After
+  fun tearDown() {
+    cookieThread.quitSafely()
+  }
+
+  private fun newGateway(quota: RelayQuota = RelayQuota()): AppGateway = AppGateway(
+    assets = assets,
+    targetStore = targetStore,
+    deviceStorage = deviceStorage,
+    remote = remote,
+    cookies = cookies,
+    deviceNameProvider = { "Test Android" },
+    relayQuota = quota,
+    keepaliveIntervalMs = 60_000L,
+    identityFactory = GatewayTestClient::macSafeLoopbackIdentity,
+    logSink = { logs.add(it) },
+  )
+
+  private data class SseFrame(val event: String, val data: JSONObject, val receivedNs: Long)
+
+  private class DownstreamClient(val gw: AppGateway) : AutoCloseable {
+    val socket: SSLSocket = GatewayTestClient.openSocket(gw).apply { soTimeout = 0 }
+    val events = LinkedBlockingQueue<SseFrame>()
+    val streamId: String
+    private val readerThread: Thread
+
+    init {
+      val out = BufferedOutputStream(socket.outputStream)
+      HttpCodec.writeHead(
+        out,
+        "GET /app/v1/events HTTP/1.1",
+        Headers(listOf(
+          Header("Host", "${gw.host}:${gw.port}"),
+          Header("Cookie", "${AppGateway.COOKIE_NAME}=${gw.secret}"),
+          Header("Accept", "text/event-stream"),
+        )),
+      )
+      out.flush()
+      val input = BufferedInputStream(socket.inputStream)
+      val resp = HttpCodec.readResponse(input, "GET")
+      assertEquals(200, resp.code)
+
+      readerThread = Thread {
+        try {
+          MultiplexedEventHub.readSseEvents(input) { event, data, _ ->
+            events.put(SseFrame(event, JSONObject(data), System.nanoTime()))
+          }
+        } catch (_: Exception) {
+        }
+      }.apply { isDaemon = true; start() }
+
+      val hello = pollEvent("hello", 5_000)
+      streamId = hello.data.getString("stream")
+    }
+
+    fun openChannel(serverId: String, path: String): GatewayTestClient.RawResponse =
+      GatewayTestClient.request(
+        gw,
+        "POST",
+        "/app/v1/events/$streamId/channels",
+        body = JSONObject().put("server", serverId).put("path", path).toString(),
+      )
+
+    fun closeChannel(channelId: String): GatewayTestClient.RawResponse =
+      GatewayTestClient.request(gw, "DELETE", "/app/v1/events/$streamId/channels/$channelId")
+
+    fun pollEvent(expectedEvent: String, timeoutMs: Long, predicate: (SseFrame) -> Boolean = { true }): SseFrame {
+      val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+      while (true) {
+        val leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        assertTrue("Timed out waiting for SSE event '$expectedEvent'", leftMs > 0)
+        val frame = events.poll(leftMs, TimeUnit.MILLISECONDS)
+        assertTrue("Timed out waiting for SSE event '$expectedEvent'", frame != null)
+        if (frame!!.event == expectedEvent && predicate(frame)) return frame
+      }
+    }
+
+    override fun close() {
+      try { socket.close() } catch (_: Exception) { }
+      readerThread.interrupt()
+    }
+  }
+
+  /**
+   * Spec v1.1 §3 "한 서버가 다른 서버를 막지 않는다" — Test 1: Slow response headers.
+   * Server 1 delays its HTTP response headers by 1,500ms; Server 2 streams immediately.
+   */
+  @Test
+  fun slowResponseHeadersOnServer1DoNotDelayServer2Events() {
+    val slowHeaderRelease = CountDownLatch(1)
+    val slowEntered = CountDownLatch(1)
+    val slowServer = MockPinnedConsoleServer { _, _, out, _ ->
+      slowEntered.countDown()
+      slowHeaderRelease.await(2_000, TimeUnit.MILLISECONDS)
+      HttpCodec.writeHead(
+        out,
+        "HTTP/1.1 200 OK",
+        Headers(listOf(Header("Content-Type", "text/event-stream"), Header("Connection", "close"))),
+      )
+      out.write("event: slow\ndata: finally\n\n".toByteArray())
+      out.flush()
+    }
+    val fastServer = MockPinnedConsoleServer { _, _, out, _ ->
+      HttpCodec.writeHead(
+        out,
+        "HTTP/1.1 200 OK",
+        Headers(listOf(Header("Content-Type", "text/event-stream"), Header("Connection", "close"))),
+      )
+      out.flush()
+      for (i in 1..3) {
+        out.write("event: tick\nid: f$i\ndata: fast-$i\n\n".toByteArray())
+        out.flush()
+      }
+    }
+
+    val tSlow = requireNotNull(targetStore.upsertServer(slowServer.target("SlowHdr", id = "id-slow-hdr")))
+    val tFast = requireNotNull(targetStore.upsertServer(fastServer.target("FastA", id = "id-fast-a")))
+    slowServer.seedCookies(cookies)
+    fastServer.seedCookies(cookies)
+
+    val gw = newGateway()
+    gw.start()
+    try {
+      DownstreamClient(gw).use { ds ->
+        val chSlow = JSONObject(ds.openChannel(tSlow.id, "/api/v1/events/slow").body).getString("channel")
+        assertTrue(slowEntered.await(3, TimeUnit.SECONDS))
+
+        val t0 = System.nanoTime()
+        val chFast = JSONObject(ds.openChannel(tFast.id, "/api/v1/events/fast").body).getString("channel")
+        val ev1 = ds.pollEvent("e", 3_000) { it.data.getString("c") == chFast && it.data.getString("d") == "fast-1" }
+        val ev3 = ds.pollEvent("e", 3_000) { it.data.getString("c") == chFast && it.data.getString("d") == "fast-3" }
+        val elapsedFirstMs = TimeUnit.NANOSECONDS.toMillis(ev1.receivedNs - t0)
+        val elapsedThirdMs = TimeUnit.NANOSECONDS.toMillis(ev3.receivedNs - t0)
+        println("METRIC slow_header_isolation: fast_first_ms=$elapsedFirstMs fast_third_ms=$elapsedThirdMs slow_delay_ms=2000 chSlow=$chSlow")
+
+        // Server 2's events MUST arrive well before Server 1's 2,000ms header delay finishes!
+        assertTrue("Expected fast channel to arrive far under 1000ms, got ${elapsedThirdMs}ms", elapsedThirdMs < 1_000L)
+        assertEquals("tick", ev1.data.getString("e"))
+        assertEquals("f1", ev1.data.getString("i"))
+        // Verify Origin sent to upstream SSE server matched server origin!
+        assertEquals(fastServer.origin, fastServer.observedOrigins.last())
+
+        slowHeaderRelease.countDown()
+      }
+    } finally {
+      slowHeaderRelease.countDown()
+      gw.close()
+      slowServer.close()
+      fastServer.close()
+    }
+  }
+
+  /**
+   * Spec v1.1 §3 "한 서버가 다른 서버를 막지 않는다" — Test 2: Mid-event stall.
+   * Server 1 sends a partial SSE frame (`event: partial\ndata: half` with NO blank line) and stalls indefinitely;
+   * Server 2 emits events and MUST arrive promptly without waiting or interleaving lines.
+   */
+  @Test
+  fun midEventStallOnServer1DoesNotDelayOrCorruptServer2Events() {
+    val stallHold = CountDownLatch(1)
+    val stallSentPartial = CountDownLatch(1)
+    val stalledServer = MockPinnedConsoleServer { _, _, out, _ ->
+      HttpCodec.writeHead(
+        out,
+        "HTTP/1.1 200 OK",
+        Headers(listOf(Header("Content-Type", "text/event-stream"), Header("Connection", "close"))),
+      )
+      out.write("event: partial\ndata: half-written-no-terminator".toByteArray())
+      out.flush()
+      stallSentPartial.countDown()
+      stallHold.await(10, TimeUnit.SECONDS)
+    }
+    val fastServer = MockPinnedConsoleServer { _, _, out, _ ->
+      HttpCodec.writeHead(
+        out,
+        "HTTP/1.1 200 OK",
+        Headers(listOf(Header("Content-Type", "text/event-stream"), Header("Connection", "close"))),
+      )
+      out.flush()
+      for (i in 1..5) {
+        out.write("event: msg\ndata: line1-$i\ndata: line2-$i\n\n".toByteArray())
+        out.flush()
+      }
+    }
+
+    val tStall = requireNotNull(targetStore.upsertServer(stalledServer.target("StallMid", id = "id-stall-mid")))
+    val tFast = requireNotNull(targetStore.upsertServer(fastServer.target("FastB", id = "id-fast-b")))
+    stalledServer.seedCookies(cookies)
+    fastServer.seedCookies(cookies)
+
+    val gw = newGateway()
+    gw.start()
+    try {
+      DownstreamClient(gw).use { ds ->
+        val chStall = JSONObject(ds.openChannel(tStall.id, "/api/v1/events/stall").body).getString("channel")
+        assertTrue(stallSentPartial.await(3, TimeUnit.SECONDS))
+        ds.pollEvent("o", 3_000) { it.data.getString("c") == chStall }
+
+        val t0 = System.nanoTime()
+        val chFast = JSONObject(ds.openChannel(tFast.id, "/api/v1/events/fast").body).getString("channel")
+        val ev5 = ds.pollEvent("e", 3_000) { it.data.getString("c") == chFast && it.data.getString("d") == "line1-5\nline2-5" }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(ev5.receivedNs - t0)
+        println("METRIC mid_event_stall_isolation: fast_5_multiline_events_ms=$elapsedMs chStall=$chStall")
+        assertTrue("Expected fast server events under 1000ms while peer stalled mid-event, got ${elapsedMs}ms", elapsedMs < 1_000L)
+
+        // Closing only the stalled channel tears down its upstream socket promptly
+        assertEquals(204, ds.closeChannel(chStall).code)
+      }
+    } finally {
+      stallHold.countDown()
+      gw.close()
+      stalledServer.close()
+      fastServer.close()
+    }
+  }
+
+  /**
+   * Spec v1.1 §3: Closing the downstream `GET /app/v1/events` stream MUST immediately close
+   * all upstream channel sockets (no leaked reader sockets as observed in early iOS spike).
+   */
+  @Test
+  fun closingDownstreamStreamImmediatelyClosesUpstreamChannelSockets() {
+    val upstream1Closed = CountDownLatch(1)
+    val upstream2Closed = CountDownLatch(1)
+    val upstream1Ready = CountDownLatch(1)
+    val upstream2Ready = CountDownLatch(1)
+
+    fun holdingServer(ready: CountDownLatch, closed: CountDownLatch) = MockPinnedConsoleServer { _, input, out, _ ->
+      HttpCodec.writeHead(
+        out,
+        "HTTP/1.1 200 OK",
+        Headers(listOf(Header("Content-Type", "text/event-stream"), Header("Connection", "close"))),
+      )
+      out.write(":connected\n\n".toByteArray())
+      out.flush()
+      ready.countDown()
+      try {
+        // Block reading client EOF/close on the upstream TLS socket
+        val buf = ByteArray(16)
+        while (input.read(buf) >= 0) { }
+      } finally {
+        closed.countDown()
+      }
+    }
+
+    val srv1 = holdingServer(upstream1Ready, upstream1Closed)
+    val srv2 = holdingServer(upstream2Ready, upstream2Closed)
+    val t1 = requireNotNull(targetStore.upsertServer(srv1.target("Hold1", id = "id-hold1")))
+    val t2 = requireNotNull(targetStore.upsertServer(srv2.target("Hold2", id = "id-hold2")))
+    srv1.seedCookies(cookies)
+    srv2.seedCookies(cookies)
+
+    val gw = newGateway()
+    gw.start()
+    try {
+      val ds = DownstreamClient(gw)
+      val c1 = JSONObject(ds.openChannel(t1.id, "/api/v1/events/one").body).getString("channel")
+      val c2 = JSONObject(ds.openChannel(t2.id, "/api/v1/events/two").body).getString("channel")
+      assertTrue(upstream1Ready.await(3, TimeUnit.SECONDS))
+      assertTrue(upstream2Ready.await(3, TimeUnit.SECONDS))
+      assertEquals(2, gw.eventHub.activeChannelCount())
+
+      // Close downstream EventSource socket -> both upstream sockets MUST close immediately!
+      val closeT0 = System.nanoTime()
+      ds.close()
+      assertTrue("Upstream 1 socket must close promptly", upstream1Closed.await(2, TimeUnit.SECONDS))
+      assertTrue("Upstream 2 socket must close promptly", upstream2Closed.await(2, TimeUnit.SECONDS))
+      val teardownMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - closeT0)
+      println("METRIC downstream_disconnect_teardown: teardown_ms=$teardownMs channels=$c1,$c2")
+      assertTrue("Expected teardown < 1000ms, got ${teardownMs}ms", teardownMs < 1_000L)
+
+      // Verify device logs include `gw ch <id> open 200` and `gw ch <id> end 200`
+      Thread.sleep(100)
+      assertEquals(0, gw.eventHub.activeChannelCount())
+      assertTrue(logs.any { it == "gw ch ${t1.id} open 200" })
+      assertTrue(logs.any { it == "gw ch ${t1.id} end 200" })
+      assertTrue(logs.any { it == "gw ch ${t2.id} open 200" })
+      assertTrue(logs.any { it == "gw ch ${t2.id} end 200" })
+    } finally {
+      gw.close()
+      srv1.close()
+      srv2.close()
+    }
+  }
+
+  @Test
+  fun channel401ReclaimedSetsClosedAndBlocksSubsequentChannels() {
+    val srv = MockPinnedConsoleServer { _, _, out, _ ->
+      MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 401 Unauthorized", """{"error":"unauthorized","reason":"reclaimed"}""")
+    }
+    val t = requireNotNull(targetStore.upsertServer(srv.target("ReclaimCh", id = "id-reclaim-ch")))
+    srv.seedCookies(cookies)
+
+    val gw = newGateway()
+    gw.start()
+    try {
+      DownstreamClient(gw).use { ds ->
+        val ch = JSONObject(ds.openChannel(t.id, "/api/v1/events/stream").body).getString("channel")
+        val endFrame = ds.pollEvent("x", 3_000) { it.data.getString("c") == ch }
+        assertEquals(401, endFrame.data.getInt("status"))
+        assertEquals("reclaimed", endFrame.data.getString("reason"))
+        assertEquals(true, TargetStore(context).findById(t.id)?.closed)
+
+        // Subsequent channel open for that target is rejected with 403 closed WITHOUT touching the server!
+        val hitsBefore = srv.hits.get()
+        val rejected = ds.openChannel(t.id, "/api/v1/events/stream2")
+        assertEquals(403, rejected.code)
+        assertEquals("closed", rejected.headers.first("X-Fleet-Gateway-Error"))
+        // Percent-encoded traversal/separator bytes, whitespace/control chars, and /api/v1/join are rejected with 404 before reaching target/server!
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/%2e%2e/console/").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/%2E%2E%2Fconsole").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/x%5c..%5cy").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/events HTTP/1.1").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/events\tbad").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/join").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/join/?x=1").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/./join").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/x/./y").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/x#y").code)
+        assertEquals(hitsBefore, srv.hits.get())
+        assertTrue(logs.any { it == "gw ch ${t.id} open 403 closed" })
+      }
+    } finally {
+      gw.close()
+      srv.close()
+    }
+  }
+}
