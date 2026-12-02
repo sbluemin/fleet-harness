@@ -30,6 +30,7 @@ export {
 export {
   ConnectionClosedError,
   ConnectionSwitchedError,
+  ConnectionUnavailableError,
   EventStreamLimitError,
   MAX_EVENT_STREAMS_PER_CONNECTION,
   MonitoringReadOnlyError,
@@ -40,7 +41,9 @@ export {
   deriveMonogramFromLabel,
   deriveToneFromConnectionId,
   isConnectionClosedError,
+  isConnectionStoppedError,
   isConnectionSwitchedError,
+  isConnectionUnavailableError,
   isEventStreamLimitError,
   isMonitoringReadOnlyError,
   isSocketOpenError,

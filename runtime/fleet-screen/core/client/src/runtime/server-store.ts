@@ -48,6 +48,26 @@ export function isConnectionClosedError(error: unknown): error is ConnectionClos
   return error instanceof ConnectionClosedError;
 }
 
+export class ConnectionUnavailableError extends Error {
+  readonly connectionId: string;
+  readonly status: "unauthorized" | "incompatible";
+  constructor(connectionId: string, status: "unauthorized" | "incompatible") {
+    super(`Connection ${connectionId} is ${status}`);
+    this.name = "ConnectionUnavailableError";
+    this.connectionId = connectionId;
+    this.status = status;
+  }
+}
+
+export function isConnectionUnavailableError(error: unknown): error is ConnectionUnavailableError {
+  return error instanceof ConnectionUnavailableError;
+}
+
+/** `closed`·`unauthorized`·`incompatible` 정지 상태로 서버에 닿지 않고 멈춘 오류인지 판별한다. */
+export function isConnectionStoppedError(error: unknown): error is ConnectionClosedError | ConnectionUnavailableError {
+  return error instanceof ConnectionClosedError || error instanceof ConnectionUnavailableError;
+}
+
 export class ConnectionSwitchedError extends Error {
   readonly connectionId: string;
   constructor(connectionId: string) {
@@ -319,8 +339,10 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     isReadOnly: () => connection.access.get() === "monitoring",
 
     async request(path: string, init?: RequestInit): Promise<Response> {
-      if (disposed || connection.status.get() === "closed") {
-        throw new ConnectionClosedError(connection.id);
+      const currentStatus = disposed ? "closed" : connection.status.get();
+      if (currentStatus === "closed") throw new ConnectionClosedError(connection.id);
+      if (currentStatus === "unauthorized" || currentStatus === "incompatible") {
+        throw new ConnectionUnavailableError(connection.id, currentStatus);
       }
       const { signal, cleanup } = combineSignals(epochAbort.signal, init?.signal);
       try {
@@ -331,8 +353,12 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
         }
         return response;
       } catch (error) {
-        if (connection.status.get() === "closed" && !isMonitoringReadOnlyError(error)) {
-          throw new ConnectionClosedError(connection.id);
+        if (!isMonitoringReadOnlyError(error)) {
+          const afterStatus = disposed ? "closed" : connection.status.get();
+          if (afterStatus === "closed") throw new ConnectionClosedError(connection.id);
+          if (afterStatus === "unauthorized" || afterStatus === "incompatible") {
+            throw new ConnectionUnavailableError(connection.id, afterStatus);
+          }
         }
         throw error;
       } finally {
@@ -497,10 +523,12 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
     let listChanged = list.length !== orderedStores.length;
 
     // 목록에서 완전히 사라진 연결(`manage.forget`)만 정리한다.
+    // 보류 중인 `c:<id>:` 쓰기도 버려 250ms 뒤 삭제된 키가 되살아나지 않게 한다.
     for (const [id, store] of [...storesById.entries()]) {
       if (!presentIds.has(id)) {
         storesById.delete(id);
         store.dispose();
+        screenStorage.dropServer(id);
         listChanged = true;
       }
     }

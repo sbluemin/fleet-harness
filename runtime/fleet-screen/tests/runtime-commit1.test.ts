@@ -10,6 +10,7 @@ import {
   BROWSER_COLUMN_WIDTH_KEY,
   ConnectionClosedError,
   ConnectionSwitchedError,
+  ConnectionUnavailableError,
   EventStreamLimitError,
   MonitoringReadOnlyError,
   createLayoutPolicyStore,
@@ -17,6 +18,7 @@ import {
   createServerStore,
   createServerStoreRegistry,
   isConnectionClosedError,
+  isConnectionStoppedError,
   isSocketOpenError,
   primaryModifierLabel,
   resolveServerMark,
@@ -88,7 +90,8 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     storage.dispose();
   });
 
-  it("preserves retained per-server state across unauthorized -> re-pair -> open and disposes only on forget", () => {
+  it("preserves retained per-server state across unauthorized -> re-pair -> open, blocks stopped requests, and drops pending writes on forget", async () => {
+    vi.useFakeTimers();
     const conn = createFakeServerConnection({ id: "srv-remote", kind: "remote", label: "Lab Mac", status: "open" });
     const bundle = createFakeScreenSlots({ connections: [conn], home: null });
     const storage = createScreenStorage({ backend: bundle.storage });
@@ -102,6 +105,10 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(registry.get("srv-remote")).toBe(store);
     expect(store.getRetained("draft")).toBe(draft);
     expect(disposed).not.toHaveBeenCalled();
+    const unauthErr = await store.request("/api/v1/status").catch((err: unknown) => err);
+    expect(unauthErr).toBeInstanceOf(ConnectionUnavailableError);
+    expect(isConnectionStoppedError(unauthErr)).toBe(true);
+    expect(conn.requests).toHaveLength(0);
 
     // Re-pairing keeps the same connection id and brings status back through connecting -> open
     conn.status.set("connecting");
@@ -113,10 +120,16 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     });
     expect(disposed).not.toHaveBeenCalled();
 
-    // Forgetting removes the connection from connections.all and disposes its store
+    // Buffer a write for srv-remote, then forget it before the 250ms coalesce window flushes
+    store.storage.set("fleet-console.rail.activePanelId", "objectives");
+    const writesBeforeForget = bundle.storage.writes.length;
+
+    // Forgetting removes the connection from connections.all, disposes its store, and drops pending c:<id>: writes
     bundle.connections.all.set([]);
     expect(registry.get("srv-remote")).toBeNull();
     expect(disposed).toHaveBeenCalledWith(draft);
+    vi.advanceTimersByTime(500);
+    expect(bundle.storage.writes.slice(writesBeforeForget).filter((w) => w.key.startsWith("c:srv-remote:"))).toHaveLength(0);
 
     registry.disposeAll();
     storage.dispose();
@@ -300,6 +313,59 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(backend.map.has("fleet-console.large")).toBe(false);
 
     storage.dispose();
+  });
+
+  it("syncs cross-tab localStorage updates via storage events without overwriting pending writes", () => {
+    vi.useFakeTimers();
+    const winListeners = new Map<string, Set<EventListener>>();
+    const fakeLocalArea = {} as Storage;
+    const fakeWindow = {
+      addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        if (typeof fn !== "function") return;
+        let set = winListeners.get(type);
+        if (!set) { set = new Set(); winListeners.set(type, set); }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        if (typeof fn === "function") winListeners.get(type)?.delete(fn);
+      },
+    } as unknown as Pick<Window, "addEventListener" | "removeEventListener">;
+
+    const storage = createScreenStorage({
+      backend: null,
+      sessionBackend: createFakeDeviceStorage(),
+      windowTarget: fakeWindow,
+      documentTarget: null,
+      localStorageArea: fakeLocalArea,
+    });
+
+    const notified = vi.fn();
+    const unsub = storage.device.subscribe(BROWSER_COLUMN_WIDTH_KEY, notified);
+    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBeNull();
+
+    // Cross-tab change updates cached read and fires key subscriber
+    for (const fn of winListeners.get("storage") ?? []) {
+      fn({ key: BROWSER_COLUMN_WIDTH_KEY, newValue: "640", storageArea: fakeLocalArea } as unknown as Event);
+    }
+    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("640");
+    expect(notified).toHaveBeenCalledTimes(1);
+
+    // Local pending write is NOT overwritten by a concurrent cross-tab event
+    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "700");
+    for (const fn of winListeners.get("storage") ?? []) {
+      fn({ key: BROWSER_COLUMN_WIDTH_KEY, newValue: "500", storageArea: fakeLocalArea } as unknown as Event);
+    }
+    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("700");
+
+    // Different storageArea is ignored
+    for (const fn of winListeners.get("storage") ?? []) {
+      fn({ key: "other.key", newValue: "ignored", storageArea: {} as Storage } as unknown as Event);
+    }
+    expect(storage.device.get("other.key")).toBeNull();
+
+    unsub();
+    storage.dispose();
+    expect(winListeners.get("storage")?.size ?? 0).toBe(0);
   });
 
   it("resolves layout policy without UA sniffing and falls back server mark deterministically", () => {
