@@ -141,7 +141,7 @@ export function GroupContextMenu(props: GroupContextMenuProps) {
 
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div className="group-context-menu-overlay" data-native-browser-transparent data-keep-objective-active role="presentation" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="group-context-menu-overlay" data-keep-objective-active role="presentation" onPointerDown={(e) => e.stopPropagation()}>
         <div
           ref={cardRef}
           className="group-context-menu-card"

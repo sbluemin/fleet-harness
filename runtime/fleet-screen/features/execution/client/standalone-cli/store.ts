@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { isConnectionSwitchedError } from "../../../../core/client/src/runtime/server-store.js";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
@@ -97,6 +98,22 @@ function write(next: StandaloneCliViewState): void {
   state = next;
   for (const listener of listeners) listener();
 }
+
+registerConnectionSwitchReset("execution:standalone-cli", () => {
+  refreshSeq += 1;
+  returnFocus = null;
+  write({
+    activeCli: null,
+    lastCli: null,
+    paletteOpen: false,
+    viewed: { commodoreId: null, theaterId: null },
+    needsTheater: false,
+    focusRequest: 0,
+    slots: {
+      claude: emptySlot(),
+    },
+  });
+});
 
 export function getStandaloneCliState(): StandaloneCliViewState {
   return state;

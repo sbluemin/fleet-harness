@@ -18,6 +18,7 @@ import { useGlobalSettingsStore } from "../../../../../features/settings/client/
 import { useT } from "../../i18n/index.js";
 import { ReconnectButton } from "../components/reconnect-button.js";
 import { getState, subscribe } from "../../integration/store.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { sideBarOccupiedWidth, useSideBarState } from "../../../../../features/workspace/client/sidebar/objective-records-side-bar-store.js";
 import type { ConnectionState } from "../../integration/types.js";
 import { resolveConsoleLanguage } from "../../../../../features/updates/client/whatsnew-i18n.js";
@@ -212,8 +213,15 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
   }, [activePanelId, overlayDetails, overlayAtRailEnd, overlayInRail, requestedExtraWidth, slotWidth]);
   useLayoutEffect(() => () => reportDetailOverlayLeft(null), []);
 
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const prevServerKeyRef = useRef(activeServerKey);
   const lastPanelRef = useRef<string | null>(null);
   const overlayReturnRef = useRef<{ id: string; previous: string | null; occupied: number } | null>(null);
+  if (prevServerKeyRef.current !== activeServerKey) {
+    prevServerKeyRef.current = activeServerKey;
+    overlayReturnRef.current = null;
+    lastPanelRef.current = activePanelId;
+  }
   if (wholeOverlay && activePanelId !== overlayReturnRef.current?.id) {
     overlayReturnRef.current = { id: activePanelId!, previous: lastPanelRef.current, occupied: getRailStoreSnapshot().railOccupiedPx };
   }
@@ -600,6 +608,7 @@ const RailPanelBody = memo(function RailPanelBody({ binding, ctx, connection, co
 
   // 독점 섹션도 region이다. 설정은 탭이 아니라 문(톱니 토글)이 열므로 문을 라벨로
   // 삼고, 나머지 섹션은 자기 레일 탭(rail-tab-*)을 라벨로 삼는다.
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const doorSurface = binding.entry.id === SETTINGS_RAIL_ENTRY_ID;
   return (
     <div
@@ -612,6 +621,7 @@ const RailPanelBody = memo(function RailPanelBody({ binding, ctx, connection, co
     >
       <div ref={panelContentRef} className="right-rail-panel-content" inert={staleVisible || undefined}>
         <RailSurface
+          key={`${activeServerKey}:${binding.entry.id}`}
           binding={binding}
           overlayDetails={overlayDetails}
           theaterId={ctx.theaterId}

@@ -46,6 +46,12 @@ const PAINT_SIGNAL_GLOBAL = "__fleetMobilePaintSignal";
 const PAINTED_GLOBAL = "__fleetMobilePainted";
 const PAINTED_EVENT = "fleet-mobile-painted";
 const BACK_GLOBAL = "__fleetMobileBack";
+/**
+ * 옛 모바일 앱(`v0.4.0`~`v0.10.0`)의 네이티브 콘솔 전환 시트(`{ v: 1, type: "consoles" }`)를 열어야 하는
+ * 화면 버튼 선택자 — 홈 상단 전환 알약(`.mobile-home-console`)과 설정 콘솔 카드(`.mobile-console-card`),
+ * 향후 M2 이후 명시적 표식(`[data-mobile-console-switcher]`).
+ */
+const LEGACY_CONSOLE_SWITCHER_SELECTOR = ".mobile-home-console, .mobile-console-card, [data-mobile-console-switcher]";
 
 const DEFAULT_PAINT_FALLBACK_MS = 100;
 const CONSOLE_LABEL_MAX = 64;
@@ -252,6 +258,21 @@ function sameInsets(left: MobileInsets, right: MobileInsets): boolean {
     && left.left === right.left;
 }
 
+function findLegacyConsoleSwitcherTrigger(target: unknown): Element | null {
+  if (target === null || typeof target !== "object") return null;
+  const candidate = target as {
+    closest?(selector: string): Element | null;
+    parentElement?: { closest?(selector: string): Element | null } | null;
+  };
+  if (typeof candidate.closest === "function") {
+    return candidate.closest(LEGACY_CONSOLE_SWITCHER_SELECTOR);
+  }
+  if (candidate.parentElement && typeof candidate.parentElement.closest === "function") {
+    return candidate.parentElement.closest(LEGACY_CONSOLE_SWITCHER_SELECTOR);
+  }
+  return null;
+}
+
 /**
  * 옛 모바일 앱(`mobile-v0.2.0`~`v0.10.0`)용 여섯 자리 호환 구현(`ScreenSlots`, 계약 6·9절 v0.28).
  *
@@ -429,8 +450,26 @@ export function createMobileLegacySlots(
     resyncAfterCommitOrVisible();
   };
 
+  // 옛 모바일 앱(v0.4.0~v0.10.0)은 연결 중에 네이티브 상단 막대가 없어, 페이지가 `fleetAppearance`로
+  // `{ v: 1, type: "consoles" }`를 보내야만 네이티브 콘솔 전환 시트(다른 페어링 콘솔 전환·추가)가 열린다.
+  // React 루트(#app)보다 먼저 캡처 단계에서 가로채 네이티브 시트를 열고, 브리지가 없는 구세대(v0.3.3 이하)에서는
+  // 그대로 흘려 내부 ConsoleSheet 폴백이 열리게 둔다.
+  const onDocumentClick = (rawEvent: Event): void => {
+    if (disposed || rawEvent.defaultPrevented) return;
+    const trigger = findLegacyConsoleSwitcherTrigger(rawEvent.target);
+    if (trigger === null) return;
+    if ((trigger as { disabled?: boolean }).disabled === true || trigger.getAttribute?.("aria-disabled") === "true") {
+      return;
+    }
+    if (!postNativeMessage(win, { v: 1, type: "consoles" })) return;
+    rawEvent.preventDefault?.();
+    rawEvent.stopPropagation?.();
+    rawEvent.stopImmediatePropagation?.();
+  };
+
   win?.addEventListener?.(APPEARANCE_EVENT, onAppearanceEvent);
   doc?.addEventListener?.("visibilitychange", onVisibilityChange);
+  doc?.addEventListener?.("click", onDocumentClick, true);
 
   const hasAppearanceBridge = native !== null || resolveNativeTarget(win) !== null;
 
@@ -610,6 +649,7 @@ export function createMobileLegacySlots(
 
       win?.removeEventListener?.(APPEARANCE_EVENT, onAppearanceEvent);
       doc?.removeEventListener?.("visibilitychange", onVisibilityChange);
+      doc?.removeEventListener?.("click", onDocumentClick, true);
 
       backStack.length = 0;
       if (win !== null && (win as unknown as Record<string, unknown>)[BACK_GLOBAL] === backDispatcher) {

@@ -42,7 +42,8 @@ import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../browse
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
 import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
-import { desktopPickerAnchor, desktopPickerUrl, isDesktopShell, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
+import { desktopPickerAnchor, desktopPickerUrl, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
 import { setChatReadingWidthDefault } from "../../../execution/client/terminal/shared/terminal-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
@@ -218,7 +219,8 @@ function SideBarBrowserButton() {
   const surface = useBrowserSurface();
   const driving = useBrowserDriving();
   // 원격 조작 Desktop 도 네이티브 칸이 아니라 이 창의 셸을 연다.
-  const viewer = engine?.surfaceMode === "viewer" || (engine === null && !isDesktopShell());
+  const hasPageSlot = (getTransitionalSlots()?.pages ?? null) !== null;
+  const viewer = engine?.surfaceMode === "viewer" || (engine === null && !hasPageSlot);
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const viewerShell = useBrowserViewerShell();
   const engineMissing = !streamedShell && engine !== null && !engine.available;
@@ -227,7 +229,7 @@ function SideBarBrowserButton() {
   const base = viewer || remoteOffline
     ? t(!viewerShell ? "terminal.browser.desktopOnly" : engine?.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine?.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : "terminal.browser.viewerOpen")
     : engineMissing
-    ? t(isDesktopShell() ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
+    ? t(hasPageSlot ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
     : t(detached ? "terminal.browser.focus" : driving ? "terminal.browser.agentUsing" : surface !== null ? "terminal.browser.exit" : "terminal.browser.open");
   const disabled = engineMissing || (streamedShell && !viewerShell);
   return (
@@ -407,7 +409,7 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
           </button>
           {menuOpen && overflow.length > 0 ? (
-            <div data-covers-native-view="" ref={moreMenuRef} className="conversation-panel-more-menu" role="menu">
+            <div ref={moreMenuRef} className="conversation-panel-more-menu" role="menu">
               {overflow.map((tab) => (
                 <button
                   key={tab.label}
@@ -1167,7 +1169,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
         </button>
         {menuOpen && hidden.length > 0 ? (
-          <div data-covers-native-view="" ref={toolsMenuRef} className="conversation-pill-tools-menu" role="menu" aria-label={moreLabel}>
+          <div ref={toolsMenuRef} className="conversation-pill-tools-menu" role="menu" aria-label={moreLabel}>
             {hidden.map((tool) => {
               const entry = bindings.find((binding) => binding.entry.id === tool.entryId)?.entry ?? null;
               const icon = entry === null ? null : typeof entry.icon === "function" ? entry.icon() : entry.icon;
@@ -1279,7 +1281,6 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
   return (
     <div
       ref={popoverRef}
-      data-covers-native-view=""
       data-conversation-profile-keep=""
       className={`conversation-profile-popover${accent ? " workspace-avatar-panel" : ""}`}
       style={accent ?? undefined}

@@ -18,6 +18,9 @@ import * as React from "react";
 
 import { useMenuButtonKeyboard } from "../../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import { getState, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
+import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer } from "../../../../../../core/client/src/runtime/transitional/index.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
 import { discardLaunchAttachment, fetchAgentCliStatus, uploadLaunchAttachment } from "../../api.js";
@@ -111,8 +114,38 @@ interface BoardConsumed {
   readonly revision: number;
 }
 
-/** 실행 기능이 소유하는 페이지 메모리 — 대화 본문이 내려가도 초안·업로드·전송은 같은 루트에 남는다. */
-const groupDrafts = new Map<string, ReturnType<typeof createGroupDraft>>();
+export const GROUP_DRAFTS_RETAIN_KEY = "execution:group-drafts";
+
+type GroupDraftStore = ReturnType<typeof createGroupDraft>;
+
+interface GroupDraftsBucket {
+  readonly drafts: Map<string, GroupDraftStore>;
+  readonly focusListeners: Map<string, Set<() => void>>;
+}
+
+function createGroupDraftsBucket(): GroupDraftsBucket {
+  return {
+    drafts: new Map(),
+    focusListeners: new Map(),
+  };
+}
+
+function disposeGroupDraftsBucket(bucket: GroupDraftsBucket): void {
+  // 서버 스토어 해제에서는 원격 DELETE를 보내지 않고 로컬 상태·미리보기만 비운다.
+  for (const draft of bucket.drafts.values()) draft.dispose({ remoteDiscard: false });
+  bucket.drafts.clear();
+  bucket.focusListeners.clear();
+}
+
+const unboundGroupDraftsBucket: GroupDraftsBucket = createGroupDraftsBucket();
+
+function getGroupDraftsBucket(targetStore?: ServerStore | null): GroupDraftsBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundGroupDraftsBucket;
+  return store.retain<GroupDraftsBucket>(GROUP_DRAFTS_RETAIN_KEY, createGroupDraftsBucket, disposeGroupDraftsBucket);
+}
+
+/** 실행 기능이 소유하는 서버별 페이지 메모리 — 대화 본문이 내려가도 초안·업로드·전송은 같은 서버·루트에 남는다. */
 function createGroupDraft() {
   const attachments = createComposerAttachments({
     upload: (file) => uploadLaunchAttachment(file),
@@ -128,29 +161,42 @@ function createGroupDraft() {
       current = { ...current, ...patch };
       for (const listener of listeners) listener();
     },
+    dispose: (options?: { readonly remoteDiscard?: boolean }) => {
+      attachments.dispose(options);
+      current = { text: "", textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
+      for (const listener of [...listeners]) listener();
+      listeners.clear();
+    },
   };
 }
-function groupDraft(rootObjectiveId: string) {
-  let draft = groupDrafts.get(rootObjectiveId);
-  if (!draft) { draft = createGroupDraft(); groupDrafts.set(rootObjectiveId, draft); }
+function groupDraft(rootObjectiveId: string, targetStore?: ServerStore | null) {
+  const bucket = getGroupDraftsBucket(targetStore);
+  let draft = bucket.drafts.get(rootObjectiveId);
+  if (!draft) { draft = createGroupDraft(); bucket.drafts.set(rootObjectiveId, draft); }
   return draft;
 }
-const groupDraftFocusListeners = new Map<string, Set<() => void>>();
-function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void): () => void {
-  const set = groupDraftFocusListeners.get(rootObjectiveId) ?? new Set<() => void>();
+function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void, targetStore?: ServerStore | null): () => void {
+  const bucket = getGroupDraftsBucket(targetStore);
+  const set = bucket.focusListeners.get(rootObjectiveId) ?? new Set<() => void>();
   set.add(listener);
-  groupDraftFocusListeners.set(rootObjectiveId, set);
-  return () => { set.delete(listener); if (set.size === 0) groupDraftFocusListeners.delete(rootObjectiveId); };
+  bucket.focusListeners.set(rootObjectiveId, set);
+  return () => { set.delete(listener); if (set.size === 0) bucket.focusListeners.delete(rootObjectiveId); };
 }
 /** OpenUI 초안 단추가 그룹 입력창에 텍스트를 채우고(전송하지 않음) 데스크톱 입력창에 초점을 옮긴다. */
-export function fillGroupComposerDraft(rootObjectiveId: string, text: string): void {
-  const draft = groupDraft(rootObjectiveId);
+export function fillGroupComposerDraft(rootObjectiveId: string, text: string, targetStore?: ServerStore | null): void {
+  const bucket = getGroupDraftsBucket(targetStore);
+  const draft = groupDraft(rootObjectiveId, targetStore);
   const current = draft.read();
   draft.update({ text, textRevision: current.textRevision + 1, notice: null });
-  for (const listener of groupDraftFocusListeners.get(rootObjectiveId) ?? []) listener();
+  for (const listener of [...(bucket.focusListeners.get(rootObjectiveId) ?? [])]) listener();
+}
+
+export function readGroupComposerDraftText(rootObjectiveId: string, targetStore?: ServerStore | null): string {
+  return getGroupDraftsBucket(targetStore).drafts.get(rootObjectiveId)?.read().text ?? "";
 }
 
 export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, renderControls, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
+  const activeServer = useOptionalActiveServerStore();
   const phone = useViewMode().effective === "mobile";
   const accent = useAvatarAccent(objectiveRecordAvatarKey(rootObjectiveId));
   const t = getGroupT(language);
@@ -159,12 +205,12 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const ct = composerT(language);
   const cli = useCliStatusProbe(rootObjectiveId, Boolean(actions), cliFailure, fetchAgentCliStatus);
   const cliBlocked = Boolean(actions) && cliGateBlocks(cli.status);
-  const draft = groupDraft(rootObjectiveId);
+  const draft = groupDraft(rootObjectiveId, activeServer ?? undefined);
   const { text, target, busy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const attachmentSnap = useComposerAttachmentSnapshot(draft.attachments);
   const attachments = attachmentSnap.items;
   // 인용 칩은 지휘관 Objective 의 초안이 가진다 — 채팅 원장과 이 그룹 입력창이 같은 묶음을 읽어, 어느 화면으로 열어도 칩이 서 있다.
-  const quoteStore = getComposerDraft(rootObjectiveId).quotes;
+  const quoteStore = getComposerDraft(rootObjectiveId, activeServer ?? undefined).quotes;
   const quotes = useComposerQuotes(quoteStore);
   const hasQuotes = quotes.length > 0;
   const attachmentInput = useComposerAttachmentInput(draft.attachments, {
@@ -199,7 +245,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   React.useEffect(() => claimComposerInbox(rootObjectiveId, (entry) => {
     draft.attachments.add(entry.files, (file) => file.name.trim().length > 0 ? file.name : ct("composer.attach.pasted"));
     inputRef.current?.focus();
-  }), [rootObjectiveId, draft, ct]);
+  }, activeServer ?? undefined), [rootObjectiveId, draft, ct, activeServer]);
   React.useEffect(() => subscribeGroupDraftFocus(rootObjectiveId, () => {
     if (phone) return;
     window.requestAnimationFrame(() => {
@@ -208,7 +254,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       input.focus({ preventScroll: true });
       input.setSelectionRange(input.value.length, input.value.length);
     });
-  }), [rootObjectiveId, phone]);
+  }, activeServer ?? undefined), [rootObjectiveId, phone, activeServer]);
   const pendingPick = React.useRef<Candidate | null>(null);
   const [menuOpen, setMenuOpen] = React.useState(false);
   const plusRootRef = React.useRef<HTMLSpanElement | null>(null);

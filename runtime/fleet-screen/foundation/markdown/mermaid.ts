@@ -133,7 +133,7 @@ let fontsObserverInstalled = false;
 // root별로 hydrator를 1회만 설치한다. navigator 컨테이너와 reader 컨테이너는 rail 재개편으로
 // 분리된 별도 DOM 트리이므로, 단일 전역 플래그로는 먼저 마운트된 navigator root가 플래그를
 // 소진해 정작 diagram을 가진 reader root에 MutationObserver가 붙지 못한다(=mermaid가 pending에 정지).
-const hydratedRoots = new WeakSet<ParentNode>();
+const hydratedRoots = new WeakMap<ParentNode, MutationObserver>();
 let renderCounter = 0;
 let lightboxCounter = 0;
 let activeLightbox: ActiveLightbox | null = null;
@@ -169,13 +169,11 @@ export function installDiagramHydrator(root: ParentNode, labels?: DiagramHydrato
         delete block.dataset.diagramState;
         delete block.dataset.diagramHydrating;
       }
-      void document.fonts.ready.then(() => scan(document));
+      void (document.fonts?.ready ?? Promise.resolve()).then(() => scan(document));
     }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-view-mode", "data-mobile-scheme"] });
   }
   if (labels) diagramLabels = { ...DEFAULT_DIAGRAM_LABELS, ...labels };
   if (hydratedRoots.has(root)) return;
-  hydratedRoots.add(root);
-  scan(root);
   const target = root instanceof Node ? root : document.body;
   const observer = new MutationObserver((mutations) => {
     let needsScan = false;
@@ -193,7 +191,20 @@ export function installDiagramHydrator(root: ParentNode, labels?: DiagramHydrato
     }
     if (needsScan) scan(root);
   });
+  hydratedRoots.set(root, observer);
   observer.observe(target, { childList: true, subtree: true });
+  scan(root);
+}
+
+/** 호스트 언마운트 때 root의 다이어그램 MutationObserver를 해제한다. */
+export function releaseDiagramHydrator(root: ParentNode): void {
+  const observer = hydratedRoots.get(root);
+  if (!observer) return;
+  observer.disconnect();
+  hydratedRoots.delete(root);
+  if (activeLightbox && (root === document || (root instanceof Node && root.contains(activeLightbox.trigger)))) {
+    closeActiveLightbox(false);
+  }
 }
 
 function scan(root: ParentNode): void {

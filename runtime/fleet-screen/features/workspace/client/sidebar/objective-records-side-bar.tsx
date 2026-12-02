@@ -34,6 +34,8 @@ import type { ObjectiveRecord, TheaterInfo } from "../../../../core/client/src/i
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { commodoreRailTab, isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { requestCommodoreDelete } from "../../../commodore/client/commodore-delete-modal.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
@@ -464,6 +466,52 @@ export function ObjectiveRecordsSideBar({
       window.removeEventListener("keydown", onKey);
     };
   }, [scrollHoldOn]);
+  // 서버별 사이드바 스크롤 기억(`core:scroll-memory`, 메모리 전용) — 서버 전환 뒤에도 보던 자리를 복원한다.
+  const activeServer = useOptionalActiveServerStore();
+  const sidebarScrollBindingRef = useRef<string | null>(null);
+  const pendingSidebarScrollRef = useRef<ScrollSnapshot | null>(null);
+  const sidebarReady = commodoresLoaded && objectiveRecordsHydrated && rosterReady && !scrollHoldOn;
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const bindingId = activeServer ? `${activeServer.id}\0sidebar:wide` : null;
+    if (sidebarScrollBindingRef.current !== bindingId) {
+      sidebarScrollBindingRef.current = bindingId;
+      const saved = activeServer ? getServerScrollMemory(activeServer).read("sidebar:wide") : null;
+      pendingSidebarScrollRef.current = saved;
+      if (!saved && list && !scrollHoldOn) {
+        list.scrollTop = 0;
+      }
+    }
+    const pending = pendingSidebarScrollRef.current;
+    if (!pending || !list || !sidebarReady || list.clientHeight === 0) return;
+    restoreElementScrollSnapshot(list, pending);
+    const maxScroll = Math.max(0, list.scrollHeight - list.clientHeight);
+    if (maxScroll >= pending.scrollTop || pending.scrollTop === 0) {
+      pendingSidebarScrollRef.current = null;
+    }
+  }, [activeServer, sidebarReady, scrollHoldOn, commodoreSections.length, tfSummaries.length, expandedCommanders]);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !activeServer || scrollHoldOn) return;
+    const memory = getServerScrollMemory(activeServer);
+    const cancelPending = () => { pendingSidebarScrollRef.current = null; };
+    const onScroll = () => {
+      if (pendingSidebarScrollRef.current !== null || list.clientHeight === 0) return;
+      if (list.scrollHeight <= list.clientHeight && list.scrollTop === 0) return;
+      const captured = captureElementScrollSnapshot(list, 0);
+      memory.save("sidebar:wide", { ...captured, following: false });
+    };
+    list.addEventListener("wheel", cancelPending, { passive: true });
+    list.addEventListener("touchmove", cancelPending, { passive: true });
+    list.addEventListener("pointerdown", cancelPending, { passive: true });
+    list.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      list.removeEventListener("wheel", cancelPending);
+      list.removeEventListener("touchmove", cancelPending);
+      list.removeEventListener("pointerdown", cancelPending);
+      list.removeEventListener("scroll", onScroll);
+    };
+  }, [activeServer, scrollHoldOn]);
   const faces = useMemo((): readonly SideBarFace[] => {
     const order = pendingOrder ?? sidebarOrder;
     const rank = (id: string) => { const index = order.indexOf(id); return index === -1 ? order.length : index; };
@@ -1428,7 +1476,7 @@ function TheaterActionsMenu({ sections, theater, anchor, atCursor = false, onDel
 
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div className="group-context-menu-overlay" data-native-browser-transparent role="presentation" onPointerDown={(event) => event.stopPropagation()}>
+      <div className="group-context-menu-overlay" role="presentation" onPointerDown={(event) => event.stopPropagation()}>
         <div
           ref={menuRef}
           className="theater-menu side-bar-theater-menu"

@@ -107,7 +107,7 @@ function createFakeElement(tagName: string): FakeElement {
 function createFakeDom() {
   const docElement = createFakeElement("html");
   const body = createFakeElement("body");
-  const docListeners = new Map<string, Set<(event: unknown) => void>>();
+  const docListeners = new Map<string, Set<{ readonly listener: (event: unknown) => void; readonly capture: boolean }>>();
   const winListeners = new Map<string, Set<(event: unknown) => void>>();
   const dispatchedWinEvents: string[] = [];
   let visibilityState = "visible";
@@ -124,19 +124,38 @@ function createFakeDom() {
     createElement(tagName: string) {
       return createFakeElement(tagName);
     },
-    addEventListener(type: string, listener: (event: unknown) => void) {
+    addEventListener(type: string, listener: (event: unknown) => void, options?: boolean | { capture?: boolean }) {
+      const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
       let set = docListeners.get(type);
       if (!set) {
         set = new Set();
         docListeners.set(type, set);
       }
-      set.add(listener);
+      for (const entry of set) {
+        if (entry.listener === listener && entry.capture === capture) return;
+      }
+      set.add({ listener, capture });
     },
-    removeEventListener(type: string, listener: (event: unknown) => void) {
-      docListeners.get(type)?.delete(listener);
+    removeEventListener(type: string, listener: (event: unknown) => void, options?: boolean | { capture?: boolean }) {
+      const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
+      const set = docListeners.get(type);
+      if (!set) return;
+      for (const entry of set) {
+        if (entry.listener === listener && entry.capture === capture) {
+          set.delete(entry);
+          return;
+        }
+      }
     },
     dispatch(type: string, event: unknown = {}) {
-      for (const listener of [...(docListeners.get(type) ?? [])]) listener(event);
+      const entries = [...(docListeners.get(type) ?? [])];
+      // Run capture listeners before bubble listeners (matching DOM EventTarget order).
+      for (const entry of entries.filter((item) => item.capture)) entry.listener(event);
+      for (const entry of entries.filter((item) => !item.capture)) entry.listener(event);
+    },
+    listenerCount(type: string, capture?: boolean) {
+      const entries = [...(docListeners.get(type) ?? [])];
+      return capture === undefined ? entries.length : entries.filter((item) => item.capture === capture).length;
     },
   };
 
@@ -447,5 +466,142 @@ describe("compat/mobile-legacy", () => {
     expect(remoteServer.get("fleet-console.conversation.lastPanel")).toBe("objectives");
     handle2.dispose();
     screenStorage.dispose();
+  });
+
+  it("posts { v: 1, type: 'consoles' } to legacy iOS/Android fleetAppearance bridges on switcher clicks and suppresses fallback sheet", () => {
+    const createClickEvent = (target: unknown) => {
+      let defaultPrevented = false;
+      let stopped = false;
+      let immediateStopped = false;
+      return {
+        target,
+        get defaultPrevented() { return defaultPrevented; },
+        get stopped() { return stopped; },
+        get immediateStopped() { return immediateStopped; },
+        preventDefault() { defaultPrevented = true; },
+        stopPropagation() { stopped = true; },
+        stopImmediatePropagation() { immediateStopped = true; },
+      };
+    };
+
+    const makeSwitcherTarget = (matchedSelector: string | null, opts?: { disabled?: boolean; ariaDisabled?: boolean }) => {
+      const button = {
+        disabled: opts?.disabled ?? false,
+        getAttribute(name: string) {
+          return name === "aria-disabled" && opts?.ariaDisabled ? "true" : null;
+        },
+        closest(selector: string) {
+          if (matchedSelector === null) return null;
+          return selector.split(",").map((part) => part.trim()).includes(matchedSelector) ? button : null;
+        },
+      };
+      // Nested child (e.g. <span class="mobile-home-console-name"> inside <button>)
+      const child = {
+        closest(selector: string) {
+          return button.closest(selector);
+        },
+      };
+      return { button, child };
+    };
+
+    // 1. iOS legacy bridge (webkit.messageHandlers.fleetAppearance)
+    const iosDom = createFakeDom();
+    const iosPosted: Array<Record<string, unknown>> = [];
+    (iosDom.win as { webkit?: unknown }).webkit = {
+      messageHandlers: {
+        fleetAppearance: {
+          postMessage(body: string) {
+            iosPosted.push(JSON.parse(body) as Record<string, unknown>);
+          },
+        },
+      },
+    };
+    const iosHandle = createMobileLegacySlots({
+      userAgent: "Mozilla/5.0 (iPhone) FleetMobile/0.1.0",
+      document: iosDom.doc as unknown as Document,
+      window: iosDom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+    });
+    expect(iosDom.doc.listenerCount("click", true)).toBe(1);
+
+    const homePill = makeSwitcherTarget(".mobile-home-console");
+    const homeEvent = createClickEvent(homePill.child);
+    iosDom.doc.dispatch("click", homeEvent);
+    expect(homeEvent.defaultPrevented).toBe(true);
+    expect(homeEvent.stopped).toBe(true);
+    expect(homeEvent.immediateStopped).toBe(true);
+
+    const settingsCard = makeSwitcherTarget(".mobile-console-card");
+    const settingsEvent = createClickEvent(settingsCard.button);
+    iosDom.doc.dispatch("click", settingsEvent);
+    expect(settingsEvent.defaultPrevented).toBe(true);
+    expect(settingsEvent.stopped).toBe(true);
+
+    const explicitAttr = makeSwitcherTarget("[data-mobile-console-switcher]");
+    const attrEvent = createClickEvent(explicitAttr.button);
+    iosDom.doc.dispatch("click", attrEvent);
+    expect(attrEvent.defaultPrevented).toBe(true);
+
+    // Disabled switcher and unrelated buttons must not post or suppress click propagation.
+    const disabledPill = makeSwitcherTarget(".mobile-home-console", { disabled: true });
+    const disabledEvent = createClickEvent(disabledPill.button);
+    iosDom.doc.dispatch("click", disabledEvent);
+    expect(disabledEvent.defaultPrevented).toBe(false);
+    expect(disabledEvent.stopped).toBe(false);
+
+    const unrelated = makeSwitcherTarget(null);
+    const unrelatedEvent = createClickEvent(unrelated.button);
+    iosDom.doc.dispatch("click", unrelatedEvent);
+    expect(unrelatedEvent.defaultPrevented).toBe(false);
+    expect(unrelatedEvent.stopped).toBe(false);
+
+    expect(iosPosted).toEqual([
+      { v: 1, type: "consoles" },
+      { v: 1, type: "consoles" },
+      { v: 1, type: "consoles" },
+    ]);
+
+    // Dispose detaches capture listener cleanly.
+    iosHandle.dispose();
+    expect(iosDom.doc.listenerCount("click", true)).toBe(0);
+    const afterDisposeEvent = createClickEvent(homePill.button);
+    iosDom.doc.dispatch("click", afterDisposeEvent);
+    expect(afterDisposeEvent.defaultPrevented).toBe(false);
+    expect(iosPosted).toHaveLength(3);
+
+    // 2. Android legacy bridge (window.fleetAppearance)
+    const androidDom = createFakeDom();
+    const androidPosted: Array<Record<string, unknown>> = [];
+    (androidDom.win as { fleetAppearance?: unknown }).fleetAppearance = {
+      postMessage(body: string) {
+        androidPosted.push(JSON.parse(body) as Record<string, unknown>);
+      },
+    };
+    const androidHandle = createMobileLegacySlots({
+      userAgent: "Mozilla/5.0 (Linux; Android 15) FleetMobile/0.1.0",
+      document: androidDom.doc as unknown as Document,
+      window: androidDom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+    });
+    const androidEvent = createClickEvent(homePill.child);
+    androidDom.doc.dispatch("click", androidEvent);
+    expect(androidPosted).toEqual([{ v: 1, type: "consoles" }]);
+    expect(androidEvent.defaultPrevented).toBe(true);
+    expect(androidEvent.stopped).toBe(true);
+    androidHandle.dispose();
+
+    // 3. Pre-0.4.0 mobile shell (no fleetAppearance bridge) falls through so the screen's ConsoleSheet still opens.
+    const preDom = createFakeDom();
+    const preHandle = createMobileLegacySlots({
+      userAgent: "Mozilla/5.0 (iPhone) FleetMobile/0.1.0",
+      document: preDom.doc as unknown as Document,
+      window: preDom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+    });
+    const preEvent = createClickEvent(homePill.button);
+    preDom.doc.dispatch("click", preEvent);
+    expect(preEvent.defaultPrevented).toBe(false);
+    expect(preEvent.stopped).toBe(false);
+    preHandle.dispose();
   });
 });

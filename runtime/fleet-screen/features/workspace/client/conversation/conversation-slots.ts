@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 import type { ClientNavigateCapability } from "../../shared/navigation.js";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
@@ -107,6 +108,15 @@ export function useConversationClusters(): readonly ObjectiveCluster[] {
     () => clusters,
   );
 }
+
+// 활성 서버 전환 시 현재 화면 거울 3종만 동기 초기화한다(호스트 기능 등록 5종은 문서 수명으로 유지).
+// 초기화 도중 구독자를 동기 발화하면 아직 초기화되지 않은 다른 스토어(예: objectives-state)가
+// 옛 서버 id로 서버 조회를 쏘므로, 여기서는 값만 비우고 리스너는 부르지 않는다.
+registerConnectionSwitchReset("workspace:conversation-slots", () => {
+  subject = null;
+  standIn = null;
+  clusters = [];
+});
 
 // ── 가운데 칸 본문 ─────────────────────────────────────────────────────────
 

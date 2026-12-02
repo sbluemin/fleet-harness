@@ -244,11 +244,11 @@ function ContextRail({ sessions, extras, slot, hidden }: {
             </div>
           ) : null}
           {openSession ? (
-            <div data-covers-native-view="" className="context-rail-fly" style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
+            <div className="context-rail-fly" style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
               <ContextCard session={openSession} open forced state={state} t={t} />
             </div>
           ) : openExtra ? (
-            <div data-covers-native-view="" className="context-rail-fly is-panel" style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
+            <div className="context-rail-fly is-panel" style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
               <section className="context-rail-panel" aria-label={openExtra.panelTitle}>
                 <header className="context-rail-panel-head">
                   <div className="context-rail-panel-title-group">

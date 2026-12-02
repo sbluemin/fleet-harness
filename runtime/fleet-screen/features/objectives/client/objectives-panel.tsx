@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { PopupPortal, getOwnerDocument, usePopupDismiss, usePopupLayer, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
-import { createPortal } from "react-dom";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 
@@ -202,7 +202,7 @@ function CommanderDetailDialog({ commodoreId, objectiveId, title, language, acce
   // 머리 제목은 지금 보이는 탭의 이름이다 — 목표·임무 두 팝업이 같은 계약이고, 팝업 안에서 탭을 옮겨도 제목이 따라간다.
   const category = t(tab === "goal" ? "objectives.tabs.goal" : "objectives.missions.title");
   const back = home === "goal" ? "objectives.goal.back" : "objectives.missions.back";
-  return createPortal(
+  return (
     <LineupZoom t={t} title={title} category={category} width={Math.max(COMMANDER_MISSIONS_WIDTH, fitWidth ?? 0)} onClose={onClose}
       tools={tab === home ? null : <button type="button" className="objectives-popup-text-button" onClick={() => setTab(home)}>{t(back)}</button>}>
       {/* 목표·구성원은 사람이 편집한다. 증거는 별도 뷰어를 연다. */}
@@ -210,8 +210,7 @@ function CommanderDetailDialog({ commodoreId, objectiveId, title, language, acce
       <div className={`commander-missions-dialog is-${tab}${accent ? " workspace-avatar-panel" : ""}`} {...(accent ? { style: accent } : {})}>
         <CommanderRowPanel {...(missionId ? { missionId } : {})} commodoreId={commodoreId} objectiveId={objectiveId} language={language} tab={tab} onGlyphTab={setTab} onGraphFitWidth={setFitWidth} onOpenObjective={(id) => { onClose(); onOpenObjective(id); }} />
       </div>
-    </LineupZoom>,
-    document.body,
+    </LineupZoom>
   );
 }
 /** 임무 팝업 카드 최소 폭 — 로스터 한 줄(이름·모델·상태)이 접히지 않는 폭. 좁은 창에서는 100%로 줄어든다. */
@@ -477,35 +476,47 @@ const CloseGlyph = () => <svg viewBox="0 0 16 16" width="14" height="14" fill="n
 /** 편성 확대본 — body 포털의 고정 오버레이. Esc·바깥 누름·닫기 글리프로 닫히고, 열릴 때 카드가 포커스를 받는다.
  * 완료·상태 셈은 제목 줄(닫기 앞)에 선다 — 카드 안에 「임무」 머리를 한 번 더 세우지 않아 그 높이만큼 그래프가 넓어진다. */
 export function LineupZoom({ t, title, category, width, tools, onClose, children }: { readonly t: Translate<ObjectiveMessageKey>; readonly title: string; /** 머리 제목 — 없으면 「임무」. 목표 팝업이 「목표」로 바꾼다. */ readonly category?: string; readonly width?: number | null; readonly tools?: ReactNode; readonly onClose: () => void; readonly children: ReactNode }) {
+  const layerId = usePopupLayerId();
+  const popup = usePopupLayer();
   const cardRef = useRef<HTMLDivElement | null>(null);
   // 최초 한 번만 카드로 초점을 옮긴다 — 부모가 다시 그려도(항목 사건 갱신) 사용자가 옮겨 둔 초점을 되돌리지 않는다.
   useEffect(() => { cardRef.current?.focus(); }, []);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: cardRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: false,
+    onDismiss: () => undefined,
+  });
   useEffect(() => {
+    const ownerDoc = getOwnerDocument(cardRef.current) ?? document;
     const onClose = () => onCloseRef.current();
     // 캡처 단계에서 삼킨다 — 같은 Esc 가 창의 처리기까지 올라가 상세를 함께 닫지 않도록.
     // Tab 은 카드 안에서만 돈다(aria-modal): 뒤의 패널로 초점이 새면 열린 채로 숨은 조작이 가능해진다.
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (document.querySelector("[data-graph-popup]:not(.is-closing)")) return;
+        if (popup && !popup.isTopmostDismissLayer(layerId)) return;
+        if (ownerDoc.querySelector("[data-graph-popup]:not(.is-closing)")) return;
         // 증거 뷰어가 이 창 위에 있으면 Esc 는 뷰어만 닫는다. 초점은 뷰어가 연 곳으로 돌린다.
-        if (document.activeElement?.closest(".objectives-result-window, .objectives-rw-menu")) return;
+        if (ownerDoc.activeElement?.closest(".objectives-result-window, .objectives-rw-menu")) return;
         // 편집 중인 칸의 Esc 는 그 칸의 것이다 — 칸이 값을 되돌리고 떠난다. 창은 닫지 않는다. 자기 처리기가 없는 칸은 떠나게만 한다.
-        const field = document.activeElement;
+        const field = ownerDoc.activeElement;
         if (field instanceof HTMLElement && cardRef.current?.contains(field) && field.matches("textarea, input:not([type='file'])")) {
-          setTimeout(() => { if (document.activeElement === field) field.blur(); }, 0);
+          setTimeout(() => { if (ownerDoc.activeElement === field) field.blur(); }, 0);
           return;
         }
         event.preventDefault(); event.stopPropagation(); onClose(); return;
       }
       if (event.key !== "Tab" || !cardRef.current) return;
       // 증거 뷰어가 이 창 위에 있으면 Tab 은 뷰어 안에서 돈다 — 이 창의 고리가 초점을 뒤로 끌어오지 않는다.
-      const viewer = document.activeElement?.closest<HTMLElement>(".objectives-result-window, .objectives-rw-menu");
+      const viewer = ownerDoc.activeElement?.closest<HTMLElement>(".objectives-result-window, .objectives-rw-menu");
       if (viewer) {
         const inner = [...viewer.querySelectorAll<HTMLElement>("button, a[href], input, textarea, [tabindex]:not([tabindex='-1'])")].filter((el) => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0);
         const edge = event.shiftKey ? inner[0] : inner[inner.length - 1];
-        if (inner.length && (document.activeElement === edge || (event.shiftKey && document.activeElement === viewer))) {
+        if (inner.length && (ownerDoc.activeElement === edge || (event.shiftKey && ownerDoc.activeElement === viewer))) {
           event.preventDefault();
           (event.shiftKey ? inner[inner.length - 1] : inner[0])?.focus();
         }
@@ -513,7 +524,7 @@ export function LineupZoom({ t, title, category, width, tools, onClose, children
       }
       const card = cardRef.current;
       const stops = [...card.querySelectorAll<HTMLElement | SVGElement>("button, a[href], input, textarea, [tabindex]:not([tabindex='-1'])")].filter((el) => !(el as HTMLButtonElement).disabled);
-      const active = document.activeElement;
+      const active = ownerDoc.activeElement;
       const inside = active instanceof Node && card.contains(active);
       const first = stops[0];
       const last = stops[stops.length - 1];
@@ -523,20 +534,22 @@ export function LineupZoom({ t, title, category, width, tools, onClose, children
         (event.shiftKey ? last : first).focus();
       }
     };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, []);
+    ownerDoc.addEventListener("keydown", onKey, true);
+    return () => ownerDoc.removeEventListener("keydown", onKey, true);
+  }, [layerId, popup]);
   return (
-    <div className="objectives-zoom-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={cardRef} className="objectives-zoom" style={width ? { width: `min(${width}px, 100%)` } : undefined} role="dialog" aria-modal="true" aria-label={`${category ?? t("objectives.missions.title")} · ${title}`} tabIndex={-1}>
-        <div className="objectives-zoom-head">
-          <span className="objectives-zoom-title">{category ?? t("objectives.missions.title")}<span className="objectives-zoom-item">{title}</span></span>
-          {tools ? <span className="objectives-zoom-tools">{tools}</span> : null}
-          <button type="button" className="objectives-glyph" aria-label={t("objectives.detail.close")} title={t("objectives.detail.close")} onClick={onClose}><CloseGlyph /></button>
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="objectives-zoom-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+        <div ref={cardRef} className="objectives-zoom" style={width ? { width: `min(${width}px, 100%)` } : undefined} role="dialog" aria-modal="true" aria-label={`${category ?? t("objectives.missions.title")} · ${title}`} tabIndex={-1}>
+          <div className="objectives-zoom-head">
+            <span className="objectives-zoom-title">{category ?? t("objectives.missions.title")}<span className="objectives-zoom-item">{title}</span></span>
+            {tools ? <span className="objectives-zoom-tools">{tools}</span> : null}
+            <button type="button" className="objectives-glyph" aria-label={t("objectives.detail.close")} title={t("objectives.detail.close")} onClick={onClose}><CloseGlyph /></button>
+          </div>
+          {children}
         </div>
-        {children}
       </div>
-    </div>
+    </PopupPortal>
   );
 }
 
@@ -1299,7 +1312,7 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
       {...(objective.missions.length ? { actions: graphTools } : {})} />
     {missionAttention}
     <div id="objectives-sec-missions">{objective.missions.length ? <CoordinationGraph {...graphProps} {...(embedded ? { zoom: true, onFitWidth: onGraphFitWidth } : {})} suspended={zoomOpen && !verticalGraph} /> : null}</div>
-    {zoomOpen && !verticalGraph && objective.missions.length > 0 ? createPortal(<LineupZoom t={t} title={objective.title} width={zoomWidth} tools={<><span className="objectives-criteria-count">{t("objectives.missions.count", { done: doneMissions, total: objective.missions.length })}</span>{renderCounts(true)}</>} onClose={() => { setZoomOpen(false); setZoomWidth(null); zoomTriggerRef.current?.focus(); }}>{missionAttention}<CoordinationGraph {...graphProps} zoom onFitWidth={setZoomWidth} /></LineupZoom>, document.body) : null}
+    {zoomOpen && !verticalGraph && objective.missions.length > 0 ? <LineupZoom t={t} title={objective.title} width={zoomWidth} tools={<><span className="objectives-criteria-count">{t("objectives.missions.count", { done: doneMissions, total: objective.missions.length })}</span>{renderCounts(true)}</>} onClose={() => { setZoomOpen(false); setZoomWidth(null); zoomTriggerRef.current?.focus(); }}>{missionAttention}<CoordinationGraph {...graphProps} zoom onFitWidth={setZoomWidth} /></LineupZoom> : null}
   </div>;
   // 결정 섹션 — 목표 탭에서 사령관의 결정과 기존 답을 보존한다. 달성 기준처럼 머리줄 이름과 함께 전부를 늘 펼쳐 보인다.
   // 답이 없으면 서지 않는다(빈 문구는 소음이다).

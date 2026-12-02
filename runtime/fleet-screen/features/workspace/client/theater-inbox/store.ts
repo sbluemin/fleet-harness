@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 import type { ClientTheaterInboxCapability, TheaterInboxAddress, TheaterInboxFocusRequest, TheaterInboxOpenRequest, TheaterInboxSnapshot } from "../../shared/theater-inbox.js";
 
@@ -57,6 +58,8 @@ export function closeTheaterInbox(): void {
   snapshot = null;
   emit();
 }
+
+registerConnectionSwitchReset("workspace:theater-inbox", closeTheaterInbox);
 
 export function readTheaterInbox(): TheaterInboxSnapshot | null {
   return snapshot;
