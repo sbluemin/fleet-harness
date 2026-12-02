@@ -197,6 +197,10 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
     expect(surfaceHost.target()).toBeNull();
     expect(surfaceHost.lastPage()).toEqual({ width: 330, height: 662 });
     expect(refreshed.length).toBeGreaterThan(0);
+    // surfaceHost.refresh() is called from browserHost.refresh() and must not re-enter onSurfaceChanged
+    const refreshedBeforeHostRefresh = refreshed.length;
+    surfaceHost.refresh();
+    expect(refreshed.length).toBe(refreshedBeforeHostRefresh);
     expect(hostRequests).toEqual([]);
 
     controller.dispose();

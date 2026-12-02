@@ -33,7 +33,9 @@ import {
   RELAY_REQUEST_ID_HEADER,
   RelayPinMismatchError,
   createConnectionRelay,
+  type HomeRelayLifecycleEvent,
 } from "../src/connection-relay.js";
+import { createHomeShellRepublisher, type HomeInstanceChangedEvent } from "../src/home-shell-republisher.js";
 
 const FP_A = "4E65DB042A0B820A0833F016ADAD49B03D7DB5BC43100696AD023A77B647E325";
 const CERT_A = [
@@ -2274,5 +2276,183 @@ describe("relay concurrency: open SSE streams do not block concurrent requests a
     const result = await runConcurrencyScenario("pinned-https");
     expect(result.elapsedMs).toBeGreaterThan(0);
     expect(result.maxInFlightPerServer.every((n) => n >= 2)).toBe(true);
+  });
+});
+
+describe("own-screen home shell republisher (main-process signals)", () => {
+  it("deduplicates initial boot publish and republishes on same-port new-token or cross-port restart", async () => {
+    const published: string[] = [];
+    const instanceChanges: HomeInstanceChangedEvent[] = [];
+    let currentToken = "token-v1";
+    let failNextPublish = false;
+
+    const republisher = createHomeShellRepublisher({
+      publishShellHome: async (origin) => {
+        published.push(origin);
+        if (failNextPublish) {
+          failNextPublish = false;
+          return { outcome: "failed", token: null };
+        }
+        return { outcome: "accepted", token: currentToken };
+      },
+      onHomeInstanceChanged: (event) => {
+        instanceChanges.push(event);
+      },
+      reconcileManagedHome: () => {},
+      debounceReconcileMs: 10,
+    });
+    cleanups.push(() => republisher.dispose());
+
+    const originA = "http://127.0.0.1:45101";
+    const originB = "http://127.0.0.1:45102";
+
+    // Boot: noteActiveOrigin publishes once; matching observeManagedHome and first SSE open do not duplicate.
+    expect(await republisher.noteActiveOrigin(originA)).toBe("accepted");
+    await republisher.observeManagedHome({ origin: originA, token: "token-v1" });
+    await republisher.onHomeEventStreamOpened(originA);
+    expect(published).toEqual([originA]);
+    expect(instanceChanges).toEqual([]);
+
+    // Same-port in-place restart / update (new lock token on same origin): notifies recovery & republishes.
+    currentToken = "token-v2";
+    await republisher.observeManagedHome({ origin: originA, token: "token-v2" });
+    expect(published).toEqual([originA, originA]);
+    expect(instanceChanges).toEqual([{ origin: originA, originChanged: false }]);
+
+    // Repeated observation of the same proven instance stays silent.
+    await republisher.observeManagedHome({ origin: originA, token: "token-v2" });
+    expect(published).toEqual([originA, originA]);
+
+    // Cross-port restart after home absence: notifies with originChanged=true & republishes to new origin.
+    // Simulate one transient failure first to verify it does not lock in the new token until accepted.
+    await republisher.observeManagedHome(null);
+    currentToken = "token-v3";
+    failNextPublish = true;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB]);
+    expect(instanceChanges).toEqual([
+      { origin: originA, originChanged: false },
+      { origin: originB, originChanged: true },
+    ]);
+
+    // Because the prior publish failed, the next observation retries and succeeds.
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB, originB]);
+
+    // Stale disconnect event from old originA must not flip disconnected state for originB.
+    republisher.onHomeRelayDisconnected(originA);
+    await republisher.onHomeEventStreamOpened(originB);
+    expect(published).toEqual([originA, originA, originB, originB]);
+  });
+
+  it("republishes when relayed home SSE disconnects from upstream and reopens, but ignores client cancelRelay", async () => {
+    const activeResponses = new Set<http.ServerResponse>();
+    const sseServer = await startHttpTestServer((req, res) => {
+      if (req.url === "/api/v1/events") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        res.write("event: ready\ndata: ok\n\n");
+        activeResponses.add(res);
+        req.once("close", () => {
+          activeResponses.delete(res);
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const events: HomeRelayLifecycleEvent[] = [];
+    const published: string[] = [];
+    let reconciles = 0;
+
+    const republisher = createHomeShellRepublisher({
+      publishShellHome: async (origin) => {
+        published.push(origin);
+        return { outcome: "accepted", token: "token-live" };
+      },
+      onHomeInstanceChanged: () => {},
+      reconcileManagedHome: () => {
+        reconciles += 1;
+      },
+      debounceReconcileMs: 15,
+    });
+    cleanups.push(() => republisher.dispose());
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: sseServer.origin });
+    const relay = createConnectionRelay({
+      registry,
+      onHomeRelayEvent: (event) => {
+        events.push(event);
+        if (event.kind === "disconnected") republisher.onHomeRelayDisconnected(event.origin);
+        else void republisher.onHomeEventStreamOpened(event.origin);
+      },
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    // Initial boot publish.
+    await republisher.noteActiveOrigin(sseServer.origin);
+    expect(published).toEqual([sseServer.origin]);
+
+    // First SSE open after clean boot: event fires, republisher does not duplicate.
+    const res1 = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
+        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-1" },
+      }),
+    );
+    expect(res1.status).toBe(200);
+    const reader1 = res1.body!.getReader();
+    await reader1.read();
+    expect(events).toEqual([{ kind: "event-stream-opened", origin: sseServer.origin }]);
+    expect(published).toEqual([sseServer.origin]);
+
+    // Client-initiated cancelRelay must NOT emit a false upstream "disconnected" event.
+    expect(relay.cancelRelay("home-sse-1")).toBe(true);
+    await reader1.cancel().catch(() => {});
+    await new Promise((r) => setTimeout(r, 30));
+    expect(events.filter((e) => e.kind === "disconnected")).toHaveLength(0);
+
+    // Second SSE opens cleanly; now the upstream Console drops the stream (simulating kill/restart).
+    const res2 = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
+        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-2" },
+      }),
+    );
+    expect(res2.status).toBe(200);
+    const reader2 = res2.body!.getReader();
+    await reader2.read();
+    expect(published).toEqual([sseServer.origin]);
+
+    for (const serverRes of [...activeResponses]) {
+      serverRes.end();
+    }
+    while (!(await reader2.read()).done) {
+      // drain until EOF
+    }
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.kind === "disconnected")).toBe(true);
+      expect(reconciles).toBeGreaterThanOrEqual(1);
+    }, { timeout: 2_000 });
+
+    // Reopening SSE after upstream disconnect triggers idempotent publishShellHome!
+    const res3 = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
+        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-3" },
+      }),
+    );
+    expect(res3.status).toBe(200);
+    const reader3 = res3.body!.getReader();
+    await reader3.read();
+    await vi.waitFor(() => {
+      expect(published).toEqual([sseServer.origin, sseServer.origin]);
+    }, { timeout: 2_000 });
+
+    relay.cancelRelay("home-sse-3");
+    await reader3.cancel().catch(() => {});
   });
 });

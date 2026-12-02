@@ -81,10 +81,11 @@ import {
   registerDesktopAppScheme,
 } from "./app-scheme.js";
 import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, MAX_PENDING_EXTERNAL_LINKS, type RemoteApprovalPrompt } from "./connection-join.js";
-import { createConnectionRegistry, createSafeStorageCookieCipher } from "./connection-registry.js";
+import { createConnectionRegistry, createSafeStorageCookieCipher, HOME_CONNECTION_ID } from "./connection-registry.js";
 import { createConnectionRelay } from "./connection-relay.js";
 import { createConnectionSocketRelay } from "./connection-socket-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
+import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
 import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
 import { createOwnScreenController, isOwnScreenMode, toBridgeConnectionRecords } from "./own-screen-controller.js";
@@ -987,16 +988,26 @@ async function boot(): Promise<void> {
       return { owns, entries: "failed" };
     }
   };
+  let ownScreenHomeObserveHook: ((home: { readonly origin: string; readonly token: string } | null) => Promise<void>) | null = null;
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (shownOrigin: string | null): Promise<void> => {
     const generation = ++managedSyncGeneration;
     const open = (): boolean => generation === appliedManagedSyncGeneration && window !== null && !window.isDestroyed();
-    const results = [await lookupManaged((key) => key === HOME_CONNECTION_KEY, () => supervisor.managedBrowserLookup())];
+    const homeLookup = await lookupManaged((key) => key === HOME_CONNECTION_KEY, () => supervisor.managedBrowserLookup());
+    const results = [homeLookup];
     if (wslConsoles) results.push(await lookupManaged(isWslConnectionKey, () => wslConsoles.managedBrowserLookup()));
     if (generation < appliedManagedSyncGeneration) return;
     appliedManagedSyncGeneration = generation;
     const { connections: next, kept } = managedConnections.settle(results);
     if (kept.length > 0) logger.info(`managed connections kept on their last proof: ${kept.join(", ")}`);
+    if (ownScreenHomeObserveHook && homeLookup.entries !== "failed") {
+      const provenHome = homeLookup.entries.find((entry) => entry.kind === "proven" && entry.connection.key === HOME_CONNECTION_KEY);
+      if (provenHome && provenHome.kind === "proven") {
+        await ownScreenHomeObserveHook({ origin: provenHome.connection.origin, token: provenHome.connection.token });
+      } else if (homeLookup.entries.length === 0) {
+        await ownScreenHomeObserveHook(null);
+      }
+    }
     computerUseHost?.sync(next);
     if (!open()) return;
     // 표면의 주인은 하나다. 창이 관리 Console(또는 아무 Console 도 아닌 곳)로 가면 보기 전용 셸을 먼저 닫고 나서 관리 세션이 표면을 세운다.
@@ -1360,11 +1371,19 @@ async function boot(): Promise<void> {
       })
       : null;
     const ownScreenSession = ownScreenMode ? session.fromPartition(DESKTOP_SCREEN_PARTITION) : null;
+    let ownScreenHomeRepublisher: HomeShellRepublisher | null = null;
     const ownScreenRelay = ownScreenRegistry && ownScreenSession
       ? createConnectionRelay({
         registry: ownScreenRegistry,
         userAgent: `FleetDesktop Electron/${process.versions.electron}`,
         resolveProxy: (url) => ownScreenSession.resolveProxy(url),
+        onHomeRelayEvent: (event) => {
+          if (event.kind === "disconnected") {
+            ownScreenHomeRepublisher?.onHomeRelayDisconnected(event.origin);
+          } else {
+            void ownScreenHomeRepublisher?.onHomeEventStreamOpened(event.origin);
+          }
+        },
         log: (message) => logger.info(message),
       })
       : null;
@@ -1514,6 +1533,34 @@ async function boot(): Promise<void> {
     if (ownScreenManagedLifecycle) {
       void ownScreenManagedLifecycle.syncManagedWsl();
     }
+    ownScreenHomeRepublisher = ownScreenMode
+      ? createHomeShellRepublisher({
+        publishShellHome: async (origin) => {
+          const managedBefore = await managedConnectionFor(origin);
+          const outcome = await publishShellHome(origin);
+          return { outcome, token: managedBefore?.token ?? null };
+        },
+        onHomeInstanceChanged: async ({ origin, originChanged }) => {
+          if (originChanged) {
+            ownScreenRelay?.cancelConnection(HOME_CONNECTION_ID);
+          }
+          localConsoleOrigin = origin;
+          if (ownScreenManagedLifecycle) {
+            ownScreenManagedLifecycle.notifyHomeRecovered(origin, "self-recovery");
+          } else {
+            ownScreenRegistry?.registerHome({ origin });
+          }
+          await followSupervisedConsoleUpdates().catch((error: unknown) => {
+            logger.error(`own-screen supervised console updates follow failed: ${describeError(error)}`);
+          });
+        },
+        reconcileManagedHome: () => syncManagedBrowsers(localConsoleOrigin),
+        log: (message) => logger.info(message),
+      })
+      : null;
+    ownScreenHomeObserveHook = ownScreenHomeRepublisher
+      ? (home) => ownScreenHomeRepublisher!.observeManagedHome(home)
+      : null;
     const ownScreenDisplayScale = (base: BaseWindow): number => {
       try {
         return screen.getDisplayMatching(base.getBounds()).scaleFactor;
@@ -1943,7 +1990,8 @@ async function boot(): Promise<void> {
             height: ownScreenController?.currentBandHeight() ?? (chromeBand ?? CONVERSATION_TOP_ROW),
           });
         },
-        publishShellHome: (origin) => publishShellHome(origin),
+        publishShellHome: (origin) =>
+          ownScreenHomeRepublisher ? ownScreenHomeRepublisher.noteActiveOrigin(origin) : publishShellHome(origin),
         onHomeServerRegistered: () => {
           logger.info("own-screen registered home server connection seam");
         },
@@ -1997,6 +2045,8 @@ async function boot(): Promise<void> {
       ownScreenManagedLifecycle?.dispose();
       ownScreenSocketRelay?.dispose();
       ownScreenRelay?.dispose();
+      ownScreenHomeObserveHook = null;
+      ownScreenHomeRepublisher?.dispose();
       unsubOwnScreenRegistry?.();
       detachScreenBridge?.();
       detachScreenBridge = null;
@@ -2258,6 +2308,9 @@ async function boot(): Promise<void> {
           ownScreenController.registerHomeServerConnection({ origin });
           controls.handoffStarted();
           placeTrafficLights();
+          void followSupervisedConsoleUpdates().catch((error: unknown) => {
+            logger.error(`own-screen supervised console updates follow failed: ${describeError(error)}`);
+          });
           void syncManagedBrowsers(origin);
           return;
         }
