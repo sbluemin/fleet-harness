@@ -163,24 +163,6 @@
   },
   {
     "rule": "R2",
-    "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
-    "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
-    "to": "runtime/fleet-screen/features/execution/client/agent/chat/group-timeline.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
-    "to": "runtime/fleet-screen/features/execution/client/agent/chat/group/commander-flow-model.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
     "from": "runtime/fleet-core/tests/execution/agent-chat-mode.test.ts",
     "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
     "owner": "core"
