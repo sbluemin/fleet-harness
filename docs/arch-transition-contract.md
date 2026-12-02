@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.35, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.38, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -81,6 +81,8 @@ Six rules. A check script (`scripts/check-package-boundary.mjs`, integration-own
 
 The check tells the sides of `fleet-desktop` apart by folder: `screen/**` is the renderer (R4), as are the chrome documents under `src/chrome/doc/**` until they are deleted; `bridge/**` holds the Node-free types both sides load and imports only `fleet-protocol` (never a Node-only part) and its own package; everything else (`src/**`, `preload/**`) is the main process (R5). In `fleet-mobile`, `web/**` and `src/web/**` are the web side (R4).
 
+A test that reads a fixed data file with `fs`, by a path relative to `import.meta.url`, is not importing: the rules above do not apply to that read, and the check does not look at it. Fixed data that tests on more than one side compare against lives in the protocol at `runtime/fleet-protocol/features/<feature>/shared/vectors/<topic>.json` (the older `remote/vectors.json` stays where it is); it holds values only, is not in the package's `exports`, and product code never reads it.
+
 Third-party npm packages are not restricted by R2–R5. `fleet-openui` is the only package both sides share outside the protocol; another shared leaf needs a contract revision, and a directory that collects unrelated shared code is not allowed. Packages are consumed through declared `exports` only; no source deep imports.
 
 ## 4. Ownership
@@ -122,6 +124,7 @@ Clarifications:
 - The constants (`API_CONTRACT_MAJOR`, `API_CONTRACT_MINOR`, `API_CONTRACT_PATH`), `ApiContractInfo` and the judgment `judgeApiContract(answer, requiredMinor)` live in `runtime/fleet-protocol/api/contract.ts`, imported as `@fleet-console/protocol/api/contract`. The core lane raises the minor through a contract revision whenever it adds something a screen may depend on.
 - A screen declares the minimum minor it needs. When a connection opens it reads the answer; a different major, or too small a minor, puts **that one connection** in `incompatible` and says which side to update. It never blocks the whole screen and never reloads the document.
 - A server that predates this endpoint answers 404. The connection treats that as `incompatible` with "update the server".
+- **`incompatible` is not final.** The person may have updated the server as the screen asked. An incompatible connection checks once more when the runtime wakes it (`wake()` on the shared connection: network back, app resumed, a managed server just came up) or when the person calls `reopen()`. If the answer is no longer incompatible — neither a 404 nor a version mismatch — the connection opens from the start, in the order of [section 7.1](#71-remote-attach-credentials-flow-and-signals) (join, then the contract). It never polls for this.
 
 ## 6. Slots
 
@@ -195,8 +198,8 @@ export interface ServerConnection {
   /** An address the document may open directly: <img>, downloads. */
   mediaUrl(path: string): string;
   /**
-   * Attach again after the connection went to `closed`. Called only from a person's action; a no-op in any
-   * other status. `status` goes through `connecting`. Every runtime implements it.
+   * From `closed`: attach again. From `incompatible`: check the contract once more (section 5). Called only from a
+   * person's action; a no-op in any other status. `status` goes through `connecting`. Every runtime implements it.
    */
   reopen(): void;
 }
@@ -272,7 +275,7 @@ Who draws what:
 
 - The runtime creates connections. The screen never learns another server's origin, host, port, address, certificate fingerprint or credentials — not as data and not as display text either (`detail` included). The screen tells servers apart by label, monogram, tint and status words, and must be able to do so when `detail` is null.
 - **`access` is what the join success response said** ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The runtime sets `full` for the home server.
-- **`closed` is left only by `reopen()`.** A connection the server's owner ended (`reclaimed`, [section 7.1](#71-remote-attach-credentials-flow-and-signals)) stays `closed`: `request`, `events` and `socket` on a closed connection fail without contacting the server, so a background fetch can never undo "disconnect". The screen draws "reconnect" on the row of a closed server and calls `reopen()` when the person presses it. The runtime remembers `closed` across app restarts and mounts the screen with the connection still closed.
+- **`closed` is left only by `reopen()`.** A connection the server's owner ended (`reclaimed`, [section 7.1](#71-remote-attach-credentials-flow-and-signals)) stays `closed`: `request`, `events` and `socket` on a closed connection fail without contacting the server, so a background fetch can never undo "disconnect". The screen draws "reconnect" on the row of a closed server and calls `reopen()` when the person presses it. The runtime remembers `closed` across app restarts and mounts the screen with the connection still closed. `reopen()` also serves `incompatible`, where it asks for one more contract check ([section 5](#5-api-contract-version)). The way out of `unauthorized` stays pairing again, and nothing else.
 - **Several connections stay alive at once.** Switching servers changes which one the screen shows; the document is not reloaded and the streams of the server that was left stay open.
 - How the screen keeps per-server state (stores keyed by connection id) is internal to `fleet-screen`.
 - Device preferences stay global. Storage keys tied to a server's data start with `c:<connectionId>:`, in browser storage and in `shell.storage` alike. On `manage.forget` the runtime removes that connection's `c:<connectionId>:` keys from `shell.storage`. The cap on `shell.storage` may differ between runtimes.
@@ -570,7 +573,7 @@ A lane that needs a different value requests a revision; the server-side half of
 
 What a relay (Desktop main process, Mobile gateway) and a server say to each other. Requested by the core lane from the server code at the base commit and the released old apps (Desktop 0.49.2, Mobile 0.10.0).
 
-**Who decides.** The client side of this section and of [section 7.2](#72-sockets-tickets-fields-and-refusals) has one implementation: the shared connection in `fleet-screen` (`@fleet-console/screen/connection`, screen-web lane). It runs in the document of every runtime — browser tab, Desktop renderer, Mobile web view — and it alone decides a connection's status and when to attach again. A relay holds the credentials and does what it is asked: it sends the join and hands back only which kind of answer came (joined and the access level, pairing needed, ended and the reason, unreachable and the retry delay), carries requests and frames, and enforces `closed`. Every join request names its cause (`JoinCause`: `"session-lost"` when the connection attaches again by itself, `"reopen"` when the person reopened a closed connection). While a connection is closed the relay sends only a `"reopen"` join to the server. The relay stores `closed` when the connection reports it, so that it holds across an app restart; what lifts it is the success of a `"reopen"` join, which the relay sees itself. No cookie, ticket, fingerprint, socket address or server origin crosses to the document. A runtime plugs in through the transport type in `runtime/fleet-screen/connection/transport.ts`; its members may still change while the desktop and mobile lanes fit it, this division does not. "The connection" below means the shared connection.
+**Who decides.** The client side of this section and of [section 7.2](#72-sockets-tickets-fields-and-refusals) has one implementation: the shared connection in `fleet-screen` (`@fleet-console/screen/connection`, screen-web lane). It runs in the document of every runtime — browser tab, Desktop renderer, Mobile web view — and it alone decides a connection's status and when to attach again. A relay holds the credentials and does what it is asked: it sends the join and hands back only which kind of answer came (joined and the access level, pairing needed, ended and the reason, unreachable and the retry delay), carries requests and frames, and enforces `closed`. Every join request names its cause (`JoinCause`: `"open"` when the connection is being opened, at creation or after pairing again; `"session-lost"` when the connection attaches again by itself; `"reopen"` when the person reopened a closed connection). While a connection is closed the relay sends only a `"reopen"` join to the server. The relay stores `closed` when the connection reports it, so that it holds across an app restart; what lifts it is the success of a `"reopen"` join, which the relay sees itself. No cookie, ticket, fingerprint, socket address or server origin crosses to the document. A runtime plugs in through the transport type in `runtime/fleet-screen/connection/transport.ts`; its members may still change while the desktop and mobile lanes fit it, this division does not. "The connection" below means the shared connection.
 
 **Credentials.** Names and form stay as they are today.
 
@@ -598,7 +601,7 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 
 **Access level.** The relay reports the level from the join success body and the connection shows it as `ServerConnection.access`. The level is fixed when the pairing is made; changing it means pairing again. The home server has no join; the runtime sets `full`.
 
-**Opening a connection.** In this order: TLS against the pinned fingerprint; `POST /api/v1/join` (attach again); `GET /api/v1/contract`. A `404` on the last makes the connection `incompatible` ([section 5](#5-api-contract-version)). `GET /api/v1/status`, which old apps use as a readiness check, stays served under [section 9](#9-old-app-compatibility); a new relay does not use it.
+**Opening a connection.** In this order: TLS against the pinned fingerprint; `POST /api/v1/join` (attach again, cause `"open"`); `GET /api/v1/contract`. After the person pairs again, the same connection — same `id` — goes back to `connecting` and opens in this order as if it had just been created. A `404` on the last makes the connection `incompatible` ([section 5](#5-api-contract-version)). `GET /api/v1/status`, which old apps use as a readiness check, stays served under [section 9](#9-old-app-compatibility); a new relay does not use it.
 
 **Signals.** A request without a session is answered `401 {"error":"unauthorized"}`, with `"reason"` only when there is one.
 
@@ -823,3 +826,6 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.33 | 2026-12-03 | Section 3 states the folder split the check uses inside `fleet-desktop` (desktop lane): `screen/**` renderer, `bridge/**` shared Node-free types, the rest main process. The check script follows. |
 | v0.34 | 2026-12-03 | Section 7.1 names who decides (Commodore decision `00432e23`; mobile proposal, desktop agreed): the shared connection in `fleet-screen` (`@fleet-console/screen/connection`) runs in every runtime's document and decides status and re-attach; a relay keeps credentials, sends the join it is asked for, reports only the kind of answer and enforces `closed`. The signal table's subject and section 8 follow. Section 2 lists the `connection` subpath under `fleet-screen`. Only the principle is fixed; the transport type may still change. |
 | v0.35 | 2026-12-03 | Section 7.1 (desktop and mobile lanes, names from `runtime/fleet-screen/connection/transport.ts`): a 401 with any `reason` is `closed`; every join request carries its cause (`"session-lost"` or `"reopen"`), a relay sends only `"reopen"` joins while closed, stores `closed` when told and lifts it only on a successful `"reopen"` join. |
+| v0.36 | 2026-12-03 | Section 7.1 (screen-web lane's transport type): a third join cause `"open"` for opening a connection, at creation and after pairing again, with the opening order unchanged; after pairing again the connection keeps its `id` and returns to `connecting`. |
+| v0.37 | 2026-12-03 | Section 3 (screen-web lane): a test reading a fixed data JSON with `fs` is not an import; shared fixed data lives at `fleet-protocol/features/<feature>/shared/vectors/<topic>.json`, values only, never read by product code. |
+| v0.38 | 2026-12-03 | Leaving `incompatible` (Commodore decision, screen-web proposal): section 5 lets an incompatible connection check once more on the runtime's `wake()` or the person's `reopen()` and open from the start when the answer changed, without polling; section 6.1 `reopen()` serves `closed` (attach again) and `incompatible` (check again), only from a person's action. `unauthorized` is still left only by pairing again. |
