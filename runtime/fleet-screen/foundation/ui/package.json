@@ -8,6 +8,10 @@
       "types": "./react.tsx",
       "default": "./react.tsx"
     },
+    "./popup-layer": {
+      "types": "./popup-layer.tsx",
+      "default": "./popup-layer.tsx"
+    },
     "./store": {
       "types": "./store.ts",
       "default": "./store.ts"
