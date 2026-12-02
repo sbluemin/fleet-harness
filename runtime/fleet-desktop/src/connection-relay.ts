@@ -1,0 +1,913 @@
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import { Readable, type Duplex } from "node:stream";
+import tls from "node:tls";
+
+import { normalizeFingerprint } from "@fleet-console/protocol/remote";
+
+import { validateRelayContractPath, type DesktopRelayHandler, type ParsedRelayPath } from "./app-scheme.js";
+import type { ConnectionRegistry, RegisteredConnection } from "./connection-registry.js";
+import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.js";
+
+/**
+ * Desktop 메인 프로세스 HTTP·SSE 중계 (`src/connection-relay.ts`).
+ *
+ * - `fleet-desktop://app/s/<connectionId>/api/v1/…` 요청을 메인이 직접 상류 Console로 중계한다.
+ * - Chromium의 호스트 단위 인증서 캐시(`setCertificateVerifyProc`, Windows 127.0.0.1 교차 포트·실패 고착 문제)를
+ *   우회하기 위해 Node `http`/`https`와 연결별 직접 TLS 지문 검증(`getPeerX509Certificate`)을 사용한다.
+ *   지문이 어긋나면 TLS 핸드셰이크 직후 소켓을 즉시 닫아 HTTP 요청 바이트(경로·쿠키·본문)를 한 바이트도 보내지 않는다.
+ * - 요청·응답 본문은 스트림으로 흘린다(큰 올리기·내려받기·무버퍼 SSE).
+ * - 상류 `Set-Cookie`는 `ConnectionRegistry.applyRelaySetCookies`가 쿠키 세대 잠금 안에서 흡수하고 문서에는 절대 내리지 않는다.
+ * - 중계 자신의 거절·실패만 HTTP 502 + `X-Fleet-Relay-Error`로 표시하며, 실제 상류 응답에서는 같은 이름의 헤더를 무조건 뗀다.
+ * - 상류로 나가는 `Origin`은 언제나 대상 서버 리스너의 출처다(`fleet-desktop://app`은 절대 보내지 않는다).
+ */
+
+export const RELAY_ERROR_HEADER = "X-Fleet-Relay-Error";
+export const RELAY_REQUEST_ID_HEADER = "X-Fleet-Relay-Request-Id";
+
+export type RelayErrorReason =
+  | "pairing-needed"
+  | "unreachable"
+  | "closed"
+  | "unapproved"
+  | "unknown-connection";
+
+export class RelayPinMismatchError extends Error {
+  constructor() {
+    super("relay_certificate_pin_mismatch");
+    this.name = "RelayPinMismatchError";
+  }
+}
+
+export interface ManagedServerAuth {
+  readonly token: string;
+}
+
+export interface PinnedHttpRequestOptions {
+  readonly origin: string;
+  /** 원격 HTTPS 서버의 대문자 SHA-256 지문. 루프백 HTTP 서버는 null. */
+  readonly expectedFingerprint: string | null;
+  readonly method: string;
+  /** 원문 계약 경로 + 원문 쿼리(`/api/v1/…` 또는 `/api/v1/…?…`). */
+  readonly pathWithSearch: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body?: ReadableStream<Uint8Array> | Uint8Array | string | null;
+  readonly signal?: AbortSignal;
+  /** 선택적 연결별 keep-alive agent. 생략하면 단발 연결(join·티켓 등)을 연다. */
+  readonly agent?: http.Agent | https.Agent | false;
+  readonly timeoutMs?: number;
+}
+
+export interface PinnedHttpResponse {
+  readonly status: number;
+  readonly statusMessage: string;
+  readonly headers: http.IncomingHttpHeaders;
+  readonly setCookies: readonly string[];
+  readonly stream: http.IncomingMessage;
+  readonly abort: () => void;
+}
+
+export interface ConnectionRelayDeps {
+  readonly registry: ConnectionRegistry;
+  /** 증명된 관리 서버(집·WSL)의 현재 락 토큰 조회(원격에는 절대 호출·전달하지 않는다). */
+  readonly getManagedAuth?: (connection: RegisteredConnection) => Promise<ManagedServerAuth | null> | ManagedServerAuth | null;
+  readonly requestTimeoutMs?: number;
+  readonly log?: (message: string) => void;
+}
+
+export interface ConnectionRelay {
+  /** `createDesktopAppProtocolHandler({ relayHandler })`에 그대로 연결하는 처리기. */
+  readonly handler: DesktopRelayHandler;
+  /** `connections.cancelRelay({ relayId })`: 해당 중계 요청/SSE 스트림의 상류 소켓을 즉시 끊는다. */
+  cancelRelay(relayId: string): boolean;
+  /** 특정 연결의 모든 진행 중 중계 요청·스트림과 keep-alive 풀을 즉시 정리한다. */
+  cancelConnection(connectionId: string): void;
+  /** 렌더러 재적재·소멸·종료 시 모든 진행 중 중계와 keep-alive 풀을 즉시 정리한다. */
+  cancelAll(): void;
+  /** 진단·테스트용 활성 중계 수. */
+  activeCount(): number;
+  dispose(): void;
+}
+
+const DEFAULT_RELAY_TIMEOUT_MS = 0; // SSE 및 장시간 스트림은 타임아웃 없이 취소 신호로 끝낸다.
+/**
+ * 서버당 상류 TCP 연결 상한.
+ * 화면 하나가 서버당 상시 SSE 스트림 2~3개와 동시 REST·미디어 요청을 함께 여므로
+ * 구 Chromium 6연결 한도보다 여유를 두되(12), 폭주 시 서버 소켓 고갈을 막는다.
+ */
+export const RELAY_MAX_SOCKETS_PER_SERVER = 12;
+const MAX_401_INSPECT_BYTES = 64 * 1024;
+const MAX_RELAY_ID_LENGTH = 128;
+const RELAY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
+
+const HOP_BY_HOP_REQUEST_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "host",
+  "origin",
+  "referer",
+  "cookie",
+  "authorization",
+  "sec-fetch-site",
+  "sec-fetch-mode",
+  "sec-fetch-dest",
+  "sec-fetch-user",
+  RELAY_REQUEST_ID_HEADER.toLowerCase(),
+]);
+
+const STRIPPED_RESPONSE_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "set-cookie",
+  RELAY_ERROR_HEADER.toLowerCase(),
+]);
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+/** 중계 자신의 거절·실패 응답(HTTP 502, 빈 본문, `Cache-Control: no-store`, `X-Fleet-Relay-Error`). */
+export function createRelayErrorResponse(reason: RelayErrorReason): Response {
+  return new Response(null, {
+    status: 502,
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      [RELAY_ERROR_HEADER]: reason,
+    },
+  });
+}
+
+/**
+ * TLS 핸드셰이크 직후 HTTP 바이트가 나가기 전에 피어 인증서의 SHA-256 지문을 직접 대조하는 소켓을 연다.
+ * Chromium 인증서 캐시를 전혀 타지 않으며, 호스트가 같아도 연결·포트·지문별로 완전히 독립된다.
+ */
+export function connectPinnedTlsSocket(
+  hostname: string,
+  port: number,
+  expectedFingerprint: string,
+  options: { readonly timeoutMs?: number; readonly signal?: AbortSignal } = {},
+): Promise<tls.TLSSocket> {
+  const expected = normalizeFingerprint(expectedFingerprint);
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+
+    let settled = false;
+    const finish = (err: Error | null, socket?: tls.TLSSocket): void => {
+      if (settled) return;
+      settled = true;
+      options.signal?.removeEventListener("abort", onAbort);
+      if (timer) clearTimeout(timer);
+      if (err) {
+        tlsSocket.destroy();
+        reject(err);
+      } else {
+        resolve(socket!);
+      }
+    };
+
+    const tlsSocket = tls.connect({
+      host: hostname,
+      port,
+      rejectUnauthorized: false,
+      ...(net.isIP(hostname) === 0 ? { servername: hostname } : {}),
+    });
+
+    const onAbort = (): void => {
+      finish(createAbortError());
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const timer = options.timeoutMs && options.timeoutMs > 0
+      ? setTimeout(() => finish(new Error("relay_tls_timeout")), options.timeoutMs)
+      : null;
+
+    tlsSocket.once("secureConnect", () => {
+      try {
+        const peer = tlsSocket.getPeerX509Certificate();
+        const presented = peer ? normalizeFingerprint(peer.fingerprint256) : null;
+        if (!presented || presented !== expected) {
+          finish(new RelayPinMismatchError());
+          return;
+        }
+        finish(null, tlsSocket);
+      } catch {
+        finish(new RelayPinMismatchError());
+      }
+    });
+
+    tlsSocket.once("error", (err) => {
+      finish(err instanceof Error ? err : new Error(String(err)));
+    });
+    tlsSocket.once("close", () => {
+      if (!settled) {
+        finish(new Error("relay_tls_closed_before_handshake"));
+      }
+    });
+  });
+}
+
+/**
+ * 연결·지문 하나에만 묶인 `https.Agent`.
+ * 새 소켓을 열 때마다 `secureConnect`에서 지문을 직접 대조한 뒤에만 callback으로 HTTP 요청에 넘기므로
+ * 지문이 어긋난 서버에는 HTTP 요청 바이트가 단 한 바이트도 전송되지 않는다.
+ * (향후 시스템/환경 프록시 지원이 필요하면 이 `createConnection` 한 곳에서 HTTP CONNECT 터널을 연 뒤
+ * `tls.connect({ socket: tunnelSocket })`로 감싸 동일 지문 대조를 적용한다.)
+ */
+class PinnedHttpsAgent extends https.Agent {
+  private readonly expectedFingerprint: string;
+
+  constructor(expectedFingerprint: string, options: https.AgentOptions = {}) {
+    super({ keepAlive: true, maxSockets: RELAY_MAX_SOCKETS_PER_SERVER, ...options });
+    this.expectedFingerprint = normalizeFingerprint(expectedFingerprint);
+  }
+
+  override createConnection(
+    options: https.RequestOptions,
+    callback?: (err: Error | null, stream: Duplex) => void,
+  ): Duplex | null | undefined {
+    // callback 없이 미검증 소켓을 먼저 돌려주면 핸드셰이크 직후 요청 바이트가 새어 나갈 수 있으므로 금지한다.
+    if (typeof callback !== "function") {
+      throw new Error("pinned_https_agent_callback_required");
+    }
+
+    const rawHost = String(options.host ?? options.hostname ?? "");
+    const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+    const port = Number(options.port ?? 443);
+
+    const tlsSocket = tls.connect({
+      host,
+      port,
+      rejectUnauthorized: false,
+      ...(net.isIP(host) === 0 ? { servername: host } : {}),
+    });
+
+    let done = false;
+    const finish = (err: Error | null, socket?: tls.TLSSocket): void => {
+      if (done) return;
+      done = true;
+      if (err) {
+        tlsSocket.destroy();
+        callback(err, tlsSocket);
+      } else {
+        callback(null, socket!);
+      }
+    };
+
+    tlsSocket.once("secureConnect", () => {
+      try {
+        const peer = tlsSocket.getPeerX509Certificate();
+        const presented = peer ? normalizeFingerprint(peer.fingerprint256) : null;
+        if (!presented || presented !== this.expectedFingerprint) {
+          finish(new RelayPinMismatchError());
+          return;
+        }
+        finish(null, tlsSocket);
+      } catch {
+        finish(new RelayPinMismatchError());
+      }
+    });
+    tlsSocket.once("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
+    tlsSocket.once("close", () => {
+      if (!done) finish(new Error("relay_tls_closed_before_handshake"));
+    });
+
+    // http.Agent.createSocket은 callback이 제공된 경우 반환값이 undefined이면 callback을 기다린다.
+    return undefined;
+  }
+}
+
+/**
+ * 지문 검증된 상류 HTTP/HTTPS 요청을 연다.
+ * - HTTP 중계, SSE 스트림, `POST /api/v1/join`, 소켓 티켓 발급이 모두 이 함수를 공유한다.
+ * - 리다이렉트를 자동으로 따라가지 않으며, `signal`이 중단되면 상류 소켓을 즉시 파괴한다.
+ */
+export function executePinnedHttpRequest(options: PinnedHttpRequestOptions): Promise<PinnedHttpResponse> {
+  const parsed = new URL(options.origin);
+  const isHttps = parsed.protocol === "https:";
+  if (isHttps && !options.expectedFingerprint) {
+    return Promise.reject(new RelayPinMismatchError());
+  }
+  const hostname = parsed.hostname.startsWith("[") && parsed.hostname.endsWith("]")
+    ? parsed.hostname.slice(1, -1)
+    : parsed.hostname;
+  const port = parsed.port === "" ? (isHttps ? 443 : 80) : Number(parsed.port);
+
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+
+    let settled = false;
+    let upstreamRes: http.IncomingMessage | null = null;
+    let bodyReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let singleUseAgent: https.Agent | null = null;
+
+    const cleanupSingleAgent = (): void => {
+      if (singleUseAgent) {
+        singleUseAgent.destroy();
+        singleUseAgent = null;
+      }
+    };
+
+    const abortUpstream = (): void => {
+      if (bodyReader) {
+        const reader = bodyReader;
+        bodyReader = null;
+        void reader.cancel().catch(() => {});
+      }
+      if (upstreamRes && !upstreamRes.destroyed) {
+        upstreamRes.destroy();
+      }
+      if (!req.destroyed) {
+        req.destroy();
+      }
+      cleanupSingleAgent();
+    };
+
+    let agentToUse: http.Agent | https.Agent | false;
+    if (isHttps) {
+      if (options.agent && options.agent instanceof https.Agent) {
+        agentToUse = options.agent;
+      } else {
+        singleUseAgent = new PinnedHttpsAgent(options.expectedFingerprint!, { keepAlive: false });
+        agentToUse = singleUseAgent;
+      }
+    } else {
+      agentToUse = options.agent ?? false;
+    }
+
+    const reqHeaders: Record<string, string> = {
+      ...options.headers,
+      Host: parsed.host,
+      Origin: parsed.origin,
+    };
+
+    const requestOptions: http.RequestOptions = {
+      protocol: parsed.protocol,
+      hostname,
+      port,
+      method: options.method,
+      path: options.pathWithSearch,
+      headers: reqHeaders,
+      agent: agentToUse,
+    };
+
+    const req = isHttps
+      ? https.request(requestOptions)
+      : http.request(requestOptions);
+
+    if (options.timeoutMs && options.timeoutMs > 0) {
+      req.setTimeout(options.timeoutMs, () => {
+        req.destroy(new Error("relay_request_timeout"));
+      });
+    }
+
+    const onAbort = (): void => {
+      abortUpstream();
+      if (!settled) {
+        settled = true;
+        reject(createAbortError());
+      }
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    req.once("response", (res) => {
+      upstreamRes = res;
+      if (settled) {
+        res.destroy();
+        cleanupSingleAgent();
+        return;
+      }
+      settled = true;
+      res.once("close", cleanupSingleAgent);
+      res.once("end", cleanupSingleAgent);
+      const rawSetCookies = res.headers["set-cookie"];
+      const setCookies = Array.isArray(rawSetCookies)
+        ? rawSetCookies.filter((line): line is string => typeof line === "string")
+        : typeof rawSetCookies === "string"
+          ? [rawSetCookies]
+          : [];
+      resolve({
+        status: res.statusCode ?? 502,
+        statusMessage: res.statusMessage ?? "",
+        headers: res.headers,
+        setCookies,
+        stream: res,
+        abort: () => {
+          options.signal?.removeEventListener("abort", onAbort);
+          abortUpstream();
+        },
+      });
+    });
+
+    req.once("error", (err) => {
+      options.signal?.removeEventListener("abort", onAbort);
+      cleanupSingleAgent();
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    // 요청 본문 스트리밍 전송
+    const body = options.body;
+    if (body === null || body === undefined) {
+      req.end();
+      return;
+    }
+    if (typeof body === "string" || body instanceof Uint8Array) {
+      req.end(body);
+      return;
+    }
+
+    // ReadableStream<Uint8Array>을 청크 단위로 흘려 큰 업로드를 메모리에 쌓지 않는다.
+    const reader = body.getReader();
+    bodyReader = reader;
+    void (async () => {
+      try {
+        for (;;) {
+          if (options.signal?.aborted || req.destroyed) break;
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (options.signal?.aborted || req.destroyed) break;
+          if (value && value.byteLength > 0) {
+            const ok = req.write(value);
+            if (!ok && !req.destroyed) {
+              await new Promise<void>((resDrain) => {
+                const onDone = (): void => {
+                  req.removeListener("drain", onDone);
+                  req.removeListener("close", onDone);
+                  req.removeListener("error", onDone);
+                  resDrain();
+                };
+                req.once("drain", onDone);
+                req.once("close", onDone);
+                req.once("error", onDone);
+              });
+            }
+          }
+        }
+        if (!req.destroyed && !options.signal?.aborted) {
+          req.end();
+        }
+      } catch (err) {
+        if (!req.destroyed) {
+          req.destroy(err instanceof Error ? err : new Error(String(err)));
+        }
+      } finally {
+        if (bodyReader === reader) bodyReader = null;
+        try {
+          reader.releaseLock();
+        } catch {
+          // ignore
+        }
+      }
+    })();
+  });
+}
+
+/** `IncomingMessage`의 본문을 최대 `maxBytes`까지 읽는다(401 reason 판정·join·티켓 응답용). */
+export function readIncomingBodyCapped(stream: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let overflowed = false;
+
+    const onData = (chunk: Buffer | string): void => {
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      total += buf.byteLength;
+      if (total > maxBytes) {
+        overflowed = true;
+        chunks.length = 0;
+        return;
+      }
+      if (!overflowed) chunks.push(buf);
+    };
+    const onEnd = (): void => {
+      cleanup();
+      resolve(overflowed ? Buffer.alloc(0) : Buffer.concat(chunks));
+    };
+    const onError = (err: Error): void => {
+      cleanup();
+      reject(err);
+    };
+    const onClose = (): void => {
+      if (!stream.complete) {
+        cleanup();
+        resolve(overflowed ? Buffer.alloc(0) : Buffer.concat(chunks));
+      }
+    };
+    const cleanup = (): void => {
+      stream.removeListener("data", onData);
+      stream.removeListener("end", onEnd);
+      stream.removeListener("error", onError);
+      stream.removeListener("close", onClose);
+    };
+
+    stream.on("data", onData);
+    stream.once("end", onEnd);
+    stream.once("error", onError);
+    stream.once("close", onClose);
+  });
+}
+
+function buildSanitizedResponseHeaders(raw: http.IncomingHttpHeaders): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) continue;
+    if (STRIPPED_RESPONSE_HEADERS.has(key.toLowerCase())) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === "string") headers.append(key, item);
+      }
+    } else if (typeof value === "string") {
+      headers.set(key, value);
+    }
+  }
+  return headers;
+}
+
+function extractClosedReasonFrom401(bodyBuffer: Buffer): string | null {
+  if (bodyBuffer.byteLength === 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(bodyBuffer.toString("utf8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    const reason = (parsed as { readonly reason?: unknown }).reason;
+    if (typeof reason === "string" && reason.trim().length > 0) {
+      return reason.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function createAbortError(): Error {
+  const err = new Error("The operation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+interface ActiveRelayEntry {
+  readonly connectionId: string;
+  readonly controller: AbortController;
+  abortUpstream: () => void;
+}
+
+export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRelay {
+  const { registry } = deps;
+  const activeById = new Map<string, ActiveRelayEntry>();
+  const activeAll = new Set<ActiveRelayEntry>();
+  /** `(connectionId, origin, fingerprint)`별 전용 keep-alive agent. 다른 포트·지문과 절대 섞이지 않는다. */
+  const httpsAgents = new Map<string, { readonly connectionId: string; readonly agent: PinnedHttpsAgent }>();
+  const httpAgents = new Map<string, { readonly connectionId: string; readonly agent: http.Agent }>();
+  let disposed = false;
+
+  const getAgentFor = (connection: RegisteredConnection): http.Agent | https.Agent | false => {
+    if (!connection.origin) return false;
+    if (connection.origin.startsWith("https:")) {
+      if (!connection.fingerprint) return false;
+      const cacheKey = `${connection.id}\0${connection.origin}\0${connection.fingerprint}`;
+      const existing = httpsAgents.get(cacheKey);
+      if (existing) return existing.agent;
+      // 같은 connectionId의 옛 출처/지문 agent가 있으면 즉시 닫는다.
+      destroyAgentsForConnection(connection.id);
+      const agent = new PinnedHttpsAgent(connection.fingerprint);
+      httpsAgents.set(cacheKey, { connectionId: connection.id, agent });
+      return agent;
+    }
+    const cacheKey = `${connection.id}\0${connection.origin}`;
+    const existing = httpAgents.get(cacheKey);
+    if (existing) return existing.agent;
+    destroyAgentsForConnection(connection.id);
+    const agent = new http.Agent({ keepAlive: true, maxSockets: RELAY_MAX_SOCKETS_PER_SERVER });
+    httpAgents.set(cacheKey, { connectionId: connection.id, agent });
+    return agent;
+  };
+
+  const destroyAgentsForConnection = (connectionId: string): void => {
+    for (const [key, item] of [...httpsAgents.entries()]) {
+      if (item.connectionId === connectionId) {
+        item.agent.destroy();
+        httpsAgents.delete(key);
+      }
+    }
+    for (const [key, item] of [...httpAgents.entries()]) {
+      if (item.connectionId === connectionId) {
+        item.agent.destroy();
+        httpAgents.delete(key);
+      }
+    }
+  };
+
+  const teardownEntry = (entry: ActiveRelayEntry, relayId: string | null): void => {
+    activeAll.delete(entry);
+    if (relayId && activeById.get(relayId) === entry) {
+      activeById.delete(relayId);
+    }
+    if (!entry.controller.signal.aborted) {
+      entry.controller.abort();
+    }
+    entry.abortUpstream();
+  };
+
+  const cancelConnection = (connectionId: string, except?: ActiveRelayEntry): void => {
+    for (const [relayId, entry] of [...activeById.entries()]) {
+      if (entry.connectionId === connectionId && entry !== except) {
+        teardownEntry(entry, relayId);
+      }
+    }
+    for (const entry of [...activeAll]) {
+      if (entry.connectionId === connectionId && entry !== except) {
+        teardownEntry(entry, null);
+      }
+    }
+    destroyAgentsForConnection(connectionId);
+  };
+
+  const cancelRelay = (relayId: string): boolean => {
+    const entry = activeById.get(relayId);
+    if (!entry) return false;
+    teardownEntry(entry, relayId);
+    return true;
+  };
+
+  const cancelAll = (): void => {
+    for (const [relayId, entry] of [...activeById.entries()]) {
+      teardownEntry(entry, relayId);
+    }
+    for (const entry of [...activeAll]) {
+      teardownEntry(entry, null);
+    }
+    for (const item of httpsAgents.values()) item.agent.destroy();
+    httpsAgents.clear();
+    for (const item of httpAgents.values()) item.agent.destroy();
+    httpAgents.clear();
+  };
+
+  const handler: DesktopRelayHandler = async (request: Request, target: ParsedRelayPath): Promise<Response> => {
+    if (disposed) {
+      return createRelayErrorResponse("unreachable");
+    }
+
+    // 방어 심층: 계약 경로·`/api/v1/join` 거부를 중계 입구에서도 한 번 더 확인한다.
+    const validated = validateRelayContractPath(target.contractPath, target.search);
+    if (!validated) {
+      return new Response("Not Found", {
+        status: 404,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+
+    const connection = registry.get(target.connectionId);
+    if (!connection) {
+      return createRelayErrorResponse("unknown-connection");
+    }
+    if (!connection.approved) {
+      return createRelayErrorResponse("unapproved");
+    }
+    if (connection.closed) {
+      return createRelayErrorResponse("closed");
+    }
+    if (!connection.origin) {
+      return createRelayErrorResponse("unreachable");
+    }
+
+    const isRemote = connection.requiresJoin;
+    if (isRemote) {
+      if (!isRemoteConsoleOrigin(connection.origin) || !connection.fingerprint) {
+        return createRelayErrorResponse("unapproved");
+      }
+    } else if (!isLoopbackConsoleOrigin(connection.origin)) {
+      return createRelayErrorResponse("unapproved");
+    }
+
+    const rawRelayId = request.headers.get(RELAY_REQUEST_ID_HEADER)?.trim() ?? "";
+    const relayId =
+      rawRelayId.length > 0 && rawRelayId.length <= MAX_RELAY_ID_LENGTH && RELAY_ID_PATTERN.test(rawRelayId)
+        ? rawRelayId
+        : null;
+
+    const controller = new AbortController();
+    const entry: ActiveRelayEntry = {
+      connectionId: connection.id,
+      controller,
+      abortUpstream: () => {},
+    };
+    activeAll.add(entry);
+    if (relayId) {
+      const previous = activeById.get(relayId);
+      if (previous) teardownEntry(previous, relayId);
+      activeById.set(relayId, entry);
+    }
+
+    const onRequestSignalAbort = (): void => {
+      teardownEntry(entry, relayId);
+    };
+    request.signal?.addEventListener("abort", onRequestSignalAbort, { once: true });
+
+    const cleanupTracking = (): void => {
+      request.signal?.removeEventListener("abort", onRequestSignalAbort);
+      activeAll.delete(entry);
+      if (relayId && activeById.get(relayId) === entry) {
+        activeById.delete(relayId);
+      }
+    };
+
+    try {
+      // 출발 시점 쿠키 스냅샷(쿠키 세대 포함)
+      const creds = registry.snapshotRequestCredentials(connection.id);
+      if (!creds) {
+        cleanupTracking();
+        return createRelayErrorResponse("unknown-connection");
+      }
+
+      const outgoingHeaders: Record<string, string> = {};
+      request.headers.forEach((value, key) => {
+        if (HOP_BY_HOP_REQUEST_HEADERS.has(key.toLowerCase())) return;
+        outgoingHeaders[key] = value;
+      });
+      if (isRemote && creds.cookieHeader) {
+        outgoingHeaders.Cookie = creds.cookieHeader;
+      }
+
+      // 집·관리 루프백 서버는 관리 증명(락 토큰)으로 인증한다. 원격 서버에는 절대 붙이지 않는다.
+      if (!isRemote && connection.managedKey !== null && deps.getManagedAuth) {
+        const auth = await deps.getManagedAuth(connection);
+        if (auth && auth.token.length > 0) {
+          outgoingHeaders.Authorization = `Bearer ${auth.token}`;
+        }
+      }
+
+      const method = request.method.toUpperCase();
+      const requestBody = method === "GET" || method === "HEAD" ? null : request.body;
+
+      const upstream = await executePinnedHttpRequest({
+        origin: connection.origin,
+        expectedFingerprint: isRemote ? connection.fingerprint : null,
+        method,
+        pathWithSearch: `${validated.contractPath}${validated.search}`,
+        headers: outgoingHeaders,
+        body: requestBody,
+        signal: controller.signal,
+        agent: getAgentFor(connection),
+        timeoutMs: deps.requestTimeoutMs ?? DEFAULT_RELAY_TIMEOUT_MS,
+      });
+
+      entry.abortUpstream = upstream.abort;
+
+      if (controller.signal.aborted) {
+        upstream.abort();
+        cleanupTracking();
+        return createRelayErrorResponse("unreachable");
+      }
+
+      // 상류 Set-Cookie를 쿠키 세대 잠금 안에서 흡수하고 문서 응답에서는 제거한다.
+      if (isRemote && upstream.setCookies.length > 0) {
+        await registry.applyRelaySetCookies(connection.id, creds.cookieGeneration, upstream.setCookies);
+      }
+
+      const responseHeaders = buildSanitizedResponseHeaders(upstream.headers);
+
+      // 401 응답에 사유(reason)가 실려 있으면 값이 무엇이든 메인이 직접 영속 closed를 기록한다.
+      if (isRemote && upstream.status === 401 && method !== "HEAD") {
+        const body401 = await readIncomingBodyCapped(upstream.stream, MAX_401_INSPECT_BYTES);
+        cleanupTracking();
+        const closedReason = extractClosedReasonFrom401(body401);
+        if (closedReason !== null) {
+          registry.markClosed(connection.id);
+          cancelConnection(connection.id, entry);
+        }
+        return new Response(new Uint8Array(body401), {
+          status: 401,
+          statusText: upstream.statusMessage,
+          headers: responseHeaders,
+        });
+      }
+
+      if (method === "HEAD" || NULL_BODY_STATUSES.has(upstream.status)) {
+        upstream.stream.resume();
+        cleanupTracking();
+        return new Response(null, {
+          status: upstream.status,
+          statusText: upstream.statusMessage,
+          headers: responseHeaders,
+        });
+      }
+
+      // 응답 본문 스트리밍(SSE 무버퍼 + 큰 내려받기 역압 + 소비자 취소 시 상류 소켓 즉시 파괴).
+      const upstreamStream = upstream.stream;
+      let streamClosed = false;
+      const bodyStream = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          const finishClose = (): void => {
+            if (streamClosed) return;
+            streamClosed = true;
+            cleanupTracking();
+            try {
+              streamController.close();
+            } catch {
+              // already closed
+            }
+          };
+          const finishError = (err: unknown): void => {
+            if (streamClosed) return;
+            streamClosed = true;
+            cleanupTracking();
+            try {
+              streamController.error(err);
+            } catch {
+              // already errored/closed
+            }
+          };
+
+          upstreamStream.on("data", (chunk: Buffer | string) => {
+            if (streamClosed) return;
+            const bytes = typeof chunk === "string"
+              ? new TextEncoder().encode(chunk)
+              : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+            try {
+              streamController.enqueue(bytes);
+              if (streamController.desiredSize !== null && streamController.desiredSize <= 0) {
+                upstreamStream.pause();
+              }
+            } catch {
+              upstream.abort();
+              finishClose();
+            }
+          });
+          upstreamStream.once("end", finishClose);
+          upstreamStream.once("error", finishError);
+          upstreamStream.once("close", () => {
+            if (!streamClosed) {
+              if (upstreamStream.complete) finishClose();
+              else finishError(new Error("relay_upstream_closed"));
+            }
+          });
+        },
+        pull() {
+          if (!streamClosed && !upstreamStream.destroyed) {
+            upstreamStream.resume();
+          }
+        },
+        cancel() {
+          streamClosed = true;
+          upstream.abort();
+          cleanupTracking();
+        },
+      });
+
+      return new Response(bodyStream, {
+        status: upstream.status,
+        statusText: upstream.statusMessage,
+        headers: responseHeaders,
+      });
+    } catch (error: unknown) {
+      cleanupTracking();
+      if (error instanceof RelayPinMismatchError) {
+        destroyAgentsForConnection(connection.id);
+        deps.log?.(`connection-relay pin mismatch id=${connection.id}`);
+        return createRelayErrorResponse("pairing-needed");
+      }
+      return createRelayErrorResponse("unreachable");
+    }
+  };
+
+  return {
+    handler,
+    cancelRelay,
+    cancelConnection: (connectionId) => cancelConnection(connectionId),
+    cancelAll,
+    activeCount: () => activeAll.size,
+    dispose() {
+      disposed = true;
+      cancelAll();
+    },
+  };
+}
+
+/** Node Readable을 Web ReadableStream으로 바꿀 때 쓰는 보조(테스트·호출자 편의). */
+export function toWebStream(nodeReadable: Readable): ReadableStream<Uint8Array> {
+  return Readable.toWeb(nodeReadable) as unknown as ReadableStream<Uint8Array>;
+}

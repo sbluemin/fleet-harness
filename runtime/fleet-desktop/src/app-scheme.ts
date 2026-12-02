@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 
 import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
 
@@ -27,6 +28,12 @@ export const DESKTOP_APP_ORIGIN = `${DESKTOP_APP_SCHEME}://${DESKTOP_APP_HOST}`;
 export const DESKTOP_APP_ROUTE_BASE = "";
 export const DESKTOP_SCREEN_ENTRY_URL = `${DESKTOP_APP_ORIGIN}${DESKTOP_APP_ROUTE_BASE}/index.html`;
 export const DESKTOP_SCREEN_PARTITION = "persist:fleet-desktop-screen";
+/**
+ * 떼어낸 브라우저 창 문서(`browser-window.html`) 전용 세션 파티션.
+ * 화면 문서와 같은 출처(`fleet-desktop://app`)를 쓰더라도 세션을 분리해 `/s/<connectionId>` 중계
+ * 처리기를 아예 걸지 않는다 — 주소가 아니라 구조로 서버 중계 접근을 차단한다.
+ */
+export const DESKTOP_DETACHED_WINDOW_PARTITION = "fleet-desktop-detached";
 
 /**
  * 특권 스킴 설정의 단일 정의.
@@ -155,11 +162,16 @@ function isBuiltinDevToolsUrl(url: string): boolean {
 /**
  * 화면 세션 `onBeforeRequest` 관문 판정:
  * `fleet-desktop://app`, 세션 밖으로 나가지 않는 내장 개발자 도구 자산, 그리고 계약 7절
- * `PUBLIC_READ_ADDRESSES`(정확 일치 GET)만 통과시키고 나머지는 차단한다.
+ * `PUBLIC_READ_ADDRESSES`(정확 일치 GET, `allowPublicRead`가 켜진 화면 세션만)만 통과시킨다.
  */
-export function isAllowedScreenRequestUrl(url: string, method = "GET"): boolean {
+export function isAllowedScreenRequestUrl(
+  url: string,
+  method = "GET",
+  options: { readonly allowPublicRead?: boolean } = {},
+): boolean {
   if (isDesktopAppOrigin(url)) return true;
   if (isBuiltinDevToolsUrl(url)) return true;
+  if (options.allowPublicRead === false) return false;
   return isAllowedPublicReadRequest(url, method);
 }
 
@@ -236,7 +248,14 @@ function decodeSafeSegment(rawSegment: string): string | null {
 
 function isBlockedRelayContractPath(decodedPath: string): boolean {
   const trimmed = decodedPath.length > 1 ? decodedPath.replace(/\/+$/u, "") : decodedPath;
-  return RELAY_BLOCKED_CONTRACT_PATHS.has(trimmed) || RELAY_BLOCKED_CONTRACT_PATHS.has(trimmed.toLowerCase());
+  const lower = trimmed.toLowerCase();
+  for (const blocked of RELAY_BLOCKED_CONTRACT_PATHS) {
+    const blockedLower = blocked.toLowerCase();
+    if (lower === blockedLower || lower.startsWith(`${blockedLower}/`)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -306,11 +325,32 @@ export type DesktopRelayHandler = (
   target: ParsedRelayPath,
 ) => Response | Promise<Response>;
 
+export type DesktopChromeFramesHandler = (request: Request) => Response | Promise<Response>;
+
 export interface DesktopAppProtocolHandlerOptions {
   readonly screenDistDir: string;
-  /** 다음 임무에서 연결할 서버 중계 처리기. 없거나 등록되지 않은 연결은 404. */
+  /** 화면 세션 전용 서버 중계 처리기. 떼어낸 창 세션에는 절대 연결하지 않는다. */
   readonly relayHandler?: DesktopRelayHandler;
+  /** 원격 브라우저 프레임 스트림(`/chrome-frames/…`) 처리기. */
+  readonly chromeFramesHandler?: DesktopChromeFramesHandler;
   readonly log?: (message: string) => void;
+}
+
+export type DetachedWindowAppProtocolHandlerOptions = Omit<DesktopAppProtocolHandlerOptions, "relayHandler">;
+
+/**
+ * 떼어낸 브라우저 창 세션(`DESKTOP_DETACHED_WINDOW_PARTITION`) 전용 앱 스킴 처리기.
+ * 정적 자산과 `/chrome-frames/…` 프레임 통로만 걸고 `/s/<connectionId>` 서버 중계 자리는
+ * 구조적으로 연결하지 않는다.
+ */
+export function createDetachedWindowAppProtocolHandler(
+  options: DetachedWindowAppProtocolHandlerOptions,
+): (request: Request) => Promise<Response> {
+  return createDesktopAppProtocolHandler({
+    screenDistDir: options.screenDistDir,
+    ...(options.chromeFramesHandler ? { chromeFramesHandler: options.chromeFramesHandler } : {}),
+    ...(options.log ? { log: options.log } : {}),
+  });
 }
 
 export function createDesktopAppProtocolHandler(
@@ -318,33 +358,39 @@ export function createDesktopAppProtocolHandler(
 ): (request: Request) => Promise<Response> {
   const rootDir = path.resolve(options.screenDistDir);
 
-  const serveFileFromRoot = (canonicalTarget: string, method: "GET" | "HEAD"): Response => {
-    const body = method === "HEAD" ? null : fs.readFileSync(canonicalTarget);
+  const serveFileFromRoot = (canonicalTarget: string, size: number, method: "GET" | "HEAD"): Response => {
     const ext = path.extname(canonicalTarget).toLowerCase();
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": DESKTOP_APP_CSP,
-        "Referrer-Policy": "no-referrer",
-        "Cache-Control": "no-store",
-      },
-    });
+    const headers: Record<string, string> = {
+      "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
+      "Content-Length": String(size),
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": DESKTOP_APP_CSP,
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+    };
+    if (method === "HEAD") {
+      return new Response(null, { status: 200, headers });
+    }
+    const stream = fs.createReadStream(canonicalTarget);
+    const body = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
+    return new Response(body, { status: 200, headers });
   };
 
-  const resolveContainedFile = (candidatePath: string):
-    | { readonly kind: "ok"; readonly canonicalTarget: string }
+  const resolveContainedFile = async (candidatePath: string): Promise<
+    | { readonly kind: "ok"; readonly canonicalTarget: string; readonly size: number }
     | { readonly kind: "forbidden"; readonly reason: "traversal" | "symlink" }
-    | { readonly kind: "missing" } => {
+    | { readonly kind: "missing" }
+  > => {
     if (!isContainedPath(rootDir, candidatePath)) {
       return { kind: "forbidden", reason: "traversal" };
     }
     let canonicalRoot: string;
     let canonicalTarget: string;
     try {
-      canonicalRoot = fs.realpathSync(rootDir);
-      canonicalTarget = fs.realpathSync(candidatePath);
+      [canonicalRoot, canonicalTarget] = await Promise.all([
+        fs.promises.realpath(rootDir),
+        fs.promises.realpath(candidatePath),
+      ]);
     } catch {
       return { kind: "missing" };
     }
@@ -352,13 +398,14 @@ export function createDesktopAppProtocolHandler(
       return { kind: "forbidden", reason: "symlink" };
     }
     try {
-      if (!fs.statSync(canonicalTarget).isFile()) {
+      const stat = await fs.promises.stat(canonicalTarget);
+      if (!stat.isFile()) {
         return { kind: "missing" };
       }
+      return { kind: "ok", canonicalTarget, size: stat.size };
     } catch {
       return { kind: "missing" };
     }
-    return { kind: "ok", canonicalTarget };
   };
 
   return async (request: Request): Promise<Response> => {
@@ -389,6 +436,19 @@ export function createDesktopAppProtocolHandler(
       return options.relayHandler(request, target);
     }
 
+    // 원격 브라우저 프레임 스트림 자리: 한 번 쓰는 표로 검증하는 처리기에만 넘기고 SPA 되돌림으로 보내지 않는다.
+    if (
+      parsed.pathname === "/chrome-frames"
+      || parsed.pathname.startsWith("/chrome-frames/")
+      || rawPathname === "/chrome-frames"
+      || (rawPathname !== null && rawPathname.startsWith("/chrome-frames/"))
+    ) {
+      if (!options.chromeFramesHandler) {
+        return textResponse(404, "Not Found");
+      }
+      return options.chromeFramesHandler(request);
+    }
+
     const method = request.method.toUpperCase();
     if (method !== "GET" && method !== "HEAD") {
       return textResponse(405, "Method Not Allowed");
@@ -412,20 +472,20 @@ export function createDesktopAppProtocolHandler(
 
     const relative = decodedPath.replace(/^\/+/u, "") || "index.html";
     const resolved = path.resolve(rootDir, relative);
-    const direct = resolveContainedFile(resolved);
+    const direct = await resolveContainedFile(resolved);
     if (direct.kind === "forbidden") {
       options.log?.(`app-scheme blocked ${direct.reason}: ${parsed.pathname}`);
       return textResponse(403, "Forbidden");
     }
     if (direct.kind === "ok") {
-      return serveFileFromRoot(direct.canonicalTarget, method);
+      return serveFileFromRoot(direct.canonicalTarget, direct.size, method);
     }
 
     // SPA 문서 항해 되돌림: /s/ 밖이고 실제 파일이 없으며 마지막 경로 조각에 확장자가 없는 GET이면 index.html.
     if (method === "GET" && isExtensionlessSpaPath(decodedPath)) {
-      const fallback = resolveContainedFile(path.resolve(rootDir, "index.html"));
+      const fallback = await resolveContainedFile(path.resolve(rootDir, "index.html"));
       if (fallback.kind === "ok") {
-        return serveFileFromRoot(fallback.canonicalTarget, "GET");
+        return serveFileFromRoot(fallback.canonicalTarget, fallback.size, "GET");
       }
     }
 
@@ -465,6 +525,8 @@ export interface ScreenRequestGateSession {
 
 export interface ScreenRequestGateOptions {
   readonly onBlocked?: (blockedOriginOrScheme: string) => void;
+  /** 기본값 true. 떼어낸 브라우저 창 세션에서는 false로 외부 공개 읽기까지 전부 막는다. */
+  readonly allowPublicRead?: boolean;
 }
 
 /**
@@ -476,9 +538,10 @@ export function installScreenSessionRequestGate(
   targetSession: ScreenRequestGateSession,
   options: ScreenRequestGateOptions = {},
 ): void {
+  const allowPublicRead = options.allowPublicRead !== false;
   targetSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
     const method = details.method ?? "GET";
-    if (isAllowedScreenRequestUrl(details.url, method)) {
+    if (isAllowedScreenRequestUrl(details.url, method, { allowPublicRead })) {
       callback({ cancel: false });
       return;
     }
@@ -536,6 +599,18 @@ export function installScreenSessionRequestGate(
     }
     callback({ responseHeaders: stripped });
   });
+}
+
+/**
+ * 떼어낸 브라우저 창 세션(`DESKTOP_DETACHED_WINDOW_PARTITION`) 전용 요청 관문.
+ * `fleet-desktop://app`(정적 자산·`/chrome-frames/…`)과 내장 개발자 도구만 허용하고,
+ * 외부 공개 읽기 주소(`PUBLIC_READ_ADDRESSES`)를 포함한 모든 바깥 요청을 차단한다.
+ */
+export function installDetachedWindowRequestGate(
+  targetSession: ScreenRequestGateSession,
+  options: Omit<ScreenRequestGateOptions, "allowPublicRead"> = {},
+): void {
+  installScreenSessionRequestGate(targetSession, { ...options, allowPublicRead: false });
 }
 
 function extractRawAppPathAndSearch(rawUrl: string): { readonly pathname: string; readonly search: string } | null {

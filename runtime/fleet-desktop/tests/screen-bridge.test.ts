@@ -25,6 +25,7 @@ import { createDeviceStorage } from "../src/device-storage.js";
 import { createLaunchController } from "../src/launch-controller.js";
 import { createOwnScreenController, type OwnScreenWindowLike } from "../src/own-screen-controller.js";
 import {
+  bindChromeBridgeHandlersToDispatcher,
   createScreenBridge,
   createScreenBridgeDispatcher,
   type BridgeIpcMainEvent,
@@ -32,6 +33,7 @@ import {
   type BridgeIpcMainLike,
   type BridgeSenderFrame,
   type BridgeWebContents,
+  type ScreenBridgeCaller,
 } from "../src/screen-bridge.js";
 
 const tempDirs: string[] = [];
@@ -162,7 +164,7 @@ describe("connection id rule shared across bridge and chrome", () => {
 describe("screen bridge 5-step validator and chrome catalog compatibility", () => {
   it("enforces 1:1 parity between declared actions and main handlers", () => {
     const ipc = createFakeIpcMain();
-    const incomplete = { ...makeStubHandlers() } as Record<string, (args: unknown) => unknown>;
+    const incomplete = { ...(makeStubHandlers() as unknown as Record<string, (args: unknown) => unknown>) };
     delete incomplete["shell.signalReady"];
     expect(() =>
       createScreenBridgeDispatcher({
@@ -225,19 +227,22 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "connections.add", { accessLink: "fleet://join" })).rejects.toThrow("bridge_rejected:unknown_action");
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "chrome.navigate", {})).rejects.toThrow("bridge_rejected:unknown_action");
 
-    // 4. Invalid args rejected and raw argument values never logged
+    // 4. Invalid args rejected and raw argument values never logged; invalid calls still consume action budget
     const secretMarker = "SUPER_SECRET_ARG_VALUE_98765";
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: `file:///${secretMarker}` })).rejects.toThrow("bridge_rejected:invalid_args");
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.setLocale", { locale: secretMarker })).rejects.toThrow("bridge_rejected:invalid_args");
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.titleBarSetBand", { height: 999 })).rejects.toThrow("bridge_rejected:invalid_args");
     expect(logs.join("\n")).not.toContain(secretMarker);
 
-    // 5. Rate-limit bucket enforces capacity and refills over time
+    // 5. Rate-limit bucket enforces capacity across BOTH invalid and valid calls, and refills over time
     const cap = SHELL_BRIDGE_ACTIONS.openExternal.budget.capacity;
-    for (let i = 0; i < cap; i += 1) {
+    // 1 token was already consumed by the invalid-arg call above, so only (cap - 1) remain before rate_limited.
+    for (let i = 0; i < cap - 1; i += 1) {
       await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "https://example.com" })).resolves.toEqual({ ok: true });
     }
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "https://example.com" })).rejects.toThrow("bridge_rejected:rate_limited");
+    // Flooding invalid args also hits rate_limited immediately once budget is spent.
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "file:///flood" })).rejects.toThrow("bridge_rejected:rate_limited");
     clockMs += 1000;
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "https://example.com" })).resolves.toEqual({ ok: true });
 
@@ -251,43 +256,122 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
     bridge.dispose();
   });
 
-  it("accepts CHROME_BRIDGE_ACTIONS verbatim and enforces detachedAllowed by webContents role", async () => {
+  it("enforces per-document total budget against unknown-action floods, passes main-derived caller context, and scopes emit by role/window/surface", async () => {
     const ipc = createFakeIpcMain();
+    let clockMs = 10_000;
+    const observedCallers: Array<{ readonly action: string; readonly caller: ScreenBridgeCaller }> = [];
     const combinedRegistry = createBridgeActionRegistry([SHELL_BRIDGE_ACTIONS, CHROME_BRIDGE_ACTIONS]);
-    const handlers: Record<string, (args: unknown) => unknown> = {};
+    const handlers: Record<string, (args: unknown, caller: ScreenBridgeCaller) => unknown> = {};
     for (const actionName of combinedRegistry.keys()) {
-      handlers[actionName] = () => ({ ok: true, action: actionName });
+      handlers[actionName] = (_args, caller) => {
+        observedCallers.push({ action: actionName, caller });
+        return { ok: true, action: actionName };
+      };
     }
+
+    const topicPolicies = new Map([
+      ["shell.storagePrefixRemoved", { audience: "main" as const }],
+      ["shell.windowStateChanged", { audience: "both" as const, windowScoped: true }],
+      [CHROME_BRIDGE_TOPICS.snapshot, { audience: "both" as const, surfaceScoped: true }],
+    ]);
 
     const dispatcher = createScreenBridgeDispatcher({
       ipcMain: ipc.ipcMain,
       actions: combinedRegistry,
       handlers,
       allowedTopics: new Set([...Object.keys(DESKTOP_BRIDGE_EVENTS), CHROME_BRIDGE_TOPICS.snapshot]),
+      topicPolicies,
+      senderBudget: { capacity: 10, refillPerSecond: 1 },
       getBootstrap: makeStubBootstrap,
+      now: () => clockMs,
     });
 
     const mainDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
-    const detachedDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
-    dispatcher.attach(mainDoc.contents, { role: "main" });
-    dispatcher.attach(detachedDoc.contents, { role: "detached" });
+    const detachedA = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
+    const detachedB = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
+    const surfaceA = { connectionId: "conn-1", surfaceId: "surface-a" };
+    const surfaceB = { connectionId: "conn-1", surfaceId: "surface-b" };
 
-    const surface = { connectionId: "conn-1", surfaceId: "surface-1" };
-    // detachedAllowed: true passes from detached window
+    dispatcher.attach(mainDoc.contents, { role: "main", windowId: "win-main" });
+    dispatcher.attach(detachedA.contents, { role: "detached", windowId: "win-det-a", surface: surfaceA });
+    dispatcher.attach(detachedB.contents, { role: "detached", windowId: "win-det-b", surface: surfaceB });
+
+    // Caller context comes exclusively from main's attach(), never from args.
     await expect(
-      ipc.invokeCall(detachedDoc.contents, detachedDoc.mainFrame, "chrome.navigate", { surface, url: "https://example.test" }),
+      ipc.invokeCall(detachedA.contents, detachedA.mainFrame, "chrome.navigate", { surface: surfaceB, url: "https://example.test" }),
     ).resolves.toEqual({ ok: true, action: "chrome.navigate" });
+    expect(observedCallers.at(-1)).toEqual({
+      action: "chrome.navigate",
+      caller: { sender: detachedA.contents, role: "detached", windowId: "win-det-a", surface: surfaceA },
+    });
 
     // detachedAllowed: false rejected from detached window, allowed from main window
     await expect(
-      ipc.invokeCall(detachedDoc.contents, detachedDoc.mainFrame, "chrome.detach", { surface }),
+      ipc.invokeCall(detachedA.contents, detachedA.mainFrame, "chrome.detach", { surface: surfaceA }),
     ).rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(
-      ipc.invokeCall(detachedDoc.contents, detachedDoc.mainFrame, "shell.storageSet", { entries: [{ key: "a", value: "1" }] }),
+      ipc.invokeCall(detachedA.contents, detachedA.mainFrame, "shell.storageSet", { entries: [{ key: "a", value: "1" }] }),
     ).rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(
-      ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "chrome.detach", { surface }),
+      ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "chrome.detach", { surface: surfaceA }),
     ).resolves.toEqual({ ok: true, action: "chrome.detach" });
+
+    // Topic emit audience & surface/window isolation:
+    // 1. Main-only topic NEVER reaches detached windows.
+    dispatcher.emit("shell.storagePrefixRemoved", { prefix: "c:conn-1:" });
+    expect(mainDoc.sent.map((m) => (m.payload as { topic: string }).topic)).toEqual(["shell.storagePrefixRemoved"]);
+    expect(detachedA.sent).toEqual([]);
+    expect(detachedB.sent).toEqual([]);
+
+    // 2. Window-scoped topic with no target windowId reaches main only; with win-det-a reaches detachedA only.
+    dispatcher.emit("shell.windowStateChanged", { fullscreen: false, maximized: false, focused: true });
+    expect(mainDoc.sent).toHaveLength(2);
+    expect(detachedA.sent).toHaveLength(0);
+    expect(detachedB.sent).toHaveLength(0);
+
+    dispatcher.emit(
+      "shell.windowStateChanged",
+      { fullscreen: false, maximized: true, focused: true },
+      { windowId: "win-det-a" },
+    );
+    expect(mainDoc.sent).toHaveLength(2);
+    expect(detachedA.sent).toHaveLength(1);
+    expect(detachedB.sent).toHaveLength(0);
+
+    // 3. Surface-scoped topic (`chrome.snapshot`) reaches main AND ONLY the matching detached surface.
+    dispatcher.emit(CHROME_BRIDGE_TOPICS.snapshot, { surface: surfaceA, tabs: [] });
+    expect(mainDoc.sent).toHaveLength(3);
+    expect(detachedA.sent).toHaveLength(2);
+    expect(detachedB.sent).toHaveLength(0);
+
+    dispatcher.emit(CHROME_BRIDGE_TOPICS.snapshot, { surface: surfaceB, tabs: [] });
+    expect(mainDoc.sent).toHaveLength(4);
+    expect(detachedA.sent).toHaveLength(2);
+    expect(detachedB.sent).toHaveLength(1);
+
+    // Per-document total budget blocks unknown-action floods from detachedB.
+    for (let i = 0; i < 10; i += 1) {
+      await expect(ipc.invokeCall(detachedB.contents, detachedB.mainFrame, `unknown.${i}`, {})).rejects.toThrow("bridge_rejected:unknown_action");
+    }
+    await expect(ipc.invokeCall(detachedB.contents, detachedB.mainFrame, "unknown.11", {})).rejects.toThrow("bridge_rejected:rate_limited");
+
+    // Helper binds chrome handlers onto a single shared dispatcher using main-derived caller.
+    const seenChromeCallers: unknown[] = [];
+    const bound = bindChromeBridgeHandlersToDispatcher({
+      "chrome.navigate": (_args, chromeCaller) => {
+        seenChromeCallers.push(chromeCaller);
+        return { ok: true };
+      },
+    });
+    expect(bound["chrome.navigate"]?.({}, { sender: mainDoc.contents, role: "main", windowId: "win-main", surface: null })).toEqual({ ok: true });
+    expect(bound["chrome.navigate"]?.({}, { sender: detachedA.contents, role: "detached", windowId: "win-det-a", surface: surfaceA })).toEqual({ ok: true });
+    expect(() =>
+      bound["chrome.navigate"]?.({}, { sender: detachedA.contents, role: "detached", windowId: "win-det-a", surface: null }),
+    ).toThrow("bridge_rejected:unauthorized_frame");
+    expect(seenChromeCallers).toEqual([
+      { kind: "screen", windowId: "win-main" },
+      { kind: "detached-window", windowId: "win-det-a", surface: surfaceA },
+    ]);
 
     dispatcher.dispose();
   });
@@ -422,6 +506,7 @@ describe("--own-screen boot sequence and home-server seam", () => {
       navigationHistory: { clear: vi.fn() },
     };
 
+    const mainCaller = { sender: null, role: "main" as const, windowId: "win-main", surface: null };
     const loadedUrls: string[] = [];
     const launch = createLaunchController({
       createWindow: async () => ({
@@ -431,7 +516,7 @@ describe("--own-screen boot sequence and home-server seam", () => {
           // Simulate screen document calling shell.signalReady() shortly after load
           queueMicrotask(() => {
             order.push("signalReady");
-            void controller.handlers["shell.signalReady"]({});
+            void controller.handlers["shell.signalReady"]({}, mainCaller);
           });
         },
         show: () => order.push("show"),
@@ -465,10 +550,37 @@ describe("--own-screen boot sequence and home-server seam", () => {
     expect(order.indexOf("dismissEntry")).toBeGreaterThan(order.indexOf("waitReady:true"));
 
     // Locale persists and openExternal forwards https
-    await controller.handlers["shell.setLocale"]({ locale: "ko" });
+    await controller.handlers["shell.setLocale"]({ locale: "ko" }, mainCaller);
     expect(desktopState.locale.load()).toBe("ko");
-    await controller.handlers["shell.openExternal"]({ url: "https://example.com" });
+    await controller.handlers["shell.openExternal"]({ url: "https://example.com" }, mainCaller);
     expect(openedUrls).toEqual(["https://example.com"]);
+
+    // setAppearance enforces sRGB #rrggbb / #rrggbbaa hex colors and keeps last valid value + logs on invalid input
+    const appearanceLogs: string[] = [];
+    const appliedAppearances: Array<{ background: string; foreground: string }> = [];
+    const appearanceController = createOwnScreenController({
+      platform: "darwin",
+      appVersion: "0.49.2",
+      initialLocale: "en",
+      deviceStorage,
+      desktopState,
+      openExternal: async () => undefined,
+      getWindow: () => fakeWin,
+      onAppearanceChanged: (a) => appliedAppearances.push({ background: a.background, foreground: a.foreground }),
+      log: (msg) => appearanceLogs.push(msg),
+    });
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "#121212", foreground: "#e5e7eb" })).not.toBeNull();
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "#121212cc", foreground: "#e5e7ebff" })).not.toBeNull();
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "#fff", foreground: "#e5e7eb" })).toBeNull();
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "rgb(1, 2, 3)", foreground: "#e5e7eb" })).toBeNull();
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "oklch(0.2 0 0)", foreground: "#e5e7eb" })).toBeNull();
+
+    await appearanceController.handlers["shell.setAppearance"]({ scheme: "dark", background: "#1a1b1c", foreground: "#f0f1f2" }, mainCaller);
+    await appearanceController.handlers["shell.setAppearance"]({ scheme: "dark", background: "rgb(0,0,0)", foreground: "#f0f1f2" }, mainCaller);
+    expect(appliedAppearances).toEqual([{ background: "#1a1b1c", foreground: "#f0f1f2" }]);
+    expect(appearanceLogs.some((line) => line.includes("setAppearance"))).toBe(true);
+    appearanceController.dispose();
+
     controller.dispose();
   });
 });

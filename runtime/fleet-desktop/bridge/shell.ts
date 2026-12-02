@@ -30,6 +30,8 @@ export interface BridgeActionSpec<
 
 export type BridgeActionCatalog = Readonly<Record<string, BridgeActionSpec>>;
 
+export type BridgeEventAudience = "main" | "detached" | "both";
+
 export interface BridgeEventSpec<
   TTopic extends string = string,
   TSubscribeMethod extends string = string,
@@ -37,6 +39,12 @@ export interface BridgeEventSpec<
 > {
   readonly topic: TTopic;
   readonly subscribeMethod: TSubscribeMethod;
+  /** 이 주제를 받을 수 있는 문서 용도. 기본값은 화면 문서 전용("main"). */
+  readonly audience?: BridgeEventAudience;
+  /** true이면 떼어낸 창 문서는 메인이 묶은 자기 windowId와 일치할 때만 받는다. */
+  readonly windowScoped?: boolean;
+  /** true이면 떼어낸 창 문서는 메인이 묶은 자기 표면(connectionId, surfaceId)과 일치할 때만 받는다. */
+  readonly surfaceScoped?: boolean;
   /** Phantom type marker for extracting payload types from the catalog. */
   readonly _payload?: TPayload;
 }
@@ -98,7 +106,8 @@ export const MIN_TITLE_BAR_BAND_HEIGHT = 24;
 export const MAX_TITLE_BAR_BAND_HEIGHT = 128;
 
 const BCP47_LOCALE_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
-const SAFE_COLOR_PATTERN = /^(?:#[\da-fA-F]{3,4}|#[\da-fA-F]{6}|#[\da-fA-F]{8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-zA-Z.,%\s/+-]{1,54}\))$/u;
+/** `shell.setAppearance`의 sRGB 16진수 색 형식(`#rrggbb` 또는 `#rrggbbaa`). */
+export const SRGB_HEX_COLOR_PATTERN = /^#(?:[\da-fA-F]{6}|[\da-fA-F]{8})$/u;
 const MAX_URL_LENGTH = 4096;
 
 /**
@@ -146,8 +155,8 @@ function validateEmptyObject(raw: unknown): Record<string, never> | null {
   return Object.keys(raw).length === 0 ? {} : null;
 }
 
-function isSafeColorString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 64 && SAFE_COLOR_PATTERN.test(value);
+export function isSrgbHexColor(value: unknown): value is string {
+  return typeof value === "string" && SRGB_HEX_COLOR_PATTERN.test(value);
 }
 
 function validateLocaleArgs(raw: unknown): { readonly locale: string } | null {
@@ -163,13 +172,13 @@ function validateAppearanceArgs(raw: unknown): BridgeAppearanceInput | null {
   if (!isPlainRecord(raw)) return null;
   const { scheme, background, foreground, surfaces } = raw;
   if (scheme !== "light" && scheme !== "dark") return null;
-  if (!isSafeColorString(background) || !isSafeColorString(foreground)) return null;
+  if (!isSrgbHexColor(background) || !isSrgbHexColor(foreground)) return null;
   if (surfaces === undefined) {
     return { scheme, background, foreground };
   }
   if (!isPlainRecord(surfaces)) return null;
   const { bg, bgDeep, surface, scrim } = surfaces;
-  if (!isSafeColorString(bg) || !isSafeColorString(bgDeep) || !isSafeColorString(surface) || !isSafeColorString(scrim)) {
+  if (!isSrgbHexColor(bg) || !isSrgbHexColor(bgDeep) || !isSrgbHexColor(surface) || !isSrgbHexColor(scrim)) {
     return null;
   }
   return { scheme, background, foreground, surfaces: { bg, bgDeep, surface, scrim } };
@@ -231,8 +240,19 @@ function defineShellAction<TName extends string, TArgs, TResult>(
 function defineEvent<TTopic extends string, TSubscribeMethod extends string, TPayload>(
   topic: TTopic,
   subscribeMethod: TSubscribeMethod,
+  policy: {
+    readonly audience?: BridgeEventAudience;
+    readonly windowScoped?: boolean;
+    readonly surfaceScoped?: boolean;
+  } = {},
 ): BridgeEventSpec<TTopic, TSubscribeMethod, TPayload> {
-  return { topic, subscribeMethod };
+  return {
+    topic,
+    subscribeMethod,
+    ...(policy.audience !== undefined ? { audience: policy.audience } : {}),
+    ...(policy.windowScoped !== undefined ? { windowScoped: policy.windowScoped } : {}),
+    ...(policy.surfaceScoped !== undefined ? { surfaceScoped: policy.surfaceScoped } : {}),
+  };
 }
 
 /**
@@ -311,19 +331,21 @@ export const SHELL_BRIDGE_EVENTS = {
   "shell.insetsChanged": defineEvent<"shell.insetsChanged", "shellInsetsChanged", BridgeInsets>(
     "shell.insetsChanged",
     "shellInsetsChanged",
+    { audience: "main" },
   ),
   "shell.windowStateChanged": defineEvent<"shell.windowStateChanged", "shellWindowStateChanged", BridgeWindowState>(
     "shell.windowStateChanged",
     "shellWindowStateChanged",
+    { audience: "both", windowScoped: true },
   ),
   "shell.titleBarCutoutsChanged": defineEvent<
     "shell.titleBarCutoutsChanged",
     "shellTitleBarCutoutsChanged",
     BridgeTitleBarCutouts
-  >("shell.titleBarCutoutsChanged", "shellTitleBarCutoutsChanged"),
+  >("shell.titleBarCutoutsChanged", "shellTitleBarCutoutsChanged", { audience: "both", windowScoped: true }),
   "shell.storagePrefixRemoved": defineEvent<
     "shell.storagePrefixRemoved",
     "shellStoragePrefixRemoved",
     { readonly prefix: string }
-  >("shell.storagePrefixRemoved", "shellStoragePrefixRemoved"),
+  >("shell.storagePrefixRemoved", "shellStoragePrefixRemoved", { audience: "main" }),
 } as const;
