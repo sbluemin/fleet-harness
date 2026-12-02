@@ -292,7 +292,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     let resolveAlphaRecords!: (response: Response) => void;
     let resolveAlphaGroups!: (response: Response) => void;
     let resolveAlphaDeferredBody!: (text: string) => void;
-    let deferredForwardedSignal: AbortSignal | undefined;
+    let inFlightForwardedSignal: AbortSignal | undefined;
 
     const connA = createFakeServerConnection({
       id: "srv-late-a",
@@ -315,8 +315,13 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         if (reqPath.startsWith("/api/v1/objectives/records") && !reqPath.includes("/archive")) {
           return new Promise<Response>((resolve) => { resolveAlphaRecords = resolve; });
         }
+        if (reqPath === "/api/v1/in-flight-header-test") {
+          inFlightForwardedSignal = init?.signal ?? undefined;
+          return new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+          });
+        }
         if (reqPath === "/api/v1/deferred-body-test") {
-          deferredForwardedSignal = init?.signal ?? undefined;
           const fakeResp = new Response("{}", { status: 200 });
           vi.spyOn(fakeResp, "json").mockImplementation(
             () => new Promise<unknown>((resolve) => { resolveAlphaDeferredBody = (text) => resolve(JSON.parse(text)); }),
@@ -403,12 +408,17 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       Object.defineProperty(AbortSignal, "any", { configurable: true, writable: true, value: undefined });
       const callerAbort1 = new AbortController();
       const callerAbort2 = new AbortController();
+      const callerAbort3 = new AbortController();
+      const inFlightOutcome = serverRequest("/api/v1/in-flight-header-test", { signal: callerAbort3.signal }).then(
+        (response) => ({ ok: true as const, response }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
       const transitionalResp = await serverRequest("/api/v1/deferred-body-test", { signal: callerAbort1.signal });
       const bufferedResp = await serverRequest("/api/v1/buffered-body-test", { signal: callerAbort2.signal });
       restoreAbortSignalAny();
 
-      expect(deferredForwardedSignal).toBeDefined();
-      expect(deferredForwardedSignal!.aborted).toBe(false);
+      expect(inFlightForwardedSignal).toBeDefined();
+      expect(inFlightForwardedSignal!.aborted).toBe(false);
 
       const transitionalBodyOutcome = transitionalResp.json().then(
         (value) => ({ ok: true as const, value }),
@@ -424,8 +434,11 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       const storeB = getTransitionalServer()!;
       expect(storeB.id).toBe("srv-late-b");
 
-      // 1) Fallback mergeSignal kept generationSignal attached AFTER headers arrived, so switch aborted the forwarded signal
-      expect(deferredForwardedSignal!.aborted).toBe(true);
+      // 1) In-flight request (before headers) IS aborted on switch even without AbortSignal.any
+      expect(inFlightForwardedSignal!.aborted).toBe(true);
+      const inFlightResult = await inFlightOutcome;
+      expect(inFlightResult.ok).toBe(false);
+      if (!inFlightResult.ok) expect(inFlightResult.error).toBeInstanceOf(ConnectionSwitchedError);
       // 2) Pre-buffered IPC/fallback Response.json() rejects with ConnectionSwitchedError after switch
       await expect(bufferedResp.json()).rejects.toBeInstanceOf(ConnectionSwitchedError);
       // 3) Secondary transitional serverEvents stream (/api/v1/agent/events) closed on switch while core:sse stayed open
@@ -480,6 +493,82 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
       Range.prototype.getBoundingClientRect = prevRangeRect;
       bindTransitionalServer(null)();
+    }
+  });
+
+  it("leaves zero active abort listeners on epochAbort, generationSignal, or caller signals after 100 successful requests without AbortSignal.any", async () => {
+    const prevAnyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    const origAdd = AbortSignal.prototype.addEventListener;
+    const origRemove = AbortSignal.prototype.removeEventListener;
+    const activeListeners = new Map<AbortSignal, Set<EventListenerOrEventListenerObject>>();
+    const liveLeakedCount = (): number => {
+      let total = 0;
+      for (const [sig, set] of activeListeners.entries()) {
+        if (!sig.aborted) total += set.size;
+      }
+      return total;
+    };
+
+    Object.defineProperty(AbortSignal, "any", { configurable: true, writable: true, value: undefined });
+    AbortSignal.prototype.addEventListener = function patchedAdd(
+      this: AbortSignal,
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      if (type === "abort") {
+        let set = activeListeners.get(this);
+        if (!set) {
+          set = new Set();
+          activeListeners.set(this, set);
+        }
+        set.add(listener);
+      }
+      return origAdd.call(this, type, listener, options);
+    } as typeof AbortSignal.prototype.addEventListener;
+    AbortSignal.prototype.removeEventListener = function patchedRemove(
+      this: AbortSignal,
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | EventListenerOptions,
+    ) {
+      if (type === "abort") {
+        activeListeners.get(this)?.delete(listener);
+      }
+      return origRemove.call(this, type, listener, options);
+    } as typeof AbortSignal.prototype.removeEventListener;
+
+    const conn = createFakeServerConnection({
+      id: "srv-100-req",
+      kind: "home",
+      label: "No Leak Server",
+      status: "open",
+      onRequest: () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+    const unbind = bindTransitionalServer(store);
+    const longLivedCaller = new AbortController();
+
+    try {
+      for (let i = 0; i < 50; i += 1) {
+        const res = await serverRequest(`/api/v1/ping?n=${i}`, { signal: longLivedCaller.signal });
+        // Half read body, half inspect status and discard body — neither may leak abort listeners
+        if (i % 2 === 0) await res.json();
+      }
+      for (let i = 0; i < 50; i += 1) {
+        const res = await store.request(`/api/v1/direct-ping?n=${i}`, { signal: longLivedCaller.signal });
+        if (i % 2 === 0) await res.json();
+      }
+      expect(liveLeakedCount()).toBe(0);
+    } finally {
+      AbortSignal.prototype.addEventListener = origAdd;
+      AbortSignal.prototype.removeEventListener = origRemove;
+      if (prevAnyDescriptor) Object.defineProperty(AbortSignal, "any", prevAnyDescriptor);
+      else delete (AbortSignal as unknown as { any?: unknown }).any;
+      unbind();
+      store.dispose();
+      storage.dispose();
     }
   });
 });
