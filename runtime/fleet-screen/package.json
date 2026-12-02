@@ -5,11 +5,27 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": {
+      "types": "./index.ts",
+      "import": "./index.ts",
+      "default": "./index.ts"
+    },
     "./entry": {
       "types": "./core/client/src/app/main.tsx",
       "import": "./core/client/src/app/main.tsx",
       "default": "./core/client/src/app/main.tsx"
-    }
+    },
+    "./slots": {
+      "types": "./slots/index.ts",
+      "import": "./slots/index.ts",
+      "default": "./slots/index.ts"
+    },
+    "./testing": {
+      "types": "./core/client/src/runtime/fake-slots.ts",
+      "import": "./core/client/src/runtime/fake-slots.ts",
+      "default": "./core/client/src/runtime/fake-slots.ts"
+    },
+    "./theme.css": "./core/client/src/styles/theme.css"
   },
   "scripts": {
     "test": "vitest run",

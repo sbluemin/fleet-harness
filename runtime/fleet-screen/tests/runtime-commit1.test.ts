@@ -1,0 +1,353 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createFakeDeviceStorage,
+  createFakeScreenSlots,
+  createFakeServerConnection,
+  createFakeSocket,
+  createSocketOpenError,
+} from "../core/client/src/runtime/fake-slots.js";
+import {
+  BROWSER_COLUMN_WIDTH_KEY,
+  ConnectionClosedError,
+  ConnectionSwitchedError,
+  EventStreamLimitError,
+  MonitoringReadOnlyError,
+  createLayoutPolicyStore,
+  createScreenStorage,
+  createServerStore,
+  createServerStoreRegistry,
+  isConnectionClosedError,
+  isSocketOpenError,
+  primaryModifierLabel,
+  resolveServerMark,
+  serverStorageKey,
+  usesAppleCommandKey,
+  usesWindowsSelectionCopy,
+} from "../index.js";
+import {
+  bindTransitionalServer,
+  serverEvents,
+  serverRequest,
+  serverSocket,
+} from "../core/client/src/runtime/transitional/index.js";
+
+describe("fleet-screen Commit 1 runtime contracts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    bindTransitionalServer(null)();
+  });
+
+  it("halts closed connections silently without contacting the server and recovers only on user reopen()", async () => {
+    const conn = createFakeServerConnection({ id: "srv-a", status: "closed", autoOpenOnReopen: false });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+
+    const closedErr = await store.request("/api/v1/status").catch((err: unknown) => err);
+    expect(closedErr).toBeInstanceOf(ConnectionClosedError);
+    expect(isConnectionClosedError(closedErr)).toBe(true);
+    const closedSockErr = await store.socket("terminal", { cli: "claude" }).catch((err: unknown) => err);
+    expect(isSocketOpenError(closedSockErr)).toBe(true);
+    if (isSocketOpenError(closedSockErr)) {
+      expect(closedSockErr.kind).toBe("unavailable");
+      expect(closedSockErr.code).toBe("closed");
+    }
+    const stream = store.events("/api/v1/objectives/events");
+    expect(stream.state.get()).toBe("closed");
+    expect(conn.requests).toHaveLength(0);
+    expect(conn.sockets).toHaveLength(0);
+    expect(conn.openStreams.size).toBe(0);
+    expect(conn.reopenCalls).toBe(0);
+
+    store.reopenByUser();
+    expect(conn.reopenCalls).toBe(1);
+    expect(conn.status.get()).toBe("connecting");
+
+    conn.status.set("open");
+    const liveStream = store.events("/api/v1/objectives/events");
+    const agentStream = store.events("/api/v1/agent/events");
+    expect(liveStream.state.get()).toBe("open");
+    expect(agentStream.state.get()).toBe("open");
+    // Contract v0.22: at most 2 open event streams per connection; closing one frees its slot
+    expect(() => store.events("/api/v1/extra/events")).toThrow(EventStreamLimitError);
+    agentStream.close();
+    const reopenedAgent = store.events("/api/v1/agent/events");
+    expect(reopenedAgent.state.get()).toBe("open");
+    const res = await store.request("/api/v1/status");
+    expect(res.status).toBe(200);
+    expect(conn.requests).toHaveLength(1);
+
+    // open -> closed: open streams close immediately (freeing connection budget) and subsequent calls do not hit the server
+    conn.status.set("closed");
+    expect(liveStream.state.get()).toBe("closed");
+    expect(reopenedAgent.state.get()).toBe("closed");
+    expect(conn.openStreams.size).toBe(0);
+    await expect(store.request("/api/v1/objectives/records")).rejects.toBeInstanceOf(ConnectionClosedError);
+    expect(conn.requests).toHaveLength(1);
+
+    store.dispose();
+    storage.dispose();
+  });
+
+  it("preserves retained per-server state across unauthorized -> re-pair -> open and disposes only on forget", () => {
+    const conn = createFakeServerConnection({ id: "srv-remote", kind: "remote", label: "Lab Mac", status: "open" });
+    const bundle = createFakeScreenSlots({ connections: [conn], home: null });
+    const storage = createScreenStorage({ backend: bundle.storage });
+    const registry = createServerStoreRegistry({ connections: bundle.slots.connections, screenStorage: storage });
+
+    const store = registry.get("srv-remote")!;
+    const disposed = vi.fn();
+    const draft = store.retain("draft", () => ({ text: "unsent message", scrollTop: 420 }), disposed);
+
+    conn.status.set("unauthorized");
+    expect(registry.get("srv-remote")).toBe(store);
+    expect(store.getRetained("draft")).toBe(draft);
+    expect(disposed).not.toHaveBeenCalled();
+
+    // Re-pairing keeps the same connection id and brings status back through connecting -> open
+    conn.status.set("connecting");
+    conn.status.set("open");
+    expect(registry.get("srv-remote")).toBe(store);
+    expect(store.getRetained<{ text: string; scrollTop: number }>("draft")).toEqual({
+      text: "unsent message",
+      scrollTop: 420,
+    });
+    expect(disposed).not.toHaveBeenCalled();
+
+    // Forgetting removes the connection from connections.all and disposes its store
+    bundle.connections.all.set([]);
+    expect(registry.get("srv-remote")).toBeNull();
+    expect(disposed).toHaveBeenCalledWith(draft);
+
+    registry.disposeAll();
+    storage.dispose();
+  });
+
+  it("handles 403 monitoring_read_only centrally without altering connection status", async () => {
+    const onMonitoringReadOnly = vi.fn();
+    const conn = createFakeServerConnection({
+      id: "srv-mon",
+      kind: "remote",
+      access: "monitoring",
+      onRequest: (path) => {
+        if (path === "/api/v1/objectives/records") {
+          return new Response(JSON.stringify({ error: "monitoring_read_only" }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ error: "other_forbidden" }), { status: 403 });
+      },
+    });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const store = createServerStore({ connection: conn, screenStorage: storage, onMonitoringReadOnly });
+
+    expect(store.isReadOnly()).toBe(true);
+    await expect(store.request("/api/v1/objectives/records", { method: "POST" })).rejects.toBeInstanceOf(MonitoringReadOnlyError);
+    expect(conn.status.get()).toBe("open");
+    expect(onMonitoringReadOnly).toHaveBeenCalledTimes(1);
+    expect(onMonitoringReadOnly).toHaveBeenCalledWith({ connectionId: "srv-mon", path: "/api/v1/objectives/records" });
+
+    // Non-monitoring 403 passes through untouched
+    const other = await store.request("/api/v1/other", { method: "POST" });
+    expect(other.status).toBe(403);
+    expect(await other.json()).toEqual({ error: "other_forbidden" });
+    expect(onMonitoringReadOnly).toHaveBeenCalledTimes(1);
+
+    store.dispose();
+    storage.dispose();
+  });
+
+  it("discards stale in-flight transitional responses and closes transitional streams on server switch", async () => {
+    let resolvePending!: (response: Response) => void;
+    const connA = createFakeServerConnection({
+      id: "srv-a",
+      onRequest: () => new Promise<Response>((resolve) => { resolvePending = resolve; }),
+    });
+    const connB = createFakeServerConnection({ id: "srv-b" });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const storeA = createServerStore({ connection: connA, screenStorage: storage });
+    const storeB = createServerStore({ connection: connB, screenStorage: storage });
+
+    bindTransitionalServer(storeA);
+    const inFlight = serverRequest("/api/v1/objectives/records");
+    const streamA = serverEvents("/api/v1/objectives/events");
+    expect(streamA.state.get()).toBe("open");
+
+    // Switch active server before Server A responds: stream closes and frees Server A's connection slot
+    bindTransitionalServer(storeB);
+    expect(streamA.state.get()).toBe("closed");
+    expect(connA.openStreams.size).toBe(0);
+
+    resolvePending(new Response(JSON.stringify({ stale: true }), { status: 200 }));
+    await expect(inFlight).rejects.toBeInstanceOf(ConnectionSwitchedError);
+
+    const resB = await serverRequest("/api/v1/status");
+    expect(resB.status).toBe(200);
+    expect(connB.requests).toHaveLength(1);
+
+    // Socket v0.24: grant pass-through, pre-attach binary/text frame + close buffering, and refusal errors
+    const preBufferedSock = createFakeSocket();
+    const binaryChunk = new Uint8Array([0x1b, 0x5b, 0x48]).buffer;
+    const connC = createFakeServerConnection({
+      id: "srv-c",
+      onSocket: (kind) => {
+        if (kind === "chat") throw createSocketOpenError("refused", "chat_not_active");
+        preBufferedSock.receive(binaryChunk);
+        preBufferedSock.receive(JSON.stringify({ type: "input", held: true }));
+        preBufferedSock.triggerClose(1000, "eof");
+        return { socket: preBufferedSock, grant: { role: "control", generation: 1001, cli: "claude", commodoreId: "c1", theaterId: "t1" } };
+      },
+    });
+    const storeC = createServerStore({ connection: connC, screenStorage: storage });
+    bindTransitionalServer(storeC);
+    const opened = await serverSocket("terminal", { cli: "claude" });
+    expect(opened.grant).toEqual({ role: "control", generation: 1001, cli: "claude", commodoreId: "c1", theaterId: "t1" });
+    const received: Array<string | ArrayBuffer> = [];
+    let closedEvt: { readonly code: number; readonly reason: string } | null = null;
+    opened.socket.onmessage = (e) => received.push(e.data);
+    opened.socket.onclose = (e) => { closedEvt = e; };
+    expect(received).toHaveLength(2);
+    expect(received[0]).toBeInstanceOf(ArrayBuffer);
+    expect(received[1]).toBe(JSON.stringify({ type: "input", held: true }));
+    expect(closedEvt).toEqual({ code: 1000, reason: "eof" });
+
+    const refused = await serverSocket("chat", { objectiveId: "o1" }).catch((err: unknown) => err);
+    expect(isSocketOpenError(refused) && refused.kind === "refused" && refused.code === "chat_not_active").toBe(true);
+
+    storeA.dispose();
+    storeB.dispose();
+    storeC.dispose();
+    storage.dispose();
+  });
+
+  it("coalesces writes per key (250ms), flushes on pointerup/hidden, copies legacy home keys once, and swallows cap errors", () => {
+    vi.useFakeTimers();
+    const winListeners = new Map<string, Set<EventListener>>();
+    const docListeners = new Map<string, Set<EventListener>>();
+    let visibilityState: DocumentVisibilityState = "visible";
+
+    const fakeWindow = {
+      addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        if (typeof fn !== "function") return;
+        let set = winListeners.get(type);
+        if (!set) { set = new Set(); winListeners.set(type, set); }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        if (typeof fn === "function") winListeners.get(type)?.delete(fn);
+      },
+    } as unknown as Pick<Window, "addEventListener" | "removeEventListener">;
+
+    const fakeDoc = {
+      get visibilityState() { return visibilityState; },
+      addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        if (typeof fn !== "function") return;
+        let set = docListeners.get(type);
+        if (!set) { set = new Set(); docListeners.set(type, set); }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        if (typeof fn === "function") docListeners.get(type)?.delete(fn);
+      },
+    } as unknown as Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState">;
+
+    const backend = createFakeDeviceStorage(
+      { "fleet-console.rail.activePanelId": "objectives" },
+      { maxValueBytes: 32 },
+    );
+    const storage = createScreenStorage({
+      backend,
+      sessionBackend: createFakeDeviceStorage(),
+      windowTarget: fakeWindow,
+      documentTarget: fakeDoc,
+    });
+
+    // Rapid divider drag writes coalesce into 1 backend write per 250ms while memory reads stay fresh
+    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "500");
+    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "520");
+    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "568");
+    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("568");
+    expect(backend.writes).toHaveLength(0);
+
+    vi.advanceTimersByTime(250);
+    expect(backend.writes).toEqual([{ key: BROWSER_COLUMN_WIDTH_KEY, value: "568" }]);
+
+    // pointerup flushes immediately before 250ms elapses
+    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "600");
+    for (const fn of winListeners.get("pointerup") ?? []) fn(new Event("pointerup"));
+    expect(backend.writes).toHaveLength(2);
+    expect(backend.writes[1]).toEqual({ key: BROWSER_COLUMN_WIDTH_KEY, value: "600" });
+
+    // Home server lazily copies legacy unprefixed key once without removing the legacy key; remote does not
+    const homeStore = storage.forServer("home-1", true);
+    const remoteStore = storage.forServer("rem-1", false);
+    expect(remoteStore.get("fleet-console.rail.activePanelId")).toBeNull();
+    expect(homeStore.get("fleet-console.rail.activePanelId")).toBe("objectives");
+
+    // visibilitychange -> hidden flushes the copied key
+    visibilityState = "hidden";
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn(new Event("visibilitychange"));
+    expect(backend.map.get(serverStorageKey("home-1", "fleet-console.rail.activePanelId"))).toBe("objectives");
+    expect(backend.map.get("fleet-console.rail.activePanelId")).toBe("objectives");
+
+    // Oversized write throws inside backend, is swallowed, and stays readable in memory
+    const oversized = "x".repeat(64);
+    expect(() => {
+      storage.device.set("fleet-console.large", oversized);
+      storage.flush();
+    }).not.toThrow();
+    expect(storage.device.get("fleet-console.large")).toBe(oversized);
+    expect(backend.map.has("fleet-console.large")).toBe(false);
+
+    storage.dispose();
+  });
+
+  it("resolves layout policy without UA sniffing and falls back server mark deterministically", () => {
+    const wide = createLayoutPolicyStore("wide", null);
+    wide.__setViewportNarrowForTests(true);
+    expect(wide.get().effective).toBe("desktop");
+
+    const compact = createLayoutPolicyStore("compact", null);
+    compact.__setViewportNarrowForTests(false);
+    expect(compact.get().effective).toBe("mobile");
+
+    const auto = createLayoutPolicyStore("auto", null);
+    expect(auto.get().effective).toBe("desktop");
+    auto.__setViewportNarrowForTests(true);
+    expect(auto.get().effective).toBe("mobile");
+
+    const withMark = createFakeServerConnection({ id: "s1", label: "Workstation", mark: { letters: "WS", tone: "teal" } });
+    expect(resolveServerMark(withMark)).toEqual({ letters: "WS", tone: "teal" });
+
+    const withoutMark = createFakeServerConnection({ id: "s2", label: "Studio Mac", mark: null });
+    const derived = resolveServerMark(withoutMark);
+    expect(derived.letters).toBe("SM");
+    expect(resolveServerMark(withoutMark)).toEqual(derived);
+
+    expect(usesAppleCommandKey({ platform: "MacIntel" })).toBe(true);
+    expect(primaryModifierLabel({ platform: "MacIntel" })).toBe("⌘");
+    expect(usesWindowsSelectionCopy({ platform: "Win32" })).toBe(true);
+    expect(primaryModifierLabel({ platform: "Win32" })).toBe("Ctrl");
+    expect(usesAppleCommandKey({ platform: "Linux x86_64" })).toBe(false);
+    expect(usesWindowsSelectionCopy({ platform: "Linux x86_64" })).toBe(false);
+
+    const bundle = createFakeScreenSlots();
+    const releaseHold = bundle.slots.popups.hold();
+    const releaseShow = bundle.slots.popups.show();
+    expect(bundle.popups.getHoldCount()).toBe(1);
+    expect(bundle.popups.getShowCount()).toBe(1);
+    releaseShow();
+    releaseShow();
+    expect(bundle.popups.getHoldCount()).toBe(1);
+    expect(bundle.popups.getShowCount()).toBe(0);
+    releaseHold();
+    expect(bundle.popups.getHoldCount()).toBe(0);
+
+    bundle.slots.shell.setLocale("ko");
+    expect(bundle.shell.locales).toEqual(["ko"]);
+
+    wide.dispose();
+    compact.dispose();
+    auto.dispose();
+  });
+});
