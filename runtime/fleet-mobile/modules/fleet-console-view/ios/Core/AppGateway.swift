@@ -524,8 +524,8 @@ public final class AppGateway: @unchecked Sendable {
     if (1...65535).contains(savedPort) {
       if Self.canExclusivelyBindLoopback(port: savedPort) {
         do {
-          try startListener(on: savedPort, identity: identity)
-          self.port = savedPort
+          let bound = try startListener(on: savedPort, identity: identity)
+          self.port = bound
           return
         } catch {
           // 폴백으로 진행
@@ -534,13 +534,9 @@ public final class AppGateway: @unchecked Sendable {
       portFallbackOccurred = true
     }
 
-    let fresh = LoopbackIdentity.reserve().port
-    guard (1...65535).contains(fresh) else {
-      _ = running.compareAndSet(expected: true, new: false)
-      throw ConnectionFailure("gateway_port_reserve_failed")
-    }
     do {
-      try startListener(on: fresh, identity: identity)
+      // 새 포트는 커널이 원자적으로 배정하는 .any로 바인딩해 reserve() 후 EADDRINUSE 경합을 없앤다.
+      let fresh = try startListener(on: nil, identity: identity)
       self.port = fresh
       _ = targetStore.setAppPort(fresh)
     } catch {
@@ -650,7 +646,7 @@ public final class AppGateway: @unchecked Sendable {
     return rc == 0
   }
 
-  private func startListener(on candidatePort: Int, identity: SecIdentity) throws {
+  private func startListener(on candidatePort: Int?, identity: SecIdentity) throws -> Int {
     let tls = NWProtocolTLS.Options()
     let opts = tls.securityProtocolOptions
     sec_protocol_options_set_local_identity(opts, sec_identity_create(identity)!)
@@ -658,11 +654,14 @@ public final class AppGateway: @unchecked Sendable {
     sec_protocol_options_set_max_tls_protocol_version(opts, .TLSv13)
 
     let params = NWParameters(tls: tls)
-    params.requiredLocalEndpoint = .hostPort(
-      host: NWEndpoint.Host(host),
-      port: NWEndpoint.Port(rawValue: UInt16(candidatePort))!
-    )
-    params.allowLocalEndpointReuse = true
+    let nwPort: NWEndpoint.Port
+    if let candidatePort, let p = NWEndpoint.Port(rawValue: UInt16(candidatePort)) {
+      nwPort = p
+    } else {
+      nwPort = .any
+    }
+    params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: nwPort)
+    params.allowLocalEndpointReuse = candidatePort != nil
 
     let listener = try NWListener(using: params)
     self.listener = listener
@@ -696,6 +695,12 @@ public final class AppGateway: @unchecked Sendable {
       self.listener = nil
       throw ConnectionFailure("gateway_bind_failed:\(err)")
     }
+    guard let boundPort = listener.port.map({ Int($0.rawValue) }), (1...65535).contains(boundPort) else {
+      listener.cancel()
+      self.listener = nil
+      throw ConnectionFailure("gateway_port_reserve_failed")
+    }
+    return boundPort
   }
 
   private func accept(_ connection: NWConnection) {

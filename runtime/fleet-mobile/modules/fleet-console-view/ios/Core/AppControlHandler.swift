@@ -23,8 +23,20 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
   private let attachLock = NSLock()
   private var inFlightAttach: [String: [(Data, Int) -> Void]] = [:]
 
-  private let addLock = NSLock()
-  private var addAttempts: [String: Int64] = [:]
+  /// 같은 원격 출처(origin)로 가는 모든 join(add·attach·reopen)을 FIFO 한 줄로 직렬화한다.
+  /// 다른 출처끼리는 서로 다른 직렬 큐를 쓰므로 서로 기다리지 않는다.
+  private let originQueueLock = NSLock()
+  private var originJoinQueues: [String: DispatchQueue] = [:]
+
+  private func originJoinQueue(for origin: String) -> DispatchQueue {
+    originQueueLock.lock(); defer { originQueueLock.unlock() }
+    if let existing = originJoinQueues[origin] {
+      return existing
+    }
+    let q = DispatchQueue(label: "fleet-mobile-origin-join.\(originJoinQueues.count + 1)")
+    originJoinQueues[origin] = q
+    return q
+  }
 
   private enum ScanEntry {
     case pending(createdAt: Date)
@@ -53,6 +65,8 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
   }
 
   /// 접속 링크로 페어링한다(POST /app/v1/servers 및 OS fleet:// 링크 공용). 링크 원문은 절대 로그하지 않는다.
+  /// 같은 원격 출처로 가는 join(add·attach·reopen)은 직렬 큐에서 한 번에 하나씩 실행된다:
+  /// 스냅샷 → join(쿠키 반영 포함) → 저장 또는 되돌리기가 끝난 뒤에 다음 시도가 시작한다.
   @discardableResult
   public func addAccessLink(_ rawLink: String) -> AddResult {
     guard let gateway else { return .failed(reason: "unreachable", retryAfterSeconds: nil) }
@@ -64,43 +78,36 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
     }
 
     let origin = parsed.origin
-    let myAttempt: Int64
-    addLock.lock()
-    let next = (addAttempts[origin] ?? 0) + 1
-    addAttempts[origin] = next
-    myAttempt = next
-    addLock.unlock()
-
     let candidate = parsed.withoutCredential(LoopbackIdentity(host: gateway.host, port: gateway.port))
-    let cookieSnapshot = try? gateway.cookies.snapshot(origin, parsed.port)
+    var notifyChanged = false
 
-    let outcome = gateway.remote.joinForGateway(candidate, token: parsed.token, deviceName: deviceNameProvider())
+    let result: AddResult = originJoinQueue(for: origin).sync {
+      let cookieSnapshot = try? gateway.cookies.snapshot(origin, parsed.port)
+      let outcome = gateway.remote.joinForGateway(candidate, token: parsed.token, deviceName: deviceNameProvider())
 
-    // 같은 origin에 대한 더 최신 시도가 시작됐다면 늦은 결과를 버린다(규격 5절 1항).
-    addLock.lock()
-    let isLatest = addAttempts[origin] == myAttempt
-    addLock.unlock()
-    if !isLatest {
-      return .failed(reason: "unreachable", retryAfterSeconds: nil)
+      switch outcome {
+      case .ok:
+        guard let record = gateway.targetStore.upsertRecord(candidate) else {
+          if let snap = cookieSnapshot { try? gateway.cookies.restore(origin, parsed.port, snap) }
+          return .failed(reason: "remote_target_persist_failed", retryAfterSeconds: nil)
+        }
+        gateway.clearUnpaired(id: record.id)
+        notifyChanged = true
+        return .ok(id: record.id)
+
+      case .failed(let reason, let retryAfterSeconds, _, _):
+        // 규격 5절 3항: 실패하면 이 대상의 쿠키만 되돌린다. 다른 대상·게이트웨이·문서는 그대로다.
+        if let snap = cookieSnapshot {
+          try? gateway.cookies.restore(origin, parsed.port, snap)
+        }
+        return .failed(reason: reason, retryAfterSeconds: retryAfterSeconds)
+      }
     }
 
-    switch outcome {
-    case .ok:
-      guard let record = gateway.targetStore.upsertRecord(candidate) else {
-        if let snap = cookieSnapshot { try? gateway.cookies.restore(origin, parsed.port, snap) }
-        return .failed(reason: "remote_target_persist_failed", retryAfterSeconds: nil)
-      }
-      gateway.clearUnpaired(id: record.id)
+    if notifyChanged {
       gateway.onServersChanged?()
-      return .ok(id: record.id)
-
-    case .failed(let reason, let retryAfterSeconds, _, _):
-      // 규격 5절 3항: 실패하면 이 대상의 쿠키만 되돌린다. 다른 대상·게이트웨이·문서는 그대로다.
-      if let snap = cookieSnapshot {
-        try? gateway.cookies.restore(origin, parsed.port, snap)
-      }
-      return .failed(reason: reason, retryAfterSeconds: retryAfterSeconds)
     }
+    return result
   }
 
   // MARK: - QR Scan completion (네이티브/RN 스캐너 -> 셸)
@@ -230,41 +237,55 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
     inFlightAttach[flightKey] = [completion]
     attachLock.unlock()
 
-    let outcome = gateway.remote.joinForGateway(record.target, token: nil, deviceName: deviceNameProvider())
-    let payload: [String: Any]
-    switch outcome {
-    case .ok(let access):
-      // 규격 5.1절: reopen은 join이 2xx로 성공했을 때만 closed 표시를 지우는 저장을 끝낸 뒤 성공을 돌려준다.
-      if allowClosed {
-        let wasClosed = gateway.targetStore.find(id: id)?.closed ?? record.closed
-        gateway.targetStore.setClosed(id: id, false)
-        gateway.clearUnpaired(id: id)
-        if wasClosed {
-          gateway.onServersChanged?()
+    // 같은 원격 출처로 가는 join(add·attach·reopen)을 직렬 큐에서 한 번에 하나씩 실행한다.
+    let origin = record.target.origin
+    var notifyChanged = false
+    let (responseData, status): (Data, Int) = originJoinQueue(for: origin).sync {
+      guard let currentRecord = gateway.targetStore.find(id: id) else {
+        return (HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+      }
+      if !allowClosed && currentRecord.closed {
+        return (Self.json200(["ok": false, "reason": "closed"]), 200)
+      }
+
+      let outcome = gateway.remote.joinForGateway(currentRecord.target, token: nil, deviceName: deviceNameProvider())
+      let payload: [String: Any]
+      switch outcome {
+      case .ok(let access):
+        // 규격 5.1절: reopen은 join이 2xx로 성공했을 때만 closed 표시를 지우는 저장을 끝낸 뒤 성공을 돌려준다.
+        if allowClosed {
+          let wasClosed = gateway.targetStore.find(id: id)?.closed ?? currentRecord.closed
+          gateway.targetStore.setClosed(id: id, false)
+          gateway.clearUnpaired(id: id)
+          if wasClosed { notifyChanged = true }
+        } else {
+          gateway.clearUnpaired(id: id)
         }
-      } else {
-        gateway.clearUnpaired(id: id)
+        payload = ["ok": true, "access": access.map { $0 as Any } ?? NSNull()]
+      case .failed(let reason, let retryAfter, let unpaired, let serverReason):
+        // join이 실패하면 reopen이라도 closed 표시는 지우지 않고 그대로 둔다.
+        if serverReason != nil {
+          gateway.markClosedFromServerReason(id: id)
+        } else if unpaired {
+          gateway.markUnpaired(id: id)
+        }
+        var map: [String: Any] = ["ok": false, "reason": reason]
+        if let retryAfter { map["retryAfterSeconds"] = retryAfter }
+        if let serverReason { map["serverReason"] = serverReason }
+        payload = map
       }
-      payload = ["ok": true, "access": access.map { $0 as Any } ?? NSNull()]
-    case .failed(let reason, let retryAfter, let unpaired, let serverReason):
-      // join이 실패하면 reopen이라도 closed 표시는 지우지 않고 그대로 둔다.
-      if serverReason != nil {
-        gateway.markClosedFromServerReason(id: id)
-      } else if unpaired {
-        gateway.markUnpaired(id: id)
-      }
-      var map: [String: Any] = ["ok": false, "reason": reason]
-      if let retryAfter { map["retryAfterSeconds"] = retryAfter }
-      if let serverReason { map["serverReason"] = serverReason }
-      payload = map
+      return (Self.json200(payload), 200)
     }
-    let responseData = Self.json200(payload)
+
+    if notifyChanged {
+      gateway.onServersChanged?()
+    }
 
     attachLock.lock()
     let waiters = inFlightAttach.removeValue(forKey: flightKey) ?? []
     attachLock.unlock()
     for waiter in waiters {
-      waiter(responseData, 200)
+      waiter(responseData, status)
     }
   }
 

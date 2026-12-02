@@ -1446,6 +1446,260 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(placeholder.entryPath, "/console/index.html")
   }
 
+  func testPerOriginJoinSerializationPreventsCookieClobberingWithoutBlockingOtherOrigins() throws {
+    let lock = NSLock()
+    var inFlightOnA = 0
+    var peakInFlightOnA = 0
+    var orderOnA: [String] = []
+    var attachFirstEntered: DispatchSemaphore?
+
+    func makeLink(port: Int, fp: String, token: String, label: String) throws -> String {
+      let payload: [String: Any] = [
+        "v": 1,
+        "endpoint": "https://127.0.0.1:\(port)",
+        "token": token,
+        "fingerprint": fp,
+        "label": label,
+      ]
+      let code = try JSONSerialization.data(withJSONObject: payload).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+      return "fleet://join?code=\(code)"
+    }
+
+    let serverA = try ScriptableTlsServer { req, conn in
+      let json = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
+      let tok = json?["token"] as? String
+
+      lock.lock()
+      inFlightOnA += 1
+      if inFlightOnA > peakInFlightOnA { peakInFlightOnA = inFlightOnA }
+      orderOnA.append(tok ?? "attach")
+      let enteredSem = attachFirstEntered
+      attachFirstEntered = nil
+      lock.unlock()
+      enteredSem?.signal()
+
+      let finishJoin = {
+        lock.lock()
+        inFlightOnA -= 1
+        lock.unlock()
+      }
+
+      if tok == "tok_slow_1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" {
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(300)) {
+          finishJoin()
+          ScriptableTlsServer.sendSimple(
+            conn, status: 200, contentType: "application/json", body: Data(#"{"access":"full"}"#.utf8),
+            extraHeaders: [
+              "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-1; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+              "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-1; HttpOnly; Secure; SameSite=Strict; Path=/",
+            ]
+          )
+        }
+        return
+      }
+      if tok == "tok_fast_2_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB" {
+        finishJoin()
+        ScriptableTlsServer.sendSimple(
+          conn, status: 200, contentType: "application/json", body: Data(#"{"access":"full"}"#.utf8),
+          extraHeaders: [
+            "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-2; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+            "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-2; HttpOnly; Secure; SameSite=Strict; Path=/",
+          ]
+        )
+        return
+      }
+      if tok == "tok_fail_slow_CCCCCCCCCCCCCCCCCCCCCCCCCCCCC" {
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250)) {
+          finishJoin()
+          ScriptableTlsServer.sendSimple(
+            conn, status: 401, contentType: "application/json", body: Data(#"{"error":"invalid_token"}"#.utf8),
+            extraHeaders: [
+              "Set-Cookie: fleet_console_pairing_\(req.serverPort)=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/",
+            ]
+          )
+        }
+        return
+      }
+      if tok == "tok_good_ok_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD" {
+        finishJoin()
+        ScriptableTlsServer.sendSimple(
+          conn, status: 200, contentType: "application/json", body: Data(#"{"access":"full"}"#.utf8),
+          extraHeaders: [
+            "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-good; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+            "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-good; HttpOnly; Secure; SameSite=Strict; Path=/",
+          ]
+        )
+        return
+      }
+      if tok == "tok_repaired_EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE" {
+        finishJoin()
+        ScriptableTlsServer.sendSimple(
+          conn, status: 200, contentType: "application/json", body: Data(#"{"access":"full"}"#.utf8),
+          extraHeaders: [
+            "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-repaired; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+            "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-repaired; HttpOnly; Secure; SameSite=Strict; Path=/",
+          ]
+        )
+        return
+      }
+      if tok == "tok_block_600ms_FFFFFFFFFFFFFFFFFFFFFFFFFFF" {
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(600)) {
+          finishJoin()
+          ScriptableTlsServer.sendSimple(
+            conn, status: 200, contentType: "application/json", body: Data(#"{"access":"full"}"#.utf8),
+            extraHeaders: [
+              "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-hold; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+            ]
+          )
+        }
+        return
+      }
+      // token == nil (attach): 느린 401 + 페어링 쿠키 삭제 Set-Cookie
+      DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(300)) {
+        finishJoin()
+        ScriptableTlsServer.sendSimple(
+          conn, status: 401, contentType: "application/json", body: Data(#"{"error":"unauthorized"}"#.utf8),
+          extraHeaders: [
+            "Set-Cookie: fleet_console_pairing_\(req.serverPort)=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/",
+          ]
+        )
+      }
+    }
+    let serverB = try ScriptableTlsServer { req, conn in
+      ScriptableTlsServer.sendSimple(
+        conn, status: 200, contentType: "application/json", body: Data(#"{"access":"full"}"#.utf8),
+        extraHeaders: [
+          "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-b; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+        ]
+      )
+    }
+    defer { serverA.stop(); serverB.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let ctrl = try XCTUnwrap(gw.control)
+    let originA = "https://127.0.0.1:\(serverA.port)"
+
+    // (A) 느린 추가 #1과 빠른 추가 #2가 같은 출처로 겹칠 때: 직렬 실행(최대 동시 1)되고 마지막(#2)의 쿠키가 남는다.
+    let linkSlow1 = try makeLink(port: serverA.port, fp: serverA.fingerprint, token: "tok_slow_1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", label: "First")
+    let linkFast2 = try makeLink(port: serverA.port, fp: serverA.fingerprint, token: "tok_fast_2_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", label: "Second")
+    let entered1 = DispatchSemaphore(value: 0)
+    lock.lock(); attachFirstEntered = entered1; lock.unlock()
+
+    let gA = DispatchGroup()
+    var res1: AppControlHandler.AddResult?
+    var res2: AppControlHandler.AddResult?
+    gA.enter()
+    DispatchQueue.global().async {
+      res1 = ctrl.addAccessLink(linkSlow1)
+      gA.leave()
+    }
+    XCTAssertEqual(entered1.wait(timeout: .now() + .seconds(2)), .success)
+    gA.enter()
+    DispatchQueue.global().async {
+      res2 = ctrl.addAccessLink(linkFast2)
+      gA.leave()
+    }
+    XCTAssertEqual(gA.wait(timeout: .now() + .seconds(5)), .success)
+    if case .ok(let id1) = res1, case .ok(let id2) = res2 {
+      XCTAssertEqual(id1, id2)
+    } else {
+      XCTFail("두 추가 모두 버려지지 않고 순서대로 완료돼야 한다: res1=\(String(describing: res1)) res2=\(String(describing: res2))")
+    }
+    XCTAssertEqual(try jar.readPairing(originA, serverA.port), "fleet_console_pairing_\(serverA.port)=pair-2")
+    let remoteSet = Set((try jar.readRemote(originA, serverA.port) ?? "").components(separatedBy: "; "))
+    XCTAssertEqual(remoteSet, [
+      "fleet_console_pairing_\(serverA.port)=pair-2",
+      "fleet_console_session_\(serverA.port)=sess-2",
+    ])
+
+    // (B1) 실패하는 느린 추가 #1과 성공하는 추가 #2가 겹쳐도 #1의 되돌리기가 #2의 쿠키를 덮지 않는다.
+    let linkFailSlow = try makeLink(port: serverA.port, fp: serverA.fingerprint, token: "tok_fail_slow_CCCCCCCCCCCCCCCCCCCCCCCCCCCCC", label: "Fail")
+    let linkGood = try makeLink(port: serverA.port, fp: serverA.fingerprint, token: "tok_good_ok_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD", label: "Good")
+    let enteredB1 = DispatchSemaphore(value: 0)
+    lock.lock(); attachFirstEntered = enteredB1; lock.unlock()
+
+    let gB1 = DispatchGroup()
+    var rFail: AppControlHandler.AddResult?
+    var rGood: AppControlHandler.AddResult?
+    gB1.enter()
+    DispatchQueue.global().async { rFail = ctrl.addAccessLink(linkFailSlow); gB1.leave() }
+    XCTAssertEqual(enteredB1.wait(timeout: .now() + .seconds(2)), .success)
+    gB1.enter()
+    DispatchQueue.global().async { rGood = ctrl.addAccessLink(linkGood); gB1.leave() }
+    XCTAssertEqual(gB1.wait(timeout: .now() + .seconds(5)), .success)
+    if case .failed(let reason, _) = rFail { XCTAssertEqual(reason, "remote_link_rejected") } else { XCTFail("rFail should fail") }
+    if case .ok = rGood {} else { XCTFail("rGood should succeed") }
+    XCTAssertEqual(try jar.readPairing(originA, serverA.port), "fleet_console_pairing_\(serverA.port)=pair-good")
+
+    // (B2) 성공하는 느린 추가 #1 뒤에 실패하는 추가 #2가 겹쳐도 #2는 #1이 저장한 새 쿠키로 스냅샷·되돌리기해 #1 쿠키를 보존한다.
+    let enteredB2 = DispatchSemaphore(value: 0)
+    lock.lock(); attachFirstEntered = enteredB2; lock.unlock()
+    let gB2 = DispatchGroup()
+    gB2.enter()
+    DispatchQueue.global().async { _ = ctrl.addAccessLink(linkSlow1); gB2.leave() }
+    XCTAssertEqual(enteredB2.wait(timeout: .now() + .seconds(2)), .success)
+    gB2.enter()
+    DispatchQueue.global().async { _ = ctrl.addAccessLink(linkFailSlow); gB2.leave() }
+    XCTAssertEqual(gB2.wait(timeout: .now() + .seconds(5)), .success)
+    XCTAssertEqual(try jar.readPairing(originA, serverA.port), "fleet_console_pairing_\(serverA.port)=pair-1")
+
+    // (C) 느린 401 attach가 도는 중에 같은 출처의 새 링크 추가가 와도 attach가 끝난 뒤 add가 돌아 새 쿠키가 남는다.
+    let targetIdA = try XCTUnwrap(store.records().first { $0.target.origin == originA }?.id)
+    let linkRepaired = try makeLink(port: serverA.port, fp: serverA.fingerprint, token: "tok_repaired_EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE", label: "Repaired")
+    let client = TestTlsClient(gateway: gw)
+    let enteredC = DispatchSemaphore(value: 0)
+    lock.lock(); attachFirstEntered = enteredC; lock.unlock()
+
+    let gC = DispatchGroup()
+    var attachResp: ClientHttpResponse?
+    var addAfterAttach: AppControlHandler.AddResult?
+    gC.enter()
+    DispatchQueue.global().async {
+      attachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(targetIdA)/attach")
+      gC.leave()
+    }
+    XCTAssertEqual(enteredC.wait(timeout: .now() + .seconds(2)), .success)
+    gC.enter()
+    DispatchQueue.global().async {
+      addAfterAttach = ctrl.addAccessLink(linkRepaired)
+      gC.leave()
+    }
+    XCTAssertEqual(gC.wait(timeout: .now() + .seconds(5)), .success)
+    XCTAssertEqual(attachResp?.status, 200)
+    if case .ok = addAfterAttach {} else { XCTFail("attach 뒤 add가 성공해야 한다") }
+    XCTAssertEqual(try jar.readPairing(originA, serverA.port), "fleet_console_pairing_\(serverA.port)=pair-repaired")
+    XCTAssertEqual(gw.targetState(for: try XCTUnwrap(store.find(id: targetIdA))), .ready)
+
+    // 같은 출처에서는 단 한 번도 2개 이상의 join이 동시에 서버에 들어가지 않았어야 한다.
+    lock.lock()
+    let observedPeak = peakInFlightOnA
+    lock.unlock()
+    XCTAssertEqual(observedPeak, 1, "같은 출처의 join(add·attach·reopen)은 한 번에 하나만 돌아야 한다")
+
+    // (D) 다른 출처(serverB)의 join은 serverA의 600ms 느린 join을 기다리지 않는다.
+    let linkHoldA = try makeLink(port: serverA.port, fp: serverA.fingerprint, token: "tok_block_600ms_FFFFFFFFFFFFFFFFFFFFFFFFFFF", label: "HoldA")
+    let linkB = try makeLink(port: serverB.port, fp: serverB.fingerprint, token: "tok_b_GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG", label: "ServerB")
+    let enteredD = DispatchSemaphore(value: 0)
+    lock.lock(); attachFirstEntered = enteredD; lock.unlock()
+
+    let holdDone = expectation(description: "serverA slow join finished")
+    DispatchQueue.global().async {
+      _ = ctrl.addAccessLink(linkHoldA)
+      holdDone.fulfill()
+    }
+    XCTAssertEqual(enteredD.wait(timeout: .now() + .seconds(2)), .success)
+    let tB = DispatchTime.now()
+    let resB = ctrl.addAccessLink(linkB)
+    let bMs = Int((DispatchTime.now().uptimeNanoseconds - tB.uptimeNanoseconds) / 1_000_000)
+    if case .ok = resB {} else { XCTFail("serverB add should succeed") }
+    XCTAssertLessThan(bMs, 350, "다른 출처(serverB)의 join이 serverA의 600ms 대기를 기다리면 안 된다 (실측 \(bMs)ms)")
+    wait(for: [holdDone], timeout: 5.0)
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {
