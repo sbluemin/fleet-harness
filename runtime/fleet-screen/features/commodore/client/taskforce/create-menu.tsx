@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { getConsoleAreaElement, getConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
@@ -54,9 +54,7 @@ export function TaskforceCreateMenu({ children, taskforce = true, extra, extraCo
   const rows = 1 + (taskforce ? 1 : 0) + trailing;
   const reserve = 48 + rows * 36 + (trailing > 0 ? 12 : 0);
   const area = getConsoleAreaRect(getOwnerWindow(button.current));
-  const areaEl = getConsoleAreaElement();
-  const originX = areaEl ? area.left : 0;
-  const originY = areaEl ? area.top : 0;
+  const origin = getFixedOrigin(menu.current ?? button.current);
   return <>
     <button ref={button} type="button" className="conversation-round" aria-label={t("taskforce.createMenu")} title={t("taskforce.createMenu")} aria-haspopup="menu" aria-expanded={anchor !== null} data-create-menu="sidebar" onClick={() => setAnchor(anchor ? null : button.current?.getBoundingClientRect() ?? null)}>{children}</button>
     <PopupPortal open={anchor !== null} layerId={layerId} mode="modal">
@@ -66,7 +64,7 @@ export function TaskforceCreateMenu({ children, taskforce = true, extra, extraCo
           className="theater-menu taskforce-create-menu"
           role="menu"
           aria-label={t("taskforce.createMenu")}
-          style={anchor ? { position: "fixed", left: Math.max(8, Math.min((anchor.right - originX) - 220, area.width - 228)), top: Math.min((anchor.bottom - originY) + 6, area.height - reserve), minWidth: 220 } : undefined}
+          style={anchor ? { position: "fixed", left: Math.max(8, Math.min((anchor.right - origin.x) - 220, area.width - 228)), top: Math.min((anchor.bottom - origin.y) + 6, area.height - reserve), minWidth: 220 } : undefined}
           onKeyDown={(event) => {
             const doc = getOwnerDocument(menu.current);
             const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];

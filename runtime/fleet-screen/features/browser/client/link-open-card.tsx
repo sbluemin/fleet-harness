@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { getConsoleAreaElement, getConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import * as React from "react";
 
@@ -74,13 +74,11 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
     const card = cardRef.current;
     if (!card) return;
     const area = getConsoleAreaRect();
-    const inConsoleArea = getConsoleAreaElement()?.contains(card) === true;
-    const originX = inConsoleArea ? area.left : 0;
-    const originY = inConsoleArea ? area.top : 0;
+    const origin = getFixedOrigin(card);
     const width = card.offsetWidth;
     const height = card.offsetHeight;
-    const localX = at.x - originX;
-    const localY = at.y - originY;
+    const localX = at.x - origin.x;
+    const localY = at.y - origin.y;
     const left = Math.max(VIEWPORT_MARGIN, Math.min(localX, area.width - width - VIEWPORT_MARGIN));
     const below = localY + CARD_GAP;
     const above = localY - CARD_GAP - height;

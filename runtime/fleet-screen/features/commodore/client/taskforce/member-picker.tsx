@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { getConsoleAreaElement, getConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 
@@ -51,16 +51,14 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
     const card = rootRef.current;
     if (!card) return;
     const area = getConsoleAreaRect(getOwnerWindow(anchor));
-    const inConsoleArea = getConsoleAreaElement()?.contains(card) === true;
-    const originX = inConsoleArea ? area.left : 0;
-    const originY = inConsoleArea ? area.top : 0;
+    const origin = getFixedOrigin(card);
     const rect = anchor.getBoundingClientRect();
     const width = Math.min(PICKER_WIDTH, area.width - VIEWPORT_MARGIN * 2);
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left - originX, area.width - width - VIEWPORT_MARGIN));
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left - origin.x, area.width - width - VIEWPORT_MARGIN));
     card.style.width = `${width}px`;
     const height = card.offsetHeight;
-    const below = (rect.bottom - originY) + PICKER_GAP;
-    const above = (rect.top - originY) - PICKER_GAP - height;
+    const below = (rect.bottom - origin.y) + PICKER_GAP;
+    const above = (rect.top - origin.y) - PICKER_GAP - height;
     const top = below + height + VIEWPORT_MARGIN <= area.height
       ? below
       : above >= VIEWPORT_MARGIN

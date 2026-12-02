@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { getConsoleAreaElement, getConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -86,13 +86,11 @@ export function CommodoreRoutines({ commodoreId, language, phone = false }: { re
     if (!node || !menu) return;
     if (!phone) {
       const area = getConsoleAreaRect(getOwnerWindow(menu.trigger));
-      const inConsoleArea = getConsoleAreaElement()?.contains(node) === true;
-      const originX = inConsoleArea ? area.left : 0;
-      const originY = inConsoleArea ? area.top : 0;
+      const origin = getFixedOrigin(node);
       const rect = node.getBoundingClientRect();
-      node.style.left = `${Math.max(16, Math.min(menu.x - originX, area.width - rect.width - 16))}px`;
-      const localY = menu.y - originY;
-      const top = menu.anchored && localY + rect.height > area.height - 16 ? (menu.trigger.getBoundingClientRect().top - originY) - rect.height - 4 : localY;
+      node.style.left = `${Math.max(16, Math.min(menu.x - origin.x, area.width - rect.width - 16))}px`;
+      const localY = menu.y - origin.y;
+      const top = menu.anchored && localY + rect.height > area.height - 16 ? (menu.trigger.getBoundingClientRect().top - origin.y) - rect.height - 4 : localY;
       node.style.top = `${Math.max(16, Math.min(top, area.height - rect.height - 16))}px`;
     }
   }, [menu, phone]);

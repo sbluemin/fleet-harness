@@ -3,12 +3,21 @@
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../../../../../core/client/src/runtime/fake-slots.js";
-import { createServerStore } from "../../../../../core/client/src/runtime/server-store.js";
+import {
+  bindTestStorage,
+  createFakeServerConnection,
+  createFakeSocket,
+  type BoundTestStorage,
+  type FakeOpenedSocket,
+  type FakeServerConnection,
+  type FakeSocketLike,
+} from "../../../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore, type ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { bindTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { createSocketOpenError } from "../../../../../connection/index.js";
 
 import { connectTerminalSettings } from "../../terminal/shared/terminal-preferences.js";
-import { useAgentChatStream, type AgentChatViewState, type ChatWebSocketLike } from "./chat-store.js";
+import { useAgentChatStream, type AgentChatViewState } from "./chat-store.js";
 import { splitAgentChatTurn, type AgentChatStreamEvent, type AgentChatTurn } from "./chat-events.js";
 import { AgentChatView } from "./chat-view.js";
 import { HistoryFoldButton } from "./composer.js";
@@ -21,46 +30,26 @@ import { GroupClusterProvider, installGroupTimeline, useGroupTimeline } from "./
 import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState, readTerminalViewPosition, saveTerminalViewPosition } from "../../objective-view-state.js";
 import type { ClientConsoleStateCapability } from "@fleet-console/protocol/features/workspace/shared/console-state";
 
-class FakeWebSocket implements ChatWebSocketLike {
-  static instances: FakeWebSocket[] = [];
-  readonly url: string;
-  readyState = 0;
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { readonly data: string | ArrayBuffer }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  closed = false;
-  sent: string[] = [];
-
-  constructor(url: string) {
-    this.url = url;
-    FakeWebSocket.instances.push(this);
-  }
-
-  send(data: string): void {
-    this.sent.push(data);
-  }
-
-  close(): void {
-    this.closed = true;
-    this.readyState = 3;
-    this.onclose?.();
-  }
-
-  open(): void {
-    this.readyState = 1;
-    this.onopen?.();
-  }
-}
-
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 let latest: AgentChatViewState | null = null;
-const ticketFetches: Array<{ readonly url: string; readonly body: unknown }> = [];
+const httpFetches: Array<{ readonly url: string; readonly body: unknown }> = [];
+let fakeConnection!: FakeServerConnection;
+let fakeServer!: ServerStore;
+let unbindServer: (() => void) | null = null;
+let monitoringNotices: Array<{ readonly connectionId: string; readonly path: string }> = [];
+let nextSocketHandler: ((kind: "terminal" | "chat", fields: Readonly<Record<string, string>>) => FakeOpenedSocket | Promise<FakeOpenedSocket>) | null = null;
 
 function Probe({ objectiveId, live }: { readonly objectiveId: string; readonly live: boolean }) {
   latest = useAgentChatStream(objectiveId, live);
   return null;
+}
+
+function unmount(): void {
+  act(() => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
 }
 
 function mount(objectiveId: string, live: boolean): void {
@@ -73,33 +62,46 @@ function mount(objectiveId: string, live: boolean): void {
 }
 
 let testStorage: BoundTestStorage | null = null;
-let unbindServer: (() => void) | null = null;
+let httpHandler: ((path: string, init?: RequestInit) => Promise<Response> | Response) | null = null;
 
+/** HTTP answers for this test. Sockets and HTTP both go through the one fake connection bound in `beforeEach`. */
 function bindFakeServer(onRequest: (path: string, init?: RequestInit) => Promise<Response> | Response): void {
-  unbindServer?.();
-  const conn = createFakeServerConnection({ id: "srv-chat-test", kind: "home", status: "open", onRequest });
-  const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
-  const unbind = bindTransitionalServer(server);
-  unbindServer = () => {
-    unbind();
-    server.dispose();
-  };
+  httpHandler = onRequest;
 }
 
 beforeEach(() => {
   testStorage = bindTestStorage();
-  FakeWebSocket.instances = [];
-  ticketFetches.length = 0;
+  httpFetches.length = 0;
+  httpHandler = null;
+  monitoringNotices = [];
+  nextSocketHandler = null;
   latest = null;
-  vi.stubGlobal("WebSocket", FakeWebSocket);
+  fakeConnection = createFakeServerConnection({
+    id: "srv-chat-test",
+    kind: "home",
+    status: "open",
+    onRequest: async (path, init) => {
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+      httpFetches.push({ url: path, body });
+      if (httpHandler) return await httpHandler(path, init);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
+    onSocket: (kind, fields) => {
+      if (nextSocketHandler) return nextSocketHandler(kind, fields);
+      return { socket: createFakeSocket(), grant: { role: "control" } };
+    },
+  });
+  fakeServer = createServerStore({
+    connection: fakeConnection,
+    screenStorage: testStorage.storage,
+    onMonitoringReadOnly: (info) => { monitoringNotices.push(info); },
+  });
+  unbindServer = bindTransitionalServer(fakeServer);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
-    ticketFetches.push({ url, body });
-    return {
-      ok: true,
-      json: async () => ({ ticket: `ticket-for-${body?.objectiveId ?? "unknown"}`, ttlMs: 10_000, role: "control" }),
-    } as Response;
+    httpFetches.push({ url, body });
+    return { ok: true, json: async () => ({}) } as Response;
   });
 });
 
@@ -111,6 +113,7 @@ afterEach(() => {
   latest = null;
   unbindServer?.();
   unbindServer = null;
+  fakeServer.dispose();
   testStorage?.unbind();
   testStorage = null;
   vi.unstubAllGlobals();
@@ -170,54 +173,147 @@ describe("Objective composer lifetime", () => {
 });
 
 describe("useAgentChatStream", () => {
-  it("requests a chat ticket and opens one WebSocket while the body is live", async () => {
+  it("opens one chat socket through the connection while the body is live without fetching a ticket", async () => {
+    let resolveOpen!: (opened: FakeOpenedSocket) => void;
+    nextSocketHandler = () => new Promise<FakeOpenedSocket>((resolve) => { resolveOpen = resolve; });
     mount("op-live", true);
+    expect(latest?.connection).toBe("connecting");
+    expect(httpFetches).toHaveLength(0);
+
+    const sock = createFakeSocket();
     await act(async () => {
+      resolveOpen({ socket: sock, grant: { role: "control" } });
       await Promise.resolve();
     });
-    expect(ticketFetches).toHaveLength(1);
-    expect(ticketFetches[0]?.url).toBe("/api/v1/agent/ticket");
-    expect(ticketFetches[0]?.body).toEqual({ objectiveId: "op-live", channel: "chat" });
-    expect(FakeWebSocket.instances).toHaveLength(1);
-    expect(FakeWebSocket.instances[0]?.url).toContain("/api/v1/terminal/ws?ticket=ticket-for-op-live");
-    expect(FakeWebSocket.instances[0]?.closed).toBe(false);
-    expect(latest?.connection).toBe("connecting");
+    expect(httpFetches).toHaveLength(0);
+    expect(fakeConnection.sockets).toHaveLength(1);
+    expect(fakeConnection.sockets[0]?.kind).toBe("chat");
+    expect(fakeConnection.sockets[0]?.fields).toEqual({ objectiveId: "op-live" });
+    expect(sock.readyState).toBe(1);
+    expect(latest?.connection).toBe("open");
   });
 
-  it("does not open a WebSocket while the body is parked", () => {
+  it("does not open a chat socket while the body is parked", () => {
     mount("op-parked", false);
-    expect(ticketFetches).toHaveLength(0);
-    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(httpFetches).toHaveLength(0);
+    expect(fakeConnection.sockets).toHaveLength(0);
     expect(latest?.connection).toBe("idle");
   });
 
-  it("closes the WebSocket when the body leaves the live surface", async () => {
+  it("closes the chat socket when the body leaves the live surface", async () => {
     mount("op-toggle", true);
     await act(async () => {
       await Promise.resolve();
     });
-    const source = FakeWebSocket.instances[0];
-    expect(source?.closed).toBe(false);
+    const source = fakeConnection.sockets[0]?.socket;
+    expect(source?.readyState).toBe(1);
     act(() => {
       root!.render(createElement(Probe, { objectiveId: "op-toggle", live: false }));
     });
-    expect(source?.closed).toBe(true);
-    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(source?.readyState).toBe(3);
+    expect(fakeConnection.sockets).toHaveLength(1);
     expect(latest?.connection).toBe("idle");
   });
 
-  it("opens a new WebSocket when a parked body becomes live", async () => {
+  it("opens a new chat socket when a parked body becomes live", async () => {
     mount("op-return", false);
-    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(fakeConnection.sockets).toHaveLength(0);
     act(() => {
       root!.render(createElement(Probe, { objectiveId: "op-return", live: true }));
     });
     await act(async () => {
       await Promise.resolve();
     });
-    expect(FakeWebSocket.instances).toHaveLength(1);
-    expect(FakeWebSocket.instances[0]?.url).toContain("/api/v1/terminal/ws?ticket=ticket-for-op-return");
-    expect(latest?.connection).toBe("connecting");
+    expect(fakeConnection.sockets).toHaveLength(1);
+    expect(fakeConnection.sockets[0]?.kind).toBe("chat");
+    expect(fakeConnection.sockets[0]?.fields).toEqual({ objectiveId: "op-return" });
+    expect(latest?.connection).toBe("open");
+  });
+
+  it("preserves frames buffered before handler attachment across the initial open reset (contract 6.1/7.2)", async () => {
+    nextSocketHandler = () => {
+      const sock = createFakeSocket();
+      sock.receive(JSON.stringify({ seq: 1, event: { kind: "dispatch", text: "buffered prompt" } }));
+      sock.receive(JSON.stringify({ seq: 2, event: { kind: "turn-start" } }));
+      sock.receive(JSON.stringify({ seq: 3, event: { kind: "turn-end", ok: true, answer: "buffered reply" } }));
+      return { socket: sock, grant: { role: "control" } };
+    };
+    mount("op-buffered", true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(latest?.connection).toBe("open");
+    expect(latest?.turns).toHaveLength(1);
+    expect(latest?.turns[0]?.dispatch?.text).toBe("buffered prompt");
+    expect(splitAgentChatTurn(latest!.turns[0]!).answer).toBe("buffered reply");
+  });
+
+  it("maps SocketOpenError refusal codes (terminal conflict and monitoring_read_only) and retries unreachable", async () => {
+    let attempts = 0;
+    nextSocketHandler = () => {
+      attempts += 1;
+      if (attempts === 1) throw createSocketOpenError("unreachable", null);
+      return { socket: createFakeSocket(), grant: { role: "control" } };
+    };
+    mount("op-retry", true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(latest?.connection).toBe("lost");
+    expect(attempts).toBe(1);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(attempts).toBe(2);
+    expect(latest?.connection).toBe("open");
+    unmount();
+
+    // monitoring_read_only refusal triggers ServerStore notice once and stops reconnecting.
+    let monitoringAttempts = 0;
+    nextSocketHandler = () => {
+      monitoringAttempts += 1;
+      throw createSocketOpenError("refused", "monitoring_read_only");
+    };
+    mount("op-monitoring", true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(monitoringAttempts).toBe(1);
+    expect(monitoringNotices).toEqual([{ connectionId: "srv-chat-test", path: "/api/v1/agent/ticket" }]);
+    expect(latest?.connection).toBe("lost");
+    unmount();
+
+    // session_id_conflict refusal surfaces errorCode and stops reconnecting.
+    let conflictAttempts = 0;
+    nextSocketHandler = () => {
+      conflictAttempts += 1;
+      throw createSocketOpenError("refused", "session_id_conflict");
+    };
+    mount("op-refused-conflict", true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(conflictAttempts).toBe(1);
+    expect(latest?.connection).toBe("lost");
+    expect(latest?.errorCode).toBe("session_id_conflict");
+  });
+
+  it("waits without polling when the connection is closed and reconnects once reopened", async () => {
+    fakeConnection.status.set("closed");
+    mount("op-closed", true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(latest?.connection).toBe("lost");
+    expect(fakeConnection.sockets).toHaveLength(0);
+
+    await act(async () => {
+      fakeConnection.status.set("open");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fakeConnection.sockets).toHaveLength(1);
+    expect(latest?.connection).toBe("open");
   });
 
   it("resets the journal when a socket reconnects so replay does not duplicate turns", async () => {
@@ -225,7 +321,7 @@ describe("useAgentChatStream", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const first = FakeWebSocket.instances[0];
+    const first = fakeConnection.sockets[0]?.socket;
     expect(first).toBeTruthy();
     // 다른 세션의 수신은 도구 사이·최종 답변 직후·정비 명령 도중에 독립적으로 끼어든다.
     // 재접속도 같은 저널을 읽으므로 턴 경계와 답변·명령의 순서를 바꾸면 안 된다.
@@ -249,8 +345,7 @@ describe("useAgentChatStream", () => {
     ];
     const journal = events.map((event, index) => ({ seq: index + 1, event }));
     act(() => {
-      first!.open();
-      for (const frame of journal) first!.onmessage?.({ data: JSON.stringify(frame) });
+      for (const frame of journal) first!.receive(JSON.stringify(frame));
     });
     expect(latest?.turns).toHaveLength(6);
     expect(latest?.turns[0]?.items).toHaveLength(0);
@@ -266,25 +361,24 @@ describe("useAgentChatStream", () => {
     expect(latest?.turns[5]?.items[0]?.id).toBe("command");
     const end = { seq: journal.length + 1, event: { kind: "command-end" as const, ok: true, summary: "compacted" } };
     journal.push(end);
-    act(() => first!.onmessage?.({ data: JSON.stringify(end) }));
+    act(() => first!.receive(JSON.stringify(end)));
     expect(latest?.turns[4]).toMatchObject({ state: "done", command: { summary: "compacted" } });
     const liveTurns = latest!.turns;
 
     act(() => {
-      first!.close();
+      first!.triggerClose(1006, "drop");
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
     });
-    const second = FakeWebSocket.instances[1];
+    const second = fakeConnection.sockets[1]?.socket;
     expect(second).toBeTruthy();
     act(() => {
-      second!.open();
-      second!.onmessage?.({ data: JSON.stringify({ seq: 0, event: { kind: "replay-start" } }) });
+      second!.receive(JSON.stringify({ seq: 0, event: { kind: "replay-start" } }));
       for (const frame of journal) {
-        if (frame.event.kind !== "replay-start" && frame.event.kind !== "replay-end") second!.onmessage?.({ data: JSON.stringify(frame) });
+        if (frame.event.kind !== "replay-start" && frame.event.kind !== "replay-end") second!.receive(JSON.stringify(frame));
       }
-      second!.onmessage?.({ data: JSON.stringify({ seq: journal.length + 1, event: { kind: "replay-end", turns: 1 } }) });
+      second!.receive(JSON.stringify({ seq: journal.length + 1, event: { kind: "replay-end", turns: 1 } }));
     });
     // settledAt은 라이브 애니메이션 전용 시각이므로 재생 계약에 포함되지 않는다.
     const durableTurns = (turns: readonly AgentChatTurn[] | undefined) => turns?.map((turn) => ({
@@ -311,14 +405,13 @@ describe("AgentChatView history auto-fold", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const socket = FakeWebSocket.instances[0]!;
+    const socket = fakeConnection.sockets[0]!.socket;
     let seq = 0;
     const emit = (...events: AgentChatStreamEvent[]) => act(() => {
-      for (const event of events) socket.onmessage?.({ data: JSON.stringify({ seq: ++seq, event }) });
+      for (const event of events) socket.receive(JSON.stringify({ seq: ++seq, event }));
     });
     const newTurn = (text: string) => emit({ kind: "dispatch", text }, { kind: "turn-start" });
     const history = () => container!.querySelector<HTMLElement>(".agent-chat-history")!;
-    act(() => socket.open());
     emit(
       { kind: "replay-start" },
       { kind: "dispatch", text: "first" },
@@ -397,12 +490,11 @@ it("keeps independent group journals alive across view closure, merges only conf
   try {
     render();
     await act(async () => { await Promise.resolve(); });
-    expect(FakeWebSocket.instances).toHaveLength(2);
-    const source = FakeWebSocket.instances.find((socket) => socket.url.includes("ticket-for-root"))!;
-    const target = FakeWebSocket.instances.find((socket) => socket.url.includes("ticket-for-member"))!;
-    const emit = (socket: FakeWebSocket, seq: number, event: AgentChatStreamEvent) => socket.onmessage?.({ data: JSON.stringify({ seq, at: seq * 100, event }) });
+    expect(fakeConnection.sockets).toHaveLength(2);
+    const source = fakeConnection.sockets.find((entry) => entry.fields.objectiveId === "root")!.socket;
+    const target = fakeConnection.sockets.find((entry) => entry.fields.objectiveId === "member")!.socket;
+    const emit = (socket: FakeSocketLike, seq: number, event: AgentChatStreamEvent) => socket.receive(JSON.stringify({ seq, at: seq * 100, event }));
     act(() => {
-      source.open(); target.open();
       emit(source, 1, { kind: "dispatch", text: "Start the review" });
       emit(source, 2, { kind: "text", text: "I will delegate." });
       emit(source, 3, { kind: "tool", id: "send-1", name: "mcp__fleet-objectives__message", detail: "→ Verifier", toolDetail: { sections: [{ kind: "message", text: "→ Verifier\nReview this" }] } });
@@ -430,8 +522,8 @@ it("keeps independent group journals alive across view closure, merges only conf
     expect(group!.entries.find((entry) => entry.id === "delegation:member:reply")).toMatchObject({ received: false, recipients: [{ objectiveId: "root", kind: "commander" }] });
     expect(group!.entries.find((entry) => entry.id === "delegation:root:sess")).toMatchObject({ recipients: [] });
     expect(group!.entries.find((entry) => entry.kind === "message" && entry.text === "Report")).toBeUndefined();
-    // 휴면 참여자: ticket·소켓 없이 지난 대화가 읽기 전용으로 선다.
-    expect(ticketFetches.some(({ body }) => ["archived", "waking"].includes((body as { objectiveId?: string } | null)?.objectiveId ?? ""))).toBe(false);
+    // 휴면 참여자: 소켓 없이 지난 대화가 읽기 전용으로 선다.
+    expect(fakeConnection.sockets.some((entry) => ["archived", "waking"].includes(entry.fields.objectiveId ?? ""))).toBe(false);
     expect([...histories.keys()].sort()).toEqual(["archived", "waking"]);
     await act(async () => { histories.get("archived")!("Earlier verdict"); await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(group!.entries.find((entry) => entry.kind === "message" && entry.objectiveId === "archived")).toMatchObject({ text: "Earlier verdict", at: 50 });
@@ -442,12 +534,12 @@ it("keeps independent group journals alive across view closure, merges only conf
       setAgentState({ sessions: { ...getAgentState().sessions, waking: session("waking") } });
     });
     await act(async () => { await Promise.resolve(); });
-    const waking = FakeWebSocket.instances.find((socket) => socket.url.includes("ticket-for-waking"))!;
-    act(() => { waking.open(); emit(waking, 1, { kind: "text", text: "Live answer" }); emit(waking, 2, { kind: "snapshot-end", turns: 1 }); });
+    const waking = fakeConnection.sockets.find((entry) => entry.fields.objectiveId === "waking")!.socket;
+    act(() => { emit(waking, 1, { kind: "text", text: "Live answer" }); emit(waking, 2, { kind: "snapshot-end", turns: 1 }); });
     await act(async () => { histories.get("waking")!("Stale history"); await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(group!.entries.filter((entry) => entry.kind === "message" && entry.objectiveId === "waking").map((entry) => entry.kind === "message" ? entry.text : "")).toEqual(["Live answer"]);
     act(() => { root!.render(null); });
-    expect(source.closed || target.closed).toBe(false);
+    expect(source.readyState === 3 || target.readyState === 3).toBe(false);
     act(() => { emit(target, 11, { kind: "received", id: "root:different-call", from: "Commander", text: "Review this", inTurn: false }); });
     render();
     expect(group!.entries.filter((entry) => entry.kind === "delegation")).toHaveLength(3);
@@ -467,7 +559,7 @@ it("keeps independent group journals alive across view closure, merges only conf
     clearObjectiveRuntime("root"); clearObjectiveRuntime("member"); clearObjectiveRuntime("archived"); clearObjectiveRuntime("waking");
     setState(previous); setAgentState(previousAgent);
   }
-  expect(FakeWebSocket.instances.every((socket) => socket.closed)).toBe(true);
+  expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
 });
 
 it("keeps group timeline sockets and dormant history closed until the conversation layout is active and a view demands the root, or a live mobile group is open", async () => {
@@ -502,32 +594,32 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     act(() => { root!.render(createElement(GroupProbe)); });
     await act(async () => { await Promise.resolve(); });
     // 대화 중심 화면이 아니면 채팅이 살아 있어도 그룹 소켓과 휴면 이력을 열지 않는다.
-    expect(FakeWebSocket.instances).toHaveLength(0);
-    expect(historyRequests.some((path) => path.includes("chat-history"))).toBe(false);
+    expect(fakeConnection.sockets).toHaveLength(0);
+    expect(httpFetches.some((entry) => entry.url.includes("chat-history"))).toBe(false);
     active = true;
     act(() => { for (const listener of listeners) listener(); });
     await act(async () => { await Promise.resolve(); });
-    // 화면이 본 루트의 몫만 연다 — 채팅이 살아 있어도 아무 화면도 보지 않은 루트는 티켓·소켓을 열지 않는다.
-    expect(FakeWebSocket.instances.filter((socket) => !socket.closed)).toHaveLength(1);
-    expect(FakeWebSocket.instances.some((socket) => socket.url.includes("ticket-for-root"))).toBe(true);
-    expect(FakeWebSocket.instances.some((socket) => socket.url.includes("ticket-for-unviewed"))).toBe(false);
-    expect(historyRequests.some((path) => path.includes("/sessions/archived/chat-history"))).toBe(true);
+    // 화면이 본 루트의 몫만 연다 — 채팅이 살아 있어도 아무 화면도 보지 않은 루트는 소켓을 열지 않는다.
+    expect(fakeConnection.sockets.filter((entry) => entry.socket.readyState !== 3)).toHaveLength(1);
+    expect(fakeConnection.sockets.some((entry) => entry.fields.objectiveId === "root")).toBe(true);
+    expect(fakeConnection.sockets.some((entry) => entry.fields.objectiveId === "unviewed")).toBe(false);
+    expect(httpFetches.some((entry) => entry.url.includes("/sessions/archived/chat-history"))).toBe(true);
     active = false;
     act(() => { for (const listener of listeners) listener(); });
-    expect(FakeWebSocket.instances.every((socket) => socket.closed)).toBe(true);
+    expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
     // 모바일: 채팅 어댑터가 살아 있지 않으면 열린 그룹 루트여도 소켓을 열지 않는다.
     act(() => { setAgentState({ sessions: { ...getAgentState().sessions, root: { ...session, chatActive: false } } }); });
     subject = "root";
     act(() => { for (const listener of listeners) listener(); });
     await act(async () => { await Promise.resolve(); });
-    expect(FakeWebSocket.instances.every((socket) => socket.closed)).toBe(true);
+    expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
     // 살아 있는 그룹 채팅은 설정 없이 그 루트의 몫만 열고, 대화 목록(주인 없음)으로 돌아가면 닫는다.
     act(() => { setAgentState({ sessions: { ...getAgentState().sessions, root: session } }); });
     await act(async () => { await Promise.resolve(); });
-    expect(FakeWebSocket.instances.filter((socket) => !socket.closed).map((socket) => socket.url.includes("ticket-for-root"))).toEqual([true]);
+    expect(fakeConnection.sockets.filter((entry) => entry.socket.readyState !== 3).map((entry) => entry.fields.objectiveId === "root")).toEqual([true]);
     subject = null;
     act(() => { for (const listener of listeners) listener(); });
-    expect(FakeWebSocket.instances.every((socket) => socket.closed)).toBe(true);
+    expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
   } finally {
     act(() => { dispose(); root?.unmount(); root = null; });
     clearObjectiveRuntime("root"); clearObjectiveRuntime("archived");
@@ -547,17 +639,16 @@ describe("AgentChatView session_id_conflict state", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const first = FakeWebSocket.instances[0]!;
+    const first = fakeConnection.sockets[0]!.socket;
     expect(first).toBeTruthy();
     act(() => {
-      first.open();
-      first.onmessage?.({ data: JSON.stringify({ seq: 0, event: { kind: "error", code: "session_id_conflict" } }) });
-      first.close();
+      first.receive(JSON.stringify({ seq: 0, event: { kind: "error", code: "session_id_conflict" } }));
+      first.triggerClose(1000, "conflict");
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
     });
-    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(fakeConnection.sockets).toHaveLength(1);
     expect(container.querySelector(".agent-chat-hero")).toBeNull();
     const alert = container.querySelector('.agent-chat-sys--error[role="alert"]');
     expect(alert?.textContent).toContain("새 목표");
@@ -579,12 +670,11 @@ describe("AgentChatView session_id_conflict state", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const socket = FakeWebSocket.instances[0]!;
+    const socket = fakeConnection.sockets[0]!.socket;
     act(() => {
-      socket.open();
-      socket.onmessage?.({ data: JSON.stringify({ seq: 1, event: { kind: "dispatch", text: "hello" } }) });
-      socket.onmessage?.({ data: JSON.stringify({ seq: 2, event: { kind: "turn-start" } }) });
-      socket.onmessage?.({ data: JSON.stringify({ seq: 3, event: { kind: "error", code: "session_id_conflict" } }) });
+      socket.receive(JSON.stringify({ seq: 1, event: { kind: "dispatch", text: "hello" } }));
+      socket.receive(JSON.stringify({ seq: 2, event: { kind: "turn-start" } }));
+      socket.receive(JSON.stringify({ seq: 3, event: { kind: "error", code: "session_id_conflict" } }));
     });
     const alert = container.querySelector('.agent-chat-sys--error[role="alert"]');
     expect(alert?.textContent).toContain("Start a new objective to continue.");

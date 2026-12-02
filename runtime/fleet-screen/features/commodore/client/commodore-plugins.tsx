@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
-import { getConsoleAreaElement, getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
@@ -340,15 +340,13 @@ function ReplacementHint({ t, replacement, id }: { readonly t: T; readonly repla
   }, [replacement]);
   if (!replacement) return null;
   const area = getConsoleAreaRect(getOwnerWindow(anchor.current));
-  const areaEl = getConsoleAreaElement();
-  const originX = areaEl ? area.left : 0;
-  const originY = areaEl ? area.top : 0;
+  const origin = getFixedOrigin(anchor.current);
   return (
     <>
       <span ref={anchor} hidden />
       <PopupPortal open={rect !== null} mode="passive">
         {rect ? (
-          <span id={id} role="tooltip" className="commodore-plugins-replacement-tip" style={{ left: Math.max(12, Math.min(rect.left - originX, area.width - 272)), top: rect.top - originY - 8 }}>
+          <span id={id} role="tooltip" className="commodore-plugins-replacement-tip" style={{ left: Math.max(12, Math.min(rect.left - origin.x, area.width - 272)), top: rect.top - origin.y - 8 }}>
             {t(replacement.reason === "same-id" ? "commodore.plugins.global.sameId" : "commodore.plugins.global.sameName", { marketplace: splitPluginId(replacement.by).marketplace })}
           </span>
         ) : null}
