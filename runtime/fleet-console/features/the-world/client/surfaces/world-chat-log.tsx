@@ -512,7 +512,6 @@ const ChatLogLine = memo(function ChatLogLine({
                 size={avatarSize}
                 label={entry.actorName}
                 decorative
-                placement="transcript"
               />
             ) : (
               <span className="the-world-chat-avatar-fallback">{avatarInitial}</span>
@@ -1223,7 +1222,6 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                     size={18}
                     label={actor.name}
                     decorative
-                    placement="transcript"
                   />
                   <span className="the-world-chat-mention-name">{actor.name}</span>
                   <span className="the-world-chat-mention-role">{t(ROLE_LABEL_KEY[actor.role])}</span>
