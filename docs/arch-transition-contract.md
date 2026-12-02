@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.32, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.33, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -78,6 +78,8 @@ Six rules. A check script (`scripts/check-package-boundary.mjs`, integration-own
 | R4 | An entry point (all of `fleet-web`; the renderer side of `fleet-desktop`; the web side of `fleet-mobile`) imports workspace code only from `fleet-screen`, `fleet-protocol` and its own package. |
 | R5 | The Desktop main process imports workspace code only from `fleet-protocol` and its own package. |
 | R6 | `fleet-openui` imports npm packages only, never another workspace package. `fleet-core` and `fleet-screen` may import it; `fleet-protocol` and the Desktop main process may not. |
+
+The check tells the sides of `fleet-desktop` apart by folder: `screen/**` is the renderer (R4), as are the chrome documents under `src/chrome/doc/**` until they are deleted; `bridge/**` holds the Node-free types both sides load and imports only `fleet-protocol` (never a Node-only part) and its own package; everything else (`src/**`, `preload/**`) is the main process (R5). In `fleet-mobile`, `web/**` and `src/web/**` are the web side (R4).
 
 Third-party npm packages are not restricted by R2–R5. `fleet-openui` is the only package both sides share outside the protocol; another shared leaf needs a contract revision, and a directory that collects unrelated shared code is not allowed. Packages are consumed through declared `exports` only; no source deep imports.
 
@@ -816,3 +818,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.30 | 2026-12-02 | Section 7 relay rule 2 gains the named exception for public read addresses (desktop measurement, Commodore decision): fixed list `PUBLIC_READ_ADDRESSES` in `runtime/fleet-protocol/api/public-addresses.ts`, exact-match `GET` without credentials, one entry. Section 8 states the server's ordering guarantee: frames of one socket are handled in arrival order, so input right after `take_input` reaches the PTY and the screen does not wait for `held: true`. Section 3 names the allow-list file of record (`scripts/package-boundary-allowlist.json`, 50 entries by lane) and the CI job that runs the check. |
 | v0.31 | 2026-12-02 | Section 6.2 gains the required `ShellSlot.routeBase` (screen-web proposal, from a desktop question): the path prefix the runtime serves the document under, `"/console"` on the web and `""` on Desktop and Mobile, the screen's only source for its router base and history writes. Section 6 conventions: screen routes below `routeBase` never start with `/s/`, `/api/` or `/assets/`. The slot file follows in the screen-web lane's next hand-over. |
 | v0.32 | 2026-12-03 | `ShellSlot.routeBase` values corrected by the mobile lane's measurement: `"/console"` on the web and on Mobile (its gateway keeps app control paths under `/app/` at the app origin), `""` on Desktop. Section 7 relay rule 2: a runtime may open fewer public read addresses than the list, never more. |
+| v0.33 | 2026-12-03 | Section 3 states the folder split the check uses inside `fleet-desktop` (desktop lane): `screen/**` renderer, `bridge/**` shared Node-free types, the rest main process. The check script follows. |
