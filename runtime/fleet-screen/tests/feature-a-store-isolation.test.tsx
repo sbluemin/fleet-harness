@@ -153,7 +153,6 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "workspace:sidebar-activity",
   "workspace:theater-inbox",
   "workspace:unified-sidebar",
-  "workspace:workbench",
 ] as const;
 
 const PROMOTED_RETAINED_KEYS = [
@@ -163,6 +162,7 @@ const PROMOTED_RETAINED_KEYS = [
   "execution:view-state",
   "workspace:context-rail",
   "workspace:conversation-surface",
+  "workspace:workbench",
 ] as const;
 
 let testStorage: BoundTestStorage | null = null;

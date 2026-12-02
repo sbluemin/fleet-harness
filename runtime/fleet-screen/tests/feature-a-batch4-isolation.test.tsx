@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONVERSATION_WORKBENCH_API_PATH, workbenchTiles } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
 import {
   dismissRailPanel,
@@ -30,6 +31,16 @@ import {
   useConversationRailMemory,
 } from "../features/workspace/client/conversation/conversation-rail-memory.js";
 import { ConversationShellHost } from "../features/workspace/client/conversation/conversation-shell.js";
+import {
+  getWorkbenchKey,
+  getWorkbenchLayout,
+  loadWorkbenchLayouts,
+  openWorkbenchEntry,
+  ownsWorkbenchEntry,
+  setWorkbenchConversation,
+  setWorkbenchToolEntries,
+  useWorkbenchLayout,
+} from "../features/workspace/client/conversation/workbench/workbench-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,6 +60,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       bindTransitionalServer(null)();
       resetUnmigratedStoresForConnectionSwitch();
     });
+    vi.useRealTimers();
     testStorage?.unbind();
     testStorage = null;
     document.body.replaceChildren();
@@ -237,5 +249,95 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(mayAutoOpenConversationRail("commodore")).toBe(false);
     expect(conversationRailTab("commodore", ["tab-log", "tab-goals", "tab-info"], "tab-log")).toBe("tab-goals");
     expect(storeA.storage.get("fleet-console.conversation.lastPanel")).toBe("panel-alpha");
+  });
+
+  it("retains workspace:workbench per server, flushes debounced saves to the originating server only, preserves host ports, and clears saveTimer on dispose", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const alphaPuts: unknown[] = [];
+    const betaPuts: unknown[] = [];
+
+    const storeA = makeServer("srv-a", (path, init) => {
+      if (path === CONVERSATION_WORKBENCH_API_PATH && init?.method === "PUT") {
+        alphaPuts.push(JSON.parse(String(init.body ?? "{}")));
+        return Response.json({});
+      }
+      if (path === CONVERSATION_WORKBENCH_API_PATH) {
+        return Response.json({ layouts: {} });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const storeB = makeServer("srv-b", (path, init) => {
+      if (path === CONVERSATION_WORKBENCH_API_PATH && init?.method === "PUT") {
+        betaPuts.push(JSON.parse(String(init.body ?? "{}")));
+        return Response.json({});
+      }
+      if (path === CONVERSATION_WORKBENCH_API_PATH) {
+        return Response.json({ layouts: {} });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    setWorkbenchToolEntries(["wiki", "browser"]);
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+    const probe = mountProbe(() => useWorkbenchLayout());
+
+    act(() => {
+      setWorkbenchConversation("conv-shared");
+      loadWorkbenchLayouts();
+    });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    // Open a tile on Server A -> schedules 400ms debounced PUT to storeA
+    act(() => {
+      openWorkbenchEntry("wiki");
+    });
+    expect(workbenchTiles(probe.current()).map((t) => t.kind === "entry" ? t.entryId : "")).toEqual(["wiki"]);
+    expect(alphaPuts).toHaveLength(0);
+
+    // Switch A -> B BEFORE the 400ms save timer fires
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(ownsWorkbenchEntry("wiki")).toBe(true);
+    expect(getWorkbenchKey()).toBe("console");
+    expect(workbenchTiles(probe.current())).toEqual([]);
+
+    // 400ms timer fires while B is active -> flushes ONLY to storeA (never storeB!)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(alphaPuts).toHaveLength(1);
+    expect(betaPuts).toHaveLength(0);
+
+    // Load & mutate distinct tile on Server B
+    act(() => {
+      setWorkbenchConversation("conv-shared");
+      loadWorkbenchLayouts();
+    });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    act(() => {
+      openWorkbenchEntry("browser");
+    });
+    expect(workbenchTiles(probe.current()).map((t) => t.kind === "entry" ? t.entryId : "")).toEqual(["browser"]);
+
+    // Switch B -> A: A's retained "conv-shared" key and "wiki" tile return immediately
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(getWorkbenchKey()).toBe("conv-shared");
+    expect(workbenchTiles(probe.current()).map((t) => t.kind === "entry" ? t.entryId : "")).toEqual(["wiki"]);
+
+    // Schedule another dirty edit on A then dispose A before 400ms -> saveTimer is cancelled (0 extra PUTs)
+    act(() => {
+      openWorkbenchEntry("browser");
+    });
+    expect(workbenchTiles(getWorkbenchLayout(storeA))).toHaveLength(2);
+    storeA.dispose();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(alphaPuts).toHaveLength(1);
   });
 });
