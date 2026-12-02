@@ -1,4 +1,4 @@
-import type { PaneDescriptor, PaneWidthClass } from "@fleet-console/protocol/features/workspace/shared/pane";
+import type { PaneDescriptor, PaneWidthClass } from "../../../../../features/workspace/shared/pane.js";
 import { getTransitionalStorage } from "../../runtime/transitional/index.js";
 
 /**

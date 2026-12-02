@@ -1,7 +1,7 @@
 import { openObjectivePopup } from "./objectives-panel.js";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import type { GroupBoardAction, GroupBoardActions, GroupBoardPanelContext, GroupBoardRunResult } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { GroupBoardAction, GroupBoardActions, GroupBoardPanelContext, GroupBoardRunResult } from "../../execution/shared/conversation/types.js";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
 
 import { MAX_CONTEXT, type Objective, type ObjectiveEditKind } from "@fleet-console/protocol/features/objectives/shared/types";

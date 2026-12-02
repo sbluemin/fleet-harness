@@ -1,8 +1,8 @@
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 export { sessionRuntime, sessionActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
-import type { ClientNotificationsCapability } from "@fleet-console/protocol/features/execution/shared/notification-ports";
-import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability, ObjectiveActivity, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientNotificationsCapability } from "../../shared/notification-ports.js";
+import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability, ObjectiveActivity, ObjectiveRuntimeState } from "../../shared/client-contract.js";
 
 import { isConnectionStoppedError, isConnectionSwitchedError } from "../../../../core/client/src/runtime/server-store.js";
 import { getTransitionalServer, isNoActiveConnectionError, serverEvents } from "../../../../core/client/src/runtime/transitional/index.js";

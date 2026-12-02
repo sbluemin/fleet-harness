@@ -1,4 +1,4 @@
-import type { ObjectiveKindDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveKindDescriptor } from "./client-contract.js";
 
 /** Agent bodies belong to Console execution, not the former terminal plugin. */
 export const AGENT_OBJECTIVE_KIND = { pluginId: null, type: "agent" } as const;

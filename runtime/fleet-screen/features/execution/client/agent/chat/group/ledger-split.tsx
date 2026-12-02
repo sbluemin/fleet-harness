@@ -1,4 +1,4 @@
-import type { ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationSpeaker } from "../../../../shared/conversation/types.js";
 import type { ObjectiveRecord } from "../../../../../../core/client/src/integration/types.js";
 import * as React from "react";
 

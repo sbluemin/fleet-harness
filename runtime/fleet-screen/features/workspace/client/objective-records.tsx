@@ -1,4 +1,4 @@
-import type { CommodoreAliasEditor } from "@fleet-console/protocol/features/workspace/shared/console-state";
+import type { CommodoreAliasEditor } from "../shared/console-state.js";
 import { getViewedTheaterId, useViewedTheaterId } from "../../../core/client/src/integration/viewed-theater.js";
 import { useHostCapabilities } from "../../../core/client/src/integration/use-host-capabilities.js";
 import { useDesktopConversationAddress } from "../../../core/client/src/integration/conversation-address.js";

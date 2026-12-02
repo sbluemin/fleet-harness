@@ -6,7 +6,7 @@ import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objecti
 import { accessObjective, describeObjective } from "../../execution/client/objective-records.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ConsoleObjectiveSummary, ObjectiveRuntimeHydration } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ConsoleObjectiveSummary, ObjectiveRuntimeHydration } from "../../execution/shared/client-contract.js";
 
 import type { Objective, ObjectiveEvent, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 

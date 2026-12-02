@@ -10,7 +10,7 @@ import { useFeatureRegistry } from "../../../../core/client/src/integration/feat
 import { objectiveRecordMarkLabel, resolveObjectiveActivity, resolveObjectiveMarkVisual, type ObjectiveActivityVisual, type ObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
 import { getIdleArrivalIds } from "../../../execution/client/objective-marks.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../execution/client/avatar-activity.js";
-import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 import type { ObjectiveNotification, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { sortObjectiveRecordsByOrder } from "../../../../core/client/src/integration/store.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";

@@ -19,7 +19,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Keyboa
 import { useLocation, useNavigate } from "react-router-dom";
 
 import type { ClientFeatureDescriptor } from "../../../../../features/workspace/shared/feature-surfaces.js";
-import type { PaneSearchResult, PaneTarget } from "@fleet-console/protocol/features/workspace/shared/pane";
+import type { PaneSearchResult, PaneTarget } from "../../../../../features/workspace/shared/pane.js";
 import { openExpandedSurface } from "../expanded-surface/store.js";
 import { useDesktopRailEntries } from "../pane/pane-registry.js";
 import type { RailPanelDescriptor, RailSearchResult } from "../../../../../features/workspace/shared/rail.js";

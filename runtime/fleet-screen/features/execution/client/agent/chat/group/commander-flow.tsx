@@ -11,7 +11,7 @@ import { getT } from "../../i18n/index.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
-import type { ConversationParticipant, ConversationSpeaker, GroupTimelineSnapshot } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationParticipant, ConversationSpeaker, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import {
   buildCommanderFlow,
   type FlowEdge,
