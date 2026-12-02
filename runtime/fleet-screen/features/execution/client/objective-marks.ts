@@ -1,49 +1,95 @@
 // Per-Objective transient marks. Each is state the server never stores: a card is
 // leaving, a card went idle while unwatched, or a status line needs a detail suffix.
 // All three are read by chrome that must repaint on change, so each keeps its own
-// subscribe seam rather than sharing one store.
+// subscribe seam rather than sharing one store. Isolated per server via ServerStore.retain.
 
 import { useSyncExternalStore } from "react";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer, subscribeTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import type { ObjectiveActivityVisual } from "./objective-activity.js";
 
-// ─── departure ─────────────────────────────────────────────────────────────────
+export const OBJECTIVE_MARKS_RETAIN_KEY = "execution:marks";
 
 const DEPARTURE_COOLDOWN_MS = 60_000;
 const DEPARTURE_EXPIRY_MS = 30_000;
 
+interface ObjectiveMarksBucket {
+  departureMarkedAt: Map<string, number>;
+  lastDepartureAt: Map<string, number>;
+  expiryTimer: ReturnType<typeof setTimeout> | null;
+  idleArrivalIds: Set<string>;
+  acknowledgementSuspended: boolean;
+  readonly details: Map<string, string>;
+  readonly activities: Map<string, ObjectiveActivityVisual>;
+  readonly activityChangedAt: Map<string, number>;
+}
+
+function createBucket(): ObjectiveMarksBucket {
+  return {
+    departureMarkedAt: new Map(),
+    lastDepartureAt: new Map(),
+    expiryTimer: null,
+    idleArrivalIds: new Set(),
+    acknowledgementSuspended: false,
+    details: new Map(),
+    activities: new Map(),
+    activityChangedAt: new Map(),
+  };
+}
+
+function disposeBucket(bucket: ObjectiveMarksBucket): void {
+  if (bucket.expiryTimer !== null) clearTimeout(bucket.expiryTimer);
+  bucket.expiryTimer = null;
+  bucket.departureMarkedAt.clear();
+  bucket.lastDepartureAt.clear();
+  bucket.idleArrivalIds.clear();
+  bucket.acknowledgementSuspended = false;
+  bucket.details.clear();
+  bucket.activities.clear();
+  bucket.activityChangedAt.clear();
+}
+
+const unboundBucket: ObjectiveMarksBucket = createBucket();
+
+function getBucket(targetStore?: ServerStore | null): ObjectiveMarksBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundBucket;
+  return store.retain<ObjectiveMarksBucket>(OBJECTIVE_MARKS_RETAIN_KEY, createBucket, disposeBucket);
+}
+
+// ─── departure ─────────────────────────────────────────────────────────────────
+
 const departureListeners = new Set<() => void>();
 
-let departureMarkedAt = new Map<string, number>();
-let lastDepartureAt = new Map<string, number>();
-let expiryTimer: ReturnType<typeof setTimeout> | null = null;
-
-export function markDeparture(id: string): void {
+export function markDeparture(id: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
   const now = Date.now();
-  pruneCooldowns(now);
-  const lastMarkedAt = lastDepartureAt.get(id);
+  pruneCooldowns(bucket, now);
+  const lastMarkedAt = bucket.lastDepartureAt.get(id);
   if (lastMarkedAt !== undefined && now - lastMarkedAt < DEPARTURE_COOLDOWN_MS) return;
-  departureMarkedAt = new Map(departureMarkedAt).set(id, now);
-  lastDepartureAt = new Map(lastDepartureAt).set(id, now);
-  scheduleExpirySweep(now);
+  bucket.departureMarkedAt = new Map(bucket.departureMarkedAt).set(id, now);
+  bucket.lastDepartureAt = new Map(bucket.lastDepartureAt).set(id, now);
+  scheduleExpirySweep(bucket, now);
   emitDeparture();
 }
 
-export function clearDeparture(id: string): void {
-  if (!departureMarkedAt.has(id)) return;
-  departureMarkedAt = new Map(departureMarkedAt);
-  departureMarkedAt.delete(id);
-  scheduleExpirySweep(Date.now());
+export function clearDeparture(id: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (!bucket.departureMarkedAt.has(id)) return;
+  bucket.departureMarkedAt = new Map(bucket.departureMarkedAt);
+  bucket.departureMarkedAt.delete(id);
+  scheduleExpirySweep(bucket, Date.now());
   emitDeparture();
 }
 
-export function getDepartureIds(): ReadonlySet<string> {
+export function getDepartureIds(targetStore?: ServerStore | null): ReadonlySet<string> {
+  const bucket = getBucket(targetStore);
   const now = Date.now();
-  if (sweepExpired(now)) {
-    scheduleExpirySweep(now);
+  if (sweepExpired(bucket, now)) {
+    scheduleExpirySweep(bucket, now);
     emitDeparture();
   }
-  return new Set(departureMarkedAt.keys());
+  return new Set(bucket.departureMarkedAt.keys());
 }
 
 export function subscribeDeparture(listener: () => void): () => void {
@@ -53,94 +99,99 @@ export function subscribeDeparture(listener: () => void): () => void {
   };
 }
 
-export function resetDepartureForTests(): void {
-  if (expiryTimer !== null) clearTimeout(expiryTimer);
-  expiryTimer = null;
-  departureMarkedAt = new Map();
-  lastDepartureAt = new Map();
+export function resetDepartureForTests(targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (bucket.expiryTimer !== null) clearTimeout(bucket.expiryTimer);
+  bucket.expiryTimer = null;
+  bucket.departureMarkedAt = new Map();
+  bucket.lastDepartureAt = new Map();
 }
 
-function scheduleExpirySweep(now: number): void {
-  if (expiryTimer !== null) clearTimeout(expiryTimer);
-  expiryTimer = null;
+function scheduleExpirySweep(bucket: ObjectiveMarksBucket, now: number): void {
+  if (bucket.expiryTimer !== null) clearTimeout(bucket.expiryTimer);
+  bucket.expiryTimer = null;
   let expiresAt: number | null = null;
-  for (const markedAt of departureMarkedAt.values()) {
+  for (const markedAt of bucket.departureMarkedAt.values()) {
     const candidate = markedAt + DEPARTURE_EXPIRY_MS;
     if (expiresAt === null || candidate < expiresAt) expiresAt = candidate;
   }
   if (expiresAt === null) return;
-  expiryTimer = setTimeout(() => {
-    expiryTimer = null;
+  bucket.expiryTimer = setTimeout(() => {
+    bucket.expiryTimer = null;
     const sweepNow = Date.now();
-    const changed = sweepExpired(sweepNow);
-    scheduleExpirySweep(sweepNow);
+    const changed = sweepExpired(bucket, sweepNow);
+    scheduleExpirySweep(bucket, sweepNow);
     if (changed) emitDeparture();
   }, Math.max(0, expiresAt - now));
 }
 
-function sweepExpired(now: number): boolean {
+function sweepExpired(bucket: ObjectiveMarksBucket, now: number): boolean {
   let changed = false;
   const current = new Map<string, number>();
-  for (const [id, markedAt] of departureMarkedAt) {
+  for (const [id, markedAt] of bucket.departureMarkedAt) {
     if (now - markedAt < DEPARTURE_EXPIRY_MS) current.set(id, markedAt);
     else changed = true;
   }
-  if (changed) departureMarkedAt = current;
-  pruneCooldowns(now);
+  if (changed) bucket.departureMarkedAt = current;
+  pruneCooldowns(bucket, now);
   return changed;
 }
 
-function pruneCooldowns(now: number): void {
+function pruneCooldowns(bucket: ObjectiveMarksBucket, now: number): void {
   let next: Map<string, number> | null = null;
-  for (const [id, markedAt] of lastDepartureAt) {
+  for (const [id, markedAt] of bucket.lastDepartureAt) {
     if (now - markedAt < DEPARTURE_COOLDOWN_MS) continue;
-    if (next === null) next = new Map(lastDepartureAt);
+    if (next === null) next = new Map(bucket.lastDepartureAt);
     next.delete(id);
   }
-  if (next !== null) lastDepartureAt = next;
+  if (next !== null) bucket.lastDepartureAt = next;
 }
 
 function emitDeparture(): void {
-  for (const listener of departureListeners) listener();
+  for (const listener of [...departureListeners]) listener();
 }
 
 // ─── idle arrival ──────────────────────────────────────────────────────────────
 
 const idleArrivalListeners = new Set<() => void>();
 
-let idleArrivalIds = new Set<string>();
-let acknowledgementSuspended = false;
-
-export function markIdleArrival(id: string): void {
-  if (idleArrivalIds.has(id)) return;
-  idleArrivalIds = new Set(idleArrivalIds);
-  idleArrivalIds.add(id);
-  for (const listener of idleArrivalListeners) listener();
+function emitIdleArrival(): void {
+  for (const listener of [...idleArrivalListeners]) listener();
 }
 
-export function acknowledgeIdleArrival(id: string): boolean {
-  if (acknowledgementSuspended) return false;
-  clearIdleArrival(id);
+export function markIdleArrival(id: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (bucket.idleArrivalIds.has(id)) return;
+  bucket.idleArrivalIds = new Set(bucket.idleArrivalIds);
+  bucket.idleArrivalIds.add(id);
+  emitIdleArrival();
+}
+
+export function acknowledgeIdleArrival(id: string, targetStore?: ServerStore | null): boolean {
+  const bucket = getBucket(targetStore);
+  if (bucket.acknowledgementSuspended) return false;
+  clearIdleArrival(id, targetStore);
   return true;
 }
 
-export function setIdleArrivalAcknowledgementSuspended(suspended: boolean): void {
-  acknowledgementSuspended = suspended;
+export function setIdleArrivalAcknowledgementSuspended(suspended: boolean, targetStore?: ServerStore | null): void {
+  getBucket(targetStore).acknowledgementSuspended = suspended;
 }
 
-export function isIdleArrivalAcknowledgementSuspended(): boolean {
-  return acknowledgementSuspended;
+export function isIdleArrivalAcknowledgementSuspended(targetStore?: ServerStore | null): boolean {
+  return getBucket(targetStore).acknowledgementSuspended;
 }
 
-export function clearIdleArrival(id: string): void {
-  if (!idleArrivalIds.has(id)) return;
-  idleArrivalIds = new Set(idleArrivalIds);
-  idleArrivalIds.delete(id);
-  for (const listener of idleArrivalListeners) listener();
+export function clearIdleArrival(id: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (!bucket.idleArrivalIds.has(id)) return;
+  bucket.idleArrivalIds = new Set(bucket.idleArrivalIds);
+  bucket.idleArrivalIds.delete(id);
+  emitIdleArrival();
 }
 
-export function getIdleArrivalIds(): ReadonlySet<string> {
-  return idleArrivalIds;
+export function getIdleArrivalIds(targetStore?: ServerStore | null): ReadonlySet<string> {
+  return getBucket(targetStore).idleArrivalIds;
 }
 
 export function subscribeIdleArrival(listener: () => void): () => void {
@@ -150,9 +201,10 @@ export function subscribeIdleArrival(listener: () => void): () => void {
   };
 }
 
-export function resetIdleArrivalForTests(): void {
-  idleArrivalIds = new Set();
-  acknowledgementSuspended = false;
+export function resetIdleArrivalForTests(targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  bucket.idleArrivalIds = new Set();
+  bucket.acknowledgementSuspended = false;
 }
 
 // ─── status detail ─────────────────────────────────────────────────────────────
@@ -164,22 +216,21 @@ export interface ObjectiveStatusDetailSnapshot {
   readonly activityChangedAt: number | null;
 }
 
-const details = new Map<string, string>();
-const activities = new Map<string, ObjectiveActivityVisual>();
-const activityChangedAt = new Map<string, number>();
 const statusDetailListeners = new Set<Listener>();
 let revision = 0;
 
-export function setObjectiveStatusDetail(objectiveId: string, detail: string): void {
-  if (details.get(objectiveId) === detail) return;
-  details.set(objectiveId, detail);
+export function setObjectiveStatusDetail(objectiveId: string, detail: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (bucket.details.get(objectiveId) === detail) return;
+  bucket.details.set(objectiveId, detail);
   emitStatusDetail();
 }
 
-export function clearObjectiveStatusDetail(objectiveId: string): void {
-  const detailChanged = details.delete(objectiveId);
-  const activityChanged = activities.delete(objectiveId);
-  const timestampChanged = activityChangedAt.delete(objectiveId);
+export function clearObjectiveStatusDetail(objectiveId: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  const detailChanged = bucket.details.delete(objectiveId);
+  const activityChanged = bucket.activities.delete(objectiveId);
+  const timestampChanged = bucket.activityChangedAt.delete(objectiveId);
   if (detailChanged || activityChanged || timestampChanged) emitStatusDetail();
 }
 
@@ -187,17 +238,20 @@ export function recordObjectiveActivityTransition(
   objectiveId: string,
   activity: ObjectiveActivityVisual,
   now = Date.now(),
+  targetStore?: ServerStore | null,
 ): void {
-  if (activities.get(objectiveId) === activity) return;
-  activities.set(objectiveId, activity);
-  activityChangedAt.set(objectiveId, now);
+  const bucket = getBucket(targetStore);
+  if (bucket.activities.get(objectiveId) === activity) return;
+  bucket.activities.set(objectiveId, activity);
+  bucket.activityChangedAt.set(objectiveId, now);
   emitStatusDetail();
 }
 
-export function getObjectiveStatusDetailSnapshot(objectiveId: string): ObjectiveStatusDetailSnapshot {
+export function getObjectiveStatusDetailSnapshot(objectiveId: string, targetStore?: ServerStore | null): ObjectiveStatusDetailSnapshot {
+  const bucket = getBucket(targetStore);
   return {
-    detail: details.get(objectiveId) ?? null,
-    activityChangedAt: activityChangedAt.get(objectiveId) ?? null,
+    detail: bucket.details.get(objectiveId) ?? null,
+    activityChangedAt: bucket.activityChangedAt.get(objectiveId) ?? null,
   };
 }
 
@@ -220,27 +274,11 @@ export function useObjectiveStatusDetails(): number {
 
 function emitStatusDetail(): void {
   revision += 1;
-  for (const listener of statusDetailListeners) listener();
+  for (const listener of [...statusDetailListeners]) listener();
 }
 
-registerConnectionSwitchReset("execution:marks", () => {
-  if (expiryTimer !== null) clearTimeout(expiryTimer);
-  expiryTimer = null;
-  const departureChanged = departureMarkedAt.size > 0 || lastDepartureAt.size > 0;
-  departureMarkedAt = new Map();
-  lastDepartureAt = new Map();
-  if (departureChanged) emitDeparture();
-
-  const idleChanged = idleArrivalIds.size > 0 || acknowledgementSuspended;
-  idleArrivalIds = new Set();
-  acknowledgementSuspended = false;
-  if (idleChanged) {
-    for (const listener of idleArrivalListeners) listener();
-  }
-
-  const detailChanged = details.size > 0 || activities.size > 0 || activityChangedAt.size > 0;
-  details.clear();
-  activities.clear();
-  activityChangedAt.clear();
-  if (detailChanged) emitStatusDetail();
+subscribeTransitionalServer(() => {
+  emitDeparture();
+  emitIdleArrival();
+  emitStatusDetail();
 });

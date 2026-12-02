@@ -1,0 +1,417 @@
+/* Desktop runtime-owned management dialogs (`screen/runtime-ui/`).
+ * Rendered into `@fleet-console/ui/popup-layer` (`mode="modal"`, `hold()`).
+ * Uses `@fleet-console/screen/theme.css` tokens, zero inline styles, and explicit
+ * `pointer-events: auto` so dialogs receive input inside the child-window popup layer. */
+
+.rtui-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--scrim, rgb(0 0 0 / 52%));
+  pointer-events: auto;
+}
+
+.rtui-dialog {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  display: grid;
+  gap: var(--space-4, 16px);
+  padding: var(--space-5, 20px);
+  border-radius: 14px;
+  border: 1px solid var(--surface-rim, var(--hairline));
+  background: var(--dialog-face, var(--ink-deep));
+  color: var(--text-primary);
+  box-shadow: 0 20px 56px rgb(0 0 0 / 38%);
+  font-family: var(--font-sans, "Manrope Variable", "Pretendard Variable", system-ui, sans-serif);
+  pointer-events: auto;
+}
+
+.rtui-dialog:focus {
+  outline: none;
+}
+
+.rtui-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.rtui-title-group {
+  display: grid;
+  gap: var(--space-1, 4px);
+  min-width: 0;
+}
+
+.rtui-title {
+  margin: 0;
+  font-size: var(--t-lg, 16px);
+  font-weight: var(--weight-bold, 650);
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.rtui-subtitle {
+  margin: 0;
+  font-size: var(--t-sm, 12.5px);
+  color: var(--text-tertiary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rtui-lifecycle {
+  font-weight: var(--weight-medium, 550);
+}
+
+.rtui-lifecycle.is-running {
+  color: var(--positive);
+}
+
+.rtui-lifecycle.is-starting,
+.rtui-lifecycle.is-stopping,
+.rtui-lifecycle.is-installing,
+.rtui-lifecycle.is-updating {
+  color: var(--aurora-ink, var(--aurora));
+}
+
+.rtui-lifecycle.is-failed {
+  color: var(--coral-ink, var(--coral));
+}
+
+.rtui-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rtui-close:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.rtui-close:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.rtui-lede {
+  margin: 0;
+  font-size: var(--t-md, 13.5px);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.rtui-note {
+  margin: 0;
+  font-size: var(--t-sm, 12.5px);
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+.rtui-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklch, var(--coral, #e06c75) 35%, transparent);
+  background: var(--coral-glow, rgb(224 108 117 / 12%));
+  color: var(--coral-ink, var(--coral));
+  font-size: var(--t-sm, 12.5px);
+  line-height: 1.5;
+}
+
+.rtui-wsl-list {
+  display: grid;
+  gap: var(--space-1, 6px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rtui-wsl-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  width: 100%;
+  padding: var(--space-2, 9px) var(--space-3, 12px);
+  border: 0;
+  border-radius: 8px;
+  background: var(--wash-hover);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-md, 13.5px);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rtui-wsl-row:hover:not(:disabled) {
+  background: var(--control-rest-hover);
+}
+
+.rtui-wsl-row.is-picked {
+  box-shadow: inset 0 0 0 1px var(--text-secondary);
+}
+
+.rtui-wsl-row:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+  opacity: 0.68;
+}
+
+.rtui-wsl-row:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.rtui-wsl-row b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium, 550);
+}
+
+.rtui-wsl-row small {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--t-sm, 12px);
+}
+
+.rtui-step {
+  display: grid;
+  gap: var(--space-3, 12px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--surface-rim, var(--hairline));
+}
+
+.rtui-dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2, 6px) var(--space-3, 14px);
+  margin: 0;
+  font-size: var(--t-md, 13.5px);
+  line-height: 1.5;
+}
+
+.rtui-dl dt {
+  color: var(--text-tertiary);
+}
+
+.rtui-dl dd {
+  margin: 0;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.rtui-dl small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: var(--t-sm, 12px);
+}
+
+.rtui-dl small.rtui-warn {
+  color: var(--warn-ink, var(--warn));
+}
+
+.rtui-section {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--surface-rim, var(--hairline));
+}
+
+.rtui-section-title {
+  margin: 0;
+  font-size: var(--t-sm, 12.5px);
+  font-weight: var(--weight-bold, 650);
+  color: var(--text-secondary);
+}
+
+.rtui-perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--wash-hover);
+}
+
+.rtui-perm-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rtui-perm-name {
+  font-size: var(--t-md, 13.5px);
+  font-weight: var(--weight-medium, 550);
+  color: var(--text-primary);
+}
+
+.rtui-perm-status {
+  font-size: var(--t-sm, 12px);
+  color: var(--text-tertiary);
+}
+
+.rtui-perm-status.is-granted {
+  color: var(--positive);
+}
+
+.rtui-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.rtui-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--surface-rim, var(--hairline));
+}
+
+.rtui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-rim, var(--hairline));
+  background: var(--dialog-cancel-face, var(--wash-hover));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-sm, 13px);
+  font-weight: var(--weight-medium, 550);
+  cursor: pointer;
+}
+
+.rtui-btn:hover:not(:disabled) {
+  background: var(--control-rest-hover);
+}
+
+.rtui-btn:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.rtui-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.rtui-btn--primary {
+  border-color: transparent;
+  background: var(--brass, var(--text-primary));
+  color: var(--text-on-brass, var(--ink-abyss));
+  font-weight: var(--weight-bold, 650);
+}
+
+.rtui-btn--primary:hover:not(:disabled) {
+  opacity: 0.92;
+  background: var(--brass, var(--text-primary));
+}
+
+.rtui-btn--quiet {
+  margin-left: auto;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.rtui-btn--quiet:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+/* Fallback ConfirmDialog styles when `fleet-screen` `components.css` is not yet loaded. */
+.fc-confirm-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--scrim, rgb(0 0 0 / 55%));
+  pointer-events: auto;
+}
+
+.fc-confirm {
+  width: min(380px, calc(100vw - 32px));
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid var(--surface-rim, var(--hairline));
+  background: var(--dialog-face, var(--ink-deep));
+  color: var(--text-primary);
+  box-shadow: 0 20px 56px rgb(0 0 0 / 45%);
+  pointer-events: auto;
+}
+
+.fc-confirm__question {
+  margin: 0;
+  font-size: var(--t-md, 14px);
+  font-weight: var(--weight-bold, 600);
+  line-height: 1.5;
+}
+
+.fc-confirm__error {
+  margin: 10px 0 0;
+  color: var(--coral-ink, var(--coral));
+  font-size: var(--t-sm, 12.5px);
+}
+
+.fc-confirm__actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.fc-confirm__button {
+  flex: 1;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: var(--t-sm, 13px);
+  font-weight: var(--weight-medium, 550);
+  cursor: pointer;
+}
+
+.fc-confirm__button--cancel {
+  background: var(--dialog-cancel-face, var(--wash-hover));
+  color: var(--text-primary);
+}
+
+.fc-confirm__button--action {
+  background: var(--brass, var(--text-primary));
+  color: var(--text-on-brass, var(--ink-abyss));
+  font-weight: var(--weight-bold, 650);
+}
+
+.fc-confirm__button--danger {
+  background: var(--danger-fill, #b9382c);
+  color: var(--text-on-coral, #fff);
+  font-weight: var(--weight-bold, 650);
+}

@@ -4,13 +4,21 @@ export { sessionRuntime, sessionActivity } from "@fleet-console/protocol/feature
 import type { ClientNotificationsCapability } from "../../shared/notification-ports.js";
 import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability, ObjectiveActivity, ObjectiveRuntimeState } from "../../shared/client-contract.js";
 
-import { isConnectionStoppedError, isConnectionSwitchedError } from "../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, isNoActiveConnectionError, serverEvents } from "../../../../core/client/src/runtime/transitional/index.js";
+import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
+import { isConnectionStoppedError, isConnectionSwitchedError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import {
+  getTransitionalServer,
+  isNoActiveConnectionError,
+  serverEvents,
+  subscribeTransitionalServer,
+} from "../../../../core/client/src/runtime/transitional/index.js";
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay } from "../reconnect-delay.js";
 import { currentTerminalLocale, getT } from "./i18n/index.js";
 import { fetchAgentState, fetchSessions } from "./api.js";
 import { interpretAgentSessionFrame } from "./sse.js";
 import { applySessionUpdate, hydrateAgentClis, hydrateSessions, setAgentState } from "./store.js";
+
+type AgentEventStream = ReturnType<typeof serverEvents>;
 
 export interface AgentConnectionOptions {
   readonly objectiveRecords: ClientObjectiveRecordsCapability;
@@ -19,8 +27,20 @@ export interface AgentConnectionOptions {
   readonly refreshObjectiveRecords: () => void;
 }
 
-// 세션별 직전 보고 activity. idle/awaiting 전이를 감지해 중복 없이 notification을 보내기 위함.
-const lastActivity = new Map<string, ObjectiveActivity | "dormant">();
+// 서버·세션별 직전 보고 activity. idle/awaiting 전이를 감지해 중복 없이 notification을 보내고,
+// 서버 전환 시 다른 서버의 동일 id와 섞이지 않게 ServerStore.retain 단위로 격리한다.
+export const AGENT_CONNECTION_RETAIN_KEY = "execution:agent-connection";
+
+const unboundLastActivity = new Map<string, ObjectiveActivity | "dormant">();
+
+function getLastActivityMap(store: ServerStore | null): Map<string, ObjectiveActivity | "dormant"> {
+  if (!store) return unboundLastActivity;
+  return store.retain<Map<string, ObjectiveActivity | "dormant">>(
+    AGENT_CONNECTION_RETAIN_KEY,
+    () => new Map(),
+    (map) => { map.clear(); },
+  );
+}
 // 채팅이 인수한 Objective의 축도 이제 서버 세션 스냅샷이 진다(chatActive/chatWorking). 그래서
 // "채팅 뷰가 열려 있는 동안만 터미널 스냅샷을 막는" 클라이언트 인수 표시는 더 필요하지 않다 —
 // 축의 주인이 열려 있다 닫히는 패널이면 패널을 닫는 순간 축이 폴백으로 되돌아 다시 휴면이 된다.
@@ -29,18 +49,17 @@ const AGENT_EVENTS_PATH = "/api/v1/agent/events";
 
 export function startAgentConnection(options: AgentConnectionOptions): () => void {
   setAgentState({ connection: "connecting" });
-  if (!getTransitionalServer()) {
-    return () => undefined;
-  }
 
   let disposed = false;
+  let boundStore: ServerStore | null = null;
+  let unsubscribeBoundStatus: (() => void) | null = null;
+  let activeStream: AgentEventStream | null = null;
+  let streamCleanup: (() => void) | null = null;
   let wasOpen = false;
   let syncAttempt = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let activeSyncAbort: AbortController | null = null;
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-
-  const stream = serverEvents(AGENT_EVENTS_PATH);
 
   const cancelSync = (): void => {
     syncAttempt += 1;
@@ -52,55 +71,70 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     activeSyncAbort = null;
   };
 
-  const handleEvent = (event: "session:updated" | "session:attention", rawData: string): void => {
-    if (disposed) return;
+  const closeCurrentStream = (): void => {
+    cancelSync();
+    wasOpen = false;
+    reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+    const cleanup = streamCleanup;
+    streamCleanup = null;
+    activeStream = null;
+    cleanup?.();
+  };
+
+  const unbindStore = (): void => {
+    closeCurrentStream();
+    const offStatus = unsubscribeBoundStatus;
+    unsubscribeBoundStatus = null;
+    boundStore = null;
+    offStatus?.();
+  };
+
+  const handleEvent = (targetStore: ServerStore, stream: AgentEventStream, event: "session:updated" | "session:attention", rawData: string): void => {
+    if (disposed || activeStream !== stream || boundStore !== targetStore) return;
     const interpreted = interpretAgentSessionFrame({ event, data: rawData });
     if (!interpreted) return;
     if (interpreted.kind === "session") {
-      applySessionUpdate(interpreted.session);
-      applyRuntime(options, interpreted.session.sessionId, sessionRuntime(interpreted.session));
+      applySessionUpdate(interpreted.session, targetStore);
+      applyRuntime(options, interpreted.session.sessionId, sessionRuntime(interpreted.session), targetStore);
       return;
     }
-    applySessionUpdate(interpreted.session);
+    applySessionUpdate(interpreted.session, targetStore);
     // idle_prompt(정상 유휴)는 새 hook matcher에서 제외되지만, 업그레이드 전환기의 in-flight 세션이나
     // 아직 재렌더되지 않은 hooks.json이 옛 matcher로 idle_prompt를 보낼 수 있다. 그 호환성을 위해
     // idle_prompt는 client에서도 명시적으로 드롭한다(awaiting 전이 안 함). 나머지(permission_prompt·
     // elicitation_dialog, 그리고 reason 없는 AskUserQuestion=PreToolUse)는 입력 대기이므로 awaiting로 전이한다.
     if (interpreted.reason !== "idle_prompt") {
       // attention 도 같은 권위 경로를 지난다 — 직행 필자가 남으면 채팅 런타임을 덮어쓴다.
-      applyRuntime(options, interpreted.session.sessionId, sessionRuntime({ ...interpreted.session, attentionPending: true }));
+      applyRuntime(options, interpreted.session.sessionId, sessionRuntime({ ...interpreted.session, attentionPending: true }), targetStore);
     }
   };
 
-  const offUpdated = stream.on("session:updated", (data) => handleEvent("session:updated", data));
-  const offAttention = stream.on("session:attention", (data) => handleEvent("session:attention", data));
-
-  const triggerResync = (): void => {
-    if (disposed || stream.state.get() !== "open") return;
+  const triggerResync = (targetStore: ServerStore, stream: AgentEventStream): void => {
+    if (disposed || activeStream !== stream || boundStore !== targetStore || stream.state.get() !== "open") return;
     cancelSync();
     const attempt = syncAttempt;
     const controller = new AbortController();
     activeSyncAbort = controller;
-    void resyncSnapshots(controller.signal, options).then(() => {
-      if (disposed || attempt !== syncAttempt || stream.state.get() !== "open") return;
+    void resyncSnapshots(controller.signal, options, targetStore).then(() => {
+      if (disposed || attempt !== syncAttempt || activeStream !== stream || boundStore !== targetStore || stream.state.get() !== "open") return;
       activeSyncAbort = null;
       reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-      setAgentState({ connection: "live", connectionError: null });
+      setAgentState({ connection: "live", connectionError: null }, targetStore);
       // 스냅샷이 권위로 자리잡은 뒤에야 축을 신뢰할 수 있다고 말한다.
       options.runtime.setHydration("ready");
     }).catch((error: unknown) => {
-      if (disposed || controller.signal.aborted || attempt !== syncAttempt) return;
+      if (disposed || controller.signal.aborted || attempt !== syncAttempt || activeStream !== stream || boundStore !== targetStore) return;
       activeSyncAbort = null;
       if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
         return;
       }
       if (isConnectionStoppedError(error)) {
-        setAgentState({ connection: "connecting", connectionError: null });
+        setAgentState({ connection: "connecting", connectionError: null }, targetStore);
         options.runtime.setHydration("degraded");
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
-      setAgentState({ connection: "connecting", connectionError: message });
+      setAgentState({ connection: "connecting", connectionError: message }, targetStore);
       // 스트림이 끊긴 동안의 상태는 모르는 상태다 — 유휴로 접지 않고 모른다고 말한다.
       options.runtime.setHydration("degraded", message);
       if (stream.state.get() !== "open") return;
@@ -108,38 +142,111 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
       reconnectDelay = nextReconnectDelay(reconnectDelay);
       retryTimer = setTimeout(() => {
         retryTimer = null;
-        triggerResync();
+        triggerResync(targetStore, stream);
       }, delay);
     });
   };
 
-  // SSE 재연결·백오프는 ServerConnection.events가 소유한다. 여기서는 스트림 상태 전이에 맞춰 스냅숏만 재동기화한다.
-  const handleStreamState = (): void => {
-    if (disposed) return;
-    if (stream.state.get() === "open") {
-      wasOpen = true;
-      reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-      triggerResync();
+  const openStreamForBoundStore = (): void => {
+    if (disposed || activeStream !== null || boundStore === null) return;
+    const targetStore = boundStore;
+    if (getTransitionalServer() !== targetStore || !isServerBootAuthorized(targetStore)) return;
+    let stream: AgentEventStream;
+    try {
+      stream = serverEvents(AGENT_EVENTS_PATH);
+    } catch {
       return;
     }
-    cancelSync();
-    setAgentState({ connection: "connecting", connectionError: null });
-    if (wasOpen) {
-      options.runtime.setHydration("degraded");
+    if (stream.state.get() === "closed") {
+      try { stream.close(); } catch { /* ignore */ }
+      return;
+    }
+    activeStream = stream;
+    wasOpen = false;
+    reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+
+    const offUpdated = stream.on("session:updated", (data) => handleEvent(targetStore, stream, "session:updated", data));
+    const offAttention = stream.on("session:attention", (data) => handleEvent(targetStore, stream, "session:attention", data));
+
+    let closedLocally = false;
+    let unsubscribeState: () => void = () => undefined;
+    const detachAndClose = (closeStream: boolean): void => {
+      if (closedLocally) return;
+      closedLocally = true;
+      unsubscribeState();
+      offUpdated();
+      offAttention();
+      if (closeStream) {
+        try { stream.close(); } catch { /* ignore */ }
+      }
+    };
+    streamCleanup = () => detachAndClose(true);
+
+    // SSE 재연결·백오프는 ServerConnection.events가 소유한다. 여기서는 스트림 상태 전이에 맞춰 스냅숏만 재동기화한다.
+    const handleStreamState = (): void => {
+      if (disposed || activeStream !== stream) return;
+      const state = stream.state.get();
+      if (state === "open") {
+        wasOpen = true;
+        reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+        triggerResync(targetStore, stream);
+        return;
+      }
+      cancelSync();
+      if (state === "closed") {
+        activeStream = null;
+        streamCleanup = null;
+        detachAndClose(false);
+      }
+      setAgentState({ connection: "connecting", connectionError: null }, targetStore);
+      if (wasOpen) {
+        options.runtime.setHydration("degraded");
+      }
+    };
+
+    unsubscribeState = stream.state.subscribe(handleStreamState);
+    handleStreamState();
+  };
+
+  const syncToServer = (nextStore: ServerStore | null): void => {
+    if (disposed) return;
+    if (nextStore !== boundStore) {
+      unbindStore();
+      boundStore = nextStore;
+      if (nextStore !== null) {
+        unsubscribeBoundStatus = nextStore.connection.status.subscribe(() => {
+          if (boundStore === nextStore) syncToServer(nextStore);
+        });
+      }
+    }
+    if (boundStore === null) {
+      setAgentState({ connection: "connecting", connectionError: null }, null);
+      return;
+    }
+    if (!isServerBootAuthorized(boundStore)) {
+      if (activeStream !== null) {
+        closeCurrentStream();
+      }
+      setAgentState({ connection: "connecting", connectionError: null }, boundStore);
+      return;
+    }
+    if (activeStream === null) {
+      openStreamForBoundStore();
     }
   };
 
-  const unsubscribeState = stream.state.subscribe(handleStreamState);
-  handleStreamState();
+  // 과도기 활성 서버 변화("switch" | "reopened")를 직접 구독해 A→B→A 전환·재개방 뒤에도
+  // 이전 스트림을 닫고 새 활성 서버로 `/api/v1/agent/events`를 다시 열어 스냅숏을 맞춘다.
+  const unsubscribeTransitional = subscribeTransitionalServer((store) => {
+    syncToServer(store);
+  });
+  syncToServer(getTransitionalServer());
 
   return () => {
     if (disposed) return;
     disposed = true;
-    cancelSync();
-    unsubscribeState();
-    offUpdated();
-    offAttention();
-    stream.close();
+    unsubscribeTransitional();
+    unbindStore();
   };
 }
 
@@ -159,11 +266,17 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
 // status를 반영하고, idle/awaiting로 전이될 때만 notification을 보낸다.
 // 같은 상태 반복은 알리지 않는다. idle 종료 알림은 실제 턴 완료(running/awaiting/background -> idle)에서만 보내며,
 // dormant -> idle(세션 재개)이나 초기 관측(undefined -> idle)은 턴 완료가 아니므로 제외한다.
-export function applyRuntime(options: AgentConnectionOptions, sessionId: string, state: ObjectiveRuntimeState): void {
+export function applyRuntime(
+  options: AgentConnectionOptions,
+  sessionId: string,
+  state: ObjectiveRuntimeState,
+  targetStore?: ServerStore | null,
+): void {
   const activity: ObjectiveActivity | "dormant" = state.lifecycle === "dormant" ? "dormant" : state.activity;
-  const previous = lastActivity.get(sessionId);
+  const activityMap = getLastActivityMap(targetStore === undefined ? getTransitionalServer() : targetStore);
+  const previous = activityMap.get(sessionId);
   options.runtime.set(sessionId, state);
-  lastActivity.set(sessionId, activity);
+  activityMap.set(sessionId, activity);
   if (previous === activity) return;
   const t = getT(currentTerminalLocale());
   if (activity === "awaiting") {
@@ -173,13 +286,12 @@ export function applyRuntime(options: AgentConnectionOptions, sessionId: string,
   }
 }
 
-async function resyncSnapshots(signal: AbortSignal, options: AgentConnectionOptions): Promise<void> {
+async function resyncSnapshots(signal: AbortSignal, options: AgentConnectionOptions, targetStore: ServerStore): Promise<void> {
   const [agentClis, sessions] = await Promise.all([
     fetchAgentState(signal),
     fetchSessions(signal),
   ]);
-  hydrateAgentClis(agentClis);
-  hydrateSessions(sessions);
-  for (const session of sessions) applyRuntime(options, session.sessionId, sessionRuntime(session));
-
+  hydrateAgentClis(agentClis, targetStore);
+  hydrateSessions(sessions, targetStore);
+  for (const session of sessions) applyRuntime(options, session.sessionId, sessionRuntime(session), targetStore);
 }

@@ -7,6 +7,7 @@ import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/se
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { TaskforceLedgerEntry, TaskforceState, TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 
 const worldRuntimeTracker = vi.hoisted(() => ({
@@ -82,6 +83,7 @@ import {
   publishBrowserPluginAttach,
   refreshBrowserEngine,
   useBrowserPluginAttach,
+  watchBrowserEngine,
 } from "../features/browser/client/browser-engine.js";
 import {
   loadSuggestionSettings,
@@ -117,7 +119,18 @@ import {
   useCommodoreMapMode,
   useCommodoreMapSelection,
 } from "../features/commodore/client/commodore-map/map-mode.js";
-import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
+import {
+  commodoreBoardOf,
+  installCommodoreState,
+  loadCommodore,
+  loadCommodoreMemory,
+  loadTranscript,
+  openAsks,
+  readCommodore,
+  readCommodoreMemory,
+  saveCommodoreDescription,
+  useCommodore,
+} from "../features/commodore/client/commodore-state.js";
 import {
   installGlobalPlugins,
   loadGlobalPlugins,
@@ -134,12 +147,18 @@ import {
   useTaskforces,
 } from "../features/commodore/client/taskforce/state.js";
 import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
+import {
+  ComputerScreenShareProvider,
+  useAllObjectiveUseRequests,
+  useObjectiveUse,
+} from "../features/computer-use/client/computer-screen-share.js";
 import { rememberSeen } from "../features/onboarding/client/seen-store.js";
 import {
   getGlobalSettingsStoreState,
   hydrateGlobalSettings,
   isSavingGlobalSettingsField,
   setGlobalSettingsField,
+  subscribe as subscribeGlobalSettings,
   useGlobalSettingsStore,
 } from "../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../features/the-world/client/index.js";
@@ -1295,4 +1314,392 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(worldRuntimeTracker.connectedOnDispose).toBe(0);
     expect(host.querySelectorAll("canvas").length).toBe(0);
   }, 15_000);
+
+  it("retains commodore:state per server, clears Alpha ask badge (1) on Beta, sends 0 Alpha /commodore/state requests to srv-b on settings hydrate, and preserves LRU", async () => {
+    const betaStateRequestIds: string[] = [];
+    const alphaStateRequestIds: string[] = [];
+    const deferredAlphaWrite = createDeferred<Response>();
+
+    const makeCommodoreView = (
+      commodoreId: string,
+      alias: string,
+      asks: readonly { readonly id: string; readonly settled: boolean; readonly text: string }[] = [],
+    ): CommodoreStateView => ({
+      commodoreId,
+      enabled: true,
+      boardReady: true,
+      active: true,
+      state: {
+        alias,
+        description: `${alias} description`,
+        intel: [],
+        routines: [],
+        asks: asks.map((ask) => ({
+          id: ask.id,
+          settled: ask.settled,
+          createdAt: 100,
+          questions: [{ id: "q1", text: ask.text, options: [] }],
+        })),
+        transcriptClearedThrough: 0,
+        transcriptClearedAt: null,
+      },
+      run: {
+        phase: "idle",
+        step: null,
+        stalled: [],
+      },
+    } as unknown as CommodoreStateView);
+
+    const storeA = makeServer("srv-a", async (path, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { commodoreId?: string };
+      if (path === "/api/v1/commodore/state") {
+        if (body.commodoreId) alphaStateRequestIds.push(body.commodoreId);
+        if (body.commodoreId === "comm-alpha") {
+          return Response.json(makeCommodoreView("comm-alpha", "Alpha Admiral", [
+            { id: "ask-alpha-1", settled: false, text: "Alpha question waiting" },
+          ]));
+        }
+        return Response.json(makeCommodoreView(body.commodoreId ?? "comm-a", `Alpha ${body.commodoreId}`));
+      }
+      if (path === "/api/v1/commodore/transcript") {
+        return Response.json({
+          entries: [{ seq: 1, at: 100, kind: "text", text: `Transcript for ${body.commodoreId}` }],
+          hasMore: false,
+          clearedThrough: 0,
+        });
+      }
+      if (path === "/api/v1/commodore/memory") {
+        return Response.json({ entries: [{ id: "mem-a", text: "Alpha memory", updatedAt: 100 }] });
+      }
+      if (path === "/api/v1/commodore/description") {
+        return deferredAlphaWrite.promise;
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const storeB = makeServer("srv-b", async (path, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { commodoreId?: string };
+      if (path === "/api/v1/commodore/state") {
+        if (body.commodoreId) betaStateRequestIds.push(body.commodoreId);
+        if (body.commodoreId === "comm-beta") {
+          return Response.json(makeCommodoreView("comm-beta", "Beta Admiral", []));
+        }
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      }
+      if (path === "/api/v1/commodore/transcript") {
+        return Response.json({
+          entries: [{ seq: 1, at: 200, kind: "text", text: "Beta transcript line" }],
+          hasMore: false,
+          clearedThrough: 0,
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    await import("../core/client/src/integration/feature-registry.js");
+    const { commodoreEntry, createCommodoreClient } = await import("../features/commodore/client/index.js");
+    const commodoreClient = createCommodoreClient(null);
+    const makeSummary = (id: string, label: string): ConsoleCommodoreSummary => ({
+      commodoreId: id,
+      label,
+      theaters: [],
+    } as unknown as ConsoleCommodoreSummary);
+
+    // Mount once on Server A (matching M1-다 where App stays mounted across A <-> B switches!)
+    bindTransitionalServer(storeA);
+    hydrateGlobalSettings(makeGlobalSettings({
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true },
+    }));
+    testStorage!.storage.flush();
+    replaceCommodoreList([makeSummary("comm-alpha", "Alpha Admiral")]);
+
+    const uninstallState = installCommodoreState({
+      api: {
+        fetch: (path: string, init?: RequestInit) => serverRequest(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
+        subscribe: () => () => undefined,
+        resync: () => undefined,
+      },
+      consoleEvents: { subscribe: () => () => undefined },
+      experiments: {
+        read: () => getGlobalSettingsStoreState().state?.experiments ?? null,
+        subscribe: subscribeGlobalSettings,
+      },
+      consoleState: { getViewedCommodoreId: () => null, subscribe: () => () => undefined },
+      rail: { open: () => undefined, close: () => undefined, subscribe: () => () => undefined },
+      navigate: { openObjective: () => undefined },
+      objectiveRecords: { list: () => [], subscribe: () => () => undefined },
+      models: { read: () => null, subscribe: () => () => undefined },
+      chat: {} as CommodoreClientDeps["chat"],
+      composer: {} as CommodoreClientDeps["composer"],
+    } as unknown as CommodoreClientDeps);
+    cleanups.push(uninstallState);
+
+    const probe = mountProbe(() => ({
+      alpha: useCommodore("comm-alpha"),
+      beta: useCommodore("comm-beta"),
+      alphaAsks: openAsks("comm-alpha"),
+      alphaHostAsks: commodoreClient.host.read("comm-alpha").asks,
+      alphaBadgeCount: commodoreEntry.attention!.count("comm-alpha"),
+      betaBadgeCount: commodoreEntry.attention!.count("comm-beta"),
+    }));
+
+    // Wait for Alpha's view (with 1 unsettled ask!), then load Alpha's transcript and memory
+    await vi.waitFor(() => expect(probe.current().alpha.view?.state.alias).toBe("Alpha Admiral"));
+    await act(async () => {
+      await loadTranscript("comm-alpha");
+      await loadCommodoreMemory("comm-alpha");
+    });
+    expect(probe.current().alphaAsks).toHaveLength(1);
+    expect(probe.current().alphaHostAsks).toHaveLength(1);
+    expect(probe.current().alphaBadgeCount).toBe(1);
+    const alphaEntryBefore = readCommodore("comm-alpha").entries[0];
+    expect(alphaEntryBefore?.kind === "text" ? alphaEntryBefore.text : null).toBe("Transcript for comm-alpha");
+    expect(readCommodoreMemory("comm-alpha").entries).toHaveLength(1);
+    expect(commodoreBoardOf("comm-alpha").active).toBe(true);
+
+    // Start an in-flight write on Alpha before switching to Beta
+    let writeErrorA: unknown = null;
+    const writePromiseA = saveCommodoreDescription("comm-alpha", "Late Alpha description").catch((err) => {
+      writeErrorA = err;
+    });
+    await Promise.resolve();
+
+    // Switch A -> B (WITHOUT unmounting installCommodoreState):
+    // - 0 HTTP requests sent during switchTo itself
+    // - Alpha's (1) ask badge & view immediately drop to 0/null on Beta
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(betaStateRequestIds).toEqual([]);
+    expect(probe.current().alpha.view).toBeNull();
+    expect(probe.current().alphaAsks).toEqual([]);
+    expect(probe.current().alphaHostAsks).toEqual([]);
+    expect(probe.current().alphaBadgeCount).toBe(0);
+    expect(probe.current().betaBadgeCount).toBe(0);
+    expect(commodoreBoardOf("comm-alpha").active).toBe(false);
+
+    // Hydrate Beta's global settings (triggers offExperiments subscriber!) — MUST send 0 requests for comm-alpha to srv-b!
+    act(() => {
+      hydrateGlobalSettings(makeGlobalSettings({
+        experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true },
+      }));
+      testStorage!.storage.flush();
+    });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(betaStateRequestIds).not.toContain("comm-alpha");
+    expect(betaStateRequestIds).toEqual([]);
+
+    // Populate Beta's own commodore list: srv-b loads ONLY comm-beta (never comm-alpha)
+    act(() => {
+      replaceCommodoreList([makeSummary("comm-beta", "Beta Admiral")]);
+    });
+    await vi.waitFor(() => expect(probe.current().beta.view?.state.alias).toBe("Beta Admiral"));
+    expect(betaStateRequestIds).toEqual(["comm-beta"]);
+    expect(probe.current().alphaBadgeCount).toBe(0);
+    expect(probe.current().betaBadgeCount).toBe(0);
+
+    // Late Alpha write settles after switch (aborted by transitional server switch): never touches Beta
+    deferredAlphaWrite.resolve(Response.json(makeCommodoreView("comm-alpha", "Alpha Admiral Updated", [
+      { id: "ask-alpha-1", settled: false, text: "Alpha question waiting" },
+    ])));
+    await act(async () => { await writePromiseA; });
+    expect(writeErrorA).toBeTruthy();
+    expect(probe.current().alpha.view).toBeNull();
+    expect(probe.current().alphaBadgeCount).toBe(0);
+    expect(probe.current().beta.view?.state.alias).toBe("Beta Admiral");
+
+    // Switch B -> A: Alpha's retained view, transcript, memory, and (1) ask badge return immediately; Beta disappears
+    const alphaCountBeforeReturn = alphaStateRequestIds.length;
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(alphaStateRequestIds.length).toBe(alphaCountBeforeReturn);
+    expect(probe.current().alpha.view?.state.alias).toBe("Alpha Admiral");
+    expect(probe.current().alphaAsks).toHaveLength(1);
+    expect(probe.current().alphaHostAsks).toHaveLength(1);
+    expect(probe.current().alphaBadgeCount).toBe(1);
+    const alphaEntryAfter = readCommodore("comm-alpha").entries[0];
+    expect(alphaEntryAfter?.kind === "text" ? alphaEntryAfter.text : null).toBe("Transcript for comm-alpha");
+    expect(readCommodoreMemory("comm-alpha").entries).toHaveLength(1);
+    expect(probe.current().beta.view).toBeNull();
+
+    // Memory ④ LRU cap (MAX_CACHED_TRANSCRIPTS = 8) stays enforced per server on A without affecting B
+    await act(async () => {
+      for (let i = 1; i <= 8; i += 1) {
+        const id = `comm-lru-${i}`;
+        await loadCommodore(id);
+        await loadTranscript(id);
+      }
+    });
+    // comm-alpha was #1 in LRU, so after 8 newer transcripts its entries were evicted while its view & ask badge remain intact!
+    expect(readCommodore("comm-alpha").transcriptLoaded).toBe(false);
+    expect(readCommodore("comm-alpha").entries).toEqual([]);
+    expect(readCommodore("comm-alpha").view?.state.alias).toBe("Alpha Admiral");
+    expect(openAsks("comm-alpha")).toHaveLength(1);
+
+    // Server B's retained commodore view is unaffected by A's LRU activity, and disposing A clears A's bucket
+    expect(readCommodore("comm-beta", storeB).view?.state.alias).toBe("Beta Admiral");
+    storeA.dispose();
+    expect(readCommodore("comm-alpha", storeB).view).toBeNull();
+  });
+
+  it("resets ComputerScreenShareProvider objective-use activity and re-fetches /api/v1/objective-use on A -> B -> A without unmounting", async () => {
+    let alphaObjectiveUseHits = 0;
+    let betaObjectiveUseHits = 0;
+    const deferredBetaUse = createDeferred<Response>();
+
+    const storeA = makeServer("srv-a", (path) => {
+      if (path === "/api/v1/objective-use") {
+        alphaObjectiveUseHits += 1;
+        return Response.json({
+          computer: ["obj-alpha"],
+          computerActor: "obj-alpha",
+          browser: [],
+          requests: [{ id: "req-a", objectiveId: "obj-alpha", capability: "computer", tools: ["click"], expiresAt: Date.now() + 60_000 }],
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const storeB = makeServer("srv-b", (path) => {
+      if (path === "/api/v1/objective-use") {
+        betaObjectiveUseHits += 1;
+        return deferredBetaUse.promise;
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    bindTransitionalServer(storeA);
+
+    let latest!: {
+      readonly alpha: { readonly computer: boolean; readonly browser: boolean };
+      readonly beta: { readonly computer: boolean; readonly browser: boolean };
+      readonly requestIds: readonly string[];
+    };
+    function Probe(): null {
+      latest = {
+        alpha: useObjectiveUse("obj-alpha"),
+        beta: useObjectiveUse("obj-beta"),
+        requestIds: useAllObjectiveUseRequests().map((r) => r.objectiveId),
+      };
+      return null;
+    }
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+
+    act(() => {
+      root.render(
+        <ComputerScreenShareProvider>
+          <Probe />
+        </ComputerScreenShareProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(alphaObjectiveUseHits).toBe(1);
+      expect(latest.alpha.computer).toBe(true);
+      expect(latest.requestIds).toEqual(["obj-alpha"]);
+    });
+
+    // Switch A -> B without unmounting provider: immediately clears A's activity & queries B's /api/v1/objective-use
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(latest.alpha.computer).toBe(false);
+    expect(latest.requestIds).toEqual([]);
+    await vi.waitFor(() => expect(betaObjectiveUseHits).toBe(1));
+
+    // Resolve B's /api/v1/objective-use: B's own activity populates cleanly
+    deferredBetaUse.resolve(Response.json({
+      computer: [],
+      browser: ["obj-beta"],
+      requests: [],
+    }));
+    await vi.waitFor(() => expect(latest.beta.browser).toBe(true));
+    expect(latest.alpha.computer).toBe(false);
+
+    // Switch B -> A without unmounting: clears B and re-fetches A cleanly
+    act(() => {
+      switchTo(storeA);
+    });
+    await vi.waitFor(() => {
+      expect(alphaObjectiveUseHits).toBe(2);
+      expect(latest.alpha.computer).toBe(true);
+      expect(latest.beta.browser).toBe(false);
+    });
+  });
+
+  it("refreshes watchBrowserEngine immediately on transitional server switch and closed -> open reopen without polling wait", async () => {
+    let alphaHits = 0;
+    let betaHits = 0;
+    const connA = createFakeServerConnection({
+      id: "srv-a",
+      kind: "home",
+      status: "open",
+      onRequest: (path) => {
+        if (path === "/api/v1/browser") {
+          alphaHits += 1;
+          return Response.json({
+            available: true,
+            surfaceMode: "native",
+            executionHost: { managed: true, connected: true, status: "connected", hostLabel: "AlphaWatch", platform: "darwin", accessPath: "loopback" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const connB = createFakeServerConnection({
+      id: "srv-b",
+      kind: "remote",
+      status: "closed",
+      onRequest: (path) => {
+        if (path === "/api/v1/browser") {
+          betaHits += 1;
+          return Response.json({
+            available: false,
+            surfaceMode: "viewer",
+            executionHost: { managed: false, connected: false, status: "unmanaged", hostLabel: "BetaWatch", platform: null, accessPath: null },
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const storeA = createServerStore({ connection: connA, screenStorage: testStorage!.storage });
+    const storeB = createServerStore({ connection: connB, screenStorage: testStorage!.storage });
+    cleanups.push(() => { storeA.dispose(); storeB.dispose(); });
+
+    bindTransitionalServer(storeA);
+    const stopWatch = watchBrowserEngine();
+    cleanups.push(stopWatch);
+
+    await vi.waitFor(() => expect(getBrowserEngineSnapshot()?.executionHost.hostLabel).toBe("AlphaWatch"));
+    expect(alphaHits).toBe(1);
+
+    // Switch A -> closed B: immediately clears A snapshot and sends 0 requests to closed B
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(getBrowserEngineSnapshot()).toBeNull();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(betaHits).toBe(0);
+
+    // Reopen B (closed -> open): subscribeTransitionalServer("reopened") triggers immediate 1-shot refresh
+    act(() => {
+      connB.status.set("open");
+    });
+    await vi.waitFor(() => expect(getBrowserEngineSnapshot()?.executionHost.hostLabel).toBe("BetaWatch"));
+    expect(betaHits).toBe(1);
+
+    // Switch B -> A: subscribeTransitionalServer("switch") triggers immediate 1-shot refresh without waiting 30s
+    act(() => {
+      switchTo(storeA);
+    });
+    await vi.waitFor(() => expect(getBrowserEngineSnapshot()?.executionHost.hostLabel).toBe("AlphaWatch"));
+    expect(alphaHits).toBe(2);
+  });
 });

@@ -217,14 +217,22 @@ jobs:
             exit 0
           fi
 
-          if git diff --quiet "$last_tag"..HEAD -- runtime/fleet-desktop; then
+          # 셸은 공유 화면을 자기 안에 싣는다(build:screen이 fleet-screen을 묶고, 메인 번들이 fleet-protocol을
+          # 인라인한다). 화면의 원천(fleet-screen·fleet-protocol·fleet-openui)만 바뀐 릴리스도 셸을 바꾸므로 같은
+          # 감지에 넣는다. 릴리스 커밋은 워크스페이스 버전 sync로 그 세 패키지의 package.json을 매번 다시 쓰므로,
+          # 내용 diff가 아니라 커밋 단위로 보고 릴리스 커밋을 뺀다(mobile_commits와 같은 규칙).
+          desktop_commits() {
+            git log --format="$1" --invert-grep --grep='^chore(release):' "$2" -- runtime/fleet-desktop runtime/fleet-screen runtime/fleet-protocol runtime/fleet-openui
+          }
+
+          if [ -z "$(desktop_commits %H "$last_tag..HEAD" | head -n 1)" ]; then
             emit false "$pkg_version" false
             exit 0
           fi
 
           # main 버전 산정과 같은 규칙을 desktop 경로 커밋에만 적용한다: feat이면 minor, 아니면 patch.
           bump="patch"
-          if git log --format=%B "$last_tag"..HEAD -- runtime/fleet-desktop | grep -Eq '^[[:space:]]*feat(\([^)]+\))?!?:'; then
+          if desktop_commits %B "$last_tag..HEAD" | grep -Eq '^[[:space:]]*feat(\([^)]+\))?!?:'; then
             bump="minor"
           fi
           next=$(node -e "

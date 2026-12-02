@@ -1,11 +1,14 @@
-import { useSyncExternalStore } from "react";
-import { registerConnectionSwitchReset } from "../../../../../../core/client/src/runtime/store-classification.js";
+import { useCallback, useSyncExternalStore } from "react";
+import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer, subscribeTransitionalServer } from "../../../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 지휘관 원장 보기 — 「구성원」 탭에서 지휘관 줄을 눌러 가운데 칸에 지휘관의 기존 본문을 읽기 전용으로 세운 상태.
  *
  * 구성원 원장은 셸의 구성원 본문 선택(`selectNestedBody`)이 고르지만, 그 선택은 루트 자신을 고를 수 없다(루트를 고르면 「선택 없음」이다).
- * 지휘관의 원장은 루트의 기존 본문이므로 여기서 루트별로 따로 쥔다. 페이지 수명 동안만 살고 저장하지 않는다 — 구성원 본문 선택과 같다.
+ * 지휘관의 원장은 루트의 기존 본문이므로 여기서 루트별로 따로 쥔다. 서버별 `ServerStore.retain("execution:commander-ledger")`로 분리되어
+ * A→B→A 전환 시 A의 원장 보기 선택이 유지되고 B에 비치지 않는다.
  *
  * 두 사실을 나눠 쥔다.
  * - `chosen`: 사람이 지휘관 원장을 골랐다. 가운데 칸 렌더러가 읽고, 「구성원」 탭에서 그 줄을 다시 누르거나 구성원을 고르거나
@@ -14,20 +17,42 @@ import { registerConnectionSwitchReset } from "../../../../../../core/client/src
  *   틀 밖(캔버스·대화 중심 화면을 끈 뒤)의 같은 본문에서 입력이 사라진다. 본문은 본문 풀의 포털로 그려져 틀의 React
  *   context 가 닿지 않으므로 이 표식이 그 다리다.
  */
-let chosen: ReadonlySet<string> = new Set();
-const framed = new Map<string, number>();
+export const COMMANDER_LEDGER_RETAIN_KEY = "execution:commander-ledger";
+
+interface CommanderLedgerBucket {
+  chosen: ReadonlySet<string>;
+  readonly framed: Map<string, number>;
+}
+
+function createBucket(): CommanderLedgerBucket {
+  return {
+    chosen: new Set(),
+    framed: new Map(),
+  };
+}
+
+function disposeBucket(bucket: CommanderLedgerBucket): void {
+  bucket.chosen = new Set();
+  bucket.framed.clear();
+}
+
+const unboundBucket: CommanderLedgerBucket = createBucket();
+
+function getBucket(targetStore?: ServerStore | null): CommanderLedgerBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundBucket;
+  return store.retain<CommanderLedgerBucket>(COMMANDER_LEDGER_RETAIN_KEY, createBucket, disposeBucket);
+}
+
 const listeners = new Set<() => void>();
 let revision = 0;
 
 function notify(): void {
   revision += 1;
-  for (const listener of listeners) listener();
+  for (const listener of [...listeners]) listener();
 }
 
-registerConnectionSwitchReset("execution:commander-ledger", () => {
-  if (chosen.size === 0 && framed.size === 0) return;
-  chosen = new Set();
-  framed.clear();
+subscribeTransitionalServer(() => {
   notify();
 });
 
@@ -36,20 +61,19 @@ function subscribe(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-const getRevision = () => revision;
-
 /** 지휘관 원장을 열거나(true) 닫는다(false). 같은 값이면 아무 일도 하지 않는다. */
-export function setCommanderLedger(rootObjectiveId: string, open: boolean): void {
-  if (chosen.has(rootObjectiveId) === open) return;
-  const next = new Set(chosen);
+export function setCommanderLedger(rootObjectiveId: string, open: boolean, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (bucket.chosen.has(rootObjectiveId) === open) return;
+  const next = new Set(bucket.chosen);
   if (open) next.add(rootObjectiveId); else next.delete(rootObjectiveId);
-  chosen = next;
+  bucket.chosen = next;
   notify();
 }
 
 /** 지휘관 원장을 골랐는가 — 플러그인 능력(`conversation.ledgerObjectiveId`)이 읽는다. */
-export function isCommanderLedgerChosen(rootObjectiveId: string): boolean {
-  return chosen.has(rootObjectiveId);
+export function isCommanderLedgerChosen(rootObjectiveId: string, targetStore?: ServerStore | null): boolean {
+  return getBucket(targetStore).chosen.has(rootObjectiveId);
 }
 
 /** 고름이 바뀌면 깨운다. */
@@ -58,23 +82,32 @@ export function subscribeCommanderLedger(listener: () => void): () => void {
 }
 
 export function useCommanderLedgerChosen(rootObjectiveId: string | null): boolean {
-  useSyncExternalStore(subscribe, getRevision, getRevision);
-  return rootObjectiveId !== null && chosen.has(rootObjectiveId);
+  const activeServer = useOptionalActiveServerStore();
+  const getSnapshot = useCallback(
+    () => rootObjectiveId !== null && getBucket(activeServer ?? undefined).chosen.has(rootObjectiveId),
+    [rootObjectiveId, activeServer],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** 읽기 전용 틀이 지휘관 본문을 감싸는 동안 표식을 단다. 돌려준 함수로 뗀다(틀의 layout effect 수명). */
-export function frameCommanderLedger(rootObjectiveId: string): () => void {
-  framed.set(rootObjectiveId, (framed.get(rootObjectiveId) ?? 0) + 1);
+export function frameCommanderLedger(rootObjectiveId: string, targetStore?: ServerStore | null): () => void {
+  const bucket = getBucket(targetStore);
+  bucket.framed.set(rootObjectiveId, (bucket.framed.get(rootObjectiveId) ?? 0) + 1);
   notify();
   return () => {
-    const count = (framed.get(rootObjectiveId) ?? 1) - 1;
-    if (count > 0) framed.set(rootObjectiveId, count); else framed.delete(rootObjectiveId);
+    const count = (bucket.framed.get(rootObjectiveId) ?? 1) - 1;
+    if (count > 0) bucket.framed.set(rootObjectiveId, count); else bucket.framed.delete(rootObjectiveId);
     notify();
   };
 }
 
 /** 이 Objective 의 본문이 지금 지휘관 원장 틀 안에 서 있는가 — 채팅 본문이 입력 틀을 뺄지 읽는다. */
 export function useCommanderLedgerFramed(objectiveId: string): boolean {
-  useSyncExternalStore(subscribe, getRevision, getRevision);
-  return framed.has(objectiveId);
+  const activeServer = useOptionalActiveServerStore();
+  const getSnapshot = useCallback(
+    () => getBucket(activeServer ?? undefined).framed.has(objectiveId),
+    [objectiveId, activeServer],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

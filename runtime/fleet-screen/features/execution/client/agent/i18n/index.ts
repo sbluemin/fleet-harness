@@ -4,7 +4,8 @@ import type { OpenUIHydratorLabels } from "@fleet-console/markdown/openui";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
 import * as React from "react";
-import { getTransitionalServer, serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { LOCALE_STORAGE_KEY, type SubscribableKeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
+import { getTransitionalStorage, hasTransitionalStorage } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { MOBILE_MESSAGES } from "./mobile-messages.js";
 
 
@@ -1184,9 +1185,9 @@ type LocaleListener = () => void;
 /** 플러그인 번들 내부 공유 — 호스트 코어 스토어와 모듈 사본을 섞지 않는다. */
 let localeSnapshot: ConsoleLocale = resolveConsoleLanguage(readDocumentLang() ?? "auto");
 const localeListeners = new Set<LocaleListener>();
-let localeBootstrapped = false;
 let langObserver: MutationObserver | null = null;
-let bootstrapController: AbortController | null = null;
+let boundDeviceStorage: SubscribableKeyValueStore | null = null;
+let unsubscribeDeviceLocale: (() => void) | null = null;
 
 function getLocaleSnapshot(): ConsoleLocale {
   return localeSnapshot;
@@ -1202,7 +1203,7 @@ function subscribeLocale(listener: LocaleListener): () => void {
 function setLocaleSnapshot(next: ConsoleLocale): void {
   if (localeSnapshot === next) return;
   localeSnapshot = next;
-  for (const listener of localeListeners) listener();
+  for (const listener of [...localeListeners]) listener();
 }
 
 function readDocumentLang(): ConsoleLocale | null {
@@ -1211,46 +1212,42 @@ function readDocumentLang(): ConsoleLocale | null {
   return lang === "en" || lang === "ko" ? lang : null;
 }
 
+function readStoredDeviceLocale(): ConsoleLocale | null {
+  if (!hasTransitionalStorage()) return null;
+  const raw = getTransitionalStorage().device.get(LOCALE_STORAGE_KEY);
+  return raw === "en" || raw === "ko" ? raw : null;
+}
+
+function syncTerminalLocale(): void {
+  const next = readDocumentLang() ?? readStoredDeviceLocale();
+  if (next) setLocaleSnapshot(next);
+}
+
 /**
- * 호스트가 `document.documentElement.lang` 에 기록한 해석된 로케일을 구독한다.
- * 코어 글로벌 설정 스토어는 플러그인 번들과 모듈 사본이 분리되므로 직접 import 하지 않는다.
- * 설정 카드마다 fetch 하지 않도록 플러그인 내부에서 1회만 부트스트랩한다.
+ * 호스트가 `document.documentElement.lang` 과 기기 저장소(`storage.device`)에 기록한 로케일을 구독한다.
+ * 서버 요청을 따로 보내지 않아 닫힌 서버나 서버 전환 사이에도 안전하다.
  */
 function ensureTerminalLocaleShared(): void {
   if (typeof document !== "undefined" && !langObserver) {
     langObserver = new MutationObserver(() => {
-      const fromDom = readDocumentLang();
-      if (fromDom) setLocaleSnapshot(fromDom);
+      syncTerminalLocale();
     });
     langObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
   }
 
-  if (localeBootstrapped) return;
-
-  const fromDom = readDocumentLang();
-  if (fromDom) {
-    localeBootstrapped = true;
-    setLocaleSnapshot(fromDom);
-    return;
+  const deviceStorage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  if (deviceStorage !== boundDeviceStorage) {
+    unsubscribeDeviceLocale?.();
+    unsubscribeDeviceLocale = null;
+    boundDeviceStorage = deviceStorage;
+    if (deviceStorage) {
+      unsubscribeDeviceLocale = deviceStorage.subscribe(LOCALE_STORAGE_KEY, () => {
+        syncTerminalLocale();
+      });
+    }
   }
 
-  if (!getTransitionalServer()) return;
-  localeBootstrapped = true;
-  bootstrapController = new AbortController();
-  void serverRequest("/api/v1/settings/global", { signal: bootstrapController.signal })
-    .then(async (response) => {
-      if (!response.ok) return;
-      const body = await response.json() as { readonly language?: unknown };
-      if (bootstrapController?.signal.aborted) return;
-      // 호스트가 이미 lang 을 올렸으면 DOM 구독이 권위다.
-      const latestDom = readDocumentLang();
-      if (latestDom) {
-        setLocaleSnapshot(latestDom);
-        return;
-      }
-      setLocaleSnapshot(resolveConsoleLanguage(typeof body.language === "string" ? body.language : "auto"));
-    })
-    .catch(() => undefined);
+  syncTerminalLocale();
 }
 
 /** React 밖의 알림 emit 지점에서도 현재 플러그인 로케일을 사용한다. */

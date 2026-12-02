@@ -6,8 +6,9 @@ import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin } from "@fl
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, serverMediaUrl, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { serverMediaUrl, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { openAttachmentWindow } from "./result-window.js";
 import { attachmentFileUrl } from "./file-urls.js";
@@ -24,9 +25,14 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_COUNT = 20;
 type T = Translate<ObjectiveMessageKey>;
 
-function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string): string {
+function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string, serverStore: ServerStore | null): string {
   const path = attachmentFileUrl(objectiveId, attachmentId);
-  return getTransitionalServer() ? serverMediaUrl(path) : path;
+  if (serverStore) return serverStore.mediaUrl(path);
+  try {
+    return serverMediaUrl(path);
+  } catch {
+    return path;
+  }
 }
 
 /** 클립보드·끌어놓기에서 이미지 파일만 고른다. */
@@ -122,6 +128,7 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
   readonly onRemove: (attachment: ObjectiveAttachment) => void;
 }) {
   // 크게 보기는 결과물 창의 「브리핑」 모드가 맡는다. 썸네일 단추가 창을 연 주인이어서 닫으면 그 썸네일로 초점이 돌아간다.
+  const activeServer = useOptionalActiveServerStore();
   const thumbRefs = useRef(new Map<string, HTMLButtonElement>());
   const attachments = objective.attachments ?? [];
   const label = (attachment: ObjectiveAttachment) => t("objectives.att.label", { n: attachment.n });
@@ -133,7 +140,7 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
           {attachments.map((attachment) => (
             <div key={attachment.id} className="objectives-att-thumb">
               <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentWindow(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null)}>
-                <img src={resolveAttachmentImageSrc(objective.id, attachment.id)} alt="" loading="lazy" draggable={false} />
+                <img src={resolveAttachmentImageSrc(objective.id, attachment.id, activeServer)} alt="" loading="lazy" draggable={false} />
               </button>
               <span className="objectives-att-n" aria-hidden="true">{attachment.n}</span>
               {touchable ? <button type="button" className="objectives-att-x" aria-label={t("objectives.att.remove", { label: label(attachment) })} title={t("objectives.att.remove", { label: label(attachment) })} onClick={() => onRemove(attachment)}><CloseGlyph /></button> : null}

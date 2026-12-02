@@ -1,5 +1,6 @@
 import type { ObjectiveGeometry, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { getTransitionalServer, serverMediaUrl, serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { serverMediaUrl, serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 import {
   readAgentChatCatalogPayload,
   readAgentChatJobDetailPayload,
@@ -251,9 +252,14 @@ export async function uploadLaunchAttachment(file: Blob, signal?: AbortSignal): 
  * 보낸 첨부의 미리보기 좌표. 브라우저가 이미지를 되찾는 유일한 주소이며, 쥔 것은 불투명 id뿐이다 —
  * 호스트 경로는 서버에 남는다. 이미 거둬진 첨부는 404로 답하고, 말풍선이 그것을 자리표로 그린다.
  */
-export function agentChatAttachmentPreviewUrl(id: string): string {
+export function agentChatAttachmentPreviewUrl(id: string, serverStore?: ServerStore | null): string {
   const path = `/api/v1/agent/attachments/${encodeURIComponent(id)}/preview`;
-  return getTransitionalServer() ? serverMediaUrl(path) : path;
+  if (serverStore) return serverStore.mediaUrl(path);
+  try {
+    return serverMediaUrl(path);
+  } catch {
+    return path;
+  }
 }
 
 export async function discardLaunchAttachment(id: string, signal?: AbortSignal): Promise<void> {
