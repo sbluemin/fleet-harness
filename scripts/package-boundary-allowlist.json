@@ -187,18 +187,6 @@
   },
   {
     "rule": "R2",
-    "from": "runtime/fleet-core/tests/execution/agent-chat-events.test.ts",
-    "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/execution/agent-chat-events.test.ts",
-    "to": "runtime/fleet-screen/features/execution/shared/conversation/stream.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
     "from": "runtime/fleet-core/tests/execution/agent-chat-mode.test.ts",
     "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
     "owner": "core"
