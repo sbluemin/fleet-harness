@@ -109,8 +109,19 @@ function extractBridgeRejectionReason(err: unknown): string | null {
   return match?.[1] ?? null;
 }
 
+function isSocketOpenErrorLike(
+  err: unknown,
+): err is Error & { readonly kind: "refused" | "unreachable" | "unavailable"; readonly code: string | null } {
+  if (!(err instanceof Error)) return false;
+  const record = err as unknown as Record<string, unknown>;
+  return (
+    (record.kind === "refused" || record.kind === "unreachable" || record.kind === "unavailable")
+    && (typeof record.code === "string" || record.code === null)
+  );
+}
+
 function serializeError(err: unknown): Record<string, unknown> {
-  if (err instanceof DesktopSocketOpenError) {
+  if (err instanceof DesktopSocketOpenError || isSocketOpenErrorLike(err)) {
     return {
       name: err.name,
       kind: err.kind,

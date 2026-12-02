@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConnectionHaltedError } from "@fleet-console/screen/connection";
 import {
   createFakeDeviceStorage,
   createFakeScreenSlots,
@@ -72,10 +73,24 @@ function makeStreamingSseResponse(chunks: readonly string[], options: { readonly
   };
 }
 
+const VALID_TEST_CONTRACT = {
+  contract: { major: 1, minor: 0 },
+  server: { id: "srv-test", version: "1.325.0-dev" },
+  capabilities: ["objectives", "browser"],
+};
+
+function makeContractResponse(): Response {
+  return new Response(JSON.stringify(VALID_TEST_CONTRACT), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 describe("ConnectionSlot", () => {
   it("preserves ServerConnection identity across updates, keeps detail/mark null, and wires manage", async () => {
     const fake = createMemoryDesktopBridge();
-    const { slot, dispose } = createConnectionSlot(fake.bridge);
+    const fetchMock = vi.fn(async () => makeContractResponse());
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
     try {
       const initialAll = slot.all.get();
       expect(initialAll).toHaveLength(1);
@@ -116,6 +131,7 @@ describe("ConnectionSlot", () => {
       kind: "remote",
       label: "Closed Remote",
       status: "closed",
+      closed: true,
       contract: null,
       access: null,
     };
@@ -128,33 +144,43 @@ describe("ConnectionSlot", () => {
         },
       },
     });
-    const fetchMock = vi.fn(async () => Response.error());
+    const fetchMock = vi.fn(async () => makeContractResponse());
     const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
     try {
       const conn = slot.all.get()[0]!;
+      await flushMicrotasks();
 
-      // request() propagates main's Response.error() failure.
-      const resp = await conn.request("/api/v1/contract");
-      expect(resp.type).toBe("error");
-      expect(resp.ok).toBe(false);
+      // Closed at creation: zero join and zero upstream fetch.
+      expect(conn.status.get()).toBe("closed");
+      expect(fake.calls.filter((c) => c.action === "connections.join")).toHaveLength(0);
+      expect(fetchMock).toHaveBeenCalledTimes(0);
+
+      // request() rejects immediately with ConnectionHaltedError without touching fetch.
+      await expect(conn.request("/api/v1/contract")).rejects.toBeInstanceOf(ConnectionHaltedError);
+      expect(fetchMock).toHaveBeenCalledTimes(0);
 
       // events() goes straight to closed without opening a relay stream.
-      const fetchCountBeforeEvents = fetchMock.mock.calls.length;
       const stream = conn.events("/api/v1/events");
       expect(stream.state.get()).toBe("closed");
-      expect(fetchMock.mock.calls.length).toBe(fetchCountBeforeEvents);
+      expect(fetchMock).toHaveBeenCalledTimes(0);
 
-      // socket() rejects with SocketOpenError(unavailable, "closed").
-      await expect(conn.socket("chat", {})).rejects.toSatisfy((err: unknown) => {
-        return err instanceof DesktopSocketOpenError && err.kind === "unavailable" && err.code === "closed";
+      // socket() rejects with SocketOpenError(unavailable, "closed") without touching bridge.socketOpen.
+      await expect(conn.socket("chat", {})).rejects.toMatchObject({
+        name: "SocketOpenError",
+        kind: "unavailable",
+        code: "closed",
       });
+      expect(fake.calls.filter((c) => c.action === "connections.socketOpen")).toHaveLength(0);
 
-      // reopen() transitions through connecting -> open and is a no-op once open.
+      // reopen() sends join("reopen") -> GET /api/v1/contract -> transitions connecting -> open, and is a no-op once open.
       const observedStatuses: string[] = [];
       conn.status.subscribe(() => observedStatuses.push(conn.status.get()));
       conn.reopen();
       await flushMicrotasks();
       expect(observedStatuses).toEqual(["connecting", "open"]);
+      expect(fake.calls.filter((c) => c.action === "connections.join").map((c) => c.args)).toEqual([
+        { id: "remote-closed", cause: "reopen" },
+      ]);
 
       const callsBeforeNoop = fake.calls.length;
       conn.reopen();
@@ -200,8 +226,15 @@ describe("ConnectionSlot", () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const headers = new Headers(init?.headers);
       const relayId = headers.get(RELAY_REQUEST_ID_HEADER) ?? "";
-      relayIdsSeen.push(relayId);
       const url = String(input);
+
+      if (url.endsWith("/api/v1/contract")) {
+        return Promise.resolve(makeContractResponse());
+      }
+      if (url.endsWith("/api/v1/reclaim")) {
+        return Promise.resolve(new Response(JSON.stringify({ reason: "reclaimed" }), { status: 401 }));
+      }
+      relayIdsSeen.push(relayId);
 
       if (url.includes("/api/v1/events/open")) {
         const sse = makeStreamingSseResponse(["event: ping\ndata: hello\n\n"], { holdOpen: true });
@@ -230,20 +263,26 @@ describe("ConnectionSlot", () => {
 
     const homeConn = slot.all.get()[0]!;
     const remoteConn = slot.all.get()[1]!;
+    // Wait for initial openConnection (join + GET /api/v1/contract) to settle both connections to "open".
+    await flushMicrotasks();
+    expect(homeConn.status.get()).toBe("open");
+    expect(remoteConn.status.get()).toBe("open");
 
-    // 1) Pre-aborted request signal never touches fetch or cancelRelay.
+    // 1) Pre-aborted request signal never touches fetch or cancelRelay and never changes status.
     const preAborted = new AbortController();
     preAborted.abort(new DOMException("Pre-aborted", "AbortError"));
     await expect(homeConn.request("/api/v1/pre", { signal: preAborted.signal })).rejects.toThrow("Pre-aborted");
     expect(relayIdsSeen).toHaveLength(0);
+    expect(homeConn.status.get()).toBe("open");
 
-    // 2) Mid-flight request abort triggers cancelRelay with exact relayId.
+    // 2) Mid-flight request abort triggers cancelRelay with exact relayId and keeps status open.
     const reqAbort = new AbortController();
     const reqPromise = homeConn.request("/api/v1/slow", { signal: reqAbort.signal });
     const reqRelayId = relayIdsSeen[0]!;
     reqAbort.abort();
     await expect(reqPromise).rejects.toThrow();
     expect(fake.canceledRelayIds).toContain(reqRelayId);
+    expect(homeConn.status.get()).toBe("open");
 
     // 3) ServerEventStream.close() while connecting cancels relayId.
     const connectingStream = homeConn.events("/api/v1/events/connecting");
@@ -273,22 +312,21 @@ describe("ConnectionSlot", () => {
     expect(fake.canceledRelayIds).toContain(eofRelayId);
     eofStream.close();
 
-    // 6) Connection entering terminal status ("closed") cancels its active stream.
+    // 6) Connection entering terminal status ("closed" via reasoned 401) cancels its active stream.
     const terminalStream = remoteConn.events("/api/v1/events/open");
     const terminalRelayId = relayIdsSeen[4]!;
     await flushMicrotasks();
-    fake.setConnections([
-      { id: "home", kind: "home", label: "This device", status: "open", contract: null, access: "full" },
-      { ...remote, status: "closed" },
-    ], "home");
+    await remoteConn.request("/api/v1/reclaim");
+    expect(remoteConn.status.get()).toBe("closed");
     expect(terminalStream.state.get()).toBe("closed");
     expect(fake.canceledRelayIds).toContain(terminalRelayId);
 
+    // Reopen remoteConn so forget can cancel both active stream and in-flight request.
+    remoteConn.reopen();
+    await flushMicrotasks();
+    expect(remoteConn.status.get()).toBe("open");
+
     // 7) Connection removed via forget cancels both active stream and in-flight request.
-    fake.setConnections([
-      { id: "home", kind: "home", label: "This device", status: "open", contract: null, access: "full" },
-      { ...remote, status: "open" },
-    ], "home");
     const forgetStream = remoteConn.events("/api/v1/events/open");
     const forgetStreamRelayId = relayIdsSeen[5]!;
     const forgetReqPromise = remoteConn.request("/api/v1/inflight");
@@ -312,11 +350,18 @@ describe("ConnectionSlot", () => {
     expect(fake.canceledRelayIds).toContain(pageHideStreamRelayId);
     expect(fake.canceledRelayIds).toContain(pageHideReqRelayId);
 
-    // 9) dispose() cancels any remaining active streams.
-    const disposeStream = homeConn.events("/api/v1/events/open");
-    const disposeRelayId = relayIdsSeen[9]!;
-    await flushMicrotasks();
+    // 9) dispose() on a fresh slot cancels any remaining active streams.
     dispose();
+    const { slot: slot2, dispose: dispose2 } = createConnectionSlot(fake.bridge, {
+      fetch: fetchMock,
+      reconnectBaseMs: 5_000,
+      targetWindow: targetWin,
+    });
+    await flushMicrotasks();
+    const disposeStream = slot2.home!.events("/api/v1/events/open");
+    const disposeRelayId = relayIdsSeen.at(-1)!;
+    await flushMicrotasks();
+    dispose2();
     expect(disposeStream.state.get()).toBe("closed");
     expect(fake.canceledRelayIds).toContain(disposeRelayId);
   });
@@ -987,7 +1032,7 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
     }
   });
 
-  it("pauses SSE retries during reconnecting, resumes on open, and delivers onclose-only sockets on a microtask (web-connection parity)", async () => {
+  it("pauses SSE retries during reconnecting, resumes on wake -> open, and delivers onclose-only sockets on a microtask (web-connection parity)", async () => {
     const fake = createMemoryDesktopBridge({
       bootstrap: {
         connections: {
@@ -995,7 +1040,7 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
             id: "home",
             kind: "home",
             label: "Home",
-            status: "reconnecting",
+            status: "connecting",
             contract: null,
             access: "full",
           }],
@@ -1004,20 +1049,35 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
         },
       },
     });
-    const fetchMock = vi.fn(async () => makeStreamingSseResponse(["data: ready\n\n"], { holdOpen: true }).response);
-    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock, reconnectBaseMs: 5_000 });
+    let serverReachable = false;
+    let sseFetchCount = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/contract")) {
+        if (!serverReachable) {
+          throw new TypeError("Failed to fetch");
+        }
+        return makeContractResponse();
+      }
+      sseFetchCount += 1;
+      return makeStreamingSseResponse(["data: ready\n\n"], { holdOpen: true }).response;
+    });
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock, reconnectBaseMs: 60_000 });
     try {
       const home = slot.home!;
       const stream = home.events("/api/v1/events");
       await flushMicrotasks();
-      // While status === "reconnecting", no futile /s/<id> SSE request is issued.
+      // Initial contract probe failed -> status === "reconnecting" -> no futile /s/<id> SSE request is issued.
+      expect(home.status.get()).toBe("reconnecting");
       expect(stream.state.get()).toBe("connecting");
-      expect(fetchMock).toHaveBeenCalledTimes(0);
+      expect(sseFetchCount).toBe(0);
 
-      // Once main flips status -> "open", the stream opens immediately without waiting for backoff.
-      fake.setConnectionStatus("home", "open");
+      // Once server becomes reachable and main emits wake("online"), status -> "open" and the stream opens immediately.
+      serverReachable = true;
+      fake.emitConnectionsWake({ reason: "online", id: "home" });
       await flushMicrotasks();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(home.status.get()).toBe("open");
+      expect(sseFetchCount).toBe(1);
       expect(stream.state.get()).toBe("open");
       stream.close();
 
