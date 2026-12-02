@@ -106,9 +106,76 @@ public final class RemoteConnection {
     return RosterOutcome.classify(code: response.code, body: try Self.readBody(socket, response))
   }
 
+  /// 단일 게이트웨이의 첫 페어링(add) 및 다시 붙기(attach/reopen) 전용 join 결과(규격 4.3·5.1절).
+  public enum GatewayJoinOutcome: Equatable, Sendable {
+    case ok(access: String?)
+    case failed(reason: String, retryAfterSeconds: Int?, unpaired: Bool)
+  }
+
+  /// 규격 5.1절 join: 지문 확인 TLS -> POST /api/v1/join (200 {"access":"full"|"monitoring"} 또는 204 빈 본문).
+  /// 응답의 Set-Cookie는 401 포함 비-3xx 전체에서 FleetCookiePolicy 검증 후 반영한다.
+  public func joinForGateway(_ target: PersistedTarget, token: String?, deviceName: String) -> GatewayJoinOutcome {
+    var body: [String: Any] = ["device": deviceName]
+    if let token { body["token"] = token }
+    guard let payload = try? JSONSerialization.data(withJSONObject: body) else {
+      return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+    }
+    do {
+      let response = try request(target, path: "/api/v1/join", method: "POST", body: payload, failFastOnRefusal: true)
+      switch response.code {
+      case 200...299:
+        return .ok(access: response.accessGrade())
+      case 401:
+        if token == nil {
+          return .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: true)
+        }
+        return .failed(reason: "remote_link_rejected", retryAfterSeconds: nil, unpaired: false)
+      case 403:
+        if token == nil {
+          return .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: false)
+        }
+        return .failed(reason: "remote_link_host_mismatch", retryAfterSeconds: nil, unpaired: false)
+      case 409:
+        let code = response.errorCode() == "paired_device_limit" ? "paired_device_limit" : "remote_link_control_held"
+        return .failed(reason: code, retryAfterSeconds: nil, unpaired: false)
+      case 429:
+        return .failed(reason: "too_many_attempts", retryAfterSeconds: response.retryAfterSeconds(), unpaired: false)
+      case 503:
+        return .failed(reason: "busy", retryAfterSeconds: response.retryAfterSeconds(), unpaired: false)
+      default:
+        return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+      }
+    } catch let failure as ConnectionFailure {
+      switch failure.code {
+      case "remote_link_fingerprint_mismatch", "remote_link_unverified":
+        return .failed(reason: "pin_mismatch", retryAfterSeconds: nil, unpaired: false)
+      case "remote_link_unreachable":
+        return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+      case "remote_link_host_mismatch":
+        return .failed(reason: token == nil ? "unauthorized" : failure.code, retryAfterSeconds: nil, unpaired: false)
+      default:
+        return .failed(reason: token == nil ? "unreachable" : failure.code, retryAfterSeconds: failure.retryAfterSeconds, unpaired: false)
+      }
+    } catch {
+      return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+    }
+  }
+
   /// 게이트웨이 릴레이가 업스트림으로 쓰는 새 핀 TLS 소켓.
-  public func openPinnedSocket(_ target: PersistedTarget) throws -> PinnedSocket {
-    try PinnedSocket.connect(target)
+  public func openPinnedSocket(_ target: PersistedTarget, failFastOnRefusal: Bool = false) throws -> PinnedSocket {
+    try PinnedSocket.connect(target, failFastOnRefusal: failFastOnRefusal)
+  }
+
+  /// 스레드를 붙잡지 않는 비동기 핀 TLS 소켓(규격 3절 용량·묶음 스트림·WS 중계).
+  /// 검증 정책은 PinnedSocket과 동일한 CertificatePolicy.verifyLeaf 블록을 공유한다.
+  @discardableResult
+  public func openAsyncPinnedSocket(
+    _ target: PersistedTarget,
+    failFastOnRefusal: Bool = true,
+    queue: DispatchQueue,
+    completion: @escaping (Result<AsyncPinnedSocket, ConnectionFailure>) -> Void
+  ) -> () -> Void {
+    AsyncPinnedSocket.connect(target, failFastOnRefusal: failFastOnRefusal, queue: queue, completion: completion)
   }
 
   // MARK: - HTTP over the pinned socket
@@ -130,6 +197,16 @@ public final class RemoteConnection {
       RetryAfterHeader.seconds(headers.first("Retry-After"))
     }
 
+    func accessGrade() -> String? {
+      guard
+        !body.isEmpty,
+        let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+        let access = object["access"] as? String,
+        access == "full" || access == "monitoring"
+      else { return nil }
+      return access
+    }
+
     func isConsoleStatus() -> Bool {
       guard
         let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
@@ -140,9 +217,9 @@ public final class RemoteConnection {
     }
   }
 
-  private func request(_ target: PersistedTarget, path: String, method: String, body: Data?) throws -> HttpResult {
+  private func request(_ target: PersistedTarget, path: String, method: String, body: Data?, failFastOnRefusal: Bool = false) throws -> HttpResult {
     try Self.requireExpectedAuthority(target, "\(target.origin)\(path)")
-    let socket = try openPinnedSocket(target)
+    let socket = try openPinnedSocket(target, failFastOnRefusal: failFastOnRefusal)
     defer { socket.close() }
     do {
       var headers = Headers()
@@ -239,14 +316,16 @@ public final class PinnedSocket: ByteInput, ByteOutput {
   // 핸드셰이크 검증 블록이 기록하는 인증서 실패 — 연결 실패 시 매핑에 쓴다.
   private let verifyFailure: FailureBox
 
-  private final class FailureBox: @unchecked Sendable {
+  final class FailureBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value: CertificateError?
     func set(_ error: CertificateError) { lock.lock(); value = error; lock.unlock() }
     func get() -> CertificateError? { lock.lock(); defer { lock.unlock() }; return value }
   }
 
-  static func connect(_ target: PersistedTarget, failFastOnRefusal: Bool = false) throws -> PinnedSocket {
+  /// PinnedSocket과 AsyncPinnedSocket이 공유하는 단일 핀 TLS 연결 생성기.
+  /// TLS 1.2~1.3, IP 리터럴 SNI 생략, ALPN 미제공, CertificatePolicy.verifyLeaf 단일 경로.
+  static func makeConnection(target: PersistedTarget, queue: DispatchQueue, verifyFailure: FailureBox) -> NWConnection {
     let tls = NWProtocolTLS.Options()
     let options = tls.securityProtocolOptions
     sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
@@ -256,24 +335,14 @@ public final class PinnedSocket: ByteInput, ByteOutput {
       sec_protocol_options_set_tls_server_name(options, target.hostname)
     }
     // ALPN을 제공하지 않으므로 업스트림은 HTTP/2를 선택할 수 없다.
-
-    let socket = PinnedSocket(target: target, tls: tls)
-    try socket.start(target, failFastOnRefusal: failFastOnRefusal)
-    return socket
-  }
-
-  private init(target: PersistedTarget, tls: NWProtocolTLS.Options) {
-    // 시스템 신뢰 평가를 우리 leaf-only 핀 정책으로 대체한다. (박스를 로컬로 먼저 만들어
-    // self 초기화 완료 전에 클로저가 self를 캡처하지 않게 한다.)
-    let box = FailureBox()
-    verifyFailure = box
-    sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trustRef, complete in
+    // 시스템 신뢰 평가를 우리 leaf-only 핀 정책으로 대체한다.
+    sec_protocol_options_set_verify_block(options, { _, trustRef, complete in
       let trust = sec_trust_copy_ref(trustRef).takeRetainedValue()
       guard
         let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
         let leaf = chain.first
       else {
-        box.set(CertificateError("missing_leaf_certificate"))
+        verifyFailure.set(CertificateError("missing_leaf_certificate"))
         complete(false)
         return
       }
@@ -281,10 +350,10 @@ public final class PinnedSocket: ByteInput, ByteOutput {
         try CertificatePolicy.verifyLeaf(leaf, target)
         complete(true)
       } catch let failure as CertificateError {
-        box.set(failure)
+        verifyFailure.set(failure)
         complete(false)
       } catch {
-        box.set(CertificateError("certificate_not_leaf"))
+        verifyFailure.set(CertificateError("certificate_not_leaf"))
         complete(false)
       }
     }, queue)
@@ -292,7 +361,19 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     let parameters = NWParameters(tls: tls)
     let host = NWEndpoint.Host(target.hostname)
     let port = NWEndpoint.Port(rawValue: UInt16(target.port)) ?? 443
-    connection = NWConnection(host: host, port: port, using: parameters)
+    return NWConnection(host: host, port: port, using: parameters)
+  }
+
+  static func connect(_ target: PersistedTarget, failFastOnRefusal: Bool = false) throws -> PinnedSocket {
+    let socket = PinnedSocket(target: target)
+    try socket.start(target, failFastOnRefusal: failFastOnRefusal)
+    return socket
+  }
+
+  private init(target: PersistedTarget) {
+    let box = FailureBox()
+    verifyFailure = box
+    connection = Self.makeConnection(target: target, queue: queue, verifyFailure: box)
   }
 
   /// 연결 거부·도달 불가. NWConnection은 이것을 .failed가 아니라 .waiting으로 알리고 경로가 바뀔 때까지
@@ -394,6 +475,104 @@ public final class PinnedSocket: ByteInput, ByteOutput {
   }
 
   public func close() {
+    connection.cancel()
+  }
+}
+
+/// 스레드를 붙잡지 않는(DispatchSemaphore 미사용) 비동기 핀 TLS 소켓.
+/// PinnedSocket.makeConnection과 동일한 CertificatePolicy.verifyLeaf 블록을 공유한다.
+public final class AsyncPinnedSocket: @unchecked Sendable {
+  public let connection: NWConnection
+  private let queue: DispatchQueue
+  private let closed = Atomic(false)
+
+  private init(connection: NWConnection, queue: DispatchQueue) {
+    self.connection = connection
+    self.queue = queue
+  }
+
+  @discardableResult
+  public static func connect(
+    _ target: PersistedTarget,
+    failFastOnRefusal: Bool = true,
+    timeoutMs: Int = RemoteConnection.timeoutMs,
+    queue: DispatchQueue,
+    completion: @escaping (Result<AsyncPinnedSocket, ConnectionFailure>) -> Void
+  ) -> () -> Void {
+    let verifyFailure = PinnedSocket.FailureBox()
+    let connection = PinnedSocket.makeConnection(target: target, queue: queue, verifyFailure: verifyFailure)
+    let settled = Atomic(false)
+
+    var timeoutWork: DispatchWorkItem?
+    let finish: (Result<AsyncPinnedSocket, ConnectionFailure>) -> Void = { result in
+      guard settled.compareAndSet(expected: false, new: true) else { return }
+      timeoutWork?.cancel()
+      timeoutWork = nil
+      connection.stateUpdateHandler = nil
+      if case .failure = result {
+        connection.cancel()
+      }
+      completion(result)
+    }
+
+    let work = DispatchWorkItem {
+      FleetLog.failed("pinned-tls", "async handshake timed out after \(timeoutMs)ms")
+      finish(.failure(ConnectionFailure("remote_link_unreachable")))
+    }
+    timeoutWork = work
+    queue.asyncAfter(deadline: .now() + .milliseconds(timeoutMs), execute: work)
+
+    connection.stateUpdateHandler = { update in
+      switch update {
+      case .ready:
+        finish(.success(AsyncPinnedSocket(connection: connection, queue: queue)))
+      case .failed, .cancelled:
+        if let certificate = verifyFailure.get() {
+          FleetLog.failed("pinned-tls", certificate.code)
+          finish(.failure(RemoteConnection.mappedTlsFailure(certificate)))
+        } else {
+          finish(.failure(ConnectionFailure("remote_link_unreachable")))
+        }
+      case .waiting(let error):
+        if let certificate = verifyFailure.get() {
+          FleetLog.failed("pinned-tls", certificate.code)
+          finish(.failure(RemoteConnection.mappedTlsFailure(certificate)))
+        } else if failFastOnRefusal && PinnedSocket.isRefusedOrUnreachable(error) {
+          finish(.failure(ConnectionFailure("remote_link_unreachable")))
+        }
+      default:
+        break
+      }
+    }
+    connection.start(queue: queue)
+    return {
+      finish(.failure(ConnectionFailure("remote_link_unreachable")))
+    }
+  }
+
+  public func send(_ data: Data, completion: @escaping (Bool) -> Void) {
+    guard !closed.get() else {
+      queue.async { completion(false) }
+      return
+    }
+    connection.send(content: data, completion: .contentProcessed { error in
+      completion(error == nil)
+    })
+  }
+
+  public func receive(maxLength: Int = 16 * 1024, completion: @escaping (Data?, Bool, NWError?) -> Void) {
+    guard !closed.get() else {
+      queue.async { completion(nil, true, nil) }
+      return
+    }
+    connection.receive(minimumIncompleteLength: 1, maximumLength: maxLength) { data, _, isComplete, error in
+      completion(data, isComplete, error)
+    }
+  }
+
+  public func close() {
+    guard closed.compareAndSet(expected: false, new: true) else { return }
+    connection.stateUpdateHandler = nil
     connection.cancel()
   }
 }
