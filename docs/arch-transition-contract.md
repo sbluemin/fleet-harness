@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.18, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.19, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -385,7 +385,7 @@ Rules:
 2. **Congruent viewports.** The layer's viewport has the same size, origin and zoom as the screen document's viewport. A rectangle measured in the screen document is valid in the layer without conversion. Keeping this true is the runtime's duty; no coordinate crosses the slot.
 3. **`hold()` brackets a popup's life.** While the count is above zero the layer is visible and takes input over its whole area; a press outside every popup reaches the screen's own dismiss handling in the layer. At zero the layer takes no input and what is below it does.
 4. **The layer may be another document.** Popup code uses `element.ownerDocument` and its `defaultView`, never the global `document` or `window`, for listeners, focus and measurement. The runtime guarantees the layer document carries the same stylesheets and the same origin as the screen document.
-5. **The cover marker is gone.** `data-covers-native-view`, `NATIVE_VIEW_COVER_SELECTOR` and the observer in `foundation/ui/native-view.ts` are removed from `fleet-screen`. Nothing in the shared screen makes a native view step aside.
+5. **The cover marker is gone.** `data-covers-native-view`, `NATIVE_VIEW_COVER_SELECTOR` and the observer in `foundation/ui/native-view.ts` are removed from `fleet-screen`. They are already dead: no released shell since Desktop 0.33.0 reads the marker.
 
 Implementations: web and mobile return an element in the same document and a no-op `hold`. Desktop returns the root of its popup-layer surface. The legacy web implementation for old Desktop shells is described in [section 9](#9-old-app-compatibility).
 
@@ -602,14 +602,14 @@ A packaged Desktop installs a newer Console release on every boot, while the she
 
 The document a new core serves at `/console/` is the `fleet-web` build. When that document finds itself inside an old Desktop shell or an old Mobile app, it uses a **legacy slot implementation** from `fleet-web/compat/`:
 
-- `fleet-web/compat/desktop-legacy/`: slot implementations that speak the old shell's seams — the `desktop-surface` navigation signals, shell state published through the server, and a popup layer whose `hold()` raises the old cover marker (`data-covers-native-view`) on its root so the old shell's native views step aside as they do today.
+- `fleet-web/compat/desktop-legacy/`: slot implementations that speak the old shell's seams — the `desktop-surface` navigation signals and shell state published through the server. Its popup layer is an element in the same document with a no-op `hold()`: since Desktop 0.33.0 the window is split into a Console view and a browser column side by side, nothing in a released shell reads the `data-covers-native-view` marker any more (no match in v1.324.0 or on `canary`), and a popup stays inside the Console view as it does today. No marker handling is added for shells older than 0.33.0.
 - `fleet-web/compat/mobile-legacy/`: the same for the old Mobile app's gateway and staged switch.
 - Detecting the old shell happens in the `fleet-web` entry (an entry may detect; the shared screen may not).
 
 What must work for a person on an old shell with a new core:
 
 1. Boot to the main screen of the home server, chat, terminal, objectives, settings.
-2. Fleet Browser with popups above pages behaving as they did before the transition (native view steps aside).
+2. Fleet Browser working as it did before the transition: popups stay inside the Console view and the browser column sits beside it.
 3. **The shell-update prompt and install**, so the person can leave the old shell.
 4. Remote Console: attaching through the old shell's existing flow keeps working, or fails with a message that says to update the app. It never fails silently.
 
@@ -697,3 +697,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.16 | 2026-12-02 | Section 6.1: `ServerConnection.id` is at most 64 characters, so the longest per-server storage key fits a runtime's key cap. |
 | v0.17 | 2026-12-02 | Section 6.7: `@fleet-console/screen/theme.css` is the one path by which a runtime document that does not mount the screen takes theme tokens, and what it may rely on. |
 | v0.18 | 2026-12-02 | The OpenUI judgment engine becomes the leaf package `runtime/fleet-openui` (`@fleet-console/openui`), owned by core: section 2 (eight directories), rule R6, section 4. `openui-guide.ts` moves there from the protocol. The core → screen allow-list entries are gone. Commodore decision eb7ab650. |
+| v0.19 | 2026-12-02 | Section 9 corrected by the desktop lane's measurement: since Desktop 0.33.0 nothing reads the cover marker, so the legacy popup layer does nothing special and popups stay inside the Console view. Sections 6.3 and 9 reworded; no handling for shells older than 0.33.0. |
