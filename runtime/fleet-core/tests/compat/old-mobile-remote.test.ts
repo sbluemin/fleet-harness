@@ -95,7 +95,7 @@ describe.skipIf(REMOTE_HOST === null)("old Mobile 0.7.0-0.10.0 and remote attach
 
     const handshake = await new Promise<{
       readonly protocol: string | null;
-      readonly alpnProtocol: string | false | undefined;
+      readonly alpnProtocol: string | false | null | undefined;
       readonly peer: tls.DetailedPeerCertificate;
     }>((resolve, reject) => {
       const socket = tls.connect(
