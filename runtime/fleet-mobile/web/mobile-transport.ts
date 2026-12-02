@@ -1,45 +1,24 @@
-import type {
-  ClosedFlag,
-  ConnectionTransport,
-  JoinCause,
-  JoinOutcome,
-  TransportError,
-  TransportEventStream,
+import {
+  createSocketOpenError,
+  createTransportError,
+  openTicketedSocket,
+  type ClosedFlag,
+  type ConnectionTransport,
+  type JoinCause,
+  type JoinOutcome,
+  type RawSocket,
+  type TransportEventStream,
 } from "@fleet-console/screen/connection";
-import type { OpenedSocket, ServerManagement, SocketOpenError } from "@fleet-console/screen/slots";
+import type { OpenedSocket, ServerManagement } from "@fleet-console/screen/slots";
 import { type MobileBridgeWindow, readEventDetail } from "./bridge.js";
 import type { MultiplexedEventClient } from "./multiplexed-events.js";
 
+export { createSocketOpenError, createTransportError };
+
 const GATEWAY_ERROR_HEADER = "X-Fleet-Gateway-Error";
+const TERMINAL_WS_PATH = "/api/v1/terminal/ws";
 const PAIRING_NEEDED_GW_ERRORS = new Set(["pin_mismatch", "unpaired"]);
-const PAIRING_NEEDED_JOIN_REASONS = new Set(["unauthorized", "forbidden", "host_mismatch", "pin_mismatch"]);
-
-export function createTransportError(
-  transport: TransportError["transport"],
-  message?: string,
-): TransportError {
-  const err = new Error(message ?? `Transport error (${transport})`) as Error & {
-    transport: TransportError["transport"];
-  };
-  err.name = "TransportError";
-  err.transport = transport;
-  return err;
-}
-
-export function createSocketOpenError(
-  kind: SocketOpenError["kind"],
-  code: string | null,
-  message?: string,
-): SocketOpenError {
-  const err = new Error(message ?? `Socket open failed (${kind}${code ? `: ${code}` : ""})`) as Error & {
-    kind: SocketOpenError["kind"];
-    code: string | null;
-  };
-  err.name = "SocketOpenError";
-  err.kind = kind;
-  err.code = code;
-  return err;
-}
+const PAIRING_NEEDED_JOIN_REASONS = new Set(["unauthorized", "host_mismatch", "pin_mismatch"]);
 
 function isAbortError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -64,7 +43,7 @@ function relayPrefixFor(serverId: string): string {
 }
 
 /**
- * Two low-level mobile socket primitives ready to pass into the upcoming shared
+ * Two low-level mobile socket primitives passed into the shared
  * `openTicketedSocket(deps, kind, fields)` helper from `@fleet-console/screen/connection`.
  *
  * Mobile deliberately does NOT duplicate contract §7.2 ticket paths or refusal tables here.
@@ -80,7 +59,7 @@ export interface MobileSocketPrimitives {
   /** Build the app-origin `wss://<host>/s/<id><wsPath>` URL for this server. */
   webSocketUrl(wsPath: string): string;
   /** Open a raw WebSocket against `wss://<host>/s/<id><wsPath>`. */
-  openWebSocket(wsPath: string): WebSocket;
+  openWebSocket(wsPath: string): RawSocket;
 }
 
 export interface MobileServerTransport extends ConnectionTransport {
@@ -98,11 +77,8 @@ export interface CreateMobileServerTransportOptions {
   readonly eventClient: MultiplexedEventClient;
   readonly fetch?: typeof globalThis.fetch;
   readonly locationHost?: () => string;
-  readonly createWebSocket?: (url: string) => WebSocket;
-  /**
-   * Optional plug-in for `ConnectionTransport.openSocket` once `@fleet-console/screen/connection`
-   * exports `openTicketedSocket`. Until then, `openSocket` rejects with an explicit unimplemented error.
-   */
+  readonly createWebSocket?: (url: string) => RawSocket;
+  /** Optional test override for `ConnectionTransport.openSocket`; defaults to shared `openTicketedSocket`. */
   readonly openSocket?: (
     primitives: MobileSocketPrimitives,
     kind: "terminal" | "chat",
@@ -127,7 +103,7 @@ export function createMobileServerTransport(
     options.locationHost ??
     (() => (typeof location !== "undefined" ? location.host : ""));
   const createWebSocketFn =
-    options.createWebSocket ?? ((url: string) => new WebSocket(url));
+    options.createWebSocket ?? ((url: string) => new globalThis.WebSocket(url) as unknown as RawSocket);
 
   let localClosed = Boolean(options.initiallyClosed);
 
@@ -313,19 +289,23 @@ export function createMobileServerTransport(
       return `wss://${host}${relayPrefix}${normalized}`;
     },
 
-    openWebSocket(wsPath: string): WebSocket {
+    openWebSocket(wsPath: string): RawSocket {
       return createWebSocketFn(socketPrimitives.webSocketUrl(wsPath));
     },
   };
 
-  const openSocket: ConnectionTransport["openSocket"] = async (kind, fields) => {
+  const openSocket: ConnectionTransport["openSocket"] = (kind, fields) => {
     if (options.openSocket) {
       return options.openSocket(socketPrimitives, kind, fields);
     }
-    throw createSocketOpenError(
-      "unreachable",
-      "not_wired",
-      "openSocket awaits shared openTicketedSocket from @fleet-console/screen/connection",
+    return openTicketedSocket(
+      {
+        requestTicket: (ticketPath, body) => socketPrimitives.requestTicket(ticketPath, body),
+        openWithTicket: (ticket) =>
+          socketPrimitives.openWebSocket(`${TERMINAL_WS_PATH}?ticket=${encodeURIComponent(ticket)}`),
+      },
+      kind,
+      fields,
     );
   };
 
@@ -356,6 +336,12 @@ export interface MobileServerManagementBundle {
   dispose(): void;
 }
 
+interface PendingScanEntry {
+  readonly settle: (value: string | null) => void;
+  polling: boolean;
+  dirty: boolean;
+}
+
 /**
  * Control-path client implementing `ServerManagement` over `/app/v1/` (mobile-internal-spec v1.1 §4.3).
  */
@@ -364,30 +350,46 @@ export function createMobileServerManagement(
 ): MobileServerManagementBundle {
   const win = options.win ?? (typeof window !== "undefined" ? (window as unknown as MobileBridgeWindow) : undefined);
   const fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const pendingScans = new Map<string, (value: string | null) => void>();
+  const pendingScans = new Map<string, PendingScanEntry>();
   let disposed = false;
 
   const tryFetchScanResult = async (requestId: string): Promise<void> => {
-    const settle = pendingScans.get(requestId);
-    if (!settle) return;
+    const entry = pendingScans.get(requestId);
+    if (!entry) return;
+    if (entry.polling) {
+      entry.dirty = true;
+      return;
+    }
+    entry.polling = true;
     try {
-      const res = await fetchFn(`/app/v1/scan/${encodeURIComponent(requestId)}`, { method: "GET" });
-      if (res.status === 204) {
-        // Still pending; wait for the next event.
+      while (!disposed && pendingScans.get(requestId) === entry) {
+        entry.dirty = false;
+        let res: Response;
+        try {
+          res = await fetchFn(`/app/v1/scan/${encodeURIComponent(requestId)}`, { method: "GET" });
+        } catch {
+          if (pendingScans.delete(requestId)) entry.settle(null);
+          return;
+        }
+        if (res.status === 204) {
+          // Still pending; if another `fleet-mobile-call` arrived while GET was in flight, check once more.
+          if (entry.dirty) continue;
+          return;
+        }
+        if (pendingScans.get(requestId) !== entry) return;
+        pendingScans.delete(requestId);
+        if (res.status !== 200) {
+          entry.settle(null);
+          return;
+        }
+        const raw: unknown = await res.json().catch(() => null);
+        const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+        const link = typeof obj?.accessLink === "string" && obj.accessLink.length > 0 ? obj.accessLink : null;
+        entry.settle(link);
         return;
       }
-      pendingScans.delete(requestId);
-      if (res.status !== 200) {
-        settle(null);
-        return;
-      }
-      const raw: unknown = await res.json().catch(() => null);
-      const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
-      const link = typeof obj?.accessLink === "string" && obj.accessLink.length > 0 ? obj.accessLink : null;
-      settle(link);
-    } catch {
-      pendingScans.delete(requestId);
-      settle(null);
+    } finally {
+      entry.polling = false;
     }
   };
 
@@ -469,7 +471,9 @@ export function createMobileServerManagement(
           resolve(null);
           return;
         }
-        pendingScans.set(requestId, resolve);
+        pendingScans.set(requestId, { settle: resolve, polling: false, dirty: false });
+        // Poll once immediately in case `fleet-mobile-call` arrived before `pendingScans.set` ran.
+        void tryFetchScanResult(requestId);
       });
     },
   };
@@ -480,8 +484,8 @@ export function createMobileServerManagement(
       if (disposed) return;
       disposed = true;
       win?.removeEventListener("fleet-mobile-call", onMobileCall);
-      for (const settle of pendingScans.values()) {
-        settle(null);
+      for (const entry of pendingScans.values()) {
+        entry.settle(null);
       }
       pendingScans.clear();
     },

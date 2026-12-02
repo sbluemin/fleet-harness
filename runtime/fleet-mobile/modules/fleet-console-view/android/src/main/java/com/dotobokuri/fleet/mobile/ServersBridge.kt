@@ -92,4 +92,94 @@ internal object ServersBridge {
       "const d = Object.freeze(JSON.parse($detailLiteral)); " +
       "window.dispatchEvent(new CustomEvent(\"fleet-mobile-lifecycle\", { detail: d })); })();"
   }
+
+  /**
+   * Serialize a `fleet-mobile-link-result` payload (spec §4.2).
+   * Security boundary: raw link, pairing token, origin, host, port, and fingerprint NEVER enter.
+   */
+  fun serializeLinkResult(event: LinkResultEvent): String {
+    val json = JSONObject()
+      .put("v", 1)
+      .put("ok", event.ok)
+      .put("seq", event.seq)
+    if (event.ok) {
+      json.put("id", requireNotNull(event.id) { "link_result_missing_id" })
+    } else {
+      json.put("reason", requireNotNull(event.reason) { "link_result_missing_reason" })
+      event.retryAfterSeconds?.takeIf { it >= 0 }?.let { json.put("retryAfterSeconds", it) }
+    }
+    return json.toString()
+  }
+
+  /** Dispatch `fleet-mobile-link-result` CustomEvent with top-frame & exact origin guard (spec §4.2). */
+  fun linkResultScript(origin: String, event: LinkResultEvent): String {
+    val originLiteral = JSONObject.quote(origin)
+    val detailLiteral = JSONObject.quote(serializeLinkResult(event))
+    return "(() => { if (window !== window.top || location.origin !== $originLiteral) return; " +
+      "const d = Object.freeze(JSON.parse($detailLiteral)); " +
+      "window.dispatchEvent(new CustomEvent(\"fleet-mobile-link-result\", { detail: d })); })();"
+  }
+}
+
+internal data class LinkResultEvent(
+  val seq: Long,
+  val ok: Boolean,
+  val id: String? = null,
+  val reason: String? = null,
+  val retryAfterSeconds: Int? = null,
+)
+
+/**
+ * Buffers at most one OS deep-link result before the embedded document sends `ready` (including
+ * cold-start links that waited in [PendingLinkQueue]), delivers it once on `ready`, dispatches
+ * post-`ready` results immediately, assigns monotonically increasing `seq` numbers so identical
+ * consecutive failures stay distinct, and clears buffered state on view detach (spec §4.2).
+ */
+internal class LinkResultBuffer {
+  private var nextSeq: Long = 0L
+  private var documentReady: Boolean = false
+  private var pending: LinkResultEvent? = null
+
+  @Synchronized
+  fun record(outcome: AppGateway.AddServerOutcome): LinkResultEvent? {
+    nextSeq += 1L
+    val event = when (outcome) {
+      is AppGateway.AddServerOutcome.Success -> LinkResultEvent(
+        seq = nextSeq,
+        ok = true,
+        id = outcome.id,
+      )
+      is AppGateway.AddServerOutcome.Failure -> LinkResultEvent(
+        seq = nextSeq,
+        ok = false,
+        reason = outcome.reason,
+        retryAfterSeconds = outcome.retryAfterSeconds,
+      )
+    }
+    if (documentReady) return event
+    pending = event
+    return null
+  }
+
+  @Synchronized
+  fun onDocumentReady(): LinkResultEvent? {
+    documentReady = true
+    val queued = pending
+    pending = null
+    return queued
+  }
+
+  @Synchronized
+  fun onDocumentReloading() {
+    documentReady = false
+  }
+
+  @Synchronized
+  fun onDetached() {
+    documentReady = false
+    pending = null
+  }
+
+  @Synchronized
+  internal fun hasPendingForTest(): Boolean = pending != null
 }

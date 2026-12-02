@@ -1,3 +1,4 @@
+import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import { describe, expect, it } from "vitest";
 import {
   type MobileBridgeWindow,
@@ -5,6 +6,7 @@ import {
 } from "../bridge.js";
 import {
   DEVICE_STORAGE_MAX_KEY_LENGTH,
+  DEVICE_STORAGE_MAX_STORE_MESSAGE_BYTES,
   DEVICE_STORAGE_MAX_TOTAL_BYTES,
   DEVICE_STORAGE_MAX_VALUE_BYTES,
   createMobileDeviceStorage,
@@ -76,7 +78,8 @@ describe("createMobileShellSlots", () => {
       storage: { v: 1, values: { "fleet-console.theme-hint": "dark" } },
     });
 
-    const bundle = createMobileShellSlots({ win, doc: null });
+    const warnings: string[] = [];
+    const bundle = createMobileShellSlots({ win, doc: null, warn: (msg) => warnings.push(msg) });
     const { shell, popups, fonts, pages, updates } = bundle;
 
     expect(shell.appVersion).toBe("1.324.0");
@@ -90,6 +93,8 @@ describe("createMobileShellSlots", () => {
     expect(shell.preferences?.colorMode.get()).toBe("dark");
     expect(shell.preferences?.textSize.get()).toBe("large");
     expect(shell.preferences?.systemScheme.get()).toBe("light");
+    expect(fonts.deviceFonts.get()).toBe("unavailable");
+    expect(fonts.bundled).toEqual(SCREEN_BUNDLED_FONTS);
     expect(fonts.scale.get()).toBe(1.25);
     expect(shell.storage?.get("fleet-console.theme-hint")).toBe("dark");
 
@@ -105,8 +110,25 @@ describe("createMobileShellSlots", () => {
       foreground: "#eeeeee",
       surfaces: { bg: "#111111", bgDeep: "#080808", surface: "#1c1c1c", scrim: "#00000080" },
     });
-    // Invalid hex color is ignored silently
-    shell.setAppearance({ scheme: "dark", background: "red", foreground: "#eeeeee" });
+    // Partial invalid color (rgb/named) MUST NOT drop the whole call: apply valid colors,
+    // keep the last valid value for invalid fields, and emit one warning line.
+    shell.setAppearance({
+      scheme: "dark",
+      background: "rgb(10, 20, 30)",
+      foreground: "#fafafa",
+      surfaces: { bg: "#121212", bgDeep: "red", surface: "#202020", scrim: "not-a-color" },
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("background");
+    expect(warnings[0]).toContain("bgDeep");
+    expect(warnings[0]).toContain("scrim");
+    // Omitted `surfaces` (e.g., handoff 8 when scrim cannot be resolved) keeps last valid surfaces with no warning.
+    shell.setAppearance({
+      scheme: "dark",
+      background: "#131313",
+      foreground: "#fefefe",
+    });
+    expect(warnings).toHaveLength(1);
     shell.systemBars?.setSurfaces({ top: "bg-deep", bottom: "surface" });
     shell.systemBars?.setEdgeToEdge(true);
     shell.systemBars?.setEdgeToEdge(false);
@@ -138,6 +160,28 @@ describe("createMobileShellSlots", () => {
         bg: "#111111",
         bgDeep: "#080808",
         surface: "#1c1c1c",
+        scrim: "#00000080",
+      },
+      {
+        v: 1,
+        type: "colors",
+        scheme: "dark",
+        background: "#111111",
+        foreground: "#fafafa",
+        bg: "#121212",
+        bgDeep: "#080808",
+        surface: "#202020",
+        scrim: "#00000080",
+      },
+      {
+        v: 1,
+        type: "colors",
+        scheme: "dark",
+        background: "#131313",
+        foreground: "#fefefe",
+        bg: "#121212",
+        bgDeep: "#080808",
+        surface: "#202020",
         scrim: "#00000080",
       },
       { v: 1, type: "chrome", top: "bg-deep", bottom: "surface" },
@@ -250,6 +294,14 @@ describe("createMobileDeviceStorage", () => {
     // Value cap: > 512 KiB UTF-8 (including multi-byte UTF-8)
     expectQuotaThrow(() => storage.set("k1", "a".repeat(DEVICE_STORAGE_MAX_VALUE_BYTES + 1)));
     expect(storage.get("k1")).toBe("v1"); // unchanged!
+
+    // Serialized store message cap (2 MiB): 400 KiB of NUL bytes fits 512 KiB raw UTF-8,
+    // but JSON escapes each `\u0000` into 6 bytes (~2.4 MB > 2 MiB) -> MUST throw QuotaExceededError!
+    expect(DEVICE_STORAGE_MAX_STORE_MESSAGE_BYTES).toBe(2 * 1024 * 1024);
+    const postedBeforeEscaped = posted.length;
+    expectQuotaThrow(() => storage.set("k1", "\u0000".repeat(400_000)));
+    expect(storage.get("k1")).toBe("v1");
+    expect(posted.length).toBe(postedBeforeEscaped);
 
     // Total cap: > 4 MiB UTF-8
     const smallCapStorage = createMobileDeviceStorage({

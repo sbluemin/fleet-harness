@@ -240,4 +240,43 @@ describe("createMultiplexedEventClient", () => {
 
     client.dispose();
   });
+
+  it("delivers named heartbeat events to channel heartbeat listeners and ignores hub keepalive/non-channel events", async () => {
+    const createdSources: FakeEventSource[] = [];
+    const client = createMultiplexedEventClient({
+      fetch: async (_input, init) => {
+        if (init?.method === "POST") {
+          return new Response(JSON.stringify({ channel: "hb-1" }), { status: 200 });
+        }
+        return new Response(null, { status: 204 });
+      },
+      createEventSource: (url) => {
+        const es = new FakeEventSource(url);
+        createdSources.push(es);
+        return es;
+      },
+    });
+
+    const ch = client.openChannel("srv-a", "/api/v1/agent/events");
+    const heartbeats: string[] = [];
+    const messages: string[] = [];
+    ch.on("heartbeat", (data) => heartbeats.push(data));
+    ch.on("message", (data) => messages.push(data));
+
+    const es = createdSources[0]!;
+    es.emit("hello", { stream: "st-hb" });
+    await flushMicrotasks();
+
+    es.emit("o", { c: "hb-1", status: 200 });
+    // (가) Upstream `event: heartbeat` + `data: {}` arrives as `e` frame with e:"heartbeat", d:"{}"
+    es.emit("e", { c: "hb-1", e: "heartbeat", d: "{}" });
+    // (나) Hub keepalive / unknown SSE event types never reach channel listeners
+    es.emit("keepalive", "");
+    es.emit("message", ":keepalive");
+
+    expect(heartbeats).toEqual(["{}"]);
+    expect(messages).toEqual([]);
+
+    client.dispose();
+  });
 });

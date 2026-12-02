@@ -1,10 +1,13 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
 
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
+import type { ConsoleLanguagePreference } from "../integration/types.js";
+import { LOCALE_STORAGE_KEY, type ScreenStorage } from "../runtime/screen-storage.js";
+import { getTransitionalStorage } from "../runtime/transitional/index.js";
 import { CORE_MESSAGES, type CoreMessageKey } from "./messages/index.js";
 import { MOBILE_MESSAGES } from "./mobile-messages.js";
 
@@ -13,8 +16,44 @@ const translators: Record<ConsoleLocale, Translate<CoreMessageKey>> = {
   ko: createTranslator(CORE_MESSAGES, "ko"),
 };
 
+function parseStoredLocale(raw: string | null): ConsoleLocale | null {
+  return raw === "en" || raw === "ko" ? raw : null;
+}
+
+/**
+ * 화면 표시 언어 결정(지휘관 결정):
+ * 기기 키 `fleet-console.locale` → 서버 전역 설정 언어 → `navigator.language`.
+ */
+export function resolveDeviceLocale(
+  serverPreference?: ConsoleLanguagePreference | null,
+  storage: ScreenStorage = getTransitionalStorage(),
+): ConsoleLocale {
+  const stored = parseStoredLocale(storage.device.get(LOCALE_STORAGE_KEY));
+  if (stored !== null) return stored;
+  if (serverPreference === "en" || serverPreference === "ko") return serverPreference;
+  return resolveConsoleLanguage("auto");
+}
+
+/** 기기 표시 언어를 기록한다(`shell.setLocale` 구독자가 즉시 따라간다). */
+export function setDeviceLocale(
+  locale: ConsoleLocale,
+  storage: ScreenStorage = getTransitionalStorage(),
+): void {
+  storage.device.set(LOCALE_STORAGE_KEY, locale);
+}
+
+function subscribeDeviceLocale(listener: () => void): () => void {
+  return getTransitionalStorage().device.subscribe(LOCALE_STORAGE_KEY, listener);
+}
+
+function getStoredDeviceLocale(): ConsoleLocale | null {
+  return parseStoredLocale(getTransitionalStorage().device.get(LOCALE_STORAGE_KEY));
+}
+
 export function useConsoleLocale(): ConsoleLocale {
+  const deviceLocale = useSyncExternalStore(subscribeDeviceLocale, getStoredDeviceLocale, () => null);
   const globalSettings = useGlobalSettingsStore();
+  if (deviceLocale !== null) return deviceLocale;
   return resolveConsoleLanguage(globalSettings.state?.language ?? "auto");
 }
 

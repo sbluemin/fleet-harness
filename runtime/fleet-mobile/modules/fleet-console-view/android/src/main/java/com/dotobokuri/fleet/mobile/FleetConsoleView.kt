@@ -116,6 +116,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private var embeddedPendingRecovery = false
   private var embeddedRendererReloadStopped = false
   private val embeddedLinks = PendingLinkQueue<AppGateway>()
+  private val linkResultBuffer = LinkResultBuffer()
   private var embeddedSurfaceColors: AppearanceMessage.Colors? = null
   private var embeddedNetworkCallback: ConnectivityManager.NetworkCallback? = null
   private val embeddedSawNetworkLoss = AtomicBoolean(false)
@@ -268,7 +269,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     if (embeddedMode) {
       val gateway = embeddedLinks.enqueueOrTarget(rawLink)
       if (gateway != null && !detached) {
-        worker.execute { gateway.addServerFromLink(rawLink) }
+        worker.execute { handleEmbeddedLink(gateway, rawLink) }
       }
       return
     }
@@ -517,6 +518,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   override fun onDetachedFromWindow() {
     detached = true
     val activeEmbeddedGateway = embeddedLinks.onDetached()
+    linkResultBuffer.onDetached()
     unregisterEmbeddedNetworkCallback()
     FleetLinkInbox.detach(linkReceiver)
     embeddedReadyFallback?.let(main::removeCallbacks)
@@ -595,7 +597,20 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       }
       for (initialLink in initialLinks) {
         if (detached) break
-        gateway.addServerFromLink(initialLink)
+        handleEmbeddedLink(gateway, initialLink)
+      }
+    }
+  }
+
+  private fun handleEmbeddedLink(gateway: AppGateway, rawLink: String) {
+    if (detached) return
+    val outcome = gateway.addServerFromLink(rawLink)
+    if (detached) return
+    main.post {
+      if (detached || appGateway !== gateway) return@post
+      val immediate = linkResultBuffer.record(outcome)
+      if (immediate != null) {
+        deliverEmbeddedLinkResult(gateway, immediate)
       }
     }
   }
@@ -603,6 +618,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private fun mountEmbeddedWebView(gateway: AppGateway, recovered: Boolean = false) {
     if (detached) return
     embeddedReadyRevealed = false
+    linkResultBuffer.onDocumentReloading()
     embeddedReadyFallback?.let(main::removeCallbacks)
     embeddedReadyFallback = null
     embeddedView?.let { old ->
@@ -773,6 +789,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     embeddedReadyFallback?.let(main::removeCallbacks)
     embeddedReadyFallback = null
     embeddedReadyRevealed = false
+    linkResultBuffer.onDocumentReloading()
     discardDeadView(view)
     embeddedView = null
     val gateway = appGateway ?: return
@@ -836,6 +853,12 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     val view = embeddedView ?: return
     val gateway = appGateway ?: return
     view.evaluateJavascript(ServersBridge.callReadyScript(gateway.origin, requestId), null)
+  }
+
+  private fun deliverEmbeddedLinkResult(gateway: AppGateway, event: LinkResultEvent) {
+    if (detached || appGateway !== gateway) return
+    val view = embeddedView ?: return
+    view.evaluateJavascript(ServersBridge.linkResultScript(gateway.origin, event), null)
   }
 
   private fun emitEmbeddedLifecycle(type: String) {
@@ -1381,7 +1404,14 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         appearanceStore.saveLocale(message.locale)
         emitPayload(mapOf("type" to "locale", "locale" to message.locale))
       }
-      AppearanceMessage.Ready -> if (embeddedMode) revealEmbeddedWebView()
+      AppearanceMessage.Ready -> if (embeddedMode) {
+        revealEmbeddedWebView()
+        val gateway = appGateway
+        val pending = linkResultBuffer.onDocumentReady()
+        if (gateway != null && pending != null) {
+          deliverEmbeddedLinkResult(gateway, pending)
+        }
+      }
       AppearanceMessage.Consoles -> emitPayload(mapOf("type" to "consoles"))
       AppearanceMessage.Roster -> if (consolesReady(activeAppearanceChannelReady)) requestRosters()
       is AppearanceMessage.Switch -> switchConsole(message)

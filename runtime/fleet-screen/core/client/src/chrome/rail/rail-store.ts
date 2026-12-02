@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { createListenerSet } from "../../integration/listener-set.js";
+import type { ScreenStorage } from "../../runtime/screen-storage.js";
+import { getTransitionalServer, getTransitionalStorage, hasTransitionalStorage } from "../../runtime/transitional/index.js";
 
 /* 레일은 다중 고정(pin) 스택에서 단일 독점 슬롯으로 회귀했다 — 카드에는 패널이 하나만 상주한다.
    - activePanelId: 카드에 상주하는 유일한 패널. localStorage에 영속.
@@ -30,7 +32,7 @@ const LEGACY_PREFS_CHROME_EXPANDED = "fleet-console.rail.chromeExpanded";
 const listeners = createListenerSet();
 const personListeners = new Set<(open: boolean) => void>();
 let store: RailStore = {
-  activePanelId: readStoredActivePanelId(),
+  activePanelId: null,
   panelExtraWidth: 0,
   panelSoloWidth: null,
   panelSoloMaxWidth: null,
@@ -40,7 +42,36 @@ let store: RailStore = {
   expandedMinWidthPx: 0,
   detailOverlayLeft: null,
 };
-try { localStorage.removeItem(LEGACY_PREFS_CHROME_EXPANDED); } catch { /* ignore */ }
+let hydratedStorage: ScreenStorage | null = null;
+let hydratedServerId: string | null = null;
+
+function ensureRailStoreHydrated(emitIfChanged: boolean): void {
+  if (!hasTransitionalStorage()) return;
+  const currentStorage = getTransitionalStorage();
+  const currentServerId = getTransitionalServer()?.id ?? null;
+  if (hydratedStorage === currentStorage && hydratedServerId === currentServerId) return;
+  hydratedStorage = currentStorage;
+  hydratedServerId = currentServerId;
+  currentStorage.device.set(LEGACY_PREFS_CHROME_EXPANDED, null);
+  const nextActive = readStoredActivePanelId();
+  if (nextActive !== store.activePanelId) {
+    const nextStore: RailStore = { ...store, activePanelId: nextActive };
+    if (emitIfChanged) setStore(nextStore);
+    else store = nextStore;
+  }
+}
+
+/** `mountScreen`이 저장소·활성 서버를 묶은 뒤 또는 서버 전환 시 호출해 저장된 레일 상태를 수화한다. */
+export function hydrateRailStoreFromStorage(): void {
+  ensureRailStoreHydrated(true);
+}
+
+/** `mountScreen.unmount()` 시 수화 표식을 지워 다음 마운트가 새 저장소에서 다시 읽게 한다. */
+export function resetRailStoreHydration(): void {
+  hydratedStorage = null;
+  hydratedServerId = null;
+  store = { ...store, activePanelId: null };
+}
 
 export const subscribeRailStore = listeners.subscribe;
 
@@ -54,12 +85,16 @@ export function useDetailOverlayLeft(): number | null {
 }
 
 export function getRailStoreSnapshot(): RailStore {
+  ensureRailStoreHydrated(false);
   return store;
 }
 
 // 구독은 필드 단위다 — 스냅숏 전체를 구독하면 레일 끌기가 매 픽셀 보고하는 점유 폭 하나에도 모든 구독자가 다시 그린다.
 function useRailStoreField<K extends keyof RailStore>(key: K): RailStore[K] {
-  return useSyncExternalStore(subscribeRailStore, () => store[key]);
+  return useSyncExternalStore(subscribeRailStore, () => {
+    ensureRailStoreHydrated(false);
+    return store[key];
+  });
 }
 
 /**
@@ -217,6 +252,7 @@ export function useRailDragDeltaPx(follow: boolean): number {
 }
 
 function activateRailPanel(id: string): void {
+  ensureRailStoreHydrated(false);
   if (store.activePanelId === id) return;
   // 교체는 이전 패널의 확장 폭 요구도 함께 내린다 — 화면에 없는 요구가 아레나를 점유하면 안 된다.
   setStore({ ...store, activePanelId: id, panelExtraWidth: 0, panelSoloWidth: null, panelSoloMaxWidth: null });
@@ -224,30 +260,31 @@ function activateRailPanel(id: string): void {
 }
 
 function deactivateRailPanel(): void {
+  ensureRailStoreHydrated(false);
   if (store.activePanelId === null) return;
   setStore({ ...store, activePanelId: null, panelExtraWidth: 0, panelSoloWidth: null, panelSoloMaxWidth: null });
   saveStoredActivePanelId(null);
 }
 
+function railPanelScope() {
+  return getTransitionalServer()?.storage ?? getTransitionalStorage().device;
+}
+
 function readStoredActivePanelId(): string | null {
   try {
-    const stored = localStorage.getItem(PREFS_ACTIVE_PANEL);
+    const scope = railPanelScope();
+    const stored = scope.get(PREFS_ACTIVE_PANEL);
     if (stored !== null) {
       // 스택 키가 남아 있으면 함께 걷는다 — 활성 키가 지워진 뒤 옛 스택이 되살아나면 안 된다.
-      try { localStorage.removeItem(LEGACY_PREFS_PINNED_PANELS); } catch { /* ignore */ }
+      scope.set(LEGACY_PREFS_PINNED_PANELS, null);
       const active = normalizeStoredPanelId(stored);
       // 퇴역 id는 같은 키에 살아 있다. 정규화만 하고 다시 쓰지 않으면
       // 매 로드가 유령 키를 되살린다(출시본 1회성 승격).
-      if (active !== stored) {
-        try {
-          if (active === null) localStorage.removeItem(PREFS_ACTIVE_PANEL);
-          else localStorage.setItem(PREFS_ACTIVE_PANEL, active);
-        } catch { /* best-effort migration */ }
-      }
+      if (active !== stored) scope.set(PREFS_ACTIVE_PANEL, active);
       return active;
     }
     // 스택 시절의 기억을 독점 슬롯으로 승격한다 — 첫 고정(최상단 섹션)이 살아남는다(1회성 마이그레이션).
-    const raw = localStorage.getItem(LEGACY_PREFS_PINNED_PANELS);
+    const raw = scope.get(LEGACY_PREFS_PINNED_PANELS);
     if (raw === null) return null;
     let active: string | null = null;
     const parsed: unknown = JSON.parse(raw);
@@ -255,11 +292,8 @@ function readStoredActivePanelId(): string | null {
       const first = parsed.find((id): id is string => typeof id === "string" && id !== "");
       active = first === undefined ? null : normalizeStoredPanelId(first);
     }
-    try {
-      if (active === null) localStorage.removeItem(PREFS_ACTIVE_PANEL);
-      else localStorage.setItem(PREFS_ACTIVE_PANEL, active);
-      localStorage.removeItem(LEGACY_PREFS_PINNED_PANELS);
-    } catch { /* best-effort migration */ }
+    scope.set(PREFS_ACTIVE_PANEL, active);
+    scope.set(LEGACY_PREFS_PINNED_PANELS, null);
     return active;
   } catch { return null; }
 }
@@ -279,10 +313,7 @@ function normalizeStoredPanelId(stored: string): string | null {
 }
 
 function saveStoredActivePanelId(id: string | null): void {
-  try {
-    if (id === null) localStorage.removeItem(PREFS_ACTIVE_PANEL);
-    else localStorage.setItem(PREFS_ACTIVE_PANEL, id);
-  } catch { /* ignore */ }
+  railPanelScope().set(PREFS_ACTIVE_PANEL, id);
 }
 
 function setStore(next: RailStore): void {
