@@ -278,7 +278,7 @@
   z-index: 42;
   top: 56px;
   right: 16px;
-  max-width: min(420px, calc(100vw - 32px));
+  max-width: min(420px, calc(100 * var(--console-vw) - 32px));
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -373,7 +373,7 @@
   z-index: 40;
   top: 58px;
   left: 16px;
-  width: min(396px, calc(100vw - 16px));
+  width: min(396px, calc(100 * var(--console-vw) - 16px));
   max-height: min(640px, calc(100vh - 24px));
   display: flex;
   flex-direction: column;
@@ -453,11 +453,11 @@
 .approval-link { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-lg); box-shadow: inset 0 0 0 0.5px var(--hairline); font-size: var(--t-md); color: var(--text-secondary); }
 .approval-link span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .approval-link button { border: 0; background: none; color: var(--text-primary); font: inherit; font-size: var(--t-sm); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
-.approval-toasts { position: fixed; z-index: 50; right: 16px; bottom: 16px; display: grid; gap: 8px; width: min(360px, calc(100vw - 32px)); }
+.approval-toasts { position: fixed; z-index: 50; right: 16px; bottom: 16px; display: grid; gap: 8px; width: min(360px, calc(100 * var(--console-vw) - 32px)); }
 .approval-toasts p { margin: 0; padding: 10px 14px; border-radius: var(--radius-lg); background: var(--surface-panel-raised); color: var(--text-primary); box-shadow: inset 0 0 0 0.5px var(--hairline-strong); font-size: var(--t-md); }
 .num { font-variant-numeric: tabular-nums; }
 
-@media (max-width: 420px) {
+@container console-area (max-width: 420px) {
   .approval-surface { top: 8px; right: 8px; left: 8px; width: auto; }
   .approval-diff-line { grid-template-columns: 44px 1fr; }
   .approval-peek { display: none; }

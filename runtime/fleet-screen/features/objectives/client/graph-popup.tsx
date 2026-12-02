@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { intersects, type Rect } from "./graph-layout.js";
 
 const rect = (r: DOMRect): Rect => ({ x: r.left, y: r.top, w: r.width, h: r.height });
@@ -36,8 +37,10 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
     for (let parent = node.parentElement; parent; parent = parent.parentElement) ancestors.push(parent);
     const place = () => {
       if (!node.isConnected) { setPosition(null); return; }
+      const area = getConsoleAreaRect();
+      const origin = getFixedOrigin(pop);
       const nb = rect(node.getBoundingClientRect());
-      let visibleLeft = 0, visibleRight = innerWidth, visibleTop = 0, visibleBottom = innerHeight;
+      let visibleLeft = area.left, visibleRight = area.right, visibleTop = area.top, visibleBottom = area.bottom;
       for (const ancestor of ancestors) {
         const style = getComputedStyle(ancestor);
         if (style.display === "contents") continue;
@@ -56,8 +59,8 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
       }
       const self = [nb, ...(name ? [rect(name.getBoundingClientRect())] : [])];
       const bb = boundary.getBoundingClientRect();
-      const left = Math.max(8, bb.left + 4), right = Math.min(innerWidth - 8, bb.right - 4);
-      const top = 8, bottom = innerHeight - 8;
+      const left = Math.max(area.left + 8, bb.left + 4), right = Math.min(area.right - 8, bb.right - 4);
+      const top = area.top + 8, bottom = area.bottom - 8;
       const width = Math.min(bb.width >= 700 ? 300 : 280, right - left);
       pop.style.width = `${width}px`;
       const full = Math.min((pop.querySelector<HTMLElement>(".objectives-popup-body")?.scrollHeight ?? pop.scrollHeight) + 22, 490);
@@ -88,7 +91,8 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
       candidates.sort((a, b) => a.score - b.score);
       const best = candidates[0];
       if (best) {
-        setPosition(old => old && ["x", "y", "width", "height", "tail", "side"].every(k => old[k as keyof typeof old] === best[k as keyof typeof best]) ? old : best);
+        const placed = { ...best, x: best.x - origin.x, y: best.y - origin.y };
+        setPosition(old => old && ["x", "y", "width", "height", "tail", "side"].every(k => old[k as keyof typeof old] === placed[k as keyof typeof placed]) ? old : placed);
         // 팝업 위에서 대상 선을 이어 그리되, 본문 대신 안쪽 여백을 따라 우회하여 글자를 가로지르지 않는다.
         const paths = [...boundary.querySelectorAll<SVGPathElement>(".objectives-graph-edge")].filter(e => e.dataset.from === missionId || e.dataset.to === missionId);
         const next = paths.map(path => {
@@ -112,7 +116,7 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
             const detour = Array.from({ length: steps }, (_, i) => at(start + delta * i / (steps - 1)));
             points.splice(first, last - first + 1, ...detour);
           }
-          return { d: points.map((p, i) => `${i ? "L" : "M"}${p.x},${p.y}`).join(" "), down: path.dataset.from === missionId };
+          return { d: points.map((p, i) => `${i ? "L" : "M"}${p.x - origin.x},${p.y - origin.y}`).join(" "), down: path.dataset.from === missionId };
         });
         setLinks(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
       }
@@ -123,9 +127,9 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
     const observer = new ResizeObserver(schedule);
     observer.observe(pop); observer.observe(boundary); observer.observe(node);
     for (const ancestor of ancestors) observer.observe(ancestor);
-    window.addEventListener("resize", schedule);
+    const unsubResize = subscribeConsoleAreaResize(schedule);
     document.addEventListener("scroll", schedule, true);
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); window.removeEventListener("resize", schedule); document.removeEventListener("scroll", schedule, true); };
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); unsubResize(); document.removeEventListener("scroll", schedule, true); };
   }, [missionId, layout, boundary]);
   const focused = useRef(false);
   useLayoutEffect(() => { focused.current = false; }, [missionId, focus, closing]);

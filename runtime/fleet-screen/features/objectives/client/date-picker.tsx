@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import {
   PopupPortal,
@@ -51,11 +52,13 @@ export function DatePicker({ anchor, trigger, value, language, t, onPick, onClos
     const card = cardRef.current;
     if (!card) return;
     const win = getOwnerWindow(card) ?? window;
+    const area = getConsoleAreaRect(win);
+    const origin = getFixedOrigin(card);
     const rect = card.getBoundingClientRect();
-    const left = Math.max(8, Math.min(anchor.left, win.innerWidth - rect.width - 8));
+    const winLeft = Math.max(area.left + 8, Math.min(anchor.left, area.right - rect.width - 8));
     const below = anchor.bottom + 6;
-    const top = below + rect.height > win.innerHeight - 8 ? Math.max(8, anchor.top - rect.height - 6) : below;
-    setPos({ left, top });
+    const winTop = below + rect.height > area.bottom - 8 ? Math.max(area.top + 8, anchor.top - rect.height - 6) : below;
+    setPos({ left: winLeft - origin.x, top: winTop - origin.y });
   }, [anchor, month]);
   usePopupDismiss({
     open: true,

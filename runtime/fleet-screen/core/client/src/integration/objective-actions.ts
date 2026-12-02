@@ -4,8 +4,16 @@ import { ApiError, archiveObjective } from "../../../../features/execution/clien
 import { type ObjectiveArchiveReceipt } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
 import type { ObjectiveRecord } from "./types.js";
+import { getTransitionalServer } from "../runtime/transitional/index.js";
 import { fetchObjectiveRecords } from "./api.js";
-import { getState, hydrateObjectiveRecords, setActiveObjective } from "./store.js";
+import {
+  getServerConsoleState,
+  getState,
+  hydrateObjectiveRecords,
+  hydrateServerObjectiveRecords,
+  setActiveObjective,
+  setServerConsoleState,
+} from "./store.js";
 
 // ─── archive ───────────────────────────────────────────────────────────────────
 
@@ -29,6 +37,7 @@ export function isArchivingObjective(objectiveId: string): boolean {
 export async function archiveObjectiveFromUi(objectiveId: string): Promise<ArchiveOutcome | null> {
   if (archivingObjectiveIds.has(objectiveId)) return null;
   archivingObjectiveIds.add(objectiveId);
+  const originStore = getTransitionalServer();
   let outcome: ArchiveOutcome;
   try {
     outcome = { ok: true, receipt: await archiveObjective(objectiveId) };
@@ -37,8 +46,17 @@ export async function archiveObjectiveFromUi(objectiveId: string): Promise<Archi
   } finally {
     archivingObjectiveIds.delete(objectiveId);
   }
-  if (getState().activeObjectiveId !== null && outcome.ok && outcome.receipt.objectiveIds.includes(getState().activeObjectiveId!)) setActiveObjective(null);
-  await fetchObjectiveRecords(null).then(hydrateObjectiveRecords).catch(() => {});
+  const bucketState = originStore ? getServerConsoleState(originStore) : getState();
+  if (bucketState.activeObjectiveId !== null && outcome.ok && outcome.receipt.objectiveIds.includes(bucketState.activeObjectiveId)) {
+    if (originStore) setServerConsoleState(originStore, { activeObjectiveId: null, activeObjectiveAcknowledged: true });
+    else setActiveObjective(null);
+  }
+  await fetchObjectiveRecords(null, undefined, originStore)
+    .then((records) => {
+      if (originStore) hydrateServerObjectiveRecords(originStore, records);
+      else hydrateObjectiveRecords(records);
+    })
+    .catch(() => {});
   return outcome;
 }
 

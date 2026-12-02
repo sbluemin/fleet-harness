@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 
 import { AttachImageIcon } from "../../execution/client/composer-primitives/icons.js";
 import type { Translate } from "@fleet-console/i18n";
+import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
@@ -84,7 +85,11 @@ export function AttachButton({ objective, t, upload, sending }: {
   useLayoutEffect(() => {
     if (!open) return;
     const rect = buttonRef.current?.getBoundingClientRect();
-    if (rect) setAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+    if (!rect) return;
+    const area = getConsoleAreaRect();
+    const portalTarget = getConsoleAreaPopupRoot() ?? document.body;
+    const origin = getFixedOrigin(portalTarget);
+    setAnchor({ top: rect.bottom + 6 - origin.y, right: Math.max(8, area.right - rect.right) });
   }, [open]);
   return (
     <span className="objectives-att-slot" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
@@ -98,7 +103,7 @@ export function AttachButton({ objective, t, upload, sending }: {
           <b>{label}</b>
           {full ? t("objectives.att.errCount") : t("objectives.att.hint")}
         </span>,
-        document.body,
+        getConsoleAreaPopupRoot() ?? document.body,
       )}
     </span>
   );
