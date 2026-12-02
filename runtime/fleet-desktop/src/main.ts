@@ -69,7 +69,7 @@ import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/brows
 import { type DesktopShellWindow } from "./shell-window.js";
 import { applyOwnScreenWindowPolicy, applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
 import { createDesktopAppProtocolHandler, DESKTOP_APP_SCHEME, DESKTOP_SCREEN_ENTRY_URL, DESKTOP_SCREEN_PARTITION, installScreenSessionRequestGate, isDesktopAppOrigin, registerDesktopAppScheme } from "./app-scheme.js";
-import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, type RemoteApprovalPrompt } from "./connection-join.js";
+import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, MAX_PENDING_EXTERNAL_LINKS, type RemoteApprovalPrompt } from "./connection-join.js";
 import { createConnectionRegistry, type ConnectionProjection } from "./connection-registry.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
@@ -189,8 +189,25 @@ let deliverAccessLink: ((link: string) => void) | null = null;
 
 function receiveAccessLink(link: string | null): void {
   if (link === null) return;
-  if (deliverAccessLink) deliverAccessLink(link);
-  else pendingAccessLinks.push(link);
+  if (deliverAccessLink) {
+    deliverAccessLink(link);
+    return;
+  }
+  const existingIdx = pendingAccessLinks.indexOf(link);
+  if (existingIdx !== -1) {
+    pendingAccessLinks.splice(existingIdx, 1);
+    pendingAccessLinks.push(link);
+    return;
+  }
+  let dropped = 0;
+  while (pendingAccessLinks.length >= MAX_PENDING_EXTERNAL_LINKS) {
+    pendingAccessLinks.shift();
+    dropped += 1;
+  }
+  pendingAccessLinks.push(link);
+  if (dropped > 0) {
+    bootLogger?.info(`pre-boot access link queue overflow: dropped=${dropped}`);
+  }
 }
 
 app.on("open-url", (event, url) => {

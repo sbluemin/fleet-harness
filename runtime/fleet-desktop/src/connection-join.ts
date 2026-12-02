@@ -157,6 +157,8 @@ export interface ConnectionJoinExecutor {
 const JOIN_PATH = "/api/v1/join";
 const DEFAULT_JOIN_TIMEOUT_MS = 10_000;
 const MAX_JOIN_BODY_BYTES = 64 * 1024;
+/** 문서 준비 전 OS가 넘긴 링크 대기열 상한(모바일 `FleetLinkInbox`와 동일한 4개). */
+export const MAX_PENDING_EXTERNAL_LINKS = 4;
 const DEFAULT_JOIN_BUDGET: JoinRateBudget = {
   capacity: 3,
   refillPerSecond: 12 / 60, // 분당 12회, 버스트 3
@@ -683,7 +685,23 @@ export function createExternalAccessLinkCoordinator(
     enqueue(accessLink: string): void {
       if (typeof accessLink !== "string" || accessLink.trim().length === 0) return;
       if (!documentReady) {
+        // 대기 중인 링크와 완전히 같은 문자열이면 하나로 합친다(최신 순위로 이동).
+        const existingIndex = pendingLinks.indexOf(accessLink);
+        if (existingIndex !== -1) {
+          pendingLinks.splice(existingIndex, 1);
+          pendingLinks.push(accessLink);
+          return;
+        }
+        let dropped = 0;
+        while (pendingLinks.length >= MAX_PENDING_EXTERNAL_LINKS) {
+          pendingLinks.shift();
+          dropped += 1;
+        }
         pendingLinks.push(accessLink);
+        if (dropped > 0) {
+          // 링크 내용·토큰·주소·지문은 일절 기록하지 않고 버린 개수만 남긴다.
+          deps.log?.(`external access link pending queue overflow: dropped=${dropped}`);
+        }
         return;
       }
       processLink(accessLink);

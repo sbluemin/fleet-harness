@@ -1762,6 +1762,68 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     expect(homeRemoteHits).toBe(0);
     expect(emitted.at(-1)).toEqual({ ok: false, reason: "remote_host_is_self" });
   });
+
+  it("caps pre-ready external access links at 4 (dropping oldest, coalescing duplicates, logging count only without link content)", async () => {
+    const registry = createConnectionRegistry();
+    const probedPorts: number[] = [];
+    const logs: string[] = [];
+    const emitted: ExternalAddResult[] = [];
+
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      confirmIdentity: async (_host, port) => {
+        probedPorts.push(port);
+      },
+      confirmApproval: async () => false,
+    });
+
+    const coordinator = createExternalAccessLinkCoordinator({
+      joinExecutor: joinExec,
+      emitExternalAdd: (r) => emitted.push(r),
+      log: (line) => logs.push(line),
+    });
+
+    const links = [44111, 44112, 44113, 44114, 44115, 44116].map((port, idx) =>
+      encodeAccessLink({
+        endpoint: `https://127.0.0.1:${port}`,
+        token: `${VALID_GRANT_TOKEN}${idx}`,
+        fingerprint: FP_A,
+        label: `Host ${idx + 1}`,
+      }),
+    );
+
+    // Enqueue 6 distinct links plus a duplicate of link[4] (port 44115) before document ready.
+    coordinator.enqueue(links[0]!);
+    coordinator.enqueue(links[1]!);
+    coordinator.enqueue(links[2]!);
+    coordinator.enqueue(links[3]!);
+    coordinator.enqueue(links[4]!); // drops links[0]
+    coordinator.enqueue(links[4]!); // exact duplicate -> coalesced, does NOT drop another link
+    coordinator.enqueue(links[5]!); // drops links[1]
+
+    expect(probedPorts).toEqual([]);
+    expect(emitted).toEqual([]);
+
+    coordinator.markDocumentReady();
+    await coordinator.whenIdle();
+
+    // Only the newest 4 distinct links (ports 44113..44116) were processed and triggered pre-approval TLS checks!
+    expect(probedPorts).toEqual([44113, 44114, 44115, 44116]);
+    expect(emitted).toHaveLength(4);
+    expect(emitted.every((r) => !r.ok && r.reason === "approval_canceled")).toBe(true);
+
+    // Logs record ONLY dropped count, NEVER any link text, token, port, host, or fingerprint.
+    expect(logs).toHaveLength(2);
+    for (const line of logs) {
+      expect(line).toContain("dropped=1");
+      expect(line).not.toContain("fleet://");
+      expect(line).not.toContain(VALID_GRANT_TOKEN);
+      expect(line).not.toContain(FP_A);
+      expect(line).not.toContain("127.0.0.1");
+      expect(line).not.toContain("44111");
+      expect(line).not.toContain("44112");
+    }
+  });
 });
 
 describe("relay concurrency: open SSE streams do not block concurrent requests across 4 servers", () => {
