@@ -36,7 +36,6 @@ class AppearanceBridgeTest {
       """{"v":1,"type":"chrome","top":"#000000","bottom":"bg"}""",
       """{"v":1,"type":"edge","on":true,"extra":1}""",
       """{"v":1,"type":"edge"}""",
-      """{"v":1,"type":"edge","on":false}""",
       """{"v":1,"type":"edge","on":1}""",
       """{"v":1,"type":"edge","on":"true"}""",
       """{"v":1,"type":"consoles","origin":"https://other.example"}""",
@@ -47,8 +46,66 @@ class AppearanceBridgeTest {
     )
     for (body in rejected) assertNull(body, AppearanceBridge.accept(true, true, true, body))
     assertEquals(AppearanceMessage.Consoles, AppearanceBridge.accept(true, true, true, """{"v":1,"type":"consoles"}"""))
-    assertEquals(AppearanceMessage.Edge, AppearanceBridge.accept(true, true, true, """{"v":1,"type":"edge","on":true}"""))
+    assertEquals(AppearanceMessage.Edge(true), AppearanceBridge.accept(true, true, true, """{"v":1,"type":"edge","on":true}"""))
+    assertEquals(AppearanceMessage.Edge(false), AppearanceBridge.accept(true, true, true, """{"v":1,"type":"edge","on":false}"""))
     assertNull(AppearanceBridge.accept(fromCommittedView = false, isMainFrame = true, fromGatewayOrigin = true, body = """{"v":1,"type":"edge","on":true}"""))
+  }
+
+  @Test
+  fun acceptsSpecV1MessagesAndRejectsMalformedShapes() {
+    fun accept(body: String) = AppearanceBridge.accept(true, true, true, body)
+
+    // colors
+    assertEquals(
+      AppearanceMessage.Colors("dark", "#151515", "#f0f0f0", "#151515", "#0d0d0d", "#1e1e1e", "#00000080"),
+      accept("""{"v":1,"type":"colors","scheme":"dark","background":"#151515","foreground":"#f0f0f0","bg":"#151515","bgDeep":"#0d0d0d","surface":"#1e1e1e","scrim":"#00000080"}"""),
+    )
+    assertNull(accept("""{"v":1,"type":"colors","scheme":"sepia","background":"#151515","foreground":"#f0f0f0","bg":"#151515","bgDeep":"#0d0d0d","surface":"#1e1e1e","scrim":"#00000080"}"""))
+    assertNull(accept("""{"v":1,"type":"colors","scheme":"dark","background":"red","foreground":"#f0f0f0","bg":"#151515","bgDeep":"#0d0d0d","surface":"#1e1e1e","scrim":"#00000080"}"""))
+
+    // store (including bodies > 256 bytes and null delete)
+    val largeVal = "v".repeat(1024)
+    assertEquals(AppearanceMessage.Store("fleet-console.theme", largeVal), accept("""{"v":1,"type":"store","key":"fleet-console.theme","value":"$largeVal"}"""))
+    assertEquals(AppearanceMessage.Store("fleet-console.theme", null), accept("""{"v":1,"type":"store","key":"fleet-console.theme","value":null}"""))
+    assertNull(accept("""{"v":1,"type":"store","key":"","value":"x"}"""))
+    assertNull(accept("""{"v":1,"type":"store","key":"bad\nkey","value":"x"}"""))
+    assertNull(accept("""{"v":1,"type":"store","key":"ok","value":123}"""))
+
+    // open
+    assertEquals(AppearanceMessage.Open("https://example.com/docs?q=1"), accept("""{"v":1,"type":"open","url":"https://example.com/docs?q=1"}"""))
+    assertNull(accept("""{"v":1,"type":"open","url":"javascript:alert(1)"}"""))
+    assertNull(accept("""{"v":1,"type":"open","url":"file:///etc/passwd"}"""))
+    assertNull(accept("""{"v":1,"type":"open","url":"https://user:pass@example.com/"}"""))
+
+    // locale
+    assertEquals(AppearanceMessage.Locale("ko-KR"), accept("""{"v":1,"type":"locale","locale":"ko-KR"}"""))
+    assertEquals(AppearanceMessage.Locale("en"), accept("""{"v":1,"type":"locale","locale":"en"}"""))
+    assertNull(accept("""{"v":1,"type":"locale","locale":""}"""))
+    assertNull(accept("""{"v":1,"type":"locale","locale":"ko_KR"}"""))
+    assertNull(accept("""{"v":1,"type":"locale","locale":"-ko"}"""))
+    assertNull(accept("""{"v":1,"type":"locale","locale":"a".repeat(36)}""".replace("\"a\".repeat(36)", "a".repeat(36))))
+
+    // ready
+    assertEquals(AppearanceMessage.Ready, accept("""{"v":1,"type":"ready"}"""))
+    assertNull(accept("""{"v":1,"type":"ready","extra":true}"""))
+
+    // systemFontScale in script & locale persistence in AppearanceStore
+    val script = AppearanceBridge.script(
+      Appearance.DEFAULT,
+      systemDark = false,
+      console = null,
+      seamlessConsoles = false,
+      systemFontScale = 1.3,
+    )
+    val json = parsed(script)
+    assertEquals(1.3, json.getDouble("systemFontScale"), 0.001)
+    assertFalse(json.has("console"))
+    assertFalse(json.has("consoles"))
+
+    val store = AppearanceStore(org.robolectric.RuntimeEnvironment.getApplication())
+    assertEquals(true, store.saveLocale("ko"))
+    assertEquals("ko", store.loadLocale())
+    assertFalse(store.saveLocale("bad_locale"))
   }
 
   @Test
