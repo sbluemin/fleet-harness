@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation } from "@fleet-console/protocol/features/execution/shared/control";
+import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
 import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset, type ObjectiveGroupedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
@@ -131,7 +132,7 @@ export interface LaunchService {
    */
   relay(fromSessionId: string, to: string, text: string, options?: { readonly replyTo?: string }): Promise<{ readonly messageId: string; readonly to: string; readonly delivery: ObjectiveMessageDelivery }>;
   /** 사람의 방송 — live 대상만 동시에 보내고, 휴면·미관측은 깨우지 않는다. */
-  broadcast(objectiveId: string, text: string, options?: LaunchOptions): Promise<import("@fleet-console/protocol/features/execution/shared/conversation/types").GroupWriteResult>;
+  broadcast(objectiveId: string, text: string, options?: LaunchOptions): Promise<GroupWriteResult>;
   /** 전체 중단 — 이미 있는 지휘관과 담당 Objective 에 인터럽트를 보낸다. */
   stop(objectiveId: string): Promise<{ readonly objective: Objective; readonly interrupted: number; readonly targets: readonly StopTarget[] }>;
   /** 전체 압축 — 지휘관과 objectiveId 가 있는 모든 구성원에게 "/compact" 를 보낸다. 큐잉·깨움·거절은 호스트 전달 경로가 정한다. */
@@ -2056,7 +2057,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const current = editableObjective(objectiveId);
       const ids = [current.id, ...current.members.map((member) => member.id)];
       const humanId = randomUUID();
-      const targets = await Promise.all(ids.map(async (targetId): Promise<import("@fleet-console/protocol/features/execution/shared/conversation/types").GroupWriteResult["targets"][number]> => {
+      const targets = await Promise.all(ids.map(async (targetId): Promise<GroupWriteResult["targets"][number]> => {
         if (!ctx.objectiveRecords.get(targetId)) return { targetId, outcome: "skipped", reason: "unknown_objectiveRecord" };
         if (ctx.consoleControl?.observe(targetId)?.lifecycle !== "live") return { targetId, outcome: "skipped", reason: "session_not_live" };
         try {
