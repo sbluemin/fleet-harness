@@ -41,7 +41,7 @@ describe("Admiral MCP registry", () => {
         const response = await fetch(endpoint.servers[0]!.url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "project", arguments: args } }),
         });
-        return { status: response.status, body: await response.json() };
+        return { status: response.status, body: await response.json() as { result?: unknown } };
       };
       expect((await call(one.token)).body).toMatchObject({ result: { content: [{ text: "/first|op-1|cmd-a" }] } });
       expect((await call(two.token)).body).toMatchObject({ result: { content: [{ text: "/second|op-1|cmd-a" }] } });
@@ -99,7 +99,7 @@ describe("Admiral MCP registry", () => {
       expect(await foreign.text()).not.toContain("commander only");
       const [commander] = session.issueSessionToken({ label: "chat:obj-1", cwd: "/c" });
       const call = async () => (await (await fetch(endpoint.servers[0]!.url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${commander!.token}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "candidates", arguments: {} } }) })).json()).result;
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "candidates", arguments: {} } }) })).json() as { result?: unknown }).result;
       expect(await call()).toMatchObject({ content: [{ text: "{\"candidates\":[]}" }] });
       expect(runs).toBe(1);
       // 발급 뒤 받지 않게 된 호출자는 실행 때 다시 막힌다 — 도구는 돌지 않는다.

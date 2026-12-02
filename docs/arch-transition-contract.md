@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.43, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.47, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -254,9 +254,39 @@ export interface ConnectionSlot {
   readonly preferred: string | null;
 }
 
+/** What an addition of a server came to: one started with `ServerManagement.add`, or one the runtime started itself. */
+export type ServerAddResult =
+  /** The server is in `connections.all` under `id` (an existing `id` when the link was for a server already there). */
+  | { readonly ok: true; readonly id: string }
+  | {
+      readonly ok: false;
+      /**
+       * One of: `pairing_target_invalid` (the link cannot be read), `pin_mismatch` (the certificate does not match the link's
+       * fingerprint; nothing was sent), `unreachable` (not reached, or an answer outside the contract), `remote_link_rejected`
+       * (join 401: the link expired or was used), `host_mismatch` (join 403), `paired_device_limit` (join 409),
+       * `too_many_attempts` (join 429), `busy` (join 503), `remote_link_cookie_failed` (the server's cookie breaks the policy),
+       * `remote_target_persist_failed` (the device could not store the server), `remote_host_is_self` (the link is for the
+       * server this device already holds as its home), `approval_canceled` (the person cancelled the runtime's own confirmation,
+       * such as the fingerprint check; the screen shows no failure for it). A runtime may also pass a code the server
+       * gave. The screen treats the value as a code only: it shows its own sentence for the codes above and a general one for any
+       * other value, and never shows the value itself.
+       */
+      readonly reason: string;
+      /** The server's `Retry-After` in milliseconds, when it sent one (`too_many_attempts`, `busy`). */
+      readonly retryAfterMs?: number;
+    };
+
 export interface ServerManagement {
   /** Starts pairing from an access link or QR payload. Fingerprint confirmation is the runtime's own UI. */
-  add(accessLink: string): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string }>;
+  add(accessLink: string): Promise<ServerAddResult>;
+  /**
+   * Results of additions the runtime started itself, outside the screen: an access link the operating system handed to the app
+   * (`fleet://join…`). The listener is called once per result, in the order they ended, so the same failure twice is reported
+   * twice. A success is reported after `connections.all` holds its `id`. A result that ended before any listener was attached is
+   * kept, the latest one only, and delivered to the next listener attached. Carries no link, token, origin or fingerprint.
+   * Returns unsubscribe. Null where the runtime never starts an addition itself.
+   */
+  readonly onExternalAdd: ((listener: (result: ServerAddResult) => void) => () => void) | null;
   forget(id: string): Promise<void>;
   /** Change the label the person sees. The connection's `label` value follows. */
   rename(id: string, label: string): Promise<void>;
@@ -473,6 +503,8 @@ export interface PageSlot {
   presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
   /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
   focusWindow(surface: PageSurface): void;
+  /** Close the surface's detached window, with the same result as the person pressing that window's own close button. Does nothing unless the surface is detached. */
+  closeWindow(surface: PageSurface): void;
   /**
    * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
    * calling the detach function. Returns unsubscribe.
@@ -570,7 +602,7 @@ How a runtime reaches a server sits behind `ServerConnection` and belongs to tha
 |---|---|
 | Web | Same origin as its server. One connection, `kind: "home"`. Browser cookies as today. |
 | Desktop document origin | `fleet-desktop://app` |
-| Desktop HTTP and SSE | Same-origin `/s/<connectionId>/api/v1/…`, relayed in the main process. A remote server is reached over Node TLS sockets that the relay opens per connection and checks against that connection's pinned fingerprint. Not Electron's `net` stack: Chromium decides a certificate per host, and in the Windows measurement that decision mixed ports and WSL servers on one host. The relay does not use the operating system's proxy settings. Home and WSL servers are on loopback and are reached over plain HTTP from the main process. Credentials live only in the main process. |
+| Desktop HTTP and SSE | Same-origin `/s/<connectionId>/api/v1/…`, relayed in the main process. A remote server is reached over Node TLS sockets that the relay opens per connection and checks against that connection's pinned fingerprint. Not Electron's `net` stack: Chromium decides a certificate per host, and in the Windows measurement that decision mixed ports and WSL servers on one host. The relay does not use the operating system's proxy settings. Home and WSL servers are on loopback and are reached over plain HTTP from the main process. Credentials live only in the main process. The management proof is attached only to the main process's own management calls, never to a relayed document request or a socket ticket request: the relay passes on from the document only allow-listed standard request headers and sets `Sec-Fetch-Site: same-origin` on every request it relays. |
 | Desktop terminal and chat sockets | Relayed by the main process, like HTTP and SSE: a remote socket is upgraded on the same per-connection fingerprint-pinned TLS socket. The document reaches only the app origin: a socket the document opened to a server itself would tell it that server's host and port. `SocketLike` is unchanged; how the relay carries frames to the document is internal to the desktop lane. |
 | Mobile | One app-owned local origin; `/s/<connectionId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
 | `<connectionId>` | `ServerConnection.id`, issued by the runtime when the server is registered. A server never chooses its own routing key: the contract answer itself travels through the relay, a server that predates the contract endpoint has no `server.id` at all, and a self-declared key would let one server claim another's path. |
@@ -581,7 +613,7 @@ Rules for relays (Desktop main process, Mobile gateway):
 2. The document reaches only the app origin, with one named exception: **public read addresses**. `PUBLIC_READ_ADDRESSES` in `runtime/fleet-protocol/api/public-addresses.ts` (integration-owned) is a fixed list of public https URLs. A runtime opens each entry for `GET` by exact match and nothing else: a sub-path, a query string or another method is refused, and the request carries no cookie and no credential. The runtime's gate and its content security policy, and the server's `connect-src` for the web, all take their entries from that list; a native gateway that cannot import the file repeats the list and a test compares the two. The list has one entry today, `https://api.github.com/repos/sbluemin/fleet-harness` (the star count in the top band). Adding an entry is a contract revision. The screen calls these addresses directly and treats a failure as "no value". A runtime may open fewer entries than the list, never more: Mobile, whose fixed `compact` layout never issues the request, keeps its document's `connect-src` at the app origin alone.
 3. A relay accepts only connection ids the runtime issued and contract paths. It never relays to an arbitrary address and never falls back to a default server.
 4. The home server is reached through the same relay; the main process authenticates with its management proof.
-5. The screen opens at most two `events()` streams per connection and keeps the streams of every attached connection open, so N servers mean up to 2N streams. The runtime makes sure that number is never stopped by the origin's connection limit: an Android WebView allows six HTTP/1.1 connections to one origin, and at six open SSE streams every other fetch stalled in measurement. On Desktop the document side of the relay has no per-origin limit (measured on Windows and macOS). The Desktop relay opens at most 12 sockets per server (one agent per connection, `RELAY_MAX_SOCKETS_PER_SERVER`). Event streams hold a socket each; with the screen's two streams per server, ten remain for requests, which is above the screen's per-server request budget of 6. That open streams do not hold back requests over this relay is not yet measured: the desktop lane shows it in a unit test and in its multi-server measurement. The screen keeps its budget of 6, and the relay closes the upstream of every stream the document closed.
+5. The screen opens at most two `events()` streams per connection and keeps the streams of every attached connection open, so N servers mean up to 2N streams. The runtime makes sure that number is never stopped by the origin's connection limit: an Android WebView allows six HTTP/1.1 connections to one origin, and at six open SSE streams every other fetch stalled in measurement. On Desktop the document side of the relay has no per-origin limit (measured on Windows and macOS). The Desktop relay opens at most 12 sockets per server (one agent per connection, `RELAY_MAX_SOCKETS_PER_SERVER`). Event streams hold a socket each; with the screen's two streams per server, ten remain for requests, which is above the screen's per-server request budget of 6. That open streams do not hold back requests over this relay is measured in a unit test (four servers, two streams each, six concurrent requests per server, over loopback HTTP and over pinned HTTPS); the real-app numbers come from the desktop lane's multi-server measurement. The screen keeps its budget of 6, and the relay closes the upstream of every stream the document closed.
 
 A lane that needs a different value requests a revision; the server-side half of any admission change belongs to the core lane.
 
@@ -667,7 +699,7 @@ Refusals of the ticket request, as `{"error": …}`:
 | both | 401 | `unauthorized` | Handled by the connection as in section 7.1, not passed to the screen as a refusal |
 | both | 503 | `console_starting`, `archive_recovery_required` | The server is not ready; the connection treats it as unreachable |
 
-After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 terminal_unavailable` or `1013 chat_unavailable` (nothing to attach to), `4001 terminal_closed` (the PTY ended) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
+After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 terminal_unavailable` or `1013 chat_unavailable` (nothing to attach to), `4001 terminal_closed` (the PTY ended, or the session went away while the socket was being attached), `1008 terminal_buffer_overflow` (a `control` terminal socket sent more than 64 frames or more than 64 KiB while the server was still attaching it, that is while the session started and its replay was sent: the server discards the frames it had kept for that socket and closes it; the session is unaffected, and the client may reconnect) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
 
 ## 8. Concurrent access rules
 
@@ -851,3 +883,7 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.41 | 2026-12-03 | Section 7.1: named `heartbeat` events every 30 seconds on the SSE streams the screen reads (core lane, Commodore approved); shell streams unchanged. Section 6.1: an event stream object lives across `closed`, `unauthorized` and `incompatible` and is attached again by the connection, while sockets are closed and reopened by the consumer (screen-web lane). Section 6.2: `setAppearance` colours are sRGB hex `#rrggbb` or `#rrggbbaa`; a runtime keeps its last valid value for a colour that arrives in another form (mobile lane, Commodore decision). |
 | v0.42 | 2026-12-03 | Section 6.3 rule 1 replaced (screen-web decision `dfd43182`, Commodore request): the screen draws its popups in the console area of its own document, which is the containing block and size reference of a popup; `popups.root` is only for a popup that cannot stay inside the console area, decided once when it opens; the runtime's own chrome popups are the runtime's. The opening sentence follows. Rules 2–5 and the slot's shape are unchanged. |
 | v0.43 | 2026-12-03 | Section 7 (desktop lane request, answer `98661f83`): the Desktop relay reaches a remote server over per-connection Node TLS sockets pinned to its fingerprint, not Electron's `net` stack (in the Windows measurement Chromium's per-host certificate decision mixed ports and WSL servers), so it does not use the operating system's proxy settings; home and WSL servers are reached over loopback HTTP; remote sockets upgrade on the same pinned socket. Relay rule 5's Desktop sentence: at most 12 sockets per server, ten left for requests beside two streams, above the screen's budget of 6; the open-stream case over the Node relay is not yet measured. One sentence the desktop lane asked for (where the management proof is attached) waits for its code fix. |
+| v0.44 | 2026-12-03 | Section 7 relay rule 5: the open-stream case over the Desktop Node relay is measured in a unit test (desktop `4933f3e39`: four servers with two SSE streams each, six concurrent requests per server, all 24 answered, over loopback HTTP and pinned HTTPS, macOS); the real-app numbers come from the desktop lane's multi-server measurement. |
+| v0.45 | 2026-12-03 | Section 6.1 (Commodore decision B, screen-web decision `1b2df3c2`, text from `runtime/fleet-screen/slots/index.ts` at screen-web `93f91428b`): `ServerAddResult` names the result of adding a server, with twelve failure reasons and `retryAfterMs`; `ServerManagement.add` returns it; new `ServerManagement.onExternalAdd` reports additions the runtime started itself (an access link the operating system handed to the app), once per result, a success only after `connections.all` holds its id, the latest result kept until a listener attaches, no link, token, origin or fingerprint; null where the runtime never starts one. The screen treats `reason` as a code only and never shows it. The list of what a runtime draws itself is unchanged. |
+| v0.46 | 2026-12-03 | Section 6.4 (screen-web proposal, desktop agreed, Commodore request): `PageSlot.closeWindow(surface)`, the pair of `focusWindow`: closes the detached window with the same result as its own close button (rule 5: `none`, then a `show` request); does nothing unless detached. Canary's screen close button also closed the detached window, and the slot had no way to do it; Mobile has no detached window. Section 7.2 close codes (screen-web draft, Commodore request; server facts from core `session-manager.ts`, `2a2b60501` and `62efc7d3e`): `1008 terminal_buffer_overflow` when a `control` terminal socket sends more than 64 frames or 64 KiB before the server finishes attaching it (the kept frames are discarded, the session is unaffected, the client may reconnect); `4001 terminal_closed` also when the session went away while the socket was being attached. |
+| v0.47 | 2026-12-03 | Section 7 Desktop HTTP and SSE row (desktop lane request, hold lifted by the Commodore after reading desktop `3c09c9275`): the management proof goes only on the main process's own management calls, never on a relayed document request or a socket ticket request; the relay passes on only allow-listed standard request headers from the document and sets `Sec-Fetch-Site: same-origin` on what it relays. |
