@@ -66,6 +66,37 @@ function verifySingleReactCopy(): Plugin {
         }
       }
 
+      // Verify detached `browser-window.html` imports zero runtime JS from `runtime/fleet-screen/`.
+      const bwHtmlOutput = bundle["browser-window.html"];
+      if (bwHtmlOutput && bwHtmlOutput.type === "asset") {
+        const html = typeof bwHtmlOutput.source === "string"
+          ? bwHtmlOutput.source
+          : new TextDecoder().decode(bwHtmlOutput.source);
+        const visited = new Set<string>();
+        const queue: string[] = [];
+        for (const match of html.matchAll(/(?:src|href)="\/([^"]+\.js)"/gu)) {
+          if (match[1]) queue.push(match[1]);
+        }
+        while (queue.length > 0) {
+          const chunkName = queue.shift()!;
+          if (visited.has(chunkName)) continue;
+          visited.add(chunkName);
+          const chunk = bundle[chunkName];
+          if (!chunk || chunk.type !== "chunk") continue;
+          for (const modId of Object.keys(chunk.modules)) {
+            const norm = modId.replaceAll("\\", "/");
+            if (norm.includes("/runtime/fleet-screen/") && !norm.endsWith(".css")) {
+              this.error(
+                `Detached browser-window.html must not bundle fleet-screen JS (found "${norm}" in chunk "${chunkName}").`,
+              );
+            }
+          }
+          for (const dep of [...chunk.imports, ...chunk.dynamicImports]) {
+            queue.push(dep);
+          }
+        }
+      }
+
       console.info(`[verify-single-react-copy] ok: react=1 (${[...reactRoots][0]}), react-dom=1 (${[...reactDomRoots][0]})`);
     },
   };
@@ -73,8 +104,6 @@ function verifySingleReactCopy(): Plugin {
 
 /**
  * Vite build for Desktop-owned renderer documents served from `fleet-desktop://app/`.
- * Multi-entry ready: add `browser-window` and `popup-layer` entries to `rollupOptions.input`
- * in subsequent missions without restructuring the bundle layout.
  */
 export default defineConfig({
   root: screenDir,
@@ -92,6 +121,7 @@ export default defineConfig({
       input: {
         index: path.resolve(screenDir, "index.html"),
         popup: path.resolve(screenDir, "popup.html"),
+        browserWindow: path.resolve(screenDir, "browser-window.html"),
       },
     },
   },

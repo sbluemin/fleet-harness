@@ -10,10 +10,16 @@ import {
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
 
-import { createMemoryDesktopBridge } from "../bridge-client.js";
 import {
+  createMemoryDesktopBridge,
+  type BridgePopupHitTestResult,
+  type BridgePopupRect,
+} from "../bridge-client.js";
+import {
+  collectPopupInputRegions,
   createChildWindowPopupBackend,
   createPopupLayerSlot,
+  mergeOverlappingRects,
   POPUP_LAYER_DOC_CLASS,
   POPUP_LAYER_ROOT_ID,
 } from "./popups.js";
@@ -563,6 +569,379 @@ describe("@fleet-console/ui/popup-layer over two-document ChildWindowPopupBacken
       });
       popups.dispose();
       screenRoot.remove();
+      fixture.cleanup();
+    }
+  });
+});
+
+function setMockRect(el: Element, rect: { x: number; y: number; width: number; height: number }): void {
+  Object.defineProperty(el, "getBoundingClientRect", {
+    configurable: true,
+    value: () => ({
+      x: rect.x,
+      y: rect.y,
+      left: rect.x,
+      top: rect.y,
+      width: rect.width,
+      height: rect.height,
+      right: rect.x + rect.width,
+      bottom: rect.y + rect.height,
+      toJSON: () => rect,
+    }),
+  });
+}
+
+function createManualRafController() {
+  let nextId = 1;
+  const pending = new Map<number, FrameRequestCallback>();
+  return {
+    requestAnimationFrame(cb: FrameRequestCallback): number {
+      const id = nextId++;
+      pending.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame(id: number): void {
+      pending.delete(id);
+    },
+    pendingCount(): number {
+      return pending.size;
+    },
+    flushFrame(timestamp = 16): number {
+      const entries = [...pending.entries()];
+      pending.clear();
+      for (const [, cb] of entries) cb(timestamp);
+      return entries.length;
+    },
+  };
+}
+
+describe("Popup layer multi-mode hit-test materials (regions, point-query, mousemove)", () => {
+  it("merges overlapping rects, filters non-interactive/hidden nodes, and benchmarks 60-element collection cost", () => {
+    // 1) Pure rect merging: transitive overlap, collinear touch, disjoint, and L-shaped non-overlapping touch.
+    const merged = mergeOverlappingRects([
+      { x: 100.2, y: 100.4, width: 100, height: 50 }, // overlaps next
+      { x: 180, y: 120, width: 80, height: 60 },      // overlaps prev and next (transitive chain!)
+      { x: 250, y: 160, width: 50, height: 40 },      // joins transitive union -> [100, 100, 200x100]
+      { x: 500, y: 20, width: 120, height: 40 },      // collinear vertical touch with next
+      { x: 500, y: 60, width: 120, height: 30 },      // exact collinear union -> [500, 20, 120x70]
+      { x: 700, y: 300, width: 150, height: 120 },    // L-shape parent menu
+      { x: 850, y: 340, width: 120, height: 60 },     // L-shape submenu touching right edge (must stay separate!)
+    ]);
+    expect(merged).toEqual([
+      { x: 500, y: 20, width: 120, height: 70 },
+      { x: 100, y: 100, width: 200, height: 100 },
+      { x: 700, y: 300, width: 150, height: 120 },
+      { x: 850, y: 340, width: 120, height: 60 },
+    ]);
+
+    // 2) DOM collection with 60 elements across 3 popup cards + hidden/passthrough nodes + SVGs.
+    const fixture = createPopupIframeFixture();
+    try {
+      const root = fixture.popupDoc.createElement("div");
+      root.id = POPUP_LAYER_ROOT_ID;
+      root.style.pointerEvents = "none";
+      fixture.popupDoc.body.appendChild(root);
+
+      // Wrapper with pointer-events: none (must be ignored) containing an interactive toast card.
+      const wrapper = fixture.popupDoc.createElement("div");
+      wrapper.style.pointerEvents = "none";
+      setMockRect(wrapper, { x: 0, y: 0, width: 1280, height: 800 });
+      root.appendChild(wrapper);
+
+      // Display: none subtree (must be pruned completely).
+      const hiddenCard = fixture.popupDoc.createElement("div");
+      hiddenCard.style.display = "none";
+      hiddenCard.style.pointerEvents = "auto";
+      setMockRect(hiddenCard, { x: 10, y: 10, width: 200, height: 80 });
+      const hiddenBtn = fixture.popupDoc.createElement("button");
+      hiddenBtn.style.pointerEvents = "auto";
+      setMockRect(hiddenBtn, { x: 20, y: 20, width: 60, height: 30 });
+      hiddenCard.appendChild(hiddenBtn);
+      wrapper.appendChild(hiddenCard);
+
+      // Visibility: hidden node (excluded) with visibility: visible child (included).
+      const visHidden = fixture.popupDoc.createElement("div");
+      visHidden.style.pointerEvents = "auto";
+      visHidden.style.visibility = "hidden";
+      setMockRect(visHidden, { x: 10, y: 500, width: 300, height: 100 });
+      const visChild = fixture.popupDoc.createElement("button");
+      visChild.style.pointerEvents = "auto";
+      visChild.style.visibility = "visible";
+      setMockRect(visChild, { x: 20, y: 510, width: 80, height: 30 });
+      visHidden.appendChild(visChild);
+      wrapper.appendChild(visHidden);
+
+      // 3 interactive popup surfaces inside jsdom's 1024x768 viewport containing ~60 nested elements.
+      const cards = [
+        { x: 680, y: 680, width: 320, height: 64 }, // toast (right=1000 <= 1024)
+        { x: 260, y: 700, width: 360, height: 48 }, // control guard pill (right=620 < 680)
+        { x: 240, y: 56, width: 420, height: 220 }, // suggestions list
+      ];
+      let totalElements = 4; // wrapper + hiddenCard + hiddenBtn + visHidden + visChild counted below
+      for (const spec of cards) {
+        const card = fixture.popupDoc.createElement("div");
+        card.style.pointerEvents = "auto";
+        setMockRect(card, spec);
+        wrapper.appendChild(card);
+        totalElements += 1;
+
+        for (let i = 0; i < 12; i += 1) {
+          const row = fixture.popupDoc.createElement("button");
+          row.style.pointerEvents = "auto";
+          setMockRect(row, {
+            x: spec.x + 8,
+            y: spec.y + 4 + Math.min(i * 12, spec.height - 16),
+            width: spec.width - 16,
+            height: 12,
+          });
+          const label = fixture.popupDoc.createElement("span");
+          setMockRect(label, { x: spec.x + 24, y: spec.y + 4, width: 80, height: 12 });
+          row.appendChild(label);
+
+          if (i < 4) {
+            const svg = fixture.popupDoc.createElementNS("http://www.w3.org/2000/svg", "svg");
+            setMockRect(svg, { x: spec.x + 10, y: spec.y + 6, width: 12, height: 12 });
+            const path = fixture.popupDoc.createElementNS("http://www.w3.org/2000/svg", "path");
+            setMockRect(path, { x: spec.x + 10, y: spec.y + 6, width: 12, height: 12 });
+            svg.appendChild(path);
+            row.appendChild(svg);
+            totalElements += 2;
+          }
+          card.appendChild(row);
+          totalElements += 2;
+        }
+      }
+      expect(totalElements).toBeGreaterThanOrEqual(60);
+
+      // Warm-up + measure 50 iterations to record per-call collection cost on 60+ elements.
+      const firstResult = collectPopupInputRegions(fixture.popupDoc, root);
+      expect(firstResult).toEqual([
+        { x: 240, y: 56, width: 420, height: 220 },
+        { x: 20, y: 510, width: 80, height: 30 },
+        { x: 680, y: 680, width: 320, height: 64 },
+        { x: 260, y: 700, width: 360, height: 48 },
+      ]);
+
+      const iterations = 50;
+      const samplesMs: number[] = [];
+      for (let i = 0; i < iterations; i += 1) {
+        const t0 = performance.now();
+        collectPopupInputRegions(fixture.popupDoc, root);
+        samplesMs.push(performance.now() - t0);
+      }
+      const avgMs = samplesMs.reduce((a, b) => a + b, 0) / samplesMs.length;
+      const maxMs = Math.max(...samplesMs);
+      console.info(
+        `[popup-regions-bench] elements=${totalElements} iterations=${iterations} avgMs=${avgMs.toFixed(3)} maxMs=${maxMs.toFixed(3)}`,
+      );
+      expect(avgMs).toBeLessThan(50);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("tracks popup open, frame-by-frame CSS move/grow, overlap merging, close, stop on show=0, and rest on hold>0 in regions mode", () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        popupLayer: {
+          mode: "child-window",
+          layerUrl: "/popup.html",
+          hitTestModes: ["regions"],
+        },
+      },
+    });
+    const sentRegions: Array<readonly BridgePopupRect[]> = [];
+    fake.bridge.popups.setInputRegions = async ({ regions }) => {
+      sentRegions.push(regions);
+      return { ok: true };
+    };
+
+    const rafCtrl = createManualRafController();
+    const fixture = createPopupIframeFixture();
+    const backend = createChildWindowPopupBackend(fake.bridge, {
+      screenDocument: document,
+      openWindow: () => fixture.popupWin,
+      requestAnimationFrame: rafCtrl.requestAnimationFrame,
+      cancelAnimationFrame: rafCtrl.cancelAnimationFrame,
+    });
+
+    try {
+      const popupRoot = backend.root.get()!;
+      // Idle (hold=0, show=0): zero rAF scheduled, zero IPC sent.
+      expect(rafCtrl.pendingCount()).toBe(0);
+      expect(sentRegions).toEqual([]);
+
+      // 1) Popup opens while show=1, hold=0 -> emits initial rect immediately and schedules rAF.
+      const toast = fixture.popupDoc.createElement("div");
+      toast.style.pointerEvents = "auto";
+      setMockRect(toast, { x: 600, y: 600, width: 300, height: 60 });
+      popupRoot.appendChild(toast);
+
+      backend.syncCounts(0, 1);
+      expect(sentRegions).toEqual([[{ x: 600, y: 600, width: 300, height: 60 }]]);
+      expect(rafCtrl.pendingCount()).toBe(1);
+
+      // Unchanged next frame -> must NOT emit duplicate IPC.
+      rafCtrl.flushFrame(16);
+      expect(sentRegions).toHaveLength(1);
+      expect(rafCtrl.pendingCount()).toBe(1);
+
+      // 2) Popup moves & grows over 2 frames with zero DOM mutations (simulates CSS transition/transform).
+      setMockRect(toast, { x: 580, y: 580, width: 320, height: 70 });
+      rafCtrl.flushFrame(32);
+      expect(sentRegions).toHaveLength(2);
+      expect(sentRegions[1]).toEqual([{ x: 580, y: 580, width: 320, height: 70 }]);
+
+      // 3) Second overlapping popup appears -> emits single merged union rect.
+      const badge = fixture.popupDoc.createElement("div");
+      badge.style.pointerEvents = "auto";
+      setMockRect(badge, { x: 560, y: 570, width: 40, height: 30 });
+      popupRoot.appendChild(badge);
+      rafCtrl.flushFrame(48);
+      expect(sentRegions).toHaveLength(3);
+      expect(sentRegions[2]).toEqual([{ x: 560, y: 570, width: 340, height: 80 }]);
+
+      // 4) Second popup moves away -> emits 2 separate rects.
+      setMockRect(badge, { x: 100, y: 570, width: 120, height: 40 });
+      rafCtrl.flushFrame(64);
+      expect(sentRegions).toHaveLength(4);
+      expect(sentRegions[3]).toEqual([
+        { x: 100, y: 570, width: 120, height: 40 },
+        { x: 580, y: 580, width: 320, height: 70 },
+      ]);
+
+      // 5) Hold rises (show=1, hold=1) -> rAF loop MUST stop immediately and rest while held!
+      backend.syncCounts(1, 1);
+      expect(rafCtrl.pendingCount()).toBe(0);
+      setMockRect(toast, { x: 500, y: 500, width: 200, height: 50 });
+      expect(rafCtrl.flushFrame(80)).toBe(0);
+      expect(sentRegions).toHaveLength(4);
+
+      // 6) Hold drops back to 0 while show=1 (hold -> show) -> rAF resumes and emits fresh rects!
+      backend.syncCounts(0, 1);
+      expect(rafCtrl.pendingCount()).toBe(1);
+      expect(sentRegions).toHaveLength(5);
+      expect(sentRegions[4]).toEqual([
+        { x: 500, y: 500, width: 200, height: 50 },
+        { x: 100, y: 570, width: 120, height: 40 },
+      ]);
+
+      // 7) Both popups removed from DOM while show=1 -> next frame emits empty [].
+      toast.remove();
+      badge.remove();
+      rafCtrl.flushFrame(96);
+      expect(sentRegions).toHaveLength(6);
+      expect(sentRegions[5]).toEqual([]);
+
+      // 8) Re-add one popup, then show drops to 0 -> rAF stops immediately AND clears main with [].
+      popupRoot.appendChild(toast);
+      rafCtrl.flushFrame(112);
+      expect(sentRegions).toHaveLength(7);
+      expect(sentRegions[6]).toEqual([{ x: 500, y: 500, width: 200, height: 50 }]);
+
+      backend.syncCounts(0, 0);
+      expect(rafCtrl.pendingCount()).toBe(0);
+      expect(sentRegions).toHaveLength(8);
+      expect(sentRegions[7]).toEqual([]);
+    } finally {
+      backend.dispose();
+      fixture.cleanup();
+    }
+  });
+
+  it("answers point-query hits, switches active strategies via popups.hitTestConfigChanged, and rests all three when hold>0", () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        popupLayer: {
+          mode: "child-window",
+          layerUrl: "/popup.html",
+          hitTestModes: ["point-query"],
+        },
+      },
+    });
+    const queryResults: BridgePopupHitTestResult[] = [];
+    const passThroughCalls: boolean[] = [];
+    const regionUpdates: Array<readonly BridgePopupRect[]> = [];
+    fake.bridge.popups.hitTestResult = async (res) => {
+      queryResults.push(res);
+      return { ok: true };
+    };
+    fake.bridge.popups.setPointerPassThrough = async ({ ignore }) => {
+      passThroughCalls.push(ignore);
+      return { ok: true };
+    };
+    fake.bridge.popups.setInputRegions = async ({ regions }) => {
+      regionUpdates.push(regions);
+      return { ok: true };
+    };
+
+    const rafCtrl = createManualRafController();
+    const fixture = createPopupIframeFixture();
+    const backend = createChildWindowPopupBackend(fake.bridge, {
+      screenDocument: document,
+      openWindow: () => fixture.popupWin,
+      requestAnimationFrame: rafCtrl.requestAnimationFrame,
+      cancelAnimationFrame: rafCtrl.cancelAnimationFrame,
+    });
+
+    try {
+      const popupRoot = backend.root.get()!;
+      const pill = fixture.popupDoc.createElement("button");
+      pill.style.pointerEvents = "auto";
+      setMockRect(pill, { x: 400, y: 600, width: 160, height: 40 });
+      popupRoot.appendChild(pill);
+      fixture.popupDoc.elementFromPoint = vi.fn((x: number, y: number) =>
+        x >= 400 && x < 560 && y >= 600 && y < 640 ? pill : popupRoot,
+      );
+
+      // Show=0: point-query rests (ignores stray queries).
+      fake.emitPopupHitTestQuery({ seq: 1, x: 420, y: 610 });
+      expect(queryResults).toEqual([]);
+
+      // Show=1, hold=0 in "point-query" mode ONLY -> responds to queries; mousemove and regions stay off.
+      backend.syncCounts(0, 1);
+      expect(rafCtrl.pendingCount()).toBe(0);
+      expect(regionUpdates).toEqual([]);
+
+      fixture.popupDoc.dispatchEvent(new fixture.popupWin.MouseEvent("mousemove", { clientX: 420, clientY: 610 }));
+      expect(passThroughCalls).toEqual([]);
+
+      fake.emitPopupHitTestQuery({ seq: 2, x: 420, y: 610 });
+      fake.emitPopupHitTestQuery({ seq: 3, x: 10, y: 10 });
+      // onlyOnChange suppresses repeated false, then emits when flipping back to true.
+      fake.emitPopupHitTestQuery({ seq: 4, x: 12, y: 12, onlyOnChange: true });
+      fake.emitPopupHitTestQuery({ seq: 5, x: 450, y: 620, onlyOnChange: true });
+      expect(queryResults).toEqual([
+        { seq: 2, hit: true },
+        { seq: 3, hit: false },
+        { seq: 5, hit: true },
+      ]);
+
+      // Runtime switch via topic: enable all three, verify each runs while show=1 && hold=0.
+      fake.emitPopupHitTestConfig(["regions", "point-query", "mousemove"]);
+      expect(rafCtrl.pendingCount()).toBe(1);
+      expect(regionUpdates).toEqual([[{ x: 400, y: 600, width: 160, height: 40 }]]);
+      fixture.popupDoc.dispatchEvent(new fixture.popupWin.MouseEvent("mousemove", { clientX: 420, clientY: 610 }));
+      expect(passThroughCalls).toEqual([false]);
+
+      // Hold rises to 1 -> ALL THREE must rest immediately!
+      backend.syncCounts(1, 1);
+      expect(rafCtrl.pendingCount()).toBe(0);
+      fake.emitPopupHitTestQuery({ seq: 6, x: 420, y: 610 });
+      fixture.popupDoc.dispatchEvent(new fixture.popupWin.MouseEvent("mousemove", { clientX: 10, clientY: 10 }));
+      expect(queryResults).toHaveLength(3);
+      expect(passThroughCalls).toEqual([false]);
+
+      // Runtime switch to [] disables all three even when hold returns to 0.
+      fake.emitPopupHitTestConfig([]);
+      backend.syncCounts(0, 1);
+      expect(rafCtrl.pendingCount()).toBe(0);
+      fake.emitPopupHitTestQuery({ seq: 7, x: 420, y: 610 });
+      fixture.popupDoc.dispatchEvent(new fixture.popupWin.MouseEvent("mousemove", { clientX: 420, clientY: 610 }));
+      expect(queryResults).toHaveLength(3);
+      expect(passThroughCalls).toEqual([false]);
+    } finally {
+      backend.dispose();
       fixture.cleanup();
     }
   });

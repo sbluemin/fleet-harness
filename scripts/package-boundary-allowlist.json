@@ -103,12 +103,6 @@
   },
   {
     "rule": "R1",
-    "from": "runtime/fleet-protocol/lifecycle/update.ts",
-    "to": "runtime/fleet-protocol/lifecycle/index.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-screen/core/client/src/integration/boot-schedule.ts",
     "to": "runtime/fleet-protocol/desktop/index.ts",
     "owner": "screen-web"
@@ -169,12 +163,6 @@
   },
   {
     "rule": "R2",
-    "from": "runtime/fleet-core/tests/design-contract.test.ts",
-    "to": "runtime/fleet-screen/core/client/src/chrome/rail/pane-width.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
     "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
     "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
     "owner": "core"
@@ -189,18 +177,6 @@
     "rule": "R2",
     "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
     "to": "runtime/fleet-screen/features/execution/client/agent/chat/group/commander-flow-model.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/execution/agent-chat-events.test.ts",
-    "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/execution/agent-chat-events.test.ts",
-    "to": "runtime/fleet-screen/features/execution/shared/conversation/stream.ts",
     "owner": "core"
   },
   {
@@ -232,17 +208,5 @@
     "from": "runtime/fleet-core/tests/update-progress.test.ts",
     "to": "runtime/fleet-screen/features/updates/client/update-progress-store.ts",
     "owner": "core"
-  },
-  {
-    "rule": "R5",
-    "from": "runtime/fleet-desktop/src/environment.ts",
-    "to": "runtime/fleet-core/foundation/process/dist/index.js",
-    "owner": "desktop"
-  },
-  {
-    "rule": "R5",
-    "from": "runtime/fleet-desktop/src/runtime/console-installer.ts",
-    "to": "runtime/fleet-core/foundation/process/dist/index.js",
-    "owner": "desktop"
   }
 ]

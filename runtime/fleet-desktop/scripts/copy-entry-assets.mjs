@@ -2,6 +2,7 @@ import { cp, mkdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writePlaceholderScreenBundle } from "./write-placeholder-screen.mjs";
 
 const desktopDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const distDirectory = join(desktopDirectory, "dist");
@@ -41,3 +42,5 @@ await cp(join(desktopDirectory, "build", "node-runtime.json"), nodeManifestDesti
 await cp(join(desktopDirectory, "build", "icon.png"), iconDestination);
 await cp(join(desktopDirectory, "build", "tray.png"), trayIconDestination);
 await cp(join(desktopDirectory, "build", "tray@2x.png"), trayIcon2xDestination);
+// 화면·끼움 번들이 dist/screen/index.html을 채우기 전까지 --own-screen 확인용 자리 채우기 문서를 둔다.
+await writePlaceholderScreenBundle(distDirectory);

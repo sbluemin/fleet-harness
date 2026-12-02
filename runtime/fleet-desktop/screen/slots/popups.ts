@@ -1,6 +1,20 @@
-import type { DesktopBridgeClient } from "../bridge-client.js";
+import type {
+  BridgePopupHitTestMode,
+  BridgePopupRect,
+  DesktopBootstrapData,
+  DesktopBridgeClient,
+} from "../bridge-client.js";
 import type { PopupLayerSlot, SlotValue } from "./contract.js";
 import { createSlotValue } from "./slot-value.js";
+
+/** Narrowed bridge slice required by the popup layer backend (satisfied by both main screen and detached window bridges). */
+export interface PopupLayerBridgeSlice {
+  readonly bootstrap: {
+    readonly popupLayer: DesktopBootstrapData["popupLayer"];
+  };
+  readonly popups: DesktopBridgeClient["popups"];
+  readonly on: Pick<DesktopBridgeClient["on"], "popupHitTestConfigChanged" | "popupHitTestQuery">;
+}
 
 /**
  * Swappable backend for the Desktop popup layer (Contract §6.3).
@@ -323,9 +337,196 @@ export interface ChildWindowPopupBackendOptions {
   readonly openWindow?: (url: string, target: string) => Window | null;
   readonly readyTimeoutMs?: number;
   readonly fallbackToSameDocument?: boolean;
+  /** Override main-selected hit-test material(s) (defaults to `bootstrap.popupLayer.hitTestModes ?? ["mousemove"]`). */
+  readonly hitTestModes?: readonly BridgePopupHitTestMode[];
+  readonly requestAnimationFrame?: typeof globalThis.requestAnimationFrame;
+  readonly cancelAnimationFrame?: typeof globalThis.cancelAnimationFrame;
 }
 
-function defaultLayerUrl(bridge: DesktopBridgeClient, screenDoc: Document): string {
+interface IntBox {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+const SKIP_REGION_TAGS = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT"]);
+
+function boxContains(outer: IntBox, inner: IntBox): boolean {
+  return outer.x1 <= inner.x1 && outer.y1 <= inner.y1 && outer.x2 >= inner.x2 && outer.y2 >= inner.y2;
+}
+
+function boxesShouldMerge(a: IntBox, b: IntBox): boolean {
+  // Strict overlap (also covers containment).
+  if (a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2) return true;
+  // Exact collinear edge touch (merges with zero added empty area).
+  if (a.y1 === b.y1 && a.y2 === b.y2 && (a.x2 === b.x1 || b.x2 === a.x1)) return true;
+  if (a.x1 === b.x1 && a.x2 === b.x2 && (a.y2 === b.y1 || b.y2 === a.y1)) return true;
+  return false;
+}
+
+function pushBoxWithContainment(boxes: IntBox[], next: IntBox): void {
+  for (let i = 0; i < boxes.length; i += 1) {
+    if (boxContains(boxes[i]!, next)) return;
+  }
+  for (let i = boxes.length - 1; i >= 0; i -= 1) {
+    if (boxContains(next, boxes[i]!)) {
+      boxes.splice(i, 1);
+    }
+  }
+  boxes.push(next);
+}
+
+function mergeIntBoxes(input: readonly IntBox[]): BridgePopupRect[] {
+  if (input.length === 0) return [];
+  const boxes: IntBox[] = [];
+  for (const box of input) {
+    pushBoxWithContainment(boxes, { ...box });
+  }
+
+  let merged = true;
+  while (merged && boxes.length > 1) {
+    merged = false;
+    outer: for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        if (boxesShouldMerge(a, b)) {
+          boxes[i] = {
+            x1: Math.min(a.x1, b.x1),
+            y1: Math.min(a.y1, b.y1),
+            x2: Math.max(a.x2, b.x2),
+            y2: Math.max(a.y2, b.y2),
+          };
+          boxes.splice(j, 1);
+          merged = true;
+          break outer;
+        }
+      }
+    }
+  }
+
+  boxes.sort((a, b) => (a.y1 - b.y1) || (a.x1 - b.x1) || ((a.x2 - a.x1) - (b.x2 - b.x1)) || ((a.y2 - a.y1) - (b.y2 - b.y1)));
+  return boxes.map((b) => ({
+    x: b.x1,
+    y: b.y1,
+    width: b.x2 - b.x1,
+    height: b.y2 - b.y1,
+  }));
+}
+
+/**
+ * Merges overlapping (and exact collinear edge-touching) CSS-px rectangles into a
+ * canonically sorted list of non-overlapping rectangles.
+ * Leaves shadow padding to main; returns element geometry only.
+ */
+export function mergeOverlappingRects(rects: readonly BridgePopupRect[]): BridgePopupRect[] {
+  const boxes: IntBox[] = [];
+  for (const r of rects) {
+    if (
+      !r
+      || !Number.isFinite(r.x)
+      || !Number.isFinite(r.y)
+      || !Number.isFinite(r.width)
+      || !Number.isFinite(r.height)
+      || r.width <= 0
+      || r.height <= 0
+    ) {
+      continue;
+    }
+    const x1 = Math.max(0, Math.floor(r.x));
+    const y1 = Math.max(0, Math.floor(r.y));
+    const x2 = Math.ceil(r.x + r.width);
+    const y2 = Math.ceil(r.y + r.height);
+    if (x2 > x1 && y2 > y1) {
+      boxes.push({ x1, y1, x2, y2 });
+    }
+  }
+  return mergeIntBoxes(boxes);
+}
+
+function regionsEqual(a: readonly BridgePopupRect[] | null, b: readonly BridgePopupRect[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ra = a[i]!;
+    const rb = b[i]!;
+    if (ra.x !== rb.x || ra.y !== rb.y || ra.width !== rb.width || ra.height !== rb.height) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Collects merged CSS-px bounding rectangles for every visible element under `popupRoot`
+ * whose computed `pointer-events` is not `"none"`.
+ * Runs in one iterative DFS pass without mutating layout.
+ */
+export function collectPopupInputRegions(
+  popupDoc: Document,
+  popupRoot: HTMLElement,
+): BridgePopupRect[] {
+  const win = popupDoc.defaultView;
+  const hasViewport = Boolean(
+    win
+    && Number.isFinite(win.innerWidth)
+    && Number.isFinite(win.innerHeight)
+    && win.innerWidth > 0
+    && win.innerHeight > 0,
+  );
+  const maxW = hasViewport ? win!.innerWidth : Number.POSITIVE_INFINITY;
+  const maxH = hasViewport ? win!.innerHeight : Number.POSITIVE_INFINITY;
+  const getStyle = win && typeof win.getComputedStyle === "function"
+    ? win.getComputedStyle.bind(win)
+    : null;
+
+  const boxes: IntBox[] = [];
+  const stack: Array<{ readonly el: Element; readonly inheritedInteractive: boolean }> = [];
+  const rootChildren = popupRoot.children;
+  for (let i = rootChildren.length - 1; i >= 0; i -= 1) {
+    stack.push({ el: rootChildren[i]!, inheritedInteractive: false });
+  }
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    const el = frame.el;
+    const tagUpper = el.tagName.toUpperCase();
+    if (SKIP_REGION_TAGS.has(tagUpper)) continue;
+
+    const style = getStyle ? getStyle(el) : null;
+    if (style?.display === "none") continue;
+
+    const pe = style?.pointerEvents;
+    const interactive = pe ? pe !== "none" : frame.inheritedInteractive;
+    const visibility = style?.visibility;
+    const visible = visibility !== "hidden" && visibility !== "collapse";
+
+    if (interactive && visible) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const x1 = Math.max(0, Math.floor(rect.left));
+        const y1 = Math.max(0, Math.floor(rect.top));
+        const x2 = Math.min(maxW, Math.ceil(rect.right));
+        const y2 = Math.min(maxH, Math.ceil(rect.bottom));
+        if (x2 > x1 && y2 > y1) {
+          pushBoxWithContainment(boxes, { x1, y1, x2, y2 });
+        }
+      }
+    }
+
+    // Do not descend into internal SVG primitives (<path>, <g>, ...) — the <svg> box suffices.
+    if (tagUpper === "SVG") continue;
+
+    const children = el.children;
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      stack.push({ el: children[i]!, inheritedInteractive: interactive });
+    }
+  }
+
+  return mergeIntBoxes(boxes);
+}
+
+function defaultLayerUrl(bridge: PopupLayerBridgeSlice, screenDoc: Document): string {
   if (bridge.bootstrap.popupLayer.layerUrl) return bridge.bootstrap.popupLayer.layerUrl;
   const origin = screenDoc.defaultView?.location?.origin;
   if (origin && origin !== "null" && origin.startsWith("fleet-desktop://")) {
@@ -359,19 +560,58 @@ function isInteractivePopupElement(
 ): boolean {
   if (!el) return false;
   if (el === popupDoc.documentElement || el === popupDoc.body || el === popupRoot) return false;
+  if (!popupRoot.contains(el)) return false;
   const win = popupDoc.defaultView;
   if (!win || typeof win.getComputedStyle !== "function") return true;
-  const pe = win.getComputedStyle(el).pointerEvents;
-  return Boolean(pe && pe !== "none");
+  let cur: Element | null = el;
+  while (cur && cur !== popupRoot) {
+    const style = win.getComputedStyle(cur);
+    if (style.display === "none") return false;
+    const pe = style.pointerEvents;
+    if (pe) {
+      if (pe === "none") return false;
+      return style.visibility !== "hidden" && style.visibility !== "collapse";
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+/**
+ * Answers whether popup-layer CSS coordinate `(x, y)` lands on an interactive popup element
+ * under `popupRoot` (uses `elementFromPoint` when available, falling back to collected regions).
+ */
+export function hitTestPopupPoint(
+  popupDoc: Document,
+  popupRoot: HTMLElement,
+  x: number,
+  y: number,
+): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  if (typeof popupDoc.elementFromPoint === "function") {
+    const hit = popupDoc.elementFromPoint(x, y);
+    return isInteractivePopupElement(hit, popupDoc, popupRoot);
+  }
+  const regions = collectPopupInputRegions(popupDoc, popupRoot);
+  return regions.some((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
 }
 
 /**
  * Production Desktop popup-layer backend (`screen/popup.html` opened via `window.open` so
  * main's `setWindowOpenHandler` mounts it in the same renderer process with direct DOM access).
+ *
+ * Strategy-agnostic: produces only the hit-test material(s) enabled by main (initial bootstrap
+ * `popupLayer.hitTestModes` or runtime `popups.hitTestConfigChanged`), strictly while
+ * `showCount > 0 && holdCount === 0`:
+ * - `"regions"`: per-frame rAF scan of interactive CSS-px rects -> `popups.setInputRegions` on change
+ * - `"point-query"`: answers `popups.hitTestQuery` -> `popups.hitTestResult`
+ * - `"mousemove"`: `elementFromPoint` on forwarded `mousemove` -> `popups.setPointerPassThrough`
+ *
+ * When `holdCount > 0` or `showCount === 0`, all three rest immediately.
  * Falls back cleanly to `createSameDocumentPopupBackend` if `window.open` is unavailable or refused.
  */
 export function createChildWindowPopupBackend(
-  bridge: DesktopBridgeClient,
+  bridge: PopupLayerBridgeSlice,
   options: ChildWindowPopupBackendOptions = {},
 ): PopupLayerBackend {
   const screenDoc = options.screenDocument ?? document;
@@ -384,24 +624,174 @@ export function createChildWindowPopupBackend(
   const timeoutMs = options.readyTimeoutMs ?? 5_000;
   const allowFallback = options.fallbackToSameDocument !== false;
 
+  const raf = options.requestAnimationFrame
+    ?? (screenWin && typeof screenWin.requestAnimationFrame === "function"
+      ? screenWin.requestAnimationFrame.bind(screenWin)
+      : typeof globalThis.requestAnimationFrame === "function"
+        ? globalThis.requestAnimationFrame.bind(globalThis)
+        : (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 16) as unknown as number);
+  const cancelRaf = options.cancelAnimationFrame
+    ?? (screenWin && typeof screenWin.cancelAnimationFrame === "function"
+      ? screenWin.cancelAnimationFrame.bind(screenWin)
+      : typeof globalThis.cancelAnimationFrame === "function"
+        ? globalThis.cancelAnimationFrame.bind(globalThis)
+        : (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>));
+
+  const initialModes: readonly BridgePopupHitTestMode[] =
+    options.hitTestModes ?? bridge.bootstrap.popupLayer.hitTestModes ?? ["mousemove"];
+  let activeModes = new Set<BridgePopupHitTestMode>(initialModes);
+
   const root = createSlotValue<HTMLElement | null>(null);
   let disposed = false;
   let currentHoldCount = 0;
   let currentShowCount = 0;
-  let lastPassThroughIgnored = true;
   let fallbackBackend: PopupLayerBackend | null = null;
   let popupWin: Window | null = null;
   let popupRootEl: HTMLElement | null = null;
   let styleMirror: { readonly syncAdopted: () => void; readonly dispose: () => void } | null = null;
   let rootMirror: { readonly sync: () => void; readonly dispose: () => void } | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
-  let cleanupPointerListeners: (() => void) | null = null;
+
+  // Strategy 1 ("regions") state
+  let regionsRafId: number | null = null;
+  let lastSentRegions: readonly BridgePopupRect[] | null = null;
+
+  // Strategy 2 ("point-query") state
+  let unsubHitTestQuery: (() => void) | null = null;
+  let lastPointQueryHit: boolean | null = null;
+
+  // Strategy 3 ("mousemove") state
+  let lastPassThroughIgnored = true;
+  let cleanupMouseMoveListeners: (() => void) | null = null;
+
+  const isPartialInputActive = (): boolean =>
+    !disposed && popupWin !== null && popupRootEl !== null && currentHoldCount === 0 && currentShowCount > 0;
 
   const updatePointerPassThrough = (ignore: boolean): void => {
     if (ignore === lastPassThroughIgnored) return;
     lastPassThroughIgnored = ignore;
     void bridge.popups.setPointerPassThrough?.({ ignore });
   };
+
+  const stopRegionsLoop = (clearMainIfNonEmpty: boolean): void => {
+    if (regionsRafId !== null) {
+      cancelRaf(regionsRafId);
+      regionsRafId = null;
+    }
+    if (clearMainIfNonEmpty && !disposed && lastSentRegions !== null && lastSentRegions.length > 0) {
+      void bridge.popups.setInputRegions?.({ regions: [] });
+    }
+    lastSentRegions = null;
+  };
+
+  const sampleRegions = (skipInitialEmpty: boolean): void => {
+    if (!isPartialInputActive() || !activeModes.has("regions") || !popupWin || !popupRootEl) return;
+    const next = collectPopupInputRegions(popupWin.document, popupRootEl);
+    if (skipInitialEmpty && lastSentRegions === null && next.length === 0) return;
+    if (regionsEqual(lastSentRegions, next)) return;
+    lastSentRegions = next;
+    void bridge.popups.setInputRegions?.({ regions: next });
+  };
+
+  const scheduleRegionsFrame = (): void => {
+    if (regionsRafId !== null || !isPartialInputActive() || !activeModes.has("regions")) return;
+    let inRafCall = true;
+    let ranSync = false;
+    const id = raf(() => {
+      ranSync = true;
+      regionsRafId = null;
+      if (!isPartialInputActive() || !activeModes.has("regions")) return;
+      sampleRegions(false);
+      // Guard against synchronous fake rAF callbacks causing unbounded recursion.
+      if (inRafCall || !isPartialInputActive() || !activeModes.has("regions")) return;
+      scheduleRegionsFrame();
+    });
+    inRafCall = false;
+    if (!ranSync) {
+      regionsRafId = id;
+    }
+  };
+
+  const stopPointQuery = (): void => {
+    unsubHitTestQuery?.();
+    unsubHitTestQuery = null;
+    lastPointQueryHit = null;
+  };
+
+  const startPointQuery = (): void => {
+    if (unsubHitTestQuery !== null || !bridge.on.popupHitTestQuery) return;
+    unsubHitTestQuery = bridge.on.popupHitTestQuery((query) => {
+      if (!isPartialInputActive() || !activeModes.has("point-query") || !popupWin || !popupRootEl) return;
+      if (!Number.isSafeInteger(query.seq) || !Number.isFinite(query.x) || !Number.isFinite(query.y)) return;
+      const hit = hitTestPopupPoint(popupWin.document, popupRootEl, query.x, query.y);
+      if (query.onlyOnChange && lastPointQueryHit === hit) return;
+      lastPointQueryHit = hit;
+      void bridge.popups.hitTestResult?.({ seq: query.seq, hit });
+    });
+  };
+
+  const stopMouseMove = (): void => {
+    cleanupMouseMoveListeners?.();
+    cleanupMouseMoveListeners = null;
+    lastPassThroughIgnored = currentHoldCount > 0 ? false : true;
+  };
+
+  const startMouseMove = (): void => {
+    if (cleanupMouseMoveListeners !== null || !popupWin || !popupRootEl) return;
+    const popupDoc = popupWin.document;
+    const container = popupRootEl;
+    lastPassThroughIgnored = true;
+    const onMouseMove = (ev: MouseEvent): void => {
+      if (!isPartialInputActive() || !activeModes.has("mousemove")) return;
+      const hit = hitTestPopupPoint(popupDoc, container, ev.clientX, ev.clientY);
+      updatePointerPassThrough(!hit);
+    };
+    const onMouseLeave = (): void => {
+      if (!isPartialInputActive() || !activeModes.has("mousemove")) return;
+      updatePointerPassThrough(true);
+    };
+    popupDoc.addEventListener("mousemove", onMouseMove, true);
+    popupDoc.documentElement?.addEventListener("mouseleave", onMouseLeave);
+    cleanupMouseMoveListeners = () => {
+      popupDoc.removeEventListener("mousemove", onMouseMove, true);
+      popupDoc.documentElement?.removeEventListener("mouseleave", onMouseLeave);
+    };
+  };
+
+  const reconcileHitTestStrategies = (): void => {
+    const active = isPartialInputActive();
+
+    // 1) Regions (rAF observation)
+    if (active && activeModes.has("regions")) {
+      if (regionsRafId === null) {
+        sampleRegions(true);
+        scheduleRegionsFrame();
+      }
+    } else {
+      const clearForHide = currentHoldCount === 0 && currentShowCount === 0;
+      stopRegionsLoop(clearForHide);
+    }
+
+    // 2) Point query
+    if (active && activeModes.has("point-query")) {
+      startPointQuery();
+    } else {
+      stopPointQuery();
+    }
+
+    // 3) Forwarded mousemove
+    if (active && activeModes.has("mousemove")) {
+      startMouseMove();
+    } else {
+      stopMouseMove();
+    }
+  };
+
+  const unsubHitTestConfig = bridge.on.popupHitTestConfigChanged?.(({ modes }) => {
+    if (disposed) return;
+    activeModes = new Set<BridgePopupHitTestMode>(modes);
+    reconcileHitTestStrategies();
+  }) ?? (() => {});
 
   const activateFallback = (): void => {
     if (disposed || !allowFallback || fallbackBackend) return;
@@ -422,25 +812,7 @@ export function createChildWindowPopupBackend(
     styleMirror = mirrorScreenStylesToPopup(screenDoc, popupDoc);
     rootMirror = mirrorScreenRootToPopup(screenDoc, popupDoc);
 
-    // Dynamic elementFromPoint pointer pass-through while showCount > 0 && holdCount === 0 (B-efp).
-    const onMouseMove = (ev: MouseEvent): void => {
-      if (disposed || currentHoldCount > 0 || currentShowCount <= 0) return;
-      if (typeof popupDoc.elementFromPoint !== "function") return;
-      const hit = popupDoc.elementFromPoint(ev.clientX, ev.clientY);
-      const interactive = isInteractivePopupElement(hit, popupDoc, container);
-      updatePointerPassThrough(!interactive);
-    };
-    const onMouseLeave = (): void => {
-      if (disposed || currentHoldCount > 0 || currentShowCount <= 0) return;
-      updatePointerPassThrough(true);
-    };
-    popupDoc.addEventListener("mousemove", onMouseMove, true);
-    popupDoc.documentElement?.addEventListener("mouseleave", onMouseLeave);
-    cleanupPointerListeners = () => {
-      popupDoc.removeEventListener("mousemove", onMouseMove, true);
-      popupDoc.documentElement?.removeEventListener("mouseleave", onMouseLeave);
-    };
-
+    reconcileHitTestStrategies();
     root.set(container);
   };
 
@@ -504,11 +876,7 @@ export function createChildWindowPopupBackend(
         popupRootEl.setAttribute("data-hold-count", String(holdCount));
         popupRootEl.setAttribute("data-show-count", String(showCount));
       }
-      if (holdCount > 0) {
-        lastPassThroughIgnored = false;
-      } else if (showCount === 0) {
-        lastPassThroughIgnored = true;
-      }
+      reconcileHitTestStrategies();
     },
     syncAdoptedStyleSheets() {
       styleMirror?.syncAdopted();
@@ -520,8 +888,10 @@ export function createChildWindowPopupBackend(
         clearTimeout(pollTimer);
         pollTimer = null;
       }
-      cleanupPointerListeners?.();
-      cleanupPointerListeners = null;
+      unsubHitTestConfig();
+      stopRegionsLoop(false);
+      stopPointQuery();
+      stopMouseMove();
       styleMirror?.dispose();
       styleMirror = null;
       rootMirror?.dispose();
@@ -548,7 +918,7 @@ export interface PopupLayerSlotOptions {
 }
 
 export function createPopupLayerSlot(
-  bridge: DesktopBridgeClient,
+  bridge: PopupLayerBridgeSlice,
   options: PopupLayerSlotOptions = {},
 ): {
   readonly slot: PopupLayerSlot;

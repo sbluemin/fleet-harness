@@ -23,18 +23,24 @@
   // Desktop is always wide desktop view-mode (matches Electron check in fleet-web/public/theme-boot.js).
   root.setAttribute("data-view-mode", "desktop");
 
-  // Retired glass opacity and legacy last-dark-theme keys are ignored for painting and
-  // cleaned up on mount by the storage slot / screen, matching web's retireGlassOpacityKeys().
-  const theme = readKey("fleet-console.theme-hint");
-  if (theme === "dark" || theme === "instrument" || theme === "maritime" || theme === "carbon") {
-    root.setAttribute("data-theme", "dark");
-  } else if (theme === "light" || theme === "whites" || theme === "daywatch" || theme === "drydock") {
-    root.setAttribute("data-theme", "light");
-  } else if (!theme) {
-    // Fallback to legacy last-dark-theme if present during migration without a theme-hint.
-    const lastDark = readKey("fleet-console.last-dark-theme");
-    if (lastDark === "dark" || lastDark === "instrument" || lastDark === "maritime" || lastDark === "carbon") {
+  // Detached browser windows may receive an authoritative scheme pushed from shell.setAppearance.
+  const directTheme = bootstrap && bootstrap.theme;
+  if (directTheme === "dark" || directTheme === "light") {
+    root.setAttribute("data-theme", directTheme);
+  } else {
+    // Retired glass opacity and legacy last-dark-theme keys are ignored for painting and
+    // cleaned up on mount by the storage slot / screen, matching web's retireGlassOpacityKeys().
+    const theme = readKey("fleet-console.theme-hint");
+    if (theme === "dark" || theme === "instrument" || theme === "maritime" || theme === "carbon") {
       root.setAttribute("data-theme", "dark");
+    } else if (theme === "light" || theme === "whites" || theme === "daywatch" || theme === "drydock") {
+      root.setAttribute("data-theme", "light");
+    } else if (!theme) {
+      // Fallback to legacy last-dark-theme if present during migration without a theme-hint.
+      const lastDark = readKey("fleet-console.last-dark-theme");
+      if (lastDark === "dark" || lastDark === "instrument" || lastDark === "maritime" || lastDark === "carbon") {
+        root.setAttribute("data-theme", "dark");
+      }
     }
   }
 

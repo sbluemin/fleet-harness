@@ -13,8 +13,13 @@
 // This file is types only.
 import type { OpenedSocket, ServerConnection } from "../slots/index.js";
 
-/** Why the connection asks for a join: by itself after losing its session, or because the person reopened a closed connection. */
-export type JoinCause = "session-lost" | "reopen";
+/**
+ * Why the connection asks for a join. `"open"`: the connection is being opened, when it is created or after the runtime
+ * reports a new pairing; section 7.1's order is fingerprint, join, contract, so a join comes first even while an old
+ * session still stands. `"session-lost"`: the connection attaches again by itself after a 401 without a reason.
+ * `"reopen"`: the person called `reopen()` on a `closed` connection.
+ */
+export type JoinCause = "open" | "session-lost" | "reopen";
 
 /**
  * What a join came to, by kind only. The runtime performs the join (`POST /api/v1/join` without a token, with whatever
@@ -45,7 +50,7 @@ export type JoinOutcome =
 
 /**
  * What `ConnectionTransport.request` rejects with when there is no answer from the server to hand back. Any other
- * rejection is read as `unreachable`. An answer the server did give, 401 included, is resolved as a `Response`, never
+ * rejection, the caller's own abort excepted, is read as `unreachable`. An answer the server did give, 401 included, is resolved as a `Response`, never
  * rejected: the shared part reads the status and the `reason` itself, and a 401 that carries a `reason` closes the
  * connection whatever the value.
  */
@@ -63,9 +68,9 @@ export interface TransportEventStream {
   /** Called once, when the stream is open. Set by the shared part right after `openEvents` returns; an open that happened before that is delivered then. */
   onopen: (() => void) | null;
   /**
-   * Called once, when the stream dropped or could not be opened. The shared part then closes this object, asks the server
-   * why with one `GET /api/v1/contract`, and opens a new stream if the answer allows. A dropped stream that was already
-   * reported is not reported again.
+   * Called once, when the stream dropped or could not be opened; a failure that happened before this was set is delivered
+   * when it is set. The shared part then closes this object, asks the server why with one `GET /api/v1/contract`, and
+   * opens a new stream if the answer allows. A dropped stream that was already reported is not reported again.
    */
   onerror: (() => void) | null;
   /** Listen to one named event. `data` is the event's data field, unparsed. */
@@ -94,18 +99,19 @@ export interface ConnectionTransport {
   /**
    * One HTTP exchange with this server. `path` is a contract path, "/api/v1/...": the shared part passes nothing else
    * and the runtime accepts nothing else. Resolves with the server's answer whatever its status. Rejects with a
-   * `TransportError` when there is none. `init.signal` aborts it.
+   * `TransportError` when there is none. A request the caller aborted through `init.signal` rejects with the abort
+   * error as it is: that error goes back to the caller and never changes the connection's status.
    */
   request(path: string, init?: RequestInit): Promise<Response>;
   /**
-   * Attach again with the credential the runtime holds. `cause` says who asked: `"session-lost"` is the connection
-   * attaching again by itself after a 401 without a reason, an expired session or a restart; `"reopen"` is the person
-   * calling `reopen()` on a `closed` connection. A runtime sends only a `"reopen"` join to the server while it holds the
-   * connection `closed`.
+   * Attach with the credential the runtime holds. The shared part joins first whenever it opens the connection
+   * (`"open"`), so `access` is known from the start; a connection created `closed` is not joined until `reopen()`.
+   * A runtime sends only a `"reopen"` join to the server while it holds the connection `closed`, and lifts its own
+   * `closed` before it resolves that join as `joined`, so the contract request that follows is not refused.
    *
    * Null where this server admits the runtime without a join (the home server): the connection's access is then `full`
-   * from the start and a 401 is never answered with a join. The shared part calls it at most once per loss of session
-   * and never concurrently.
+   * from the start and a 401 is never answered with a join. The shared part calls it at most once per opening and per
+   * loss of session, and never concurrently.
    */
   readonly join: ((cause: JoinCause) => Promise<JoinOutcome>) | null;
   /** Open one event stream on a contract path. Returns at once; opening and failure arrive through the returned object. */
@@ -117,6 +123,9 @@ export interface ConnectionTransport {
    *
    * A ticket request answered 401 is reported as `unreachable` with code `"unauthorized"`. The shared part then learns
    * the reason with its one contract request, joins again if the table allows, and calls this function once more.
+   * A ticket request the runtime did not send, because the certificate no longer matches or it holds no credential, is
+   * reported the same way; the contract request that follows is then rejected with `pairing-needed` and the connection
+   * becomes `unauthorized`.
    * The returned socket keeps frames and a close that arrive before `onmessage` and `onclose` are set.
    */
   openSocket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
@@ -147,16 +156,25 @@ export interface CreateConnectionOptions {
   };
 }
 
-/** The connection a runtime puts in `ScreenSlots.connections`, plus the two calls only the runtime makes. */
+/** The connection a runtime puts in `ScreenSlots.connections`, plus the calls only the runtime makes. */
 export interface ManagedConnection extends ServerConnection {
   /**
    * The runtime's one way to say that conditions changed outside the document: the network came back (`"online"`) or the
    * device or app woke up (`"resume"`). A runtime also calls it with `"online"` when a server it manages has just come
-   * up. While `reconnecting` the connection tries again now instead of waiting out its
-   * timer. While `open` it checks its open streams and sockets, since a sleep can kill them without an error. In
-   * `closed`, `unauthorized` and `incompatible` it does nothing.
+   * up. While `reconnecting` the connection tries again now instead of waiting out its timer. While `open` it checks its
+   * open streams and sockets, since a sleep can kill them without an error. While `incompatible` it asks for the contract
+   * once more: unless the answer is still a 404 or a version this screen cannot use, the connection opens again from the
+   * start (join with `"open"`, then the contract), since a server that was updated has restarted and lost its sessions.
+   * In `closed` and `unauthorized` it does nothing. `reopen()` on an `incompatible` connection does the same check when
+   * the person asks for it.
    */
   wake(reason: "online" | "resume"): void;
+  /**
+   * The runtime's way to say that this server was paired again: `manage.add` succeeded for a server whose connection was
+   * `unauthorized`. The connection goes through `connecting` and opens as if created (join with `"open"`, then the
+   * contract). In any other status it does nothing.
+   */
+  paired(): void;
   /** Close every stream and socket and stop every timer. The connection is not used afterwards. */
   dispose(): void;
 }

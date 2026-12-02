@@ -32,6 +32,7 @@ import {
   type RemoteBrowserSelectPopup,
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop/browser-remote";
+import { CONNECTION_ID_PATTERN } from "./index.js";
 
 export type {
   DesktopBrowserChrome,
@@ -217,7 +218,6 @@ export type ChromeBridgeTopic = (typeof CHROME_BRIDGE_TOPICS)[keyof typeof CHROM
 // ---------- Runtime Argument Validators ----------
 
 const PROFILES = new Set<unknown>([null, "default"]);
-const CONNECTION_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/u;
 const SAFE_ID_RE = /^[A-Za-z0-9._:-]{1,120}$/u;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -237,7 +237,7 @@ const isFiniteInRange = (value: unknown, min: number, max: number): value is num
 
 export function validateSurfaceRef(value: unknown): ChromeSurfaceRef | null {
   if (!isRecord(value)) return null;
-  if (typeof value.connectionId !== "string" || !CONNECTION_ID_RE.test(value.connectionId)) return null;
+  if (typeof value.connectionId !== "string" || !CONNECTION_ID_PATTERN.test(value.connectionId)) return null;
   if (!isSafeId(value.surfaceId)) return null;
   return { connectionId: value.connectionId, surfaceId: value.surfaceId };
 }
