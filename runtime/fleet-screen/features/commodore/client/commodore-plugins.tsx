@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
+import { getConsoleAreaElement, getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
@@ -327,24 +328,27 @@ function ReplacementHint({ t, replacement, id }: { readonly t: T; readonly repla
   useEffect(() => {
     const row = anchor.current?.parentElement;
     if (!row || !replacement) return;
-    const ownerWin = getOwnerWindow(row) ?? window;
     const ownerDoc = getOwnerDocument(row) ?? document;
     const show = () => setRect(row.getBoundingClientRect());
     const hide = () => setRect(null);
     const reposition = () => setRect((current) => current ? row.getBoundingClientRect() : null);
     row.addEventListener("pointerenter", show); row.addEventListener("pointerleave", hide);
     row.addEventListener("focusin", show); row.addEventListener("focusout", hide);
-    ownerDoc.addEventListener("scroll", reposition, true); ownerWin.addEventListener("resize", reposition);
-    return () => { row.removeEventListener("pointerenter", show); row.removeEventListener("pointerleave", hide); row.removeEventListener("focusin", show); row.removeEventListener("focusout", hide); ownerDoc.removeEventListener("scroll", reposition, true); ownerWin.removeEventListener("resize", reposition); };
+    ownerDoc.addEventListener("scroll", reposition, true);
+    const unsubAreaResize = subscribeConsoleAreaResize(reposition);
+    return () => { row.removeEventListener("pointerenter", show); row.removeEventListener("pointerleave", hide); row.removeEventListener("focusin", show); row.removeEventListener("focusout", hide); ownerDoc.removeEventListener("scroll", reposition, true); unsubAreaResize(); };
   }, [replacement]);
   if (!replacement) return null;
-  const viewportW = getOwnerWindow(anchor.current)?.innerWidth ?? window.innerWidth;
+  const area = getConsoleAreaRect(getOwnerWindow(anchor.current));
+  const areaEl = getConsoleAreaElement();
+  const originX = areaEl ? area.left : 0;
+  const originY = areaEl ? area.top : 0;
   return (
     <>
       <span ref={anchor} hidden />
       <PopupPortal open={rect !== null} mode="passive">
         {rect ? (
-          <span id={id} role="tooltip" className="commodore-plugins-replacement-tip" style={{ left: Math.max(12, Math.min(rect.left, viewportW - 272)), top: rect.top - 8 }}>
+          <span id={id} role="tooltip" className="commodore-plugins-replacement-tip" style={{ left: Math.max(12, Math.min(rect.left - originX, area.width - 272)), top: rect.top - originY - 8 }}>
             {t(replacement.reason === "same-id" ? "commodore.plugins.global.sameId" : "commodore.plugins.global.sameName", { marketplace: splitPluginId(replacement.by).marketplace })}
           </span>
         ) : null}

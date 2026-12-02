@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { memo, useEffect, useRef, useState } from "react";
 
 import type { WorldActorSpec, WorldDistrictSpec, WorldVillageSpec } from "../../shared/world-types.js";
@@ -46,8 +47,9 @@ export interface WorldSkyCommandProps {
 function clampPosition(x: number, y: number, width: number, height: number): { readonly left: number; readonly top: number } {
   if (typeof window === "undefined") return { left: x, top: y };
   const stageEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".the-world-root") : null;
-  const stageW = stageEl?.clientWidth || window.innerWidth;
-  const stageH = stageEl?.clientHeight || window.innerHeight;
+  const area = getConsoleAreaRect();
+  const stageW = stageEl?.clientWidth || area.width;
+  const stageH = stageEl?.clientHeight || area.height;
   const pad = 12;
   const left = Math.max(pad, Math.min(x, stageW - width - pad));
   const top = Math.max(pad, Math.min(y, stageH - height - pad));

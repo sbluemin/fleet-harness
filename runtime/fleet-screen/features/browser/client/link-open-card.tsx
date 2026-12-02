@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { getConsoleAreaElement, getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
@@ -69,16 +70,22 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
   React.useLayoutEffect(() => {
     const card = cardRef.current;
     if (!card) return;
+    const area = getConsoleAreaRect();
+    const inConsoleArea = getConsoleAreaElement()?.contains(card) === true;
+    const originX = inConsoleArea ? area.left : 0;
+    const originY = inConsoleArea ? area.top : 0;
     const width = card.offsetWidth;
     const height = card.offsetHeight;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(at.x, window.innerWidth - width - VIEWPORT_MARGIN));
-    const below = at.y + CARD_GAP;
-    const above = at.y - CARD_GAP - height;
-    const top = below + height + VIEWPORT_MARGIN <= window.innerHeight
+    const localX = at.x - originX;
+    const localY = at.y - originY;
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(localX, area.width - width - VIEWPORT_MARGIN));
+    const below = localY + CARD_GAP;
+    const above = localY - CARD_GAP - height;
+    const top = below + height + VIEWPORT_MARGIN <= area.height
       ? below
       : above >= VIEWPORT_MARGIN
         ? above
-        : Math.max(VIEWPORT_MARGIN, window.innerHeight - height - VIEWPORT_MARGIN);
+        : Math.max(VIEWPORT_MARGIN, area.height - height - VIEWPORT_MARGIN);
     card.style.left = `${Math.round(left)}px`;
     card.style.top = `${Math.round(top)}px`;
     card.style.visibility = "visible";
@@ -92,12 +99,12 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
     };
     document.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("resize", onClose);
+    const unsubAreaResize = subscribeConsoleAreaResize(onClose);
     // 뒤에서 본문이 흐르면 카드가 짚던 자리는 더는 그 링크가 아니다.
     window.addEventListener("scroll", onClose, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("resize", onClose);
+      unsubAreaResize();
       window.removeEventListener("scroll", onClose, true);
     };
   }, [onClose]);

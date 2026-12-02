@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { getConsoleAreaElement, getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -84,13 +85,15 @@ export function CommodoreRoutines({ commodoreId, language, phone = false }: { re
     const node = menuRef.current;
     if (!node || !menu) return;
     if (!phone) {
-      const ownerWin = getOwnerWindow(menu.trigger);
-      const viewportW = ownerWin?.innerWidth ?? window.innerWidth;
-      const viewportH = ownerWin?.innerHeight ?? window.innerHeight;
+      const area = getConsoleAreaRect(getOwnerWindow(menu.trigger));
+      const inConsoleArea = getConsoleAreaElement()?.contains(node) === true;
+      const originX = inConsoleArea ? area.left : 0;
+      const originY = inConsoleArea ? area.top : 0;
       const rect = node.getBoundingClientRect();
-      node.style.left = `${Math.max(16, Math.min(menu.x, viewportW - rect.width - 16))}px`;
-      const top = menu.anchored && menu.y + rect.height > viewportH - 16 ? menu.trigger.getBoundingClientRect().top - rect.height - 4 : menu.y;
-      node.style.top = `${Math.max(16, Math.min(top, viewportH - rect.height - 16))}px`;
+      node.style.left = `${Math.max(16, Math.min(menu.x - originX, area.width - rect.width - 16))}px`;
+      const localY = menu.y - originY;
+      const top = menu.anchored && localY + rect.height > area.height - 16 ? (menu.trigger.getBoundingClientRect().top - originY) - rect.height - 4 : localY;
+      node.style.top = `${Math.max(16, Math.min(top, area.height - rect.height - 16))}px`;
     }
   }, [menu, phone]);
   const act = async (work: () => Promise<void>, message: string) => {
