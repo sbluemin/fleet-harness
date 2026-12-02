@@ -175,7 +175,10 @@ export interface DevicePreferences {
 export interface DeviceStorage {
   /** Synchronous: the runtime has loaded the stored values before it mounts the screen. */
   get(key: string): string | null;
-  /** Null removes the key. Written through to the device; the next `get` sees it at once. */
+  /**
+   * Null removes the key. Written through to the device; the next `get` sees it at once. A runtime may cap the store;
+   * a `set` over the cap throws, as `localStorage` does on quota, and is never dropped silently.
+   */
   set(key: string, value: string | null): void;
 }
 
