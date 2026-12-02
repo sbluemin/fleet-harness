@@ -53,7 +53,7 @@ export interface SocketByteTransportHandlers {
 export interface SocketByteTransportHandle {
   readonly grant: Readonly<Record<string, string | number>>;
   send(data: string | Uint8Array): void;
-  ack(bytes: number): void;
+  ack(bytes: number, flushImmediately?: boolean): void;
   close(code?: number, reason?: string): void;
   dispose(): void;
 }
@@ -78,9 +78,39 @@ function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy;
 }
 
+const SOCKET_ACK_THRESHOLD_BYTES = 128 * 1024;
+const SOCKET_ACK_FLUSH_DELAY_MS = 16;
+const MAX_SOCKET_ACK_CHUNK_BYTES = 4 * 1024 * 1024;
+const MAX_SOCKET_SEND_FRAME_BYTES = 256 * 1024;
+const MAX_SOCKET_SEND_RETRIES = 12;
+const MAX_SOCKET_CLOSE_RETRIES = 6;
+const MAX_CANCEL_RELAY_RETRIES = 10;
+const MAX_SET_CLOSED_RETRIES = 4;
+
+function retryDelayMs(attempt: number, baseMs = 20, capMs = 200): number {
+  return Math.min(capMs, baseMs * 2 ** Math.max(0, attempt - 1));
+}
+
+function concatUint8Arrays(a: Uint8Array, b: Uint8Array): Uint8Array {
+  const merged = new Uint8Array(a.byteLength + b.byteLength);
+  merged.set(a, 0);
+  merged.set(b, a.byteLength);
+  return merged;
+}
+
 /**
  * Default socket byte transport over the fixed IPC bridge actions/topics.
  * Main can swap this for a per-socket MessagePort transport without changing `SocketLike`.
+ *
+ * Flow-control & rate-limit resilience:
+ * - `ack`: coalesces delivered bytes per socket (flushing immediately at `SOCKET_ACK_THRESHOLD_BYTES`
+ *   = 1/8 of the 1 MiB credit window, or on a short timer for small tails) with single-flight IPC;
+ *   if `connections.socketAck` rejects (e.g. rate budget), rejected bytes are returned to
+ *   `pendingAckBytes` and retried so main-process credits never stall.
+ * - `send`: strict per-socket FIFO queue; adjacent `Uint8Array` chunks on `"terminal"` sockets
+ *   coalesce up to 256 KiB while never merging discrete JSON `string` control frames; rejected sends
+ *   retry at the head in order and close the socket with error if retries are exhausted (0 silent loss).
+ * - `close`: retries rejected `connections.socketClose` unless main already closed the socket.
  */
 export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): SocketByteTransport {
   return {
@@ -89,10 +119,39 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
       // before `socketOpen`'s Promise resolves cannot be dropped.
       let socketId: string | null = null;
       let disposed = false;
+      let remoteClosed = false;
+      let closeNotified = false;
       const preIdBuffer: Array<
         | { readonly socketId: string; readonly kind: "msg"; readonly data: string | ArrayBuffer; readonly byteLength: number }
         | { readonly socketId: string; readonly kind: "close"; readonly code: number; readonly reason: string; readonly hadError?: boolean }
       > = [];
+
+      let ackTimer: ReturnType<typeof setTimeout> | null = null;
+      let sendRetryTimer: ReturnType<typeof setTimeout> | null = null;
+      let closeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+      const sendQueue: Array<string | Uint8Array> = [];
+      let pendingAckBytes = 0;
+
+      const clearTimers = (): void => {
+        if (ackTimer !== null) {
+          clearTimeout(ackTimer);
+          ackTimer = null;
+        }
+        if (sendRetryTimer !== null) {
+          clearTimeout(sendRetryTimer);
+          sendRetryTimer = null;
+        }
+        if (closeRetryTimer !== null) {
+          clearTimeout(closeRetryTimer);
+          closeRetryTimer = null;
+        }
+      };
+
+      const notifyCloseOnce = (code: number, reason: string, hadError?: boolean): void => {
+        if (closeNotified) return;
+        closeNotified = true;
+        handlers.onClose(code, reason, hadError);
+      };
 
       const unsubMsg = bridge.on.socketMessage((ev) => {
         if (disposed) return;
@@ -117,13 +176,20 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
           return;
         }
         if (ev.socketId !== socketId) return;
-        handlers.onClose(ev.code, ev.reason, ev.hadError);
+        remoteClosed = true;
+        clearTimers();
+        sendQueue.length = 0;
+        pendingAckBytes = 0;
+        notifyCloseOnce(ev.code, ev.reason, ev.hadError);
       });
 
       const dispose = (): void => {
         if (disposed) return;
         disposed = true;
+        clearTimers();
         preIdBuffer.length = 0;
+        sendQueue.length = 0;
+        pendingAckBytes = 0;
         unsubMsg();
         unsubClose();
       };
@@ -146,34 +212,179 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
       for (const item of queued) {
         if (item.socketId !== socketId) continue;
         if (item.kind === "msg") handlers.onMessage(item.data, item.byteLength);
-        else handlers.onClose(item.code, item.reason, item.hadError);
+        else {
+          remoteClosed = true;
+          notifyCloseOnce(item.code, item.reason, item.hadError);
+        }
       }
 
       const idForCalls = result.socketId;
+      let closeRequested = false;
+
+      // ─── Coalesced, single-flight, zero-loss credit acks ──────────────────
+      let ackInFlight = false;
+      let ackRetryAttempt = 0;
+
+      const scheduleAckFlush = (delayMs: number): void => {
+        if (disposed || remoteClosed || closeRequested || ackTimer !== null || pendingAckBytes <= 0) return;
+        ackTimer = setTimeout(() => {
+          ackTimer = null;
+          flushAck();
+        }, delayMs);
+      };
+
+      const flushAck = (allowAfterRemoteClose = false): void => {
+        if (disposed || (!allowAfterRemoteClose && remoteClosed) || closeRequested || ackInFlight || pendingAckBytes <= 0) return;
+        if (ackTimer !== null) {
+          clearTimeout(ackTimer);
+          ackTimer = null;
+        }
+        const bytesToSend = Math.min(pendingAckBytes, MAX_SOCKET_ACK_CHUNK_BYTES);
+        pendingAckBytes -= bytesToSend;
+        ackInFlight = true;
+        void bridge.connections.socketAck({ socketId: idForCalls, bytes: bytesToSend }).then(
+          () => {
+            ackInFlight = false;
+            ackRetryAttempt = 0;
+            if (disposed || remoteClosed || closeRequested || pendingAckBytes <= 0) return;
+            if (pendingAckBytes >= SOCKET_ACK_THRESHOLD_BYTES) {
+              flushAck();
+            } else {
+              scheduleAckFlush(SOCKET_ACK_FLUSH_DELAY_MS);
+            }
+          },
+          () => {
+            ackInFlight = false;
+            if (disposed || remoteClosed || closeRequested) return;
+            // Never drop rejected ack bytes: restore to pending total and retry on backoff.
+            pendingAckBytes += bytesToSend;
+            ackRetryAttempt += 1;
+            scheduleAckFlush(retryDelayMs(ackRetryAttempt, 20, 250));
+          },
+        );
+      };
+
+      // ─── Strict FIFO send queue with safe terminal binary coalescing ──────
+      let sendInFlight = false;
+      let sendRetryAttempt = 0;
+
+      const sendCloseWithRetry = (code?: number, reason?: string, attempt = 0): void => {
+        if (remoteClosed) return;
+        void bridge.connections.socketClose({
+          socketId: idForCalls,
+          ...(code !== undefined ? { code } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        }).catch(() => {
+          if (remoteClosed || attempt >= MAX_SOCKET_CLOSE_RETRIES) return;
+          if (closeRetryTimer !== null) clearTimeout(closeRetryTimer);
+          closeRetryTimer = setTimeout(() => {
+            closeRetryTimer = null;
+            sendCloseWithRetry(code, reason, attempt + 1);
+          }, retryDelayMs(attempt + 1, 25, 200));
+        });
+      };
+
+      const failSendAndClose = (): void => {
+        if (disposed || remoteClosed) return;
+        closeRequested = true;
+        sendQueue.length = 0;
+        pendingAckBytes = 0;
+        clearTimers();
+        sendCloseWithRetry(1011, "socket_send_failed");
+        notifyCloseOnce(1011, "socket_send_failed", true);
+        dispose();
+      };
+
+      const pumpSendQueue = (): void => {
+        if (disposed || remoteClosed || closeRequested || sendInFlight || sendQueue.length === 0) return;
+        if (sendRetryTimer !== null) return;
+        const head = sendQueue[0]!;
+        sendInFlight = true;
+        void bridge.connections.socketSend({ socketId: idForCalls, data: head }).then(
+          (res) => {
+            sendInFlight = false;
+            if (disposed || remoteClosed) return;
+            if (res && res.ok === false) {
+              if (!closeRequested) failSendAndClose();
+              return;
+            }
+            // Shift head ONLY after main accepted it so FIFO order holds across retries.
+            sendQueue.shift();
+            sendRetryAttempt = 0;
+            if (sendQueue.length > 0 && !closeRequested) {
+              pumpSendQueue();
+            }
+          },
+          () => {
+            sendInFlight = false;
+            if (disposed || remoteClosed || closeRequested) return;
+            sendRetryAttempt += 1;
+            if (sendRetryAttempt > MAX_SOCKET_SEND_RETRIES) {
+              failSendAndClose();
+              return;
+            }
+            sendRetryTimer = setTimeout(() => {
+              sendRetryTimer = null;
+              pumpSendQueue();
+            }, retryDelayMs(sendRetryAttempt, 20, 200));
+          },
+        );
+      };
+
       return {
         ok: true,
         handle: {
           grant: result.grant,
           send(data) {
-            if (disposed) return;
-            void bridge.connections.socketSend({ socketId: idForCalls, data }).catch(() => {
-              // Main reports failure via socketClosed.
-            });
+            if (disposed || remoteClosed || closeRequested) return;
+            const entry = data instanceof Uint8Array ? new Uint8Array(data) : data;
+            // Coalesce consecutive terminal PTY stdin byte chunks waiting behind the in-flight head
+            // (index >= 1 when sendInFlight, index >= 0 otherwise) without ever merging JSON strings.
+            const minMergeIndex = sendInFlight ? 1 : 0;
+            if (
+              kind === "terminal"
+              && entry instanceof Uint8Array
+              && sendQueue.length > minMergeIndex
+            ) {
+              const tail = sendQueue[sendQueue.length - 1];
+              if (
+                tail instanceof Uint8Array
+                && tail.byteLength + entry.byteLength <= MAX_SOCKET_SEND_FRAME_BYTES
+              ) {
+                sendQueue[sendQueue.length - 1] = concatUint8Arrays(tail, entry);
+                pumpSendQueue();
+                return;
+              }
+            }
+            sendQueue.push(entry);
+            pumpSendQueue();
           },
-          ack(bytes) {
-            if (disposed || bytes <= 0) return;
-            void bridge.connections.socketAck({ socketId: idForCalls, bytes }).catch(() => {
-              // Best effort.
-            });
+          ack(bytes, flushImmediately = false) {
+            if (disposed || closeRequested || bytes <= 0) return;
+            if (remoteClosed && !flushImmediately) return;
+            pendingAckBytes += bytes;
+            if (flushImmediately) {
+              flushAck(true);
+            } else if (pendingAckBytes >= SOCKET_ACK_THRESHOLD_BYTES && !ackInFlight && ackRetryAttempt === 0) {
+              flushAck();
+            } else {
+              scheduleAckFlush(SOCKET_ACK_FLUSH_DELAY_MS);
+            }
           },
           close(code, reason) {
-            void bridge.connections.socketClose({
-              socketId: idForCalls,
-              ...(code !== undefined ? { code } : {}),
-              ...(reason !== undefined ? { reason } : {}),
-            }).catch(() => {
-              // Best effort.
-            });
+            if (closeRequested) return;
+            closeRequested = true;
+            if (ackTimer !== null) {
+              clearTimeout(ackTimer);
+              ackTimer = null;
+            }
+            if (sendRetryTimer !== null) {
+              clearTimeout(sendRetryTimer);
+              sendRetryTimer = null;
+            }
+            sendQueue.length = 0;
+            pendingAckBytes = 0;
+            sendCloseWithRetry(code, reason);
           },
           dispose,
         },
@@ -197,8 +408,6 @@ export type RelayErrorReason =
   | "closed"
   | "unapproved"
   | "unknown-connection";
-
-const SOCKET_ACK_THRESHOLD_BYTES = 32 * 1024;
 
 export class DesktopTransportError extends Error implements TransportError {
   readonly transport: "unreachable" | "pairing-needed";
@@ -293,13 +502,11 @@ function createBufferedSocketForTransport(): {
   let errorDelivered = false;
   let unackedDeliveredBytes = 0;
 
-  const flushAck = (force: boolean): void => {
+  const flushAck = (force = false): void => {
     if (!handle || unackedDeliveredBytes <= 0) return;
-    if (force || unackedDeliveredBytes >= SOCKET_ACK_THRESHOLD_BYTES) {
-      const toAck = unackedDeliveredBytes;
-      unackedDeliveredBytes = 0;
-      handle.ack(toAck);
-    }
+    const toAck = unackedDeliveredBytes;
+    unackedDeliveredBytes = 0;
+    handle.ack(toAck, force);
   };
 
   const drainClose = (): void => {
@@ -385,12 +592,13 @@ function createBufferedSocketForTransport(): {
     socket,
     bindHandle(next) {
       handle = next;
+      flushAck();
     },
     pushMessage(data, byteLength) {
       if (onmessageHandler) {
         onmessageHandler({ data });
         unackedDeliveredBytes += byteLength;
-        flushAck(false);
+        flushAck();
       } else {
         pendingMessages.push({ data, byteLength });
       }
@@ -425,6 +633,51 @@ export function createDesktopConnectionTransport(
   const activeRequestCancels = new Set<() => void>();
   const activeStreamCloses = new Set<() => void>();
   const activeSocketCloses = new Set<() => void>();
+  let transportDisposed = false;
+
+  // Retry queue for `connections.cancelRelay` so rate-limited cancels never leak main-process relays.
+  const pendingCancelRetries = new Map<string, number>();
+  let cancelRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleCancelRetryFlush = (delayMs: number): void => {
+    if (transportDisposed || cancelRetryTimer !== null || pendingCancelRetries.size === 0) return;
+    cancelRetryTimer = setTimeout(() => {
+      cancelRetryTimer = null;
+      if (transportDisposed || pendingCancelRetries.size === 0) return;
+      const entries = [...pendingCancelRetries.entries()];
+      pendingCancelRetries.clear();
+      for (const [relayId, attempt] of entries) {
+        cancelRelayWithRetry(relayId, attempt);
+      }
+    }, delayMs);
+  };
+
+  const cancelRelayWithRetry = (relayId: string, attempt = 0): void => {
+    if (typeof bridge.connections.cancelRelay !== "function") return;
+    void bridge.connections.cancelRelay({ relayId }).catch(() => {
+      if (transportDisposed || attempt >= MAX_CANCEL_RELAY_RETRIES) return;
+      const nextAttempt = attempt + 1;
+      const prev = pendingCancelRetries.get(relayId) ?? 0;
+      if (nextAttempt > prev) {
+        pendingCancelRetries.set(relayId, nextAttempt);
+      }
+      scheduleCancelRetryFlush(retryDelayMs(nextAttempt, 20, 200));
+    });
+  };
+
+  // Retry timer for `connections.setClosed(true)` so a transient rate-limit cannot drop persisted closed state.
+  let setClosedRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  const persistClosedWithRetry = (attempt = 0): void => {
+    if (transportDisposed || !closedState || !bridge.connections.setClosed) return;
+    void bridge.connections.setClosed({ id: record.id, closed: true }).catch(() => {
+      if (transportDisposed || !closedState || attempt >= MAX_SET_CLOSED_RETRIES) return;
+      if (setClosedRetryTimer !== null) clearTimeout(setClosedRetryTimer);
+      setClosedRetryTimer = setTimeout(() => {
+        setClosedRetryTimer = null;
+        persistClosedWithRetry(attempt + 1);
+      }, retryDelayMs(attempt + 1, 50, 200));
+    });
+  };
 
   // Synchronous local mirror of main's persisted `closed` flag.
   // Per Commodore decision: main persists `set(true)`, and clears `closed` itself only when a
@@ -438,8 +691,12 @@ export function createDesktopConnectionTransport(
     set(nextClosed: boolean): void {
       if (closedState === nextClosed) return;
       closedState = nextClosed;
+      if (!nextClosed && setClosedRetryTimer !== null) {
+        clearTimeout(setClosedRetryTimer);
+        setClosedRetryTimer = null;
+      }
       if (nextClosed && bridge.connections.setClosed) {
-        void bridge.connections.setClosed({ id: record.id, closed: true }).catch(() => {});
+        persistClosedWithRetry(0);
       }
     },
   };
@@ -472,7 +729,7 @@ export function createDesktopConnectionTransport(
     const cancelAndAbort = (): void => {
       if (!relayCanceled) {
         relayCanceled = true;
-        void bridge.connections.cancelRelay({ relayId }).catch(() => {});
+        cancelRelayWithRetry(relayId);
       }
       if (!internalController.signal.aborted) {
         internalController.abort(
@@ -548,7 +805,7 @@ export function createDesktopConnectionTransport(
     const cancelRelayOnce = (): void => {
       if (relayCanceled) return;
       relayCanceled = true;
-      void bridge.connections.cancelRelay({ relayId }).catch(() => {});
+      cancelRelayWithRetry(relayId);
     };
 
     const emitOpen = (): void => {
@@ -790,6 +1047,19 @@ export function createDesktopConnectionTransport(
       closedFlag,
     },
     dispose() {
+      transportDisposed = true;
+      if (setClosedRetryTimer !== null) {
+        clearTimeout(setClosedRetryTimer);
+        setClosedRetryTimer = null;
+      }
+      if (cancelRetryTimer !== null) {
+        clearTimeout(cancelRetryTimer);
+        cancelRetryTimer = null;
+      }
+      for (const relayId of pendingCancelRetries.keys()) {
+        void bridge.connections.cancelRelay?.({ relayId }).catch(() => {});
+      }
+      pendingCancelRetries.clear();
       win?.removeEventListener("pagehide", onPageHide);
       cancelAllActive();
     },

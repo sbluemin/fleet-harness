@@ -792,4 +792,199 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       /bridge_unavailable:connections\.join/u,
     );
   });
+
+  it("coalesces socketAck across 50 MiB of 1 KiB frames within budget and recovers 100% of credits after forced rate-limit rejections", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = createMemoryDesktopBridge();
+      const TOTAL_BYTES = 50 * 1024 * 1024;
+      const FRAME_BYTES = 1024;
+      const TOTAL_FRAMES = TOTAL_BYTES / FRAME_BYTES; // 51,200 frames
+      let ackCalls = 0;
+      let ackRejectedCalls = 0;
+      let totalAckedBytes = 0;
+      let forcedRejectsRemaining = 5;
+
+      const wrappedBridge = {
+        ...fake.bridge,
+        connections: {
+          ...fake.bridge.connections,
+          socketAck: vi.fn(async (input: { readonly socketId: string; readonly bytes: number }) => {
+            ackCalls += 1;
+            if (forcedRejectsRemaining > 0 && ackCalls % 17 === 0) {
+              forcedRejectsRemaining -= 1;
+              ackRejectedCalls += 1;
+              throw new Error("bridge_rejected:rate_limited");
+            }
+            totalAckedBytes += input.bytes;
+            return { ok: true as const };
+          }),
+        },
+      };
+
+      fake.setNextSocketOpenResult({ ok: true, socketId: "sock-50m", grant: {} });
+      const handle = createDesktopConnectionTransport(
+        wrappedBridge,
+        { id: "home", kind: "home", closed: false },
+      );
+      try {
+        const opened = await handle.transport.openSocket("terminal", {});
+        let deliveredBytes = 0;
+        opened.socket.onmessage = (ev) => {
+          deliveredBytes += ev.data instanceof ArrayBuffer ? ev.data.byteLength : String(ev.data).length;
+        };
+
+        const chunk = new Uint8Array(FRAME_BYTES);
+        // Simulate a fast 50 MiB stream in 1 KiB frames (64 frames per 2ms tick -> ~1.6s total)
+        for (let offset = 0; offset < TOTAL_FRAMES; offset += 64) {
+          for (let j = 0; j < 64 && offset + j < TOTAL_FRAMES; j += 1) {
+            fake.emitSocketMessage("sock-50m", chunk);
+          }
+          await vi.advanceTimersByTimeAsync(2);
+        }
+        // Let any remaining tail timer and rate-limit retry backoff drain completely.
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(deliveredBytes).toBe(TOTAL_BYTES);
+        expect(totalAckedBytes).toBe(TOTAL_BYTES);
+        expect(ackRejectedCalls).toBe(5);
+        // 50 MiB coalesced at >=128 KiB/ack stays well inside the 240 + 120/s socketAck budget (~400 calls, not 51,200).
+        expect(ackCalls).toBeLessThanOrEqual(420);
+      } finally {
+        handle.dispose();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves FIFO order, coalesces terminal binary sends, retries rate-limited socketSend/socketClose/cancelRelay/setClosed with zero loss, and fails closed when send retries exhaust", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = createMemoryDesktopBridge();
+      const receivedSends: Array<string | Uint8Array> = [];
+      let failNextSendCount = 3;
+      let failAllSends = false;
+      let failNextCloseCount = 2;
+      let failNextCancelCount = 2;
+      let failNextSetClosedCount = 2;
+      const canceledIds: string[] = [];
+      let setClosedSuccess = 0;
+      let socketCloseSuccess = 0;
+
+      const wrappedBridge = {
+        ...fake.bridge,
+        connections: {
+          ...fake.bridge.connections,
+          socketSend: vi.fn(async (input: { readonly socketId: string; readonly data: string | Uint8Array }) => {
+            if (failAllSends) {
+              throw new Error("bridge_rejected:rate_limited");
+            }
+            if (failNextSendCount > 0) {
+              failNextSendCount -= 1;
+              throw new Error("bridge_rejected:rate_limited");
+            }
+            receivedSends.push(input.data);
+            return { ok: true };
+          }),
+          socketClose: vi.fn(async () => {
+            if (failNextCloseCount > 0) {
+              failNextCloseCount -= 1;
+              throw new Error("bridge_rejected:rate_limited");
+            }
+            socketCloseSuccess += 1;
+            return { ok: true as const };
+          }),
+          cancelRelay: vi.fn(async (input: { readonly relayId: string }) => {
+            if (failNextCancelCount > 0) {
+              failNextCancelCount -= 1;
+              throw new Error("bridge_rejected:rate_limited");
+            }
+            canceledIds.push(input.relayId);
+            return { ok: true as const };
+          }),
+          setClosed: vi.fn(async () => {
+            if (failNextSetClosedCount > 0) {
+              failNextSetClosedCount -= 1;
+              throw new Error("bridge_rejected:rate_limited");
+            }
+            setClosedSuccess += 1;
+            return { ok: true as const };
+          }),
+        },
+      };
+
+      const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+          }, { once: true });
+        });
+      });
+
+      const handle = createDesktopConnectionTransport(
+        wrappedBridge,
+        { id: "remote-1", kind: "remote", closed: false },
+        { fetch: fetchMock },
+      );
+
+      try {
+        // 1) setClosed(true) retries after rate-limit rejections until persisted.
+        handle.transport.closedFlag.set(true);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(setClosedSuccess).toBe(1);
+
+        // 2) cancelRelay retries after rate-limit rejections so 0 relays leak.
+        const ac = new AbortController();
+        const reqPromise = handle.transport.request("/api/v1/slow", { signal: ac.signal });
+        ac.abort(new DOMException("cancel", "AbortError"));
+        await expect(reqPromise).rejects.toThrow();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(canceledIds).toHaveLength(1);
+
+        // 3) socketSend: strict FIFO order + adjacent terminal Uint8Array coalescing (never merging JSON string control frames).
+        fake.setNextSocketOpenResult({ ok: true, socketId: "sock-fifo", grant: {} });
+        const opened = await handle.transport.openSocket("terminal", {});
+        const enc = new TextEncoder();
+        opened.socket.send(enc.encode("A")); // head (in-flight, fails 3 times before succeeding)
+        opened.socket.send(enc.encode("B")); // queued while head in-flight -> coalesces with "C"
+        opened.socket.send(enc.encode("C"));
+        opened.socket.send(JSON.stringify({ type: "resize", cols: 120, rows: 40 })); // discrete JSON control frame
+        opened.socket.send(enc.encode("D"));
+        opened.socket.send(enc.encode("E")); // coalesces with "D"
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        const dec = new TextDecoder();
+        const decodedFrames = receivedSends.map((item) => (typeof item === "string" ? `STR:${item}` : `BIN:${dec.decode(item)}`));
+        expect(decodedFrames).toEqual([
+          "BIN:A",
+          "BIN:BC",
+          `STR:${JSON.stringify({ type: "resize", cols: 120, rows: 40 })}`,
+          "BIN:DE",
+        ]);
+
+        // 4) socketClose retries after rate-limit rejection.
+        opened.socket.close(1000, "done");
+        await vi.advanceTimersByTimeAsync(500);
+        expect(socketCloseSuccess).toBe(1);
+
+        // 5) Persistent socketSend rejection fails closed (onerror + onclose 1011, zero silent loss).
+        failAllSends = true;
+        fake.setNextSocketOpenResult({ ok: true, socketId: "sock-fail", grant: {} });
+        const openedFail = await handle.transport.openSocket("terminal", {});
+        let errorCount = 0;
+        let closedEvent: { code: number; reason: string } | null = null;
+        openedFail.socket.onerror = () => { errorCount += 1; };
+        openedFail.socket.onclose = (ev) => { closedEvent = ev; };
+        openedFail.socket.send(enc.encode("MUST_NOT_DROP_SILENTLY"));
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(errorCount).toBe(1);
+        expect(closedEvent).toEqual({ code: 1011, reason: "socket_send_failed" });
+      } finally {
+        handle.dispose();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

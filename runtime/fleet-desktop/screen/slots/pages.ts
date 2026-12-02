@@ -212,6 +212,12 @@ export function createPageSlot(
           connectionId: surface.connectionId,
           surfaceId: surface.surfaceId,
           bounds: next,
+        }).catch(() => {
+          // 예산 거절 등으로 전송이 실패하면 다음 프레임에 최신 경계를 다시 보낸다.
+          if (!detached && boundsEqual(lastSentBounds, next)) {
+            lastSentBounds = null;
+            scheduleBoundsFrame();
+          }
         });
       };
 

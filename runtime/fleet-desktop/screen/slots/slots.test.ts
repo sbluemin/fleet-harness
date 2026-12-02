@@ -1431,4 +1431,115 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
       expect(match[1]?.startsWith("/"), `Expected root-absolute URL, got ${match[1]}`).toBe(true);
     }
   });
+
+  it("retries latest pages.setBounds, popups.setSlots, and popups.setState on the next frame after a rate-limit rejection", async () => {
+    const fake = createMemoryDesktopBridge();
+    let rejectNextSetBounds = true;
+    let rejectNextSetState = true;
+    let rejectNextSetSlots = true;
+    const setBoundsObserved: Array<{ width: number; height: number }> = [];
+    const setStateObserved: Array<{ holdCount: number; showCount: number }> = [];
+    const setSlotsObserved: Array<number> = [];
+
+    const wrappedBridge = {
+      ...fake.bridge,
+      pages: {
+        ...fake.bridge.pages,
+        setBounds: vi.fn(async (input: { readonly bounds: { readonly width: number; readonly height: number } }) => {
+          if (rejectNextSetBounds) {
+            rejectNextSetBounds = false;
+            throw new Error("bridge_rejected:rate_limited");
+          }
+          setBoundsObserved.push({ width: input.bounds.width, height: input.bounds.height });
+          return { ok: true as const };
+        }),
+      },
+      popups: {
+        ...fake.bridge.popups,
+        setSlots: vi.fn(async (input: { readonly slots: readonly { readonly slot: string; readonly rect: { readonly width: number } | null }[] }) => {
+          if (rejectNextSetSlots) {
+            rejectNextSetSlots = false;
+            throw new Error("bridge_rejected:rate_limited");
+          }
+          const toast = input.slots.find((s) => s.slot === "toast");
+          setSlotsObserved.push(toast?.rect?.width ?? 0);
+          return { ok: true as const };
+        }),
+        setState: vi.fn(async (input: { readonly holdCount: number; readonly showCount: number }) => {
+          if (rejectNextSetState) {
+            rejectNextSetState = false;
+            throw new Error("bridge_rejected:rate_limited");
+          }
+          setStateObserved.push({ holdCount: input.holdCount, showCount: input.showCount });
+          return { ok: true as const };
+        }),
+      },
+    };
+
+    // 1) pages.setBounds: rejected update resets lastSentBounds and resends latest bounds on the next frame.
+    let currentWidth = 640;
+    const rafQueue: FrameRequestCallback[] = [];
+    const host = document.createElement("div");
+    const area = document.createElement("div");
+    area.setAttribute("data-fc-page-area", "true");
+    area.getBoundingClientRect = () =>
+      ({ left: 10, top: 20, width: currentWidth, height: 480, right: 10 + currentWidth, bottom: 500, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+    host.appendChild(area);
+    document.body.appendChild(host);
+    const pageSlot = createPageSlot(wrappedBridge, {
+      requestAnimationFrame: (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      },
+      cancelAnimationFrame: () => {},
+      mountBrowserChrome: (_container, ctx) => {
+        ctx.onPageAreaElement(area);
+        return { unmount: () => {} };
+      },
+    });
+    const detach = pageSlot.slot.attach(
+      { connectionId: "home", surfaceId: "default" },
+      host,
+    );
+    try {
+      // Trigger first bounds change -> rejected by rate limit -> next animation frame resends latest width (720).
+      currentWidth = 680;
+      rafQueue.shift()?.(16);
+      await Promise.resolve();
+      currentWidth = 720;
+      rafQueue.shift()?.(32);
+      await Promise.resolve();
+      expect(setBoundsObserved).toEqual([{ width: 720, height: 480 }]);
+    } finally {
+      detach();
+      host.remove();
+      pageSlot.dispose();
+    }
+
+    // 2) popups.setSlots + popups.setState: rejected updates retry with latest values on the next frame.
+    const viewPoolBridge = {
+      ...wrappedBridge,
+      bootstrap: {
+        ...wrappedBridge.bootstrap,
+        popupLayer: { mode: "view-pool" as const, slots: ["primary", "guard", "toast", "rail"] as const },
+      },
+    };
+    const popups = createPopupLayerSlot(viewPoolBridge, {
+      viewPoolOptions: {
+        openWindow: () => null, // falls back to same-document while still reconciling bridge.popups.setSlots
+      },
+    });
+    try {
+      // First setSlotRect call is rejected; updating to 360 before retry ensures latest width (360) is delivered.
+      popups.chromePool?.setSlotRect("toast", { x: 10, y: 10, width: 320, height: 48 }, { zIndex: 200, inputMode: "passive" });
+      popups.chromePool?.setSlotRect("toast", { x: 10, y: 10, width: 360, height: 48 }, { zIndex: 200, inputMode: "passive" });
+      const release = popups.slot.hold();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(setSlotsObserved.at(-1)).toBe(360);
+      expect(setStateObserved).toEqual([{ holdCount: 1, showCount: 0 }]);
+      release();
+    } finally {
+      popups.dispose();
+    }
+  });
 });

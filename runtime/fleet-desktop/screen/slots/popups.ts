@@ -1112,8 +1112,36 @@ export function createViewPoolPopupBackend(
   let screenShowCount = 0;
   let disposed = false;
   let lastSentSlotsJson = "";
+  let slotsRetryFrameId: number | null = null;
+  let slotsRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let currentActiveSlots: readonly BridgePopupSlotRect[] = [];
   let fallbackContainer: HTMLElement | null = null;
+
+  const cancelScheduledSlotsRetry = (): void => {
+    if (slotsRetryFrameId !== null && typeof screenWin?.cancelAnimationFrame === "function") {
+      screenWin.cancelAnimationFrame(slotsRetryFrameId);
+      slotsRetryFrameId = null;
+    }
+    if (slotsRetryTimer !== null) {
+      clearTimeout(slotsRetryTimer);
+      slotsRetryTimer = null;
+    }
+  };
+
+  const scheduleSlotsRetry = (): void => {
+    if (disposed || slotsRetryFrameId !== null || slotsRetryTimer !== null) return;
+    if (typeof screenWin?.requestAnimationFrame === "function") {
+      slotsRetryFrameId = screenWin.requestAnimationFrame(() => {
+        slotsRetryFrameId = null;
+        if (!disposed) reconcileSlots();
+      });
+      return;
+    }
+    slotsRetryTimer = setTimeout(() => {
+      slotsRetryTimer = null;
+      if (!disposed) reconcileSlots();
+    }, 16);
+  };
 
   const ensureFallbackContainer = (): HTMLElement | null => {
     if (!screenDoc) return null;
@@ -1169,7 +1197,8 @@ export function createViewPoolPopupBackend(
     const nextSlots: BridgePopupSlotRect[] = [];
 
     for (const slotId of POPUP_LAYER_SLOT_IDS) {
-      const state = slotStates.get(slotId)!;
+      const state = slotStates.get(slotId);
+      if (!state) continue;
       let effectiveRect: BridgePopupRect | null = null;
       let zIndex: number = POPUP_LAYER_SLOT_DEFAULT_Z[slotId];
       let inputMode: BridgePopupSlotInputMode = slotId === "primary" ? "hold" : "passive";
@@ -1216,7 +1245,13 @@ export function createViewPoolPopupBackend(
     const serialized = JSON.stringify(nextSlots);
     if (serialized !== lastSentSlotsJson) {
       lastSentSlotsJson = serialized;
-      void bridge.popups.setSlots?.({ slots: nextSlots });
+      void bridge.popups.setSlots?.({ slots: nextSlots })?.catch(() => {
+        // 예산 거절 등으로 실패하면 다음 프레임에 최신 슬롯 배치를 다시 보낸다.
+        if (!disposed && lastSentSlotsJson === serialized) {
+          lastSentSlotsJson = "";
+          scheduleSlotsRetry();
+        }
+      });
     }
   };
 
@@ -1392,6 +1427,7 @@ export function createViewPoolPopupBackend(
     dispose() {
       if (disposed) return;
       disposed = true;
+      cancelScheduledSlotsRetry();
       screenWin?.removeEventListener("resize", onHostResize);
       chromeRects.clear();
       screenHoldCount = 0;
@@ -1446,10 +1482,21 @@ export function createPopupLayerSlot(
 
   let holdCount = 0;
   let showCount = 0;
+  let slotDisposed = false;
+  let stateRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
   const notify = (): void => {
+    if (slotDisposed) return;
     backend.syncCounts(holdCount, showCount);
-    void bridge.popups.setState({ holdCount, showCount });
+    const sentHold = holdCount;
+    const sentShow = showCount;
+    void bridge.popups.setState({ holdCount: sentHold, showCount: sentShow }).catch(() => {
+      if (slotDisposed || holdCount !== sentHold || showCount !== sentShow || stateRetryTimer !== null) return;
+      stateRetryTimer = setTimeout(() => {
+        stateRetryTimer = null;
+        if (!slotDisposed) notify();
+      }, 16);
+    });
   };
 
   const slot: PopupLayerSlot = {
@@ -1483,6 +1530,11 @@ export function createPopupLayerSlot(
     chromePool: backend.chromePool ?? null,
     getCounts: () => ({ holdCount, showCount }),
     dispose() {
+      slotDisposed = true;
+      if (stateRetryTimer !== null) {
+        clearTimeout(stateRetryTimer);
+        stateRetryTimer = null;
+      }
       holdCount = 0;
       showCount = 0;
       backend.dispose();
