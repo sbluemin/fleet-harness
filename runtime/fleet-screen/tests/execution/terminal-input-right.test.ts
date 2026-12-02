@@ -2,14 +2,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createChatSocketSession } from "../../features/execution/client/agent/chat/chat-store.js";
-import { createFakeServerConnection, createFakeSocket } from "../../core/client/src/runtime/fake-slots.js";
+import { createFakeScreenSlots, createFakeServerConnection, createFakeSocket, createSocketOpenError } from "../../core/client/src/runtime/fake-slots.js";
+import { createScreenStorage } from "../../core/client/src/runtime/screen-storage.js";
+import { createServerStore } from "../../core/client/src/runtime/server-store.js";
+import { bindTransitionalServer } from "../../core/client/src/runtime/transitional/index.js";
 import { getT } from "../../features/execution/client/agent/i18n/index.js";
 import { createImeShiftEnterHandler } from "../../features/execution/client/terminal/shared/ime-shift-enter.js";
 import {
   createTerminalConnection,
   type TerminalConnectionStatus,
   type TerminalGridSize,
-  type WebSocketLike,
 } from "../../features/execution/client/terminal/shared/terminal-connection.js";
 import { describeTerminalFailure } from "../../features/execution/client/terminal/shared/terminal-failure.js";
 import {
@@ -75,52 +77,9 @@ class FakeTerminal {
   }
 }
 
-class FakeWebSocket implements WebSocketLike {
-  binaryType: BinaryType = "blob";
-  readyState = 0;
-  readonly sent: Array<string | Uint8Array> = [];
-  onopen: (() => void) | null = null;
-  onmessage: ((event: MessageEvent<ArrayBuffer | string>) => void) | null = null;
-  onclose: ((event: { readonly code?: number; readonly reason?: string }) => void) | null = null;
-  onerror: (() => void) | null = null;
-
-  readonly send = (data: string | Uint8Array) => {
-    this.sent.push(data);
-  };
-
-  readonly close = (code = 1000, reason?: string) => {
-    this.readyState = 3;
-    this.onclose?.({ code, ...(reason === undefined ? {} : { reason }) });
-  };
-
-  open(): void {
-    this.readyState = 1;
-    this.onopen?.();
-  }
-
-  receive(data: ArrayBuffer | string): void {
-    this.onmessage?.({ data } as MessageEvent<ArrayBuffer | string>);
-  }
-}
-
-function decodeFrames(sent: readonly (string | Uint8Array)[]): Array<string | { readonly bytes: string }> {
+function decodeFrames(sent: readonly (string | ArrayBufferLike | ArrayBufferView)[]): Array<string | { readonly bytes: string }> {
   const decoder = new TextDecoder();
   return sent.map((item) => (typeof item === "string" ? item : { bytes: decoder.decode(item) }));
-}
-
-function stubTicketFetch(role: "control" | "viewer" = "control", generation?: number) {
-  let calls = 0;
-  const fetchMock = vi.fn(async () => {
-    calls += 1;
-    const payload: Record<string, unknown> = { ticket: `ticket-${calls}`, ttlMs: 10_000, role };
-    if (generation !== undefined) payload.generation = generation + calls - 1;
-    return new Response(JSON.stringify(payload), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
 }
 
 async function openAttachedSocket(options: {
@@ -130,35 +89,29 @@ async function openAttachedSocket(options: {
   readonly onInputHeldChange?: (held: boolean | null) => void;
   readonly onGridChange?: (grid: TerminalGridSize | null) => void;
 } = {}) {
-  stubTicketFetch(options.role ?? "control");
+  const grantedRole = options.role ?? "control";
+  const conn = createFakeServerConnection({
+    onSocket: () => ({ socket: createFakeSocket(), grant: { role: grantedRole } }),
+  });
   const terminal = new FakeTerminal();
   const gate = createTerminalHumanInputGate(options.now ? { now: options.now } : {});
-  const sockets: FakeWebSocket[] = [];
   const connection = createTerminalConnection({
-    objectiveId: "session-input-right",
+    ticketFields: { cli: "claude", commodoreId: "comm-1", theaterId: "theater-1" },
     terminal,
-    ticketPath: "/ticket",
-    wsPath: "/ws",
-    location: { host: "console.test", protocol: "http:" },
     isHumanInput: () => gate.consumeHumanInput(),
     ...(options.onInputHeldChange ? { onInputHeldChange: options.onInputHeldChange } : {}),
     ...(options.onGridChange ? { onGridChange: options.onGridChange } : {}),
-    webSocketFactory: () => {
-      const ws = new FakeWebSocket();
-      sockets.push(ws);
-      return ws;
-    },
+    openSocket: (kind, fields) => conn.socket(kind, fields),
   });
   if (options.initialSize) {
     connection.resize(options.initialSize.cols, options.initialSize.rows);
   }
   connection.start();
-  await vi.waitFor(() => expect(sockets).toHaveLength(1));
-  const socket = sockets[0]!;
-  socket.open();
+  await vi.waitFor(() => expect(conn.sockets).toHaveLength(1));
+  const socket = conn.sockets[0]!.socket;
   socket.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
   terminal.releaseDrain();
-  return { connection, gate, socket, sockets, terminal };
+  return { connection, gate, socket, sockets: conn.sockets, terminal };
 }
 
 describe("terminal input right (contract section 8)", () => {
@@ -479,52 +432,49 @@ describe("terminal input right (contract section 8)", () => {
   });
 
   it("automatically reconnects after an unexpected server disconnect/restart and resets inputHeld/grid cleanly", async () => {
-    const fetchMock = stubTicketFetch("control", 100);
+    let calls = 0;
+    const conn = createFakeServerConnection({
+      onSocket: () => {
+        const generation = 100 + calls;
+        calls += 1;
+        return { socket: createFakeSocket(), grant: { role: "control", generation } };
+      },
+    });
     const terminal = new FakeTerminal();
     const heldChanges: Array<boolean | null> = [];
     const gridChanges: Array<TerminalGridSize | null> = [];
     const generations: Array<number | undefined> = [];
-    const sockets: FakeWebSocket[] = [];
 
     const connection = createTerminalConnection({
-      objectiveId: "session-reconnect",
+      ticketFields: { cli: "claude", commodoreId: "comm-1", theaterId: "theater-1" },
       terminal,
-      ticketPath: "/ticket",
-      wsPath: "/ws",
-      location: { host: "console.test", protocol: "http:" },
       onAttach: ({ generation }) => { generations.push(generation); },
       onInputHeldChange: (held) => heldChanges.push(held),
       onGridChange: (grid) => gridChanges.push(grid),
-      webSocketFactory: () => {
-        const ws = new FakeWebSocket();
-        sockets.push(ws);
-        return ws;
-      },
+      openSocket: (kind, fields) => conn.socket(kind, fields),
     });
     connection.resize(90, 28);
     connection.start();
 
-    await vi.waitFor(() => expect(sockets).toHaveLength(1));
-    sockets[0]!.open();
-    sockets[0]!.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    await vi.waitFor(() => expect(conn.sockets).toHaveLength(1));
+    conn.sockets[0]!.socket.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
     terminal.releaseDrain();
-    sockets[0]!.receive(JSON.stringify({ type: "input", held: false }));
-    sockets[0]!.receive(JSON.stringify({ type: "grid", cols: 80, rows: 24 }));
+    conn.sockets[0]!.socket.receive(JSON.stringify({ type: "input", held: false }));
+    conn.sockets[0]!.socket.receive(JSON.stringify({ type: "grid", cols: 80, rows: 24 }));
     expect(connection.getInputHeld()).toBe(false);
 
     // Server drops socket (e.g. session dropped / server restarted, non-terminal close code 1006).
-    sockets[0]!.close(1006);
+    conn.sockets[0]!.socket.triggerClose(1006);
     expect(connection.getInputHeld()).toBeNull();
 
-    // Connection loop automatically re-requests ticket and opens socket #2 without user action.
-    await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 2_000 });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Connection loop automatically re-opens socket #2 via connection.socket without user action.
+    await vi.waitFor(() => expect(conn.sockets).toHaveLength(2), { timeout: 2_000 });
+    expect(calls).toBe(2);
     expect(generations).toEqual([100, 101]);
 
-    sockets[1]!.open();
-    sockets[1]!.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    conn.sockets[1]!.socket.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
     terminal.releaseDrain();
-    sockets[1]!.receive(JSON.stringify({ type: "input", held: true }));
+    conn.sockets[1]!.socket.receive(JSON.stringify({ type: "input", held: true }));
     expect(connection.getInputHeld()).toBe(true);
     expect(heldChanges).toEqual([false, null, true]);
     expect(gridChanges[gridChanges.length - 1]).toBeNull();
@@ -845,33 +795,26 @@ describe("terminal input right (contract section 8)", () => {
   });
 
   it("caps pre-replay_end frames at initial resize+flow (<=2) and flushes only the final changed resize/flow at replay_end (legacy & 1.0)", async () => {
-    stubTicketFetch("control");
+    const conn = createFakeServerConnection({
+      onSocket: () => ({ socket: createFakeSocket(), grant: { role: "control" } }),
+    });
     const terminal = new FakeTerminal();
-    const sockets: FakeWebSocket[] = [];
     const statuses: TerminalConnectionStatus[] = [];
 
     const connection = createTerminalConnection({
-      objectiveId: "session-pre-attach-coalesce",
+      ticketFields: { cli: "claude" },
       terminal,
-      ticketPath: "/ticket",
-      wsPath: "/ws",
-      location: { host: "console.test", protocol: "http:" },
       onStatus: (status) => statuses.push(status),
-      webSocketFactory: () => {
-        const ws = new FakeWebSocket();
-        sockets.push(ws);
-        return ws;
-      },
+      openSocket: (kind, fields) => conn.socket(kind, fields),
     });
     connection.resize(100, 30);
     connection.setFlowControl(true);
     connection.start();
 
-    await vi.waitFor(() => expect(sockets).toHaveLength(1));
-    const ws = sockets[0]!;
-    ws.open();
+    await vi.waitFor(() => expect(conn.sockets).toHaveLength(1));
+    const ws = conn.sockets[0]!.socket;
 
-    // Only initial resize + initial flow go out immediately on onopen (<= 2 frames).
+    // Only initial resize + initial flow go out immediately on attach (<= 2 frames).
     expect(ws.sent).toEqual([
       JSON.stringify({ type: "resize", cols: 100, rows: 30 }),
       JSON.stringify({ type: "flow", enabled: true }),
@@ -904,10 +847,9 @@ describe("terminal input right (contract section 8)", () => {
     expect(ws.sent).toEqual([JSON.stringify({ type: "resize", cols: 180, rows: 30 })]);
 
     // Reconnect case where pre-replay_end resize/flow return to their initial values -> 0 extra frames at replay_end.
-    ws.close(1006);
-    await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 2_000 });
-    const ws2 = sockets[1]!;
-    ws2.open();
+    ws.triggerClose(1006);
+    await vi.waitFor(() => expect(conn.sockets).toHaveLength(2), { timeout: 2_000 });
+    const ws2 = conn.sockets[1]!.socket;
     expect(ws2.sent).toEqual([JSON.stringify({ type: "resize", cols: 180, rows: 30 })]);
     connection.resize(120, 40);
     connection.resize(180, 30);
@@ -922,23 +864,17 @@ describe("terminal input right (contract section 8)", () => {
 
   it("auto-recovers from a single transient 1008 without live/connecting flicker, and backs off + reports failure on repeated 1008", async () => {
     vi.useFakeTimers();
-    stubTicketFetch("control");
+    const conn = createFakeServerConnection({
+      onSocket: () => ({ socket: createFakeSocket(), grant: { role: "control" } }),
+    });
     const terminal = new FakeTerminal();
-    const sockets: FakeWebSocket[] = [];
     const statuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
 
     const connection = createTerminalConnection({
-      objectiveId: "session-1008-backoff",
+      ticketFields: { cli: "claude" },
       terminal,
-      ticketPath: "/ticket",
-      wsPath: "/ws",
-      location: { host: "console.test", protocol: "http:" },
       onStatus: (kind, code) => statuses.push({ kind, ...(code === undefined ? {} : { code }) }),
-      webSocketFactory: () => {
-        const ws = new FakeWebSocket();
-        sockets.push(ws);
-        return ws;
-      },
+      openSocket: (kind, fields) => conn.socket(kind, fields),
     });
     connection.resize(100, 30);
     connection.start();
@@ -949,46 +885,42 @@ describe("terminal input right (contract section 8)", () => {
 
     // Part 1: single transient 1008 -> automatic recovery in 250ms, NO "live" flicker and NO "failed" notice.
     await flushMicrotasks();
-    expect(sockets).toHaveLength(1);
-    sockets[0]!.open();
-    sockets[0]!.close(1008, "terminal_buffer_overflow");
+    expect(conn.sockets).toHaveLength(1);
+    conn.sockets[0]!.socket.triggerClose(1008, "terminal_buffer_overflow");
     await flushMicrotasks();
     expect(statuses).toEqual([{ kind: "connecting" }]);
 
     await vi.advanceTimersByTimeAsync(249);
-    expect(sockets).toHaveLength(1);
+    expect(conn.sockets).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     await flushMicrotasks();
-    expect(sockets).toHaveLength(2);
-    sockets[1]!.open();
-    sockets[1]!.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    expect(conn.sockets).toHaveLength(2);
+    conn.sockets[1]!.socket.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
     expect(statuses).toEqual([{ kind: "connecting" }, { kind: "live" }]);
 
     // Drop the live socket (1006) -> reconnects cleanly in 250ms with fresh failure budget.
     statuses.length = 0;
-    sockets[1]!.close(1006);
+    conn.sockets[1]!.socket.triggerClose(1006);
     await vi.advanceTimersByTimeAsync(250);
     await flushMicrotasks();
-    expect(sockets).toHaveLength(3);
+    expect(conn.sockets).toHaveLength(3);
     expect(statuses).toEqual([{ kind: "connecting" }]);
 
     // Part 2: repeated 1008 (3 consecutive failures) -> exponential backoff (500ms -> 1000ms -> 2000ms),
     // "failed" reported at threshold (2) through describeTerminalFailure, ZERO "live" emissions during loop.
-    sockets[2]!.open();
-    sockets[2]!.close(1008, "terminal_buffer_overflow");
+    conn.sockets[2]!.socket.triggerClose(1008, "terminal_buffer_overflow");
     await flushMicrotasks();
     expect(statuses).toEqual([{ kind: "connecting" }]);
 
     // 1st failure waits 500ms (250ms already advanced after 1006).
     await vi.advanceTimersByTimeAsync(499);
-    expect(sockets).toHaveLength(3);
+    expect(conn.sockets).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(1);
     await flushMicrotasks();
-    expect(sockets).toHaveLength(4);
+    expect(conn.sockets).toHaveLength(4);
 
     // 2nd consecutive 1008 hits FAILURE_REPORT_THRESHOLD -> emits "failed" with terminal_buffer_overflow.
-    sockets[3]!.open();
-    sockets[3]!.close(1008, "terminal_buffer_overflow");
+    conn.sockets[3]!.socket.triggerClose(1008, "terminal_buffer_overflow");
     await flushMicrotasks();
     expect(statuses).toEqual([
       { kind: "connecting" },
@@ -999,29 +931,147 @@ describe("terminal input right (contract section 8)", () => {
 
     // 2nd failure waits 1000ms.
     await vi.advanceTimersByTimeAsync(999);
-    expect(sockets).toHaveLength(4);
+    expect(conn.sockets).toHaveLength(4);
     await vi.advanceTimersByTimeAsync(1);
     await flushMicrotasks();
-    expect(sockets).toHaveLength(5);
+    expect(conn.sockets).toHaveLength(5);
 
     // 3rd consecutive 1008 waits 2000ms; still ZERO "live" or "connecting" flicker.
-    sockets[4]!.open();
-    sockets[4]!.close(1008, "terminal_buffer_overflow");
+    conn.sockets[4]!.socket.triggerClose(1008, "terminal_buffer_overflow");
     await flushMicrotasks();
     expect(statuses.some((s) => s.kind === "live")).toBe(false);
     expect(statuses.filter((s) => s.kind === "connecting")).toHaveLength(1);
 
     await vi.advanceTimersByTimeAsync(1_999);
-    expect(sockets).toHaveLength(5);
+    expect(conn.sockets).toHaveLength(5);
     await vi.advanceTimersByTimeAsync(1);
     await flushMicrotasks();
-    expect(sockets).toHaveLength(6);
+    expect(conn.sockets).toHaveLength(6);
 
     // Attempt #6 succeeds (replay_end) -> transitions to "live" and resets failure counter + backoff.
-    sockets[5]!.open();
-    sockets[5]!.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    conn.sockets[5]!.socket.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
     expect(statuses[statuses.length - 1]).toEqual({ kind: "live" });
 
     connection.dispose();
+  });
+
+  it("maps SocketOpenError refusals/unreachable/monitoring_read_only through serverSocket and waits for ServerStore reopen", async () => {
+    vi.useFakeTimers();
+    const monitoringNotices: Array<{ readonly connectionId: string; readonly path: string }> = [];
+    let attempt = 0;
+    const conn = createFakeServerConnection({
+      id: "home-term",
+      onSocket: () => {
+        attempt += 1;
+        if (attempt === 1 || attempt === 2) {
+          throw createSocketOpenError("refused", "theater_not_found");
+        }
+        if (attempt === 3) {
+          throw createSocketOpenError("unreachable", null);
+        }
+        return { socket: createFakeSocket(), grant: { role: "control", generation: 7 } };
+      },
+    });
+    const screenStorage = createScreenStorage({ backend: createFakeScreenSlots().storage });
+    const store = createServerStore({
+      connection: conn,
+      screenStorage,
+      onMonitoringReadOnly: (info) => monitoringNotices.push(info),
+    });
+    const unbind = bindTransitionalServer(store);
+    try {
+      const terminal = new FakeTerminal();
+      const statuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
+      const connection = createTerminalConnection({
+        ticketFields: { cli: "claude", commodoreId: "c1", theaterId: "missing" },
+        colorScheme: "dark",
+        terminal,
+        onStatus: (kind, code) => statuses.push({ kind, ...(code === undefined ? {} : { code }) }),
+      });
+      connection.start();
+
+      const flush = async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      };
+      // Attempt 1 refused -> below threshold, silent retry.
+      await flush();
+      expect(statuses).toEqual([{ kind: "connecting" }]);
+      // Attempt 2 refused -> threshold reached, maps code into describeTerminalFailure.
+      await vi.advanceTimersByTimeAsync(250);
+      await flush();
+      expect(statuses[statuses.length - 1]).toEqual({ kind: "failed", code: "theater_not_found" });
+      expect(describeTerminalFailure("theater_not_found", getT("ko")).diagnostic).toBe("theater_not_found");
+
+      // Attempt 3 unreachable (code: null) -> maps to console_unreachable.
+      await vi.advanceTimersByTimeAsync(500);
+      await flush();
+      expect(statuses[statuses.length - 1]).toEqual({ kind: "failed", code: "console_unreachable" });
+      expect(describeTerminalFailure("console_unreachable", getT("ko")).diagnostic).toBeUndefined();
+
+      // Connection closes before attempt 4 -> ServerStore throws unavailable("closed"), pauses until reopen.
+      conn.status.set("closed");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await flush();
+      expect(attempt).toBe(3);
+      // Advancing timers while closed does not spam socket() calls.
+      await vi.advanceTimersByTimeAsync(10_000);
+      await flush();
+      expect(attempt).toBe(3);
+
+      // Reopen resumes immediately and connects attempt 4 with full Contract 7.2 fields.
+      conn.status.set("open");
+      await flush();
+      expect(attempt).toBe(4);
+      expect(conn.sockets[0]?.fields).toEqual({
+        cli: "claude",
+        commodoreId: "c1",
+        theaterId: "missing",
+        colorScheme: "dark",
+      });
+      conn.sockets[0]!.socket.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+      expect(statuses[statuses.length - 1]).toEqual({ kind: "live" });
+      connection.dispose();
+
+      // monitoring_read_only refusal: ServerStore notifies once and terminal stops retrying immediately.
+      let readOnlyCalls = 0;
+      const roConn = createFakeServerConnection({
+        id: "ro-term",
+        onSocket: () => {
+          readOnlyCalls += 1;
+          throw createSocketOpenError("refused", "monitoring_read_only");
+        },
+      });
+      const roStore = createServerStore({
+        connection: roConn,
+        screenStorage,
+        onMonitoringReadOnly: (info) => monitoringNotices.push(info),
+      });
+      const unbindRo = bindTransitionalServer(roStore);
+      try {
+        const roStatuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
+        const roTerminalConn = createTerminalConnection({
+          ticketFields: { cli: "claude" },
+          terminal: new FakeTerminal(),
+          onStatus: (kind, code) => roStatuses.push({ kind, ...(code === undefined ? {} : { code }) }),
+        });
+        roTerminalConn.start();
+        await flush();
+        await vi.advanceTimersByTimeAsync(5_000);
+        await flush();
+        expect(readOnlyCalls).toBe(1);
+        expect(monitoringNotices).toEqual([{ connectionId: "ro-term", path: "/api/v1/standalone-cli/ticket" }]);
+        expect(roStatuses).toEqual([
+          { kind: "connecting" },
+          { kind: "failed", code: "monitoring_read_only" },
+        ]);
+        roTerminalConn.dispose();
+      } finally {
+        unbindRo();
+        roStore.dispose();
+      }
+    } finally {
+      unbind();
+      store.dispose();
+    }
   });
 });

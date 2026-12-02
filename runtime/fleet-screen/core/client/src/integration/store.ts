@@ -4,8 +4,8 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { getTransitionalServer, getTransitionalStorage } from "../runtime/transitional/index.js";
 import { rememberSeen } from "../../../../features/onboarding/client/seen-store.js";
 import { liftNestedActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
-import type { ClientNotification } from "@fleet-console/protocol/features/execution/shared/notifications";
-import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientNotification } from "../../../../features/execution/shared/notifications.js";
+import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
 
 import { buildObjectiveSearchEntries } from "./objective-search.js";
 import { fetchObjectiveRecords, putObjectiveOrder } from "./api.js";

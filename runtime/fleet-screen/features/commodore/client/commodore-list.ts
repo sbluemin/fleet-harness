@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { ClientConsoleEventsCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
+import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import type { CommodoreLastMessage, CommodoreTheaterSummary, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";

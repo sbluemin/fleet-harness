@@ -1,6 +1,6 @@
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { OpenUINavigationContext } from "../../openui-boundary.js";
-import type { ConversationSpeaker, GroupConversationActions } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationSpeaker, GroupConversationActions } from "../../../../shared/conversation/types.js";
 import * as React from "react";
 
 import { getState, selectNestedBody, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";

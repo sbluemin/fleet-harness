@@ -1,4 +1,4 @@
-import type { GroupConversationActions, GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { GroupConversationActions, GroupWriteResult } from "../../execution/shared/conversation/types.js";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { objectiveBoardActions } from "./board-actions.js";
 import { commodoreLanguage } from "./board-commodore.js";

@@ -1,7 +1,7 @@
 import { useConversationDockHeight } from "../../../../workspace/client/conversation/conversation-dock-height.js";
 import { revealContextCard } from "../../../../workspace/client/conversation/context-rail/store.js";
 import * as React from "react";
-import type { ObjectiveRenderContext } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveRenderContext } from "../../../shared/client-contract.js";
 import { AttachImageIcon } from "../../composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuItem, ComposerPlusButton } from "../../composer-primitives/attachment-surface.js";
 import { ComposerField, ComposerSubmitButton } from "../../composer-primitives/primitives.js";

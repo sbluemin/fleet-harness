@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -101,22 +102,26 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     return () => window.cancelAnimationFrame(id);
   }, [snapshot.villages.length, sortMode, updateRankingScrollHint]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (document.activeElement === broadcastInputRef.current && broadcastDraft.trim().length > 0) {
-          setBroadcastDraft("");
-          return;
-        }
-        onClose();
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open: true,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside") {
+        if (event?.target === backdropRef.current) onClose();
+        return;
       }
-    };
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [broadcastDraft, onClose]);
+      const ownerDoc = panelRef.current?.ownerDocument ?? document;
+      if (ownerDoc.activeElement === broadcastInputRef.current && broadcastDraft.trim().length > 0) {
+        setBroadcastDraft("");
+        return;
+      }
+      onClose();
+    },
+  });
 
   const actorByCommodoreId = useMemo(() => {
     const map = new Map<string, (typeof snapshot.actors)[number]>();
@@ -248,14 +253,15 @@ export const WorldWarRoom = memo(function WorldWarRoom({
 
   return (
     <div
+      ref={backdropRef}
       className="the-world-panel-backdrop"
       role="presentation"
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
+        ref={panelRef}
         className="the-world-panel the-world-war-room"
         role="dialog"
         aria-modal="true"

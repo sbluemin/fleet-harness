@@ -1,4 +1,4 @@
-import type { ConversationParticipant, ConversationPreview, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot, ObjectiveClusterConversation } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationParticipant, ConversationPreview, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot, ObjectiveClusterConversation } from "../../../shared/conversation/types.js";
 import { isPersonQueueEntry, OBJECTIVE_MESSAGE_TOOLS, reduceContextLive, reduceContextSnapshot, rosterAddress, type AgentChatContext, type AgentChatJournalEvent, type AgentChatQueueEntry } from "./chat-events.js";
 
 const ENTRY_CAP = 600;

@@ -9,7 +9,7 @@ import { createServerStore } from "../../core/client/src/runtime/server-store.js
 import { bindTransitionalServer } from "../../core/client/src/runtime/transitional/index.js";
 import { startAgentConnection } from "../../features/execution/client/agent/connection.js";
 import { getAgentState, setAgentState } from "../../features/execution/client/agent/store.js";
-import type { ClientObjectiveRuntimeCapability, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientObjectiveRuntimeCapability, ObjectiveRuntimeState } from "../../features/execution/shared/client-contract.js";
 
 let testStorage: BoundTestStorage | null = null;
 const cleanups: Array<() => void> = [];

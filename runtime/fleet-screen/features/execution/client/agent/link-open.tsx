@@ -1,4 +1,4 @@
-import type { ObjectiveRenderContext } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveRenderContext } from "../../shared/client-contract.js";
 import * as React from "react";
 
 import { useBrowserEngine } from "../../../browser/client/browser-engine.js";

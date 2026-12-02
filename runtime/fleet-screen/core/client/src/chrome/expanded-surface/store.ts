@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { ExpandedSurfaceCloseContext, ExpandedSurfaceOpenRequest } from "@fleet-console/protocol/features/workspace/shared/expanded-surface";
+import type { ExpandedSurfaceCloseContext, ExpandedSurfaceOpenRequest } from "../../../../../features/workspace/shared/expanded-surface.js";
 import { createListenerSet } from "../../integration/listener-set.js";
 import type { KeyValueStore } from "../../runtime/screen-storage.js";
 import type { ServerStore } from "../../runtime/server-store.js";

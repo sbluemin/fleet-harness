@@ -1,5 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { memo, useEffect, useState } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { playDistrictHover, playDistrictSelect, playPondSplash } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
@@ -234,19 +235,18 @@ export const WorldStampBook = memo(function WorldStampBook({
     }
   }, [initialTab, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [open, onClose]);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside" && event?.target !== backdropRef.current) return;
+      onClose();
+    },
+  });
 
   if (!open) return null;
 
@@ -264,14 +264,15 @@ export const WorldStampBook = memo(function WorldStampBook({
 
   return (
     <div
+      ref={backdropRef}
       className="the-world-panel-backdrop"
       role="presentation"
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
+        ref={panelRef}
         className="the-world-panel the-world-stamp-book"
         role="dialog"
         aria-modal="true"

@@ -1112,6 +1112,13 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(followUpAttach.bodyString, #"{"ok":false,"reason":"closed"}"#)
     XCTAssertEqual(serverA.hitCount(), hitsBefore409 + 1, "closed 뒤 attach는 서버로 join을 보내면 안 된다")
 
+    // error 없고 reason만 있는 409(reopen) -> 다른 필드를 보지 않고 serverReason:"conflict" 기본값 + closed 유지
+    lock.lock(); joinStatus = 409; joinBody = #"{"reason":"ignored_reason"}"#; lock.unlock()
+    let reopen409ReasonOnly = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+    XCTAssertEqual(reopen409ReasonOnly.status, 200)
+    XCTAssertEqual(reopen409ReasonOnly.bodyString, #"{"ok":false,"reason":"unreachable","serverReason":"conflict"}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true)
+
     // 코드 없는 409(reopen) -> serverReason:"conflict" 기본값 + closed 유지
     lock.lock(); joinStatus = 409; joinBody = #"{}"#; lock.unlock()
     let reopen409Empty = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")

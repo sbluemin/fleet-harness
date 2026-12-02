@@ -1,5 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { memo, useEffect, useMemo } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { memo, useMemo, useRef } from "react";
 
 import type { WorldActorSpec, WorldTaskforceSummary } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
@@ -36,20 +37,18 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
   onClose,
 }: WorldRoundtablePopoverProps) {
   const t = getWorldT(locale);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [open, onClose]);
+  usePopupDismiss({
+    open,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside" && event?.target !== backdropRef.current) return;
+      onClose();
+    },
+  });
 
   const commodoreById = useMemo(() => {
     const map = new Map<string, WorldActorSpec>();
@@ -65,14 +64,15 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
 
   return (
     <div
+      ref={backdropRef}
       className="the-world-panel-backdrop"
       role="presentation"
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
+        ref={panelRef}
         className="the-world-panel the-world-roundtable-modal"
         role="dialog"
         aria-modal="true"

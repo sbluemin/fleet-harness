@@ -261,7 +261,7 @@ function sanitizeCustomFontFamilyName(name: string): string {
 
 import { useSyncExternalStore } from "react";
 
-import type { ClientSettingsCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
+import type { ClientSettingsCapability } from "../../../../settings/shared/client-ports.js";
 
 
 interface TerminalPrefsState {

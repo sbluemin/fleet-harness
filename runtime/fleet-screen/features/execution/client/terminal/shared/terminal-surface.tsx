@@ -44,10 +44,8 @@ type TerminalPaletteId = TerminalThemeId | "mobile-dark" | "mobile-light";
 
 export interface TerminalSurfaceProps {
   readonly objectiveId: string;
-  readonly ticketPath: string;
-  /** 표면별 티켓 식별자·위치. 생략하면 Agent의 { objectiveId }를 쓴다. */
-  readonly ticketFields?: Readonly<Record<string, unknown>>;
-  readonly wsPath: string;
+  /** 계약 7.2 터미널 소켓 열기 필드(`cli?`, `commodoreId?`, `theaterId?`). */
+  readonly ticketFields?: Readonly<Record<string, string>>;
   /** 독립 Shell은 terminal tint를, Objective 안의 Agent는 panel tint를 기준으로 투명 RGB floor를 만든다. */
   readonly surface?: "panel" | "shell";
   readonly theme?: TerminalThemeId;
@@ -283,7 +281,7 @@ export interface TerminalCarryOver {
   readonly cols?: number;
 }
 
-export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath, surface = "panel", theme = "dark", mobile = false, awaitingConfirm = false, mobileDockTop, onExit, onUnavailable, carryOver, active, visible = true, keyboardFocusRequestId, keepScrollOnActivate = false, zoom = 1, onStatusDetail, onOpenLink, onOpenLinkDirect, knownLinks, locale, onCellWidth, fileLinks }: TerminalSurfaceProps) {
+export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", theme = "dark", mobile = false, awaitingConfirm = false, mobileDockTop, onExit, onUnavailable, carryOver, active, visible = true, keyboardFocusRequestId, keepScrollOnActivate = false, zoom = 1, onStatusDetail, onOpenLink, onOpenLinkDirect, knownLinks, locale, onCellWidth, fileLinks }: TerminalSurfaceProps) {
   // 티켓 필드는 발급 순간에만 읽힌다 — 값이 바뀌었다고 살아 있는 PTY를 다시 붙이면
   // 사용자가 치던 셸이 끊긴다. 그래서 effect 의존성이 아니라 ref로 나른다.
   const ticketFieldsRef = useRef(ticketFields);
@@ -681,10 +679,7 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
       const isFollowingRemoteGrid = () => (inputHeldRef.current === false || statusKindRef.current === "viewer")
         && serverGridRef.current !== null;
       const connection = createTerminalConnection({
-        objectiveId,
-        ticketPath,
         ...(ticketFieldsRef.current ? { ticketFields: ticketFieldsRef.current } : {}),
-        wsPath,
         // spawn env COLORFGBG 힌트 — 연결 생성 시점의 최신 극성으로 고정된다(PTY는 최초 spawn 시 env 확정).
         colorScheme: colorSchemeRef.current,
         isHumanInput: () => humanInputGate.consumeHumanInput(),
@@ -989,7 +984,7 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
       resizeObserver?.disconnect();
       cleanupMountedTerminal?.();
     };
-  }, [objectiveId, surface, ticketPath, wsPath]);
+  }, [objectiveId, surface]);
 
   // 활성 전환 시 이미 마운트된 xterm에 포커스를 다시 주고 기존 contract대로 bottom following을 재개한다.
   // keyboard request는 동일 Objective 재선택 시 active 불변을, input-ready epoch는 비동기 마운트 갭을 대응한다.

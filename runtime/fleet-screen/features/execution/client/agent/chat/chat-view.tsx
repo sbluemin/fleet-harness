@@ -4,7 +4,7 @@ import { UseRequestCards } from "../use-request-card.js";
 import { ChatDispatchAttachments } from "./chat-dispatch-attachments.js";
 import { ChatReferenceLinks, ChatReferenceText, referenceLabelText } from "./chat-reference.js";
 import { useCodeBlockCopy } from "./code-block-copy.js";
-import type { ObjectiveRenderContext } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveRenderContext } from "../../../shared/client-contract.js";
 import { HistoryBand, useHistoryReveal } from "../../components/history-band.js";
 import { BrowserActivityLines } from "../../../../browser/client/browser-activity.js";
 
@@ -65,7 +65,7 @@ import { LiveSpeakerMark, SpeakerMark, SpeakerName } from "./group/speaker-mark.
 import { getGroupT } from "./group/group-chat-i18n.js";
 import { isGroupConversationRoot, subscribeGroupClusters } from "./group-timeline-store.js";
 import { getState as getConsoleState, subscribe as subscribeConsoleState } from "../../../../../core/client/src/integration/store.js";
-import type { ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationSpeaker } from "../../../shared/conversation/types.js";
 import "@fleet-console/markdown/styles.css";
 import "./chat.css";
 import "./chat-pending.css";
