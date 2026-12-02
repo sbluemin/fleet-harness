@@ -34,7 +34,6 @@ interface TaskforcesBucket {
   readonly snapshots: Map<string, Snapshot>;
   readonly removed: Set<string>;
   summaries: readonly TaskforceSummary[];
-  deps: CommodoreClientDeps | null;
   version: number;
   refreshFlight: Promise<void> | null;
   readonly flights: Map<string, Promise<void>>;
@@ -51,7 +50,6 @@ function createTaskforcesBucket(): TaskforcesBucket {
     snapshots: new Map(),
     removed: new Set(),
     summaries: [],
-    deps: null,
     version: 0,
     refreshFlight: null,
     flights: new Map(),
@@ -69,7 +67,6 @@ function disposeTaskforcesBucket(bucket: TaskforcesBucket): void {
     clearTimeout(bucket.retryTimer);
     bucket.retryTimer = null;
   }
-  bucket.deps = null;
   bucket.refreshFlight = null;
   bucket.flights.clear();
   bucket.snapshots.clear();
@@ -80,6 +77,8 @@ function disposeTaskforcesBucket(bucket: TaskforcesBucket): void {
   bucket.listeners.clear();
 }
 
+/** 호스트 앱(`App`) 설치 수명 동안 공유되는 능력 객체 — M1-다 전환에서 앱이 유지되므로 모듈 단위로 보관한다. */
+let installedDeps: CommodoreClientDeps | null = null;
 const activeListeners = new Set<() => void>();
 const unboundBucket = createTaskforcesBucket();
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
@@ -125,9 +124,17 @@ function emitBucket(bucket: TaskforcesBucket, server: ServerStore | null): void 
   }
 }
 
-/** 활성 서버 전환 시 TF 목록·원장 구독자를 깨워 새 서버의 보존 상태를 즉시 읽게 한다. */
+/**
+ * 활성 서버 전환 시 TF 목록·원장 구독자를 깨워 새 서버의 보존 상태를 즉시 읽게 한다.
+ * 전환 알림 중에는 서버 HTTP 호출을 일으키지 않는다.
+ */
 export function notifyTaskforcesActiveServerChanged(): void {
   lastNotifiedServer = getTransitionalServer();
+  const { bucket } = resolveBucket();
+  if (!bucket.disposed && installedDeps) {
+    bucket.taskforceEnabledSnapshot = installedDeps.experiments.read()?.taskforce === true;
+    bucket.taskforceExperimentsKnown = (installedDeps.experiments.read() ?? null) !== null;
+  }
   for (const listener of [...activeListeners]) listener();
 }
 
@@ -223,25 +230,26 @@ function forgetTaskforce(bucket: TaskforcesBucket, id: string): void {
   bucket.snapshots.delete(id);
 }
 
-async function taskforceRequestInBucket<T>(bucket: TaskforcesBucket, route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown): Promise<T> {
-  if (!bucket.deps) throw new Error("taskforce_unavailable");
-  return post<T>(bucket.deps.api, TASKFORCE_ROUTE_NAMES[route], body);
+async function taskforceRequestWithDeps<T>(deps: CommodoreClientDeps | null, route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown): Promise<T> {
+  if (!deps) throw new Error("taskforce_unavailable");
+  return post<T>(deps.api, TASKFORCE_ROUTE_NAMES[route], body);
 }
 
 export async function taskforceRequest<T>(route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown): Promise<T> {
-  return taskforceRequestInBucket<T>(resolveBucket().bucket, route, body);
+  return taskforceRequestWithDeps<T>(installedDeps, route, body);
 }
 
 export function refreshTaskforces(targetServer?: ServerStore | null): Promise<void> {
   const { bucket, server } = resolveBucket(targetServer);
   if (bucket.disposed) return Promise.resolve();
+  if (server !== null && (server.connection.status.get() !== "open" || getTransitionalServer() !== server)) return Promise.resolve();
   if (bucket.refreshFlight) return bucket.refreshFlight;
-  const owner = bucket.deps;
+  const owner = installedDeps;
   const run = async () => {
     for (;;) {
       const started = bucket.version;
-      const result = await taskforceRequestInBucket<{ taskforces: readonly TaskforceSummary[] }>(bucket, "list", {});
-      if (bucket.disposed || bucket.deps !== owner) return;
+      const result = await taskforceRequestWithDeps<{ taskforces: readonly TaskforceSummary[] }>(owner, "list", {});
+      if (bucket.disposed || installedDeps !== owner) return;
       // 읽는 동안 도착한 실시간 갱신을 오래된 목록으로 지우지 않고 다시 읽는다.
       if (started !== bucket.version) continue;
       bucket.summaries = result.taskforces.filter((row) => !bucket.removed.has(row.id));
@@ -266,13 +274,13 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
   const key = `${id}:${older}`;
   const flight = bucket.flights.get(key);
   if (flight) return flight;
-  const owner = bucket.deps;
+  const owner = installedDeps;
   const oldState = readBucketTaskforce(bucket, id).state;
   const oldJudging = readBucketTaskforce(bucket, id).judging;
   const before = older ? readBucketTaskforce(bucket, id).entries[0]?.seq : undefined;
-  const run = taskforceRequestInBucket<ReadResult>(bucket, "read", { taskforceId: id, ...(before !== undefined ? { before } : {}) })
+  const run = taskforceRequestWithDeps<ReadResult>(owner, "read", { taskforceId: id, ...(before !== undefined ? { before } : {}) })
     .then((result) => {
-      if (bucket.disposed || bucket.deps !== owner || bucket.removed.has(id)) return;
+      if (bucket.disposed || installedDeps !== owner || bucket.removed.has(id)) return;
       const current = readBucketTaskforce(bucket, id);
       // 같은 seq의 주제 편집도 실시간 상태가 우선한다. 과거 페이지로 새 상태를 되돌리지 않는다.
       if (current.state === oldState || (current.state?.lastSeq ?? -1) < result.taskforce.lastSeq) rememberState(bucket, result.taskforce);
@@ -280,8 +288,8 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
       if (result.judging && (readBucketTaskforce(bucket, id).judging === oldJudging || result.judging.at > readBucketTaskforce(bucket, id).judgingAt)) rememberJudging(bucket, result.judging);
       const updated = readBucketTaskforce(bucket, id);
       bucket.snapshots.set(id, { ...updated, loaded: true, error: false, hasMore: older || !updated.loaded ? result.hasMore : updated.hasMore });
-    }).catch(() => { if (!bucket.disposed && bucket.deps === owner && !bucket.removed.has(id)) bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), error: true }); })
-    .finally(() => { if (bucket.flights.get(key) === run) bucket.flights.delete(key); if (!bucket.disposed && bucket.deps === owner) emitBucket(bucket, server); });
+    }).catch(() => { if (!bucket.disposed && installedDeps === owner && !bucket.removed.has(id)) bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), error: true }); })
+    .finally(() => { if (bucket.flights.get(key) === run) bucket.flights.delete(key); if (!bucket.disposed && installedDeps === owner) emitBucket(bucket, server); });
   bucket.flights.set(key, run);
   return run;
 }
@@ -291,14 +299,14 @@ export async function loadTaskforceActions(id: string): Promise<void> {
   const { bucket, server } = resolveBucket();
   const previous = readBucketTaskforce(bucket, id);
   if (bucket.disposed || previous.actionsLoaded || previous.actionsLoading || bucket.removed.has(id)) return;
-  const owner = bucket.deps;
+  const owner = installedDeps;
   bucket.snapshots.set(id, { ...previous, actionsLoading: true, actionsError: false });
   emitBucket(bucket, server);
   try {
     let before: number | undefined;
     for (;;) {
-      const page = await taskforceRequestInBucket<ReadResult>(bucket, "read", { taskforceId: id, limit: MAX_TASKFORCE_LEDGER_PAGE, ...(before !== undefined ? { before } : {}) });
-      if (bucket.disposed || bucket.deps !== owner || bucket.removed.has(id)) return;
+      const page = await taskforceRequestWithDeps<ReadResult>(owner, "read", { taskforceId: id, limit: MAX_TASKFORCE_LEDGER_PAGE, ...(before !== undefined ? { before } : {}) });
+      if (bucket.disposed || installedDeps !== owner || bucket.removed.has(id)) return;
       const current = readBucketTaskforce(bucket, id);
       bucket.snapshots.set(id, { ...current, actionEntries: mergeEntries(current.actionEntries, page.entries.filter((entry) => entry.actions?.length)) });
       if (!page.hasMore) break;
@@ -307,15 +315,15 @@ export async function loadTaskforceActions(id: string): Promise<void> {
       before = next;
     }
     bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), actionsLoaded: true });
-  } catch { if (!bucket.disposed && bucket.deps === owner && !bucket.removed.has(id)) bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), actionsError: true }); }
-  finally { if (!bucket.disposed && bucket.deps === owner && !bucket.removed.has(id)) { bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), actionsLoading: false }); emitBucket(bucket, server); } }
+  } catch { if (!bucket.disposed && installedDeps === owner && !bucket.removed.has(id)) bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), actionsError: true }); }
+  finally { if (!bucket.disposed && installedDeps === owner && !bucket.removed.has(id)) { bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), actionsLoading: false }); emitBucket(bucket, server); } }
 }
 
 export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUTE_NAMES, "list" | "read" | "image">, body: unknown): Promise<TaskforceState | undefined> {
   const { bucket, server } = resolveBucket();
-  const owner = bucket.deps;
-  const result = await taskforceRequestInBucket<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; deleted?: string }>(bucket, route, body);
-  if (bucket.disposed || bucket.deps !== owner) return;
+  const owner = installedDeps;
+  const result = await taskforceRequestWithDeps<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; deleted?: string }>(owner, route, body);
+  if (bucket.disposed || installedDeps !== owner) return;
   if (result.taskforce) {
     const id = result.taskforce.id;
     if ((readBucketTaskforce(bucket, id).state?.lastSeq ?? -1) <= result.taskforce.lastSeq) rememberState(bucket, result.taskforce);
@@ -327,16 +335,18 @@ export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUT
 }
 
 export function installTaskforces(next: CommodoreClientDeps): () => void {
-  const { bucket, server } = resolveBucket();
-  bucket.deps = next;
+  installedDeps = next;
+  const initial = resolveBucket();
   const readEnabled = () => next.experiments.read()?.taskforce === true;
   const readKnown = () => (next.experiments.read() ?? null) !== null;
-  bucket.taskforceEnabledSnapshot = readEnabled();
-  bucket.taskforceExperimentsKnown = readKnown();
-  emitBucket(bucket, server);
-  void refreshTaskforces(server).catch(() => {});
+  initial.bucket.taskforceEnabledSnapshot = readEnabled();
+  initial.bucket.taskforceExperimentsKnown = readKnown();
+  emitBucket(initial.bucket, initial.server);
+  void refreshTaskforces(initial.server).catch(() => {});
   const offExperiments = next.experiments.subscribe(() => {
-    if (bucket.disposed || bucket.deps !== next) return;
+    if (installedDeps !== next) return;
+    const { bucket, server } = resolveBucket();
+    if (bucket.disposed) return;
     const enabled = readEnabled();
     const known = readKnown();
     if (enabled === bucket.taskforceEnabledSnapshot && known === bucket.taskforceExperimentsKnown) return;
@@ -346,9 +356,9 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     emitBucket(bucket, server);
     // 다시 켜면 저장된 TF가 그대로 이어진다 — 목록을 다시 읽는다. 설정 저장이 서버에 닿기 전에 읽으면
     // 아직 꺼진 것으로 거절되므로, 켜져 있는 동안은 몇 번 간격을 두고 다시 읽는다.
-    if (!was && enabled) {
+    if (!was && enabled && (server === null || server.connection.status.get() === "open")) {
       const retry = (attempt: number) => void refreshTaskforces(server).catch(() => {
-        if (!bucket.disposed && bucket.deps === next && bucket.taskforceEnabledSnapshot && attempt < 5) {
+        if (!bucket.disposed && installedDeps === next && bucket.taskforceEnabledSnapshot && (server === null || getTransitionalServer() === server) && attempt < 5) {
           bucket.retryTimer = setTimeout(() => {
             bucket.retryTimer = null;
             retry(attempt + 1);
@@ -359,7 +369,9 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     }
   });
   const off = next.consoleEvents.subscribe("commodore", (payload) => {
-    if (bucket.disposed || bucket.deps !== next) return;
+    if (installedDeps !== next) return;
+    const { bucket, server } = resolveBucket();
+    if (bucket.disposed) return;
     const event = payload as TaskforceEvent | null;
     if (!event?.op?.startsWith("taskforce-")) return;
     const id = event.taskforceId;
@@ -370,7 +382,9 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     emitBucket(bucket, server);
   });
   const offReconnect = next.consoleEvents.onReconnect?.(() => {
-    if (bucket.disposed || bucket.deps !== next) return;
+    if (installedDeps !== next) return;
+    const { bucket, server } = resolveBucket();
+    if (bucket.disposed) return;
     for (const [id, snapshot] of bucket.snapshots) {
       bucket.snapshots.set(id, { ...snapshot, judging: [], judgingAt: -1 });
       if (snapshot.loaded) void loadTaskforce(id, false, server);
@@ -382,12 +396,13 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     off();
     offReconnect?.();
     offExperiments();
+    const { bucket } = resolveBucket();
     if (bucket.retryTimer !== null) {
       clearTimeout(bucket.retryTimer);
       bucket.retryTimer = null;
     }
-    if (bucket.deps === next) {
-      bucket.deps = null;
+    if (installedDeps === next) {
+      installedDeps = null;
       bucket.flights.clear();
       bucket.refreshFlight = null;
     }

@@ -58,6 +58,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/browser/client/browser-surface.ts", category: "per-server", owner: "feature-b", retainKey: "browser-surface" },
   { path: "features/commodore/client/commodore-inbox-section.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:drafts" },
   { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:list" },
+  { path: "features/commodore/client/commodore-state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:state" },
   { path: "features/commodore/client/taskforce/state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforces" },
   { path: "features/settings/client/global-settings-store.ts", category: "per-server", owner: "feature-b", retainKey: "settings:global" },
   { path: "features/the-world/client/world-store.ts", category: "per-server", owner: "feature-b", retainKey: "the-world:state" },
@@ -123,7 +124,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
   { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:suggestion-settings') 등록" },
   { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:map-mode') 등록" },
-  { path: "features/commodore/client/commodore-state.ts", category: "reset-on-switch", owner: "feature-b" },
   { path: "features/commodore/client/global-plugins.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:global-plugins') 등록" },
   { path: "features/onboarding/client/seen-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('onboarding:seen') 등록(재시도 취소)" },
 ];

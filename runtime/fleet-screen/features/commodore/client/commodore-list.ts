@@ -308,10 +308,13 @@ function isStepOnlyRun(bucket: CommodoreListBucket, event: Extract<CommodoreEven
 }
 
 export function installCommodoreList(events: ClientConsoleEventsCapability): () => void {
-  const { bucket, server } = resolveBucket();
-  void refreshCommodoreList(server);
+  const initial = resolveBucket();
+  if (initial.server === null || initial.server.connection.status.get() === "open") {
+    void refreshCommodoreList(initial.server);
+  }
   const off = events.subscribe(COMMODORE_CHANNEL, (payload) => {
-    if (bucket.disposed || (server !== null && getTransitionalServer() !== server)) return;
+    const { bucket, server } = resolveBucket();
+    if (bucket.disposed) return;
     const event = payload as CommodoreEvent | null;
     if (event?.op === "removed") {
       bucket.lastRuns.delete(event.commodoreId);
@@ -328,12 +331,14 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
     if (event?.op === "transcript") noteLastMessage(bucket, server, event.commodoreId, commodoreLastMessage(event.entry));
   });
   const offReconnect = events.onReconnect?.(() => {
-    if (!bucket.disposed && (server === null || getTransitionalServer() === server)) {
+    const { bucket, server } = resolveBucket();
+    if (!bucket.disposed && (server === null || server.connection.status.get() === "open")) {
       void refreshCommodoreList(server);
     }
   });
   const offSidebar = events.subscribe(COMMODORE_SIDEBAR_CHANNEL, () => {
-    if (!bucket.disposed && (server === null || getTransitionalServer() === server)) {
+    const { bucket, server } = resolveBucket();
+    if (!bucket.disposed && (server === null || server.connection.status.get() === "open")) {
       void refreshCommodoreList(server);
     }
   });

@@ -1,7 +1,11 @@
 import type { CommodoreClientDeps, CommodoreMobileActions, CommodoreMobileSessions, CommodoreTasksList } from "./deps.js";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { uploadComposerAttachment, discardComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
+import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 
 import type { AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
@@ -28,6 +32,7 @@ export { askObjectiveTitle } from "../shared/contracts/client-helpers.js";
  */
 
 export const COMMODORE_CHANNEL = "commodore";
+export const COMMODORE_STATE_RETAIN_KEY = "commodore:state";
 
 export type CommodoreTab = "log" | "routines" | "info" | "settings";
 /** 옛 「지시」·「기억」 칸 주소는 둘을 합친 「정보」 칸으로 연다 — 저장된 링크와 다른 표면의 요청이 그대로 닿는다. */
@@ -80,60 +85,197 @@ const MAX_HELD_ENTRIES = 2_000;
 /** 기록 본문(`entries`·`live`)을 동시에 메모리에 유지할 사령관 LRU 상한 — 초과 시 `view`(사이드바 배지·알림·질문)는 남기고 기록 본문만 비운다. */
 const MAX_CACHED_TRANSCRIPTS = 8;
 
-let installed: CommodoreClientDeps | null = null;
-/** 소유 UUID → 그 사령관의 화면 상태. */
-const theaters = new Map<string, TheaterCommodore>();
-const loading = new Map<string, Promise<void>>();
-const loadedTranscriptLru: string[] = [];
-const listeners = new Set<() => void>();
-
-function removeFromTranscriptLru(commodoreId: string): void {
-  const index = loadedTranscriptLru.indexOf(commodoreId);
-  if (index >= 0) loadedTranscriptLru.splice(index, 1);
+interface CommodoreStateBucket {
+  /** 소유 UUID → 그 사령관의 화면 상태. */
+  readonly theaters: Map<string, TheaterCommodore>;
+  readonly loading: Map<string, Promise<void>>;
+  readonly loadedTranscriptLru: string[];
+  readonly memories: Map<string, CommodoreMemoryView>;
+  readonly memoryRequests: Map<string, number>;
+  readonly openAskMemo: Map<string, { readonly source: readonly CommodoreAsk[] | undefined; readonly open: readonly CommodoreAsk[] }>;
+  enabledSnapshot: boolean;
+  /** 전역 설정을 한 번이라도 읽었는가 — 읽기 전에는 실험 기능 켜짐을 모른다. */
+  experimentsKnown: boolean;
+  language: "en" | "ko" | null;
+  /** 사람이 글리프에 머무는 사령관 — 그동안 사이드바의 사령관 표식이 함께 밝아진다. */
+  peekCommodore: string | null;
+  /** 폰 사령관 화면의 고른 구역 — 기본은 「지휘관 세션」이다. */
+  mobileTab: CommodoreMobileTab;
+  mobilePanelSequence: number;
+  mobilePanelRequest: string | null;
+  lastRegisteredIds: string;
+  lastNamesKey: string;
+  readonly listeners: Set<() => void>;
+  disposed: boolean;
 }
 
-function touchCommodoreTranscript(commodoreId: string): void {
-  removeFromTranscriptLru(commodoreId);
-  loadedTranscriptLru.push(commodoreId);
-  while (loadedTranscriptLru.length > MAX_CACHED_TRANSCRIPTS) {
-    const oldest = loadedTranscriptLru.shift();
-    if (!oldest || oldest === commodoreId) continue;
-    const current = theaters.get(oldest);
-    if (!current || (!current.transcriptLoaded && current.entries.length === 0 && current.live.length === 0)) continue;
-    // 사이드바 배지·알림·질문이 읽는 `view`·`clearedThrough`·`clearedAt`는 그대로 두고 무거운 기록 본문만 회수한다.
-    theaters.set(oldest, { ...current, entries: [], live: [], hasMore: false, transcriptLoaded: false, transcriptError: null });
+function createCommodoreStateBucket(): CommodoreStateBucket {
+  return {
+    theaters: new Map(),
+    loading: new Map(),
+    loadedTranscriptLru: [],
+    memories: new Map(),
+    memoryRequests: new Map(),
+    openAskMemo: new Map(),
+    enabledSnapshot: false,
+    experimentsKnown: false,
+    language: null,
+    peekCommodore: null,
+    mobileTab: "sessions",
+    mobilePanelSequence: 0,
+    mobilePanelRequest: null,
+    lastRegisteredIds: "",
+    lastNamesKey: "",
+    listeners: new Set(),
+    disposed: false,
+  };
+}
+
+function clearBucketData(bucket: CommodoreStateBucket): void {
+  bucket.theaters.clear();
+  bucket.loading.clear();
+  bucket.memories.clear();
+  bucket.memoryRequests.clear();
+  bucket.openAskMemo.clear();
+  bucket.loadedTranscriptLru.length = 0;
+  bucket.peekCommodore = null;
+  bucket.mobilePanelRequest = null;
+  bucket.lastRegisteredIds = "";
+  bucket.lastNamesKey = "";
+}
+
+function disposeCommodoreStateBucket(bucket: CommodoreStateBucket): void {
+  bucket.disposed = true;
+  clearBucketData(bucket);
+  bucket.enabledSnapshot = false;
+  bucket.experimentsKnown = false;
+  bucket.language = null;
+  bucket.mobileTab = "sessions";
+  bucket.listeners.clear();
+}
+
+/** 호스트 앱(`App`) 설치 수명 동안 공유되는 능력 객체 — M1-다 전환에서도 앱이 유지되므로 모듈 단위로 보관한다. */
+let installed: CommodoreClientDeps | null = null;
+/**
+ * 사람이 읽는 Console 언어의 마지막 관측값 — 아직 버킷에 기록되지 않은 초기 서버가 참고한다.
+ */
+let lastKnownLanguage: "en" | "ko" | null = null;
+let globalRevision = 0;
+
+const activeListeners = new Set<() => void>();
+const unboundBucket = createCommodoreStateBucket();
+let lastNotifiedServer: ServerStore | null | undefined = undefined;
+let consoleWatcherInstalled = false;
+
+function ensureConsoleSwitchWatcher(): void {
+  if (consoleWatcherInstalled) return;
+  consoleWatcherInstalled = true;
+  try {
+    subscribeConsoleStore(() => {
+      const active = getTransitionalServer();
+      if (active !== lastNotifiedServer) {
+        notifyCommodoreStateActiveServerChanged();
+      }
+    });
+  } catch {
+    /* partial mock of integration/store in isolated tests */
   }
 }
-let enabledSnapshot = false;
-/** 전역 설정을 한 번이라도 읽었는가 — 읽기 전에는 실험 기능 켜짐을 모른다. */
-let experimentsKnown = false;
+
+function resolveBucket(target?: ServerStore | null): { readonly bucket: CommodoreStateBucket; readonly server: ServerStore | null } {
+  ensureConsoleSwitchWatcher();
+  const server = target === undefined ? getTransitionalServer() : target;
+  if (!server) return { bucket: unboundBucket, server: null };
+  const bucket = server.retain(
+    COMMODORE_STATE_RETAIN_KEY,
+    createCommodoreStateBucket,
+    disposeCommodoreStateBucket,
+  );
+  return { bucket, server };
+}
+
+function emitBucket(bucket: CommodoreStateBucket, server: ServerStore | null): void {
+  if (bucket.disposed) return;
+  globalRevision += 1;
+  const isActive = server === getTransitionalServer();
+  if (isActive) lastNotifiedServer = server;
+  const notified = new Set<() => void>();
+  for (const listener of [...bucket.listeners]) {
+    notified.add(listener);
+    listener();
+  }
+  if (isActive) {
+    for (const listener of [...activeListeners]) {
+      if (!notified.has(listener)) listener();
+    }
+  }
+}
+
+function canFetchForServer(server: ServerStore | null): boolean {
+  if (server === null) return true;
+  return server.connection.status.get() === "open" && getTransitionalServer() === server;
+}
+
+function syncActiveServerBucketMetadata(loadMissing: boolean): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.disposed || !installed) return;
+  bucket.enabledSnapshot = readEnabled();
+  bucket.experimentsKnown = readExperimentsKnown();
+  const list = readCommodoreList();
+  bucket.lastRegisteredIds = list.map((row) => row.commodoreId).join("\0");
+  bucket.lastNamesKey = commodoreNamesKey();
+  if (loadMissing && bucket.enabledSnapshot && canFetchForServer(server)) {
+    for (const row of list) void loadCommodore(row.commodoreId);
+  }
+}
+
 /**
- * 사람이 읽는 Console 언어 — 머리 글리프·서랍이 그릴 때 알려 주고, 모든 commodore/* 요청 본문에 실린다. 서버는 Theater 마다
- * 기억해 사령관이 그 언어로 기록을 쓴다(목표 라우트가 language 를 싣는 것과 같다).
+ * 활성 서버 전환 시 사령관 상태·질문 배지·보드 구독자를 깨워 새 서버의 보존 상태를 즉시 읽게 한다.
+ * 전환 알림 중에는 서버 HTTP 호출을 일으키지 않는다(새 서버의 목록·설정 수화가 뒤이어 읽는다).
  */
-let language: "en" | "ko" | null = null;
+export function notifyCommodoreStateActiveServerChanged(): void {
+  lastNotifiedServer = getTransitionalServer();
+  syncActiveServerBucketMetadata(false);
+  globalRevision += 1;
+  for (const listener of [...activeListeners]) listener();
+}
+
+function removeFromTranscriptLru(bucket: CommodoreStateBucket, commodoreId: string): void {
+  const index = bucket.loadedTranscriptLru.indexOf(commodoreId);
+  if (index >= 0) bucket.loadedTranscriptLru.splice(index, 1);
+}
+
+function touchCommodoreTranscript(bucket: CommodoreStateBucket, commodoreId: string): void {
+  removeFromTranscriptLru(bucket, commodoreId);
+  bucket.loadedTranscriptLru.push(commodoreId);
+  while (bucket.loadedTranscriptLru.length > MAX_CACHED_TRANSCRIPTS) {
+    const oldest = bucket.loadedTranscriptLru.shift();
+    if (!oldest || oldest === commodoreId) continue;
+    const current = bucket.theaters.get(oldest);
+    if (!current || (!current.transcriptLoaded && current.entries.length === 0 && current.live.length === 0)) continue;
+    // 사이드바 배지·알림·질문이 읽는 `view`·`clearedThrough`·`clearedAt`는 그대로 두고 무거운 기록 본문만 회수한다.
+    bucket.theaters.set(oldest, { ...current, entries: [], live: [], hasMore: false, transcriptLoaded: false, transcriptError: null });
+  }
+}
 
 export function noteCommodoreLanguage(next: "en" | "ko"): void {
-  language = next;
+  lastKnownLanguage = next;
+  resolveBucket().bucket.language = next;
 }
 
 /** 마지막으로 알려진 사람의 언어 — 리액트 밖에서 읽히는 새 세션 '@' 행이 문구를 고른다. */
 export function commodoreLanguage(): "en" | "ko" | undefined {
-  return language ?? undefined;
+  return resolveBucket().bucket.language ?? lastKnownLanguage ?? undefined;
 }
 
-const withLanguage = <B extends Record<string, unknown>>(body: B): B & { language?: "en" | "ko" } => (language ? { ...body, language } : body);
-
-let revision = 0;
-
-function notify(): void {
-  revision += 1;
-  for (const listener of [...listeners]) listener();
+function withBucketLanguage<B extends Record<string, unknown>>(bucket: CommodoreStateBucket, body: B): B & { language?: "en" | "ko" } {
+  const lang = bucket.language ?? lastKnownLanguage;
+  return lang ? { ...body, language: lang } : body;
 }
 
-/** 바뀔 때마다 오르는 수 — 사이드바 줄 계산이 입력 비교에 쓴다. */
+/** 바뀔 때마다 오르는 수 — 사이드바 줄 계산과 `commodore.host.read` 캐시가 입력 비교에 쓴다. */
 export function commodoreRevision(): number {
-  return revision;
+  return globalRevision;
 }
 
 /**
@@ -141,22 +283,21 @@ export function commodoreRevision(): number {
  * 읽지 않은 사령관은 자동 운영하지 않는 것으로 다룬다. `enabled` 는 사령관 표면의 가용 여부이고,
  * `peek` 는 사람이 이 사령관 머리의 글리프에 머무는 중이다.
  */
-export function commodoreBoardOf(commodoreId: string): { readonly active: boolean; readonly stalled: readonly string[]; readonly enabled: boolean; readonly peek: boolean } {
-  if (!enabledSnapshot) return DISABLED_BOARD;
-  const view = theaters.get(commodoreId)?.view;
-  const peek = peekCommodore === commodoreId;
+export function commodoreBoardOf(commodoreId: string, server?: ServerStore | null): { readonly active: boolean; readonly stalled: readonly string[]; readonly enabled: boolean; readonly peek: boolean } {
+  const { bucket } = resolveBucket(server);
+  if (!bucket.enabledSnapshot) return DISABLED_BOARD;
+  const view = bucket.theaters.get(commodoreId)?.view;
+  const peek = bucket.peekCommodore === commodoreId;
   if (!view?.active) return { active: false, stalled: [], enabled: true, peek };
   return { active: true, stalled: view.run.stalled ?? [], enabled: true, peek };
 }
 const DISABLED_BOARD = { active: false, stalled: [] as readonly string[], enabled: false, peek: false };
 
-/** 사람이 글리프에 머무는 사령관 — 그동안 사이드바의 사령관 표식이 함께 밝아진다. */
-let peekCommodore: string | null = null;
-
 export function setCommodorePeek(commodoreId: string | null): void {
-  if (peekCommodore === commodoreId) return;
-  peekCommodore = commodoreId;
-  notify();
+  const { bucket, server } = resolveBucket();
+  if (bucket.peekCommodore === commodoreId) return;
+  bucket.peekCommodore = commodoreId;
+  emitBucket(bucket, server);
 }
 
 function maxTimestamp(a: number | null | undefined, b: number | null | undefined): number | null {
@@ -165,9 +306,15 @@ function maxTimestamp(a: number | null | undefined, b: number | null | undefined
   return Math.max(a, b);
 }
 
-function setTheater(theaterId: string, patch: Partial<TheaterCommodore>, announce = true): void {
-  if (wasCommodoreRemoved(theaterId)) return;
-  const current = theaters.get(theaterId) ?? EMPTY;
+function setTheaterInBucket(
+  bucket: CommodoreStateBucket,
+  server: ServerStore | null,
+  theaterId: string,
+  patch: Partial<TheaterCommodore>,
+  announce = true,
+): void {
+  if (bucket.disposed || wasCommodoreRemoved(theaterId)) return;
+  const current = bucket.theaters.get(theaterId) ?? EMPTY;
   if (patch.view && (patch.view.state.transcriptClearedThrough ?? 0) < current.clearedThrough) return;
   const clearedThrough = Math.max(current.clearedThrough, patch.clearedThrough ?? 0, patch.view?.state.transcriptClearedThrough ?? 0);
   const clearedAt = maxTimestamp(current.clearedAt, maxTimestamp(patch.clearedAt, patch.view?.state.transcriptClearedAt));
@@ -175,8 +322,8 @@ function setTheater(theaterId: string, patch: Partial<TheaterCommodore>, announc
   const next = { ...current, ...patch, clearedThrough, clearedAt };
   if (cleared) { next.entries = []; next.live = []; next.hasMore = false; }
   if (patch.entries || cleared) next.entries = (patch.entries ?? next.entries).filter((entry) => entry.seq > clearedThrough);
-  theaters.set(theaterId, next);
-  if (announce) notify();
+  bucket.theaters.set(theaterId, next);
+  if (announce) emitBucket(bucket, server);
 }
 
 function readEnabled(): boolean {
@@ -194,12 +341,37 @@ function readExperimentsKnown(): boolean {
  */
 export const commodoreDestinationShown = {
   subscribe: (listener: () => void) => subscribeCommodore(listener),
-  get: (_commodoreId: string | null): boolean => !experimentsKnown || enabledSnapshot,
+  get: (_commodoreId: string | null): boolean => {
+    const { bucket } = resolveBucket();
+    return !bucket.experimentsKnown || bucket.enabledSnapshot;
+  },
 };
 
 export function subscribeCommodore(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  ensureConsoleSwitchWatcher();
+  activeListeners.add(listener);
+  return () => { activeListeners.delete(listener); };
+}
+
+function subscribeServerBucket(contextServer: ServerStore | null, listener: () => void): () => void {
+  ensureConsoleSwitchWatcher();
+  activeListeners.add(listener);
+  const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
+  bucket?.listeners.add(listener);
+  return () => {
+    activeListeners.delete(listener);
+    bucket?.listeners.delete(listener);
+  };
+}
+
+function useCommodoreSelector<T>(select: (bucket: CommodoreStateBucket, server: ServerStore | null) => T): T {
+  const contextServer = useOptionalActiveServerStore();
+  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
+  const getSnapshot = useCallback(() => {
+    const { bucket, server } = resolveBucket(contextServer ?? undefined);
+    return select(bucket, server);
+  }, [contextServer, select]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** 사령관 목록 중 행선지 이름이 기대는 몫(id·이름·별칭)의 서명 — 바뀐 때만 덱을 다시 읽게 한다. */
@@ -213,76 +385,93 @@ function commodoreNamesKey(): string {
  */
 export function subscribeCommodoreMentions(listener: () => void): () => void { return subscribeCommodore(listener); }
 
+interface TaggedCommodoreEvent {
+  readonly server: ServerStore | null;
+  readonly event: CommodoreEvent;
+}
+
 export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
   installed = ctx;
-  enabledSnapshot = readEnabled();
-  experimentsKnown = readExperimentsKnown();
-  const commodoreIds = () => readCommodoreList().map((row) => row.commodoreId);
-  const loadRegistered = () => { for (const commodoreId of commodoreIds()) void loadCommodore(commodoreId); };
-  let registered = commodoreIds().join("\0");
-  // 이름(원래 이름·별칭)만 바뀌어도 사령관 행선지 이름이 따라가야 한다 — 읽기는 사령관 목록이 바뀔 때만 새로 한다.
-  let names = commodoreNamesKey();
-  loadRegistered();
+  syncActiveServerBucketMetadata(true);
   const offConsole = subscribeCommodoreList(() => {
+    const { bucket, server } = resolveBucket();
+    if (bucket.disposed) return;
     const nextNames = commodoreNamesKey();
-    if (nextNames === names) return;
-    names = nextNames;
-    const next = commodoreIds().join("\0");
-    if (next !== registered) {
-      registered = next;
-      loadRegistered();
+    if (nextNames === bucket.lastNamesKey) return;
+    bucket.lastNamesKey = nextNames;
+    const ids = readCommodoreList().map((row) => row.commodoreId);
+    const nextRegistered = ids.join("\0");
+    if (nextRegistered !== bucket.lastRegisteredIds) {
+      bucket.lastRegisteredIds = nextRegistered;
+      if (bucket.enabledSnapshot && canFetchForServer(server)) {
+        for (const commodoreId of ids) void loadCommodore(commodoreId);
+      }
     }
-    notify();
+    emitBucket(bucket, server);
   });
-  const applyEvent = (event: CommodoreEvent) => {
+  const applyEvent = (bucket: CommodoreStateBucket, server: ServerStore | null, event: CommodoreEvent) => {
+    if (bucket.disposed) return;
     const commodoreId = event.commodoreId;
     if (event.op === "removed") {
-      forgetCommodoreClient(commodoreId, event.theaterIds); return;
+      forgetCommodoreInBucket(bucket, server, commodoreId, event.theaterIds); return;
     }
     if (wasCommodoreRemoved(commodoreId)) return;
     if (event.op === "state" && event.change === "alias") publishCommodoreLifecycle(event);
     if (event.op === "memory") {
-      if (memories.has(commodoreId)) void loadCommodoreMemory(commodoreId);
+      if (bucket.memories.has(commodoreId) && canFetchForServer(server)) void loadCommodoreMemory(commodoreId);
       return;
     }
-    if (event.op === "state" && event.change === "clear") setTheater(commodoreId, { clearedThrough: event.state.transcriptClearedThrough ?? 0, clearedAt: event.state.transcriptClearedAt ?? null }, false);
-    const current = theaters.get(commodoreId);
+    if (event.op === "state" && event.change === "clear") {
+      setTheaterInBucket(bucket, server, commodoreId, { clearedThrough: event.state.transcriptClearedThrough ?? 0, clearedAt: event.state.transcriptClearedAt ?? null }, false);
+    }
+    const current = bucket.theaters.get(commodoreId);
     if (event.op === "transcript") {
       // 아직 서랍을 연 적 없는 Theater 의 기록은 붙들지 않는다 — 열 때 한 쪽을 읽는다.
       if (!current?.transcriptLoaded) return;
       if (current.entries.some((entry) => entry.seq === event.entry.seq)) return;
-      setTheater(commodoreId, { entries: [...current.entries, event.entry].slice(-MAX_HELD_ENTRIES), live: settleLive(current.live, event.entry) }, false);
+      setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, event.entry].slice(-MAX_HELD_ENTRIES), live: settleLive(current.live, event.entry) }, false);
       return;
     }
     if (event.op === "live") {
       if (!current?.transcriptLoaded) return;
-      setTheater(commodoreId, { live: appendLive(current.live, event.live) }, false);
+      setTheaterInBucket(bucket, server, commodoreId, { live: appendLive(current.live, event.live) }, false);
       return;
     }
     if (!current?.view) {
-      void loadCommodore(commodoreId, true);
+      if (canFetchForServer(server)) void loadCommodore(commodoreId, true);
       return;
     }
     if (event.op === "state") {
-      setTheater(commodoreId, { view: { ...current.view, state: event.state, active: current.view.boardReady && current.view.enabled } }, false);
+      setTheaterInBucket(bucket, server, commodoreId, { view: { ...current.view, state: event.state, active: current.view.boardReady && current.view.enabled } }, false);
       return;
     }
     if (event.op === "run") {
-      setTheater(commodoreId, { view: { ...current.view, run: event.run, active: current.view.boardReady && current.view.enabled } }, false);
-      if ((event.run.phase === "off" && current.view.active) || (event.run.phase !== "off" && !current.view.boardReady)) void loadCommodore(commodoreId, true);
+      setTheaterInBucket(bucket, server, commodoreId, { view: { ...current.view, run: event.run, active: current.view.boardReady && current.view.enabled } }, false);
+      if (((event.run.phase === "off" && current.view.active) || (event.run.phase !== "off" && !current.view.boardReady)) && canFetchForServer(server)) {
+        void loadCommodore(commodoreId, true);
+      }
     }
   };
-  const stream = createConversationStream<CommodoreEvent>({
-    delta: (event) => event.op === "live" && event.live.kind === "text-delta" ? { key: event.commodoreId, text: event.live.text } : null,
-    withText: (event, text) => ({ op: "live", commodoreId: event.commodoreId, theaterIds: event.theaterIds, live: { kind: "text-delta", text } }),
-    apply: (events) => {
-      let changed = false;
-      for (const event of events) {
-        const before = theaters.get(event.commodoreId);
-        applyEvent(event);
-        changed ||= before !== theaters.get(event.commodoreId);
+  const stream = createConversationStream<TaggedCommodoreEvent>({
+    delta: (item) => item.event.op === "live" && item.event.live.kind === "text-delta"
+      ? { key: `${item.server?.id ?? ""}\0${item.event.commodoreId}`, text: item.event.live.text }
+      : null,
+    withText: (item, text) => ({
+      server: item.server,
+      event: { op: "live", commodoreId: item.event.commodoreId, theaterIds: item.event.theaterIds, live: { kind: "text-delta", text } },
+    }),
+    apply: (items) => {
+      const dirtyBuckets = new Map<CommodoreStateBucket, ServerStore | null>();
+      for (const item of items) {
+        const { bucket, server } = resolveBucket(item.server);
+        if (bucket.disposed) continue;
+        const before = bucket.theaters.get(item.event.commodoreId);
+        applyEvent(bucket, server, item.event);
+        if (before !== bucket.theaters.get(item.event.commodoreId)) {
+          dirtyBuckets.set(bucket, server);
+        }
       }
-      if (changed) notify();
+      for (const [bucket, server] of dirtyBuckets) emitBucket(bucket, server);
     },
   });
   const offEvents = ctx.consoleEvents.subscribe(COMMODORE_CHANNEL, (payload) => {
@@ -290,29 +479,39 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
     if (!event || typeof event.commodoreId !== "string" || !Array.isArray(event.theaterIds)) return;
     // 목표 제거는 다른 채널에서 즉시 온다. 프레임 배치로 미루면 그 사이 기본 선택이 다른 수신자를 연다.
     if (event.op === "removing") { publishCommodoreLifecycle(event); return; }
-    if (event.op === "live" && !theaters.get(event.commodoreId)?.transcriptLoaded) return;
-    stream.push(event);
+    const { bucket, server } = resolveBucket();
+    if (bucket.disposed) return;
+    if (event.op === "live" && !bucket.theaters.get(event.commodoreId)?.transcriptLoaded) return;
+    stream.push({ server, event });
   });
   // 단절 중의 사건은 다시 오지 않는다 — 읽어 둔 Theater 를 처음부터 다시 읽는다.
   const offReconnect = ctx.consoleEvents.onReconnect?.(() => {
     stream.flush();
-    for (const [theaterId, current] of theaters) {
+    const { bucket, server } = resolveBucket();
+    if (bucket.disposed || !canFetchForServer(server)) return;
+    for (const [theaterId, current] of bucket.theaters) {
       if (current.view) void loadCommodore(theaterId, true);
       if (current.transcriptLoaded) void loadTranscript(theaterId, { reset: true });
     }
-    for (const theaterId of memories.keys()) void loadCommodoreMemory(theaterId);
+    for (const theaterId of bucket.memories.keys()) void loadCommodoreMemory(theaterId);
   });
   const offExperiments = ctx.experiments.subscribe(() => {
+    const { bucket, server } = resolveBucket();
+    if (bucket.disposed) return;
     const next = readEnabled();
     const known = readExperimentsKnown();
-    if (next === enabledSnapshot && known === experimentsKnown) return;
-    experimentsKnown = known;
-    if (next === enabledSnapshot) { notify(); return; }
-    enabledSnapshot = next;
+    if (next === bucket.enabledSnapshot && known === bucket.experimentsKnown) return;
+    bucket.experimentsKnown = known;
+    if (next === bucket.enabledSnapshot) { emitBucket(bucket, server); return; }
+    bucket.enabledSnapshot = next;
     // 켜고 끈 결과는 서버의 view(enabled·active)에도 실린다 — 읽어 둔 Theater 를 다시 읽는다.
-    for (const [theaterId, current] of theaters) if (current.view) void loadCommodore(theaterId, true);
-    if (next) loadRegistered();
-    notify();
+    if (canFetchForServer(server)) {
+      for (const [theaterId, current] of bucket.theaters) if (current.view) void loadCommodore(theaterId, true);
+      if (next) {
+        for (const row of readCommodoreList()) void loadCommodore(row.commodoreId);
+      }
+    }
+    emitBucket(bucket, server);
   });
   return () => {
     offConsole();
@@ -321,31 +520,45 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
     offReconnect?.();
     offExperiments();
     if (installed === ctx) installed = null;
-    resetCommodoreState();
+    // 서버별 보존(`ServerStore.retain`) — 바인딩된 서버 버킷은 `ServerStore.dispose()`까지 유지하고,
+    // 단독 시험용 미바인딩 버킷만 언마운트 시 정리한다.
+    clearBucketData(unboundBucket);
+    unboundBucket.enabledSnapshot = false;
+    unboundBucket.experimentsKnown = false;
+    unboundBucket.mobileTab = "sessions";
   };
 }
 
 /**
- * 활성 서버 전환 시 `(다)` 미분리 사령관 스토어를 동기적으로 비운다.
- * 모듈 전역 Map·LRU 캐시·미리보기 포커스 상태를 한 번에 초기화한다.
+ * 현재 활성 버킷의 사령관 상태·LRU 캐시·미리보기 포커스 상태를 동기적으로 비운다.
+ * (`ServerStore.retain("commodore:state")`로 분리되어 일반 서버 전환에서는 호출하지 않는다.)
  */
 export function resetCommodoreState(): void {
-  theaters.clear();
-  loading.clear();
-  memories.clear();
-  memoryRequests.clear();
-  openAskMemo.clear();
-  loadedTranscriptLru.length = 0;
-  peekCommodore = null;
-  notify();
+  const { bucket, server } = resolveBucket();
+  clearBucketData(bucket);
+  emitBucket(bucket, server);
+}
+
+function forgetCommodoreInBucket(
+  bucket: CommodoreStateBucket,
+  server: ServerStore | null,
+  commodoreId: string,
+  theaterIds: readonly string[] = [],
+): void {
+  bucket.theaters.delete(commodoreId);
+  bucket.loading.delete(commodoreId);
+  bucket.memories.delete(commodoreId);
+  bucket.memoryRequests.delete(commodoreId);
+  bucket.openAskMemo.delete(commodoreId);
+  removeFromTranscriptLru(bucket, commodoreId);
+  if (bucket.peekCommodore === commodoreId) bucket.peekCommodore = null;
+  if (!wasCommodoreRemoved(commodoreId)) publishCommodoreLifecycle({ op: "removed", commodoreId, theaterIds });
+  emitBucket(bucket, server);
 }
 
 export function forgetCommodoreClient(commodoreId: string, theaterIds: readonly string[] = []): void {
-  theaters.delete(commodoreId); loading.delete(commodoreId); memories.delete(commodoreId); memoryRequests.delete(commodoreId); openAskMemo.delete(commodoreId);
-  removeFromTranscriptLru(commodoreId);
-  if (peekCommodore === commodoreId) peekCommodore = null;
-  if (!wasCommodoreRemoved(commodoreId)) publishCommodoreLifecycle({ op: "removed", commodoreId, theaterIds });
-  notify();
+  const { bucket, server } = resolveBucket();
+  forgetCommodoreInBucket(bucket, server, commodoreId, theaterIds);
 }
 
 function api(): ClientApiCapability | null {
@@ -354,43 +567,52 @@ function api(): ClientApiCapability | null {
 
 export function loadCommodore(commodoreId: string, force = false): Promise<void> {
   const client = api();
-  if (!client || !commodoreId || wasCommodoreRemoved(commodoreId) || !enabledSnapshot) return Promise.resolve();
-  if (!force && theaters.get(commodoreId)?.view) return Promise.resolve();
-  const inflight = loading.get(commodoreId);
+  const { bucket, server } = resolveBucket();
+  if (!client || !commodoreId || bucket.disposed || wasCommodoreRemoved(commodoreId) || !bucket.enabledSnapshot) return Promise.resolve();
+  if (!canFetchForServer(server)) return Promise.resolve();
+  if (!force && bucket.theaters.get(commodoreId)?.view) return Promise.resolve();
+  const inflight = bucket.loading.get(commodoreId);
   if (inflight && !force) return inflight;
-  const request = post<CommodoreStateView>(client, "/commodore/state", withLanguage({ commodoreId }))
-    .then((view) => { setTheater(commodoreId, { view }); })
+  const request = post<CommodoreStateView>(client, "/commodore/state", withBucketLanguage(bucket, { commodoreId }))
+    .then((view) => { setTheaterInBucket(bucket, server, commodoreId, { view }); })
     .catch(() => undefined)
-    .finally(() => { if (loading.get(commodoreId) === request) loading.delete(commodoreId); });
-  loading.set(commodoreId, request);
+    .finally(() => { if (bucket.loading.get(commodoreId) === request) bucket.loading.delete(commodoreId); });
+  bucket.loading.set(commodoreId, request);
   return request;
 }
 
 export async function loadTranscript(commodoreId: string, options: { readonly older?: boolean; readonly reset?: boolean } = {}): Promise<void> {
   const client = api();
-  if (!client || !commodoreId || wasCommodoreRemoved(commodoreId)) return;
-  const current = theaters.get(commodoreId) ?? EMPTY;
+  const { bucket, server } = resolveBucket();
+  if (!client || !commodoreId || bucket.disposed || wasCommodoreRemoved(commodoreId)) return;
+  const current = bucket.theaters.get(commodoreId) ?? EMPTY;
   const before = options.older && !options.reset ? current.entries[0]?.seq : undefined;
   let page: { readonly entries: readonly CommodoreTranscriptEntry[]; readonly hasMore: boolean; readonly clearedThrough: number };
   try {
-    page = await post<{ readonly entries: readonly CommodoreTranscriptEntry[]; readonly hasMore: boolean; readonly clearedThrough: number }>(client, "/commodore/transcript", withLanguage({ commodoreId, limit: TRANSCRIPT_PAGE, ...(before !== undefined ? { before } : {}) }));
+    page = await post<{ readonly entries: readonly CommodoreTranscriptEntry[]; readonly hasMore: boolean; readonly clearedThrough: number }>(
+      client,
+      "/commodore/transcript",
+      withBucketLanguage(bucket, { commodoreId, limit: TRANSCRIPT_PAGE, ...(before !== undefined ? { before } : {}) }),
+    );
   } catch (error) {
+    if (bucket.disposed || isConnectionSwitchedError(error)) return;
     const code = error instanceof Error && /^[a-z0-9_]{1,64}$/.test(error.message) ? error.message : "failed";
-    setTheater(commodoreId, { transcriptLoaded: true, transcriptError: code });
+    setTheaterInBucket(bucket, server, commodoreId, { transcriptLoaded: true, transcriptError: code });
     return;
   }
-  if (page.clearedThrough < (theaters.get(commodoreId)?.clearedThrough ?? 0)) return;
-  setTheater(commodoreId, { clearedThrough: page.clearedThrough });
-  const latest = theaters.get(commodoreId) ?? EMPTY;
+  if (bucket.disposed) return;
+  if (page.clearedThrough < (bucket.theaters.get(commodoreId)?.clearedThrough ?? 0)) return;
+  setTheaterInBucket(bucket, server, commodoreId, { clearedThrough: page.clearedThrough });
+  const latest = bucket.theaters.get(commodoreId) ?? EMPTY;
   if (options.older && !options.reset) {
     const known = new Set(latest.entries.map((entry) => entry.seq));
-    touchCommodoreTranscript(commodoreId);
-    setTheater(commodoreId, { entries: [...page.entries.filter((entry) => !known.has(entry.seq)), ...latest.entries], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null });
+    touchCommodoreTranscript(bucket, commodoreId);
+    setTheaterInBucket(bucket, server, commodoreId, { entries: [...page.entries.filter((entry) => !known.has(entry.seq)), ...latest.entries], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null });
     return;
   }
   const tail = latest.transcriptLoaded ? latest.entries.filter((entry) => entry.seq > (page.entries.at(-1)?.seq ?? -1)) : [];
-  touchCommodoreTranscript(commodoreId);
-  setTheater(commodoreId, { entries: [...page.entries, ...tail], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null, ...(options.reset ? { live: [] } : {}) });
+  touchCommodoreTranscript(bucket, commodoreId);
+  setTheaterInBucket(bucket, server, commodoreId, { entries: [...page.entries, ...tail], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null, ...(options.reset ? { live: [] } : {}) });
 }
 
 /** 호스트의 채팅 턴 렌더러 — Objective 채팅과 같은 컴포넌트다. 설치 전이면 null. */
@@ -437,8 +659,9 @@ export function commodoreComposerTopEntriesRenderer(): ComponentType | null {
 
 const EMPTY_VIEW_SNAPSHOT: TheaterCommodore = EMPTY;
 
-export function readCommodore(commodoreId: string | null): TheaterCommodore {
-  return commodoreId ? theaters.get(commodoreId) ?? EMPTY_VIEW_SNAPSHOT : EMPTY_VIEW_SNAPSHOT;
+export function readCommodore(commodoreId: string | null, server?: ServerStore | null): TheaterCommodore {
+  if (!commodoreId) return EMPTY_VIEW_SNAPSHOT;
+  return resolveBucket(server).bucket.theaters.get(commodoreId) ?? EMPTY_VIEW_SNAPSHOT;
 }
 
 /** 기록을 아직 못 받았거나 지난 시도가 실패했으면 다시 불러온다. 실패는 로딩을 끝내되 다음 열기에서 재시도한다. */
@@ -448,7 +671,11 @@ export function transcriptNeeded(commodoreId: string): boolean {
 }
 
 export function useCommodore(commodoreId: string | null): TheaterCommodore {
-  return useSyncExternalStore(subscribeCommodore, () => readCommodore(commodoreId), () => readCommodore(commodoreId));
+  const select = useCallback(
+    (bucket: CommodoreStateBucket) => (commodoreId ? bucket.theaters.get(commodoreId) ?? EMPTY_VIEW_SNAPSHOT : EMPTY_VIEW_SNAPSHOT),
+    [commodoreId],
+  );
+  return useCommodoreSelector(select);
 }
 
 /**
@@ -462,33 +689,47 @@ export interface CommodoreMemoryView {
 }
 
 const EMPTY_MEMORY: CommodoreMemoryView = { entries: [], loaded: false, failed: false };
-const memories = new Map<string, CommodoreMemoryView>();
-const memoryRequests = new Map<string, number>();
 
 export function loadCommodoreMemory(commodoreId: string): Promise<void> {
   const client = api();
-  if (!client || !commodoreId || wasCommodoreRemoved(commodoreId)) return Promise.resolve();
-  if (!memories.has(commodoreId)) memories.set(commodoreId, EMPTY_MEMORY);
-  const ticket = (memoryRequests.get(commodoreId) ?? 0) + 1;
-  memoryRequests.set(commodoreId, ticket);
-  return post<{ readonly entries: readonly MemoryEntry[] }>(client, "/commodore/memory", withLanguage({ commodoreId }))
-    .then((page) => ({ entries: page.entries, loaded: true, failed: false }))
-    .catch(() => ({ ...(memories.get(commodoreId) ?? EMPTY_MEMORY), loaded: true, failed: true }))
+  const { bucket, server } = resolveBucket();
+  if (!client || !commodoreId || bucket.disposed || wasCommodoreRemoved(commodoreId)) return Promise.resolve();
+  if (!canFetchForServer(server)) return Promise.resolve();
+  if (!bucket.memories.has(commodoreId)) bucket.memories.set(commodoreId, EMPTY_MEMORY);
+  const ticket = (bucket.memoryRequests.get(commodoreId) ?? 0) + 1;
+  bucket.memoryRequests.set(commodoreId, ticket);
+  return post<{ readonly entries: readonly MemoryEntry[] }>(client, "/commodore/memory", withBucketLanguage(bucket, { commodoreId }))
+    .then((page) => ({ entries: page.entries, loaded: true, failed: false }) as CommodoreMemoryView | null)
+    .catch((error) => {
+      if (bucket.disposed || isConnectionSwitchedError(error)) return null;
+      return { ...(bucket.memories.get(commodoreId) ?? EMPTY_MEMORY), loaded: true, failed: true };
+    })
     .then((next) => {
-      if (memoryRequests.get(commodoreId) !== ticket || !memories.has(commodoreId)) return;
-      memories.set(commodoreId, next);
-      notify();
+      if (next === null || bucket.disposed || bucket.memoryRequests.get(commodoreId) !== ticket || !bucket.memories.has(commodoreId)) return;
+      bucket.memories.set(commodoreId, next);
+      emitBucket(bucket, server);
     });
 }
 
-export function readCommodoreMemory(commodoreId: string | null): CommodoreMemoryView {
-  return commodoreId ? memories.get(commodoreId) ?? EMPTY_MEMORY : EMPTY_MEMORY;
+export function readCommodoreMemory(commodoreId: string | null, server?: ServerStore | null): CommodoreMemoryView {
+  if (!commodoreId) return EMPTY_MEMORY;
+  return resolveBucket(server).bucket.memories.get(commodoreId) ?? EMPTY_MEMORY;
 }
 
 /** 기억 칸이 서는 동안 — 처음 서면 읽기를 건다. */
 export function useCommodoreMemory(commodoreId: string | null): CommodoreMemoryView {
-  useEffect(() => { if (commodoreId && !memories.get(commodoreId)?.loaded) void loadCommodoreMemory(commodoreId); }, [commodoreId]);
-  return useSyncExternalStore(subscribeCommodore, () => readCommodoreMemory(commodoreId), () => readCommodoreMemory(commodoreId));
+  const contextServer = useOptionalActiveServerStore();
+  const serverKey = contextServer?.id ?? getTransitionalServer()?.id ?? "";
+  useEffect(() => {
+    if (!commodoreId) return;
+    const { bucket } = resolveBucket(contextServer ?? undefined);
+    if (!bucket.memories.get(commodoreId)?.loaded) void loadCommodoreMemory(commodoreId);
+  }, [commodoreId, contextServer, serverKey]);
+  const select = useCallback(
+    (bucket: CommodoreStateBucket) => (commodoreId ? bucket.memories.get(commodoreId) ?? EMPTY_MEMORY : EMPTY_MEMORY),
+    [commodoreId],
+  );
+  return useCommodoreSelector(select);
 }
 
 /** 실험 기능 「자율 운영」을 읽었는가와 켜져 있는가 — Theater Inbox 섹션이 리액트 밖에서 읽는다(부수효과 없음). */
@@ -498,12 +739,17 @@ const EXPERIMENT_STATES = {
   on: { known: true, enabled: true },
 } as const;
 export function readCommodoreExperiment(): { readonly known: boolean; readonly enabled: boolean } {
-  return !experimentsKnown ? EXPERIMENT_STATES.unknown : enabledSnapshot ? EXPERIMENT_STATES.on : EXPERIMENT_STATES.off;
+  const { bucket } = resolveBucket();
+  return !bucket.experimentsKnown ? EXPERIMENT_STATES.unknown : bucket.enabledSnapshot ? EXPERIMENT_STATES.on : EXPERIMENT_STATES.off;
 }
+
+const selectEnabledSnapshot = (bucket: CommodoreStateBucket): boolean => bucket.enabledSnapshot;
+const selectExperimentsKnown = (bucket: CommodoreStateBucket): boolean => bucket.experimentsKnown;
+const selectMobileTab = (bucket: CommodoreStateBucket): CommodoreMobileTab => bucket.mobileTab;
 
 /** 실험 기능 「자율 운영」 — 꺼져 있으면 머리 글리프·메뉴가 서지 않고, Theater Inbox 의 사령관 섹션은 안내 한 줄만 남는다. */
 export function useCommodoreEnabled(): boolean {
-  return useSyncExternalStore(subscribeCommodore, () => enabledSnapshot, () => enabledSnapshot);
+  return useCommodoreSelector(selectEnabledSnapshot);
 }
 
 /** 지도(캔버스) 영역의 가로 인셋 — 서랍이 지도를 넘지 않게 폭을 정한다. 모르는 호스트면 창 전체가 지도다. */
@@ -516,8 +762,8 @@ export function subscribeCommodoreMapInsets(listener: () => void): () => void {
 }
 
 /** 별칭은 UUID 소유 상태다 — 없거나 지웠으면 null. 아직 상태를 읽지 않았으면 사령관 목록의 같은 UUID 행을 쓴다. */
-export function commodoreOwnerAlias(commodoreId: string): string | null {
-  const view = theaters.get(commodoreId)?.view;
+export function commodoreOwnerAlias(commodoreId: string, server?: ServerStore | null): string | null {
+  const view = resolveBucket(server).bucket.theaters.get(commodoreId)?.view;
   return view ? view.state.alias ?? null : readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias ?? null;
 }
 
@@ -528,7 +774,15 @@ export function commodoreName(commodoreId: string, t: ReturnType<typeof getT>): 
 
 /** 이름만 바뀌어도 대화 상태 객체와 무관하게 표시를 갱신한다. */
 export function useCommodoreName(commodoreId: string, t: ReturnType<typeof getT>): string {
-  return useSyncExternalStore(subscribeCommodore, () => commodoreName(commodoreId, t), () => commodoreName(commodoreId, t));
+  const select = useCallback(
+    (bucket: CommodoreStateBucket) => {
+      const view = bucket.theaters.get(commodoreId)?.view;
+      const alias = view ? view.state.alias ?? null : readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias ?? null;
+      return alias ?? t("commodore.name");
+    },
+    [commodoreId, t],
+  );
+  return useCommodoreSelector(select);
 }
 
 /* ── 폰 사령관 화면 ──────────────────────────────────────────────────── */
@@ -542,26 +796,23 @@ export const COMMODORE_INBOX_SECTION_ID = "commodore";
  * 폰 사령관 화면의 고른 구역 — 기본은 「지휘관 세션」이다. 대화 머리의 알약으로 세부를 열면 늘 그 구역에서 시작하고, 데스크톱 Theater Inbox 에서
  * 넘어올 때·Theater 시트 행은 여기에 구역을 남겨 그 구역으로 연다.
  */
-let mobileTab: CommodoreMobileTab = "sessions";
-
 export function setCommodoreMobileTab(tab: CommodoreMobileTab): void {
-  if (mobileTab === tab) return;
-  mobileTab = tab;
-  notify();
+  const { bucket, server } = resolveBucket();
+  if (bucket.mobileTab === tab) return;
+  bucket.mobileTab = tab;
+  emitBucket(bucket, server);
 }
 
 export function useCommodoreMobileTab(): CommodoreMobileTab {
-  return useSyncExternalStore(subscribeCommodore, () => mobileTab, () => mobileTab);
+  return useCommodoreSelector(selectMobileTab);
 }
-
-let mobilePanelSequence = 0;
-let mobilePanelRequest: string | null = null;
 
 /** 데스크톱 전환 요청을 실은 페인만 한 번 받는다 — 다른 바로가기·딥링크에는 묵은 요청을 적용하지 않는다. */
 export function useCommodoreMobilePanelRequest(request: string | undefined, onOpen: () => void): void {
   useEffect(() => {
-    if (!request || request !== mobilePanelRequest) return;
-    mobilePanelRequest = null;
+    const { bucket } = resolveBucket();
+    if (!request || request !== bucket.mobilePanelRequest) return;
+    bucket.mobilePanelRequest = null;
     onOpen();
   }, [request, onOpen]);
 }
@@ -569,12 +820,13 @@ export function useCommodoreMobilePanelRequest(request: string | undefined, onOp
 /** 폰 사령관 화면을 고른 구역으로 연다 — 모바일 호스트는 목적지로 선언된 엔트리의 `rail.open`을 화면으로 연다. */
 export function openCommodoreMobile(tab: CommodoreMobileTab, commodoreId: string | null, panel = false): void {
   setCommodoreMobileTab(tab);
-  mobilePanelRequest = panel ? String(++mobilePanelSequence) : null;
+  const { bucket } = resolveBucket();
+  bucket.mobilePanelRequest = panel ? String(++bucket.mobilePanelSequence) : null;
   // 폰 화면은 사령관 UUID 를 읽는다. 없으면 기기에 기억한 선택을 쓰고, 고른 적 없으면 비워 둔다.
   const target: Record<string, string> = commodoreId ? { commodoreId } : {};
   installed?.rail.open(COMMODORE_ENTRY_ID, {
     ...target,
-    ...(mobilePanelRequest ? { commodorePanel: mobilePanelRequest } : {}),
+    ...(bucket.mobilePanelRequest ? { commodorePanel: bucket.mobilePanelRequest } : {}),
   });
 }
 
@@ -593,9 +845,11 @@ export async function readCommodoreCliStatus(commodoreId: string): Promise<Commo
 
 async function write(commodoreId: string, path: string, body: Record<string, unknown>): Promise<void> {
   const client = api();
+  const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
-  const view = await post<CommodoreStateView>(client, path, withLanguage({ commodoreId, ...body }));
-  if (view && typeof view === "object" && "state" in view) setTheater(commodoreId, { view });
+  const view = await post<CommodoreStateView>(client, path, withBucketLanguage(bucket, { commodoreId, ...body }));
+  if (bucket.disposed) return;
+  if (view && typeof view === "object" && "state" in view) setTheaterInBucket(bucket, server, commodoreId, { view });
 }
 
 /**
@@ -603,26 +857,33 @@ async function write(commodoreId: string, path: string, body: Record<string, unk
  * 사령관 목록(사이드바 줄)도 다시 읽는다. 길이는 별칭 한도로 자르고, 서버가 거부하면 이름은 그대로 남는다.
  */
 export async function renameCommodore(commodoreId: string, alias: string): Promise<void> {
+  const { server } = resolveBucket();
   await write(commodoreId, "/commodore/alias", { alias: clampCommodoreAlias(alias) });
-  await refreshCommodoreList().catch(() => undefined);
+  if (server === null || getTransitionalServer() === server) {
+    await refreshCommodoreList(server).catch(() => undefined);
+  }
 }
 
 /**
  * 사령관 플러그인 설치·제거 — 응답 상태로 화면을 곧바로 고친다. 이 라우트의 스키마는 strict 라 언어를 싣지 않는다.
  * 실행 명령이 있는 플러그인을 처음 설치할 때는 사람이 확인한 뒤에만 `trusted` 를 싣는다.
  */
-export async function setCommodorePlugin(commodoreId: string, pluginId: string, installed: boolean, trusted = false): Promise<void> {
+export async function setCommodorePlugin(commodoreId: string, pluginId: string, nextInstalled: boolean, trusted = false): Promise<void> {
   const client = api();
+  const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
-  const view = await post<CommodoreStateView>(client, "/commodore/plugins/set", { commodoreId, pluginId, installed, ...(trusted ? { trusted: true } : {}) });
-  if (view && typeof view === "object" && "state" in view) setTheater(commodoreId, { view });
+  const view = await post<CommodoreStateView>(client, "/commodore/plugins/set", { commodoreId, pluginId, installed: nextInstalled, ...(trusted ? { trusted: true } : {}) });
+  if (bucket.disposed) return;
+  if (view && typeof view === "object" && "state" in view) setTheaterInBucket(bucket, server, commodoreId, { view });
 }
 /** 이 사령관의 설치를 목표 세션에도 실을지. 설치 목록은 서버가 그대로 둔다. */
 export async function setCommodorePluginReach(commodoreId: string, pluginId: string, forObjectives: boolean): Promise<void> {
   const client = api();
+  const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
   const view = await post<CommodoreStateView>(client, "/commodore/plugins/set", { commodoreId, pluginId, installed: true, forObjectives });
-  if (view && typeof view === "object" && "state" in view) setTheater(commodoreId, { view });
+  if (bucket.disposed) return;
+  if (view && typeof view === "object" && "state" in view) setTheaterInBucket(bucket, server, commodoreId, { view });
 }
 
 /** 마켓플레이스 등록부·카탈로그 라우트 — 사령관 하나에 묶이지 않는 Console 전역 요청이다. */
@@ -750,30 +1011,36 @@ export function discardCommodoreAttachment(id: string): Promise<void> {
 /** `references` — 본문 속 지휘관 참조의 목표 id(본문의 표식 글자 순서). 서버가 짝·Theater·실재를 검증한다. */
 export async function messageCommodore(commodoreId: string, text: string, attachmentIds?: readonly string[], references?: readonly (string | { readonly kind: "commodore"; readonly id: string })[]): Promise<void> {
   const client = api();
+  const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
-  const result = await post<{ readonly entry?: CommodoreTranscriptEntry }>(client, "/commodore/message", withLanguage({ commodoreId, text, ...(attachmentIds?.length ? { attachmentIds } : {}), ...(references?.length ? { references } : {}) }));
+  const result = await post<{ readonly entry?: CommodoreTranscriptEntry }>(
+    client,
+    "/commodore/message",
+    withBucketLanguage(bucket, { commodoreId, text, ...(attachmentIds?.length ? { attachmentIds } : {}), ...(references?.length ? { references } : {}) }),
+  );
+  if (bucket.disposed) return;
   const entry = result?.entry;
-  const current = theaters.get(commodoreId);
+  const current = bucket.theaters.get(commodoreId);
   if (entry && current?.transcriptLoaded && !current.entries.some((candidate) => candidate.seq === entry.seq)) {
-    setTheater(commodoreId, { entries: [...current.entries, entry].slice(-MAX_HELD_ENTRIES) });
+    setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, entry].slice(-MAX_HELD_ENTRIES) });
   }
 }
 
 /* ── 보드에서 세는 것 ────────────────────────────────────────────────── */
 
 const NO_ASKS: readonly CommodoreAsk[] = [];
-const openAskMemo = new Map<string, { readonly source: readonly CommodoreAsk[] | undefined; readonly open: readonly CommodoreAsk[] }>();
 /**
  * 사령관이 사람에게 물어 아직 답을 기다리는 질문 — 물은 순서. 「내 결정」 줄·레일 배지·확인 필요·사령관 얼굴 배지·폰 칩 배지·질문 카드가
  * 모두 이 하나를 읽는다. 읽지 않은 Theater 는 없다. 같은 상태면 같은 배열을 돌려준다(스냅샷).
  */
-export function openAsks(commodoreId: string | null): readonly CommodoreAsk[] {
+export function openAsks(commodoreId: string | null, server?: ServerStore | null): readonly CommodoreAsk[] {
   if (!commodoreId) return NO_ASKS;
-  const source = theaters.get(commodoreId)?.view?.state.asks;
-  const hit = openAskMemo.get(commodoreId);
+  const { bucket } = resolveBucket(server);
+  const source = bucket.theaters.get(commodoreId)?.view?.state.asks;
+  const hit = bucket.openAskMemo.get(commodoreId);
   if (hit && hit.source === source) return hit.open;
   const open = source?.some((ask) => !ask.settled) ? source.filter((ask) => !ask.settled) : NO_ASKS;
-  openAskMemo.set(commodoreId, { source, open });
+  bucket.openAskMemo.set(commodoreId, { source, open });
   return open;
 }
 
@@ -781,7 +1048,7 @@ export function openAsks(commodoreId: string | null): readonly CommodoreAsk[] {
 
 /** 실험 기능 켜짐을 아는가 — 전역 설정을 읽기 전이면 「꺼짐」 화면 대신 불러오는 중으로 둔다. */
 export function useCommodoreExperimentKnown(): boolean {
-  return useSyncExternalStore(subscribeCommodore, () => experimentsKnown, () => experimentsKnown);
+  return useCommodoreSelector(selectExperimentsKnown);
 }
 
 function readOnline(): boolean {
