@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { getConsoleAreaElement, getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getConsoleAreaElement, getConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import * as React from "react";
-import { createPortal } from "react-dom";
 
 import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { useBrowserEngine } from "./browser-engine.js";
@@ -39,6 +39,7 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
   const viewOnly = engine?.surfaceMode === "viewer";
   const engineMissing = viewOnly || (engine !== null && !engine.available);
   const hasCompanion = companion !== undefined;
+  const layerId = usePopupLayerId();
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   // Session 행이 기본 포커스다. 문이 닫혀 있거나 Session 이 없으면 내 브라우저가 첫 손잡이가 된다.
   const companionRef = React.useRef<HTMLButtonElement | null>(null);
@@ -55,9 +56,11 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
       const trigger = triggerRef.current;
       triggerRef.current = null;
       if (!trigger || !trigger.isConnected) return;
-      const active = document.activeElement;
+      const cardDoc = getOwnerDocument(cardRef.current) ?? document;
+      const active = cardDoc.activeElement;
       // 카드 안에서 닫혔을 때만 돌려준다 — 그사이 다른 곳을 누른 사람의 손을 빼앗지 않는다.
-      if (active === document.body || (active instanceof HTMLElement && cardRef.current?.contains(active))) {
+      if (active === cardDoc.body || (active instanceof HTMLElement && cardRef.current?.contains(active))) {
+        getOwnerWindow(trigger)?.focus?.();
         trigger.focus({ preventScroll: true });
       }
     };
@@ -91,23 +94,22 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
     card.style.visibility = "visible";
     // 누르던 링크가 포커스를 쥐고 있으므로, 카드가 서는 그 자리에서 가져온다.
     // companion 객체는 부모가 렌더마다 새로 만들 수 있다. 행이 있는지만 본다.
-    (engineMissing || !hasCompanion ? webRef : companionRef).current?.focus();
+    const initialTarget = (engineMissing || !hasCompanion ? webRef : companionRef).current;
+    if (initialTarget) {
+      getOwnerWindow(initialTarget)?.focus?.();
+      initialTarget.focus();
+    }
   }, [at.x, at.y, engineMissing, hasCompanion]);
 
-  React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    const unsubAreaResize = subscribeConsoleAreaResize(onClose);
-    // 뒤에서 본문이 흐르면 카드가 짚던 자리는 더는 그 링크가 아니다.
-    window.addEventListener("scroll", onClose, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      unsubAreaResize();
-      window.removeEventListener("scroll", onClose, true);
-    };
-  }, [onClose]);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: cardRef,
+    outsidePolicy: "topmost",
+    dismissOnResize: true,
+    dismissOnScroll: true,
+    onDismiss: onClose,
+  });
 
   const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     setKeyboard(true);
@@ -115,7 +117,8 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
     event.preventDefault();
     const items = [companionRef.current, webRef.current].filter((item): item is HTMLButtonElement => item !== null && !item.disabled);
     if (items.length === 0) return;
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    const doc = getOwnerDocument(cardRef.current) ?? document;
+    const index = items.indexOf(doc.activeElement as HTMLButtonElement);
     const next = event.key === "ArrowDown" ? index + 1 : index - 1;
     items[(next + items.length) % items.length]!.focus();
   };
@@ -137,41 +140,41 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
     ? t(engine.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : "terminal.browser.desktopOnly")
     : null;
 
-  return createPortal(
+  return (
     // 포털은 Objective 본문 밖에 그려지므로 활성 Objective 표식을 스스로 진다 — 없으면 고르는 그 클릭이
     // 방금까지 보던 Objective의 활성을 풀어 버린다(패널 포털 메뉴들과 같은 계약).
-    <div className="link-open-overlay" data-keep-objective-active role="presentation" onPointerDown={onClose}>
-      <div
-        className="link-open-card"
-        {...(keyboard ? {} : { "data-quiet-focus": "true" })}
-        ref={cardRef}
-        /* 자리를 재기 전 한 프레임은 숨는다 — 위 레이아웃 effect가 그리기 전에 값을 넣고 드러낸다. */
-        style={{ visibility: "hidden" }}
-        role="menu"
-        aria-label={t("terminal.link.cardAria")}
-        onPointerDown={(event) => event.stopPropagation()}
-        onKeyDown={onMenuKeyDown}
-      >
-        <p className="link-open-url" title={url}><LinkParts url={url} /></p>
-        {companion ? (
-          <button type="button" role="menuitem" className="link-open-choice" ref={companionRef} disabled={engineMissing} onClick={openInCompanionBrowser}>
-            <GlobeGlyph />
+    <PopupPortal open layerId={layerId} mode="modal">
+      <div className="link-open-overlay" data-keep-objective-active role="presentation">
+        <div
+          className="link-open-card"
+          {...(keyboard ? {} : { "data-quiet-focus": "true" })}
+          ref={cardRef}
+          /* 자리를 재기 전 한 프레임은 숨는다 — 위 레이아웃 effect가 그리기 전에 값을 넣고 드러낸다. */
+          style={{ visibility: "hidden" }}
+          role="menu"
+          aria-label={t("terminal.link.cardAria")}
+          onKeyDown={onMenuKeyDown}
+        >
+          <p className="link-open-url" title={url}><LinkParts url={url} /></p>
+          {companion ? (
+            <button type="button" role="menuitem" className="link-open-choice" ref={companionRef} disabled={engineMissing} onClick={openInCompanionBrowser}>
+              <GlobeGlyph />
+              <span className="link-open-choice-text">
+                <strong>{t("terminal.link.objectiveRecordBrowser")}</strong>
+                <span>{unavailableHelp ?? t("terminal.link.objectiveRecordBrowserHelp")}</span>
+              </span>
+            </button>
+          ) : null}
+          <button type="button" role="menuitem" className="link-open-choice" ref={webRef} onClick={openInWebBrowser}>
+            <ExternalGlyph />
             <span className="link-open-choice-text">
-              <strong>{t("terminal.link.objectiveRecordBrowser")}</strong>
-              <span>{unavailableHelp ?? t("terminal.link.objectiveRecordBrowserHelp")}</span>
+              <strong>{t("terminal.link.webBrowser")}</strong>
+              <span>{t("terminal.link.webBrowserHelp")}</span>
             </span>
           </button>
-        ) : null}
-        <button type="button" role="menuitem" className="link-open-choice" ref={webRef} onClick={openInWebBrowser}>
-          <ExternalGlyph />
-          <span className="link-open-choice-text">
-            <strong>{t("terminal.link.webBrowser")}</strong>
-            <span>{t("terminal.link.webBrowserHelp")}</span>
-          </span>
-        </button>
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

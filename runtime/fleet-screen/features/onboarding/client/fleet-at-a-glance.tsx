@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 // 태스크포스 소개 카드·사령관 지도가 같은 무대 문법을 쓴다 — 키트·팔레트는 foundation이 소유한다.
@@ -33,15 +33,6 @@ const GLANCE_HEIGHT = 300;
 const GLANCE_TAU = Math.PI * 2;
 const GLANCE_AUTO_ADVANCE_MS = 9_000;
 const GLANCE_MODAL_ATTRIBUTE = "data-fleet-glance-open";
-
-const GLANCE_FOCUSABLE_SELECTOR = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  "[tabindex]:not([tabindex='-1'])",
-].join(",");
 
 type GlanceLabels = Readonly<Record<string, string>>;
 
@@ -851,8 +842,9 @@ function GlanceSummaryTiles({ locale }: { readonly locale: ConsoleLocale }): Rea
   );
 }
 
-function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void }): React.JSX.Element {
+export function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void }): React.JSX.Element {
   const locale: ConsoleLocale = useConsoleLocale();
+  const layerId = usePopupLayerId();
   const scenes = fleetGlanceScenes(locale);
   const chrome = fleetGlanceChrome(locale);
   const [index, setIndex] = useState(0);
@@ -860,7 +852,6 @@ function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void }): Re
   const dialogRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
   const osReduced = useOsReducedMotion();
   // Console 설정의 모션 감소 — OS 감속 모션과는 별개라 둘을 따로 잰다.
   const globalSettings = useGlobalSettingsStore();
@@ -877,62 +868,33 @@ function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void }): Re
     onClose();
   };
 
-  // 모달 규율 — 단축키 대화상자와 같은 길이다: 셸을 inert로 잠그고, 열리는 순간의
-  // 포커스를 돌려놓고, Esc·←→·Tab을 창 안에서 끝낸다.
+  // 외부 쿼리용 열림 표식 — 셸 inert·Esc·Tab 가둠·포커스 복원은 popup-layer가 맡는다.
   useEffect(() => {
-    const shell = document.querySelector<HTMLElement>(".console-shell");
     const previous = document.body.getAttribute(GLANCE_MODAL_ATTRIBUTE);
     document.body.setAttribute(GLANCE_MODAL_ATTRIBUTE, "true");
-    if (shell) shell.inert = true;
-    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus();
     return () => {
       if (previous === null) document.body.removeAttribute(GLANCE_MODAL_ATTRIBUTE);
       else document.body.setAttribute(GLANCE_MODAL_ATTRIBUTE, previous);
-      if (shell) shell.inert = false;
-      returnFocusRef.current?.focus?.();
-      returnFocusRef.current = null;
     };
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close();
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        if (index === scenes.length - 1) close();
-        else go(index + 1);
-      } else if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        go(index - 1);
-      } else if (event.key === "Tab") {
-        const container = dialogRef.current;
-        if (!container) return;
-        const focusable = [...container.querySelectorAll<HTMLElement>(GLANCE_FOCUSABLE_SELECTOR)];
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (!first || !last) {
-          event.preventDefault();
-          return;
-        }
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      } else {
-        return;
-      }
-      event.stopImmediatePropagation();
-    };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, scenes.length]);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: dialogRef,
+    dismissOnOutsidePointer: false,
+    outsidePolicy: "topmost",
+    onDismiss: close,
+  });
+
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: dialogRef,
+    initialFocusRef: dialogRef,
+    trapTab: true,
+    restoreFocus: true,
+  });
 
   // 자동 넘기기 — 마지막 장에 닿으면 멈춘다.
   useEffect(() => {
@@ -996,17 +958,30 @@ function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void }): Re
   const segLabel = (n: number): string =>
     locale === "ko" ? `${n + 1}장: ${scenes[n]?.title ?? ""}` : `Scene ${n + 1}: ${scenes[n]?.title ?? ""}`;
 
-  return createPortal(
-    <div className="glance-scrim">
-      <div
-        ref={dialogRef}
-        className="glance-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={chrome.title}
-        tabIndex={-1}
-        data-fleet-glance=""
-      >
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="glance-scrim">
+        <div
+          ref={dialogRef}
+          className="glance-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label={chrome.title}
+          tabIndex={-1}
+          data-fleet-glance=""
+          onKeyDown={(event) => {
+            if (event.key === "ArrowRight") {
+              event.preventDefault();
+              event.stopPropagation();
+              if (index === scenes.length - 1) close();
+              else go(index + 1);
+            } else if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              event.stopPropagation();
+              go(index - 1);
+            }
+          }}
+        >
         <div className="glance-head">
           <h2>{chrome.title}</h2>
           <span className="glance-count">{chrome.count.replace("{current}", String(index + 1)).replace("{total}", String(scenes.length))}</span>
@@ -1121,9 +1096,9 @@ function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void }): Re
             </button>
           </div>
         </div>
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 
