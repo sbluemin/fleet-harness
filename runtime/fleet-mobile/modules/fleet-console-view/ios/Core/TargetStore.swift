@@ -66,6 +66,7 @@ public struct ConsoleRecord: Equatable, Sendable {
 
 public final class TargetStore {
   public static let v4Key = "targets-v4"
+  public static let unreadableV4Key = "targets-v4.unreadable"
   public static let legacyV3Key = "targets-v3"
   public static let appHost = "127.0.0.1"
 
@@ -288,9 +289,11 @@ public final class TargetStore {
         if materialized.changed {
           _ = writeLocked(result)
         }
-        // 이전 실행이 v4 저장 직후 v3 삭제 전에 죽었다면, 읽을 수 있었던 v3 키만 정리한다.
-        // 통째로 읽지 못해 남겨 둔 옛 키는 건드리지 않는다(규격 6절).
-        if let rawV3 = store.string(forKey: Self.legacyV3Key), Self.readV3State(rawV3) != nil {
+        // 이전 실행이 v4 저장 직후 v3 삭제 전에 죽었다면, 모든 항목이 읽히는 v3 키만 정리한다.
+        // 통째로 읽히지 않거나 일부만 읽힌 옛 키는 그대로 남긴다(규격 6절).
+        if let rawV3 = store.string(forKey: Self.legacyV3Key),
+           let parsedV3 = Self.readV3State(rawV3),
+           parsedV3.entries.count == parsedV3.totalCount {
           store.set(nil, forKey: Self.legacyV3Key)
         }
         return result
@@ -314,8 +317,12 @@ public final class TargetStore {
           preferred: materialized.preferred,
           records: materialized.records
         )
-        // 규격 6절 규칙 3: targets-v4 쓰기가 성공한 뒤에만 targets-v3 키를 지운다.
-        if writeLocked(migrated) {
+        let migratedAll = parsed.entries.count == parsed.totalCount
+        if !migratedAll {
+          FleetLog.gwStore("legacy_partial \(parsed.entries.count)/\(parsed.totalCount)")
+        }
+        // 규격 6절: targets-v4 쓰기가 성공하고 옛 키의 모든 항목을 옮겼을 때만 targets-v3 키를 지운다.
+        if writeLocked(migrated) && migratedAll {
           store.set(nil, forKey: Self.legacyV3Key)
         }
         return migrated
@@ -351,6 +358,7 @@ public final class TargetStore {
   private struct ParsedV3 {
     let activeOrigin: String?
     let entries: [ParsedEntry]
+    let totalCount: Int
   }
 
   private func materializeIds(
@@ -422,9 +430,8 @@ public final class TargetStore {
 
     // v3의 대상별 localHost/localPort는 버린다(규격 6절).
     let entries = parseTargetArray(array, appHost: Self.appHost, appPort: 0, readClosed: false)
-    if !array.isEmpty && entries.isEmpty { return nil }
     let activeOrigin = object["active"] as? String
-    return ParsedV3(activeOrigin: activeOrigin, entries: entries)
+    return ParsedV3(activeOrigin: activeOrigin, entries: entries, totalCount: array.count)
   }
 
   /// 깨진 대상 항목 하나는 건너뛰고 나머지 유효한 대상을 모두 살린다(규격 6절 규칙 3).
@@ -488,6 +495,13 @@ public final class TargetStore {
       let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
       let json = String(data: data, encoding: .utf8)
     else { return false }
+    // 규격 6절: 읽히지 않는 targets-v4를 처음 덮어쓰기 전에 옆 키 targets-v4.unreadable로 한 번 옮겨 둔다.
+    // 옆 키에 이미 값이 있으면 덮어쓰지 않는다.
+    if let existingV4 = store.string(forKey: Self.v4Key), Self.readV4State(existingV4) == nil {
+      if store.string(forKey: Self.unreadableV4Key) == nil {
+        store.set(existingV4, forKey: Self.unreadableV4Key)
+      }
+    }
     store.set(json, forKey: Self.v4Key)
     // 쓰기가 실제로 저장소에 반영되었는지 확인한다(v3 삭제 전 보장).
     let ok = store.string(forKey: Self.v4Key) == json

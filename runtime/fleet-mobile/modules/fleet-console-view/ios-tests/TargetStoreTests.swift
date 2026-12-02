@@ -134,26 +134,43 @@ final class TargetStoreTests: XCTestCase {
     XCTAssertEqual(reopened.preferredId(), records[1].id)
   }
 
-  func testMigrationSkipsSingleCorruptedTargetAndPreservesValidSiblings() throws {
+  func testMigrationSkipsSingleCorruptedTargetAndPreservesValidSiblingsAndLegacyKey() throws {
+    var logs: [String] = []
+    let logLock = NSLock()
+    FleetLog.setGatewaySink { line in
+      logLock.lock(); logs.append(line); logLock.unlock()
+    }
+    defer { FleetLog.setGatewaySink(nil) }
+
+    // 항목 셋 중 하나가 깨진 targets-v3 -> 유효한 둘만 옮겨지고 옛 키는 남으며, 재시작 뒤에도 남아 있다(규격 6절).
     let kv = InMemoryKeyValueStore()
     let v3: [String: Any] = [
       "active": "https://three.example:1003",
       "targets": [
         ["id": "ok-1", "origin": "https://one.example:1001", "hostname": "one.example", "port": 1001, "label": "One",
          "fingerprint": String(repeating: "A", count: 64)],
-        "not-an-object",
         ["id": "bad-fp", "origin": "https://two.example:1002", "hostname": "two.example", "port": 1002, "label": "Broken",
          "fingerprint": "not-hex"],
         ["id": "ok-3", "origin": "https://three.example:1003", "hostname": "three.example", "port": 1003, "label": "Three",
          "fingerprint": String(repeating: "C", count: 64)],
       ],
     ]
-    kv.set(String(decoding: try JSONSerialization.data(withJSONObject: v3), as: UTF8.self), forKey: TargetStore.legacyV3Key)
+    let v3Raw = String(decoding: try JSONSerialization.data(withJSONObject: v3), as: UTF8.self)
+    kv.set(v3Raw, forKey: TargetStore.legacyV3Key)
 
     let store = TargetStore(store: kv)
     XCTAssertEqual(store.records().map(\.id), ["ok-1", "ok-3"])
     XCTAssertEqual(store.preferredId(), "ok-3")
-    XCTAssertNil(kv.string(forKey: TargetStore.legacyV3Key))
+    XCTAssertEqual(kv.string(forKey: TargetStore.legacyV3Key), v3Raw, "일부만 옮긴 옛 키는 지우지 않고 남겨야 한다")
+    logLock.lock()
+    let partialLogs = logs
+    logLock.unlock()
+    XCTAssertEqual(partialLogs, ["gw store legacy_partial 2/3"])
+
+    // 재시작 뒤 v4를 읽더라도 일부만 옮겨졌던 옛 키는 정리하지 않고 보존한다.
+    let reopened = TargetStore(store: kv)
+    XCTAssertEqual(reopened.records().map(\.id), ["ok-1", "ok-3"])
+    XCTAssertEqual(kv.string(forKey: TargetStore.legacyV3Key), v3Raw)
   }
 
   func testMigrationDoesNotDeleteV3IfV4WriteFailsAndIsIdempotentAfterCrash() throws {
@@ -318,9 +335,15 @@ final class TargetStoreTests: XCTestCase {
     XCTAssertEqual(v4Logs, ["gw store v4_unreadable"])
     XCTAssertFalse(v4Logs.joined().contains("not-valid-v4-json"))
 
-    // 다음 쓰기에서 정상 v4 JSON으로 덮어쓴다.
+    // 다음 쓰기에서 정상 v4 JSON으로 덮어쓰기 전에 옆 키 targets-v4.unreadable로 한 번 옮겨 둔다.
     let added = try XCTUnwrap(v4Store.upsertRecord(target("https://one.example:1001", "one.example", 1001, label: "One")))
     XCTAssertEqual(TargetStore(store: kvV4).records().map(\.id), [added.id])
+    XCTAssertEqual(kvV4.string(forKey: TargetStore.unreadableV4Key), corruptV4, "처음 덮어쓰기 전에 옆 키로 백업해야 한다")
+
+    // 옆 키에 이미 값이 있으면 이후 다시 깨진 v4를 덮어써도 옆 키를 덮어쓰지 않는다.
+    kvV4.set("{second-corrupt-v4", forKey: TargetStore.v4Key)
+    _ = v4Store.upsertRecord(target("https://two.example:1002", "two.example", 1002, label: "Two"))
+    XCTAssertEqual(kvV4.string(forKey: TargetStore.unreadableV4Key), corruptV4)
   }
 
   func testResumeIdentityReusesSavedIdentityUnlessTheLiveGatewayHoldsIt() {
