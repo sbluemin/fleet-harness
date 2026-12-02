@@ -7,7 +7,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LoginStart, LoginStatus, QuotaSummaryDto } from "@fleet-console/ai-gateway";
+import type { LoginStart, LoginStatus } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";

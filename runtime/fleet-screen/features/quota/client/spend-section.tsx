@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 
-import type { ProviderBlock, ProviderSpend } from "@fleet-console/ai-gateway";
+import type { ProviderBlock, ProviderSpend } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaMessageKey } from "./i18n/index.js";
 import { clampPercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
 
