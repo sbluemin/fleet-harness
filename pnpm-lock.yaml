@@ -315,6 +315,9 @@ importers:
       '@fleet-console/protocol':
         specifier: workspace:*
         version: link:../fleet-protocol
+      '@fleet-console/screen':
+        specifier: workspace:*
+        version: link:../fleet-screen
       '@fleet-console/ui':
         specifier: workspace:*
         version: link:../fleet-screen/foundation/ui
