@@ -12,10 +12,6 @@ export default defineConfig({
   },
   resolve: {
     dedupe: ["react", "react-dom"],
-    alias: {
-      "@fleet-console/ai-gateway": path.join(workspaceRoot, "runtime/fleet-core/features/ai-gateway/runtime/src"),
-      "@fleet-console/infra": path.join(workspaceRoot, "runtime/fleet-core/foundation/infra/src"),
-    },
   },
   test: {
     // 외부화한 패키지는 Node가 자체 React를 읽는다. 렌더러도 Vite로 처리해 위 dedupe를 적용한다.

@@ -1,4 +1,5 @@
-import type { LoginStart, LoginStatus, QuotaSummaryDto } from "@fleet-console/ai-gateway";
+import type { LoginStart, LoginStatus } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
