@@ -11,6 +11,7 @@ import type {
   SocketOpenError,
 } from "../../../../slots/index.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY, type KeyValueStore, type ScreenStorage } from "./screen-storage.js";
+import { createRequestGate, type RequestGate } from "./request-gate.js";
 
 /** 이 화면이 요구하는 최소 API minor 버전 (단일 출처: `@fleet-console/screen/connection`). */
 export { REQUIRED_API_MINOR };
@@ -289,11 +290,12 @@ export interface ServerStore {
 export interface CreateServerStoreOptions {
   readonly connection: ServerConnection;
   readonly screenStorage: ScreenStorage;
+  readonly requestGate?: RequestGate;
   readonly onMonitoringReadOnly?: (info: { readonly connectionId: string; readonly path: string }) => void;
 }
 
 export function createServerStore(options: CreateServerStoreOptions): ServerStore {
-  const { connection, screenStorage, onMonitoringReadOnly } = options;
+  const { connection, screenStorage, requestGate, onMonitoringReadOnly } = options;
   const storage = screenStorage.forServer(connection.id, connection.kind === "home");
   const sessionStorage = screenStorage.forServerSession(connection.id);
 
@@ -305,7 +307,9 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
   const statusListeners = new Set<(status: ConnectionStatus, previous: ConnectionStatus) => void>();
   const retained = new Map<string, { readonly value: unknown; readonly dispose?: ((value: unknown) => void) | undefined }>();
 
-  const haltTransports = (reason: unknown): void => {
+  const haltTransports = (reason: unknown, closeDeferredEvents = false): void => {
+    const queueError = reason instanceof Error ? reason : new ConnectionClosedError(connection.id);
+    requestGate?.dropServerQueue(connection.id, queueError, { closeDeferredEvents });
     if (!epochAbort.signal.aborted) epochAbort.abort(reason);
     epochAbort = new AbortController();
     // 이벤트 스트림은 멈춤 상태를 넘어 살아남는다(connection-lifetime.md). 소켓과 진행 중 요청만 정리한다.
@@ -329,7 +333,11 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     const prev = lastStatus;
     lastStatus = next;
     if (isStoppedStatus(next)) {
-      haltTransports(next === "closed" ? new ConnectionClosedError(connection.id) : new Error(`Connection ${next}`));
+      haltTransports(
+        next === "closed"
+          ? new ConnectionClosedError(connection.id)
+          : new ConnectionUnavailableError(connection.id, next as Exclude<ConnectionStatus, "open" | "closed">),
+      );
     }
     for (const listener of statusListeners) listener(next, prev);
   });
@@ -351,7 +359,10 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       }
       const { signal, cleanup } = combineSignals(epochAbort.signal, init?.signal);
       try {
-        const response = await connection.request(path, init ? { ...init, signal } : { signal });
+        const execute = (): Promise<Response> => connection.request(path, init ? { ...init, signal } : { signal });
+        const response = await (requestGate
+          ? requestGate.scheduleRequest(connection.id, init?.method, signal, execute)
+          : execute());
         if (response.status === 401) {
           const afterStatus = disposed ? "closed" : connection.status.get();
           if (afterStatus === "closed") throw new ConnectionClosedError(connection.id);
@@ -383,7 +394,9 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       if (activeStreams.size >= MAX_EVENT_STREAMS_PER_CONNECTION) {
         throw new EventStreamLimitError(connection.id, path, MAX_EVENT_STREAMS_PER_CONNECTION);
       }
-      const raw = connection.events(path);
+      const raw = requestGate
+        ? requestGate.scheduleEventOpen(connection.id, () => connection.events(path))
+        : connection.events(path);
       let unsubscribeState: (() => void) | null = null;
       const release = (): void => {
         activeStreams.delete(tracked);
@@ -474,7 +487,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       if (disposed) return;
       disposed = true;
       unsubscribeConnectionStatus();
-      haltTransports(new ConnectionClosedError(connection.id));
+      haltTransports(new ConnectionClosedError(connection.id), true);
       closeAllStreams();
       for (const entry of retained.values()) {
         try { entry.dispose?.(entry.value); } catch { /* ignore */ }
@@ -490,6 +503,8 @@ export interface ServerStoreRegistry {
   readonly all: SlotValue<readonly ServerStore[]>;
   /** 현재 화면이 보이고 있는 서버의 연결 id. 연결이 0개면 null. */
   readonly activeId: SlotValue<string | null>;
+  /** 모든 서버 요청·스트림의 우선순위를 조율하는 요청 문(`request-order.md`). */
+  readonly requestGate: RequestGate;
   get(connectionId: string): ServerStore | null;
   getActive(): ServerStore | null;
   select(connectionId: string): void;
@@ -499,11 +514,13 @@ export interface ServerStoreRegistry {
 export interface CreateServerStoreRegistryOptions {
   readonly connections: ConnectionSlot;
   readonly screenStorage: ScreenStorage;
+  readonly requestGate?: RequestGate;
   readonly onMonitoringReadOnly?: (info: { readonly connectionId: string; readonly path: string }) => void;
 }
 
 export function createServerStoreRegistry(options: CreateServerStoreRegistryOptions): ServerStoreRegistry {
   const { connections, screenStorage, onMonitoringReadOnly } = options;
+  const requestGate = options.requestGate ?? createRequestGate();
   const storesById = new Map<string, ServerStore>();
   const allListeners = new Set<() => void>();
   const activeListeners = new Set<() => void>();
@@ -551,7 +568,12 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
       const conn = list[i]!;
       let store = storesById.get(conn.id);
       if (!store) {
-        store = createServerStore({ connection: conn, screenStorage, ...(onMonitoringReadOnly ? { onMonitoringReadOnly } : {}) });
+        store = createServerStore({
+          connection: conn,
+          screenStorage,
+          requestGate,
+          ...(onMonitoringReadOnly ? { onMonitoringReadOnly } : {}),
+        });
         storesById.set(conn.id, store);
         listChanged = true;
       }
@@ -570,6 +592,7 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
 
     if (nextActive !== currentActiveId) {
       currentActiveId = nextActive;
+      requestGate.setActiveServer(nextActive);
       emitActive();
     }
   };
@@ -594,6 +617,7 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
         return () => { activeListeners.delete(listener); };
       },
     },
+    requestGate,
     get(connectionId: string): ServerStore | null {
       return storesById.get(connectionId) ?? null;
     },
@@ -603,6 +627,7 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
     select(connectionId: string): void {
       if (disposed || !storesById.has(connectionId) || currentActiveId === connectionId) return;
       currentActiveId = connectionId;
+      requestGate.setActiveServer(connectionId);
       screenStorage.device.set(ACTIVE_CONNECTION_STORAGE_KEY, connectionId);
       emitActive();
     },
@@ -614,6 +639,7 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
       storesById.clear();
       orderedStores = [];
       currentActiveId = null;
+      requestGate.dispose();
       allListeners.clear();
       activeListeners.clear();
     },
