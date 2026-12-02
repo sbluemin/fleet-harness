@@ -30,6 +30,8 @@ export const DESKTOP_SCREEN_PARTITION = "persist:fleet-desktop-screen";
 
 /**
  * 특권 스킴 설정의 단일 정의.
+ * - Electron 43.1.0 macOS 실측 결과 `corsEnabled` 없이도 중첩 ES 모듈(`<script type="module">`)과
+ *   공개 읽기 주소 `fetch`가 정상 동작하므로 `corsEnabled`는 넣지 않는다.
  * - `codeCache`는 지금 켜지 않는다. 실제 화면 번들이 실린 뒤 두 번째 기동 적재 시간을
  *   `codeCache: true`와 비교 실측할 때 이 한 곳만 바꿔 잰다.
  */
@@ -39,7 +41,6 @@ export const DESKTOP_APP_PRIVILEGED_SCHEME = {
     standard: true,
     secure: true,
     supportFetchAPI: true,
-    corsEnabled: true,
     stream: true,
   },
 } as const;
@@ -143,11 +144,22 @@ export function isAllowedPublicReadRequest(url: string, method: string): boolean
 }
 
 /**
+ * Chromium 내장 개발자 도구 로컬 자산(`devtools://devtools/bundled/…`, `devtools://theme/…`).
+ * Electron 43.1.0 실측에서 `<all_urls>` 관문이 이 스킴을 막으면 개발자 도구가 `ERR_BLOCKED_BY_CLIENT`로
+ * 열리지 않는다. 세션 밖 네트워크로 나가지 않는 내장 경로만 통과시킨다.
+ */
+function isBuiltinDevToolsUrl(url: string): boolean {
+  return url.startsWith("devtools://devtools/bundled/") || url.startsWith("devtools://theme/");
+}
+
+/**
  * 화면 세션 `onBeforeRequest` 관문 판정:
- * `fleet-desktop://app`과 `PUBLIC_READ_ADDRESSES`(정확 일치 GET)만 통과시키고 나머지는 차단한다.
+ * `fleet-desktop://app`, 세션 밖으로 나가지 않는 내장 개발자 도구 자산, 그리고 계약 7절
+ * `PUBLIC_READ_ADDRESSES`(정확 일치 GET)만 통과시키고 나머지는 차단한다.
  */
 export function isAllowedScreenRequestUrl(url: string, method = "GET"): boolean {
   if (isDesktopAppOrigin(url)) return true;
+  if (isBuiltinDevToolsUrl(url)) return true;
   return isAllowedPublicReadRequest(url, method);
 }
 

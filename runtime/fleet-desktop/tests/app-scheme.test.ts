@@ -54,6 +54,7 @@ describe("fleet-desktop://app scheme & static handler", () => {
     expect(registered.privileges.secure).toBe(true);
     expect(registered.privileges.supportFetchAPI).toBe(true);
     expect(registered.privileges.stream).toBe(true);
+    expect("corsEnabled" in registered.privileges).toBe(false);
 
     expect(isDesktopAppOrigin("fleet-desktop://app")).toBe(true);
     expect(isDesktopAppOrigin("fleet-desktop://app/index.html")).toBe(true);
@@ -276,9 +277,12 @@ describe("screen session request gate and public-read allowlist", () => {
     const publicUrl = PUBLIC_READ_ADDRESSES[0];
     const gate = createFakeGateSession();
 
-    // App origin passes
+    // App origin and Chromium built-in local DevTools assets pass; arbitrary devtools:// is blocked
     expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/index.html`, "GET")).toBe(true);
     expect(gate.beforeRequest(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/contract`, "POST")).toBe(true);
+    expect(gate.beforeRequest("devtools://devtools/bundled/devtools_app.html", "GET")).toBe(true);
+    expect(gate.beforeRequest("devtools://theme/colors.css", "GET")).toBe(true);
+    expect(gate.beforeRequest("devtools://evil/leak", "GET")).toBe(false);
 
     // Exact public-read address passes for GET and CORS preflight OPTIONS only
     expect(isAllowedPublicReadRequest(publicUrl, "GET")).toBe(true);
