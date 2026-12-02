@@ -1544,17 +1544,55 @@ function ensureDocumentObservers(): void {
   if (typeof IntersectionObserver !== "undefined") {
     intersectionObserver = new IntersectionObserver(
       (entries) => {
-        let becameVisible = false;
+        const newlyVisible: MountedAvatar[] = [];
         for (const item of entries) {
           const target = mounted.get(item.target as HTMLCanvasElement);
           if (!target) continue;
           const next = item.isIntersecting;
-          if (next && !target.visible) becameVisible = true;
+          if (next === target.visible) continue;
           target.visible = next;
+          if (next) {
+            newlyVisible.push(target);
+          } else {
+            releaseCanvasBacking(target);
+          }
         }
-        if (becameVisible) scheduleLoop();
+        if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
       },
-      { rootMargin: "64px" },
+      { rootMargin: "480px 0px" },
+    );
+
+    // 급격한 스크롤 점프(스크롤바 드래그·Home/End 등 rootMargin 초과 이동)에서는 IntersectionObserver 콜백이
+    // 첫 페인트 뒤에 닿을 수 있다. 200px 이상 점프 시에만 첫 페인트 직전 scroll 이벤트에서 뷰포트 캔버스를 즉시 채운다.
+    const lastScrollTop = new WeakMap<Element, number>();
+    document.addEventListener(
+      "scroll",
+      (event) => {
+        if (mounted.size === 0 || document.hidden) return;
+        const scroller = event.target instanceof Element ? event.target : document.scrollingElement;
+        if (!scroller) return;
+        const top = scroller.scrollTop;
+        const prev = lastScrollTop.get(scroller);
+        lastScrollTop.set(scroller, top);
+        if (prev !== undefined && Math.abs(top - prev) < 200) return;
+        const vh = window.innerHeight || 900;
+        const newlyVisible: MountedAvatar[] = [];
+        for (const entry of mounted.values()) {
+          const rect = entry.canvas.getBoundingClientRect();
+          const inJumpZone = rect.width > 0 && rect.height > 0 && rect.bottom > -240 && rect.top < vh + 240;
+          if (inJumpZone) {
+            if (!entry.visible) {
+              entry.visible = true;
+              newlyVisible.push(entry);
+            }
+          } else if (entry.visible && (rect.bottom < -480 || rect.top > vh + 480)) {
+            entry.visible = false;
+            releaseCanvasBacking(entry);
+          }
+        }
+        if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
+      },
+      { capture: true, passive: true },
     );
   }
 }
@@ -2157,13 +2195,81 @@ function scheduleLoop(): void {
   requestFrame();
 }
 
+function releaseCanvasBacking(entry: MountedAvatar): void {
+  entry.ctx = undefined;
+  entry.staticKey = null;
+  if (entry.canvas.width !== 0) entry.canvas.width = 0;
+  if (entry.canvas.height !== 0) entry.canvas.height = 0;
+}
+
+/**
+ * 뷰포트 여유 반경(rootMargin) 안에 새로 들어온 캔버스를 IntersectionObserver 콜백 안에서 즉시 그린다.
+ * Chromium 렌더 단계(IO → Paint) 안에서 백킹을 채우므로 빠른 점프 스크롤에서도 빈 프레임이 생기지 않는다.
+ */
+function renderEntriesNow(targets: readonly MountedAvatar[]): void {
+  if (typeof document !== "undefined" && document.hidden) return;
+  const activeEngine = initEngine();
+  if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
+
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const elapsedSec = (now - startTime) * 0.001;
+  const lightBg = isLightTheme();
+  const fuzz = currentAvatarFuzz();
+  const stepped = isSteppedMotion();
+
+  const jobs = new Map<string, DrawJob>();
+  let needsLoop = false;
+
+  for (const entry of targets) {
+    if (!entry.visible) continue;
+    const variant: ShaderVariant = entry.spec.quaker ? "quaker" : "mongle";
+    const programSlot = ensureProgram(activeEngine, variant);
+    if (!programSlot || programSlot.status === "failed") continue;
+    if (programSlot.status === "linking") {
+      needsLoop = true;
+      continue;
+    }
+
+    const frozen = isMotionFrozenFor(entry.spec, stepped);
+    const res = resolveCanvasResolution(entry.spec.size);
+    const time = frozen ? 0 : elapsedSec;
+    if (frozen) {
+      entry.prevState = entry.spec.state;
+      entry.prevActivity = entry.spec.activity;
+      entry.transProgress = 1;
+      const key = staticSignature(entry.spec, lightBg, fuzz);
+      if (entry.staticKey === key && entry.canvas.width === res && entry.canvas.height === res) continue;
+      entry.staticKey = key;
+    } else {
+      entry.staticKey = null;
+      needsLoop = true;
+    }
+
+    entry.tier = frozen ? "frozen" : isActiveSpec(entry.spec) ? "active" : "idle";
+    const params = resolveDrawParams(entry, frozen, time, lightBg, fuzz);
+    const key = drawKey(res, params);
+    const job = jobs.get(key);
+    if (job) job.targets.push(entry);
+    else jobs.set(key, { key, variant, res, params, targets: [entry] });
+    entry.lastRenderedAt = now;
+  }
+
+  if (jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
+  if (needsLoop) scheduleLoop();
+}
+
 /** 캔버스를 공용 3D 플러시 렌더러에 등록하거나 사양을 갱신한다. */
 export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpec): () => void {
   ensureDocumentObservers();
+  const hasObserver = intersectionObserver !== null;
+  if (hasObserver) {
+    if (canvas.width !== 0) canvas.width = 0;
+    if (canvas.height !== 0) canvas.height = 0;
+  }
   const entry: MountedAvatar = {
     canvas,
     spec,
-    visible: true,
+    visible: !hasObserver,
     lastRenderedAt: 0,
     staticKey: null,
     ctx: undefined,
@@ -2175,10 +2281,11 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
   };
   mounted.set(canvas, entry);
   intersectionObserver?.observe(canvas);
-  scheduleLoop();
+  if (!hasObserver) scheduleLoop();
   return () => {
     intersectionObserver?.unobserve(canvas);
     mounted.delete(canvas);
+    releaseCanvasBacking(entry);
     if (mounted.size === 0) stopLoop();
   };
 }
@@ -2201,5 +2308,5 @@ export function updateMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSp
   }
   entry.spec = spec;
   entry.staticKey = null;
-  scheduleLoop();
+  if (entry.visible) scheduleLoop();
 }
