@@ -344,15 +344,15 @@ export function mountDetachedBrowserWindow(
   };
 
   const scheduleBoundsFrame = (): void => {
-    if (unmounted || !currentPageArea || pendingRafId !== null) return;
+    if (unmounted || !currentPageArea || doc.hidden || pendingRafId !== null) return;
     let inRafCall = true;
     let ranSync = false;
     const id = raf(() => {
       ranSync = true;
       pendingRafId = null;
-      if (unmounted || !currentPageArea) return;
+      if (unmounted || !currentPageArea || doc.hidden) return;
       emitBoundsIfChanged(currentPageArea);
-      if (inRafCall || unmounted || !currentPageArea) return;
+      if (inRafCall || unmounted || !currentPageArea || doc.hidden) return;
       scheduleBoundsFrame();
     });
     inRafCall = false;
@@ -360,6 +360,19 @@ export function mountDetachedBrowserWindow(
       pendingRafId = id;
     }
   };
+
+  const onVisibilityChange = (): void => {
+    if (unmounted) return;
+    if (doc.hidden) {
+      stopBoundsLoop();
+      return;
+    }
+    if (currentPageArea) {
+      emitBoundsIfChanged(currentPageArea);
+      scheduleBoundsFrame();
+    }
+  };
+  doc.addEventListener("visibilitychange", onVisibilityChange);
 
   const resizeObserver = typeof ResizeObserver !== "undefined"
     ? new ResizeObserver(() => {
@@ -406,6 +419,7 @@ export function mountDetachedBrowserWindow(
       currentPageArea = null;
       stopBoundsLoop();
       resizeObserver?.disconnect();
+      doc.removeEventListener("visibilitychange", onVisibilityChange);
       win?.removeEventListener("resize", onWindowResize);
       unsubSnapshot();
       unsubTheme();
