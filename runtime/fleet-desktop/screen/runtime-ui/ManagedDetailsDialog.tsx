@@ -80,6 +80,7 @@ export interface ManagedDetailsDialogProps {
   readonly bridge: DesktopBridgeClient;
   readonly target: string;
   readonly locale: RuntimeUiLocale;
+  readonly placement?: "inline" | "popup-layer";
   readonly onClose: () => void;
 }
 
@@ -95,6 +96,7 @@ export function ManagedDetailsDialog({
   bridge,
   target,
   locale,
+  placement = "popup-layer",
   onClose,
 }: ManagedDetailsDialogProps) {
   const titleId = useId();
@@ -261,7 +263,7 @@ export function ManagedDetailsDialog({
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="rtui-scrim" role="presentation" data-testid="rtui-managed-details-scrim">
+      <div className="rtui-scrim" role="presentation" data-testid="rtui-managed-details-scrim" data-placement={placement}>
         <div
           ref={cardRef}
           className="rtui-dialog"

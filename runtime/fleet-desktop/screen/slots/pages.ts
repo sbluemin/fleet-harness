@@ -13,6 +13,7 @@ import {
   type DesktopBridgeClient,
 } from "../bridge-client.js";
 import type { PageSlot, PageSurface, PopupLayerSlot, SlotValue } from "./contract.js";
+import type { ChromePopupPool } from "./popups.js";
 import { createSlotValue, type MutableSlotValue } from "./slot-value.js";
 
 export type MountBrowserChromeFn = (host: HTMLElement, deps: MountBrowserChromeDeps) => BrowserChromeHandle;
@@ -20,6 +21,8 @@ export type MountBrowserChromeFn = (host: HTMLElement, deps: MountBrowserChromeD
 export interface PageSlotOptions {
   /** Shared popup layer slot, handed to the chrome as it is. */
   readonly popups?: PopupLayerSlot | null;
+  /** Optional 4-slot `view-pool` Chrome popup pool (pane-bounded `primary` + `guard`/`toast`/`rail`). */
+  readonly chromePool?: ChromePopupPool | null;
   /** Override `mountBrowserChrome` (defaults to `screen/chrome/index.ts`'s React chrome). */
   readonly mountBrowserChrome?: MountBrowserChromeFn;
   /** Optional remote frame source factory per surface (for remote view-only / control modes). */
@@ -292,6 +295,7 @@ export function createPageSlot(
         subscribe: (listener) => snapshotSlot.subscribe(listener),
         actions: chromeActions,
         popups: popupHost,
+        chromePool: options.chromePool ?? null,
         onPageAreaElement,
         remoteFrames: options.getRemoteFrames?.(surface) ?? null,
       });

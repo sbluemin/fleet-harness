@@ -21,6 +21,7 @@ const EXISTING_KEYS: Partial<Record<BridgeWslInspection["existing"], RuntimeUiMe
 export interface AddManagedDialogProps {
   readonly bridge: DesktopBridgeClient;
   readonly locale: RuntimeUiLocale;
+  readonly placement?: "inline" | "popup-layer";
   readonly onClose: () => void;
   readonly onAdded?: (target: string) => void;
 }
@@ -37,6 +38,7 @@ export interface AddManagedDialogProps {
 export function AddManagedDialog({
   bridge,
   locale,
+  placement = "popup-layer",
   onClose,
   onAdded,
 }: AddManagedDialogProps) {
@@ -154,7 +156,7 @@ export function AddManagedDialog({
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="rtui-scrim" role="presentation" data-testid="rtui-add-managed-scrim">
+      <div className="rtui-scrim" role="presentation" data-testid="rtui-add-managed-scrim" data-placement={placement}>
         <div
           ref={cardRef}
           className="rtui-dialog"

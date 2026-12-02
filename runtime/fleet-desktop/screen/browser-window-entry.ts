@@ -29,8 +29,10 @@ import {
   type BridgePopupHitTestQuery,
   type BridgePopupHitTestResult,
   type BridgePopupRect,
+  type BridgePopupSetSlotsInput,
   type BridgeTitleBarCutouts,
   type BridgeUnsubscribe,
+  type PopupLayerSlotId,
 } from "./bridge-client.js";
 import {
   mountBrowserChrome as defaultMountBrowserChrome,
@@ -83,8 +85,9 @@ export interface DetachedBrowserWindowBootstrapData {
   readonly initialSnapshot?: ChromeSnapshot;
   /** Popup layer configuration for menus/dialogs/toasts/control-guard in this detached window. */
   readonly popupLayer: {
-    readonly mode: "same-document" | "child-window";
+    readonly mode: "same-document" | "view-pool" | "child-window";
     readonly layerUrl?: string;
+    readonly slots?: readonly PopupLayerSlotId[];
     readonly hitTestModes?: readonly BridgePopupHitTestMode[];
   };
 }
@@ -106,6 +109,7 @@ export interface DetachedBrowserWindowBridgeClient {
   };
   readonly popups: {
     setState(input: { readonly holdCount: number; readonly showCount: number }): Promise<{ readonly ok: true }>;
+    setSlots?(input: BridgePopupSetSlotsInput): Promise<{ readonly ok: true }>;
     setInputRegions?(input: { readonly regions: readonly BridgePopupRect[] }): Promise<{ readonly ok: true }>;
     hitTestResult?(input: BridgePopupHitTestResult): Promise<{ readonly ok: true }>;
     setPointerPassThrough?(input: { readonly ignore: boolean }): Promise<{ readonly ok: true }>;
@@ -406,6 +410,7 @@ export function mountDetachedBrowserWindow(
     subscribe: (listener) => snapshotSlot.subscribe(listener),
     actions,
     popups: popupsHandle.slot,
+    chromePool: popupsHandle.chromePool,
     onPageAreaElement,
     remoteFrames: options.remoteFrames ?? null,
   });
@@ -546,6 +551,10 @@ export function createMemoryDetachedBrowserWindowBridge(
     popups: {
       async setState(input) {
         record("popups.setState", input);
+        return { ok: true };
+      },
+      async setSlots(input) {
+        record("popups.setSlots", input);
         return { ok: true };
       },
       async setInputRegions(input) {

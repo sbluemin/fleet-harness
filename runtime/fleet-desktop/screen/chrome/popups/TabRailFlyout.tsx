@@ -6,6 +6,8 @@
  */
 
 import {
+  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,20 +15,28 @@ import {
   type MouseEvent,
   type PointerEvent,
   type ReactElement,
+  type TransitionEvent,
 } from "react";
 
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
+import { POPUP_LAYER_SLOT_DEFAULT_Z } from "../../../bridge/popups.js";
 import { AgentGlyph, GlobeGlyph, PinGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
 import { deriveTabStripModel, type TabRowModel } from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
+import { computeRailFlyoutRect, useChromePopupPool } from "./pool-context.js";
+
+const RAIL_COLLAPSE_FALLBACK_MS = 220;
 
 export interface TabRailFlyoutProps {
   readonly state: ChromeSnapshot;
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
   readonly railRect: ViewportRect | null;
+  /** True while the CSS collapse transition is running before unmounting the `rail` slot view. */
+  readonly closing?: boolean;
+  readonly onCollapseComplete?: () => void;
   readonly onPointerEnter: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onPointerLeave: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onContextMenu: (x: number, y: number) => void;
@@ -52,19 +62,82 @@ export function TabRailFlyout({
   t,
   actions,
   railRect,
+  closing = false,
+  onCollapseComplete,
   onPointerEnter,
   onPointerLeave,
   onContextMenu,
   onClose,
 }: TabRailFlyoutProps): ReactElement | null {
   const flyoutRef = useRef<HTMLDivElement | null>(null);
+  const poolCtx = useChromePopupPool();
+  const pool = poolCtx?.pool ?? null;
+  const hostRect = poolCtx?.hostRect ?? null;
+  const stripRect = poolCtx?.stripRect ?? null;
+  const collapseDoneRef = useRef(false);
   const model = useMemo(() => deriveTabStripModel(state, t), [state, t]);
+  const hidden = model.horizontal || model.pinned;
 
-  if (model.horizontal || model.pinned) return null;
+  // Pre-expand `rail` slot before first paint and keep expanded throughout collapse transition.
+  useLayoutEffect(() => {
+    if (!pool) return;
+    if (hidden) {
+      pool.setSlotRect("rail", null);
+      return;
+    }
+    const nextRect = computeRailFlyoutRect({
+      railRect,
+      hostRect,
+      stripRect,
+    });
+    pool.setSlotRect("rail", nextRect, {
+      zIndex: POPUP_LAYER_SLOT_DEFAULT_Z.rail,
+      inputMode: "passive",
+    });
+  }, [pool, hidden, railRect, hostRect, stripRect]);
+
+  // Park `rail` slot ONLY on unmount (after collapse transition completes).
+  // Depend strictly on the stable `pool` instance so geometry updates never park the slot.
+  useEffect(() => {
+    if (!pool) return;
+    return () => {
+      pool.setSlotRect("rail", null);
+    };
+  }, [pool]);
+
+  // Wait for CSS collapse transition before notifying parent to unmount and shrink the `rail` view.
+  useEffect(() => {
+    if (!closing) {
+      collapseDoneRef.current = false;
+      return;
+    }
+    if (!onCollapseComplete) return;
+    collapseDoneRef.current = false;
+    const win = poolCtx?.hostDocument?.defaultView ?? flyoutRef.current?.ownerDocument.defaultView;
+    const reducedMotion = win?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    const delayMs = reducedMotion ? 0 : RAIL_COLLAPSE_FALLBACK_MS;
+    const timer = setTimeout(() => {
+      if (collapseDoneRef.current) return;
+      collapseDoneRef.current = true;
+      onCollapseComplete();
+    }, delayMs);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [closing, onCollapseComplete, poolCtx]);
+
+  if (hidden) return null;
 
   const top = railRect?.y ?? 52;
   const left = railRect?.x ?? 0;
   const height = railRect && railRect.height > 0 ? railRect.height : undefined;
+
+  const handleTransitionEnd = (event: TransitionEvent<HTMLDivElement>): void => {
+    if (!closing || !onCollapseComplete || collapseDoneRef.current) return;
+    if (event.target !== flyoutRef.current) return;
+    collapseDoneRef.current = true;
+    onCollapseComplete();
+  };
 
   const handleTabClick = (tab: TabRowModel): void => {
     if (!tab.active) {
@@ -90,17 +163,18 @@ export function TabRailFlyout({
     <ChromePopupPortal
       name="rail-flyout"
       tier="popover"
+      slot="rail"
       mode="passive"
       interactive={false}
       lang={state.lang}
       surfaceRef={flyoutRef}
       dismissOnOutsidePointer={false}
-      dismissOnEscape
+      dismissOnEscape={!closing}
       onDismiss={onClose}
     >
       <div
         ref={flyoutRef}
-        className={`fc-rail is-open fc-rail-flyout${model.viewLocked ? " is-viewing" : ""}`}
+        className={`fc-rail is-open fc-rail-flyout${closing ? " is-closing" : ""}${model.viewLocked ? " is-viewing" : ""}`}
         role="group"
         aria-label={model.groupLabel}
         style={{
@@ -109,13 +183,16 @@ export function TabRailFlyout({
           top: `${top}px`,
           height: height !== undefined ? `${height}px` : undefined,
           bottom: height === undefined ? "0px" : undefined,
-          pointerEvents: "auto",
+          pointerEvents: closing ? "none" : "auto",
         }}
+        onTransitionEnd={handleTransitionEnd}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
         onContextMenu={(event) => {
           event.preventDefault();
-          onContextMenu(event.clientX, event.clientY);
+          // Convert from content-sized `rail` slot coordinates into host screen CSS coordinates.
+          const offset = poolCtx?.pool.mode === "view-pool" ? poolCtx.pool.getSlotOffset("rail") : { x: 0, y: 0 };
+          onContextMenu(event.clientX + offset.x, event.clientY + offset.y);
         }}
       >
         <button

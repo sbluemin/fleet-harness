@@ -8,6 +8,7 @@
  */
 
 import {
+  useLayoutEffect,
   useRef,
   type CSSProperties,
   type ReactElement,
@@ -16,6 +17,7 @@ import {
 } from "react";
 
 import {
+  PopupLayerProvider,
   PopupPortal,
   usePopupDismiss,
   usePopupFocus,
@@ -24,7 +26,9 @@ import {
   type PopupLayerMode,
 } from "@fleet-console/ui/popup-layer";
 
+import type { PopupLayerSlotId } from "../../../bridge/popups.js";
 import { CHROME_POPUP_Z, type ChromePopupLayerTier } from "./layers.js";
+import { useChromePopupPool, type ChromePrimaryHoldScope } from "./pool-context.js";
 
 export type { PopupDismissReason, PopupLayerMode };
 
@@ -32,6 +36,10 @@ export interface ChromePopupPortalProps {
   readonly open?: boolean;
   readonly name: string;
   readonly tier: ChromePopupLayerTier;
+  /** Target slot in the 4-slot `view-pool` backend (defaults to `"primary"`). */
+  readonly slot?: PopupLayerSlotId;
+  /** For `slot="primary"`, whether Chrome hold covers below the strip (`below-strip`) or full browser pane (`full-pane`). */
+  readonly primaryScope?: ChromePrimaryHoldScope;
   /** `"modal"` acquires `hold()`; `"passive"` acquires `show()`. */
   readonly mode: PopupLayerMode;
   /** Blocking modal dialogs (`aria-modal="true"`) set `<html data-modal-open>`. */
@@ -156,6 +164,8 @@ export function ChromePopupPortal({
   open = true,
   name,
   tier,
+  slot = "primary",
+  primaryScope = "below-strip",
   mode,
   blocking = false,
   interactive = false,
@@ -179,8 +189,17 @@ export function ChromePopupPortal({
   const layerId = usePopupLayerId();
   const fallbackSurfaceRef = useRef<HTMLElement | null>(null);
   const resolvedSurfaceRef = surfaceRef ?? fallbackSurfaceRef;
+  const poolCtx = useChromePopupPool();
+  const registerPrimaryHold = poolCtx?.registerPrimaryHold ?? null;
 
-  return (
+  // Pre-expand Chrome's pane-bounded `primary` slot synchronously before paint while open.
+  // Depend on the stable `registerPrimaryHold` callback (not `poolCtx`) so pane resizes never flash null.
+  useLayoutEffect(() => {
+    if (!registerPrimaryHold || !open || slot !== "primary") return;
+    return registerPrimaryHold(layerId, primaryScope);
+  }, [registerPrimaryHold, open, slot, layerId, primaryScope]);
+
+  const portal = (
     <PopupPortal
       open={open}
       mode={mode}
@@ -214,4 +233,14 @@ export function ChromePopupPortal({
       </ChromePopupInner>
     </PopupPortal>
   );
+
+  if (poolCtx) {
+    return (
+      <PopupLayerProvider slot={poolCtx.getSlotPopupLayer(slot)} screenRoot={poolCtx.screenRoot}>
+        {portal}
+      </PopupLayerProvider>
+    );
+  }
+
+  return portal;
 }

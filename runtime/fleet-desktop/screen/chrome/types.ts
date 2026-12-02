@@ -9,9 +9,10 @@
 import type { PopupLayerSlot } from "@fleet-console/screen/slots";
 
 import type { ChromeBridgeClient, ChromeImportSources, ChromeSnapshot } from "../../bridge/chrome.js";
+import type { ChromePopupPool } from "../slots/popups.js";
 import type { RemoteFrameMeta, RemoteFramePacket, RemoteFrameSource } from "./remote-input.js";
 
-export type { PopupLayerSlot, RemoteFrameMeta, RemoteFramePacket, RemoteFrameSource };
+export type { ChromePopupPool, PopupLayerSlot, RemoteFrameMeta, RemoteFramePacket, RemoteFrameSource };
 
 /** Popover triggers owned by the chrome surface and portaled into `PopupLayerSlot`. */
 export type ChromePopoverRequest =
@@ -40,6 +41,8 @@ export interface MountBrowserChromeDeps {
   readonly actions: ChromeBridgeClient;
   /** Contract popup layer slot (`root`, `hold()`, `show()`). */
   readonly popups: PopupLayerSlot | null;
+  /** Optional 4-slot `E-chrome-split` (`view-pool`) pool for pane-bounded Chrome overlays. */
+  readonly chromePool?: ChromePopupPool | null;
   /**
    * Called with the DOM element representing the page area inside `host` (or `null` on unmount).
    * `screen/slots/**` observes this element and forwards its viewport-relative bounds via `pages.setBounds`.

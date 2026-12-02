@@ -24,6 +24,7 @@ import type { ChromeTranslator } from "../messages.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import { DialogSheet } from "./DialogSheet.js";
 import { clampToViewport, type ViewportRect } from "./geometry.js";
+import { useChromePopupPool } from "./pool-context.js";
 
 export interface PasswordSaveCardProps {
   readonly state: ChromeSnapshot;
@@ -33,7 +34,7 @@ export interface PasswordSaveCardProps {
   readonly pageRect: ViewportRect | null;
 }
 
-function clampRevealRect(rect: DOMRectReadOnly): ChromeCssRect {
+function clampRevealRect(rect: Pick<DOMRectReadOnly, "left" | "top" | "width" | "height">): ChromeCssRect {
   return {
     x: Math.max(0, Math.min(16_384, rect.left)),
     y: Math.max(0, Math.min(16_384, rect.top)),
@@ -57,6 +58,8 @@ export function PasswordSaveCard({
   }
 
   const maskSlotRef = useRef<HTMLSpanElement | null>(null);
+  const poolCtx = useChromePopupPool();
+  const pool = poolCtx?.pool ?? null;
 
   // Sync the mask slot's viewport CSS rectangle to main while revealed, and always clear on hide/unmount.
   useEffect(() => {
@@ -67,10 +70,19 @@ export function PasswordSaveCard({
     const pushRect = (): void => {
       const el = maskSlotRef.current;
       if (!el) return;
+      const box = el.getBoundingClientRect();
+      // Convert from content-sized `primary` slot coordinates into host screen CSS coordinates.
+      const offset = pool?.mode === "view-pool" ? pool.getSlotOffset("primary") : { x: 0, y: 0 };
+      const hostRect = {
+        left: box.left + offset.x,
+        top: box.top + offset.y,
+        width: box.width,
+        height: box.height,
+      };
       void actions.setPasswordRevealRect({
         surface: state.surface,
         promptId: prompt.id,
-        rect: clampRevealRect(el.getBoundingClientRect()),
+        rect: clampRevealRect(hostRect),
       });
     };
 
@@ -96,7 +108,7 @@ export function PasswordSaveCard({
         rect: null,
       });
     };
-  }, [actions, state.surface, prompt.id, prompt.canReveal, revealed]);
+  }, [actions, pool, state.surface, prompt.id, prompt.canReveal, revealed]);
 
   const bulletCount = Math.max(8, Math.min(24, prompt.maskedLength || 8));
   const maskText = prompt.hasPassword ? "•".repeat(bulletCount) : "";
