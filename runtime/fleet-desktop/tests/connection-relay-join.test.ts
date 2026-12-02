@@ -1407,7 +1407,7 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     let selfOriginToBlock: string | null = null;
     const joinExec = createConnectionJoinExecutor({
       registry,
-      isSelfOrigin: (origin) => origin === selfOriginToBlock,
+      isSelfOrigin: (target) => target.origin === selfOriginToBlock,
       confirmIdentity: async () => {
         if (confirmError) throw confirmError;
       },
@@ -1681,6 +1681,23 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     // A. Home remote listener link via real createHomeSelfOriginChecker -> remote_host_is_self, 0 hits to homeRemoteServer, 0 approval dialogs!
     expect(await joinExec.add(homeSelfLink)).toEqual({ ok: false, reason: "remote_host_is_self" });
     expect(homeRemoteHits).toBe(0);
+    expect(approvalPrompts).toHaveLength(0);
+
+    // A2. Different LAN IP / host / port, SAME home remote fingerprint -> STILL remote_host_is_self, 0 hits, 0 dialogs!
+    let altInterfaceHits = 0;
+    const altInterfaceServer = await startHttpsTestServer(CERT_B, KEY_B, FP_B, (_req, res) => {
+      altInterfaceHits += 1;
+      res.writeHead(200);
+      res.end();
+    });
+    const diffAddressSameFpLink = encodeAccessLink({
+      endpoint: altInterfaceServer.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_B.toLowerCase(), // lowercase to verify normalization
+      label: "Same Home via Another LAN IP",
+    });
+    expect(await joinExec.add(diffAddressSameFpLink)).toEqual({ ok: false, reason: "remote_host_is_self" });
+    expect(altInterfaceHits).toBe(0);
     expect(approvalPrompts).toHaveLength(0);
 
     // B. Links arriving before document ready stay queued (0 dialogs, 0 HTTP hits) until markDocumentReady()!

@@ -95,6 +95,11 @@ export interface RemoteApprovalPrompt {
   readonly repairing: boolean;
 }
 
+export interface SelfTargetCandidate {
+  readonly origin: string;
+  readonly fingerprint: string;
+}
+
 export interface JoinRateBudget {
   readonly capacity: number;
   readonly refillPerSecond: number;
@@ -123,10 +128,10 @@ export interface ConnectionJoinExecutorDeps {
   readonly joinTimeoutMs?: number;
   readonly now?: () => number;
   /**
-   * 이 Desktop이 이미 집(로컬) 서버로 들고 있는 리스너 출처인지 확인한다(원격 리스너 포함).
+   * 이 Desktop이 이미 집(로컬) 서버로 들고 있는 대상인지 확인한다(원격 HTTPS 리스너의 지문·출처 포함).
    * 일치하면 자기 자신을 원격으로 추가하지 않도록 `remote_host_is_self`로 거절한다.
    */
-  readonly isSelfOrigin?: (origin: string) => Promise<boolean> | boolean;
+  readonly isSelfOrigin?: (target: SelfTargetCandidate) => Promise<boolean> | boolean;
   /** 기존 `known-hosts.json` / 집 Console과 호환 동기화가 필요할 때 호출한다. */
   readonly onKnownHostSync?: {
     readonly added?: (link: ValidatedAccessLink, connection: RegisteredConnection) => Promise<void> | void;
@@ -419,7 +424,7 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
     if (deps.isSelfOrigin) {
       let isSelf = false;
       try {
-        isSelf = await deps.isSelfOrigin(link.origin);
+        isSelf = await deps.isSelfOrigin({ origin: link.origin, fingerprint: link.fingerprint });
       } catch {
         isSelf = false;
       }
@@ -711,20 +716,28 @@ export function createExternalAccessLinkCoordinator(
 }
 
 /**
- * 집 서버의 루프백 `GET /api/v1/access-links` 응답(`listener.origin`)을 조회해
- * 액세스 링크의 출처가 이 Desktop의 집 서버(원격 HTTPS 리스너 포함)인지 판정한다.
- * - 자기 자신이면 `true`를 돌려 `add()`가 `remote_host_is_self`로 즉시 거절하게 한다(원격 리스너로 요청 0건).
+ * 집 서버의 루프백 `GET /api/v1/access-links` 응답(`fingerprint`와 `listener.origin`)을 조회해
+ * 액세스 링크가 이 Desktop의 집 서버(다른 LAN IP·호스트 이름·인터페이스로 접속하는 경우 포함)인지 판정한다.
+ * - 링크의 정규화된 지문이 집 서버 원격 리스너 지문과 같거나, 출처가 같으면 `true` → `remote_host_is_self`(요청 0건).
+ * - 이 GET은 루프백 게이트만 요구하므로 메인에서 인증 없이 읽으며, 응답의 다른 값(기기·링크·주소 등)은
+ *   판정에만 쓰고 저장하거나 문서로 보내지 않는다.
  * - 집 서버가 아직 없거나 조회 실패 시에는 `false`를 돌려 정상 원격 추가를 막지 않는다.
  */
 export function createHomeSelfOriginChecker(
   getHomeOrigin: () => string | null,
   options: { readonly timeoutMs?: number } = {},
-): (candidateOrigin: string) => Promise<boolean> {
+): (target: SelfTargetCandidate) => Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? 2_000;
-  return async (candidateOrigin: string): Promise<boolean> => {
+  return async (target: SelfTargetCandidate): Promise<boolean> => {
     const homeOrigin = getHomeOrigin();
     if (!homeOrigin) return false;
-    if (candidateOrigin === homeOrigin) return true;
+    if (target.origin === homeOrigin) return true;
+    let targetFingerprint: string | null = null;
+    try {
+      targetFingerprint = normalizeFingerprint(target.fingerprint);
+    } catch {
+      targetFingerprint = null;
+    }
     try {
       const response = await executePinnedHttpRequest({
         origin: homeOrigin,
@@ -738,10 +751,24 @@ export function createHomeSelfOriginChecker(
       const body = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
       if (response.status < 200 || response.status >= 300) return false;
       const parsed = parseJsonRecord(body);
-      const listener = parsed?.listener;
-      if (typeof listener !== "object" || listener === null || Array.isArray(listener)) return false;
-      const remoteOrigin = (listener as { readonly origin?: unknown }).origin;
-      return typeof remoteOrigin === "string" && remoteOrigin === candidateOrigin;
+      if (!parsed) return false;
+      if (targetFingerprint !== null && typeof parsed.fingerprint === "string" && parsed.fingerprint.length > 0) {
+        try {
+          if (normalizeFingerprint(parsed.fingerprint) === targetFingerprint) {
+            return true;
+          }
+        } catch {
+          // ignore malformed fingerprint
+        }
+      }
+      const listener = parsed.listener;
+      if (typeof listener === "object" && listener !== null && !Array.isArray(listener)) {
+        const remoteOrigin = (listener as { readonly origin?: unknown }).origin;
+        if (typeof remoteOrigin === "string" && remoteOrigin === target.origin) {
+          return true;
+        }
+      }
+      return false;
     } catch {
       return false;
     }
