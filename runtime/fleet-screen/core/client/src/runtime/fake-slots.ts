@@ -548,6 +548,8 @@ export interface CreateFakeScreenSlotsOptions {
   readonly manage?: ServerManagement | null;
   readonly layout?: ShellSlot["layout"];
   readonly appVersion?: string | null;
+  /** 기본값 `""`(앱 출처 뿌리). 웹·모바일을 흉내 낼 때는 `"/console"`. */
+  readonly routeBase?: string;
   readonly withWindow?: boolean;
   readonly withSystemBars?: boolean;
   readonly withPreferences?: boolean;
@@ -683,6 +685,7 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
 
   const shell: ShellSlot = {
     appVersion: options.appVersion ?? null,
+    routeBase: options.routeBase ?? "",
     layout: options.layout ?? "auto",
     signalReady: () => { signalReadyCalls += 1; },
     setLocale: (locale) => { locales.push(locale); },

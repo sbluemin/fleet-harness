@@ -2,6 +2,7 @@ import { localFontsPermission, localFontsSupported, queryLocalFontFamilies, watc
 import type { SystemFontRecord } from "@fleet-console/protocol/foundation/font-picker/system-fonts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import type { FontSlot } from "../../../slots/index.js";
 import { desktopLocalFontsUrl } from "../../../core/client/src/integration/desktop-shell.js";
 
 export type DeviceFontsState =
@@ -34,6 +35,44 @@ export async function loadDeviceFonts(): Promise<void> {
   publish({ status: "loading" });
   const result = await queryLocalFontFamilies();
   publish(result.status === "loaded" ? { status: "loaded", fonts: result.fonts } : { status: result.status });
+}
+
+/**
+ * `FontSlot`을 통해 기기 설치 서체를 불러온다(계약 6.5).
+ * 권한 프롬프트가 뜰 수 있으므로 사용자 클릭에서만 호출한다. 목록은 이 모듈 메모리에만 머문다.
+ */
+export async function loadDeviceFontsFromSlot(fonts: FontSlot): Promise<DeviceFontsState> {
+  if (isBusy(state.status)) return state;
+  publish({ status: "loading" });
+  try {
+    const listed = await fonts.listDeviceFonts();
+    if (listed === null) {
+      const next: DeviceFontsState = { status: "denied" };
+      publish(next);
+      return next;
+    }
+    const seen = new Map<string, SystemFontRecord>();
+    for (const font of listed) {
+      const family = font.family.trim();
+      if (!family) continue;
+      const key = family.toLocaleLowerCase();
+      if (!seen.has(key)) {
+        seen.set(key, { family, monospace: font.monospace, uiSuitable: !font.monospace });
+      }
+    }
+    const records = [...seen.values()].sort((a, b) => a.family.localeCompare(b.family));
+    const next: DeviceFontsState = { status: "loaded", fonts: records };
+    publish(next);
+    return next;
+  } catch {
+    const next: DeviceFontsState = { status: "failed" };
+    publish(next);
+    return next;
+  }
+}
+
+export function resetDeviceFontsState(): void {
+  publish({ status: "idle" });
 }
 
 const DESKTOP_DIALOG_APPEAR_MS = 1500;

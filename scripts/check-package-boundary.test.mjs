@@ -172,7 +172,7 @@ test("R4: entry points (fleet-web, desktop renderer, mobile web) allow screen/pr
         'import { c } from "@fleet-console/core";',
         "export { a, b, c };",
       ].join("\n"),
-      "runtime/fleet-desktop/src/renderer/app.ts": [
+      "runtime/fleet-desktop/screen/app.ts": [
         'import { a } from "@fleet-console/screen/entry";',
         'import { c } from "@fleet-console/process";',
         "export { a, c };",
@@ -189,7 +189,7 @@ test("R4: entry points (fleet-web, desktop renderer, mobile web) allow screen/pr
       assert.deepEqual(
         result.unexpected.map(({ rule, from, to }) => ({ rule, from, to })),
         [
-          { rule: "R4", from: "runtime/fleet-desktop/src/renderer/app.ts", to: "runtime/fleet-core/foundation/process/dist/index.js" },
+          { rule: "R4", from: "runtime/fleet-desktop/screen/app.ts", to: "runtime/fleet-core/foundation/process/dist/index.js" },
           { rule: "R4", from: "runtime/fleet-mobile/web/main.ts", to: "runtime/fleet-core/index.ts" },
           { rule: "R4", from: "runtime/fleet-web/src/main.ts", to: "runtime/fleet-core/index.ts" },
         ],
@@ -217,6 +217,33 @@ test("R5: Desktop main process allows fleet-protocol (including Node-only) and s
         [
           { rule: "R5", from: "runtime/fleet-desktop/src/main.ts", to: "runtime/fleet-core/foundation/process/dist/index.js" },
           { rule: "R5", from: "runtime/fleet-desktop/src/main.ts", to: "runtime/fleet-screen/entry.ts" },
+        ],
+      );
+    },
+  );
+});
+
+test("Desktop bridge allows browser-safe fleet-protocol and self, and fails on fleet-screen and Node-only protocol", () => {
+  withFixture(
+    {
+      "runtime/fleet-protocol/desktop/index.ts": 'import path from "node:path"; export const p = path;',
+      "runtime/fleet-desktop/bridge/actions.ts": [
+        'import { b } from "@fleet-console/protocol/api/contract";',
+        'import { p } from "@fleet-console/protocol/desktop";',
+        'import { a } from "@fleet-console/screen/entry";',
+        "export { a, b, p };",
+      ].join("\n"),
+      "runtime/fleet-desktop/preload/index.ts": 'import { a } from "@fleet-console/screen/entry"; export { a };',
+    },
+    (root) => {
+      const result = checkPackageBoundary({ rootDir: root, allowlist: [] });
+      assert.equal(result.ok, false);
+      assert.deepEqual(
+        result.unexpected.map(({ rule, from, to }) => ({ rule, from, to })),
+        [
+          { rule: "R1", from: "runtime/fleet-desktop/bridge/actions.ts", to: "runtime/fleet-protocol/desktop/index.ts" },
+          { rule: "R5", from: "runtime/fleet-desktop/bridge/actions.ts", to: "runtime/fleet-screen/entry.ts" },
+          { rule: "R5", from: "runtime/fleet-desktop/preload/index.ts", to: "runtime/fleet-screen/entry.ts" },
         ],
       );
     },
