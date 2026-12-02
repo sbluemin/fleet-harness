@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError } from "../features/execution/client/objective-records.js";
 import { type ObjectiveDescription, type ObjectivePurgeConfirmation } from "@fleet-console/protocol/features/objectives/shared/records/archive";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 
 vi.mock("../core/client/src/integration/feature-registry.js", () => ({ useFeatureRegistry: () => ({ archiveSections: [] }) }));
 const mocks = vi.hoisted(() => ({ fetchArchive: vi.fn(), preview: vi.fn(), purge: vi.fn(), undo: vi.fn(), restore: vi.fn() }));
@@ -19,7 +20,9 @@ import { closeArchiveSheet, openArchiveSheet, refreshObjectiveArchive } from "..
 describe("archive destructive action safeguards", () => {
   const confirmation: ObjectivePurgeConfirmation = { targetId: "root", objectiveIds: ["root"], revision: 7 };
   let cleanup: (() => void) | null = null;
-  afterEach(() => { cleanup?.(); cleanup = null; closeArchiveSheet(); vi.useRealTimers(); });
+  let testStorage: BoundTestStorage | null = null;
+  beforeEach(() => { testStorage = bindTestStorage(); });
+  afterEach(() => { cleanup?.(); cleanup = null; closeArchiveSheet(); testStorage?.unbind(); testStorage = null; vi.useRealTimers(); });
 
   async function mount(props: { readonly currentRevision: number; readonly purge: (value: ObjectivePurgeConfirmation) => Promise<unknown> }) {
     const container = document.createElement("div"); document.body.append(container);

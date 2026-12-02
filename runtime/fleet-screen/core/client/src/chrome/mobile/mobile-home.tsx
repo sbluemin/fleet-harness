@@ -142,7 +142,7 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   // 이 화면이 자기 머리를 그린다 — 호스트 상단 막대는 숨긴다.
   useClaimMobileBar({ variant: "centered", title: "", leading: "back", hidden: true });
 
-  const consoleName = appearance.console?.label ?? window.location.hostname;
+  const consoleName = appearance.console?.label ?? (state.consoleName || "Fleet Console");
   const fallbackName = t("sidebar.commodore.fallback");
   const open = openMobileHomeCommodore;
   const openChipObjective = (commodore: ConsoleCommodoreSummary, cluster: ObjectiveCluster) => {

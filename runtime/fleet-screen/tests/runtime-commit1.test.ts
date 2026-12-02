@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  bindTestStorage,
   createFakeDeviceStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -10,6 +11,7 @@ import {
   BROWSER_COLUMN_WIDTH_KEY,
   ConnectionClosedError,
   ConnectionSwitchedError,
+  ConnectionUnavailableError,
   EventStreamLimitError,
   MonitoringReadOnlyError,
   createLayoutPolicyStore,
@@ -17,6 +19,7 @@ import {
   createServerStore,
   createServerStoreRegistry,
   isConnectionClosedError,
+  isConnectionStoppedError,
   isSocketOpenError,
   primaryModifierLabel,
   resolveServerMark,
@@ -25,7 +28,9 @@ import {
   usesWindowsSelectionCopy,
 } from "../index.js";
 import {
+  TransitionalStorageNotBoundError,
   bindTransitionalServer,
+  getTransitionalStorage,
   serverEvents,
   serverRequest,
   serverSocket,
@@ -51,44 +56,65 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       expect(closedSockErr.kind).toBe("unavailable");
       expect(closedSockErr.code).toBe("closed");
     }
+    // Decision (connection-lifetime.md): event streams survive stopped statuses in "connecting" and auto-resume on "open".
     const stream = store.events("/api/v1/objectives/events");
-    expect(stream.state.get()).toBe("closed");
+    expect(stream.state.get()).toBe("connecting");
     expect(conn.requests).toHaveLength(0);
     expect(conn.sockets).toHaveLength(0);
-    expect(conn.openStreams.size).toBe(0);
+    expect(conn.openStreams.size).toBe(1);
     expect(conn.reopenCalls).toBe(0);
+
+    const statusLog: string[] = [];
+    const offStatus = store.subscribeStatus((next) => statusLog.push(next));
 
     store.reopenByUser();
     expect(conn.reopenCalls).toBe(1);
     expect(conn.status.get()).toBe("connecting");
 
     conn.status.set("open");
-    const liveStream = store.events("/api/v1/objectives/events");
+    expect(stream.state.get()).toBe("open");
+    expect(statusLog).toEqual(["connecting", "open"]);
     const agentStream = store.events("/api/v1/agent/events");
-    expect(liveStream.state.get()).toBe("open");
     expect(agentStream.state.get()).toBe("open");
-    // Contract v0.22: at most 2 open event streams per connection; closing one frees its slot
+    // Contract v0.22: at most 2 open event streams per connection (surviving streams count); closing one frees its slot
     expect(() => store.events("/api/v1/extra/events")).toThrow(EventStreamLimitError);
     agentStream.close();
     const reopenedAgent = store.events("/api/v1/agent/events");
     expect(reopenedAgent.state.get()).toBe("open");
+    const openedSock = await store.socket("terminal", { cli: "claude" });
+    expect(openedSock.socket.readyState).toBe(1);
     const res = await store.request("/api/v1/status");
     expect(res.status).toBe(200);
     expect(conn.requests).toHaveLength(1);
 
-    // open -> closed: open streams close immediately (freeing connection budget) and subsequent calls do not hit the server
+    // open -> closed: requests fail & sockets close, while event streams survive ("connecting") and resume on open
     conn.status.set("closed");
-    expect(liveStream.state.get()).toBe("closed");
-    expect(reopenedAgent.state.get()).toBe("closed");
-    expect(conn.openStreams.size).toBe(0);
+    expect(openedSock.socket.readyState).toBe(3);
+    expect(stream.state.get()).toBe("connecting");
+    expect(reopenedAgent.state.get()).toBe("connecting");
+    expect(conn.openStreams.size).toBe(2);
     await expect(store.request("/api/v1/objectives/records")).rejects.toBeInstanceOf(ConnectionClosedError);
     expect(conn.requests).toHaveLength(1);
 
+    // Return to open: surviving streams reopen and receive events without caller re-subscribing
+    const received: string[] = [];
+    stream.on("objective:changed", (data) => received.push(data));
+    conn.status.set("open");
+    expect(stream.state.get()).toBe("open");
+    conn.emitEvent("/api/v1/objectives/events", "objective:changed", '{"ok":true}');
+    expect(received).toEqual(['{"ok":true}']);
+
+    // dispose() DOES close surviving streams
+    offStatus();
     store.dispose();
+    expect(stream.state.get()).toBe("closed");
+    expect(reopenedAgent.state.get()).toBe("closed");
+    expect(conn.openStreams.size).toBe(0);
     storage.dispose();
   });
 
-  it("preserves retained per-server state across unauthorized -> re-pair -> open and disposes only on forget", () => {
+  it("preserves retained per-server state across unauthorized -> re-pair -> open, blocks stopped requests, and drops pending writes on forget", async () => {
+    vi.useFakeTimers();
     const conn = createFakeServerConnection({ id: "srv-remote", kind: "remote", label: "Lab Mac", status: "open" });
     const bundle = createFakeScreenSlots({ connections: [conn], home: null });
     const storage = createScreenStorage({ backend: bundle.storage });
@@ -102,6 +128,10 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(registry.get("srv-remote")).toBe(store);
     expect(store.getRetained("draft")).toBe(draft);
     expect(disposed).not.toHaveBeenCalled();
+    const unauthErr = await store.request("/api/v1/status").catch((err: unknown) => err);
+    expect(unauthErr).toBeInstanceOf(ConnectionUnavailableError);
+    expect(isConnectionStoppedError(unauthErr)).toBe(true);
+    expect(conn.requests).toHaveLength(0);
 
     // Re-pairing keeps the same connection id and brings status back through connecting -> open
     conn.status.set("connecting");
@@ -113,10 +143,16 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     });
     expect(disposed).not.toHaveBeenCalled();
 
-    // Forgetting removes the connection from connections.all and disposes its store
+    // Buffer a write for srv-remote, then forget it before the 250ms coalesce window flushes
+    store.storage.set("fleet-console.rail.activePanelId", "objectives");
+    const writesBeforeForget = bundle.storage.writes.length;
+
+    // Forgetting removes the connection from connections.all, disposes its store, and drops pending c:<id>: writes
     bundle.connections.all.set([]);
     expect(registry.get("srv-remote")).toBeNull();
     expect(disposed).toHaveBeenCalledWith(draft);
+    vi.advanceTimersByTime(500);
+    expect(bundle.storage.writes.slice(writesBeforeForget).filter((w) => w.key.startsWith("c:srv-remote:"))).toHaveLength(0);
 
     registry.disposeAll();
     storage.dispose();
@@ -154,6 +190,38 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(onMonitoringReadOnly).toHaveBeenCalledTimes(1);
 
     store.dispose();
+    storage.dispose();
+  });
+
+  it("converts a 401 response into a status-guided stopped error when the runtime transitions status away from open", async () => {
+    const connClosed = createFakeServerConnection({
+      id: "srv-401-closed",
+      onRequest: () => {
+        connClosed.status.set("closed");
+        return new Response(JSON.stringify({ error: "unauthorized", reason: "reclaimed" }), { status: 401 });
+      },
+    });
+    const connUnauth = createFakeServerConnection({
+      id: "srv-401-unauth",
+      onRequest: () => {
+        connUnauth.status.set("unauthorized");
+        return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+      },
+    });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const storeClosed = createServerStore({ connection: connClosed, screenStorage: storage });
+    const storeUnauth = createServerStore({ connection: connUnauth, screenStorage: storage });
+
+    const errClosed = await storeClosed.request("/api/v1/status").catch((err: unknown) => err);
+    expect(errClosed).toBeInstanceOf(ConnectionClosedError);
+    expect(isConnectionStoppedError(errClosed)).toBe(true);
+
+    const errUnauth = await storeUnauth.request("/api/v1/status").catch((err: unknown) => err);
+    expect(errUnauth).toBeInstanceOf(ConnectionUnavailableError);
+    expect(isConnectionStoppedError(errUnauth)).toBe(true);
+
+    storeClosed.dispose();
+    storeUnauth.dispose();
     storage.dispose();
   });
 
@@ -302,6 +370,59 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     storage.dispose();
   });
 
+  it("syncs cross-tab localStorage updates via storage events without overwriting pending writes", () => {
+    vi.useFakeTimers();
+    const winListeners = new Map<string, Set<EventListener>>();
+    const fakeLocalArea = {} as Storage;
+    const fakeWindow = {
+      addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        if (typeof fn !== "function") return;
+        let set = winListeners.get(type);
+        if (!set) { set = new Set(); winListeners.set(type, set); }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        if (typeof fn === "function") winListeners.get(type)?.delete(fn);
+      },
+    } as unknown as Pick<Window, "addEventListener" | "removeEventListener">;
+
+    const storage = createScreenStorage({
+      backend: null,
+      sessionBackend: createFakeDeviceStorage(),
+      windowTarget: fakeWindow,
+      documentTarget: null,
+      localStorageArea: fakeLocalArea,
+    });
+
+    const notified = vi.fn();
+    const unsub = storage.device.subscribe(BROWSER_COLUMN_WIDTH_KEY, notified);
+    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBeNull();
+
+    // Cross-tab change updates cached read and fires key subscriber
+    for (const fn of winListeners.get("storage") ?? []) {
+      fn({ key: BROWSER_COLUMN_WIDTH_KEY, newValue: "640", storageArea: fakeLocalArea } as unknown as Event);
+    }
+    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("640");
+    expect(notified).toHaveBeenCalledTimes(1);
+
+    // Local pending write is NOT overwritten by a concurrent cross-tab event
+    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "700");
+    for (const fn of winListeners.get("storage") ?? []) {
+      fn({ key: BROWSER_COLUMN_WIDTH_KEY, newValue: "500", storageArea: fakeLocalArea } as unknown as Event);
+    }
+    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("700");
+
+    // Different storageArea is ignored
+    for (const fn of winListeners.get("storage") ?? []) {
+      fn({ key: "other.key", newValue: "ignored", storageArea: {} as Storage } as unknown as Event);
+    }
+    expect(storage.device.get("other.key")).toBeNull();
+
+    unsub();
+    storage.dispose();
+    expect(winListeners.get("storage")?.size ?? 0).toBe(0);
+  });
+
   it("resolves layout policy without UA sniffing and falls back server mark deterministically", () => {
     const wide = createLayoutPolicyStore("wide", null);
     wide.__setViewportNarrowForTests(true);
@@ -349,5 +470,41 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     wide.dispose();
     compact.dispose();
     auto.dispose();
+  });
+
+  it("allows user reopenByUser() from both closed and incompatible, and throws when transitional storage is accessed before binding", () => {
+    const conn = createFakeServerConnection({ id: "srv-incompat", status: "incompatible", autoOpenOnReopen: false });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+
+    store.reopenByUser();
+    expect(conn.reopenCalls).toBe(1);
+    expect(conn.status.get()).toBe("connecting");
+
+    // No-op in connecting, open, reconnecting, unauthorized
+    store.reopenByUser();
+    conn.status.set("open");
+    store.reopenByUser();
+    conn.status.set("reconnecting");
+    store.reopenByUser();
+    conn.status.set("unauthorized");
+    store.reopenByUser();
+    expect(conn.reopenCalls).toBe(1);
+
+    // Works again from closed
+    conn.status.set("closed");
+    store.reopenByUser();
+    expect(conn.reopenCalls).toBe(2);
+    expect(conn.status.get()).toBe("connecting");
+
+    // Transitional storage throws before bindTestStorage / mountScreen
+    expect(() => getTransitionalStorage()).toThrow(TransitionalStorageNotBoundError);
+    const bound = bindTestStorage({ initial: { "fleet-console.locale": "ko" } });
+    expect(getTransitionalStorage().device.get("fleet-console.locale")).toBe("ko");
+    bound.unbind();
+    expect(() => getTransitionalStorage()).toThrow(TransitionalStorageNotBoundError);
+
+    store.dispose();
+    storage.dispose();
   });
 });

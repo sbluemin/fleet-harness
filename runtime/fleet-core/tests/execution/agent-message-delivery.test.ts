@@ -79,7 +79,6 @@ async function createHarness() {
   const attach = vi.fn<TerminalRuntime["attach"]>(async () => {});
   const terminalRuntime: TerminalRuntime = {
     handleUpgrade: () => false,
-    renegotiateSockets: () => {},
     issueTicket: () => ({ ticket: "ticket", ttlMs: 1_000, role: "control" as const }),
     invalidateTicketsForSession: () => {},
     canAttach: () => true,
@@ -92,6 +91,7 @@ async function createHarness() {
     getRenameCommand: () => undefined,
     getSessionLastActivityAt: () => null,
     isLive: () => false,
+    getSessionGeneration: () => null,
     getForegroundProcess: () => null,
     getShellLineState: () => null,
     onCwd: () => () => undefined,
@@ -177,7 +177,6 @@ ts: { createdAt, updatedAt: createdAt }};
         validateHost: () => true,
         isTerminalAuthorized: () => true,
         isLockAuthorized: () => true,
-        resolveTerminalSocketRole: () => "control" as const,
         isWriteAdmitted: () => true,
         expectedOrigin: () => "http://127.0.0.1:1",
       },

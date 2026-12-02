@@ -144,7 +144,6 @@ async function createHarness(options: { readonly attachError?: Error } = {}) {
   });
   const terminalRuntime: TerminalRuntime = {
     handleUpgrade: () => false,
-    renegotiateSockets: () => {},
     issueTicket: (context) => tickets.issue(context),
     invalidateTicketsForSession: (sessionId) => tickets.invalidateForSession(sessionId),
     canAttach: () => true,
@@ -160,6 +159,7 @@ async function createHarness(options: { readonly attachError?: Error } = {}) {
     getRenameCommand: () => undefined,
     getSessionLastActivityAt: (objectiveId) => (liveSessions.has(objectiveId) ? 5 : null),
     isLive: () => false,
+    getSessionGeneration: () => null,
     getForegroundProcess: () => null,
     getShellLineState: () => null,
     onCwd: () => () => undefined,
@@ -239,7 +239,6 @@ ts: { createdAt, updatedAt: createdAt }};
         validateHost: () => true,
         isTerminalAuthorized: () => true,
         isLockAuthorized: () => true,
-        resolveTerminalSocketRole: () => "control" as const,
         isWriteAdmitted: () => true,
         expectedOrigin: () => "http://127.0.0.1:1",
       },

@@ -1,4 +1,5 @@
 import { judgeApiContract, type ApiContractCompatibility } from "@fleet-console/protocol/api/contract";
+import { REQUIRED_API_MINOR } from "../../../../connection/index.js";
 import type {
   ConnectionSlot,
   ConnectionStatus,
@@ -11,8 +12,8 @@ import type {
 } from "../../../../slots/index.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY, type KeyValueStore, type ScreenStorage } from "./screen-storage.js";
 
-/** 이 화면이 요구하는 최소 API minor 버전 (계약 5절). */
-export const REQUIRED_API_MINOR = 0;
+/** 이 화면이 요구하는 최소 API minor 버전 (단일 출처: `@fleet-console/screen/connection`). */
+export { REQUIRED_API_MINOR };
 
 /** 연결 하나당 동시에 열 수 있는 `events()` 스트림 상한 (계약 7절 규칙 5, v0.22). */
 export const MAX_EVENT_STREAMS_PER_CONNECTION = 2;
@@ -46,6 +47,26 @@ export class ConnectionClosedError extends Error {
 
 export function isConnectionClosedError(error: unknown): error is ConnectionClosedError {
   return error instanceof ConnectionClosedError;
+}
+
+export class ConnectionUnavailableError extends Error {
+  readonly connectionId: string;
+  readonly status: Exclude<ConnectionStatus, "open" | "closed">;
+  constructor(connectionId: string, status: Exclude<ConnectionStatus, "open" | "closed">) {
+    super(`Connection ${connectionId} is ${status}`);
+    this.name = "ConnectionUnavailableError";
+    this.connectionId = connectionId;
+    this.status = status;
+  }
+}
+
+export function isConnectionUnavailableError(error: unknown): error is ConnectionUnavailableError {
+  return error instanceof ConnectionUnavailableError;
+}
+
+/** `closed`·`unauthorized`·`incompatible` 정지 상태로 서버에 닿지 않고 멈춘 오류인지 판별한다. */
+export function isConnectionStoppedError(error: unknown): error is ConnectionClosedError | ConnectionUnavailableError {
+  return error instanceof ConnectionClosedError || error instanceof ConnectionUnavailableError;
 }
 
 export class ConnectionSwitchedError extends Error {
@@ -240,9 +261,9 @@ export interface ServerStore {
   request(path: string, init?: RequestInit): Promise<Response>;
   /**
    * 연결 객체에 묶인 SSE 스트림.
-   * - `closed`/`unauthorized`/`incompatible` 상태에서는 서버에 닿지 않고 닫힌 스트림을 돌려준다.
-   * - 해당 상태로 전이되면 열려 있는 스트림을 즉시 `close()`한다.
-   * - 연결당 동시 스트림은 `MAX_EVENT_STREAMS_PER_CONNECTION`(2)까지 허용한다(계약 7절 규칙 5).
+   * - 멈춤 상태(`closed`/`unauthorized`/`incompatible`)를 넘어 살아남으며 `open` 복귀 시 연결 구현이 스스로 다시 연다.
+   * - `dispose()`(서버 목록 이탈·언마운트)와 호출자 `close()`(서버 전환 등)에서만 닫힌다.
+   * - 연결당 동시 스트림은 `MAX_EVENT_STREAMS_PER_CONNECTION`(2)까지 허용한다(살아남는 스트림도 한도에 포함).
    */
   events(path: string): ServerEventStream;
   /**
@@ -253,7 +274,7 @@ export interface ServerStore {
    */
   socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   mediaUrl(path: string): string;
-  /** 오직 사람이 "다시 연결" 버튼을 눌렀을 때만 부른다. */
+  /** 오직 사람이 "다시 연결"(`closed`) 또는 "다시 확인"(`incompatible`) 단추를 눌렀을 때만 부른다. */
   reopenByUser(): void;
   /**
    * `unauthorized` → `manage.add` 재페어링 → `open` 및 `closed` → `reopen` 동안 유지되는 서버별 상태 슬롯.
@@ -287,13 +308,17 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
   const haltTransports = (reason: unknown): void => {
     if (!epochAbort.signal.aborted) epochAbort.abort(reason);
     epochAbort = new AbortController();
-    for (const stream of [...activeStreams]) {
-      activeStreams.delete(stream);
-      try { stream.close(); } catch { /* ignore */ }
-    }
+    // 이벤트 스트림은 멈춤 상태를 넘어 살아남는다(connection-lifetime.md). 소켓과 진행 중 요청만 정리한다.
     for (const sock of [...activeSockets]) {
       activeSockets.delete(sock);
       try { sock.close(); } catch { /* ignore */ }
+    }
+  };
+
+  const closeAllStreams = (): void => {
+    for (const stream of [...activeStreams]) {
+      activeStreams.delete(stream);
+      try { stream.close(); } catch { /* ignore */ }
     }
   };
 
@@ -319,20 +344,31 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     isReadOnly: () => connection.access.get() === "monitoring",
 
     async request(path: string, init?: RequestInit): Promise<Response> {
-      if (disposed || connection.status.get() === "closed") {
-        throw new ConnectionClosedError(connection.id);
+      const currentStatus = disposed ? "closed" : connection.status.get();
+      if (currentStatus === "closed") throw new ConnectionClosedError(connection.id);
+      if (currentStatus === "unauthorized" || currentStatus === "incompatible") {
+        throw new ConnectionUnavailableError(connection.id, currentStatus);
       }
       const { signal, cleanup } = combineSignals(epochAbort.signal, init?.signal);
       try {
         const response = await connection.request(path, init ? { ...init, signal } : { signal });
+        if (response.status === 401) {
+          const afterStatus = disposed ? "closed" : connection.status.get();
+          if (afterStatus === "closed") throw new ConnectionClosedError(connection.id);
+          if (afterStatus !== "open") throw new ConnectionUnavailableError(connection.id, afterStatus);
+        }
         if (await isMonitoringReadOnlyResponse(response)) {
           onMonitoringReadOnly?.({ connectionId: connection.id, path });
           throw new MonitoringReadOnlyError(connection.id, path);
         }
         return response;
       } catch (error) {
-        if (connection.status.get() === "closed" && !isMonitoringReadOnlyError(error)) {
-          throw new ConnectionClosedError(connection.id);
+        if (!isMonitoringReadOnlyError(error)) {
+          const afterStatus = disposed ? "closed" : connection.status.get();
+          if (afterStatus === "closed") throw new ConnectionClosedError(connection.id);
+          if (afterStatus === "unauthorized" || afterStatus === "incompatible") {
+            throw new ConnectionUnavailableError(connection.id, afterStatus);
+          }
         }
         throw error;
       } finally {
@@ -341,7 +377,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     },
 
     events(path: string): ServerEventStream {
-      if (disposed || isStoppedStatus(connection.status.get())) {
+      if (disposed) {
         return createClosedEventStream();
       }
       if (activeStreams.size >= MAX_EVENT_STREAMS_PER_CONNECTION) {
@@ -408,7 +444,9 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     },
 
     reopenByUser(): void {
-      if (disposed || connection.status.get() !== "closed") return;
+      if (disposed) return;
+      const current = connection.status.get();
+      if (current !== "closed" && current !== "incompatible") return;
       connection.reopen();
     },
 
@@ -437,6 +475,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       disposed = true;
       unsubscribeConnectionStatus();
       haltTransports(new ConnectionClosedError(connection.id));
+      closeAllStreams();
       for (const entry of retained.values()) {
         try { entry.dispose?.(entry.value); } catch { /* ignore */ }
       }
@@ -497,10 +536,12 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
     let listChanged = list.length !== orderedStores.length;
 
     // 목록에서 완전히 사라진 연결(`manage.forget`)만 정리한다.
+    // 보류 중인 `c:<id>:` 쓰기도 버려 250ms 뒤 삭제된 키가 되살아나지 않게 한다.
     for (const [id, store] of [...storesById.entries()]) {
       if (!presentIds.has(id)) {
         storesById.delete(id);
         store.dispose();
+        screenStorage.dropServer(id);
         listChanged = true;
       }
     }

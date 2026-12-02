@@ -26,10 +26,11 @@ import { FeatureCardsHost } from "../../../../features/onboarding/client/feature
 import { FloatingWidgetLayer } from "../integration/floating-widget-layer.js";
 import { PersistentPluginComponents } from "../integration/persistent-components.js";
 import { ComputerScreenShareProvider } from "../../../../features/computer-use/client/computer-screen-share.js";
+import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { getStandaloneCliState, switchStandaloneCli, toggleStandaloneCli } from "../../../../features/execution/client/standalone-cli/store.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { getGlobalSettingsStoreState, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { hydrateUpdateProgress, useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -74,8 +75,26 @@ const UPDATE_STATUS_RECHECK_DELAY_MS = 6_000;
 const UNDO_WINDOW_MS = 8_000;
 const UNDO_NOTICE_AUTO_DISMISS_MS = 8_000;
 
+/**
+ * 공용 화면이 `shell.routeBase` 아래에서 여는 모든 라우트 경로(계약 6절).
+ * 앱 출처의 릴레이(`/s`, `/s/...`)·API(`/api/...`)·번들(`/assets/...`) 접두와 겹치지 않음을
+ * 시험이 이 상수에서 직접 검사한다.
+ */
+export const SCREEN_ROUTE_PATHS = {
+  root: "/",
+  objectives: "/objectives",
+  settings: "/settings",
+} as const;
 
-export function App() {
+export const ALL_SCREEN_ROUTE_PATHS: readonly string[] = Object.values(SCREEN_ROUTE_PATHS);
+
+
+export interface AppProps {
+  readonly managed?: ManagedConsoleControls | null;
+  readonly connectionId?: string | null;
+}
+
+export function App({ managed, connectionId }: AppProps = {}) {
   const settings = useGlobalSettingsStore();
   const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
@@ -94,10 +113,12 @@ export function App() {
   }, [taskforceBubbleColor]);
   const state = useConsoleState();
   // 종료 안내는 같은 문서에 남기되 활성 화면 전체를 내려 WS·플러그인·폴링과 단축키를 정리한다.
-  return state.controlReclaimed === null ? <ConnectedApp /> : <ControlReclaimedNotice />;
+  return state.controlReclaimed === null
+    ? <ConnectedApp managed={managed} connectionId={connectionId} />
+    : <ControlReclaimedNotice />;
 }
 
-function ConnectedApp() {
+function ConnectedApp({ managed, connectionId }: AppProps) {
   useViewedTheaterId();
   const state = useConsoleState();
   const updateProgress = useUpdateProgress();
@@ -236,19 +257,25 @@ function ConnectedApp() {
     // 수화는 이 마운트 안에서만 한다 — 그리기 전에 플래그를 세우면 ready가 빈 프레임에 나간다.
     let cancelled = false;
     const snapshots = startBootSnapshots();
-    // 온보딩 판정은 사령관 목록을 보고 정한다. 목록이 처음 닿거나(실패 포함) 끊기기 전까지 기다린다.
+    // 온보딩·부트스트랩 판정은 사령관 목록과 전역 설정이 모두 닿은 뒤(실패 포함)에 1회 확정한다.
+    // 어느 쪽이 먼저 끝나더라도 `state.bootstrapped`가 false에 갇히지 않도록 두 스토어를 모두 구독한다.
     let onboardingResolved = false;
-    const resolveOnboardingOnce = () => {
+    const tryResolveOnboarding = () => {
       if (onboardingResolved || cancelled) return;
-      onboardingResolved = true;
-      offCommodoreOnboarding();
+      if (!commodoreListLoaded() || getGlobalSettingsStoreState().loadStatus === "pending") return;
       resolveOnboardingOnBootstrap();
+      if (getState().bootstrapped) {
+        onboardingResolved = true;
+        offCommodoreOnboarding();
+        offSettingsOnboarding();
+      }
     };
-    const offCommodoreOnboarding = subscribeCommodoreList(() => {
-      if (commodoreListLoaded()) resolveOnboardingOnce();
-    });
-    if (commodoreListLoaded()) resolveOnboardingOnce();
-    else void refreshCommodoreList().catch(() => {}).then(() => resolveOnboardingOnce());
+    const offCommodoreOnboarding = subscribeCommodoreList(tryResolveOnboarding);
+    const offSettingsOnboarding = subscribeGlobalSettings(tryResolveOnboarding);
+    if (!commodoreListLoaded()) {
+      void refreshCommodoreList().catch(() => {}).then(tryResolveOnboarding);
+    }
+    tryResolveOnboarding();
     void snapshots.objectiveRecords.then((objectiveRecords) => {
       if (cancelled) return;
       hydrateInitialObjectiveRecords(objectiveRecords);
@@ -268,6 +295,7 @@ function ConnectedApp() {
     return () => {
       cancelled = true;
       offCommodoreOnboarding();
+      offSettingsOnboarding();
       window.clearTimeout(recheckTimer);
     };
   }, []);
@@ -552,7 +580,7 @@ function ConnectedApp() {
   );
 
   return (
-    <ComputerScreenShareProvider>
+    <ComputerScreenShareProvider managed={managed} connectionId={connectionId}>
       <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
         {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
         <PersistentPluginComponents />
@@ -568,10 +596,10 @@ function ConnectedApp() {
           const routeContent = (
             <main className="console-route-content">
               <Routes>
-                <Route path="/" element={<Navigate to="/objectives" replace />} />
-                <Route path="/objectives" element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout ? null : deletionToast} />} />
-                <Route path="/settings" element={mobileLayout ? <MobileSettingsPage /> : <SettingsRouteAdapter />} />
-                <Route path="*" element={<Navigate to="/objectives" replace />} />
+                <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
+                <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout ? null : deletionToast} />} />
+                <Route path={SCREEN_ROUTE_PATHS.settings} element={mobileLayout ? <MobileSettingsPage /> : <SettingsRouteAdapter />} />
+                <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
               </Routes>
             </main>
           );
