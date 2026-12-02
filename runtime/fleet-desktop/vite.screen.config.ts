@@ -91,6 +91,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: path.resolve(screenDir, "index.html"),
+        popup: path.resolve(screenDir, "popup.html"),
       },
     },
   },
