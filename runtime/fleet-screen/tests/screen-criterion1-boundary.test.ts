@@ -30,11 +30,8 @@ const PERMANENT_NETWORK_ALLOW = new Set<string>([
   "core/client/src/runtime/public-read.ts",
 ]);
 
-/** 전환 진행 중인 직접 네트워크 파일 — 비워질 때까지 줄기만 한다. */
-const REMAINING_NETWORK_FILES = new Set<string>([
-  // 기능 A 터미널 소켓 전환 진행 중(serverSocket("terminal", ...)로 이관 뒤 목록에서 제거).
-  "features/execution/client/terminal/shared/terminal-connection.ts",
-]);
+/** 전환 진행 중인 직접 네트워크 파일 — 터미널 소켓 전환으로 0건 도달, 빈 목록 유지. */
+const REMAINING_NETWORK_FILES = new Set<string>([]);
 
 const PERMANENT_PLATFORM_ALLOW = new Set<string>([
   // 계약 6절(v0.20): OS 키보드 관례(⌘/Ctrl, Windows 터미널 선택 복사)만 읽는 단일 모듈.

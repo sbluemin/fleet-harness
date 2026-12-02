@@ -1,4 +1,4 @@
-import type { ClientSettingsCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
+import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
 
 import {
   PROVIDER_ORDER_DEFAULT,

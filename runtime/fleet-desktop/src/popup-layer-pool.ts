@@ -211,14 +211,14 @@ interface PooledSlotRecord<TView> {
  */
 export function createElectronPopupSlotView(
   WebContentsViewCtor: typeof WebContentsView,
-  options: BrowserWindowConstructorOptions & { readonly webContents?: WebContents },
+  options: PopupCreateWindowOptionsLike | (BrowserWindowConstructorOptions & { readonly webContents?: WebContents }),
   sanitizedWebPreferences: WebPreferences & PopupSlotWebPreferences,
 ): PopupSlotViewLike<WebContentsView> {
   if (!options.webContents) {
     throw new Error("popup_layer_opener_webcontents_required");
   }
   const view = new WebContentsViewCtor({
-    webContents: options.webContents,
+    webContents: options.webContents as WebContents,
     webPreferences: sanitizedWebPreferences,
   });
   view.setBackgroundColor("#00000000");

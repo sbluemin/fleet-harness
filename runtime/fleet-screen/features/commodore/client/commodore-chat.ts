@@ -1,7 +1,7 @@
 import type { AgentChatTranscriptAttachment, AgentChatTranscriptEntry, AgentChatTranscriptEvent, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import { splitQuotedPrompt } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { CONVERSATION_REFERENCE_MARK, referencePlainText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { type ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import { type ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { Translate } from "@fleet-console/i18n";
 
 import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";

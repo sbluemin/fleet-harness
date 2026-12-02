@@ -2,7 +2,7 @@ import type { ClientTheaterInboxCapability, TheaterInboxAddress } from "./theate
 import type { ReactNode, RefObject } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ConsoleTheaterSummary } from "@fleet-console/protocol/features/workspace/shared/console-state";
+import type { ConsoleTheaterSummary } from "./console-state.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 /**
  * 호스트 크롬에 서는 작은 플러그인 항목(이름은 옛 Command Band 에서 이어진 SDK 계약이다). 대화 중심 화면에서 옛 항목은

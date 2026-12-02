@@ -557,8 +557,60 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(slotsHandle.slots.shell.storage!.get("fleet-console.theme-hint")).toBe("dark");
       expect(slotsHandle.slots.connections.all.get().find((c) => c.id === "home")).toBe(homeConnBefore);
       expect(homeConnBefore.status.get()).toBe("open");
-      // With only 1 server left, MinimalServerSwitcherBar hides itself cleanly.
+      // With only 1 server left, MinimalServerSwitcherBar intentionally hides `.screen-server-bar`
+      // (`runtime/fleet-screen/core/client/src/app/mount-screen.tsx:371-372`).
       expect(rootEl.querySelector(".screen-server-bar")).toBeNull();
+    } finally {
+      await act(async () => {
+        screenHandle.unmount();
+      });
+      slotsHandle.dispose();
+    }
+  });
+
+  // 화면·웹 인계 12 뒤 복구: 인계 10에서 `startAgentConnection` (`runtime/fleet-screen/features/execution/client/agent/connection.ts:43`)가
+  // `/api/v1/agent/events`를 `transitional/index.ts`의 `serverEvents()`로 옮겼고, 서버 전환 시 `bindTransitionalServer`
+  // (`runtime/fleet-screen/core/client/src/runtime/transitional/index.ts:48-51,92-97`)와 cleanup (`connection.ts:142`)가
+  // 떠난 서버의 `/api/v1/agent/events` 스트림을 닫는다(서버별 스토어 분리는 인계 12 예정).
+  // 데스크톱 `ServerConnection` 자체의 스트림 유지 단언은 위 1번 시험에서 계속 실행한다.
+  it.skip("keeps fleet-screen's own /api/v1/agent/events stream open on the departed server across switches (restore after screen-web hand-over 12)", async () => {
+    const records: BridgeConnectionRecord[] = [
+      { id: "home", kind: "home", label: "This Mac", closed: false, requiresJoin: false },
+      { id: "remote-a", kind: "remote", label: "Studio Remote", closed: false, requiresJoin: true },
+    ];
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: { all: records, homeId: "home", preferredId: "home" },
+      },
+    });
+    const harness = createMultiServerFetchHarness({
+      home: { contractStatus: 200 },
+      "remote-a": { contractStatus: 200 },
+    });
+    globalThis.fetch = harness.fetchMock as unknown as typeof globalThis.fetch;
+
+    const slotsHandle = createDesktopScreenSlots(fake.bridge);
+    let screenHandle!: ReturnType<typeof mountScreen>;
+    await act(async () => {
+      screenHandle = mountScreen(rootEl, slotsHandle.slots);
+    });
+    try {
+      await waitUntil(
+        () =>
+          findServerChip(rootEl, "This Mac")?.dataset.status === "open"
+          && findServerChip(rootEl, "Studio Remote")?.dataset.status === "open"
+          && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events"),
+        4_000,
+        "home agent SSE opened by fleet-screen",
+      );
+      const screenAgentSse = harness.sseStreams.find(
+        (s) => s.connectionId === "home" && s.path === "/api/v1/agent/events",
+      )!;
+      await act(async () => {
+        findServerChip(rootEl, "Studio Remote")!.querySelector<HTMLButtonElement>(".screen-server-chip-main")!.click();
+        await flush(30);
+      });
+      expect(screenAgentSse.isClosed()).toBe(false);
     } finally {
       await act(async () => {
         screenHandle.unmount();

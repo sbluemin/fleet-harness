@@ -2,12 +2,12 @@ import { usePaneOverlay } from "./use-pane-overlay.js";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientExpandedSurfacesCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
+import type { ClientExpandedSurfacesCapability } from "../../../../../features/workspace/shared/navigation-ports.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { OpenLinkHandler } from "@fleet-console/link/core";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ConversationToolScope, PaneDescriptor, PaneOpenRequest } from "@fleet-console/protocol/features/workspace/shared/pane";
+import type { ConversationToolScope, PaneDescriptor, PaneOpenRequest } from "../../../../../features/workspace/shared/pane.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 import { createHostCapabilities } from "../../integration/feature-capabilities.js";

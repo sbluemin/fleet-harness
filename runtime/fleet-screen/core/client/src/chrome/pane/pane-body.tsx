@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { OpenLinkHandler } from "@fleet-console/link/core";
 import type { ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ConversationToolScope, PaneDescriptor, PaneMount, PaneOpenRequest, PanesCapability } from "@fleet-console/protocol/features/workspace/shared/pane";
+import type { ConversationToolScope, PaneDescriptor, PaneMount, PaneOpenRequest, PanesCapability } from "../../../../../features/workspace/shared/pane.js";
 import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientExpandedSurfacesCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
-import type { ClientPreferencesCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
+import type { ClientExpandedSurfacesCapability } from "../../../../../features/workspace/shared/navigation-ports.js";
+import type { ClientPreferencesCapability } from "../../../../../features/settings/shared/client-ports.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 import type { HostPaneContext } from "./pane-registry.js";

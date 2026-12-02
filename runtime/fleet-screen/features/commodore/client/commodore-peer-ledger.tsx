@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ConversationSpeaker, ConversationParticipant } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationSpeaker, ConversationParticipant } from "../../execution/shared/conversation/types.js";
 import type { AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import { commodoreChatEntries } from "./commodore-chat.js";
 import { commodoreLedgerRenderer, loadCommodore, loadTranscript, transcriptNeeded, useCommodore } from "./commodore-state.js";

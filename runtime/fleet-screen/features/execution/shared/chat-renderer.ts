@@ -4,7 +4,7 @@ import type { ComposerQuote } from "@fleet-console/protocol/features/execution/c
 import type { ComponentType, ReactNode } from "react";
 
 import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import type { ConversationDecision, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationDecision, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "./conversation/types.js";
 import type { MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 /**

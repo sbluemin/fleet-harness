@@ -7,9 +7,9 @@ import type { ReactNode } from "react";
 
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import type { OpenLinkHandler } from "@fleet-console/link/core";
-import type { ClientApiCapability, ClientLifecycleCapability } from "../../../foundation/infra/src/http/client-ports.js";
+import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
-import type { ConsoleTheme } from "../../settings/shared/theme.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 /**
  * 페인(Pane) — 표면 안의 한 '열'이다.

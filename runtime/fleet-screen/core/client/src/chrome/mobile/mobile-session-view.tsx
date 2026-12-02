@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { ClientMobileObjectiveCapability } from "@fleet-console/protocol/features/workspace/shared/mobile";
+import type { ClientMobileObjectiveCapability } from "../../../../../features/workspace/shared/mobile.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
-import type { ObjectiveKindDescriptor, ObjectiveRenderContext, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveKindDescriptor, ObjectiveRenderContext, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
 
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { createHostCapabilities } from "../../integration/feature-capabilities.js";

@@ -6,7 +6,7 @@ import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import type { ApiCatalogEntry as SdkApiCatalogEntry } from "@fleet-console/protocol/foundation/infra/src/http/catalog";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
-import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
 
 export type ThemeId = "dark" | "light";
 

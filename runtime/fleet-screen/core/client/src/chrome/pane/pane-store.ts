@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { PaneCloseContext, PaneMount, PaneOpenRequest, PaneRole } from "@fleet-console/protocol/features/workspace/shared/pane";
+import type { PaneCloseContext, PaneMount, PaneOpenRequest, PaneRole } from "../../../../../features/workspace/shared/pane.js";
 import { createListenerSet } from "../../integration/listener-set.js";
 
 /**

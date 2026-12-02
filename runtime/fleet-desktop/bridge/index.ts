@@ -15,11 +15,17 @@ import {
   CONNECTIONS_BRIDGE_EVENTS,
   type BridgeConnectionRecord,
 } from "./connections.js";
-import type {
-  BridgePagePresentationEntry,
-  BridgePageViewport,
+import {
+  PAGES_BRIDGE_ACTIONS,
+  PAGES_BRIDGE_EVENTS,
+  type BridgePagePresentationEntry,
+  type BridgePageSurfaceRef,
+  type BridgePageViewport,
 } from "./pages.js";
-import type { PopupLayerSlotId } from "./popups.js";
+import {
+  POPUPS_BRIDGE_ACTIONS,
+  type PopupLayerSlotId,
+} from "./popups.js";
 import {
   SHELL_BRIDGE_ACTIONS,
   SHELL_BRIDGE_EVENTS,
@@ -104,6 +110,30 @@ export interface DesktopBootstrapData {
   };
 }
 
+/** 떼어낸 브라우저 창 문서(`fleet-desktop://app/browser-window.html`) 전용 최소 부트스트랩. */
+export interface DetachedWindowBootstrapData {
+  readonly schemaVersion: 1;
+  readonly document: "browser-window";
+  readonly platform: "darwin" | "win32" | "linux";
+  readonly surface: BridgePageSurfaceRef;
+  readonly locale: string;
+  readonly theme: "dark" | "light";
+  readonly storage: {
+    readonly entries: Readonly<Record<string, string>>;
+  };
+  readonly titleBar: {
+    readonly cutouts: BridgeTitleBarCutouts;
+  };
+  readonly fonts: {
+    readonly scale: number;
+  };
+  readonly popupLayer: {
+    readonly mode: "same-document" | "view-pool" | "child-window";
+    readonly layerUrl?: string;
+    readonly slots?: readonly PopupLayerSlotId[];
+  };
+}
+
 // ─── Domain Action Catalogs & Unified Registry ────────────────────────────────
 
 /**
@@ -127,17 +157,20 @@ export function createBridgeActionRegistry(
 
 /**
  * 현재 메인에 처리기가 연결된 활성 도메인 묶음.
- * `pages`·`popups`·`chrome` 처리기가 구현되는 임무에서 각 도메인 표를 여기에 추가한다.
+ * 처리기가 구현된 도메인만 활성 등록부에 올린다.
  */
 export const DESKTOP_BRIDGE_DOMAINS = {
   shell: SHELL_BRIDGE_ACTIONS,
   connections: CONNECTIONS_BRIDGE_ACTIONS,
+  pages: PAGES_BRIDGE_ACTIONS,
+  popups: POPUPS_BRIDGE_ACTIONS,
   updates: UPDATES_BRIDGE_ACTIONS,
 } as const;
 
 export const DESKTOP_BRIDGE_EVENTS = {
   ...SHELL_BRIDGE_EVENTS,
   ...CONNECTIONS_BRIDGE_EVENTS,
+  ...PAGES_BRIDGE_EVENTS,
   ...UPDATES_BRIDGE_EVENTS,
 } as const;
 

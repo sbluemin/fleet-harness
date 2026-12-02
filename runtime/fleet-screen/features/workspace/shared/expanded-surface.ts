@@ -7,9 +7,9 @@ import type { ReactNode } from "react";
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import type { OpenLinkHandler } from "@fleet-console/link/core";
 import type { ConversationToolScope } from "./pane.js";
-import type { ClientApiCapability, ClientLifecycleCapability } from "../../../foundation/infra/src/http/client-ports.js";
+import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
-import type { ConsoleTheme } from "../../settings/shared/theme.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 /**
  * 확대 표면(Expanded Surface) — 캔버스를 덮는 비모달 작업면이다.

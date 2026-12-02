@@ -88,7 +88,19 @@ import { createDeviceStorage } from "./device-storage.js";
 import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
 import { createOwnScreenController, isOwnScreenMode, toBridgeConnectionRecords } from "./own-screen-controller.js";
-import { createScreenBridge, type BridgeWebContents, type ScreenBridge } from "./screen-bridge.js";
+import {
+  createOwnScreenPageHost,
+  createPageSlotController,
+  DESKTOP_BROWSER_WINDOW_URL,
+  type PageSlotController,
+} from "./page-slot-controller.js";
+import {
+  createElectronPopupSlotView,
+  createPopupLayerPool,
+  createPopupLayerPoolRegistry,
+  type PopupLayerPool,
+} from "./popup-layer-pool.js";
+import { createScreenBridge, type BridgeTopicPolicy, type BridgeWebContents, type ScreenBridge } from "./screen-bridge.js";
 import { keepWindowEnabled, withOwnModal } from "./native-modal-guard.js";
 import { createSwitchHold } from "./switch-hold.js";
 import { createThemeMemory, opaqueTitleBarOverlay } from "./theme-memory.js";
@@ -796,11 +808,27 @@ async function boot(): Promise<void> {
     if (emulated) return finish(await capturePage());
     return null;
   };
+  let ownScreenBrowserDisplay: BrowserSurfaceHost | null = null;
+  const activeBrowserDisplay: BrowserSurfaceHost & { conceal(): void } = ownScreenMode
+    ? {
+      apply: (surface, chrome, origin, viewOnly) => { ownScreenBrowserDisplay?.apply(surface, chrome, origin, viewOnly); },
+      target: () => ownScreenBrowserDisplay?.target() ?? null,
+      lastPage: () => ownScreenBrowserDisplay?.lastPage() ?? null,
+      inputLocked: () => ownScreenBrowserDisplay?.inputLocked() ?? false,
+      refresh: () => { ownScreenBrowserDisplay?.refresh(); },
+      dispose: () => { ownScreenBrowserDisplay?.dispose(); },
+      conceal: () => {},
+    }
+    : browserSurface;
   const browserHost = createManagedBrowserHost({
-    display: browserSurface,
+    display: activeBrowserDisplay,
     log: (message) => logger.error(message),
     createSession: (connection: ManagedBrowserConnection, surface: BrowserSurfaceHost) => createDesktopBrowserViews({
-    shell: () => window && !window.isDestroyed() ? createMainPageHost(window, (base) => { try { return screen.getDisplayMatching(base.getBounds()).scaleFactor; } catch { return 1; } }) : null,
+    shell: () => {
+      if (!window || window.isDestroyed()) return null;
+      const scale = (base: BaseWindow) => { try { return screen.getDisplayMatching(base.getBounds()).scaleFactor; } catch { return 1; } };
+      return ownScreenMode ? createOwnScreenPageHost(window, scale) : createMainPageHost(window, scale);
+    },
     consoleContents: () => window && !window.isDestroyed() ? window.consoleContents : null,
     surface,
     // 항해는 에이전트도 수행한다 — 페이지 적재가 Console의 입력 포커스를 가져가면 안 된다.
@@ -1433,6 +1461,129 @@ async function boot(): Promise<void> {
     if (ownScreenManagedLifecycle) {
       void ownScreenManagedLifecycle.syncManagedWsl();
     }
+    const ownScreenDisplayScale = (base: BaseWindow): number => {
+      try {
+        return screen.getDisplayMatching(base.getBounds()).scaleFactor;
+      } catch {
+        return 1;
+      }
+    };
+    const ownScreenPopupPools = ownScreenMode ? createPopupLayerPoolRegistry<WebContentsView>() : null;
+    let ownScreenMainWindowId = "main";
+    let ownScreenMainPopupPool: PopupLayerPool<WebContentsView> | null = null;
+    let unregisterMainPopupPool: (() => void) | null = null;
+    const ownScreenPageSlots: PageSlotController<WebContentsView> | null = ownScreenMode && ownScreenPopupPools
+      ? createPageSlotController<WebContentsView>({
+        popupPools: ownScreenPopupPools,
+        getMainWindow: () => {
+          if (!window || window.isDestroyed()) return null;
+          const active = window;
+          return {
+            windowId: ownScreenMainWindowId,
+            pageHost: createOwnScreenPageHost(active, ownScreenDisplayScale),
+            getContentBounds: () => active.base.getContentBounds(),
+            getZoomFactor: () => (active.consoleContents.isDestroyed() ? 1 : active.consoleContents.getZoomFactor()),
+            isDestroyed: () => active.isDestroyed(),
+          };
+        },
+        events: {
+          emitViewportChanged: (viewport) => {
+            screenBridge?.emit("pages.viewportChanged", viewport);
+          },
+          emitPresentationChanged: (entry) => {
+            screenBridge?.emit("pages.presentationChanged", entry);
+          },
+          emitHostRequest: (request) => {
+            screenBridge?.emit("pages.hostRequest", request);
+          },
+          emitAttachment: (event) => {
+            screenBridge?.emit("pages.attachment", event);
+          },
+        },
+        createDetachedWindow: ({ windowId, surface, onClosed, onResize, onZoomChanged }) => {
+          const detachedShell = createSecureShellWindow(BaseWindow, WebContentsView, {
+            iconPath: desktopResources.iconPath,
+            platform: process.platform,
+            ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
+            ...(rememberedTheme ? { titleBarOverlay: rememberedTheme.titleBarOverlay } : {}),
+            ...(chromeBand !== undefined ? { chromeBand } : {}),
+            ...(ownScreenDetachedSession
+              ? { screenPreloadPath: desktopResources.screenPreloadPath, screenSession: ownScreenDetachedSession }
+              : {}),
+          });
+          const detachedPool = createPopupLayerPool<WebContentsView>({
+            windowId,
+            openerContents: detachedShell.consoleContents,
+            hostWindow: detachedShell.base,
+            getContentBounds: () => detachedShell.base.getContentBounds(),
+            getZoomFactor: () =>
+              (detachedShell.consoleContents.isDestroyed() ? 1 : detachedShell.consoleContents.getZoomFactor()),
+            createSlotView: (_slot, opts, sanitized) =>
+              createElectronPopupSlotView(WebContentsView, opts, sanitized),
+            setPopupPool: (next) => detachedShell.stack.setPopupPool(next),
+            log: (message) => logger.info(message),
+          });
+          applyOwnScreenWindowPolicy(detachedShell.consoleContents, {
+            allowPopupWindowOpen: (details) => detachedPool.handleWindowOpen(details),
+            onPermissionDenied: (permission, phase) =>
+              logger.info(`own-screen detached permission ${phase} denied permission=${permission}`),
+          });
+          const detachDetachedBridge = screenBridge
+            ? screenBridge.attach(detachedShell.consoleContents, { role: "detached", windowId, surface })
+            : () => {};
+          detachedShell.base.on("resize", () => {
+            detachedShell.stack.layoutConsole();
+            onResize();
+          });
+          detachedShell.consoleContents.on("zoom-changed", () => {
+            if (!detachedShell.consoleContents.isDestroyed()) {
+              onZoomChanged(detachedShell.consoleContents.getZoomFactor());
+            }
+          });
+          detachedShell.base.once("closed", () => {
+            onClosed();
+          });
+          void detachedShell.loadURL(DESKTOP_BROWSER_WINDOW_URL).catch((error: unknown) => {
+            logger.error(`own-screen detached browser window load failed: ${describeError(error)}`);
+          });
+          detachedShell.show();
+          return {
+            windowId,
+            window: {
+              isDestroyed: () => detachedShell.base.isDestroyed(),
+              isMinimized: () => detachedShell.base.isMinimized(),
+              isMaximized: () => detachedShell.base.isMaximized(),
+              isFullScreen: () => detachedShell.base.isFullScreen(),
+              minimize: () => detachedShell.base.minimize(),
+              maximize: () => detachedShell.base.maximize(),
+              unmaximize: () => detachedShell.base.unmaximize(),
+              restore: () => detachedShell.base.restore(),
+              show: () => detachedShell.base.show(),
+              focus: () => detachedShell.base.focus(),
+              close: () => detachedShell.base.close(),
+            },
+            pageHost: createOwnScreenPageHost(detachedShell, ownScreenDisplayScale),
+            popupPool: detachedPool,
+            getContentBounds: () => detachedShell.base.getContentBounds(),
+            getZoomFactor: () =>
+              (detachedShell.consoleContents.isDestroyed() ? 1 : detachedShell.consoleContents.getZoomFactor()),
+            detachBridge: detachDetachedBridge,
+            closeDocument: () => {
+              try {
+                if (!detachedShell.consoleContents.isDestroyed()) detachedShell.consoleContents.close();
+              } catch { /* already closed */ }
+            },
+          };
+        },
+        onSurfaceChanged: () => {
+          browserHost.refresh();
+        },
+        log: (message) => logger.info(message),
+      })
+      : null;
+    ownScreenBrowserDisplay = ownScreenPageSlots
+      ? ownScreenPageSlots.createBrowserSurfaceHost({ connectionId: "home", surfaceId: "default" })
+      : null;
     const ownScreenController = ownScreenMode
       ? createOwnScreenController({
         platform: process.platform,
@@ -1454,6 +1605,7 @@ async function boot(): Promise<void> {
             },
           }
           : {}),
+        ...(ownScreenPageSlots ? { pages: ownScreenPageSlots } : {}),
         onBandChanged: (nextBand) => {
           chromeBand = nextBand;
           refreshNativeChrome();
@@ -1479,10 +1631,19 @@ async function boot(): Promise<void> {
         log: (message) => logger.info(message),
       })
       : null;
+    const ownScreenExtraTopicPolicies = new Map<string, BridgeTopicPolicy>([
+      ["detached.themeChanged", { audience: "detached" }],
+      ["detached.localeChanged", { audience: "detached" }],
+      ["detached.fontsScaleChanged", { audience: "detached" }],
+    ]);
     screenBridge = ownScreenController
       ? createScreenBridge({
-        getBootstrap: () => ownScreenController.getBootstrapData(),
+        getBootstrap: (role, caller) =>
+          role === "detached"
+            ? ownScreenController.getDetachedBootstrapData(caller)
+            : ownScreenController.getBootstrapData(),
         handlers: ownScreenController.handlers,
+        extraTopicPolicies: ownScreenExtraTopicPolicies,
         log: (message) => logger.info(message),
       })
       : null;
@@ -1521,6 +1682,12 @@ async function boot(): Promise<void> {
       detachScreenBridge = null;
       unbindOwnScreenWindow?.();
       unbindOwnScreenWindow = null;
+      unregisterMainPopupPool?.();
+      unregisterMainPopupPool = null;
+      ownScreenMainPopupPool?.dispose();
+      ownScreenMainPopupPool = null;
+      ownScreenBrowserDisplay = null;
+      ownScreenPageSlots?.dispose();
       screenBridge?.dispose();
       ownScreenController?.dispose();
     };
@@ -1553,7 +1720,7 @@ async function boot(): Promise<void> {
             screen,
             initialOverlay: rememberedTheme?.titleBarOverlay ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
             getZoomFactor: () => createdWindow.consoleContents.getZoomFactor(),
-            inset: () => browserSurface.captionInset("pane"),
+            inset: () => (ownScreenMode ? 0 : browserSurface.captionInset("pane")),
           })
           : null;
         createdWindow.base.once("closed", () => {
@@ -1564,6 +1731,10 @@ async function boot(): Promise<void> {
           detachScreenBridge = null;
           unbindOwnScreenWindow?.();
           unbindOwnScreenWindow = null;
+          unregisterMainPopupPool?.();
+          unregisterMainPopupPool = null;
+          ownScreenMainPopupPool?.dispose();
+          ownScreenMainPopupPool = null;
           ownScreenController?.dispose();
           cancelComputerCapture?.();
           cancelComputerCapture = null;
@@ -1592,10 +1763,30 @@ async function boot(): Promise<void> {
         controls.attachWindow(createdWindow);
         lifecycle.attachWindow(createdWindow);
         if (ownScreenController && screenBridge) {
+          ownScreenMainWindowId = "main";
+          unregisterMainPopupPool?.();
+          ownScreenMainPopupPool?.dispose();
+          ownScreenMainPopupPool = createPopupLayerPool<WebContentsView>({
+            windowId: ownScreenMainWindowId,
+            openerContents: createdWindow.consoleContents,
+            hostWindow: createdWindow.base,
+            getContentBounds: () => createdWindow.base.getContentBounds(),
+            getZoomFactor: () =>
+              (createdWindow.consoleContents.isDestroyed() ? 1 : createdWindow.consoleContents.getZoomFactor()),
+            createSlotView: (_slot, opts, sanitized) =>
+              createElectronPopupSlotView(WebContentsView, opts, sanitized),
+            setPopupPool: (next) => createdWindow.stack.setPopupPool(next),
+            log: (message) => logger.info(message),
+          });
+          unregisterMainPopupPool = ownScreenPopupPools?.register(ownScreenMainWindowId, ownScreenMainPopupPool) ?? null;
           applyOwnScreenWindowPolicy(createdWindow.consoleContents, {
+            allowPopupWindowOpen: (details) => ownScreenMainPopupPool?.handleWindowOpen(details) ?? null,
             onPermissionDenied: (permission, phase) => logger.info(`own-screen permission ${phase} denied permission=${permission}`),
           });
-          detachScreenBridge = screenBridge.attach(createdWindow.consoleContents, { role: "main" });
+          detachScreenBridge = screenBridge.attach(createdWindow.consoleContents, {
+            role: "main",
+            windowId: ownScreenMainWindowId,
+          });
           unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
           createdWindow.consoleContents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
             if (isMainFrame) {
@@ -1647,12 +1838,14 @@ async function boot(): Promise<void> {
           controls.zoomChanged(createdWindow.consoleContents, zoomDirection);
           refreshNativeChrome();
           ownScreenController?.notifyCutoutsChanged();
+          ownScreenPageSlots?.notifyMainWindowZoomChanged(createdWindow.consoleContents.getZoomFactor());
           browserHost.refresh();
         });
         // 칸의 자리와 페이지 자리는 이 셸이 정한다 — 창 크기가 바뀌면 같은 틱에 Console·크롬·페이지를 함께 다시 놓는다.
         createdWindow.base.on("resize", () => {
           const bounds = createdWindow.stack.layoutConsole();
           startupEntry?.setBounds(bounds);
+          ownScreenPageSlots?.notifyMainWindowResized();
           browserHost.refresh();
         });
         // 시작 시 복원되는 줌은 이벤트를 내지 않는다 — 로드가 끝난 자리에서 네이티브 크롬의 기하를 재확인한다.

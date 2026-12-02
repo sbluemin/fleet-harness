@@ -219,6 +219,12 @@ export const PAGES_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validatePageSurfaceArgs,
   }),
+  closeWindow: definePagesAction<"pages.closeWindow", BridgePageSurfaceRef, { readonly ok: true }>({
+    name: "pages.closeWindow",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    validate: validatePageSurfaceArgs,
+  }),
   setForwardedShortcuts: definePagesAction<
     "pages.setForwardedShortcuts",
     BridgePageForwardedShortcutsInput,

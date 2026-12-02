@@ -1,4 +1,4 @@
-import type { ClientSettingsCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
+import type { ClientSettingsCapability } from "../shared/client-ports.js";
 import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /** 조합이 고른 설정 문서 한 칸. 소유자 이름이나 저장 위치는 브라우저 호출자가 바꾸지 않는다. */
