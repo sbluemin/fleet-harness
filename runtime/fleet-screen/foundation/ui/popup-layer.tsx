@@ -1011,6 +1011,8 @@ export function usePopupDismiss({
     };
   }, [controller, explicitLayerId, isUnprovided, layerId, open, popupRoot, scopeId, surfaceRef]);
 
+  const hasScrollDismiss = Boolean(dismissOnScroll);
+
   React.useEffect(() => {
     if (!open || !controller) return undefined;
     const popupDoc = getOwnerDocument(surfaceRef.current)
@@ -1080,7 +1082,7 @@ export function usePopupDismiss({
     for (const doc of docs) {
       doc.addEventListener("pointerdown", handlePointerDown, true);
       doc.addEventListener("keydown", handleKeyDown, true);
-      if (dismissOnScroll) doc.addEventListener("scroll", handleScroll, true);
+      if (hasScrollDismiss) doc.addEventListener("scroll", handleScroll, true);
     }
     for (const win of wins) {
       if (dismissOnBlur) win.addEventListener("blur", handleBlur);
@@ -1094,14 +1096,14 @@ export function usePopupDismiss({
       for (const doc of docs) {
         doc.removeEventListener("pointerdown", handlePointerDown, true);
         doc.removeEventListener("keydown", handleKeyDown, true);
-        if (dismissOnScroll) doc.removeEventListener("scroll", handleScroll, true);
+        if (hasScrollDismiss) doc.removeEventListener("scroll", handleScroll, true);
       }
       for (const win of wins) {
         if (dismissOnBlur) win.removeEventListener("blur", handleBlur);
         if (dismissOnResize && win !== screenWin) win.removeEventListener("resize", handleResize);
       }
     };
-  }, [controller, dismissOnBlur, dismissOnResize, dismissOnScroll, layerId, open, popupRoot, surfaceRef]);
+  }, [controller, dismissOnBlur, dismissOnResize, hasScrollDismiss, layerId, open, popupRoot, surfaceRef]);
 }
 
 /* ── 포커스 진입 · 가두기(Tab) · 되돌리기 훅 (`mode="modal"` 전용) ─────────── */
