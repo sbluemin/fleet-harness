@@ -3,7 +3,11 @@ import type { ManagedConsoleControls } from "../../../slots/index.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
-import { isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
+import {
+  getTransitionalServer,
+  getTransitionalSlots,
+  serverRequest,
+} from "../../../core/client/src/runtime/transitional/index.js";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
   DESKTOP_REMOTE_PREVIEW_FRAME_PATH,
@@ -43,10 +47,6 @@ type CaptureFailure = "accessibility_permission_required" | "screen_recording_pe
  */
 type RemoteFrame = { readonly url: string | null; readonly lastFrameAt: number | null; readonly waitingSince: number; readonly off: boolean };
 type Capture = { target: CaptureTarget; stream: MediaStream | null; failed: boolean; retry?: () => void; failure?: CaptureFailure; remote?: RemoteFrame; localStillUrl?: string | null };
-/** 창을 든 Desktop에게 손쉬운 사용 권한을 묻거나 화면 기록 설정을 열게 한다. 서버는 실제로 그 사유로 막혀 있을 때만 로컬 셸에 넘긴다. */
-const DESKTOP_WINDOW_COMMAND_PATH = "/api/v1/desktop/window/command";
-/** Desktop이 읽어 둔 화면 기록 사유. 프로토콜의 DESKTOP_SCREEN_PERMISSION_PATH 와 같다. 브라우저 번들은 node 프로토콜을 가져오지 않는다. */
-const DESKTOP_SCREEN_PERMISSION_PATH = "/api/v1/desktop/screen-permission";
 const SCREEN_RECORDING_PERMISSION_REASON = "screen_recording_permission_required" as const;
 
 export type ComputerCaptureResult =
@@ -95,19 +95,6 @@ const EMPTY_MANAGED_TARGETS: readonly string[] = [];
 const NOOP_UNSUBSCRIBE = () => undefined;
 type PermissionKind = "screen-recording" | "accessibility";
 const PermissionRequesterContext = createContext<(kind: PermissionKind) => void>(() => undefined);
-
-/** 캡처가 거절된 뒤에만 묻는다. 고정 코드가 아니면 사유 없음으로 보아 일반 재시도를 유지한다. */
-async function readScreenRecordingFailure(): Promise<typeof SCREEN_RECORDING_PERMISSION_REASON | undefined> {
-  try {
-    const response = await fetch(DESKTOP_SCREEN_PERMISSION_PATH, { signal: AbortSignal.timeout(3000) });
-    if (!response.ok) return undefined;
-    const body: unknown = await response.json();
-    if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
-    return (body as { reason?: unknown }).reason === SCREEN_RECORDING_PERMISSION_REASON ? SCREEN_RECORDING_PERMISSION_REASON : undefined;
-  } catch {
-    return undefined;
-  }
-}
 /** 지금 이 창 캡처를 원격 기기가 받아 가는가(서버가 센 시청 세션 수). 호스트 카드의 공유 칩이 읽는다. */
 const RemoteViewersContext = createContext(0);
 
@@ -142,7 +129,7 @@ function previewTargetUrl(path: string, targetId: string): string {
 }
 
 function uploadPreviewStill(targetId: string, jpeg: Blob, signal: AbortSignal) {
-  return fetch(previewTargetUrl(DESKTOP_REMOTE_PREVIEW_FRAME_PATH, targetId), {
+  return serverRequest(previewTargetUrl(DESKTOP_REMOTE_PREVIEW_FRAME_PATH, targetId), {
     method: "POST", headers: { "Content-Type": "image/jpeg" }, body: jpeg, signal,
   });
 }
@@ -242,39 +229,28 @@ function readActivity(value: unknown): ObjectiveUseActivity {
 export function ComputerScreenShareProvider({
   children,
   managed,
-  connectionId = null,
+  connectionId,
 }: {
   readonly children: ReactNode;
-  /** `slots.shell.managed`. 생략(undefined) 시 얇은 경로 전의 기존 셸 호환 경로를 따른다. */
+  /** `slots.shell.managed`. 생략 시 바인딩된 슬롯에서 읽는다. */
   readonly managed?: ManagedConsoleControls | null;
-  /** 지금 보이는 서버 연결 id(`ServerConnection.id`). `managed`와 함께 넘긴다. */
+  /** 지금 보이는 서버 연결 id(`ServerConnection.id`). 생략 시 바인딩된 활성 서버에서 읽는다. */
   readonly connectionId?: string | null;
 }) {
+  const resolvedManaged = managed !== undefined ? managed : (getTransitionalSlots()?.shell.managed ?? null);
+  const resolvedConnectionId = connectionId !== undefined ? connectionId : (getTransitionalServer()?.id ?? null);
   const managedTargets = useSyncExternalStore(
     useCallback(
-      (listener: () => void) => (managed ? managed.targets.subscribe(listener) : NOOP_UNSUBSCRIBE),
-      [managed],
+      (listener: () => void) => (resolvedManaged ? resolvedManaged.targets.subscribe(listener) : NOOP_UNSUBSCRIBE),
+      [resolvedManaged],
     ),
-    useCallback(() => (managed ? managed.targets.get() : EMPTY_MANAGED_TARGETS), [managed]),
+    useCallback(() => (resolvedManaged ? resolvedManaged.targets.get() : EMPTY_MANAGED_TARGETS), [resolvedManaged]),
     () => EMPTY_MANAGED_TARGETS,
   );
-  const usingSlot = managed !== undefined;
-  const localCaptureEnabled = usingSlot
-    ? canCaptureManagedTarget(managed ?? null, connectionId, managedTargets)
-    : isDesktopShell();
+  const localCaptureEnabled = canCaptureManagedTarget(resolvedManaged, resolvedConnectionId, managedTargets);
   const requestPermission = useCallback((kind: PermissionKind) => {
-    if (usingSlot) {
-      void requestManagedPermission(managed ?? null, connectionId, kind).catch(() => undefined);
-      return;
-    }
-    const command = kind === "screen-recording" ? "open-screen-recording-settings" : "request-accessibility-permission";
-    void fetch(DESKTOP_WINDOW_COMMAND_PATH, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ command }),
-      signal: AbortSignal.timeout(3000),
-    }).catch(() => undefined);
-  }, [usingSlot, managed, connectionId]);
+    void requestManagedPermission(resolvedManaged, resolvedConnectionId, kind).catch(() => undefined);
+  }, [resolvedManaged, resolvedConnectionId]);
   const [capture, setCapture] = useState<Capture | null>(null);
   const [visibleStillCards, setVisibleStillCards] = useState<ReadonlyMap<string, number>>(() => new Map());
   const reportStillCardVisibility = useCallback((id: string, visible: boolean) => {
@@ -306,7 +282,7 @@ export function ComputerScreenShareProvider({
     });
     // 최초 mount 는 connectObjectiveRecordsSse 가 연 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
     // 이후 변화는 스트림이, 재연결은 서버가 다시 보내는 핸드셰이크 스냅샷이 채운다.
-    void fetch("/api/v1/objective-use", { signal: AbortSignal.timeout(3000) })
+    void serverRequest("/api/v1/objective-use", { signal: AbortSignal.timeout(3000) })
       .then(async (response) => {
         if (!response.ok) throw new Error("objectiveRecord_use_unavailable");
         const body = await response.json();
@@ -316,7 +292,7 @@ export function ComputerScreenShareProvider({
     return () => { disposed = true; unsubscribe(); setObjectiveUseRequestIds([]); };
   }, []);
   useEffect(() => {
-    if (!localCaptureEnabled) return;
+    if (!localCaptureEnabled || resolvedManaged === null || resolvedConnectionId === null) return;
     let disposed = false;
     let currentId: string | null = null;
     let stream: MediaStream | null = null;
@@ -362,19 +338,7 @@ export function ComputerScreenShareProvider({
       const generation = captureGeneration;
       acquiring = true;
       try {
-        let acquired: ComputerCaptureResult;
-        if (usingSlot && managed && connectionId !== null) {
-          acquired = await captureManagedWindow(managed, connectionId, target.id);
-        } else {
-          try {
-            const next = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 10, max: 15 } }, audio: false });
-            acquired = { ok: true, stream: next };
-          } catch (error) {
-            console.warn("Computer capture unavailable", error instanceof Error ? error.name : "unknown");
-            const failure = await readScreenRecordingFailure();
-            acquired = failure ? { ok: false, failure } : { ok: false };
-          }
-        }
+        const acquired = await captureManagedWindow(resolvedManaged, resolvedConnectionId, target.id);
         if (disposed || generation !== captureGeneration || currentId !== target.id) {
           if (acquired.ok) acquired.stream.getTracks().forEach((track) => track.stop());
           return;
@@ -452,7 +416,7 @@ export function ComputerScreenShareProvider({
     const unsubscribeConnection = subscribeStore(releaseOfflineCapture);
     releaseOfflineCapture();
     // mount가 핸드셰이크보다 늦으면 한 번만 보정한다. 재연결과 이후 변화는 SSE가 맡는다.
-    void fetch("/api/v1/desktop/computer-capture", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]) })
+    void serverRequest("/api/v1/desktop/computer-capture", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]) })
       .then(async (response) => {
         if (!response.ok) throw new Error("capture_target_unavailable");
         const body: unknown = await response.json();
@@ -460,7 +424,7 @@ export function ComputerScreenShareProvider({
       })
       .catch(() => undefined);
     return () => { disposed = true; controller.abort(); unsubscribe(); unsubscribeViewers(); unsubscribeConnection(); stop(); setCapture(null); setRemoteViewers(0); };
-  }, [localCaptureEnabled, usingSlot, managed, connectionId]);
+  }, [localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
   const stillId = capture?.target.offscreen ? capture.target.id : null;
   const visibleStill = stillId !== null && visibleStillCards.has(stillId);
   const hasRemoteViewers = remoteViewers > 0;
@@ -479,7 +443,7 @@ export function ComputerScreenShareProvider({
       if (!demand.visibleStill && !demand.hasRemoteViewers) return;
       fetching = true;
       try {
-        const response = await fetch(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, stillId), {
+        const response = await serverRequest(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, stillId), {
           method: "POST", cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
         });
         if (controller.signal.aborted) return;
@@ -525,7 +489,7 @@ export function ComputerScreenShareProvider({
       while (!signal.aborted) {
         let response: Response;
         try {
-          response = await fetch(`${REMOTE_PREVIEW_FRAME_PATH}?${REMOTE_PREVIEW_AFTER_PARAM}=${afterSeq}`, { cache: "no-store", signal });
+          response = await serverRequest(`${REMOTE_PREVIEW_FRAME_PATH}?${REMOTE_PREVIEW_AFTER_PARAM}=${afterSeq}`, { cache: "no-store", signal });
         } catch {
           // 네트워크 지연·끊김 — 마지막 이미지는 그대로 두고 경과 시간으로 알린다.
           if (signal.aborted) return;
@@ -580,7 +544,7 @@ export function ComputerScreenShareProvider({
     // 채널은 지난 프레임을 다시 보내지 않는다 — 핸드셰이크 뒤에 붙은 화면이 진행 중인 사용을 놓치지 않게 1회 읽는다.
     // 원격 full이 아니면(로컬 화면 404, monitoring 403) 아무것도 하지 않는다.
     const initial = new AbortController();
-    void fetch(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: AbortSignal.any([initial.signal, AbortSignal.timeout(3000)]) })
+    void serverRequest(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: AbortSignal.any([initial.signal, AbortSignal.timeout(3000)]) })
       .then(async (response) => {
         if (!response.ok) return;
         const body: unknown = await response.json();
