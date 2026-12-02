@@ -538,6 +538,46 @@ html[data-titlebar-trailing="true"] .update-outcome {
   position: relative;
 }
 
+.screen-workspace-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.screen-workspace-app {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 멈춤 오버레이(`design.md` 2.3절): 팝업 층(`slots.popups`) 대신 작업 영역 안 덮개로 그려
+   서버 전환 막대·스위처가 언제든 클릭된다. `unauthorized`·미개봉 서버는 불투명 스크림으로 배경을 가린다. */
+.screen-stop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-modal, 200);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: color-mix(in oklch, var(--ink-abyss) 84%, transparent);
+  color: var(--text-primary);
+}
+
+.screen-stop-overlay[data-opaque="true"] {
+  background: var(--ink-abyss);
+}
+
+.screen-workspace-body[data-stop-overlay-open="true"] .app-toast-host,
+.screen-workspace-body[data-stop-overlay-open="true"] .mobile-toast-host {
+  display: none;
+}
+
 .screen-server-bar {
   display: flex;
   align-items: center;

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
-import { getServerConsoleState, getState, setState } from "../core/client/src/integration/store.js";
+import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
+import { getServerConsoleState, getState, openKeyboardShortcuts, setState } from "../core/client/src/integration/store.js";
 import {
   createFakeDeviceStorage,
   createFakeScreenSlots,
@@ -480,6 +481,156 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
       Range.prototype.getBoundingClientRect = prevRangeRect;
       bindTransitionalServer(null)();
+    }
+  });
+
+  it("dismisses open modals/menus/toasts, applies inert/aria-hidden, suppresses global shortcuts, and keeps server switcher clickable when StoppedConnectionOverlay rises", async () => {
+    vi.useFakeTimers();
+
+    const makeServer = (id: string, label: string) => createFakeServerConnection({
+      id,
+      kind: id === "srv-ov-a" ? "home" : "remote",
+      label,
+      status: "open",
+      onRequest: (reqPath) => {
+        if (reqPath === "/api/v1/settings/global") {
+          return new Response(JSON.stringify({
+            consolePortMode: "dynamic",
+            consoleStaticPort: null,
+            seenFeatureTours: ["commissioning"],
+            theme: "dark",
+            language: "en",
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          objectiveRecords: [],
+          groups: [],
+          commodores: [],
+          order: [],
+          notes: [],
+          entries: [],
+          total: 0,
+          revision: 0,
+          state: "idle",
+          name: label,
+          workspaces: 0,
+          version: "1.324.0",
+          channel: "local",
+          updateAvailable: false,
+          port: 3000,
+          portMode: "dynamic",
+          requestedPort: null,
+          effectivePort: 3000,
+          portHonored: true,
+        }), { status: 200 });
+      },
+    });
+
+    const connA = makeServer("srv-ov-a", "Overlay Alpha");
+    const connB = makeServer("srv-ov-b", "Overlay Beta");
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    const prevRangeRect = Range.prototype.getBoundingClientRect;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}) });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
+
+    try {
+      act(() => { activeHandle = mountScreen(root, bundle.slots); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+
+      // Open PopupPortal Help menu + KeyboardShortcuts modal + mobile toast before connection stops
+      const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");
+      expect(helpBtn).not.toBeNull();
+      act(() => { helpBtn!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(root.querySelector('[role="menu"]')).not.toBeNull();
+      act(() => {
+        openKeyboardShortcuts();
+        showMobileToast("Pending toast");
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(getState().keyboardShortcutsOpen).toBe(true);
+      expect(root.querySelector(".console-shell > .app-toast-host")).not.toBeNull();
+
+      // Transition to unauthorized -> StoppedConnectionOverlay rises with opaque scrim, NOT via PopupLayerSlot
+      act(() => { connA.status.set("unauthorized"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+
+      const workspaceBody = root.querySelector<HTMLElement>(".screen-workspace-body");
+      const overlay = root.querySelector<HTMLElement>(".screen-stop-overlay");
+      const appLayer = root.querySelector<HTMLElement>(".screen-workspace-app");
+      expect(workspaceBody?.getAttribute("data-stop-overlay-open")).toBe("true");
+      expect(overlay).not.toBeNull();
+      expect(overlay?.getAttribute("data-screen-state")).toBe("unauthorized");
+      expect(overlay?.getAttribute("data-opaque")).toBe("true");
+      expect(appLayer?.getAttribute("aria-hidden")).toBe("true");
+      expect(appLayer?.hasAttribute("inert")).toBe(true);
+      expect(bundle.popups.getHoldCount()).toBe(0);
+
+      // Open PopupPortal menu, modal, and toast host dismissed/suppressed
+      expect(root.querySelector('[role="menu"]')).toBeNull();
+      expect(getState().keyboardShortcutsOpen).toBe(false);
+      expect(root.querySelector(".console-shell > .app-toast-host")).toBeNull();
+      for (const toastHost of root.querySelectorAll(".app-toast-host")) {
+        expect(toastHost.textContent).toBe("");
+      }
+
+      // Global shortcuts (Cmd+K) are suppressed while overlay is open
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
+      });
+      expect(getState().objectiveRecordSearchOpen).toBe(false);
+
+      // Transition unauthorized -> connecting keeps overlay visible with disabled connecting button, then open lifts it
+      act(() => { connA.status.set("connecting"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      const connectingOverlay = root.querySelector<HTMLElement>(".screen-stop-overlay");
+      expect(connectingOverlay?.getAttribute("data-screen-state")).toBe("connecting");
+      expect(connectingOverlay?.querySelector<HTMLButtonElement>("button:disabled")).not.toBeNull();
+
+      // Server switcher bar sits outside the overlay and stays clickable to jump straight to Beta
+      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
+        .find((btn) => btn.textContent?.includes("Overlay Beta"));
+      expect(betaBtn).not.toBeUndefined();
+      act(() => { betaBtn!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+      expect(getTransitionalServer()?.id).toBe("srv-ov-b");
+    } finally {
+      if (activeHandle) {
+        const handle = activeHandle;
+        activeHandle = null;
+        act(() => { handle.unmount(); });
+      }
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      Range.prototype.getBoundingClientRect = prevRangeRect;
     }
   });
 });

@@ -20,6 +20,11 @@ export function bindPopupLayerController(controller: PopupLayerController | null
   activeController = controller;
 }
 
+/** 멈춤 오버레이 진입 시 팝업 층에 등록된 모든 메뉴·팝오버·선택 목록을 최상단부터 일괄 닫는다(`design.md` 2.3절). */
+export function dismissPopupsForStopOverlay(): void {
+  activeController?.dismissAllLayers();
+}
+
 /** 팝업 문서와 메인 문서 양쪽을 합쳐 차단형 모달이 열려 있는지 판정한다. */
 export function hasOpenBlockingModal(documentFor: Document = document): boolean {
   if ((activeController?.getModalCount() ?? 0) > 0) return true;

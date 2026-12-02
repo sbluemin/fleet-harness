@@ -154,7 +154,8 @@ export interface PopupLayerController {
   readonly screenDocument: Document | null;
   registerLayer(record: LayerRecord): () => void;
   setLayerElement(id: string, element: HTMLElement | null): void;
-  pushDismissLayer(id: string): () => void;
+  pushDismissLayer(id: string, onForceDismiss?: () => void): () => void;
+  dismissAllLayers(): void;
   isTopmostDismissLayer(id: string): boolean;
   hasDescendantDismissLayer(id: string): boolean;
   hasForeignBlockingModalAbove(id: string): boolean;
@@ -195,6 +196,7 @@ export function createPopupLayerController(
   // React ref 콜백은 useLayoutEffect(registerLayer)보다 먼저 호출되므로 DOM 요소 맵은 별도로 관리한다.
   const layerElements = new Map<string, HTMLElement>();
   const dismissStack: string[] = [];
+  const dismissCallbacks = new Map<string, () => void>();
   const blockingModals = new Set<string>();
   const modalListeners = new Set<() => void>();
   const passiveListeners = new Set<() => void>();
@@ -252,15 +254,33 @@ export function createPopupLayerController(
     }
   };
 
-  const pushDismiss = (id: string): (() => void) => {
+  const pushDismiss = (id: string, onForceDismiss?: () => void): (() => void) => {
     const existing = dismissStack.indexOf(id);
     if (existing >= 0) dismissStack.splice(existing, 1);
     dismissStack.push(id);
+    if (onForceDismiss) dismissCallbacks.set(id, onForceDismiss);
     repairDismissAncestry();
     return () => {
       const idx = dismissStack.indexOf(id);
       if (idx >= 0) dismissStack.splice(idx, 1);
+      if (onForceDismiss && dismissCallbacks.get(id) === onForceDismiss) {
+        dismissCallbacks.delete(id);
+      }
     };
+  };
+
+  const dismissAllLayers = (): void => {
+    releasePassiveElevation({ restoreFocus: false });
+    const snapshot = [...dismissStack].reverse();
+    for (const id of snapshot) {
+      const callback = dismissCallbacks.get(id);
+      if (!callback) continue;
+      try {
+        callback();
+      } catch {
+        /* ignore individual popup dismiss errors */
+      }
+    }
   };
 
   const interactivePassiveLayers = (): LayerRecord[] => {
@@ -359,6 +379,7 @@ export function createPopupLayerController(
         layers.delete(record.id);
         const idx = dismissStack.indexOf(record.id);
         if (idx >= 0) dismissStack.splice(idx, 1);
+        dismissCallbacks.delete(record.id);
         if (blockingModals.delete(record.id)) {
           syncModalAttribute();
         }
@@ -376,6 +397,7 @@ export function createPopupLayerController(
       else layerElements.delete(id);
     },
     pushDismissLayer: pushDismiss,
+    dismissAllLayers,
     isTopmostDismissLayer(id) {
       return dismissStack.length > 0 && dismissStack[dismissStack.length - 1] === id;
     },
@@ -991,8 +1013,11 @@ export function usePopupDismiss({
   useIsoLayoutEffect(() => {
     if (!open || !controller) return undefined;
     if (isUnprovided) warnIfUnprovidedFallback(controller.screenDocument);
+    const forceDismiss = () => {
+      live.current.onDismiss("blur");
+    };
     if (explicitLayerId !== undefined) {
-      return controller.pushDismissLayer(layerId);
+      return controller.pushDismissLayer(layerId, forceDismiss);
     }
     // 포털 없이 남의 층 안에서 열리는 펼침은 `scopeId`를 부모로 하는 자기 자식 층으로 등록한다.
     const unregister = controller.registerLayer({
@@ -1003,7 +1028,7 @@ export function usePopupDismiss({
       interactive: false,
     });
     controller.setLayerElement(layerId, surfaceRef.current);
-    const popDismiss = controller.pushDismissLayer(layerId);
+    const popDismiss = controller.pushDismissLayer(layerId, forceDismiss);
     return () => {
       popDismiss();
       controller.setLayerElement(layerId, null);
