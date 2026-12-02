@@ -2,6 +2,17 @@
 
 `runtime/fleet-screen` (`@fleet-console/screen`) owns the shared feature screens, screen state, slot definitions (`slots/`), UI/markdown/font-picker foundation, and screen assembly.
 
+## Directory index
+
+| Directory | Responsibility |
+|---|---|
+| `core/client/` | Shared screen composition, global chrome, and feature integration |
+| `slots/` | Slot definitions (`ScreenSlots`) and `MountScreen` signature for runtime-provided capabilities ([section 6](../../docs/arch-transition-contract.md#6-slots)) |
+| `connection/` | Shared connection behavior and transport seam across web, Desktop, and Mobile runtimes ([section 7.1](../../docs/arch-transition-contract.md#71-remote-attach-credentials-flow-and-signals)) |
+| `features/` | Vertical product owners (client): execution, AI Gateway, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, Quota |
+| `foundation/` | Generic React UI helpers, Markdown, and Font Picker |
+| `tests/` | Screen and integration contracts |
+
 ## Package boundaries
 
 - Import rule R3/R1/R6: `fleet-screen` never imports `fleet-core`, `fleet-web`, `fleet-desktop`, `fleet-mobile`, `fleet-console`, or any Node-only part of `fleet-protocol`, and consumes other packages through declared `exports` only (`pnpm check:package-boundary`; see [section 3](../../docs/arch-transition-contract.md#3-import-rules)). It may import `@fleet-console/openui` and non-Node-only `@fleet-console/protocol` exports.
