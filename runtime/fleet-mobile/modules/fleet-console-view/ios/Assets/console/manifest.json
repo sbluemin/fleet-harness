@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "commit": "spike-ios-local-origin",
+  "entry": "/console/index.html",
+  "files": [
+    {
+      "path": "/console/index.html",
+      "file": "index.html",
+      "mime": "text/html; charset=utf-8",
+      "size": 1125,
+      "sha256": "5ff341e9cd7eef09dac87f87d41868b01fe254d7c5cb54fc548df0155f58a9dc"
+    },
+    {
+      "path": "/console/app.css",
+      "file": "app.css",
+      "mime": "text/css; charset=utf-8",
+      "size": 1862,
+      "sha256": "9325da50d13306b665525556053e7975648fea2cb764d094725f97be2f4a07bd"
+    },
+    {
+      "path": "/console/app.js",
+      "file": "app.js",
+      "mime": "application/javascript; charset=utf-8",
+      "size": 14964,
+      "sha256": "199e3a22b5fdde2a442d30a49734d9267e07f9e08f89e73737a2c26739f44d7c"
+    }
+  ]
+}

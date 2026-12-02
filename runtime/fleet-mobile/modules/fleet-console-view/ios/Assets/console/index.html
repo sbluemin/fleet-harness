@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Fleet iOS Spike</title>
+  <link rel="stylesheet" href="/console/app.css" />
+</head>
+<body>
+  <main id="root">
+    <header class="head">
+      <h1>Fleet Mobile iOS Spike</h1>
+      <div id="origin-badge" class="badge">booting...</div>
+    </header>
+    <section class="card">
+      <div class="row"><span>Doc Instance</span><code id="doc-id">-</code></div>
+      <div class="row"><span>Selected Server</span><code id="selected-id">none</code></div>
+      <div class="row"><span>First Paint</span><code id="first-paint">-</code></div>
+      <div class="row"><span>localStorage</span><code id="storage-val">-</code></div>
+      <div class="row"><span>document.cookie</span><code id="cookie-val">-</code></div>
+    </section>
+    <section id="switcher" class="switcher"></section>
+    <section class="card">
+      <h2>Probe Log</h2>
+      <pre id="log">initializing...</pre>
+    </section>
+  </main>
+  <script src="/console/app.js"></script>
+</body>
+</html>

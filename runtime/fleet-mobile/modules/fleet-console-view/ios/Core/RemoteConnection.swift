@@ -314,10 +314,17 @@ public final class PinnedSocket: ByteInput, ByteOutput {
         if state.get() == nil, let certificate = verifyFailure.get() { state.set(certificate) }
         else if state.get() == nil { state.set(CertificateError("__transport__")) }
         ready.signal()
-      case .waiting(let error) where failFastOnRefusal && PinnedSocket.isRefusedOrUnreachable(error):
-        // 심리스 전환만: 꺼진 콘솔을 마감까지 기다리지 않는다. 다른 .waiting과 기본 경로는 아래로 흘러 기존 마감을 쓴다.
-        if state.get() == nil { state.set(CertificateError("__transport__")) }
-        ready.signal()
+      case .waiting(let error):
+        // iOS Network.framework은 verify 블록이 complete(false)를 호출하면 .failed 대신 .waiting(.tls(...))로
+        // 전환해 마감(8초)까지 재시도한다. 이미 인증서 검증 실패가 기록됐다면 즉시 실패로 확정한다.
+        if let certificate = verifyFailure.get() {
+          if state.get() == nil { state.set(certificate) }
+          ready.signal()
+        } else if failFastOnRefusal && PinnedSocket.isRefusedOrUnreachable(error) {
+          // 심리스 전환만: 꺼진 콘솔을 마감까지 기다리지 않는다. 다른 .waiting과 기본 경로는 아래로 흘러 기존 마감을 쓴다.
+          if state.get() == nil { state.set(CertificateError("__transport__")) }
+          ready.signal()
+        }
       default:
         break
       }
