@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { getConsoleAreaElement, getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
 import type { Translate } from "@fleet-console/i18n";
@@ -85,24 +86,32 @@ const POPOVER_TOP_RESERVE = 52;
 const VIEWPORT_MARGIN = 8;
 
 function placeSettingsPopover(chips: HTMLElement, chip: HTMLElement): SettingsPopoverPlacement {
+  const area = getConsoleAreaRect(getOwnerWindow(chips));
+  const areaEl = getConsoleAreaElement();
+  const originX = areaEl ? area.left : 0;
+  const originY = areaEl ? area.top : 0;
   const conv = chips.closest(".objectives-commodore-conversation") ?? chips.closest(".group-chat") ?? chips.parentElement;
   const topRow = chips.closest(".conversation-composer-top") ?? chips;
-  const convR = conv?.getBoundingClientRect() ?? { left: 0, right: window.innerWidth, top: 0, width: window.innerWidth };
+  const rawConvR = conv?.getBoundingClientRect();
+  const convLeft = rawConvR ? rawConvR.left - originX : 0;
+  const convRight = rawConvR ? rawConvR.right - originX : area.width;
+  const convTop = rawConvR ? rawConvR.top - originY : 0;
+  const convWidth = rawConvR ? rawConvR.width : area.width;
   const chipR = chip.getBoundingClientRect();
   const topR = topRow.getBoundingClientRect();
-  const gutter = Math.max(16, Math.min(48, convR.width * 0.04));
-  const width = Math.max(0, Math.min(POPOVER_MAX_WIDTH, convR.width - gutter * 2, window.innerWidth - VIEWPORT_MARGIN * 2));
-  const cx = chipR.left + chipR.width / 2;
-  let left = Math.max(convR.left + gutter, Math.min(cx - width / 2, convR.right - gutter - width));
+  const gutter = Math.max(16, Math.min(48, convWidth * 0.04));
+  const width = Math.max(0, Math.min(POPOVER_MAX_WIDTH, convWidth - gutter * 2, area.width - VIEWPORT_MARGIN * 2));
+  const cx = (chipR.left - originX) + chipR.width / 2;
+  let left = Math.max(convLeft + gutter, Math.min(cx - width / 2, convRight - gutter - width));
   // 꼬리가 모서리 반경과 겹치지 않게 칩 중심이 팝오버 끝에서 18px 안쪽에 오도록 필요한 만큼만 여백 안쪽으로(대화 칸 끝 8px까지) 민다.
-  if (cx - left > width - POPOVER_NUB_EDGE) left = Math.min(convR.right - VIEWPORT_MARGIN - width, cx + POPOVER_NUB_EDGE - width);
-  if (cx - left < POPOVER_NUB_EDGE) left = Math.max(convR.left + VIEWPORT_MARGIN, cx - POPOVER_NUB_EDGE);
-  left = Math.max(VIEWPORT_MARGIN, Math.min(left, window.innerWidth - width - VIEWPORT_MARGIN));
-  const edge = Math.max(VIEWPORT_MARGIN, Math.min(topR.top - POPOVER_GAP, window.innerHeight - VIEWPORT_MARGIN));
-  const minTop = Math.max(VIEWPORT_MARGIN, convR.top + POPOVER_TOP_RESERVE);
+  if (cx - left > width - POPOVER_NUB_EDGE) left = Math.min(convRight - VIEWPORT_MARGIN - width, cx + POPOVER_NUB_EDGE - width);
+  if (cx - left < POPOVER_NUB_EDGE) left = Math.max(convLeft + VIEWPORT_MARGIN, cx - POPOVER_NUB_EDGE);
+  left = Math.max(VIEWPORT_MARGIN, Math.min(left, area.width - width - VIEWPORT_MARGIN));
+  const edge = Math.max(VIEWPORT_MARGIN, Math.min((topR.top - originY) - POPOVER_GAP, area.height - VIEWPORT_MARGIN));
+  const minTop = Math.max(VIEWPORT_MARGIN, convTop + POPOVER_TOP_RESERVE);
   const maxHeight = Math.min(POPOVER_MAX_HEIGHT, Math.max(120, edge - minTop));
   const nub = Math.max(POPOVER_NUB_EDGE, Math.min(width - POPOVER_NUB_EDGE, cx - left));
-  return { left, width, bottom: window.innerHeight - edge, maxHeight, nub };
+  return { left, width, bottom: area.height - edge, maxHeight, nub };
 }
 
 /* ── 칩 줄 + 칩 앵커 팝오버 ── */

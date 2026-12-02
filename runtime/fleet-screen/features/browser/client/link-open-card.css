@@ -12,7 +12,7 @@
   display: grid;
   gap: var(--popover-list-gap);
   min-width: var(--popover-min-width);
-  max-width: min(360px, calc(100vw - 32px));
+  max-width: min(360px, calc(100 * var(--console-vw) - 32px));
   padding: var(--popover-pad);
   /* 공통 팝업 표면(theme.css --popover-*) */
   border: 0;

@@ -13,7 +13,7 @@
 .commodore-plugins .is-replaced > :is(.commodore-tile, .commodore-plugins-name, .commodore-plugins-version, .commodore-palette-open, .commodore-palette-action),
 .commodore-plugins .is-replaced > .objectives-cm-gr-tx > :not(.commodore-plugins-meta),
 .commodore-plugins .is-replaced .commodore-plugins-meta > :not(.commodore-plugin-reach) { opacity: .55; }
-.commodore-plugins-replacement-tip, .commodore-global-pill-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100vw - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; pointer-events: none; }
+.commodore-plugins-replacement-tip, .commodore-global-pill-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; pointer-events: none; }
 .commodore-plugins-replacement-tip { transform: translateY(-100%); }
 .commodore-plugins-replacement-tip[hidden] { display: none; }
 .commodore-global-pill-tip { transform: translateY(-50%); white-space: nowrap; }
