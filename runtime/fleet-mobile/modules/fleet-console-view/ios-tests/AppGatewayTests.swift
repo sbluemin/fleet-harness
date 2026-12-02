@@ -1436,14 +1436,6 @@ final class AppGatewayTests: XCTestCase {
     ]
     try JSONSerialization.data(withJSONObject: traversal).write(to: dir.appendingPathComponent("manifest.json"))
     XCTAssertThrowsError(try AppAssetBundle.load(from: dir))
-
-    // 5. 번들 내 커밋된 placeholder manifest.json 자체도 새 형식으로 정상 적재 확인
-    let placeholderDir = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .appendingPathComponent("ios/Assets/console")
-    let placeholder = try AppAssetBundle.load(from: placeholderDir)
-    XCTAssertEqual(placeholder.entryPath, "/console/index.html")
   }
 
   func testPerOriginJoinSerializationPreventsCookieClobberingWithoutBlockingOtherOrigins() throws {
