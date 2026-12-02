@@ -1,0 +1,40 @@
+{
+  "name": "@fleet-console/openui",
+  "version": "1.324.0",
+  "description": "OpenUI judgment engine shared by the Fleet server and the screen renderer.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./actions": {
+      "types": "./openui-actions.ts",
+      "import": "./openui-actions.ts",
+      "default": "./openui-actions.ts"
+    },
+    "./prune": {
+      "types": "./openui-prune.ts",
+      "import": "./openui-prune.ts",
+      "default": "./openui-prune.ts"
+    },
+    "./feedback": {
+      "types": "./openui-feedback.ts",
+      "import": "./openui-feedback.ts",
+      "default": "./openui-feedback.ts"
+    },
+    "./guide": {
+      "types": "./openui-guide.ts",
+      "import": "./openui-guide.ts",
+      "default": "./openui-guide.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit --incremental -p tsconfig.json"
+  },
+  "dependencies": {
+    "@openuidev/lang-core": "1.0.1",
+    "marked": "^16.4.1",
+    "zod": "^4.4.1"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
+}

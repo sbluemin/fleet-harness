@@ -17,7 +17,7 @@ import {
   type OpenUIOpenPort,
   type OpenUIOpenTarget,
   type OpenUISendPort,
-} from "./openui-actions.js";
+} from "@fleet-console/openui/actions";
 import {
   BUTTON_VARIANTS,
   CARD_CHILD_NAMES,
@@ -36,8 +36,8 @@ import {
   type Node,
   type SafeAction,
   type Verdict,
-} from "./openui-prune.js";
-export { composeChecklistDraft, composeDraft, sendableDraft, sendableReply } from "./openui-actions.js";
+} from "@fleet-console/openui/prune";
+export { composeChecklistDraft, composeDraft, sendableDraft, sendableReply } from "@fleet-console/openui/actions";
 import * as React from "react";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { z } from "zod";

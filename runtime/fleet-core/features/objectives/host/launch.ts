@@ -6,7 +6,7 @@ import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset, ty
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
 import { commanderRestFacts, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { openUIFeedbackNote } from "@fleet-console/markdown/openui-feedback";
+import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { commanderFreshTurnNotice, commanderRestTurn, humanWords, interruptedMemberMissionsNotice, memberFreshTurnNotice, memberMessageTurn, memberFailureTurn, memberUnreportedTurn, planTurn, restartTurn, startTurn, steerTurn, type PromptLanguage } from "./prompts.js";
 import { consultationNotice, decisionUpdateNotice, decisionsChangedForConsult } from "../shared/consultations.js";
 import { createModelCatalog } from "./catalog.js";

@@ -1,4 +1,4 @@
-import { OPENUI_GUIDE } from "@fleet-console/protocol/foundation/markdown/openui-guide";
+import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
 import { MAX_CONTEXT, missionTitle, type ObjectiveActor, type ObjectiveEditKind, type Objective, type ObjectiveMember, type ObjectiveMemberFailure, type ObjectiveMemberUnreported } from "@fleet-console/protocol/features/objectives/shared/types";
 

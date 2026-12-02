@@ -1,4 +1,4 @@
-import { openUIFeedbackNote } from "@fleet-console/markdown/openui-feedback";
+import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import type { CommodoreRouteContext } from "../features/commodore/host/routes.js";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";

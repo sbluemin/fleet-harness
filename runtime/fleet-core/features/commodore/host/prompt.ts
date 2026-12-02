@@ -8,7 +8,7 @@
 
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 
-import { OPENUI_GUIDE } from "@fleet-console/protocol/foundation/markdown/openui-guide";
+import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { MAX_MEMORY_INDEX_PROMPT } from "./memory.js";
 
 export const COMMODORE_PROMPT_VERSION = 47;

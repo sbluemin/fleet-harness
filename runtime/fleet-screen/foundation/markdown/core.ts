@@ -1,5 +1,5 @@
 import type { MarkdownLinkTarget } from "./link-activation.js";
-import { OPENUI_LANGUAGES } from "./openui-actions.js";
+import { OPENUI_LANGUAGES } from "@fleet-console/openui/actions";
 import { siteIconName, siteIconSvg } from "./site-icons.js";
 import { Marked, type Token, type Tokens } from "marked";
 import DOMPurify from "dompurify";

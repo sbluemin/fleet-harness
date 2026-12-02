@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.17, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.20, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -31,6 +31,12 @@ All under `runtime/`.
 | `fleet-mobile` | `@dotobokuri/fleet-mobile` (unchanged) | App shell and native modules, the Mobile entry and slot implementations, the bundled screen | Core implementation |
 | `fleet-console` | `@dotobokuri/fleet-console` (unchanged) | No source. Packs the core build and the web build under the existing published name | Source files |
 
+Beside these seven sits one leaf library, so `runtime/` holds eight directories:
+
+| Directory | Workspace name | Holds | Must not hold |
+|---|---|---|---|
+| `fleet-openui` | `@fleet-console/openui` | The OpenUI judgment engine and its language guide: what a server tells a model and what a renderer accepts must be the same judgment, so both import this one copy | Anything that is not that engine; any import of another workspace package |
+
 Layout rules for the move:
 
 - **Path below the package root is preserved.** `runtime/fleet-console/<path>` becomes `runtime/<package>/<path>`: `core/host/**`, `features/<f>/host/**` and `cli/**` go to `fleet-core`; `core/client/src/**` and `features/<f>/client/**` go to `fleet-screen`; the browser entry files under `core/client/` (`index.html`, `vite.config.ts`, `public/`, the entry module) go to `fleet-web`. Relative imports inside one side keep working without edits.
@@ -44,7 +50,7 @@ Layout rules for the move:
   | `lifecycle` | `fleet-protocol/foundation/lifecycle` | The lifecycle convention's observation and IO. Both the core and the Desktop main process must follow it instead of their own judgment, and it depends only on the protocol package and Node built-ins. It is a Node-only part of the protocol (see R1). |
   | `link`, `i18n` | `fleet-protocol/foundation/` | No dependency at all, and both sides reach them. |
 
-- **A pure file both sides reach leaves its package for `fleet-protocol`**, path kept, so that no lane has to ask another to move it later: `foundation/infra/src/http/client-ports.ts`, `foundation/approval/contract.ts`, `foundation/font-picker/classify.ts`, `foundation/font-picker/system-fonts.ts`, `foundation/markdown/openui-guide.ts`, `features/ai-gateway/runtime/src/model-family.ts`, `features/execution/client/composer-primitives/quotes.ts`. Other packages import a protocol file as `@fleet-console/protocol/<path below fleet-protocol, no extension>`.
+- **A pure file both sides reach leaves its package for `fleet-protocol`**, path kept, so that no lane has to ask another to move it later: `foundation/infra/src/http/client-ports.ts`, `foundation/approval/contract.ts`, `foundation/font-picker/classify.ts`, `foundation/font-picker/system-fonts.ts`, `features/ai-gateway/runtime/src/model-family.ts`, `features/execution/client/composer-primitives/quotes.ts`. Other packages import a protocol file as `@fleet-console/protocol/<path below fleet-protocol, no extension>`.
 - **The browser entry files** (`index.html`, `vite.config.ts`, `public/`, `openui-devtools-stub.ts`) are at the root of `fleet-web`. The entry module `core/client/src/app/main.tsx` is still in `fleet-screen` because it is mixed with screen assembly; the screen-web lane splits it when it builds `mountScreen`.
 - **Tests follow the code they test.** Eleven test files use both the server and the screen; they sit with the side they use more and import the other by relative path until their lane splits them.
 - The file-level authority is the move map in the integration evidence directory (`move-map/commander/move-map.tsv`, 1,511 rows), with the imports that break a rule after the move listed in `violations.md`. That list is the first allow-list of [section 3](#3-import-rules):
@@ -52,7 +58,7 @@ Layout rules for the move:
   | Rule | Count | What | Burns it down |
   |---|---:|---|---|
   | R3 screen → core | 8 | DTO types from `@fleet-console/ai-gateway` (7), a type from `infra/http/catalog` (1) | core moves the types into the protocol, then screen-web repoints |
-  | R2 core → screen | 2 | `markdown/openui-feedback` | core |
+  | R2 core → screen | 0 | Was 2 (`markdown/openui-feedback`); gone with the move of the engine to `fleet-openui` | — |
   | R1 protocol → screen | 1 | `execution/shared/conversation/types.ts` → `markdown/openui` | core |
   | R1 npm imports in protocol | 13 files | `zod` (7), `react` (6) | core |
   | Tests that use both sides | 11 files | | the lane the test sits in |
@@ -62,7 +68,7 @@ Layout rules for the move:
 
 ## 3. Import rules
 
-Five rules. A check script (`scripts/check-package-boundary.mjs`, integration-owned) enforces them; existing violations start on an allow-list that may only shrink and must be empty in the final commit. Each lane burns down the entries in its own paths.
+Six rules. A check script (`scripts/check-package-boundary.mjs`, integration-owned) enforces them; existing violations start on an allow-list that may only shrink and must be empty in the final commit. Each lane burns down the entries in its own paths.
 
 | # | Rule |
 |---|---|
@@ -71,8 +77,9 @@ Five rules. A check script (`scripts/check-package-boundary.mjs`, integration-ow
 | R3 | `fleet-screen` never imports `fleet-core`, `fleet-web`, `fleet-desktop`, `fleet-mobile` or `fleet-console`. |
 | R4 | An entry point (all of `fleet-web`; the renderer side of `fleet-desktop`; the web side of `fleet-mobile`) imports workspace code only from `fleet-screen`, `fleet-protocol` and its own package. |
 | R5 | The Desktop main process imports workspace code only from `fleet-protocol` and its own package. |
+| R6 | `fleet-openui` imports npm packages only, never another workspace package. `fleet-core` and `fleet-screen` may import it; `fleet-protocol` and the Desktop main process may not. |
 
-Third-party npm packages are not restricted by R2–R5. Packages are consumed through declared `exports` only; no source deep imports.
+Third-party npm packages are not restricted by R2–R5. `fleet-openui` is the only package both sides share outside the protocol; another shared leaf needs a contract revision, and a directory that collects unrelated shared code is not allowed. Packages are consumed through declared `exports` only; no source deep imports.
 
 ## 4. Ownership
 
@@ -80,7 +87,7 @@ A lane edits only the paths it owns. Needing a change elsewhere, or a change to 
 
 | Owner | Paths |
 |---|---|
-| core | `runtime/fleet-core/**`; `runtime/fleet-protocol/**` except `desktop/**` and `api/**`; after the buildable baseline is announced, also `runtime/fleet-console/**` (the packaging package) and the pack scripts `scripts/pack-fleet-console-*.mjs`, `scripts/check-dist-*.mjs` |
+| core | `runtime/fleet-core/**`; `runtime/fleet-openui/**`; `runtime/fleet-protocol/**` except `desktop/**` and `api/**`; after the buildable baseline is announced, also `runtime/fleet-console/**` (the packaging package) and the pack scripts `scripts/pack-fleet-console-*.mjs`, `scripts/check-dist-*.mjs` |
 | screen-web | `runtime/fleet-screen/**`, `runtime/fleet-web/**` |
 | desktop | `runtime/fleet-desktop/**`, `runtime/fleet-protocol/desktop/**` |
 | mobile | `runtime/fleet-mobile/**` |
@@ -116,7 +123,7 @@ Clarifications:
 
 ## 6. Slots
 
-A slot is what the shared screen asks its runtime to provide. The screen never detects its platform from the user agent, a global, or a URL. Each entry builds the slots and passes them to the one assembly function:
+A slot is what the shared screen asks its runtime to provide. The screen never detects its platform from the user agent, a global, or a URL. What is forbidden is telling runtimes apart. Reading this device's operating-system keyboard conventions — ⌘ or Ctrl, copy-on-select on Windows, how a shortcut is displayed — is allowed in one module of `fleet-screen` and nowhere else: it is a fact about the device that a browser tab needs as well. Each entry builds the slots and passes them to the one assembly function:
 
 ```ts
 // runtime/fleet-screen/slots/index.ts
@@ -378,7 +385,7 @@ Rules:
 2. **Congruent viewports.** The layer's viewport has the same size, origin and zoom as the screen document's viewport. A rectangle measured in the screen document is valid in the layer without conversion. Keeping this true is the runtime's duty; no coordinate crosses the slot.
 3. **`hold()` brackets a popup's life.** While the count is above zero the layer is visible and takes input over its whole area; a press outside every popup reaches the screen's own dismiss handling in the layer. At zero the layer takes no input and what is below it does.
 4. **The layer may be another document.** Popup code uses `element.ownerDocument` and its `defaultView`, never the global `document` or `window`, for listeners, focus and measurement. The runtime guarantees the layer document carries the same stylesheets and the same origin as the screen document.
-5. **The cover marker is gone.** `data-covers-native-view`, `NATIVE_VIEW_COVER_SELECTOR` and the observer in `foundation/ui/native-view.ts` are removed from `fleet-screen`. Nothing in the shared screen makes a native view step aside.
+5. **The cover marker is gone.** `data-covers-native-view`, `NATIVE_VIEW_COVER_SELECTOR` and the observer in `foundation/ui/native-view.ts` are removed from `fleet-screen`. They are already dead: no released shell since Desktop 0.33.0 reads the marker.
 
 Implementations: web and mobile return an element in the same document and a no-op `hold`. Desktop returns the root of its popup-layer surface. The legacy web implementation for old Desktop shells is described in [section 9](#9-old-app-compatibility).
 
@@ -595,14 +602,14 @@ A packaged Desktop installs a newer Console release on every boot, while the she
 
 The document a new core serves at `/console/` is the `fleet-web` build. When that document finds itself inside an old Desktop shell or an old Mobile app, it uses a **legacy slot implementation** from `fleet-web/compat/`:
 
-- `fleet-web/compat/desktop-legacy/`: slot implementations that speak the old shell's seams — the `desktop-surface` navigation signals, shell state published through the server, and a popup layer whose `hold()` raises the old cover marker (`data-covers-native-view`) on its root so the old shell's native views step aside as they do today.
+- `fleet-web/compat/desktop-legacy/`: slot implementations that speak the old shell's seams — the `desktop-surface` navigation signals and shell state published through the server. Its popup layer is an element in the same document with a no-op `hold()`: since Desktop 0.33.0 the window is split into a Console view and a browser column side by side, nothing in a released shell reads the `data-covers-native-view` marker any more (no match in v1.324.0 or on `canary`), and a popup stays inside the Console view as it does today. No marker handling is added for shells older than 0.33.0.
 - `fleet-web/compat/mobile-legacy/`: the same for the old Mobile app's gateway and staged switch.
 - Detecting the old shell happens in the `fleet-web` entry (an entry may detect; the shared screen may not).
 
 What must work for a person on an old shell with a new core:
 
 1. Boot to the main screen of the home server, chat, terminal, objectives, settings.
-2. Fleet Browser with popups above pages behaving as they did before the transition (native view steps aside).
+2. Fleet Browser working as it did before the transition: popups stay inside the Console view and the browser column sits beside it.
 3. **The shell-update prompt and install**, so the person can leave the old shell.
 4. Remote Console: attaching through the old shell's existing flow keeps working, or fails with a message that says to update the app. It never fails silently.
 
@@ -689,3 +696,6 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.15 | 2026-12-02 | Screen-web request 03 in the shape the desktop lane gave it. Section 6.4: `presentation`, `focusWindow`, `onHostRequest`, `onAttachment`; detaching is the runtime's act and the screen answers host requests; open and column-or-window state is per device, not server state. Section 6.2: `managed.openAddManaged`, `openDetails`, `captureWindow`. |
 | v0.16 | 2026-12-02 | Section 6.1: `ServerConnection.id` is at most 64 characters, so the longest per-server storage key fits a runtime's key cap. |
 | v0.17 | 2026-12-02 | Section 6.7: `@fleet-console/screen/theme.css` is the one path by which a runtime document that does not mount the screen takes theme tokens, and what it may rely on. |
+| v0.18 | 2026-12-02 | The OpenUI judgment engine becomes the leaf package `runtime/fleet-openui` (`@fleet-console/openui`), owned by core: section 2 (eight directories), rule R6, section 4. `openui-guide.ts` moves there from the protocol. The core → screen allow-list entries are gone. Commodore decision eb7ab650. |
+| v0.19 | 2026-12-02 | Section 9 corrected by the desktop lane's measurement: since Desktop 0.33.0 nothing reads the cover marker, so the legacy popup layer does nothing special and popups stay inside the Console view. Sections 6.3 and 9 reworded; no handling for shells older than 0.33.0. |
+| v0.20 | 2026-12-02 | Section 6: the ban on platform detection is a ban on telling runtimes apart; the device's keyboard conventions may be read in one module of `fleet-screen`. |
