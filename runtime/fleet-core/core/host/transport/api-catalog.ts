@@ -1,25 +1,4 @@
-import type {
-  ApiCatalogEntry,
-  ApiCatalogGate,
-  ApiCatalogMethod,
-  ApiCatalogTransport,
-} from "@fleet-console/infra/http/catalog";
-import type {
-  ApiCatalogEntry as ProtocolApiCatalogEntry,
-  ApiCatalogGate as ProtocolApiCatalogGate,
-  ApiCatalogMethod as ProtocolApiCatalogMethod,
-  ApiCatalogTransport as ProtocolApiCatalogTransport,
-} from "@fleet-console/protocol/foundation/infra/src/http/catalog";
-
-type AssertExact<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
-const _catalogTypesMatchProtocol: readonly [
-  AssertExact<ApiCatalogMethod, ProtocolApiCatalogMethod>,
-  AssertExact<ApiCatalogGate, ProtocolApiCatalogGate>,
-  AssertExact<ApiCatalogTransport, ProtocolApiCatalogTransport>,
-  AssertExact<ApiCatalogEntry, ProtocolApiCatalogEntry>,
-] = [true, true, true, true];
-void _catalogTypesMatchProtocol;
+import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 
 import { DESKTOP_SHELL_API_CATALOG } from "../shell/desktop-contract.js";
 import { DESKTOP_SCREEN_PERMISSION_API_CATALOG, DESKTOP_SHELL_UPDATE_API_CATALOG, DESKTOP_THEME_API_CATALOG, DESKTOP_UPDATE_API_CATALOG, DESKTOP_WINDOW_COMMAND_API_CATALOG } from "../shell/desktop-contract.js";

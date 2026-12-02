@@ -4,7 +4,7 @@ This document is the operational doctrine for agents working inside this reposit
 
 ## 1. Ownership
 
-Package ownership and dependency boundaries live in the root `AGENTS.md` and in the child `AGENTS.md` along each path (`runtime/fleet-core/`, `runtime/fleet-screen/`, `runtime/fleet-protocol/`, `runtime/fleet-console/`, `runtime/fleet-desktop/`). This reference does not restate them; read the owner file for the path you change.
+Package ownership and dependency boundaries live in the root `AGENTS.md` and in the child `AGENTS.md` along each path (`runtime/fleet-core/`, `runtime/fleet-screen/`, `runtime/fleet-protocol/`, `runtime/fleet-web/`, `runtime/fleet-openui/`, `runtime/fleet-console/`, `runtime/fleet-desktop/`). This reference does not restate them; read the owner file for the path you change.
 
 One launcher boundary is easy to miss: the `fleet` launcher under `runtime/fleet-core/cli` keeps argv dispatch, process lifecycle, and host adapters, and must not own PTY, TUI, terminal I/O interception, host-agnostic infrastructure internals, or generic MCP transport internals.
 

@@ -543,8 +543,17 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     expect(hasForeignBlockingModal(document, ".other-modal")).toBe(true);
     expect(getOverlayDocuments(document)).toEqual([document, popupDoc]);
 
-    // While busy=true, Escape and scrim pointerdown are ignored.
-    fireKey(popupDoc, "Escape");
+    // While busy=true, Escape is swallowed (preventDefault + stopPropagation) so neither ConfirmDialog nor lower listeners fire.
+    const lowerDocEscape = vi.fn();
+    popupDoc.addEventListener("keydown", lowerDocEscape);
+    document.addEventListener("keydown", lowerDocEscape);
+    cleanups.push(() => {
+      popupDoc.removeEventListener("keydown", lowerDocEscape);
+      document.removeEventListener("keydown", lowerDocEscape);
+    });
+    const busyEscape = fireKey(popupDoc, "Escape");
+    expect(busyEscape.defaultPrevented).toBe(true);
+    expect(lowerDocEscape).not.toHaveBeenCalled();
     firePointerDown(popupRoot.querySelector<HTMLElement>(".fc-confirm-scrim")!);
     expect(onCancel).not.toHaveBeenCalled();
 
@@ -558,6 +567,58 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);
     expect(hasOpenBlockingModal(document)).toBe(false);
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("swallows Escape during ConfirmDialog busy without closing a parent modal underneath", () => {
+    const { popupDoc, popupRoot } = createCrossDocumentPopupRoot();
+    const { runtime } = createScreenRuntime(popupRoot);
+    const onParentClose = vi.fn();
+    const onConfirmCancel = vi.fn();
+    const lowerBubbleEscape = vi.fn();
+
+    function ParentWithBusyConfirm() {
+      const parentLayerId = usePopupLayerId();
+      const parentRef = useRef<HTMLDivElement>(null);
+      usePopupDismiss({ open: true, layerId: parentLayerId, surfaceRef: parentRef, onDismiss: onParentClose });
+      return (
+        <PopupPortal open layerId={parentLayerId} mode="modal">
+          <div ref={parentRef} data-testid="parent-panel" tabIndex={-1}>
+            <ConfirmDialog
+              question="삭제 중..."
+              cancelLabel="취소"
+              confirmLabel="삭제"
+              danger
+              busy
+              onCancel={onConfirmCancel}
+              onConfirm={() => undefined}
+            />
+          </div>
+        </PopupPortal>
+      );
+    }
+
+    mountIntoBody(
+      <ScreenRuntimeProvider value={runtime}>
+        <ScreenPopupLayerProvider screenRoot={document.body}>
+          <ParentWithBusyConfirm />
+        </ScreenPopupLayerProvider>
+      </ScreenRuntimeProvider>,
+    );
+
+    popupDoc.addEventListener("keydown", lowerBubbleEscape);
+    document.addEventListener("keydown", lowerBubbleEscape);
+    cleanups.push(() => {
+      popupDoc.removeEventListener("keydown", lowerBubbleEscape);
+      document.removeEventListener("keydown", lowerBubbleEscape);
+    });
+
+    const event = fireKey(popupDoc, "Escape");
+    expect(event.defaultPrevented).toBe(true);
+    expect(onConfirmCancel).not.toHaveBeenCalled();
+    expect(onParentClose).not.toHaveBeenCalled();
+    expect(lowerBubbleEscape).not.toHaveBeenCalled();
+    expect(popupRoot.querySelector("[data-testid='parent-panel']")).not.toBeNull();
+    expect(popupRoot.querySelector(".fc-confirm")).not.toBeNull();
   });
 
   it("falls back to document.body when PopupLayerProvider is not mounted yet (pre-mountScreen boot)", () => {
