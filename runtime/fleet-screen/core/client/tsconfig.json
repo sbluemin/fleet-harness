@@ -20,9 +20,6 @@
     ],
     "baseUrl": "../..",
     "paths": {
-      "@fleet-console/ai-gateway/model-family": [
-        "features/ai-gateway/runtime/src/model-family.ts"
-      ],
       "@xterm/addon-fit": [
         "node_modules/@xterm/addon-fit"
       ],
@@ -48,7 +45,8 @@
   },
   "include": [
     "src",
-    "vite.config.ts",
-    "../../features/*/client/**/*"
+    "../../slots/**/*",
+    "../../features/*/client/**/*",
+    "../../features/*/shared/**/*"
   ]
 }

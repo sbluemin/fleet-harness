@@ -11,6 +11,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["remote/**/*.ts", "desktop/**/*.ts", "lifecycle/**/*.ts", "release/**/*.ts"],
+  "include": ["api/**/*.ts", "remote/**/*.ts", "desktop/**/*.ts", "lifecycle/**/*.ts", "release/**/*.ts"],
   "exclude": ["node_modules"]
 }

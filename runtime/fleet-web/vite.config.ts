@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { defineConfig } from "vite";
 
+const screenNodeModules = path.resolve(__dirname, "../fleet-screen/node_modules");
 
 // console 자체 HTTP 서버가 /console/ 경로에서 정적 산출물을 서빙하므로 base는 고정 계약이다.
 export default defineConfig({
@@ -12,18 +13,17 @@ export default defineConfig({
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
-      "@fleet-console/ai-gateway/model-family": path.resolve(__dirname, "../../features/ai-gateway/runtime/src/model-family.ts"),
       // react-lang의 개발 모드 CDN 자동 로딩은 허용하지 않는다.
       "@openuidev/devtools": path.resolve(__dirname, "openui-devtools-stub.ts"),
-      // xterm 패키지는 workspace root에서 단일 인스턴스로 dedup
-      "@xterm/addon-fit": path.resolve(__dirname, "../../node_modules/@xterm/addon-fit"),
-      "@xterm/addon-unicode11": path.resolve(__dirname, "../../node_modules/@xterm/addon-unicode11"),
-      "@xterm/addon-webgl": path.resolve(__dirname, "../../node_modules/@xterm/addon-webgl"),
-      "@xterm/xterm": path.resolve(__dirname, "../../node_modules/@xterm/xterm"),
+      // xterm 패키지는 fleet-screen에서 단일 인스턴스로 dedup
+      "@xterm/addon-fit": path.join(screenNodeModules, "@xterm/addon-fit"),
+      "@xterm/addon-unicode11": path.join(screenNodeModules, "@xterm/addon-unicode11"),
+      "@xterm/addon-webgl": path.join(screenNodeModules, "@xterm/addon-webgl"),
+      "@xterm/xterm": path.join(screenNodeModules, "@xterm/xterm"),
     },
   },
   build: {
-    outDir: "../../dist/client",
+    outDir: "dist",
     emptyOutDir: true,
     // CSP `connect-src 'self'`는 data: URI fetch를 차단하므로 4KB 미만 소형 .glb/.gltf(예: grass-tuft.glb)도
     // base64 인라인하지 않고 /console/assets/*.glb 정적 파일로 내보낸다.

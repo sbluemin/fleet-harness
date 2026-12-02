@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./api/contract": {
+      "types": "./api/contract.ts",
+      "import": "./api/contract.ts",
+      "default": "./api/contract.ts"
+    },
     "./remote": {
       "types": "./remote/index.ts",
       "import": "./remote/index.ts",

@@ -9,7 +9,7 @@ const workspaceRoot = path.resolve(__dirname, "../..");
 // Console 빌드는 dist를 다시 만든다 — 폐기된 산출물을 게시하지 않는다.
 export default defineConfig([
   {
-    entry: { fleet: "cli/fleet-entry.ts", cli: "core/host/bootstrap/cli.ts", "console-reaper": "foundation/lifecycle/reaper-main.ts", "lifecycle-worker-runtime": "features/updates/host/update-worker-runtime.ts", "access-protocol": "features/remote-access/host/access-link.ts", "desktop-protocol": "core/host/shell/desktop-protocol.ts" },
+    entry: { fleet: "cli/fleet-entry.ts", cli: "core/host/bootstrap/cli.ts", "console-reaper": "../fleet-protocol/foundation/lifecycle/reaper-main.ts", "lifecycle-worker-runtime": "features/updates/host/update-worker-runtime.ts", "access-protocol": "features/remote-access/host/access-link.ts", "desktop-protocol": "core/host/shell/desktop-protocol.ts" },
     format: ["esm"],
     banner: { js: "#!/usr/bin/env node" },
     // 선언(.d.ts)은 패키지가 타입으로 노출하는 cli·access-protocol 엔트리에만 생성한다.
@@ -26,18 +26,18 @@ export default defineConfig([
     // 정적 분석 대상이 아니라 external로 남으며, publish 스크립트가 published dependencies로 유지한다.
     // @fleet-console source-only 워크스페이스 패키지는 게시용 pack 시 번들 흡수한다.
     noExternal: [/^@dotobokuri\//, /^@fleet-console\//, "@clack/prompts", /^@clack\//, /^zod(\/|$)/, /^typebox(\/|$)/],
-    external: ["@vscode/ripgrep", "font-list", "node:http"],
+    external: ["@anthropic-ai/claude-agent-sdk", "@vscode/ripgrep", "font-list", "node:http"],
     esbuildOptions(options) {
       options.alias = {
         ...options.alias,
-        "@fleet-console/agent-runtime/claude": path.join(workspaceRoot, "runtime/fleet-console/foundation/agent-runtime/src/claude"),
-        "@fleet-console/agent-runtime": path.join(workspaceRoot, "runtime/fleet-console/foundation/agent-runtime/src"),
-        "@fleet-console/ai-gateway": path.join(workspaceRoot, "runtime/fleet-console/features/ai-gateway/runtime/src"),
-        "@fleet-console/process": path.join(workspaceRoot, "runtime/fleet-console/foundation/process/src"),
-        "@fleet-console/agent-runtime/fleet": path.join(workspaceRoot, "runtime/fleet-console/foundation/agent-runtime/src/fleet"),
-        "@fleet-console/infra/data-dir": path.join(workspaceRoot, "runtime/fleet-console/foundation/infra/src/data-dir/paths.ts"),
-        "@fleet-console/infra/workspace-dir": path.join(workspaceRoot, "runtime/fleet-console/foundation/infra/src/workspace-dir/workspace-dir.ts"),
-        "@fleet-console/infra": path.join(workspaceRoot, "runtime/fleet-console/foundation/infra/src"),
+        "@fleet-console/agent-runtime/claude": path.join(workspaceRoot, "runtime/fleet-core/foundation/agent-runtime/src/claude"),
+        "@fleet-console/agent-runtime": path.join(workspaceRoot, "runtime/fleet-core/foundation/agent-runtime/src"),
+        "@fleet-console/ai-gateway": path.join(workspaceRoot, "runtime/fleet-core/features/ai-gateway/runtime/src"),
+        "@fleet-console/process": path.join(workspaceRoot, "runtime/fleet-core/foundation/process/src"),
+        "@fleet-console/agent-runtime/fleet": path.join(workspaceRoot, "runtime/fleet-core/foundation/agent-runtime/src/fleet"),
+        "@fleet-console/infra/data-dir": path.join(workspaceRoot, "runtime/fleet-core/foundation/infra/src/data-dir/paths.ts"),
+        "@fleet-console/infra/workspace-dir": path.join(workspaceRoot, "runtime/fleet-core/foundation/infra/src/workspace-dir/workspace-dir.ts"),
+        "@fleet-console/infra": path.join(workspaceRoot, "runtime/fleet-core/foundation/infra/src"),
       };
     },
     splitting: false,

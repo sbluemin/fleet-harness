@@ -101,9 +101,6 @@ importers:
       '@fleet-console/process':
         specifier: workspace:*
         version: link:foundation/process
-      '@fleet-console/protocol':
-        specifier: workspace:*
-        version: link:../fleet-protocol
       '@fleet-console/updates':
         specifier: workspace:*
         version: link:features/updates
@@ -144,6 +141,9 @@ importers:
         specifier: ^4.4.1
         version: 4.4.1
     devDependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../fleet-protocol
       '@types/node':
         specifier: ^24.10.0
         version: 24.12.2
