@@ -21,13 +21,15 @@ export interface LinkOpenAt { readonly x: number; readonly y: number }
 const CARD_GAP = 8;
 const VIEWPORT_MARGIN = 8;
 
-export function LinkOpenCard({ language, url, at, onClose, companion }: {
+export function LinkOpenCard({ language, url, at, onClose, companion, openExternal }: {
   readonly language: ConsoleLocale | undefined;
   readonly url: string;
   readonly at: LinkOpenAt;
   readonly onClose: () => void;
   /** Objective 브라우저 행 — 넘기지 않으면 2행 카드다. */
   readonly companion?: { readonly open: () => void };
+  /** 외부 브라우저 열기(`slots.shell.openExternal`). 생략 시 기존 OS 기본 브라우저 경로 사용. */
+  readonly openExternal?: (url: string) => void;
 }) {
   const t = getLinkOpenT(language);
   const engine = useBrowserEngine();
@@ -117,7 +119,8 @@ export function LinkOpenCard({ language, url, at, onClose, companion }: {
   };
   const openInWebBrowser = () => {
     onClose();
-    openInDefaultOsBrowser(url);
+    if (openExternal) openExternal(url);
+    else openInDefaultOsBrowser(url);
   };
 
   const unavailableHelp = viewOnly
@@ -131,7 +134,6 @@ export function LinkOpenCard({ language, url, at, onClose, companion }: {
     // 방금까지 보던 Objective의 활성을 풀어 버린다(패널 포털 메뉴들과 같은 계약).
     <div className="link-open-overlay" data-keep-objective-active role="presentation" onPointerDown={onClose}>
       <div
-        data-covers-native-view=""
         className="link-open-card"
         {...(keyboard ? {} : { "data-quiet-focus": "true" })}
         ref={cardRef}

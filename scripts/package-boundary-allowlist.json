@@ -1,0 +1,302 @@
+[
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-desktop/src/chrome/doc/rail.ts",
+    "to": "runtime/fleet-protocol/desktop/index.ts",
+    "owner": "desktop"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-desktop/src/chrome/doc/shared.ts",
+    "to": "runtime/fleet-protocol/desktop/index.ts",
+    "owner": "desktop"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-desktop/src/chrome/doc/stage.ts",
+    "to": "runtime/fleet-protocol/desktop/index.ts",
+    "owner": "desktop"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/plugins.ts",
+    "to": "zod",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/questions.ts",
+    "to": "zod",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/sidebar-layout.ts",
+    "to": "zod",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/taskforce.ts",
+    "to": "zod",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/types.ts",
+    "to": "zod",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/execution/shared/client-contract.ts",
+    "to": "react",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/execution/shared/composer-ports.ts",
+    "to": "react",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/execution/shared/conversation/types.ts",
+    "to": "react",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/execution/shared/conversation/types.ts",
+    "to": "runtime/fleet-screen/foundation/markdown/openui.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/objectives/shared/results.ts",
+    "to": "zod",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/objectives/shared/types.ts",
+    "to": "zod",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/workspace/shared/conversation-pill.ts",
+    "to": "react",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/workspace/shared/expanded-surface.ts",
+    "to": "react",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/features/workspace/shared/pane.ts",
+    "to": "react",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-protocol/lifecycle/update.ts",
+    "to": "runtime/fleet-protocol/lifecycle/index.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-screen/core/client/src/integration/boot-schedule.ts",
+    "to": "runtime/fleet-protocol/desktop/index.ts",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-screen/core/client/src/integration/desktop-ready.ts",
+    "to": "runtime/fleet-protocol/desktop/index.ts",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-screen/features/browser/client/browser-engine.ts",
+    "to": "runtime/fleet-protocol/desktop/index.ts",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-screen/features/browser/client/browser-surface.ts",
+    "to": "runtime/fleet-protocol/desktop/index.ts",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R1",
+    "from": "runtime/fleet-screen/features/browser/client/browser-viewer-shell.ts",
+    "to": "runtime/fleet-protocol/desktop/index.ts",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/features/objectives/tests/objectives-contract.test.ts",
+    "to": "runtime/fleet-screen/features/objectives/client/clusters.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/commodore-contract.test.ts",
+    "to": "runtime/fleet-screen/features/commodore/client/commodore-chat.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/commodore-contract.test.ts",
+    "to": "runtime/fleet-screen/features/commodore/client/i18n/index.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/commodore-contract.test.ts",
+    "to": "runtime/fleet-screen/features/commodore/client/plugin-readme.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/commodore-contract.test.ts",
+    "to": "runtime/fleet-screen/features/execution/client/agent/chat/group/dispatch-flow-model.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/design-contract.test.ts",
+    "to": "runtime/fleet-screen/core/client/src/chrome/rail/pane-width.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
+    "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
+    "to": "runtime/fleet-screen/features/execution/client/agent/chat/group-timeline.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
+    "to": "runtime/fleet-screen/features/execution/client/agent/chat/group/commander-flow-model.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/execution/agent-chat-events.test.ts",
+    "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/execution/agent-chat-events.test.ts",
+    "to": "runtime/fleet-screen/features/execution/shared/conversation/stream.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/execution/agent-chat-mode.test.ts",
+    "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/execution/agent-chat-session.test.ts",
+    "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/execution/observability-store.test.ts",
+    "to": "runtime/fleet-screen/features/execution/client/agent/connection.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/unified-sidebar.test.ts",
+    "to": "runtime/fleet-screen/features/workspace/client/sidebar/unified-sidebar-sections.tsx",
+    "owner": "core"
+  },
+  {
+    "rule": "R2",
+    "from": "runtime/fleet-core/tests/update-progress.test.ts",
+    "to": "runtime/fleet-screen/features/updates/client/update-progress-store.ts",
+    "owner": "core"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/core/client/src/integration/types.ts",
+    "to": "runtime/fleet-core/foundation/infra/dist/http/catalog.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/features/commodore/client/commodore-routing-pool.tsx",
+    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/features/quota/client/mobile-settings.tsx",
+    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/features/quota/client/provider-login.ts",
+    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/features/quota/client/quota-panel.tsx",
+    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/features/quota/client/spend-section.tsx",
+    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/features/quota/client/summary-store.ts",
+    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/features/quota/client/toolbar-summary.tsx",
+    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R3",
+    "from": "runtime/fleet-screen/tests/claude-auth-client-fixture.test.ts",
+    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
+    "owner": "screen-web"
+  },
+  {
+    "rule": "R5",
+    "from": "runtime/fleet-desktop/src/environment.ts",
+    "to": "runtime/fleet-core/foundation/process/dist/index.js",
+    "owner": "desktop"
+  },
+  {
+    "rule": "R5",
+    "from": "runtime/fleet-desktop/src/runtime/console-installer.ts",
+    "to": "runtime/fleet-core/foundation/process/dist/index.js",
+    "owner": "desktop"
+  }
+]

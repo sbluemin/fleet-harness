@@ -64,8 +64,7 @@
 .objectives-menu-chev svg { width: 10px; height: 10px; }
 .objectives-menu-item .objectives-menu-label { padding-left: 4px; }
 .objectives-members .objectives-mission-add > .objectives-plus { width: 28px; }
-.objectives-cal { position: fixed; z-index: 60; width: min(252px, calc(100vw - 16px)); padding: 8px; border: 0; border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); outline: none; }
-html[data-desktop-shell="true"] .objectives-cal { -webkit-app-region: no-drag; }
+.objectives-cal { position: fixed; z-index: 60; width: min(252px, calc(100vw - 16px)); padding: 8px; border: 0; border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); outline: none; -webkit-app-region: no-drag; }
 .objectives-cal-quick { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 8px; border-bottom: 1px solid var(--hairline); margin-bottom: 6px; }
 .objectives-cal-chip { padding: 2px 8px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-xs); cursor: pointer; }
 .objectives-cal-chip:hover { border-color: var(--brass); color: var(--text-primary); }
