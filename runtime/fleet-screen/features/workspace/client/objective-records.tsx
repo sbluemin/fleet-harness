@@ -23,7 +23,8 @@ import { useFeatureRegistry } from "../../../core/client/src/integration/feature
 import { useRailPanelContext } from "../../../core/client/src/chrome/rail/right-rail.js";
 import { ObjectiveRecordsSideBar } from "./sidebar/objective-records-side-bar.js";
 import { useSideBarFollowedInset } from "./sidebar/side-bar-motion.js";
-import { useContextMenuKeyboard } from "./sidebar/context-menu-keyboard.js";
+import { usePopupLayer } from "@fleet-console/ui/popup-layer";
+import { restoreContextMenuFocus, useContextMenuKeyboard } from "./sidebar/context-menu-keyboard.js";
 import { sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-records-side-bar-store.js";
 import { useRailSettledPx } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
@@ -241,10 +242,11 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
     );
   }, [refreshObjectiveRecordsAndGroups, runMutation]);
 
+  const popup = usePopupLayer();
   const closeObjectiveMenu = useCallback(() => {
-    if (document.hasFocus()) objectiveRecordMenuReturnFocusRef.current?.focus();
+    restoreContextMenuFocus(objectiveRecordMenuReturnFocusRef.current, popup?.getPopupDocument() ?? null, popup?.screenDocument ?? document);
     setObjectiveMenu(null);
-  }, []);
+  }, [popup]);
   useEffect(() => {
     setObjectiveMenu(null);
   }, [viewedTheaterId]);
