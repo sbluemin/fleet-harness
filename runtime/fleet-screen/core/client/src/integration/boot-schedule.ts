@@ -46,15 +46,15 @@ export function resetBootSnapshots(targetStore?: ServerStore | null): void {
   unboundSnapshots = null;
 }
 
-/** 부팅 시 서버당 한 번. Objective 목록과 그룹을 연결 객체로 시작하고, 수화는 호출하는 쪽이 한다. */
+/** 부팅 시 서버당 한 번. Objective 목록과 그룹을 해당 `ServerStore`로 직접 시작하고, 수화는 호출하는 쪽이 그 서버 버킷에 기록한다. */
 export function startBootSnapshots(targetStore?: ServerStore | null): BootSnapshots {
   const store = targetStore === undefined ? getTransitionalServer() : targetStore;
   if (store) {
     const existing = getServerBootSnapshotsSlot<BootSnapshots>(store);
     if (existing) return existing;
     const created: BootSnapshots = {
-      objectiveRecords: fetchObjectiveRecords(null),
-      groups: fetchGroups(null).catch(() => null),
+      objectiveRecords: fetchObjectiveRecords(null, undefined, store),
+      groups: fetchGroups(null, undefined, store).catch(() => null),
     };
     setServerBootSnapshotsSlot(store, created);
     return created;

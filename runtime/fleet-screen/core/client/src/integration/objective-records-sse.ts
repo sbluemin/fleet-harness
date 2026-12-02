@@ -10,24 +10,16 @@ import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./de
 import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";
 import { refreshObjectiveArchive } from "./objective-archive.js";
 import {
-  applyControlHolder,
-  applyControlReclaimed,
-  applyGroupRemoved,
-  applyGroupUpdate,
-  applyObserverStatus,
-  applyObjectiveRemoved,
-  applyObjectiveUpdate,
   applyServerControlHolder,
   applyServerControlReclaimed,
   applyServerGroupRemoved,
   applyServerGroupUpdate,
+  applyServerObserverStatus,
   applyServerObjectiveRemoved,
   applyServerObjectiveUpdate,
   getServerConsoleState,
-  getState,
-  hydrateGroups,
-  hydrateObjectiveRecords,
-  setConnectionState,
+  hydrateServerGroups,
+  hydrateServerObjectiveRecords,
   setServerConnectionState,
 } from "./store.js";
 import type { ControlHolder, ObjectiveRecord } from "./types.js";
@@ -39,8 +31,9 @@ import type { ControlHolder, ObjectiveRecord } from "./types.js";
  * - 스트림은 `store.events("/api/v1/objectives/events")`로 직접 열어, 활성 서버 전환 시 닫지 않고
  *   백그라운드에서 유지하며(연결당 1스트림 예산), 오직 `ServerStore.dispose()`(목록 이탈·언마운트)나
  *   `control:reclaimed`·명시적 `disconnectObjectiveRecordsSse()`에서만 닫는다.
- * - 비활성 서버에서 도착한 SSE 프레임은 그 서버의 `core:console-state`와 서버별 채널 구독자에게만
- *   배달하고 전역(미분리) 구독자에게는 흘리지 않아 교차 서버 오염을 막는다.
+ * - SSE 프레임 배달과 재연결 스냅숏·상태 기록은 전역 묶음(`getTransitionalServer()`)을 거치지 않고
+ *   항상 `store` 버킷(`getBucket(store)`)에 명시적으로 기록하며, 활성 화면 구독자 알림만 `store.ts`의
+ *   `emitBucket`과 전역 과도기 리스너 계층에서 분리 처리한다.
  */
 
 export const CONSOLE_SSE_RETAIN_KEY = "core:sse";
@@ -86,11 +79,12 @@ function isHaltedConnectionStatus(status: string): boolean {
 }
 
 function createServerSseController(store: ServerStore): ServerSseController {
+  // 활성 여부 확인은 미분리 전역 채널·재연결 알림과 비활성 서버 선제 HTTP 조회 억제에만 쓰며,
+  // 코어 스토어 프레임 배달과 응답 기록은 전역 묶음을 거치지 않고 항상 `store` 버킷으로 직행한다.
   const isActive = (): boolean => getTransitionalServer() === store;
-  const readConsoleState = () => (isActive() ? getState() : getServerConsoleState(store));
+  const readConsoleState = () => getServerConsoleState(store);
   const setConnState = (next: "connecting" | "live" | "offline"): void => {
-    if (isActive()) setConnectionState(next);
-    else setServerConnectionState(store, next);
+    setServerConnectionState(store, next);
   };
 
   const controller: ServerSseController = {
@@ -176,9 +170,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
         try {
           const data = JSON.parse(raw) as { readonly objectiveRecord?: unknown };
           if (isRecord(data.objectiveRecord)) {
-            const rec = data.objectiveRecord as unknown as ObjectiveRecord;
-            if (isActive()) applyObjectiveUpdate(rec);
-            else applyServerObjectiveUpdate(store, rec);
+            applyServerObjectiveUpdate(store, data.objectiveRecord as unknown as ObjectiveRecord);
           }
         } catch { /* ignore malformed SSE event */ }
       });
@@ -187,8 +179,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
         try {
           const data = JSON.parse(raw) as { readonly objectiveId?: unknown };
           if (typeof data.objectiveId === "string") {
-            if (isActive()) applyObjectiveRemoved(data.objectiveId);
-            else applyServerObjectiveRemoved(store, data.objectiveId);
+            applyServerObjectiveRemoved(store, data.objectiveId);
           }
         } catch { /* ignore malformed SSE event */ }
       });
@@ -198,18 +189,13 @@ function createServerSseController(store: ServerStore): ServerSseController {
           const data = JSON.parse(raw) as { readonly removedIds?: unknown; readonly objectiveRecords?: unknown };
           if (Array.isArray(data.removedIds)) {
             for (const id of data.removedIds) {
-              if (typeof id === "string") {
-                if (isActive()) applyObjectiveRemoved(id);
-                else applyServerObjectiveRemoved(store, id);
-              }
+              if (typeof id === "string") applyServerObjectiveRemoved(store, id);
             }
           }
           if (Array.isArray(data.objectiveRecords)) {
             for (const objectiveRecord of data.objectiveRecords) {
               if (isRecord(objectiveRecord)) {
-                const rec = objectiveRecord as unknown as ObjectiveRecord;
-                if (isActive()) applyObjectiveUpdate(rec);
-                else applyServerObjectiveUpdate(store, rec);
+                applyServerObjectiveUpdate(store, objectiveRecord as unknown as ObjectiveRecord);
               }
             }
           }
@@ -221,7 +207,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
           const data = JSON.parse(raw) as { readonly group?: unknown };
           const group = data.group as Record<string, unknown> | undefined;
           if (isRecord(group) && typeof group.id === "string" && typeof group.name === "string" && typeof group.color === "string" && typeof group.commodoreId === "string" && typeof group.theaterId === "string" && typeof group.order === "number") {
-            const parsed = {
+            applyServerGroupUpdate(store, {
               id: group.id,
               commodoreId: group.commodoreId,
               name: group.name,
@@ -229,9 +215,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
               theaterId: group.theaterId,
               order: group.order,
               createdAt: typeof group.createdAt === "number" ? group.createdAt : Date.now(),
-            };
-            if (isActive()) applyGroupUpdate(parsed);
-            else applyServerGroupUpdate(store, parsed);
+            });
           }
         } catch { /* ignore malformed SSE event */ }
       });
@@ -240,8 +224,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
         try {
           const data = JSON.parse(raw) as { readonly groupId?: unknown };
           if (typeof data.groupId === "string") {
-            if (isActive()) applyGroupRemoved(data.groupId);
-            else applyServerGroupRemoved(store, data.groupId);
+            applyServerGroupRemoved(store, data.groupId);
           }
         } catch { /* ignore malformed SSE event */ }
       });
@@ -271,8 +254,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
         try {
           const data = JSON.parse(raw) as { readonly holder?: unknown };
           if (isControlHolderSnapshot(data)) {
-            if (isActive()) applyControlHolder(data.holder);
-            else applyServerControlHolder(store, data.holder);
+            applyServerControlHolder(store, data.holder);
           }
         } catch { /* ignore malformed SSE event */ }
       });
@@ -281,7 +263,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
         try {
           const data = JSON.parse(raw) as { readonly reason?: unknown };
           if (!isSessionEnded(data)) return;
-          endSessionInController(controller, data.reason, isActive);
+          endSessionInController(controller, data.reason);
         } catch { /* ignore malformed SSE event */ }
       });
 
@@ -310,7 +292,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
           setConnState("live");
           if (isActive()) {
             controller.refreshObserverStatus();
-            void refreshObjectiveArchive();
+            void refreshObjectiveArchive(store);
           }
           if (controller.needsReconnectNotify) {
             controller.needsReconnectNotify = false;
@@ -374,11 +356,11 @@ function createServerSseController(store: ServerStore): ServerSseController {
       closeActiveStream(controller);
       const attemptGeneration = ++controller.connectionGeneration;
       setConnState("connecting");
-      void Promise.all([fetchObjectiveRecords(null), fetchGroups(null).catch(() => null)])
+      void Promise.all([fetchObjectiveRecords(null, undefined, store), fetchGroups(null, undefined, store).catch(() => null)])
         .then(([objectiveRecords, groups]) => {
           if (attemptGeneration !== controller.connectionGeneration) return;
-          if (groups) hydrateGroups(groups);
-          hydrateObjectiveRecords(objectiveRecords);
+          if (groups) hydrateServerGroups(store, groups);
+          hydrateServerObjectiveRecords(store, objectiveRecords);
         })
         .catch((error: unknown) => {
           if (isConnectionStoppedError(error)) return;
@@ -400,11 +382,10 @@ function createServerSseController(store: ServerStore): ServerSseController {
         return;
       }
       const generation = controller.connectionGeneration;
-      controller.statusRefreshInFlight = fetchObserverStatus(null)
+      controller.statusRefreshInFlight = fetchObserverStatus(null, undefined, store)
         .then((observerStatus) => {
-          if (generation === controller.connectionGeneration && isActive()) {
-            applyObserverStatus(observerStatus);
-          }
+          if (generation !== controller.connectionGeneration) return;
+          applyServerObserverStatus(store, observerStatus);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -471,24 +452,20 @@ function closeActiveStream(controller: ServerSseController): void {
   }
 }
 
-function endSessionInController(controller: ServerSseController, reason: SessionEndedReason, isActive: () => boolean): void {
+function endSessionInController(controller: ServerSseController, reason: SessionEndedReason): void {
   closeActiveStream(controller);
   controller.connectionGeneration += 1;
-  if (isActive()) {
-    setConnectionState("offline");
-    applyControlReclaimed(reason);
-  } else {
-    setServerConnectionState(controller.store, "offline");
-    applyServerControlReclaimed(controller.store, reason);
-  }
+  setServerConnectionState(controller.store, "offline");
+  applyServerControlReclaimed(controller.store, reason);
 }
 
 function refreshSnapshotsAfterReconnect(controller: ServerSseController, generation: number): void {
-  void Promise.all([fetchObjectiveRecords(null), fetchGroups(null).catch(() => null)])
+  const originStore = controller.store;
+  void Promise.all([fetchObjectiveRecords(null, undefined, originStore), fetchGroups(null, undefined, originStore).catch(() => null)])
     .then(([objectiveRecords, groups]) => {
       if (generation !== controller.connectionGeneration) return;
-      if (groups) hydrateGroups(groups);
-      hydrateObjectiveRecords(objectiveRecords);
+      if (groups) hydrateServerGroups(originStore, groups);
+      hydrateServerObjectiveRecords(originStore, objectiveRecords);
     })
     .catch((error: unknown) => {
       if (isConnectionStoppedError(error)) return;
@@ -613,8 +590,8 @@ export function reconnectObjectiveRecordsSseNow(): void {
   getOrCreateController(store).reconnectNow();
 }
 
-export function refreshObserverStatus(): void {
-  const store = getTransitionalServer();
+export function refreshObserverStatus(targetStore?: ServerStore | null): void {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
   if (!store) return;
   getOrCreateController(store).refreshObserverStatus();
 }

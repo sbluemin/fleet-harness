@@ -17,8 +17,10 @@ interface ApiCatalogResponse {
   readonly routes: unknown;
 }
 
-export async function fetchApiCatalog(signal?: AbortSignal): Promise<readonly ApiCatalogEntry[]> {
-  const response = await serverRequest("/api/v1/settings/api-catalog", { signal });
+export async function fetchApiCatalog(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ApiCatalogEntry[]> {
+  const response = await (targetStore
+    ? targetStore.request("/api/v1/settings/api-catalog", { signal })
+    : serverRequest("/api/v1/settings/api-catalog", { signal }));
   await assertOk(response);
   return assertApiCatalogResponse(await response.json(), response.status).routes;
 }
@@ -130,7 +132,7 @@ export async function loadApiCatalog(signal?: AbortSignal): Promise<void> {
   const bucket = getBucket(targetStore);
   setBucketSnapshot(bucket, targetStore, { loading: true, error: null });
   try {
-    const state = await fetchApiCatalog(signal);
+    const state = await fetchApiCatalog(signal, targetStore);
     setBucketSnapshot(bucket, targetStore, { loading: false, state, error: null });
   } catch (error) {
     if (signal?.aborted) return;

@@ -89,6 +89,7 @@ import {
   bindTransitionalServer,
   bindTransitionalSlots,
   bindTransitionalStorage,
+  getTransitionalServer,
 } from "../runtime/transitional/index.js";
 import { App } from "./app.js";
 
@@ -565,18 +566,18 @@ function ActiveServerAppHost({
     if (needsSettingsFetch) {
       void fetchGlobalSettingsState(controller.signal)
         .then(async (settings) => {
-          if (cancelled) return;
+          if (cancelled || getTransitionalServer() !== store) return;
           lastHydratedSettingsServerIdRef.current = store.id;
           setActiveTheme(settings.theme);
           hydrateGlobalSettings(settings);
           await migrateStoredCommissioningSeen().catch(() => false);
         })
         .catch((error: unknown) => {
-          if (cancelled || isConnectionStoppedError(error)) return;
+          if (cancelled || getTransitionalServer() !== store || isConnectionStoppedError(error)) return;
           failGlobalSettingsLoad(error);
         })
         .finally(() => {
-          if (!cancelled) markServerSettingsBooted(store);
+          if (!cancelled && isServerBootAuthorized(store)) markServerSettingsBooted(store);
         });
     }
 

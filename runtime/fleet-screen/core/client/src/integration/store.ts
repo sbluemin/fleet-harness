@@ -596,12 +596,22 @@ export function hydrateServerObjectiveRecords(store: ServerStore, objectiveRecor
 }
 
 // 초기 요청 응답이 늦는 동안 launch 수화가 먼저 도착할 수 있다. 그 패널을 초기 응답이 덮어쓰지 않게 합친다.
-export function hydrateInitialObjectiveRecords(objectiveRecords: readonly ObjectiveRecord[]): void {
-  const bucket = getBucket();
+function hydrateInitialObjectiveRecordsInBucket(bucket: ServerConsoleBucket, objectiveRecords: readonly ObjectiveRecord[]): void {
   const initialIds = new Set(objectiveRecords.map((objectiveRecord) => objectiveRecord.id));
   const launchedBeforeInitialHydration = bucket.serverState.objectiveRecords.filter((objectiveRecord) => !initialIds.has(objectiveRecord.id));
   applyPatchToBucket(bucket, { objectiveRecords: [...objectiveRecords, ...launchedBeforeInitialHydration], objectiveRecordsHydrated: true });
-  migrateLegacyObjectiveOrders(bucket, objectiveRecords);
+  if (bucket.server === getTransitionalServer()) {
+    migrateLegacyObjectiveOrders(bucket, objectiveRecords);
+  }
+}
+
+export function hydrateInitialObjectiveRecords(objectiveRecords: readonly ObjectiveRecord[]): void {
+  hydrateInitialObjectiveRecordsInBucket(getBucket(), objectiveRecords);
+}
+
+/** 특정 서버의 부팅 초기 Objective 목록을 그 서버 버킷에만 명시적으로 수화한다(늦은 응답 교차 오염 방지). */
+export function hydrateInitialServerObjectiveRecords(store: ServerStore, objectiveRecords: readonly ObjectiveRecord[]): void {
+  hydrateInitialObjectiveRecordsInBucket(getBucket(store), objectiveRecords);
 }
 
 function migrateLegacyObjectiveOrders(bucket: ServerConsoleBucket, objectiveRecords: readonly ObjectiveRecord[]): void {
@@ -621,9 +631,9 @@ function migrateLegacyObjectiveOrders(bucket: ServerConsoleBucket, objectiveReco
       continue;
     }
     bucket.migratingOrderTheaters.add(theaterId);
-    void putObjectiveOrder(theaterId, retained).then((changed) => {
+    void putObjectiveOrder(theaterId, retained, bucket.server).then((changed) => {
       for (const objectiveRecord of changed) applyObjectiveUpdateInBucket(bucket, objectiveRecord);
-      clearLegacyObjectiveOrder(theaterId);
+      if (bucket.server === getTransitionalServer()) clearLegacyObjectiveOrder(theaterId);
     }).catch(() => {
       // 이관 실패 시 로컬 원본을 보존하고 다음 수화에서 다시 시도한다.
     }).finally(() => bucket.migratingOrderTheaters.delete(theaterId));
@@ -658,14 +668,14 @@ export function setObjectiveOrder(theaterId: string, ids: readonly string[]): vo
   // 같은 Theater의 두 드래그는 직렬 전송하되 화면은 즉시 최신 순서를 그린다.
   const commit = previous.then(async () => {
     try {
-      const changed = await putObjectiveOrder(theaterId, orderedIds);
+      const changed = await putObjectiveOrder(theaterId, orderedIds, bucket.server);
       if (bucket.orderRevisions.get(theaterId) === revision) {
         for (const objectiveRecord of changed) applyObjectiveUpdateInBucket(bucket, objectiveRecord, true);
       }
     } catch {
       if (bucket.orderRevisions.get(theaterId) !== revision) return;
       try {
-        const serverObjectiveRecords = await fetchObjectiveRecords();
+        const serverObjectiveRecords = await fetchObjectiveRecords(null, undefined, bucket.server);
         if (bucket.orderRevisions.get(theaterId) === revision) hydrateObjectiveRecordsInBucket(bucket, serverObjectiveRecords);
       } catch { /* 연결 복구 후 SSE/다음 조회가 다시 동기화한다. */ }
     }
@@ -675,7 +685,7 @@ export function setObjectiveOrder(theaterId: string, ids: readonly string[]): vo
     if (bucket.pendingOrders.get(theaterId) !== commit) return;
     bucket.pendingOrders.delete(theaterId);
     if (!bucket.suppressedOrders.delete(theaterId)) return;
-    void fetchObjectiveRecords().then((serverObjectiveRecords) => {
+    void fetchObjectiveRecords(null, undefined, bucket.server).then((serverObjectiveRecords) => {
       if (!bucket.pendingOrders.has(theaterId)) hydrateObjectiveRecordsInBucket(bucket, serverObjectiveRecords);
     }).catch(() => { /* 연결 복구 후 SSE/다음 조회가 다시 동기화한다. */ });
   });
@@ -1129,8 +1139,8 @@ export function closeOnboarding(): void {
   applyPatchToBucket(bucket, { onboardingOpen: false });
 }
 
-export function resolveOnboardingOnBootstrap(): void {
-  const bucket = getBucket();
+export function resolveOnboardingOnBootstrap(targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
   if (bucket.serverState.bootstrapped) return;
   const settings = getGlobalSettingsStoreState();
   if (settings.loadStatus === "pending") return;
@@ -1156,7 +1166,7 @@ export async function migrateStoredCommissioningSeen(): Promise<boolean> {
     "seenFeatureTours",
     [...settings.state.seenFeatureTours, COMMISSIONING_SEEN_KEY],
   );
-  if (saved) removeStoredCommissioningSeen();
+  if (saved && (bucket.server === null || getTransitionalServer() === bucket.server)) removeStoredCommissioningSeen();
   return saved;
 }
 
