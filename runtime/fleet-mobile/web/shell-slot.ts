@@ -243,6 +243,8 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
   };
 
   const fonts: FontSlot = {
+    // Contract v0.40: mobile cannot list device fonts, so the value never changes.
+    deviceFonts: readonlySlotValue(createSlotValue<"granted" | "prompt" | "denied" | "unavailable">("unavailable")),
     listDeviceFonts: async () => null,
     bundled: Object.freeze([...(options.bundledFonts ?? [])]),
     scale: readonlySlotValue(fontScale),
