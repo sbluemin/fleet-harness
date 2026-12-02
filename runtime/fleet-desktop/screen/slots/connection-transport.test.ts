@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 
-import type { ManagedConnection } from "@fleet-console/screen/connection";
+import {
+  ConnectionHaltedError,
+  createConnection,
+  type ManagedConnection,
+} from "@fleet-console/screen/connection";
 import { createMemoryDesktopBridge } from "../bridge-client.js";
-import { DesktopSocketOpenError, RELAY_REQUEST_ID_HEADER } from "./connections.js";
+import { createConnectionSlot, DesktopSocketOpenError, RELAY_REQUEST_ID_HEADER } from "./connections.js";
 import {
   bindDesktopWakeEvents,
   createDesktopConnectionTransport,
@@ -247,6 +251,396 @@ describe("Desktop ConnectionTransport (shared createConnection seam)", () => {
       ]);
     } finally {
       unbind();
+    }
+  });
+});
+
+const CONTRACT_OK = {
+  contract: { major: 1, minor: 0 },
+  server: { id: "srv-remote", version: "1.325.0-dev" },
+  capabilities: ["objectives", "browser"],
+};
+
+function makeJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot integration", () => {
+  it("delivers all three JoinCause values ('open', 'session-lost', 'reopen') to main and persists only closed=true", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{
+            id: "remote-1",
+            kind: "remote",
+            label: "Remote One",
+            status: "connecting",
+            closed: false,
+            contract: null,
+            access: "full",
+          }],
+          homeId: null,
+          preferredId: "remote-1",
+        },
+      },
+    });
+
+    let expireNextDataRequest = false;
+    let reclaimNextDataRequest = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/contract")) {
+        return makeJsonResponse(CONTRACT_OK, 200);
+      }
+      if (url.endsWith("/api/v1/data")) {
+        if (expireNextDataRequest) {
+          expireNextDataRequest = false;
+          return makeJsonResponse({ error: "session_expired" }, 401);
+        }
+        if (reclaimNextDataRequest) {
+          reclaimNextDataRequest = false;
+          return makeJsonResponse({ reason: "reclaimed" }, 401);
+        }
+        return makeJsonResponse({ ok: true }, 200);
+      }
+      return makeJsonResponse({ ok: true }, 200);
+    });
+
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
+    try {
+      const conn = slot.all.get()[0]!;
+      await flushMicrotasks();
+
+      // 1) Initial creation calls join("open") -> GET /api/v1/contract -> open.
+      expect(conn.status.get()).toBe("open");
+      expect(conn.access.get()).toBe("full");
+      expect(fake.calls.filter((c) => c.action === "connections.join").map((c) => c.args)).toEqual([
+        { id: "remote-1", cause: "open" },
+      ]);
+
+      // 2) Unreasoned 401 calls join("session-lost") once and replays the request transparently.
+      expireNextDataRequest = true;
+      const replayed = await conn.request("/api/v1/data");
+      expect(replayed.status).toBe(200);
+      expect(conn.status.get()).toBe("open");
+      expect(fake.calls.filter((c) => c.action === "connections.join").map((c) => c.args)).toEqual([
+        { id: "remote-1", cause: "open" },
+        { id: "remote-1", cause: "session-lost" },
+      ]);
+
+      // 3) Reasoned 401 transitions to closed and persists closed=true to main; reopen() sends join("reopen")
+      //    and never sends setClosed(false) (main clears closed atomically before resolving joined).
+      reclaimNextDataRequest = true;
+      const reclaimed = await conn.request("/api/v1/data");
+      expect(reclaimed.status).toBe(401);
+      expect(conn.status.get()).toBe("closed");
+      expect(fake.persistedClosed.get("remote-1")).toBe(true);
+      expect(fake.calls.filter((c) => c.action === "connections.setClosed").map((c) => c.args)).toEqual([
+        { id: "remote-1", closed: true },
+      ]);
+
+      conn.reopen();
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("open");
+      expect(fake.persistedClosed.get("remote-1")).toBe(false);
+      expect(fake.calls.filter((c) => c.action === "connections.join").map((c) => c.args)).toEqual([
+        { id: "remote-1", cause: "open" },
+        { id: "remote-1", cause: "session-lost" },
+        { id: "remote-1", cause: "reopen" },
+      ]);
+      // Still only the single setClosed(true) call; setClosed(false) is never sent.
+      expect(fake.calls.filter((c) => c.action === "connections.setClosed")).toHaveLength(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("never calls join when started closed, and transitions to closed if main refuses a non-reopen join with ended(closed)", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{
+            id: "remote-closed",
+            kind: "remote",
+            label: "Closed Box",
+            status: "closed",
+            closed: true,
+            contract: null,
+            access: null,
+          }],
+          homeId: null,
+          preferredId: "remote-closed",
+        },
+      },
+    });
+    const fetchMock = vi.fn(async () => makeJsonResponse(CONTRACT_OK, 200));
+
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
+    try {
+      const conn = slot.all.get()[0]!;
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("closed");
+      expect(fake.calls.filter((c) => c.action === "connections.join")).toHaveLength(0);
+      expect(fetchMock).toHaveBeenCalledTimes(0);
+      await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionHaltedError);
+    } finally {
+      dispose();
+    }
+
+    // Main already holds persistedClosed=true when a renderer creates a non-closed handle (e.g., race):
+    // main refuses join("open") with { kind: "ended", reason: "closed" } -> createConnection settles to closed,
+    // then explicit reopen() sends join("reopen") and recovers to open.
+    const fakeRace = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{
+            id: "remote-race",
+            kind: "remote",
+            label: "Race Box",
+            status: "connecting",
+            closed: false,
+            contract: null,
+            access: "full",
+          }],
+          homeId: null,
+          preferredId: "remote-race",
+        },
+      },
+    });
+    fakeRace.setPersistedClosed("remote-race", true);
+
+    const transportHandle = createDesktopConnectionTransport(
+      fakeRace.bridge,
+      { id: "remote-race", kind: "remote", closed: false },
+      { fetch: fetchMock },
+    );
+    const managed = createConnection(transportHandle.transport, {
+      id: "remote-race",
+      kind: "remote",
+      label: { get: () => "Race Box", subscribe: () => () => {} },
+      detail: { get: () => null, subscribe: () => () => {} },
+      mark: { get: () => null, subscribe: () => () => {} },
+    });
+    try {
+      await flushMicrotasks();
+      expect(managed.status.get()).toBe("closed");
+      expect(fakeRace.calls.filter((c) => c.action === "connections.join").map((c) => c.args)).toEqual([
+        { id: "remote-race", cause: "open" },
+      ]);
+
+      managed.reopen();
+      await flushMicrotasks();
+      expect(managed.status.get()).toBe("open");
+      expect(fakeRace.calls.filter((c) => c.action === "connections.join").map((c) => c.args)).toEqual([
+        { id: "remote-race", cause: "open" },
+        { id: "remote-race", cause: "reopen" },
+      ]);
+    } finally {
+      managed.dispose();
+      transportHandle.dispose();
+    }
+  });
+
+  it("propagates caller-aborted requests without changing connection status or probing /api/v1/contract", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{
+            id: "remote-abort",
+            kind: "remote",
+            label: "Remote Abort",
+            status: "connecting",
+            closed: false,
+            contract: null,
+            access: "full",
+          }],
+          homeId: null,
+          preferredId: "remote-abort",
+        },
+      },
+    });
+
+    let contractCalls = 0;
+    const relayIds: string[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/contract")) {
+        contractCalls += 1;
+        return Promise.resolve(makeJsonResponse(CONTRACT_OK, 200));
+      }
+      relayIds.push(new Headers(init?.headers).get(RELAY_REQUEST_ID_HEADER) ?? "");
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      });
+    });
+
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
+    try {
+      const conn = slot.all.get()[0]!;
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("open");
+      expect(contractCalls).toBe(1);
+
+      const statusTransitions: string[] = [];
+      conn.status.subscribe(() => statusTransitions.push(conn.status.get()));
+
+      // Pre-aborted signal: rejects immediately, zero fetch, zero status change, zero contract probe.
+      const pre = new AbortController();
+      const preReason = new DOMException("Pre canceled", "AbortError");
+      pre.abort(preReason);
+      await expect(conn.request("/api/v1/slow", { signal: pre.signal })).rejects.toBe(preReason);
+
+      // Mid-flight abort: cancels relay in main, rejects with caller reason, zero status change, zero contract probe.
+      const mid = new AbortController();
+      const midReason = new DOMException("Mid canceled", "AbortError");
+      const pending = conn.request("/api/v1/slow", { signal: mid.signal });
+      const activeRelayId = relayIds.at(-1)!;
+      mid.abort(midReason);
+      await expect(pending).rejects.toBe(midReason);
+
+      await flushMicrotasks();
+      expect(fake.canceledRelayIds).toContain(activeRelayId);
+      expect(conn.status.get()).toBe("open");
+      expect(statusTransitions).toEqual([]);
+      expect(contractCalls).toBe(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("calls paired() when manage.add re-pairs an existing unauthorized connection and wake() on bridge wake push", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{
+            id: "remote-repair",
+            kind: "remote",
+            label: "Remote Repair",
+            status: "connecting",
+            closed: false,
+            contract: null,
+            access: "full",
+          }],
+          homeId: null,
+          preferredId: "remote-repair",
+        },
+      },
+    });
+    // First join fails with pairing-needed -> connection enters unauthorized.
+    fake.setNextJoinOutcome({ kind: "pairing-needed" });
+
+    let serverOnline = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/contract")) {
+        if (!serverOnline) {
+          return new Response(null, { status: 502, headers: { [RELAY_ERROR_HEADER]: "unreachable" } });
+        }
+        return makeJsonResponse(CONTRACT_OK, 200);
+      }
+      return makeJsonResponse({ ok: true }, 200);
+    });
+
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock, reconnectBaseMs: 60_000 });
+    try {
+      const conn = slot.all.get()[0]!;
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("unauthorized");
+
+      // Re-pairing returns the SAME existing id -> slot calls paired() -> same ServerConnection opens!
+      fake.setNextAddResult({ ok: true, id: "remote-repair", repaired: true });
+      const addRes = await slot.manage!.add("fleet://join?code=fresh");
+      expect(addRes).toEqual({ ok: true, id: "remote-repair" });
+      await flushMicrotasks();
+      expect(slot.all.get()[0]).toBe(conn);
+      expect(conn.status.get()).toBe("open");
+      expect(fake.calls.filter((c) => c.action === "connections.join").map((c) => c.args)).toEqual([
+        { id: "remote-repair", cause: "open" },
+        { id: "remote-repair", cause: "open" },
+      ]);
+
+      // Drop server, trigger transport drop -> reconnecting, then recover immediately via bridge wake push.
+      serverOnline = false;
+      await expect(conn.request("/api/v1/contract")).rejects.toBeInstanceOf(DesktopTransportError);
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("reconnecting");
+
+      serverOnline = true;
+      fake.emitConnectionsWake({ reason: "resume" });
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("open");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("retries socket open once on ticket 401 (unreachable/unauthorized) and turns pairing-needed into unauthorized", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{
+            id: "remote-sock",
+            kind: "remote",
+            label: "Remote Sock",
+            status: "connecting",
+            closed: false,
+            contract: null,
+            access: "full",
+          }],
+          homeId: null,
+          preferredId: "remote-sock",
+        },
+      },
+    });
+
+    const contractQueue: Array<() => Response> = [
+      () => makeJsonResponse(CONTRACT_OK, 200), // initial open
+      () => makeJsonResponse({ error: "unauthorized" }, 401), // probe after ticket 401 -> triggers join("session-lost")
+      () => makeJsonResponse(CONTRACT_OK, 200), // probe after silent join -> open
+      () => new Response(null, { status: 502, headers: { [RELAY_ERROR_HEADER]: "pairing-needed" } }), // fingerprint mismatch on 2nd socket failure
+    ];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/contract")) {
+        const next = contractQueue.shift();
+        return next ? next() : makeJsonResponse(CONTRACT_OK, 200);
+      }
+      return makeJsonResponse({ ok: true }, 200);
+    });
+
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
+    try {
+      const conn = slot.all.get()[0]!;
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("open");
+
+      // Case 1: ticket 401 -> probe 401 -> join("session-lost") -> probe 200 -> retry socketOpen succeeds.
+      fake.setNextSocketOpenResult({ ok: false, kind: "unreachable", code: "unauthorized" });
+      const opened = await conn.socket("chat", {});
+      expect(opened.grant).toEqual({ role: "control" });
+      expect(conn.status.get()).toBe("open");
+      expect(fake.calls.filter((c) => c.action === "connections.join").map((c) => c.args)).toEqual([
+        { id: "remote-sock", cause: "open" },
+        { id: "remote-sock", cause: "session-lost" },
+      ]);
+      opened.socket.close(1000, "done");
+
+      // Case 2: ticket rejected due to cert mismatch -> probe gets X-Fleet-Relay-Error: pairing-needed
+      //         -> connection transitions to unauthorized and socket rejects unavailable/unauthorized.
+      fake.setNextSocketOpenResult({ ok: false, kind: "unreachable", code: "unauthorized" });
+      await expect(conn.socket("chat", {})).rejects.toMatchObject({
+        name: "SocketOpenError",
+        kind: "unavailable",
+        code: "unauthorized",
+      });
+      expect(conn.status.get()).toBe("unauthorized");
+    } finally {
+      dispose();
     }
   });
 });

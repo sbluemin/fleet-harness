@@ -556,7 +556,14 @@ export interface MemoryDesktopBridgeController {
   readonly capturePrepared: { target: string; windowId: string } | null;
   setConnections(all: readonly BridgeConnectionRecord[], homeId?: string | null): void;
   setConnectionStatus(id: string, status: BridgeConnectionStatus): void;
+  setPersistedClosed(id: string, closed: boolean): void;
   emitConnectionsWake(event: BridgeConnectionsWakeEvent): void;
+  setNextAddResult(
+    result:
+      | { readonly ok: true; readonly id: string; readonly repaired?: boolean }
+      | { readonly ok: false; readonly reason: string }
+      | null,
+  ): void;
   setNextJoinOutcome(outcome: BridgeJoinOutcome | null): void;
   emitSocketMessage(socketId: string, data: string | Uint8Array): void;
   emitSocketClosed(socketId: string, code: number, reason: string, hadError?: boolean): void;
@@ -764,6 +771,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
     | null = null;
   let nextSocketOpenResult: BridgeSocketOpenResult | null = null;
+  let nextAddResult:
+    | { readonly ok: true; readonly id: string; readonly repaired?: boolean }
+    | { readonly ok: false; readonly reason: string }
+    | null = null;
   let nextJoinOutcome: BridgeJoinOutcome | null = null;
   const persistedClosed = new Map<string, boolean>();
   for (const c of connectionsList) {
@@ -820,6 +831,14 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         if (typeof input?.accessLink !== "string" || input.accessLink.trim().length === 0 || input.accessLink.length > 4096) {
           throw createBridgeRejectionError("invalid_args");
         }
+        if (nextAddResult) {
+          const forced = nextAddResult;
+          nextAddResult = null;
+          if (forced.ok) {
+            persistedClosed.set(forced.id, false);
+          }
+          return forced;
+        }
         if (!/^fleet:\/\/join\?/u.test(input.accessLink.trim())) {
           return { ok: false, reason: "invalid_access_link" };
         }
@@ -837,6 +856,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           access: "full",
         };
         connectionsList = [...connectionsList, created];
+        persistedClosed.set(id, false);
         connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
         return { ok: true, id };
       },
@@ -897,10 +917,19 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async join(input) {
         record("connections.join", input);
-        if (typeof input?.id !== "string" || input.id.length === 0 || input.id.length > MAX_CONNECTION_ID_LENGTH) {
+        if (
+          typeof input?.id !== "string"
+          || input.id.length === 0
+          || input.id.length > MAX_CONNECTION_ID_LENGTH
+          || (input.cause !== "open" && input.cause !== "session-lost" && input.cause !== "reopen")
+        ) {
           throw createBridgeRejectionError("invalid_args");
         }
         const outcome: BridgeJoinOutcome = nextJoinOutcome ?? (() => {
+          // Main enforces `closed`: while closed, any join except `cause: "reopen"` is refused with `ended(closed)`.
+          if (persistedClosed.get(input.id) === true && input.cause !== "reopen") {
+            return { kind: "ended", reason: "closed" };
+          }
           const conn = connectionsList.find((c) => c.id === input.id);
           if (!conn) return { kind: "pairing-needed" };
           return { kind: "joined", access: conn.access ?? "full" };
@@ -918,7 +947,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         if (typeof input?.id !== "string" || input.id.length === 0 || typeof input.closed !== "boolean") {
           throw createBridgeRejectionError("invalid_args");
         }
-        persistedClosed.set(input.id, input.closed);
+        // Main persists `closed = true` and ignores renderer `set(false)` (only `"reopen"` join clears `closed`).
+        if (input.closed) {
+          persistedClosed.set(input.id, true);
+        }
         return { ok: true };
       },
       async cancelRelay(input) {
@@ -1314,8 +1346,14 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       connectionsList = connectionsList.map((c) => (c.id === id ? { ...c, status } : c));
       connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
     },
+    setPersistedClosed(id, closed) {
+      persistedClosed.set(id, closed);
+    },
     emitConnectionsWake(event) {
       connectionsWake.emit(event);
+    },
+    setNextAddResult(result) {
+      nextAddResult = result;
     },
     setNextJoinOutcome(outcome) {
       nextJoinOutcome = outcome;

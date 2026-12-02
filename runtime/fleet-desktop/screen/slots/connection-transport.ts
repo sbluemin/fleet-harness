@@ -24,15 +24,163 @@ import type {
   TransportError,
   TransportEventStream,
 } from "@fleet-console/screen/connection";
-import type { BridgeConnectionRecord, DesktopBridgeClient } from "../bridge-client.js";
-import type { OpenedSocket, SocketLike } from "./contract.js";
-import {
-  createBridgeSocketByteTransport,
-  DesktopSocketOpenError,
-  RELAY_REQUEST_ID_HEADER,
-  type SocketByteTransport,
-  type SocketByteTransportHandle,
-} from "./connections.js";
+import type {
+  BridgeConnectionRecord,
+  BridgeSocketOpenFailure,
+  DesktopBridgeClient,
+} from "../bridge-client.js";
+import type { OpenedSocket, SocketLike, SocketOpenError } from "./contract.js";
+
+export const RELAY_REQUEST_ID_HEADER = "X-Fleet-Relay-Request-Id";
+
+export class DesktopSocketOpenError extends Error implements SocketOpenError {
+  readonly kind: "refused" | "unreachable" | "unavailable";
+  readonly code: string | null;
+
+  constructor(kind: "refused" | "unreachable" | "unavailable", code: string | null, message?: string) {
+    super(message ?? (code ? `socket_open_${kind}:${code}` : `socket_open_${kind}`));
+    this.name = "SocketOpenError";
+    this.kind = kind;
+    this.code = code;
+  }
+}
+
+export interface SocketByteTransportHandlers {
+  onMessage(data: string | ArrayBuffer, byteLength: number): void;
+  onClose(code: number, reason: string, hadError?: boolean): void;
+}
+
+export interface SocketByteTransportHandle {
+  readonly grant: Readonly<Record<string, string | number>>;
+  send(data: string | Uint8Array): void;
+  ack(bytes: number): void;
+  close(code?: number, reason?: string): void;
+  dispose(): void;
+}
+
+/**
+ * Pluggable byte transport backing `ConnectionTransport.openSocket(kind, fields)`.
+ * Decouples the `SocketLike` early-frame buffering wrapper from whether main carries
+ * bytes via IPC actions/topics or a per-socket MessagePort.
+ */
+export interface SocketByteTransport {
+  open(
+    connectionId: string,
+    kind: "terminal" | "chat",
+    fields: Readonly<Record<string, string>>,
+    handlers: SocketByteTransportHandlers,
+  ): Promise<{ readonly ok: true; readonly handle: SocketByteTransportHandle } | BridgeSocketOpenFailure>;
+}
+
+function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
+}
+
+/**
+ * Default socket byte transport over the fixed IPC bridge actions/topics.
+ * Main can swap this for a per-socket MessagePort transport without changing `SocketLike`.
+ */
+export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): SocketByteTransport {
+  return {
+    async open(connectionId, kind, fields, handlers) {
+      // Subscribe before `socketOpen` resolves so frames or close arriving on IPC
+      // before `socketOpen`'s Promise resolves cannot be dropped.
+      let socketId: string | null = null;
+      let disposed = false;
+      const preIdBuffer: Array<
+        | { readonly socketId: string; readonly kind: "msg"; readonly data: string | ArrayBuffer; readonly byteLength: number }
+        | { readonly socketId: string; readonly kind: "close"; readonly code: number; readonly reason: string; readonly hadError?: boolean }
+      > = [];
+
+      const unsubMsg = bridge.on.socketMessage((ev) => {
+        if (disposed) return;
+        const normalized: string | ArrayBuffer = typeof ev.data === "string" ? ev.data : toExactArrayBuffer(ev.data);
+        if (socketId === null) {
+          preIdBuffer.push({ socketId: ev.socketId, kind: "msg", data: normalized, byteLength: ev.byteLength });
+          return;
+        }
+        if (ev.socketId !== socketId) return;
+        handlers.onMessage(normalized, ev.byteLength);
+      });
+      const unsubClose = bridge.on.socketClosed((ev) => {
+        if (disposed) return;
+        if (socketId === null) {
+          preIdBuffer.push({
+            socketId: ev.socketId,
+            kind: "close",
+            code: ev.code,
+            reason: ev.reason,
+            ...(ev.hadError ? { hadError: ev.hadError } : {}),
+          });
+          return;
+        }
+        if (ev.socketId !== socketId) return;
+        handlers.onClose(ev.code, ev.reason, ev.hadError);
+      });
+
+      const dispose = (): void => {
+        if (disposed) return;
+        disposed = true;
+        preIdBuffer.length = 0;
+        unsubMsg();
+        unsubClose();
+      };
+
+      let result;
+      try {
+        result = await bridge.connections.socketOpen({ id: connectionId, kind, fields });
+      } catch (err) {
+        dispose();
+        throw err;
+      }
+
+      if (!result.ok) {
+        dispose();
+        return result;
+      }
+
+      socketId = result.socketId;
+      const queued = preIdBuffer.splice(0, preIdBuffer.length);
+      for (const item of queued) {
+        if (item.socketId !== socketId) continue;
+        if (item.kind === "msg") handlers.onMessage(item.data, item.byteLength);
+        else handlers.onClose(item.code, item.reason, item.hadError);
+      }
+
+      const idForCalls = result.socketId;
+      return {
+        ok: true,
+        handle: {
+          grant: result.grant,
+          send(data) {
+            if (disposed) return;
+            void bridge.connections.socketSend({ socketId: idForCalls, data }).catch(() => {
+              // Main reports failure via socketClosed.
+            });
+          },
+          ack(bytes) {
+            if (disposed || bytes <= 0) return;
+            void bridge.connections.socketAck({ socketId: idForCalls, bytes }).catch(() => {
+              // Best effort.
+            });
+          },
+          close(code, reason) {
+            void bridge.connections.socketClose({
+              socketId: idForCalls,
+              ...(code !== undefined ? { code } : {}),
+              ...(reason !== undefined ? { reason } : {}),
+            }).catch(() => {
+              // Best effort.
+            });
+          },
+          dispose,
+        },
+      };
+    },
+  };
+}
 
 /**
  * Reserved response header attached ONLY by Desktop main's `protocol.handle` when the relay
@@ -120,14 +268,6 @@ function toUint8Array(data: string | ArrayBufferLike | ArrayBufferView): string 
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }
   return new Uint8Array(data);
-}
-
-function isAbortLikeError(err: unknown, signal?: AbortSignal | null): boolean {
-  if (signal?.aborted) return true;
-  if (err && typeof err === "object" && "name" in err && String((err as { name: unknown }).name) === "AbortError") {
-    return true;
-  }
-  return false;
 }
 
 /**
@@ -274,7 +414,9 @@ function createBufferedSocketForTransport(): {
  */
 export function createDesktopConnectionTransport(
   bridge: DesktopBridgeClient,
-  record: Pick<BridgeConnectionRecord, "id" | "kind" | "closed" | "requiresJoin">,
+  record: Pick<BridgeConnectionRecord, "id" | "kind" | "closed" | "requiresJoin"> & {
+    readonly status?: BridgeConnectionRecord["status"];
+  },
   options: DesktopConnectionTransportOptions = {},
 ): DesktopConnectionTransportHandle {
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
@@ -287,7 +429,7 @@ export function createDesktopConnectionTransport(
   // Synchronous local mirror of main's persisted `closed` flag.
   // Per Commodore decision: main persists `set(true)`, and clears `closed` itself only when a
   // `"reopen"` join succeeds (main ignores renderer `set(false)` calls).
-  let closedState = record.closed === true;
+  let closedState = record.closed ?? (record.status === "closed");
 
   const closedFlag: ClosedFlag = {
     get(): boolean {
@@ -353,8 +495,11 @@ export function createDesktopConnectionTransport(
         signal: internalController.signal,
       });
     } catch (err) {
-      if (isAbortLikeError(err, signal)) {
-        throw signal?.aborted ? (signal.reason ?? err) : err;
+      if (signal?.aborted) {
+        throw signal.reason ?? err;
+      }
+      if (internalController.signal.aborted) {
+        throw internalController.signal.reason ?? err;
       }
       throw new DesktopTransportError("unreachable", "unreachable");
     } finally {
