@@ -15,12 +15,11 @@ import { AVATAR_FUZZ_STEP, DEFAULT_AVATAR_FUZZ, MAX_AVATAR_FUZZ, MIN_AVATAR_FUZZ
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { setAvatarFuzzPreview } from "../../workspace/client/components/mongle-3d-renderer.js";
 import { useMobileSettingsHost } from "./mobile-host.js";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { RemoteAccessSection } from "../../remote-access/client/settings-section.js";
 export { RemoteAccessSection } from "../../remote-access/client/settings-section.js";
 
 import { BackendApiSection } from "../../../core/client/src/chrome/components/backend-api-section.js";
-import { desktopAsksForLocalFonts, isDesktopShell, useDesktopShellHome } from "../../../core/client/src/integration/desktop-shell.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { renderMessage, useT, useConsoleLocale, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
@@ -30,9 +29,16 @@ import { PasswordManagerCard } from "../../browser/client/password-manager.js";
 import { saveSuggestionSettings, useSuggestionSettings } from "../../browser/client/suggestion-settings.js";
 import { setActiveTheme } from "../../../core/client/src/integration/store.js";
 import { type GlobalSettingsState, type ThemeId } from "../../../core/client/src/integration/types.js";
-import { loadDeviceFonts, requestDesktopDeviceFonts, useDeviceFonts, useDeviceFontsPermission, usePageVisible } from "./device-fonts.js";
+import { loadDeviceFontsFromSlot, useDeviceFonts } from "./device-fonts.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
+import {
+  getTransitionalServer,
+  getTransitionalSlots,
+  getTransitionalStorage,
+  hasTransitionalStorage,
+  serverRequest,
+} from "../../../core/client/src/runtime/transitional/index.js";
 import { ExperimentsSection } from "./experiments-section.js";
 import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField } from "./global-settings-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
@@ -155,23 +161,57 @@ function buildLanguages(t: T): readonly LanguageOption[] {
  * 비활성 항목으로 남겨 두면 손님이 열어 보고 빈 카드를 만나고, 그 카드가 다루는 값은
  * 애초에 이 자리에서 볼 것이 아니다. 원격이 없으면 Connectivity는 콘솔 포트만 담는다.
  */
+export interface NativeBrowserSettingsCapability {
+  readonly hasNativePages: boolean;
+  readonly managedTarget: boolean;
+}
+
+const NOOP_UNSUBSCRIBE = () => undefined;
+const EMPTY_MANAGED_TARGETS: readonly string[] = [];
+
+/** 현재 슬롯(`pages`, `shell.managed`)과 활성 서버로부터 네이티브 브라우저 설정 노출 자격을 읽는다. */
+export function readNativeBrowserSettingsCapability(): NativeBrowserSettingsCapability {
+  const slots = getTransitionalSlots();
+  const hasNativePages = slots?.pages != null;
+  const managed = slots?.shell.managed ?? null;
+  const serverId = getTransitionalServer()?.id ?? null;
+  const managedTarget = managed !== null && serverId !== null && managed.targets.get().includes(serverId);
+  return { hasNativePages, managedTarget };
+}
+
+export function useNativeBrowserSettingsCapability(): NativeBrowserSettingsCapability {
+  const slots = getTransitionalSlots();
+  const managed = slots?.shell.managed ?? null;
+  const serverId = getTransitionalServer()?.id ?? null;
+  const targets = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => (managed === null ? NOOP_UNSUBSCRIBE : managed.targets.subscribe(listener)),
+      [managed],
+    ),
+    useCallback(
+      () => (managed === null ? EMPTY_MANAGED_TARGETS : managed.targets.get()),
+      [managed],
+    ),
+    () => EMPTY_MANAGED_TARGETS,
+  );
+  return {
+    hasNativePages: slots?.pages != null,
+    managedTarget: managed !== null && serverId !== null && targets.includes(serverId),
+  };
+}
+
 /**
  * 설정 '브라우저'를 목록·검색에 올릴지.
  * 엔진을 아직 모르면 자리(`pages !== null`·관리 대상)와 원격 접속 유무만 본다 — 관리 Desktop 이 엔진 답을 기다리다 항목이 깜빡이지 않게.
  * 웹·원격·비관리 창은 숨긴다.
  */
 export function browserSettingsSectionVisible(input: {
-  readonly desktopShell?: boolean;
-  readonly hasNativePages?: boolean;
+  readonly hasNativePages: boolean;
   readonly managedTarget?: boolean;
   readonly state: GlobalSettingsState | null;
   readonly engine: BrowserEngineState;
 }): boolean {
-  const nativeCapable =
-    input.hasNativePages !== undefined
-      ? input.hasNativePages && input.managedTarget !== false
-      : input.desktopShell === true;
-  if (!nativeCapable) return false;
+  if (!input.hasNativePages || input.managedTarget === false) return false;
   if (input.engine === null) return input.state?.remoteAccess !== undefined;
   if (input.state !== null && input.state.remoteAccess === undefined) return false;
   return input.engine.surfaceMode === "native" && input.engine.executionHost.status !== "unmanaged";
@@ -530,7 +570,10 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   const [scanning, setScanning] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    void fetchSystemFonts({ signal: controller.signal }).then((response) => {
+    void fetchSystemFonts({
+      signal: controller.signal,
+      fetchImpl: (input, init) => serverRequest(String(input), init),
+    }).then((response) => {
       if (controller.signal.aborted) return;
       setInstalledFonts(response.fonts);
       setFontsError(null);
@@ -539,21 +582,9 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
     }).finally(() => { if (!controller.signal.aborted) setFontsLoading(false); });
     return () => controller.abort();
   }, [t]);
+  const fontsSlot = getTransitionalSlots()?.fonts ?? null;
   const deviceFonts = useDeviceFonts();
-  const devicePermission = useDeviceFontsPermission();
-  const shellHome = useDesktopShellHome();
   const deviceLoaded = deviceFonts.status === "loaded";
-  // 이미 허용된 기기라면 묻지 않고 불러온다 — 허용된 상태의 열거에는 사용자 제스처가 필요 없다. Desktop이 이 기기의
-  // Console에 미리 허용한 경우, 원격 Console을 이 실행에서 허용한 경우, 브라우저 사이트가 허용된 경우가 여기에 든다.
-  // 'prompt'에서는 버튼을 기다린다. 목록은 여전히 이 화면의 메모리에만 머문다.
-  // 보이는 화면에서만 시작한다 — 브라우저는 숨은 페이지의 열거를 거절하고(Edge SecurityError, Chrome 거절), 그 실패는
-  // 자동으로 되풀이하지 않으므로 버튼을 누르기 전까지 남는다. 탭이 보이게 되면 다시 시도한다.
-  const pageVisible = usePageVisible();
-  useEffect(() => {
-    // 거부로 판정했던 상태(브라우저 거부, Desktop 거부)에서도 허용이 확인되면 되살린다. 'failed'는 제외한다 —
-    // 허용된 채 실패한 열거를 되풀이하지 않기 위해서다(버튼으로 다시 시도한다).
-    if (pageVisible && devicePermission === "granted" && (deviceFonts.status === "idle" || deviceFonts.status === "denied" || deviceFonts.status === "desktopDenied")) void loadDeviceFonts();
-  }, [pageVisible, devicePermission, deviceFonts.status]);
   // 이 기기의 목록을 받았으면 그것이 진실이다. 호스트에만 있는 family는 "이 기기에 없음"으로 내린다.
   // Windows 호스트 목록은 등폭 여부가 비어 온다 — 이 화면이 그릴 수 있는 것은 여기서 재서 고친다.
   const hostFonts = useMemo(() => correctHostMonospace(installedFonts, (family) => fontResolves(family)), [installedFonts]);
@@ -592,35 +623,28 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   // 저장된 서체가 축 목록에서 빠져도(예: 등폭 서체를 UI 축에 저장) 이 기기의 목록이 있으면 그것으로 답한다.
   // 목록에서 찾으면 있는 것이고, 못 찾았다고 없는 것은 아니다(이름 체계가 다를 수 있다) — 그때는 폭 탐침에 맡긴다.
   const deviceFontAvailable = (family: string): true | undefined => deviceFonts.status === "loaded" && deviceFonts.fonts.some((font) => font.family.toLocaleLowerCase() === family.toLocaleLowerCase()) ? true : undefined;
-  // 거부된 동안에는 누를 수 없는 버튼을 세우지 않는다. 브라우저의 거부는 사이트 설정에서 풀 수 있으므로 그
-  // 방법만 알린다 — 풀면 권한 변경을 듣고 있다가 버튼을 다시 세운다. Desktop은 이 기기의 Console에는 미리
-  // 허용하고, 원격 Console에는 거부한 채로 둔다가 이 버튼을 누르면 확인창으로 묻는다. 그 신호를 모르는 옛
-  // 셸이거나 이 실행에서 이미 거부한 origin이면 버튼을 세우지 않는다.
-  const desktopShell = isDesktopShell();
-  const askDesktop = desktopShell && devicePermission === "denied" && desktopAsksForLocalFonts(shellHome.capabilities);
-  const desktopDenied = askDesktop && deviceFonts.status === "desktopDenied";
-  const canLoadDeviceFonts = devicePermission !== null && !deviceLoaded && (devicePermission !== "denied" || (askDesktop && !desktopDenied));
-  const deviceDenied = !desktopShell && devicePermission === "denied" && !deviceLoaded;
+  // 기기 서체는 `slots.fonts.listDeviceFonts()` 단일 경로로 요청한다(권한 프롬프트 포함).
+  const canLoadDeviceFonts = fontsSlot !== null && !deviceLoaded && deviceFonts.status !== "denied";
+  const deviceDenied = deviceFonts.status === "denied" && !deviceLoaded;
   const pickerFooter = (axisFonts: readonly FontPickerInstalledFont[]): ReactNode => {
     const mismatch = !deviceLoaded && hostMismatch(axisFonts);
     const notes = [
       mismatch ? <p key="mismatch" className="settings-font-note">{t("settings.typography.picker.hostMismatch")}{canLoadDeviceFonts ? ` ${t("settings.typography.picker.hostMismatchLoad")}` : ""}</p> : null,
       canLoadDeviceFonts ? deviceFontsAction : null,
       deviceDenied ? <p key="denied" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsDenied")}</p> : null,
-      desktopDenied ? <p key="desktop-denied" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsDesktopDenied")}</p> : null,
       canLoadDeviceFonts && deviceFonts.status === "failed" ? <p key="failed" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsFailed")}</p> : null,
       mismatch ? <p key="wsl" className="settings-font-note">{t("settings.typography.picker.wslFontsHint")}</p> : null,
     ].filter(Boolean);
     return notes.length ? notes : null;
   };
-  const deviceFontsBusy = deviceFonts.status === "loading" || deviceFonts.status === "awaitingDesktop";
+  const deviceFontsBusy = deviceFonts.status === "loading";
   const deviceFontsAction = <div key="device" className="settings-device-fonts">
       <button type="button" className="settings-device-fonts-button" aria-disabled={deviceFontsBusy || undefined} onClick={(event) => {
-        if (deviceFontsBusy) return;
+        if (deviceFontsBusy || fontsSlot === null) return;
         // 목록이 바뀌면 이 버튼은 사라진다. 포커스가 문서로 빠지지 않게 검색 칸으로 돌려놓는다.
         const search = event.currentTarget.closest(".fc-font-browser")?.querySelector<HTMLInputElement>("input[type=search]");
-        void (askDesktop ? requestDesktopDeviceFonts() : loadDeviceFonts()).then(() => search?.focus());
-      }}>{t(deviceFonts.status === "awaitingDesktop" ? "settings.typography.picker.deviceFontsAwaitingDesktop" : deviceFonts.status === "loading" ? "settings.typography.picker.deviceFontsLoading" : "settings.typography.picker.loadDeviceFonts")}</button>
+        void loadDeviceFontsFromSlot(fontsSlot).then(() => search?.focus());
+      }}>{t(deviceFonts.status === "loading" ? "settings.typography.picker.deviceFontsLoading" : "settings.typography.picker.loadDeviceFonts")}</button>
       <p className="settings-font-note">{t("settings.typography.picker.deviceFontsPrivacy")}</p>
     </div>;
   const pickerLabels: FontPickerLabels = {
@@ -724,16 +748,19 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
 export function LanguageCard({
   state,
   saving,
-  deviceStorage = null,
-  setShellLocale = null,
+  deviceStorage,
 }: {
   readonly state: GlobalSettingsState;
   readonly saving: boolean;
   readonly deviceStorage?: KeyValueStore | null;
-  readonly setShellLocale?: ((locale: string) => void) | null;
 }) {
   const t = useT();
   const languages = buildLanguages(t);
+  const resolvedStorage = deviceStorage !== undefined
+    ? deviceStorage
+    : hasTransitionalStorage()
+      ? getTransitionalStorage().device
+      : null;
   return (
     <section className="global-settings-card" aria-label={t("settings.language.aria")}>
       <h3 className="global-settings-card-title">{t("settings.fonts.displayGroup")}</h3>
@@ -756,8 +783,7 @@ export function LanguageCard({
                 className={`segmented-option ${isActive ? "is-active" : ""}`}
                 disabled={saving}
                 onClick={() => void persistDisplayLanguage(language.id, {
-                  deviceStorage,
-                  setShellLocale,
+                  deviceStorage: resolvedStorage,
                   saveServerLanguage: (next) => setGlobalSettingsField("language", next),
                 })}
               >

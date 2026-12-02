@@ -4,23 +4,40 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DevicePreferences, FontSlot } from "../../../slots/index.js";
-import { bindTestStorage, createFakeDeviceStorage, createFakeSlotValue, type BoundTestStorage } from "../../../core/client/src/runtime/fake-slots.js";
+import type { FontSlot } from "../../../slots/index.js";
+import {
+  bindTestStorage,
+  createFakeDeviceStorage,
+  createFakeScreenSlots,
+  createFakeServerConnection,
+  createFakeSlotValue,
+  type BoundTestStorage,
+} from "../../../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, LOCALE_STORAGE_KEY } from "../../../core/client/src/runtime/screen-storage.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
+import {
+  bindTransitionalServer,
+  bindTransitionalSlots,
+} from "../../../core/client/src/runtime/transitional/index.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import type { BrowserEngineState } from "../../browser/client/browser-engine.js";
-import { persistDisplayLanguage, useDevicePreferences, type DeviceAppearanceSnapshot } from "./appearance-preferences.js";
+import { persistDisplayLanguage } from "./appearance-preferences.js";
 import { loadDeviceFontsFromSlot, resetDeviceFontsState } from "./device-fonts.js";
-import { browserSettingsSectionVisible, LanguageCard } from "./sections.js";
+import {
+  browserSettingsSectionVisible,
+  LanguageCard,
+  readNativeBrowserSettingsCapability,
+} from "./sections.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 let testStorage: BoundTestStorage | null = null;
+const cleanups: Array<() => void> = [];
 
 beforeEach(() => {
-  testStorage = bindTestStorage();
+  testStorage = bindTestStorage({ coalesceMs: 0 });
 });
 
 afterEach(() => {
@@ -28,30 +45,12 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  while (cleanups.length > 0) cleanups.pop()?.();
   testStorage?.unbind();
   testStorage = null;
   resetDeviceFontsState();
   vi.restoreAllMocks();
 });
-
-function createFakePreferences(): {
-  readonly preferences: DevicePreferences;
-  readonly systemScheme: ReturnType<typeof createFakeSlotValue<"dark" | "light">>;
-} {
-  const colorMode = createFakeSlotValue<"system" | "dark" | "light">("system");
-  const textSize = createFakeSlotValue<"small" | "default" | "large">("default");
-  const systemScheme = createFakeSlotValue<"dark" | "light">("dark");
-  return {
-    systemScheme,
-    preferences: {
-      colorMode,
-      setColorMode: (mode) => colorMode.set(mode),
-      textSize,
-      setTextSize: (size) => textSize.set(size),
-      systemScheme,
-    },
-  };
-}
 
 describe("settings slot contracts (B2)", () => {
   it("enumerates, denies, and handles failures through FontSlot.listDeviceFonts", async () => {
@@ -90,50 +89,10 @@ describe("settings slot contracts (B2)", () => {
     expect(await loadDeviceFontsFromSlot(failingSlot)).toEqual({ status: "failed" });
   });
 
-  it("tracks DevicePreferences when present and returns null when preferences slot is null", () => {
-    const snapshots: Array<DeviceAppearanceSnapshot | null> = [];
-    function Probe({ preferences }: { readonly preferences: DevicePreferences | null }) {
-      const value = useDevicePreferences(preferences);
-      snapshots.push(value);
-      return null;
-    }
-
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-
-    // Web/Desktop (preferences === null) -> screen owns appearance/text-size settings.
-    act(() => { root!.render(<Probe preferences={null} />); });
-    expect(snapshots.at(-1)).toBeNull();
-
-    // Mobile (preferences !== null) -> resolves "system" via systemScheme and reacts to updates.
-    const { preferences, systemScheme } = createFakePreferences();
-    act(() => { root!.render(<Probe preferences={preferences} />); });
-    expect(snapshots.at(-1)).toEqual({
-      colorMode: "system",
-      textSize: "default",
-      systemScheme: "dark",
-      resolvedScheme: "dark",
-    });
-
-    act(() => { systemScheme.set("light"); });
-    expect(snapshots.at(-1)?.resolvedScheme).toBe("light");
-
-    act(() => {
-      preferences.setColorMode("dark");
-      preferences.setTextSize("large");
-    });
-    expect(snapshots.at(-1)).toEqual({
-      colorMode: "dark",
-      textSize: "large",
-      systemScheme: "light",
-      resolvedScheme: "dark",
-    });
-  });
-
   it("writes display language to both device storage key and server global settings", async () => {
     const backend = createFakeDeviceStorage();
     const storage = createScreenStorage({ backend, coalesceMs: 0 });
+    cleanups.push(() => storage.dispose());
     const savedOnServer: string[] = [];
 
     const ok = await persistDisplayLanguage("ko", {
@@ -148,29 +107,32 @@ describe("settings slot contracts (B2)", () => {
     expect(backend.map.get(LOCALE_STORAGE_KEY)).toBe("ko");
     expect(savedOnServer).toEqual(["ko"]);
 
-    // LanguageCard dual-writes LOCALE_STORAGE_KEY via deviceStorage while issuing server update.
+    // LanguageCard defaults to the bound ScreenStorage.device while issuing the server language update.
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ language: "en" }), { status: 200, headers: { "content-type": "application/json" } }),
+      new Response(JSON.stringify({ state: { language: "en" } }), { status: 200, headers: { "content-type": "application/json" } }),
     );
+
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
     const state = { language: "ko" } as unknown as GlobalSettingsState;
     act(() => {
-      root!.render(<LanguageCard state={state} saving={false} deviceStorage={storage.device} />);
+      root!.render(<LanguageCard state={state} saving={false} />);
     });
     const enButton = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
       (btn) => btn.textContent?.trim() === "English",
     );
     expect(enButton).toBeDefined();
     await act(async () => { enButton!.click(); });
-    storage.flush();
-    expect(backend.map.get(LOCALE_STORAGE_KEY)).toBe("en");
-    expect(fetchSpy).toHaveBeenCalled();
-    storage.dispose();
+    testStorage!.storage.flush();
+    expect(testStorage!.device.map.get(LOCALE_STORAGE_KEY)).toBe("en");
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/v1/settings/global",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ language: "en" }) }),
+    );
   });
 
-  it("gates browser settings section using hasNativePages and managedTarget slots", () => {
+  it("gates browser settings section using pages and shell.managed slots", () => {
     const native: Exclude<BrowserEngineState, null> = {
       available: true,
       surfaceMode: "native",
@@ -182,5 +144,25 @@ describe("settings slot contracts (B2)", () => {
     expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: false, state: local, engine: native })).toBe(false);
     expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: true, state: local, engine: native })).toBe(true);
     expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: true, state: local, engine: null })).toBe(true);
+
+    const fake = createFakeScreenSlots({ withPages: true, withManaged: true });
+    fake.managed!.targets.set(["srv-managed"]);
+    cleanups.push(bindTransitionalSlots(fake.slots));
+
+    const managedServer = createServerStore({
+      connection: createFakeServerConnection({ id: "srv-managed", kind: "home", status: "open" }),
+      screenStorage: testStorage!.storage,
+    });
+    cleanups.push(() => managedServer.dispose());
+    cleanups.push(bindTransitionalServer(managedServer));
+    expect(readNativeBrowserSettingsCapability()).toEqual({ hasNativePages: true, managedTarget: true });
+
+    const unmanagedServer = createServerStore({
+      connection: createFakeServerConnection({ id: "srv-remote", kind: "remote", status: "open" }),
+      screenStorage: testStorage!.storage,
+    });
+    cleanups.push(() => unmanagedServer.dispose());
+    cleanups.push(bindTransitionalServer(unmanagedServer));
+    expect(readNativeBrowserSettingsCapability()).toEqual({ hasNativePages: true, managedTarget: false });
   });
 });

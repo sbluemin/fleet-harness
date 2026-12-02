@@ -16,13 +16,14 @@ const remote = {} as GlobalSettingsState;
 
 describe("browser settings section", () => {
   it("shows Browser only on a managing desktop and keeps remote or web sessions on the default section", () => {
-    expect(browserSettingsSectionVisible({ desktopShell: false, state: local, engine: native })).toBe(false);
-    expect(browserSettingsSectionVisible({ desktopShell: true, state: remote, engine: native })).toBe(false);
-    expect(browserSettingsSectionVisible({ desktopShell: true, state: local, engine: null })).toBe(true);
-    expect(browserSettingsSectionVisible({ desktopShell: true, state: null, engine: null })).toBe(false);
-    expect(browserSettingsSectionVisible({ desktopShell: true, state: local, engine: { ...native, surfaceMode: "viewer" } })).toBe(false);
-    expect(browserSettingsSectionVisible({ desktopShell: true, state: local, engine: { ...native, executionHost: { ...native.executionHost, status: "unmanaged" } } })).toBe(false);
-    expect(browserSettingsSectionVisible({ desktopShell: true, state: local, engine: native })).toBe(true);
+    expect(browserSettingsSectionVisible({ hasNativePages: false, managedTarget: true, state: local, engine: native })).toBe(false);
+    expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: false, state: local, engine: native })).toBe(false);
+    expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: true, state: remote, engine: native })).toBe(false);
+    expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: true, state: local, engine: null })).toBe(true);
+    expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: true, state: null, engine: null })).toBe(false);
+    expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: true, state: local, engine: { ...native, surfaceMode: "viewer" } })).toBe(false);
+    expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: true, state: local, engine: { ...native, executionHost: { ...native.executionHost, status: "unmanaged" } } })).toBe(false);
+    expect(browserSettingsSectionVisible({ hasNativePages: true, managedTarget: true, state: local, engine: native })).toBe(true);
 
     const hidden = buildCoreSettingsSections(t, local, false);
     expect(hidden.map((section) => section.id)).not.toContain("browser");
