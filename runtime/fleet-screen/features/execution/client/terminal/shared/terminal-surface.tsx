@@ -303,6 +303,7 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
   const inactiveFlushMs = terminalInactiveFlushMs(terminalInactiveFlush);
   const t = getT(locale);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<XtermTerminal | null>(null);
   const connectionRef = useRef<TerminalConnection | null>(null);
@@ -606,8 +607,7 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
       const imeEventTarget = container.querySelector<HTMLElement>("textarea.xterm-helper-textarea, textarea") ?? container;
       const humanInputDom = bindTerminalHumanInputDomListeners({
         gate: humanInputGate,
-        imeTarget: imeEventTarget,
-        pointerTarget: xtermScreen ?? container,
+        containerTarget: container,
         getMouseTrackingMode: () => terminal.modes.mouseTrackingMode,
         isAlternateScreen: () => terminal.buffer.active.type === "alternate",
       });
@@ -806,11 +806,14 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
         const grid = serverGridRef.current;
         if (!grid || !isFollowingRemoteGrid()) return;
         scrollFollow.preserveAfterGeometryChange(() => {
+          // 칸 크기는 격자와 무관하며, RenderService가 _isPaused 상태이면 terminal.resize() 뒤
+          // .xterm-screen 갱신이 다음 프레임으로 미뤄질 수 있으므로 resize 전에 먼저 잰다.
+          const cell = measureCellSize();
           if (terminal.cols !== grid.cols || terminal.rows !== grid.rows) {
             terminal.resize(grid.cols, grid.rows);
           }
-          const cell = measureCellSize();
-          const box = viewportRef.current ?? container;
+          // .terminal-canvas(CSS inset 적용 뒤 상자) 안에서만 축소·여백을 계산해 모바일 상단 막대·좌우 14px 여백을 지킨다.
+          const box = canvasBoxRef.current ?? viewportRef.current ?? container;
           const viewportSize = { width: box.clientWidth, height: box.clientHeight };
           if (cell && viewportSize.width > 0 && viewportSize.height > 0) {
             const nextLayout = computeRemoteGridCanvasLayout({
@@ -912,9 +915,14 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
         if (activeRef.current !== false && !keyPanelOpenRef.current) terminal.focus();
       };
 
-      // 원격 격자 축소/여백 중 .terminal-canvas 크기가 바뀌어도 재귀 관찰이 돌지 않도록 .terminal-viewport를 관찰한다.
+      // 모바일에서 --m-chrome-top 변경 시 .terminal-canvas만 바뀌므로 .terminal-canvas와 .terminal-viewport를
+      // 둘 다 관찰한다(원격 격자 추종 중 중복 알림은 sameRemoteGridLayout이 걸러 1회로 끝난다).
       resizeObserver = new ResizeObserver(() => scheduleFitAndResize());
-      resizeObserver.observe(viewportRef.current ?? container);
+      const canvasBox = canvasBoxRef.current;
+      const viewportBox = viewportRef.current;
+      if (canvasBox) resizeObserver.observe(canvasBox);
+      if (viewportBox && viewportBox !== canvasBox) resizeObserver.observe(viewportBox);
+      if (!canvasBox && !viewportBox) resizeObserver.observe(container);
       void runInitialFit();
 
       cleanupMountedTerminal = () => {
@@ -1269,7 +1277,9 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
           data-remote-grid={remoteGridActive ? "true" : undefined}
           data-remote-grid-mode={remoteGridActive && remoteGridLayout ? remoteGridLayout.mode : undefined}
         >
-          <div className="terminal-canvas" ref={containerRef} style={canvasStyle} />
+          <div className="terminal-canvas" ref={canvasBoxRef}>
+            <div className="terminal-canvas-stage" ref={containerRef} style={canvasStyle} />
+          </div>
           {inputLocked ? (
             <div className="terminal-copy-notice" role="status">{t("terminal.connection.inputLocked")}</div>
           ) : copiedAt !== 0 && !isViewing ? (
@@ -1860,7 +1870,7 @@ export function estimateLocalTerminalGrid(params: {
   return { cols, rows };
 }
 
-function sameRemoteGridLayout(a: TerminalRemoteGridLayout | null, b: TerminalRemoteGridLayout | null): boolean {
+export function sameRemoteGridLayout(a: TerminalRemoteGridLayout | null, b: TerminalRemoteGridLayout | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   return a.width === b.width

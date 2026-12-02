@@ -207,22 +207,28 @@ export function createTerminalHumanInputGate(
 
 export interface BindTerminalHumanInputDomOptions {
   readonly gate: TerminalHumanInputGate;
-  readonly imeTarget: EventTarget;
-  readonly pointerTarget: EventTarget;
+  /**
+   * xterm의 `.xterm`·`.xterm-screen`·`textarea.xterm-helper-textarea`를 감싸는 조상 요소.
+   * 모든 DOM 리스너를 capture 단계(`true`)로 걸어, `terminal.open()` 때 xterm이 자식 요소에
+   * 먼저 등록한 리스너(`paste`의 `stopPropagation` + 동기 `onData`, `mousedown`/`wheel`의 동기
+   * 보고 등)보다 반드시 먼저 실행되게 한다.
+   */
+  readonly containerTarget: EventTarget;
   readonly getMouseTrackingMode: () => string;
   readonly isAlternateScreen: () => boolean;
 }
 
 /**
- * `terminal-surface.tsx`의 DOM 이벤트 경계(IME textarea·클릭·휠)를 `TerminalHumanInputGate`에 연결한다.
+ * `terminal-surface.tsx`의 DOM 이벤트 경계(조상 컨테이너 capture)를 `TerminalHumanInputGate`에 연결한다.
+ * - `paste`·`mousedown`·`mouseup`·`wheel`·`beforeinput`·`composition*`을 모두 조상 컨테이너의
+ *   capture 단계로 걸어 xterm의 동기 `triggerDataEvent`보다 먼저 게이트를 연다.
  * - `pointermove` / `mousemove`는 의도적으로 구독하지 않아 호버 이동 보고가 입력권을 뺏지 못한다.
  * - `mouseTrackingMode === "none"`일 때의 일반 클릭(포커스·텍스트 선택)도 게이트를 열지 않아
  *   포커스 시 xterm이 내는 `\x1b[I` 보고가 입력권을 뺏지 못한다.
  */
 export function bindTerminalHumanInputDomListeners({
   gate,
-  imeTarget,
-  pointerTarget,
+  containerTarget,
   getMouseTrackingMode,
   isAlternateScreen,
 }: BindTerminalHumanInputDomOptions): { readonly dispose: () => void } {
@@ -247,33 +253,33 @@ export function bindTerminalHumanInputDomListeners({
     if (getMouseTrackingMode() !== "none" || isAlternateScreen()) gate.noteWheel();
   };
 
-  imeTarget.addEventListener("compositionstart", onCompositionStart);
-  imeTarget.addEventListener("compositionupdate", onCompositionUpdate);
-  imeTarget.addEventListener("compositionend", onCompositionEnd);
-  imeTarget.addEventListener("paste", onPaste);
-  imeTarget.addEventListener("beforeinput", onBeforeInput);
-  imeTarget.addEventListener("focusout", onFocusOut);
+  containerTarget.addEventListener("compositionstart", onCompositionStart, true);
+  containerTarget.addEventListener("compositionupdate", onCompositionUpdate, true);
+  containerTarget.addEventListener("compositionend", onCompositionEnd, true);
+  containerTarget.addEventListener("paste", onPaste, true);
+  containerTarget.addEventListener("beforeinput", onBeforeInput, true);
+  containerTarget.addEventListener("focusout", onFocusOut, true);
 
-  pointerTarget.addEventListener("pointerdown", onPointerAction, true);
-  pointerTarget.addEventListener("pointerup", onPointerAction, true);
-  pointerTarget.addEventListener("mousedown", onPointerAction, true);
-  pointerTarget.addEventListener("mouseup", onPointerAction, true);
-  pointerTarget.addEventListener("wheel", onWheel, { capture: true, passive: true });
+  containerTarget.addEventListener("pointerdown", onPointerAction, true);
+  containerTarget.addEventListener("pointerup", onPointerAction, true);
+  containerTarget.addEventListener("mousedown", onPointerAction, true);
+  containerTarget.addEventListener("mouseup", onPointerAction, true);
+  containerTarget.addEventListener("wheel", onWheel, { capture: true, passive: true });
 
   return {
     dispose: () => {
-      imeTarget.removeEventListener("compositionstart", onCompositionStart);
-      imeTarget.removeEventListener("compositionupdate", onCompositionUpdate);
-      imeTarget.removeEventListener("compositionend", onCompositionEnd);
-      imeTarget.removeEventListener("paste", onPaste);
-      imeTarget.removeEventListener("beforeinput", onBeforeInput);
-      imeTarget.removeEventListener("focusout", onFocusOut);
+      containerTarget.removeEventListener("compositionstart", onCompositionStart, true);
+      containerTarget.removeEventListener("compositionupdate", onCompositionUpdate, true);
+      containerTarget.removeEventListener("compositionend", onCompositionEnd, true);
+      containerTarget.removeEventListener("paste", onPaste, true);
+      containerTarget.removeEventListener("beforeinput", onBeforeInput, true);
+      containerTarget.removeEventListener("focusout", onFocusOut, true);
 
-      pointerTarget.removeEventListener("pointerdown", onPointerAction, true);
-      pointerTarget.removeEventListener("pointerup", onPointerAction, true);
-      pointerTarget.removeEventListener("mousedown", onPointerAction, true);
-      pointerTarget.removeEventListener("mouseup", onPointerAction, true);
-      pointerTarget.removeEventListener("wheel", onWheel, true);
+      containerTarget.removeEventListener("pointerdown", onPointerAction, true);
+      containerTarget.removeEventListener("pointerup", onPointerAction, true);
+      containerTarget.removeEventListener("mousedown", onPointerAction, true);
+      containerTarget.removeEventListener("mouseup", onPointerAction, true);
+      containerTarget.removeEventListener("wheel", onWheel, true);
     },
   };
 }

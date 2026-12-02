@@ -220,3 +220,9 @@
 .terminal-viewport[data-remote-grid="true"] {
   overflow: hidden;
 }
+
+/* xterm 마운트·줌/원격 격자 무대 — 바깥 .terminal-canvas의 CSS inset(모바일 상단 막대·좌우 14px 여백 포함) 안에서만 배치된다. */
+.terminal-canvas-stage {
+  position: absolute;
+  inset: 0;
+}

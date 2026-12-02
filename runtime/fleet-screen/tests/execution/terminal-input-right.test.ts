@@ -18,6 +18,7 @@ import {
 import {
   computeRemoteGridCanvasLayout,
   estimateLocalTerminalGrid,
+  sameRemoteGridLayout,
 } from "../../features/execution/client/terminal/shared/terminal-surface.js";
 
 afterEach(() => {
@@ -170,12 +171,13 @@ describe("terminal input right (contract section 8)", () => {
     socket.receive(JSON.stringify({ type: "input", held: false }));
     expect(connection.getInputHeld()).toBe(false);
 
+    const container = document.createElement("div");
     const imeTarget = document.createElement("textarea");
-    const pointerTarget = document.createElement("div");
+    container.appendChild(imeTarget);
+    document.body.appendChild(container);
     const dom = bindTerminalHumanInputDomListeners({
       gate,
-      imeTarget,
-      pointerTarget,
+      containerTarget: container,
       getMouseTrackingMode: () => "none",
       isAlternateScreen: () => false,
     });
@@ -226,12 +228,13 @@ describe("terminal input right (contract section 8)", () => {
 
     socket.receive(JSON.stringify({ type: "input", held: false }));
 
+    const container = document.createElement("div");
     const imeTarget = document.createElement("textarea");
-    const pointerTarget = document.createElement("div");
+    container.appendChild(imeTarget);
+    document.body.appendChild(container);
     const dom = bindTerminalHumanInputDomListeners({
       gate,
-      imeTarget,
-      pointerTarget,
+      containerTarget: container,
       getMouseTrackingMode: () => "none",
       isAlternateScreen: () => false,
     });
@@ -260,14 +263,16 @@ describe("terminal input right (contract section 8)", () => {
 
     socket.receive(JSON.stringify({ type: "input", held: false }));
 
+    const container = document.createElement("div");
     const imeTarget = document.createElement("textarea");
     const pointerTarget = document.createElement("div");
+    container.append(imeTarget, pointerTarget);
+    document.body.appendChild(container);
     let mouseMode = "none";
     let alternateScreen = false;
     const dom = bindTerminalHumanInputDomListeners({
       gate,
-      imeTarget,
-      pointerTarget,
+      containerTarget: container,
       getMouseTrackingMode: () => mouseMode,
       isAlternateScreen: () => alternateScreen,
     });
@@ -685,13 +690,126 @@ describe("terminal input right (contract section 8)", () => {
       appliedZoom: 1,
     })).toEqual({ cols: 95, rows: 25 });
 
-    // Input-right badge copy stays neutral (does not claim another device is definitely typing).
+    // Input-right badge copy uses plain user language without claiming another device is typing.
     const ko = getT("ko");
     const en = getT("en");
+    expect(ko("terminal.inputRight.watching")).toBe("지금은 보기만 하고 있어요. 키를 누르면 이 화면에서 입력해요.");
     expect(ko("terminal.inputRight.takeInput")).toBe("입력 가져오기");
-    expect(ko("terminal.inputRight.watching")).toContain("입력 가져오기");
+    expect(en("terminal.inputRight.watching")).toBe("Watching only — press a key to type here");
     expect(en("terminal.inputRight.takeInput")).toBe("Take input");
-    expect(en("terminal.inputRight.watching")).toContain("take input");
+
+    // Mobile inset box (e.g. 390x844 viewport minus inset calc(10px + 56px) 14px 10px -> 362x768 canvas box)
+    // constrains the remote grid inside .terminal-canvas without spilling under the top bar or side margins,
+    // and recalculates cleanly when --m-chrome-top grows while sameRemoteGridLayout stops duplicate observer passes.
+    const mobileInitial = computeRemoteGridCanvasLayout({
+      grid: { cols: 100, rows: 30 },
+      cell: { width: 8, height: 18 },
+      viewport: { width: 362, height: 768 },
+      appliedZoom: 1,
+    });
+    expect(mobileInitial).not.toBeNull();
+    expect(mobileInitial!.mode).toBe("scaled");
+    expect(mobileInitial!.width * mobileInitial!.effectiveScale).toBeLessThanOrEqual(362.01);
+    expect(mobileInitial!.height * mobileInitial!.effectiveScale).toBeLessThanOrEqual(768.01);
+
+    const mobileDuplicate = computeRemoteGridCanvasLayout({
+      grid: { cols: 100, rows: 30 },
+      cell: { width: 8, height: 18 },
+      viewport: { width: 362, height: 768 },
+      appliedZoom: 1,
+    });
+    expect(sameRemoteGridLayout(mobileInitial, mobileDuplicate)).toBe(true);
+
+    const mobileTallerChrome = computeRemoteGridCanvasLayout({
+      grid: { cols: 100, rows: 30 },
+      cell: { width: 8, height: 18 },
+      viewport: { width: 362, height: 728 },
+      appliedZoom: 1,
+    });
+    expect(sameRemoteGridLayout(mobileInitial, mobileTallerChrome)).toBe(false);
+    expect(mobileTallerChrome!.top).toBeLessThan(mobileInitial!.top);
+  });
+
+  it("runs ancestor capture listeners BEFORE xterm's earlier child listeners (paste stopPropagation + sync onData, mousedown, wheel)", async () => {
+    let clock = 30_000;
+    const { connection, gate, socket, terminal } = await openAttachedSocket({ now: () => clock });
+    socket.sent.length = 0;
+    socket.receive(JSON.stringify({ type: "input", held: false }));
+
+    // Reconstruct xterm's exact DOM hierarchy inside container:
+    // container (.terminal-canvas-stage) -> .xterm -> .xterm-screen + textarea.xterm-helper-textarea
+    const container = document.createElement("div");
+    const xtermEl = document.createElement("div");
+    const screenEl = document.createElement("div");
+    const textarea = document.createElement("textarea");
+    xtermEl.append(screenEl, textarea);
+    container.appendChild(xtermEl);
+    document.body.appendChild(container);
+
+    let mouseMode = "none";
+    let alternateScreen = false;
+
+    // 1. Register xterm's OWN listeners FIRST (exactly as terminal.open() does):
+    //    - paste on textarea calls stopPropagation() and synchronously emits onData (Clipboard.ts:46-58).
+    //    - mousedown on screenEl synchronously emits SGR click onData.
+    //    - wheel on screenEl calls stopPropagation() and synchronously emits arrow key onData.
+    textarea.addEventListener("paste", (event) => {
+      event.stopPropagation();
+      terminal.emitData("\x1b[200~cmd-v-pasted\x1b[201~");
+    });
+    screenEl.addEventListener("mousedown", () => {
+      if (mouseMode !== "none") terminal.emitData("\x1b[<0;12;6M");
+    });
+    screenEl.addEventListener("wheel", (event) => {
+      event.stopPropagation();
+      if (alternateScreen) terminal.emitData("\x1b[A");
+    });
+
+    // 2. Register OUR gate listeners AFTER xterm (as terminal-surface.tsx does after terminal.open()).
+    const dom = bindTerminalHumanInputDomListeners({
+      gate,
+      containerTarget: container,
+      getMouseTrackingMode: () => mouseMode,
+      isAlternateScreen: () => alternateScreen,
+    });
+
+    // 3. Cmd+V / context-menu Paste (NO keydown grace!): our container capture listener MUST run before
+    //    xterm's textarea paste listener, so paste is NOT dropped and leaves NO dangling mark behind.
+    textarea.dispatchEvent(new Event("paste", { bubbles: true }));
+    expect(decodeFrames(socket.sent)).toEqual([
+      JSON.stringify({ type: "take_input" }),
+      { bytes: "\x1b[200~cmd-v-pasted\x1b[201~" },
+    ]);
+
+    // Verify no stale mark was left armed after paste: reset to held=false and emit auto-reply -> 0 frames.
+    socket.sent.length = 0;
+    socket.receive(JSON.stringify({ type: "input", held: false }));
+    terminal.emitData("\x1b[12;34R");
+    expect(socket.sent).toEqual([]);
+
+    // 4. Synchronous xterm mousedown on .xterm-screen under mouse tracking -> capture runs first.
+    mouseMode = "any";
+    screenEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(decodeFrames(socket.sent)).toEqual([
+      JSON.stringify({ type: "take_input" }),
+      { bytes: "\x1b[<0;12;6M" },
+    ]);
+
+    // 5. Synchronous xterm wheel with stopPropagation on .xterm-screen in alternate screen -> capture runs first.
+    clock += TERMINAL_HUMAN_KEY_GRACE_MS + 10;
+    socket.sent.length = 0;
+    socket.receive(JSON.stringify({ type: "input", held: false }));
+    mouseMode = "none";
+    alternateScreen = true;
+    screenEl.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -120 }));
+    expect(decodeFrames(socket.sent)).toEqual([
+      JSON.stringify({ type: "take_input" }),
+      { bytes: "\x1b[A" },
+    ]);
+
+    dom.dispose();
+    gate.dispose();
+    connection.dispose();
   });
 
   it("automatically reconnects a chat socket after an unexpected server disconnect (canary parity)", async () => {
