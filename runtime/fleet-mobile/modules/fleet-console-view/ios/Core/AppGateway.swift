@@ -530,9 +530,11 @@ public final class AppGateway: @unchecked Sendable {
     if removed { onServersChanged?() }
   }
 
-  /// 규격 5.1절: 401 응답에 비지 않은 reason이 실려 있으면(값 무관) 동기 커밋으로 closed를 저장하고 서버 목록을 갱신한다.
+  /// 규격 5.1절: 401 응답에 비지 않은 reason이 실려 있으면(값 무관) 동기 커밋으로 closed를 저장하고,
+  /// 이 응답을 넘기는 자기 자신(호출 전 취소 고리를 뺀 요청/채널)을 제외한 해당 대상의 다른 소켓·채널을 닫는다.
   public func markClosedFromServerReason(id: String) {
     let changed = targetStore.setClosed(id: id, true)
+    closeTargetConnections(id: id, gwError: "closed", clearUnpaired: false)
     if changed {
       onServersChanged?()
     }
@@ -1071,6 +1073,7 @@ public final class AppGateway: @unchecked Sendable {
           upstreamTarget: upstreamTarget,
           websocket: websocket,
           websocketKey: websocketKey,
+          cancelToken: cancelToken,
           client: client,
           upstream: upstream,
           startedNs: startedNs,
@@ -1087,6 +1090,7 @@ public final class AppGateway: @unchecked Sendable {
     upstreamTarget: String,
     websocket: Bool,
     websocketKey: String?,
+    cancelToken: UUID?,
     client: AsyncByteStream,
     upstream: AsyncByteStream,
     startedNs: UInt64,
@@ -1129,6 +1133,7 @@ public final class AppGateway: @unchecked Sendable {
           target: target,
           websocket: websocket,
           websocketKey: websocketKey,
+          cancelToken: cancelToken,
           client: client,
           upstream: upstream,
           startedNs: startedNs,
@@ -1144,6 +1149,7 @@ public final class AppGateway: @unchecked Sendable {
     target: PersistedTarget,
     websocket: Bool,
     websocketKey: String?,
+    cancelToken: UUID?,
     client: AsyncByteStream,
     upstream: AsyncByteStream,
     startedNs: UInt64,
@@ -1225,6 +1231,10 @@ public final class AppGateway: @unchecked Sendable {
             self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
           case .success(let parts):
             if Self.extractJsonReason(parts.decodedPrefix) != nil {
+              // 지금 401 응답을 문서로 넘기는 자기 자신의 취소 고리를 먼저 빼고 나머지 소켓·채널을 closed로 닫는다.
+              if let token = cancelToken {
+                self.unregisterTargetCancel(targetId: targetId, token: token)
+              }
               self.markClosedFromServerReason(id: targetId)
             }
             var initial = headWire

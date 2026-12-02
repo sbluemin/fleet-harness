@@ -464,10 +464,15 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
               reason = nil
             }
             if reason != nil {
-              self.gateway?.markClosedFromServerReason(id: self.targetId)
+              // closed를 동기 저장한 뒤 자기 채널의 x(401, reason)를 먼저 내보내고,
+              // 이어서 같은 대상의 다른 소켓·채널을 closed로 닫는다.
+              _ = self.gateway?.targetStore.setClosed(id: self.targetId, true)
             }
             FleetLog.gwChannelOpen(id: self.targetId, status: 401)
             self.finish(status: 401, logEndStatus: 401, gwError: nil, reason: reason, emitX: true)
+            if reason != nil {
+              self.gateway?.markClosedFromServerReason(id: self.targetId)
+            }
           }
           return
         }

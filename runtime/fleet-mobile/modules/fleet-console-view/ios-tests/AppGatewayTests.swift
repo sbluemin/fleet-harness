@@ -1098,6 +1098,147 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(store2.find(id: recA.id)?.closed, false)
   }
 
+  func testReasoned401ClosesOtherSocketsAndChannelsForSameTargetWhileDeliveringBodyAndPreservingOtherTargets() throws {
+    let lock = NSLock()
+    var wsADisconnected = false
+    var chADisconnected = false
+    let serverA = try ScriptableTlsServer(onDisconnect: { path in
+      lock.lock()
+      if path == "/api/v1/ev" { chADisconnected = true }
+      lock.unlock()
+    }) { req, conn in
+      if req.isWebSocketUpgrade {
+        let key = req.headers.first("Sec-WebSocket-Key") ?? ""
+        let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
+        let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { err in
+          guard err == nil else { conn.cancel(); return }
+          func loop() {
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
+              if let data, !data.isEmpty {
+                conn.send(content: data, completion: .contentProcessed { sendErr in
+                  if sendErr == nil && !isComplete { loop() } else {
+                    lock.lock(); wsADisconnected = true; lock.unlock()
+                    conn.cancel()
+                  }
+                })
+              } else {
+                lock.lock(); wsADisconnected = true; lock.unlock()
+                conn.cancel()
+              }
+            }
+          }
+          loop()
+        })
+        return
+      }
+      if req.target == "/api/v1/ev" {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: a-live\n\n"
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        return
+      }
+      if req.target == "/api/v1/ch-reclaim" {
+        ScriptableTlsServer.sendSimple(conn, status: 401, contentType: "application/json", body: Data(#"{"reason":"channel_reclaimed"}"#.utf8))
+        return
+      }
+      if req.target == "/api/v1/join" {
+        ScriptableTlsServer.sendSimple(
+          conn, status: 200, contentType: "application/json",
+          body: Data(#"{"access":"full"}"#.utf8),
+          extraHeaders: [
+            "Set-Cookie: fleet_console_pairing_\(req.serverPort)=p-a; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+            "Set-Cookie: fleet_console_session_\(req.serverPort)=s-a; HttpOnly; Secure; SameSite=Strict; Path=/",
+          ]
+        )
+        return
+      }
+      // 일반 요청에 reason이 실린 401 반환(본문 끝까지 문서에 닿아야 한다)
+      let body = #"{"reason":"reclaimed","detail":"must-reach-document-intact"}"#
+      ScriptableTlsServer.sendSimple(conn, status: 401, contentType: "application/json", body: Data(body.utf8))
+    }
+    let serverB = try ScriptableTlsServer { req, conn in
+      if req.isWebSocketUpgrade { ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn); return }
+      if req.target == "/api/v1/ev" {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: b-live\n\n"
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok-B".utf8))
+    }
+    defer { serverA.stop(); serverB.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let recA = try registerServer(serverA, in: store, jar: jar, label: "A")
+    let recB = try registerServer(serverB, in: store, jar: jar, label: "B")
+    let client = TestTlsClient(gateway: gw)
+
+    // A와 B 모두 WebSocket 1개 + 묶음 스트림 채널 1개 열어 둔다.
+    let wsA = try client.openWebSocket(path: "/s/\(recA.id)/api/v1/ws")
+    let wsB = try client.openWebSocket(path: "/s/\(recB.id)/api/v1/ws")
+    defer { wsA.close(); wsB.close() }
+    XCTAssertEqual(try wsA.echo("a-before"), "a-before")
+    XCTAssertEqual(try wsB.echo("b-before"), "b-before")
+
+    let mux = try client.openEventStream()
+    defer { mux.close() }
+    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
+    let chA = try client.openChannel(streamId: sid, serverId: recA.id, path: "/api/v1/ev")
+    let chB = try client.openChannel(streamId: sid, serverId: recB.id, path: "/api/v1/ev")
+    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
+      evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chA }
+        && evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chB }
+    })
+
+    // (가) 일반 요청이 401 reason을 받으면 그 응답은 본문 끝까지 문서에 닿는다.
+    let r401 = try client.http(method: "GET", path: "/s/\(recA.id)/api/v1/action")
+    XCTAssertEqual(r401.status, 401)
+    XCTAssertNil(r401.headers.first("X-Fleet-Gateway-Error"))
+    XCTAssertEqual(r401.bodyString, #"{"reason":"reclaimed","detail":"must-reach-document-intact"}"#)
+    XCTAssertEqual(store.find(id: recA.id)?.closed, true)
+
+    // (나) A의 기존 WebSocket과 채널은 즉시 closed로 닫힌다.
+    XCTAssertTrue(waitCondition(timeout: 2.0) {
+      lock.lock(); defer { lock.unlock() }
+      return wsADisconnected && chADisconnected
+    }, "401 reason 저장 시 같은 대상의 기존 WS·채널 업스트림 소켓이 닫혀야 한다")
+    XCTAssertTrue(mux.waitUntil(timeout: 2.0) { evs in
+      evs.contains { $0.event == "x" && ($0.json?["c"] as? String) == chA && ($0.json?["gw"] as? String) == "closed" }
+    })
+
+    // (다) 다른 대상 B의 WebSocket과 채널은 그대로 살아 있다.
+    XCTAssertEqual(try wsB.echo("b-after"), "b-after")
+    XCTAssertFalse(mux.events().contains { $0.event == "x" && ($0.json?["c"] as? String) == chB })
+
+    // 보너스: 채널 401 reason 경로도 자기 채널 x(401, reason)를 먼저 보낸 뒤 같은 대상의 다른 WS·채널을 닫는다.
+    XCTAssertEqual(try client.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen").status, 200)
+    lock.lock(); wsADisconnected = false; chADisconnected = false; lock.unlock()
+    let wsA2 = try client.openWebSocket(path: "/s/\(recA.id)/api/v1/ws")
+    defer { wsA2.close() }
+    let chA2 = try client.openChannel(streamId: sid, serverId: recA.id, path: "/api/v1/ev")
+    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
+      evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chA2 }
+    })
+    let chTrigger = try client.openChannel(streamId: sid, serverId: recA.id, path: "/api/v1/ch-reclaim")
+    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
+      let idxTrigger = evs.firstIndex {
+        $0.event == "x" && ($0.json?["c"] as? String) == chTrigger
+          && ($0.json?["status"] as? Int) == 401
+          && ($0.json?["reason"] as? String) == "channel_reclaimed"
+      }
+      let idxSibling = evs.firstIndex {
+        $0.event == "x" && ($0.json?["c"] as? String) == chA2 && ($0.json?["gw"] as? String) == "closed"
+      }
+      if let t = idxTrigger, let s = idxSibling { return t < s }
+      return false
+    }, "채널 401 reason은 자기 채널 x(401, reason)를 먼저 내보낸 뒤 형제 채널을 closed로 닫아야 한다")
+    XCTAssertTrue(waitCondition(timeout: 2.0) {
+      lock.lock(); defer { lock.unlock() }
+      return wsADisconnected && chADisconnected
+    })
+    XCTAssertEqual(try wsB.echo("b-still-ok"), "b-still-ok")
+  }
+
   func testWebSocketBidirectionalHighVolumeOrderingAndO9DifferentOriginSameFingerprintAndNonBlockingStorage() throws {
     // 1. 양방향 WebSocket 300개 번호 붙인 메시지 동시 송수신 순서·내용 대조(프레임 비파싱 바이트 무결성)
     let messageCount = 300
