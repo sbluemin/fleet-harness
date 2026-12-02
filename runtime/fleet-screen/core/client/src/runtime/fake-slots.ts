@@ -413,6 +413,7 @@ export interface FakePageSlot extends PageSlot {
   readonly attached: Map<string, { readonly surface: PageSurface; readonly host: HTMLElement }>;
   readonly selectedSpaces: Array<{ readonly surface: PageSurface; readonly spaceId: string }>;
   readonly focusedWindows: PageSurface[];
+  readonly closedWindows: PageSurface[];
   readonly forwardedShortcuts: readonly (readonly string[])[];
   setPresentation(surface: PageSurface, next: "attached" | "detached" | "none"): void;
   emitHostRequest(request: { readonly surface: PageSurface; readonly action: "show" | "hide" }): void;
@@ -429,6 +430,7 @@ export function createFakePageSlot(): FakePageSlot {
   const presentations = new Map<string, FakeSlotValue<"attached" | "detached" | "none">>();
   const selectedSpaces: Array<{ readonly surface: PageSurface; readonly spaceId: string }> = [];
   const focusedWindows: PageSurface[] = [];
+  const closedWindows: PageSurface[] = [];
   const forwardedShortcuts: Array<readonly string[]> = [];
   const hostRequestListeners = new Set<(req: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void>();
   const attachmentListeners = new Set<(att: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean>();
@@ -448,6 +450,7 @@ export function createFakePageSlot(): FakePageSlot {
     attached,
     selectedSpaces,
     focusedWindows,
+    closedWindows,
     forwardedShortcuts,
     attach(surface: PageSurface, host: HTMLElement): () => void {
       const key = surfaceKey(surface);
@@ -468,6 +471,11 @@ export function createFakePageSlot(): FakePageSlot {
     },
     focusWindow(surface: PageSurface): void {
       focusedWindows.push(surface);
+    },
+    closeWindow(surface: PageSurface): void {
+      if (ensurePresentation(surface).get() !== "detached") return;
+      closedWindows.push(surface);
+      ensurePresentation(surface).set("none");
     },
     onHostRequest(listener): () => void {
       hostRequestListeners.add(listener);

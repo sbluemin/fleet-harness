@@ -372,6 +372,11 @@ export function createDesktopLegacyPageSlot(
       return isTargetSurface(surface) ? presentation : nonePresentation;
     },
 
+    closeWindow(surface: PageSurface): void {
+      // 자리 계약의 새 멤버(계약 개정 예정, 데스크톱 동의). 옛 셸의 닫기(`pane`·`window`의 `close`, 원격 뷰어 토글)는 웹·호환이 이어서 구현한다.
+      if (disposed || !isTargetSurface(surface)) return;
+    },
+
     focusWindow(surface: PageSurface): void {
       if (disposed || !isTargetSurface(surface)) return;
       if (isLoopback) {
