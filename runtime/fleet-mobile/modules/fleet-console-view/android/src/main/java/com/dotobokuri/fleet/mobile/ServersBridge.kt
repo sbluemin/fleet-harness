@@ -82,4 +82,14 @@ internal object ServersBridge {
       "const d = Object.freeze(JSON.parse($detailLiteral)); " +
       "window.dispatchEvent(new CustomEvent(\"fleet-mobile-call\", { detail: d })); })();"
   }
+
+  /** Dispatch `fleet-mobile-lifecycle` (`"resume"` | `"online"`) to wake shared connections (spec §5.1). */
+  fun lifecycleScript(origin: String, type: String): String {
+    require(type == "resume" || type == "online") { "invalid_lifecycle_type" }
+    val originLiteral = JSONObject.quote(origin)
+    val detailLiteral = JSONObject.quote(JSONObject().put("type", type).toString())
+    return "(() => { if (window !== window.top || location.origin !== $originLiteral) return; " +
+      "const d = Object.freeze(JSON.parse($detailLiteral)); " +
+      "window.dispatchEvent(new CustomEvent(\"fleet-mobile-lifecycle\", { detail: d })); })();"
+  }
 }

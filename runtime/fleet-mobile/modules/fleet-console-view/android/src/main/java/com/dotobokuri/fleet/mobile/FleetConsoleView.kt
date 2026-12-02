@@ -1,11 +1,17 @@
 package com.dotobokuri.fleet.mobile
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -110,6 +116,8 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private var embeddedRendererReloadStopped = false
   @Volatile private var embeddedInitialLink: String? = null
   private var embeddedSurfaceColors: AppearanceMessage.Colors? = null
+  private var embeddedNetworkCallback: ConnectivityManager.NetworkCallback? = null
+  private val embeddedSawNetworkLoss = AtomicBoolean(false)
   private val rendererRecovery = RendererRecovery()
   // The console whose committed page lost its renderer, until a page commits again.
   private var lostPageOrigin: String? = null
@@ -325,7 +333,10 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         }
         return
       }
-      if (embeddedReadyRevealed) emit("connected")
+      if (embeddedReadyRevealed) {
+        emitEmbeddedLifecycle("resume")
+        emit("connected")
+      }
       return
     }
     if (activeView != null) requestRosters()
@@ -506,6 +517,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onDetachedFromWindow() {
     detached = true
+    unregisterEmbeddedNetworkCallback()
     FleetLinkInbox.detach(linkReceiver)
     embeddedReadyFallback?.let(main::removeCallbacks)
     embeddedReadyFallback = null
@@ -564,7 +576,10 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       }
       appGateway = gateway
       main.post {
-        if (!detached && appGateway === gateway) mountEmbeddedWebView(gateway)
+        if (!detached && appGateway === gateway) {
+          registerEmbeddedNetworkCallback()
+          mountEmbeddedWebView(gateway)
+        }
       }
       val initialLink = embeddedInitialLink
       embeddedInitialLink = null
@@ -810,6 +825,48 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     val view = embeddedView ?: return
     val gateway = appGateway ?: return
     view.evaluateJavascript(ServersBridge.callReadyScript(gateway.origin, requestId), null)
+  }
+
+  private fun emitEmbeddedLifecycle(type: String) {
+    if (detached || !embeddedMode) return
+    val view = embeddedView ?: return
+    val gateway = appGateway ?: return
+    view.evaluateJavascript(ServersBridge.lifecycleScript(gateway.origin, type), null)
+  }
+
+  private fun registerEmbeddedNetworkCallback() {
+    if (embeddedNetworkCallback != null) return
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) return
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+    val callback = object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) {
+        if (embeddedSawNetworkLoss.compareAndSet(true, false)) {
+          main.post { emitEmbeddedLifecycle("online") }
+        }
+      }
+
+      override fun onLost(network: Network) {
+        embeddedSawNetworkLoss.set(true)
+      }
+    }
+    try {
+      val req = NetworkRequest.Builder()
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .build()
+      cm.registerNetworkCallback(req, callback)
+      embeddedNetworkCallback = callback
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun unregisterEmbeddedNetworkCallback() {
+    val callback = embeddedNetworkCallback ?: return
+    embeddedNetworkCallback = null
+    try {
+      val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+      cm.unregisterNetworkCallback(callback)
+    } catch (_: Exception) {
+    }
   }
 
   private fun effectiveEmbeddedBackground(): Int =

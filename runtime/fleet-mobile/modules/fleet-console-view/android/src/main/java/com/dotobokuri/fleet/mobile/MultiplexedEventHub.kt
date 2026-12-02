@@ -440,9 +440,11 @@ internal class MultiplexedEventHub(
 
     fun isValidContractApiPath(rawPath: String): Boolean {
       if (rawPath.any { it.code <= 0x20 || it.code == 0x7f }) return false
+      if (rawPath.contains('#')) return false
       val pathOnly = rawPath.substringBefore('?')
       if (!pathOnly.startsWith("/api/v1/")) return false
       if (pathOnly.contains("..") || pathOnly.contains("//") || pathOnly.contains('\\')) return false
+      if (pathOnly.split('/').any { it == "." || it == ".." }) return false
       if (ENCODED_TRAVERSAL_REGEX.containsMatchIn(pathOnly)) return false
       if (isJoinPath(pathOnly)) return false
       return true

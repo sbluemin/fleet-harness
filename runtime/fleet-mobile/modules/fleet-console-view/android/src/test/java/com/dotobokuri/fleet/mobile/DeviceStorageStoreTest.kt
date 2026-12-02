@@ -191,5 +191,20 @@ class DeviceStorageStoreTest {
     assertTrue(callScript.contains("fleet-mobile-call"))
     assertTrue(callScript.contains("req-42"))
     assertFalse(callScript.contains("fleet://"))
+
+    // lifecycleScript emits only "resume" or "online" scoped to app origin.
+    val resumeScript = ServersBridge.lifecycleScript("https://127.10.20.30:40000", "resume")
+    assertTrue(resumeScript.contains("fleet-mobile-lifecycle"))
+    assertTrue(resumeScript.contains("resume"))
+    val onlineScript = ServersBridge.lifecycleScript("https://127.10.20.30:40000", "online")
+    assertTrue(onlineScript.contains("fleet-mobile-lifecycle"))
+    assertTrue(onlineScript.contains("online"))
+    var rejected = false
+    try {
+      ServersBridge.lifecycleScript("https://127.10.20.30:40000", "other")
+    } catch (_: IllegalArgumentException) {
+      rejected = true
+    }
+    assertTrue(rejected)
   }
 }

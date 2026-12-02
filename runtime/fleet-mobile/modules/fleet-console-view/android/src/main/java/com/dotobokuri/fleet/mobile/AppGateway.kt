@@ -328,44 +328,57 @@ internal class AppGateway(
 
   /**
    * Single-flight token-less attach (`POST /app/v1/servers/<id>/attach` or `reopen`).
-   * Rejects `closed` targets without contacting the server unless [reopen] is true.
+   *
+   * Spec §5.1 / Contract v0.35: while `closed` is set, ONLY `reopen` may contact the server;
+   * `closed` remains persisted during the join and is cleared synchronously ONLY after a 2xx
+   * join response, before returning success. Failed joins leave `closed` intact.
    */
   fun attachServer(id: String, reopen: Boolean): AttachServerOutcome {
     val current = targetStore.findById(id) ?: return AttachServerOutcome.NotFound
-    val target = if (reopen) {
-      if (current.closed) {
-        val reopened = targetStore.setClosed(id, false) ?: return AttachServerOutcome.NotFound
-        onServersChanged()
-        reopened
-      } else {
-        current
-      }
-    } else {
-      if (current.closed) return AttachServerOutcome.Result(JoinOutcome.Failure("closed"))
-      current
+    if (!reopen && current.closed) {
+      return AttachServerOutcome.Result(JoinOutcome.Failure("closed"))
     }
 
     val created = CompletableFuture<JoinOutcome>()
-    val existing = inFlightAttach.putIfAbsent(target.id, created)
+    val existing = inFlightAttach.putIfAbsent(current.id, created)
     if (existing != null) {
       val joined = try { existing.get() } catch (_: Exception) { JoinOutcome.Failure("unreachable") }
       return AttachServerOutcome.Result(joined)
     }
 
     return try {
-      val outcome = remote.joinWithAccess(target, token = null, deviceName = deviceNameProvider())
-      if (outcome is JoinOutcome.Failure && outcome.reason == "unauthorized") {
-        // Server's 401 Set-Cookie cleared the pairing cookie; notify document of state: "unpaired".
-        onServersChanged()
+      val outcome = remote.joinWithAccess(current, token = null, deviceName = deviceNameProvider())
+      val finalOutcome = when (outcome) {
+        is JoinOutcome.Success -> {
+          if (reopen && targetStore.findById(id)?.closed == true) {
+            val cleared = targetStore.setClosed(id, false)
+            if (cleared == null) {
+              JoinOutcome.Failure("closed")
+            } else {
+              onServersChanged()
+              outcome
+            }
+          } else {
+            outcome
+          }
+        }
+        is JoinOutcome.Failure -> {
+          if (outcome.reason == "unauthorized") {
+            // Server's 401 Set-Cookie may have cleared the pairing cookie; notify document of updated state
+            // (if `closed` is still set, `ServersBridge.stateFor` keeps it `"closed"`).
+            onServersChanged()
+          }
+          outcome
+        }
       }
-      created.complete(outcome)
-      AttachServerOutcome.Result(outcome)
+      created.complete(finalOutcome)
+      AttachServerOutcome.Result(finalOutcome)
     } catch (_: Exception) {
       val fail = JoinOutcome.Failure("unreachable")
       created.complete(fail)
       AttachServerOutcome.Result(fail)
     } finally {
-      inFlightAttach.remove(target.id, created)
+      inFlightAttach.remove(current.id, created)
     }
   }
 

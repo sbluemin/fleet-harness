@@ -386,6 +386,9 @@ class AppGatewayTest {
         "/api/v1/join?token=abc",
         "/api/v1/join/?x=1",
         "/api/v1/%6aoin",
+        "/api/v1/./join",
+        "/api/v1/x/./y",
+        "/api/v1/x#y",
       )
       for (badPath in encodedBadPaths) {
         assertFalse("isValidContractApiPath must reject $badPath", MultiplexedEventHub.isValidContractApiPath(badPath))
@@ -883,6 +886,143 @@ class AppGatewayTest {
       assertEquals(404, closeUnknown.code)
       assertEquals("unknown_server", closeUnknown.headers.first("X-Fleet-Gateway-Error"))
     } finally {
+      gw.close()
+      srv.close()
+    }
+  }
+
+  /**
+   * Contract v0.35 / Spec §5.1: `reopen` keeps `closed = true` while join is in flight and clears
+   * `closed` ONLY after a 2xx join response (before returning success). Failed `reopen` joins (401
+   * or unreachable) and failed `add` re-pairings leave `closed = true` persisted across restarts.
+   */
+  @Test
+  fun reopenClearsClosedOnlyAfterJoinSuccessAndPersistsClosedOnFailure() {
+    val joinMode = java.util.concurrent.atomic.AtomicReference("401")
+    val joinEntered = CountDownLatch(1)
+    val releaseJoin = CountDownLatch(1)
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      when {
+        req.target.startsWith("/api/v1/join") -> {
+          when (joinMode.get()) {
+            "401" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 401 Unauthorized", """{"error":"unauthorized"}""")
+            "hold_then_ok" -> {
+              joinEntered.countDown()
+              releaseJoin.await(5, TimeUnit.SECONDS)
+              MockPinnedConsoleServer.writeHttp(
+                out,
+                "HTTP/1.1 200 OK",
+                """{"access":"full"}""",
+                extraHeaders = listOf(
+                  Header("Set-Cookie", "fleet_console_session_$port=s_reopened; HttpOnly; Secure; SameSite=Strict; Path=/"),
+                  Header("Set-Cookie", "fleet_console_pairing_$port=p_reopened; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+                ),
+              )
+            }
+            else -> {
+              MockPinnedConsoleServer.writeHttp(
+                out,
+                "HTTP/1.1 200 OK",
+                """{"access":"full"}""",
+                extraHeaders = listOf(
+                  Header("Set-Cookie", "fleet_console_session_$port=s_added; HttpOnly; Secure; SameSite=Strict; Path=/"),
+                  Header("Set-Cookie", "fleet_console_pairing_$port=p_added; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+                ),
+              )
+            }
+          }
+        }
+        else -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 200 OK", """{"ok":true}""")
+      }
+    }
+
+    val target = requireNotNull(targetStore.upsertServer(srv.target("ReopenGate", id = "id-reopen-gate")))
+    srv.seedCookies(cookies)
+    assertNotNull(targetStore.setClosed(target.id, true))
+
+    val gw = newGateway()
+    gw.start()
+    val pool = Executors.newSingleThreadExecutor()
+    try {
+      // 1. Failed reopen (401) leaves closed=true across store reload and blocks relay with 403 closed
+      val fail401 = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/reopen")
+      assertEquals(200, fail401.code)
+      assertEquals(false, JSONObject(fail401.body).getBoolean("ok"))
+      assertEquals(true, TargetStore(context).findById(target.id)?.closed)
+      val hitsAfter401 = srv.hits.get()
+      val blockedAfter401 = GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/status")
+      assertEquals(403, blockedAfter401.code)
+      assertEquals("closed", blockedAfter401.headers.first("X-Fleet-Gateway-Error"))
+      assertEquals(hitsAfter401, srv.hits.get())
+
+      // 2. Failed add (re-pair with new link while closed) also leaves closed=true
+      val failAdd = GatewayTestClient.request(gw, "POST", "/app/v1/servers", body = JSONObject().put("accessLink", srv.accessLink("ReopenGate")).toString())
+      assertEquals(200, failAdd.code)
+      assertEquals(false, JSONObject(failAdd.body).getBoolean("ok"))
+      assertEquals(true, TargetStore(context).findById(target.id)?.closed)
+
+      // 3. While reopen join is in flight, closed stays true -> concurrent attach & relay stay blocked
+      joinMode.set("hold_then_ok")
+      val reopenFuture = pool.submit(Callable { GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/reopen") })
+      assertTrue(joinEntered.await(5, TimeUnit.SECONDS))
+      assertEquals(true, TargetStore(context).findById(target.id)?.closed)
+      val midRelay = GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/status")
+      assertEquals(403, midRelay.code)
+      assertEquals("closed", midRelay.headers.first("X-Fleet-Gateway-Error"))
+      val midAttach = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/attach")
+      assertEquals("closed", JSONObject(midAttach.body).getString("reason"))
+
+      // 4. Once reopen join returns 200, closed is cleared BEFORE reopen responds; immediate relay succeeds
+      releaseJoin.countDown()
+      val okReopen = reopenFuture.get(5, TimeUnit.SECONDS)
+      assertEquals(200, okReopen.code)
+      val okJson = JSONObject(okReopen.body)
+      assertTrue(okJson.getBoolean("ok"))
+      assertEquals("full", okJson.getString("access"))
+      assertEquals(false, TargetStore(context).findById(target.id)?.closed)
+      assertEquals(200, GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/status").code)
+
+      // 4b. Reopen on a non-closed target behaves identically to attach (both 200 success and 401 failure)
+      joinMode.set("ok")
+      val reopenWhenOpenOk = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/reopen")
+      val attachWhenOpenOk = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/attach")
+      assertEquals(200, reopenWhenOpenOk.code)
+      assertEquals(attachWhenOpenOk.body, reopenWhenOpenOk.body)
+      assertEquals(false, TargetStore(context).findById(target.id)?.closed)
+
+      joinMode.set("401")
+      val reopenWhenOpen401 = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/reopen")
+      val attachWhenOpen401 = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/attach")
+      assertEquals(200, reopenWhenOpen401.code)
+      assertEquals(attachWhenOpen401.body, reopenWhenOpen401.body)
+      assertEquals(false, TargetStore(context).findById(target.id)?.closed)
+
+      // 5. Re-close and verify successful add clears closed while keeping same id
+      assertNotNull(targetStore.setClosed(target.id, true))
+      joinMode.set("ok")
+      val okAdd = GatewayTestClient.request(gw, "POST", "/app/v1/servers", body = JSONObject().put("accessLink", srv.accessLink("ReopenGate")).toString())
+      assertEquals(200, okAdd.code)
+      val okAddJson = JSONObject(okAdd.body)
+      assertTrue(okAddJson.getBoolean("ok"))
+      assertEquals(target.id, okAddJson.getString("id"))
+      assertEquals(false, TargetStore(context).findById(target.id)?.closed)
+
+      // 6. Re-close and shut down server -> unreachable reopen leaves closed=true across restart
+      assertNotNull(targetStore.setClosed(target.id, true))
+      srv.close()
+      val failUnreachable = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/reopen")
+      assertEquals(200, failUnreachable.code)
+      val unreachJson = JSONObject(failUnreachable.body)
+      assertEquals(false, unreachJson.getBoolean("ok"))
+      assertEquals("unreachable", unreachJson.getString("reason"))
+      assertEquals(true, TargetStore(context).findById(target.id)?.closed)
+      val blockedAfterUnreach = GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/status")
+      assertEquals(403, blockedAfterUnreach.code)
+      assertEquals("closed", blockedAfterUnreach.headers.first("X-Fleet-Gateway-Error"))
+    } finally {
+      releaseJoin.countDown()
+      pool.shutdownNow()
       gw.close()
       srv.close()
     }

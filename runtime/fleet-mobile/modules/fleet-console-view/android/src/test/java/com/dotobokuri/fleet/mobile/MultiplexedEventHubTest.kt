@@ -365,6 +365,9 @@ class MultiplexedEventHubTest {
         assertEquals(404, ds.openChannel(t.id, "/api/v1/events\tbad").code)
         assertEquals(404, ds.openChannel(t.id, "/api/v1/join").code)
         assertEquals(404, ds.openChannel(t.id, "/api/v1/join/?x=1").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/./join").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/x/./y").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/x#y").code)
         assertEquals(hitsBefore, srv.hits.get())
         assertTrue(logs.any { it == "gw ch ${t.id} open 403 closed" })
       }
