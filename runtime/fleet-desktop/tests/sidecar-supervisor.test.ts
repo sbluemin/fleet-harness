@@ -332,7 +332,7 @@ const requireFromTest = createRequire(import.meta.url);
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(testsDir, "../../..");
 // Test fixtures of the Console half, shared as files: the agent stand-in runs as CLAUDE_BIN and the ratchet list is read.
-const consoleFixtures = path.resolve(testsDir, "../../fleet-console/tests/fixtures");
+const consoleFixtures = path.resolve(testsDir, "../../fleet-core/tests/fixtures");
 const FAKE_AGENT = path.join(consoleFixtures, "lifecycle-fake-agent.mjs");
 const LIFECYCLE_KNOWN_DEFECTS = JSON.parse(fs.readFileSync(path.join(consoleFixtures, "lifecycle-known-defects.json"), "utf8")) as ReadonlyArray<{ readonly case: string; readonly followup: string; readonly releasedBy: string }>;
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];

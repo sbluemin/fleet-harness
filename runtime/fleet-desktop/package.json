@@ -10,9 +10,9 @@
     "electron": ">=43.0.0"
   },
   "scripts": {
-    "dev": "pnpm --filter @dotobokuri/fleet-console build && pnpm build && node scripts/launch-dev-desktop.mjs",
+    "dev": "pnpm --filter @dotobokuri/fleet-console... build && pnpm build && node scripts/launch-dev-desktop.mjs",
     "test:helper": "node scripts/test-computer-use-helper.mjs",
-    "build:dev": "pnpm --filter @dotobokuri/fleet-console build && pnpm build && node scripts/launch-dev-desktop.mjs --build-only",
+    "build:dev": "pnpm --filter @dotobokuri/fleet-console... build && pnpm build && node scripts/launch-dev-desktop.mjs --build-only",
     "build": "tsup && tsup --config tsup.chrome.config.ts && node ../../scripts/check-dist-node-protocol.mjs runtime/fleet-desktop/dist && node scripts/copy-entry-assets.mjs && node scripts/build-mac-auth.mjs && node scripts/build-computer-use-helper.mjs",
     "build:screen": "vite build --config vite.screen.config.ts",
     "typecheck": "tsc --noEmit --incremental -p tsconfig.json && tsc --noEmit -p src/chrome/doc/tsconfig.json && tsc --noEmit -p tsconfig.screen.json",
@@ -32,6 +32,7 @@
     "@electron/asar": "3.4.1",
     "@electron/fuses": "2.1.3",
     "@fleet-console/protocol": "workspace:*",
+    "@fleet-console/screen": "workspace:*",
     "@fleet-console/ui": "workspace:*",
     "@fontsource-variable/source-code-pro": "^5.2.7",
     "@fontsource-variable/fira-code": "^5.2.7",

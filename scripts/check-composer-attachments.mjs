@@ -12,8 +12,8 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const violations = [];
 const clientRoots = [
-  "runtime/fleet-console/features",
-  "runtime/fleet-console/core/client",
+  "runtime/fleet-screen/features",
+  "runtime/fleet-screen/core/client",
 ];
 const composerSurfaces = new Set([
   "composer.tsx",
@@ -41,7 +41,7 @@ function isSkipped(rel) {
 }
 
 function allowsAttachmentCall(rel) {
-  return rel.startsWith("runtime/fleet-console/features/execution/client/composer-primitives/") || rel === "runtime/fleet-console/features/execution/client/agent/api.ts";
+  return rel.startsWith("runtime/fleet-screen/features/execution/client/composer-primitives/") || rel === "runtime/fleet-screen/features/execution/client/agent/api.ts";
 }
 
 for (const root of clientRoots) {
@@ -53,8 +53,8 @@ for (const root of clientRoots) {
     if (source.includes("/agent/attachments") && !allowsAttachmentCall(rel)) {
       violations.push(`${rel}: calls /agent/attachments outside execution composer primitives and agent api.ts`);
     }
-    const composerFile = composerSurfaces.has(path.basename(file)) || rel.startsWith("runtime/fleet-console/features/execution/client/composer-primitives/");
-    if (composerFile && source.includes("createObjectURL") && !rel.startsWith("runtime/fleet-console/features/execution/client/composer-primitives/")) {
+    const composerFile = composerSurfaces.has(path.basename(file)) || rel.startsWith("runtime/fleet-screen/features/execution/client/composer-primitives/");
+    if (composerFile && source.includes("createObjectURL") && !rel.startsWith("runtime/fleet-screen/features/execution/client/composer-primitives/")) {
       violations.push(`${rel}: creates an object URL outside the composer attachment store`);
     }
   }

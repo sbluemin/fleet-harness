@@ -1,0 +1,113 @@
+// 보관함의 클라이언트 상태 — 사이드바의 「보관함 N」, 보관함 시트의 목록, 시트가 열려 있는지.
+//
+// 보관된 Objective은 일반 Objective 목록에 없다(Core가 별도 저장소에 둔다). 그래서 이 모듈은 일반 스토어에
+// 보관 노드를 섞지 않고 자기 스냅숏만 든다. 수와 revision은 SSE(objectiveRecord:archive-changed)가 알려 주고,
+// 목록 본문은 시트가 열려 있을 때만 다시 읽는다.
+
+import { useSyncExternalStore } from "react";
+import { getState, requestObjectiveKeyboardFocus, setActiveObjective } from "./store.js";
+import { closeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+
+import { OBJECTIVE_ARCHIVE_CHANGED_EVENT, OBJECTIVE_CLUSTER_CHANGED_EVENT, type ObjectiveArchiveSnapshot } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import { fetchObjectiveArchive } from "../../../../features/execution/client/objective-records.js";
+import { createListenerSet } from "./listener-set.js";
+
+interface ArchiveState {
+  readonly total: number;
+  readonly revision: number;
+  /** 마지막으로 읽은 목록. 시트를 한 번도 열지 않았으면 null. */
+  readonly snapshot: ObjectiveArchiveSnapshot | null;
+  readonly loading: boolean;
+  readonly error: boolean;
+  readonly sheetOpen: boolean;
+}
+
+const listeners = createListenerSet();
+let state: ArchiveState = { total: 0, revision: -1, snapshot: null, loading: false, error: false, sheetOpen: false };
+let inflight: Promise<void> | null = null;
+let refetchAfterInflight = false;
+
+function setState(next: Partial<ArchiveState>): void {
+  state = { ...state, ...next };
+  listeners.emit();
+}
+
+export const subscribeObjectiveArchive = listeners.subscribe;
+
+export function getObjectiveArchiveState(): ArchiveState {
+  return state;
+}
+
+export function useObjectiveArchive(): ArchiveState {
+  return useSyncExternalStore(subscribeObjectiveArchive, getObjectiveArchiveState, getObjectiveArchiveState);
+}
+
+/** 보관 목록을 다시 읽는다. 겹친 요청은 하나로 모으고, 그 사이 바뀐 것이 있으면 한 번 더 읽는다. */
+export function refreshObjectiveArchive(): Promise<void> {
+  if (inflight) {
+    refetchAfterInflight = true;
+    return inflight;
+  }
+  setState({ loading: true });
+  inflight = (async () => {
+    do {
+      refetchAfterInflight = false;
+      try {
+        const snapshot = await fetchObjectiveArchive();
+        setState({ snapshot, total: snapshot.total, revision: snapshot.revision, loading: false, error: false });
+      } catch { setState({ loading: false, error: true }); }
+    } while (refetchAfterInflight);
+  })().finally(() => {
+    inflight = null;
+    // 마지막 응답과 finally 사이에 온 갱신도 기다린다. 삭제·복원 뒤 초점은 최신 목록에만 넘긴다.
+    if (refetchAfterInflight) { refetchAfterInflight = false; return refreshObjectiveArchive(); }
+  });
+  return inflight;
+}
+
+export function openArchiveSheet(): void {
+  if (!state.sheetOpen) setState({ sheetOpen: true });
+  void refreshObjectiveArchive();
+}
+
+export function closeArchiveSheet(): void {
+  if (state.sheetOpen) setState({ sheetOpen: false });
+}
+
+/** 명시적 열기는 그 Theater의 대화를 가운데에 세운다. 일반 focusObjective의 자동 Resume 제스처를 만들지 않는다. */
+export function openRestoredObjective(id: string): boolean {
+  const node = getState().objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id);
+  if (!node) return false;
+  closeConversationSurface();
+  setActiveObjective(node.id);
+  requestObjectiveKeyboardFocus(node.id);
+  return true;
+}
+
+function readArchiveChanged(payload: unknown): { readonly revision: number; readonly total: number } | null {
+  if (!payload || typeof payload !== "object") return null;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.revision !== "number" || typeof record.total !== "number") return null;
+  return { revision: record.revision, total: record.total };
+}
+
+/**
+ * 앱이 한 번 부른다. 수는 사건으로 바로 따라가고, 목록은 시트가 열려 있거나 이미 읽어 둔 적이 있을 때만 다시 읽는다 —
+ * 닫힌 시트를 위해 보관분 전체를 매번 당겨 오지 않는다. 연결 직후의 수는 한 번 읽어 채운다.
+ */
+export function installObjectiveArchive(subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => () => void): () => void {
+  const onChanged = (payload: unknown) => {
+    const changed = readArchiveChanged(payload);
+    if (!changed) return;
+    if (changed.revision === state.revision && changed.total === state.total) return;
+    setState({ total: changed.total, revision: changed.revision });
+    if (state.sheetOpen || state.snapshot !== null) void refreshObjectiveArchive();
+  };
+  const offChanged = subscribeConsoleChannel(OBJECTIVE_ARCHIVE_CHANGED_EVENT, onChanged);
+  // 다른 창의 복원·보관도 보관 목록을 바꾼다 — 수 사건이 늦거나 빠져도 열린 시트는 다시 읽는다.
+  const offCluster = subscribeConsoleChannel(OBJECTIVE_CLUSTER_CHANGED_EVENT, () => {
+    if (state.sheetOpen) void refreshObjectiveArchive();
+  });
+  void refreshObjectiveArchive();
+  return () => { offChanged(); offCluster(); };
+}

@@ -1,0 +1,4102 @@
+import { readObjectiveLaunchSource } from "../../../features/objectives/shared/records/launch-source.js";
+import type { ObjectiveCatalogPlugin, ObjectiveLaunchCatalogProvider, ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ConsoleControlHost } from "../../../features/execution/shared/control-port.js";
+import type { ConsoleHostPorts } from "./host-ports.js";
+import { createObjectiveStorage, createObjectivesFeature, type ObjectivesFeature } from "../../../features/objectives/host/index.js";
+import { createQuotaFeature } from "../../../features/quota/host/index.js";
+import { createTheWorldFeature } from "../../../features/the-world/host/index.js";
+import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, userClaudeHome, type CommodoreFeature } from "../../../features/commodore/host/index.js";
+import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
+import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { CONSOLE_SIDEBAR_PATH, sidebarTarget, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
+import { consoleRosterCommanders, consoleRosterRun, rosterCommanderIncluded, ROSTER_SORT_DEFAULT, type RosterSort } from "../../../features/commodore/host/roster.js";
+import { isCommodoreWaiting, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { createRemoteHostsRoutes } from "../../../features/remote-access/host/host-routes.js";
+import { createWorkspaceActions } from "../../../features/workspace/host/actions.js";
+import { archiveEvent, archiveSessionNodes, ObjectiveArchiveError } from "../../../features/workspace/host/objective-archive-storage.js";
+import { createObjectiveArchiveCoordinator } from "../../../features/workspace/host/objective-archive.js";
+import { createObjectiveArchiveRouter, OBJECTIVE_ARCHIVE_API_CATALOG } from "../../../features/workspace/host/objective-archive-routes.js";
+import { createAvatarRouter, createAvatarStore } from "../../../features/workspace/host/avatars.js";
+import { createSidebarMotionJournal } from "../../../features/workspace/host/sidebar-motion.js";
+import { sidebarRemotePage, parseSidebarPreferences } from "../../../features/workspace/host/sidebar-remote.js";
+import type { SidebarRemoteCommodore, SidebarRemoteFace } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
+import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { createConversationWorkbenchRouter, createConversationWorkbenchStore } from "../../../features/workspace/host/conversation-workbench.js";
+import type { WorkspacePaths } from "../../../features/workspace/host/path-port.js";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import http2 from "node:http2";
+import os from "node:os";
+import path from "node:path";
+import type { Duplex } from "node:stream";
+import { createBrowserDesktopRouter } from "../../../features/browser/host/desktop-routes.js";
+import { createComputerUseRouter } from "../../../features/computer-use/host/routes.js";
+import { createComputerUseDesktopRouter } from "../../../features/computer-use/host/desktop-routes.js";
+import { createComputerUseRelayHub } from "../../../features/computer-use/host/desktop-relay.js";
+import { RemotePreviewHub, createRemotePreviewRouter, receivesRemotePreviewState, receivesRemotePreviewViewers, toRemotePreviewTarget } from "../../../features/computer-use/host/remote-preview.js";
+import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
+import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
+import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
+import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
+import { createWorkspaceRoutes } from "../../../features/workspace/host/routes.js";
+import { createMcpHttpTransport } from "../transport/mcp-http.js";
+import { consoleRuntimeHosts } from "../../../features/execution/host/agent/runtime-port.js";
+import { createConsoleRuntimeContext } from "../transport/runtime-context.js";
+import type { RequestLifetime } from "../../../features/execution/host/context.js";
+import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.js";
+
+import { createAiGatewaySettingsStore, resolveAiGatewaySelection } from "@fleet-console/ai-gateway";
+import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
+import { createLaunchPromptNamespace } from "../../../features/execution/host/agent/launch-prompt-namespace.js";
+import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
+import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
+import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL, OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { readConsoleQuotaSnapshot } from "../../../features/ai-gateway/host/gateway-loadout.js";
+import { COMMANDER_MODELS_INSTRUCTIONS, createGatewayModelsTool, FLEET_AI_GATEWAY_MCP_SERVER } from "../../../features/ai-gateway/host/models-tool.js";
+import { createModelRosterHost } from "../../../features/ai-gateway/host/model-roster.js";
+import { createConsoleControl } from "../../../features/execution/host/console-control.js";
+import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-mcp.js";
+
+import { createFleetComputerUsePlatform } from "../../../features/computer-use/runtime/fleet-helper.js";
+import { DESKTOP_COMPUTER_USE_EVENTS_PATH, DESKTOP_COMPUTER_USE_RELAY_PATH } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, DESKTOP_WINDOW_COMMAND_EVENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopWindowCommand } from "@fleet-console/protocol/desktop";
+import { createOwnedProcessRegistry, pruneConsoleExitRecords, type OwnedProcessRegistry } from "@fleet-console/lifecycle";
+import { createApprovalCore } from "@fleet-console/approval";
+import { APPROVAL_CHANNEL, APPROVAL_NOTICE_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
+import { APPROVAL_ANSWER_PATH, APPROVAL_LIST_PATH, createApprovalRouter } from "./approval-routes.js";
+import { CONSOLE_LIFECYCLE_WIRE, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST_REVISION, OWNED_GROUP_TERM_GRACE_MS } from "@fleet-console/protocol/lifecycle";
+import { DesktopEngine } from "../../../features/browser/host/desktop-engine.js";
+import { createBrowserMcpHost, SESSION_BROWSER_OWNER_PREFIX } from "../../../features/browser/host/mcp.js";
+import { createBrowserRouter } from "../../../features/browser/host/routes.js";
+import { createBrowserScreenshotStore } from "../../../features/browser/host/screenshot-store.js";
+import { BrowserService, GLOBAL_BROWSER_OWNER_ID, type BrowserAvailability } from "../../../features/browser/host/service.js";
+import { ComputerUseService } from "../../../features/computer-use/host/computer-use.js";
+import { createComputerUseMcpHost } from "../../../features/computer-use/host/mcp.js";
+import { createFeedbackStore } from "../../../features/feedback/store.js";
+import { createUseRequestBroker, type ComputerUseLedger } from "../../../features/computer-use/host/use-requests.js";
+import { bindComputerUseApprovals } from "../../../features/computer-use/host/approval.js";
+import { createUseContext } from "../../../features/execution/host/use-context.js";
+import type { ObjectiveRecord } from "../../../features/objectives/host/records/objective-records-domain.js";
+import { createObjectiveRecordsStore, createObjectiveRecordsRouter, createSanitizedOpDto } from "../../../features/objectives/host/records/objective-records-domain.js";
+import { CONTROL_CHANGED_EVENT, CONTROL_HOLDER_EVENT_CHANNEL, CONTROL_RECLAIMED_EVENT, controlChangedSnapshot, controlReclaimedSnapshot, type ControlHolderSnapshot, type ControlReclaimedReason } from "../../../features/remote-access/host/access-control-contract.js";
+import { parseAccessLink, sanitizeAccessLabel } from "../../../features/remote-access/host/access-link.js";
+import { createAccessRegistry, createLoopbackListenerIdentity, listenerAuthority, listenerOrigin, readPairingCookie, readSessionCookie, resolveListenerIdentity, type AccessAudience, type AccessClass, type ListenerIdentity } from "../../../features/remote-access/host/auth.js";
+import { createPairedDeviceStore } from "../../../features/remote-access/host/paired-devices.js";
+import { probeRemoteIdentity } from "../../../features/remote-access/host/remote-discovery.js";
+import { createRemoteEndpointStore } from "../../../features/remote-access/host/remote-endpoint.js";
+import { createRemoteHostStore, type RemoteHostRecord } from "../../../features/remote-access/host/remote-hosts.js";
+import { createRemoteIdentityStore, fingerprintsMatch } from "../../../features/remote-access/host/remote-identity.js";
+import { createRemoteJoinGuard } from "../../../features/remote-access/host/remote-join-guard.js";
+import { createAgentOptionsService, createCommodoreSystemPromptService } from "../../../features/settings/host/agent-options.js";
+import { REMOTE_AUTO_PORT_ATTEMPTS, REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, acknowledgmentMatches, createConsoleSettingsStore, createGlobalSettingsRouter, createSettingsDocumentRouter, effectiveRemoteAccessAdvertisedTuple, readArchiveRetentionDays, readExperimentSettings, type ConsoleRemoteAccessSettings, type ConsoleThemeId, type RemoteAccessSettingsChange } from "../../../features/settings/host/settings-domain.js";
+import { createConsoleReleaseNotesService, type ConsoleReleaseNotesService } from "../../../features/updates/host/release-notes/release-notes.js";
+import { createConsoleUpdateApplyService, type ConsoleUpdateApplyService } from "../../../features/updates/host/update-apply.js";
+import { createConsoleUpdateCheckService, type ConsoleUpdateCheckService } from "../../../features/updates/host/update-check.js";
+import { createDeferredDeletionCoordinator, type DeferredDeletionReceipt } from "../../../features/workspace/host/deferred-deletion.js";
+import { deletionObjectiveRecords, STATE_VERSION, createConsoleDurableStateStore, type DurableConsoleState } from "../../../features/workspace/host/durable-state.js";
+import { TheaterFolderListError, canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/workspace/host/theaters/theater-domain.js";
+
+import { DESKTOP_SHELL_UPDATE_COMMAND_EVENT, DESKTOP_SHELL_UPDATE_EVENT, DESKTOP_SHELL_EVENT, DESKTOP_THEME_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellUpdateRouter, createDesktopShellRouter, createDesktopThemeRouter, createDesktopUpdateRouter, createDesktopWindowCommandRouter, desktopThemeSnapshot, emptyDesktopShell, emptyDesktopShellUpdate, emptyDesktopShellUpdateCommand, emptyDesktopUpdateRequest, type DesktopShellSnapshot, type DesktopUpdateRequestSnapshot } from "../shell/desktop-contract.js";
+import { readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
+import { createConsoleServeLifecycle, type ConsoleServeLifecycle } from "./serve-lifecycle.js";
+import { createAgentProcessSpawner } from "./agent-process.js";
+import { createSystemFontsRouter, createSystemFontsService, type SystemFontsService } from "../shell/system-fonts.js";
+import { buildApiCatalog, type ApiCatalogEntry } from "../transport/api-catalog.js";
+import type { ConsoleHealth, ConsoleObserverStatus } from "../transport/console-contract-types.js";
+import { CONSOLE_SECURITY_HEADERS, encodeSseData, isLoopbackRemoteAddress, startSseKeepaliveLifecycle, withSecurityHeaders } from "../transport/http-infra.js";
+import { RouteRegistry, UpgradeRegistry } from "../transport/route-registry/registry.js";
+import { createRemoteSessionBindings } from "../transport/remote-session-bindings.js";
+import { createStaticConsoleHandler } from "../transport/static-console.js";
+import type { DesktopShellUpdateCommandKind, DesktopShellUpdateCommandSnapshot, DesktopShellUpdateSnapshot } from "../shell/desktop-contract.js";
+import { listLocalConsoles } from "./local-consoles.js";
+import { createConsoleLock, type ConsoleLockHandle } from "./lock.js";
+import { createConsoleDataPaths } from "./paths.js";
+import { CONSOLE_FAILURE_LOG_FILE, createConsoleFailureLog } from "./failure-log.js";
+import { readFleetConsoleRelease, type FleetConsoleRelease } from "./release.js";
+import { retireConsoleData } from "./retired-data.js";
+import { createQuotaSettingsStore } from "../../../features/quota/host/storage.js";
+
+export interface ConsoleServerDeps {
+  readonly host?: string;
+  readonly port?: number;
+  readonly version?: string;
+  readonly dataDir?: string;
+  readonly agentRuntime?: unknown;
+  readonly release?: FleetConsoleRelease;
+  readonly releaseNotes?: ConsoleReleaseNotesService;
+  readonly updateCheck?: ConsoleUpdateCheckService;
+  readonly updateApply?: ConsoleUpdateApplyService;
+  readonly systemFonts?: SystemFontsService;
+  /** 테스트가 Auto 포트 후보를 결정적으로 주입하는 경계. 반환값은 [min, maxExclusive) 범위다. */
+  readonly remoteRandomInt?: (min: number, maxExclusive: number) => number;
+  /**
+   * The instance's lifecycle state owner. `serve` passes the one its signal handlers and deadline share; without it the
+   * server keeps its own, so every stop request still runs one shutdown.
+   */
+  readonly lifecycle?: ConsoleServeLifecycle;
+  /**
+   * The process groups this instance owns. `serve` passes the one its shutdown deadline ends; without it the server keeps
+   * its own, so every agent CLI still starts in a registered group of its own.
+   */
+  readonly ownedProcesses?: OwnedProcessRegistry;
+}
+
+export interface ConsoleServer {
+  readonly host: string;
+  readonly port: number;
+  start(lockPaths: { readonly dir: string; readonly lockFile: string }): Promise<string>;
+  stop(): Promise<void>;
+}
+
+interface ConsolePortRuntimeState {
+  readonly requestedPort: number | null;
+  readonly portMode: "dynamic" | "static";
+  readonly effectivePort: number;
+  readonly portHonored: boolean;
+}
+
+interface ConsolePortListenPlan {
+  readonly port: number;
+  readonly requestedPort: number | null;
+  readonly portMode: "dynamic" | "static";
+  /**
+   * 바인드 실패 시 port 0으로 물러설 근거. 두 경우는 보고가 다르다:
+   * - "requested": 사용자가 고정 포트를 요청했으나 쓰지 못했다 — 설정 화면이 그 사실을 알려야 한다.
+   * - "resume": 업데이트 복귀용 옛 포트를 되찾지 못했다 — 사용자는 아무 포트도 요청하지 않았으므로
+   *   동적 모드 보고(requestedPort null, portHonored true)를 그대로 유지한다.
+   */
+  readonly fallback: "none" | "requested" | "resume";
+}
+
+/** Objective 스트림에 실리는 브라우저 상태 프레임의 이름. 화면은 이 채널로 탭·주소·조작 여부를 듣는다. */
+const BROWSER_STATE_EVENT = "browser:state";
+
+/**
+ * SSE 구독자는 이제 자기가 어느 리스너에서 왔는지를 들고 다닌다. 제어권 이벤트의 수신자가
+ * 구독자마다 다르기 때문이다 — 보유자 정보는 루프백만, 회수 통지는 끊긴 세션 하나만 받는다.
+ * 평면 Set으로 두면 원격 화면에 다른 기기의 이름이 실려 나간다.
+ */
+interface ObjectiveSseSubscriber {
+  readonly res: http.ServerResponse;
+  readonly audience: AccessAudience;
+  /** 원격 구독자의 세션 공개 이름. 루프백 구독자는 null이다. */
+  readonly sessionHandle: string | null;
+  /** 원격 구독자의 세션 등급. 루프백 구독자는 null이다 — 원격 미리보기 상태는 full에게만 간다. */
+  readonly access: AccessClass | null;
+  /** 네이티브 Objective 뷰는 Desktop 창 안의 페이지지만 Desktop 셸 권한을 갖지 않는다. */
+  readonly client: "desktop" | "browser" | "objective-browser";
+  /**
+   * 접속 당시 full 원격 세션의 Electron 창이고, 출처가 이 콘솔과 같다.
+   * 능력(`browser-remote-control`)은 셸 게시가 늦을 수 있어 매 프레임에 다시 본다.
+   */
+  readonly remoteDesktop: boolean;
+}
+
+/** 화면을 든 클라이언트의 종류 — Desktop 창은 Electron 표기를 단 UA 로 온다(클라이언트의 셸 표식과 같은 판정). */
+function clientKindOf(req: http.IncomingMessage): ObjectiveSseSubscriber["client"] {
+  const agent = req.headers["user-agent"];
+  return typeof agent === "string" && /\bElectron\//u.test(agent) ? "desktop" : "browser";
+}
+
+interface ConsolePortListenResult {
+  readonly srv: http.Server;
+  readonly localLoopbackServer: http.Server | null;
+  readonly actualPort: number;
+  readonly endpoint: string;
+  readonly portState: ConsolePortRuntimeState;
+}
+
+const DEFAULT_HOST = "127.0.0.1";
+// 포트 0은 OS가 사용 가능한 임의 포트를 할당한다는 의미다. 실제 바인딩된 포트는
+// start()에서 srv.address()의 actualPort로 캡처해 락 파일에 기록한다.
+const DEFAULT_PORT = 0;
+const MIN_CONSOLE_STATIC_PORT = 1024;
+const MAX_CONSOLE_STATIC_PORT = 65535;
+const SERVER_TIMEOUT_MS = 30 * 60 * 1000;
+/** 루프백 접속은 원격 세션 수명으로 끝나지 않는다. */
+const LOCAL_REQUEST_LIFETIME: RequestLifetime = { isLive: () => true, touch: () => true };
+const ENDED_REQUEST_LIFETIME: RequestLifetime = { isLive: () => false, touch: () => false };
+const MAX_BODY_BYTES = 1024 * 1024;
+/** 위임 요청의 시효. 수행자인 셸은 곧 이 창을 재시작하므로, 그보다 오래 걸려 있을 이유가 없다. */
+const DESKTOP_UPDATE_REQUEST_TTL_MS = 60_000;
+const OBJECTIVE_RENAMED_EVENT_CHANNEL = "objective:renamed";
+const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
+const OBJECTIVE_RESTORED_EVENT_CHANNEL = "objective:restored";
+/** 브라우저 스트림의 제거 프레임 — 삭제 유예에 들어간 Objective 의 id 만 싣는다. */
+const OBJECTIVE_REMOVED_SSE_EVENT = "objective:removed";
+export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
+  {
+    method: "GET",
+    path: "/api/v1/status",
+    summary: "콘솔 관측 상태를 조회합니다.",
+    category: "Observer",
+    gate: "loopback",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/settings/api-catalog",
+    summary: "백엔드 API 카탈로그를 조회합니다.",
+    category: "Observer",
+    gate: "loopback",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/updates/release-notes",
+    summary: "Get the console release notes.",
+    category: "Update",
+    gate: "loopback",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/deletions/:deletionId/restore",
+    summary: "유예 중인 목표 또는 Theater 삭제를 복구합니다.",
+    category: "Observer",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/theaters/folder-listings",
+    summary: "Theater 폴더 선택 목록을 조회합니다.",
+    category: "Observer",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/theaters/folder-grants",
+    summary: "Theater 폴더 접근 grant를 발급합니다.",
+    category: "Observer",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/updates/progress",
+    summary: "Read the outcome of the update this console just came back from.",
+    category: "Update",
+    gate: "loopback",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/updates/apply",
+    summary: "Request console update application.",
+    category: "Update",
+    gate: "origin-strict",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/updates/check",
+    summary: "Re-check the registry for a newer console version now, bypassing the cached result.",
+    category: "Update",
+    gate: "origin-strict",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/access-links",
+    summary: "Report the remote listener, its identity, its unused links, and the devices it has paired.",
+    category: "Access",
+    gate: "loopback",
+    transport: "http",
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/access-links/:linkId",
+    summary: "Revoke one unused remote access link.",
+    category: "Access",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/access-sessions/:sessionHandle",
+    summary: "End one open remote session, leaving its pairing intact.",
+    category: "Access",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/paired-devices/:deviceId",
+    summary: "Unpair one device so it cannot rejoin without a new access link.",
+    category: "Access",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/remote-identity/rotations",
+    summary: "Issue a new remote certificate, invalidating every link, pin, and session for the old one.",
+    category: "Access",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/access-links",
+    summary: "Create a remote access link for this console.",
+    category: "Access",
+    gate: "lock-token",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/join",
+    summary: "Exchange a single-use grant for a pairing, or resume an existing pairing.",
+    category: "Access",
+    gate: "loopback",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/remote-hosts",
+    summary: "List the other consoles this one can jump to.",
+    category: "Access",
+    gate: "loopback",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/remote-hosts",
+    summary: "Remember another console from its access link, after confirming its certificate.",
+    category: "Access",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "PATCH",
+    path: "/api/v1/remote-hosts/:hostId",
+    summary: "Rename a remembered console.",
+    category: "Access",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/remote-hosts/:hostId",
+    summary: "Forget a remembered console and its certificate pin.",
+    category: "Access",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/remote-hosts/:hostId/probes",
+    summary: "Check whether a remembered console answers and still presents its pinned certificate.",
+    category: "Access",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/local-consoles",
+    summary: "List the consoles running on this machine that this one can point a window at.",
+    category: "Access",
+    gate: "loopback",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/desktop/handoff",
+    summary: "Hand the attached Desktop what it needs to open one remembered console, consuming any pending grant.",
+    category: "Desktop",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/console-roster/runtime",
+    summary: "Read one paginated extended Desktop sidebar runtime slice (commodores, faces, objectives, and preferences).",
+    category: "Desktop",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/console-roster/changes",
+    summary: "Long-poll extended Desktop sidebar turn and state transition motions after a journal cursor.",
+    category: "Desktop",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/console-roster/preferences",
+    summary: "Persist extended Desktop sidebar sort, fold, keep-expanded, or settled display preferences.",
+    category: "Desktop",
+    gate: "origin-write",
+    transport: "http",
+  },
+  { method: "GET", path: "/api/v1/computer-use", summary: "Read local Computer Use status.", category: "Settings", gate: "loopback", transport: "http" },
+  { method: "POST", path: "/api/v1/computer-use/permission-request", summary: "Request missing Computer Use permissions from macOS, or open Privacy & Security when they were requested recently.", category: "Settings", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: "/api/v1/computer-use/stop", summary: "Stop Computer Use and revoke session access.", category: "Settings", gate: "origin-strict", transport: "http" },
+  { method: "GET", path: "/api/v1/desktop/computer-capture", summary: "Read the window Computer Use is capturing.", category: "Desktop", gate: "loopback", transport: "http" },
+  { method: "POST", path: DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, summary: "Capture a still of the current offscreen Computer Use window for the local Desktop.", category: "Desktop", gate: "loopback", transport: "http" },
+  { method: "POST", path: DESKTOP_REMOTE_PREVIEW_FRAME_PATH, summary: "Replace the single in-memory still of the Computer Use window while a full remote device is watching. Only the local Desktop window may upload.", category: "Desktop", gate: "loopback", transport: "http" },
+  { method: "GET", path: REMOTE_PREVIEW_STATE_PATH, summary: "Read whether a Computer Use still is available for this full remote session, for a screen that subscribed after the event stream opened. Loopback is 404 and monitoring sessions are refused.", category: "Desktop", gate: "origin-write", transport: "http" },
+  { method: "GET", path: REMOTE_PREVIEW_FRAME_PATH, summary: "Long-poll the latest Computer Use still for a full remote session. Loopback is 404 and monitoring sessions are refused.", category: "Desktop", gate: "origin-write", transport: "http" },
+  { method: "GET", path: "/api/v1/objective-use", summary: "List the Objectives currently using the computer or the browser.", category: "Observer", gate: "loopback", transport: "http" },
+  { method: "GET", path: "/api/v1/browser", summary: "Read whether the managing Desktop's Fleet Browser is connected, plus this viewer's surface mode and execution host.", category: "Settings", gate: "origin-write", transport: "http" },
+  { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/state", summary: "Read an Objective's browser tab state; later changes arrive on the Objective event stream.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/screenshot", summary: "Capture the active tab of an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/tabs", summary: "Create, close or select a tab in an Objective's browser.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/navigate", summary: "Navigate an Objective's browser tab as the user.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/viewport", summary: "Set the viewport preset or size of an Objective's browser.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/inspect", summary: "Describe the page element under a viewport coordinate.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/favicon", summary: "Serve a tab's favicon through the Console (the page CSP allows no external images).", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/place", summary: "Tell the Desktop shell where an Objective's native browser view sits in the window.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "GET", path: DESKTOP_BROWSER_PATH, summary: "Read native browser views for the single managing Desktop. Remote listeners and other shells are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "GET", path: DESKTOP_BROWSER_EVENTS_PATH, summary: "Stream native browser view snapshots to the managing Desktop only.", category: "Desktop", gate: "lock-token", transport: "sse" },
+  { method: "POST", path: DESKTOP_BROWSER_RELAY_PATH, summary: "Return CDP results, events, and view sizes from the managing Desktop's native browser views.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "GET", path: DESKTOP_COMPUTER_USE_EVENTS_PATH, summary: "Stream Computer Use helper commands (spawn, stdin, kill) to the managing Desktop only. The Desktop owns the helper process.", category: "Desktop", gate: "lock-token", transport: "sse" },
+  { method: "POST", path: DESKTOP_COMPUTER_USE_RELAY_PATH, summary: "Return the managing Desktop hello and Computer Use helper output and exits for the live channel; other channels are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "POST", path: DESKTOP_BROWSER_FRAME_PATH, summary: "Replace the single latest JPEG frame for one watched browser view. Only the managing Desktop may upload.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "GET", path: DESKTOP_BROWSER_VIEWER_PATH, summary: "Read the Fleet Browser projection (spaces, tabs, control, prompts, execution host) for a Desktop shell that does not manage this Console. Remote control is marked only for a qualified remote Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "GET", path: DESKTOP_BROWSER_VIEWER_EVENTS_PATH, summary: "Stream the Fleet Browser projection, including control, pointer, dialog, and prompt changes, to a Desktop shell that does not manage this Console.", category: "Console Execution", gate: "origin-write", transport: "sse" },
+  { method: "GET", path: "/api/v1/browser/viewer/frame", summary: "Long-poll the latest JPEG of one open tab for a view-only Desktop shell.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/viewer/unwatch", summary: "Stop view-only capture for one tab immediately.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/paste", summary: "Put the panel's screenshot on this machine's clipboard and press paste in a terminal Objective's CLI.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "GET", path: "/api/v1/browser/import-sources", summary: "List the Google Chrome profiles on the attached Desktop whose cookies can be imported into an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/import", summary: "Import cookies from a Google Chrome profile on the attached Desktop into an Objective's browser session.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/profile", summary: "Choose whether an Objective's browser uses a temporary session or the persistent profile; open tabs close.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/clear-profile", summary: "Erase the persistent browser profile's cookies, site storage, HTTP and code caches, and browsing history on the attached Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/shortcuts", summary: "Update active Console shortcut bindings for Desktop native view forwarding.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  {
+    method: "GET",
+    path: "/api/v1/health",
+    summary: "Check console status with the lock token.",
+    category: "Health",
+    gate: "lock-token",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: CONSOLE_STOP_REQUEST_PATH,
+    summary: "Ask the Console to stop itself with the lock token.",
+    category: "Health",
+    gate: "lock-token",
+    transport: "http",
+  },
+];
+
+export const REMOTE_HOSTS_PATH = "/api/v1/remote-hosts";
+export const LOCAL_CONSOLES_PATH = "/api/v1/local-consoles";
+const REMOTE_HOST_HANDOFF_PATH = "/api/v1/desktop/handoff";
+
+/** 사이드바 `personTurnAt` 과 같다 — 사람에게 넘긴 기준·검토·후속이 아직 서 있다. */
+function rosterPersonWaiting(objective: Objective, _commodoreOn: boolean): boolean {
+  if (objective.removed || objective.done) return false;
+  return PERSON_HOLD_TARGETS.some((target) => livePersonHold(objective, target) !== null);
+}
+
+export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer {
+  const host = deps.host ?? DEFAULT_HOST;
+  const port = deps.port ?? DEFAULT_PORT;
+  const release = deps.release ?? readFleetConsoleRelease();
+  // Validate and retain v1 provenance solely for lock ownership emission. It must not
+  // influence channel, health, update, or CLI feature behavior.
+  const desktop = readDesktopProtocolEnvironment();
+  // 버전은 런타임에 package.json을 읽는 release.ts SSoT에서 해석한다(channel과 동일 경로).
+  // 과거 빌드타임 상수(__PKG_VERSION__)는 tsup define에 주입된 적이 없어 항상 "0.0.0-dev"로
+  // 폴백되는 죽은 경로였다. deps.version은 테스트 오버라이드용으로 유지한다.
+  const version = deps.version ?? release.version;
+  const channel = release.channel;
+  // 한 번의 기동에만 유효한 지시다. 읽자마자 환경에서 지운다 — 남겨 두면 이 콘솔이 나중에
+  // 띄우는 자식들까지 오래된 포트에 묶인다.
+  const resumePort = takeConsoleResumePort(process.env);
+  const lock = createConsoleLock({ hostname: () => host });
+  const releaseNotes = deps.releaseNotes ?? createConsoleReleaseNotesService();
+  // 그룹 이동·삭제는 서버 안 플러그인에도 사건이다 — 목표 같은 플러그인이 연결 항목을 따라 옮기거나 비운다.
+  const objectiveRecords = createObjectiveRecordsStore({
+    assertOwnerMutable: (id) => ownership?.assertWritable(id),
+    resolveGroupCreation: (commodoreId) => {
+      const dir = ownership?.entities.dirOf(commodoreId);
+      if (!dir) throw new Error("objective_owner_unavailable");
+      if (archiveStorage.ownerRecoveryRequired(commodoreId)) throw new ObjectiveArchiveError(409, "objective_owner_recovery_required");
+      return workspaceHash(path.join(dir, "objectives"));
+    },
+    resolveCreation: (input) => {
+      if (!ownership) throw new Error("objective_owner_unavailable");
+      if (!ownership.entities.dirOf(input.commodoreId)) throw new Error("objective_owner_unavailable");
+      if (archiveStorage.ownerRecoveryRequired(input.commodoreId)) throw new ObjectiveArchiveError(409, "objective_owner_recovery_required");
+      const sourceId = typeof input.sourceObjectiveId === "string" ? input.sourceObjectiveId : null;
+      if (sourceId) {
+        const source = objectiveRecords.get(sourceId) ?? objectiveRecordArchive.describe(sourceId)?.objectiveRecord ?? archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((board) => board.id === sourceId);
+        if (!source || source.commodoreId !== input.commodoreId || !source.cwd) throw new Error("objective_owner_unavailable");
+        return { commodoreId: input.commodoreId, cwd: source.cwd };
+      }
+      const pending = input.id ? archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((board) => board.id === input.id) : null;
+      if (pending) {
+        if (pending.commodoreId !== input.commodoreId || !pending.cwd) throw new Error("objective_owner_unavailable");
+        return { commodoreId: pending.commodoreId, cwd: pending.cwd };
+      }
+      const location = ownership.sessionCreation(input.commodoreId, input.theaterId);
+      if (input.cwd !== undefined && input.cwd !== location.cwd) throw new Error("objective_location_mismatch");
+      return location;
+    },
+    onGroupChanged: (event) => publishPluginEvent(OBJECTIVE_GROUPED_EVENT_CHANNEL, event),
+    onGroupRemoved: (event) => publishPluginEvent(OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, event),
+    // 전역 브라우저와 브라우저 묶음(사령관·일반 세션)의 예약 id 는 Objective 으로 만들 수 없다.
+    isReserved: (id) => id === GLOBAL_BROWSER_OWNER_ID || id.startsWith(SESSION_BROWSER_OWNER_PREFIX) || id.startsWith(DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX) || archiveStorage.isReserved(id) || archiveStorage.entries().some((entry) => entry.objectiveRecord.id === id || entry.objectiveRecord.sessions?.some((child) => child.id === id)) || deletionCoordinator.hasPendingObjective(id),
+    assertRelationMutable: (id) => objectiveRecordArchive.assertMutable(id),
+  });
+  const folderGrants = createFolderGrantStore();
+  // channel은 createConsoleDataPaths가 release SSoT로 자체 감지한다(hook 서브프로세스·fallback과 동일 경로).
+  // 플러그인 fleet 루트: 명시 dataDir → (FLEET_DATA_DIR 부재 시) 콘솔 슬롯 override → getFleetDataDir.
+  // Fleet 데이터 루트는 fleet-cli·Desktop과 공유하는 전역 상태라 채널 분기는 적용하지 않는다.
+  //
+  // FLEET_DATA_DIR이 루트의 정식 소유자다(getFleetDataDir이 읽는다). 콘솔 슬롯 override를 루트로
+  // 승격시키는 아래 폴백은 그 변수가 없던 시절의 하위호환 경로다 — 콘솔 슬롯만 지정하고 격리를
+  // 기대하던 실행이 조용히 실사용자 루트로 돌아가지 않게 남겨 둔다. 루트가 명시되면 슬롯은
+  // 슬롯일 뿐이므로 루트를 참칭해서는 안 된다.
+  const consoleSlotOverride = process.env.FLEET_CONSOLE_DATA_DIR ?? process.env.FLEET_CONSOLE_DIR;
+  const fleetDataDir = deps.dataDir
+    ?? (process.env.FLEET_DATA_DIR === undefined ? consoleSlotOverride : undefined)
+    ?? getFleetDataDir();
+  const durablePaths = createConsoleDataPaths({ fleetDataDir: deps.dataDir });
+  const updateApply = deps.updateApply ?? createConsoleUpdateApplyService({ fleetDataDir, failureLogName: CONSOLE_FAILURE_LOG_FILE });
+  const recordFailure = createConsoleFailureLog(durablePaths.dir);
+  // Every long-lived child this instance starts on purpose (agent CLIs, the Computer Use broker) leads a group registered here.
+  const ownedProcesses = deps.ownedProcesses ?? createOwnedProcessRegistry();
+  const updateCheck = deps.updateCheck ?? createConsoleUpdateCheckService({
+    readRelease: () => release,
+    onLookupFailure: (error) => recordFailure("update_check_failed", error),
+  });
+  const durableStateStore = createConsoleDurableStateStore({ paths: durablePaths });
+  let ownership: ReturnType<typeof createCommodoreOwnership> | undefined;
+  const archiveStorage = createObjectiveStorage({ directory: durablePaths.dir, stateStore: durableStateStore,
+    owners: () => ownership?.objectives() ?? [],
+    assertOwnerMutable: (id) => ownership?.assertWritable(id),
+    prepareLegacyRegistry: (raw, source) => {
+      ownership ??= createCommodoreOwnership(consoleFeaturePorts.paths);
+      return prepareTheaterRegistryRetirement({ directory: durablePaths.dir, raw, source, ownership, workspaceHash });
+    },
+    migrateRegistrationAliases: (entries) => migrateCommodoreAliases(entries, { entities: ownership!.entities, issueForAlias: ownership!.issueForAlias }),
+  });
+  let stopForArchive: ((objectiveRecord: ObjectiveRecord) => Promise<void>) | null = null;
+  let purgeCoreObjective: ((objectiveId: string) => void) | null = null;
+  const consoleSettingsStore = createConsoleSettingsStore({ paths: durablePaths });
+  let quotaMigrationReady = false;
+  const quotaSettings = createQuotaSettingsStore(durablePaths.dir, () => quotaMigrationReady);
+  const avatarStore = createAvatarStore(durablePaths.dir);
+  const conversationWorkbenchStore = createConversationWorkbenchStore(durablePaths.dir);
+  // Agent 실행 옵션은 Console 설정 파일의 한 섹션이다. 옛 자리(Fleet 루트의 settings.json)는
+  // 인스턴스를 가리지 않는 한 벌이었으므로 이 슬롯으로 한 번 승계한다.
+  const agentOptions = createAgentOptionsService({ store: consoleSettingsStore, legacyDirs: [fleetDataDir] });
+  const commodoreSystemPrompts = createCommodoreSystemPromptService(agentOptions, (id) => !ownership?.isDeleting(id) && ownership?.entities.dirOf(id) != null);
+  const tryServeStaticConsole = createStaticConsoleHandler(release.packageRoot, {
+    getActiveTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
+  });
+  const routeRegistry = new RouteRegistry();
+  const upgradeRegistry = new UpgradeRegistry();
+  // 리스너는 바인드 시점에 확정된다. 요청은 소켓의 로컬 주소로 자기 리스너를 찾고, 그
+  // 리스너의 audience·Host·Origin만 통과 기준으로 삼는다.
+  let listeners: readonly ListenerIdentity[] = [];
+  let remoteServer: http2.Http2SecureServer | null = null;
+  let remoteFingerprint: string | null = null;
+  let remoteReconcile: Promise<void> = Promise.resolve();
+  let remoteLastError: string | null = null;
+  // 리스너와 수명을 같이한다 — 영속되는 값이 아니라 지금 열려 있는 문에 대한 계량이다.
+  const remoteJoinGuard = createRemoteJoinGuard();
+  let boundPort: number | null = null;
+  /**
+   * 세션 종료는 보유자 변화일 수 있으므로 제어 신호를 낸다. 종료 신호는 다른 레지스트리 호출 안에서
+   * 도는 일이 많아(prune) 브로드캐스트를 그 자리에서 부르면 listSessions -> prune으로 되돌아온다.
+   * 다음 틱으로 미뤄 재진입을 끊고, 같은 틱의 여러 종료를 한 번으로 합친다.
+   */
+  let controlEndNotifyQueued = false;
+  /** 마지막으로 알린 보유자의 공개 이름. 바뀌지 않은 사실을 신호로 내보내지 않기 위한 기준이다. */
+  let lastPublishedControlHolder: string | null = null;
+  /** 원격 세션마다 그 세션으로 입장한 응답·업그레이드 소켓. 세션이 끝나면 여기서 한꺼번에 닫는다. */
+  // access는 아래에서 만든다. 묶기는 요청이 들어온 뒤에만 일어나므로 그때는 이미 있다.
+  const remoteSessionBindings = createRemoteSessionBindings({ isLive: (handle) => access.isSessionLive(handle), onFailure: recordFailure });
+  /** 원격 입장 판정이 요청마다 정한 세션. 오래 사는 채널이 그 요청이 입장한 세션을 나중에 다시 묻는 자리다. */
+  const remoteRequestSessions = new WeakMap<http.IncomingMessage, string>();
+  const access = createAccessRegistry({
+    /**
+     * 원격 세션이 끝나는 모든 길(회수·대체·언페어링·만료·리스너 종료)이 이 한 자리를 지난다.
+     * 순서가 있다: 회수 안내를 실을 Objective 스트림을 먼저 우아하게 닫고, 그 세션이 남긴 셸 상태를
+     * 잊고, 그 다음 그 세션으로 열린 나머지 연결(다른 SSE·채팅/터미널 WebSocket·진행 중 요청)을
+     * transport에서 파기한다. 안내를 쓰고 끝낸 응답은 파기 대상에서 빠지므로 마지막 프레임이 잘리지 않는다.
+     * 한 세션의 실패가 나머지 정리를 막지 않는다.
+     */
+    onSessionsEnded: (ended) => {
+      for (const { handle, notice } of ended) {
+        try { endSessionStreams(handle, notice); } catch (error) { recordFailure("session_stream_end_failed", error); }
+        try { forgetShellOwner(handle); } catch (error) { recordFailure("session_shell_forget_failed", error); }
+        try { remotePreview.forgetSession(handle); } catch (error) { recordFailure("remote_preview_forget_failed", error); }
+        remoteSessionBindings.closeSession(handle);
+      }
+      // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤도 그 자리에서 걷는다 — 리스 만료까지 실행 측 크기를 붙들지 않는다.
+      try { browserService.clearAllRemoteFits(); } catch (error) { recordFailure("browser_remote_fit_clear_failed", error); }
+      if (controlEndNotifyQueued) return;
+      controlEndNotifyQueued = true;
+      queueMicrotask(() => {
+        controlEndNotifyQueued = false;
+        // reconcile은 이 제어 갱신에서 한 번만 한다.
+        try { broadcastControlChanged(); } catch (error) { recordFailure("session_end_notification_failed", error); }
+      });
+    },
+  });
+  const remoteIdentityStore = createRemoteIdentityStore(durablePaths.dir);
+  const remoteHostStore = createRemoteHostStore(durablePaths.dir);
+  const pairedDeviceStore = createPairedDeviceStore(durablePaths.dir);
+  const remoteEndpointStore = createRemoteEndpointStore(durablePaths.dir);
+  const executionApiCatalog: ApiCatalogEntry[] = [];
+  let coreLaunchKinds: ObjectiveLaunchCatalogProvider = () => [];
+  // 실행 기능이 서야 생긴다. 그 전의 별칭 고정은 받은 값을 돌려준다.
+  let ensureClaudeNativeModels: (() => Promise<void>) | undefined;
+  let resolveClaudeExecutable: (() => Promise<string | undefined>) | undefined;
+  let readGatewayCompactCeiling: Awaited<ReturnType<typeof startConsoleExecution>>["readGatewayCompactCeiling"] | undefined;
+  let readGatewayProviderStatuses: Awaited<ReturnType<typeof startConsoleExecution>>["readProviderStatuses"] | undefined;
+  let readGatewaySettings: Awaited<ReturnType<typeof startConsoleExecution>>["readGatewaySettings"] | undefined;
+  let attachmentsForPlugin: Awaited<ReturnType<typeof startConsoleExecution>>["attachmentsForPlugin"] | undefined;
+  const executionCleanupCallbacks = new Set<() => void | Promise<void>>();
+  const pluginLaunchCatalogProviders = new Map<string, ObjectiveLaunchCatalogProvider[]>();
+  const featureCleanupCallbacks = new Set<() => void | Promise<void>>();
+  const pluginEventListeners = new Map<string, Set<(payload: unknown) => void>>();
+  const experimentListeners = new Set<(settings: ConsoleExperimentSettings) => void>();
+  const objectiveRecordSseSubscribers = new Set<ObjectiveSseSubscriber>();
+  /**
+   * 원격 미리보기(결정 8cd1a62d) — 호스트 Desktop이 올린 정지 화면 최신 1장을 메모리에만 들고 원격 full 화면에 나눠 준다.
+   * 받아 가는 세션 수가 바뀌면 로컬 Desktop에만 알려, 아무도 보지 않을 때는 뽑지도 올리지도 않게 한다.
+   */
+  const remotePreview = new RemotePreviewHub({
+    onViewersChanged: (count) => {
+      const data = encodeSseData(REMOTE_PREVIEW_VIEWERS_EVENT, { count });
+      for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, data);
+    },
+  });
+  const desktopThemeSseSubscribers = new Map<http.ServerResponse, string | null>();
+  /** 지금 Windows 캡션 버튼 바탕을 투명으로 띄워 둔 셸 주인('local' 또는 원격 세션 핸들). */
+  const desktopTransparentOverlayOwners = new Set<string>();
+  const desktopUpdateSseSubscribers = new Set<http.ServerResponse>();
+  /**
+   * 셸 자신의 갱신 — 상태는 셸이 게시하고 창이 읽으며, 명령은 창이 보내고 셸이 읽는다. 두 방향 모두
+   * 소유자별로 갈라 담는다. 원격 Desktop이 붙어 있으면 두 창은 서로 다른 기계의 앱을 말하고 있다.
+   */
+  const desktopShellUpdateCommandSseSubscribers = new Map<http.ServerResponse, string>();
+  /** 창 조작 명령 구독 — 응답마다 그 셸의 주인. 명령은 걸어 두지 않으므로 지금 붙은 셸만 듣는다. */
+  const desktopWindowCommandSseSubscribers = new Map<http.ServerResponse, string>();
+  /**
+   * 관리하지 않는 Desktop 의 브라우저 투영 구독.
+   * `fullDesktop` 은 접속 당시의 원격 Electron full 세션이고, 조작 자격은 셸 능력을 매 프레임에 다시 본다.
+   */
+  const browserViewerSseSubscribers = new Map<http.ServerResponse, { readonly fullDesktop: boolean; readonly owner: string | null; last: string }>();
+  /** 셸의 브라우저 스냅샷 구독 — 관리 Desktop 만 `"manager"` 로 붙는다. */
+  const desktopBrowserSseSubscribers = new Map<http.ServerResponse, string>();
+  /** 루프백 Desktop 셸이 관리 창으로 증명되었는가. 증명 없는 루프백 게시가 오면 풀린다. */
+  let managingShellProven = false;
+  /**
+   * Objective 브라우저의 엔진 — 창을 든 Fleet Desktop 안의 실제 Chromium 뷰. 어느 Desktop 이 이 콘솔을 보든(이 기계의
+   * 창이든, 원격에서 건너온 창이든) 붙을 수 있고, 뷰는 그중 호스트 하나의 창에만 산다. 호스트가 아닌 셸은 빈 스냅샷을
+   * 받는다 — 그 창에는 뷰가 없어야 한다.
+   */
+  const desktopEngine = new DesktopEngine({
+    publish: (snapshot, host) => {
+      if (desktopBrowserSseSubscribers.size === 0) return;
+      settleRemoteExpiry();
+      const full = encodeSseData(DESKTOP_BROWSER_EVENT, snapshot);
+      const empty = encodeSseData(DESKTOP_BROWSER_EVENT, { generation: snapshot.generation, views: [], commands: [] });
+      for (const [res, owner] of desktopBrowserSseSubscribers) if (!res.destroyed) res.write(owner === host ? full : empty);
+    },
+    log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
+  });
+  /**
+   * 대기 중인 위임 요청. 리스너와 수명을 같이하는 휘발 상태다 — 셸이 앱을 재시작하면
+   * 이 콘솔도 함께 내려가므로, 재기동 후까지 살아남아야 할 사실이 아니다.
+   */
+  let desktopUpdateRequest: DesktopUpdateRequestSnapshot = emptyDesktopUpdateRequest();
+  /**
+   * 걸어 둔 요청은 붙는 구독자마다 다시 들려준다. 그래서 시효가 없으면, 한참 뒤에 붙은
+   * 셸이 사용자가 잊은 요청으로 앱을 재시작한다 — 요청은 눌린 그 순간의 것이다.
+   */
+  let desktopUpdateRequestedAt = 0;
+  const pluginSseChannels = new Set<string>();
+  let commodore: CommodoreFeature | null = null;
+  let objectives: ObjectivesFeature | null = null;
+  let releaseObjectivesBoard: (() => void) | null = null;
+  const sidebarMotions = createSidebarMotionJournal();
+
+  function recordSidebarCommodoreMotion(channel: string, payload: unknown): void {
+    if (channel !== COMMODORE_CHANNEL || !payload || typeof payload !== "object" || !("op" in payload) || payload.op !== "run") return;
+    const event = payload as Extract<CommodoreEvent, { op: "run" }>;
+    const phase = event.run.phase;
+    sidebarMotions.append({ kind: "commodore", id: event.commodoreId, live: phase === "turn",
+      state: phase === "error" || phase === "retrying" ? "error" : phase === "turn" ? "running" : "idle", activity: event.run.step ?? null });
+  }
+
+  function publishPluginEvent(channel: string, payload: unknown, isolateListeners = false): void {
+    recordSidebarCommodoreMotion(channel, payload);
+    for (const listener of pluginEventListeners.get(channel) ?? []) {
+      if (!isolateListeners) listener(payload);
+      else try { listener(payload); } catch (error) { recordFailure("objectiveRecord_lifecycle_listener_failed", error); }
+    }
+    // 브라우저로 나가는 것은 플러그인이 명시적으로 올린 채널뿐이다. 모든 in-process
+    // 이벤트를 흘리면 서버 내부 채널이 그대로 브라우저 계약이 되고, 그중 하나는
+    // 언젠가 민감한 필드를 싣는다.
+    if (!pluginSseChannels.has(channel) || objectiveRecordSseSubscribers.size === 0) return;
+    const data = encodeSseData(channel, payload);
+    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
+  }
+  const deletionCoordinator = createDeferredDeletionCoordinator({
+    objectiveRecords,
+    save: saveDurableState,
+    assertOwnerMutable: (id) => ownership?.assertWritable(id),
+    archives: () => archiveStorage.entries(),
+    assertMutable: (id) => objectiveRecordArchive.assertMutable(id),
+    beforePurge: (purged, tombstone) => {
+      if (!purgeCoreObjective) throw new ObjectiveArchiveError(503, "archive_recovery_required");
+      for (const objectiveRecord of purged.flatMap(archiveSessionNodes)) purgeCoreObjective(objectiveRecord.id);
+      if (tombstone.kind === "theater") commodoreSystemPrompts.purge(tombstone.targetId);
+    },
+    // 삭제·복원은 화면 사건이기도 하다. 누른 창은 스스로 다시 조회하지만 다른 창과 에이전트가 닫은
+    // 경우는 이 스트림이 유일한 길이다 — 안 흘리면 그 Objective 은 다음 재수화까지 화면에 남는다.
+    // in-process 채널은 전체 노드를 싣기에 그대로 내보내지 않고, 제거는 id 만·복원은 정화된 DTO 로 낸다.
+    publish: (channel, payload) => {
+      if (channel === "objective:purged") { objectiveRecordArchive.flushEvents(); return; }
+      publishPluginEvent(channel, payload);
+      const event = payload as { readonly objectiveId?: unknown; readonly objectiveRecord?: unknown };
+      if (channel === OBJECTIVE_DELETED_EVENT_CHANNEL && typeof event.objectiveId === "string") broadcastObjectiveRemoved(event.objectiveId);
+      else if (channel === OBJECTIVE_RESTORED_EVENT_CHANNEL && event.objectiveRecord && typeof event.objectiveRecord === "object") {
+        const objectiveRecord = event.objectiveRecord as ObjectiveRecord;
+        // 복원된 자식은 내부 수명 이벤트만 낸다. 화면은 부모의 sessions에서 파생한다.
+        if (!objectiveRecord.parentObjectiveId) broadcastObjectiveChanged(objectiveRecord);
+      }
+    },
+
+  });
+  const pendingClusterRemoved = new Set<string>();
+  const objectiveRecordArchive = createObjectiveArchiveCoordinator({
+    objectiveRecords, storage: archiveStorage,
+    assertOwnerMutable: (id) => ownership?.assertWritable(id),
+    snapshot: () => snapshotDurableState(deletionCoordinator.list()),
+    canAccessObjective: (root) => {
+      const ownerDir = ownership?.entities.dirOf(root.commodoreId);
+      if (!ownerDir || typeof root.cwd !== "string" || !path.isAbsolute(root.cwd)) return false;
+      // 저장된 목표의 고정 cwd만 복원한다. 다른 사령관의 현재 폴더 목록은 권한이 아니다.
+      try { return fs.realpathSync.native(root.cwd) === root.cwd && fs.statSync(root.cwd).isDirectory(); }
+      catch { return false; }
+    },
+    pendingDeletion: (id) => deletionCoordinator.hasPendingObjective(id),
+    stop: async (objectiveRecord) => {
+      if (!stopForArchive) throw new ObjectiveArchiveError(503, "archive_stop_failed");
+      await stopForArchive(objectiveRecord);
+    },
+    use: async (id, intent) => {
+      // 세션은 채팅으로 복원되므로 복원·열기·활성화는 모두 같은 reveal 로 알린다.
+      if (intent === "resume" || intent === "open" || intent === "activate") publishPluginEvent("objective:reveal", { objectiveId: id, reason: "", at: Date.now() });
+    },
+    readRetentionDays: () => readArchiveRetentionDays(consoleSettingsStore.load().general?.archiveRetentionDays),
+    publish: (event) => {
+      // 후속 전이가 끝난 복원 사건으로 지운 목표를 다시 방송하지 않는다.
+      if (event.channel === "objective:restored" && !event.objectiveRecord) return;
+      const restored = new Map(event.objectiveRecord ? archiveSessionNodes(event.objectiveRecord).map((node) => [node.id, node]) : []);
+      const ids = event.channel === "objective:restored" ? [...restored.keys()] : [event.objectiveId, ...event.sessionIds];
+      for (const id of ids) {
+        if (event.channel === "objective:purged") {
+          if (!purgeCoreObjective) throw new ObjectiveArchiveError(503, "archive_recovery_required");
+          purgeCoreObjective(id);
+        }
+        publishPluginEvent(event.channel, { eventId: `${event.eventId}:${id}`, objectiveId: id, theaterId: event.theaterId, pluginId: null, type: "agent",
+          ...(event.channel === "objective:restored" ? { objectiveRecord: restored.get(id) } : {}) }, true);
+        if (event.channel === "objective:archived") pendingClusterRemoved.add(id);
+      }
+    },
+    publishChanged: publishArchiveChanged,
+  });
+  for (const channel of ["objective:archive-changed", "objective:cluster-changed", "objective:purged"]) pluginSseChannels.add(channel);
+  // 플러그인 capability는 기존 boolean 표면을 유지하되 실제 삭제는 receipt coordinator가 소유한다.
+  function deleteObjectiveForPlugin(objectiveId: string): boolean {
+    if (objectiveRecords.getChild(objectiveId)) return false;
+    return deletionCoordinator.deleteObjective(objectiveId) !== null;
+  }
+  function deleteChildForPlugin(id: string, requesterPluginId?: string): boolean {
+    const found = objectiveRecords.getChild(id);
+    if (!found) return false;
+    // 요청 플러그인이 없는 호출은 코어 실행 호스트의 롤백·정리뿐이다 — feature 표면은 조합이 늘 호출 소유자를 묶는다.
+    const before = objectiveRecords.list();
+    objectiveRecords.deleteChild(id, requesterPluginId);
+    try { persistDurableState(); } catch (error) { objectiveRecords.replace(before); throw error; }
+    publishPluginEvent(OBJECTIVE_DELETED_EVENT_CHANNEL, { objectiveId: id, pluginId: null, type: "agent" });
+    publishPluginEvent("objective:purged", { objectiveId: id, pluginId: null, type: "agent" });
+    broadcastObjectiveChanged(objectiveRecords.get(found.parent.id)!);
+    return true;
+  }
+  /**
+   * 셸의 집 주소를 되돌려 받을 자격은 그것을 게시한 창에만 있다.
+   *
+   * 이 값은 루프백 주소다. 다른 사람의 화면에 흘러가면 거기서는 그 사람의 기계를 가리키고,
+   * 같은 포트를 쓰는 전혀 다른 콘솔로 데려간다. 그래서 게시한 세션(원격) 또는 루프백 요청
+   * 자신(local)에게만 되돌려 준다.
+   *
+   * 소유자별로 나눠 담는다. 한 칸만 두면 마지막에 게시한 창이 앞의 것을 지우므로, 원격 Desktop이
+   * 붙는 순간 이 기계 앞 사람의 집 주소가 사라져 호스트 스위처에서 Home이 없어진다 — 두 창은
+   * 서로 다른 기계를 가리키고 있어 덮어쓸 관계가 아니다.
+   */
+  const desktopShellsByOwner = new Map<string | "local", DesktopShellSnapshot>();
+  const desktopShellUpdatesByOwner = new Map<string | "local", DesktopShellUpdateSnapshot>();
+  /**
+   * 걸어 둔 명령은 붙는 구독자마다 다시 들려주므로 시효가 있어야 한다 — 없으면 한참 뒤에 붙은 셸이
+   * 사용자가 잊은 명령으로 앱을 재시작한다. Console 위임 요청과 같은 이유, 같은 시효다.
+   */
+  const desktopShellUpdateCommandsByOwner = new Map<string | "local", { readonly snapshot: DesktopShellUpdateCommandSnapshot; readonly at: number }>();
+  // 창을 들고 있는 Desktop이 게시하는 호스트 목록. 브라우저 단독이면 비어 있다.
+  let unsubscribeUpdateCheckChanges = updateCheck.onChange?.(() => {
+    broadcastUpdateAvailable();
+  }) ?? null;
+  // MCP 로스터가 읽는 선별. 설정 화면이 쓰는 자리와 **같은 파일**이어야 한다 — 자리가
+  // 갈리면 사용자가 켠 모델이 위임 로스터에 영영 나타나지 않는다. 같은 파일을 두 스토어가
+  // 보지만 락과 승계 표식(목적지 파일의 존재)이 같아 서로를 덮지 않는다.
+  const gatewaySettings = createAiGatewaySettingsStore({
+    dataDir: durablePaths.dir,
+    legacyDirs: [fleetDataDir],
+  });
+  const mcpHttp = createMcpHttpTransport(() => consoleFeaturePorts.server.origin());
+  const consoleAgentOwners = new Set<string>();
+  const consoleControl = createConsoleControl({ legacyAutomationScope: (theaterId) => {
+    const owners = ownership?.legacyOwners(theaterId) ?? [];
+    const commodoreId = owners.length === 1 ? owners[0]! : null;
+    const root = commodoreId ? ownership?.theaterPath(commodoreId, theaterId) : null;
+    return commodoreId && root ? { commodoreId, theaterId: workspaceHash(root) } : null;
+  }, pluginAvailable: (pluginId) => consoleAgentOwners.has(pluginId), directory: path.join(durablePaths.dir, "console-use"), objectiveRecords: () => objectiveRecords.list(), resolveObjective: objectiveRecords.get, theaters: (commodoreId) => ownership?.theaterSummaries(commodoreId).map((row) => ({ id: row.theaterId, name: row.label })) ?? [] });
+  /**
+   * 사용 컨텍스트 — 자식 세션은 루트의 브라우저·허용·기기·화면공유를 함께 쓴다. 세 사용 도구와 턴 종료 훅이 같은 객체를 포트로 받는다.
+   * 열린 턴은 Console 제어의 관측(활동 축)으로 읽는다: PTY·Chat 두 어댑터가 같은 축에 쓰는 유일한 자리이고, 입력을 기다리는 턴(awaiting)도
+   * 아직 끝나지 않은 턴이다. 관측을 모르면(unknown) 열린 턴으로 치지 않는다 — 허가는 더 일찍 걷히는 쪽으로 틀린다.
+   */
+  const useContext = createUseContext({
+    get: objectiveRecords.get,
+    turnOpen: (objectiveId) => { const activity = consoleControl.observe(objectiveId)?.activity; return activity === "running" || activity === "awaiting"; },
+  });
+  // 화면의 주인은 목표(objectiveId)이거나 사령관 자신의 세션(commodoreId)이다 — 소유자 종류는 ownerKind 가 구분하고, 사령관 소유일 때 objectiveId 는 null 이다.
+  let computerCaptureTarget: { id: string; offscreen: boolean | null; minimized: boolean; pid: number; windowId: number; processStartedAt: number; title: string; ownerKind: "objective" | "commodore"; objectiveId: string | null; commodoreId: string | null; actor: string } | null = null;
+  const COMPUTER_CAPTURE_STATE_EVENT = "computer-capture:state";
+  let computerCaptureWatch: ReturnType<typeof setTimeout> | null = null;
+  let lastComputerCaptureSnapshot: string | null = null;
+  /**
+   * 컴퓨터 사용 헬퍼는 이 Console을 관리하는 Desktop이 띄운다. Console은 헬퍼 경로 env를 읽지 않고 직접 띄우지 않는다.
+   * 조작되는 기기는 언제나 그 Desktop의 기기다 — 홈은 같은 기기, WSL Console은 그 Windows 기기다.
+   * hello가 오기 전의 예상 OS: linux Console을 관리하는 Desktop은 WSL을 연 Windows다(리눅스 Desktop이면 hello가 바로잡는다).
+   */
+  const computerUseRelay = createComputerUseRelayHub({
+    managed: desktop !== null && desktop.owner.kind === "desktop",
+    expectedPlatform: process.platform === "darwin" || process.platform === "win32" ? process.platform : process.platform === "linux" ? "win32" : null,
+    browserConnected: () => desktopEngine.connected && desktopEngine.currentHost === "manager",
+  });
+  featureCleanupCallbacks.add(() => computerUseRelay.dispose());
+  const computerUsePlatform = createFleetComputerUsePlatform(computerUseRelay);
+  const computerUse = new ComputerUseService({
+    onCaptureTarget: (target) => {
+      const objectiveId = target ? computerUseMcp.objectiveIdForOwner(target.owner) : null;
+      // 사령관 자신의 세션이 잡은 기기 — 목표가 아니라 사령관 id 로 따로 푼다(browserCommodores 와 같은 자리).
+      const commodoreId = target && !objectiveId ? computerUseMcp.commodoreIdForOwner(target.owner) : null;
+      // 공유 컨텍스트에서는 화면의 주인(objectiveId)이 루트이고, 지금 조작하는 참가자(actor)는 따로 싣는다. 사령관의 조작자는 사령관 자신이다.
+      const actor = target ? computerUseMcp.actorForOwner(target.owner) ?? objectiveId ?? commodoreId : null;
+      const objectiveOwned = Boolean(objectiveId && objectiveRecords.get(objectiveId));
+      const commodoreOwned = Boolean(commodoreId && !ownership?.isDeleting(commodoreId) && ownership?.entities.dirOf(commodoreId) != null);
+      if (!target || !actor || (!objectiveOwned && !commodoreOwned)) {
+        // 사유 이름은 그대로 두고, 사령관 소유 호출이 풀리지 않은 경우만 진단 필드로 가른다.
+        if (target) logComputerCapture({ captureReason: "objectiveRecord_unresolved", objectiveRecordResolved: objectiveOwned, actorResolved: Boolean(actor), ...(commodoreId ? { ownerKind: "commodore", commodoreResolved: commodoreOwned } : {}) });
+        computerCaptureTarget = null;
+      } else {
+        const ownerKind = objectiveOwned ? "objective" : "commodore";
+        const ownerObjectiveId = objectiveOwned ? objectiveId : null;
+        const ownerCommodoreId = objectiveOwned ? null : commodoreId;
+        if (computerCaptureTarget?.pid === target.pid && computerCaptureTarget.windowId === target.windowId
+          && computerCaptureTarget.processStartedAt === target.processStartedAt && computerCaptureTarget.ownerKind === ownerKind
+          && computerCaptureTarget.objectiveId === ownerObjectiveId && computerCaptureTarget.commodoreId === ownerCommodoreId) {
+          computerCaptureTarget = { ...computerCaptureTarget, title: target.title, actor };
+        } else {
+          computerCaptureTarget = { pid: target.pid, windowId: target.windowId, processStartedAt: target.processStartedAt, title: target.title, ownerKind, objectiveId: ownerObjectiveId, commodoreId: ownerCommodoreId, actor, id: crypto.randomUUID(), offscreen: null, minimized: false };
+        }
+      }
+      broadcastComputerCapture();
+      watchComputerCapture(computerCaptureTarget?.offscreen === null);
+    },
+    platform: computerUsePlatform,
+    onFailure: recordFailure,
+    diagnostic: (event) => (event.outcome === "unknown" || (event.outcome === "error" && event.error !== "computer_use_app_closed") ? process.stderr : process.stdout).write(`[fleet-computer-use] ${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`),
+    enabled: () => readExperimentSettings({ load: consoleSettingsStore.readSnapshot }).computerUse,
+    onActiveOwnerChange: () => scheduleObjectiveUseBroadcast(),
+  });
+  // 관리 Desktop이 끊기면 그 기기의 헬퍼는 이미 죽었다. 잡고 있던 기기를 놓아 캡처·사용 표식도 함께 걷는다.
+  computerUseRelay.onChange(() => { if (computerUseRelay.hello() === null && computerUse.activeOwner() !== null) computerUse.stopDetached(); });
+  // 패널 안 허용 요청 — 컴퓨터 사용 브로커. 메모리 전용이라 재시작하면 비어 있다.
+  // 컴퓨터 사용 허용의 기록은 승인 코어다. 브로커는 그 장부가 생긴 뒤에야 붙잡힌 호출을 넘긴다.
+  let computerLedger: ComputerUseLedger | null = null;
+  const useRequests = createUseRequestBroker({ onChange: () => scheduleObjectiveUseBroadcast(), computerLedger: () => computerLedger });
+  // 승인 코어는 사령관 블록 밖이다. 컴퓨터 사용과 사령관이 같은 객체를 받고, 타입은 각 기능이 등록한다.
+  const approvals = createApprovalCore({
+    filePath: path.join(durablePaths.dir, "approvals", "requests.json"),
+    onChange: (snapshot) => { publishPluginEvent(APPROVAL_CHANNEL, snapshot); scheduleObjectiveUseBroadcast(); },
+  });
+  pluginSseChannels.add(APPROVAL_CHANNEL);
+  // 끝난 요청은 스냅숏에 남기지 않는다. 화면의 한 줄 알림은 이 사건 한 번이고, 다시 붙을 때 다시 보내지 않는다.
+  pluginSseChannels.add(APPROVAL_NOTICE_CHANNEL);
+  const stopApprovalNotices = approvals.subscribeSettled((record) => { publishPluginEvent(APPROVAL_NOTICE_CHANNEL, record); });
+  featureCleanupCallbacks.add(() => { stopApprovalNotices(); approvals.dispose(); });
+  // 기능 포트는 이 아래서 조립된다. 승인 라우트의 계속 허용은 예전 라우트와 같은 patch(저장·방송)를 타야 한다.
+  let patchObjectiveRecord: ConsoleHostPorts["objectiveRecords"]["patch"] | null = null;
+  const computerUseApprovals = bindComputerUseApprovals({
+    core: approvals,
+    experimentEnabled: () => readExperimentSettings(consoleSettingsStore).computerUse,
+    language: () => { const value = consoleSettingsStore.load().general?.language; return value === "en" || value === "ko" ? value : null; },
+    read: (id) => objectiveRecords.get(id) ?? null,
+    patch: (id, input) => {
+      if (!patchObjectiveRecord) throw new Error("objective_records_unavailable");
+      patchObjectiveRecord(id, input);
+    },
+  });
+  computerLedger = computerUseApprovals.ledger;
+  featureCleanupCallbacks.add(() => computerUseApprovals.dispose());
+  const computerUseMcp = createComputerUseMcpHost({
+    transport: mcpHttp.transport,
+    onFailure: recordFailure,
+    service: computerUse,
+    feedback: { store: createFeedbackStore({ root: durablePaths.dir, toolset: "computer-use", prefix: "CU" }), fleetVersion: version },
+    requests: useRequests,
+    objectiveRecords: () => objectiveRecords.list(),
+    resolveObjective: objectiveRecords.get,
+    useContext: useContext.resolve,
+    onActorChange: () => scheduleObjectiveUseBroadcast(),
+    experimentEnabled: () => readExperimentSettings(consoleSettingsStore).computerUse,
+    language: () => { const value = consoleSettingsStore.load().general?.language; return value === "en" || value === "ko" ? value : null; },
+  });
+  const browserService = new BrowserService({
+    enabled: () => true,
+    availability: browserAvailability,
+    log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
+    desktop: desktopEngine,
+    defaultProfile: {
+      // 미기동 Browser의 실패 정리도 상태를 읽는다. lock 패자의 정리가 설정 승계를 쓰면 안 된다.
+      read: () => consoleSettingsStore.readSnapshot().browser?.defaultProfile ?? null,
+      write: (profile) => { consoleSettingsStore.update((current) => ({ ...current, browser: { ...current.browser, defaultProfile: profile } })); },
+    },
+    // 각 사령관의 스페이스를 이름으로 구별한다. 디폴트 스페이스는 셸의 기본 낱말을 쓴다.
+    spaceLabel: (_browserId, spaceId) => {
+      const commodoreId = commodoreOfBrowserSpace(spaceId);
+      if (!commodoreId) return "";
+      try { return commodore?.label(commodoreId) ?? ""; } catch { return ""; }
+    },
+    // 에이전트 커서에 붙는 이름 — 사령관 세션은 그 사령관의 이름, Objective 세션(지휘관·구성원)은 그 세션의 표시 이름이다.
+    actorLabel: (participantId) => {
+      try {
+        const scope = /^commodore-session:(.+)$/u.exec(participantId)?.[1];
+        const commodoreId = scope ? commodoreOfBrowserSpace(scope) : null;
+        if (commodoreId) return commodore?.label(commodoreId) ?? "";
+        const title = objectiveRecords.get(participantId)?.title;
+        return typeof title === "string" ? title : "";
+      } catch { return ""; }
+    },
+    // 사령관마다 스페이스가 하나 선다 — 사이드바와 같은 순서로, 지워지는 중인 사령관은 뺀다.
+    commodores: () => {
+      try { return (commodore?.commodoreIds() ?? ownership?.entities.ids() ?? []).filter((id) => !ownership?.isDeleting(id)); } catch { return []; }
+    },
+  });
+  // 관리 Desktop 의 relay 본문에 실린 select·권한·비밀번호 프롬프트를 투영에 반영한다.
+  // desktop-engine 은 그 필드를 보관하지 않으므로, 호스트가 올린 본문만 서비스로 넘긴다.
+  {
+    const relayToEngine = desktopEngine.relay.bind(desktopEngine);
+    desktopEngine.relay = (owner, body) => {
+      relayToEngine(owner, body);
+      if (owner === desktopEngine.currentHost) browserService.noteRemotePrompts(body);
+    };
+  }
+  /**
+   * 브라우저 상태는 Objective 스트림을 함께 탄다 — 패널이 자기 스트림을 따로 열면 그 연결이 화면의 연결 예산
+   * (origin 당 여섯)을 먹고, 다 차는 순간 그 화면에서 나가는 모든 요청이 조용히 큐에 갇힌다.
+   * 네이티브 뷰 페이지(objective-browser)만 빼고, Desktop·웹·모바일·원격 구독자에게 각자의 surfaceMode 를 실어 보낸다.
+   */
+  browserService.onState((state) => {
+    // driving 이 바뀌면 objective-use 의 browser 배열이 바뀐다 — 스냅샷을 다시 흘린다(변한 게 없으면 스킵).
+    scheduleObjectiveUseBroadcast();
+    broadcastBrowserState(state);
+    broadcastBrowserViewer();
+  });
+  const BROWSER_AVAILABILITY_EVENT = "browser:availability";
+  browserService.onAvailability((notice) => {
+    broadcastBrowserViewer();
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    for (const subscriber of objectiveRecordSseSubscribers) {
+      if (subscriber.client === "objective-browser") continue;
+      writeObjectiveSse(subscriber, encodeSseData(BROWSER_AVAILABILITY_EVENT, { available: notice.available, reason: notice.reason, executionHost: notice.executionHost, surfaceMode: surfaceModeOf(subscriber) }));
+    }
+  });
+  // 스크린샷은 Console 호스트에 놓인다 — 뷰를 그리는 Desktop 은 원격일 수 있어도 도구를 부르는 에이전트는
+  // 언제나 이 기계에서 돌기 때문이다.
+  const browserScreenshots = createBrowserScreenshotStore({
+    dataDir: durablePaths.dir,
+    log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
+  });
+  const browserMcp = createBrowserMcpHost({
+    transport: mcpHttp.transport,
+    onFailure: recordFailure,
+    service: browserService,
+    screenshots: browserScreenshots,
+    objectiveRecords: () => objectiveRecords.list(),
+    resolveObjective: objectiveRecords.get,
+    useContext: useContext.resolve,
+    language: () => { const value = consoleSettingsStore.load().general?.language; return value === "en" || value === "ko" ? value : null; },
+    commodoreExists: (commodoreId) => !ownership?.isDeleting(commodoreId) && ownership?.entities.dirOf(commodoreId) != null,
+  });
+  const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";
+  pluginSseChannels.add(CONSOLE_REVEAL_EVENT_CHANNEL);
+  // 에이전트가 닫으면 사람 화면에도 되돌리기 배너가 서야 한다 — 저자와 함께.
+  const OBJECTIVE_CLOSING_EVENT_CHANNEL = "objective:closing";
+  pluginSseChannels.add(OBJECTIVE_CLOSING_EVENT_CHANNEL);
+  const listObjectiveUse = () => {
+    const experiments = readExperimentSettings(consoleSettingsStore);
+    const owner = computerUse.activeOwner();
+    const computerObjective = owner && experiments.computerUse ? computerUseMcp.objectiveIdForOwner(owner) : null;
+    // 공유 컨텍스트에서는 기기의 주인(computer)이 루트이고, 지금 조작하는 참가자는 따로 싣는다 — 그룹채팅의 조작자 칩·진행 줄이 읽는다.
+    const computerActor = owner && computerObjective ? computerUseMcp.actorForOwner(owner) : null;
+    // 브라우저는 Console 전체에 하나고 사용 표식은 묶음 단위다 — Objective 세션의 묶음이 곧 그 루트 Objective 다.
+    const drivingOwners = browserService.drivingOwners();
+    const browserObjectiveRecords = drivingOwners.filter((id) => !!objectiveRecords.get(id));
+    // 사령관 자신의 세션은 Objective 가 아니다 — 그 묶음 id 는 사령관의 스페이스 id 라, 사령관 id 로 따로 싣는다(사이드바의 사령관 줄과 사령관 대화의 지구본이 읽는다).
+    const browserCommodores = drivingOwners.flatMap((id) => { const commodoreId = commodoreOfBrowserSpace(id); return commodoreId ? [commodoreId] : []; });
+    // 사령관 자신의 세션이 기기를 잡은 경우 — 목표가 아니므로 computer 가 아니라 사령관 id 로 따로 싣는다(browserCommodores 와 같은 자리).
+    const computerCommodore = owner && experiments.computerUse ? computerUseMcp.commodoreIdForOwner(owner) : null;
+    return { computer: computerObjective, computerActor, computerCommodore, browser: browserObjectiveRecords, browserCommodores };
+  };
+  const consoleActions = createWorkspaceActions({ objectiveRecords, deletionCoordinator, archive: objectiveRecordArchive.archive, listObjectiveUse, patchObjective: (id, input) => consoleFeaturePorts.objectiveRecords.patch(id, input), publishPluginEvent, persistDurableState, broadcastGroupRemoved, broadcastGroupChanged, broadcastObjectiveChanged });
+  // 플러그인 MCP 도구의 호출자 — 세션 라벨(`<objectiveId>` 또는 `chat:<objectiveId>`)을 Objective 으로 푼다.
+  const pluginMcp = createAdmiralMcpHost(mcpHttp.transport, {
+    onFailure: recordFailure,
+    resolveCaller: (label) => {
+      const objectiveId = label.startsWith("chat:") ? label.slice(5) : label;
+      return objectiveRecords.get(objectiveId) ? { kind: "objectiveRecord", objectiveId } : null;
+    },
+    // 작업 세션의 지식은 그 세션이 속한 맥락의 사령관이다(없으면 발급). 경로·모델 인자로는 고르지 않는다.
+    resolveCommodore: (caller) => {
+      if (caller.kind !== "objectiveRecord") return null;
+      const objectiveRecord = objectiveRecords.get(caller.objectiveId);
+      return objectiveRecord && ownership?.entities.dirOf(objectiveRecord.commodoreId) ? objectiveRecord.commodoreId : null;
+    },
+  });
+  const workspacePaths: WorkspacePaths = {
+    fleetDataDir,
+    consoleDataDir: durablePaths.dir,
+    resolveCommodoreTheaterPath: (commodoreId, theaterId) => {
+      if (!ownership?.entities.dirOf(commodoreId) || ownership.isDeleting(commodoreId)) return null;
+      const root = ownership.theaterPath(commodoreId, theaterId);
+      try { return root && fs.realpathSync.native(root) === root && fs.statSync(root).isDirectory() ? root : null; } catch { return null; }
+    },
+    listCommodoreTheaters: (commodoreId) => ownership?.theaterSummaries(commodoreId).map((row) => ({ id: row.theaterId, label: row.label })) ?? [],
+    resolveObjectiveOwner: (objectiveId) => {
+      const node = objectiveRecords.get(objectiveId) ?? objectiveRecordArchive.describe(objectiveId)?.objectiveRecord;
+      const owner = node?.commodoreId ?? archiveStorage.board.owners().find((owner) => archiveStorage.board.list(owner.commodoreId).some((row) => row.id === objectiveId))?.commodoreId;
+      return owner && ownership?.entities.dirOf(owner) && !ownership.isDeleting(owner) ? owner : null;
+    },
+    resolveObjectivePath: (objectiveId) => {
+      try {
+        const node = objectiveRecords.get(objectiveId) ?? objectiveRecordArchive.describe(objectiveId)?.objectiveRecord;
+        const board = node ? null : archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((entry) => entry.id === objectiveId);
+        const cwd = node?.cwd ?? board?.cwd;
+        const commodoreId = node?.commodoreId ?? board?.commodoreId;
+        if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return null;
+        const within = (root: string, candidate: string): boolean => {
+          const relative = path.relative(root, candidate);
+          return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+        };
+        const real = fs.realpathSync.native(cwd);
+        const ownerDir = commodoreId && !ownership?.isDeleting(commodoreId) ? ownership?.entities.dirOf(commodoreId) : null;
+        // 이 목표에 기록된 고정 cwd는 현재 폴더 목록에서 빠져도 유효하다. 바뀐 심링크 대상은 권한이 아니다.
+        const roots = ownerDir ? [ownerDir, cwd, ...(ownership?.entities.theatersOf(commodoreId!).map((row) => row.path) ?? [])] : [];
+        const owned = roots.some((root) => {
+          if (!within(root, cwd)) return false;
+          try { const canonical = fs.realpathSync.native(root); return canonical === root && within(canonical, real); } catch { return false; }
+        });
+        return real === cwd && owned && fs.statSync(real).isDirectory() ? real : null;
+      } catch { return null; }
+    },
+    resolveObjectiveAdditionalDirectories: (objectiveId) => {
+      const node = objectiveRecords.get(objectiveId);
+      if (!node || !ownership) return undefined;
+      const parent = objectiveRecords.getChild(objectiveId)?.parent ?? node;
+      // 일반 세션도 보드에 투영된다. 기존 출처가 objectives인 세션만 작업 범위를 넓힌다.
+      // 출처가 없는 옛 세션은 저장 cwd만 사용하며 추측해서 권한 범위를 넓히지 않는다.
+      const sources = [readObjectiveLaunchSource(parent.launchedBy), readObjectiveLaunchSource(node.launchedBy)];
+      return sources.some((source) => source?.kind === "feature" && source.featureId === "objectives") ? ownership.additionalDirectories(parent.commodoreId) : undefined;
+    },
+    canonicalizeTheaterPath: canonicalizeTheaterPathSync,
+    workspaceHash,
+    ensureWorkspaceDirectory: (cwd: string) => {
+      const workspace = ensureWorkspaceDirectory(durablePaths.dir, cwd);
+      return { path: workspace.path, id: workspaceHash(workspace.cwd) };
+    },
+    withDirectoryLock: <T,>(lockDir: string, objectiveRecord: () => T): T => withDirectoryLock({ lockDir }, objectiveRecord),
+  };
+  const consoleFeaturePorts: ConsoleHostPorts = {
+    mcpTransport: mcpHttp.transport,
+    admiralMcp: {
+      connect: () => pluginMcp.connect(),
+    },
+    objectiveRecords: {
+      describe: objectiveRecordArchive.describe,
+      context: (id) => {
+        const node = objectiveRecords.get(id) ?? objectiveRecordArchive.describe(id)?.objectiveRecord ?? archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((board) => board.id === id);
+        return node?.commodoreId && node.theaterId ? { commodoreId: node.commodoreId, theaterId: node.theaterId } : null;
+      },
+      listArchived: objectiveRecordArchive.listArchived,
+      archive: objectiveRecordArchive.archive,
+      access: objectiveRecordArchive.access,
+      restore: objectiveRecordArchive.restore,
+      undoArchive: objectiveRecordArchive.undoArchive,
+      previewPurge: objectiveRecordArchive.previewPurge,
+      purge: objectiveRecordArchive.purge,
+      isTransitioning: (id) => { const owner = objectiveRecords.get(id)?.commodoreId; return !!(owner && ownership?.isDeleting(owner)) || objectiveRecordArchive.isTransitioning(id); },
+      list: () => objectiveRecords.list(),
+      get: (id) => objectiveRecords.get(id),
+      create: (input) => {
+        if (input.id && deletionCoordinator.hasPendingObjective(input.id)) throw new Error("pending_deletion");
+        const objectiveRecord = objectiveRecords.create(input);
+        persistDurableState();
+        broadcastObjectiveChanged(objectiveRecord);
+        return objectiveRecord;
+      },
+      createChild: (input) => {
+        const existing = objectiveRecords.getChild(input.childSessionId);
+        const before = existing ? null : objectiveRecords.list();
+        const child = objectiveRecords.createChild(input);
+        if (before) {
+          try { persistDurableState(); } catch (error) { objectiveRecords.replace(before); throw error; }
+          broadcastObjectiveChanged(objectiveRecords.get(input.parentObjectiveId)!);
+        }
+        return child;
+      },
+      patch: (id, input) => {
+        archiveStorage.assertReady();
+        const parentId = objectiveRecords.getChild(id)?.parent?.id;
+        const before = objectiveRecords.get(parentId ?? id);
+        const launchBefore = launchJson(id);
+        const objectiveRecord = objectiveRecords.patch(id, input);
+        if (objectiveRecord && before) {
+          persistDurableState();
+          // 브라우저가 볼 수 있는 투영이 실제로 달라졌을 때만 밀어낸다 — 민감 필드
+          // (providerSession 등)만 바뀐 patch는 sanitized DTO가 같아 계속 침묵하고,
+          // 세션 좌표처럼 뷰 분기를 쥔 변화는 리로드 없이 도달한다.
+          const changed = objectiveRecords.get(parentId ?? id)!;
+          if (sanitizedObjectiveJson(before) !== sanitizedObjectiveJson(changed)) {
+            broadcastObjectiveChanged(changed);
+          }
+          // 플러그인 서버는 브라우저 SSE 를 듣지 못한다 — 세션 좌표·표면이 바뀐 때만 id 힌트를 낸다. 저장은 이미 끝났으니
+          // 구독자의 예외가 이 patch 를 부른 실행 경로로 새지 않게 격리한다.
+          if (launchBefore !== launchJson(id)) {
+            publishPluginEvent(OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, { objectiveId: id, parentObjectiveId: parentId ?? null } satisfies ObjectiveLaunchChangedEvent, true);
+          }
+        } else if (objectiveRecord) {
+          persistDurableState();
+        }
+        return objectiveRecord;
+      },
+      restoreMany: (changes) => {
+        archiveStorage.assertReady();
+        const snapshot = objectiveRecords.list();
+        const parentsBefore = new Map<string, ObjectiveRecord | null>();
+        const launchBefore = new Map<string, string | null>();
+        let changed: (readonly [ObjectiveRecord, ObjectiveRecord])[];
+        try {
+          for (const { id, input } of changes) {
+            const parentId = objectiveRecords.getChild(id)?.parent?.id ?? id;
+            if (!parentsBefore.has(parentId)) parentsBefore.set(parentId, objectiveRecords.get(parentId));
+            if (!launchBefore.has(id)) launchBefore.set(id, launchJson(id));
+            objectiveRecords.patch(id, input, { keepTimestamps: true });
+          }
+          // 같은 값의 복원은 저장하지 않는다 — 평상 재기동이 owner의 문서 전부를 다시 쓰지 않게.
+          // 도메인은 레코드를 바꾸지 않고 교체하므로 이전 객체를 그대로 비교에 쓴다.
+          changed = [...parentsBefore].flatMap(([parentId, before]) => before && JSON.stringify(before) !== JSON.stringify(objectiveRecords.get(parentId)) ? [[before, objectiveRecords.get(parentId)!] as const] : []);
+          if (!changed.length) return;
+          // 오류를 삼키는 persistDurableState와 달리 실패를 알린다. 메모리와 디스크가 갈라진 채로 알리지 않는다.
+          saveDurableState(deletionCoordinator.list());
+        } catch (error) {
+          objectiveRecords.replace(snapshot);
+          throw error;
+        }
+        // 알림은 저장이 끝난 뒤에만 낸다.
+        for (const [before, after] of changed) {
+          if (sanitizedObjectiveJson(before) !== sanitizedObjectiveJson(after)) broadcastObjectiveChanged(after);
+        }
+        for (const [id, before] of launchBefore) {
+          if (before !== launchJson(id)) {
+            publishPluginEvent(OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, { objectiveId: id, parentObjectiveId: objectiveRecords.getChild(id)?.parent?.id ?? null } satisfies ObjectiveLaunchChangedEvent, true);
+          }
+        }
+      },
+      delete: deleteObjectiveForPlugin,
+      deleteChild: deleteChildForPlugin,
+      reorder: (input) => consoleActions.reorder!(input),
+      // 그룹 — 사이드바가 Objective 을 묶는 그 그룹을 플러그인 목록으로 연다. 사람의 PATCH 와 같은 길(영속 + 방송).
+      groups: {
+        list: (commodoreId) => objectiveRecords.listAllGroups().filter((group) => !commodoreId || group.commodoreId === commodoreId),
+        get: (id) => objectiveRecords.listAllGroups().find((group) => group.id === id) ?? null,
+        create: (input) => { const group = objectiveRecords.createGroup(input); persistDurableState(); broadcastGroupChanged(group); return group; },
+        patch: (id, input) => { const group = objectiveRecords.updateGroup(id, input); if (group) { persistDurableState(); broadcastGroupChanged(group); } return group; },
+        delete: (id) => {
+          const existing = objectiveRecords.listAllGroups().find((group) => group.id === id);
+          if (!existing || objectiveRecords.list().some((node) => node.groupId === id)) return false;
+          const deleted = objectiveRecords.deleteGroup(id);
+          if (deleted) { persistDurableState(); broadcastGroupRemoved(id, existing.theaterId); }
+          return deleted;
+        },
+      },
+      registerLaunchCatalog: (pluginId, provider) => {
+        const providers = pluginLaunchCatalogProviders.get(pluginId) ?? [];
+        providers.push(provider);
+        pluginLaunchCatalogProviders.set(pluginId, providers);
+        // disposer는 멱등이어야 한다 — 같은 함수 참조를 여러 번 등록한 경우, 한 disposer를 중복 호출해도
+        // 이 등록분 하나만 제거하도록 disposed 플래그로 막는다(중복 호출이 다른 등록분을 삭제하는 것 방지).
+        let disposed = false;
+        return () => {
+          if (disposed) return;
+          disposed = true;
+          const current = pluginLaunchCatalogProviders.get(pluginId);
+          if (!current) return;
+          const index = current.indexOf(provider);
+          if (index >= 0) current.splice(index, 1);
+          if (current.length === 0) pluginLaunchCatalogProviders.delete(pluginId);
+        };
+      },
+    },
+    events: {
+      publish: publishPluginEvent,
+      subscribe: (channel, listener) => {
+        const listeners = pluginEventListeners.get(channel) ?? new Set<(payload: unknown) => void>();
+        listeners.add(listener);
+        pluginEventListeners.set(channel, listeners);
+        return () => {
+          listeners.delete(listener);
+          if (listeners.size === 0) pluginEventListeners.delete(channel);
+        };
+      },
+      /**
+       * 이 채널의 publish를 브라우저 SSE 스트림으로도 내보낸다.
+       *
+       * 코어가 Objective 스트림을 소유하므로 플러그인은 두 번째 EventSource를 열지
+       * 않고 같은 연결에 올라탄다 — 연결이 하나면 재접속·순서·생명주기도 하나다.
+       */
+      registerSseChannel: (channel: string) => {
+        pluginSseChannels.add(channel);
+        return () => {
+          pluginSseChannels.delete(channel);
+        };
+      },
+    },
+    server: {
+      origin: () => {
+        const activePort = lockHandle?.payload.port ?? port;
+        return activePort ? `http://127.0.0.1:${activePort}` : null;
+      },
+    },
+    paths: workspacePaths,
+    // 플러그인의 모델 좌표 해석. Gateway 설정 파일을 플러그인이 직접 열지 않도록 같은 파일의 로스터 투영만 내준다.
+    models: createModelRosterHost({
+      readProviderStatuses: () => readGatewayProviderStatuses?.(),
+      readGatewaySettings: () => readGatewaySettings?.(),
+      ensureClaudeNativeModels: async () => { await ensureClaudeNativeModels?.(); },
+    }),
+    experiments: {
+      read: () => readExperimentSettings(consoleSettingsStore),
+      subscribe: (listener) => {
+        experimentListeners.add(listener);
+        return () => {
+          experimentListeners.delete(listener);
+        };
+      },
+    },
+    storage: quotaSettings,
+    http: {
+      writeJson,
+      readJsonBody,
+      securityHeaders: (extra) => ({ ...CONSOLE_SECURITY_HEADERS, ...(extra ?? {}) }),
+    },
+    security: {
+      validateHost: isRequestHostAllowed,
+      isTerminalAuthorized,
+      isLockAuthorized,
+      resolveTerminalSocketRole,
+      isWriteAdmitted,
+      expectedOrigin: expectedOriginFor,
+    },
+    lifecycle: {
+      registerCleanup: (cleanup) => {
+        featureCleanupCallbacks.add(cleanup);
+        return () => featureCleanupCallbacks.delete(cleanup);
+      },
+    },
+  };
+  patchObjectiveRecord = consoleFeaturePorts.objectiveRecords.patch;
+  const createFeatureConsoleControl = (pluginId: string): NonNullable<(ConsoleControlHost | undefined)> => ({
+    request: async (input) => {
+      consoleAgentOwners.add(pluginId);
+      // 전달이 끝날 때까지 기다린다 — 결과는 남지 않는다. 멈춘 전달이 플러그인을 붙잡지 않게 시한을 둔다(전달 자체는 계속된다).
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("request_timeout")), 20_000); });
+      try { return await Promise.race([consoleControl.request({ kind: "plugin", pluginId }, input), timeout]); }
+      finally { clearTimeout(timer); }
+    },
+    observe: (objectiveId) => consoleControl.observe(objectiveId),
+    subscribeTurnEnds: (listener) => consoleControl.subscribeTurnEnds({ kind: "plugin", pluginId }, listener),
+    // 떠 있는 채팅의 모델·강도 — 채팅 화면의 메뉴와 같은 길. 적용되면 실행 호스트가 세션 좌표(payload)를 고친다.
+    setCoordinates: (objectiveId, input) => consoleControl.coordinates({ kind: "plugin", pluginId }, objectiveId, input),
+    coordinates: (objectiveId) => consoleControl.readCoordinates(objectiveId),
+    prepareChat: (objectiveId) => consoleControl.prepareChat({ kind: "plugin", pluginId }, objectiveId),
+    setUnstartedPreset: (objectiveId, input) => consoleControl.unstartedPreset({ kind: "plugin", pluginId }, objectiveId, input),
+    advertisedTools: (objectiveId) => consoleControl.advertisedTools({ kind: "plugin", pluginId }, objectiveId),
+    // 전사 — 좌표 바꾸기와 같은 소유 규칙(이 플러그인이 띄운 Objective 이나 그 자식)을 Console 제어가 따진다.
+    transcript: (objectiveId, input, signal) => consoleControl.transcript({ kind: "plugin", pluginId }, objectiveId, input, signal),
+    markNextOpenFresh: (objectiveId) => consoleControl.markNextOpenFresh?.(objectiveId),
+    isNextOpenFresh: (objectiveId) => consoleControl.isNextOpenFresh?.(objectiveId) ?? false,
+    consumeFreshNotice: (objectiveId) => consoleControl.consumeFreshNotice?.(objectiveId) ?? false,
+    disposeChat: async (objectiveId) => { await consoleControl.disposeChat?.(objectiveId); },
+  });
+  async function resolveObjectiveCatalog(): Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }> {
+    const result: ObjectiveCatalogPlugin[] = [{ id: "terminal", title: "Agent", kinds: await coreLaunchKinds() }];
+
+    return { plugins: result };
+  }
+  const lifecycle = deps.lifecycle ?? createConsoleServeLifecycle();
+  const isReady = () => lifecycle.state() === "ready";
+  let server: http.Server | null = null;
+  let loopbackServer: http.Server | null = null;
+  let lockHandle: ConsoleLockHandle | null = null;
+  let activeLockFile: string | null = null;
+  let activeEndpoint: string | null = null;
+  let portState: ConsolePortRuntimeState = {
+    requestedPort: null,
+    portMode: "dynamic",
+    effectivePort: port,
+    portHonored: true,
+  };
+  let consoleResourcesDisposed = false;
+  const globalSettingsRouter = createGlobalSettingsRouter({
+    computerUseAvailability: () => computerUse.inspectInstallation(),
+    consoleSettingsStore,
+    isAuthorized: isTerminalAuthorized,
+    isRemoteAccessOwner: isLoopbackListener,
+    readJsonBody,
+    writeJson,
+    onThemeChanged: broadcastDesktopThemeChanged,
+    onExperimentsChanged: async (next) => {
+      // 「대화 중심 화면」은 Desktop 의 신호등·캡션 띠 자리를 바꾼다 — 테마 이벤트로 셸에 알린다.
+      broadcastDesktopThemeChanged(consoleSettingsStore.load().general?.theme ?? "dark");
+      if (!next.computerUse) await computerUse.stop();
+      // 호스트가 원격 보내기를 끄면 원격에 나간 장과 기다리던 요청을 바로 거둔다.
+      syncRemotePreview();
+      for (const listener of experimentListeners) listener(next);
+      // computerUse 실험 토글은 listObjectiveUse 의 computer 배열을 바꾼다. 끄면 기다리던 허용 요청은
+      // 브로커 순찰이 거둔다. 런치 주입은 다음 자식 런치부터 이 값을 따른다(computer-use/host/mcp.ts).
+      scheduleObjectiveUseBroadcast();
+    },
+    onRemoteAccessChanged: (change) => reconcileRemoteAccess(change),
+  });
+  const desktopThemeRouter = createDesktopThemeRouter({
+    getTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
+    getFonts: () => resolveConsoleFonts(consoleSettingsStore.load()),
+    isTransparentOverlay: (req) => {
+      const owner = shellOwnerOf(req);
+      return owner !== null && desktopTransparentOverlayOwners.has(owner);
+    },
+    setTransparentOverlay: (req, transparent) => {
+      const owner = shellOwnerOf(req);
+      if (owner === null) return;
+      setDesktopTransparentOverlay(owner, transparent);
+    },
+    readJsonBody,
+    isAuthorized: isExactConsoleOrigin,
+    writeJson,
+    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
+    subscribe: (req, res, snapshot) => {
+      const owner = shellOwnerOf(req);
+      res.writeHead(200, withSecurityHeaders({
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+      }));
+      res.write(":connected\n\n");
+      res.write(encodeSseData(DESKTOP_THEME_EVENT, snapshot));
+      desktopThemeSseSubscribers.set(res, owner);
+      res.on("close", () => {
+        desktopThemeSseSubscribers.delete(res);
+      });
+    },
+  });
+  const desktopUpdateRouter = createDesktopUpdateRouter({
+    getUpdateRequest: () => readDesktopUpdateRequest(),
+    isAuthorized: isExactConsoleOrigin,
+    writeJson,
+    subscribe: (res, snapshot) => {
+      res.writeHead(200, withSecurityHeaders({
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+      }));
+      res.write(":connected\n\n");
+      res.write(encodeSseData(DESKTOP_UPDATE_EVENT, snapshot));
+      desktopUpdateSseSubscribers.add(res);
+      res.on("close", () => {
+        desktopUpdateSseSubscribers.delete(res);
+      });
+    },
+  });
+  /**
+   * 네이티브 브라우저 뷰 — 창을 든 셸이 스냅샷을 구독하고 결과를 relay 로 되돌린다. 테마·업데이트 동기화와 같은 방향이다.
+   * 스크린샷이 relay 에 실리므로 그 몸은 일반 JSON 한도보다 크게 받는다.
+   */
+  const desktopBrowserRouter = createBrowserDesktopRouter({ desktopEngine, browserService, desktopBrowserSseSubscribers, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData });
+  const desktopShellUpdateRouter = createDesktopShellUpdateRouter({
+    getUpdate: (req) => {
+      const owner = shellOwnerOf(req);
+      return (owner === null ? undefined : desktopShellUpdatesByOwner.get(owner)) ?? emptyDesktopShellUpdate();
+    },
+    setUpdate: (req, snapshot) => {
+      const owner = shellOwnerOf(req);
+      if (owner === null) return;
+      desktopShellUpdatesByOwner.set(owner, snapshot);
+      broadcastDesktopShellUpdate(owner, snapshot);
+    },
+    getCommand: (req) => {
+      const owner = shellOwnerOf(req);
+      return owner === null ? emptyDesktopShellUpdateCommand() : readDesktopShellUpdateCommand(owner);
+    },
+    requestCommand: (req, command) => {
+      const owner = shellOwnerOf(req);
+      if (owner === null) return;
+      publishDesktopShellUpdateCommand(owner, command);
+    },
+    isAuthorized: isExactConsoleOrigin,
+    readJsonBody,
+    subscribeCommand: (req, res, snapshot) => {
+      const owner = shellOwnerOf(req);
+      if (owner === null) { writeJson(res, 401, { error: "unauthorized" }); return; }
+      openDesktopSse(res, DESKTOP_SHELL_UPDATE_COMMAND_EVENT, snapshot);
+      desktopShellUpdateCommandSseSubscribers.set(res, owner);
+      res.on("close", () => { desktopShellUpdateCommandSseSubscribers.delete(res); });
+    },
+    writeJson,
+    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
+  });
+  const desktopShellRouter = createDesktopShellRouter({
+    getShell: (req) => {
+      const owner = shellOwnerOf(req);
+      return (owner === null ? undefined : desktopShellsByOwner.get(owner)) ?? emptyDesktopShell();
+    },
+    isAuthorized: (req) => isExactConsoleOrigin(req) || isManagingDesktopProcess(req),
+    readJsonBody,
+    onPublished: (req) => {
+      if (!isLoopbackListener(req)) return;
+      const next = isManagingDesktopProcess(req);
+      if (next === managingShellProven) return;
+      managingShellProven = next;
+      browserService.reconcile();
+    },
+    setShell: (req, snapshot) => {
+      const owner = shellOwnerOf(req);
+      if (owner === null) return;
+      const hadRemoteControl = shellHasRemoteControl(owner);
+      // homeOrigin이 비면 그 창은 더 이상 집을 주장하지 않는다 — 빈 스냅샷을 남기는 대신 지운다.
+      if (snapshot.homeOrigin === null) desktopShellsByOwner.delete(owner);
+      else desktopShellsByOwner.set(owner, snapshot);
+      // 이 게시에서 원격 조작 자격이 사라졌다면 시청 측이 선언한 맞춤도 즉시 걷는다.
+      if (hadRemoteControl && !shellHasRemoteControl(owner)) { try { browserService.clearAllRemoteFits(); } catch { /* 다음 상태가 정리한다. */ } }
+      // 이 게시는 화면이 이미 물어본 뒤에 도착했을 수 있다(재기동·새로고침). 그 창에만 실어 보낸다.
+      broadcastDesktopShellChanged(owner, snapshot);
+      // 원격 조작 능력이 이 게시에 실리거나 빠지면, 이미 열린 투영의 remoteControl 도 다시 보낸다.
+      broadcastBrowserViewer();
+    },
+    writeJson,
+    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
+  });
+  let screenRecordingPermissionReason: DesktopScreenPermissionReason | null = null;
+  const desktopScreenPermissionRouter = createDesktopScreenPermissionRouter({
+    getReason: () => screenRecordingPermissionReason,
+    setReason: (reason) => {
+      if (screenRecordingPermissionReason === reason) return;
+      screenRecordingPermissionReason = reason;
+      logComputerCapture({ captureReason: "screen_permission", unavailableReason: reason ?? "none" });
+    },
+    isLoopback: isLoopbackListener,
+    isAuthorized: isSameOriginConsoleRead,
+    isShellReport: (req) => isExactConsoleOrigin(req) && req.headers["user-agent"] === DESKTOP_SCREEN_PERMISSION_REPORT_AGENT && req.headers["sec-fetch-site"] === undefined,
+    readJsonBody,
+    writeJson,
+    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
+  });
+  const desktopWindowCommandRouter = createDesktopWindowCommandRouter({
+    isAuthorized: isExactConsoleOrigin,
+    readJsonBody,
+    requestCommand: (req, command, spaceId) => {
+      const owner = shellOwnerOf(req);
+      if (owner === null) return;
+      // 권한 요청은 Computer Use가 조작하는 이 기계의 셸에만, 실제로 그 사유로 공유가 막혀 있을 때만 보낸다.
+      if (command === "request-accessibility-permission") {
+        const admitted = owner === "local" && computerUse.captureUnavailableReason() === "accessibility_permission_required";
+        logComputerCapture({ captureReason: "accessibility_request", admitted });
+        if (!admitted) return;
+      }
+      // 설정 열기도 사람이 누른 명령이 이 기계에 닿을 때만, Desktop이 보고한 화면 기록 사유가 있을 때만 보낸다.
+      if (command === "open-screen-recording-settings") {
+        const admitted = owner === "local" && screenRecordingPermissionReason === "screen_recording_permission_required";
+        logComputerCapture({ captureReason: "screen_recording_settings", admitted });
+        if (!admitted) return;
+      }
+      // 새로 적재된 화면은 '더 월드'가 닫힌 채 시작하므로, 이전 화면이 남긴 투명 오버레이가 있으면 여기서 걷는다.
+      if (command === "console-ready") setDesktopTransparentOverlay(owner, false);
+      publishDesktopWindowCommand(owner, command, spaceId);
+    },
+    subscribe: (req, res) => {
+      const owner = shellOwnerOf(req);
+      if (owner === null) { writeJson(res, 401, { error: "unauthorized" }); return; }
+      openDesktopSse(res, DESKTOP_WINDOW_COMMAND_EVENT, { command: null });
+      desktopWindowCommandSseSubscribers.set(res, owner);
+      res.on("close", () => { desktopWindowCommandSseSubscribers.delete(res); });
+    },
+    writeJson,
+    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
+  });
+  const executionSettingsRouter = createSettingsDocumentRouter({
+    consoleSettingsStore,
+    isAuthorized: isTerminalAuthorized,
+    readJsonBody,
+    writeJson,
+  });
+  const systemFontsRouter = createSystemFontsRouter({
+    systemFonts: deps.systemFonts ?? createSystemFontsService(),
+    writeJson,
+  });
+  const objectiveRecordsRouter = createObjectiveRecordsRouter({
+    store: objectiveRecords,
+    isAuthorized: isTerminalAuthorized,
+    readJsonBody,
+    writeJson,
+    persist: persistDurableState,
+    deleteObjective: (objectiveId): DeferredDeletionReceipt | null => deletionCoordinator.deleteObjective(objectiveId),
+    isPendingDeletion: (objectiveId) => deletionCoordinator.hasPendingObjective(objectiveId),
+    sensitiveFields: CORE_AGENT_SENSITIVE_FIELDS,
+    resolveLaunchCatalog: resolveObjectiveCatalog,
+    publishRenameEvent: (event) => consoleFeaturePorts.events.publish(OBJECTIVE_RENAMED_EVENT_CHANNEL, event),
+    broadcastObjectiveChanged,
+    broadcastGroupChanged,
+    broadcastGroupRemoved,
+    subscribeObjectiveSse: (req, res) => {
+      const listener = listenerForRequest(req);
+      const audience: AccessAudience = listener?.audience ?? "local";
+      const remoteSession = listener === null || listener.audience === "local"
+        ? null
+        : access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
+      const sessionHandle = remoteSession?.handle ?? null;
+      if (audience === "remote" && sessionHandle === null) { writeJson(res, 401, { error: "unauthorized" }); return; }
+      const shellOwner = audience === "local" ? "local" : sessionHandle;
+      // 자기 Console을 여는 네이티브 뷰도 일반 Chrome UA를 쓴다. 현재 호스트가 소유한 뷰만 별도로 세어
+      // 그 페이지가 자기 엔진을 shared로 닫지 않게 한다. 표식만 있거나 다른 호스트의 요청이면 인정하지 않는다.
+      const viewId = req.headers[DESKTOP_BROWSER_VIEW_HEADER];
+      const objectiveRecordView = typeof viewId === "string" && Boolean(desktopEngine.viewOwner(viewId));
+      const client = objectiveRecordView ? "objective-browser" : clientKindOf(req);
+      const remoteDesktop = remoteSession?.access === "full" && client === "desktop" && (isExactConsoleOrigin(req) || isSameOriginConsoleRead(req));
+      const subscriber: ObjectiveSseSubscriber = { res, audience, sessionHandle, access: remoteSession?.access ?? null, client, remoteDesktop };
+      res.writeHead(200, withSecurityHeaders({
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+      }));
+      objectiveRecordSseSubscribers.add(subscriber);
+      startSseKeepaliveLifecycle(res, () => {
+        if (objectiveRecordSseSubscribers.delete(subscriber)) browserService.reconcile();
+      }, (data) => writeObjectiveSse(subscriber, data));
+      writeObjectiveSse(subscriber, ":connected\n\n");
+      // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청은 이벤트로 다시 오지 않는다 — 지금 스냅샷을 실어 보낸다.
+      // 재연결도 이 자리를 지나므로 끊긴 사이의 변경은 여기서 한 번에 맞춰진다.
+      writeObjectiveSse(subscriber, encodeSseData(OBJECTIVE_USE_STATE_EVENT, objectiveRecordUseSnapshot()));
+      writeObjectiveSse(subscriber, encodeSseData(APPROVAL_CHANNEL, approvals.snapshot()));
+      // 셸이 이미 게시한 집이 있으면 붙는 순간 실어 보낸다 — 화면의 한 번뿐인 물음과 게시가 어느 순서로
+      // 오든 창은 돌아갈 곳을 안다. 빈 답은 보내지 않는다: "아직 모른다"를 "집이 없다"로 굳히지 않기 위해서다.
+      const publishedShell = shellOwner === null ? undefined : desktopShellsByOwner.get(shellOwner);
+      if (publishedShell !== undefined) writeObjectiveSse(subscriber, encodeSseData(DESKTOP_SHELL_EVENT, publishedShell));
+      const publishedShellUpdate = shellOwner === null ? undefined : desktopShellUpdatesByOwner.get(shellOwner);
+      if (publishedShellUpdate !== undefined) writeObjectiveSse(subscriber, encodeSseData(DESKTOP_SHELL_UPDATE_EVENT, publishedShellUpdate));
+      // 루프백은 붙는 순간 현재 보유자를 받는다 — 커튼은 세션이 열린 뒤에 새로고침한 화면에서도
+      // 떠 있어야 하고, 이벤트만으로는 그 사이에 놓친 사실을 되찾을 수 없다.
+      if (audience === "local") {
+        writeObjectiveSse(subscriber, encodeSseData(CONTROL_CHANGED_EVENT, controlChangedSnapshot(currentControlHolder())));
+      }
+      // 다른 화면이 붙어도 엔진 호스트와 탭은 그대로다. 가용성만 다시 알린다.
+      if (!objectiveRecordSseSubscribers.has(subscriber)) return;
+      browserService.reconcile();
+      // 붙기 전에 일어난 브라우저 변화는 이벤트로 다시 오지 않는다. 스트림이 끊겼다 다시 붙는 길도 이 자리를 지나므로,
+      // 그 사이 에이전트가 연 탭이나 바뀐 주소가 화면에 영영 낡은 채로 남지 않는다.
+      if (subscriber.client === "desktop" && subscriber.audience === "local") {
+        writeObjectiveSse(subscriber, encodeSseData(COMPUTER_CAPTURE_STATE_EVENT, computerCaptureSnapshot()));
+      }
+      if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, encodeSseData(REMOTE_PREVIEW_VIEWERS_EVENT, { count: remotePreview.viewers() }));
+      if (receivesRemotePreviewState(subscriber)) {
+        syncRemotePreview();
+        writeObjectiveSse(subscriber, encodeSseData(REMOTE_PREVIEW_STATE_EVENT, remotePreview.state()));
+      }
+      if (subscriber.client !== "objective-browser") {
+        for (const browsing of browserService.status().objectiveRecords) writeObjectiveSse(subscriber, encodeSseData(BROWSER_STATE_EVENT, { ...browserService.state(browsing), surfaceMode: surfaceModeOf(subscriber) }));
+      }
+    },
+  });
+  const objectiveRecordArchiveRouter = createObjectiveArchiveRouter({ archive: objectiveRecordArchive, isAuthorized: isTerminalAuthorized, readJsonBody, writeJson, sanitize: (node) => sanitizeArchiveObjective(node, true) });
+  const approvalRouter = createApprovalRouter({ core: approvals, isAuthorized: isTerminalAuthorized, readJsonBody, writeJson });
+  routeRegistry.register(APPROVAL_LIST_PATH, (context) => context.pathname === APPROVAL_LIST_PATH ? approvalRouter(context) : false);
+  routeRegistry.register(APPROVAL_ANSWER_PATH, (context) => context.pathname === APPROVAL_ANSWER_PATH ? approvalRouter(context) : false);
+  routeRegistry.register("/api/v1/objectives/records", async (context) => await objectiveRecordArchiveRouter(context) || objectiveRecordsRouter(context));
+  routeRegistry.register("/api/v1/objectives/events", objectiveRecordsRouter);
+  const writableCommodore = (id: string) => !!ownership?.entities.dirOf(id) && !ownership.isDeleting(id);
+  const writableObjectiveAppearance = (id: string) => {
+    const record = objectiveRecords.get(id) ?? objectiveRecordArchive.describe(id)?.objectiveRecord;
+    const owner = record?.commodoreId ?? objectives?.listAll().find((board) => board.id === id || board.members.some((member) => member.id === id))?.commodoreId;
+    return !!owner && writableCommodore(owner);
+  };
+  const avatarRouter = createAvatarRouter({ store: avatarStore, isAuthorized: isTerminalAuthorized, readJsonBody, writeJson,
+    // 진급 사령관의 응답 말투가 바뀌면 진행 중인 턴은 두고 다음 턴을 새 세션으로 연다 — 일반 몽글끼리 바꿀 때는 말투가 그대로라 교체하지 않는다.
+    afterWrite: ({ key, before, after }) => {
+      const commodoreId = commodoreIdOfAvatarKey(key);
+      if (commodoreId === null || (before ? mongleVoiceOf(before.base) : null) === mongleVoiceOf(after.base)) return;
+      commodore?.replaceSessionNext(commodoreId);
+    },
+    canWrite: (key) => key.startsWith("theater:commodore:") ? writableCommodore(key.slice("theater:commodore:".length)) : key.startsWith("objective:") ? writableObjectiveAppearance(key.slice("objective:".length)) : true,
+  });
+  routeRegistry.register("/api/v1/avatars", avatarRouter);
+  routeRegistry.register("/api/v1/conversation-workbench", createConversationWorkbenchRouter({
+    store: conversationWorkbenchStore,
+    canWrite: (key) => key.startsWith("session:commodore:commodore:") ? writableCommodore(key.slice("session:commodore:commodore:".length)) : key.startsWith("operation:") ? writableObjectiveAppearance(key.slice("operation:".length)) : true,
+    isAuthorized: isTerminalAuthorized,
+    readJsonBody,
+    writeJson,
+  }));
+  routeRegistry.register("/api/v1/settings", async (ctx) => {
+    const { req, res, pathname } = ctx;
+    if (pathname === "/api/v1/settings/api-catalog") {
+      handleObserverApiCatalog(req, res);
+      return true;
+    }
+    if (await executionSettingsRouter(ctx)) return true;
+    if (await systemFontsRouter(ctx)) return true;
+    return globalSettingsRouter(ctx);
+  });
+  const remotePreviewRouter = createRemotePreviewRouter({
+    hub: remotePreview,
+    isLoopbackListener,
+    isExactConsoleOrigin,
+    isSameOriginConsoleRead,
+    isDesktopClient: (req) => clientKindOf(req) === "desktop",
+    remoteSession: (req) => {
+      const listener = listenerForRequest(req);
+      if (listener === null || listener.audience === "local") return null;
+      const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
+      return session === null ? null : { handle: session.handle, access: session.access };
+    },
+    writeJson,
+    withSecurityHeaders,
+    refresh: () => syncRemotePreview(),
+    captureTarget: () => computerUse.status().enabled && computerUse.activeOwner() !== null ? computerCaptureTarget : null,
+    captureStill: (target, signal) => computerUse.captureStill(target, signal),
+  });
+  routeRegistry.register("/api/v1/desktop/computer-preview", remotePreviewRouter);
+  routeRegistry.register("/api/v1/computer-preview", remotePreviewRouter);
+  routeRegistry.register("/api/v1/desktop/computer-capture", async ({ req, res, pathname }) => {
+    if (!isLoopbackListener(req)) { writeJson(res, 404, { error: "not_found" }); return true; }
+    if (req.method === "GET" && pathname === "/api/v1/desktop/computer-capture") {
+      await verifyComputerCapture();
+      // Desktop main도 getDisplayMedia의 창 선택 때 읽는다 — 네이티브 식별자는 이 루프백 응답에만 둔다.
+      const snapshot = computerCaptureSnapshot();
+      writeJson(res, 200, { ...snapshot, target: snapshot.target ? computerCaptureTarget : null });
+      return true;
+    }
+    writeJson(res, 405, { error: "method_not_allowed" });
+    return true;
+  });
+  routeRegistry.register("/api/v1/objective-use", async ({ req, res }) => {
+    if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+    writeJson(res, 200, objectiveRecordUseSnapshot());
+    return true;
+  });
+  /**
+   * Objective 브라우저 API. 루프백과 원격 리스너 모두에서 열린다 — 원격 요청은 라우팅 전에 세션을 통과했고, 창을 든
+   * Desktop 이 원격에서 건너와 이 콘솔의 탭을 자기 창에 그리는 길이 바로 이 경로다. 쓰기는 Origin 을 요구한다.
+   */
+  routeRegistry.register("/api/v1/browser", createBrowserRouter({
+    browserService, desktopEngine, browserMcp, objectiveRecords, browserOwnerOf: (id) => useContext.resolve(id)?.contextId ?? null,
+    surfaceMode: (req) => surfaceModeOfRequest(req),
+    isNativeBrowserWrite: (req) => isNativeBrowserWrite(req),
+    isRemoteBrowserControl: (req) => isRemoteBrowserControl(req),
+    remoteViewerOpen: (req) => {
+      const owner = remoteDesktopSession(req)?.handle;
+      if (!owner) return false;
+      for (const subscription of browserViewerSseSubscribers.values()) if (subscription.owner === owner) return true;
+      return false;
+    },
+    isManagingDesktopProcess: (req) => isManagingDesktopProcess(req),
+    isLoopbackListener: (req) => isLoopbackListener(req),
+    isSameOriginConsoleRead: (req) => isSameOriginConsoleRead(req),
+    viewerFrameRead: (req) => viewerFrameRead(req),
+    subscribeViewer: (req, res) => {
+      const subscription = viewerSubscriptionOf(req);
+      const data = encodeSseData(DESKTOP_BROWSER_VIEWER_EVENT, browserService.viewerSnapshot(GLOBAL_BROWSER_OWNER_ID, { remoteControl: subscriptionRemoteControl(subscription) }));
+      res.writeHead(200, withSecurityHeaders({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache" }));
+      res.write(":connected\n\n");
+      res.write(data);
+      browserViewerSseSubscribers.set(res, { ...subscription, last: data });
+      const keepalive = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(":keepalive\n\n"); }, 25_000);
+      res.on("close", () => { clearInterval(keepalive); browserViewerSseSubscribers.delete(res); });
+    },
+    suggestionSettings: {
+      read: () => {
+        const settings = consoleSettingsStore.readSnapshot().browser;
+        return { enabled: settings?.suggestionsEnabled === true, prompted: settings?.suggestionsPrompted === true };
+      },
+      write: (settings) => { consoleSettingsStore.update((current) => ({ ...current, browser: { ...current.browser, suggestionsEnabled: settings.enabled, suggestionsPrompted: settings.prompted } })); },
+    },
+    logSuggestion: (event) => { process.stdout.write(`[fleet-browser] ${JSON.stringify(event)}\n`); },
+    publishAttach: (attach) => {
+      const data = encodeSseData("browser:attach", attach);
+      let delivered = false;
+      for (const subscriber of objectiveRecordSseSubscribers) if (subscriber.client === "desktop") { writeObjectiveSse(subscriber, data); delivered = true; }
+      return delivered;
+    },
+    isWriteAdmitted, isExactConsoleOrigin, writeJson, readJsonBody, readUrl, withSecurityHeaders,
+  }));
+  routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({ computerUse, isLoopbackListener, isExactConsoleOrigin, writeJson }));
+  routeRegistry.register("/api/v1/desktop/computer-use", createComputerUseDesktopRouter({ relay: computerUseRelay, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData }));
+  routeRegistry.register("/api/v1/desktop", async (context) => {
+    if (await desktopBrowserRouter(context)) return true;
+    if (await desktopShellUpdateRouter(context)) return true;
+    if (await desktopShellRouter(context)) return true;
+    if (await desktopScreenPermissionRouter(context)) return true;
+    if (await desktopWindowCommandRouter(context)) return true;
+    if (desktopUpdateRouter(context)) return true;
+    return desktopThemeRouter(context);
+  });
+
+  let readSidebarSteps = (): ReadonlyMap<string, SidebarRemoteFace["activity"]> => new Map();
+  let readSidebarOwnWorking = (): ReadonlySet<string> => new Set();
+  routeRegistry.register("/api/v1/console-roster/changes", ({ req, res }) => {
+    const after = Number(readUrl(req).searchParams.get("after") ?? "0");
+    if (req.method !== "GET" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
+    if (!Number.isSafeInteger(after) || after < 0) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const finish = () => {
+      if (done) return;
+      done = true; clearTimeout(timer); unsubscribe();
+      const listener = listenerForRequest(req);
+      if (!listener || (listener.audience !== "local" && !pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience))) { writeJson(res, 401, { error: "unauthorized" }); return; }
+      res.setHeader("Cache-Control", "no-store"); writeJson(res, 200, sidebarMotions.read(after));
+    };
+    const pending = sidebarMotions.read(after);
+    if (pending.reset || pending.motions.length > 0) finish();
+    else {
+      unsubscribe = sidebarMotions.subscribe(finish);
+      timer = setTimeout(finish, 10_000); timer.unref();
+      res.once("close", () => { done = true; clearTimeout(timer); unsubscribe(); });
+      // 구독 전후 사이의 전환도 잃지 않는다.
+      if (sidebarMotions.read(after).motions.length > 0) finish();
+    }
+    return true;
+  });
+  routeRegistry.register("/api/v1/console-roster/preferences", async ({ req, res }) => {
+    if (req.method !== "POST" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
+    const patch = parseSidebarPreferences(await readJsonBody(req));
+    if (!patch) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+    consoleSettingsStore.update((settings) => ({ ...settings, general: { ...settings.general, ...patch } }));
+    writeJson(res, 200, { ok: true }); return true;
+  });
+  routeRegistry.register("/api/v1/console-roster/runtime", ({ req, res }) => {
+    if (req.method !== "GET" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
+    const params = readUrl(req).searchParams;
+    const offset = Number(params.get("offset") ?? "0");
+    if (!Number.isSafeInteger(offset) || offset < 0) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+    const listener = listenerForRequest(req);
+    const paired = listener && listener.audience !== "local" ? pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience) : null;
+    const boards = objectives?.listAll() ?? [];
+    const settings = consoleSettingsStore.load();
+    const enabled = readExperimentSettings(consoleSettingsStore).commodore;
+    const avatars = avatarStore.load().avatars;
+    const using = listObjectiveUse();
+    const steps = readSidebarSteps();
+    const ownWorking = readSidebarOwnWorking();
+    const faceOf = (id: string): Omit<SidebarRemoteFace, "look"> => {
+      const activity = consoleControl.observe(id)?.activity;
+      return { state: mongleStateOf({ activity: activity === "unknown" ? null : activity }), activity: activity === "background" ? "background" : (steps.get(id) ?? null) };
+    };
+    const commodores: SidebarRemoteCommodore[] = (commodore?.sidebarFacts() ?? []).map((fact) => {
+      const decisions = fact.asks + boards.filter((objective) => objective.commodoreId === fact.id && rosterPersonWaiting(objective, enabled)).length;
+      const state: SidebarRemoteFace["state"] = fact.phase === "error" || fact.phase === "retrying" ? "error"
+        : mongleStateOf({ activity: fact.phase === "turn" ? "running" : enabled && boards.some((objective) => objective.commodoreId === fact.id && isCommodoreWaiting(objective)) ? "awaiting" : "idle", personTurn: decisions > 0 });
+      return { id: fact.id, name: fact.name, preview: fact.preview, live: fact.phase === "turn", state, activity: fact.step,
+        decisions, browsing: using.browserCommodores.includes(fact.id), look: avatars[commodoreAvatarKey(fact.id)] ?? null };
+    });
+    const taskforceEnabled = readExperimentSettings(consoleSettingsStore).taskforce === true;
+    if (taskforceEnabled) for (const taskforce of commodore?.taskforce.list() ?? []) commodores.push({
+      id: `taskforce:${taskforce.id}`, name: taskforce.name, preview: taskforce.preview?.text || taskforce.topic, taskforce,
+      live: taskforce.judging.length > 0, state: taskforce.judging.length > 0 ? "running" : "idle", activity: null, decisions: 0, browsing: false, look: null,
+    });
+    const page = sidebarRemotePage({ at: Date.now(), offset, autonomous: enabled, taskforceEnabled, writable: listener?.audience === "local" || paired?.access === "full",
+      commodoreId: params.get("commodoreId"), commodores, objectives: boards, avatars, faceOf,
+      ownWorkingOf: (id) => ownWorking.has(id),
+      groups: objectiveRecords.listAllGroups(), preferences: { sort: settings.general?.commanderSort ?? ROSTER_SORT_DEFAULT,
+        folds: settings.general?.commanderFolds ?? { fresh: false, done: false, settled: false },
+        keepExpanded: settings.general?.commanderKeepExpanded === true, showSettled: settings.general?.commanderShowSettled !== false },
+      personWaiting: (objective) => rosterPersonWaiting(objective, enabled),
+      toolOf: (ids) => using.computer && ids.includes(using.computer) ? { tool: "computer", actor: using.computerActor }
+        : using.browser.find((id) => ids.includes(id)) ? { tool: "browser", actor: using.browser.find((id) => ids.includes(id))! } : null });
+    res.setHeader("Cache-Control", "no-store"); writeJson(res, 200, page); return true;
+  });
+
+  // 요청과 업그레이드가 같은 Host 경계를 쓰도록 판정을 한 곳에 둔다.
+  function isRequestHostAllowed(req: http.IncomingMessage): boolean {
+    const listener = listenerForRequest(req);
+    return listener !== null && validateHost(req, listenerAuthority(listener.host, listener.port, listener.secure), listener.secure);
+  }
+
+  /** 요청이 도착한 리스너. 등록되지 않은 소켓에서 온 요청은 어떤 게이트도 통과하지 못한다. */
+  function listenerForRequest(req: http.IncomingMessage): ListenerIdentity | null {
+    return resolveListenerIdentity(listeners, req.socket);
+  }
+
+  /**
+   * 원격 리스너는 기본 거부다. 조인은 세션 없이, 최소 명부 읽기는 유효한 페어링만으로
+   * 지나간다. 나머지는 이 리스너에서 발급된 세션을 요구한다. 라우트마다 흩어진 게이트에
+   * 원격을 맡기면 하나만 빠져도 통째로 열리므로, 판정을 라우팅 이전 한 곳에서 끝낸다.
+   */
+  function remoteRequestAdmission(listener: ListenerIdentity, req: http.IncomingMessage, pathname: string): { admitted: true; sessionHandle: string | null } | { admitted: false; reason?: ControlReclaimedReason } {
+    // 자격 없이 판정까지 가는 경로는 조인뿐이다. 페어링은 전용 앱으로만 이루어지고 브라우저는
+    // 자기서명 인증서의 지문을 대조할 수 없으므로, 브라우저를 향한 안내 표면을 두지 않는다.
+    //
+    // join은 어떤 세션에도 묶이지 않는다 — 들고 온 옛 세션 쿠키도 여기서 해석하지 않는다. 재합류는
+    // 자기 페어링이 두고 간 옛 세션을 걷은 뒤 새 세션을 여는데, 이 요청이 옛 세션에 묶여 있으면
+    // 그 세션을 닫는 종료 신호가 재합류 응답 자체를 파기한다. 페어링된 기기가 조용히 돌아오는 길이
+    // 이 한 줄에 걸려 있다.
+    if (pathname === "/api/v1/join") return { admitted: true, sessionHandle: null };
+    if (pathname.startsWith(CONSOLE_SIDEBAR_PATH)) {
+      const target = sidebarTarget(pathname);
+      if (!target || req.method !== target.method) return { admitted: false };
+      const paired = pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience);
+      // 사이드바는 화면 접속이 아니다. full 페어링만 쓰며 monitoring은 읽기만 하고,
+      // resolveSession/join/lastSeenAt/제어 보유자를 전혀 건드리지 않는다.
+      return paired && (target.read || paired.access === "full") ? { admitted: true, sessionHandle: null } : { admitted: false };
+    }
+    if (pathname === CONSOLE_ROSTER_PATH) {
+      if (!isReadOnlyRequest(req)) return { admitted: false };
+      // 페어링 명부는 접속이 아니다. 세션 쿠키가 함께 와도 세션을 해석·연장·묶지 않고,
+      // peek만 써서 lastSeenAt과 제어권, 끝난 세션의 사유까지 그대로 둔다.
+      if (pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience) !== null) return { admitted: true, sessionHandle: null };
+    }
+    const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
+    if (session !== null) {
+      // monitoring 자격은 보기만 한다. 등급이 사고 후 범위를 좁히려면 여기서 실제로 막혀야 한다.
+      return session.access !== "monitoring" || isReadOnlyRequest(req) ? { admitted: true, sessionHandle: session.handle } : { admitted: false };
+    }
+    // 세션이 없다는 것은 회수·대체·만료·재시작 중 하나다. 그 기기가 아직 들고 있는 페어링
+    // 쿠키로 끝난 사유를 찾아 — handle·기기 이름·openedAt은 들여다보지 않는다. 페어링이 없거나
+    // 사유가 없으면(재시작·유휴) 지금처럼 사유 없는 401이다.
+    const paired = pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience);
+    const reason = paired === null ? null : access.lookupSessionEnd(paired.id);
+    return reason === null ? { admitted: false } : { admitted: false, reason };
+  }
+
+
+  /** 읽기로 볼 수 있는 것만. 터미널 업그레이드는 method가 GET이어도 쓰기다. */
+  function isReadOnlyRequest(req: http.IncomingMessage): boolean {
+    if (req.method !== "GET" && req.method !== "HEAD") return false;
+    return String(req.headers.upgrade ?? "").toLowerCase() !== "websocket";
+  }
+
+  /**
+   * 보는 컴퓨터의 통합 배치. 루프백에서만 답하고, `commodoreSidebar`·`commodoreOrder`는 건드리지 않는다.
+   * 원격 문서가 자기 origin으로 쓰면 그 머신의 배치가 되므로 원격 리스너에서는 없는 경로다.
+   */
+  async function handleUnifiedSidebar(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (!isTerminalAuthorized(req)) { writeJson(res, 401, { error: "unauthorized" }); return; }
+    if (req.method === "GET" || req.method === "HEAD") {
+      res.setHeader("Cache-Control", "no-store");
+      writeJson(res, 200, { v: 1, layout: consoleSettingsStore.load().unifiedSidebar ?? null });
+      return;
+    }
+    if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return; }
+    const body = await readJsonBody<unknown>(req);
+    const layout = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as { layout?: unknown }).layout : undefined;
+    if (!isUnifiedSidebarLayout(layout)) { writeJson(res, 400, { error: "invalid_request" }); return; }
+    consoleSettingsStore.update((current) => ({ ...current, unifiedSidebar: layout }));
+    res.setHeader("Cache-Control", "no-store");
+    writeJson(res, 200, { v: 1, layout });
+  }
+
+  function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    let pathname = getPathname(req);
+    /**
+     * 원격 판정은 어떤 분기보다 먼저 끝난다. 기능 라우트의 조기 반환이 이 판정 위에 있으면
+     * 세션 없는 요청이 개별 Host 검사만으로 통과할 수 있다. 분기가 늘어도 입장 경계는 하나다.
+     */
+    const listener = listenerForRequest(req);
+    if (listener && listener.audience !== "local") {
+      const admission = remoteRequestAdmission(listener, req, pathname);
+      if (!admission.admitted) {
+        writeJson(res, 401, admission.reason === undefined ? { error: "unauthorized" } : { error: "unauthorized", reason: admission.reason });
+        return;
+      }
+      // 입장시킨 세션에 이 응답을 묶는다. 그 세션이 끝나면 SSE든 진행 중 요청이든 함께 닫힌다.
+      if (admission.sessionHandle !== null) {
+        remoteRequestSessions.set(req, admission.sessionHandle);
+        remoteSessionBindings.bindResponse(admission.sessionHandle, res);
+        // 묶는 순간 세션이 이미 끝나 있었다면 응답은 파기됐다 — 라우팅하지 않는다.
+        if (res.destroyed) return;
+      }
+    }
+    if (!isRequestHostAllowed(req)) {
+      writeJson(res, 403, { error: "host_mismatch" });
+      return;
+    }
+    // bind는 lock의 실제 endpoint를 정할 뿐이다. 소유권·복원·활성화가 끝나기 전에는 요청을 실행하지 않는다.
+    // 정지 요청만 health와 함께 pre-ready에서도 받는다: startup 중 lock을 쥔 자식을 거두는 경로의 탈출구다.
+    if (!isReady()) {
+      if (pathname === "/api/v1/health") handleHealth(req, res);
+      else if (pathname === CONSOLE_STOP_REQUEST_PATH) handleStopRequest(req, res);
+      else writeJson(res, 503, { error: "console_starting" });
+      return;
+    }
+    if (archiveStorage.blocked() && (pathname.startsWith("/api/") || pathname.startsWith("/mcp/")) && pathname !== "/api/v1/health" && pathname !== CONSOLE_STOP_REQUEST_PATH) {
+      writeJson(res, 503, { error: "archive_recovery_required" });
+      return;
+    }
+    if (pathname.startsWith(CONSOLE_SIDEBAR_PATH)) {
+      const target = sidebarTarget(pathname);
+      if (!target || req.method !== target.method || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "sidebar_operation_denied" }); return; }
+      const query = readUrl(req).search;
+      // 고정 allowlist의 기존 기능 라우트만 재사용한다. 입력 스키마·파괴 동작 확인·파일 containment는 원래 소유자가 판정한다.
+      pathname = `/api/v1/${target.path}`;
+      req.url = `${pathname}${query}`;
+    }
+    if (pathname === UNIFIED_SIDEBAR_PATH) {
+      const current = listenerForRequest(req);
+      // 통합 배치는 이 콘솔을 집으로 보는 Desktop의 것이다. 원격 리스너에 열면 그 머신의 배치가 된다.
+      if (!current || current.audience !== "local") { writeJson(res, 404, { error: "not_found" }); return; }
+      void handleUnifiedSidebar(req, res);
+      return;
+    }
+    if (pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
+      res.writeHead(302, withSecurityHeaders({ Location: `/console/${readUrl(req).search}` }));
+      res.end();
+      return;
+    }
+    if (pathname.startsWith("/mcp/")) {
+      if (listener?.audience !== "local") { writeJson(res, 404, { error: "not_found" }); return; }
+      mcpHttp.handle(req, res);
+      return;
+    }
+    // 플러그인이 선언한 콘솔 경로는 정적 파일보다 먼저 본다 — 뒤에 두면 /console/* 요청이
+    // SPA 문서로 먼저 답해져, 그 경로를 소유한 플러그인은 영영 호출되지 않는다.
+    // 플러그인이 선언한 콘솔 경로는 정적 파일보다 먼저 본다 — 뒤에 두면 /console/* 요청이
+    // SPA 문서로 먼저 답해져, 그 경로를 소유한 플러그인은 영영 호출되지 않는다.
+    if (pathname.startsWith("/console/") && pathname !== "/console" && !pathname.startsWith("/console/assets/")) {
+      runAsyncBooleanHandler(routeRegistry.handle({ req, res, pathname }), res, () => tryServeStaticConsole(req, res, pathname));
+      return;
+    }
+    if (tryServeStaticConsole(req, res, pathname)) return;
+    if (pathname === "/api/v1/health") {
+      handleHealth(req, res);
+      return;
+    }
+    if (pathname === CONSOLE_STOP_REQUEST_PATH) {
+      handleStopRequest(req, res);
+      return;
+    }
+    if (pathname === "/api/v1/access-links") {
+      if (req.method === "GET") handleRemoteAccessStatus(req, res);
+      else handleAccessLinkIssue(req, res);
+      return;
+    }
+    if (pathname.startsWith("/api/v1/access-links/")) {
+      handleAccessLinkRevoke(req, res, pathname.slice("/api/v1/access-links/".length));
+      return;
+    }
+    if (pathname.startsWith("/api/v1/access-sessions/")) {
+      handleAccessSessionRevoke(req, res, pathname.slice("/api/v1/access-sessions/".length));
+      return;
+    }
+    if (pathname.startsWith("/api/v1/paired-devices/")) {
+      handlePairedDeviceRevoke(req, res, pathname.slice("/api/v1/paired-devices/".length));
+      return;
+    }
+    if (pathname === "/api/v1/remote-identity/rotations") {
+      runAsyncBooleanHandler(handleRemoteIdentityRotation(req, res), res);
+      return;
+    }
+    if (pathname === "/api/v1/join") {
+      runAsyncBooleanHandler(handleAccessJoin(req, res), res);
+      return;
+    }
+    if (pathname === REMOTE_HOSTS_PATH || pathname.startsWith(`${REMOTE_HOSTS_PATH}/`)) {
+      runAsyncBooleanHandler(handleRemoteHosts(req, res, pathname), res);
+      return;
+    }
+    if (pathname === LOCAL_CONSOLES_PATH) {
+      runAsyncBooleanHandler(handleLocalConsoles(req, res), res);
+      return;
+    }
+    if (pathname === REMOTE_HOST_HANDOFF_PATH) {
+      runAsyncBooleanHandler(handleRemoteHostHandoff(req, res), res);
+      return;
+    }
+    runAsyncBooleanHandler(routeRegistry.handle({ req, res, pathname }), res, () => {
+      handleCoreRequest(req, res, pathname);
+      return true;
+    });
+  }
+
+  function handleCoreRequest(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): void {
+    if (pathname === "/api/v1/status") {
+      handleStatus(req, res);
+      return;
+    }
+    if (pathname === "/api/v1/theaters/folder-listings") {
+      runAsyncHandler(handleTheaterFoldersList(req, res), res);
+      return;
+    }
+    if (pathname === "/api/v1/theaters/folder-grants") {
+      runAsyncHandler(handleTheaterFolderGrants(req, res), res);
+      return;
+    }
+    const restoreMatch = pathname.match(/^\/api\/v1\/deletions\/([^/]+)\/restore$/);
+    if (restoreMatch) {
+      runAsyncHandler(handleDeferredDeletionRestore(req, res, decodeURIComponent(restoreMatch[1] ?? "")), res);
+      return;
+    }
+    if (pathname === "/api/v1/updates/release-notes") {
+      runAsyncHandler(handleObserverReleaseNotes(req, res), res);
+      return;
+    }
+    if (pathname === "/api/v1/updates/progress") {
+      handleUpdateProgress(req, res);
+      return;
+    }
+    if (pathname === "/api/v1/updates/apply") {
+      runAsyncHandler(handleUpdateApply(req, res), res);
+      return;
+    }
+    if (pathname === "/api/v1/updates/check") {
+      runAsyncHandler(handleUpdateCheck(req, res), res);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  }
+
+  function handleHealth(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const handle = lockHandle;
+    const token = handle?.payload.token;
+    if (handle && token && req.headers.authorization === `Bearer ${token}`) {
+      const payload = handle.payload;
+      if (!isReady()) {
+        writeJson(res, 503, { error: "console_starting", pid: payload.pid, stopRequest: CONSOLE_STOP_REQUEST_REVISION });
+        return;
+      }
+      const body: ConsoleHealth = {
+        ok: true,
+        pid: payload.pid,
+        host: payload.host,
+        port: payload.port,
+        portMode: portState.portMode,
+        requestedPort: portState.requestedPort,
+        effectivePort: portState.effectivePort,
+        portHonored: portState.portHonored,
+        endpoint: payload.endpoint,
+        startedAt: payload.startedAt,
+        version: payload.version,
+        ...(payload.owner ? { owner: payload.owner } : {}),
+        workspaceCount: objectiveRecords.list().length,
+        lifecycleWire: CONSOLE_LIFECYCLE_WIRE,
+        stopRequest: CONSOLE_STOP_REQUEST_REVISION,
+      };
+      writeJson(res, 200, body);
+      return;
+    }
+    writeJson(res, 401, { error: "Unauthorized" });
+  }
+
+  /**
+   * A token-authenticated stop request (docs/console-lifecycle-contract.md, "Stop ladder"): the Windows stop path that
+   * runs cleanup instead of TerminateProcess. The gates mirror the read/update precedents — a remote listener never
+   * sees this route (404), only POST stops (405), a browser Origin never stops (403), and only the lock token stops
+   * (401). Like an accepted update's self-stop, the shutdown starts only after the 202 response is finished: a
+   * connection lost before then stops nothing. Every accepted request joins the one shutdown.
+   */
+  function handleStopRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (listenerForRequest(req)?.audience !== "local") {
+      writeJson(res, 404, { error: "not_found" });
+      return;
+    }
+    if (req.method !== "POST") {
+      writeJson(res, 405, { error: "Method not allowed" });
+      return;
+    }
+    if (req.headers.origin !== undefined) {
+      writeJson(res, 403, { error: "forbidden" });
+      return;
+    }
+    const handle = lockHandle;
+    const token = handle?.payload.token;
+    if (!handle || !token || req.headers.authorization !== `Bearer ${token}`) {
+      writeJson(res, 401, { error: "unauthorized" });
+      return;
+    }
+    const pid = handle.payload.pid;
+    writeJson(res, 202, { accepted: true, pid });
+    res.once("finish", () => {
+      void lifecycle.requestStop("request").catch((error) => {
+        console.warn(`[fleet-console] Stop request shutdown failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    });
+  }
+
+  /**
+   * 원격 리스너의 실제 상태. 설정값이 아니라 지금 열려 있는 리스너를 보고한다 — 켜 두었지만
+   * 바인드에 실패한 경우를 설정 화면이 "켜짐"으로 오독하지 않게 한다.
+   */
+  /**
+   * 조인에는 두 갈래가 있다. 링크를 처음 쓰는 기기는 1회용 grant를 내밀고, 그 교환으로
+   * 페어링이 생긴다. 이미 페어링된 기기는 아무것도 내밀지 않고 자기 쿠키만 들고 온다 —
+   * 제어권을 회수당했든, 유휴로 끊겼든, 콘솔이 재시작했든, 돌아오는 길은 이 두 번째 갈래다.
+   *
+   * 페어링이 세션과 갈라져 있어야 그 길이 존재한다. 자격이 곧 세션이면 세션을 끊는 모든
+   * 행위가 자격까지 지우고, 상대는 새 링크를 받기 전에는 돌아올 수 없다.
+   */
+  /**
+   * 건너갈 수 있는 다른 콘솔들의 목록은 이 기계 앞에 앉은 사람의 것이다. 원격에서 붙은 세션에는
+   * 보이지도 고쳐지지도 않는다 — 남의 콘솔 주소와 지문이 원격 화면으로 새 나갈 이유가 없다.
+   */
+  /** 루프백 요청은 전부 같은 기계이므로 하나로 본다. 원격은 세션 단위로 가른다. */
+  function shellOwnerOf(req: http.IncomingMessage): string | "local" | null {
+    const listener = listenerForRequest(req);
+    if (listener === null) return null;
+    if (listener.audience === "local") return "local";
+    return access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience)?.handle ?? null;
+  }
+
+  function isLoopbackListener(req: http.IncomingMessage): boolean {
+    return listenerForRequest(req)?.audience === "local";
+  }
+
+  function isRemoteHostWriteAuthorized(req: http.IncomingMessage): boolean {
+    return isLoopbackListener(req) && (isLockAuthorized(req) || isExactConsoleOrigin(req));
+  }
+
+  /**
+   * 원격을 관리하는 자리는 이 기계 앞이다. 자격을 발급하고, 목록을 읽고, 남의 세션을 끊고,
+   * 신원을 갈아 끼우는 일은 초대받은 쪽이 할 일이 아니다.
+   *
+   * `isExactConsoleOrigin`만으로는 이 경계가 서지 않는다 — 그 함수는 요청이 도착한 리스너의
+   * origin과 대조하므로, 원격 브라우저가 원격 origin으로 보내면 그대로 통과한다. 루프백
+   * 판정을 함께 요구해야 카탈로그가 이미 선언해 둔 gate가 런타임에서도 참이 된다.
+   */
+  function isAccessAdminAuthorized(req: http.IncomingMessage): boolean {
+    return isLoopbackListener(req) && (isLockAuthorized(req) || isExactConsoleOrigin(req));
+  }
+
+  /**
+   * 터미널 소켓의 등급. 제어를 쥔 원격이 있는 동안 이 기계 앞에서 열리는 터미널은 관전이다.
+   *
+   * 클라이언트가 스스로 정하게 두면 새로고침 한 번이 제어를 되가져간다 — 새 연결은 언제나
+   * control로 시작하고 attach는 앞의 소켓을 밀어내므로, 원격은 말없이 관전자로 내려가고
+   * 화면은 여전히 그 기기가 몰고 있다고 말한다. 판정을 서버에 두면 그 경합 자체가 없다.
+   *
+   * 원격 쪽 요청은 그대로 control이다. full 세션은 하나뿐이고 monitoring은 애초에 업그레이드에
+   * 닿지 못하므로, 원격에서 오는 티켓 요청의 주인은 지금 제어를 쥔 그 기기뿐이다.
+   */
+  /**
+   * 쓰기 허용 판정. 원격 리스너로 들어온 요청은 이미 세션을 통과했으므로 허용하되,
+   * Origin 헤더가 있으면 그 리스너의 origin과 같아야 한다 — 세션 쿠키는 포트로 갈리지 않아
+   * 같은 호스트의 다른 포트 페이지가 쿠키를 싣고 교차 출처 쓰기를 보낼 수 있기 때문이다.
+   * Origin이 없는 요청(CLI/도구)은 그대로 허용한다. 로컬 리스너는 루프백에서 온 것만 허용한다.
+   */
+  function isWriteAdmitted(req: http.IncomingMessage): boolean {
+    const listener = listenerForRequest(req);
+    if (listener === null) return false;
+    if (listener.audience !== "local") return isAllowedTerminalOrigin(req, listener.origin);
+    return isLoopbackRemoteAddress(req.socket.remoteAddress);
+  }
+
+  /**
+   * 이 요청을 받은 리스너가 인정하는 Origin. 허용 집합은 리스너마다 다르고 그 사실은
+   * 호스트만 안다 — 플러그인은 판정을 스스로 하되, 무엇과 대조할지는 여기서 받는다.
+   */
+  function expectedOriginFor(req: http.IncomingMessage): string | null {
+    const listener = listenerForRequest(req);
+    if (listener === null) return null;
+    return `${listener.secure ? "https" : "http"}://${listenerAuthority(listener.host, listener.port, listener.secure)}`;
+  }
+
+  function resolveTerminalSocketRole(req: http.IncomingMessage): "control" | "viewer" {
+    if (!isLoopbackListener(req)) return "control";
+    return access.hasSession("remote", "full") ? "viewer" : "control";
+  }
+
+  function handleStatus(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const commodoreId = readUrl(req).searchParams.get("commodoreId");
+    const payload: ConsoleObserverStatus = {
+      name: consoleLabel(),
+      workspaces: objectiveRecords.list().length,
+      version,
+      channel,
+      ...updateCheck.getStatus(),
+      port: lockHandle?.payload.port ?? port,
+      portMode: portState.portMode,
+      requestedPort: portState.requestedPort,
+      effectivePort: portState.effectivePort,
+      portHonored: portState.portHonored,
+    };
+    writeJson(res, 200, payload);
+  }
+
+  function handleObserverApiCatalog(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (req.method !== "GET") {
+      writeJson(res, 405, { error: "Method not allowed" });
+      return;
+    }
+    writeJson(res, 200, { version, routes: buildApiCatalog([...OBJECTIVE_ARCHIVE_API_CATALOG, ...executionApiCatalog, ]) });
+  }
+
+  // 카탈로그 gate 레이블은 "origin-write"로 개명됐지만 이 함수 이름은 별도 정리 범위.
+  function isTerminalAuthorized(req: http.IncomingMessage): boolean {
+    const listener = listenerForRequest(req);
+    if (!listener) return false;
+    // Origin 검증으로 WS 경로와 동일한 출처 경계를 terminal 라우트에 적용한다.
+    return isAllowedTerminalOrigin(req, listener.origin);
+  }
+
+  function isLockAuthorized(req: http.IncomingMessage): boolean {
+    const token = lockHandle?.payload.token;
+    return !!token && req.headers.authorization === `Bearer ${token}`;
+  }
+
+  // 카탈로그 gate 레이블은 "origin-strict"로 개명됐지만 이 함수 이름은 별도 정리 범위.
+  function isExactConsoleOrigin(req: http.IncomingMessage): boolean {
+    const listener = listenerForRequest(req);
+    return listener !== null && req.headers.origin === listener.origin;
+  }
+
+  /**
+   * 같은 출처의 읽기. Chromium은 동일 출처 GET에 Origin을 싣지 않으므로, 그 요청은 Sec-Fetch-Site가
+   * same-origin일 때만 통과한다. Origin이 있으면 리스너 출처와 같아야 하고, 어긋나면 거절한다.
+   * 페이지는 Sec-Fetch-Site를 바꾸지 못하므로 크로스 사이트 읽기는 열리지 않는다.
+   */
+  function isSameOriginConsoleRead(req: http.IncomingMessage): boolean {
+    if (req.headers.origin !== undefined) return isExactConsoleOrigin(req);
+    return req.headers["sec-fetch-site"] === "same-origin";
+  }
+
+
+  /** An accepted update stops this Console from inside: the same stop request a signal makes, with the same deadline. */
+  async function stopAfterAcceptedUpdateApply(): Promise<void> {
+    try {
+      await lifecycle.requestStop("update");
+    } catch (error) {
+      console.warn(`[fleet-console] Update apply shutdown failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function cleanupAfterFailedStart(): Promise<void> {
+    objectiveRecordArchive.dispose();
+    deletionCoordinator.dispose();
+    const current = server;
+    const currentLoopback = loopbackServer;
+    const currentLock = lockHandle;
+    server = null;
+    loopbackServer = null;
+    lockHandle = null;
+    activeLockFile = null;
+    activeEndpoint = null;
+    await Promise.all([
+      closeHttpServer(current),
+      closeHttpServer(currentLoopback),
+    ]);
+    await disposeConsoleResources(currentLock);
+  }
+
+  async function disposeConsoleResources(currentLock: ConsoleLockHandle | null): Promise<void> {
+    updateCheck.stop?.();
+    unsubscribeUpdateCheckChanges?.();
+    unsubscribeUpdateCheckChanges = null;
+    // The single shutdown and a failed start each run this once and release the lock at its end; nothing else releases it.
+    if (consoleResourcesDisposed) return;
+    consoleResourcesDisposed = true;
+    // 원격 리스너를 남겨 두면 콘솔이 내려간 뒤에도 포트가 열려 있는 것처럼 보인다.
+    const closingRemote = remoteServer;
+    remoteServer = null;
+    remoteFingerprint = null;
+    listeners = [];
+    boundPort = null;
+    access.revokeAllSessions();
+    await closeHttpServer(closingRemote);
+    try { await commodore?.dispose(); } catch (error) { console.warn("[fleet-console] Commodore cleanup failed:", error); }
+    releaseObjectivesBoard?.();
+    objectives?.dispose();
+    consoleAgentOwners.delete("objectives");
+    consoleAgentOwners.delete("commodore");
+    // SDK는 동기 cleanup도 허용한다 — async 래퍼가 동기 throw를 그 cleanup 하나의 reject로 바꿔, 나머지 정리와 lock 해제를 막지 않는다.
+    const cleanupResults = await Promise.allSettled([...featureCleanupCallbacks].map(async (cleanup) => cleanup()));
+    for (const result of cleanupResults) {
+      if (result.status === "rejected") {
+        console.warn(`[fleet-console] Feature cleanup failed: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
+      }
+    }
+    // 플러그인 cleanup 이후 살아 있는 플러그인 그룹을 정리한다. 같은 정지 단계는 owner와 무관하게
+    // 종료된 리더의 잔여도 grace 뒤 거둔다. 살아 있는 에이전트는 flush를 위해 계속 SDK close에 맡긴다.
+    ownedProcesses.beginStop((group) => group.owner?.startsWith("feature:") === true, OWNED_GROUP_TERM_GRACE_MS, {
+      onProcessTableUnavailable: (error) => recordFailure("shutdown_process_table_unavailable", error),
+    });
+    for (const cleanup of [...executionCleanupCallbacks].reverse()) {
+      try { await cleanup(); } catch (error) { console.warn("[fleet-console] Execution cleanup failed:", error); }
+    }
+    executionCleanupCallbacks.clear();
+    consoleControl.dispose();
+    useRequests.dispose();
+    try { await Promise.all([computerUseMcp.dispose(), browserMcp.dispose(), pluginMcp.dispose()]); } finally { await mcpHttp.dispose(); }
+    featureCleanupCallbacks.clear();
+    pluginEventListeners.clear();
+    currentLock?.release();
+  }
+
+  async function rehydrateDurableState(): Promise<void> {
+    // 소유 색인 → 한 단계 이주 → 실행 복원. 저널 실패를 빈 Console로 숨기지 않는다.
+    const state = archiveStorage.load();
+    if (ownership) {
+      const owners = ownership.entities.ids().map((commodoreId) => ({ commodoreId, theaterIds: ownership!.theaterIds(commodoreId) }));
+      commodoreSystemPrompts.migrate(owners);
+    }
+    objectiveRecords.replace(state.objectiveRecords);
+    objectiveRecords.replaceGroups(state.groups ?? []);
+    consoleControl.migrateLegacyAutomations();
+    deletionCoordinator.load(state.deletionTombstones ?? []);
+    // 퇴역한 Carrier 스토어 파일(carriers.json·carrier-subagent.json·carriers.json.lock)은
+    // 그대로 둔다. `~/.fleet`는 CLI와 Console이 공유하는 데이터 루트라, 업그레이드 전 호스트가
+    // 아직 그 스토어를 소유한 채 돌고 있을 수 있다. 특히 carriers.json.lock은 withDirectoryLock이
+    // 점유하는 잠금 디렉터리여서, 지우면 임계 구역 안의 레거시 프로세스 옆으로 두 번째 writer가
+    // 들어온다. 아무도 읽지 않는 파일을 치우는 정돈은 그 위험을 살 만한 값이 아니다.
+    // Legacy captures/ → state.json providerSession one-shot migration (best-effort).
+    // Runs after durable load so save preserves tombstones already restored into the coordinator.
+    try {
+      deletionCoordinator.sweepExpired();
+    } catch (error) {
+      console.warn(`[fleet-console] Expired deletion sweep deferred: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+
+
+
+  // patch 브로드캐스트 게이트가 쓰는 "브라우저가 보는 모양" — broadcastObjectiveChanged와 같은
+  // 새니타이즈 규칙을 공유해야 민감 필드 전용 patch가 조용히 남는다. ts는 모든 patch가 건드리는
+  // 축이라 비교에서 뺀다 — 남기면 게이트가 항상 열려 게이트가 아니게 된다.
+  function sanitizedObjectiveJson(node: ObjectiveRecord): string {
+    const sensitiveFields = CORE_AGENT_SENSITIVE_FIELDS;
+    const { ts: _ts, ...rest } = createSanitizedOpDto(node, { sensitiveFields });
+    return JSON.stringify(rest);
+  }
+  /** `objectiveRecord:launch-changed` 게이트가 비교하는 모양 — 자식 세션이면 부모의 sessions 안 그 자식의 payload 를 읽는다. */
+  function launchJson(id: string): string | null {
+    const payload = objectiveRecords.getChild(id)?.child ?? objectiveRecords.get(id);
+    return payload ? JSON.stringify(readObjectiveLaunch(payload)) : null;
+  }
+
+  /**
+   * Objective 사용 스냅샷 — /api/v1/objective-use 응답과 같은 모양. 컴퓨터·브라우저 사용과 패널 안 허용
+   * 요청을 한 번에 싣는다. 도구 이름·사유·시한뿐이라 경로·인자 같은 민감 정보는 없다.
+   * 원천(ComputerUseService.owner, browserService, useRequests)이 바뀔 때마다
+   * scheduleObjectiveUseBroadcast 로 이 스냅샷을 objectiveRecords SSE 로 밀어 내보낸다.
+   */
+  const OBJECTIVE_USE_STATE_EVENT = "objective-use:state";
+  let objectiveRecordUseBroadcastQueued = false;
+  let lastObjectiveUseSnapshot: string | null = null;
+
+  function objectiveRecordUseSnapshot() {
+    const using = listObjectiveUse();
+    const live = new Set(objectiveRecords.list().flatMap((objectiveRecord) => [objectiveRecord.id, ...(objectiveRecord.sessions ?? []).map((child) => child.id)]));
+    const { requests } = useRequests.list();
+    return {
+      computer: using.computer ? [using.computer] : [],
+      computerActor: using.computerActor,
+      computerCommodores: using.computerCommodore ? [using.computerCommodore] : [],
+      browser: using.browser,
+      browserCommodores: using.browserCommodores,
+      requests: requests.filter((request) => live.has(request.objectiveId)),
+    };
+  }
+
+  /** 한 틱에 몰린 원천 변화(턴 종료 → settle·revoke·objectiveRecord:changed 등)를 스냅샷 한 번으로 합친다. */
+  function scheduleObjectiveUseBroadcast(): void {
+    if (objectiveRecordUseBroadcastQueued) return;
+    objectiveRecordUseBroadcastQueued = true;
+    queueMicrotask(() => {
+      objectiveRecordUseBroadcastQueued = false;
+      broadcastObjectiveUse();
+    });
+  }
+
+  function broadcastObjectiveUse(): void {
+    if (objectiveRecordSseSubscribers.size === 0) { lastObjectiveUseSnapshot = null; return; }
+    const snapshot = objectiveRecordUseSnapshot();
+    const encoded = JSON.stringify(snapshot);
+    // 바뀌지 않은 사실은 내보내지 않는다 — broadcastObjectiveChanged 처럼 광범위하게 걸린 원천에서도
+    // 실제로 objective-use 스냅샷이 달라진 경우에만 프레임이 나간다.
+    if (encoded === lastObjectiveUseSnapshot) return;
+    lastObjectiveUseSnapshot = encoded;
+    const data = encodeSseData(OBJECTIVE_USE_STATE_EVENT, snapshot);
+    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
+  }
+
+  function writeObjectiveSse(subscriber: ObjectiveSseSubscriber, data: string): void {
+    // sweep 사이에도 만료된 세션에 프레임을 보내지 않는다. 초기 상태·heartbeat도 같은 문을 탄다.
+    // resolveSession은 idle 수명을 늘리므로 쓰지 않는다. prune이 이 구독을 제거했는지 다시 본다.
+    if (subscriber.audience === "remote") access.prune();
+    if (!objectiveRecordSseSubscribers.has(subscriber)) return;
+    subscriber.res.write(data);
+  }
+
+  /** 그룹 사건 — 이름·색·순서뿐이라 민감 필드가 없다. 원격 세션에도 그대로 흐른다. */
+  function broadcastGroupChanged(group: { readonly id: string; readonly name: string; readonly color: string; readonly order: number; readonly theaterId: string; readonly createdAt: number }): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const data = encodeSseData("group:changed", { group });
+    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
+  }
+  function broadcastGroupRemoved(groupId: string, theaterId: string): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const data = encodeSseData("group:removed", { groupId, theaterId });
+    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
+  }
+  function broadcastObjectiveRemoved(objectiveId: string): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const data = encodeSseData(OBJECTIVE_REMOVED_SSE_EVENT, { objectiveId });
+    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
+    scheduleObjectiveUseBroadcast();
+  }
+  function broadcastObjectiveChanged(node: ObjectiveRecord): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const sensitiveFields = CORE_AGENT_SENSITIVE_FIELDS;
+    const sanitized = createSanitizedOpDto(node, { sensitiveFields });
+    const data = encodeSseData("objective:changed", { objectiveRecord: sanitized });
+    for (const subscriber of objectiveRecordSseSubscribers) {
+      writeObjectiveSse(subscriber, data);
+    }
+    // sessions·live 목록이 바뀌면 objective-use 스냅샷도 바뀐다 — 제목만 바뀐 patch 는 스킵이 흡수한다.
+    scheduleObjectiveUseBroadcast();
+  }
+
+  /**
+   * 이벤트는 힌트다 — 변한 범위만 싣고 내용은 싣지 않는다. 원격 세션도 이 채널을 받으므로
+   * 경로·본문이 실리면 안 되고, workspaceId(12-hex 해시)와 범위 이름만 나간다.
+   */
+
+
+  function broadcastUpdateAvailable(): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const data = encodeSseData("update:available", {});
+    for (const subscriber of objectiveRecordSseSubscribers) {
+      writeObjectiveSse(subscriber, data);
+    }
+  }
+
+  function computerCaptureSnapshot() {
+    const target = computerUse.status().enabled && computerCaptureTarget && computerCaptureTarget.offscreen !== null ? computerCaptureTarget : null;
+    const unavailableOwner = computerUse.captureUnavailableOwner();
+    const unavailableReason = target ? null : computerUse.captureUnavailableReason();
+    const unavailableCommodoreId = unavailableOwner ? computerUseMcp.commodoreIdForOwner(unavailableOwner) : null;
+    return {
+      target: target ? { id: target.id, ownerKind: target.ownerKind, objectiveId: target.objectiveId, ...(target.commodoreId ? { commodoreId: target.commodoreId } : {}), actor: target.actor, title: target.title, offscreen: target.offscreen === true, ...(target.minimized ? { minimized: true } : {}) } : null,
+      unavailableObjectiveId: unavailableOwner ? computerUseMcp.objectiveIdForOwner(unavailableOwner) : null,
+      ...(unavailableCommodoreId ? { unavailableCommodoreId } : {}),
+      // 비민감 사유 코드만. 일반 식별 실패면 싣지 않아 옛 화면·계약과 같은 모양이 남는다.
+      ...(unavailableReason ? { unavailableReason } : {}),
+    };
+  }
+
+  /**
+   * 원격 미리보기 상태를 지금 캡처 대상·실험 설정에 맞춘다. 원격에 보일 상태가 바뀌었으면 원격 full 구독자에게만 알린다.
+   * 대상은 컴퓨터 사용이 켜져 있고 화면공유 대상이 있을 때만이며, 보내기는 호스트 설정을 따른다(기본 켜짐).
+   */
+  function syncRemotePreview(): void {
+    const enabled = computerUse.status().enabled;
+    const target = enabled ? toRemotePreviewTarget(computerCaptureTarget) : null;
+    const sending = readExperimentSettings({ load: consoleSettingsStore.readSnapshot }).computerUseRemotePreview;
+    if (!remotePreview.update(target, sending)) return;
+    const data = encodeSseData(REMOTE_PREVIEW_STATE_EVENT, remotePreview.state());
+    for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewState(subscriber)) writeObjectiveSse(subscriber, data);
+  }
+
+  function broadcastComputerCapture(): void {
+    // 원격 미리보기는 같은 대상을 따른다 — 대상이 바뀌거나 사라지면 원격에 나간 장을 그 자리에서 버린다.
+    syncRemotePreview();
+    const snapshot = computerCaptureSnapshot();
+    const encoded = JSON.stringify(snapshot);
+    if (encoded === lastComputerCaptureSnapshot) return;
+    lastComputerCaptureSnapshot = encoded;
+    // 미리보기가 받는 상태 그대로. "unavailable"이 「관측한 창을 식별하지 못했습니다」 문구의 유일한 근거다.
+    logComputerCapture({ captureReason: "preview_state", preview: snapshot.target ? "target" : snapshot.unavailableObjectiveId ? "unavailable" : "none", enabled: computerUse.status().enabled, ...(snapshot.unavailableReason ? { unavailableReason: snapshot.unavailableReason } : {}) });
+    const data = encodeSseData(COMPUTER_CAPTURE_STATE_EVENT, snapshot);
+    // 원격 콘솔에서 Computer Use를 시작해도 호스트 창 미리보기는 로컬 Desktop에만 보낸다.
+    for (const subscriber of objectiveRecordSseSubscribers) {
+      if (subscriber.client === "desktop" && subscriber.audience === "local") writeObjectiveSse(subscriber, data);
+    }
+  }
+
+  let computerCaptureVerification: Promise<void> | null = null;
+
+  /** 화면공유 대상의 호스트 쪽 판정. 사유 코드와 불리언만 싣는다 — 창 제목·경로·Objective 식별자는 남기지 않는다. */
+  function logComputerCapture(event: Record<string, string | boolean>): void {
+    process.stdout.write(`[fleet-computer-use] ${JSON.stringify({ ts: new Date().toISOString(), scope: "capture_host", ...event })}\n`);
+  }
+
+  async function verifyComputerCapture(): Promise<void> {
+    const candidate = computerCaptureTarget;
+    if (!candidate) return;
+    // 감시와 GET은 진행 중인 검증을 공유한다. 같은 대상의 명시적 불일치만 해제 근거다.
+    computerCaptureVerification ??= (async () => {
+      // 시간 초과나 조회 불가는 창 소멸의 증거가 아니다. 이때는 기존 영상 경로를 사용한다.
+      const unknown = { identity: "unknown", onscreen: false, minimized: false } as const;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const { identity, onscreen, minimized } = await Promise.race([
+          computerUse.captureWindowState(candidate).catch(() => unknown),
+          // 응답을 기다리는 Desktop의 3초 HTTP 한도 안에 대체 상태를 돌려준다.
+          new Promise<typeof unknown>((resolve) => { timeout = setTimeout(() => resolve(unknown), 2500); timeout.unref(); }),
+        ]);
+        if (computerCaptureTarget?.id !== candidate.id) return;
+        if (identity === "mismatch") {
+          logComputerCapture({ captureReason: "verify_failed" });
+          computerCaptureTarget = null;
+          broadcastComputerCapture();
+          watchComputerCapture();
+        } else if (identity === "unknown" && computerCaptureTarget.offscreen !== null) {
+          // 시간 초과·조회 불가는 판정이 아니다. 이미 정한 화면 위/밖·최소화 판정을 그대로 두어, 느린 헬퍼 한 번에
+          // 최소화된 창이 화면 위로 뒤집혀 카드가 사유 문구와 지연 문구 사이를 오가지 않게 한다.
+          return;
+        } else {
+          // 첫 판정이 unknown이면 기존 영상 경로(화면 위)로 연다.
+          const offscreen = identity === "matches" && !onscreen;
+          // 최소화된 창은 DWM이 그리지 않아 정지 화면이 없다. 미리보기 카드가 빈 자리 대신 그 사유를 말한다(Windows 헬퍼만 싣는다).
+          const isMinimized = offscreen && minimized === true;
+          if (computerCaptureTarget.offscreen !== offscreen || computerCaptureTarget.minimized !== isMinimized) {
+            computerCaptureTarget = { ...computerCaptureTarget, offscreen, minimized: isMinimized };
+            broadcastComputerCapture();
+          }
+        }
+      } finally {
+        clearTimeout(timeout);
+        computerCaptureVerification = null;
+      }
+    })();
+    await computerCaptureVerification;
+  }
+
+  /** 네이티브 창 소멸은 도구 호출 없이도 일어난다. 기존 700ms 검증은 활성 대상에만 남기고 유휴에는 멈춘다. */
+  function watchComputerCapture(initial = false): void {
+    if (!computerCaptureTarget) {
+      if (computerCaptureWatch) clearTimeout(computerCaptureWatch);
+      computerCaptureWatch = null;
+      return;
+    }
+    // 같은 창의 연속 관찰이 소멸 확인 시점을 계속 뒤로 미루지 않게 한다.
+    if (computerCaptureWatch) return;
+    const timer = setTimeout(() => {
+      void verifyComputerCapture().finally(() => {
+        if (computerCaptureWatch !== timer) return;
+        computerCaptureWatch = null;
+        watchComputerCapture();
+      });
+    }, initial ? 0 : 700);
+    computerCaptureWatch = timer;
+    timer.unref();
+  }
+
+  /** 집 주소는 게시한 창에만 돌아간다 — 다른 사람의 화면에서는 그 사람의 기계를 가리키기 때문이다. */
+  function broadcastDesktopShellChanged(owner: string | "local", snapshot: DesktopShellSnapshot): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const data = encodeSseData(DESKTOP_SHELL_EVENT, snapshot.homeOrigin === null ? emptyDesktopShell() : snapshot);
+    for (const subscriber of objectiveRecordSseSubscribers) {
+      const subscriberOwner = subscriber.audience === "local" ? "local" : subscriber.sessionHandle;
+      if (subscriberOwner === owner) writeObjectiveSse(subscriber, data);
+    }
+  }
+
+  /**
+   * 제어를 쥔 원격. full 등급 세션만 보유자가 된다 — monitoring은 명령을 실행하지 못하므로
+   * 그 접속으로 화면을 덮으면 아무것도 못 하는 관전자 때문에 콘솔이 잠긴다.
+   *
+   * 상한이 1이므로 목록에서 가장 먼저 나오는 하나가 곧 보유자다.
+   */
+  function currentControlHolder(): ControlHolderSnapshot | null {
+    for (const session of access.listSessions("remote")) {
+      if (session.access !== "full") continue;
+      return { handle: session.handle, device: session.device, openedAt: session.openedAt };
+    }
+    return null;
+  }
+
+  /**
+   * 보유자 변화는 이 기계 앞에 앉은 사람에게만 간다. 원격은 다른 세션의 존재를 알 이유가 없다.
+   *
+   * `resend`는 사실이 그대로일 때도 프레임을 한 번 더 내보낸다. 유령 보유자를 향한 회수처럼
+   * 서버는 아무것도 바뀌지 않았는데 화면만 틀린 것을 그리고 있는 자리에만 쓴다.
+   */
+  function broadcastControlChanged(resend = false): void {
+    // 제어 보유자는 브라우저 엔진과 무관하다. 원격이 붙거나 떠나도 관리 Desktop 의 탭은 닫지 않는다.
+    /**
+     * 실제로 보유자가 바뀐 경우에만 알린다.
+     *
+     * 이 함수는 원격 세션이 오가는 모든 자리에서 불리는데, 그중에는 제어를 쥔 적 없는
+     * monitoring 세션의 조인·만료·회수도 있다. 그때까지 신호로 세면 터미널이 통째로 끊겼다
+     * 다시 붙으며 scrollback을 재생한다 — 아무것도 바뀌지 않았는데 화면이 깜빡인다.
+     *
+     * "없음"도 하나의 사실이므로 null끼리도 같은 것으로 본다. 옛 비교는 `undefined`와 `null`을
+     * 견주어 보유자가 없는 동안의 모든 호출을 프레임으로 만들었다 — 걸름이 가장 필요한 상태에서
+     * 걸러 내지 못한 셈이다.
+     */
+    const holder = currentControlHolder();
+    const handle = holder?.handle ?? null;
+    if (!resend && handle === lastPublishedControlHolder) return;
+    lastPublishedControlHolder = handle;
+    /**
+     * 플러그인 쪽이 먼저다. 이미 열려 있는 터미널 소켓은 티켓 발급 시점의 등급을 그대로
+     * 들고 있으므로, 화면이 새 사실을 그리기 전에 전송이 그 사실에 맞춰져야 한다.
+     *
+     * 구독자가 없어도 보낸다 — 이 신호의 수신자는 브라우저가 아니라 서버 안의 플러그인이다.
+     */
+    publishPluginEvent(CONTROL_HOLDER_EVENT_CHANNEL, { holder });
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const data = encodeSseData(CONTROL_CHANGED_EVENT, controlChangedSnapshot(holder));
+    for (const subscriber of objectiveRecordSseSubscribers) {
+      if (subscriber.audience !== "local") continue;
+      writeObjectiveSse(subscriber, data);
+    }
+  }
+
+  /**
+   * 이 세션으로 열려 있던 구독을 끝낸다. 세션이 죽어도 이미 열린 SSE는 스스로 끝나지 않으므로,
+   * 남겨 두면 자격을 잃은 기기가 다음 브로드캐스트부터 Objective 갱신을 계속 받는다 — 이
+   * 스트림에는 요청마다 걸리는 세션 게이트가 없다. 끊는 시점을 상대의 새로고침에 맡길 수 없다.
+   * 그쪽 화면이 스스로 물러나 주기를 기다리는 것은 규약을 지키는 클라이언트에만 성립하는
+   * 가정이고, 이 리스너는 인터넷을 향해 있다.
+   *
+   * 안내는 그 위에 얹힌다. 쿠키는 이미 무효라 다음 요청이 401이 되는데, SPA가 떠 있는 동안에는
+   * 그 401을 아무도 마주치지 않는다 — 이 이벤트가 원격 화면에 안내를 띄우는 유일한 신호다.
+   * 사유를 함께 싣는 이유는, 주인이 되찾은 것과 다른 기기가 이어받은 것이 그 화면 앞에 앉은
+   * 사람에게 서로 다른 일을 뜻하기 때문이다.
+   *
+   * `reason`이 null이면 닫기만 하고 아무것도 말하지 않는다. 닫는 일과 알리는 일을 가르는 것이
+   * 이 인자의 존재 이유다 — 둘을 하나로 두면 안내를 건너뛰는 자리가 정리까지 함께 건너뛴다.
+   */
+  function endSessionStreams(handle: string, reason: ControlReclaimedReason | null): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const data = reason === null ? null : encodeSseData(CONTROL_RECLAIMED_EVENT, controlReclaimedSnapshot(reason));
+    for (const subscriber of [...objectiveRecordSseSubscribers]) {
+      if (subscriber.sessionHandle !== handle) continue;
+      objectiveRecordSseSubscribers.delete(subscriber);
+      try {
+        // 명시적 회수 안내만 이미 무효인 세션에 보낸다. 만료는 프레임 없이 끝난다.
+        if (data !== null) subscriber.res.write(data);
+        subscriber.res.end();
+      } catch (error) {
+        try { subscriber.res.destroy(); } catch (failure) { recordFailure("session_stream_destroy_failed", failure); }
+        recordFailure("session_stream_close_failed", error);
+      }
+    }
+  }
+
+  /**
+   * Objective 브라우저를 열 수 있는가. 엔진은 이 Console 을 관리하는 Desktop 하나에만 고정된다.
+   * 원격 세션이나 브라우저·모바일 화면이 붙어도 멈추거나 호스트를 바꾸지 않는다.
+   */
+  function readExecutionHost(): BrowserExecutionHost {
+    if (desktop === null || desktop.owner.kind !== "desktop") return { managed: false, connected: false, status: "unmanaged", hostLabel: null, platform: null, accessPath: null };
+    const hello = desktopEngine.executionHello();
+    const connected = desktopEngine.connected && desktopEngine.currentHost === "manager";
+    const hostLabel = typeof hello?.hostLabel === "string" && hello.hostLabel.length > 0 && !/[\\/]/.test(hello.hostLabel) ? hello.hostLabel : null;
+    return { managed: true, connected, status: connected ? "connected" : "manager_disconnected", hostLabel, platform: hello?.platform ?? null, accessPath: hello?.accessPath ?? null };
+  }
+
+  function browserAvailability(): BrowserAvailability {
+    const executionHost = readExecutionHost();
+    const available = executionHost.status === "connected";
+    return { available, reason: available ? null : "desktop_required", host: executionHost.managed ? "manager" : null, executionHost };
+  }
+
+  function surfaceModeOf(subscriber: ObjectiveSseSubscriber): BrowserSurfaceModeKind {
+    return browserSurfaceMode({
+      loopback: subscriber.audience === "local",
+      desktopShell: subscriber.client === "desktop",
+      managingShellProven,
+      remoteControl: subscriber.remoteDesktop && shellHasRemoteControl(subscriber.sessionHandle),
+    });
+  }
+
+  function surfaceModeOfRequest(req: http.IncomingMessage): BrowserSurfaceModeKind {
+    return browserSurfaceMode({
+      loopback: isLoopbackListener(req),
+      desktopShell: clientKindOf(req) === "desktop",
+      managingShellProven,
+      remoteControl: isRemoteDesktopSurface(req),
+    });
+  }
+
+  function isManagingDesktopProcess(req: http.IncomingMessage): boolean {
+    return managerGate(req) === "ok";
+  }
+
+  function managerGate(req: http.IncomingMessage): "ok" | "missing" | "forbidden" {
+    if (desktop === null || desktop.owner.kind !== "desktop") return "forbidden";
+    if (!isLockAuthorized(req)) return "missing";
+    if (req.headers["sec-fetch-site"] !== undefined) return "forbidden";
+    const owner = req.headers[DESKTOP_BROWSER_OWNER_HEADER];
+    return owner === desktop.owner.id ? "ok" : "forbidden";
+  }
+
+  function isNativeBrowserWrite(req: http.IncomingMessage): boolean {
+    if (!isLoopbackListener(req)) return false;
+    if (isManagingDesktopProcess(req)) return true;
+    // 관리 셸의 렌더러는 publishShellHome 이 managingShellProven 을 세운 뒤에야 여기 든다.
+    // 그 전 제안 설정 읽기·쓰기는 라우트가 루프백·같은 출처로 따로 받는다. 비밀번호 라우트는 이 판정을 그대로 요구한다.
+    return managingShellProven && clientKindOf(req) === "desktop";
+  }
+
+  /** 그 셸 게시가 `browser-remote-control` 을 가지고 있는가. homeOrigin 이 없어 게시가 지워지면 자격도 없다. */
+  function shellHasRemoteControl(owner: string | null): boolean {
+    if (owner === null) return false;
+    return desktopShellsByOwner.get(owner)?.capabilities?.includes(DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY) === true;
+  }
+
+  /**
+   * 원격 조작을 쓸 수 있는 요청. 루프백이 아니고, Electron UA 이며, Origin 이 이 리스너와 같고,
+   * full 원격 세션이며, 그 세션의 셸이 원격 조작 능력을 게시했다.
+   * 웹·모바일·monitoring·미인증은 여기서 떨어진다. 제안 설정·비밀번호 금고는 이 판정을 쓰지 않는다.
+   */
+  function isRemoteBrowserControl(req: http.IncomingMessage): boolean {
+    if (!isExactConsoleOrigin(req)) return false;
+    const session = remoteDesktopSession(req);
+    return session !== null && shellHasRemoteControl(session.handle);
+  }
+
+  /**
+   * 창 표면을 `remote` 로 볼 자격. 쓰기는 exact Origin 을 요구하지만, Chromium 은 같은 출처 GET 에 Origin 을
+   * 싣지 않으므로 표면 판정은 Sec-Fetch-Site same-origin 도 받는다. 세션 유휴는 이 판정이 요청 안에서만 갱신한다.
+   */
+  function isRemoteDesktopSurface(req: http.IncomingMessage): boolean {
+    if (!isExactConsoleOrigin(req) && !isSameOriginConsoleRead(req)) return false;
+    const session = remoteDesktopSession(req);
+    return session !== null && shellHasRemoteControl(session.handle);
+  }
+
+  /** full 원격 세션의 Electron 창. 루프백·웹·모바일·monitoring 은 null. resolveSession 이 유휴를 늘리므로 방송 루프에서는 부르지 않는다. */
+  function remoteDesktopSession(req: http.IncomingMessage): { readonly handle: string } | null {
+    if (isLoopbackListener(req) || clientKindOf(req) !== "desktop") return null;
+    const listener = listenerForRequest(req);
+    if (listener === null || listener.audience === "local") return null;
+    const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
+    if (session === null || session.access !== "full") return null;
+    return { handle: session.handle };
+  }
+
+  function viewerSubscriptionOf(req: http.IncomingMessage): { readonly fullDesktop: boolean; readonly owner: string | null } {
+    const session = remoteDesktopSession(req);
+    const sameConsole = isExactConsoleOrigin(req) || isSameOriginConsoleRead(req);
+    return { fullDesktop: session !== null && sameConsole, owner: session?.handle ?? null };
+  }
+
+  function subscriptionRemoteControl(subscription: { readonly fullDesktop: boolean; readonly owner: string | null }): boolean {
+    return subscription.fullDesktop && shellHasRemoteControl(subscription.owner);
+  }
+
+  function viewerFrameRead(req: http.IncomingMessage): "ok" | "unauthorized" | "forbidden" {
+    const listener = listenerForRequest(req);
+    if (listener === null) return "forbidden";
+    if (listener.audience === "remote" && !access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience)) {
+      return "unauthorized";
+    }
+    const admitted = req.method === "POST" ? isExactConsoleOrigin(req) : isSameOriginConsoleRead(req);
+    return admitted ? "ok" : "forbidden";
+  }
+
+  /**
+   * 관리하지 않는 Desktop 에 투영을 흘린다. 제어권·포인터·대화상자·프롬프트는 투영에 있으므로
+   * 그 값만 바뀌어도 프레임이 달라져 다시 쓴다. 조작 자격은 구독자마다 달라 프레임도 구독자마다 만든다.
+   */
+  function broadcastBrowserViewer(): void {
+    if (browserViewerSseSubscribers.size === 0) return;
+    settleRemoteExpiry();
+    for (const [res, subscription] of browserViewerSseSubscribers) {
+      const data = encodeSseData(DESKTOP_BROWSER_VIEWER_EVENT, browserService.viewerSnapshot(GLOBAL_BROWSER_OWNER_ID, { remoteControl: subscriptionRemoteControl(subscription) }));
+      if (res.destroyed || subscription.last === data) continue;
+      browserViewerSseSubscribers.set(res, { ...subscription, last: data });
+      res.write(data);
+    }
+  }
+
+  function broadcastBrowserState(state: ReturnType<BrowserService["state"]>): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    for (const subscriber of objectiveRecordSseSubscribers) {
+      if (subscriber.client === "objective-browser") continue;
+      writeObjectiveSse(subscriber, encodeSseData(BROWSER_STATE_EVENT, { ...state, surfaceMode: surfaceModeOf(subscriber) }));
+    }
+  }
+
+  function broadcastDesktopThemeToOwner(owner: string): void {
+    if (desktopThemeSseSubscribers.size === 0) return;
+    settleRemoteExpiry();
+    const theme = consoleSettingsStore.load().general?.theme ?? "dark";
+    const fonts = resolveConsoleFonts(consoleSettingsStore.load());
+    const data = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, {
+      transparentOverlay: desktopTransparentOverlayOwners.has(owner),
+    }));
+    for (const [res, subscriberOwner] of desktopThemeSseSubscribers) {
+      if (subscriberOwner === owner && !res.destroyed) res.write(data);
+    }
+  }
+
+  function setDesktopTransparentOverlay(owner: string, transparent: boolean): void {
+    const changed = transparent
+      ? !desktopTransparentOverlayOwners.has(owner) && (desktopTransparentOverlayOwners.add(owner), true)
+      : desktopTransparentOverlayOwners.delete(owner);
+    if (changed) broadcastDesktopThemeToOwner(owner);
+  }
+
+  function broadcastDesktopThemeChanged(theme: ConsoleThemeId): void {
+    if (desktopThemeSseSubscribers.size === 0) return;
+    settleRemoteExpiry();
+    const fonts = resolveConsoleFonts(consoleSettingsStore.load());
+    const defaultData = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts));
+    let transparentData: string | null = null;
+    for (const [res, owner] of desktopThemeSseSubscribers) {
+      if (res.destroyed) continue;
+      if (owner !== null && desktopTransparentOverlayOwners.has(owner)) {
+        transparentData ??= encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, { transparentOverlay: true }));
+        res.write(transparentData);
+      } else {
+        res.write(defaultData);
+      }
+    }
+  }
+
+  /**
+   * 원격 구독자가 섞일 수 있는 방송 앞에서 만료를 지금 시각으로 판정한다. 레지스트리의 만료 시계는
+   * 기기가 잠들었다 깨면 늦게 울린다 — 그 사이 끝난 세션에 프레임이 나가지 않게, 만료된 세션의
+   * 연결은 이 자리에서 종료 신호로 먼저 파기된다(그래서 아래 루프는 파기된 응답을 건너뛴다).
+   * prune은 유휴 수명을 늘리지 않는다. 서버가 내보내는 이벤트는 사람의 활동이 아니다.
+   */
+  function settleRemoteExpiry(): void {
+    access.prune();
+  }
+
+  function openDesktopSse(res: http.ServerResponse, event: string, snapshot: unknown): void {
+    res.writeHead(200, withSecurityHeaders({
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+    }));
+    res.write(":connected\n\n");
+    res.write(encodeSseData(event, snapshot));
+  }
+
+  function broadcastDesktopShellUpdate(owner: string | "local", snapshot: DesktopShellUpdateSnapshot): void {
+    if (objectiveRecordSseSubscribers.size === 0) return;
+    const data = encodeSseData(DESKTOP_SHELL_UPDATE_EVENT, snapshot);
+    for (const subscriber of objectiveRecordSseSubscribers) {
+      const subscriberOwner = subscriber.audience === "local" ? "local" : subscriber.sessionHandle;
+      if (subscriberOwner === owner) writeObjectiveSse(subscriber, data);
+    }
+  }
+
+  /**
+   * 한 셸 주인이 남긴 것을 한꺼번에 잊는다 — 게시한 집 주소, 그 셸의 갱신 상태, 걸어 둔 갱신 명령.
+   * 세션 회수·페어링 회수·축출·원격 중지가 모두 이 문을 지나므로 셋이 갈라질 수 없다.
+   */
+  function forgetShellOwner(owner: string | "local"): void {
+    desktopShellsByOwner.delete(owner);
+    desktopShellUpdatesByOwner.delete(owner);
+    desktopShellUpdateCommandsByOwner.delete(owner);
+    desktopTransparentOverlayOwners.delete(owner);
+  }
+
+  function readDesktopShellUpdateCommand(owner: string | "local"): DesktopShellUpdateCommandSnapshot {
+    const pending = desktopShellUpdateCommandsByOwner.get(owner);
+    if (pending === undefined) return emptyDesktopShellUpdateCommand();
+    if (Date.now() - pending.at <= DESKTOP_UPDATE_REQUEST_TTL_MS) return pending.snapshot;
+    desktopShellUpdateCommandsByOwner.delete(owner);
+    return emptyDesktopShellUpdateCommand();
+  }
+
+  function publishDesktopShellUpdateCommand(owner: string | "local", command: DesktopShellUpdateCommandKind): void {
+    const snapshot: DesktopShellUpdateCommandSnapshot = { command, commandId: `${Date.now()}-${crypto.randomUUID()}` };
+    desktopShellUpdateCommandsByOwner.set(owner, { snapshot, at: Date.now() });
+    if (desktopShellUpdateCommandSseSubscribers.size === 0) return;
+    settleRemoteExpiry();
+    const data = encodeSseData(DESKTOP_SHELL_UPDATE_COMMAND_EVENT, snapshot);
+    for (const [res, subscriber] of desktopShellUpdateCommandSseSubscribers) {
+      if (subscriber === owner && !res.destroyed) res.write(data);
+    }
+  }
+
+  function publishDesktopWindowCommand(owner: string | "local", command: DesktopWindowCommand, spaceId?: string): void {
+    if (desktopWindowCommandSseSubscribers.size === 0) return;
+    settleRemoteExpiry();
+    const data = encodeSseData(DESKTOP_WINDOW_COMMAND_EVENT, { command, ...(spaceId !== undefined ? { spaceId } : {}) });
+    for (const [res, subscriber] of desktopWindowCommandSseSubscribers) {
+      if (subscriber === owner && !res.destroyed) res.write(data);
+    }
+  }
+
+  function readDesktopUpdateRequest(): DesktopUpdateRequestSnapshot {
+    if (desktopUpdateRequest.requestId === null) return desktopUpdateRequest;
+    if (Date.now() - desktopUpdateRequestedAt <= DESKTOP_UPDATE_REQUEST_TTL_MS) return desktopUpdateRequest;
+    desktopUpdateRequest = emptyDesktopUpdateRequest();
+    return desktopUpdateRequest;
+  }
+
+  function publishDesktopUpdateRequest(snapshot: DesktopUpdateRequestSnapshot): void {
+    desktopUpdateRequestedAt = Date.now();
+    desktopUpdateRequest = snapshot;
+    if (desktopUpdateSseSubscribers.size === 0) return;
+    settleRemoteExpiry();
+    const data = encodeSseData(DESKTOP_UPDATE_EVENT, snapshot);
+    for (const res of desktopUpdateSseSubscribers) {
+      if (!res.destroyed) res.write(data);
+    }
+  }
+
+  function persistDurableState(): void {
+    try {
+      saveDurableState(deletionCoordinator.list());
+    } catch (error) {
+      console.warn(`[fleet-console] Durable state save failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  function snapshotDurableState(deletionTombstones: ReturnType<typeof deletionCoordinator.list>): DurableConsoleState {
+    return { version: STATE_VERSION, objectiveRecords: objectiveRecords.list(), groups: objectiveRecords.listAllGroups(), deletionTombstones };
+  }
+
+  function saveDurableState(deletionTombstones: ReturnType<typeof deletionCoordinator.list>, archives = archiveStorage.entries()): void {
+    const nextIds = new Set(deletionTombstones.map((item) => item.deletionId));
+    const present = new Set([...objectiveRecords.list().map((node) => node.id), ...archives.map((entry) => entry.objectiveRecord.id)]);
+    const purged = deletionCoordinator.list().filter((item) => !nextIds.has(item.deletionId))
+      .flatMap(deletionObjectiveRecords).filter((node) => !present.has(node.id));
+    const previousRevision = archiveStorage.revision();
+    archiveStorage.save(snapshotDurableState(deletionTombstones), archives, purged.map((node) => archiveEvent("objective:purged", node)));
+    if (archiveStorage.revision() !== previousRevision) publishArchiveChanged();
+  }
+
+  function sanitizeArchiveObjective(node: ObjectiveRecord, includeSessionNames = false): ObjectiveRecord {
+    const sensitiveFields = CORE_AGENT_SENSITIVE_FIELDS;
+    return createSanitizedOpDto(node, { sensitiveFields, includeSessionNames });
+  }
+
+  function publishArchiveChanged(): void {
+    publishPluginEvent("objective:archive-changed", { revision: objectiveRecordArchive.revision(), total: archiveStorage.entries().length });
+    publishPluginEvent("objective:cluster-changed", { removedIds: [...pendingClusterRemoved], objectiveRecords: objectiveRecords.list().map((node) => sanitizeArchiveObjective(node)) });
+    pendingClusterRemoved.clear();
+    // 보관·복원은 live 목록을 통째로 바꾼다 — 그 Objective 에 걸린 요청·허가의 필터가 여기서 다시 맞춰진다.
+    scheduleObjectiveUseBroadcast();
+  }
+
+  async function stopServer(): Promise<void> {
+    const current = server;
+    const currentLoopback = loopbackServer;
+    const currentLock = lockHandle;
+    server = null;
+    loopbackServer = null;
+    lockHandle = null;
+    activeLockFile = null;
+    activeEndpoint = null;
+    objectiveRecordArchive.dispose();
+    deletionCoordinator.dispose();
+    computerCaptureTarget = null;
+    watchComputerCapture();
+    // 입력 제어는 HTTP·플러그인 정리에 막히기 전에 회수하고 신규 호출도 닫는다.
+    const stoppingComputerUse = computerUseMcp.dispose();
+    const stoppingBrowser = browserMcp.dispose();
+    try {
+      await Promise.all([
+        stoppingComputerUse,
+        stoppingBrowser,
+        closeHttpServer(current),
+        closeHttpServer(currentLoopback),
+      ]);
+    } finally {
+      await disposeConsoleResources(currentLock);
+    }
+  }
+  lifecycle.setShutdown(stopServer);
+
+  const { handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore } = createWorkspaceRoutes({ folderGrants, deletionCoordinator, isTerminalAuthorized, readJsonBody, writeJson });
+
+  const { handleObserverReleaseNotes, handleUpdateProgress, handleUpdateCheck, handleUpdateApply } = createUpdatesRoutes({ releaseNotes, updateCheck, updateApply, durablePaths, release, version, channel, isExactConsoleOrigin, isLoopbackListener, readJsonBody, writeJson, readUrl, currentRuntime: () => ({ lockHandle, activeEndpoint, activeLockFile }), publishDesktopUpdateRequest, stopAfterAcceptedUpdateApply });
+
+  const { handleAccessJoin } = createPairingRoutes({ access, pairedDeviceStore, remoteJoinGuard, listenerForRequest, readJsonBody, writeJson, withSecurityHeaders, broadcastControlChanged });
+
+  const { handleRemoteAccessStatus, handleAccessLinkRevoke, handleAccessSessionRevoke, handlePairedDeviceRevoke, handleRemoteIdentityRotation, handleAccessLinkIssue } = createRemoteAdminRoutes({ access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState: () => ({ listeners, remoteFingerprint, remoteLastError }), isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, broadcastControlChanged, reconcileRemoteIdentity, consoleLabel });
+
+  const { handleRemoteHosts, handleLocalConsoles, handleRemoteHostHandoff } = createRemoteHostsRoutes({ remoteHostStore, readListeners: () => listeners, listLocalConsoles, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent });
+
+  const returnedServer: ConsoleServer = {
+    host,
+    port,
+    async start(lockPaths) {
+      if (isReady() && lockHandle) return lockHandle.payload.endpoint;
+      return lifecycle.startup(() => startConsole(lockPaths));
+    },
+    stop() {
+      return lifecycle.requestStop("api");
+    },
+  };
+
+  async function startConsole(lockPaths: { readonly dir: string; readonly lockFile: string }): Promise<string> {
+    try {
+      const result = await listenConsolePort(resolveConsolePortListenPlan());
+      server = result.srv;
+      loopbackServer = result.localLoopbackServer;
+      portState = result.portState;
+      // 실제 포트만 먼저 확보한다. 패자는 제품 상태를 읽어 복원하거나 플러그인을 실행하기 전에 끝난다.
+      lockHandle = await lock.acquireLock({ dir: lockPaths.dir, lockFile: lockPaths.lockFile, pid: process.pid, port: result.actualPort, endpoint: result.endpoint, version, ...(desktop ? { owner: desktop.owner } : {}) });
+      lifecycle.lockAcquired(lockHandle.payload);
+      // Earlier instances' exit records are pruned only by the lock owner, after it took the lock (I3).
+      pruneConsoleExitRecords(lockPaths.lockFile);
+      activeLockFile = lockPaths.lockFile;
+      activeEndpoint = result.endpoint;
+      // 워크스페이스 승계·옛 렌더 트리 회수·설정 기본값 확정도 durable writer의 일이다.
+      adoptLegacyWorkspaces(fleetDataDir, durablePaths.dir);
+      reclaimLegacyTrees(fleetDataDir, durablePaths.dir);
+      quotaMigrationReady = retireConsoleData(durablePaths.dir);
+      consoleSettingsStore.load();
+      await rehydrateDurableState();
+      // launch 프롬프트 파일은 이 lock 도메인의 자리에 둔다. 지난 프로세스가 남긴 것의 회수는 lock을 쓴 뒤에만 한다.
+      const launchPromptDirectories = createLaunchPromptNamespace({ lockFile: lockPaths.lockFile });
+      const execution = await startConsoleExecution(createConsoleRuntimeContext({
+        consoleControl,
+        isCommanderSession: (sessionId) => {
+          if (!objectives) throw new Error("objectives_unavailable");
+          return objectives.isCommanderSession(sessionId);
+        },
+        host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
+        dataDir: durablePaths.dir,
+        recordFailure,
+        agentOptions,
+        launchPromptDirectories,
+        spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
+        routes: routeRegistry, upgrades: upgradeRegistry, catalog: executionApiCatalog,
+      }), consoleActions, consoleFeaturePorts.storage, {
+        commodoreSystemPrompts,
+        commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
+        commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
+        commodoreAutoMemoryEnabled: (commodoreId) => commodore?.commanderAutoMemoryEnabled(commodoreId) ?? true,
+        globalPlugins: () => commodore?.globalPlugins() ?? [],
+      });
+      readSidebarSteps = () => new Map(execution.listSessions().map((session) => [session.sessionId, session.step ?? null]));
+      readSidebarOwnWorking = () => new Set(execution.listSessions().filter((session) => !session.attentionPending && (session.modelActivity === "working" || session.backgroundPending)).map((session) => session.sessionId));
+      executionCleanupCallbacks.add(execution.subscribeSessionChanged((id) => {
+        const activity = consoleControl.observe(id)?.activity;
+        sidebarMotions.append({ kind: "objective", id, state: mongleStateOf({ activity: activity === "unknown" ? null : activity }),
+          activity: activity === "background" ? "background" : (readSidebarSteps().get(id) ?? null), live: activity === "running" || activity === "background" });
+      }));
+      coreLaunchKinds = execution.launchKinds;
+      attachmentsForPlugin = execution.attachmentsForPlugin;
+      ensureClaudeNativeModels = execution.ensureClaudeNativeModels;
+      resolveClaudeExecutable = execution.resolveClaudeExecutable;
+      readGatewayCompactCeiling = execution.readGatewayCompactCeiling;
+      readGatewayProviderStatuses = execution.readProviderStatuses;
+      readGatewaySettings = execution.readGatewaySettings;
+      stopForArchive = execution.stopForArchive;
+      purgeCoreObjective = execution.purgeObjective;
+      // 사령관·지휘관만 받는 Gateway 후보 도구 — 사령관은 세션 묶음으로, 지휘관은 예약 HTTP 서버로 받는다.
+      const gatewayModelsTool = createGatewayModelsTool(execution.readGatewayEnabledModels);
+      const deletedOwnerKeys = new Map<string, { objectives: Set<string>; avatars: Set<string> }>();
+      const ownerRecords = (id: string) => [...new Map([
+        ...objectiveRecords.list(), ...archiveStorage.entries().map((entry) => entry.objectiveRecord),
+        ...deletionCoordinator.list().flatMap(deletionObjectiveRecords),
+      ].filter((node) => node.commodoreId === id).map((node) => [node.id, node])).values()];
+      // 사령관이 생기거나 지워지거나 이름·순서가 바뀌면 스페이스 목록이 바뀐다. 탭 사건이 없어도 셸의 그리드가 따라오게 브라우저 상태를
+      // 다시 흘린다 — 탭이 없던 사령관을 지우면 closeSpace 가 흘릴 것이 없어, 이 길이 아니면 지워진 칸이 남는다.
+      consoleFeaturePorts.events.subscribe(COMMODORE_CHANNEL, (payload) => {
+        const event = payload as CommodoreEvent;
+        if (event.op === "removing" || event.op === "removed"
+          || (event.op === "state" && (event.change === "created" || event.change === "alias" || event.change === "order"))) browserService.spacesChanged();
+      });
+      commodore = createCommodoreFeature({
+        approvals,
+        // 사령관 호스트는 아바타 책을 직접 읽지 않는다 — 사령관 키의 모습에서 말투만 건넨다.
+        voiceOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? mongleVoiceOf(look.base) : null; },
+        rosterLookOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? { base: look.base, tone: look.tone } : null; },
+        // 진행 중 지휘관 — 목표 목록·세션 관측·사이드바 정렬은 조립만 읽고, 계약 모양은 명부 도우미가 접는다.
+        rosterCommandersOf: (commodoreId) => {
+          const boards = objectives?.listAll().filter((objective) => objective.commodoreId === commodoreId) ?? [];
+          const commodoreOn = consoleFeaturePorts.experiments?.read().commodore ?? true;
+          const storedSort = consoleSettingsStore.load().general?.commanderSort;
+          const sort: RosterSort = storedSort ?? ROSTER_SORT_DEFAULT;
+          const orderIn = new Map<string, number>();
+          const sources = [];
+          for (const objective of boards) {
+            if (objective.archived === true || objective.removed) continue;
+            const order = orderIn.get(objective.theaterId) ?? 0;
+            orderIn.set(objective.theaterId, order + 1);
+            const personWaiting = rosterPersonWaiting(objective, commodoreOn);
+            const fresh = !objective.done && !objective.awaitingReview && !objective.commander.started && objective.hasSession !== true;
+            if (!rosterCommanderIncluded({ removed: false, archived: false, done: objective.done !== null, fresh, personWaiting })) continue;
+            const times = [objective.boardUpdatedAt ?? objective.createdAt];
+            const stamp = (id: string) => { const updated = objectiveRecords.get(id)?.ts.updatedAt; if (updated !== undefined) times.push(updated); };
+            if (objective.hasSession) stamp(objective.id);
+            for (const member of objective.members) stamp(member.id);
+            const activities = [objective.id, ...objective.members.map((member) => member.id)].map((id) => consoleControl.observe(id)?.activity);
+            const face = avatarStore.load().avatars[objectiveRecordAvatarKey(objective.id)];
+            sources.push({
+              id: objective.id, title: objective.title, createdAt: objective.createdAt, activityAt: Math.max(...times),
+              dueDate: objective.dueDate, order, groupId: objective.groupId,
+              done: objective.missions.filter((mission) => mission.done).length, total: objective.missions.length,
+              run: consoleRosterRun(personWaiting, activities), waiting: personWaiting || activities.some((activity) => activity === "awaiting"),
+              look: face ? { base: face.base, tone: face.tone } : null,
+            });
+          }
+          return consoleRosterCommanders(sources, objectiveRecords.listAllGroups().filter((group) => group.commodoreId === commodoreId).map((group) => ({ id: group.id, order: group.order, createdAt: group.createdAt })), sort);
+        },
+        gatewayTools: { name: FLEET_AI_GATEWAY_MCP_SERVER, tools: [gatewayModelsTool], alwaysLoad: true },
+        ownership,
+        folderGrants,
+        // 사령관 세션만 사람의 Claude 홈에서 MCP·스킬·켜 둔 플러그인을 더한다 — 설정·훅·CLAUDE.md 는 싣지 않는다.
+        claudeHome: userClaudeHome(),
+        deletion: {
+          claudeProjectsDirectory: path.join(process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude"), "projects"),
+          preview: (id) => {
+            const boards = objectives?.listAll().filter((objective) => objective.commodoreId === id) ?? [];
+            const records = ownerRecords(id);
+            const ids = new Set([...boards.map((board) => board.id), ...records.map((node) => node.id)]);
+            const sessions = new Set(records.flatMap((node) => archiveSessionNodes(node).map((session) => session.id)));
+            const archived = archiveStorage.entries().filter((entry) => entry.objectiveRecord.commodoreId === id).length;
+            return { objectives: { total: ids.size, active: boards.filter((board) => !board.done && !board.archived && !board.removed).length, archived },
+              runningSessions: execution.listSessions().filter((session) => sessions.has(session.sessionId) && ["starting", "registered"].includes(session.status)).length };
+          },
+          stopObjectives: async (id) => {
+            // 이미 시작한 보관 전이가 정지 뒤 저장하지 않도록 소유자 차단 후 큐를 비운다.
+            await objectiveRecordArchive.settled();
+            for (const node of ownerRecords(id).flatMap(archiveSessionNodes)) await execution.stopForArchive(node, false);
+            await browserService.closeSpace(commodoreBrowserSpaceId(id));
+          },
+          detachObjectives: (id) => {
+            const previous = objectiveRecords.list(), groups = objectiveRecords.listAllGroups(), tombstones = deletionCoordinator.list();
+            const records = ownerRecords(id);
+            const boards = objectives?.listAll().filter((objective) => objective.commodoreId === id) ?? [];
+            const ids = new Set([...boards.map((board) => board.id), ...records.map((node) => node.id)]);
+            const avatarIds = new Set([...records.flatMap((node) => archiveSessionNodes(node).map((session) => session.id)), ...boards.flatMap((board) => [board.id, ...board.members.map((member) => member.id)])]);
+            const nextTombstones = tombstones.flatMap<(typeof tombstones)[number]>((tombstone) => {
+              if (tombstone.kind === "objectiveRecord") return tombstone.objectiveRecord.commodoreId === id ? [] : [tombstone];
+              return [{ ...tombstone, objectiveRecords: tombstone.objectiveRecords.filter((node) => node.commodoreId !== id), groups: tombstone.groups.filter((group) => group.commodoreId !== id), archived: Object.fromEntries(Object.entries(tombstone.archived ?? {}).filter(([key]) => !ids.has(key))) }];
+            });
+            objectiveRecords.replace(previous.filter((node) => node.commodoreId !== id));
+            objectiveRecords.replaceGroups(groups.filter((group) => group.commodoreId !== id));
+            deletionCoordinator.load(nextTombstones);
+            const restoreScope = archiveStorage.dropOwner(id);
+            deletedOwnerKeys.set(id, { objectives: ids, avatars: avatarIds });
+            return { removedObjectives: ids.size,
+              rollback: () => { restoreScope(); objectiveRecords.replace(previous); objectiveRecords.replaceGroups(groups); deletionCoordinator.load(tombstones); deletedOwnerKeys.delete(id); },
+              committed: () => {
+                objectives?.forgetOwner(id);
+                objectiveRecordArchive.forgetOwner(id);
+                for (const objectiveId of new Set([...ids, ...avatarIds])) {
+                  purgeCoreObjective?.(objectiveId);
+                  publishPluginEvent(OBJECTIVE_DELETED_EVENT_CHANNEL, { objectiveId, pluginId: null, type: "agent" }, true);
+                  broadcastObjectiveRemoved(objectiveId);
+                }
+                for (const group of groups.filter((group) => group.commodoreId === id)) {
+                  publishPluginEvent(OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, { groupId: group.id, commodoreId: id, theaterId: group.theaterId }, true);
+                  broadcastGroupRemoved(group.id, group.theaterId);
+                }
+                persistDurableState();
+              },
+            };
+          },
+          cleanup: (id) => {
+            const keys = deletedOwnerKeys.get(id);
+            const warnings: string[] = [];
+            const clean = (code: string, run: () => void) => { try { run(); } catch (error) { warnings.push(code); recordFailure(code, error); } };
+            clean("commodore_settings_cleanup_failed", () => consoleSettingsStore.update((current) => {
+              const agent = { ...current.agent };
+              for (const key of ["claudeCodeCommodoreSystemPrompts", "claudeCodeCommodoreSubagents", "commodoreSettingsMigrated"] as const) {
+                const values = Object.fromEntries(Object.entries(agent[key] ?? {}).filter(([entryId]) => entryId !== id));
+                if (Object.keys(values).length) Object.assign(agent, { [key]: values }); else delete agent[key];
+              }
+              const { commodoreOrder: _order, ...rest } = current;
+              const order = current.commodoreOrder?.filter((value) => value !== id) ?? [];
+              return { ...rest, agent, ...(order.length ? { commodoreOrder: order } : {}),
+                ...(current.commodoreSidebar ? { commodoreSidebar: withoutSidebarCommodore(current.commodoreSidebar, id) } : {}) };
+            }));
+            clean("commodore_avatars_cleanup_failed", () => avatarStore.update((current) => {
+              const avatars = { ...current.avatars }; delete avatars[`theater:commodore:${id}`];
+              for (const key of keys?.avatars ?? []) delete avatars[`objective:${key}`];
+              return { ...current, avatars };
+            }));
+            clean("commodore_workbench_cleanup_failed", () => conversationWorkbenchStore.update((current) => {
+              const layouts = { ...current.layouts };
+              delete layouts[`session:commodore:commodore:${id}`];
+              for (const key of keys?.objectives ?? []) delete layouts[`operation:${key}`];
+              return { ...current, layouts };
+            }));
+            deletedOwnerKeys.delete(id);
+            return warnings;
+          },
+        },
+        order: {
+          read: () => consoleSettingsStore.load().commodoreOrder ?? [],
+          write: (commodoreIds) => { consoleSettingsStore.update((current) => {
+            const { commodoreOrder: _previous, ...rest } = current;
+            return commodoreIds.length ? { ...rest, commodoreOrder: [...commodoreIds] } : rest;
+          }); },
+        },
+        sidebar: {
+          read: () => consoleSettingsStore.load().commodoreSidebar,
+          write: (layout, order) => { consoleSettingsStore.update((current) => ({
+            ...current, commodoreSidebar: layout, ...(order ? { commodoreOrder: [...order] } : {}),
+          })); },
+        },
+        created: (id) => { commodoreSystemPrompts.setBasePromptEnabled(id, false); },
+        beforeTheatersChange: (id) => archiveStorage.assertTheatersMutable(id),
+        // 사령관 턴 실패의 원문은 Console의 로컬 오류 로그(errors.jsonl)에 남는다 — feature는 이 포트로만 닿는다.
+        recordFailure,
+        // 사령관 채팅의 CLI 문 — 세션을 여는 리졸버·자식 환경과 같은 자리에서 읽기 전용으로 판정한다.
+        readCliStatus: () => execution.readCliStatus(),
+        paths: consoleFeaturePorts.paths, events: consoleFeaturePorts.events,
+        experiments: consoleFeaturePorts.experiments, models: consoleFeaturePorts.models,
+        attachments: attachmentsForPlugin?.("commodore"),
+        http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
+        processes: { spawnOwned: (request) => {
+          const child = ownedProcesses.spawn({
+            command: request.command, args: request.args,
+            ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+            env: request.env ?? process.env, stdin: request.stdin ?? "pipe", owner: "feature:commodore",
+          });
+          return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => ownedProcesses.killGroup(child, signal) });
+        } },
+        agent: {
+          baseUrl: () => { const origin = consoleFeaturePorts.server.origin(); return origin ? `${origin}/api/v1/ai-gateway` : null; },
+          computerUseMcp,
+          browserMcp: { connectPlugin: (options) => browserMcp.connectPlugin({ ...options, pluginId: "commodore" }) },
+          spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
+          resolveExecutablePath: async () => {
+            const executable = await resolveClaudeExecutable?.();
+            if (!executable) throw new Error("agent_cli_unavailable");
+            return executable;
+          },
+          compactCeiling: () => readGatewayCompactCeiling?.(),
+          // Claude 밖 런타임의 사령관 세션 — 채팅과 같은 런타임 호스트 묶음(agy: Console 데이터 폴더의 고정 `--gemini-dir`, 같은 owned spawner).
+          runtimes: consoleRuntimeHosts({ dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
+        },
+      });
+      consoleAgentOwners.add("commodore");
+      for (const route of commodore.routes) {
+        const routePath = `/api/v1/${route.name}`;
+        routeRegistry.register(routePath, (context) => context.pathname === routePath ? route.handler(context) : false);
+        executionApiCatalog.push({ method: route.method, path: routePath, summary: route.summary, category: "Commodore", gate: "origin-write", transport: "http" });
+      }
+      objectives = createObjectivesFeature({
+        resolveCreation: (commodoreId, theaterId) => { if (!ownership) throw new Error("objective_owner_unavailable"); if (archiveStorage.ownerRecoveryRequired(commodoreId)) throw new ObjectiveArchiveError(409, "objective_owner_recovery_required"); return ownership.creation(commodoreId, theaterId); },
+        ownedTheaterIds: (commodoreId) => ownership?.theaterSummaries(commodoreId).filter((theater) => theater.status === "available").map((theater) => theater.theaterId) ?? [],
+        storage: archiveStorage.board,
+        paths: consoleFeaturePorts.paths, events: consoleFeaturePorts.events,
+        experiments: consoleFeaturePorts.experiments,
+        objectiveRecords: { ...consoleFeaturePorts.objectiveRecords, deleteChild: (id) => deleteChildForPlugin(id, "objectives") },
+        consoleControl: createFeatureConsoleControl("objectives"),
+        server: consoleFeaturePorts.server, http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
+        registerMcp: (name, tools, scope) => scope ? pluginMcp.registerReserved(name, tools, scope) : pluginMcp.register(name, tools),
+        commodoreCommander: commodore.host.commander,
+        commodoreSession: commodore.host.session,
+        commodoreCoordinates: commodore.host.coordinates,
+        commodoreAutoMemoryEnabled: commodore.commanderAutoMemoryEnabled,
+      });
+      consoleAgentOwners.add("objectives");
+      // 구성원 세션에는 토큰을 내지 않고, 직접 불러도 실행 전에 거절한다.
+      const objectivesFeature = objectives;
+      featureCleanupCallbacks.add(pluginMcp.registerReserved(FLEET_AI_GATEWAY_MCP_SERVER, [gatewayModelsTool], {
+        admit: (caller) => caller.kind === "objectiveRecord" && objectivesFeature.isCommanderSession(caller.objectiveId),
+        refusal: "not_commander",
+        alwaysLoad: true,
+        instructions: COMMANDER_MODELS_INSTRUCTIONS,
+      }));
+      releaseObjectivesBoard = commodore.host.registerBoard(objectives.board);
+      for (const route of objectives.routes) {
+        const routePath = `/api/v1/objectives/${route.name}`;
+        routeRegistry.register(routePath, (context) => context.pathname === routePath ? route.handler(context) : false);
+        executionApiCatalog.push({ method: route.method, path: routePath, summary: route.summary, category: "Objectives", gate: "origin-write", transport: "http" });
+      }
+      const quotaFeature = createQuotaFeature({
+        server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
+        http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
+      });
+      for (const route of quotaFeature.routes) {
+        routeRegistry.register(route.path, route.handler);
+        executionApiCatalog.push(...route.catalog);
+      }
+      const theWorldFeature = createTheWorldFeature({
+        isEnabled: () => readExperimentSettings(consoleSettingsStore).theWorld === true,
+        listCommodoreTheaters: (commodoreId) => {
+          if (!ownership) return [];
+          const ids = commodoreId ? [commodoreId] : ownership.entities.ids();
+          return ids.flatMap((id) =>
+            ownership!.entities.theatersOf(id).map((row) => ({
+              theaterId: consoleFeaturePorts.paths.workspaceHash(row.path),
+              rootPath: row.path,
+            })),
+          );
+        },
+        http: consoleFeaturePorts.http,
+        security: consoleFeaturePorts.security,
+      });
+      featureCleanupCallbacks.add(() => theWorldFeature.dispose());
+      for (const route of theWorldFeature.routes) {
+        routeRegistry.register(route.path, route.handler);
+        executionApiCatalog.push(...route.catalog);
+      }
+      // 플러그인이 붙은 뒤에 복원 사실을 알린다 — 부팅 순서상 이보다 앞서 알리면
+      // 아직 구독하지 않은 플러그인이 그 Theater들을 영영 못 본다.
+        commodore.sync();
+      objectiveRecordArchive.flushEvents();
+      deletionCoordinator.sweepExpired();
+      // 지난 프로세스의 잔재 회수는 lock 소유자만 한다 — lock을 쓰기 전에 지우면 lock에서 질 프로세스가
+      // 서비스 중인 Console의 파일을 지운다.
+      launchPromptDirectories.reclaimLeftovers();
+      execution.reclaimAttachmentLeftovers();
+      // 인증서·페어링·공표 endpoint를 쓰는 원격 활성화는 lock 소유자만 한다.
+      await startRemoteAccessGuarded(result.actualPort);
+      lifecycle.activated();
+      // 실패 가능한 준비가 성공한 뒤에만 자동 정리를 시작한다. 그 전 실패의 cleanup은 이미 한 commit을 되돌리지 못한다.
+      objectiveRecordArchive.startRetention();
+    } catch (error) {
+      await cleanupAfterFailedStart();
+      throw error;
+    }
+    if (!activeEndpoint) throw new Error("Console endpoint unavailable");
+    if (unsubscribeUpdateCheckChanges === null) {
+      unsubscribeUpdateCheckChanges = updateCheck.onChange?.(() => {
+        broadcastUpdateAvailable();
+      }) ?? null;
+    }
+    updateCheck.start?.();
+    void updateCheck.refresh();
+    return activeEndpoint;
+  }
+
+  /**
+   * 업데이트가 방금 이 콘솔을 갈아 끼웠다면, 열려 있던 화면은 옛 주소를 계속 두드리고 있다.
+   * 그 주소를 되찾는 것이 "같은 자리로 돌아온다"는 약속의 전부다.
+   *
+   * 다만 이것은 **바인드할 포트**일 뿐, 사용자가 요청한 포트가 아니다. 보고되는 portMode와
+   * requestedPort를 건드리면 설정 화면이 "요청한 포트를 쓰지 못했습니다"라고 말하게 되는데,
+   * 사용자는 그런 포트를 요청한 적이 없다. 그리고 사용자가 고정 포트를 지정해 두었다면
+   * 그쪽이 이긴다 — 명시된 설정이 복귀 편의보다 앞선다. 옛 포트를 이미 누가 쥐고 있으면
+   * 새 포트로 뜬다 — 복귀는 편의일 뿐이고, 업데이트 뒤 콘솔이 아예 못 뜨는 것보다 낫다.
+   */
+  function resolveConsolePortListenPlan(): ConsolePortListenPlan {
+    const plan = resolveConfiguredConsolePortListenPlan();
+    if (resumePort === null || plan.portMode !== "dynamic") return plan;
+    return { ...plan, port: resumePort, fallback: "resume" };
+  }
+
+  function resolveConfiguredConsolePortListenPlan(): ConsolePortListenPlan {
+    if (deps.port !== undefined) {
+      return {
+        port,
+        requestedPort: null,
+        portMode: "dynamic",
+        fallback: "none",
+      };
+    }
+    if (channel === "local") {
+      return {
+        port: DEFAULT_PORT,
+        requestedPort: null,
+        portMode: "dynamic",
+        fallback: "none",
+      };
+    }
+    const options = consoleSettingsStore.readSnapshot().general ?? {};
+    if (options.consolePortMode === "static" && isValidConsoleStaticPort(options.consoleStaticPort)) {
+      return {
+        port: options.consoleStaticPort,
+        requestedPort: options.consoleStaticPort,
+        portMode: "static",
+        fallback: "requested",
+      };
+    }
+    return {
+      port: DEFAULT_PORT,
+      requestedPort: null,
+      portMode: "dynamic",
+      fallback: "none",
+    };
+  }
+
+  async function listenConsolePort(plan: ConsolePortListenPlan): Promise<ConsolePortListenResult> {
+    try {
+      return await listenOnce(plan.port, {
+        requestedPort: plan.requestedPort,
+        portMode: plan.portMode,
+        portHonored: true,
+      });
+    } catch (error) {
+      if (plan.fallback === "resume") {
+        return listenOnce(DEFAULT_PORT, {
+          requestedPort: plan.requestedPort,
+          portMode: plan.portMode,
+          portHonored: true,
+        });
+      }
+      if (plan.fallback !== "requested" || plan.requestedPort === null) throw error;
+      return listenOnce(DEFAULT_PORT, {
+        requestedPort: plan.requestedPort,
+        portMode: "static",
+        portHonored: false,
+      });
+    }
+  }
+
+  /**
+   * 설정 변경을 살아 있는 리스너에 반영한다. 재시작을 요구하면 사용자는 켜자마자 링크를
+   * 만들 수 없고, 그 실패는 설정이 저장되지 않은 것처럼 보인다. 전환은 직렬화한다 —
+   * 두 저장이 겹치면 같은 포트에 두 번 바인드하려 든다.
+   */
+  function reconcileRemoteAccess(change: RemoteAccessSettingsChange): Promise<void> {
+    return queueRemoteReconcile(() => {
+      const { previous, next } = change;
+      const previousAdvertised = effectiveRemoteAccessAdvertisedTuple(previous);
+      const nextAdvertised = effectiveRemoteAccessAdvertisedTuple(next);
+      const publicChanged = previousAdvertised.host !== nextAdvertised.host || previousAdvertised.port !== nextAdvertised.port;
+      const localChanged = previous.listenAddress !== next.listenAddress || previous.listenPort.value !== next.listenPort.value;
+      const explicitDisable = previous.enabled && !next.enabled && !publicChanged && !localChanged;
+      if (publicChanged) return () => reconcilePublicEndpointChange(next);
+      if (explicitDisable) return stopRemoteAccessForDisable;
+      if (localChanged) return () => reconcileLocalEndpointChange(next);
+      if (!previous.enabled && next.enabled) return restartRemoteAccess;
+      return null;
+    });
+  }
+
+  /** 인증서가 바뀌었을 때. 주소는 같으므로 위 판정으로는 재기동되지 않는다. */
+  function reconcileRemoteIdentity(): Promise<void> {
+    return queueRemoteReconcile(() => restartRemoteAccess);
+  }
+
+  function queueRemoteReconcile(plan: () => (() => Promise<void>) | null): Promise<void> {
+    remoteReconcile = remoteReconcile.then(async () => {
+      if (consoleResourcesDisposed || boundPort === null) return;
+      const action = plan();
+      if (action) await action();
+    }).catch(() => undefined);
+    return remoteReconcile;
+  }
+
+  async function restartRemoteAccess(): Promise<void> {
+    await stopRemoteAccess();
+    remoteLastError = null;
+    await startRemoteAccessGuarded(boundPort!);
+  }
+
+  async function stopRemoteAccessForDisable(): Promise<void> {
+    await stopRemoteAccess();
+    access.revokeGrants("remote");
+  }
+
+  async function reconcileLocalEndpointChange(next: ConsoleRemoteAccessSettings): Promise<void> {
+    await stopRemoteAccess();
+    remoteLastError = null;
+    if (next.enabled) await startRemoteAccessGuarded(boundPort!);
+  }
+
+  async function reconcilePublicEndpointChange(next: ConsoleRemoteAccessSettings): Promise<void> {
+    await stopRemoteAccess();
+    access.revokeGrants("remote");
+    // 걷힌 페어링의 끝난 사유는 더 조회할 키가 없다 — 함께 걷어 메모리에 남기지 않는다.
+    for (const device of pairedDeviceStore.revokeAll("remote")) access.clearSessionEnd(device.id);
+    remoteEndpointStore.forget();
+    if (next.enabled) {
+      remoteLastError = null;
+      await startRemoteAccessGuarded(boundPort!);
+    }
+  }
+
+  /**
+   * 원격 리스너는 선택 기능이므로 그 실패가 콘솔을 못 뜨게 해서는 안 된다.
+   *
+   * 저장된 주소는 어제 붙어 있던 인터페이스의 것이다. 노트북이 망을 옮기면 그 주소는 사라지고
+   * 바인드는 EADDRNOTAVAIL로 끝나는데, 그것이 기동을 함께 무너뜨리면 사용자는 설정을 고칠
+   * 화면조차 열 수 없다. 실패는 상태로 남기고 콘솔은 계속 뜬다.
+   */
+  async function startRemoteAccessGuarded(actualPort: number): Promise<void> {
+    try {
+      await startRemoteAccessIfEnabled(actualPort);
+    } catch (error) {
+      remoteLastError = remoteAccessErrorCode(error);
+      await stopRemoteAccess();
+    }
+  }
+
+  // 만료를 알아채는 시계는 레지스트리가 가장 이른 만료 시각에 맞춰 스스로 건다 — 유휴로 만료되는
+  // 세션은 정의상 아무도 건드리지 않으므로, 그 시각에 종료 신호가 나야 커튼과 채널이 함께 걷힌다.
+
+  async function stopRemoteAccess(): Promise<void> {
+    const closing = remoteServer;
+    remoteServer = null;
+    remoteFingerprint = null;
+    listeners = listeners.filter((entry) => entry.audience !== "remote");
+    // A listener stop ends live sessions, but unused grants remain valid unless public identity changes.
+    // 그 종료 신호가 세션별 채널과 셸 상태를 걷는다. 아래 루프는 세션 없이 남은 원격 셸 상태의 잔여분이다.
+    access.revokeSessions("remote");
+    for (const owner of new Set([...desktopShellsByOwner.keys(), ...desktopTransparentOverlayOwners])) {
+      if (owner === "local") continue;
+      forgetShellOwner(owner);
+    }
+    // 원격을 끄면 보유자도 사라진다. 알리지 않으면 커튼이 아무도 없는 콘솔 위에 남는다 —
+    // 신원 갱신도 리스너를 다시 여는 경로라 이 자리를 지난다.
+    broadcastControlChanged();
+    await closeHttpServer(closing);
+  }
+
+  /**
+   * 원격 리스너는 listenAddress/listenPort에 바인드한다. LAN-only는 그 tuple을 그대로 공표하고,
+   * 명시적으로 Public endpoint를 켠 경우에만 advertisedHost/advertisedPort를 Host·Origin·링크·쿠키·인증서에 쓴다.
+   *
+   * Custom listen port는 정확히 한 번만 시도하고 대체하지 않는다. Auto는 저장된 concrete 값을
+   * 먼저 시도한 뒤 EADDRINUSE/EADDRNOTAVAIL에 한해서만 다른 무작위 후보를 최대 12회까지 시험한다.
+   * 단 그 대체는 아직 아무 주소도 공표하지 않았을 때뿐이다 — 한 번 공표한 뒤에는 포트가 잠깐
+   * 막혔다는 이유로 다른 포트로 옮기지 않는다. 옮기면 링크가 알려 준 주소가 사라지고, LAN-only에서는
+   * 그 포트가 곧 공표 tuple이라 전 기기의 페어링이 주인의 행위 없이 해제된다. 그 자리는 실패로 남기고
+   * 주인이 포트를 비우거나 신원을 회전해 스스로 결정하게 한다.
+   * Public mode의 새 후보는 확인이 필요한 split route라 리스너를 닫고 비활성화한다. LAN-only에서는
+   * 새 후보 자체가 공표 tuple이므로 즉시 저장하고 같은 리스너를 정상 활성화한다.
+   */
+  async function startRemoteAccessIfEnabled(_actualPort: number): Promise<void> {
+    const configured = consoleSettingsStore.load().general?.remoteAccess;
+    if (configured?.enabled !== true || configured.listenAddress === "") return;
+    if (configured.publicEndpointEnabled && !acknowledgmentMatches(configured, configured.acknowledgment)) return;
+    const advertised = effectiveRemoteAccessAdvertisedTuple(configured);
+    const previousIdentity = remoteIdentityStore.read();
+    const identity = await remoteIdentityStore.ensure(advertised.host);
+    const storedEndpoint = remoteEndpointStore.read();
+    /**
+     * 판정과 취소는 bind보다 먼저 끝난다. `ensure()`는 회전한 인증서를 이미 디스크에 남기므로,
+     * bind가 실패해 취소를 건너뛰면 다음 기동에서는 그 새 인증서가 곧 previousIdentity가 되어
+     * 변화가 감지되지 않는다 — 사라진 인증서에 묶인 페어링이 목록에만 살아남는다.
+     *
+     * 공표한 뒤에는 포트가 미끄러지지 않으므로(위 startConfiguredRemoteListener) 실제로 열릴 포트는
+     * 이 시점에 이미 configured의 값으로 정해져 있고, 아직 공표 전이라면 포트 축 자체가 판정에 없다.
+     */
+    const publicIdentityChanged = previousIdentity === null || !fingerprintsMatch(previousIdentity.fingerprint, identity.fingerprint)
+      || (storedEndpoint !== null && storedEndpoint.advertisedPort !== advertised.port);
+    if (publicIdentityChanged) {
+      access.revokeGrants("remote");
+      access.revokeSessions("remote");
+      for (const device of pairedDeviceStore.revokeAll("remote")) access.clearSessionEnd(device.id);
+      remoteEndpointStore.forget();
+    }
+    // 취소가 돌았다면 기억된 엔드포인트도 함께 지워졌다 — 지킬 주소가 없으므로 Auto는 다시 고를 수 있다.
+    const started = await startConfiguredRemoteListener(configured, identity, storedEndpoint !== null && !publicIdentityChanged);
+    const effectiveConfigured = started.port === configured.listenPort.value
+      ? configured
+      : { ...configured, listenPort: { ...configured.listenPort, value: started.port } };
+    const effectiveAdvertised = effectiveRemoteAccessAdvertisedTuple(effectiveConfigured);
+    // 소유권을 먼저 옮긴다 — 아래 내구성 쓰기가 실패하면 가드가 stopRemoteAccess를 부르는데,
+    // 그때 remoteServer가 비어 있으면 이미 열린 소켓이 프로세스가 끝날 때까지 포트를 쥔 채 남는다.
+    remoteServer = started.server;
+    const listener: ListenerIdentity = {
+      audience: "remote",
+      host: effectiveAdvertised.host,
+      port: effectiveAdvertised.port,
+      origin: remoteOrigin(effectiveAdvertised.host, effectiveAdvertised.port),
+      secure: true,
+      bindAddress: started.address,
+      bindPort: started.port,
+    };
+    listeners = [...listeners, listener];
+    remoteFingerprint = identity.fingerprint;
+    remoteEndpointStore.remember({ listenPort: started.port, advertisedPort: effectiveAdvertised.port });
+  }
+
+  async function startConfiguredRemoteListener(configured: ConsoleRemoteAccessSettings, identity: { readonly certificatePem: string; readonly privateKeyPem: string }, published: boolean): Promise<{ readonly server: http2.Http2SecureServer; readonly address: string; readonly port: number }> {
+    if (configured.listenPort.mode === "custom") {
+      try {
+        return await startRemoteListener({ identity, bindHost: configured.listenAddress, port: configured.listenPort.value, handler: handleRequest, upgradeRegistry, isHostAllowed: isRequestHostAllowed, isAdmitted: remoteAdmission });
+      } catch (error) {
+        if (errorCodeOf(error) === "EADDRINUSE") throw codedRemoteError("FLEET_CUSTOM_PORT_UNAVAILABLE", error);
+        throw error;
+      }
+    }
+    const attempted = new Set<number>();
+    while (attempted.size < REMOTE_AUTO_PORT_ATTEMPTS) {
+      const candidate = attempted.size === 0 ? configured.listenPort.value : nextRemoteAutoPort(attempted);
+      attempted.add(candidate);
+      try {
+        const started = await startRemoteListener({ identity, bindHost: configured.listenAddress, port: candidate, handler: handleRequest, upgradeRegistry, isHostAllowed: isRequestHostAllowed, isAdmitted: remoteAdmission });
+        if (candidate === configured.listenPort.value) return started;
+        if (published) {
+          // 여기까지 왔다면 공표한 포트가 막혀 다른 후보가 열린 것이다. 그 주소를 취하면
+          // 기기가 받은 주소가 조용히 무효가 되므로, 열린 소켓을 닫고 주인에게 넘긴다.
+          await closeHttpServer(started.server);
+          throw codedRemoteError("FLEET_REMOTE_PORT_UNAVAILABLE");
+        }
+        const updated = { ...configured, listenPort: { mode: "auto" as const, value: candidate }, acknowledgment: null };
+        if (configured.publicEndpointEnabled) {
+          await closeHttpServer(started.server);
+          consoleSettingsStore.update((current) => ({ ...current, general: { ...current.general, remoteAccess: { ...updated, enabled: false } } }));
+          throw codedRemoteError("FLEET_ACKNOWLEDGMENT_REQUIRED");
+        }
+        try {
+          consoleSettingsStore.update((current) => ({ ...current, general: { ...current.general, remoteAccess: updated } }));
+        } catch (error) {
+          // 아직 소유권이 넘어가기 전이라 바깥 정리가 이 소켓을 닫지 못한다. 여기서 닫지 않으면
+          // 대체 포트를 프로세스가 끝날 때까지 쥔 채 남는다.
+          await closeHttpServer(started.server);
+          throw error;
+        }
+        return started;
+      } catch (error) {
+        const code = errorCodeOf(error);
+        if (code === "FLEET_ACKNOWLEDGMENT_REQUIRED" || code === REMOTE_PORT_UNAVAILABLE) throw error;
+        if (code !== "EADDRINUSE" && code !== "EADDRNOTAVAIL") throw error;
+      }
+    }
+    throw codedRemoteError("FLEET_AUTO_PORT_EXHAUSTED");
+  }
+
+  function remoteOrigin(hostname: string, port: number): string {
+    return listenerOrigin(hostname, port, true);
+  }
+
+  /** 업그레이드도 요청과 같은 판정을 거치고, 입장시킨 세션에 소켓을 묶는다 — 세션이 끝나면 WebSocket도 닫힌다. */
+  function remoteAdmission(req: http.IncomingMessage): boolean {
+    if (!isReady()) return false;
+    const resolved = listenerForRequest(req);
+    if (resolved === null || resolved.audience === "local") return true;
+    const admission = remoteRequestAdmission(resolved, req, getPathname(req));
+    if (!admission.admitted) return false;
+    if (admission.sessionHandle !== null) {
+      remoteRequestSessions.set(req, admission.sessionHandle);
+      remoteSessionBindings.bindSocket(admission.sessionHandle, req.socket);
+      // 묶는 순간 세션이 이미 끝나 있었다면 소켓은 파기됐다 — 업그레이드를 넘기지 않는다.
+      if (req.socket.destroyed) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 요청이 입장한 접속의 수명. 루프백은 세션 수명으로 끝나지 않는다. 원격은 입장 판정이 그 요청에 정해 둔
+   * 세션을 따른다 — 판정 기록이 없는 원격 요청(세션 없이 지나는 join, 등록되지 않은 소켓)은 처음부터
+   * 끝난 것으로 본다. "모름"을 살아 있음으로 읽으면 끝난 기기의 명령이 그 틈으로 들어온다.
+   */
+  function requestLifetime(req: http.IncomingMessage): RequestLifetime {
+    // 입장 기록을 먼저 본다 — 원격 세션으로 입장한 요청은 리스너 해석이 어떻게 되든 로컬로 읽히지 않는다.
+    const handle = remoteRequestSessions.get(req);
+    if (handle !== undefined) return { isLive: () => access.isSessionLive(handle), touch: () => access.touchSession(handle) };
+    return listenerForRequest(req)?.audience === "local" ? LOCAL_REQUEST_LIFETIME : ENDED_REQUEST_LIFETIME;
+  }
+
+  function nextRemoteAutoPort(attempted: ReadonlySet<number>): number {
+    const randomInt = deps.remoteRandomInt ?? crypto.randomInt;
+    // 주입된 RNG도 같은 값을 계속 돌려줄 수 있다. 무한 재추첨 대신 bounded draw 뒤에 순차
+    // fallback으로 아직 시도하지 않은 값을 보장한다 — bind attempt 수는 바깥 Set이 12로 제한한다.
+    for (let draw = 0; draw < REMOTE_AUTO_PORT_ATTEMPTS; draw += 1) {
+      const candidate = randomInt(REMOTE_AUTO_PORT_MIN, REMOTE_AUTO_PORT_MAX + 1);
+      if (!attempted.has(candidate)) return candidate;
+    }
+    for (let candidate = REMOTE_AUTO_PORT_MIN; candidate <= REMOTE_AUTO_PORT_MAX; candidate += 1) {
+      if (!attempted.has(candidate)) return candidate;
+    }
+    throw codedRemoteError("FLEET_AUTO_PORT_EXHAUSTED");
+  }
+
+  function listenOnce(portToBind: number, statePatch: Omit<ConsolePortRuntimeState, "effectivePort">): Promise<ConsolePortListenResult> {
+    return new Promise((resolve, reject) => {
+      const srv = createHttpServer(handleRequest, upgradeRegistry, isRequestHostAllowed, isReady);
+      const onError = (error: Error) => {
+        reject(error);
+      };
+      srv.once("error", onError);
+      srv.listen(portToBind, host, async () => {
+        srv.off("error", onError);
+        const address = srv.address();
+        const actualPort = typeof address === "object" && address ? address.port : portToBind;
+        const endpoint = `http://${host}:${actualPort}/`;
+        // 게이트가 참조할 리스너 신원은 실제 바인드 포트가 정해진 뒤에만 확정된다.
+        listeners = [createLoopbackListenerIdentity(actualPort)];
+        boundPort = actualPort;
+        try {
+          const localLoopbackServer = await maybeStartLoopbackServer(host, actualPort, handleRequest, upgradeRegistry, isRequestHostAllowed, isReady);
+          resolve({
+            srv,
+            localLoopbackServer,
+            actualPort,
+            endpoint,
+            portState: {
+              ...statePatch,
+              effectivePort: actualPort,
+            },
+          });
+        } catch (err) {
+          await closeHttpServer(srv);
+          reject(err);
+        }
+      });
+    });
+  }
+  return returnedServer;
+}
+
+/** 링크를 받는 쪽 목록에 뜨는 이름. 기계 이름이 사람이 자기 콘솔을 알아보는 가장 짧은 단서다. */
+function consoleLabel(): string {
+  return sanitizeAccessLabel(os.hostname().replace(/\.local$/iu, "")) || "Fleet Console";
+}
+
+
+/** 경로에서 온 이름은 그대로 비교하지 않는다 — 디코드 실패는 존재하지 않는 이름으로 본다. */
+function decodeHandle(raw: string): string {
+  if (raw.includes("/")) return "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return "";
+  }
+}
+
+/** 원격 바인드 실패 사유를 안전한 코드로만 표면화한다 — 주소·경로는 밖으로 내보내지 않는다. */
+function remoteAccessErrorCode(error: unknown): string {
+  const code = errorCodeOf(error);
+  if (code === "FLEET_AUTO_PORT_EXHAUSTED") return "auto_port_exhausted";
+  if (code === "FLEET_ACKNOWLEDGMENT_REQUIRED") return "acknowledgment_required";
+  if (code === "FLEET_CUSTOM_PORT_UNAVAILABLE") return "custom_port_unavailable";
+  if (code === REMOTE_PORT_UNAVAILABLE) return "remote_port_unavailable";
+  if (code === "EADDRNOTAVAIL") return "bind_address_unavailable";
+  if (code === "EADDRINUSE") return "custom_port_unavailable";
+  if (code === "EACCES") return "bind_permission_denied";
+  return "remote_listener_failed";
+}
+
+
+function codedRemoteError(code: string, cause?: unknown): Error {
+  return Object.assign(new Error(code), { code, cause });
+}
+
+function errorCodeOf(error: unknown): string {
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "";
+}
+
+function isAddressInUse(error: unknown): boolean {
+  return errorCodeOf(error) === "EADDRINUSE";
+}
+
+/**
+ * 공표한 포트를 열지 못한 실패는 다른 바인드 실패와 결이 다르다 — 주소는 멀쩡하고, 막힌 것은
+ * 이미 손님에게 알려 준 한 지점이다. 그래서 사용자에게 나가는 안내도 달라야 한다.
+ */
+const REMOTE_PORT_UNAVAILABLE = "FLEET_REMOTE_PORT_UNAVAILABLE";
+
+function remotePortUnavailable(cause: unknown): Error {
+  return Object.assign(new Error("remote_port_unavailable"), { code: REMOTE_PORT_UNAVAILABLE, cause });
+}
+
+/**
+ * 업그레이드는 요청 경로와 같은 Host 경계를 먼저 통과해야 한다. 업그레이드 핸들러는
+ * 거절을 바이트 없이 소켓 파기로만 표현하므로, 거절 사유를 밖에서 구분할 수 없다.
+ * 순서(호스트 판정 → 레지스트리 위임)를 계약으로 고정하려고 접합부를 분리해 둔다.
+ */
+export function createUpgradeListener(deps: {
+  readonly isHostAllowed: (req: http.IncomingMessage) => boolean;
+  readonly upgradeRegistry: Pick<UpgradeRegistry, "handle">;
+  /** 업그레이드도 요청과 같은 인가를 거친다 — 원격에서는 세션 없이 소켓을 붙일 수 없다. */
+  readonly isAdmitted?: (req: http.IncomingMessage) => boolean;
+}): (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void {
+  return (req, socket, head) => {
+    if (!deps.isHostAllowed(req) || deps.isAdmitted?.(req) === false) {
+      socket.destroy();
+      return;
+    }
+    const pathname = getPathname(req);
+    if (deps.upgradeRegistry.handle({ req, socket, head, pathname })) return;
+    socket.destroy();
+  };
+}
+
+/**
+ * 원격 리스너. 루프백과 달리 TLS를 쓰고, 링크가 실어 나른 지문이 이 인증서를 가리킨다.
+ * 같은 핸들러를 공유하지만 요청은 소켓 주소로 자기 리스너를 찾으므로 경계가 섞이지 않는다.
+ */
+async function startRemoteListener(input: {
+  readonly identity: { readonly certificatePem: string; readonly privateKeyPem: string };
+  readonly bindHost: string;
+  readonly port: number;
+  readonly handler: http.RequestListener;
+  readonly upgradeRegistry: UpgradeRegistry;
+  readonly isHostAllowed: (req: http.IncomingMessage) => boolean;
+  readonly isAdmitted: (req: http.IncomingMessage) => boolean;
+}): Promise<{ readonly server: http2.Http2SecureServer; readonly address: string; readonly port: number }> {
+  const srv = http2.createSecureServer({
+    cert: input.identity.certificatePem,
+    key: input.identity.privateKeyPem,
+    allowHTTP1: true,
+  }, (req, res) => {
+    // Node의 compatibility API를 기존 HTTP 라우트 경계에 연결한다. HTTP/1.1 폴백도 같은 콜백을 쓴다.
+    input.handler(req as unknown as http.IncomingMessage, res as unknown as http.ServerResponse);
+  });
+  srv.setTimeout(SERVER_TIMEOUT_MS);
+  // Node 22의 allowHTTP1 경로는 HTTP 서버의 타이머 필드를 읽지만 h2 타입에는 선언되어 있지 않다.
+  Object.assign(srv, { keepAliveTimeout: SERVER_TIMEOUT_MS, headersTimeout: SERVER_TIMEOUT_MS + 1000 });
+  trackRemoteConnections(srv);
+  trackUpgradedSockets(srv);
+  srv.on("upgrade", createUpgradeListener({ isHostAllowed: input.isHostAllowed, upgradeRegistry: input.upgradeRegistry, isAdmitted: input.isAdmitted }));
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error): void => reject(error);
+    srv.once("error", onError);
+    srv.listen(input.port, input.bindHost, () => {
+      srv.off("error", onError);
+      resolve();
+    });
+  });
+  // 설정이 DNS 이름을 받으므로, 게이트가 비교할 주소는 바인드가 끝난 뒤 소켓에서 읽는다.
+  const address = srv.address();
+  return { server: srv, address: typeof address === "object" && address ? address.address : input.bindHost, port: typeof address === "object" && address ? address.port : input.port };
+}
+
+function createHttpServer(
+  handler: http.RequestListener,
+  upgradeRegistry: UpgradeRegistry,
+  isHostAllowed: (req: http.IncomingMessage) => boolean,
+  isAdmitted: (req: http.IncomingMessage) => boolean,
+): http.Server {
+  const srv = http.createServer(handler);
+  srv.timeout = SERVER_TIMEOUT_MS;
+  srv.keepAliveTimeout = SERVER_TIMEOUT_MS;
+  srv.headersTimeout = SERVER_TIMEOUT_MS + 1000;
+  trackUpgradedSockets(srv);
+  srv.on("upgrade", createUpgradeListener({ isHostAllowed, upgradeRegistry, isAdmitted }));
+  return srv;
+}
+
+/**
+ * 업그레이드된 소켓(터미널·채팅 WebSocket)은 HTTP 연결 추적에서 빠져 `closeAllConnections()`가
+ * 끊지 못하지만, 리스너의 연결 수에는 남아 `close()` 콜백을 막는다. 그 소켓을 닫을 실행 정리는
+ * 리스너가 닫힌 뒤에야 돌므로, 리스너가 직접 세어 두었다가 닫을 때 거둔다. 닫힌 소켓은 바로 뺀다.
+ */
+const upgradedSockets = new WeakMap<http.Server | http2.Http2SecureServer, Set<Duplex>>();
+
+function trackUpgradedSockets(srv: http.Server | http2.Http2SecureServer): void {
+  const sockets = new Set<Duplex>();
+  upgradedSockets.set(srv, sockets);
+  srv.on("upgrade", (_req: http.IncomingMessage, socket: Duplex) => {
+    if (socket.destroyed) return;
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+}
+
+/** h2의 close()는 세션을 닫지 않고 closeAllConnections도 없다. H1 폴백과 TLS 협상 중인 소켓도 함께 센다. */
+const remoteConnections = new WeakMap<http.Server | http2.Http2SecureServer, { readonly sessions: Set<http2.ServerHttp2Session>; readonly sockets: Set<Duplex> }>();
+
+function trackRemoteConnections(srv: http2.Http2SecureServer): void {
+  const sessions = new Set<http2.ServerHttp2Session>();
+  const sockets = new Set<Duplex>();
+  remoteConnections.set(srv, { sessions, sockets });
+  srv.on("session", (session) => {
+    sessions.add(session);
+    session.once("close", () => sessions.delete(session));
+  });
+  srv.on("connection", (socket: Duplex) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+}
+
+async function maybeStartLoopbackServer(
+  host: string,
+  actualPort: number,
+  handler: http.RequestListener,
+  upgradeRegistry: UpgradeRegistry,
+  isHostAllowed: (req: http.IncomingMessage) => boolean,
+  isAdmitted: (req: http.IncomingMessage) => boolean,
+): Promise<http.Server | null> {
+  if (isLoopbackHost(host) || isWildcardHost(host)) return null;
+  const srv = createHttpServer(handler, upgradeRegistry, isHostAllowed, isAdmitted);
+  await new Promise<void>((resolve, reject) => {
+    srv.once("error", reject);
+    srv.listen(actualPort, "127.0.0.1", () => {
+      srv.off("error", reject);
+      resolve();
+    });
+  });
+  return srv;
+}
+
+/**
+ * 리스너를 닫는 유일한 방법. `close()`만 부르면 **열려 있는 연결이 끝날 때까지** 완료되지
+ * 않는데, SSE 스트림과 원격 창의 소켓은 스스로 끝나지 않는다 — 그래서 연결도 함께 끊는다.
+ * 업그레이드된 WebSocket은 `closeAllConnections()`가 닿지 않으므로 따로 거둔다.
+ * 이것을 빠뜨린 리스너 하나가 프로세스 전체의 종료를 막는다.
+ */
+function closeHttpServer(srv: http.Server | http2.Http2SecureServer | null): Promise<void> {
+  return new Promise((resolve) => {
+    if (!srv) {
+      resolve();
+      return;
+    }
+    srv.close(() => resolve());
+    if ("closeAllConnections" in srv) srv.closeAllConnections();
+    const remote = remoteConnections.get(srv);
+    for (const session of remote?.sessions ?? []) session.destroy();
+    for (const socket of remote?.sockets ?? []) socket.destroy();
+    for (const socket of upgradedSockets.get(srv) ?? []) socket.destroy();
+  });
+}
+
+function isLoopbackHost(host: string): boolean {
+  const normalized = host.toLowerCase();
+  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "localhost";
+}
+
+function isWildcardHost(host: string): boolean {
+  const normalized = host.toLowerCase();
+  return normalized === "0.0.0.0" || normalized === "::" || normalized === "0:0:0:0:0:0:0:0";
+}
+
+function getPathname(req: http.IncomingMessage): string {
+  return readUrl(req).pathname;
+}
+
+function readUrl(req: http.IncomingMessage): URL {
+  return new URL(req.url ?? "/", "http://127.0.0.1");
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const CONSOLE_RESUME_PORT_ENV = "FLEET_CONSOLE_RESUME_PORT";
+
+export function takeConsoleResumePort(env: NodeJS.ProcessEnv): number | null {
+  const raw = env[CONSOLE_RESUME_PORT_ENV];
+  delete env[CONSOLE_RESUME_PORT_ENV];
+  if (raw === undefined) return null;
+  const port = Number.parseInt(raw, 10);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+}
+
+function isValidConsoleStaticPort(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= MIN_CONSOLE_STATIC_PORT && value <= MAX_CONSOLE_STATIC_PORT;
+}
+
+function sanitizeLaunchKind(value: unknown): ObjectiveLaunchKind | null {
+  if (!isPlainObject(value) || typeof value.id !== "string" || typeof value.type !== "string" || typeof value.title !== "string") return null;
+  const variants = readLaunchVariantGroups(value.variants);
+  return {
+    id: value.id,
+    type: value.type,
+    title: value.title,
+    ...(typeof value.disabled === "boolean" ? { disabled: value.disabled } : {}),
+    ...(typeof value.disabledReason === "string" ? { disabledReason: value.disabledReason } : {}),
+    ...(variants.length > 0 ? { variants } : {}),
+  };
+}
+
+async function readJsonBody<T>(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<T | null> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.length;
+    if (total > maxBytes) return null;
+    chunks.push(buffer);
+  }
+  if (chunks.length === 0) return null;
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, withSecurityHeaders({ "Content-Type": "application/json" }));
+  res.end(JSON.stringify(body));
+}
+
+function writeNoContent(res: http.ServerResponse): void {
+  res.writeHead(204, withSecurityHeaders({}));
+  res.end();
+}
+
+function runAsyncHandler(handler: Promise<void>, res: http.ServerResponse): void {
+  void handler.catch(() => {
+    if (res.writableEnded) return;
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
+    writeJson(res, 500, { error: "Internal server error" });
+  });
+}
+
+function runAsyncBooleanHandler(handler: Promise<boolean>, res: http.ServerResponse, fallback?: () => boolean): void {
+  void handler.then((handled) => {
+    if (!handled && !res.writableEnded) {
+      if (fallback?.()) return;
+      writeJson(res, 404, { error: "Not found" });
+    }
+  }).catch(() => {
+    if (res.writableEnded) return;
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
+    writeJson(res, 500, { error: "Internal server error" });
+  });
+}
+
+/**
+ * Host는 리스너가 실제로 바인드한 주소와만 일치해야 한다. 허용 집합을 요청 Host나 DNS에서
+ * 유도하면 DNS rebinding으로 이 경계가 무너지므로, 비교 대상은 언제나 구성으로 정해진 리터럴이다.
+ */
+function validateHost(req: http.IncomingMessage, expectedHostPort: string, secure?: boolean): boolean {
+  if (req.url?.startsWith("http://") || req.url?.startsWith("https://")) return false;
+  const countHeader = (name: string) => req.rawHeaders.filter((header, index) => index % 2 === 0 && header.toLowerCase() === name).length;
+  const hostHeaderCount = countHeader("host");
+  const authority = req.httpVersionMajor === 2 ? req.headers[":authority"] : undefined;
+  const host = req.headers.host;
+  if (req.httpVersionMajor === 2) {
+    if (hostHeaderCount > 1 || countHeader(":authority") !== (authority === undefined ? 0 : 1)) return false;
+    if (authority !== undefined && (typeof authority !== "string" || !authority)) return false;
+    if (authority === undefined && hostHeaderCount !== 1) return false;
+    // 둘이 함께 온 경우 어느 라우트가 읽더라도 같은 목적지여야 한다. 한쪽만 맞는 요청은 거부한다.
+    if (host !== undefined && authority !== undefined && stripDefaultPort(host, secure) !== stripDefaultPort(authority, secure)) return false;
+  } else if (hostHeaderCount !== 1) return false;
+  const hostHeader = authority ?? host;
+  if (typeof hostHeader !== "string" || !hostHeader) return false;
+  // 같은 권위의 두 표기를 하나로 본다. 기본 포트를 적은 형태와 생략한 형태는 URL 규격상 같은 곳이고,
+  // 어느 쪽만 받으면 그 표기를 쓰는 클라이언트가 통째로 막힌다. 다른 포트는 그대로 구분한다.
+  return stripDefaultPort(hostHeader, secure) === stripDefaultPort(expectedHostPort, secure);
+}
+
+function stripDefaultPort(authority: string, secure?: boolean): string {
+  if (secure === undefined) return authority;
+  const suffix = secure ? ":443" : ":80";
+  return authority.endsWith(suffix) ? authority.slice(0, -suffix.length) : authority;
+}
+
+// 신규 terminal 라우트의 출처 경계. 브라우저 요청은 console origin과 일치해야 하고,
+// Origin 헤더가 없는 비브라우저(CLI/도구) 호출은 허용한다(기존 register 채널과의 호환).
+function isAllowedTerminalOrigin(req: http.IncomingMessage, expectedOrigin: string): boolean {
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  return origin === expectedOrigin;
+}
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
+}

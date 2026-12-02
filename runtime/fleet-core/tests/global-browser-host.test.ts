@@ -1,0 +1,1154 @@
+import { describe, expect, it, vi } from "vitest";
+import { sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ClaudeGatewaySdk, ClaudeGatewayTurn } from "@fleet-console/agent-runtime/claude";
+import { createBrowserMcpHost } from "../features/browser/host/mcp.js";
+import { createPluginAgentHost } from "../features/execution/host/agent/plugin-agent.js";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { DesktopBrowserRelay, DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+
+import { BrowserHistory } from "../features/browser/host/history.js";
+import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
+import { BrowserService, GLOBAL_BROWSER_OWNER_ID } from "../features/browser/host/service.js";
+import { createBrowserRouter } from "../features/browser/host/routes.js";
+import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
+import { DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_TAB_LIMITS, commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
+
+describe("session browser host contract", () => {
+  it("sends suggestions only after consent, never sends addresses, and degrades without leaking input", async () => {
+    const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
+    engine.subscriberOpened("local");
+    engine.setHost("local");
+    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, reason: null, host: "local" }), desktop: engine, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
+    let stored = sanitizeConsoleSettingsData({ version: 1, browser: { defaultProfile: "default" } });
+    let body: Record<string, unknown> = { query: "private search terms" };
+    let exactOrigin = true;
+    const logs: unknown[] = [];
+    let result: unknown;
+    let status = 0;
+    const router = createBrowserRouter({
+      browserService: service,
+      browserMcp: { },
+      objectiveRecords: { get: () => null },
+      suggestionSettings: {
+        read: () => ({ enabled: stored.browser?.suggestionsEnabled === true, prompted: stored.browser?.suggestionsPrompted === true }),
+        write: (settings) => { stored = sanitizeConsoleSettingsData({ ...stored, browser: { ...stored.browser, suggestionsEnabled: settings.enabled, suggestionsPrompted: settings.prompted } }); },
+      },
+      logSuggestion: (event) => logs.push(event),
+      desktopEngine: engine, surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
+      isWriteAdmitted: () => true, isExactConsoleOrigin: () => exactOrigin,
+      readJsonBody: async <T>() => body as T,
+      writeJson: (_res, code, data) => { status = code; result = data; },
+      readUrl: () => new URL("http://localhost"), withSecurityHeaders: (headers) => headers,
+    });
+    const request = (pathname = "/api/v1/browser/suggest") => router({ req: { method: "POST" } as IncomingMessage, res: { setHeader: () => {} } as unknown as ServerResponse, pathname });
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(["private search terms", ["first", "second", "third", "fourth", "fifth", "sixth"]])));
+    try {
+      await request();
+      expect(upstream).not.toHaveBeenCalled();
+      expect(result).toEqual({ suggestions: [] });
+      expect(logs.at(-1)).toMatchObject({ transmitted: false, reason: "disabled" });
+      body = { enabled: true };
+      exactOrigin = false;
+      await request("/api/v1/browser/suggestion-settings");
+      expect(status).toBe(403);
+      expect(stored.browser?.suggestionsEnabled).toBeUndefined();
+      exactOrigin = true;
+      await request("/api/v1/browser/suggestion-settings");
+      expect(stored.browser).toEqual({ defaultProfile: "default", suggestionsEnabled: true, suggestionsPrompted: true });
+      for (const query of ["https://private", "localhost", "127.0.0.1", "2130706433", "[::1]", "intranet:8080", "internal.example", "/private/file", "see private.example", "private。example"]) {
+        body = { query };
+        await request();
+        expect(result).toEqual({ suggestions: [] });
+        expect(logs.at(-1)).toMatchObject({ transmitted: false, reason: "address_like" });
+      }
+      expect(upstream).not.toHaveBeenCalled();
+      body = { query: "private search terms" };
+      await request();
+      expect(upstream).toHaveBeenCalledTimes(1);
+      const [url, options] = upstream.mock.calls[0]!;
+      expect(new URL(String(url)).origin).toBe("https://suggestqueries.google.com");
+      expect(options?.redirect).toBe("error");
+      expect(options?.signal).toBeInstanceOf(AbortSignal);
+      expect(result).toEqual({ suggestions: ["first", "second", "third", "fourth", "fifth"] });
+      upstream.mockResolvedValueOnce(new Response(JSON.stringify(["query", { malformed: true }])));
+      await request();
+      expect(result).toEqual({ suggestions: [] });
+      expect(logs.at(-1)).toMatchObject({ transmitted: true, reason: "invalid_response" });
+      upstream.mockRejectedValueOnce(new Error("private search terms"));
+      await request();
+      expect(result).toEqual({ suggestions: [] });
+      expect(logs.at(-1)).toMatchObject({ transmitted: true, reason: "request_failed" });
+      body = { enabled: false };
+      await request("/api/v1/browser/suggestion-settings");
+      upstream.mockClear();
+      body = { query: "private search terms" };
+      await request();
+      expect(upstream).not.toHaveBeenCalled();
+      expect(JSON.stringify(logs)).not.toContain("private");
+    } finally { upstream.mockRestore(); }
+  });
+  it("hands a Desktop-drawn chrome image to the Console screen only from the exact origin and only when a view can receive it", async () => {
+    const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
+    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, reason: null, host: "local" }), desktop: engine, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
+    let body: Record<string, unknown> = { kind: "annotation", mime: "image/png", data: "aWNvbg==" };
+    let exactOrigin = true;
+    let receiver = true;
+    const delivered: unknown[] = [];
+    let status = 0;
+    const router = createBrowserRouter({
+      browserService: service, browserMcp: { }, objectiveRecords: { get: () => null },
+      publishAttach: (attach) => { if (receiver) delivered.push(attach); return receiver; },
+      desktopEngine: engine, surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
+      isWriteAdmitted: () => true, isExactConsoleOrigin: () => exactOrigin,
+      readJsonBody: async <T>() => body as T,
+      writeJson: (_res, code) => { status = code; },
+      readUrl: () => new URL("http://localhost"), withSecurityHeaders: (headers) => headers,
+    });
+    const request = () => router({ req: { method: "POST" } as IncomingMessage, res: { setHeader: () => {} } as unknown as ServerResponse, pathname: "/api/v1/browser/attach" });
+    exactOrigin = false; await request(); expect(status).toBe(403);
+    exactOrigin = true; body = { kind: "annotation", mime: "image/png", data: "not base64!" }; await request(); expect(status).toBe(400);
+    body = { kind: "annotation", mime: "image/png", data: "aWNvbg==" }; receiver = false; await request(); expect(status).toBe(409);
+    receiver = true; await request(); expect(status).toBe(200);
+    expect(delivered).toEqual([{ kind: "annotation", mime: "image/png", data: "aWNvbg==" }]);
+  });
+  it("includes shortcuts (including empty list) and generalizes viewOwner without fake objectives", async () => {
+    const published: DesktopBrowserSnapshot[] = [];
+    const engine = new DesktopEngine({ publish: (s) => published.push(s), log: () => {} });
+    engine.subscriberOpened("local");
+    engine.setHost("local");
+
+    // 초기 상태(setShortcuts 미호출)는 shortcuts 필드 없음 (옛 Console 호환)
+    expect(published.at(-1)?.shortcuts).toBeUndefined();
+
+    engine.setShortcuts(["Mod+Shift+KeyB", "Mod+KeyK"]);
+    expect(published.at(-1)?.shortcuts).toEqual(["Mod+Shift+KeyB", "Mod+KeyK"]);
+
+    // 단축키를 모두 비웠을 때도 빈 배열이 전달되어 셸이 옛 목록을 지우도록 보장
+    engine.setShortcuts([]);
+    expect(published.at(-1)?.shortcuts).toEqual([]);
+
+    // 뷰 생성 후 viewOwner 는 전역 소유자("global")도 정상 식별하여 자기 Console 탭을 shared 로 닫지 않게 한다.
+    const context = await engine.send<{ browserContextId: string }>("Target.createBrowserContext", {});
+    const creating = engine.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId: context.browserContextId });
+    const pendingView = published.at(-1)?.views[0];
+    expect(pendingView).toBeDefined();
+    engine.relay("local", { attached: [pendingView!.id] });
+    const { targetId } = await creating;
+
+    engine.bindView(targetId, GLOBAL_BROWSER_OWNER_ID);
+    expect(engine.viewOwner(targetId)).toBe("global");
+    expect(engine.viewObjective(targetId)).toBe("global");
+  });
+
+  it("resolves every caller alias to the same global frame and keeps shortcut origin gates", async () => {
+    const published: DesktopBrowserSnapshot[] = [];
+    const engine = new DesktopEngine({ publish: (s) => published.push(s), log: () => {} });
+    let defaultProfileValue: string | null = null;
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: {
+        read: () => defaultProfileValue,
+        write: (p) => { defaultProfileValue = p; },
+      },
+    });
+
+    const objectiveRecords = new Map<string, { id: string; commodoreId: string; payload: Record<string, unknown> }>();
+    let exactOrigin = true;
+    let writeAdmitted = true;
+
+    const router = createBrowserRouter({
+      browserService: service,
+      browserMcp: { isSessionOwner: (id) => id === "commodore:c" || id === "plugin-browser:s" },
+      objectiveRecords: { get: (id: string) => objectiveRecords.get(id) ?? null },
+      browserOwnerOf: (id) => id === "child" ? "root" : id,
+      desktopEngine: engine, surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
+      isWriteAdmitted: () => writeAdmitted,
+      isExactConsoleOrigin: () => exactOrigin,
+      writeJson: (res: ServerResponse, status: number, body: unknown) => {
+        (res as unknown as { status: number; body: unknown }).status = status;
+        (res as unknown as { status: number; body: unknown }).body = body;
+      },
+      readJsonBody: async <T>() => ({ shortcuts: ["Mod+Shift+KeyB"] }) as T,
+      readUrl: (req: IncomingMessage) => new URL((req as unknown as { url: string }).url, "http://localhost:50212"),
+      withSecurityHeaders: (h) => h,
+    });
+
+    // 삭제된 전역 경로는 Objective 으로 열리지 않는다.
+    const stateRes = {} as ServerResponse;
+    const handledState = await router({
+      req: { method: "GET" } as IncomingMessage,
+      res: stateRes,
+      pathname: "/api/v1/browser/global/state",
+    });
+    expect(handledState).toBe(true);
+    expect((stateRes as unknown as { status: number }).status).toBe(404);
+
+    // 전역 경로와 문맥별 별칭은 모두 같은 상태를 준다. 어느 스페이스를 띄울지는 셸의 일이라 응답에 실리지 않는다.
+    objectiveRecords.set("root", { id: "root", commodoreId: "c", payload: {} });
+    objectiveRecords.set("child", { id: "child", commodoreId: "c", payload: {} });
+    for (const id of [BROWSER_GLOBAL_ID, "root", "child", "commodore:c", "plugin-browser:s"]) {
+      const state = {} as ServerResponse & { status: number; body: Record<string, unknown> };
+      await router({ req: { method: "GET" } as IncomingMessage, res: state, pathname: `/api/v1/browser/objectives/${encodeURIComponent(id)}/state` });
+      expect(state.status).toBe(200);
+      expect(state.body).toEqual({ ...service.state(BROWSER_GLOBAL_ID), surfaceMode: "native" });
+      expect(state.body.spaces).toMatchObject([{ id: DESKTOP_BROWSER_DEFAULT_SPACE_ID, kind: "default" }]);
+    }
+    writeAdmitted = false;
+    const denied = {} as ServerResponse & { status: number };
+    await router({ req: { method: "GET" } as IncomingMessage, res: denied, pathname: "/api/v1/browser/objectives/global/state" });
+    expect(denied.status).toBe(404);
+    writeAdmitted = true;
+
+    // 2. POST /api/v1/browser/shortcuts — 단축키 설정
+    const shortcutsRes = {} as ServerResponse;
+    const handledShortcuts = await router({
+      req: { method: "POST" } as IncomingMessage,
+      res: shortcutsRes,
+      pathname: "/api/v1/browser/shortcuts",
+    });
+    expect(handledShortcuts).toBe(true);
+    expect((shortcutsRes as unknown as { status: number }).status).toBe(200);
+    expect(published.at(-1)?.shortcuts).toEqual(["Mod+Shift+KeyB"]);
+
+    // 3. Origin 게이트 검증: 비인가 Origin 요청 시 403 거부
+    exactOrigin = false;
+    const forbiddenRes = {} as ServerResponse;
+    await router({
+      req: { method: "POST" } as IncomingMessage,
+      res: forbiddenRes,
+      pathname: "/api/v1/browser/shortcuts",
+    });
+    expect((forbiddenRes as unknown as { status: number }).status).toBe(403);
+  });
+
+  it("shares one profile across spaces while preserving agent isolation and scoped teardown", async () => {
+    const attached = new Set<string>();
+    const answered = new Set<number>();
+    const urls = new Map<string, string>();
+    // 실제 서비스·DesktopEngine 경로를 통과시키고, 셸의 부착·CDP 응답만 대신한다.
+    let historySnapshot: string | null = null;
+    const historyWrites: string[] = [];
+    let conflictNextHistoryWrite = false;
+    const engine = new DesktopEngine({
+      publish: (snapshot) => queueMicrotask(() => {
+        const attaching = snapshot.views.filter((view) => !attached.has(view.id));
+        for (const view of attaching) { attached.add(view.id); urls.set(view.id, view.url); }
+        const commands = snapshot.commands.filter((command) => !answered.has(command.id));
+        const events: NonNullable<DesktopBrowserRelay["events"]>[number][] = [];
+        const results = commands.map((command) => {
+          answered.add(command.id);
+          let result: Record<string, unknown> = {};
+          if (command.method === "Page.navigate") {
+            urls.set(command.viewId, String(command.params.url));
+            events.push({ viewId: command.viewId, method: "Page.loadEventFired", params: {} });
+          } else if (command.method === "Page.getNavigationHistory") {
+            result = { currentIndex: 0, entries: [{ url: urls.get(command.viewId) ?? "about:blank", title: "" }] };
+          } else if (command.method === "Runtime.evaluate") {
+            result = { result: { value: urls.get(command.viewId)?.includes("unrecorded") ? "https://example.com/large-icon.avif" : undefined } };
+          } else if (command.method === "Fleet.browserHistory") {
+            if (command.params.action === "write" && conflictNextHistoryWrite) {
+              conflictNextHistoryWrite = false;
+              const newer = JSON.parse(historySnapshot!);
+              newer.entries.push({ url: "https://newer.example/retained", title: "Newer revision", visits: 1, lastVisited: Date.now(), iconUrl: null });
+              historySnapshot = JSON.stringify(newer);
+              return { id: command.id, error: "browser_history_changed" };
+            }
+            if (command.params.action === "write") { historySnapshot = String(command.params.data); historyWrites.push(String(command.params.browserProfile)); }
+            result = { data: historySnapshot, revision: "fixture" };
+          } else if (command.method === "Fleet.chromeHistory") {
+            result = { entries: [{ url: "https://imported.example/docs", title: "가져온 문서", visits: 5, lastVisited: Date.now() }] };
+          } else if (command.method === "Fleet.importChromeCookies") {
+            return { id: command.id, error: "chrome_cookies_locked" };
+          } else if (command.method === "Fleet.clearBrowserProfile") {
+            historySnapshot = null;
+          }
+          return { id: command.id, result };
+        });
+        if (attaching.length || results.length) engine.relay("local", { attached: attaching.map((view) => view.id), results, events });
+      }),
+      log: () => {},
+    });
+    engine.subscriberOpened("local");
+    engine.setHost("local");
+    let shared = false;
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => shared ? ({ available: false, reason: "shared", host: null }) : ({ available: true, reason: null, host: "local" }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => "default", write: () => {} },
+    });
+
+    const released: string[] = [];
+    const browser = createBrowserMcpHost({ service, objectiveRecords: () => [], commodoreExists: () => true, screenshots: { release: (id: string) => released.push(id), cleanup: () => {} } as never });
+    try {
+      await expect(service.createTab("commodore:old", null, "user")).rejects.toMatchObject({ code: "browser_id_invalid" });
+      let foreign = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/foreign", "user");
+      expect(await service.historySuggestions(BROWSER_GLOBAL_ID, "example.com/foreign")).toMatchObject([{ url: "https://example.com/foreign" }]);
+      // 쿠키 키체인이 막혀도 이력은 독립적으로 저장되고, 로컬 제안 조회는 외부 Suggest에 보내지 않는다.
+      expect(await service.importFromChrome(BROWSER_GLOBAL_ID, "Default")).toMatchObject({ history: 1, cookies: 0, cookiesFailed: true, historyFailed: false });
+      const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("fixture-icon", { headers: { "Content-Type": "image/png" } }));
+      try {
+        const entries = await service.historySuggestions(BROWSER_GLOBAL_ID, "가져온");
+        expect(entries).toMatchObject([{ url: "https://imported.example/docs", title: "가져온 문서" }]);
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(await service.historyFavicon(BROWSER_GLOBAL_ID, entries[0]!.id)).toMatchObject({ type: "image/png" });
+        expect(historySnapshot).toContain(Buffer.from("fixture-icon").toString("base64"));
+        // 같은 영속 프로필은 새 서비스에서도 디스크 adapter를 통해 살아난다.
+        const restarted = new BrowserService({ enabled: () => true, availability: () => ({ available: true, reason: null, host: "local" }), desktop: engine, log: () => {}, defaultProfile: { read: () => "default", write: () => {} } });
+        expect(await restarted.historySuggestions(BROWSER_GLOBAL_ID, "가져온")).toEqual(entries);
+        expect(await restarted.historyFavicon(BROWSER_GLOBAL_ID, entries[0]!.id)).toMatchObject({ type: "image/png" });
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        conflictNextHistoryWrite = true;
+        await service.createTab(BROWSER_GLOBAL_ID, "https://new-write.example/", "user");
+        expect(await service.historySuggestions(BROWSER_GLOBAL_ID, "newer.example")).toMatchObject([{ title: "Newer revision" }]);
+        // 저장 대상이 아닌 URL의 큰 탭 아이콘도 표시한다. snapshot에는 넣지 않는다.
+        const largeIcon = new Uint8Array(64 * 1024).fill(42);
+        fetcher.mockResolvedValueOnce(new Response(largeIcon, { headers: { "Content-Type": "image/avif" } }));
+        const unrecorded = await service.createTab(BROWSER_GLOBAL_ID, "https://user:password@example.com/unrecorded", "user");
+        expect(await service.historySuggestions(BROWSER_GLOBAL_ID, "unrecorded")).toEqual([]);
+        expect(await service.favicon(BROWSER_GLOBAL_ID, unrecorded.id)).toEqual({ body: Buffer.from(largeIcon), type: "image/avif" });
+        expect(historySnapshot).not.toContain(Buffer.from(largeIcon).toString("base64"));
+        await service.setProfile(BROWSER_GLOBAL_ID, null);
+        const writesBefore = historyWrites.length;
+        await service.importFromChrome(BROWSER_GLOBAL_ID, "Default");
+        expect(await service.historySuggestions(BROWSER_GLOBAL_ID, "가져온")).toHaveLength(1);
+        // 임시 프로필도 전역이다. 다른 스페이스가 열려 있어도 같은 이력을 읽는다.
+        const temporary = await service.createTab(BROWSER_GLOBAL_ID, null, "user", { spaceId: commodoreBrowserSpaceId("temporary") });
+        expect(await service.historySuggestions(BROWSER_GLOBAL_ID, "가져온")).toHaveLength(1);
+        expect(historyWrites).toHaveLength(writesBefore);
+        await service.closeTab(BROWSER_GLOBAL_ID, temporary.id);
+        const privateTab = await service.createTab(BROWSER_GLOBAL_ID, null, "user");
+        await service.closeTab(BROWSER_GLOBAL_ID, privateTab.id);
+        expect(await service.historySuggestions(BROWSER_GLOBAL_ID, "가져온")).toEqual([]);
+        await service.importFromChrome(BROWSER_GLOBAL_ID, "Default");
+        await service.setProfile(BROWSER_GLOBAL_ID, "default");
+        await service.setProfile(BROWSER_GLOBAL_ID, null);
+        expect(await service.historySuggestions(BROWSER_GLOBAL_ID, "가져온")).toEqual([]);
+        await service.clearProfile("default");
+        expect(historySnapshot).toBeNull();
+        expect(await service.historySuggestions(BROWSER_GLOBAL_ID, "가져온")).toEqual([]);
+        expect(await service.historyFavicon(BROWSER_GLOBAL_ID, entries[0]!.id)).toBeNull();
+      } finally { fetcher.mockRestore(); }
+
+      // 전체 리셋과 첫 생성이 겹쳐도 옛 네이티브 타깃이 되살아나지 않는다.
+      const viewsBeforeReset = engine.snapshot().views.map((view) => view.id);
+      const interrupted = service.createTab(BROWSER_GLOBAL_ID, null, "agent").catch((error: unknown) => error);
+      await service.closeObjective(BROWSER_GLOBAL_ID);
+      expect(await interrupted).toMatchObject({ code: "browser_call_interrupted" });
+      expect(engine.snapshot().views.map((view) => view.id)).toEqual(viewsBeforeReset);
+
+      // 서로 다른 스페이스의 첫 탭도 같은 임시 파티션에 선다. 한 사령관 스페이스를 함께 쓰는 두 Objective 중 하나를 거둬도 다른 탭은 남는다.
+      await service.setProfile(BROWSER_GLOBAL_ID, null);
+      const team = commodoreBrowserSpaceId("team");
+      const callers = [
+        { participantId: "objective-a", spaceId: team, ownerId: "objective-a" },
+        { participantId: "objective-b", spaceId: team, ownerId: "objective-b" },
+        { participantId: "other", spaceId: commodoreBrowserSpaceId("other"), ownerId: commodoreBrowserSpaceId("other") },
+      ];
+      const sharedTabs = await Promise.all(callers.map((caller) => service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller })));
+      expect(sharedTabs.map((tab) => tab.spaceId)).toEqual([team, team, commodoreBrowserSpaceId("other")]);
+      expect(new Set(engine.snapshot().views.map((view) => view.partition)).size).toBe(1);
+      expect(engine.snapshot().views.every((view) => view.profile === null && view.objectiveId === BROWSER_GLOBAL_ID)).toBe(true);
+      await service.closeOwner("objective-a");
+      expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual(sharedTabs.slice(1).map((tab) => tab.id));
+      foreign = sharedTabs[2]!;
+      // 페이지 팝업(window.open 의 새 창)은 opener 와 같은 스페이스의 새 탭이 되어 준비 뒤 그 주소로 간다 — opener 관계는 셸의
+      // Chromium 에 산다. opener 를 모르는 팝업은 받지 않고, 팝업이 스스로 닫히면(셸의 detached) 그 탭도 접힌다.
+      expect(engine.snapshot().popups).toBe(true);
+      engine.relay("local", { popups: [{ viewId: "popup-orphan", openerViewId: "view-missing", url: "https://accounts.example/orphan" }] });
+      engine.relay("local", { popups: [{ viewId: "popup-login", openerViewId: service.viewIdOfTab(BROWSER_GLOBAL_ID, foreign.id)!, url: "https://accounts.example/oauth" }] });
+      await vi.waitFor(() => expect(service.state(BROWSER_GLOBAL_ID).tabs.find((tab) => tab.url === "https://accounts.example/oauth")).toMatchObject({ spaceId: foreign.spaceId }));
+      expect(engine.snapshot().views.some((view) => view.id === "popup-orphan")).toBe(false);
+      engine.relay("local", { detached: ["popup-login"] });
+      expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual(sharedTabs.slice(1).map((tab) => tab.id));
+      // 탭형 열기(_blank·기능 없는 window.open·수정키 클릭)도 새 탭이다. 앞에 띄우는 열기는 opener 를 현재 탭으로 쥔 에이전트의 현재 탭을 새
+      // 탭으로 옮기고, 백그라운드 열기는 현재 탭도 화면도 그대로 둔다. 주소가 받을 만하지 않은 붙잡지 않은 열기(data:)는 받지 않는다.
+      expect(engine.snapshot().tabOpens).toEqual({ full: [] });
+      const otherCaller = { participantId: "other", spaceId: commodoreBrowserSpaceId("other"), ownerId: commodoreBrowserSpaceId("other") };
+      const openerView = service.viewIdOfTab(BROWSER_GLOBAL_ID, foreign.id)!;
+      service.setCurrentTab(BROWSER_GLOBAL_ID, otherCaller, foreign.id);
+      expect(service.agentTabs(BROWSER_GLOBAL_ID, otherCaller, false).currentTabId).toBe(foreign.id);
+      engine.relay("local", { popups: [{ viewId: "tab-background", openerViewId: openerView, url: "https://links.example/bg", background: true }] });
+      await vi.waitFor(() => expect(service.state(BROWSER_GLOBAL_ID).tabs.find((tab) => tab.url === "https://links.example/bg")).toMatchObject({ spaceId: foreign.spaceId }));
+      expect(service.agentTabs(BROWSER_GLOBAL_ID, otherCaller, false).currentTabId).toBe(foreign.id);
+      engine.relay("local", { popups: [{ viewId: "tab-data", openerViewId: openerView, url: "data:text/html,x", loaded: true }] });
+      engine.relay("local", { popups: [{ viewId: "tab-front", openerViewId: openerView, url: "https://links.example/front" }] });
+      await vi.waitFor(() => expect(service.state(BROWSER_GLOBAL_ID).tabs.find((tab) => tab.url === "https://links.example/front")).toMatchObject({ spaceId: foreign.spaceId }));
+      const front = service.state(BROWSER_GLOBAL_ID).tabs.find((tab) => tab.url === "https://links.example/front")!;
+      expect(service.agentTabs(BROWSER_GLOBAL_ID, otherCaller, false).currentTabId).toBe(front.id);
+      expect(service.state(BROWSER_GLOBAL_ID).tabs.some((tab) => tab.url.startsWith("data:"))).toBe(false);
+      engine.relay("local", { detached: ["tab-background", "tab-front"] });
+      expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual(sharedTabs.slice(1).map((tab) => tab.id));
+
+      // 탭 순서는 명시적 상태다 — Console state(`tabs`)·`spaceTabs`·`tabs_context` 가 같은 순서를 보인다.
+      // 탭형 열기는 그 순서에서 opener 를 기준으로 들어간다(앞 열기: opener 오른쪽, 백그라운드: 이어진 자손 뒤).
+      const orderSpace = commodoreBrowserSpaceId("order");
+      const orderState = () => service.state(BROWSER_GLOBAL_ID).tabs;
+      const order = () => orderState().filter((tab) => tab.spaceId === orderSpace).map((tab) => tab.id);
+      const orderCaller = { participantId: "order", spaceId: orderSpace, ownerId: "order" };
+      const tabIdAt = (url: string) => orderState().find((tab) => tab.url === url)!.id;
+      const openPopup = async (openerId: string, url: string, background = false, windowPopup = false): Promise<string> => {
+        engine.relay("local", { popups: [{ viewId: `popup-${url.replace(/\W+/gu, "-")}`, openerViewId: service.viewIdOfTab(BROWSER_GLOBAL_ID, openerId)!, url, background, ...(windowPopup ? { windowPopup: true } : {}) }] });
+        await vi.waitFor(() => expect(orderState().some((tab) => tab.url === url)).toBe(true));
+        return tabIdAt(url);
+      };
+      const A = (await service.createTab(BROWSER_GLOBAL_ID, "https://order.example/a", "user", { spaceId: orderSpace })).id;
+      const B = (await service.createTab(BROWSER_GLOBAL_ID, "https://order.example/b", "user", { spaceId: orderSpace })).id;
+      await service.selectTab(BROWSER_GLOBAL_ID, A);
+      // 백그라운드 연속 열기(Cmd·중간 클릭)는 앞서 연 자식 뒤로 이어진다.
+      const L1 = await openPopup(A, "https://order.example/l1", true);
+      const L2 = await openPopup(A, "https://order.example/l2", true);
+      expect(order()).toEqual([A, L1, L2, B]);
+      expect(service.agentTabs(BROWSER_GLOBAL_ID, orderCaller, false).tabs.map((tab) => tab.tabId)).toEqual([A, L1, L2, B]);
+      // 앞 열기(_blank·window.open)는 opener 바로 오른쪽이고, 같은 스페이스의 삽입 관계를 모두 지운다.
+      const F = await openPopup(A, "https://order.example/f");
+      expect(order()).toEqual([A, F, L1, L2, B]);
+      const L3 = await openPopup(A, "https://order.example/l3", true);
+      expect(order()).toEqual([A, F, L3, L1, L2, B]);
+      // 사람이 자식에서 부모로 표시 탭을 옮기는 것은 관계를 유지한다(크롬 잊힘 조건).
+      await service.selectTab(BROWSER_GLOBAL_ID, A, true);
+      const L4 = await openPopup(A, "https://order.example/l4", true);
+      // L3 도 A 의 자식이므로 A 다음으로 이어진 F·L3 뒤에 들어간다.
+      expect(order()).toEqual([A, F, L3, L4, L1, L2, B]);
+      // 무관한 탭 사이의 표시 탭 이동은 관계를 모두 지운다 — 다음 백그라운드는 opener 바로 오른쪽이다.
+      await service.selectTab(BROWSER_GLOBAL_ID, F, true);
+      await service.selectTab(BROWSER_GLOBAL_ID, L1, true);
+      const M = await openPopup(A, "https://order.example/m", true);
+      expect(order()).toEqual([A, M, F, L3, L4, L1, L2, B]);
+      // 닫힌 탭을 opener 로 둔 탭은 그 탭의 관계를 이어받는다 — A→M→N 에서 M 을 닫으면 N 은 A 의 자식이다.
+      const N = await openPopup(M, "https://order.example/n", true);
+      await service.closeTab(BROWSER_GLOBAL_ID, M);
+      const P = await openPopup(A, "https://order.example/p", true);
+      expect(order()).toEqual([A, N, P, F, L3, L4, L1, L2, B]);
+      // 에이전트 navigate 는 사람의 제스처가 아니라 관계를 지우지 않고, 사람의 주소창 이동은 지운다.
+      await service.navigate(BROWSER_GLOBAL_ID, "https://order.example/b-agent", "agent", B);
+      const Q = await openPopup(A, "https://order.example/q", true);
+      expect(order()).toEqual([A, N, P, Q, F, L3, L4, L1, L2, B]);
+      await service.navigate(BROWSER_GLOBAL_ID, "https://order.example/b-user", "user", B);
+      const R = await openPopup(A, "https://order.example/r", true);
+      expect(order()).toEqual([A, R, N, P, Q, F, L3, L4, L1, L2, B]);
+      // 표시 탭을 닫은 뒤 띄울 탭은 크롬 DetermineNewSelectedIndex 순서다 — 닫기 전의 삽입 관계와 스페이스 순서로
+      // 계산한다(removeTab 이 관계를 이어받기 전). ⓪ 창 기능 팝업 opener, ① 자식, ② 형제, ③ opener, ④ 오른쪽→왼쪽.
+      const closeSpace = commodoreBrowserSpaceId("close-sel");
+      const displayed = () => service.state(BROWSER_GLOBAL_ID).activeTabId;
+      const closeOrder = () => orderState().filter((tab) => tab.spaceId === closeSpace).map((tab) => tab.url);
+      const CA = (await service.createTab(BROWSER_GLOBAL_ID, "https://close.example/a", "user", { spaceId: closeSpace })).id;
+      const CB = (await service.createTab(BROWSER_GLOBAL_ID, "https://close.example/b", "user", { spaceId: closeSpace })).id;
+      await service.selectTab(BROWSER_GLOBAL_ID, CA);
+      const CL1 = await openPopup(CA, "https://close.example/l1", true);
+      const CL2 = await openPopup(CA, "https://close.example/l2", true);
+      expect(closeOrder()).toEqual(["https://close.example/a", "https://close.example/l1", "https://close.example/l2", "https://close.example/b"]);
+      // ② 형제: 같은 opener 의 자식 중에는 오른쪽이 먼저다.
+      await service.selectTab(BROWSER_GLOBAL_ID, CL1, true);
+      await service.closeTab(BROWSER_GLOBAL_ID, CL1);
+      expect(displayed()).toBe(CL2);
+      // ③ opener: 자식도 형제도 없으면 닫힌 탭의 삽입 opener 로 돌아간다.
+      await service.selectTab(BROWSER_GLOBAL_ID, CL2, true);
+      await service.closeTab(BROWSER_GLOBAL_ID, CL2);
+      expect(displayed()).toBe(CA);
+      const CL3 = await openPopup(CA, "https://close.example/l3", true);
+      const CL4 = await openPopup(CA, "https://close.example/l4", true);
+      // ① 자식: opener 를 닫으면 그 직계 자식이 뜬다(전이 사슬은 보지 않는다).
+      await service.closeTab(BROWSER_GLOBAL_ID, CA);
+      expect(displayed()).toBe(CL3);
+      expect(closeOrder()).toEqual(["https://close.example/l3", "https://close.example/l4", "https://close.example/b"]);
+      // ④ 관계가 잊힌 탭형은 오른쪽 이웃이다 — 사람의 주소창 이동이 삽입 관계를 지운다.
+      const CM1 = await openPopup(CL3, "https://close.example/m1", true);
+      await service.selectTab(BROWSER_GLOBAL_ID, CM1, true);
+      await service.navigate(BROWSER_GLOBAL_ID, "https://close.example/m2", "user", CM1);
+      await service.closeTab(BROWSER_GLOBAL_ID, CM1);
+      expect(displayed()).toBe(CL4);
+      const CN = (await service.createTab(BROWSER_GLOBAL_ID, "https://close.example/n", "user", { spaceId: closeSpace })).id;
+      // ④ 탭형 열기(_blank·기능 없는 window.open·수정키 클릭)와 옛 셸의 창 기능 팝업은 모두 플래그가 없다 —
+      // 관계가 잊히면 Console 은 둘을 탭형으로 보고 오른쪽 이웃을 띄운다.
+      await service.selectTab(BROWSER_GLOBAL_ID, CB);
+      const CW = await openPopup(CB, "https://close.example/w");
+      await service.selectTab(BROWSER_GLOBAL_ID, CL3, true);
+      await service.selectTab(BROWSER_GLOBAL_ID, CW, true);
+      await service.closeTab(BROWSER_GLOBAL_ID, CW);
+      expect(displayed()).toBe(CN);
+      // ⓪ 창 기능 팝업은 삽입 관계가 잊혀도 닫히면 결과를 기다리는 opener 로 돌아간다.
+      await service.selectTab(BROWSER_GLOBAL_ID, CB);
+      const CP = await openPopup(CB, "https://close.example/p", false, true);
+      await service.selectTab(BROWSER_GLOBAL_ID, CN, true);
+      await service.selectTab(BROWSER_GLOBAL_ID, CP, true);
+      await service.closeTab(BROWSER_GLOBAL_ID, CP);
+      expect(displayed()).toBe(CB);
+      await service.closeSpace(closeSpace);
+      await service.closeSpace(orderSpace);
+      // 없는 스페이스에는 열 수 없다 — 스페이스는 디폴트와 사령관의 것뿐이다.
+      await expect(service.createTab(BROWSER_GLOBAL_ID, null, "user", { spaceId: "objective-a" })).rejects.toMatchObject({ code: "browser_space_not_found" });
+
+      // 생성 예약까지 세어 디폴트 8개·사령관 스페이스 16개·Console 전체 32개를 함께 지킨다.
+      for (let index = 0; index < DESKTOP_BROWSER_TAB_LIMITS.default - 1; index += 1) await service.createTab(BROWSER_GLOBAL_ID, null, "user");
+      const concurrent = await Promise.allSettled(Array.from({ length: 4 }, () => service.createTab(BROWSER_GLOBAL_ID, null, "user")));
+      expect(concurrent.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(concurrent.filter((result) => result.status === "rejected").map((result) => result.reason.code)).toEqual([
+        "browser_tab_limit", "browser_tab_limit", "browser_tab_limit",
+      ]);
+      // 더 받지 못하는 스페이스의 뷰는 스냅샷으로 셸에 알린다 — 셸이 탭형 열기를 받을지 같은 뷰에서 열지 동기로 정하는 근거다.
+      const defaultViews = service.state(BROWSER_GLOBAL_ID).tabs.filter((tab) => tab.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID).map((tab) => service.viewIdOfTab(BROWSER_GLOBAL_ID, tab.id)!).sort();
+      expect(defaultViews).toHaveLength(DESKTOP_BROWSER_TAB_LIMITS.default);
+      expect([...engine.snapshot().tabOpens!.full]).toEqual(defaultViews);
+      const limited = { participantId: "limited", spaceId: commodoreBrowserSpaceId("limited"), ownerId: commodoreBrowserSpaceId("limited") };
+      for (let index = 0; index < DESKTOP_BROWSER_TAB_LIMITS.commodore; index += 1) await service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: limited });
+      await expect(service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: limited })).rejects.toMatchObject({ code: "browser_tab_limit", detail: { limit: DESKTOP_BROWSER_TAB_LIMITS.commodore } });
+      const fill = await Promise.allSettled(Array.from({ length: DESKTOP_BROWSER_TAB_LIMITS.total }, (_, index) => service.createTab(BROWSER_GLOBAL_ID, null, "user", { spaceId: commodoreBrowserSpaceId(`fill-${index}`) })));
+      expect(service.state(BROWSER_GLOBAL_ID).tabs).toHaveLength(DESKTOP_BROWSER_TAB_LIMITS.total);
+      expect(fill.filter((result) => result.status === "rejected").every((result) => result.reason.code === "browser_tab_limit")).toBe(true);
+      for (const spaceId of service.state(BROWSER_GLOBAL_ID).spaces.map((space) => space.id)) if (spaceId !== commodoreBrowserSpaceId("other")) await service.closeSpace(spaceId);
+
+      // 묶음 회수와 생성이 겹쳐도 그 묶음의 탭은 되살아나지 않고 공유 브라우저와 다른 스페이스는 남는다.
+      const closing = service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: { participantId: "p", spaceId: team, ownerId: "obj-closed" } }).catch((error: unknown) => error);
+      await service.closeOwner("obj-closed");
+      expect(await closing).toMatchObject({ code: "browser_call_interrupted" });
+      expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual([foreign.id]);
+
+      // 사령관은 실제 AgentHost가 실은 MCP로 자기 스페이스만 조작한다. 다른 사령관과 디폴트 스페이스는 읽기만 한다.
+      let client: Client | null = null;
+      let ownId = "";
+      let browserTurn: (turn: ClaudeGatewayTurn) => Promise<void>;
+      const scopeId = commodoreBrowserSpaceId("00000000-0000-0000-0000-000000000001");
+      const agent = createPluginAgentHost({
+        baseUrl: () => "http://127.0.0.1:1",
+        browserMcp: { connectPlugin: (options) => browser.connectPlugin({ ...options, pluginId: "commodore" }) },
+        createSdk: async () => ({
+          startTurn: async (turn: ClaudeGatewayTurn) => {
+            await browserTurn(turn);
+            return { close() {}, getContextUsage: async () => null, async *[Symbol.asyncIterator]() { yield { type: "result", is_error: false }; } };
+          },
+          dispose: async () => {},
+        }) as unknown as ClaudeGatewaySdk,
+      });
+      try {
+        const session = await agent.createSession({ model: "sonnet", systemPrompt: "test", continuation: "conversation", settlement: "result", tools: { browser: { scopeId } } });
+        expect(browser.isSessionOwner(scopeId)).toBe(true);
+        expect(browser.isSessionOwner(BROWSER_GLOBAL_ID)).toBe(false);
+        browserTurn = async (turn) => {
+          expect(turn.allowedTools).toContain("mcp__fleet-browser__tabs_create");
+          const server = turn.mcpServers!["fleet-browser"] as unknown as { instance: McpServer };
+          const [caller, receiver] = InMemoryTransport.createLinkedPair();
+          client = new Client({ name: "browser-contract", version: "1" });
+          await server.instance.connect(receiver);
+          await client.connect(caller);
+          expect((await client.listTools()).tools.some((tool) => tool.name === "capture")).toBe(true);
+          expect((await client.callTool({ name: "tabs_create", arguments: {} })).isError).not.toBe(true);
+          const own = service.state(BROWSER_GLOBAL_ID).tabs.find((tab) => tab.spaceId === scopeId)!;
+          ownId = own.id;
+          const objectiveTab = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/objective", "user");
+          expect(service.state(BROWSER_GLOBAL_ID).activeTabId).toBe(objectiveTab.id);
+          // 이 사령관의 Objective 가 같은 스페이스에 연 탭은 팀의 것이다 — 사령관이 작업 탭으로 삼을 수 있다.
+          const teammate = await service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: { participantId: "member", spaceId: scopeId, ownerId: "objective-x" } });
+          expect((await client.callTool({ name: "tabs_select", arguments: { tabId: teammate.id } })).isError).not.toBe(true);
+          expect((await client.callTool({ name: "tabs_select", arguments: { tabId: own.id } })).isError).not.toBe(true);
+          const context = JSON.parse(String(((await client.callTool({ name: "tabs_context", arguments: { all: true } })).content as { text: string }[])[0]!.text)) as { currentTabId: string; tabs: { tabId: string }[]; spaces: { id: string }[] };
+          expect(context.currentTabId).toBe(own.id);
+          expect(context.tabs.map((tab) => tab.tabId)).toEqual([own.id, teammate.id]);
+          expect(context.spaces.map((space) => space.id).sort()).toEqual([scopeId, commodoreBrowserSpaceId("other"), DESKTOP_BROWSER_DEFAULT_SPACE_ID].sort());
+          expect((await client.callTool({ name: "read_console_messages", arguments: { tabId: foreign.id } })).isError).not.toBe(true);
+          expect((await client.callTool({ name: "read_console_messages", arguments: { tabId: objectiveTab.id } })).isError).not.toBe(true);
+          for (const tabId of [foreign.id, objectiveTab.id]) {
+            for (const [name, args] of [
+              ["navigate", { url: "https://example.com/hijack", tabId }],
+              ["javascript_tool", { code: "document.title", tabId }],
+            ] as const) {
+              const write = await client.callTool({ name, arguments: args });
+              expect(write.isError).toBe(true);
+              expect(JSON.stringify(write.content)).toContain("browser_space_read_only");
+            }
+            const close = await client.callTool({ name: "tabs_close", arguments: { tabId } });
+            expect(JSON.stringify(close.content)).toContain("browser_space_foreign");
+            expect((await client.callTool({ name: "tabs_select", arguments: { tabId } })).isError).toBe(true);
+          }
+          const otherCaller = { participantId: "other", spaceId: foreign.spaceId, ownerId: foreign.spaceId };
+          const foreignViewport = service.agentTabs(BROWSER_GLOBAL_ID, otherCaller, false).viewport;
+          expect((await client.callTool({ name: "resize_window", arguments: { width: 640, height: 480 } })).isError).not.toBe(true);
+          expect(service.agentTabs(BROWSER_GLOBAL_ID, otherCaller, false).viewport).toEqual(foreignViewport);
+          expect(service.agentTabs(BROWSER_GLOBAL_ID, { participantId: "own", spaceId: scopeId, ownerId: scopeId }, false).viewport).toMatchObject({ width: 640, height: 480 });
+          // 사람이 제어를 가져가면 조작 호출은 셸로 아무것도 보내지 않고 거절되고, 읽기는 된다.
+          const controlOf = () => service.state(BROWSER_GLOBAL_ID).spaces.find((space) => space.id === scopeId);
+          expect(service.setControl(BROWSER_GLOBAL_ID, scopeId, "take")).toBe("user");
+          const dispatched = answered.size;
+          for (const [name, args] of [
+            ["navigate", { url: "https://example.com/taken" }],
+            ["javascript_tool", { code: "document.title" }],
+            ["computer", { action: "type", text: "taken" }],
+            ["tabs_create", {}],
+            ["handoff", { action: "request", reason: "Sign in" }],
+          ] as const) {
+            const refused = await client.callTool({ name, arguments: args });
+            expect(refused.isError).toBe(true);
+            expect(JSON.stringify(refused.content)).toContain("browser_user_in_control");
+          }
+          expect(answered.size).toBe(dispatched);
+          expect(controlOf()).toMatchObject({ control: "user", attention: null });
+          expect((await client.callTool({ name: "read_console_messages", arguments: {} })).isError).not.toBe(true);
+          // 돌려받은 뒤 에이전트가 사람을 부르면 제어가 넘어가고, 사람이 돌려주면 기다리던 호출이 풀려 다시 조작한다.
+          service.setControl(BROWSER_GLOBAL_ID, scopeId, "return");
+          const asked = client.callTool({ name: "handoff", arguments: { action: "request", reason: "Sign in" } });
+          await vi.waitFor(() => expect(controlOf()).toMatchObject({ control: "user", attention: { reason: "Sign in" } }));
+          service.setControl(BROWSER_GLOBAL_ID, scopeId, "return");
+          expect(JSON.parse(((await asked).content as { text: string }[])[0]!.text)).toMatchObject({ control: "agent", returned: true });
+          expect(controlOf()).toMatchObject({ control: "agent", attention: null });
+          expect((await client.callTool({ name: "tabs_select", arguments: { tabId: own.id } })).isError).not.toBe(true);
+          // Objective 를 거두면 그 Objective 가 연 탭만 닫힌다 — 같은 스페이스의 사령관 탭은 남는다.
+          await service.closeOwner("objective-x");
+          await service.closeTab(BROWSER_GLOBAL_ID, objectiveTab.id);
+          expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual([foreign.id, own.id]);
+        };
+        await session.send("open shared browser tab");
+        expect(service.state(BROWSER_GLOBAL_ID).driving).toBe(false);
+        expect((await client!.callTool({ name: "tabs_create", arguments: {} })).isError).toBe(true);
+        shared = true;
+        browserTurn = async () => {
+          const denied = await client!.callTool({ name: "tabs_create", arguments: {} });
+          expect(denied.isError).toBe(true);
+          expect(JSON.stringify(denied.content)).toContain("not managed by Fleet Desktop");
+        };
+        await session.send("browser paused");
+        shared = false;
+        await session.dispose();
+        expect((await client!.callTool({ name: "tabs_context", arguments: {} })).isError).toBe(true);
+        expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual([foreign.id, ownId]);
+        expect(released).not.toContain(BROWSER_GLOBAL_ID);
+        const reconnected = browser.connectPlugin({ pluginId: "commodore", scopeId, enabled: () => true });
+        // 사령관에 묶이지 않은 세션은 디폴트 스페이스에 자기 묶음으로 선다. 사람이 거기서 연 탭은 그 세션에게 읽기 전용이고, 세션이 끝나면 자기가 연 탭만 닫힌다.
+        const another = browser.connectPlugin({ pluginId: "another", scopeId, enabled: () => true });
+        const [plainCaller, plainReceiver] = InMemoryTransport.createLinkedPair();
+        const plain = new Client({ name: "plain-session", version: "1" });
+        await (another.embeddedServer as unknown as { instance: McpServer }).instance.connect(plainReceiver);
+        await plain.connect(plainCaller);
+        try {
+          expect((await plain.callTool({ name: "tabs_create", arguments: {} })).isError).not.toBe(true);
+          const sessionTab = service.state(BROWSER_GLOBAL_ID).tabs.find((tab) => tab.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID)!;
+          const humanTab = await service.createTab(BROWSER_GLOBAL_ID, null, "user");
+          expect(humanTab.spaceId).toBe(DESKTOP_BROWSER_DEFAULT_SPACE_ID);
+          expect(JSON.stringify((await plain.callTool({ name: "tabs_close", arguments: { tabId: humanTab.id } })).content)).toContain("browser_space_foreign");
+          expect(JSON.stringify((await plain.callTool({ name: "javascript_tool", arguments: { code: "document.title", tabId: humanTab.id } })).content)).toContain("browser_space_read_only");
+          await reconnected.dispose(); await another.dispose();
+          expect(service.state(BROWSER_GLOBAL_ID).tabs.some((tab) => tab.id === sessionTab.id)).toBe(false);
+          expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual([foreign.id, ownId, humanTab.id]);
+          // 표시 탭을 내려도 탭은 남는다 — 셸이 탭 없는 스페이스를 띄울 때의 길이다.
+          service.deselectTab(BROWSER_GLOBAL_ID);
+          expect(service.state(BROWSER_GLOBAL_ID)).toMatchObject({ activeTabId: null });
+          await service.closeTab(BROWSER_GLOBAL_ID, humanTab.id);
+        } finally { await plain.close(); }
+        expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual([foreign.id, ownId]);
+      } finally { await agent.dispose(); await (client as Client | null)?.close(); }
+
+      const router = createBrowserRouter({
+        browserService: service, browserMcp: browser, objectiveRecords: { get: () => null },
+        desktopEngine: engine, surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
+        isWriteAdmitted: () => true, isExactConsoleOrigin: () => true,
+        writeJson: (res, status, body) => { Object.assign(res, { status, body }); },
+        readJsonBody: async <T>() => ({} as T),
+        readUrl: () => new URL("http://localhost:50212/"),
+        withSecurityHeaders: (headers) => headers,
+      });
+      const sessionState = {} as ServerResponse & { status: number; body: { objectiveId: string } };
+      await router({ req: { method: "GET" } as IncomingMessage, res: sessionState, pathname: `/api/v1/browser/objectives/${encodeURIComponent(scopeId)}/state` });
+      expect(sessionState.status).toBe(200);
+      expect(sessionState.body).toMatchObject({ objectiveId: BROWSER_GLOBAL_ID });
+      expect(service.status().objectiveRecords).toEqual([BROWSER_GLOBAL_ID]);
+
+      const notices: { available: boolean }[] = [];
+      service.onAvailability((notice) => notices.push(notice));
+      service.reconcile();
+      expect(notices.some((notice) => notice.available === true)).toBe(true);
+    } finally {
+      await browser.dispose();
+    }
+  });
+
+  it("reads and writes suggestion settings on loopback before the managing shell is proven, and blocks a remote listener", async () => {
+    const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
+    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, reason: null, host: "local" }), desktop: engine, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
+    let stored = sanitizeConsoleSettingsData({ version: 1 });
+    const gate = { native: false, loopback: true, exact: false, sameOrigin: true, managing: false };
+    let status = 0;
+    let body: unknown = null;
+    const headers: string[] = [];
+    const router = createBrowserRouter({
+      browserService: service,
+      browserMcp: { },
+      objectiveRecords: { get: () => null },
+      suggestionSettings: {
+        read: () => ({ enabled: stored.browser?.suggestionsEnabled === true, prompted: stored.browser?.suggestionsPrompted === true }),
+        write: (settings) => { stored = sanitizeConsoleSettingsData({ ...stored, browser: { ...stored.browser, suggestionsEnabled: settings.enabled, suggestionsPrompted: settings.prompted } }); },
+      },
+      desktopEngine: engine,
+      surfaceMode: () => "native",
+      isNativeBrowserWrite: () => gate.native,
+      isManagingDesktopProcess: () => gate.managing,
+      viewerFrameRead: () => "ok",
+      isLoopbackListener: () => gate.loopback,
+      isSameOriginConsoleRead: () => gate.sameOrigin,
+      isWriteAdmitted: () => true,
+      isExactConsoleOrigin: () => gate.exact,
+      readJsonBody: async <T>() => ({ enabled: true }) as T,
+      writeJson: (_res, code, data) => { status = code; body = data; },
+      readUrl: () => new URL("http://127.0.0.1"),
+      withSecurityHeaders: (headers) => headers,
+    });
+    const request = (method: string) => router({
+      req: { method } as IncomingMessage,
+      res: { setHeader: (name: string, value: string) => { headers.push(`${name}:${value}`); } } as unknown as ServerResponse,
+      pathname: "/api/v1/browser/suggestion-settings",
+    });
+    await request("GET");
+    expect(status).toBe(200);
+    expect(body).toEqual({ enabled: false, prompted: false });
+    expect(headers).toContain("Cache-Control:no-store");
+    gate.native = true;
+    headers.length = 0;
+    await request("GET");
+    expect(status).toBe(200);
+    gate.native = false;
+    gate.exact = true;
+    await request("POST");
+    expect(status).toBe(200);
+    expect(stored.browser).toEqual({ suggestionsEnabled: true, suggestionsPrompted: true });
+    gate.loopback = false;
+    gate.exact = true;
+    gate.sameOrigin = true;
+    await request("GET");
+    expect(status).toBe(403);
+    expect(body).toEqual({ error: "browser_viewer_read_only" });
+    await request("POST");
+    expect(status).toBe(403);
+    expect(stored.browser?.suggestionsEnabled).toBe(true);
+    gate.loopback = true;
+    gate.native = true;
+    gate.exact = false;
+    gate.sameOrigin = false;
+    gate.managing = false;
+    await request("POST");
+    expect(status).toBe(403);
+    expect(body).toEqual({ error: "unauthorized" });
+    gate.managing = true;
+    await request("POST");
+    expect(status).toBe(200);
+    gate.native = false;
+    gate.managing = false;
+    gate.exact = false;
+    gate.sameOrigin = false;
+    await request("GET");
+    expect(status).toBe(403);
+    expect(body).toEqual({ error: "unauthorized" });
+  });
+
+  it("refuses password routes unless the request is a loopback managing desktop with a trusted origin", async () => {
+    const commands: string[] = [];
+    const answered = new Set<number>();
+    const engine = new DesktopEngine({
+      publish: (snapshot) => queueMicrotask(() => {
+        const fresh = snapshot.commands.filter((command) => !answered.has(command.id));
+        const results = fresh.map((command) => {
+          answered.add(command.id);
+          commands.push(command.method);
+          return { id: command.id, result: { available: true, reason: null, offerToSave: false, osAuthSupported: false, entries: [], neverSaveOrigins: [] } };
+        });
+        if (results.length) engine.relay("manager", { results });
+      }),
+      log: () => {},
+    });
+    engine.subscriberOpened("manager");
+    engine.setHost("manager");
+    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, reason: null, host: "manager" }), desktop: engine, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
+    const gate = { native: false, loopback: true, exact: true, sameOrigin: true, managing: false };
+    let status = 0;
+    let body: unknown = null;
+    let cache = "";
+    const router = createBrowserRouter({
+      browserService: service,
+      browserMcp: { },
+      objectiveRecords: { get: () => null },
+      desktopEngine: engine,
+      surfaceMode: () => gate.native ? "native" : "viewer",
+      isNativeBrowserWrite: () => gate.native,
+      isManagingDesktopProcess: () => gate.managing,
+      viewerFrameRead: () => "ok",
+      isLoopbackListener: () => gate.loopback,
+      isSameOriginConsoleRead: () => gate.sameOrigin,
+      isWriteAdmitted: () => true,
+      isExactConsoleOrigin: () => gate.exact,
+      readJsonBody: async <T>() => ({ id: "entry-1" }) as T,
+      writeJson: (_res, code, data) => { status = code; body = data; },
+      readUrl: () => new URL("http://127.0.0.1"),
+      withSecurityHeaders: (headers) => headers,
+    });
+    const request = (pathname: string, method = "GET") => router({
+      req: { method } as IncomingMessage,
+      res: { setHeader: (name: string, value: string) => { if (name === "Cache-Control") cache = value; } } as unknown as ServerResponse,
+      pathname,
+    });
+    await request("/api/v1/browser/passwords");
+    expect(status).toBe(403);
+    expect(body).toEqual({ error: "browser_viewer_read_only" });
+    expect(cache).toBe("no-store");
+    gate.native = true;
+    gate.loopback = false;
+    await request("/api/v1/browser/passwords/reveal");
+    expect(status).toBe(403);
+    expect(body).toEqual({ error: "browser_viewer_read_only" });
+    gate.loopback = true;
+    gate.exact = false;
+    gate.sameOrigin = true;
+    await request("/api/v1/browser/passwords");
+    expect(status).toBe(200);
+    expect(commands).toEqual([DESKTOP_BROWSER_PASSWORDS]);
+    await request("/api/v1/browser/passwords/delete", "POST");
+    expect(status).toBe(403);
+    expect(body).toEqual({ error: "unauthorized" });
+    gate.sameOrigin = false;
+    await request("/api/v1/browser/passwords");
+    expect(status).toBe(403);
+    expect(body).toEqual({ error: "unauthorized" });
+    gate.managing = true;
+    await request("/api/v1/browser/passwords");
+    expect(status).toBe(200);
+    expect(commands.at(-1)).toBe(DESKTOP_BROWSER_PASSWORDS);
+    expect(engine.snapshot().views).toEqual([]);
+    await request("/api/v1/browser/passwords/unknown");
+    expect(status).toBe(404);
+  });
+
+  it("delegates password vault commands to the managing desktop without an open tab and never echoes the secret", async () => {
+    const secret = "s3cret-value";
+    const summary = { id: "entry-1", origin: "https://example.com", username: "ada", createdAt: 1, updatedAt: 2, password: secret };
+    const commands: { method: string; viewId: string; params: Record<string, unknown> }[] = [];
+    const answered = new Set<number>();
+    let failure: string | null = null;
+    const engine = new DesktopEngine({
+      publish: (snapshot) => queueMicrotask(() => {
+        const fresh = snapshot.commands.filter((command) => !answered.has(command.id));
+        const results = fresh.map((command) => {
+          answered.add(command.id);
+          commands.push({ method: command.method, viewId: command.viewId, params: { ...command.params } });
+          if (failure) return { id: command.id, error: failure };
+          const action = command.params.action;
+          if (action === "state") return { id: command.id, result: { available: true, reason: null, offerToSave: true, osAuthSupported: true, entries: [summary], neverSaveOrigins: ["https://never.example/path"], password: secret } };
+          if (action === "reveal") return { id: command.id, result: { password: secret, id: summary.id } };
+          if (action === "copy") return { id: command.id, result: { copied: true, password: secret } };
+          if (action === "save") return { id: command.id, result: { entry: summary, created: true, password: secret } };
+          if (action === "update") return { id: command.id, result: { entry: { ...summary, username: "grace" }, password: secret } };
+          if (action === "delete") return { id: command.id, result: { deleted: true, password: secret } };
+          if (action === "set-offer-to-save") return { id: command.id, result: { offerToSave: command.params.enabled === true, password: secret } };
+          if (action === "add-never-save" || action === "remove-never-save") return { id: command.id, result: { neverSaveOrigins: ["https://never.example/path"], password: secret } };
+          return { id: command.id, error: "invalid_password_entry" };
+        });
+        if (results.length) engine.relay("manager", { results });
+      }),
+      log: () => {},
+    });
+    engine.subscriberOpened("manager");
+    engine.setHost("manager");
+    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, reason: null, host: "manager" }), desktop: engine, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
+    let status = 0;
+    let body: unknown = null;
+    let payload: Record<string, unknown> = {};
+    const router = createBrowserRouter({
+      browserService: service,
+      browserMcp: { },
+      objectiveRecords: { get: () => null },
+      desktopEngine: engine,
+      surfaceMode: () => "native",
+      isNativeBrowserWrite: () => true,
+      isManagingDesktopProcess: () => false,
+      viewerFrameRead: () => "ok",
+      isLoopbackListener: () => true,
+      isSameOriginConsoleRead: () => true,
+      isWriteAdmitted: () => true,
+      isExactConsoleOrigin: () => true,
+      readJsonBody: async <T>() => payload as T,
+      writeJson: (_res, code, data) => { status = code; body = data; },
+      readUrl: () => new URL("http://127.0.0.1"),
+      withSecurityHeaders: (headers) => headers,
+    });
+    const request = (method: string, pathname: string) => router({
+      req: { method } as IncomingMessage,
+      res: { setHeader: () => {} } as unknown as ServerResponse,
+      pathname,
+    });
+    const quiet = () => { expect(JSON.stringify(body)).not.toContain(secret); expect(engine.snapshot().views).toEqual([]); };
+
+    await request("GET", "/api/v1/browser/passwords");
+    expect(status).toBe(200);
+    expect(body).toEqual({ available: true, reason: null, offerToSave: true, osAuthSupported: true, entries: [{ id: "entry-1", origin: "https://example.com", username: "ada", createdAt: 1, updatedAt: 2 }], neverSaveOrigins: ["https://never.example"] });
+    expect(commands.at(-1)).toMatchObject({ method: DESKTOP_BROWSER_PASSWORDS, viewId: DESKTOP_BROWSER_SHELL_VIEW, params: { action: "state" } });
+    quiet();
+
+    payload = { id: "entry-1" };
+    await request("POST", "/api/v1/browser/passwords/reveal");
+    expect(status).toBe(200);
+    expect(body).toEqual({ password: secret });
+    expect(commands.at(-1)?.params).toEqual({ action: "reveal", id: "entry-1" });
+
+    await request("POST", "/api/v1/browser/passwords/copy");
+    expect(status).toBe(200);
+    expect(body).toEqual({ copied: true });
+    quiet();
+
+    payload = { origin: "https://example.com/login", username: "ada", password: secret };
+    await request("POST", "/api/v1/browser/passwords/save");
+    expect(status).toBe(200);
+    expect(body).toEqual({ entry: { id: "entry-1", origin: "https://example.com", username: "ada", createdAt: 1, updatedAt: 2 }, created: true });
+    expect(commands.at(-1)?.params).toEqual({ action: "save", origin: "https://example.com", username: "ada", password: secret });
+    quiet();
+
+    payload = { id: "entry-1", username: "grace", password: "next-secret" };
+    await request("POST", "/api/v1/browser/passwords/update");
+    expect(status).toBe(200);
+    expect(body).toEqual({ entry: { id: "entry-1", origin: "https://example.com", username: "grace", createdAt: 1, updatedAt: 2 } });
+    expect(commands.at(-1)?.params).toMatchObject({ action: "update", id: "entry-1", username: "grace", password: "next-secret" });
+    quiet();
+
+    payload = { id: "entry-1" };
+    await request("POST", "/api/v1/browser/passwords/delete");
+    expect(status).toBe(200);
+    expect(body).toEqual({ deleted: true });
+    quiet();
+
+    await request("GET", "/api/v1/browser/passwords/settings");
+    expect(status).toBe(200);
+    expect(body).toEqual({ available: true, reason: null, offerToSave: true, osAuthSupported: true });
+    quiet();
+    payload = { enabled: false };
+    await request("POST", "/api/v1/browser/passwords/settings");
+    expect(status).toBe(200);
+    expect(body).toEqual({ offerToSave: false });
+    expect(commands.at(-1)?.params).toEqual({ action: "set-offer-to-save", enabled: false });
+    quiet();
+
+    await request("GET", "/api/v1/browser/passwords/never-save");
+    expect(body).toEqual({ neverSaveOrigins: ["https://never.example"] });
+    quiet();
+    payload = { origin: "https://never.example/path" };
+    await request("POST", "/api/v1/browser/passwords/never-save");
+    expect(status).toBe(200);
+    expect(commands.at(-1)?.params).toEqual({ action: "add-never-save", origin: "https://never.example" });
+    quiet();
+    await request("DELETE", "/api/v1/browser/passwords/never-save");
+    expect(commands.at(-1)?.params).toEqual({ action: "remove-never-save", origin: "https://never.example" });
+    quiet();
+
+    payload = { origin: "javascript:alert(1)", username: "ada", password: secret };
+    const sent = commands.length;
+    await request("POST", "/api/v1/browser/passwords/save");
+    expect(status).toBe(400);
+    expect(body).toEqual({ error: "invalid_request" });
+    expect(commands).toHaveLength(sent);
+
+    payload = { id: "entry-1" };
+    failure = "os_auth_cancelled";
+    await request("POST", "/api/v1/browser/passwords/reveal");
+    expect(status).toBe(403);
+    expect(body).toMatchObject({ error: "os_auth_cancelled" });
+    failure = "os_auth_unavailable";
+    await request("POST", "/api/v1/browser/passwords/copy");
+    expect(status).toBe(503);
+    expect(body).toMatchObject({ error: "os_auth_unavailable" });
+    failure = "os_auth_failed";
+    await request("POST", "/api/v1/browser/passwords/reveal");
+    expect(status).toBe(403);
+    expect(body).toMatchObject({ error: "os_auth_failed" });
+    failure = "encryption_unavailable";
+    await request("GET", "/api/v1/browser/passwords");
+    expect(status).toBe(503);
+    expect(body).toMatchObject({ error: "encryption_unavailable", message: expect.any(String) });
+    expect(JSON.stringify(body)).not.toContain(secret);
+
+    const offline = new DesktopEngine({ publish: () => {}, log: () => {} });
+    const offlineService = new BrowserService({ enabled: () => true, availability: () => ({ available: false, reason: "desktop_required", host: null }), desktop: offline, log: () => {}, defaultProfile: { read: () => null, write: () => {} } });
+    const offlineRouter = createBrowserRouter({
+      browserService: offlineService,
+      browserMcp: { },
+      objectiveRecords: { get: () => null },
+      desktopEngine: offline,
+      surfaceMode: () => "native",
+      isNativeBrowserWrite: () => true,
+      isManagingDesktopProcess: () => true,
+      viewerFrameRead: () => "ok",
+      isLoopbackListener: () => true,
+      isSameOriginConsoleRead: () => true,
+      isWriteAdmitted: () => true,
+      isExactConsoleOrigin: () => true,
+      readJsonBody: async <T>() => ({} as T),
+      writeJson: (_res, code, data) => { status = code; body = data; },
+      readUrl: () => new URL("http://127.0.0.1"),
+      withSecurityHeaders: (headers) => headers,
+    });
+    await offlineRouter({ req: { method: "GET" } as IncomingMessage, res: { setHeader: () => {} } as unknown as ServerResponse, pathname: "/api/v1/browser/passwords" });
+    expect(status).toBe(409);
+    expect(body).toMatchObject({ error: "desktop_required" });
+
+    failure = null;
+    let queryOrigin = "javascript:alert(1)";
+    let writtenHead: { status: number; headers: Record<string, string> } | null = null;
+    let writtenBody: Buffer | null = null;
+    const iconBytes = new Uint8Array([137, 80, 78, 71]);
+    const iconFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "https://example.com/favicon.ico") {
+        return new Response(iconBytes, { headers: { "Content-Type": "image/png" } });
+      }
+      return new Response(null, { status: 404 });
+    });
+    try {
+      const iconRouter = createBrowserRouter({
+        browserService: service,
+        browserMcp: { },
+        objectiveRecords: { get: () => null },
+        desktopEngine: engine,
+        surfaceMode: () => "native",
+        isNativeBrowserWrite: () => true,
+        isManagingDesktopProcess: () => false,
+        viewerFrameRead: () => "ok",
+        isLoopbackListener: () => true,
+        isSameOriginConsoleRead: () => true,
+        isWriteAdmitted: () => true,
+        isExactConsoleOrigin: () => true,
+        readJsonBody: async <T>() => ({} as T),
+        writeJson: (_res, code, data) => { status = code; body = data; },
+        readUrl: () => new URL(`http://127.0.0.1/api/v1/browser/passwords/favicon?origin=${encodeURIComponent(queryOrigin)}`),
+        withSecurityHeaders: (headers) => headers,
+      });
+      const iconRes = {
+        setHeader: () => {},
+        writeHead: (code: number, headers: Record<string, string>) => { writtenHead = { status: code, headers }; },
+        end: (chunk: Buffer) => { writtenBody = chunk; },
+      } as unknown as ServerResponse;
+      await iconRouter({ req: { method: "GET" } as IncomingMessage, res: iconRes, pathname: "/api/v1/browser/passwords/favicon" });
+      expect(status).toBe(400);
+      queryOrigin = "https://unknown.example";
+      await iconRouter({ req: { method: "GET" } as IncomingMessage, res: iconRes, pathname: "/api/v1/browser/passwords/favicon" });
+      expect(status).toBe(404);
+      expect(iconFetch).not.toHaveBeenCalled();
+      queryOrigin = "https://example.com";
+      await iconRouter({ req: { method: "GET" } as IncomingMessage, res: iconRes, pathname: "/api/v1/browser/passwords/favicon" });
+      expect(writtenHead).toMatchObject({
+        status: 200,
+        headers: { "Content-Type": "image/png", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; sandbox" },
+      });
+      expect(writtenBody).toEqual(Buffer.from(iconBytes));
+    } finally { iconFetch.mockRestore(); }
+  });
+
+  it("reuses a cached favicon from the same registrable domain and does not fetch a different origin", async () => {
+    const history = new BrowserHistory(async () => { throw new Error("desktop_unused"); });
+    const scope = { owner: "global", profile: null, current: () => true };
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    const sibling = "https://www.example.com/favicon.ico";
+    const unrelated = "https://www.other.test/favicon.ico";
+    const fetched: string[] = [];
+    const iconFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url === sibling || url === unrelated) return new Response(bytes, { headers: { "Content-Type": "image/png" } });
+      return new Response(null, { status: 404 });
+    });
+    try {
+      await history.record(scope, [{ url: "https://www.example.com/home", title: "Home", visits: 2, lastVisited: 20 }], { iconUrl: sibling });
+      await history.record(scope, [{ url: "https://www.other.test/home", title: "Other", visits: 1, lastVisited: 10 }], { iconUrl: unrelated });
+      await history.record(scope, [{ url: "https://login.example.co.uk/start", title: "Shop", visits: 1, lastVisited: 30 }], { iconUrl: "https://login.example.co.uk/icon.png" });
+      expect(await history.faviconForUrl(scope, "https://www.example.com/home", sibling)).toMatchObject({ type: "image/png" });
+      expect(await history.faviconForUrl(scope, "https://www.other.test/home", unrelated)).toMatchObject({ type: "image/png" });
+      fetched.length = 0;
+      const shared = await history.faviconForOrigin(scope, "https://login.example.com", true);
+      expect(shared?.body).toEqual(Buffer.from(bytes));
+      expect(fetched).toEqual([]);
+      const foreign = await history.faviconForOrigin(scope, "https://login.example.co.uk", true);
+      expect(foreign).toBeNull();
+      expect(fetched).toEqual(["https://login.example.co.uk/icon.png", "https://login.example.co.uk/favicon.ico"]);
+      expect(fetched).not.toContain("https://www.example.co.uk/favicon.ico");
+    } finally { iconFetch.mockRestore(); }
+  });
+
+  it("scopes standalone CLI HTTP MCP sessions to the viewed Commodore space and closes only that CLI's tabs on release", async () => {
+    const attached = new Set<string>();
+    const answered = new Set<number>();
+    const engine = new DesktopEngine({
+      publish: (snapshot) => queueMicrotask(() => {
+        const attaching = snapshot.views.filter((view) => !attached.has(view.id));
+        for (const view of attaching) attached.add(view.id);
+        const commands = snapshot.commands.filter((command) => !answered.has(command.id));
+        const results = commands.map((command) => {
+          answered.add(command.id);
+          return { id: command.id, result: {} };
+        });
+        if (attaching.length || results.length) engine.relay("local", { attached: attaching.map((view) => view.id), results });
+      }),
+      log: () => {},
+    });
+    engine.subscriberOpened("local");
+    engine.setHost("local");
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const commodoreId = "00000000-0000-0000-0000-000000000009";
+    const spaceId = commodoreBrowserSpaceId(commodoreId);
+    const commodoreTab = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/commodore", "agent", {
+      caller: { participantId: `commodore-session:${spaceId}`, spaceId, ownerId: spaceId },
+    });
+    const browser = createBrowserMcpHost({
+      service,
+      screenshots: { save: () => "/tmp/shot.png", release: () => {}, cleanup: () => {} },
+      objectiveRecords: () => [],
+      commodoreExists: (id) => id === commodoreId,
+    });
+    const conn = browser.connect();
+    try {
+      const label = "standalone-cli:claude:test-1";
+      browser.registerStandaloneSession(label, { commodoreId });
+      expect(browser.isSessionOwner(label)).toBe(true);
+      const endpoint = await conn.getEndpoint();
+      const [issued] = conn.issueSessionToken({ label, cwd: "/tmp" });
+      const url = endpoint.servers[0]!.url;
+      const callMcp = async (method: string, params: Record<string, unknown>, sessionId?: string) => {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            Authorization: `Bearer ${issued!.token}`,
+            Connection: "close",
+            ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        });
+        const text = await res.text();
+        return { status: res.status, text, sessionId: res.headers.get("mcp-session-id") ?? undefined };
+      };
+      const init = await callMcp("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "standalone-cli-test", version: "1.0.0" } });
+      expect(init.status).toBe(200);
+      const created = await callMcp("tools/call", { name: "tabs_create", arguments: {} }, init.sessionId);
+      expect(created.status).toBe(200);
+      expect(created.text).not.toContain("browser_not_authorized");
+      expect(created.text).not.toContain('"isError":true');
+      const tabsAfterCreate = service.state(BROWSER_GLOBAL_ID).tabs;
+      const cliTab = tabsAfterCreate.find((tab) => tab.id !== commodoreTab.id);
+      expect(cliTab?.spaceId).toBe(spaceId);
+
+      // PTY 종료 회수: 독립 CLI 가 연 탭만 닫히고, 같은 스페이스의 사령관 탭은 유지된다.
+      await browser.releaseStandaloneSession(label);
+      expect(browser.isSessionOwner(label)).toBe(false);
+      expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual([commodoreTab.id]);
+      const afterRelease = await callMcp("tools/call", { name: "tabs_create", arguments: {} }, init.sessionId);
+      expect(afterRelease.text).toContain("caller_unresolved");
+    } finally {
+      await conn.dispose();
+      await browser.dispose();
+    }
+  });
+});
