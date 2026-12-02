@@ -419,7 +419,16 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     const managedLifecycle = createManagedLifecycleBridge({
       registry,
       managedHome: { state: managedHomeState, run: managedHomeRun },
-      managedWsl: { list: managedWslList, run: managedWslRun },
+      managedWsl: {
+        list: managedWslList,
+        run: managedWslRun,
+        distros: async () => [],
+        inspect: async () => { throw new Error("wsl_unavailable"); },
+        add: () => { throw new Error("wsl_unavailable"); },
+        takeOver: async () => { throw new Error("wsl_unavailable"); },
+        update: async () => { throw new Error("wsl_unavailable"); },
+        remove: async () => false,
+      },
       emitWake: (ev) => bridge?.emit("connections.wake", ev),
       emitManagedTargetsChanged: (targets) => bridge?.emit("shell.managedTargetsChanged", { targets }),
       log: (msg) => logs.push(msg),

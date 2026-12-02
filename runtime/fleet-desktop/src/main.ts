@@ -86,7 +86,7 @@ import { createConnectionRelay } from "./connection-relay.js";
 import { createConnectionSocketRelay } from "./connection-socket-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
-import { createManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
+import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
 import { createOwnScreenController, isOwnScreenMode, toBridgeConnectionRecords } from "./own-screen-controller.js";
 import {
   createOwnScreenPageHost,
@@ -1430,20 +1430,7 @@ async function boot(): Promise<void> {
           },
         },
         ...(wslConsoles === null ? {} : {
-          managedWsl: {
-            list: async () => (await wslConsoles.list()).map((view) => ({
-              key: view.key,
-              label: view.distro,
-              origin: view.origin,
-              state: { management: view.management, lifecycle: view.lifecycle, identityProven: view.identityProven },
-            })),
-            run: (key, action) =>
-              action === "start"
-                ? wslConsoles.start(key)
-                : action === "restart"
-                  ? wslConsoles.restart(key)
-                  : wslConsoles.stop(key).then(() => null),
-          },
+          managedWsl: createManagedWslPort(wslConsoles),
         }),
         powerMonitor,
         emitWake: (event) => {
@@ -1451,6 +1438,9 @@ async function boot(): Promise<void> {
         },
         emitManagedTargetsChanged: (targets) => {
           screenBridge?.emit("shell.managedTargetsChanged", { targets });
+        },
+        emitManagedDetailsChanged: (event) => {
+          screenBridge?.emit("shell.managedDetailsChanged", event);
         },
         log: (message) => logger.info(message),
       })

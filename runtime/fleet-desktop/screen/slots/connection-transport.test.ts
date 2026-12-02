@@ -764,7 +764,8 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       dispose();
     }
 
-    // Partial preload for `connections` resolves as `preload-partial` and routes real methods while filling the rest.
+    // Partial preload for `connections` resolves as `preload-partial` with zero fake fill-in:
+    // real methods forward to preload, and missing methods reject with `bridge_unavailable:*`.
     const realAdd = vi.fn(async () => ({ ok: true as const, id: "remote-real" }));
     const resolved = resolveDesktopBridge({
       fleetDesktop: {
@@ -776,13 +777,19 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
         },
       },
     });
+    expect(resolved.mode).toBe("preload");
+    expect(resolved.fake).toBeUndefined();
+    expect("fake" in resolved).toBe(false);
     expect(resolved.domainSources.connections).toBe("preload-partial");
-    expect(resolved.connectionsFakeMethods).not.toContain("add");
-    expect(resolved.connectionsFakeMethods).toContain("join");
+    expect(resolved.missingMethods).not.toContain("connections.add");
+    expect(resolved.missingMethods).toContain("connections.join");
     expect(await resolved.bridge.connections.add({ accessLink: "fleet://join?x=1" })).toEqual({
       ok: true,
       id: "remote-real",
     });
     expect(realAdd).toHaveBeenCalledTimes(1);
+    await expect(resolved.bridge.connections.join!({ id: "home", cause: "open" })).rejects.toThrow(
+      /bridge_unavailable:connections\.join/u,
+    );
   });
 });

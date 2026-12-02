@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 import {
-  createAllFakeDomainSources,
+  createAllMemoryFakeDomainSources,
+  PRELOAD_BRIDGE_METHODS,
+  PRELOAD_ON_TOPIC_MAPPINGS,
   type BridgeDomainKey,
   type BridgeDomainSources,
   type DesktopBridgeClient,
@@ -36,11 +38,10 @@ export interface DiagnosticRuntimeContext {
   readonly bridge: DesktopBridgeClient;
   readonly domainSources?: BridgeDomainSources;
   readonly preloadDomains?: readonly BridgeDomainKey[];
-  readonly fakeFallbackDomains?: readonly BridgeDomainKey[];
-  readonly shellFakeMethods?: readonly string[];
-  readonly connectionsFakeMethods?: readonly string[];
+  readonly unavailableDomains?: readonly BridgeDomainKey[];
+  readonly missingMethods?: readonly string[];
+  readonly missingTopics?: readonly string[];
   readonly onPreloadTopics?: readonly string[];
-  readonly onFakeTopics?: readonly string[];
   readonly fake?: MemoryDesktopBridgeController;
 }
 
@@ -221,17 +222,19 @@ function DiagnosticApp({
   const [locale, setLocale] = useState<"en" | "ko">(
     context.bridge.bootstrap.locale.toLowerCase().startsWith("ko") ? "ko" : "en",
   );
-  const domainSources: BridgeDomainSources = context.domainSources ?? createAllFakeDomainSources();
+  const isPreviewFake = context.mode === "memory-fake";
+  const domainSources: BridgeDomainSources = context.domainSources ?? createAllMemoryFakeDomainSources();
   const preloadDomains: readonly BridgeDomainKey[] =
     context.preloadDomains
-    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] !== "fake-fallback");
-  const fakeFallbackDomains: readonly BridgeDomainKey[] =
-    context.fakeFallbackDomains
-    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] === "fake-fallback");
-  const shellFakeMethods = context.shellFakeMethods ?? [];
-  const connectionsFakeMethods = context.connectionsFakeMethods ?? [];
+    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter(
+      (k) => domainSources[k] === "preload" || domainSources[k] === "preload-partial",
+    );
+  const unavailableDomains: readonly BridgeDomainKey[] =
+    context.unavailableDomains
+    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] === "unavailable");
+  const missingMethods = context.missingMethods ?? [];
+  const missingTopics = context.missingTopics ?? [];
   const onPreloadTopics = context.onPreloadTopics ?? [];
-  const onFakeTopics = context.onFakeTopics ?? [];
   const [theme, setTheme] = useState<"dark" | "light">(
     typeof document !== "undefined" && document.documentElement.dataset.theme === "light" ? "light" : "dark",
   );
@@ -910,7 +913,8 @@ function DiagnosticApp({
       data-fleet-diagnostic="ready"
       data-bridge-mode={context.mode}
       data-preload-domains={preloadDomains.join(",")}
-      data-fake-domains={fakeFallbackDomains.join(",")}
+      data-unavailable-domains={unavailableDomains.join(",")}
+      data-missing-methods={missingMethods.join(",")}
       data-bridge-domain-sources={JSON.stringify(domainSources)}
       data-ready-signaled={String(readySignaled)}
       data-app-version={slots.shell.appVersion ?? ""}
@@ -928,12 +932,22 @@ function DiagnosticApp({
         <h1 className="diag-title">Fleet Desktop Screen Diagnostic</h1>
         <div className="diag-badges">
           <span className="diag-badge" data-testid="badge-mode">mode:{context.mode}</span>
-          <span className="diag-badge is-ok" data-testid="badge-preload-count">
-            real:{preloadDomains.length}
-          </span>
-          <span className={`diag-badge${fakeFallbackDomains.length > 0 ? " is-rejected" : " is-ok"}`} data-testid="badge-fake-count">
-            fake:{fakeFallbackDomains.length}
-          </span>
+          {isPreviewFake ? (
+            <span className="diag-badge is-rejected" data-testid="badge-fake-count">
+              fake-preview
+            </span>
+          ) : (
+            <>
+              <span className="diag-badge is-ok" data-testid="badge-preload-count">
+                real:{preloadDomains.length}
+              </span>
+              {(missingMethods.length > 0 || missingTopics.length > 0) && (
+                <span className="diag-badge is-rejected" data-testid="badge-missing-count">
+                  missing:{missingMethods.length + missingTopics.length}
+                </span>
+              )}
+            </>
+          )}
           <span className="diag-badge" data-testid="badge-version">v{slots.shell.appVersion ?? "null"}</span>
           <span className="diag-badge" data-testid="badge-layout">layout:{slots.shell.layout}</span>
           <span className="diag-badge" data-testid="badge-theme">theme:{theme}</span>
@@ -945,12 +959,12 @@ function DiagnosticApp({
       </header>
 
       <section className="diag-card" data-testid="section-bridge-domains">
-        <h2>Bridge Domains (Real Preload vs Fake Fill-In)</h2>
+        <h2>{isPreviewFake ? "Bridge Domains (Preview Memory Fake)" : "Bridge Domains (Real Preload)"}</h2>
         <div className="diag-badges" data-testid="bridge-domain-sources">
           {(Object.entries(domainSources) as Array<[BridgeDomainKey, string]>).map(([domain, source]) => (
             <span
               key={domain}
-              className={`diag-badge ${source === "preload" ? "is-ok" : "is-rejected"}`}
+              className={`diag-badge ${source === "preload" ? "is-ok" : source === "unavailable" ? "" : "is-rejected"}`}
               data-testid={`domain-source-${domain}`}
               data-source={source}
             >
@@ -958,16 +972,26 @@ function DiagnosticApp({
             </span>
           ))}
         </div>
-        {(fakeFallbackDomains.length > 0 || shellFakeMethods.length > 0 || connectionsFakeMethods.length > 0 || onFakeTopics.length > 0) && (
+        {isPreviewFake ? (
+          <pre className="diag-pre" data-testid="bridge-domain-details-json">
+            {JSON.stringify(
+              {
+                previewFakeMethods: PRELOAD_BRIDGE_METHODS,
+                previewFakeTopics: PRELOAD_ON_TOPIC_MAPPINGS.map((m) => m.preloadMethod),
+              },
+              null,
+              2,
+            )}
+          </pre>
+        ) : (missingMethods.length > 0 || missingTopics.length > 0) && (
           <pre className="diag-pre" data-testid="bridge-domain-details-json">
             {JSON.stringify(
               {
                 preloadDomains,
-                fakeFallbackDomains,
-                shellFakeMethods,
-                connectionsFakeMethods,
+                unavailableDomains,
+                missingMethods,
+                missingTopics,
                 onPreloadTopics,
-                onFakeTopics,
               },
               null,
               2,
