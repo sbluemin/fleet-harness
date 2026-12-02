@@ -22,7 +22,6 @@
     "@fleet-console/approval": "workspace:*",
     "@fleet-console/infra": "workspace:*",
     "@fleet-console/lifecycle": "workspace:*",
-    "@fleet-console/markdown": "workspace:*",
     "@fleet-console/process": "workspace:*",
     "@fleet-console/updates": "workspace:*",
     "@modelcontextprotocol/sdk": "1.30.0",
@@ -39,6 +38,7 @@
     "zod": "^4.4.1"
   },
   "devDependencies": {
+    "@fleet-console/openui": "workspace:*",
     "@fleet-console/protocol": "workspace:*",
     "@types/node": "^24.10.0",
     "@types/react": "^19.0.0",

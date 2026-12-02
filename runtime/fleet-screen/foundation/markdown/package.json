@@ -36,16 +36,11 @@
       "types": "./openui.ts",
       "import": "./openui.ts",
       "default": "./openui.ts"
-    },
-    "./openui-feedback": {
-      "types": "./openui-feedback.ts",
-      "import": "./openui-feedback.ts",
-      "default": "./openui-feedback.ts"
     }
   },
   "dependencies": {
+    "@fleet-console/openui": "workspace:*",
     "@fleet-console/ui": "workspace:*",
-    "@openuidev/lang-core": "1.0.1",
     "@openuidev/react-lang": "1.0.1",
     "dompurify": "^3.2.7",
     "highlight.js": "^11.11.1",

@@ -12,7 +12,7 @@ const foundations = [
 ];
 const substrate = path.join(repoRoot, "runtime/fleet-core/foundation/agent-runtime/src");
 const violations = [];
-const permitted = new Set(["@fleet-console/agent-runtime", "@fleet-console/process", "@fleet-console/infra", "@fleet-console/markdown", "@fleet-console/font-picker", "@fleet-console/i18n", "@fleet-console/ui", "@fleet-console/protocol"]);
+const permitted = new Set(["@fleet-console/agent-runtime", "@fleet-console/process", "@fleet-console/infra", "@fleet-console/markdown", "@fleet-console/font-picker", "@fleet-console/i18n", "@fleet-console/ui", "@fleet-console/protocol", "@fleet-console/openui"]);
 
 function files(root) {
   if (!existsSync(root)) return [];

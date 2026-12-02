@@ -1,5 +1,6 @@
 packages:
   - "runtime/fleet-protocol"
+  - "runtime/fleet-openui"
   - "runtime/fleet-protocol/foundation/i18n"
   - "runtime/fleet-protocol/foundation/link"
   - "runtime/fleet-protocol/foundation/lifecycle"

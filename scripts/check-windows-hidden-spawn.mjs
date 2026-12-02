@@ -29,6 +29,7 @@ function productRoots() {
   const roots = [
     ...["foundation", "features", "core", "cli"].map((part) => path.join(repoRoot, "runtime/fleet-core", part)),
     path.join(repoRoot, "runtime/fleet-protocol/foundation"),
+    path.join(repoRoot, "runtime/fleet-openui"),
   ];
   const plugins = path.join(repoRoot);
   for (const entry of safeReaddir(plugins)) roots.push(path.join(plugins, entry, "server"));

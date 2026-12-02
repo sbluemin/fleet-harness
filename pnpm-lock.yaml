@@ -95,9 +95,6 @@ importers:
       '@fleet-console/lifecycle':
         specifier: workspace:*
         version: link:../fleet-protocol/foundation/lifecycle
-      '@fleet-console/markdown':
-        specifier: workspace:*
-        version: link:../fleet-screen/foundation/markdown
       '@fleet-console/process':
         specifier: workspace:*
         version: link:foundation/process
@@ -141,6 +138,9 @@ importers:
         specifier: ^4.4.1
         version: 4.4.1
     devDependencies:
+      '@fleet-console/openui':
+        specifier: workspace:*
+        version: link:../fleet-openui
       '@fleet-console/protocol':
         specifier: workspace:*
         version: link:../fleet-protocol
@@ -389,6 +389,22 @@ importers:
         specifier: 4.0.18
         version: 4.0.18(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
 
+  runtime/fleet-openui:
+    dependencies:
+      '@openuidev/lang-core':
+        specifier: 1.0.1
+        version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(zod@4.4.1)
+      marked:
+        specifier: ^16.4.1
+        version: 16.4.2
+      zod:
+        specifier: ^4.4.1
+        version: 4.4.1
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+
   runtime/fleet-protocol:
     dependencies:
       '@fleet-console/i18n':
@@ -465,6 +481,9 @@ importers:
       '@fleet-console/markdown':
         specifier: workspace:*
         version: link:foundation/markdown
+      '@fleet-console/openui':
+        specifier: workspace:*
+        version: link:../fleet-openui
       '@fleet-console/protocol':
         specifier: workspace:*
         version: link:../fleet-protocol
@@ -593,12 +612,12 @@ importers:
 
   runtime/fleet-screen/foundation/markdown:
     dependencies:
+      '@fleet-console/openui':
+        specifier: workspace:*
+        version: link:../../../fleet-openui
       '@fleet-console/ui':
         specifier: workspace:*
         version: link:../ui
-      '@openuidev/lang-core':
-        specifier: 1.0.1
-        version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(zod@4.4.1)
       '@openuidev/react-lang':
         specifier: 1.0.1
         version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(react-dom@19.2.7(react@19.2.8))(react@19.2.8)(zod@4.4.1)
