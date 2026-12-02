@@ -2,7 +2,12 @@
 import { act } from "react";
 import { describe, expect, it } from "vitest";
 
-import { createMemoryDesktopBridge } from "../bridge-client.js";
+import {
+  createMemoryDesktopBridge,
+  resolveDesktopBridge,
+  type BridgeTitleBarCutouts,
+  type DesktopPreloadApi,
+} from "../bridge-client.js";
 import { createDesktopScreenSlots } from "../slots/index.js";
 import { createDiagnosticMountScreen } from "./diagnostic-app.js";
 
@@ -58,6 +63,166 @@ describe("Diagnostic screen", () => {
         const entry = rootEl.querySelector(`[data-result-for='${resultId}']`);
         expect(entry?.getAttribute("data-status")).toBe("rejected");
       }
+    } finally {
+      await act(async () => {
+        handle?.unmount();
+      });
+      slotsHandle.dispose();
+      rootEl.remove();
+    }
+  });
+
+  it("adapts partial DesktopPreloadApi (bootstrap + shell + on.shell*), fills missing domains with fake, and renders domain sources", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const realCalls: Array<{ readonly method: string; readonly args: unknown }> = [];
+    const cutoutsListeners = new Set<(cutouts: BridgeTitleBarCutouts) => void>();
+
+    const preloadApi: DesktopPreloadApi = {
+      bootstrap: {
+        schemaVersion: 1,
+        platform: "darwin",
+        appVersion: "0.49.2",
+        locale: "ko",
+        storage: { entries: { "fleet-console.theme-hint": "dark" }, maxBytes: 5 * 1024 * 1024 },
+        connections: { all: [], homeId: null, preferredId: null },
+        window: {
+          state: { fullscreen: false, maximized: false, focused: true },
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+          titleBar: {
+            supported: true,
+            supportsBackdropTransparent: false,
+            cutouts: { bandHeight: 52, leading: { width: 92, height: 52 }, trailing: null },
+          },
+        },
+        managed: { targets: [], canAddManaged: false, canRequestPermission: true, canCaptureWindow: true },
+        pages: { viewport: null, presentations: [] },
+        fonts: { scale: 1 },
+        updates: { enabled: false, state: { phase: "idle" } },
+        popupLayer: { mode: "same-document" },
+      },
+      shell: {
+        async signalReady() {
+          realCalls.push({ method: "signalReady", args: {} });
+          return { ok: true };
+        },
+        async setLocale(args) {
+          realCalls.push({ method: "setLocale", args });
+          if (args.locale.includes(" ")) {
+            throw new Error("Error invoking remote method 'fleet-desktop:call': Error: bridge_rejected:invalid_args");
+          }
+          return { ok: true };
+        },
+        async setAppearance(args) {
+          realCalls.push({ method: "setAppearance", args });
+          return { ok: true };
+        },
+        async storageSet(args) {
+          realCalls.push({ method: "storageSet", args });
+          return { ok: true };
+        },
+        async openExternal(args) {
+          realCalls.push({ method: "openExternal", args });
+          if (!args.url.startsWith("https://")) {
+            throw new Error("Error invoking remote method 'fleet-desktop:call': Error: bridge_rejected:invalid_args");
+          }
+          return { ok: true };
+        },
+        async windowMinimize() {
+          realCalls.push({ method: "windowMinimize", args: {} });
+          return { ok: true };
+        },
+        async windowToggleMaximize() {
+          realCalls.push({ method: "windowToggleMaximize", args: {} });
+          return { ok: true };
+        },
+        async windowClose() {
+          realCalls.push({ method: "windowClose", args: {} });
+          return { ok: true };
+        },
+        async titleBarSetBand(args) {
+          realCalls.push({ method: "titleBarSetBand", args });
+          if (args.height < 24) {
+            throw new Error("Error invoking remote method 'fleet-desktop:call': Error: bridge_rejected:invalid_args");
+          }
+          const next: BridgeTitleBarCutouts = {
+            bandHeight: args.height,
+            leading: { width: 92, height: args.height },
+            trailing: null,
+          };
+          for (const listener of cutoutsListeners) listener(next);
+          return { ok: true };
+        },
+        async titleBarSetBackdropTransparent(args) {
+          realCalls.push({ method: "titleBarSetBackdropTransparent", args });
+          return { ok: true };
+        },
+      },
+      on: {
+        shellInsetsChanged: () => () => {},
+        shellWindowStateChanged: () => () => {},
+        shellTitleBarCutoutsChanged: (listener) => {
+          cutoutsListeners.add(listener);
+          return () => cutoutsListeners.delete(listener);
+        },
+        shellStoragePrefixRemoved: () => () => {},
+      },
+    };
+
+    const resolved = resolveDesktopBridge({ fleetDesktop: preloadApi });
+    expect(resolved.mode).toBe("preload");
+    expect(resolved.domainSources).toEqual({
+      bootstrap: "preload",
+      shell: "preload-partial",
+      connections: "fake-fallback",
+      popups: "fake-fallback",
+      pages: "fake-fallback",
+      chrome: "fake-fallback",
+      fonts: "fake-fallback",
+      updates: "fake-fallback",
+      on: "preload-partial",
+    });
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "on"]);
+    expect(resolved.fakeFallbackDomains).toEqual(["connections", "popups", "pages", "chrome", "fonts", "updates"]);
+
+    const slotsHandle = createDesktopScreenSlots(resolved.bridge);
+    const mount = createDiagnosticMountScreen(resolved);
+    const rootEl = document.createElement("div");
+    document.body.appendChild(rootEl);
+
+    let handle: { unmount(): void } | null = null;
+    try {
+      await act(async () => {
+        handle = mount(rootEl, slotsHandle.slots);
+      });
+      await act(async () => {
+        await flushTimers(50);
+      });
+
+      const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
+      expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,on");
+      expect(diagRoot?.getAttribute("data-fake-domains")).toBe("connections,popups,pages,chrome,fonts,updates");
+      expect(rootEl.querySelector("[data-testid='domain-source-shell']")?.getAttribute("data-source")).toBe("preload-partial");
+      expect(rootEl.querySelector("[data-testid='domain-source-connections']")?.getAttribute("data-source")).toBe("fake-fallback");
+
+      // Click real shell buttons and confirm they call the real preload API and receive shellTitleBarCutoutsChanged.
+      const bandBtn = rootEl.querySelector("[data-testid='btn-titlebar-band']") as HTMLButtonElement;
+      await act(async () => {
+        bandBtn.click();
+        await flushTimers();
+      });
+      expect(realCalls.some((c) => c.method === "signalReady")).toBe(true);
+      expect(realCalls.some((c) => c.method === "titleBarSetBand" && (c.args as { height: number }).height === 44)).toBe(true);
+      const shellStateText = rootEl.querySelector("[data-testid='shell-state-json']")?.textContent ?? "";
+      expect(shellStateText).toContain('"bandHeight": 44');
+
+      // Invalid-args refusal parses Electron-prefixed `bridge_rejected:invalid_args`.
+      const invalidBtn = rootEl.querySelector("[data-testid='btn-refusal-invalid-args']") as HTMLButtonElement;
+      await act(async () => {
+        invalidBtn.click();
+        await flushTimers();
+      });
+      expect(rootEl.querySelector("[data-result-for='refusal-invalid-args']")?.getAttribute("data-status")).toBe("rejected");
     } finally {
       await act(async () => {
         handle?.unmount();
