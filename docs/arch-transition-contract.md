@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.12, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.13, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -502,9 +502,11 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
   |---|---|---|
   | 401 | `{"error":"unauthorized"}` | The credential is not accepted. When the request carried no `token`, a `Set-Cookie` that clears the pairing cookie comes with it. |
   | 403 | `{"error":"forbidden"}` | `Origin` is not this listener's. |
+  | 403 | `{"error":"host_mismatch"}` | The request's `Host` is not this listener's: the address the server publishes has changed, and a new link carries the new one. |
   | 409 | `{"error":"paired_device_limit"}` | The server remembers as many devices as it can. |
   | 429 | `{"error":"too_many_attempts"}` with `Retry-After` | Attempt budget. |
   | 503 | `{"error":"busy"}` with `Retry-After` | Not now. |
+  | 503 | `{"error":"console_starting"}` or `{"error":"archive_recovery_required"}`, no `Retry-After` | The server is not ready. |
 
 - A device that joins with a new `token` while holding a valid pairing cookie has its old pairing and that pairing's session replaced by the new one. The device list never shows one device twice. This is the server half of "pairing again" in [section 6.1](#61-server-connection).
 
@@ -520,9 +522,13 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 | 401, `"reason":"reclaimed"` | The server's owner ended this session with "disconnect" in Settings | Does not attach again by itself, not even after an app restart. Joins again when the screen calls `reopen()`. | `closed` |
 | 401 to a join without `token` | The pairing was revoked, or the server does not know this device | **Pairing is needed again.** The way out is `manage.add` ([section 6.1](#61-server-connection)). | `unauthorized` |
 | A certificate that does not match the pinned fingerprint | The server's certificate was replaced | **Pairing is needed again.** No request is sent. | `unauthorized` |
-| 429 or 503 to a join | Temporary refusal | Tries again after `Retry-After`. This is not a re-pairing case. | `reconnecting` |
+| 403 to a join (`forbidden`, `host_mismatch`) | The address this pairing was made for is no longer the server's | **Pairing is needed again.** | `unauthorized` |
+| 429 or 503 to a join | Temporary refusal | Tries again after `Retry-After`, or at the relay's own interval when there is none. This is not a re-pairing case. | `reconnecting` |
+| 403 `{"error":"monitoring_read_only"}` to a write | A live `monitoring` session tried to write | Passes the answer on. Does not join again. | Unchanged |
 
 - Idle expiry closes that session's open transports and nothing more. While the pairing is alive the relay attaches again by itself, as in the first row.
+- **Only HTTP answers decide connection status.** A relay and the new screen do not change a connection's status on the SSE event `control:reclaimed`. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can. The event stays for old apps ([section 9](#9-old-app-compatibility)).
+- **How a socket ends.** When a session ends the server drops its terminal and chat sockets without a close frame; the client sees code 1006. After a drop the relay or the screen learns the reason from an HTTP request, by the table above.
 - A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
 
 **Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Terminal and chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
@@ -646,3 +652,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.10 | 2026-12-02 | Desktop lane's two objections to v0.9. `TitleBar.setBand(height)`: the strip height is the screen's design value and flows screen to runtime; `cutouts.bandHeight` is what the runtime applied. `PageSlot.selectSpace(surface, spaceId)` replaces `setCurrentSurface`: a surface holds a server's spaces and `surfaceId` does not name one. |
 | v0.11 | 2026-12-02 | Section 6.1: `ServerConnection.detail` never carries origin, host, port, address or fingerprint; the screen learns no address even as display text and distinguishes servers without `detail`. Follows the person's decision of 2026-11-28 recorded in `runtime/fleet-mobile/TRANSPORT_BLOCKERS.md`. |
 | v0.12 | 2026-12-02 | Section 7: Desktop terminal and chat sockets are relayed by the main process and the document reaches only the app origin, so it never learns a server's host and port (desktop lane; the person's decision of 2026-11-28). The server's socket Origin gate is no longer widened. Section 6.1: optional `ServerConnection.mark` (mobile lane). |
+| v0.13 | 2026-12-02 | Section 7.1 (core lane, four supplements): `403 monitoring_read_only` for a monitoring session's write, status unchanged; only HTTP answers decide connection status, not the SSE `control:reclaimed` event; join failures `403 host_mismatch` (403 means pair again) and `503` without `Retry-After`; sockets end without a close frame (1006) and the reason is read over HTTP. |
