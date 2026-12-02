@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { BrowserSuggestionSettings } from "@fleet-console/protocol/features/browser/shared/suggestions";
 
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { getTransitionalServer, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 const endpoint = "/api/v1/browser/suggestion-settings";
@@ -12,12 +14,20 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 const getSnapshot = () => snapshot;
 function publish(next: typeof snapshot) { snapshot = next; listeners.forEach((listener) => listener()); }
 
+function resetSuggestionSettingsForSwitch(): void {
+  snapshotServerId = getTransitionalServer()?.id ?? null;
+  ++generation;
+  if (snapshot.settings !== null || snapshot.saving || snapshot.failed) {
+    publish({ settings: null, saving: false, failed: false });
+  }
+}
+
+registerConnectionSwitchReset("browser:suggestion-settings", resetSuggestionSettingsForSwitch);
+
 function syncServerScope(): string | null {
   const activeId = getTransitionalServer()?.id ?? null;
   if (activeId !== snapshotServerId) {
-    snapshotServerId = activeId;
-    ++generation;
-    publish({ settings: null, saving: false, failed: false });
+    resetSuggestionSettingsForSwitch();
   }
   return activeId;
 }
@@ -56,7 +66,7 @@ export async function saveSuggestionSettings(enabled: boolean): Promise<void> {
 
 export function useSuggestionSettings() {
   const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const serverId = getTransitionalServer()?.id ?? null;
+  const serverId = (useOptionalActiveServerStore() ?? getTransitionalServer())?.id ?? null;
   // 섹션에 들어오는 마운트, 창 포커스, 활성 서버가 바뀌는 순간마다 다시 읽는다.
   useEffect(() => {
     if (serverId === null) return;

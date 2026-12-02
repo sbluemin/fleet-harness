@@ -1,6 +1,7 @@
 import type { BrowserExecutionHost, BrowserSurfaceModeKind } from "@fleet-console/protocol/desktop";
 import * as React from "react";
 
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import {
   getTransitionalServer,
   getTransitionalSlots,
@@ -64,21 +65,33 @@ const UNMANAGED_HOST: BrowserExecutionHost = { managed: false, connected: false,
 let engineState: BrowserEngineState = null;
 let engineServerId: string | null = null;
 let engineAskedAt = 0;
+let engineGeneration = 0;
 let engineInflight: Promise<void> | null = null;
 const engineListeners = new Set<() => void>();
 /** 패널이 열려 있지 않은 동안에도 다른 화면이 붙었다 떠난 사실을 글리프가 따라가는 간격. */
 const ENGINE_RECHECK_MS = 10_000;
 
-function syncEngineServerScope(): void {
-  const activeId = getTransitionalServer()?.id ?? null;
-  if (activeId === engineServerId) return;
-  engineServerId = activeId;
+function resetBrowserEngineForSwitch(): void {
+  engineServerId = getTransitionalServer()?.id ?? null;
   engineAskedAt = 0;
   engineInflight = null;
+  engineGeneration += 1;
   if (engineState !== null) {
     engineState = null;
     for (const listener of engineListeners) listener();
   }
+  if (pluginAttach !== null) {
+    pluginAttach = null;
+    for (const listener of pluginAttachListeners) listener();
+  }
+}
+
+registerConnectionSwitchReset("browser:engine", resetBrowserEngineForSwitch);
+
+function syncEngineServerScope(): void {
+  const activeId = getTransitionalServer()?.id ?? null;
+  if (activeId === engineServerId) return;
+  resetBrowserEngineForSwitch();
 }
 
 function sameEngine(current: BrowserEngineState, next: Exclude<BrowserEngineState, null>): boolean {
@@ -127,16 +140,22 @@ function askEngine(): void {
   const activeServer = getTransitionalServer();
   if (engineInflight || activeServer === null) return;
   const requestServerId = activeServer.id;
+  const requestGeneration = engineGeneration;
   engineAskedAt = Date.now();
-  engineInflight = Promise.resolve()
+  const pending = Promise.resolve()
     .then(() => serverRequest("/api/v1/browser"))
     .then(async (response) => {
-      if (!response?.ok || getTransitionalServer()?.id !== requestServerId) return;
-      const next = readBrowserEngineBody(await response.json() as { available?: unknown; surfaceMode?: unknown; executionHost?: Partial<BrowserExecutionHost> | null });
+      if (!response?.ok || requestGeneration !== engineGeneration || getTransitionalServer()?.id !== requestServerId) return;
+      const body = await response.json() as { available?: unknown; surfaceMode?: unknown; executionHost?: Partial<BrowserExecutionHost> | null };
+      if (requestGeneration !== engineGeneration || getTransitionalServer()?.id !== requestServerId) return;
+      const next = readBrowserEngineBody(body);
       if (next) publishBrowserEngine(next);
     })
     .catch(() => undefined)
-    .finally(() => { engineInflight = null; });
+    .finally(() => {
+      if (engineInflight === pending) engineInflight = null;
+    });
+  engineInflight = pending;
 }
 
 /** 전역 호스트(`BrowserSessionHost`) 한 곳에서만 주기 조회를 돌린다 — 개별 소비 컴포넌트가 부수 요청을 내지 않게 한다. */
