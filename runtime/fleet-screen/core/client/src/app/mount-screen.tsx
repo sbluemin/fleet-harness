@@ -20,7 +20,6 @@ import { closeApprovalList } from "../../../../features/execution/client/approva
 import { closeStandaloneCliPalette } from "../../../../features/execution/client/standalone-cli/store.js";
 import { hydrateUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
-import { clearCommandBoardCommodoreFilter, closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { bindConversationSurfaceLayout, notifyConversationSurfaceActiveServerChanged } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeCommanderRowMenu } from "../../../../features/workspace/client/sidebar/commander-row-menu-store.js";
 import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
@@ -589,9 +588,6 @@ function StoppedConnectionOverlay({
 
 function resetBuiltinUnmigratedFeatureStores(): void {
   abortReleaseNotesFetch();
-  closeTheaterInbox();
-  closeCommandBoard();
-  clearCommandBoardCommodoreFilter();
   closeCommanderRowMenu();
   closeApprovalList();
   closeStandaloneCliPalette();

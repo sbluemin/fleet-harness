@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -197,8 +198,39 @@ export function CommandBoardStage() {
   const filterAnchorRef = useRef<HTMLDivElement | null>(null);
   const filterSearchRef = useRef<HTMLInputElement | null>(null);
   const doneMenuAnchorRef = useRef<HTMLDivElement | null>(null);
+  const modalLayerRef = useRef<HTMLDivElement | null>(null);
   const moveInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpenedCardTriggerRef = useRef<HTMLElement | null>(null);
+
+  // 서버 전환·멈춤 오버레이의 `dismissAllLayers`로 지휘판 안의 뜬 층(필터 팝오버·완료 메뉴·모달·이동 확인)이 일괄 닫히게 등록한다.
+  usePopupDismiss({
+    open: filterOpen,
+    surfaceRef: filterAnchorRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: false,
+    onDismiss: () => setFilterOpen(false),
+  });
+  usePopupDismiss({
+    open: doneMenuOpen,
+    surfaceRef: doneMenuAnchorRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: false,
+    onDismiss: () => setDoneMenuOpen(false),
+  });
+  usePopupDismiss({
+    open: modal !== null,
+    surfaceRef: modalLayerRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: false,
+    onDismiss: () => setModal(null),
+  });
+  usePopupDismiss({
+    open: pendingMove !== null,
+    surfaceRef: modalLayerRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: false,
+    onDismiss: () => setPendingMove(null),
+  });
 
   const showToast = useCallback((next: ToastNotice) => {
     setToast(next);
@@ -1481,6 +1513,14 @@ function InlineQuickAddComposer({
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [pickerOpen]);
+
+  usePopupDismiss({
+    open: pickerOpen,
+    surfaceRef: pickerRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: false,
+    onDismiss: () => setPickerOpen(false),
+  });
 
   const selected = commodores.find((c) => c.id === commodoreId) ?? commodores[0];
 

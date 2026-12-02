@@ -3,22 +3,57 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONVERSATION_WORKBENCH_API_PATH, workbenchTiles } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { createConsoleAreaPopupSlot } from "@fleet-console/ui/console-area";
+import { PopupLayerProvider, type PopupLayerController } from "@fleet-console/ui/popup-layer";
 
 import {
   dismissRailPanel,
   notifyRailStoreActiveServerChanged,
   presentRailPanel,
 } from "../core/client/src/chrome/rail/rail-store.js";
+import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import {
   bindTestStorage,
+  createFakeDeviceStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
+import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
-import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
+import {
+  bindTransitionalServer,
+  bindTransitionalStorage,
+  notifyTransitionalServerListeners,
+} from "../core/client/src/runtime/transitional/index.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
+import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
+import {
+  getTerminalPrefsSnapshot,
+  setTerminalInactiveFlush,
+  setTerminalRenderer,
+} from "../features/execution/client/terminal/shared/terminal-preferences.js";
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
+import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
+import {
+  getCommandBoardState,
+  isCommandBoardOpen,
+  openCommandBoard,
+  setCommandBoardViewMode,
+  toggleCommandBoardCommodoreFilter,
+  useCommandBoardState,
+} from "../features/workspace/client/command-board/command-board-store.js";
+import {
+  notifyConversationSurfaceActiveServerChanged,
+  openConversationSurface,
+} from "../features/workspace/client/conversation/conversation-surface-store.js";
+import {
+  openTheaterInbox,
+  readTheaterInbox,
+  readTheaterInboxState,
+  useTheaterInboxState,
+} from "../features/workspace/client/theater-inbox/store.js";
 import {
   readFolds,
   setFold,
@@ -620,5 +655,269 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(getTheaterGroupCollapse("theater-shared")).toEqual({
       collapsedGroups: ["grp-alpha-1", "grp-alpha-2"],
     });
+  });
+
+  it("retains workspace:command-board open & commodore filter per server, keeps viewMode in storage.device, and ignores cross-server conversation-surface switch notifications", () => {
+    const storeA = makeServer("srv-a");
+    const storeB = makeServer("srv-b");
+
+    const mountScreenSwitchTo = (next: ServerStore) => {
+      // Mirrors mount-screen.tsx order: bind(deferNotify) -> notifyConversationSurfaceActiveServerChanged -> notifyTransitionalServerListeners
+      bindTransitionalServer(next, { deferNotify: true });
+      notifyConversationSurfaceActiveServerChanged();
+      notifyTransitionalServerListeners("switch");
+      resetUnmigratedStoresForConnectionSwitch();
+    };
+
+    act(() => {
+      bindTransitionalServer(storeA);
+      hydrateGlobalSettings(
+        { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commandBoard: true } } as unknown as GlobalSettingsState,
+        storeA,
+      );
+      hydrateGlobalSettings(
+        { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commandBoard: false } } as unknown as GlobalSettingsState,
+        storeB,
+      );
+    });
+
+    const boardProbe = mountProbe(() => useCommandBoardState());
+
+    // Open a conversation surface on A first, then open Command Board + set device viewMode
+    act(() => {
+      openConversationSurface("commodore", { commodoreId: "c-alpha-1" }, storeA);
+      expect(openCommandBoard({ commodoreId: "c-alpha-1" })).toBe(true);
+      toggleCommandBoardCommodoreFilter("c-alpha-2");
+      setCommandBoardViewMode("commodore");
+    });
+
+    expect(boardProbe.current().open).toBe(true);
+    expect([...boardProbe.current().selectedCommodores]).toEqual(["c-alpha-1", "c-alpha-2"]);
+    expect(boardProbe.current().viewMode).toBe("commodore");
+    expect(testStorage!.storage.device.get("fleet-console.commandBoard.viewMode")).toBe("commodore");
+
+    // Switch A -> B using exact mount-screen notification order (B has commandBoard=false and its own surface)
+    act(() => {
+      mountScreenSwitchTo(storeB);
+    });
+    expect(boardProbe.current().open).toBe(false);
+    expect(boardProbe.current().selectedCommodores.size).toBe(0);
+    expect(boardProbe.current().viewMode).toBe("commodore");
+
+    // Opening a conversation surface on B must NOT close A's retained Command Board
+    act(() => {
+      openConversationSurface("commodore", { commodoreId: "c-beta-1" }, storeB);
+    });
+    expect(isCommandBoardOpen(storeA)).toBe(true);
+
+    // Switch B -> A: restoring A's retained conversation surface must NOT close A's open Command Board!
+    act(() => {
+      mountScreenSwitchTo(storeA);
+    });
+    expect(boardProbe.current().open).toBe(true);
+    expect([...boardProbe.current().selectedCommodores]).toEqual(["c-alpha-1", "c-alpha-2"]);
+    expect(boardProbe.current().viewMode).toBe("commodore");
+
+    // Opening a brand-new conversation surface ON A still closes A's Command Board
+    act(() => {
+      openConversationSurface("commodore", { commodoreId: "c-alpha-2" }, storeA);
+    });
+    expect(boardProbe.current().open).toBe(false);
+    expect(getCommandBoardState(storeA).open).toBe(false);
+  });
+
+  it("dismisses CommandBoard filter popover and create modal when PopupLayerController.dismissAllLayers() runs", () => {
+    const storeA = makeServer("srv-a");
+    act(() => {
+      bindTransitionalServer(storeA);
+      hydrateGlobalSettings(
+        { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commandBoard: true } } as unknown as GlobalSettingsState,
+        storeA,
+      );
+      replaceCommodoreList([
+        {
+          commodoreId: "c-alpha",
+          name: "Alpha",
+          active: true,
+          run: { phase: "idle" },
+          theaters: [],
+        } as never,
+      ]);
+      openCommandBoard();
+    });
+
+    let controller: PopupLayerController | null = null;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+
+    const popupSlot = createConsoleAreaPopupSlot(() => host);
+    act(() => {
+      root.render(
+        createElement(
+          PopupLayerProvider,
+          { slot: popupSlot, screenRoot: host, onController: (next) => { controller = next; }, children: createElement(CommandBoardStage) },
+        ),
+      );
+    });
+
+    // Open filter popover & create modal
+    const filterBtn = host.querySelector<HTMLButtonElement>(".command-board-filter-trigger");
+    const createBtn = host.querySelector<HTMLButtonElement>(".command-board-primary-btn");
+    expect(filterBtn).not.toBeNull();
+    expect(createBtn).not.toBeNull();
+
+    act(() => {
+      filterBtn!.click();
+      createBtn!.click();
+    });
+    expect(host.querySelector(".command-board-popover")).not.toBeNull();
+    expect(host.querySelector(".command-board-scrim[role=\"dialog\"]")).not.toBeNull();
+
+    // Server-switch / stop-overlay layer dismissal closes both floating layers while CommandBoard itself stays open
+    expect(controller).not.toBeNull();
+    act(() => {
+      controller!.dismissAllLayers();
+    });
+    expect(host.querySelector(".command-board-popover")).toBeNull();
+    expect(host.querySelector(".command-board-scrim[role=\"dialog\"]")).toBeNull();
+    expect(isCommandBoardOpen(storeA)).toBe(true);
+  });
+
+  it("retains workspace:theater-inbox per server across desktop A -> B -> A while stripping focusRequest and disconnected opener, and clears stale desktop state on mobile switch", () => {
+    const storeA = makeServer("srv-a");
+    const storeB = makeServer("srv-b");
+    const unbindDesktop = bindViewModeLayoutPolicy("wide");
+    cleanups.push(unbindDesktop);
+
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+    const inboxProbe = mountProbe(() => useTheaterInboxState());
+
+    const connectedOpener = document.createElement("button");
+    const detachedOpener = document.createElement("button");
+    document.body.append(connectedOpener, detachedOpener);
+    cleanups.push(() => {
+      connectedOpener.remove();
+      detachedOpener.remove();
+    });
+
+    // Open on Server A with a connected opener and non-null focusRequest
+    act(() => {
+      openTheaterInbox({
+        theaterId: "t-alpha",
+        sectionId: "console:settings",
+        pageId: "theaters",
+        returnFocus: detachedOpener,
+      });
+    });
+    expect(inboxProbe.current()?.theaterId).toBe("t-alpha");
+    expect(inboxProbe.current()?.focusRequest).not.toBeNull();
+    expect(inboxProbe.current()?.opener).toBe(detachedOpener);
+
+    // Switch A -> B: B sees null (0 A leak); detach A's opener while on B
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(inboxProbe.current()).toBeNull();
+    expect(readTheaterInbox()).toBeNull();
+    expect(readTheaterInboxState(storeA)?.focusRequest).toBeNull();
+    detachedOpener.remove();
+
+    // Open distinct inbox on B with a connected opener
+    act(() => {
+      openTheaterInbox({
+        theaterId: "t-beta",
+        sectionId: "commodore:commodore",
+        pageId: "settings",
+        returnFocus: connectedOpener,
+      });
+    });
+    expect(inboxProbe.current()?.theaterId).toBe("t-beta");
+
+    // Switch B -> A (desktop): A's theaterId/address/snapshot are preserved, focusRequest is null, detached opener is cleared
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(inboxProbe.current()?.theaterId).toBe("t-alpha");
+    expect(inboxProbe.current()?.address).toEqual({ sectionId: "console:settings", pageId: "theaters" });
+    expect(readTheaterInbox()).toEqual({
+      theaterId: "t-alpha",
+      address: { sectionId: "console:settings", pageId: "theaters" },
+    });
+    expect(inboxProbe.current()?.focusRequest).toBeNull();
+    expect(inboxProbe.current()?.opener).toBeNull();
+
+    // Switch A -> B (desktop): B's connected opener stays attached while focusRequest is stripped
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(inboxProbe.current()?.theaterId).toBe("t-beta");
+    expect(inboxProbe.current()?.focusRequest).toBeNull();
+    expect(inboxProbe.current()?.opener).toBe(connectedOpener);
+
+    // Switch layout to mobile and return B -> A: mobile must NOT revive stale desktop Theater Inbox state
+    const unbindMobile = bindViewModeLayoutPolicy("compact");
+    cleanups.push(unbindMobile);
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(inboxProbe.current()).toBeNull();
+    expect(readTheaterInbox()).toBeNull();
+  });
+
+  it("persists terminal renderer and inactiveFlush preferences in storage.device with exact legacy keys across server switches and reload", () => {
+    const backend = createFakeDeviceStorage();
+    const firstStorage = createScreenStorage({ backend });
+    const unbindFirst = bindTransitionalStorage(firstStorage);
+    cleanups.push(() => {
+      unbindFirst();
+      firstStorage.dispose();
+    });
+
+    const connA = createFakeServerConnection({ id: "srv-a", kind: "home", status: "open" });
+    const connB = createFakeServerConnection({ id: "srv-b", kind: "remote", status: "open" });
+    const storeA = createServerStore({ connection: connA, screenStorage: firstStorage });
+    const storeB = createServerStore({ connection: connB, screenStorage: firstStorage });
+    cleanups.push(() => storeA.dispose(), () => storeB.dispose());
+
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+
+    setTerminalRenderer("dom");
+    setTerminalInactiveFlush("instant");
+    expect(getTerminalPrefsSnapshot().renderer).toBe("dom");
+    expect(getTerminalPrefsSnapshot().inactiveFlush).toBe("instant");
+    expect(firstStorage.device.get("fleet-plugin.terminal.renderer")).toBe("dom");
+    expect(firstStorage.device.get("fleet-plugin.terminal.inactiveFlush")).toBe("instant");
+    firstStorage.flush();
+    expect(backend.get("fleet-plugin.terminal.renderer")).toBe("dom");
+    expect(backend.get("fleet-plugin.terminal.inactiveFlush")).toBe("instant");
+    expect(backend.get("c:srv-a:fleet-plugin.terminal.renderer")).toBeNull();
+    expect(storeB.storage.get("fleet-plugin.terminal.renderer")).toBeNull();
+
+    // Switch A -> B: device preferences remain unchanged
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(getTerminalPrefsSnapshot().renderer).toBe("dom");
+    expect(getTerminalPrefsSnapshot().inactiveFlush).toBe("instant");
+
+    // Cold reload with a fresh ScreenStorage over the same device backend restores both keys
+    firstStorage.flush();
+    const reloadedStorage = createScreenStorage({ backend });
+    const unbindReloaded = bindTransitionalStorage(reloadedStorage);
+    cleanups.push(() => {
+      unbindReloaded();
+      reloadedStorage.dispose();
+    });
+    expect(getTerminalPrefsSnapshot().renderer).toBe("dom");
+    expect(getTerminalPrefsSnapshot().inactiveFlush).toBe("instant");
   });
 });
