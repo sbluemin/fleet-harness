@@ -1,38 +1,115 @@
 /**
  * Top-level Fleet Browser React chrome surface mounted inside `PageSlot`'s `host` element
  * (or inside `browser-window.html` for a detached browser window).
+ *
+ * All menus, popovers, dialogs, toasts, annotator, and control guard portal into the
+ * contract `PopupLayerSlot` via `@fleet-console/ui/popup-layer`.
  */
 
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactElement,
+} from "react";
 
-import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js";
-import { AddressBar } from "./AddressBar.js";
+import { PopupLayerProvider, usePopupLayer } from "@fleet-console/ui/popup-layer";
+
+import type {
+  ChromeBridgeClient,
+  ChromeSnapshot,
+  ChromeSuggestion,
+  ChromeSuggestSettings,
+} from "../../bridge/chrome.js";
+import { AddressBar, type AddressBarSubmitHandle } from "./AddressBar.js";
 import { createChromeTranslator } from "./messages.js";
 import { isAgentLocked, isChromeViewLocked } from "./model.js";
 import { PageArea } from "./PageArea.js";
+import { useViewportRect } from "./popups/geometry.js";
+import { MoreMenu } from "./popups/MoreMenu.js";
+import { SpacesPopover } from "./popups/SpacesPopover.js";
+import { SuggestionsPopover } from "./popups/SuggestionsPopover.js";
+import { TabRailFlyout } from "./popups/TabRailFlyout.js";
+import { TabsContextMenu } from "./popups/TabsContextMenu.js";
 import { TabStrip } from "./TabStrip.js";
-import type { BrowserChromePopupHost, ChromePopoverRequest, RemoteFrameSource } from "./types.js";
+import type {
+  ChromeLocalModalRequest,
+  ChromePopoverRequest,
+  PopupLayerSlot,
+  RemoteFrameSource,
+} from "./types.js";
 import "./chrome.css";
+
+const HOVER_LEAVE_MS = 160;
 
 export interface BrowserChromeProps {
   readonly state: ChromeSnapshot;
   readonly actions: ChromeBridgeClient;
-  readonly popups: BrowserChromePopupHost | null;
+  readonly popups: PopupLayerSlot | null;
   readonly onPageAreaElement: (element: HTMLElement | null) => void;
   readonly remoteFrames?: RemoteFrameSource | null;
   readonly onPopoverChange?: (popover: ChromePopoverRequest | null) => void;
+  readonly onModalChange?: (modal: ChromeLocalModalRequest | null) => void;
+  readonly initialPopover?: ChromePopoverRequest | null;
+  readonly initialModal?: ChromeLocalModalRequest | null;
+  readonly initialSuggestions?: readonly ChromeSuggestion[];
 }
 
-export function BrowserChrome({
+interface BrowserChromeInnerProps extends BrowserChromeProps {
+  readonly onChromeRootElement: (element: HTMLDivElement | null) => void;
+}
+
+function BrowserChromeInner({
   state,
   actions,
-  popups: _popups,
   onPageAreaElement,
   remoteFrames,
   onPopoverChange,
-}: BrowserChromeProps): ReactElement {
+  onModalChange,
+  initialPopover = null,
+  initialModal = null,
+  initialSuggestions,
+  onChromeRootElement,
+}: BrowserChromeInnerProps): ReactElement {
   const t = useMemo(() => createChromeTranslator(state.lang), [state.lang]);
-  const [activePopover, setActivePopover] = useState<ChromePopoverRequest | null>(null);
+
+  const [activePopover, setActivePopover] = useState<ChromePopoverRequest | null>(initialPopover);
+  const [activeModal, setActiveModal] = useState<ChromeLocalModalRequest | null>(initialModal);
+  const [suggestions, setSuggestions] = useState<readonly ChromeSuggestion[]>(initialSuggestions ?? []);
+  const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(-1);
+  const [suggestSettingsOverride, setSuggestSettingsOverride] = useState<ChromeSuggestSettings | null>(null);
+
+  const chromeRootRef = useRef<HTMLDivElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const urlBoxRef = useRef<HTMLDivElement | null>(null);
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const pageAreaRef = useRef<HTMLElement | null>(null);
+  const spacesButtonRef = useRef<HTMLButtonElement | null>(null);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const submitApiRef = useRef<AddressBarSubmitHandle | null>(null);
+  const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suggestSeqRef = useRef(0);
+  const activePopoverRef = useRef<ChromePopoverRequest | null>(activePopover);
+  activePopoverRef.current = activePopover;
+
+  const handleChromeRootRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      chromeRootRef.current = node;
+      onChromeRootElement(node);
+    },
+    [onChromeRootElement],
+  );
+
+  const handlePageAreaRef = useCallback(
+    (node: HTMLElement | null) => {
+      pageAreaRef.current = node;
+      onPageAreaElement(node);
+    },
+    [onPageAreaElement],
+  );
 
   const handlePopoverChange = useCallback(
     (next: ChromePopoverRequest | null) => {
@@ -42,13 +119,200 @@ export function BrowserChrome({
     [onPopoverChange],
   );
 
+  const handleModalChange = useCallback(
+    (next: ChromeLocalModalRequest | null) => {
+      setActiveModal(next);
+      onModalChange?.(next);
+    },
+    [onModalChange],
+  );
+
+  const closePopover = useCallback(() => {
+    handlePopoverChange(null);
+  }, [handlePopoverChange]);
+
+  // Clear hover leave timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (hoverLeaveTimerRef.current !== null) {
+        clearTimeout(hoverLeaveTimerRef.current);
+        hoverLeaveTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Dismiss rail flyout automatically if rail becomes pinned, horizontal, or autoExpand is turned off.
+  useEffect(() => {
+    if (
+      activePopover?.kind === "rail-flyout"
+      && (state.orientation === "horizontal" || state.pinned || !state.autoExpand)
+    ) {
+      handlePopoverChange(null);
+    }
+  }, [activePopover, state.orientation, state.pinned, state.autoExpand, handlePopoverChange]);
+
+  // Fetch live address/search suggestions whenever the suggestions query changes.
+  const suggestQuery = activePopover?.kind === "suggestions" ? activePopover.query : null;
+  useEffect(() => {
+    setSelectedSuggestionIndex(-1);
+    if (suggestQuery === null || !suggestQuery.trim()) {
+      if (!initialSuggestions) setSuggestions([]);
+      return;
+    }
+
+    const seq = ++suggestSeqRef.current;
+    let cancelled = false;
+
+    void Promise.resolve(actions.suggest({ surface: state.surface, query: suggestQuery }))
+      .then((result) => {
+        if (cancelled || seq !== suggestSeqRef.current) return;
+        if (!result) return;
+        setSuggestions(result.suggestions);
+        if (result.settings !== null) setSuggestSettingsOverride(result.settings);
+      })
+      .catch(() => {
+        if (cancelled || seq !== suggestSeqRef.current) return;
+        setSuggestions([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [actions, state.surface, suggestQuery, initialSuggestions]);
+
+  // Coordinated pointer hover between collapsed TabStrip and portaled TabRailFlyout.
+  const clearFlyoutLeaveTimer = useCallback(() => {
+    if (hoverLeaveTimerRef.current !== null) {
+      clearTimeout(hoverLeaveTimerRef.current);
+      hoverLeaveTimerRef.current = null;
+    }
+  }, []);
+
+  const handleFlyoutPointerEnter = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "touch" || state.orientation === "horizontal" || state.pinned || !state.autoExpand) {
+        return;
+      }
+      clearFlyoutLeaveTimer();
+      if (activePopoverRef.current === null && activeModal === null) {
+        handlePopoverChange({ kind: "rail-flyout" });
+      }
+    },
+    [state.orientation, state.pinned, state.autoExpand, clearFlyoutLeaveTimer, activeModal, handlePopoverChange],
+  );
+
+  const handleFlyoutPointerLeave = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "touch" || state.orientation === "horizontal" || state.pinned) return;
+      clearFlyoutLeaveTimer();
+      hoverLeaveTimerRef.current = setTimeout(() => {
+        hoverLeaveTimerRef.current = null;
+        if (activePopoverRef.current?.kind === "rail-flyout") {
+          handlePopoverChange(null);
+        }
+      }, HOVER_LEAVE_MS);
+    },
+    [state.orientation, state.pinned, clearFlyoutLeaveTimer, handlePopoverChange],
+  );
+
+  const handlePickSuggestion = useCallback((value: string) => {
+    submitApiRef.current?.submitValue(value);
+  }, []);
+
+  const handleSetSuggestEnabled = useCallback(
+    (enabled: boolean) => {
+      submitApiRef.current?.focusInput();
+      const base = suggestSettingsOverride ?? state.suggest ?? {
+        enabled: false,
+        prompted: false,
+        saving: false,
+        failed: false,
+      };
+      setSuggestSettingsOverride({ ...base, saving: true, failed: false });
+      void Promise.resolve(actions.setSuggestEnabled({ surface: state.surface, enabled }))
+        .then((nextSettings) => {
+          setSuggestSettingsOverride({
+            enabled: nextSettings ? nextSettings.enabled : enabled,
+            prompted: nextSettings ? nextSettings.prompted : true,
+            saving: false,
+            failed: false,
+          });
+          const currentQuery = activePopoverRef.current?.kind === "suggestions" ? activePopoverRef.current.query : null;
+          if (enabled && currentQuery && currentQuery.trim()) {
+            const seq = ++suggestSeqRef.current;
+            void Promise.resolve(actions.suggest({ surface: state.surface, query: currentQuery }))
+              .then((res) => {
+                if (seq !== suggestSeqRef.current || !res) return;
+                setSuggestions(res.suggestions);
+                if (res.settings !== null) setSuggestSettingsOverride(res.settings);
+              })
+              .catch(() => undefined);
+          }
+        })
+        .catch(() => {
+          setSuggestSettingsOverride({ ...base, saving: false, failed: true });
+        });
+    },
+    [actions, state.surface, state.suggest, suggestSettingsOverride],
+  );
+
+  const handleAttachScreenshot = useCallback(() => {
+    void Promise.resolve(actions.captureScreenshot({ surface: state.surface }))
+      .then((shot) => {
+        if (!shot || !shot.data) return;
+        return actions.deliverAttachment({
+          surface: state.surface,
+          kind: "screenshot",
+          pngBase64: shot.data,
+        });
+      })
+      .catch(() => undefined);
+  }, [actions, state.surface]);
+
+  const handleChooseProfile = useCallback(
+    (profile: "default" | null) => {
+      const currentProfile = state.chrome?.profile ?? null;
+      const openTabs = state.chrome?.tabs.length ?? 0;
+      if (profile === currentProfile) return;
+      if (openTabs > 0) {
+        handleModalChange({ kind: "switch-profile", profile });
+      } else {
+        void actions.setProfile({ surface: state.surface, profile });
+      }
+    },
+    [actions, state.surface, state.chrome?.profile, state.chrome?.tabs.length, handleModalChange],
+  );
+
+  const handleOpenImport = useCallback(() => {
+    void Promise.resolve(actions.listImportSources({ surface: state.surface }))
+      .then((sources) => {
+        if (sources && sources.available && sources.profiles.length > 0) {
+          handleModalChange({ kind: "import-chrome", sources });
+        }
+      })
+      .catch(() => undefined);
+  }, [actions, state.surface, handleModalChange]);
+
+  const layoutRevision = `${state.orientation}:${state.pinned}:${state.mode}:${activePopover?.kind ?? ""}`;
+  const surfaceRect = useViewportRect(chromeRootRef, activePopover?.kind === "spaces", layoutRevision);
+  const stripRect = useViewportRect(
+    stripRef,
+    activePopover?.kind === "menu" || activePopover?.kind === "spaces",
+    layoutRevision,
+  );
+  const urlBoxRect = useViewportRect(urlBoxRef, activePopover?.kind === "suggestions", layoutRevision);
+  const railRect = useViewportRect(railRef, activePopover?.kind === "rail-flyout", layoutRevision);
+
   const horizontal = state.orientation === "horizontal";
   const viewing = state.viewOnly !== null;
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const agentLocked = isAgentLocked(state);
+  const effectiveSuggestSettings = suggestSettingsOverride ?? state.suggest;
+  const hostDocument = chromeRootRef.current?.ownerDocument ?? null;
 
   return (
     <div
+      ref={handleChromeRootRef}
       className="fc-chrome"
       lang={state.lang}
       data-orientation={state.orientation}
@@ -67,6 +331,9 @@ export function BrowserChrome({
             actions={actions}
             activePopover={activePopover}
             onPopoverChange={handlePopoverChange}
+            railRef={railRef}
+            onFlyoutPointerEnter={handleFlyoutPointerEnter}
+            onFlyoutPointerLeave={handleFlyoutPointerLeave}
           />
           <AddressBar
             state={state}
@@ -74,12 +341,20 @@ export function BrowserChrome({
             actions={actions}
             activePopover={activePopover}
             onPopoverChange={handlePopoverChange}
+            stripRef={stripRef}
+            urlBoxRef={urlBoxRef}
+            spacesButtonRef={spacesButtonRef}
+            moreButtonRef={moreButtonRef}
+            suggestions={suggestions}
+            selectedSuggestionIndex={selectedSuggestionIndex}
+            onSelectedSuggestionChange={setSelectedSuggestionIndex}
+            submitApiRef={submitApiRef}
           />
           <PageArea
             state={state}
             t={t}
             actions={actions}
-            onPageAreaElement={onPageAreaElement}
+            onPageAreaElement={handlePageAreaRef}
             remoteFrames={remoteFrames}
           />
         </>
@@ -91,6 +366,14 @@ export function BrowserChrome({
             actions={actions}
             activePopover={activePopover}
             onPopoverChange={handlePopoverChange}
+            stripRef={stripRef}
+            urlBoxRef={urlBoxRef}
+            spacesButtonRef={spacesButtonRef}
+            moreButtonRef={moreButtonRef}
+            suggestions={suggestions}
+            selectedSuggestionIndex={selectedSuggestionIndex}
+            onSelectedSuggestionChange={setSelectedSuggestionIndex}
+            submitApiRef={submitApiRef}
           />
           <div className="fc-chrome-body">
             <TabStrip
@@ -99,17 +382,105 @@ export function BrowserChrome({
               actions={actions}
               activePopover={activePopover}
               onPopoverChange={handlePopoverChange}
+              railRef={railRef}
+              onFlyoutPointerEnter={handleFlyoutPointerEnter}
+              onFlyoutPointerLeave={handleFlyoutPointerLeave}
             />
             <PageArea
               state={state}
               t={t}
               actions={actions}
-              onPageAreaElement={onPageAreaElement}
+              onPageAreaElement={handlePageAreaRef}
               remoteFrames={remoteFrames}
             />
           </div>
         </>
       )}
+
+      {/* ---- Popup layer overlays (Menus & Popovers) ---- */}
+
+      {activePopover?.kind === "rail-flyout" && (
+        <TabRailFlyout
+          state={state}
+          t={t}
+          actions={actions}
+          railRect={railRect}
+          onPointerEnter={handleFlyoutPointerEnter}
+          onPointerLeave={handleFlyoutPointerLeave}
+          onContextMenu={(x, y) => {
+            clearFlyoutLeaveTimer();
+            handlePopoverChange({ kind: "tabs-menu", x, y });
+          }}
+          onClose={closePopover}
+        />
+      )}
+
+      {activePopover?.kind === "tabs-menu" && (
+        <TabsContextMenu
+          state={state}
+          t={t}
+          actions={actions}
+          at={{ x: activePopover.x, y: activePopover.y }}
+          onClose={closePopover}
+        />
+      )}
+
+      {activePopover?.kind === "spaces" && (
+        <SpacesPopover
+          state={state}
+          t={t}
+          actions={actions}
+          surfaceRect={surfaceRect}
+          stripRect={stripRect}
+          returnFocusTo={spacesButtonRef}
+          onClose={closePopover}
+        />
+      )}
+
+      {activePopover?.kind === "suggestions" && (
+        <SuggestionsPopover
+          state={state}
+          t={t}
+          urlBoxRect={urlBoxRect}
+          suggestions={suggestions}
+          selectedIndex={selectedSuggestionIndex}
+          settings={effectiveSuggestSettings}
+          hostDocument={hostDocument}
+          onPick={handlePickSuggestion}
+          onSetSuggestEnabled={handleSetSuggestEnabled}
+        />
+      )}
+
+      {activePopover?.kind === "menu" && (
+        <MoreMenu
+          state={state}
+          t={t}
+          actions={actions}
+          stripRect={stripRect}
+          returnFocusTo={moreButtonRef}
+          onClose={closePopover}
+          onAttachScreenshot={handleAttachScreenshot}
+          onOpenAnnotate={() => handleModalChange({ kind: "annotate" })}
+          onChooseProfile={handleChooseProfile}
+          onOpenImport={handleOpenImport}
+          onOpenClearProfile={() => handleModalChange({ kind: "clear-profile" })}
+        />
+      )}
     </div>
+  );
+}
+
+export function BrowserChrome(props: BrowserChromeProps): ReactElement {
+  const existingLayer = usePopupLayer();
+  const [chromeRootEl, setChromeRootEl] = useState<HTMLDivElement | null>(null);
+
+  if (props.popups !== null && existingLayer?.slot === props.popups) {
+    return <BrowserChromeInner {...props} onChromeRootElement={setChromeRootEl} />;
+  }
+
+  return (
+    <PopupLayerProvider slot={props.popups} screenRoot={chromeRootEl}>
+      <BrowserChromeInner {...props} onChromeRootElement={setChromeRootEl} />
+    </PopupLayerProvider>
   );
 }

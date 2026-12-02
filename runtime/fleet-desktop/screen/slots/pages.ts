@@ -2,7 +2,6 @@ import type { ChromeBridgeClient, ChromeLang, ChromeSnapshot } from "../../bridg
 import {
   mountBrowserChrome as defaultMountBrowserChrome,
   type BrowserChromeHandle,
-  type BrowserChromePopupHost,
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "../chrome/index.js";
@@ -19,7 +18,7 @@ import { createSlotValue, type MutableSlotValue } from "./slot-value.js";
 export type MountBrowserChromeFn = (host: HTMLElement, deps: MountBrowserChromeDeps) => BrowserChromeHandle;
 
 export interface PageSlotOptions {
-  /** Shared popup layer slot adapted into `BrowserChromePopupHost` until chrome aligns directly to `PopupLayerSlot`. */
+  /** Shared popup layer slot, handed to the chrome as it is. */
   readonly popups?: PopupLayerSlot | null;
   /** Override `mountBrowserChrome` (defaults to `screen/chrome/index.ts`'s React chrome). */
   readonly mountBrowserChrome?: MountBrowserChromeFn;
@@ -27,19 +26,6 @@ export interface PageSlotOptions {
   readonly getRemoteFrames?: (surface: PageSurface) => RemoteFrameSource | null;
   readonly requestAnimationFrame?: typeof globalThis.requestAnimationFrame;
   readonly cancelAnimationFrame?: typeof globalThis.cancelAnimationFrame;
-}
-
-/**
- * Thin adapter from Contract §6.3 `PopupLayerSlot` (`root`, `hold`, `show`) to the current
- * `screen/chrome/types.ts` `BrowserChromePopupHost` shape. Removed once chrome-dev aligns
- * `MountBrowserChromeDeps.popups` to `PopupLayerSlot` directly.
- */
-export function toBrowserChromePopupHost(popups: PopupLayerSlot): BrowserChromePopupHost {
-  return {
-    getRoot: () => popups.root.get(),
-    subscribeRoot: (listener) => popups.root.subscribe(listener),
-    hold: () => popups.hold(),
-  };
 }
 
 function surfaceKey(surface: PageSurface): string {
@@ -113,7 +99,8 @@ export function createPageSlot(
 ): { readonly slot: PageSlot; readonly dispose: () => void } {
   const mountChrome: MountBrowserChromeFn = options.mountBrowserChrome ?? defaultMountBrowserChrome;
   const chromeActions: ChromeBridgeClient = bridge.chrome ?? createFallbackChromeBridgeClient();
-  const popupHost: BrowserChromePopupHost | null = options.popups ? toBrowserChromePopupHost(options.popups) : null;
+  // The chrome takes the contract's `PopupLayerSlot` (`root`, `hold`, `show`) as it is.
+  const popupHost: PopupLayerSlot | null = options.popups ?? null;
 
   const raf = options.requestAnimationFrame
     ?? (typeof globalThis.requestAnimationFrame === "function"

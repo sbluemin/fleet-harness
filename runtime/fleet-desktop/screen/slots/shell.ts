@@ -239,7 +239,7 @@ export function createShellSlot(
   const slot: ShellSlot = {
     appVersion: bootstrap.appVersion,
     layout: "wide",
-    // Contract v0.30: add `routeBase: DESKTOP_ROUTE_BASE` here once `ShellSlot.routeBase` lands in `@fleet-console/screen/slots`.
+    routeBase: DESKTOP_ROUTE_BASE,
     signalReady,
     setLocale(locale) {
       void bridge.shell.setLocale({ locale });

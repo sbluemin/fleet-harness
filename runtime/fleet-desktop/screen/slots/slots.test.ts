@@ -22,7 +22,7 @@ import {
   RELAY_REQUEST_ID_HEADER,
 } from "./connections.js";
 import { createDesktopScreenSlots } from "./index.js";
-import { createPageSlot, toBrowserChromePopupHost, type MountBrowserChromeFn } from "./pages.js";
+import { createPageSlot, type MountBrowserChromeFn } from "./pages.js";
 import { createPopupLayerSlot } from "./popups.js";
 import { createShellSlot, DESKTOP_ROUTE_BASE } from "./shell.js";
 import { createFontSlot } from "./fonts.js";
@@ -726,7 +726,7 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
     assembled.dispose();
   });
 
-  it("mounts real React screen/chrome mountBrowserChrome on pages.attach, observes [data-fc-page-area], and adapts popups", async () => {
+  it("mounts real React screen/chrome mountBrowserChrome on pages.attach, observes [data-fc-page-area], and passes the popup slot through", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const fake = createMemoryDesktopBridge();
     const popups = createPopupLayerSlot(fake.bridge);
@@ -787,10 +787,8 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
         bounds: { x: 72, y: 90, width: 640, height: 480 },
       });
 
-      // Verify thin PopupLayerSlot -> BrowserChromePopupHost adapter forwards root & hold cleanly.
-      const adapted = toBrowserChromePopupHost(popups.slot);
-      expect(adapted.getRoot()).toBe(popups.slot.root.get());
-      const release = adapted.hold();
+      // The chrome receives the contract's PopupLayerSlot directly: hold() is counted on the slot itself.
+      const release = popups.slot.hold();
       expect(popups.getCounts()).toEqual({ holdCount: 1, showCount: 0 });
       release();
       expect(popups.getCounts()).toEqual({ holdCount: 0, showCount: 0 });

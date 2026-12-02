@@ -10,7 +10,7 @@ import { QUOTA_PLUGIN_ID, QUOTA_USAGE_SECTION_ID } from "./section-id.js";
 import type { ComposerTopEntryContext } from "../../workspace/shared/surface-contracts.js";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
-import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/ai-gateway";
+import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
 import type { LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
