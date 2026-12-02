@@ -983,6 +983,7 @@ describe("terminal input right (contract section 8)", () => {
       const terminal = new FakeTerminal();
       const statuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
       const connection = createTerminalConnection({
+        serverStore: store,
         ticketFields: { cli: "claude", commodoreId: "c1", theaterId: "missing" },
         colorScheme: "dark",
         terminal,
@@ -1050,6 +1051,7 @@ describe("terminal input right (contract section 8)", () => {
       try {
         const roStatuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
         const roTerminalConn = createTerminalConnection({
+          serverStore: roStore,
           ticketFields: { cli: "claude" },
           terminal: new FakeTerminal(),
           onStatus: (kind, code) => roStatuses.push({ kind, ...(code === undefined ? {} : { code }) }),

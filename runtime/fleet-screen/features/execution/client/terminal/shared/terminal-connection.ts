@@ -5,7 +5,6 @@ import {
   type ServerStore,
 } from "../../../../../core/client/src/runtime/server-store.js";
 import {
-  getTransitionalServer,
   isNoActiveConnectionError,
   serverSocket,
 } from "../../../../../core/client/src/runtime/transitional/index.js";
@@ -76,7 +75,9 @@ export interface TerminalConnectionOptions {
    * 소켓 핸들러를 꽂는다 — `OpenedSocket`이 핸들러 등록 전 프레임을 버퍼링하므로 재생 바이트가 정리보다 먼저 쓰이지 않는다.
    */
   readonly onAttach?: (info: TerminalAttachInfo) => void | Promise<void>;
-  /** 선택적 소켓 열기 주입(기본: 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
+  /** 명시적 서버 스토어(지정 시 과도기 창구 대신 이 서버의 소켓과 재개방 대기를 직접 사용). */
+  readonly serverStore?: ServerStore | null;
+  /** 선택적 소켓 열기 주입(기본: `serverStore.socket` 또는 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
   readonly openSocket?: TerminalSocketOpener;
 }
 
@@ -185,7 +186,9 @@ function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<
 export function createTerminalConnection(options: TerminalConnectionOptions): TerminalConnection {
   const abort = new AbortController();
   const encoder = new TextEncoder();
-  const openSocket: TerminalSocketOpener = options.openSocket ?? serverSocket;
+  const serverStore = options.serverStore ?? null;
+  const openSocket: TerminalSocketOpener = options.openSocket
+    ?? (serverStore ? (kind, fields) => serverStore.socket(kind, fields) : serverSocket);
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
   let socket: SocketLike | null = null;
   let inputSubscriptions: Array<{ readonly dispose: () => void }> = [];
@@ -344,7 +347,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
           }
           if (err.kind === "unavailable") {
             const code = err.code === "unauthorized" ? "unauthorized" : CONSOLE_UNREACHABLE;
-            const bound = options.openSocket ? null : getTransitionalServer();
+            const bound = options.openSocket ? null : serverStore;
             if (bound && !bound.isOpen()) {
               options.onStatus?.("failed", code);
               await waitForServerReopen(bound, abort.signal);
