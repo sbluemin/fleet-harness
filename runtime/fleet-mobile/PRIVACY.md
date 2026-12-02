@@ -1,6 +1,6 @@
 # Privacy Policy — Fleet Console mobile app
 
-_Last updated: 2026-08-18_
+_Last updated: 2026-12-03_
 
 Fleet Console for iPhone, iPad, and Android is a client for a **Fleet Console you run yourself**, on
 your own machine. It is not a hosted service. There is no Fleet account, and we operate no server the
@@ -20,20 +20,24 @@ privacy policies.
 
 ## What stays on your device
 
-Pairing is kept in app-private storage and never leaves the device:
+Pairing data and screen state are kept in app-private storage and never leave the device:
 
-- the address of each Console you paired with, the access grant it issued, and the TLS certificate
-  pinned for it
-- cookies your Console sets in its own web interface
+- the address and display label of each Console you paired with, the access grant it issued, and the
+  TLS certificate pinned for it
+- session and pairing cookies your Console sets for your device
+- screen preferences and local screen memory (device storage), such as appearance and language
+  settings, interface layout preferences, and per-Console UI state
 
-Removing a paired Console in the app, or deleting the app, removes them.
+Removing a paired Console in the app removes its pairing record, cookies, and per-Console screen
+state; deleting the app removes all local data including device storage.
 
 ## What leaves your device
 
-Only traffic to the Fleet Console you paired with. The app opens no other connection of its own.
+Only traffic to the Fleet Console(s) you paired with. The app opens no other connection of its own.
 
-Your Console's web interface is rendered in a web view, so pages it serves load whatever those pages
-reference — that content is under your Console's control, not ours.
+The Fleet Console interface is bundled inside the app rather than downloaded from your Console. Only
+API requests, event streams, and WebSocket traffic are sent to the Console(s) you paired with.
+External links you explicitly choose to open are handed off to your device's browser.
 
 ## Permissions
 
@@ -57,7 +61,7 @@ Questions about this policy: open an issue at <https://github.com/sbluemin/fleet
 
 # 개인정보 처리방침 — Fleet Console 모바일 앱
 
-_최종 수정: 2026-08-18_
+_최종 수정: 2026-12-03_
 
 iPhone·iPad·Android용 Fleet Console은 **사용자가 직접 실행하는 Fleet Console**에 접속하는
 클라이언트입니다. 저희가 운영하는 서비스가 아니며, Fleet 계정도 없고, 앱이 접속하는 저희 서버도
@@ -77,19 +81,22 @@ Apple과 Google의 것이며 각사의
 
 ## 기기에만 남는 정보
 
-페어링 정보는 앱 전용 저장소에 보관되며 기기를 벗어나지 않습니다.
+페어링 정보와 화면 상태는 앱 전용 저장소에 보관되며 기기를 벗어나지 않습니다.
 
-- 페어링한 각 Console의 주소, 그 Console이 발급한 접속 권한, 그리고 그 Console에 고정한 TLS 인증서
-- Console 웹 인터페이스가 설정한 쿠키
+- 페어링한 각 Console의 주소와 표시 이름, 그 Console이 발급한 접속 권한, 그리고 그 Console에 고정한
+  TLS 인증서
+- 기기에 대해 Console이 발급한 세션·페어링 쿠키
+- 화면 설정과 화면 기억(기기 저장소): 외관·언어 설정, 화면 배치 선호, Console별 UI 상태
 
-앱에서 해당 Console을 제거하거나 앱을 삭제하면 함께 사라집니다.
+앱에서 해당 Console을 제거하면 그 Console의 페어링 정보·쿠키·Console별 화면 기억이 함께 사라지며,
+앱을 삭제하면 기기 저장소를 포함한 모든 로컬 데이터가 삭제됩니다.
 
 ## 기기를 떠나는 정보
 
 페어링한 Fleet Console과 주고받는 통신뿐입니다. 앱이 스스로 여는 다른 연결은 없습니다.
 
-Console의 웹 인터페이스는 웹 뷰로 표시되므로, 그 페이지가 참조하는 것은 함께 불러옵니다. 그 내용은
-저희가 아니라 사용자의 Console이 결정합니다.
+Fleet Console 화면은 앱 안에 실려 있으며, 서버에는 API 요청·이벤트 스트림·WebSocket 통신만
+오갑니다. 사용자가 직접 열기로 선택한 외부 링크는 기기의 브라우저로 넘깁니다.
 
 ## 권한
 
