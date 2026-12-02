@@ -61,7 +61,7 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     const device = isPlainObject(body) ? sanitizeDeviceName(body.device) : null;
     const joined = token === null
       ? resumePairedDevice(req, listener, device)
-      : pairFromGrant(listener, token, device);
+      : pairFromGrant(req, listener, token, device);
     if ("error" in joined) {
       /**
        * 페어링만 내밀었는데 거절당했다면 그 쿠키는 이제 아무것도 열지 못한다 — 회수되었거나,
@@ -107,18 +107,26 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     readonly error: string;
   }
 
-  function pairFromGrant(listener: ListenerIdentity, token: string, device: string | null): JoinAccepted | JoinRejected {
+  function pairFromGrant(req: http.IncomingMessage, listener: ListenerIdentity, token: string, device: string | null): JoinAccepted | JoinRejected {
     /**
      * 자격을 소모하기 전에 판정한다. consumeGrant는 성공 여부와 무관하게 토큰을 지우므로,
-     * 뒤에서 거절하면 1회용 링크만 태우고 아무도 붙지 못한다.
+     * 뒤에서 거절하면 1회용 링크만 태우고 아무도 붙지 못한다. 또한 잘못된·만료 token으로
+     * 재페어링을 시도해도 기존 페어링과 활성 세션은 전혀 건드리지 않는다.
      */
     const pending = access.peekGrant(token, listener.audience);
+    if (pending === null) {
+      access.consumeGrant(token, listener.audience);
+      return { status: 401, error: "unauthorized" };
+    }
+    // 유효한 페어링 쿠키가 함께 왔다면 자기 교체 대상이다. peek만 써서 실패 시 lastSeenAt·디스크를 건드리지 않는다.
+    const existing = listener.audience === "remote"
+      ? pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience)
+      : null;
     /**
-     * 상한에 걸린 조인은 grant를 태우지 않는다 — 자리를 비운 뒤 같은 링크가 아직 통해야 한다.
-     * 다만 되살아나는 것은 링크 문자열뿐이다. 셸이 들고 있던 자격은 handoff가 한 번만 넘기므로,
-     * 목록에서 그 콘솔을 다시 여는 길로는 돌아올 수 없고 링크를 다시 붙여넣어야 한다.
+     * 상한에 걸린 신규 조인은 grant를 태우지 않는다 — 자리를 비운 뒤 같은 링크가 아직 통해야 한다.
+     * 이미 페어링된 기기의 자기 교체는 순증가가 0이므로 상한에 닿아 있어도 허용한다.
      */
-    if (pending !== null && listener.audience === "remote" && pairedDeviceStore.list("remote").length >= PAIRED_DEVICE_LIMIT) {
+    if (listener.audience === "remote" && existing === null && pairedDeviceStore.list("remote").length >= PAIRED_DEVICE_LIMIT) {
       return { status: 409, error: "paired_device_limit" };
     }
     const grant = access.consumeGrant(token, listener.audience);
@@ -127,12 +135,19 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     if (listener.audience !== "remote") {
       return { session: access.openSession(listener.audience, grant.access, device, null), pairingSecret: null };
     }
-    const paired = pairedDeviceStore.pair({ audience: listener.audience, access: grant.access, device });
+    const effectiveDevice = device ?? existing?.device ?? null;
+    const paired = pairedDeviceStore.pair({
+      audience: listener.audience,
+      access: grant.access,
+      device: effectiveDevice,
+      ...(existing ? { replaceId: existing.id } : {}),
+    });
     if (!paired) return { status: 409, error: "paired_device_limit" };
-    // 거절이 끝난 뒤에 자리를 비운다 — 받지도 못할 조인이 앞사람을 내보내서는 안 된다.
-    supersedeRemoteSessions(null);
+    // 영속화가 끝난 뒤에 자리를 비운다 — 교체되는 자기 옛 세션은 안내 없이 닫고 종료 사유도 걷는다.
+    if (existing !== null) access.clearSessionEnd(existing.id);
+    supersedeRemoteSessions(existing?.id ?? null);
     return {
-      session: access.openSession(listener.audience, grant.access, device, paired.device.id),
+      session: access.openSession(listener.audience, grant.access, effectiveDevice, paired.device.id),
       pairingSecret: paired.secret,
     };
   }

@@ -735,6 +735,48 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(stored).not.toContain(secret!);
     expect(JSON.parse(stored)).toMatchObject({ version: 1, devices: [{ device: "MacBook Pro", access: "full" }] });
   });
+
+  it("replaces the existing pairing and its live session on re-pair without duplicating devices or clearing old credentials on failure", async () => {
+    const fixture = await startFixture({ remote: true });
+    const initialCookies = await joinAs(fixture, "monitoring", "Phone");
+    const initialPairing = initialCookies.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+    const before = await readRemoteStatus(fixture);
+    expect(before.devices).toHaveLength(1);
+    const initialId = before.devices[0]!.id;
+
+    // 1. 실패한 재페어링(잘못된 token)은 옛 페어링·활성 세션·클라이언트 페어링 쿠키를 건드리지 않는다.
+    const failed = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token: "bogus-token" }), initialCookies);
+    expect(failed.status).toBe(401);
+    expect(failed.headers["set-cookie"]).toBeUndefined();
+    expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, initialCookies)).status).toBe(200);
+    expect((await readRemoteStatus(fixture)).devices.map((entry) => entry.id)).toEqual([initialId]);
+
+    // 2. 유효한 페어링 쿠키를 든 채 새 full 링크로 재페어링하면 목록이 중복되지 않고 새 등급으로 교체된다.
+    const oldStream = await openRemoteEvents(fixture, initialCookies);
+    try {
+      const upgradeLink = await createLink(fixture);
+      const repaired = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token: grantTokenOf(upgradeLink) }), initialCookies);
+      expect(repaired.status).toBe(200);
+      expect(JSON.parse(repaired.body)).toEqual({ access: "full" });
+      const repairedCookies = cookiesOf(repaired);
+
+      // 옛 세션과 SSE는 control:reclaimed 없이 조용히 닫히고, 옛 페어링 쿠키는 더 이상 통하지 않는다.
+      await oldStream.waitForClose();
+      expect(oldStream.seen("control:reclaimed")).toBe(0);
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, initialCookies)).status).toBe(401);
+      expect((await remoteRequest(fixture, "POST", "/api/v1/join", "{}", initialPairing)).status).toBe(401);
+
+      const after = await readRemoteStatus(fixture);
+      expect(after.devices).toHaveLength(1);
+      expect(after.devices[0]!.id).not.toBe(initialId);
+      expect(after.devices[0]!.access).toBe("full");
+      expect(after.devices[0]!.device).toBe("Phone");
+      expect(after.devices[0]!.sessionHandle).not.toBeNull();
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, repairedCookies)).status).toBe(200);
+    } finally {
+      oldStream.close();
+    }
+  });
 });
 
 interface RemoteAccessStatus {
