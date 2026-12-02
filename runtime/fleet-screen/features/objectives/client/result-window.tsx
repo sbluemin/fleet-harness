@@ -6,6 +6,7 @@ import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePo
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { getTransitionalServer, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
@@ -48,6 +49,8 @@ export function openAttachmentWindow(objectiveId: string, attachmentId: string, 
   updateSelection({ objectiveId, resultId: null, opener, attachmentId });
 }
 export function resetResultWindow(): void { updateSelection(null); }
+
+registerConnectionSwitchReset("objectives:result-window", resetResultWindow);
 
 function visibleComposer(): HTMLTextAreaElement | undefined {
   return [...document.querySelectorAll<HTMLTextAreaElement>(".agent-chat-composer-input, .group-composer-input, .fc-composer-input")]

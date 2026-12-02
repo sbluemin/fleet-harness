@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
 
 /**
  * 컨텍스트 레일의 사람 몫 상태. 켜짐/꺼짐과 카드별 접힘은 브라우저에 기억하고(켜짐이 기본), 펼친 MCP 서버·떠 있는 칩 카드는
@@ -48,6 +49,16 @@ function publish(next: ContextRailState): void {
   state = next;
   for (const listener of listeners) listener();
 }
+
+registerConnectionSwitchReset("workspace:context-rail", () => {
+  publish({
+    enabled: true,
+    memory: { collapsedFocus: [], expandedOthers: [] },
+    flyout: null,
+    details: new Set(),
+    reveal: null,
+  });
+});
 
 function remember(memory: RailMemory): void {
   try { window.localStorage.setItem(CARDS_KEY, JSON.stringify(memory)); } catch { /* 기억하지 못하면 기본대로 선다 */ }

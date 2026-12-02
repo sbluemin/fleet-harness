@@ -1,4 +1,5 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 /** 서버 `server.ts`의 채널 이름과 같은 값 — 사용자 화면에 보내는 사건. */
 export const OBJECTIVE_REVEAL_EVENT_CHANNEL = "objective:reveal";
@@ -11,6 +12,12 @@ export interface ObjectiveReveal {
 
 const reveals = new Map<string, ObjectiveReveal>();
 const revealListeners = new Set<() => void>();
+
+registerConnectionSwitchReset("execution:objective-reveals", () => {
+  if (reveals.size === 0) return;
+  reveals.clear();
+  for (const listener of revealListeners) listener();
+});
 
 export function isObjectiveRevealEvent(value: unknown): value is ObjectiveReveal {
   if (!value || typeof value !== "object") return false;

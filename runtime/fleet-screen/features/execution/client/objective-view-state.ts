@@ -1,4 +1,5 @@
 import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes, type ComposerQuoteItem } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { createComposerAttachments, type ComposerAttachmentNotice, type ComposerAttachmentRecord, type ComposerAttachments } from "./composer-primitives/attachment-store.js";
 import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
 
@@ -101,6 +102,7 @@ function createComposerDraft(objectiveId: string) {
       quotes.clear();
       current = { text: "", revision: 0, sending: false, sentEpoch: 0, failed: false };
       view = { ...current, attachments: [], attachmentNotice: null, quotes: [] };
+      for (const listener of [...listeners]) listener();
       listeners.clear();
     },
   };
@@ -127,6 +129,13 @@ export function disposeObjectiveViewState(objectiveId: string): void {
   drafts.delete(objectiveId);
   terminalPositions.delete(objectiveId);
 }
+
+registerConnectionSwitchReset("execution:view-state", () => {
+  liveObjectiveIds = null;
+  for (const id of new Set([...drafts.keys(), ...terminalPositions.keys()])) {
+    disposeObjectiveViewState(id);
+  }
+});
 
 export function installObjectiveViewState(consoleState: ClientConsoleStateCapability): () => void {
   const prune = () => {

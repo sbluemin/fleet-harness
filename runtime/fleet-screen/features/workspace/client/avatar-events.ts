@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { isMonitoringReadOnlyError } from "../../../core/client/src/runtime/server-store.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /**
@@ -25,6 +26,7 @@ let writeChain: Promise<unknown> = Promise.resolve();
 const pendingClaims = new Set<string>();
 const listeners = new Set<() => void>();
 let documentBound = false;
+let switchGeneration = 0;
 
 function publish(next: AvatarBook, announce: boolean): void {
   book = next;
@@ -32,6 +34,17 @@ function publish(next: AvatarBook, announce: boolean): void {
   for (const listener of listeners) listener();
   if (announce && typeof document !== "undefined") document.dispatchEvent(new CustomEvent(BOOK_EVENT, { detail: next }));
 }
+
+registerConnectionSwitchReset("workspace:avatar-book", () => {
+  switchGeneration += 1;
+  book = null;
+  loadedAt = 0;
+  loading = null;
+  claimsRefused = false;
+  pendingClaims.clear();
+  writeChain = Promise.resolve();
+  for (const listener of listeners) listener();
+});
 
 function bindDocument(): void {
   if (documentBound || typeof document === "undefined") return;
@@ -61,17 +74,20 @@ function load(force = false): Promise<void> {
   bindDocument();
   if (loading) return loading;
   if (book && !force) return Promise.resolve();
-  loading = (async () => {
+  const capturedGeneration = switchGeneration;
+  let task: Promise<void> | null = null;
+  task = (async () => {
     try {
       const next = await readBook(await serverRequest(AVATARS_API_PATH, { headers: { Accept: "application/json" } }));
-      if (next) publish(next, true);
+      if (next && capturedGeneration === switchGeneration) publish(next, true);
     } catch {
       // 읽지 못하면 키에서 정한 베이스로 그린다 — 다음 표시 때 다시 읽는다.
     } finally {
-      loading = null;
+      if (loading === task) loading = null;
     }
   })();
-  return loading;
+  loading = task;
+  return task;
 }
 
 export async function refreshAvatarBook(): Promise<void> {
@@ -122,6 +138,7 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function write(body: unknown): Promise<AvatarBook | null> {
+  const capturedGeneration = switchGeneration;
   let response: Response;
   try {
     response = await serverRequest(AVATARS_API_PATH, {
@@ -130,12 +147,13 @@ async function write(body: unknown): Promise<AvatarBook | null> {
       body: JSON.stringify(body),
     });
   } catch (error) {
-    if (isMonitoringReadOnlyError(error)) claimsRefused = true;
+    if (capturedGeneration === switchGeneration && isMonitoringReadOnlyError(error)) claimsRefused = true;
     throw error;
   }
+  if (capturedGeneration !== switchGeneration) return null;
   if (response.status === 401 || response.status === 403) claimsRefused = true;
   const next = await readBook(response);
-  if (next) publish(next, true);
+  if (next && capturedGeneration === switchGeneration) publish(next, true);
   return next;
 }
 

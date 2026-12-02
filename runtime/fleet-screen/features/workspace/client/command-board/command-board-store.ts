@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
 import { isCommandBoardEnabled, subscribeCommandBoardEnabled } from "./command-board-experiment.js";
@@ -153,3 +154,14 @@ export function __resetCommandBoardStoreForTests(): void {
   };
   emit();
 }
+
+registerConnectionSwitchReset("workspace:command-board", () => {
+  lastSurfaceNonce = getConversationSurface()?.nonce ?? 0;
+  if (!store.open && store.selectedCommodores.size === 0) return;
+  store = {
+    ...store,
+    open: false,
+    selectedCommodores: EMPTY_SET,
+  };
+  emit();
+});

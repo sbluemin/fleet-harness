@@ -1,5 +1,6 @@
 import { APPROVAL_ANSWER_ROUTE, APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE, APPROVAL_NOTICE_CHANNEL, type ApprovalDecision, type ApprovalEndReason, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
 import { subscribeConsoleChannel } from "../../../../core/client/src/integration/objective-records-sse.js";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
@@ -32,6 +33,21 @@ let seen: ReadonlySet<string> | null = null;
 /** 첫 스냅숏 이후에 새로 생긴 대기 id마다 1씩. 첫 로드에 이미 있던 요청은 세지 않는다. */
 let arrival = 0;
 let installed = false;
+let switchGeneration = 0;
+const toastTimers = new Set<ReturnType<typeof setTimeout>>();
+
+registerConnectionSwitchReset("execution:approvals", () => {
+  switchGeneration += 1;
+  for (const timer of toastTimers) clearTimeout(timer);
+  toastTimers.clear();
+  items = [];
+  open = false;
+  toasts = [];
+  announce = "";
+  seen = null;
+  arrival = 0;
+  emit();
+});
 
 export function subscribeApprovals(listener: () => void): () => void {
   listeners.add(listener);
@@ -126,16 +142,21 @@ function pushToast(record: Partial<ApprovalRequestView>): void {
   toasts = [...toasts.filter((entry) => entry.key !== toast.key), toast].slice(-4);
   announce = `notice:${toast.key}`;
   emit();
-  window.setTimeout(() => {
+  const capturedGeneration = switchGeneration;
+  const timer = setTimeout(() => {
+    toastTimers.delete(timer);
+    if (capturedGeneration !== switchGeneration) return;
     toasts = toasts.filter((entry) => entry.key !== toast.key);
     emit();
   }, 3800);
+  toastTimers.add(timer);
 }
 
 export function installApprovals(): () => void {
   if (installed) return () => {};
   installed = true;
   let streamed = false;
+  const capturedGeneration = switchGeneration;
   const stopState = subscribeConsoleChannel(APPROVAL_CHANNEL, (payload) => {
     streamed = true;
     applySnapshot(payload);
@@ -145,8 +166,10 @@ export function installApprovals(): () => void {
   });
   void serverRequest(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
     .then(async (response) => {
-      if (!response.ok || streamed) return;
-      applySnapshot(await response.json());
+      if (!response.ok || streamed || capturedGeneration !== switchGeneration) return;
+      const payload = await response.json();
+      if (streamed || capturedGeneration !== switchGeneration) return;
+      applySnapshot(payload);
     })
     .catch(() => undefined);
   return () => {

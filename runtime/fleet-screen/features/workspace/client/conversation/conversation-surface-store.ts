@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { getViewModeSnapshot, subscribeViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 /**
  * 가운데 칸에 선 플러그인 대화(예: 사령관). 없으면 칸은 Objective 대화를 보인다. 호스트 번들 안의 상태이고, 플러그인은
@@ -78,6 +79,12 @@ function clear(): void {
   disposeLayoutWatch = null;
   emit();
 }
+
+registerConnectionSwitchReset("workspace:conversation-surface", () => {
+  if (selection === null && !emptyStage) return;
+  emptyStage = false;
+  clear();
+});
 
 // 모바일로 바뀌면 선 대화를 걷는다. 대화가 서 있는 동안만 지켜본다 — 모듈을 읽는 것만으로 설정 저장소를 구독하지 않는다.
 let disposeLayoutWatch: (() => void) | null = null;
