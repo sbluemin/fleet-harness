@@ -28,10 +28,57 @@ afterEach(async () => {
   for (const root of ROOTS.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
+function createNoopCliStub(binDir: string, name: string): string {
+  const isWin = process.platform === "win32";
+  const file = path.join(binDir, isWin ? `${name}.cmd` : name);
+  fs.writeFileSync(file, isWin ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n", isWin ? undefined : { mode: 0o755 });
+  return file;
+}
+
 function isolatedEnv(root: string, slot: string): NodeJS.ProcessEnv {
+  const home = path.join(root, "home");
+  const xdgConfig = path.join(root, "xdg-config");
+  const xdgCache = path.join(root, "xdg-cache");
+  const xdgData = path.join(root, "xdg-data");
+  const claudeConfig = path.join(root, "claude-config");
+  const claudeTmp = path.join(root, "claude-tmp");
+  const codexHome = path.join(root, "codex-home");
+  const stubBinDir = path.join(root, "stub-bin");
+  for (const dir of [home, xdgConfig, xdgCache, xdgData, claudeConfig, claudeTmp, codexHome, stubBinDir]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const claudeBin = createNoopCliStub(stubBinDir, "claude");
+  const codexBin = createNoopCliStub(stubBinDir, "codex");
+  const agyBin = createNoopCliStub(stubBinDir, "agy");
+
   const env: NodeJS.ProcessEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("FLEET_") && key !== "INIT_CWD"),
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !key.startsWith("FLEET_")
+        && !key.startsWith("CLAUDE_")
+        && !key.startsWith("CODEX_")
+        && !key.startsWith("AGY_")
+        && !key.startsWith("XDG_")
+        && key !== "INIT_CWD",
+    ),
   );
+  const pathKey = process.platform === "win32"
+    ? Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "Path"
+    : "PATH";
+  env[pathKey] = env[pathKey] ? `${stubBinDir}${path.delimiter}${env[pathKey]}` : stubBinDir;
+  env.HOME = home;
+  env.USERPROFILE = home;
+  env.XDG_CONFIG_HOME = xdgConfig;
+  env.XDG_CACHE_HOME = xdgCache;
+  env.XDG_DATA_HOME = xdgData;
+  env.CLAUDE_CONFIG_DIR = claudeConfig;
+  env.CLAUDE_CODE_TMPDIR = claudeTmp;
+  env.CLAUDE_SECURESTORAGE_CONFIG_DIR = "";
+  env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
+  env.CODEX_HOME = codexHome;
+  env.CLAUDE_BIN = claudeBin;
+  env.CODEX_BIN = codexBin;
+  env.AGY_BIN = agyBin;
   env.FLEET_DATA_DIR = root;
   env.FLEET_CONSOLE_DATA_DIR = slot;
   return env;

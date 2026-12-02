@@ -140,16 +140,13 @@ export interface TerminalSessionManager {
    * 띄우면 관전이 실행이 된다. 없는 세션이면 false를 돌려주고 호출자가 소켓을 닫는다.
    */
   attachViewer(socket: TerminalSocket, sessionId: string): boolean;
-  /**
-   * 붙어 있는 모든 소켓을 닫아 등급을 다시 받게 한다. 제어 보유자가 바뀌었을 때 Console이 부른다 —
-   * 티켓 발급 시점의 판정만으로는 이미 열려 있던 터미널이 옛 등급 그대로 남는다.
-   */
-  renegotiateSockets(): void;
   getSessionMessagePolicy(sessionId: string): CliMessagePolicy | undefined;
   getSessionRenameCommand(sessionId: string): string | undefined;
   getSessionLastActivityAt(sessionId: string): number | null;
   /** 이 id의 PTY가 지금 살아 있는가. */
   hasSession(sessionId: string): boolean;
+  /** 살아 있는 PTY의 단조 증가 세대 번호. PTY가 아직 없거나 끝났으면 null. */
+  getSessionGeneration(sessionId: string): number | null;
   /**
    * 프롬프트 표식(OSC 133;A)으로 본 셸 줄 상태. 표식을 읽지 않는 세션이면 null.
    * - promptSeen: 첫 프롬프트를 그렸다(rc 실행이 끝났다).

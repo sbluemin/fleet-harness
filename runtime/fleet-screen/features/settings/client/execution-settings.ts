@@ -1,4 +1,5 @@
 import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../execution/client/objective-records.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 export interface AiGatewayModelSelection {
   readonly id: string;
@@ -78,13 +79,13 @@ class TerminalSettingsApiError extends Error {
 }
 
 export async function fetchSystemPromptSettings(signal?: AbortSignal): Promise<SystemPromptSettingsState> {
-  const response = await fetch("/api/v1/agent/settings", { signal });
+  const response = await serverRequest("/api/v1/agent/settings", { signal });
   await assertOk(response);
   return assertSystemPromptSettingsState(await response.json(), response.status);
 }
 
 export async function saveSystemPromptSettings(settings: SystemPromptSettingsUpdate, signal?: AbortSignal): Promise<SystemPromptSettingsState> {
-  const response = await fetch("/api/v1/agent/settings", {
+  const response = await serverRequest("/api/v1/agent/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),

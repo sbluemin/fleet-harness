@@ -1,5 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { getTransitionalServer, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { SettingsGroup, SettingsItem, SettingsToggle } from "../../settings/client/preferences-context.js";
@@ -295,24 +295,31 @@ function AddForm({ busy, onCancel, onSubmit }: {
 
 function PasswordDialog({ title, onClose, children }: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) {
   const titleId = useId();
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return createPortal(
-    <div className="settings-password-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="settings-password-dialog">
-        <h2 id={titleId} className="settings-password-hidden">{title}</h2>
-        {children}
+  const layerId = usePopupLayerId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: dialogRef,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: dialogRef,
+    trapTab: true,
+    restoreFocus: true,
+  });
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="settings-password-scrim">
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="settings-password-dialog">
+          <h2 id={titleId} className="settings-password-hidden">{title}</h2>
+          {children}
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

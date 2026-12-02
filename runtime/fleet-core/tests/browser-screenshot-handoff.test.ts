@@ -421,6 +421,45 @@ describe("objectiveRecord browser service contracts", () => {
     }
   });
 
+  it("clears remoteFit only for the session that owns it on disconnect or explicit clear", async () => {
+    const desktop = createStubDesktop({ layout: { width: 900, height: 700 } });
+    const service = createService(desktop);
+    const spaceOne = "commodore:space-1";
+    const spaceTwo = "commodore:space-2";
+    try {
+      await service.createTab(OBJECTIVE, null, "user", { show: true, spaceId: spaceOne });
+      await service.createTab(OBJECTIVE, null, "user", { show: false, spaceId: spaceTwo });
+      desktop.setPaneSize({ width: 900, height: 700, scale: 1 });
+      const opSpaces = (service as unknown as {
+        objectiveRecords: Map<string, { spaces: Map<string, { remoteFit: { width: number; height: number; owner: string | null } | null }> }>;
+      }).objectiveRecords.get(OBJECTIVE)!.spaces;
+
+      // 세션 A는 spaceOne, 세션 B는 spaceTwo에 각자 원격 맞춤을 세운다.
+      await service.setViewport(OBJECTIVE, { preset: "responsive", width: 320, height: 640 }, "user", spaceOne, { remoteFit: "set", remoteFitOwner: "session-a" });
+      await service.setViewport(OBJECTIVE, { preset: "responsive", width: 410, height: 720 }, "user", spaceTwo, { remoteFit: "set", remoteFitOwner: "session-b" });
+      expect(opSpaces.get(spaceOne)?.remoteFit).toMatchObject({ width: 320, height: 640, owner: "session-a" });
+      expect(opSpaces.get(spaceTwo)?.remoteFit).toMatchObject({ width: 410, height: 720, owner: "session-b" });
+
+      // 세션 A가 끊어지면 spaceOne의 맞춤만 걷히고 세션 B가 소유한 spaceTwo의 맞춤은 유지된다.
+      service.clearRemoteFitsForOwner("session-a");
+      expect(opSpaces.get(spaceOne)?.remoteFit).toBeNull();
+      expect(opSpaces.get(spaceTwo)?.remoteFit).toMatchObject({ width: 410, height: 720, owner: "session-b" });
+
+      // 세션 A가 spaceOne에 다시 세운 뒤 세션 B가 덮어썼을 때, 세션 A의 뒤늦은 clear는 세션 B의 맞춤을 지우지 않는다.
+      await service.setViewport(OBJECTIVE, { preset: "responsive", width: 320, height: 640 }, "user", spaceOne, { remoteFit: "set", remoteFitOwner: "session-a" });
+      await service.setViewport(OBJECTIVE, { preset: "responsive", width: 500, height: 800 }, "user", spaceOne, { remoteFit: "set", remoteFitOwner: "session-b" });
+      await service.setViewport(OBJECTIVE, {}, "user", spaceOne, { remoteFit: "clear", remoteFitOwner: "session-a" });
+      expect(opSpaces.get(spaceOne)?.remoteFit).toMatchObject({ width: 500, height: 800, owner: "session-b" });
+
+      // 소유자 본인(session-b)의 명시적 clear는 정상 해제된다.
+      await service.setViewport(OBJECTIVE, {}, "user", spaceOne, { remoteFit: "clear", remoteFitOwner: "session-b" });
+      expect(opSpaces.get(spaceOne)?.remoteFit).toBeNull();
+      expect(opSpaces.get(spaceTwo)?.remoteFit).toMatchObject({ width: 410, height: 720, owner: "session-b" });
+    } finally {
+      await service.dispose();
+    }
+  });
+
   it("rejects a mapped but detached ref as a stale reference before dispatching a pointer", async () => {
     const dispatches: string[] = [];
     const desktop = createStubDesktop({

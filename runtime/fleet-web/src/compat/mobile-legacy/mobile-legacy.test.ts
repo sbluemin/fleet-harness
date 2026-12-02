@@ -1,0 +1,382 @@
+import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
+import type { ScreenSlots } from "@fleet-console/screen/slots";
+import { describe, expect, it } from "vitest";
+
+import {
+  classifyMobileLegacyVersion,
+  createMobileLegacySlots,
+  MOBILE_LEGACY_MIN_SUPPORTED_VERSION,
+  type MobileLegacyWindow,
+} from "./index.js";
+
+interface FakeElement {
+  readonly tagName: string;
+  readonly attrs: Map<string, string>;
+  readonly style: Record<string, string> & {
+    setProperty(name: string, value: string): void;
+    removeProperty(name: string): void;
+  };
+  readonly children: FakeElement[];
+  textContent: string;
+  type: string;
+  removed: boolean;
+  setAttribute(name: string, value: string): void;
+  getAttribute(name: string): string | null;
+  removeAttribute(name: string): void;
+  appendChild(child: FakeElement): FakeElement;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+  click(): void;
+  remove(): void;
+}
+
+function createFakeElement(tagName: string): FakeElement {
+  const attrs = new Map<string, string>();
+  const styleValues = new Map<string, string>();
+  const listeners = new Map<string, Set<() => void>>();
+  const children: FakeElement[] = [];
+
+  const style = new Proxy(
+    {
+      setProperty(name: string, value: string) {
+        styleValues.set(name, value);
+      },
+      removeProperty(name: string) {
+        styleValues.delete(name);
+      },
+    } as Record<string, unknown>,
+    {
+      get(target, prop) {
+        if (prop in target) return target[prop as string];
+        return styleValues.get(String(prop)) ?? "";
+      },
+      set(_target, prop, value) {
+        styleValues.set(String(prop), String(value));
+        return true;
+      },
+    },
+  ) as FakeElement["style"];
+
+  const el: FakeElement = {
+    tagName: tagName.toUpperCase(),
+    attrs,
+    style,
+    children,
+    textContent: "",
+    type: "",
+    removed: false,
+    setAttribute(name: string, value: string) {
+      attrs.set(name, value);
+    },
+    getAttribute(name: string) {
+      return attrs.get(name) ?? null;
+    },
+    removeAttribute(name: string) {
+      attrs.delete(name);
+    },
+    appendChild(child: FakeElement) {
+      children.push(child);
+      return child;
+    },
+    addEventListener(type: string, listener: () => void) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type: string, listener: () => void) {
+      listeners.get(type)?.delete(listener);
+    },
+    click() {
+      for (const listener of [...(listeners.get("click") ?? [])]) listener();
+    },
+    remove() {
+      el.removed = true;
+    },
+  };
+  return el;
+}
+
+function createFakeDom() {
+  const docElement = createFakeElement("html");
+  const body = createFakeElement("body");
+  const docListeners = new Map<string, Set<(event: unknown) => void>>();
+  const winListeners = new Map<string, Set<(event: unknown) => void>>();
+  const dispatchedWinEvents: string[] = [];
+  let visibilityState = "visible";
+
+  const doc = {
+    documentElement: Object.assign(docElement, { lang: "en" }),
+    body,
+    get visibilityState() {
+      return visibilityState;
+    },
+    setVisibilityState(next: string) {
+      visibilityState = next;
+    },
+    createElement(tagName: string) {
+      return createFakeElement(tagName);
+    },
+    addEventListener(type: string, listener: (event: unknown) => void) {
+      let set = docListeners.get(type);
+      if (!set) {
+        set = new Set();
+        docListeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type: string, listener: (event: unknown) => void) {
+      docListeners.get(type)?.delete(listener);
+    },
+    dispatch(type: string, event: unknown = {}) {
+      for (const listener of [...(docListeners.get(type) ?? [])]) listener(event);
+    },
+  };
+
+  const win: MobileLegacyWindow & {
+    dispatch(type: string, event?: unknown): void;
+    readonly dispatchedEvents: readonly string[];
+  } = {
+    dispatchedEvents: dispatchedWinEvents,
+    addEventListener(type: string, listener: (event: unknown) => void) {
+      let set = winListeners.get(type);
+      if (!set) {
+        set = new Set();
+        winListeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type: string, listener: (event: unknown) => void) {
+      winListeners.get(type)?.delete(listener);
+    },
+    dispatchEvent(event: Event) {
+      dispatchedWinEvents.push(event.type);
+      for (const listener of [...(winListeners.get(event.type) ?? [])]) listener(event);
+      return true;
+    },
+    dispatch(type: string, event: unknown = {}) {
+      for (const listener of [...(winListeners.get(type) ?? [])]) listener(event);
+    },
+    requestAnimationFrame(cb) {
+      cb(0);
+      return 1;
+    },
+    cancelAnimationFrame() {},
+  };
+
+  return { doc, docElement, body, win };
+}
+
+function noopFetch(): Promise<Response> {
+  return Promise.resolve(new Response(null, { status: 404 }));
+}
+
+describe("compat/mobile-legacy", () => {
+  it("classifies the three legacy mobile version branches and mounts/updates/dismisses the static banner", () => {
+    const mobileUa = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 FleetMobile/0.1.0";
+
+    // Branch 1: FleetMobile UA without version global → pre-0.4.0 (banner shown)
+    expect(classifyMobileLegacyVersion({ userAgent: mobileUa, appVersion: null })).toBe("pre-0.4.0");
+    // Branch 2: Version global present and below floor (0.9.0) → below-floor (banner shown)
+    expect(classifyMobileLegacyVersion({ userAgent: mobileUa, appVersion: "0.8.0" })).toBe("below-floor");
+    expect(classifyMobileLegacyVersion({ userAgent: mobileUa, appVersion: "0.9.0-rc.1" })).toBe("below-floor");
+    // Branch 3: Version global at or above floor (0.9.0) → supported (banner hidden)
+    expect(classifyMobileLegacyVersion({ userAgent: mobileUa, appVersion: MOBILE_LEGACY_MIN_SUPPORTED_VERSION })).toBe("supported");
+    expect(classifyMobileLegacyVersion({ userAgent: mobileUa, appVersion: "0.10.0" })).toBe("supported");
+
+    // Mount pre-0.4.0: banner renders in DOM, updates locale, then auto-hides when delayed global reports 0.10.0.
+    const preDom = createFakeDom();
+    const preHandle = createMobileLegacySlots({
+      userAgent: mobileUa,
+      document: preDom.doc as unknown as Document,
+      window: preDom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+    });
+    expect(preHandle.getVersionStatus()).toBe("pre-0.4.0");
+    expect(preHandle.updateBanner.isVisible()).toBe(true);
+    const bannerEl = preHandle.updateBanner.getElement() as unknown as FakeElement;
+    expect(bannerEl.getAttribute("data-fleet-mobile-legacy-banner")).toBe("");
+    expect(bannerEl.getAttribute("data-mobile-legacy-status")).toBe("pre-0.4.0");
+    expect(bannerEl.children[0]?.textContent).toContain("TestFlight");
+
+    preHandle.slots.shell.setLocale("ko");
+    expect(bannerEl.children[0]?.textContent).toContain("이전 버전의 Fleet Mobile");
+    // Screen owns <html lang>; compat/mobile-legacy only applies locale to its own banner UI.
+    expect(preDom.doc.documentElement.lang).toBe("en");
+
+    // Delayed Android injection announces 0.10.0 → banner unmounts automatically.
+    preDom.win.__fleetMobileAppearance = {
+      v: 1,
+      colorMode: "dark",
+      systemScheme: "dark",
+      fontScale: "default",
+      app: { version: "0.10.0" },
+    };
+    preDom.win.dispatch("fleet-mobile-appearance");
+    expect(preHandle.getVersionStatus()).toBe("supported");
+    expect(preHandle.updateBanner.isVisible()).toBe(false);
+    expect(bannerEl.removed).toBe(true);
+    preHandle.dispose();
+
+    // Below-floor (0.8.0) shows versioned banner and dismisses when user clicks close.
+    const floorDom = createFakeDom();
+    floorDom.win.__fleetMobileAppearance = {
+      v: 1,
+      colorMode: "system",
+      systemScheme: "light",
+      fontScale: "default",
+      app: { version: "0.8.0" },
+    };
+    const floorHandle = createMobileLegacySlots({
+      userAgent: mobileUa,
+      document: floorDom.doc as unknown as Document,
+      window: floorDom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+    });
+    expect(floorHandle.getVersionStatus()).toBe("below-floor");
+    expect(floorHandle.updateBanner.isVisible()).toBe(true);
+    const floorBanner = floorHandle.updateBanner.getElement() as unknown as FakeElement;
+    expect(floorBanner.children[0]?.textContent).toContain("v0.8.0");
+    floorBanner.children[1]?.click();
+    expect(floorHandle.updateBanner.isVisible()).toBe(false);
+    floorHandle.dispose();
+  });
+
+  it("bridges appearance, insets, systemBars, back LIFO, signalReady, and drops console.address (detail === null)", () => {
+    const dom = createFakeDom();
+    const posted: Array<Record<string, unknown>> = [];
+    dom.win.__fleetMobileAppearance = {
+      v: 1,
+      colorMode: "system",
+      systemScheme: "light",
+      fontScale: "large",
+      console: {
+        label: "Studio Mac",
+        monogram: "SM",
+        tone: "teal",
+        address: "https://192.168.1.40:7443",
+      },
+      app: { version: "0.10.0" },
+      chrome: { scrim: false, edge: true },
+      insets: { top: 44, right: 0, bottom: 34, left: 0 },
+    };
+    (dom.win as { webkit?: unknown }).webkit = {
+      messageHandlers: {
+        fleetAppearance: {
+          postMessage(body: string) {
+            posted.push(JSON.parse(body) as Record<string, unknown>);
+          },
+        },
+      },
+    };
+
+    const handle = createMobileLegacySlots({
+      userAgent: "Mozilla/5.0 FleetMobile/0.1.0",
+      document: dom.doc as unknown as Document,
+      window: dom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+    });
+
+    const slots: ScreenSlots = handle.slots;
+    expect(slots.connections.home).toBeNull();
+    expect(slots.connections.all.get()).toEqual([handle.connection]);
+    expect(handle.connection.id).toBe("remote");
+    expect(handle.connection.kind).toBe("remote");
+    expect(handle.connection.label.get()).toBe("Studio Mac");
+    expect(handle.connection.mark.get()).toEqual({ letters: "SM", tone: "teal" });
+    // Contract v0.11: console.address is never exposed in detail.
+    expect(handle.connection.detail.get()).toBeNull();
+
+    expect(slots.shell.layout).toBe("compact");
+    expect(slots.shell.routeBase).toBe("/console");
+    expect(slots.shell.appVersion).toBe("0.10.0");
+    expect(slots.shell.insets.get()).toEqual({ top: 44, right: 0, bottom: 34, left: 0 });
+    expect(slots.pages).toBeNull();
+    expect(slots.updates).toBeNull();
+    expect(slots.fonts.bundled).toEqual(SCREEN_BUNDLED_FONTS);
+    expect(slots.fonts.deviceFonts.get()).toBe("unavailable");
+    expect(handle.updateBanner.isVisible()).toBe(false);
+
+    // Preferences + systemBars bridging (scrim falls back to bg-deep when chrome.scrim === false).
+    // The screen owns DOM attributes (`data-mobile-scheme`, `data-mobile-font-scale`, `--fleet-shell-inset-*`);
+    // mobile-legacy exposes only slot values and never stamps or wipes screen DOM attributes.
+    expect(dom.docElement.getAttribute("data-mobile-scheme")).toBeNull();
+    expect(dom.docElement.getAttribute("data-mobile-font-scale")).toBeNull();
+    expect(dom.docElement.style["--fleet-shell-inset-top"]).toBe("");
+
+    expect(slots.shell.preferences?.colorMode.get()).toBe("system");
+    expect(slots.shell.preferences?.systemScheme.get()).toBe("light");
+    expect(slots.shell.preferences?.textSize.get()).toBe("large");
+    slots.shell.preferences?.setColorMode("dark");
+    expect(slots.shell.preferences?.colorMode.get()).toBe("dark");
+    expect(dom.docElement.getAttribute("data-mobile-scheme")).toBeNull();
+    slots.shell.systemBars?.setEdgeToEdge(true);
+    slots.shell.systemBars?.setSurfaces({ top: "scrim", bottom: "surface" });
+    slots.shell.systemBars?.setSurfaces({ top: "scrim", bottom: "surface" }); // deduped
+
+    expect(posted).toEqual([
+      { v: 1, type: "set", colorMode: "dark", fontScale: "large" },
+      { v: 1, type: "edge", on: true },
+      { v: 1, type: "chrome", top: "bg-deep", bottom: "surface" },
+    ]);
+
+    // Resync edge + chrome on `fleet-mobile-appearance` commit event.
+    posted.length = 0;
+    dom.win.dispatch("fleet-mobile-appearance");
+    expect(posted).toEqual([
+      { v: 1, type: "edge", on: true },
+      { v: 1, type: "chrome", top: "bg-deep", bottom: "surface" },
+    ]);
+
+    // Hardware back LIFO stack via window.__fleetMobileBack.
+    const calls: string[] = [];
+    const unsub1 = slots.shell.back!.register(() => {
+      calls.push("bottom");
+      return true;
+    });
+    const unsub2 = slots.shell.back!.register(() => {
+      calls.push("top-pass");
+      return false;
+    });
+    expect(dom.win.__fleetMobileBack?.()).toBe(true);
+    expect(calls).toEqual(["top-pass", "bottom"]);
+    unsub2();
+    unsub1();
+    expect(dom.win.__fleetMobileBack?.()).toBe(false);
+
+    // Paint readiness signal fires once.
+    expect(dom.win.__fleetMobilePaintSignal).toBe(true);
+    slots.shell.signalReady?.();
+    slots.shell.signalReady?.();
+    expect(dom.win.__fleetMobilePainted).toBe(true);
+    expect(dom.win.dispatchedEvents).toEqual(["fleet-mobile-painted"]);
+
+    // Popups hold/show never sets data-covers-native-view.
+    const releaseHold = slots.popups.hold();
+    const releaseShow = slots.popups.show();
+    expect(dom.docElement.getAttribute("data-covers-native-view")).toBeNull();
+    releaseHold();
+    releaseShow();
+
+    handle.dispose();
+    expect(dom.win.__fleetMobileBack).toBeUndefined();
+  });
+
+  it("falls back safely to null preferences and systemBars on pre-0.4.0 mobile shells without appearance global", () => {
+    const dom = createFakeDom();
+    const handle = createMobileLegacySlots({
+      userAgent: "Mozilla/5.0 FleetMobile/0.1.0",
+      document: dom.doc as unknown as Document,
+      window: dom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+    });
+
+    expect(handle.slots.shell.preferences).toBeNull();
+    expect(handle.slots.shell.systemBars).toBeNull();
+    expect(handle.slots.shell.insets.get()).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    expect(handle.slots.shell.appVersion).toBeNull();
+    handle.dispose();
+  });
+});

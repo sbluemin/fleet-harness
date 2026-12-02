@@ -26,10 +26,13 @@ export interface TerminalSessionManagerDeps {
   readonly now?: () => number;
   /** 같은 세션 id 를 다시 띄우기 전, 접은 옛 프로세스가 끝나기를 기다리는 상한. 기본 PRIOR_WRITER_EXIT_WAIT_MS. */
   readonly priorWriterExitWaitMs?: number;
+  /** 시작 세대 번호. 기본값은 기동 시각(`Math.floor(Date.now())`)이며 PTY를 새로 띄울 때마다 1씩 단조 증가한다. */
+  readonly initialGeneration?: number;
 }
 
 interface TerminalSession {
   readonly id: string;
+  readonly generation: number;
   readonly pty: TerminalPtyHandle;
   readonly ptyFds: readonly number[];
   readonly disposables: { dispose(): void }[];
@@ -68,12 +71,12 @@ interface TerminalSession {
   promptSeen: boolean;
   /** 마지막 프롬프트 표식 뒤로 줄이 실행(Enter)되지 않았는가 — 셸이 지금 그 프롬프트에서 입력을 기다린다. */
   promptOpen: boolean;
+  /** 지금 입력권을 쥔 control 소켓(최대 1개). 없으면 null. 항상 `controls`의 부분집합이다. */
   activeSocket: TerminalSocket | null;
+  /** 입력권을 요청(`take_input`)할 수 있는 control 소켓 집합. 모두 같은 PTY 출력을 받는다. */
+  readonly controls: Set<TerminalSocket>;
   /**
-   * 출력만 받는 소켓들. 제어를 원격에 넘긴 로컬 사용자가 여기 들어와 같은 화면을 계속 본다.
-   *
-   * activeSocket과 분리해 두는 것이 요점이다 — 한 칸짜리 소유권을 그대로 두어야 "입력은 한
-   * 곳에서만"이라는 성질이 유지되고, 관전자가 늘어도 누가 모는지는 여전히 하나로 답해진다.
+   * 출력만 받는 소켓들. 입력권을 가질 수 없고 `message` 리스너도 달지 않는다.
    */
   readonly viewers: Set<TerminalSocket>;
   cols: number;
@@ -105,6 +108,9 @@ const TERMINAL_QUERY_RESIDUAL_LIMIT = 64;
 /** 화면이 파싱했다고 알리지 않은 출력이 이만큼을 넘으면 PTY 읽기를 멈추고, 이 아래로 내려오면 다시 연다. */
 const FLOW_HIGH_WATERMARK_BYTES = 128 * 1024;
 const FLOW_LOW_WATERMARK_BYTES = 32 * 1024;
+/** `attach`가 세션 기동을 기다리는 동안 수신한 제어 소켓 프레임의 유계 FIFO 버퍼 상한. */
+const PRE_ATTACH_MAX_FRAMES = 64;
+const PRE_ATTACH_MAX_BYTES = 64 * 1024;
 // 재우기의 대기(5초)를 넘긴 옛 프로세스에도 여유를 준다. 플러그인 요청 시한(20초) 안에 기동까지 끝나야 한다.
 export const PRIOR_WRITER_EXIT_WAIT_MS = 10_000;
 const PRIOR_WRITER_EXIT_POLL_MS = 250;
@@ -135,6 +141,7 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
   const startShell = deps.startShell ?? startTerminalShell;
   const scrollbackLimit = deps.scrollbackLimit ?? DEFAULT_SCROLLBACK_LIMIT;
   const now = deps.now ?? (() => performance.now());
+  let nextGeneration = deps.initialGeneration ?? Math.floor(Date.now());
   const sessions = new Map<string, TerminalSession>();
   const pendingSessions = new Map<string, Promise<TerminalSession>>();
   const pendingLaunchGuards = new Map<string, { cancelled: boolean }>();
@@ -149,20 +156,104 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
   }
 
   async function attach(socket: TerminalSocket, context: TerminalTicketContext): Promise<void> {
-    const session = await getOrCreateSession(context);
-    if (session.activeSocket && session.activeSocket !== socket) {
-      session.activeSocket.close(4000, "terminal_replaced");
+    let attachedSession: TerminalSession | null = null;
+    let attaching = true;
+    let closed = socket.readyState !== WS_OPEN_STATE;
+    let overflowed = false;
+    const preAttachFrames: Array<{ readonly data: Buffer; readonly isBinary: boolean }> = [];
+    let preAttachBytes = 0;
+
+    // 비동기 기동 중(`await getOrCreateSession`) 도착한 `take_input`·첫 입력을 놓치지 않도록
+    // `await` 전에 동기적으로 리스너를 등록해 상한 내에서 FIFO 보관한다.
+    socket.on("message", (data, isBinary) => {
+      if (closed || overflowed) return;
+      if (attaching) {
+        const buffer = Buffer.from(toBuffer(data));
+        const nextBytes = preAttachBytes + buffer.length;
+        if (preAttachFrames.length >= PRE_ATTACH_MAX_FRAMES || nextBytes > PRE_ATTACH_MAX_BYTES) {
+          overflowed = true;
+          preAttachFrames.length = 0;
+          preAttachBytes = 0;
+          try { socket.close(1008, "terminal_buffer_overflow"); } catch { /* ignore */ }
+          return;
+        }
+        preAttachFrames.push({ data: buffer, isBinary });
+        preAttachBytes = nextBytes;
+        return;
+      }
+      if (attachedSession) handleSocketMessage(attachedSession, socket, data, isBinary);
+    });
+
+    socket.once("close", () => {
+      closed = true;
+      preAttachFrames.length = 0;
+      preAttachBytes = 0;
+      if (attachedSession) detachSocket(attachedSession, socket);
+    });
+
+    if (closed) return;
+
+    let session: TerminalSession;
+    try {
+      session = await getOrCreateSession(context);
+    } catch (error) {
+      closed = true;
+      attaching = false;
+      preAttachFrames.length = 0;
+      preAttachBytes = 0;
+      throw error;
     }
-    // 새 제어 소켓은 흐름 제어를 스스로 켜야 한다 — 앞 소켓의 미확인 바이트를 물려받지 않는다.
-    resetFlow(session);
-    session.activeSocket = socket;
+
+    const abortOrphanedAttach = () => {
+      attaching = false;
+      preAttachFrames.length = 0;
+      preAttachBytes = 0;
+      // 이미 닫혔거나 넘침(1008)으로 닫는 중이면 건드리지 않는다.
+      // 세션이 사라졌는데 소켓만 열려 있으면 controls에 들어가지 못해 영영 열려 남으므로 4001로 닫는다.
+      if (!closed && !overflowed && socket.readyState === WS_OPEN_STATE) {
+        closed = true;
+        closeTerminalSocket(socket);
+      }
+    };
+
+    if (closed || overflowed || socket.readyState !== WS_OPEN_STATE || sessions.get(session.id) !== session) {
+      abortOrphanedAttach();
+      return;
+    }
+
+    const acquiredInput = session.activeSocket === null;
     touchActivity(session);
-    session.pty.resize(session.cols, session.rows);
     sendReplayState(session, socket);
     replayScrollback(session, socket);
     sendReplayEnd(session, socket);
-    socket.on("message", (data, isBinary) => handleSocketMessage(session, data, isBinary));
-    socket.once("close", () => detachSocket(session, socket));
+    sendInputFrame(socket, acquiredInput);
+    sendGridFrame(session, socket);
+
+    if (closed || overflowed || socket.readyState !== WS_OPEN_STATE || sessions.get(session.id) !== session) {
+      abortOrphanedAttach();
+      return;
+    }
+
+    attachedSession = session;
+    session.controls.add(socket);
+    if (acquiredInput) {
+      // 첫 홀더는 흐름 제어를 스스로 켜야 한다 — 이전 홀더의 미확인 바이트를 물려받지 않는다.
+      resetFlow(session);
+      session.activeSocket = socket;
+      session.pty.resize(session.cols, session.rows);
+    }
+
+    while (preAttachFrames.length > 0) {
+      if (closed || overflowed || socket.readyState !== WS_OPEN_STATE || !session.controls.has(socket) || sessions.get(session.id) !== session) {
+        preAttachFrames.length = 0;
+        preAttachBytes = 0;
+        break;
+      }
+      const frame = preAttachFrames.shift()!;
+      preAttachBytes -= frame.data.length;
+      handleSocketMessage(session, socket, frame.data, frame.isBinary);
+    }
+    attaching = false;
   }
 
   /**
@@ -176,29 +267,25 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
   function attachViewer(socket: TerminalSocket, sessionId: string): boolean {
     const session = sessions.get(sessionId);
     if (!session) return false;
-    session.viewers.add(socket);
+    let closed = socket.readyState !== WS_OPEN_STATE;
+    socket.once("close", () => {
+      closed = true;
+      session.viewers.delete(socket);
+    });
+    if (closed) return true;
     sendReplayState(session, socket);
     replayScrollback(session, socket);
     sendReplayEnd(session, socket);
-    socket.once("close", () => {
-      session.viewers.delete(socket);
-    });
-    return true;
-  }
-
-  /**
-   * 제어 보유자가 바뀌었으니 붙어 있는 소켓들을 다시 협상시킨다.
-   *
-   * 등급을 자리에서 올리고 내리는 대신 소켓을 닫는다. 클라이언트의 재연결 루프가 곧바로 새
-   * 티켓을 받고, 그 티켓의 등급은 이미 서버가 정한다 — 이미 옳게 도는 경로 하나만 쓰면
-   * 승격·강등 두 갈래를 따로 맞출 필요가 없다. 대가는 보유자가 바뀔 때의 scrollback 재생뿐이고,
-   * 그 일은 원격 세션 하나당 많아야 두 번 일어난다.
-   */
-  function renegotiateSockets(): void {
-    for (const session of sessions.values()) {
-      const sockets = [session.activeSocket, ...session.viewers].filter((socket): socket is TerminalSocket => socket !== null);
-      for (const socket of sockets) socket.close(4002, "terminal_control_changed");
+    sendInputFrame(socket, false);
+    sendGridFrame(session, socket);
+    if (closed || socket.readyState !== WS_OPEN_STATE) return true;
+    if (sessions.get(session.id) !== session) {
+      closed = true;
+      closeTerminalSocket(socket);
+      return true;
     }
+    session.viewers.add(socket);
+    return true;
   }
 
   async function createSession(context: TerminalTicketContext): Promise<void> {
@@ -375,6 +462,7 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     const cwdListener = deps.resolveCwdListener?.(context);
     const session: TerminalSession = {
       id: context.sessionId,
+      generation: nextGeneration++,
       pty,
       ptyFds,
       disposables: [],
@@ -393,6 +481,7 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
       promptSeen: false,
       promptOpen: false,
       activeSocket: null,
+      controls: new Set<TerminalSocket>(),
       viewers: new Set<TerminalSocket>(),
       cols: DEFAULT_COLS,
       rows: DEFAULT_ROWS,
@@ -424,11 +513,12 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
   function handlePtyData(session: TerminalSession, data: string): void {
     touchActivity(session);
     const buffer = Buffer.from(data, "utf8");
-    const liveSocket = session.activeSocket?.readyState === WS_OPEN_STATE ? session.activeSocket : null;
+    const liveHolder = session.activeSocket?.readyState === WS_OPEN_STATE ? session.activeSocket : null;
     const queryResponses = scanTerminalQueries(session, buffer);
-    // 라이브 중에도 파싱을 계속해 분절 질의의 prefix를 residual로 이월하고, 응답만 클라이언트에 위임한다.
-    // 소유권 경계는 attach와 같은 동기 블록에서 전송되는 replay_end로 유지된다.
-    if (!liveSocket) {
+    // 라이브 중에도 파싱을 계속해 분절 질의의 prefix를 residual로 이월하고, 응답만 현재 입력권 홀더에 위임한다.
+    // 홀더가 비어 있거나 닫혀 있으면 비홀더 control·viewer 소켓이 붙어 있더라도 서버가 대신 답한다
+    // (비홀더 소켓이 보내는 자동 응답 바이트는 서버가 폐기하므로 PTY가 질의에서 멈추지 않는다).
+    if (!liveHolder) {
       for (const response of queryResponses) writeTerminalQueryResponse(session, response);
     }
     observeOscTitles(session, buffer);
@@ -438,13 +528,15 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     session.modeTracker.push(buffer);
     session.scrollback.push(buffer);
     while (session.scrollback.length > scrollbackLimit) session.scrollback.shift();
-    liveSocket?.send(buffer, { binary: true });
-    if (liveSocket && session.flow.enabled) {
+    for (const control of session.controls) {
+      if (control.readyState !== WS_OPEN_STATE) continue;
+      control.send(buffer, { binary: true });
+    }
+    if (liveHolder && session.flow.enabled) {
       session.flow.unacked += buffer.length;
       if (!session.flow.paused && session.flow.unacked > FLOW_HIGH_WATERMARK_BYTES) setPtyPaused(session, true);
     }
-    // 관전자는 같은 바이트를 받되 질의에는 답하지 않는다 — 응답 권한은 제어 소켓 하나에만
-    // 있고, 둘이 답하면 PTY가 두 벌의 응답을 읽는다.
+    // 관전자는 같은 바이트를 받되 질의에는 답하지 않는다 — 응답 권한은 현재 입력권 홀더 하나에만 있다.
     for (const viewer of session.viewers) {
       if (viewer.readyState !== WS_OPEN_STATE) continue;
       viewer.send(buffer, { binary: true });
@@ -531,6 +623,10 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     return sessions.has(sessionId);
   }
 
+  function getSessionGeneration(sessionId: string): number | null {
+    return sessions.get(sessionId)?.generation ?? null;
+  }
+
   /**
    * PTY 전경 프로세스 이름(node-pty `process`). 셸이 프롬프트에 있으면 셸 자신이고, 프로그램이
    * 돌고 있으면 그 프로그램이다. 플랫폼이 알려 주지 않으면 null — 호출자는 "모름"을 "프롬프트"로
@@ -547,29 +643,53 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     }
   }
 
-  function handleSocketMessage(session: TerminalSession, data: TerminalSocketData, isBinary: boolean): void {
+  /**
+   * 입력권의 유일한 이동 경로(`take_input` 프레임 전용). await·타이머·마이크로태스크 없이
+   * 동기적으로 activeSocket을 먼저 교체하므로, 같은 소켓이 `take_input` 직후 보낸 바이너리 입력·resize가
+   * 유실 없이 순서대로 반영되고, 직전 홀더의 지연 프레임은 즉시 폐기된다.
+   */
+  function transferInputRight(session: TerminalSession, next: TerminalSocket): void {
+    if (session.activeSocket === next) return;
+    const previous = session.activeSocket;
+    resetFlow(session);
+    session.activeSocket = next;
+    if (previous) sendInputFrame(previous, false);
+    sendInputFrame(next, true);
+  }
+
+  function handleSocketMessage(session: TerminalSession, socket: TerminalSocket, data: TerminalSocketData, isBinary: boolean): void {
+    if (!session.controls.has(socket)) return;
     if (isBinary) {
+      // 비홀더 소켓이 보낸 바이너리 입력(xterm.js 자동 응답 포함)은 입력권을 옮기지 않고 즉시 폐기한다.
+      if (session.activeSocket !== socket) return;
+      const buffer = toBuffer(data);
       touchActivity(session);
-      if (session.cwdParser) trackLineInput(session, toBuffer(data));
+      if (session.cwdParser) trackLineInput(session, buffer);
       // xterm onBinary carries legacy mouse reports as a binary string. The WebSocket preserves those
       // octets, so do not decode and re-encode them as UTF-8 before node-pty receives them.
-      session.pty.write(toBuffer(data));
+      session.pty.write(buffer);
       return;
     }
-    handleControlFrame(session, toBuffer(data).toString("utf8"));
+    handleControlFrame(session, socket, toBuffer(data).toString("utf8"));
   }
 
   function touchActivity(session: TerminalSession): void {
     session.lastActivityAt = now();
   }
 
-  function handleControlFrame(session: TerminalSession, text: string): void {
+  function handleControlFrame(session: TerminalSession, socket: TerminalSocket, text: string): void {
     let frame: unknown;
     try {
       frame = JSON.parse(text);
     } catch {
       return;
     }
+    if (isTakeInputFrame(frame)) {
+      transferInputRight(session, socket);
+      return;
+    }
+    // 입력권 홀더가 아닌 control 소켓의 flow·ack·resize는 모두 폐기한다.
+    if (session.activeSocket !== socket) return;
     if (isFlowFrame(frame)) {
       // 켤 때부터 센다 — 그 전에 보낸 재생·출력은 화면이 이미 받았거나 받는 중이다.
       session.flow.enabled = frame.enabled;
@@ -591,6 +711,7 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     session.cols = frame.cols;
     session.rows = frame.rows;
     session.pty.resize(frame.cols, frame.rows);
+    broadcastGrid(session);
   }
 
   /** 흐름 제어 상태를 처음으로 돌린다. 멈춘 채 두면 화면이 없는 동안 자식 프로세스가 영영 막힌다. */
@@ -612,10 +733,12 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
   }
 
   function detachSocket(session: TerminalSession, socket: TerminalSocket): void {
+    session.controls.delete(socket);
     if (session.activeSocket !== socket) return;
     resetFlow(session);
     // 소켓이 끊겨도(콘솔 웹 종료·세션 전환 언마운트) PTY 세션은 유지한다. activeSocket만 비워
-    // 죽은 소켓으로의 전송을 막고, 출력은 scrollback에 계속 쌓여 재연결 시 attach가 그대로 재생한다.
+    // 죽은 소켓으로의 전송을 막고, 남은 control 소켓은 자동 승격하지 않는다(백그라운드 탭 크기로
+    // 리사이즈되는 일을 막기 위해 다음 `take_input`까지 비워 둔다).
     // PTY는 오직 PTY 자가종료·운영자 terminate·서버 stop에서만 죽는다(자동 종료 grace 타이머는 제거됨).
     session.activeSocket = null;
   }
@@ -627,20 +750,41 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     }
   }
 
-  function sendReplayState(session: TerminalSession, socket: TerminalSocket): void {
+  function sendTextFrame(socket: TerminalSocket, payload: Buffer): void {
     if (socket.readyState !== WS_OPEN_STATE) return;
-    socket.send(Buffer.from(JSON.stringify({
+    try {
+      socket.send(payload, { binary: false });
+    } catch (error) {
+      reportFailure("terminal_socket_send_failed", error);
+    }
+  }
+
+  function sendReplayState(session: TerminalSession, socket: TerminalSocket): void {
+    sendTextFrame(socket, Buffer.from(JSON.stringify({
       type: "replay_state",
       ...session.modeTracker.snapshot(),
-    }), "utf8"), { binary: false });
+    }), "utf8"));
   }
 
   function sendReplayEnd(session: TerminalSession, socket: TerminalSocket): void {
-    if (socket.readyState !== WS_OPEN_STATE) return;
-    socket.send(Buffer.from(JSON.stringify({
+    sendTextFrame(socket, Buffer.from(JSON.stringify({
       type: "replay_end",
       ...session.modeTracker.snapshot(),
-    }), "utf8"), { binary: false });
+    }), "utf8"));
+  }
+
+  function sendInputFrame(socket: TerminalSocket, held: boolean): void {
+    sendTextFrame(socket, Buffer.from(JSON.stringify({ type: "input", held }), "utf8"));
+  }
+
+  function sendGridFrame(session: TerminalSession, socket: TerminalSocket): void {
+    sendTextFrame(socket, Buffer.from(JSON.stringify({ type: "grid", cols: session.cols, rows: session.rows }), "utf8"));
+  }
+
+  function broadcastGrid(session: TerminalSession): void {
+    const payload = Buffer.from(JSON.stringify({ type: "grid", cols: session.cols, rows: session.rows }), "utf8");
+    for (const control of session.controls) sendTextFrame(control, payload);
+    for (const viewer of session.viewers) sendTextFrame(viewer, payload);
   }
 
   function reportFailure(kind: string, error: unknown): void {
@@ -660,17 +804,22 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     await deps.onSessionExit?.(sessionId);
   }
 
+  function closeTerminalSocket(socket: TerminalSocket): void {
+    try { socket.close(4001, "terminal_closed"); }
+    catch (error) { reportFailure("terminal_socket_cleanup_failed", error); }
+  }
+
   async function killSession(session: TerminalSession, options: KillSessionOptions = {}): Promise<void> {
     const killPty = options.killPty ?? true;
-    const closeSocket = (socket: TerminalSocket) => {
-      try { socket.close(4001, "terminal_closed"); }
-      catch (error) { reportFailure("terminal_socket_cleanup_failed", error); }
-    };
-    if (session.activeSocket) closeSocket(session.activeSocket);
+    const controls = [...session.controls];
+    if (session.activeSocket && !session.controls.has(session.activeSocket)) controls.push(session.activeSocket);
+    session.controls.clear();
     session.activeSocket = null;
+    for (const control of controls) closeTerminalSocket(control);
     // 관전자도 같은 이유로 끝난다 — 남겨 두면 죽은 PTY를 보며 살아 있는 화면인 척한다.
-    for (const viewer of session.viewers) closeSocket(viewer);
+    const viewers = [...session.viewers];
     session.viewers.clear();
+    for (const viewer of viewers) closeTerminalSocket(viewer);
     for (const disposable of session.disposables) {
       try { disposable.dispose(); }
       catch (error) { reportFailure("terminal_disposable_cleanup_failed", error); }
@@ -682,7 +831,7 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     }
   }
 
-  return { canAttach, createSession, attach, attachViewer, renegotiateSockets, getSessionMessagePolicy, getSessionRenameCommand, getSessionLastActivityAt, hasSession, getShellLineState, getForegroundProcess, resolveSessionIdentity, terminate, terminateAndWait, awaitWriterExit, stop, writeToSession };
+  return { canAttach, createSession, attach, attachViewer, getSessionMessagePolicy, getSessionRenameCommand, getSessionLastActivityAt, hasSession, getSessionGeneration, getShellLineState, getForegroundProcess, resolveSessionIdentity, terminate, terminateAndWait, awaitWriterExit, stop, writeToSession };
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -836,6 +985,10 @@ function toBuffer(data: TerminalSocketData): Buffer {
   if (Buffer.isBuffer(data)) return data;
   if (Array.isArray(data)) return Buffer.concat(data);
   return Buffer.from(data);
+}
+
+function isTakeInputFrame(value: unknown): value is { readonly type: "take_input" } {
+  return Boolean(value) && typeof value === "object" && (value as { readonly type?: unknown }).type === "take_input";
 }
 
 function isFlowFrame(value: unknown): value is { readonly type: "flow"; readonly enabled: boolean } {

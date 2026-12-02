@@ -217,6 +217,7 @@ describe("mountScreen thin vertical slice", () => {
       forget: async () => undefined,
       rename: async () => undefined,
       scanAccessLink: null,
+      onExternalAdd: null,
     };
     const bundle = createFakeScreenSlots({
       connections: [],
@@ -558,6 +559,7 @@ describe("mountScreen thin vertical slice", () => {
       forget: async () => undefined,
       rename: async () => undefined,
       scanAccessLink: null,
+      onExternalAdd: null,
     };
     const popupRoot = document.createElement("div");
     document.body.appendChild(popupRoot);
@@ -746,6 +748,7 @@ describe("mountScreen thin vertical slice", () => {
       forget: async () => undefined,
       rename: async () => undefined,
       scanAccessLink: null,
+      onExternalAdd: null,
     };
     const bundle = createFakeScreenSlots({
       connections: [conn],

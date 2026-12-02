@@ -1,5 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  getOwnerDocument,
+  PopupPortal,
+  usePopupDismiss,
+  usePopupFocus,
+  usePopupLayerId,
+  type PopupDismissReason,
+} from "@fleet-console/ui/popup-layer";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { getPaneStoreSnapshot } from "../../../core/client/src/chrome/pane/pane-store.js";
@@ -59,8 +66,6 @@ export function SettingsModalHost({ visible, mobile }: {
   return visible && modal.open ? <SettingsModal section={modal.section} /> : null;
 }
 
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 function SettingsModal({ section }: { readonly section: string | null }) {
   const t = useT();
   const locale = useConsoleLocale();
@@ -72,6 +77,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const id = useId();
+  const layerId = usePopupLayerId();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -79,25 +85,21 @@ function SettingsModal({ section }: { readonly section: string | null }) {
     return () => controller.abort();
   }, []);
 
-  // 모달 밖은 손이 닿지 않는다. 설정 안에서 뜨는 대화상자(기기 페어링·호스트 추가)도 같은 셸을 inert 로 걸었다가
-  // 닫으며 풀어 버리므로, 모달이 서 있는 동안은 다시 건다. 닫을 때는 inert 를 먼저 풀어야 포커스 복원이 먹는다.
+  // 처음 손이 닿는 자리는 지금 보는 범주다 — 검색에 커서를 세우면 열자마자 입력 상태가 되어 시끄럽다.
+  // 닫힐 때는 열기 직전 요소가 이미 사라졌으면(아바타 메뉴 안의 설정 항목) 아바타로 돌아간다.
   useLayoutEffect(() => {
-    const shell = document.querySelector<HTMLElement>(".console-shell");
-    const returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const wasInert = shell?.inert ?? false;
-    if (shell) shell.inert = true;
-    const observer = shell ? new MutationObserver(() => { if (!shell.inert) shell.inert = true; }) : null;
-    if (shell) observer?.observe(shell, { attributes: true, attributeFilter: ["inert"] });
-    // 처음 손이 닿는 자리는 지금 보는 범주다 — 검색에 커서를 세우면 열자마자 입력 상태가 되어 시끄럽다.
+    const popupDoc = getOwnerDocument(dialogRef.current);
+    const screenDoc = typeof document !== "undefined" ? document : null;
+    const active = popupDoc?.activeElement ?? screenDoc?.activeElement ?? null;
+    const returnTo = active instanceof HTMLElement ? active : null;
     navRef.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus({ preventScroll: true });
     return () => {
-      observer?.disconnect();
-      if (shell) shell.inert = wasInert;
-      // 문은 아바타 메뉴 안에 있어 메뉴가 닫히면 숨는다 — 그때는 메뉴를 연 아바타로 돌아간다.
       const target = returnTo?.isConnected && returnTo.offsetParent !== null
         ? returnTo
-        : document.querySelector<HTMLElement>(".conversation-dock-avatar");
-      target?.focus({ preventScroll: true });
+        : screenDoc?.querySelector<HTMLElement>(".conversation-dock-avatar") ?? null;
+      if (!target) return;
+      target.ownerDocument.defaultView?.focus?.();
+      target.focus({ preventScroll: true });
     };
   }, []);
 
@@ -118,28 +120,31 @@ function SettingsModal({ section }: { readonly section: string | null }) {
     setSettingsModalSection(next);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // 설정 안에서 포털로 뜬 대화상자(페어링 등)의 키는 React 트리를 타고 여기까지 올라온다 — 그 대화상자의 몫이다.
-    const target = event.target instanceof Node ? event.target : null;
-    if (target === null || !dialogRef.current?.contains(target)) return;
-    if (event.key === "Escape") {
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      // 검색이 서 있는 동안의 첫 Esc 는 검색을 거둔다(레일 페인과 같은 층위 문법).
-      if (trimmed !== "") { setQuery(""); return; }
-      closeSettingsModal();
+  const handleDismiss = useCallback((reason: PopupDismissReason) => {
+    // 검색이 서 있는 동안의 첫 Esc 는 검색을 거둔다(레일 페인과 같은 층위 문법).
+    if (reason === "escape" && trimmed !== "") {
+      setQuery("");
       return;
     }
-    if (event.key !== "Tab") return;
-    const focusable = [...(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((element) => element.offsetParent !== null);
-    if (focusable.length === 0) return;
-    const first = focusable[0]!;
-    const last = focusable[focusable.length - 1]!;
-    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    }
-  };
+    closeSettingsModal();
+  }, [trimmed]);
+
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: dialogRef,
+    outsidePolicy: "topmost",
+    onDismiss: handleDismiss,
+  });
+
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: dialogRef,
+    autoFocus: false,
+    trapTab: true,
+    restoreFocus: false,
+  });
 
   const handleNavKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
@@ -152,16 +157,16 @@ function SettingsModal({ section }: { readonly section: string | null }) {
     buttons[next]?.click();
   };
 
-  return createPortal(
-    <div className="settings-modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) closeSettingsModal(); }}>
-      <div
-        ref={dialogRef}
-        className="settings-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${id}-title`}
-        onKeyDown={handleKeyDown}
-      >
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="settings-modal-scrim">
+        <div
+          ref={dialogRef}
+          className="settings-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`${id}-title`}
+        >
         <nav className="settings-modal-nav" aria-label={t("settings.pane.chipsAria")}>
           <div className="settings-modal-search">
             <SearchIcon />
@@ -218,9 +223,9 @@ function SettingsModal({ section }: { readonly section: string | null }) {
             </div>
           </div>
         </section>
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

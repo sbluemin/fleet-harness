@@ -185,29 +185,29 @@
   user-select: none;
 }
 
-/* Electron Desktop 상단 52px 창 드래그 띠(목표 보드와 동일 규격) — 웹 브라우저에서는 비활성. */
+/* 프레임 없는 창(`titleBar !== null`) 상단 끌기 띠 — 웹·모바일에서는 비활성. */
 .the-world-desktop-drag-strip {
   display: none;
 }
 
-html[data-desktop-shell="true"] .the-world-desktop-drag-strip {
+html[data-window-drag="true"] .the-world-desktop-drag-strip {
   display: block;
   position: absolute;
   top: 0;
-  left: 0;
-  right: var(--conversation-caption-reserve, 0px);
-  height: var(--conversation-top-row, 52px);
+  left: var(--titlebar-leading-width);
+  right: var(--titlebar-trailing-width);
+  height: var(--titlebar-band-height);
   z-index: 4;
   pointer-events: none;
   -webkit-app-region: drag;
 }
 
-html[data-desktop-shell="true"] .the-world-root.is-modal-open .the-world-desktop-drag-strip {
+html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-drag-strip {
   -webkit-app-region: no-drag;
 }
 
-/* 상단 52px 드래그 띠 위에 놓이는 모든 HUD 버튼·배지·배너·팝오버·드로어·오버레이는 창 끌기에서 제외한다. */
-html[data-desktop-shell="true"] .the-world-root :is(
+/* 상단 끌기 띠 위에 놓이는 모든 HUD 버튼·배지·배너·팝오버·드로어·오버레이는 창 끌기에서 제외한다. */
+html[data-window-drag="true"] .the-world-root :is(
   button,
   a,
   input,
@@ -1090,7 +1090,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 .the-world-hud-top {
   position: absolute;
   top: var(--space-3);
-  right: calc(var(--space-3) + var(--conversation-caption-reserve, 0px));
+  right: calc(var(--space-3) + var(--titlebar-trailing-width));
   left: auto;
   z-index: 9;
   display: flex;

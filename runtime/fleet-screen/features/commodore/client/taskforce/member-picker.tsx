@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 
 export interface MemberPickerCandidate {
@@ -10,8 +10,8 @@ export interface MemberPickerCandidate {
 
 /**
  * 태스크포스 멤버 고르기 — '+ 멤버 추가' 트리거 아래에 뜨는 둥근 검색 드롭다운이다.
- * 세부 정보의 멤버 섹션과 새 태스크포스 화면이 같은 것을 쓴다. portal + fixed라
- * `.taskforce-dialog`의 `overflow: auto` 안에 잘리지 않고 아래 내용을 덮는다.
+ * 세부 정보의 멤버 섹션과 새 태스크포스 화면이 같은 것을 쓴다. `PopupPortal` + fixed라
+ * `.taskforce-dialog`의 `overflow: auto` 안에 잘리지 않고, 부모 모달과 LIFO 닫기 정합을 유지한다.
  */
 export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText, listLabel, onPick, onClose }: {
   readonly anchor: HTMLElement | null;
@@ -25,7 +25,10 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
+  const layerId = usePopupLayerId();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const anchorRef = useRef<HTMLElement | null>(anchor);
+  anchorRef.current = anchor;
   const inputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef(new Map<number, HTMLButtonElement>());
   const pick = useRef(onPick); pick.current = onPick;
@@ -40,24 +43,27 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
   const activeId = filtered.length ? `${baseId}-option-${filtered[clamped]!.id}` : undefined;
 
   // 자리는 실측으로 정한다 — 카드 폭은 고정, 높이는 후보 수에 따라 달라진다.
-  // 모바일 시트가 스크롤되면 트리거가 움직이므로 같은 측정을 다시 돌린다(아래 onScroll).
+  // 모바일 시트가 스크롤되면 트리거가 움직이므로 같은 측정을 다시 돌린다(아래 dismissOnScroll).
   const place = useRef<() => void>(() => {});
   place.current = () => {
     if (!anchor) return;
     const card = rootRef.current;
     if (!card) return;
+    const win = getOwnerWindow(anchor);
+    const viewportW = win?.innerWidth ?? window.innerWidth;
+    const viewportH = win?.innerHeight ?? window.innerHeight;
     const rect = anchor.getBoundingClientRect();
-    const width = Math.min(PICKER_WIDTH, window.innerWidth - VIEWPORT_MARGIN * 2);
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, window.innerWidth - width - VIEWPORT_MARGIN));
+    const width = Math.min(PICKER_WIDTH, viewportW - VIEWPORT_MARGIN * 2);
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, viewportW - width - VIEWPORT_MARGIN));
     card.style.width = `${width}px`;
     const height = card.offsetHeight;
     const below = rect.bottom + PICKER_GAP;
     const above = rect.top - PICKER_GAP - height;
-    const top = below + height + VIEWPORT_MARGIN <= window.innerHeight
+    const top = below + height + VIEWPORT_MARGIN <= viewportH
       ? below
       : above >= VIEWPORT_MARGIN
         ? above
-        : Math.max(VIEWPORT_MARGIN, window.innerHeight - height - VIEWPORT_MARGIN);
+        : Math.max(VIEWPORT_MARGIN, viewportH - height - VIEWPORT_MARGIN);
     const rounded = Math.round(top);
     // 스크롤 중에는 React 커밋을 기다리지 않고 같은 프레임에 자리를 옮긴다 — state는 다음 렌더가 같은 값으로 맞춘다.
     if (style) { card.style.left = `${left}px`; card.style.top = `${rounded}px`; }
@@ -67,7 +73,10 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
 
   // 첫 렌더는 숨김 자리(style 미정)라 focus가 무시된다 — 위치가 정해져 보이게 된 뒤에 둔다.
   useEffect(() => {
-    if (style) inputRef.current?.focus({ preventScroll: true });
+    if (style && inputRef.current) {
+      getOwnerWindow(inputRef.current)?.focus?.();
+      inputRef.current.focus({ preventScroll: true });
+    }
   }, [style]);
 
   // 활성 행이 목록 스크롤 밖에 있으면 따라간다.
@@ -75,110 +84,112 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
     optionRefs.current.get(clamped)?.scrollIntoView({ block: "nearest" });
   }, [clamped, filtered.length]);
 
-  useEffect(() => {
-    if (!anchor) return;
-    const closeWithFocus = () => { close.current(); if (anchor.isConnected) anchor.focus({ preventScroll: true }); };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); closeWithFocus(); }
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) { close.current(); return; }
-      if (rootRef.current?.contains(target) || anchor.contains(target)) return;
-      close.current();
-    };
-    const onScroll = (event: Event) => {
-      if (event.target instanceof Node && rootRef.current?.contains(event.target)) return;
-      const target = event.target;
-      if (target instanceof Element && target.closest("[data-host-surface=\"mobile-sheet\"]")) {
-        // 시트 안 스크롤은 닫지 않고 트리거를 따라간다 — 트리거가 스크롤 영역 밖으로 나가면 닫는다.
-        if (!anchor.isConnected) { close.current(); return; }
-        if (!target.contains(anchor)) return;
-        const viewport = target.getBoundingClientRect();
-        const rect = anchor.getBoundingClientRect();
-        if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) { close.current(); return; }
-        place.current();
-        return;
-      }
-      close.current();
-    };
-    const onResize = () => close.current();
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [anchor]);
+  const anchorRefs = useMemo(() => [anchorRef] as const, []);
+  const shouldDismissOnScroll = useCallback((event: Event) => {
+    if (event.target instanceof Node && rootRef.current?.contains(event.target)) return false;
+    const target = event.target;
+    const currentAnchor = anchorRef.current;
+    if (target instanceof Element && target.closest('[data-host-surface="mobile-sheet"]')) {
+      // 시트 안 스크롤은 닫지 않고 트리거를 따라간다 — 트리거가 스크롤 영역 밖으로 나가면 닫는다.
+      if (!currentAnchor?.isConnected) return true;
+      if (!target.contains(currentAnchor)) return false;
+      const viewport = target.getBoundingClientRect();
+      const rect = currentAnchor.getBoundingClientRect();
+      if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) return true;
+      place.current();
+      return false;
+    }
+    return true;
+  }, []);
 
-  if (!anchor) return null;
+  usePopupDismiss({
+    open: anchor !== null,
+    layerId,
+    surfaceRef: rootRef,
+    anchorRefs,
+    outsidePolicy: "topmost",
+    dismissOnResize: true,
+    dismissOnScroll: shouldDismissOnScroll,
+    onDismiss: (reason) => {
+      close.current();
+      if (reason === "escape" && anchorRef.current?.isConnected) {
+        getOwnerWindow(anchorRef.current)?.focus?.();
+        anchorRef.current.focus({ preventScroll: true });
+      }
+    },
+  });
+
   const choose = (id: string) => {
     pick.current(id);
     close.current();
-    if (anchor.isConnected) anchor.focus({ preventScroll: true });
+    if (anchor?.isConnected) {
+      getOwnerWindow(anchor)?.focus?.();
+      anchor.focus({ preventScroll: true });
+    }
   };
   const onInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown") { event.preventDefault(); setActive(filtered.length ? (clamped + 1) % filtered.length : 0); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setActive(filtered.length ? (clamped - 1 + filtered.length) % filtered.length : 0); }
     else if (event.key === "Enter") { event.preventDefault(); const row = filtered[clamped]; if (row) choose(row.id); }
-    else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close.current(); if (anchor.isConnected) anchor.focus({ preventScroll: true }); }
     // portal이라 Tab이 소유 팝업의 포커스 가둠에 닿지 않는다 — 닫고 트리거로 돌려 기본 Tab 이동이 트리거에서 이어지게 한다.
-    else if (event.key === "Tab") { close.current(); if (anchor.isConnected) anchor.focus({ preventScroll: true }); }
+    else if (event.key === "Tab") {
+      close.current();
+      if (anchor?.isConnected) {
+        getOwnerWindow(anchor)?.focus?.();
+        anchor.focus({ preventScroll: true });
+      }
+    }
   };
-  return createPortal(
-    <div
-      ref={rootRef}
-      className="taskforce-picker"
-      style={style ?? { visibility: "hidden" }}
-      onPointerDown={(event) => event.stopPropagation()}
-    >
-      <input
-        ref={inputRef}
-        type="search"
-        className="taskforce-picker-search"
-        value={query}
-        placeholder={searchPlaceholder}
-        aria-label={searchPlaceholder}
-        autoComplete="off"
-        spellCheck={false}
-        role="combobox"
-        aria-expanded="true"
-        aria-controls={listId}
-        aria-autocomplete="list"
-        {...(activeId ? { "aria-activedescendant": activeId } : {})}
-        onChange={(event) => { setQuery(event.target.value); setActive(0); }}
-        onKeyDown={onInputKeyDown}
-      />
-      <div id={listId} className="taskforce-picker-list" role="listbox" aria-label={listLabel} tabIndex={-1}>
-        {filtered.length ? filtered.map((row, index) => (
-          <button
-            key={row.id}
-            id={`${baseId}-option-${row.id}`}
-            ref={(node) => {
-              if (node) optionRefs.current.set(index, node);
-              else optionRefs.current.delete(index);
-            }}
-            type="button"
-            role="option"
-            aria-selected={index === clamped}
-            tabIndex={-1}
-            className="taskforce-picker-option"
-            data-active={index === clamped}
-            onMouseEnter={() => setActive(index)}
-            onClick={() => choose(row.id)}
-          >
-            {row.avatar ?? <CommodoreAvatar commodoreId={row.id} state="idle" size={28} label="" decorative />}
-            <span>{row.name}</span>
-          </button>
-        )) : <p className="taskforce-picker-empty">{emptyText}</p>}
+  return (
+    <PopupPortal open={anchor !== null} layerId={layerId} mode="modal">
+      <div
+        ref={rootRef}
+        className="taskforce-picker"
+        style={style ?? { visibility: "hidden" }}
+      >
+        <input
+          ref={inputRef}
+          type="search"
+          className="taskforce-picker-search"
+          value={query}
+          placeholder={searchPlaceholder}
+          aria-label={searchPlaceholder}
+          autoComplete="off"
+          spellCheck={false}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={listId}
+          aria-autocomplete="list"
+          {...(activeId ? { "aria-activedescendant": activeId } : {})}
+          onChange={(event) => { setQuery(event.target.value); setActive(0); }}
+          onKeyDown={onInputKeyDown}
+        />
+        <div id={listId} className="taskforce-picker-list" role="listbox" aria-label={listLabel} tabIndex={-1}>
+          {filtered.length ? filtered.map((row, index) => (
+            <button
+              key={row.id}
+              id={`${baseId}-option-${row.id}`}
+              ref={(node) => {
+                if (node) optionRefs.current.set(index, node);
+                else optionRefs.current.delete(index);
+              }}
+              type="button"
+              role="option"
+              aria-selected={index === clamped}
+              tabIndex={-1}
+              className="taskforce-picker-option"
+              data-active={index === clamped}
+              onMouseEnter={() => setActive(index)}
+              onClick={() => choose(row.id)}
+            >
+              {row.avatar ?? <CommodoreAvatar commodoreId={row.id} state="idle" size={28} label="" decorative />}
+              <span>{row.name}</span>
+            </button>
+          )) : <p className="taskforce-picker-empty">{emptyText}</p>}
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

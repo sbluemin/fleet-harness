@@ -1,11 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { MenuCheckGlyph, ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
+import {
+  PopupPortal,
+  getOwnerWindow,
+  usePopupDismiss,
+  usePopupLayer,
+  usePopupLayerId,
+} from "@fleet-console/ui/popup-layer";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useCommodoreSidebarCommands } from "../../../commodore/client/sidebar-sections.js";
 import { MAX_SIDEBAR_SECTION_NAME, type CommodoreSidebarCommand, type CommodoreSidebarSection } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { useLongPress } from "../long-press.js";
-import { useContextMenuKeyboard } from "./context-menu-keyboard.js";
+import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { PencilIcon, PlusIcon, SectionMoveIcon, TrashIcon } from "./sidebar-menu-icons.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
@@ -141,23 +147,48 @@ export function MenuItem({ icon, children, onClick, disabled, danger, checked, t
 /** 통합 사이드바의 섹션·행·칩 메뉴도 같은 오버레이 자리에 둔다. */
 export function SectionMenu({ anchor, opener, focusFirst, label, children, onClose }: { readonly anchor: DOMRect; readonly focusFirst: boolean; readonly opener: HTMLElement | null; readonly label: string; readonly children: ReactNode; readonly onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null);
+  const anchorElementRef = useRef<Element | null>(null);
   const returnFocusRef = useRef(opener);
+  returnFocusRef.current = opener;
   const id = useId();
+  const layerId = usePopupLayerId();
+  const popup = usePopupLayer();
   const [position, setPosition] = useState({ left: anchor.left, top: anchor.bottom });
   useContextMenuKeyboard({ open: true, menuSelector: `[data-section-menu="${CSS.escape(id)}"]`, returnFocusRef, focusFirst, onEscape: onClose });
   useLayoutEffect(() => {
-    const rect = menu.current!.getBoundingClientRect();
-    setPosition({ left: Math.max(8, Math.min(anchor.left, window.innerWidth - rect.width - 8)), top: Math.max(8, Math.min(anchor.bottom, window.innerHeight - rect.height - 8)) });
+    const node = menu.current;
+    if (!node) return;
+    const win = getOwnerWindow(node) ?? window;
+    const rect = node.getBoundingClientRect();
+    setPosition({ left: Math.max(8, Math.min(anchor.left, win.innerWidth - rect.width - 8)), top: Math.max(8, Math.min(anchor.bottom, win.innerHeight - rect.height - 8)) });
   }, [anchor]);
   useEffect(() => {
-    const element = anchorElementAt(anchor, menu.current?.parentElement);
-    const scroll = (event: Event) => { if (scrollMovesAnchor(event, anchor, element)) onClose(); };
-    window.addEventListener("resize", onClose); window.addEventListener("blur", onClose); window.addEventListener("scroll", scroll, true);
-    return () => { window.removeEventListener("resize", onClose); window.removeEventListener("blur", onClose); window.removeEventListener("scroll", scroll, true); };
-  }, [anchor, onClose]);
-  return createPortal(<div className="group-context-menu-overlay workspace-commodore-section-menu-overlay" data-native-browser-transparent role="presentation" onPointerDown={onClose} onContextMenu={(event) => event.preventDefault()}>
-    <div ref={menu} data-section-menu={id} role="menu" aria-label={label} className="theater-menu workspace-commodore-section-menu" style={{ position: "fixed", ...position }} onPointerDown={(event) => event.stopPropagation()}>{children}</div>
-  </div>, document.body);
+    anchorElementRef.current = anchorElementAt(anchor, menu.current?.parentElement, popup?.screenDocument ?? document);
+  }, [anchor, popup]);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: menu,
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    dismissOnBlur: true,
+    dismissOnResize: true,
+    dismissOnScroll: (event) => scrollMovesAnchor(event, anchor, anchorElementRef.current, menu.current),
+    outsidePolicy: "cascade",
+    onDismiss: (reason) => {
+      onClose();
+      if (reason === "escape") {
+        restoreContextMenuFocus(returnFocusRef.current, menu.current?.ownerDocument ?? popup?.getPopupDocument() ?? null, popup?.screenDocument ?? document);
+      }
+    },
+  });
+  return (
+    <PopupPortal open layerId={layerId} mode="modal">
+      <div className="group-context-menu-overlay workspace-commodore-section-menu-overlay" data-native-browser-transparent role="presentation" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
+        <div ref={menu} data-section-menu={id} role="menu" aria-label={label} className="theater-menu workspace-commodore-section-menu" style={{ position: "fixed", ...position }} onPointerDown={(event) => event.stopPropagation()}>{children}</div>
+      </div>
+    </PopupPortal>
+  );
 }
 
 export function CommodoreSectionMoveMenu({ rowId, controller, onClose }: { readonly rowId: string; readonly controller: {
@@ -174,10 +205,24 @@ export function CommodoreSectionMoveMenu({ rowId, controller, onClose }: { reado
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const id = useId();
   useContextMenuKeyboard({ open, menuSelector: `[data-section-submenu="${CSS.escape(id)}"]`, returnFocusRef: trigger, focusFirst, onEscape: () => { setOpen(false); trigger.current?.focus(); } });
+  usePopupDismiss({
+    open,
+    surfaceRef: menu,
+    anchorRefs: [trigger],
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: () => {
+      setOpen(false);
+      trigger.current?.focus();
+    },
+  });
   useLayoutEffect(() => {
-    if (!open) return;
-    const anchor = trigger.current!.getBoundingClientRect(), rect = menu.current!.getBoundingClientRect();
-    setPosition({ left: Math.max(8, anchor.right + rect.width + 8 > window.innerWidth ? anchor.left - rect.width : anchor.right), top: Math.max(8, Math.min(anchor.top, window.innerHeight - rect.height - 8)) });
+    const triggerNode = trigger.current;
+    const menuNode = menu.current;
+    if (!open || !triggerNode || !menuNode) return;
+    const win = getOwnerWindow(menuNode) ?? getOwnerWindow(triggerNode) ?? window;
+    const anchor = triggerNode.getBoundingClientRect(), rect = menuNode.getBoundingClientRect();
+    setPosition({ left: Math.max(8, anchor.right + rect.width + 8 > win.innerWidth ? anchor.left - rect.width : anchor.right), top: Math.max(8, Math.min(anchor.top, win.innerHeight - rect.height - 8)) });
   }, [open, controller.layout.sections.length]);
   const move = (sectionId: string | null) => { onClose(); void controller.run({ op: "move", rowId, sectionId }); };
   const current = controller.layout.membership[rowId] ?? null;

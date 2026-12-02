@@ -1,4 +1,4 @@
-import { createPortal } from "react-dom";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph, useSelect, type SelectProps, ChevronGlyph } from "@fleet-console/ui/react";
 import * as React from "react";
 import type { ModelRoster, ModelRosterRow } from "@fleet-console/protocol/features/ai-gateway/shared/models";
@@ -210,22 +210,19 @@ export function Select({
         <span className="fc-select__value">{selected?.label ?? ""}</span>
         <ChevronGlyph direction="down" className="fc-select__caret" />
       </button>
-      {select.isOpen
-        ? createPortal(
-            <ul
-              {...select.listboxProps}
-              {...sharedLabelProps}
-              className={[select.listboxProps.className, popupClassName].filter(Boolean).join(" ")}
-            >
-              {options.map((option, index) => (
-                <li key={option.value} {...select.getOptionProps(index)}>
-                  {option.label}<MenuCheckGlyph className="fc-select__check" size={14} />
-                </li>
-              ))}
-            </ul>,
-            document.body,
-          )
-        : null}
+      <PopupPortal open={select.isOpen} mode="modal">
+        <ul
+          {...select.listboxProps}
+          {...sharedLabelProps}
+          className={[select.listboxProps.className, popupClassName].filter(Boolean).join(" ")}
+        >
+          {options.map((option, index) => (
+            <li key={option.value} {...select.getOptionProps(index)}>
+              {option.label}<MenuCheckGlyph className="fc-select__check" size={14} />
+            </li>
+          ))}
+        </ul>
+      </PopupPortal>
     </div>
   );
 }

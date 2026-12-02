@@ -14,6 +14,9 @@ interface Harness {
   readonly dataset: Record<string, string>;
   readonly rafQueue: FrameRequestCallback[];
   setLinkCompleted(done: boolean): void;
+  setHidden(hidden: boolean): void;
+  setDevicePixelRatio(dpr: number): void;
+  dispatchDocumentEvent(type: string): void;
   dispatchSurfaceEvent(type: string): void;
   flush(now: number): void;
   canvas(): { canvas: HTMLCanvasElement; draws: unknown[][] };
@@ -56,9 +59,20 @@ async function setup(options: SetupOptions = {}): Promise<Harness> {
   }
   const dataset: Record<string, string> = {};
   const rafQueue: FrameRequestCallback[] = [];
+  const docListeners = new Map<string, ((event: Event) => void)[]>();
+  const fakeWindow = { devicePixelRatio: 1 };
+  const fakeDocument = {
+    hidden: false,
+    documentElement: { dataset },
+    addEventListener(type: string, cb: (event: Event) => void) {
+      const list = docListeners.get(type) ?? [];
+      list.push(cb);
+      docListeners.set(type, list);
+    },
+  };
   vi.stubGlobal("OffscreenCanvas", FakeOffscreenCanvas);
-  vi.stubGlobal("window", { devicePixelRatio: 1 });
-  vi.stubGlobal("document", { hidden: false, documentElement: { dataset }, addEventListener() {} });
+  vi.stubGlobal("window", fakeWindow);
+  vi.stubGlobal("document", fakeDocument);
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => rafQueue.push(cb));
   vi.stubGlobal("cancelAnimationFrame", () => { rafQueue.length = 0; });
 
@@ -70,6 +84,16 @@ async function setup(options: SetupOptions = {}): Promise<Harness> {
     rafQueue,
     setLinkCompleted(done) {
       linkCompleted = done;
+    },
+    setHidden(hidden) {
+      fakeDocument.hidden = hidden;
+    },
+    setDevicePixelRatio(dpr) {
+      fakeWindow.devicePixelRatio = dpr;
+    },
+    dispatchDocumentEvent(type) {
+      const event = {} as Event;
+      for (const cb of docListeners.get(type) ?? []) cb(event);
     },
     dispatchSurfaceEvent(type) {
       const event = { preventDefault() {} } as unknown as Event;
@@ -264,5 +288,90 @@ describe("mongle 3D renderer engine", () => {
     h.flush(1100);
     expect(h.renderer.readMongleRenderStats().draws).toBe(1);
     expect(mark.draws).toHaveLength(1);
+  });
+
+  it("다른 문서(팝업 층)에 붙은 캔버스는 IntersectionObserver를 기다리지 않고 즉시 그린다", async () => {
+    const observedElements: Element[] = [];
+    const ioCallbacks: ((entries: readonly { target: Element; isIntersecting: boolean }[]) => void)[] = [];
+    class FakeIntersectionObserver {
+      constructor(cb: (entries: readonly { target: Element; isIntersecting: boolean }[]) => void) {
+        ioCallbacks.push(cb);
+      }
+      observe(el: Element) { observedElements.push(el); }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+    const h = await setup();
+    const foreignDocument = {} as Document;
+    const popupTarget = h.canvas();
+    const mainTarget = h.canvas();
+    (popupTarget.canvas as { ownerDocument?: Document }).ownerDocument = foreignDocument;
+    (mainTarget.canvas as { ownerDocument?: Document }).ownerDocument = globalThis.document;
+
+    h.renderer.mountMongle3DCanvas(popupTarget.canvas, spec({ state: "idle", placement: "transcript", size: 22 }));
+    h.renderer.mountMongle3DCanvas(mainTarget.canvas, spec({ state: "idle", placement: "transcript", size: 22 }));
+
+    // 주 문서 캔버스만 IO에 등록되고, 다른 문서 팝업 캔버스는 IO 없이 첫 프레임에 바로 그려진다.
+    expect(observedElements).toEqual([mainTarget.canvas]);
+    h.flush(1000);
+    expect(popupTarget.draws).toHaveLength(1);
+    expect(mainTarget.draws).toHaveLength(0);
+
+    // 주 문서 캔버스는 IO가 교차를 알리면 즉시 그려지고, 벗어나면 0x0으로 백킹을 해제한다.
+    const emitIO = ioCallbacks[0];
+    expect(emitIO).toBeDefined();
+    emitIO!([{ target: mainTarget.canvas as unknown as Element, isIntersecting: true }]);
+    expect(mainTarget.draws).toHaveLength(1);
+    expect(mainTarget.canvas.width).toBeGreaterThan(0);
+
+    emitIO!([{ target: mainTarget.canvas as unknown as Element, isIntersecting: false }]);
+    expect(mainTarget.canvas.width).toBe(0);
+    expect(mainTarget.canvas.height).toBe(0);
+  });
+
+  it("탭이 숨은 동안 보이게 된 정지 아바타는 탭 복귀(visibilitychange) 시 반드시 그려지고, 배율(DPR)이 바뀌면 새 해상도로 다시 그린다", async () => {
+    const ioCallbacks: ((entries: readonly { target: Element; isIntersecting: boolean }[]) => void)[] = [];
+    class FakeIntersectionObserver {
+      constructor(cb: (entries: readonly { target: Element; isIntersecting: boolean }[]) => void) {
+        ioCallbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+    const h = await setup();
+    h.setHidden(true);
+
+    const hiddenArrival = h.canvas();
+    (hiddenArrival.canvas as { ownerDocument?: Document }).ownerDocument = globalThis.document;
+    h.renderer.mountMongle3DCanvas(hiddenArrival.canvas, spec({ state: "idle", placement: "transcript", size: 96 }));
+
+    // 숨은 탭에서 새 메시지가 붙어 IO가 isIntersecting: true를 전달해도 숨은 동안은 그리지 않는다.
+    const emitIO = ioCallbacks[0];
+    expect(emitIO).toBeDefined();
+    emitIO!([{ target: hiddenArrival.canvas as unknown as Element, isIntersecting: true }]);
+    expect(hiddenArrival.draws).toHaveLength(0);
+    expect(hiddenArrival.canvas.width).toBe(0);
+
+    // 탭이 다시 보이면 visibilitychange → scheduleLoop → tick이 staticKey === null인 정지 아바타를 즉시 채운다.
+    h.setHidden(false);
+    h.dispatchDocumentEvent("visibilitychange");
+    expect(h.rafQueue.length).toBeGreaterThan(0);
+    h.flush(1000);
+    expect(hiddenArrival.draws).toHaveLength(1);
+    expect(hiddenArrival.canvas.width).toBe(144);
+    expect(hiddenArrival.canvas.height).toBe(144);
+
+    // 창을 다른 배율(DPR 2)의 모니터로 옮기면 res가 달라져 다음 복귀/틱에서 새 해상도로 다시 그린다.
+    h.setDevicePixelRatio(2);
+    h.dispatchDocumentEvent("visibilitychange");
+    h.flush(1100);
+    expect(hiddenArrival.draws).toHaveLength(2);
+    expect(hiddenArrival.canvas.width).toBe(192);
+    expect(hiddenArrival.canvas.height).toBe(192);
   });
 });

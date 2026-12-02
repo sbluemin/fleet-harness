@@ -236,9 +236,9 @@ interface Space {
   viewportFollowsPane: boolean;
   /**
    * 원격 조작 스테이지가 선언한 전이적 맞춤 — 스페이스의 `viewport` 를 덮어쓰지 않고, 이 값이 있는 동안만
-   * 실행 측이 이 크기로 에뮬레이션한다(실행 측 창 크기와 무관). 리스가 만료되거나 제어권이 돌아가면 지운다.
+   * 실행 측이 이 크기로 에뮬레이션한다(실행 측 창 크기와 무관). 리스가 만료되거나 소유 세션이 끝나면 지운다.
    */
-  remoteFit: { width: number; height: number; at: number; timer: ReturnType<typeof setTimeout> } | null;
+  remoteFit: { width: number; height: number; owner: string | null; at: number; timer: ReturnType<typeof setTimeout> } | null;
   /** 에이전트 사용 세션 — 첫 도구 호출에 열리고 턴 종료·중단·회수·유휴로 닫힌다. 호출 사이에도 유지된다. */
   agentSession: { since: number; lastCallAt: number; idle: ReturnType<typeof setTimeout> | null; participants: Set<string>; /** 마지막으로 호출을 연 참가자. */ last: string } | null;
   /**
@@ -2489,7 +2489,7 @@ export class BrowserService {
   }
 
   /** 전이적 원격 맞춤을 세우고 리스를 건다 — 리스가 만료되면 실행 측 뷰포트로 스스로 돌아간다. */
-  private setRemoteFit(op: ObjectiveBrowser, space: Space, size: { readonly width: number; readonly height: number }): void {
+  private setRemoteFit(op: ObjectiveBrowser, space: Space, size: { readonly width: number; readonly height: number }, owner: string | null): void {
     if (space.remoteFit) clearTimeout(space.remoteFit.timer);
     const timer = setTimeout(() => {
       const current = this.objectiveRecords.get(op.objectiveId)?.spaces.get(space.id);
@@ -2498,11 +2498,26 @@ export class BrowserService {
       this.emitState(op);
     }, REMOTE_FIT_TTL_MS);
     (timer as { unref?: () => void }).unref?.();
-    space.remoteFit = { width: size.width, height: size.height, at: Date.now(), timer };
+    space.remoteFit = { width: size.width, height: size.height, owner, at: Date.now(), timer };
   }
 
   /**
-   * 모든 스페이스의 전이적 원격 맞춤을 즉시 걷는다 — Console 원격 제어 자격이 회수되거나 원격 세션이 끝날 때.
+   * 특정 원격 세션이 선언한 전이적 원격 맞춤만 즉시 걷는다 — 다른 원격 세션이 소유한 맞춤은 보존한다.
+   */
+  clearRemoteFitsForOwner(owner: string): void {
+    for (const op of this.objectiveRecords.values()) {
+      let changed = false;
+      for (const space of op.spaces.values()) {
+        if (!space.remoteFit || space.remoteFit.owner !== owner) continue;
+        this.clearRemoteFit(op, space, { reapply: true });
+        changed = true;
+      }
+      if (changed) this.emitState(op);
+    }
+  }
+
+  /**
+   * 모든 스페이스의 전이적 원격 맞춤을 즉시 걷는다 — 서버 전체 정리용.
    * 맞춤은 스페이스의 뷰포트를 건드리지 않았으므로 곧바로 실행 측 크기로 돌아간다(리스 만료를 기다리지 않는다).
    */
   clearAllRemoteFits(): void {
@@ -2572,14 +2587,19 @@ export class BrowserService {
   /**
    * 스페이스 하나의 뷰포트를 정한다. 스페이스를 주지 않으면 표시 탭의 스페이스다 — 셸은 사람이 보고 있는 스페이스를 준다. 그 스페이스의 탭에만 걸린다.
    */
-  async setViewport(objectiveId: string, request: { preset?: ViewportPreset; width?: number; height?: number; colorScheme?: "light" | "dark" | null }, actor: "user" | "agent", spaceId?: string, options?: { readonly remoteFit?: "set" | "clear" }): Promise<BrowserViewport> {
+  async setViewport(objectiveId: string, request: { preset?: ViewportPreset; width?: number; height?: number; colorScheme?: "light" | "dark" | null }, actor: "user" | "agent", spaceId?: string, options?: { readonly remoteFit?: "set" | "clear"; readonly remoteFitOwner?: string }): Promise<BrowserViewport> {
     const op = this.objectiveRecord(objectiveId);
     if (spaceId !== undefined) this.admitSpace(spaceId);
     const targetSpace = spaceId ?? this.activeSpace(op)?.id ?? null;
     // 원격 맞춤 해제만 하는 요청(시청 셸이 닫힐 때)은 프리셋도 색 구성도 건드리지 않는다.
+    // 다른 원격 세션이 이미 같은 스페이스의 맞춤을 덮어썼다면 그 소유자의 맞춤은 지우지 않는다.
     if (options?.remoteFit === "clear" && request.preset === undefined && request.width === undefined && request.height === undefined) {
       const space = targetSpace ? this.space(op, targetSpace) : null;
-      if (space) { this.clearRemoteFit(op, space, { reapply: true }); this.emitState(op); }
+      const requestedOwner = options.remoteFitOwner;
+      if (space && space.remoteFit && (requestedOwner === undefined || space.remoteFit.owner === null || space.remoteFit.owner === requestedOwner)) {
+        this.clearRemoteFit(op, space, { reapply: true });
+        this.emitState(op);
+      }
       return space?.viewport ?? this.state(objectiveId).viewport;
     }
     // 색 구성만 맞추는 요청(테마 따라가기)은 표시 동기화다 — 띄운 스페이스가 없으면 모든 스페이스에 건다.
@@ -2598,7 +2618,7 @@ export class BrowserService {
     if (remoteFit === "set" && explicitSize) {
       // 시청 스테이지가 선언한 전이적 맞춤 — 스페이스의 뷰포트/프리셋은 건드리지 않는다.
       const resolved = resolveBrowserViewportSize({ preset: "responsive", width: request.width, height: request.height, current: space.viewport, pane: this.paneOf(op) });
-      this.setRemoteFit(op, space, resolved);
+      this.setRemoteFit(op, space, resolved, options?.remoteFitOwner ?? null);
       if (this.client) for (const tab of this.spaceTabs(op, space.id)) await this.applyViewport(this.client, tab, op).catch(() => undefined);
       this.emitState(op);
       return { ...space.viewport, width: resolved.width, height: resolved.height, preset: "responsive", setBy: null };
