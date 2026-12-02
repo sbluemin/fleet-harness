@@ -1,0 +1,309 @@
+/**
+ * Fleet Browser tab strip supporting vertical rail (collapsed 54px / pinned 237px)
+ * and horizontal top strip (52px).
+ *
+ * Non-modal overlays that sit above the native page view (unpinned vertical rail hover
+ * flyout and right-click context menu) emit popover requests to be rendered on the
+ * popup layer in Mission #22.
+ */
+
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactElement,
+} from "react";
+
+import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js";
+import { AgentGlyph, GlobeGlyph, PinGlyph } from "./icons.js";
+import type { ChromeTranslator } from "./messages.js";
+import { deriveTabStripModel, type TabRowModel } from "./model.js";
+import type { ChromePopoverRequest } from "./types.js";
+
+const TIGHT_TAB_PX = 112;
+const HOVER_LEAVE_MS = 160;
+
+export interface TabStripProps {
+  readonly state: ChromeSnapshot;
+  readonly t: ChromeTranslator;
+  readonly actions: ChromeBridgeClient;
+  readonly activePopover: ChromePopoverRequest | null;
+  readonly onPopoverChange: (next: ChromePopoverRequest | null) => void;
+}
+
+function TabFavicon({ src }: { readonly src: string | null }): ReactElement {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = src !== null && failedSrc !== src;
+  return (
+    <span className="fc-tab-icon">
+      {showImage ? (
+        <img src={src} alt="" draggable={false} onError={() => setFailedSrc(src)} />
+      ) : (
+        <GlobeGlyph />
+      )}
+    </span>
+  );
+}
+
+export function TabStrip({
+  state,
+  t,
+  actions,
+  activePopover,
+  onPopoverChange,
+}: TabStripProps): ReactElement {
+  const model = useMemo(() => deriveTabStripModel(state, t), [state, t]);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const hoverLeaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [tight, setTight] = useState(false);
+
+  const menuOpen = activePopover?.kind === "tabs-menu";
+
+  // Clean up hover timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (hoverLeaveRef.current !== null) {
+        clearTimeout(hoverLeaveRef.current);
+        hoverLeaveRef.current = null;
+      }
+    };
+  }, []);
+
+  // Convert vertical mouse wheel to horizontal scroll in horizontal strip mode.
+  useEffect(() => {
+    const scrollEl = scrollRef.current;
+    if (!scrollEl || !model.horizontal) return;
+    const onWheel = (event: WheelEvent): void => {
+      if (event.deltaX === 0 && event.deltaY !== 0) {
+        scrollEl.scrollLeft += event.deltaY;
+        event.preventDefault();
+      }
+    };
+    scrollEl.addEventListener("wheel", onWheel, { passive: false });
+    return () => scrollEl.removeEventListener("wheel", onWheel);
+  }, [model.horizontal]);
+
+  // Keep horizontal tab strip minimum width floor & tight close-button collapse synchronized.
+  useEffect(() => {
+    const tabsEl = tabsRef.current;
+    const scrollEl = scrollRef.current;
+    if (!tabsEl || !scrollEl) return;
+
+    const win = tabsEl.ownerDocument.defaultView;
+    const syncHorizontalMetrics = (): void => {
+      if (!model.horizontal) {
+        tabsEl.style.minWidth = "";
+        setTight(false);
+        return;
+      }
+      if (win && typeof win.getComputedStyle === "function") {
+        const children = Array.from(tabsEl.children) as HTMLElement[];
+        const box = win.getComputedStyle(tabsEl);
+        const gap = Number.parseFloat(box.columnGap) || 0;
+        const edges = (Number.parseFloat(box.paddingInlineStart) || 0) + (Number.parseFloat(box.paddingInlineEnd) || 0);
+        const floor =
+          children.reduce((sum, tab) => sum + (Number.parseFloat(win.getComputedStyle(tab).minWidth) || 0), 0)
+          + gap * Math.max(0, children.length - 1)
+          + edges;
+        tabsEl.style.minWidth = floor > 0 ? `${Math.ceil(floor)}px` : "";
+      }
+      const first = tabsEl.firstElementChild;
+      const width = first ? first.getBoundingClientRect().width : TIGHT_TAB_PX;
+      setTight(first !== null && width > 0 && width < TIGHT_TAB_PX);
+    };
+
+    const revealActive = (animate: boolean): void => {
+      if (!model.horizontal) return;
+      const activeEl = tabsEl.querySelector<HTMLElement>(".fc-tab.is-active");
+      if (!activeEl) return;
+      const view = scrollEl.getBoundingClientRect();
+      const box = activeEl.getBoundingClientRect();
+      if (!(view.width > 0 && box.width > 0)) return;
+      const padEnd =
+        win && typeof win.getComputedStyle === "function"
+          ? Number.parseFloat(win.getComputedStyle(tabsEl).paddingInlineEnd) || 0
+          : 0;
+      const right = activeEl === tabsEl.lastElementChild ? box.right + padEnd : box.right;
+      const delta =
+        box.left < view.left - 0.5 ? box.left - view.left : right > view.right + 0.5 ? right - view.right : 0;
+      if (delta === 0) return;
+      const reduced =
+        typeof win?.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (typeof scrollEl.scrollBy === "function") {
+        scrollEl.scrollBy({ left: delta, behavior: !animate || reduced ? "auto" : "smooth" });
+      } else {
+        scrollEl.scrollLeft += delta;
+      }
+    };
+
+    syncHorizontalMetrics();
+    revealActive(true);
+
+    if (typeof ResizeObserver !== "function") return;
+    const tabsObserver = new ResizeObserver(syncHorizontalMetrics);
+    const scrollObserver = new ResizeObserver(() => revealActive(false));
+    tabsObserver.observe(tabsEl);
+    scrollObserver.observe(scrollEl);
+    return () => {
+      tabsObserver.disconnect();
+      scrollObserver.disconnect();
+    };
+  }, [model.horizontal, model.tabs, state.chrome?.activeTabId, state.spaceId]);
+
+  const handlePointerEnter = (event: PointerEvent<HTMLDivElement>): void => {
+    if (event.pointerType === "touch" || model.horizontal || model.pinned || !state.autoExpand) return;
+    if (hoverLeaveRef.current !== null) {
+      clearTimeout(hoverLeaveRef.current);
+      hoverLeaveRef.current = null;
+    }
+    if (activePopover === null) {
+      onPopoverChange({ kind: "rail-flyout" });
+    }
+  };
+
+  const handlePointerLeave = (event: PointerEvent<HTMLDivElement>): void => {
+    if (event.pointerType === "touch" || model.horizontal || model.pinned) return;
+    if (hoverLeaveRef.current !== null) clearTimeout(hoverLeaveRef.current);
+    hoverLeaveRef.current = setTimeout(() => {
+      hoverLeaveRef.current = null;
+      if (activePopover?.kind === "rail-flyout") onPopoverChange(null);
+    }, HOVER_LEAVE_MS);
+  };
+
+  const handleContextMenu = (event: MouseEvent<HTMLDivElement>): void => {
+    event.preventDefault();
+    onPopoverChange({ kind: "tabs-menu", x: event.clientX, y: event.clientY });
+  };
+
+  const handleTabClick = (tab: TabRowModel): void => {
+    if (!tab.active) {
+      void actions.selectTab({ surface: state.surface, tabId: tab.id });
+    }
+  };
+
+  const handleTabMouseDown = (event: MouseEvent<HTMLDivElement>, tab: TabRowModel): void => {
+    if (event.button === 1 && !tab.closeLocked) {
+      event.preventDefault();
+      void actions.closeTab({ surface: state.surface, tabId: tab.id });
+    }
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>, tab: TabRowModel): void => {
+    if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      handleTabClick(tab);
+    }
+  };
+
+  const newTabButton = !model.newTabHidden ? (
+    <button
+      className="fc-row fc-new"
+      type="button"
+      disabled={model.newTabDisabled}
+      title={model.newTabLabel}
+      aria-label={model.newTabLabel}
+      onClick={() => {
+        void actions.newTab({ surface: state.surface });
+      }}
+    >
+      <span className="fc-glyph">+</span>
+    </button>
+  ) : null;
+
+  return (
+    <div
+      className={`fc-rail${model.horizontal ? " is-horizontal" : ""}${model.pinned ? " is-pinned is-open" : ""}${model.viewLocked ? " is-viewing" : ""}${menuOpen ? " is-menu-open" : ""}`}
+      role="group"
+      aria-label={model.groupLabel}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+      onContextMenu={handleContextMenu}
+    >
+      {!model.horizontal && (
+        <>
+          <button
+            className={`fc-row fc-rail-pin${state.pinned ? " is-set" : ""}`}
+            type="button"
+            title={model.pinLabel}
+            aria-label={model.pinLabel}
+            aria-pressed={state.pinned}
+            onClick={() => {
+              void actions.setStripPrefs({ surface: state.surface, pinned: !state.pinned });
+            }}
+          >
+            <span className="fc-glyph">
+              <PinGlyph />
+            </span>
+            <span className="fc-label">{model.pinLabel}</span>
+          </button>
+          <div className="fc-rail-divider" role="separator" />
+        </>
+      )}
+
+      <div ref={scrollRef} className="fc-scroll">
+        <div
+          ref={tabsRef}
+          className={`fc-tabs${tight ? " is-tight" : ""}`}
+          role="tablist"
+          aria-orientation={state.orientation}
+          aria-label={model.listLabel}
+          hidden={model.tabs.length === 0}
+        >
+          {model.tabs.map((tab) => (
+            <div
+              key={tab.id}
+              className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}`}
+              role="tab"
+              tabIndex={0}
+              data-id={tab.id}
+              aria-selected={tab.active}
+              aria-label={tab.title}
+              title={tab.tooltip}
+              onMouseDown={(event) => handleTabMouseDown(event, tab)}
+              onClick={() => handleTabClick(tab)}
+              onKeyDown={(event) => handleTabKeyDown(event, tab)}
+            >
+              <TabFavicon src={tab.favicon} />
+              <span className="fc-tab-title">{tab.title}</span>
+              {tab.isAgent && (
+                <span className="fc-tab-agent" role="img" aria-label={t("space.agentTab")}>
+                  <AgentGlyph />
+                </span>
+              )}
+              {!model.viewLocked && (
+                <button
+                  className="fc-tab-close"
+                  type="button"
+                  disabled={tab.closeLocked}
+                  title={tab.closeTitle}
+                  aria-label={t("closeTab")}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (!tab.closeLocked) {
+                      void actions.closeTab({ surface: state.surface, tabId: tab.id });
+                    }
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {!model.horizontal && newTabButton}
+      </div>
+
+      {model.horizontal && newTabButton}
+
+      <span className="fc-pad fc-pad-lead" style={{ width: `${model.leadingPx}px` }} aria-hidden="true" />
+      <span className="fc-pad fc-pad-tail" style={{ width: `${model.trailingPx}px` }} aria-hidden="true" />
+    </div>
+  );
+}
