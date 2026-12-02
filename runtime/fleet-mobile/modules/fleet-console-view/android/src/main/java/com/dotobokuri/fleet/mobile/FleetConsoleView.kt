@@ -115,8 +115,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private var embeddedReadyFallback: Runnable? = null
   private var embeddedPendingRecovery = false
   private var embeddedRendererReloadStopped = false
-  private val embeddedLinkLock = Any()
-  private val embeddedPendingLinks = ArrayDeque<String>()
+  private val embeddedLinks = PendingLinkQueue<AppGateway>()
   private var embeddedSurfaceColors: AppearanceMessage.Colors? = null
   private var embeddedNetworkCallback: ConnectivityManager.NetworkCallback? = null
   private val embeddedSawNetworkLoss = AtomicBoolean(false)
@@ -267,13 +266,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   private fun receiveLink(rawLink: String) {
     if (embeddedMode) {
-      val gateway = synchronized(embeddedLinkLock) {
-        val current = appGateway
-        if (current == null) {
-          embeddedPendingLinks.addLast(rawLink)
-        }
-        current
-      }
+      val gateway = embeddedLinks.enqueueOrTarget(rawLink)
       if (gateway != null && !detached) {
         worker.execute { gateway.addServerFromLink(rawLink) }
       }
@@ -523,6 +516,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onDetachedFromWindow() {
     detached = true
+    val activeEmbeddedGateway = embeddedLinks.onDetached()
     unregisterEmbeddedNetworkCallback()
     FleetLinkInbox.detach(linkReceiver)
     embeddedReadyFallback?.let(main::removeCallbacks)
@@ -532,7 +526,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       it.destroySafely()
     }
     embeddedView = null
-    appGateway?.close()
+    (activeEmbeddedGateway ?: appGateway)?.close()
     appGateway = null
     attempt.incrementAndGet()
     seamless.cancel()
@@ -573,19 +567,25 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         gateway.start()
         gateway.installLocalCookie()
       } catch (_: Exception) {
+        embeddedLinks.onStartFailed()
         gateway.close()
         emit("error", "remote_host_unavailable")
         return@execute
       }
       if (detached) {
+        embeddedLinks.onDetached()
         gateway.close()
         return@execute
       }
-      val initialLinks = synchronized(embeddedLinkLock) {
-        appGateway = gateway
-        val queued = embeddedPendingLinks.toList()
-        embeddedPendingLinks.clear()
-        queued
+      val initialLinks = embeddedLinks.activate(gateway) ?: run {
+        gateway.close()
+        return@execute
+      }
+      appGateway = gateway
+      if (detached) {
+        embeddedLinks.onDetached()?.close()
+        appGateway = null
+        return@execute
       }
       main.post {
         if (!detached && appGateway === gateway) {

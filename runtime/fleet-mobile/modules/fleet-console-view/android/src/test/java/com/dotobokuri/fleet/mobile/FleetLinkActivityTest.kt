@@ -51,4 +51,57 @@ class FleetLinkActivityTest {
     assertEquals("fleet://join?code=abc", FleetLinkInbox.consume())
     assertNull(FleetLinkInbox.consume())
   }
+
+  @Test
+  fun pendingLinkQueueCapsAtFourDroppingOldestAndDrainsOnActivate() {
+    val queue = PendingLinkQueue<String>()
+    assertEquals(4, queue.maxEntries)
+    for (i in 1..6) {
+      assertNull(queue.enqueueOrTarget("fleet://join?code=tok$i"))
+    }
+    assertEquals(4, queue.pendingCount())
+    assertEquals(
+      listOf("fleet://join?code=tok3", "fleet://join?code=tok4", "fleet://join?code=tok5", "fleet://join?code=tok6"),
+      queue.pendingSnapshot(),
+    )
+
+    val drained = queue.activate("gw-1")
+    assertEquals(
+      listOf("fleet://join?code=tok3", "fleet://join?code=tok4", "fleet://join?code=tok5", "fleet://join?code=tok6"),
+      drained,
+    )
+    assertEquals(0, queue.pendingCount())
+    assertEquals("gw-1", queue.enqueueOrTarget("fleet://join?code=tok7"))
+    assertEquals(0, queue.pendingCount())
+  }
+
+  @Test
+  fun pendingLinkQueueClearsOnDetachAndRejectsSubsequentLinks() {
+    val queue = PendingLinkQueue<String>()
+    queue.enqueueOrTarget("fleet://join?code=tok1")
+    queue.enqueueOrTarget("fleet://join?code=tok2")
+    assertEquals(2, queue.pendingCount())
+
+    assertNull(queue.onDetached())
+    assertEquals(0, queue.pendingCount())
+    assertNull(queue.enqueueOrTarget("fleet://join?code=tok3"))
+    assertEquals(0, queue.pendingCount())
+    assertNull(queue.activate("gw-late"))
+    assertEquals(0, queue.pendingCount())
+  }
+
+  @Test
+  fun pendingLinkQueueClearsOnGatewayStartFailureAndRejectsSubsequentLinks() {
+    val queue = PendingLinkQueue<String>()
+    queue.enqueueOrTarget("fleet://join?code=tok1")
+    queue.enqueueOrTarget("fleet://join?code=tok2")
+    assertEquals(2, queue.pendingCount())
+
+    queue.onStartFailed()
+    assertEquals(0, queue.pendingCount())
+    assertNull(queue.enqueueOrTarget("fleet://join?code=tok3"))
+    assertEquals(0, queue.pendingCount())
+    assertNull(queue.activate("gw-late"))
+    assertEquals(0, queue.pendingCount())
+  }
 }
