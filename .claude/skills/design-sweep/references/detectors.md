@@ -5,7 +5,7 @@
 Living sources — read these for the target scope. The figures below are detector leads, not acceptance thresholds; verify every token, count, dimension, and exception against these sources before classifying a defect:
 
 - `runtime/fleet-screen/core/client/src/styles/theme.css` — token vocabulary and per-theme envelopes.
-- `runtime/fleet-core/tests/design-contract.test.ts` — the machine-readable charter: what is already pinned and enforced.
+- `runtime/fleet-screen/tests/design-contract.test.ts` — the machine-readable charter: what is already pinned and enforced.
 - `runtime/fleet-screen/AGENTS.md` + doctrine comments inside `components.css` — approved exceptions and channel rules.
 
 **Three-channel color charter.** Every color speaks on exactly one channel:
