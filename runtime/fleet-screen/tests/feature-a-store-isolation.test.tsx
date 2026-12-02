@@ -65,20 +65,26 @@ import {
 import {
   isFollowupOpen,
   readSelection,
+  readSelectionRevs,
   requestFollowupFocus,
   setFollowupOpen,
   takeFollowupFocus,
   toggleFollowupSelection,
 } from "../features/objectives/client/followups.js";
+import { setGraphOrientation, useGraphOrientation } from "../features/objectives/client/graph.js";
 import {
   findAnyObjective,
+  installObjectiveState,
   patchOwnerView,
+  readBoard,
   readOwnerView,
   revealObjective,
   takeReveal,
   upsertObjectiveLocally,
 } from "../features/objectives/client/objectives-state.js";
 import { openResultWindow } from "../features/objectives/client/result-window.js";
+import { agentChatAttachmentPreviewUrl } from "../features/execution/client/agent/api.js";
+import { currentTerminalLocale } from "../features/execution/client/agent/i18n/index.js";
 import "../features/objectives/client/shared-folder-count.js";
 import { getLoginStates, startLogin } from "../features/quota/client/provider-login.js";
 import { getQuotaSummarySnapshot, publishQuotaSummary } from "../features/quota/client/summary-store.js";
@@ -131,10 +137,8 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "execution:group-timeline",
   "execution:ledger-split-panes",
   "execution:objective-reveals",
-  "objectives:followups",
   "objectives:result-window",
   "objectives:shared-folder-count",
-  "objectives:state",
   "quota:provider-login",
   "quota:summary",
   "quota:toolbar-setting",
@@ -163,6 +167,8 @@ const PROMOTED_RETAINED_KEYS = [
   "execution:marks",
   "execution:standalone-cli",
   "execution:view-state",
+  "objectives:followups",
+  "objectives:state",
   "workspace:conversation-surface",
 ] as const;
 
@@ -902,5 +908,167 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(getStandaloneCliState().paletteOpen).toBe(false);
     expect(getStandaloneCliState().slots.claude.placement).toEqual({ commodoreId: "c-a", theaterId: "t-a" });
     expect(isCommanderLedgerChosen("obj-shared")).toBe(true);
+  });
+
+  it("retains objectives-state and followups per server even with identical commodore/objective IDs, stays silent on closed servers, and stores graph orientation in storage.device (Batch 3c)", async () => {
+    const cleanups: Array<() => void> = [];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      container.remove();
+    });
+
+    const serverA = createMockServer("srv-a");
+    const serverB = createMockServer("srv-b");
+    const closedRequests: string[] = [];
+    const closedConn = createFakeServerConnection({
+      id: "srv-closed",
+      kind: "remote",
+      status: "closed",
+      onRequest: (path) => {
+        closedRequests.push(path);
+        return new Response(JSON.stringify({}), { status: 200 });
+      },
+    });
+    const serverClosed = createServerStore({ connection: closedConn, screenStorage: testStorage!.storage });
+    serversToDispose.push(serverClosed);
+
+    const makeObjective = (title: string): Objective => ({
+      id: "obj-same",
+      commodoreId: "comm-same",
+      theaterId: "th-same",
+      title,
+      members: [],
+      missions: [],
+      criteria: [],
+      archived: false,
+      done: null,
+      ts: { createdAt: 1, updatedAt: 1 },
+    } as unknown as Objective);
+
+    try {
+      // 1. Seed Server A under identical commodoreId + objectiveId ("comm-same" / "obj-same")
+      unbindServer = bindTransitionalServer(serverA);
+      upsertObjectiveLocally(makeObjective("Alpha Shared Objective"));
+      patchOwnerView("comm-same", () => ({ detailTab: "missions" }));
+      revealObjective({ objectiveId: "obj-same" });
+      toggleFollowupSelection("obj-same", "cand-alpha", true, 3);
+      setFollowupOpen("obj-same", true);
+      requestFollowupFocus("obj-same");
+
+      expect(findAnyObjective("obj-same")?.title).toBe("Alpha Shared Objective");
+      expect(readOwnerView("comm-same").detailTab).toBe("missions");
+      expect([...readSelection("obj-same")]).toEqual(["cand-alpha"]);
+      expect(readSelectionRevs("obj-same").get("cand-alpha")).toBe(3);
+      expect(isFollowupOpen("obj-same")).toBe(true);
+
+      // 2. Switch A -> B: zero leak from Server A, then populate Server B with the SAME IDs
+      unbindServer();
+      unbindServer = bindTransitionalServer(serverB);
+      resetUnmigratedStoresForConnectionSwitch();
+
+      expect(findAnyObjective("obj-same")).toBeNull();
+      expect(readBoard("comm-same").objectives).toEqual([]);
+      expect(readOwnerView("comm-same")).toEqual({});
+      expect([...readSelection("obj-same")]).toEqual([]);
+      expect(isFollowupOpen("obj-same")).toBe(false);
+      expect(takeFollowupFocus("obj-same")).toBe(false);
+      expect(takeReveal()).toBeNull();
+
+      upsertObjectiveLocally(makeObjective("Beta Shared Objective"));
+      patchOwnerView("comm-same", () => ({ detailTab: "results" }));
+      toggleFollowupSelection("obj-same", "cand-beta", true, 7);
+      setFollowupOpen("obj-same", false);
+
+      expect(findAnyObjective("obj-same")?.title).toBe("Beta Shared Objective");
+      expect(readOwnerView("comm-same").detailTab).toBe("results");
+      expect([...readSelection("obj-same")]).toEqual(["cand-beta"]);
+
+      // 3. Switch B -> A: Server A's exact state under identical IDs is preserved with zero bleed from B
+      unbindServer();
+      unbindServer = bindTransitionalServer(serverA);
+      resetUnmigratedStoresForConnectionSwitch();
+
+      expect(findAnyObjective("obj-same")?.title).toBe("Alpha Shared Objective");
+      expect(readOwnerView("comm-same").detailTab).toBe("missions");
+      expect([...readSelection("obj-same")]).toEqual(["cand-alpha"]);
+      expect(readSelectionRevs("obj-same").get("cand-alpha")).toBe(3);
+      expect(isFollowupOpen("obj-same")).toBe(true);
+      expect(takeFollowupFocus("obj-same")).toBe(true);
+      expect(takeReveal()?.objectiveId).toBe("obj-same");
+
+      // 4. Switch A -> B again: Server B's state under identical IDs is still intact
+      unbindServer();
+      unbindServer = bindTransitionalServer(serverB);
+      resetUnmigratedStoresForConnectionSwitch();
+
+      expect(findAnyObjective("obj-same")?.title).toBe("Beta Shared Objective");
+      expect(readOwnerView("comm-same").detailTab).toBe("results");
+      expect([...readSelection("obj-same")]).toEqual(["cand-beta"]);
+      expect(readSelectionRevs("obj-same").get("cand-beta")).toBe(7);
+
+      // 5. Closed server silence: switching to a closed server with installObjectiveState active emits 0 requests
+      const apiRequests: string[] = [];
+      const consoleListeners = new Set<() => void>();
+      const disposeObjectives = installObjectiveState({
+        api: {
+          fetch: vi.fn(async (path: string) => {
+            apiRequests.push(path);
+            return new Response(JSON.stringify({ objectives: [], groups: [], launch: { available: false } }), { status: 200 });
+          }),
+        } as unknown as ClientApiCapability,
+        consoleEvents: { subscribe: () => () => undefined } as never,
+        consoleState: {
+          getObjectiveRecords: () => [{ id: "obj-closed-1", commodoreId: "comm-closed", theaterId: "th-1", type: "agent", title: "Closed", activity: "idle" }],
+          getActiveObjectiveId: () => null,
+          subscribe: (fn: () => void) => { consoleListeners.add(fn); return () => { consoleListeners.delete(fn); }; },
+        } as never,
+        objectiveRecords: { focus: () => undefined } as never,
+        rail: { open: () => undefined } as never,
+      } as never);
+      cleanups.push(disposeObjectives);
+
+      apiRequests.length = 0;
+      unbindServer();
+      unbindServer = bindTransitionalServer(serverClosed);
+      resetUnmigratedStoresForConnectionSwitch();
+      for (const listener of [...consoleListeners]) listener();
+      await Promise.resolve();
+      expect(apiRequests).toEqual([]);
+      expect(closedRequests).toEqual([]);
+
+      // 6. Graph orientation uses ScreenStorage.device (no direct window.localStorage dependency)
+      const orientations: string[] = [];
+      function OrientationProbe() {
+        const value = useGraphOrientation();
+        orientations.push(value);
+        return <div data-orientation={value} />;
+      }
+      act(() => { root.render(<OrientationProbe />); });
+      expect(orientations.at(-1)).toBe("horizontal");
+      act(() => { setGraphOrientation("vertical"); });
+      expect(orientations.at(-1)).toBe("vertical");
+      expect(testStorage!.storage.device.get("fleet.objectives.graph.orientation")).toBe("vertical");
+      act(() => { setGraphOrientation("horizontal"); });
+      expect(testStorage!.storage.device.get("fleet.objectives.graph.orientation")).toBe("horizontal");
+
+      // 7. Media URL helper accepts explicit ServerStore and terminal locale reads storage.device without HTTP
+      const prefixedConn = { ...createFakeServerConnection({ id: "srv-media", kind: "remote", status: "open" }), mediaUrl: (p: string) => `/s/srv-media${p}` };
+      const mediaStore = createServerStore({ connection: prefixedConn, screenStorage: testStorage!.storage });
+      serversToDispose.push(mediaStore);
+      expect(agentChatAttachmentPreviewUrl("att-9", mediaStore)).toBe("/s/srv-media/api/v1/agent/attachments/att-9/preview");
+
+      const prevLang = document.documentElement.lang;
+      document.documentElement.lang = "";
+      testStorage!.storage.device.set("fleet-console.locale", "ko");
+      expect(currentTerminalLocale()).toBe("ko");
+      testStorage!.storage.device.set("fleet-console.locale", "en");
+      expect(currentTerminalLocale()).toBe("en");
+      document.documentElement.lang = prevLang;
+    } finally {
+      for (const cleanup of cleanups.reverse()) cleanup();
+    }
   });
 });

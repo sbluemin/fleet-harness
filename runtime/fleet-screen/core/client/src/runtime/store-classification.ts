@@ -77,6 +77,8 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/objective-marks.ts", category: "per-server", owner: "feature-a", retainKey: "execution:marks" },
   { path: "features/execution/client/objective-view-state.ts", category: "per-server", owner: "feature-a", retainKey: "execution:view-state" },
   { path: "features/execution/client/standalone-cli/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:standalone-cli" },
+  { path: "features/objectives/client/followups.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:followups" },
+  { path: "features/objectives/client/objectives-state.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:state" },
   { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:conversation-surface" },
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
@@ -105,8 +107,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/agent/chat/group/conversation-view.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:conversation-view') 등록(임시 비움, 배치 4b retain 예정)" },
   { path: "features/execution/client/agent/chat/group/ledger-split-panes.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:ledger-split-panes') 등록" },
   { path: "features/execution/client/agent/experiments-api.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:objective-reveals') 등록" },
-  { path: "features/objectives/client/followups.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:followups') 등록(임시 비움, 배치 3c retain 예정)" },
-  { path: "features/objectives/client/objectives-state.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:state') 등록(임시 비움, 배치 3c retain 예정)" },
   { path: "features/objectives/client/result-window.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:result-window') 등록" },
   { path: "features/objectives/client/shared-folder-count.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:shared-folder-count') 등록" },
   { path: "features/quota/client/provider-login.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:provider-login') 등록" },
