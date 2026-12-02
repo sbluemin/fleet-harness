@@ -4,8 +4,9 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
-import { bindTestStorage, createFakeScreenSlots } from "../../../core/client/src/runtime/fake-slots.js";
-import { bindTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
+import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { bindTransitionalServer, bindTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 
 vi.mock("../../workspace/client/sidebar/unified-sidebar.js", () => ({
   useUnifiedSidebar: () => ({
@@ -24,6 +25,10 @@ vi.mock("../../workspace/client/sidebar/unified-sidebar.js", () => ({
 import { CommodoreCreateDialog } from "./commodore-create-modal.js";
 import { CommodoreDeleteDialog } from "./commodore-delete-modal.js";
 import type { CommodoreDeleteFrame } from "./commodore-delete-body.js";
+import { GlobalPluginsEntry, GlobalPluginsHost } from "./commodore-plugins.js";
+import { CommodoreRoutines } from "./commodore-routines.js";
+import { installCommodoreState, loadCommodore } from "./commodore-state.js";
+import type { CommodoreClientDeps } from "./deps.js";
 import { TaskforceCreateDialog } from "./taskforce/taskforce.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,8 +52,12 @@ afterEach(() => {
 function setupHost(withProvider: boolean) {
   const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
   HTMLElement.prototype.scrollIntoView = vi.fn();
+  if (typeof globalThis.CSS === "undefined") {
+    vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/["\\]/g, "\\$&") });
+  }
   cleanups.push(() => {
     HTMLElement.prototype.scrollIntoView = prevScrollIntoView;
+    vi.unstubAllGlobals();
   });
 
   const testStorage = bindTestStorage();
@@ -86,7 +95,28 @@ function pressEscape() {
   });
 }
 
-describe("commodore & taskforce popup-layer stacking (P2a)", () => {
+function installFakeCommodoreDeps(request: (path: string, init?: RequestInit) => Promise<Response>) {
+  return installCommodoreState({
+    api: {
+      fetch: (path: string, init?: RequestInit) => request(path, init),
+      url: (path: string) => path,
+    },
+    consoleEvents: {
+      subscribe: () => () => {},
+      onReconnect: () => () => {},
+    },
+    consoleState: {
+      subscribe: () => () => {},
+      getConnection: () => "live",
+    },
+    experiments: {
+      read: () => ({ commodore: true }),
+      subscribe: () => () => {},
+    },
+  } as unknown as CommodoreClientDeps);
+}
+
+describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
   for (const withProvider of [false, true]) {
     const mode = withProvider ? "with PopupLayerProvider" : "unprovided fallback";
 
@@ -248,6 +278,181 @@ describe("commodore & taskforce popup-layer stacking (P2a)", () => {
       expect(closeStep2).toHaveBeenCalledTimes(1);
 
       act(() => { root!.render(wrap(null)); });
+      if (withProvider) expect(fake.popups.getHoldCount()).toBe(0);
+    });
+
+    it(`uses passive show() for GlobalPluginsEntry tooltip and preserves PluginPalette multi-step Escape (${mode})`, async () => {
+      const { fake, wrap, hostContainer } = setupHost(withProvider);
+      const testStorage = bindTestStorage();
+      cleanups.push(() => testStorage.unbind());
+
+      const conn = createFakeServerConnection({
+        id: "srv-p2b",
+        kind: "home",
+        status: "open",
+        onRequest: (path) => {
+          if (path.endsWith("/commodore/marketplaces/list")) {
+            return Response.json({
+              marketplaces: [{ name: "official", enabled: true, pluginCount: 1 }],
+              plugins: [{ id: "demo@official", name: "demo", displayName: "Demo Plugin", marketplace: "official", description: "Demo" }],
+            });
+          }
+          if (path.endsWith("/commodore/plugins/global/list")) {
+            return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
+          }
+          if (path.endsWith("/commodore/plugins/detail")) {
+            return Response.json({
+              plugin: {
+                id: "demo@official",
+                name: "demo",
+                displayName: "Demo Plugin",
+                marketplace: "official",
+                description: "Demo",
+              },
+            });
+          }
+          return Response.json({});
+        },
+      });
+      const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+      cleanups.push(() => server.dispose());
+      cleanups.push(bindTransitionalServer(server));
+
+      cleanups.push(installFakeCommodoreDeps((path, init) => conn.request(path, init)));
+
+      await act(async () => {
+        root!.render(wrap(
+          <>
+            <div className="is-compact">
+              <GlobalPluginsEntry />
+            </div>
+            <GlobalPluginsHost />
+          </>,
+        ));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const pill = mountNode!.querySelector<HTMLButtonElement>(".commodore-global-pill");
+      expect(pill).not.toBeNull();
+
+      // Focusing the compact pill opens its passive tooltip via show() without acquiring a modal hold().
+      act(() => { pill!.focus(); });
+      const tooltip = hostContainer.querySelector<HTMLElement>(".commodore-global-pill-tip");
+      expect(tooltip).not.toBeNull();
+      if (withProvider) {
+        expect(popupHost!.contains(tooltip!)).toBe(true);
+        expect(fake.popups.getShowCount()).toBe(1);
+        expect(fake.popups.getHoldCount()).toBe(0);
+      }
+
+      // Clicking the pill closes the tooltip and opens the blocking PluginPalette modal.
+      await act(async () => {
+        pill!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(hostContainer.querySelector(".commodore-global-pill-tip")).toBeNull();
+      const palette = hostContainer.querySelector<HTMLElement>(".commodore-palette");
+      expect(palette).not.toBeNull();
+      if (withProvider) {
+        expect(popupHost!.contains(palette!)).toBe(true);
+        expect(fake.popups.getShowCount()).toBe(0);
+        expect(fake.popups.getHoldCount()).toBe(1);
+        expect(document.documentElement.hasAttribute("data-modal-open")).toBe(true);
+      }
+
+      // Open plugin detail view so we can verify multi-step Escape (detail -> list -> close).
+      const pluginBtn = palette!.querySelector<HTMLButtonElement>('[data-plugin-id="demo@official"]');
+      expect(pluginBtn).not.toBeNull();
+      await act(async () => {
+        pluginBtn!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(palette!.querySelector(".commodore-plugin-detail")).not.toBeNull();
+
+      // A document bubble listener (like map-view's Escape handler) must not see Escape consumed by popup-layer.
+      const leakedBubble = vi.fn();
+      document.addEventListener("keydown", leakedBubble);
+      cleanups.push(() => document.removeEventListener("keydown", leakedBubble));
+
+      // Escape #1 returns from detail view to list view without closing PluginPalette.
+      pressEscape();
+      expect(leakedBubble).not.toHaveBeenCalled();
+      expect(hostContainer.querySelector(".commodore-palette")).not.toBeNull();
+      expect(hostContainer.querySelector(".commodore-plugin-detail")).toBeNull();
+      if (withProvider) expect(fake.popups.getHoldCount()).toBe(1);
+
+      // Escape #2 closes PluginPalette and restores focus to the opener pill.
+      pressEscape();
+      expect(leakedBubble).not.toHaveBeenCalled();
+      expect(hostContainer.querySelector(".commodore-palette")).toBeNull();
+      expect(document.activeElement).toBe(pill);
+      if (withProvider) {
+        expect(fake.popups.getHoldCount()).toBe(0);
+        expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);
+      }
+    });
+
+    it(`routes CommodoreRoutines context menu through popup-layer and restores focus on Escape (${mode})`, async () => {
+      const { fake, wrap, hostContainer } = setupHost(withProvider);
+      const testStorage = bindTestStorage();
+      cleanups.push(() => testStorage.unbind());
+
+      const conn = createFakeServerConnection({
+        id: "srv-p2b-routines",
+        kind: "home",
+        status: "open",
+        onRequest: (path) => {
+          if (path.endsWith("/commodore/state")) {
+            return Response.json({
+              state: {
+                commodoreId: "cmd-r1",
+                description: "",
+                intel: [],
+                asks: [],
+                routines: [{
+                  id: "rtn-1",
+                  name: "Morning check",
+                  task: "Check status",
+                  enabled: true,
+                  schedule: { kind: "every", minutes: 60 },
+                }],
+              },
+              run: { running: false, routineNextRuns: {} },
+              defaults: { model: null, effort: null },
+            });
+          }
+          return Response.json({});
+        },
+      });
+      const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+      cleanups.push(() => server.dispose());
+      cleanups.push(bindTransitionalServer(server));
+
+      cleanups.push(installFakeCommodoreDeps((path, init) => conn.request(path, init)));
+
+      await act(async () => {
+        root!.render(wrap(<CommodoreRoutines commodoreId="cmd-r1" language="en" />));
+        await loadCommodore("cmd-r1", true);
+      });
+
+      const row = mountNode!.querySelector<HTMLElement>(".commodore-routines-row");
+      expect(row).not.toBeNull();
+
+      act(() => { row!.click(); });
+      const menu = hostContainer.querySelector<HTMLElement>(".commodore-routines-menu");
+      expect(menu).not.toBeNull();
+      if (withProvider) {
+        expect(popupHost!.contains(menu!)).toBe(true);
+        expect(fake.popups.getHoldCount()).toBe(1);
+      }
+
+      pressEscape();
+      expect(hostContainer.querySelector(".commodore-routines-menu")).toBeNull();
+      expect(document.activeElement).toBe(row);
       if (withProvider) expect(fake.popups.getHoldCount()).toBe(0);
     });
   }
