@@ -7,9 +7,8 @@ import {
   connectPinnedTlsSocket,
   executePinnedHttpRequest,
   readIncomingBodyCapped,
-  type ManagedServerAuth,
 } from "./connection-relay.js";
-import type { ConnectionRegistry, RegisteredConnection } from "./connection-registry.js";
+import type { ConnectionRegistry } from "./connection-registry.js";
 import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.js";
 
 /**
@@ -65,7 +64,6 @@ export interface SocketClosedPush {
 
 export interface ConnectionSocketRelayDeps {
   readonly registry: ConnectionRegistry;
-  readonly getManagedAuth?: (connection: RegisteredConnection) => Promise<ManagedServerAuth | null> | ManagedServerAuth | null;
   readonly emitMessage: (ownerSender: unknown, event: SocketMessagePush) => void;
   readonly emitClosed: (ownerSender: unknown, event: SocketClosedPush) => void;
   /** 소켓당 초기 수신 크레딧 창(기본값 256 KiB). */
@@ -734,17 +732,16 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       return { ok: false, kind: "unreachable", code: "unknown_connection" };
     }
 
+    // 두 티켓 경로(`/api/v1/standalone-cli/ticket`, `/api/v1/agent/ticket`) 모두 core에서
+    // `isTerminalAuthorized(req)`(`server.ts` 2329~2334행 -> `isAllowedTerminalOrigin`: 리스너 Origin 일치)만
+    // 검사하며 관리 락 토큰(`isLockAuthorized`)을 요구하지 않는다. 따라서 문서발 소켓 티켓 요청에도
+    // 락 토큰을 싣지 않고 `Sec-Fetch-Site: same-origin` + 대상 리스너 `Origin`(원격은 쿠키)만 보낸다.
     const ticketHeaders: Record<string, string> = {
       "Content-Type": "application/json",
+      "Sec-Fetch-Site": "same-origin",
     };
     if (isRemote && creds.cookieHeader) {
       ticketHeaders.Cookie = creds.cookieHeader;
-    }
-    if (!isRemote && connection.managedKey !== null && deps.getManagedAuth) {
-      const auth = await deps.getManagedAuth(connection);
-      if (auth && auth.token.length > 0) {
-        ticketHeaders.Authorization = `Bearer ${auth.token}`;
-      }
     }
 
     const ticketPath = input.kind === "terminal" ? TERMINAL_TICKET_PATH : CHAT_TICKET_PATH;

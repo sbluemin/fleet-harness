@@ -41,10 +41,6 @@ export class RelayPinMismatchError extends Error {
   }
 }
 
-export interface ManagedServerAuth {
-  readonly token: string;
-}
-
 export interface PinnedHttpRequestOptions {
   readonly origin: string;
   /** 원격 HTTPS 서버의 대문자 SHA-256 지문. 루프백 HTTP 서버는 null. */
