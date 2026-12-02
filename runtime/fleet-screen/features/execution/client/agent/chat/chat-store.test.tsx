@@ -379,14 +379,16 @@ it("keeps independent group journals alive across view closure, merges only conf
   setObjectiveRuntime("waking", { lifecycle: "dormant" });
   const dormant = (id: string) => ({ ...session(id), status: "dormant" as const, chatActive: false });
   setAgentState({ sessions: { root: session("root"), member: session("member"), archived: dormant("archived"), waking: dormant("waking") } });
-  // 휴면 참여자의 지난 대화는 파일 읽기 라우트로만 온다. 응답 시점은 테스트가 쥔다.
+  // 휴면 참여자의 지난 대화는 연결 객체의 파일 읽기 라우트로만 온다. 응답 시점은 테스트가 쥔다.
   const histories = new Map<string, (text: string) => void>();
-  const ticketOnly = fetch;
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const history = /\/sessions\/([^/]+)\/chat-history$/.exec(String(input));
-    if (!history) return ticketOnly(input, init);
+  bindFakeServer(async (path) => {
+    const history = /\/sessions\/([^/]+)\/chat-history$/.exec(path);
+    if (!history) return new Response(null, { status: 404 });
     const text = await new Promise<string>((resolve) => histories.set(history[1]!, resolve));
-    return { ok: true, json: async () => ({ entries: [{ seq: 1, at: 50, event: { kind: "text", text } }], truncated: false }) } as Response;
+    return new Response(JSON.stringify({ entries: [{ seq: 1, at: 50, event: { kind: "text", text } }], truncated: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
   });
   const dispose = installGroupTimeline({ experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} } });
   function GroupProbe() { group = useGroupTimeline("root"); return null; }
@@ -482,6 +484,14 @@ it("keeps group timeline sockets and dormant history closed until the conversati
   setObjectiveRuntime("archived", { lifecycle: "dormant" });
   const session = { sessionId: "root", terminalSessionId: "root", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
   setAgentState({ sessions: { root: session, archived: { ...session, sessionId: "archived", terminalSessionId: "archived", status: "dormant" as const, chatActive: false }, unviewed: { ...session, sessionId: "unviewed", terminalSessionId: "unviewed" } } });
+  const historyRequests: string[] = [];
+  bindFakeServer(async (path) => {
+    historyRequests.push(path);
+    return new Response(JSON.stringify({ entries: [], truncated: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
   const dispose = installGroupTimeline({
     experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} },
     conversation: { isActive: () => active, subjectObjectiveId: () => subject, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
@@ -493,7 +503,7 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     await act(async () => { await Promise.resolve(); });
     // 대화 중심 화면이 아니면 채팅이 살아 있어도 그룹 소켓과 휴면 이력을 열지 않는다.
     expect(FakeWebSocket.instances).toHaveLength(0);
-    expect(ticketFetches.some((entry) => entry.url.includes("chat-history"))).toBe(false);
+    expect(historyRequests.some((path) => path.includes("chat-history"))).toBe(false);
     active = true;
     act(() => { for (const listener of listeners) listener(); });
     await act(async () => { await Promise.resolve(); });
@@ -501,7 +511,7 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     expect(FakeWebSocket.instances.filter((socket) => !socket.closed)).toHaveLength(1);
     expect(FakeWebSocket.instances.some((socket) => socket.url.includes("ticket-for-root"))).toBe(true);
     expect(FakeWebSocket.instances.some((socket) => socket.url.includes("ticket-for-unviewed"))).toBe(false);
-    expect(ticketFetches.some((entry) => entry.url.includes("/sessions/archived/chat-history"))).toBe(true);
+    expect(historyRequests.some((path) => path.includes("/sessions/archived/chat-history"))).toBe(true);
     active = false;
     act(() => { for (const listener of listeners) listener(); });
     expect(FakeWebSocket.instances.every((socket) => socket.closed)).toBe(true);

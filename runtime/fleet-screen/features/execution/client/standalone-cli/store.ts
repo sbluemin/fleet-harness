@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { isConnectionSwitchedError } from "../../../../core/client/src/runtime/server-store.js";
+import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 독립 CLI(Claude Code) 패널과 선택 팔레트의 화면 상태. Console 하나에 1슬롯이다.
@@ -135,7 +137,7 @@ function parseServerSlot(raw: unknown): { readonly live: boolean; readonly insta
 
 async function fetchServerSlots(): Promise<{ readonly live: boolean; readonly installed: boolean; readonly placement: StandaloneCliPlacement | null } | null> {
   try {
-    const response = await fetch(STATE_PATH);
+    const response = await serverRequest(STATE_PATH);
     if (!response.ok) return null;
     const payload = await response.json() as { readonly slots?: Readonly<Record<string, unknown>> };
     if (!payload.slots || typeof payload.slots !== "object") return null;
@@ -276,7 +278,7 @@ export async function selectStandaloneCli(
 /** 팔레트에서 살아 있는 CLI 세션을 종료한다. 서버가 종료를 확인한 경우에만 슬롯과 터미널을 걷는다. */
 export async function stopStandaloneCli(cli: StandaloneCliKind): Promise<void> {
   try {
-    const response = await fetch(STOP_PATH, {
+    const response = await serverRequest(STOP_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cli }),
@@ -285,7 +287,8 @@ export async function stopStandaloneCli(cli: StandaloneCliKind): Promise<void> {
       await refreshServerState();
       return;
     }
-  } catch {
+  } catch (error) {
+    if (isConnectionSwitchedError(error)) return;
     await refreshServerState();
     return;
   }
