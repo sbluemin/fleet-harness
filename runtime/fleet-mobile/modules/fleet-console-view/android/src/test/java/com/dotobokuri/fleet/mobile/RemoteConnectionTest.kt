@@ -54,7 +54,7 @@ class RemoteConnectionTest {
         val cookies = FleetCookieStore(cookieManager)
         val before = cookies.snapshot(target.origin, port)
         assertEquals(mapOf(pairing to "paired", session to "original"), before.values)
-        val remote = RemoteConnection(cookies)
+        val remote = RemoteConnection(cookies, OriginCookieLedger(cookies))
         val reading = remote.readRoster(target)
         assertEquals(RosterStatus.OK, reading.status)
         assertEquals(0, reading.roster?.getJSONArray("commodores")?.length())

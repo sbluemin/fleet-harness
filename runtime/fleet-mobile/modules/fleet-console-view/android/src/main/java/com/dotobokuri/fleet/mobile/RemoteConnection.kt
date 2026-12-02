@@ -28,7 +28,8 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
 internal class RemoteConnection(
-  private val cookies: FleetCookieStore = FleetCookieStore(),
+  private val cookies: FleetCookieStore,
+  internal val cookieLedger: OriginCookieLedger,
 ) {
   fun preflight(target: PersistedTarget) {
     openPinnedSocket(target).use { }
@@ -92,6 +93,7 @@ internal class RemoteConnection(
         if (token != null) put("token", token)
         put("device", deviceName)
       }.toString(),
+      advanceGenerationOnSuccess = true,
     ).use { response ->
       when (response.code) {
         in 200..299 -> Unit
@@ -125,6 +127,7 @@ internal class RemoteConnection(
           if (token != null) put("token", token)
           put("device", deviceName)
         }.toString(),
+        advanceGenerationOnSuccess = true,
       ).use { response ->
         when (response.code) {
           in 200..299 -> JoinOutcome.Success(response.accessLevel())
@@ -175,7 +178,13 @@ internal class RemoteConnection(
     }
   }
 
-  private fun request(target: PersistedTarget, url: String, method: String, body: String?): Response {
+  private fun request(
+    target: PersistedTarget,
+    url: String,
+    method: String,
+    body: String?,
+    advanceGenerationOnSuccess: Boolean = false,
+  ): Response {
     requireExpectedAuthority(target, url)
     val connection = URL(url).openConnection() as? HttpsURLConnection
       ?: throw ConnectionFailure("remote_link_unverified")
@@ -188,8 +197,9 @@ internal class RemoteConnection(
     }.socketFactory
     connection.hostnameVerifier = StrictHostnameVerifier(target)
     connection.setRequestProperty("Accept", "application/json")
-    // CookieManager is the only cookie store. Read at the last possible moment for every request.
-    cookies.readRemote(url, target.port)?.let { connection.setRequestProperty("Cookie", it) }
+    // CookieManager is the only cookie store. Read at the last possible moment alongside its generation.
+    val (cookieHeader, startGeneration) = cookieLedger.readRemoteWithGeneration(target.origin, target.port)
+    cookieHeader?.let { connection.setRequestProperty("Cookie", it) }
     if (body != null) {
       connection.doOutput = true
       connection.setRequestProperty("Content-Type", "application/json")
@@ -206,7 +216,22 @@ internal class RemoteConnection(
       throw ConnectionFailure("remote_link_redirect_refused")
     }
     try {
-      cookies.applyRemoteAndAwait(url, target.port, setCookieHeaders(connection))
+      val setCookies = setCookieHeaders(connection)
+      val applied = cookieLedger.applyIfGenerationMatches(
+        origin = target.origin,
+        port = target.port,
+        expectedGeneration = startGeneration,
+        setCookies = setCookies,
+        advanceGeneration = advanceGenerationOnSuccess && code in 200..299,
+      )
+      // Spec §5.1 (4eb0f09f / 5-나): if a 2xx join's cookies were discarded due to generation mismatch,
+      // the join MUST NOT succeed (never create/report a credential-less attachment).
+      if (advanceGenerationOnSuccess && code in 200..299 && !applied) {
+        connection.disconnect()
+        throw ConnectionFailure("remote_link_cookie_stale")
+      }
+    } catch (failure: ConnectionFailure) {
+      throw failure
     } catch (failure: Exception) {
       connection.disconnect()
       throw ConnectionFailure("remote_link_cookie_failed", failure)

@@ -28,6 +28,7 @@ class MultiplexedEventHubTest {
   private val context: Context = RuntimeEnvironment.getApplication()
   private lateinit var cookieThread: HandlerThread
   private lateinit var cookies: FleetCookieStore
+  private lateinit var cookieLedger: OriginCookieLedger
   private lateinit var targetStore: TargetStore
   private lateinit var deviceStorage: DeviceStorageStore
   private lateinit var remote: RemoteConnection
@@ -42,10 +43,11 @@ class MultiplexedEventHubTest {
     context.getSharedPreferences("fleet-mobile-target", Context.MODE_PRIVATE).edit().clear().commit()
     cookieThread = HandlerThread("sse-cookie-test").apply { start() }
     cookies = FleetCookieStore(HostKeyedCookieManager(), Handler(cookieThread.looper))
+    cookieLedger = OriginCookieLedger(cookies)
     targetStore = TargetStore(context)
     val file = File(Files.createTempDirectory("fleet-sse-test").toFile().apply { deleteOnExit() }, DeviceStorageStore.FILE_NAME)
     deviceStorage = DeviceStorageStore(file)
-    remote = RemoteConnection(cookies)
+    remote = RemoteConnection(cookies, cookieLedger)
     logs.clear()
   }
 
@@ -65,6 +67,7 @@ class MultiplexedEventHubTest {
     keepaliveIntervalMs = 60_000L,
     identityFactory = GatewayTestClient::macSafeLoopbackIdentity,
     logSink = { logs.add(it) },
+    cookieLedger = cookieLedger,
   )
 
   private data class SseFrame(val event: String, val data: JSONObject, val receivedNs: Long)
@@ -372,6 +375,84 @@ class MultiplexedEventHubTest {
         assertTrue(logs.any { it == "gw ch ${t.id} open 403 closed" })
       }
     } finally {
+      gw.close()
+      srv.close()
+    }
+  }
+
+  @Test
+  fun slowEventChannelStaleSetCookieDoesNotOverwriteNewerRepairingCookies() {
+    val channelEntered = CountDownLatch(1)
+    val releaseChannel = CountDownLatch(1)
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      when {
+        req.target.startsWith("/api/v1/join") -> {
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            """{"access":"full"}""",
+            extraHeaders = listOf(
+              Header("Set-Cookie", "fleet_console_session_$port=s_repaired; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              Header("Set-Cookie", "fleet_console_pairing_$port=p_repaired; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            ),
+          )
+        }
+        else -> {
+          channelEntered.countDown()
+          releaseChannel.await(5, TimeUnit.SECONDS)
+          HttpCodec.writeHead(
+            out,
+            "HTTP/1.1 200 OK",
+            Headers(listOf(
+              Header("Content-Type", "text/event-stream"),
+              Header("Connection", "close"),
+              Header("Set-Cookie", "fleet_console_session_$port=s_stale_sse; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              Header("Set-Cookie", "fleet_console_pairing_$port=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            )),
+          )
+          out.write("event: ping\ndata: {\"ok\":true}\n\n".toByteArray(Charsets.UTF_8))
+          out.flush()
+        }
+      }
+    }
+
+    val target = requireNotNull(targetStore.upsertServer(srv.target("SseGen", id = "id-sse-gen")))
+    srv.seedCookies(cookies, session = "s_v1", pairing = "p_v1")
+
+    val gw = newGateway()
+    gw.start()
+    try {
+      DownstreamClient(gw).use { ds ->
+        val openResp = ds.openChannel(target.id, "/api/v1/events/slow")
+        assertEquals(200, openResp.code)
+        val ch = JSONObject(openResp.body).getString("channel")
+        assertTrue(channelEntered.await(5, TimeUnit.SECONDS))
+
+        // While SSE channel response headers are delayed, re-pair succeeds and bumps cookie generation.
+        val repairResp = GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("SseGen", token = "tok_repair_sse_12345")).toString(),
+        )
+        assertEquals(200, repairResp.code)
+        assertTrue(JSONObject(repairResp.body).getBoolean("ok"))
+
+        // Release slow SSE channel carrying stale overwrite + pairing deletion Set-Cookie headers.
+        releaseChannel.countDown()
+        val opened = ds.pollEvent("o", 5_000) { it.data.getString("c") == ch }
+        assertEquals(ch, opened.data.getString("c"))
+        val ev = ds.pollEvent("e", 5_000) { it.data.getString("c") == ch }
+        assertEquals("ping", ev.data.getString("e"))
+
+        val finalCookies = cookies.readRemote(srv.origin, srv.port).orEmpty()
+        assertTrue("Expected newer session cookie preserved, got: $finalCookies", finalCookies.contains("fleet_console_session_${srv.port}=s_repaired"))
+        assertTrue("Expected newer pairing cookie preserved, got: $finalCookies", finalCookies.contains("fleet_console_pairing_${srv.port}=p_repaired"))
+        assertFalse("Stale SSE Set-Cookie must be discarded, got: $finalCookies", finalCookies.contains("s_stale_sse"))
+      }
+    } finally {
+      releaseChannel.countDown()
       gw.close()
       srv.close()
     }

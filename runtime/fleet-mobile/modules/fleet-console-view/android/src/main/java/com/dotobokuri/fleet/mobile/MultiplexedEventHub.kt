@@ -36,12 +36,19 @@ internal class MultiplexedEventHub(
   private val targetLookup: (String) -> PersistedTarget?,
   private val remote: RemoteConnection,
   private val cookies: FleetCookieStore,
+  private val cookieLedger: OriginCookieLedger,
   private val relayQuota: RelayQuota,
   private val workers: ExecutorService,
   private val onServerReclaimed: (String) -> Unit,
   private val keepaliveIntervalMs: Long = KEEPALIVE_INTERVAL_MS,
   private val logSink: (String) -> Unit = {},
 ) : AutoCloseable {
+
+  init {
+    require(remote.cookieLedger === cookieLedger) {
+      "MultiplexedEventHub and RemoteConnection must share the same OriginCookieLedger instance"
+    }
+  }
 
   internal sealed interface OpenChannelResult {
     data class Opened(val channelId: String) : OpenChannelResult
@@ -96,7 +103,7 @@ internal class MultiplexedEventHub(
       keepaliveFuture?.cancel(false)
       keepaliveFuture = null
       streams.remove(id)
-      channels.values.toList().forEach { it.closeQuietly(emitEnd = false) }
+      ArrayList(channels.values).forEach { it.closeQuietly(emitEnd = false) }
       channels.clear()
       try { client.close() } catch (_: Exception) { }
     }
@@ -224,7 +231,8 @@ internal class MultiplexedEventHub(
       return OpenChannelResult.Rejected(403, "closed")
     }
 
-    val remoteCookie = cookies.readRemote(target.origin, target.port) ?: run {
+    val (remoteCookie, requestGeneration) = cookieLedger.readRemoteWithGeneration(target.origin, target.port)
+    if (remoteCookie == null) {
       logChannelOpen(target.id, 401, "unpaired")
       return OpenChannelResult.Rejected(401, "unpaired")
     }
@@ -253,7 +261,7 @@ internal class MultiplexedEventHub(
     channelsByTarget.computeIfAbsent(target.id) { ConcurrentHashMap.newKeySet() }.add(channel)
 
     try {
-      workers.execute { runUpstreamChannel(channel, remoteCookie) }
+      workers.execute { runUpstreamChannel(channel, remoteCookie, requestGeneration) }
     } catch (_: Exception) {
       channel.closeQuietly(emitEnd = false)
       logChannelOpen(target.id, 503, "busy")
@@ -273,14 +281,14 @@ internal class MultiplexedEventHub(
   /** Close ONLY channels belonging to [targetId] (used on forget and reclaimed->closed). */
   fun closeTargetChannels(targetId: String): Int {
     val set = channelsByTarget.remove(targetId) ?: return 0
-    val list = set.toList()
+    val list = ArrayList(set)
     list.forEach { it.closeQuietly(emitEnd = true) }
     return list.size
   }
 
   fun activeChannelCount(): Int = streams.values.sumOf { it.channels.size }
 
-  private fun runUpstreamChannel(channel: UpstreamChannel, remoteCookie: String) {
+  private fun runUpstreamChannel(channel: UpstreamChannel, remoteCookie: String, requestGeneration: Long) {
     channel.workerThread = Thread.currentThread()
     var endStatus = 0
     var endGw: String? = null
@@ -347,7 +355,13 @@ internal class MultiplexedEventHub(
       }
       val setCookies = response.headers.values("Set-Cookie")
       if (setCookies.isNotEmpty()) {
-        cookies.applyRemoteAndAwait(channel.target.origin, channel.target.port, setCookies)
+        cookieLedger.applyIfGenerationMatches(
+          origin = channel.target.origin,
+          port = channel.target.port,
+          expectedGeneration = requestGeneration,
+          setCookies = setCookies,
+          advanceGeneration = false,
+        )
       }
       if (response.code !in 200..299) {
         endStatus = response.code
@@ -426,7 +440,7 @@ internal class MultiplexedEventHub(
 
   override fun close() {
     if (!closed.compareAndSet(false, true)) return
-    streams.values.toList().forEach { it.closeAll() }
+    ArrayList(streams.values).forEach { it.closeAll() }
     streams.clear()
     channelsByTarget.clear()
     keepalives.shutdownNow()

@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.mobile
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.InetAddress
@@ -47,8 +48,14 @@ internal data class LegacyOrigin(
  * per-target `closed` state (persisted across restarts), and transient `legacyOrigins` for
  * one-shot Android WebView screen-memory migration.
  */
-internal class TargetStore(context: Context) {
+internal class TargetStore(
+  context: Context,
+  private val logSink: (String) -> Unit = ::defaultLogSink,
+) {
   private val preferences = context.applicationContext.getSharedPreferences("fleet-mobile-target", Context.MODE_PRIVATE)
+  private var loggedV4Unreadable = false
+  private var loggedLegacyUnreadable = false
+  private var loggedLegacyPartial = false
 
   fun appOrigin(): LoopbackIdentity? = state().appOrigin
 
@@ -217,52 +224,103 @@ internal class TargetStore(context: Context) {
     val legacyActiveOrigin: String? = null,
   )
 
+  private data class ParsedLegacy(
+    val state: State,
+    val migratedCount: Int,
+    val totalCount: Int,
+  ) {
+    val allMigrated: Boolean get() = migratedCount == totalCount
+  }
+
   private fun state(): State = synchronized(preferences) {
     migrateIfNeeded()
     val raw = preferences.getString(KEY_V4, null) ?: return State(null, null, emptyList(), emptyList(), screenMemoryMigrated = true)
-    val parsed = try {
-      readV4(JSONObject(raw))
-    } catch (_: Exception) {
-      null
-    }
+    val parsed = parseV4(raw, allowRewrite = true)
     if (parsed == null) {
-      preferences.edit().remove(KEY_V4).commit()
+      if (!loggedV4Unreadable) {
+        loggedV4Unreadable = true
+        logSink("gw store v4_unreadable")
+      }
       return State(null, null, emptyList(), emptyList(), screenMemoryMigrated = true)
     }
     parsed
   }
 
   private fun migrateIfNeeded() {
-    if (preferences.getString(KEY_V4, null) != null) return
+    val rawV4 = preferences.getString(KEY_V4, null)
     val rawV3 = preferences.getString(KEY_V3, null)
     val rawV2 = preferences.getString(KEY_V2, null)
-    if (rawV3 == null && rawV2 == null) return
 
-    val migrated = when {
-      rawV3 != null -> parseLegacyV3(rawV3)
-      else -> parseLegacyV2(rawV2!!)
+    if (rawV4 != null) {
+      // Spec §6 (추가 8): when targets-v4 already exists and is readable, clean up a leftover legacy
+      // key ONLY if every entry inside that legacy key is readable; keep unreadable/partial keys.
+      if ((rawV3 != null || rawV2 != null) && parseV4(rawV4, allowRewrite = false) != null) {
+        val editor = preferences.edit()
+        var dirty = false
+        if (rawV3 != null) {
+          val parsedV3 = parseLegacyV3(rawV3)
+          if (parsedV3 != null && parsedV3.allMigrated) {
+            editor.remove(KEY_V3)
+            dirty = true
+          }
+        }
+        if (rawV2 != null) {
+          val parsedV2 = parseLegacyV2(rawV2)
+          if (parsedV2 != null && parsedV2.allMigrated) {
+            editor.remove(KEY_V2)
+            dirty = true
+          }
+        }
+        if (dirty) editor.commit()
+      }
+      return
     }
 
-    // Spec §6 rule 3: delete legacy keys ONLY AFTER targets-v4 commit succeeds.
-    if (migrated != null) {
-      if (write(migrated)) {
-        preferences.edit().remove(KEY_V3).remove(KEY_V2).commit()
+    if (rawV3 == null && rawV2 == null) return
+
+    if (rawV3 != null) {
+      val parsedV3 = parseLegacyV3(rawV3)
+      if (parsedV3 != null) {
+        if (write(parsedV3.state)) {
+          if (parsedV3.allMigrated) {
+            preferences.edit().remove(KEY_V3).commit()
+          } else if (!loggedLegacyPartial) {
+            loggedLegacyPartial = true
+            logSink("gw store legacy_partial ${parsedV3.migratedCount}/${parsedV3.totalCount}")
+          }
+        }
+        return
       }
-    } else {
-      // Unparseable legacy payload: persist empty v4 first, then remove broken legacy keys.
-      val empty = State(null, null, emptyList(), emptyList(), screenMemoryMigrated = true)
-      if (write(empty)) {
-        preferences.edit().remove(KEY_V3).remove(KEY_V2).commit()
+      if (!loggedLegacyUnreadable) {
+        loggedLegacyUnreadable = true
+        logSink("gw store legacy_unreadable")
       }
+      // Unreadable targets-v3: preserve KEY_V3 untouched and fall through to try target-v2 if present.
+    }
+
+    if (rawV2 != null) {
+      val parsedV2 = parseLegacyV2(rawV2)
+      if (parsedV2 != null) {
+        if (write(parsedV2.state) && parsedV2.allMigrated) {
+          preferences.edit().remove(KEY_V2).commit()
+        }
+        return
+      }
+      if (!loggedLegacyUnreadable) {
+        loggedLegacyUnreadable = true
+        logSink("gw store legacy_unreadable")
+      }
+      // Unreadable target-v2: preserve KEY_V2 untouched without writing empty targets-v4.
     }
   }
 
-  private fun parseLegacyV3(raw: String): State? {
+  private fun parseLegacyV3(raw: String): ParsedLegacy? {
     val root = try { JSONObject(raw) } catch (_: Exception) { return null }
     val array = root.optJSONArray("targets") ?: return null
+    val totalCount = array.length()
     val entries = mutableListOf<PersistedTarget>()
     val legacyOrigins = mutableListOf<LegacyOrigin>()
-    for (index in 0 until array.length()) {
+    for (index in 0 until totalCount) {
       val record = array.optJSONObject(index) ?: continue
       val parsed = parseTargetRecord(record, allowMissingLoopback = true) ?: continue
       if (entries.any { it.origin == parsed.target.origin }) continue
@@ -273,7 +331,7 @@ internal class TargetStore(context: Context) {
     }
     val activeOrigin = root.optString("active").takeIf { it.isNotEmpty() }
     val preferredId = activeOrigin?.let { origin -> entries.firstOrNull { it.origin == origin }?.id }
-    return State(
+    val state = State(
       appOrigin = null,
       preferred = preferredId,
       targets = entries,
@@ -281,14 +339,15 @@ internal class TargetStore(context: Context) {
       screenMemoryMigrated = legacyOrigins.isEmpty(),
       legacyActiveOrigin = activeOrigin?.takeIf { origin -> entries.any { it.origin == origin } },
     )
+    return ParsedLegacy(state = state, migratedCount = entries.size, totalCount = totalCount)
   }
 
-  private fun parseLegacyV2(raw: String): State? {
+  private fun parseLegacyV2(raw: String): ParsedLegacy? {
     val record = try { JSONObject(raw) } catch (_: Exception) { return null }
     val parsed = parseTargetRecord(record, allowMissingLoopback = true) ?: return null
     val target = parsed.target.copy(closed = false)
     val legacyOrigins = listOfNotNull(parsed.legacyOrigin?.copy(id = target.id))
-    return State(
+    val state = State(
       appOrigin = null,
       preferred = target.id,
       targets = listOf(target),
@@ -296,16 +355,23 @@ internal class TargetStore(context: Context) {
       screenMemoryMigrated = legacyOrigins.isEmpty(),
       legacyActiveOrigin = target.origin,
     )
+    return ParsedLegacy(state = state, migratedCount = 1, totalCount = 1)
   }
 
-  private fun readV4(root: JSONObject): State {
+  private fun parseV4(raw: String, allowRewrite: Boolean): State? = try {
+    readV4(JSONObject(raw), allowRewrite = allowRewrite)
+  } catch (_: Exception) {
+    null
+  }
+
+  private fun readV4(root: JSONObject, allowRewrite: Boolean = true): State? {
+    val array = root.opt("targets") as? JSONArray ?: return null
     val appObj = root.optJSONObject("app")
     val appHost = appObj?.optString("localHost")?.takeIf { it.isNotEmpty() }
     val appPort = appObj?.optInt("localPort", 0) ?: 0
     val appOrigin = if (LoopbackIdentity.isValid(appHost, appPort)) LoopbackIdentity(appHost!!, appPort) else null
 
     val entries = mutableListOf<PersistedTarget>()
-    val array = root.optJSONArray("targets") ?: JSONArray()
     var needsRewrite = false
     for (index in 0 until array.length()) {
       val record = array.optJSONObject(index) ?: continue
@@ -347,7 +413,7 @@ internal class TargetStore(context: Context) {
       legacyOrigins = if (migratedFlag) emptyList() else legacyOrigins,
       screenMemoryMigrated = migratedFlag,
       legacyActiveOrigin = legacyActive,
-    ).also { if (needsRewrite) write(it) }
+    ).also { if (allowRewrite && needsRewrite) write(it) }
   }
 
   private data class ParsedRecord(val target: PersistedTarget, val legacyOrigin: LegacyOrigin?)
@@ -416,7 +482,20 @@ internal class TargetStore(context: Context) {
       }
       value.put("legacyOrigins", arr)
     }
-    return preferences.edit().putString(KEY_V4, value.toString()).commit()
+    val editor = preferences.edit()
+    // Spec §6 (추가 8): before overwriting an unreadable targets-v4 for the first time,
+    // preserve the raw unreadable value once under targets-v4.unreadable (never overwrite existing backup).
+    val existingRawV4 = preferences.getString(KEY_V4, null)
+    if (existingRawV4 != null && parseV4(existingRawV4, allowRewrite = false) == null) {
+      if (preferences.getString(KEY_V4_UNREADABLE, null) == null) {
+        editor.putString(KEY_V4_UNREADABLE, existingRawV4)
+      }
+    }
+    val committed = editor.putString(KEY_V4, value.toString()).commit()
+    if (committed) {
+      loggedV4Unreadable = false
+    }
+    return committed
   }
 
   private fun isValidTarget(target: PersistedTarget): Boolean {
@@ -432,8 +511,16 @@ internal class TargetStore(context: Context) {
 
   companion object {
     internal const val KEY_V4 = "targets-v4"
+    internal const val KEY_V4_UNREADABLE = "targets-v4.unreadable"
     internal const val KEY_V3 = "targets-v3"
     internal const val KEY_V2 = "target-v2"
+
+    private fun defaultLogSink(line: String) {
+      try {
+        Log.i(AppGateway.LOG_TAG, line)
+      } catch (_: Throwable) {
+      }
+    }
 
     /** A storable name after trimming, or null when it is blank or longer than 48 UTF-16 units. */
     internal fun cleanLabel(label: String): String? = AccessLink.cleanLabel(label).takeIf { it.isNotEmpty() && it.length <= 48 }

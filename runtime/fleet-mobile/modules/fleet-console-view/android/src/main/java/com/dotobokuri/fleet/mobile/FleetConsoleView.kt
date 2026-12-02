@@ -81,7 +81,8 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private val targetStore = TargetStore(context)
   private val deviceStorage = DeviceStorageStore(context)
   private val cookies = FleetCookieStore()
-  private val connection = RemoteConnection(cookies)
+  private val cookieLedger = OriginCookieLedger(cookies)
+  private val connection = RemoteConnection(cookies, cookieLedger)
   private val embeddedAssets: ConsoleAssets? = ConsoleAssets.tryLoad(context.assets)
   private val embeddedMode: Boolean = embeddedAssets != null
   private val worker = Executors.newSingleThreadExecutor { task ->
@@ -114,7 +115,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private var embeddedReadyFallback: Runnable? = null
   private var embeddedPendingRecovery = false
   private var embeddedRendererReloadStopped = false
-  @Volatile private var embeddedInitialLink: String? = null
+  private val embeddedLinks = PendingLinkQueue<AppGateway>()
   private var embeddedSurfaceColors: AppearanceMessage.Colors? = null
   private var embeddedNetworkCallback: ConnectivityManager.NetworkCallback? = null
   private val embeddedSawNetworkLoss = AtomicBoolean(false)
@@ -265,11 +266,9 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   private fun receiveLink(rawLink: String) {
     if (embeddedMode) {
-      val gateway = appGateway
-      if (gateway != null) {
+      val gateway = embeddedLinks.enqueueOrTarget(rawLink)
+      if (gateway != null && !detached) {
         worker.execute { gateway.addServerFromLink(rawLink) }
-      } else {
-        embeddedInitialLink = rawLink
       }
       return
     }
@@ -517,6 +516,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onDetachedFromWindow() {
     detached = true
+    val activeEmbeddedGateway = embeddedLinks.onDetached()
     unregisterEmbeddedNetworkCallback()
     FleetLinkInbox.detach(linkReceiver)
     embeddedReadyFallback?.let(main::removeCallbacks)
@@ -526,7 +526,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       it.destroySafely()
     }
     embeddedView = null
-    appGateway?.close()
+    (activeEmbeddedGateway ?: appGateway)?.close()
     appGateway = null
     attempt.incrementAndGet()
     seamless.cancel()
@@ -561,29 +561,40 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         onServersChanged = { main.post(::publishEmbeddedServers) },
         onScanRequested = { requestId -> emitPayload(mapOf("type" to "scan-request", "request" to requestId)) },
         onScanReady = { requestId -> main.post { deliverEmbeddedCallReady(requestId) } },
+        cookieLedger = cookieLedger,
       )
       try {
         gateway.start()
         gateway.installLocalCookie()
       } catch (_: Exception) {
+        embeddedLinks.onStartFailed()
         gateway.close()
         emit("error", "remote_host_unavailable")
         return@execute
       }
       if (detached) {
+        embeddedLinks.onDetached()
+        gateway.close()
+        return@execute
+      }
+      val initialLinks = embeddedLinks.activate(gateway) ?: run {
         gateway.close()
         return@execute
       }
       appGateway = gateway
+      if (detached) {
+        embeddedLinks.onDetached()?.close()
+        appGateway = null
+        return@execute
+      }
       main.post {
         if (!detached && appGateway === gateway) {
           registerEmbeddedNetworkCallback()
           mountEmbeddedWebView(gateway)
         }
       }
-      val initialLink = embeddedInitialLink
-      embeddedInitialLink = null
-      if (initialLink != null && !detached) {
+      for (initialLink in initialLinks) {
+        if (detached) break
         gateway.addServerFromLink(initialLink)
       }
     }
