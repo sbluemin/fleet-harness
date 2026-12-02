@@ -9,7 +9,6 @@ import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/sh
 import { BOARD_TOOL_NAMES, COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import type { CommodoreAsk, CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
-import { getTransitionalServer, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { readCommodore } from "./commodore-state.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { clockTime } from "./commodore-header.js";
@@ -172,20 +171,17 @@ function messageWords(entry: Extract<CommodoreTranscriptEntry, { kind: "message"
   return references.length ? { text, references } : { text };
 }
 
-function resolveMediaUrl(path: string): string {
-  return getTransitionalServer() ? serverMediaUrl(path) : path;
-}
-
 /** 사령관 연락의 첨부 — 사본은 받는 사령관 보관소에만 둔다(`host/messaging.ts` 가 `save(input.to, …)`).
  * 보낸 쪽은 받는 쪽 보관소(`to.id`)를, 받은 쪽은 자기 보관소(보는 Theater)를 같은 messageId 로 가리킨다.
  * 첨부 경로 권한은 터미널 인가만 보므로(소유 검사 없음) 보낸 쪽이 받는 쪽 사본을 읽을 수 있다.
- * 사본이 없으면(옛 기록·trim·전송 실패) 그 자리는 404 — 전언 화면은 `hideLapsed` 로 그리지 않는다. */
+ * 사본이 없으면(옛 기록·trim·전송 실패) 그 자리는 404 — 전언 화면은 `hideLapsed` 로 그리지 않는다.
+ * `preview.url`은 계약 경로로 두고, `ChatDispatchAttachments`가 허용 목록 검사 뒤 `serverMediaUrl`로 해석한다. */
 function delegationImages(ownerCommodoreId: string, entry: Extract<CommodoreTranscriptEntry, { kind: "sent" } | { kind: "received" }>): readonly { readonly preview: { readonly id: string; readonly url: string } }[] | undefined {
   if (!entry.attachments?.length) return undefined;
   return entry.attachments.map(({ id }) => ({
     preview: {
       id,
-      url: resolveMediaUrl(`/api/v1/commodore/attachment?${new URLSearchParams({ commodoreId: ownerCommodoreId, messageId: entry.messageId, attachmentId: id })}`),
+      url: `/api/v1/commodore/attachment?${new URLSearchParams({ commodoreId: ownerCommodoreId, messageId: entry.messageId, attachmentId: id })}`,
     },
   }));
 }
@@ -196,7 +192,7 @@ function messageImages(theaterId: string, entry: Extract<CommodoreTranscriptEntr
     ? {
         preview: {
           id,
-          url: resolveMediaUrl(`/api/v1/commodore/attachment?${new URLSearchParams({ commodoreId: readCommodore(theaterId).view?.commodoreId ?? "", messageId: entry.messageId, attachmentId: id })}`),
+          url: `/api/v1/commodore/attachment?${new URLSearchParams({ commodoreId: readCommodore(theaterId).view?.commodoreId ?? "", messageId: entry.messageId, attachmentId: id })}`,
         },
       }
     : { reference: id }) ?? [];
