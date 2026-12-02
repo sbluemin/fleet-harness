@@ -145,13 +145,9 @@ export function createDesktopLegacyPageSlot(
     return surface.connectionId === connectionId && surface.surfaceId === BROWSER_GLOBAL_ID;
   }
 
-  function syncDomPaneMarker(paneOpen: boolean): void {
+  function syncPaneState(paneOpen: boolean): void {
     if (paneMarked === paneOpen) return;
     paneMarked = paneOpen;
-    if (doc?.documentElement) {
-      if (paneOpen) doc.documentElement.setAttribute("data-browser-pane", "true");
-      else doc.documentElement.removeAttribute("data-browser-pane");
-    }
     onPaneStateChange(paneOpen);
   }
 
@@ -173,7 +169,7 @@ export function createDesktopLegacyPageSlot(
     const previous = rawSurface;
     if (sameLegacySurface(previous, next)) return;
     rawSurface = next;
-    syncDomPaneMarker(next?.mode === "pane");
+    syncPaneState(next?.mode === "pane");
     presentation.set(next === null ? "none" : "detached");
     if (fromExternalStream && previous !== null && next === null) {
       emitHostHide();
@@ -516,7 +512,7 @@ export function createDesktopLegacyPageSlot(
         shortcutsTimer = null;
       }
       doc?.removeEventListener?.("visibilitychange", onVisibilityChange);
-      syncDomPaneMarker(false);
+      syncPaneState(false);
       hostRequestListeners.clear();
       attachmentListeners.clear();
     },

@@ -7,12 +7,14 @@ import type {
   BackNavigation,
   ConnectionSlot,
   DevicePreferences,
+  DeviceStorage,
   FontSlot,
   ScreenSlots,
   ServerConnection,
   ShellSlot,
   SystemBars,
 } from "@fleet-console/screen/slots";
+import { migrateLegacyServerStorage } from "@fleet-console/screen/storage";
 
 import {
   createSlotValue,
@@ -122,6 +124,8 @@ export interface CreateMobileLegacySlotsOptions {
   readonly initialLocale?: string;
   readonly paintFallbackMs?: number;
   readonly wake?: Omit<InstallWebConnectionWakeOptions, "window" | "document">;
+  /** 테스트 주입용 옛 `localStorage` 대역. 생략하면 브라우저 `window.localStorage`에서 1회 이관한다. */
+  readonly legacyStorage?: Storage | DeviceStorage | null;
 }
 
 export interface MobileLegacySlotsHandle extends WebSlotsHandle {
@@ -309,6 +313,13 @@ export function createMobileLegacySlots(
     ...(reconnect !== undefined ? { reconnect } : {}),
     ...(options.connection?.timers !== undefined ? { timers: options.connection.timers } : {}),
   });
+
+  // 옛 모바일 앱은 원격 출처(/console/)를 `id: "remote"`·`kind: "remote"`·`home: null`로 열어
+  // `forServer(id, isHome)`의 집 자동 이관을 타지 않는다. `mountScreen` 전에 단일 출처 목록으로 1회 복사한다.
+  migrateLegacyServerStorage(
+    connection.id,
+    options.legacyStorage !== undefined ? { storage: options.legacyStorage } : undefined,
+  );
 
   const disposeWake = installWebConnectionWake(connection, {
     window: win,

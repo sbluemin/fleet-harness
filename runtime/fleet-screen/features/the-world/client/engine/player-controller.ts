@@ -9,6 +9,8 @@ import {
   type Intersection,
 } from "three";
 
+import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
+
 import type { WorldCameraMode, WorldLifecycleState } from "../../shared/world-types.js";
 
 /**
@@ -2319,7 +2321,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       // 고정 미터 오프셋 대신 실제 finalDist·FOV·뷰포트 폭 비례 오프셋을 적용해 근접/와이드 화면에서도 건물 이탈을 방지한다.
       let targetDistrictLateral = 0;
       if (districtFraming && districtFocus) {
-        const viewportW = typeof window !== "undefined" ? window.innerWidth : 1280;
+        const viewportW = getConsoleAreaWidth() || 1280;
         if (viewportW >= 900) {
           const aspect = Math.max(0.75, opts.camera.aspect || 16 / 9);
           const shiftFraction = Math.min(0.20, 184 / viewportW);

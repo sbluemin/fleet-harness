@@ -278,7 +278,9 @@ describe("compat/desktop-legacy", () => {
     });
     expect(slots.shell.window?.titleBar?.setBackdropTransparent).toBeNull();
     expect(dom.docElement.getAttribute("data-desktop-shell")).toBe("true");
-    expect(dom.docElement.getAttribute("data-desktop-platform")).toBe("darwin");
+    expect(dom.docElement.getAttribute("data-desktop-platform")).toBeNull();
+    expect(dom.docElement.style["--desktop-zoom"]).toBe("");
+    expect(dom.docElement.style["--desktop-traffic-bottom"]).toBe("");
 
     // managed.targets stays [] until desktop:shell confirms homeOrigin === origin.
     expect(slots.shell.managed?.targets.get()).toEqual([]);
@@ -428,7 +430,7 @@ describe("compat/desktop-legacy", () => {
     const detach = slots.pages!.attach(surface, createFakeEl("div") as unknown as HTMLElement);
     await flushMicrotasks();
     expect(slots.pages!.presentation(surface).get()).toBe("detached");
-    expect(dom.docElement.getAttribute("data-browser-pane")).toBe("true");
+    expect(dom.docElement.getAttribute("data-browser-pane")).toBeNull();
     expect(slots.shell.window?.titleBar?.cutouts.get().trailing).toBeNull();
 
     const surfacePostsBeforeDetach = requests.filter((r) => r.url === "/api/v1/browser/objectives/global/surface").length;

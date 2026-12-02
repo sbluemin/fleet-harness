@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 
@@ -49,21 +50,20 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
     if (!anchor) return;
     const card = rootRef.current;
     if (!card) return;
-    const win = getOwnerWindow(anchor);
-    const viewportW = win?.innerWidth ?? window.innerWidth;
-    const viewportH = win?.innerHeight ?? window.innerHeight;
+    const area = getConsoleAreaRect(getOwnerWindow(anchor));
+    const origin = getFixedOrigin(card);
     const rect = anchor.getBoundingClientRect();
-    const width = Math.min(PICKER_WIDTH, viewportW - VIEWPORT_MARGIN * 2);
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, viewportW - width - VIEWPORT_MARGIN));
+    const width = Math.min(PICKER_WIDTH, area.width - VIEWPORT_MARGIN * 2);
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left - origin.x, area.width - width - VIEWPORT_MARGIN));
     card.style.width = `${width}px`;
     const height = card.offsetHeight;
-    const below = rect.bottom + PICKER_GAP;
-    const above = rect.top - PICKER_GAP - height;
-    const top = below + height + VIEWPORT_MARGIN <= viewportH
+    const below = (rect.bottom - origin.y) + PICKER_GAP;
+    const above = (rect.top - origin.y) - PICKER_GAP - height;
+    const top = below + height + VIEWPORT_MARGIN <= area.height
       ? below
       : above >= VIEWPORT_MARGIN
         ? above
-        : Math.max(VIEWPORT_MARGIN, viewportH - height - VIEWPORT_MARGIN);
+        : Math.max(VIEWPORT_MARGIN, area.height - height - VIEWPORT_MARGIN);
     const rounded = Math.round(top);
     // 스크롤 중에는 React 커밋을 기다리지 않고 같은 프레임에 자리를 옮긴다 — state는 다음 렌더가 같은 값으로 맞춘다.
     if (style) { card.style.left = `${left}px`; card.style.top = `${rounded}px`; }

@@ -1,4 +1,5 @@
 import { FontPicker, type FontPickerProps } from "@fleet-console/font-picker/browser";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import {
   getOwnerDocument,
   getOwnerWindow,
@@ -52,21 +53,22 @@ export function FontMenu({ label, selectedLabel, busy = false, ...picker }: Font
     if (!open || !trigger.current || !popup.current) return;
     const place = () => {
       if (!trigger.current || !popup.current) return;
-      const win = getOwnerWindow(trigger.current);
-      const viewportW = win?.innerWidth ?? window.innerWidth;
-      const viewportH = win?.innerHeight ?? window.innerHeight;
+      const area = getConsoleAreaRect(getOwnerWindow(trigger.current));
+      const origin = getFixedOrigin(popup.current);
       const rect = trigger.current.getBoundingClientRect();
       const pane = trigger.current.closest(".rail-pane-body, .settings-pane")?.getBoundingClientRect();
-      const leftLimit = Math.max(16, (pane?.left ?? 0) + 16);
-      const rightLimit = Math.min(viewportW - 16, (pane?.right ?? viewportW) - 16);
+      const leftLimit = Math.max(16, (pane ? pane.left - origin.x : 0) + 16);
+      const rightLimit = Math.min(area.width - 16, (pane ? pane.right - origin.x : area.width) - 16);
       const maxWidth = Math.max(200, rightLimit - leftLimit);
       const width = Math.min(popup.current.getBoundingClientRect().width, maxWidth);
-      const below = viewportH - rect.bottom - 22;
-      const above = rect.top - 22;
+      const localBottom = rect.bottom - origin.y;
+      const localTop = rect.top - origin.y;
+      const below = area.height - localBottom - 22;
+      const above = localTop - 22;
       const down = below >= Math.min(320, above);
       const maxHeight = Math.max(120, Math.min(360, down ? below : above));
       const height = Math.min(popup.current.scrollHeight, maxHeight);
-      setPosition({ maxWidth, maxHeight, left: Math.max(leftLimit, Math.min(rect.right - width, rightLimit - width)), top: down ? rect.bottom + 6 : Math.max(16, rect.top - height - 6) });
+      setPosition({ maxWidth, maxHeight, left: Math.max(leftLimit, Math.min((rect.right - origin.x) - width, rightLimit - width)), top: down ? localBottom + 6 : Math.max(16, localTop - height - 6) });
     };
     place();
     popup.current.querySelector<HTMLInputElement>("input[type=search]")?.focus();

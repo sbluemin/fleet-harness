@@ -45,7 +45,7 @@ export interface ServerConnection {
   readonly access: SlotValue<"full" | "monitoring" | null>;
   /** `path` is a contract path, "/api/v1/...". */
   request(path: string, init?: RequestInit): Promise<Response>;
-  /** Server-sent events. Reconnection belongs to the connection. */
+  /** Server-sent events. Reconnection belongs to the connection, across `closed`, `unauthorized` and `incompatible` as well. */
   events(path: string): ServerEventStream;
   /**
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
@@ -55,8 +55,8 @@ export interface ServerConnection {
   /** An address the document may open directly: <img>, downloads. */
   mediaUrl(path: string): string;
   /**
-   * Attach again after the connection went to `closed`. Called only from a person's action; a no-op in any
-   * other status. `status` goes through `connecting`. Every runtime implements it.
+   * From `closed`: attach again. From `incompatible`: check the contract once more (section 5). Called only from a
+   * person's action; a no-op in any other status. `status` goes through `connecting`. Every runtime implements it.
    */
   reopen(): void;
 }
@@ -311,10 +311,7 @@ export interface PageSlot {
   presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
   /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
   focusWindow(surface: PageSurface): void;
-  /**
-   * Close the surface's detached window, with the same result as the person pressing that window's own close button: its tabs
-   * and spaces stay as they are and `presentation` becomes `none`. Does nothing unless the surface is detached.
-   */
+  /** Close the surface's detached window, with the same result as the person pressing that window's own close button. Does nothing unless the surface is detached. */
   closeWindow(surface: PageSurface): void;
   /**
    * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
@@ -335,10 +332,11 @@ export interface PageSlot {
 
 export interface FontSlot {
   /**
-   * Whether `listDeviceFonts` can answer now. `granted`: it lists without asking, so the screen may call it by itself.
-   * `prompt`: calling it asks the person, so the screen calls it only from a click. `denied`: the person declined; the
-   * screen shows how to allow it and no button. `unavailable`: this runtime cannot list device fonts; the screen shows
-   * nothing. The value follows the permission as it changes.
+   * Whether `listDeviceFonts()` can be called, known before calling it.
+   * "granted": it answers without asking, so the screen calls it by itself.
+   * "prompt": calling it asks the person, so the screen calls it only from a click.
+   * "denied": the person declined; the screen shows how to undo that and draws no button.
+   * "unavailable": this runtime cannot list fonts; the screen shows nothing.
    */
   readonly deviceFonts: SlotValue<"granted" | "prompt" | "denied" | "unavailable">;
   /** Font families installed on this device. Resolves null when the runtime cannot list them or the person declined. May ask for permission. */

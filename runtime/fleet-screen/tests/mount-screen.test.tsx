@@ -984,6 +984,12 @@ describe("mountScreen thin vertical slice", () => {
         if (path.startsWith("/api/v1/models/roster")) {
           return new Response(JSON.stringify({ roster: [] }), { status: 200 });
         }
+        if (path === "/api/v1/agent/state") {
+          return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+        }
+        if (path === "/api/v1/agent/sessions") {
+          return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        }
         return new Response(JSON.stringify({}), { status: 404 });
       },
     });
@@ -1046,6 +1052,9 @@ describe("mountScreen thin vertical slice", () => {
     expect(requestedPaths).toContain("/api/v1/status");
     expect(requestedPaths).toContain("/api/v1/updates/progress");
     expect(requestedPaths).toContain("/api/v1/commodore/list");
+    expect(requestedPaths).toContain("/api/v1/agent/state");
+    expect(requestedPaths).toContain("/api/v1/agent/sessions");
+    expect(conn.openStreams.has("/api/v1/agent/events")).toBe(true);
 
     // Web (pages === null): .console-layout-frame > .console-area > .console-shell renders with zero browser column DOM.
     const webLayoutFrame = root.querySelector<HTMLElement>(".console-layout-frame");

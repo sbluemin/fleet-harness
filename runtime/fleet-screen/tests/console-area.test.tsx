@@ -8,6 +8,7 @@ import {
   bindConsoleAreaPopupRoot,
   getConsoleAreaRect,
   getConsoleAreaWidth,
+  getFixedOrigin,
   subscribeConsoleAreaResize,
 } from "@fleet-console/ui/console-area";
 import {
@@ -134,6 +135,27 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     unbind();
     expect(ro.instances[0]!.disconnected).toBe(true);
     expect(area.style.getPropertyValue(CONSOLE_AREA_VW_PROPERTY)).toBe("");
+  });
+
+  it("gives the fixed-position origin: the area's top-left inside the area, the window outside it", () => {
+    installMockResizeObserver();
+    const area = document.createElement("div");
+    area.className = "console-area";
+    const inside = document.createElement("div");
+    area.appendChild(inside);
+    const outside = document.createElement("div");
+    document.body.append(area, outside);
+    cleanups.push(() => { area.remove(); outside.remove(); });
+    vi.spyOn(area, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 38, 880, 862));
+
+    // Before the area is bound every element is placed against the window.
+    expect(getFixedOrigin(inside)).toEqual({ x: 0, y: 0 });
+
+    cleanups.push(bindConsoleAreaElement(area));
+    expect(getFixedOrigin(inside)).toEqual({ x: 0, y: 38 });
+    expect(getFixedOrigin(area)).toEqual({ x: 0, y: 38 });
+    expect(getFixedOrigin(outside)).toEqual({ x: 0, y: 0 });
+    expect(getFixedOrigin(null)).toEqual({ x: 0, y: 0 });
   });
 
   it("clamps usePopupViewportFit, dismissOnResize, and Select inside console-area width and renders popups inside console-area-popup-root without triggering inert", () => {

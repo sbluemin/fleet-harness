@@ -1,8 +1,18 @@
 import * as React from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
+import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
+import {
+  isConnectionSwitchedError,
+  isSocketOpenError,
+  type ServerStore,
+} from "../../../../../core/client/src/runtime/server-store.js";
+import {
+  getTransitionalServer,
+  isNoActiveConnectionError,
+  serverSocket,
+} from "../../../../../core/client/src/runtime/transitional/index.js";
 
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay, waitForReconnectDelay } from "../../reconnect-delay.js";
-import { TerminalTicketError, buildTerminalWsUrl } from "../../terminal/shared/terminal-connection.js";
 import { initialAgentChatLogState, readChatJournalEvent, reduceAgentChatLog, type AgentChatLogState } from "./chat-events.js";
 
 export type AgentChatConnection = "connecting" | "open" | "lost" | "idle";
@@ -22,16 +32,15 @@ export interface AgentChatViewState extends AgentChatLogState {
   readonly answerAsk: (body: AgentChatAnswerCommand) => Promise<void>;
 }
 
-const CHAT_TICKET_PATH = "/api/v1/agent/ticket";
-const CHAT_WS_PATH = "/api/v1/terminal/ws";
 const OPEN_READY_STATE = 1;
+const CLOSED_READY_STATE = 3;
 const COMMAND_WAIT_MS = 8_000;
 const TERMINAL_CHAT_ERROR_CODES = new Set(["chat_transcript_missing", "session_id_conflict"]);
 
 /**
  * Objective 하나의 채팅 소켓.
  *
- * PTY와 같은 수명이다: 티켓 POST → `/api/v1/terminal/ws` upgrade → 저널 리플레이.
+ * 연결 객체(`serverSocket("chat", { objectiveId })`, 계약 7.2)로 소켓을 연다 — 화면은 티켓이나 주소를 만들지 않는다.
  * `live`가 false면 소켓을 열지 않는다. 본문 풀이 주차·숨김 본문을 살려 두므로,
  * 그때도 구독하면 화면 밖 패널마다 소켓을 하나씩 점유한다. 덱 타일은 본문이
  * 그려지므로 live로 남긴다.
@@ -116,30 +125,43 @@ type ChatOutboundCommand =
   | { readonly type: "cancel-queued"; readonly queueId: string }
   | { readonly type: "answer"; readonly askId: string; readonly answers?: readonly string[]; readonly approve?: boolean; readonly message?: string };
 
+export type ChatSocketOpener = (
+  kind: "chat",
+  fields: Readonly<Record<string, string>>,
+) => Promise<OpenedSocket>;
+
 interface ChatSocketSessionOptions {
   readonly objectiveId: string;
   readonly onConnection: (connection: AgentChatConnection) => void;
   readonly onEvent: (raw: string) => void;
-  readonly location?: Pick<Location, "host" | "protocol">;
-  readonly webSocketFactory?: (url: string) => ChatWebSocketLike;
-  readonly fetchImpl?: typeof fetch;
+  /** 선택적 소켓 열기 주입(기본: 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
+  readonly openSocket?: ChatSocketOpener;
 }
 
-export interface ChatWebSocketLike {
-  readonly readyState: number;
-  readonly send: (data: string) => void;
-  readonly close: () => void;
-  onopen: (() => void) | null;
-  onmessage: ((event: { readonly data: string | ArrayBuffer }) => void) | null;
-  onclose: (() => void) | null;
-  onerror: (() => void) | null;
+function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || server.isOpen()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      unsub();
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const unsub = server.subscribeStatus((status) => {
+      if (status === "open") finish();
+    });
+    signal.addEventListener("abort", finish, { once: true });
+    if (server.isOpen()) finish();
+  });
 }
 
 export function createChatSocketSession(options: ChatSocketSessionOptions): ChatSocketSession {
   const abort = new AbortController();
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const openSocket: ChatSocketOpener = options.openSocket ?? serverSocket;
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-  let socket: ChatWebSocketLike | null = null;
+  let socket: SocketLike | null = null;
   let commandSeq = 0;
   const pending = new Map<string, { readonly resolve: () => void; readonly reject: (error: Error) => void; readonly timer: ReturnType<typeof setTimeout> }>();
 
@@ -151,15 +173,21 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
     pending.clear();
   };
 
-  const attach = async (url: string): Promise<boolean> => {
-    return await new Promise<boolean>((resolve, reject) => {
-      const ws = (options.webSocketFactory ?? defaultChatWebSocketFactory)(url);
-      socket = ws;
-      let opened = false;
-      let terminalError = false;
-      ws.onopen = () => {
-        opened = true;
-        options.onConnection("open");
+  const attach = (opened: OpenedSocket): Promise<boolean> => {
+    const ws = opened.socket;
+    socket = ws;
+    let terminalError = false;
+    let closed = false;
+    // 계약 6.1 / 7.2: 열린 소켓의 버퍼링 프레임은 `onmessage`를 꽂는 순간 동기 전달된다.
+    // 먼저 `"open"`을 알려 저널 초기화를 끝낸 뒤 핸들러를 꽂아야 초기 리플레이가 지워지지 않는다.
+    options.onConnection("open");
+    return new Promise<boolean>((resolve) => {
+      const finish = () => {
+        if (closed) return;
+        closed = true;
+        if (socket === ws) socket = null;
+        rejectPending(new Error("chat_socket_closed"));
+        resolve(terminalError);
       };
       ws.onmessage = (event) => {
         if (typeof event.data !== "string") return;
@@ -193,14 +221,14 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
         options.onEvent(event.data);
       };
       ws.onerror = () => {
-        if (!opened) reject(new Error("chat_socket_error"));
+        // 열린 소켓 오류는 뒤따르는 onclose에서 정리한다.
       };
       ws.onclose = () => {
-        if (socket === ws) socket = null;
-        rejectPending(new Error("chat_socket_closed"));
-        if (opened) resolve(terminalError);
-        else reject(new Error("chat_socket_closed"));
+        finish();
       };
+      if (ws.readyState === CLOSED_READY_STATE) {
+        finish();
+      }
     });
   };
 
@@ -208,16 +236,42 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
     while (!abort.signal.aborted) {
       options.onConnection("connecting");
       let terminalError = false;
+      let waitedForReopen = false;
       try {
-        const ticket = await requestChatTicket(options.objectiveId, abort.signal, fetchImpl);
-        if (abort.signal.aborted) return;
-        terminalError = await attach(buildTerminalWsUrl(ticket, options.location, CHAT_WS_PATH));
+        const opened = await openSocket("chat", { objectiveId: options.objectiveId });
+        if (abort.signal.aborted) {
+          try { opened.socket.close(); } catch { /* ignore */ }
+          return;
+        }
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-      } catch {
+        terminalError = await attach(opened);
+      } catch (error) {
         if (abort.signal.aborted) return;
         options.onConnection("lost");
+        if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+          return;
+        }
+        if (isSocketOpenError(error)) {
+          if (error.kind === "refused" && error.code === "monitoring_read_only") {
+            // `ServerStore.socket`이 이미 읽기 전용 안내를 알렸다. 반복 거절을 막기 위해 재연결을 멈춘다.
+            return;
+          }
+          if (error.kind === "refused" && error.code !== null && TERMINAL_CHAT_ERROR_CODES.has(error.code)) {
+            options.onEvent(JSON.stringify({ seq: 0, event: { kind: "error", code: error.code } }));
+            return;
+          }
+          if (error.kind === "unavailable") {
+            const bound = options.openSocket ? null : getTransitionalServer();
+            if (bound && !bound.isOpen()) {
+              await waitForServerReopen(bound, abort.signal);
+              waitedForReopen = true;
+              reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+            }
+          }
+        }
       }
       if (terminalError || abort.signal.aborted) return;
+      if (waitedForReopen) continue;
       await waitForReconnectDelay(reconnectDelay, abort.signal);
       reconnectDelay = nextReconnectDelay(reconnectDelay);
     }
@@ -247,24 +301,4 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
       socket = null;
     },
   };
-}
-
-async function requestChatTicket(objectiveId: string, signal: AbortSignal, fetchImpl: typeof fetch): Promise<string> {
-  const response = await fetchImpl(CHAT_TICKET_PATH, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ objectiveId, channel: "chat" }),
-    signal,
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { readonly error?: unknown } | null;
-    throw new TerminalTicketError(typeof payload?.error === "string" ? payload.error : `http_${response.status}`, response.status);
-  }
-  const payload = await response.json() as { readonly ticket?: unknown };
-  if (typeof payload.ticket !== "string") throw new Error("Invalid chat ticket response");
-  return payload.ticket;
-}
-
-function defaultChatWebSocketFactory(url: string): ChatWebSocketLike {
-  return new WebSocket(url) as unknown as ChatWebSocketLike;
 }

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createChatSocketSession, type ChatWebSocketLike } from "../../features/execution/client/agent/chat/chat-store.js";
+import { createChatSocketSession } from "../../features/execution/client/agent/chat/chat-store.js";
+import { createFakeServerConnection, createFakeSocket } from "../../core/client/src/runtime/fake-slots.js";
 import { getT } from "../../features/execution/client/agent/i18n/index.js";
 import { createImeShiftEnterHandler } from "../../features/execution/client/terminal/shared/ime-shift-enter.js";
 import {
@@ -815,55 +816,29 @@ describe("terminal input right (contract section 8)", () => {
   });
 
   it("automatically reconnects a chat socket after an unexpected server disconnect (canary parity)", async () => {
-    let ticketCalls = 0;
-    const fetchImpl = vi.fn(async () => {
-      ticketCalls += 1;
-      return new Response(JSON.stringify({ ticket: `chat-ticket-${ticketCalls}`, ttlMs: 10_000 }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+    const conn = createFakeServerConnection({
+      onSocket: () => ({ socket: createFakeSocket(), grant: { role: "control" } }),
     });
     const states: string[] = [];
-    const sockets: Array<ChatWebSocketLike & { open(): void }> = [];
 
     const session = createChatSocketSession({
       objectiveId: "chat-obj-1",
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      location: { host: "console.test", protocol: "http:" },
       onConnection: (state) => states.push(state),
       onEvent: () => undefined,
-      webSocketFactory: () => {
-        const ws: ChatWebSocketLike & { open(): void } = {
-          readyState: 0,
-          send: () => undefined,
-          close: () => {
-            (ws as { readyState: number }).readyState = 3;
-            ws.onclose?.();
-          },
-          onopen: null,
-          onmessage: null,
-          onclose: null,
-          onerror: null,
-          open: () => {
-            (ws as { readyState: number }).readyState = 1;
-            ws.onopen?.();
-          },
-        };
-        sockets.push(ws);
-        return ws;
-      },
+      openSocket: (kind, fields) => conn.socket(kind, fields),
     });
 
     session.start();
-    await vi.waitFor(() => expect(sockets).toHaveLength(1));
-    sockets[0]!.open();
+    await vi.waitFor(() => expect(conn.sockets).toHaveLength(1));
+    expect(conn.sockets[0]?.kind).toBe("chat");
+    expect(conn.sockets[0]?.fields).toEqual({ objectiveId: "chat-obj-1" });
     expect(states).toEqual(["connecting", "open"]);
 
-    // Server restarts / drops socket -> loop re-requests ticket and opens socket #2 automatically.
-    sockets[0]!.close();
-    await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 2_000 });
-    sockets[1]!.open();
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    // Server restarts / drops socket -> loop re-opens a chat socket via connection.socket automatically.
+    conn.sockets[0]!.socket.triggerClose(1006, "restart");
+    await vi.waitFor(() => expect(conn.sockets).toHaveLength(2), { timeout: 2_000 });
+    expect(conn.sockets[1]?.kind).toBe("chat");
+    expect(conn.sockets[1]?.fields).toEqual({ objectiveId: "chat-obj-1" });
     expect(states[states.length - 1]).toBe("open");
 
     session.dispose();

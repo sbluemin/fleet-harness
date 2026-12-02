@@ -61,7 +61,6 @@ const SCREEN_RECORDING_PERMISSION_REASON = "screen_recording_permission_required
 
 const TITLE_BAR_BAND_HEIGHT = 52;
 const MACOS_LEADING_CUTOUT_DIP = 92;
-const MACOS_TRAFFIC_LIGHT_HEIGHT_DIP = 14;
 const WINDOWS_TRAILING_CUTOUT_DIP = 138;
 const DEFAULT_REMOTE_FONTS_DIALOG_TIMEOUT_MS = 1_500;
 const DEFAULT_REMOTE_FONTS_POLL_MS = 300;
@@ -308,11 +307,10 @@ export function createDesktopLegacySlots(
     pageHandle?.refreshCapabilities();
   }
 
-  // --- 문서 루트 표식(`data-desktop-shell`, `data-desktop-platform`) 및 줌·컷아웃 추적 ---
+  // --- 문서 루트 표식(`data-desktop-shell`, `isDesktopShell()` 소비처가 남는 동안만 유지) 및 줌·컷아웃 추적 ---
   const appliedShellMarker = Boolean(doc?.documentElement);
   if (doc?.documentElement) {
     doc.documentElement.setAttribute("data-desktop-shell", "true");
-    doc.documentElement.setAttribute("data-desktop-platform", platform);
   }
 
   let zoomFactor = 1;
@@ -382,14 +380,6 @@ export function createDesktopLegacySlots(
     clearZoomRetryListeners();
     const factor = outerHeight / innerHeight;
     zoomFactor = Number.isFinite(factor) && factor > 0 ? factor : 1;
-    if (doc?.documentElement?.style) {
-      doc.documentElement.style.setProperty("--desktop-zoom", `${zoomFactor}`);
-      const trafficBottom = (
-        Math.round((TITLE_BAR_BAND_HEIGHT * zoomFactor - MACOS_TRAFFIC_LIGHT_HEIGHT_DIP) / 2)
-        + MACOS_TRAFFIC_LIGHT_HEIGHT_DIP
-      ) / zoomFactor;
-      doc.documentElement.style.setProperty("--desktop-traffic-bottom", `${trafficBottom}px`);
-    }
     publishCutouts();
   }
 
@@ -1208,9 +1198,6 @@ export function createDesktopLegacySlots(
 
       if (appliedShellMarker && doc?.documentElement) {
         doc.documentElement.removeAttribute("data-desktop-shell");
-        doc.documentElement.removeAttribute("data-desktop-platform");
-        doc.documentElement.style?.removeProperty("--desktop-zoom");
-        doc.documentElement.style?.removeProperty("--desktop-traffic-bottom");
       }
 
       stopPostDenialPoll();
