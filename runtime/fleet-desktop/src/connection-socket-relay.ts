@@ -512,6 +512,20 @@ class RelayedWebSocketSession {
     const fin = (b0 & 0x80) !== 0;
     const opcode = b0 & 0x0f;
     const masked = (b1 & 0x80) !== 0;
+    if (masked) {
+      // RFC 6455 §5.1: 서버가 클라이언트에게 마스크된 프레임을 보내면 규약 위반(1002)으로 닫는다.
+      if (!this.closeSent && !this.socket.destroyed) {
+        this.closeSent = true;
+        try {
+          this.socket.write(encodeClientFrame(0x8, encodeClosePayload(1002, "protocol_error")));
+        } catch {
+          // ignore
+        }
+      }
+      this.socket.destroy();
+      this.scheduleClose(1002, "protocol_error", true);
+      return null;
+    }
     let payloadLen = b1 & 0x7f;
     let offset = 2;
 
@@ -537,22 +551,10 @@ class RelayedWebSocketSession {
       return null;
     }
 
-    const maskLen = masked ? 4 : 0;
-    if (buf.byteLength < offset + maskLen + payloadLen) return null;
+    if (buf.byteLength < offset + payloadLen) return null;
 
-    let payload: Buffer;
-    if (masked) {
-      const mask = buf.subarray(offset, offset + 4);
-      offset += 4;
-      payload = Buffer.allocUnsafe(payloadLen);
-      for (let i = 0; i < payloadLen; i += 1) {
-        payload[i] = buf[offset + i]! ^ mask[i & 3]!;
-      }
-    } else {
-      // 독립 사본을 만들어 후속 recvBuffer 재배치와 겹치지 않게 한다.
-      payload = Buffer.from(buf.subarray(offset, offset + payloadLen));
-    }
-
+    // 독립 사본을 만들어 후속 recvBuffer 재배치와 겹치지 않게 한다.
+    const payload = Buffer.from(buf.subarray(offset, offset + payloadLen));
     this.recvBuffer = buf.subarray(offset + payloadLen);
     return { fin, opcode, payload };
   }

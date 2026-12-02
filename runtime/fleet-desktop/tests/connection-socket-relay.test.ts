@@ -634,4 +634,79 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
       .toEqual({ ok: false, kind: "unreachable", code: "closed" });
     expect(ticketHits).toBe(hitsBefore);
   });
+
+  it("closes with 1009 when reassembled fragmented message exceeds ceiling, and closes with 1002 on masked server frame", async () => {
+    let ticketSeq = 0;
+    const server = await startWsHttpsServer({
+      onTicket(_req, body, res) {
+        ticketSeq += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: `${String(body.theaterId ?? "x")}-${ticketSeq}`, ttlMs: 10_000, role: "control" }));
+      },
+      onUpgrade(ws) {
+        const ticket = new URL(ws.req.url ?? "/", "https://localhost").searchParams.get("ticket") ?? "";
+        if (ticket.startsWith("frag-overflow-")) {
+          // Two 600-byte fragments (each under 1000-byte limit, total 1200 > 1000 ceiling!)
+          const frag1 = Buffer.alloc(600, 0x41);
+          const frag2 = Buffer.alloc(600, 0x42);
+          const header1 = Buffer.alloc(4);
+          header1[0] = 0x02; // FIN=0, binary
+          header1[1] = 126;
+          header1.writeUInt16BE(600, 2);
+          const header2 = Buffer.alloc(4);
+          header2[0] = 0x80; // FIN=1, continuation
+          header2[1] = 126;
+          header2.writeUInt16BE(600, 2);
+          ws.raw.write(Buffer.concat([header1, frag1, header2, frag2]));
+        } else if (ticket.startsWith("masked-server-")) {
+          // RFC 6455 violation: server sends a masked frame (MASK bit 0x80 set).
+          const mask = Buffer.from([1, 2, 3, 4]);
+          const body = Buffer.from("bad!");
+          for (let i = 0; i < body.length; i += 1) body[i] = body[i]! ^ mask[i & 3]!;
+          ws.raw.write(Buffer.concat([Buffer.from([0x81, 0x80 | body.length]), mask, body]));
+        }
+      },
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "RFC Violation Server",
+      approved: true,
+    }).connection;
+
+    const owner = { id: "rfc-owner" };
+    const closedBySocket = new Map<string, SocketClosedPush>();
+    const receivedMessages: SocketMessagePush[] = [];
+    const socketRelay = createConnectionSocketRelay({
+      registry,
+      maxIncomingMessageBytes: 1_000,
+      emitMessage(_sender, ev) {
+        receivedMessages.push(ev);
+      },
+      emitClosed(_sender, ev) {
+        closedBySocket.set(ev.socketId, ev);
+      },
+    });
+    cleanups.push(() => socketRelay.dispose());
+
+    const fragRes = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "frag-overflow" } }, owner);
+    expect(fragRes.ok).toBe(true);
+    if (!fragRes.ok) throw new Error("expected ok");
+    await vi.waitFor(() => {
+      expect(closedBySocket.get(fragRes.socketId)).toMatchObject({ code: 1009, reason: "message_too_big", hadError: true });
+    }, { timeout: 2_000 });
+
+    const maskedRes = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "masked-server" } }, owner);
+    expect(maskedRes.ok).toBe(true);
+    if (!maskedRes.ok) throw new Error("expected ok");
+    await vi.waitFor(() => {
+      expect(closedBySocket.get(maskedRes.socketId)).toMatchObject({ code: 1002, reason: "protocol_error", hadError: true });
+    }, { timeout: 2_000 });
+
+    expect(receivedMessages).toEqual([]);
+  });
 });
