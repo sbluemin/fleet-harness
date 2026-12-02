@@ -103,12 +103,6 @@
   },
   {
     "rule": "R1",
-    "from": "runtime/fleet-protocol/lifecycle/update.ts",
-    "to": "runtime/fleet-protocol/lifecycle/index.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-screen/core/client/src/integration/boot-schedule.ts",
     "to": "runtime/fleet-protocol/desktop/index.ts",
     "owner": "screen-web"
