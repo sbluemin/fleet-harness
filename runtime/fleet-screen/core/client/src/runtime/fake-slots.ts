@@ -26,6 +26,7 @@ import type {
   WindowControls,
 } from "../../../../slots/index.js";
 import type { ServerIdentityTone } from "./server-store.js";
+import { assertValidAppearanceColors } from "./appearance-color.js";
 import { createScreenStorage, type ScreenStorage } from "./screen-storage.js";
 import { bindTransitionalStorage } from "./transitional/index.js";
 
@@ -718,7 +719,10 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
     signalReady: () => { signalReadyCalls += 1; },
     setLocale: (locale) => { locales.push(locale); },
     insets,
-    setAppearance: (appearance) => { appearances.push(appearance); },
+    setAppearance: (appearance) => {
+      assertValidAppearanceColors(appearance);
+      appearances.push(appearance);
+    },
     systemBars,
     preferences,
     storage: options.withStorage === false ? null : storage,
