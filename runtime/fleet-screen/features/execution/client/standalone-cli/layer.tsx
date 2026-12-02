@@ -1,7 +1,7 @@
 import * as React from "react";
-import { createPortal } from "react-dom";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
 import { launchProviderGlyph } from "../../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
@@ -111,19 +111,16 @@ function StandaloneCliTheaterSelect({
         <span className="fc-select__value">{selected?.label ?? ""}</span>
         <ChevronGlyph direction="down" className="fc-select__caret" />
       </button>
-      {select.isOpen
-        ? createPortal(
-            <ul {...select.listboxProps} aria-label={label}>
-              {options.map((option, index) => (
-                <li key={option.value} {...select.getOptionProps(index)}>
-                  {option.label}
-                  <MenuCheckGlyph className="fc-select__check" size={14} />
-                </li>
-              ))}
-            </ul>,
-            document.body,
-          )
-        : null}
+      <PopupPortal open={select.isOpen} mode="modal">
+        <ul {...select.listboxProps} aria-label={label}>
+          {options.map((option, index) => (
+            <li key={option.value} {...select.getOptionProps(index)}>
+              {option.label}
+              <MenuCheckGlyph className="fc-select__check" size={14} />
+            </li>
+          ))}
+        </ul>
+      </PopupPortal>
     </div>
   );
 }

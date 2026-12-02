@@ -5,6 +5,7 @@ export type {
   ConnectionTransport,
   CreateConnection,
   CreateConnectionOptions,
+  JoinCause,
   JoinOutcome,
   ManagedConnection,
   TransportError,

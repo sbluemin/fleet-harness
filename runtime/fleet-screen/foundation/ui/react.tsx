@@ -760,8 +760,8 @@ export function ConfirmDialog({ question, cancelLabel, confirmLabel, danger = fa
     layerId,
     surfaceRef: cardRef,
     outsidePolicy: "topmost",
-    enabled: !busy,
-    onDismiss: () => onCancel(),
+    // busy 중에도 Escape는 최상단에서 preventDefault + stopPropagation으로 삼켜 아래 층으로 새지 않게 막고, 닫기만 보류한다.
+    onDismiss: () => { if (!busy) onCancel(); },
   });
 
   usePopupFocus({
