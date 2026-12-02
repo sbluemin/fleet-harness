@@ -49,6 +49,7 @@ describe("desktop package boundary", () => {
     expect(files.length).toBeGreaterThan(0);
 
     const preloadWiringAllowed = new Set(["resource-paths.ts", "window-policy.ts", "main.ts"]);
+    const allowedMainWorkspaceSpecifiers = /^@fleet-console\/(?:protocol(?:\/.*)?|lifecycle(?:\/.*)?)$/u;
     for (const rel of files) {
       const content = stripComments(fs.readFileSync(path.join(sourceRoot, rel), "utf8"));
       expect(content, rel).not.toMatch(/from\s+["'](?:react|react-dom|vite|xterm|node-pty|ws)["']/u);
@@ -59,6 +60,13 @@ describe("desktop package boundary", () => {
       }
       if (!preloadWiringAllowed.has(rel)) {
         expect(content, rel).not.toMatch(/\bpreload\b/u);
+      }
+      // 계약 R5 & R6: Desktop 메인(src/**)은 fleet-protocol(하위 @fleet-console/lifecycle 포함) 외의
+      // 작업공간 패키지(@fleet-console/process, @fleet-console/openui, @fleet-console/screen 등)를 가져오지 않는다.
+      for (const match of content.matchAll(/from\s+["'](@(?:fleet-console|dotobokuri)\/[^"']+)["']/gu)) {
+        const specifier = match[1]!;
+        expect(specifier, `${rel} imports forbidden workspace package ${specifier}`).not.toMatch(/^@fleet-console\/openui(?:\/|$)/u);
+        expect(specifier, `${rel} violates R5 by importing ${specifier}`).toMatch(allowedMainWorkspaceSpecifiers);
       }
     }
   });

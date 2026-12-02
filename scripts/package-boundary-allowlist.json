@@ -286,17 +286,5 @@
     "from": "runtime/fleet-screen/tests/claude-auth-client-fixture.test.ts",
     "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
     "owner": "screen-web"
-  },
-  {
-    "rule": "R5",
-    "from": "runtime/fleet-desktop/src/environment.ts",
-    "to": "runtime/fleet-core/foundation/process/dist/index.js",
-    "owner": "desktop"
-  },
-  {
-    "rule": "R5",
-    "from": "runtime/fleet-desktop/src/runtime/console-installer.ts",
-    "to": "runtime/fleet-core/foundation/process/dist/index.js",
-    "owner": "desktop"
   }
 ]
