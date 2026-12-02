@@ -215,3 +215,14 @@
 
 /* 터미널 안 찾기 줄도 격자와 같이 막대 아래에 선다 — 막대 자리에 서면 입력칸과 단추가 막대에 가려 눌리지 않는다. */
 [data-mobile-surface] .terminal-search-bar { inset-block-start: calc(var(--space-2) + var(--m-chrome-top, 0px)); }
+
+/* 입력권이 없는 화면이 서버 격자(cols×rows)를 축소·여백으로 그릴 때 캔버스가 뷰포트를 넘지 않게 자른다. */
+.terminal-viewport[data-remote-grid="true"] {
+  overflow: hidden;
+}
+
+/* xterm 마운트·줌/원격 격자 무대 — 바깥 .terminal-canvas의 CSS inset(모바일 상단 막대·좌우 14px 여백 포함) 안에서만 배치된다. */
+.terminal-canvas-stage {
+  position: absolute;
+  inset: 0;
+}

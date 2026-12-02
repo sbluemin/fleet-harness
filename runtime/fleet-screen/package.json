@@ -15,10 +15,10 @@
       "import": "./connection/index.ts",
       "default": "./connection/index.ts"
     },
-    "./entry": {
-      "types": "./core/client/src/app/main.tsx",
-      "import": "./core/client/src/app/main.tsx",
-      "default": "./core/client/src/app/main.tsx"
+    "./fonts": {
+      "types": "./fonts.ts",
+      "import": "./fonts.ts",
+      "default": "./fonts.ts"
     },
     "./slots": {
       "types": "./slots/index.ts",

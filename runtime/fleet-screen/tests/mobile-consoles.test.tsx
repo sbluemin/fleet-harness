@@ -2,6 +2,7 @@
 import { act, createElement, createRef, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 
 /*
  * 모바일 심리스 콘솔(계약 m2 1·2·4·6·7절, 개정 r1·r3) — 스토어 파서·메시지 모양, 홈 목록 렌더, 도착 1회, 구 셸 호환.
@@ -65,6 +66,8 @@ function mount(node: ReturnType<typeof createElement>): HTMLElement {
   return host;
 }
 
+let testStorage: BoundTestStorage | null = null;
+
 beforeEach(() => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   posted.length = 0;
@@ -77,10 +80,13 @@ beforeEach(() => {
   consoleState.objectiveRecordsHydrated = true;
   const saved = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); }, removeItem: (key: string) => { saved.delete(key); }, clear: () => saved.clear() });
+  testStorage = bindTestStorage({ backend: null });
   store.resetMobileConsolesForTest();
 });
 afterEach(() => {
   for (const cleanup of mounted.splice(0)) cleanup();
+  testStorage?.unbind();
+  testStorage = null;
   delete scope.__fleetMobileConsoles;
   delete scope.__fleetMobilePaintSignal;
   delete scope.__fleetMobilePainted;

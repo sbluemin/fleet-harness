@@ -5,7 +5,7 @@ import type { SessionEndedReason } from "./control-session.js";
 import { revokeRemoteAccessSession } from "../../settings/client/global-settings-api.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { formatRelativeTime, useConsoleLocale, useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
-import { resumeConsoleSession } from "../../../core/client/src/integration/api.js";
+import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import { dismissControlCurtain } from "../../../core/client/src/integration/store.js";
 import { desktopPickerUrl, desktopReturnHomeUrl, isDesktopShell, useDesktopShellHome } from "../../../core/client/src/integration/desktop-shell.js";
 
@@ -191,12 +191,13 @@ export function ControlReclaimedNotice() {
     if (reclaiming) return;
     setReclaiming(true);
     setReclaimError(false);
-    void resumeConsoleSession()
-      .then(() => { location.reload(); })
-      .catch(() => {
-        setReclaimError(true);
-        setReclaiming(false);
-      });
+    const store = getTransitionalServer();
+    if (store) {
+      store.reopenByUser();
+      return;
+    }
+    setReclaimError(true);
+    setReclaiming(false);
   };
   /**
    * 돌아갈 곳은 셸이 안다. 브라우저와 모바일에는 셸이 없어 버튼을 두지 않는다. 게시된 집이 있으면 그 `/console/`로

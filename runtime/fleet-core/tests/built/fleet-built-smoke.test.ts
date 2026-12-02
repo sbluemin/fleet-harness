@@ -724,9 +724,15 @@ function createRoot(prefix: string): string {
 
 function isolatedEnv(root: string, slot: string): NodeJS.ProcessEnv {
   // 실행 중인 Console에서 상속한 FLEET_*(resume port, legacy dir 등)가 격리된 serve로 새지 않게 모두 걷어 낸다.
+  const claudeConfig = path.join(root, "claude");
+  const claudeTmp = path.join(root, "claude-tmp");
+  fs.mkdirSync(claudeConfig, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(claudeTmp, { recursive: true, mode: 0o700 });
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("FLEET_") && key !== "INIT_CWD"));
   env.FLEET_DATA_DIR = root;
   env.FLEET_CONSOLE_DATA_DIR = slot;
+  env.CLAUDE_CONFIG_DIR = claudeConfig;
+  env.CLAUDE_CODE_TMPDIR = claudeTmp;
   return env;
 }
 
@@ -794,6 +800,7 @@ function createRun(name: string): LifecycleRun {
   const agentDir = path.join(dir, "agent");
   // A Theater inside the checkout would be read as part of this repository's git tree.
   const theater = path.join(tmp, "theater");
+  const claudeTmp = path.join(tmp, "claude-tmp");
   const pathbin = path.join(dir, "bin");
   const home = path.join(dir, "home");
   const run: LifecycleRun = {
@@ -803,7 +810,7 @@ function createRun(name: string): LifecycleRun {
     tmp,
     agentDir,
     theater,
-    env: process.platform === "win32" ? windowsRunEnv(home, tmp, pathbin, root, dir, agentDir) : {
+    env: process.platform === "win32" ? windowsRunEnv(home, tmp, claudeTmp, pathbin, root, dir, agentDir) : {
       HOME: home,
       TMPDIR: tmp,
       PATH: [pathbin, ...SYSTEM_PATH].join(":"),
@@ -816,6 +823,7 @@ function createRun(name: string): LifecycleRun {
       FLEET_CONSOLE_DATA_DIR: path.join(root, "console"),
       FLEET_DESKTOP_DATA_DIR: path.join(dir, "desktop"),
       CLAUDE_CONFIG_DIR: path.join(dir, "claude"),
+      CLAUDE_CODE_TMPDIR: claudeTmp,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       CLAUDE_BIN: FAKE_AGENT,
       FAKE_AGENT_DIR: agentDir,
@@ -824,7 +832,7 @@ function createRun(name: string): LifecycleRun {
   RUNS.push(run);
   const relative = path.relative(fs.realpathSync(repoRoot), fs.realpathSync(tmp));
   if (!relative.startsWith("..") && !path.isAbsolute(relative)) throw new Error("TMPDIR must stay outside the checkout");
-  for (const target of [root, home, agentDir, theater, pathbin]) fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+  for (const target of [root, home, agentDir, theater, claudeTmp, pathbin]) fs.mkdirSync(target, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") {
     // The agent stand-in is a `#!/usr/bin/env node` script: only this Node goes on PATH, never a directory of real CLIs.
     fs.symlinkSync(process.execPath, path.join(pathbin, "node"));
@@ -917,13 +925,14 @@ function windowsFakeAgentExe(): string {
 }
 
 
-function windowsRunEnv(home: string, tmp: string, pathbin: string, root: string, dir: string, agentDir: string): LifecycleRun["env"] {
+function windowsRunEnv(home: string, tmp: string, claudeTmp: string, pathbin: string, root: string, dir: string, agentDir: string): LifecycleRun["env"] {
   const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows";
   const pathValue = [pathbin, path.dirname(process.execPath), path.join(systemRoot, "System32"), path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0")].join(";");
   const comSpec = process.env.ComSpec ?? path.join(systemRoot, "System32", "cmd.exe");
   const user = os.userInfo().username;
   return {
     HOME: home,
+    USERPROFILE: home,
     TMP: tmp,
     TEMP: tmp,
     TMPDIR: tmp,
@@ -943,6 +952,7 @@ function windowsRunEnv(home: string, tmp: string, pathbin: string, root: string,
     FLEET_CONSOLE_DATA_DIR: path.join(root, "console"),
     FLEET_DESKTOP_DATA_DIR: path.join(dir, "desktop"),
     CLAUDE_CONFIG_DIR: path.join(dir, "claude"),
+    CLAUDE_CODE_TMPDIR: claudeTmp,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     // Chat refuses a .cmd CLAUDE_BIN (`chat_cli_wrapper_unsupported`). The SDK spawns this exe with no shell.
     CLAUDE_BIN: windowsFakeAgentExe(),
