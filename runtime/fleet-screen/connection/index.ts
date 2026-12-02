@@ -6,6 +6,12 @@ export {
   createTransportError,
   REQUIRED_API_MINOR,
 } from "./create-connection.js";
+export {
+  bufferRawSocket,
+  openTicketedSocket,
+  type RawSocket,
+  type TicketedSocketDeps,
+} from "./ticketed-socket.js";
 export type {
   ClosedFlag,
   ConnectionTransport,
