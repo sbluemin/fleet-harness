@@ -1,15 +1,11 @@
 import type { DesktopBridgeClient } from "../bridge-client.js";
-import type { OpenedSocket, ScreenSlots, ServerConnection } from "./contract.js";
+import type { ScreenSlots } from "./contract.js";
 import { createConnectionSlot, type ConnectionSlotOptions } from "./connections.js";
 import { createFontSlot, type FontSlotOptions } from "./fonts.js";
 import { createPageSlot, type PageSlotOptions } from "./pages.js";
 import { createPopupLayerSlot, type PopupLayerSlotOptions } from "./popups.js";
 import { createShellSlot, type ShellSlotOptions } from "./shell.js";
 import { createUpdateSlot } from "./updates.js";
-
-// Re-export slot types referenced by the verbatim temporary copy `screen/.connection-contract/transport.ts`
-// (`import type { OpenedSocket, ServerConnection } from "../slots/index.js"`).
-export type { OpenedSocket, ServerConnection };
 
 export interface DesktopScreenSlotsOptions {
   readonly connections?: ConnectionSlotOptions;

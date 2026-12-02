@@ -1,7 +1,6 @@
 /**
  * Desktop transport implementation for the shared `createConnection` seam
- * (`screen/.connection-contract/transport.ts`, temporary verbatim copy of
- * `8dd404b58:runtime/fleet-screen/connection/transport.ts`).
+ * (`@fleet-console/screen/connection`).
  *
  * Responsibilities on the Desktop side:
  * - Same-origin `/s/<connectionId><path>` HTTP/SSE relay with explicit `connections.cancelRelay`
@@ -9,7 +8,8 @@
  *   via `X-Fleet-Relay-Error` (stripped by main on all upstream server responses)
  * - Single-shot `TransportEventStream` over streaming `fetch` (never reconnects by itself)
  * - Bridge-relayed `openSocket` with pre-resolve + pre-attach FIFO buffering and credit acks
- * - Synchronous `ClosedFlag` mirrored from bootstrap + persisted via `connections.setClosed`
+ * - Synchronous `ClosedFlag` mirrored from bootstrap; only `set(true)` is sent to main
+ *   (main clears `closed` atomically when a `"reopen"` join succeeds)
  * - Forwarding OS `resume` / `online` wake events to `ManagedConnection.wake`
  *
  * Contains zero credentials, origins, hosts, ports, fingerprints, Node built-ins, or Electron imports.
@@ -22,7 +22,7 @@ import type {
   ManagedConnection,
   TransportError,
   TransportEventStream,
-} from "../.connection-contract/transport.js";
+} from "@fleet-console/screen/connection";
 import type { BridgeConnectionRecord, DesktopBridgeClient } from "../bridge-client.js";
 import type { OpenedSocket, SocketLike } from "./contract.js";
 import {
@@ -283,19 +283,10 @@ export function createDesktopConnectionTransport(
   const activeStreamCloses = new Set<() => void>();
   const activeSocketCloses = new Set<() => void>();
 
-  // Synchronous local mirror of main's persisted `closed` flag + reopen ordering barrier.
+  // Synchronous local mirror of main's persisted `closed` flag.
+  // Per Commodore decision: main persists `set(true)`, and clears `closed` itself only when a
+  // `"reopen"` join succeeds (main ignores renderer `set(false)` calls).
   let closedState = record.closed === true;
-  let pendingReopenBarrier: Promise<void> | null = null;
-
-  const waitForReopenBarrier = async (): Promise<void> => {
-    if (pendingReopenBarrier) {
-      try {
-        await pendingReopenBarrier;
-      } catch {
-        // Best-effort ordering; main remains authoritative.
-      }
-    }
-  };
 
   const closedFlag: ClosedFlag = {
     get(): boolean {
@@ -303,19 +294,9 @@ export function createDesktopConnectionTransport(
     },
     set(nextClosed: boolean): void {
       if (closedState === nextClosed) return;
-      const wasClosed = closedState;
       closedState = nextClosed;
-      if (bridge.connections.setClosed) {
-        const syncPromise = bridge.connections.setClosed({ id: record.id, closed: nextClosed })
-          .then(() => undefined, () => undefined);
-        if (wasClosed && !nextClosed) {
-          // Hold immediate post-reopen requests until main has cleared its `closed` enforcement gate.
-          pendingReopenBarrier = syncPromise.finally(() => {
-            if (pendingReopenBarrier === syncPromise) {
-              pendingReopenBarrier = null;
-            }
-          });
-        }
+      if (nextClosed && bridge.connections.setClosed) {
+        void bridge.connections.setClosed({ id: record.id, closed: true }).catch(() => {});
       }
     },
   };
@@ -339,13 +320,6 @@ export function createDesktopConnectionTransport(
     const signal = init?.signal;
     if (signal?.aborted) {
       throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
-    }
-
-    if (pendingReopenBarrier) {
-      await waitForReopenBarrier();
-      if (signal?.aborted) {
-        throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
-      }
     }
 
     const relayId = nextRelayId("req");
@@ -471,11 +445,6 @@ export function createDesktopConnectionTransport(
     void (async () => {
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
       try {
-        if (pendingReopenBarrier) {
-          await waitForReopenBarrier();
-          if (closed) return;
-        }
-
         const response = await fetchImpl(relayPath(record.id, path), {
           method: "GET",
           headers: {
@@ -613,9 +582,6 @@ export function createDesktopConnectionTransport(
     kind: "terminal" | "chat",
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> => {
-    if (pendingReopenBarrier) {
-      await waitForReopenBarrier();
-    }
     const buffered = createBufferedSocketForTransport();
     const opened = await socketTransport.open(record.id, kind, fields, {
       onMessage(data, byteLength) {

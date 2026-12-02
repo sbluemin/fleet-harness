@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 
-import type { ManagedConnection } from "../.connection-contract/transport.js";
+import type { ManagedConnection } from "@fleet-console/screen/connection";
 import { createMemoryDesktopBridge } from "../bridge-client.js";
 import { DesktopSocketOpenError, RELAY_REQUEST_ID_HEADER } from "./connections.js";
 import {
@@ -175,38 +175,25 @@ describe("Desktop ConnectionTransport (shared createConnection seam)", () => {
     }
   });
 
-  it("maps openSocket 401 ticket to SocketOpenError(unreachable, unauthorized), buffers early frames, and sequences closedFlag reopen barrier", async () => {
+  it("maps openSocket 401 ticket to SocketOpenError(unreachable, unauthorized), buffers early frames, and persists only closedFlag.set(true)", async () => {
     const fake = createMemoryDesktopBridge();
-    const order: string[] = [];
-    let releaseSetClosed: (() => void) | null = null;
-    fake.bridge.connections.setClosed = async ({ closed }) => {
-      order.push(`setClosed:start:${closed}`);
-      await new Promise<void>((resolve) => { releaseSetClosed = resolve; });
-      order.push(`setClosed:done:${closed}`);
-      return { ok: true };
-    };
-    const fetchMock = vi.fn(async () => {
-      order.push("fetch:contract");
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    });
-
     const handle = createDesktopConnectionTransport(
       fake.bridge,
-      { id: "remote-1", kind: "remote", closed: true },
-      { fetch: fetchMock },
+      { id: "remote-1", kind: "remote", closed: false },
     );
 
     try {
-      // ClosedFlag synchronous read/write + reopen barrier guarantees setClosed(false) finishes before request().
+      // ClosedFlag synchronous read/write: set(true) persists to main; set(false) updates local mirror only (main clears on reopen join).
+      expect(handle.transport.closedFlag.get()).toBe(false);
+      handle.transport.closedFlag.set(true);
       expect(handle.transport.closedFlag.get()).toBe(true);
+      expect(fake.persistedClosed.get("remote-1")).toBe(true);
+      expect(fake.calls.filter((c) => c.action === "connections.setClosed")).toHaveLength(1);
+
       handle.transport.closedFlag.set(false);
       expect(handle.transport.closedFlag.get()).toBe(false);
-      const reqPromise = handle.transport.request("/api/v1/contract");
-      await flushMicrotasks();
-      expect(order).toEqual(["setClosed:start:false"]);
-      releaseSetClosed!();
-      await reqPromise;
-      expect(order).toEqual(["setClosed:start:false", "setClosed:done:false", "fetch:contract"]);
+      // Still 1 setClosed call — set(false) is NOT sent to main (main clears on successful reopen join).
+      expect(fake.calls.filter((c) => c.action === "connections.setClosed")).toHaveLength(1);
 
       // Ticket 401 -> SocketOpenError("unreachable", "unauthorized").
       fake.setNextSocketOpenResult({ ok: false, kind: "unreachable", code: "unauthorized" });
