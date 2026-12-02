@@ -82,6 +82,7 @@ export interface TerminalAttachInfo {
 
 export interface TerminalCloseInfo {
   readonly code?: number;
+  readonly reason?: string;
 }
 
 export interface TerminalGridSize {
@@ -155,11 +156,19 @@ const CONSOLE_UNREACHABLE = "console_unreachable";
 /** 이 횟수만큼 연달아 실패해야 화면이 실패를 말한다 — 한 번의 끊김은 재연결이 조용히 삼킨다. */
 const FAILURE_REPORT_THRESHOLD = 2;
 const OPEN_READY_STATE = 1;
+const TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE = 1008;
 const TERMINAL_UNAVAILABLE_CLOSE_CODE = 1013;
 const TERMINAL_REPLACED_CLOSE_CODE = 4000;
 const TERMINAL_CLOSED_CLOSE_CODE = 4001;
 /** 제어 보유자가 바뀌어 서버가 재협상을 요구한 닫힘. 등급을 비우고 다시 물어본다. */
 const TERMINAL_CONTROL_CHANGED_CLOSE_CODE = 4002;
+
+class TerminalPreAttachCloseError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "TerminalPreAttachCloseError";
+  }
+}
 
 export function createTerminalConnection(options: TerminalConnectionOptions): TerminalConnection {
   const abort = new AbortController();
@@ -168,9 +177,14 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   let socket: WebSocketLike | null = null;
   let inputSubscriptions: Array<{ readonly dispose: () => void }> = [];
   let pendingSize: { readonly cols: number; readonly rows: number } | null = null;
-  // 실제로 이 소켓으로 나간 마지막 격자. 연결마다 비워 (재)연결이 항상 한 번은 크기를 협상하게 한다 —
+  // 실제로 이 소켓으로 나간 마지막 격자·흐름 제어. 연결마다 비워 (재)연결이 항상 한 번은 협상하게 한다 —
   // 새 소켓 너머의 세션이 어떤 크기를 알고 있는지는 클라이언트가 가정할 수 없다.
   let lastSentSize: { readonly cols: number; readonly rows: number } | null = null;
+  let lastSentFlowControl = false;
+  /** 이 소켓이 `replay_end`를 받아 서버 attach가 완료됐는지. 그 전의 추가 resize·flow는 합쳐 두고 닫힘은 실패로 센다. */
+  let attached = false;
+  /** `takeBackControl()`처럼 클라이언트가 의도적으로 닫은 소켓인지(실패 카운트 제외). */
+  let localCloseRequested = false;
   let started = false;
   /**
    * dispose 뒤에 도착한 닫힘은 이 연결의 소비자에게 알리지 않는다. 표면이 내려간 뒤에도 서버의 종료(4001)가
@@ -235,6 +249,25 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
     socket.send(JSON.stringify(frame));
   };
 
+  const flushPendingResize = (ws: WebSocketLike) => {
+    if (!pendingSize || role === "viewer" || inputHeld === false) return;
+    if (ws.readyState !== OPEN_READY_STATE) return;
+    // 같은 격자를 다시 보내지 않는다. 서버는 프레임을 그대로 pty.resize로 넘기고, 그 SIGWINCH는
+    // 전체 화면 TUI의 프레임 전체 재렌더를 부른다 — 격자가 그대로면 그 재도색은 순수 낭비이자
+    // 눈에 보이는 깜빡임이다. 상자가 한 셀보다 작게 움직이는 미세 드래그·창 크기 조정이 이 경로다.
+    if (lastSentSize && lastSentSize.cols === pendingSize.cols && lastSentSize.rows === pendingSize.rows) return;
+    lastSentSize = pendingSize;
+    ws.send(JSON.stringify({ type: "resize", cols: pendingSize.cols, rows: pendingSize.rows }));
+  };
+
+  const flushPendingFlow = (ws: WebSocketLike) => {
+    if (role === "viewer" || inputHeld === false) return;
+    if (ws.readyState !== OPEN_READY_STATE) return;
+    if (lastSentFlowControl === flowControl) return;
+    lastSentFlowControl = flowControl;
+    ws.send(JSON.stringify({ type: "flow", enabled: flowControl }));
+  };
+
   const disposeInput = () => {
     for (const subscription of inputSubscriptions) subscription.dispose();
     inputSubscriptions = [];
@@ -242,14 +275,10 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
 
   const sendResize = (cols: number, rows: number) => {
     pendingSize = { cols, rows };
-    if (role === "viewer" || inputHeld === false) return;
-    if (socket?.readyState !== OPEN_READY_STATE) return;
-    // 같은 격자를 다시 보내지 않는다. 서버는 프레임을 그대로 pty.resize로 넘기고, 그 SIGWINCH는
-    // 전체 화면 TUI의 프레임 전체 재렌더를 부른다 — 격자가 그대로면 그 재도색은 순수 낭비이자
-    // 눈에 보이는 깜빡임이다. 상자가 한 셀보다 작게 움직이는 미세 드래그·창 크기 조정이 이 경로다.
-    if (lastSentSize && lastSentSize.cols === cols && lastSentSize.rows === rows) return;
-    lastSentSize = { cols, rows };
-    socket.send(JSON.stringify({ type: "resize", cols, rows }));
+    // `onopen` 첫 협상 뒤 `replay_end` 전까지 오는 resize는 마지막 하나로 합쳐 두었다가 `replay_end`에서 보낸다 —
+    // 느린 콜드 스타트 중 창을 끌어 서버 pre-attach 버퍼 상한(64프레임 → 1008)에 닿지 않게 한다.
+    if (!attached || !socket) return;
+    flushPendingResize(socket);
   };
 
   const connectLoop = async (): Promise<void> => {
@@ -276,9 +305,11 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
         // "거절했다"고 말하면 사용자는 재시작을 기다리는 대신 무언가를 고치려 든다(S-04).
         const code = err instanceof TerminalTicketError
           ? err.code
-          : err instanceof TypeError || (err instanceof Error && err.message === TERMINAL_SOCKET_ERROR)
-            ? CONSOLE_UNREACHABLE
-            : err instanceof Error ? err.message : String(err);
+          : err instanceof TerminalPreAttachCloseError
+            ? (err.code === TERMINAL_SOCKET_ERROR ? CONSOLE_UNREACHABLE : err.code)
+            : err instanceof TypeError || (err instanceof Error && err.message === TERMINAL_SOCKET_ERROR)
+              ? CONSOLE_UNREACHABLE
+              : err instanceof Error ? err.message : String(err);
         if (consecutiveFailures >= FAILURE_REPORT_THRESHOLD) options.onStatus?.("failed", code);
       }
       await waitForReconnectDelay(reconnectDelay, abort.signal);
@@ -287,7 +318,9 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   };
 
   const attachSocket = async (url: string, connectionOptions: TerminalConnectionOptions): Promise<void> => {
-    // 새 소켓은 직전 소켓의 입력권·격자 상태를 물려받지 않는다.
+    // 새 소켓은 직전 소켓의 부착·입력권·격자 상태를 물려받지 않는다.
+    attached = false;
+    localCloseRequested = false;
     takeInputPending = false;
     setInputHeld(null);
     connectionOptions.onGridChange?.(null);
@@ -298,16 +331,14 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       socket = ws;
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
-        // 티켓 발급이 아니라 소켓이 열린 것이 "연결 성공"이다. 발급 시점에 되돌리면, 티켓은
-        // 매번 나오는데 업그레이드만 막히는 환경에서 카운터가 0과 1을 오가며 임계값에 닿지
-        // 못해 화면이 영영 연결 중에 머문다.
-        consecutiveFailures = 0;
-        connectionOptions.onStatus?.(role === "viewer" ? "viewer" : "live");
-        // 새 소켓은 크기 이력을 물려받지 않는다 — 비워야 아래 협상이 dedupe에 걸리지 않는다.
+        // 새 소켓은 크기·흐름 제어 이력을 물려받지 않는다 — 비워야 첫 협상이 dedupe에 걸리지 않는다.
         lastSentSize = null;
+        lastSentFlowControl = false;
         // 관전자는 PTY 크기를 협상하지 않는다 — 보는 사람의 창이 모는 사람의 터미널을 흔들면 안 된다.
-        if (role !== "viewer" && pendingSize) sendResize(pendingSize.cols, pendingSize.rows);
-        if (flowControl) sendControl({ type: "flow", enabled: true });
+        // 첫 크기·흐름 제어는 서버가 attach 직후 반영할 수 있게 여기서 최대 1회씩만 보내고,
+        // `replay_end` 전의 후속 변경은 합쳐 두었다가 `replay_end` 수신 시 한 번만 보낸다.
+        flushPendingResize(ws);
+        flushPendingFlow(ws);
       };
       ws.onmessage = (event) => {
         if (socket !== ws) return;
@@ -327,10 +358,11 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
           takeInputPending = false;
           setInputHeld(nextHeld);
           if (nextHeld && !wasHeld) {
-            // 계약 8절: `{"type":"input","held":true}`를 받으면 자기 크기(`resize`)를 보낸다.
+            // 계약 8절: `{"type":"input","held":true}`를 받으면 자기 크기(`resize`)와 흐름 제어를 보낸다.
             lastSentSize = null;
-            if (pendingSize) sendResize(pendingSize.cols, pendingSize.rows);
-            if (flowControl) sendControl({ type: "flow", enabled: true });
+            lastSentFlowControl = false;
+            flushPendingResize(ws);
+            flushPendingFlow(ws);
           }
           return;
         }
@@ -343,6 +375,17 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
           return;
         }
         if (!isReplayEndFrame(frame)) return;
+        // `replay_end` 도착이 실제 연결 성공(서버 attach 완료)이다. 그 전에 닫힌 소켓(1008 등)은
+        // 성공으로 세지 않아 백오프·실패 임계를 유지하고 `live`↔`connecting` 깜박임을 막는다.
+        const firstAttachComplete = !attached;
+        attached = true;
+        if (firstAttachComplete) {
+          consecutiveFailures = 0;
+          reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+          connectionOptions.onStatus?.(role === "viewer" ? "viewer" : "live");
+          flushPendingResize(ws);
+          flushPendingFlow(ws);
+        }
         connectionOptions.terminal.drain(() => {
           // 이 소켓이 아직 활성일 때만 재생 구간을 닫는다. drain은 출력 파싱을 기다리므로 소켓이 먼저
           // 닫히고 재접속이 새 재생을 시작한 뒤에 이 콜백이 도착할 수 있는데, 그때 창을 닫아버리면
@@ -371,6 +414,12 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
         reject(new Error(TERMINAL_SOCKET_ERROR));
       };
       ws.onclose = (event) => {
+        const wasAttached = attached;
+        const wasLocalClose = localCloseRequested;
+        attached = false;
+        localCloseRequested = false;
+        lastSentSize = null;
+        lastSentFlowControl = false;
         disposeInput();
         takeInputPending = false;
         setInputHeld(null);
@@ -405,6 +454,15 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
         } else if (code === TERMINAL_UNAVAILABLE_CLOSE_CODE) {
           abort.abort();
           connectionOptions.onStatus?.("closed", "terminal_unavailable");
+        } else if (code === TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE || (!wasAttached && !wasLocalClose)) {
+          // `replay_end` 전에 닫힌 소켓(예: 1008 terminal_buffer_overflow)은 성공으로 세지 않고
+          // 실패로 넘겨 지수 백오프와 `FAILURE_REPORT_THRESHOLD` 실패 안내 경로를 탄다.
+          const reason = typeof event?.reason === "string" && event.reason.length > 0 ? event.reason : undefined;
+          const failureCode = code === TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE
+            ? (reason ?? "terminal_buffer_overflow")
+            : (reason ?? TERMINAL_SOCKET_ERROR);
+          reject(new TerminalPreAttachCloseError(failureCode));
+          return;
         }
         resolve();
       };
@@ -421,15 +479,17 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
     setFlowControl: (enabled) => {
       if (flowControl === enabled) return;
       flowControl = enabled;
-      sendControl({ type: "flow", enabled });
+      if (!attached || !socket) return;
+      flushPendingFlow(socket);
     },
     acknowledge: (bytes) => {
-      if (!flowControl || bytes <= 0) return;
+      if (!flowControl || bytes <= 0 || !attached) return;
       sendControl({ type: "ack", bytes });
     },
     takeBackControl: () => {
       if (role === "control") return;
       role = "control";
+      localCloseRequested = true;
       // 소켓을 닫으면 연결 루프가 다음 회차를 control 티켓으로 받는다.
       socket?.close();
     },
