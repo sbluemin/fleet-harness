@@ -17,10 +17,12 @@ import {
   type ManagedConnection,
 } from "@fleet-console/screen/connection";
 
-import type {
-  BridgeConnectionRecord,
-  BridgeExternalAddResult,
-  DesktopBridgeClient,
+import {
+  sanitizeServerAddResult,
+  type BridgeConnectionRecord,
+  type BridgeExternalAddResult,
+  type DesktopBridgeClient,
+  type SanitizedServerAddResult,
 } from "../bridge-client.js";
 import type { ConnectionSlot, ServerConnection, ServerManagement } from "./contract.js";
 import {
@@ -76,13 +78,8 @@ interface ManagedConnectionEntry {
   readonly dispose: () => void;
 }
 
-function sanitizeExternalAddResult(raw: BridgeExternalAddResult): BridgeExternalAddResult {
-  if (raw.ok) {
-    return { ok: true, id: raw.id };
-  }
-  return typeof raw.retryAfterMs === "number" && Number.isFinite(raw.retryAfterMs)
-    ? { ok: false, reason: raw.reason, retryAfterMs: raw.retryAfterMs }
-    : { ok: false, reason: raw.reason };
+function sanitizeExternalAddResult(raw: BridgeExternalAddResult): SanitizedServerAddResult {
+  return sanitizeServerAddResult(raw);
 }
 
 export function createConnectionSlot(
@@ -227,11 +224,7 @@ export function createConnectionSlot(
       const existingIdsBefore = new Set(byId.keys());
       const result = await bridge.connections.add({ accessLink });
       if (!result.ok) {
-        const failure: { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number } =
-          typeof result.retryAfterMs === "number" && Number.isFinite(result.retryAfterMs)
-            ? { ok: false, reason: result.reason, retryAfterMs: result.retryAfterMs }
-            : { ok: false, reason: result.reason };
-        return failure;
+        return sanitizeServerAddResult(result);
       }
       // If main re-paired an existing connection (same id), notify the shared connection so
       // `unauthorized` transitions back through `connecting` -> `join("open")` -> `open`.

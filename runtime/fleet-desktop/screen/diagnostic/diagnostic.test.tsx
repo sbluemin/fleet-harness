@@ -176,6 +176,9 @@ describe("Diagnostic screen", () => {
         shellStoragePrefixRemoved: () => () => {},
         connectionsChanged: () => () => {},
         connectionsExternalAdd: () => () => {},
+        connectionsWake: () => () => {},
+        connectionsSocketMessage: () => () => {},
+        connectionsSocketClosed: () => () => {},
       },
     };
 

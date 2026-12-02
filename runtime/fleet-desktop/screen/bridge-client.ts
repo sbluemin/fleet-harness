@@ -13,21 +13,34 @@ import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import {
   bridgeRejectionError,
   DEFAULT_DEVICE_STORAGE_MAX_BYTES,
+  isValidConnectionId,
   MAX_STORAGE_KEY_LENGTH,
+  normalizeServerAddReason,
+  sanitizeServerAddResult,
+  SERVER_ADD_FAILURE_REASONS,
   utf8ByteLength,
+  type BridgeAddConnectionResult,
   type BridgeApiContractInfo,
   type BridgeAppearanceInput,
   type BridgeAppearanceSurfaces,
   type BridgeAppUpdateState,
-  type BridgeConnectionRecord as PreloadBridgeConnectionRecord,
+  type BridgeConnectionRecord,
   type BridgeConnectionStatus,
+  type BridgeConnectionsWakeEvent,
+  type BridgeExternalAddResult,
   type BridgeInsets,
+  type BridgeJoinOutcome,
   type BridgeOpenExternalResult,
   type BridgePageBounds,
   type BridgePagePresentation,
   type BridgePagePresentationEntry,
   type BridgePageViewport,
   type BridgeRejectionReason,
+  type BridgeSocketClosedEvent,
+  type BridgeSocketMessageEvent,
+  type BridgeSocketOpenFailure,
+  type BridgeSocketOpenResult,
+  type BridgeSocketOpenSuccess,
   type BridgeStorageEntry,
   type BridgeStorageSetInput,
   type BridgeStorageSetResult,
@@ -35,58 +48,53 @@ import {
   type BridgeWindowState,
   type DesktopBootstrapData as PreloadDesktopBootstrapData,
   type DesktopPreloadApi,
+  type SanitizedServerAddResult,
+  type ServerAddFailureReason,
 } from "../bridge/index.js";
 
 export {
   bridgeRejectionError,
   DEFAULT_DEVICE_STORAGE_MAX_BYTES,
+  isValidConnectionId,
   MAX_STORAGE_KEY_LENGTH,
+  normalizeServerAddReason,
+  sanitizeServerAddResult,
+  SERVER_ADD_FAILURE_REASONS,
   utf8ByteLength,
+  type BridgeAddConnectionResult,
   type BridgeApiContractInfo,
   type BridgeAppearanceInput,
   type BridgeAppearanceSurfaces,
   type BridgeAppUpdateState,
+  type BridgeConnectionRecord,
   type BridgeConnectionStatus,
+  type BridgeConnectionsWakeEvent,
+  type BridgeExternalAddResult,
   type BridgeInsets,
+  type BridgeJoinOutcome,
   type BridgeOpenExternalResult,
   type BridgePageBounds,
   type BridgePagePresentation,
   type BridgePagePresentationEntry,
   type BridgePageViewport,
   type BridgeRejectionReason,
+  type BridgeSocketClosedEvent,
+  type BridgeSocketMessageEvent,
+  type BridgeSocketOpenFailure,
+  type BridgeSocketOpenResult,
+  type BridgeSocketOpenSuccess,
   type BridgeStorageEntry,
   type BridgeStorageSetInput,
   type BridgeStorageSetResult,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
   type DesktopPreloadApi,
+  type SanitizedServerAddResult,
+  type ServerAddFailureReason,
 };
 
 export type BridgePlatform = PreloadDesktopBootstrapData["platform"];
 export type BridgeStorageMutation = BridgeStorageEntry;
-
-export interface BridgeConnectionRecord extends PreloadBridgeConnectionRecord {
-  /** Persisted `closed` flag read synchronously by shared `createConnection` (`ClosedFlag.get`). */
-  readonly closed?: boolean;
-  /** Whether this connection uses pairing-cookie `POST /api/v1/join` (false for home server -> `join: null`). */
-  readonly requiresJoin?: boolean;
-}
-
-export type BridgeJoinOutcome =
-  | { readonly kind: "joined"; readonly access: "full" | "monitoring" | null }
-  | { readonly kind: "pairing-needed" }
-  | { readonly kind: "ended"; readonly reason: string }
-  | { readonly kind: "unreachable"; readonly retryAfterMs: number | null };
-
-export interface BridgeConnectionsWakeEvent {
-  readonly reason: "online" | "resume";
-  /** Optional connection id when a single managed server (e.g. home/WSL) came back online. */
-  readonly id?: string;
-}
-
-export type BridgeExternalAddResult =
-  | { readonly ok: true; readonly id: string }
-  | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number };
 
 export type BridgePopupHitTestMode = "regions" | "point-query" | "mousemove";
 
@@ -121,34 +129,6 @@ export interface BridgeAttachmentEvent {
   readonly surfaceId: string;
   readonly kind: "screenshot" | "annotation";
   readonly pngBytes: Uint8Array;
-}
-
-export interface BridgeSocketOpenSuccess {
-  readonly ok: true;
-  readonly socketId: string;
-  readonly grant: Readonly<Record<string, string | number>>;
-}
-
-export interface BridgeSocketOpenFailure {
-  readonly ok: false;
-  readonly kind: "refused" | "unreachable" | "unavailable";
-  readonly code: string | null;
-  readonly message?: string;
-}
-
-export type BridgeSocketOpenResult = BridgeSocketOpenSuccess | BridgeSocketOpenFailure;
-
-export interface BridgeSocketMessageEvent {
-  readonly socketId: string;
-  readonly data: string | Uint8Array;
-  readonly byteLength: number;
-}
-
-export interface BridgeSocketClosedEvent {
-  readonly socketId: string;
-  readonly code: number;
-  readonly reason: string;
-  readonly hadError?: boolean;
 }
 
 export interface BridgeDeviceFont {
@@ -243,13 +223,9 @@ export type BridgeUnsubscribe = () => void;
 export interface DesktopBridgeClient {
   readonly bootstrap: DesktopBootstrapData;
   readonly connections: {
-    add(input: { readonly accessLink: string }): Promise<
-      | { readonly ok: true; readonly id: string; readonly repaired?: boolean }
-      | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number }
-    >;
+    add(input: { readonly accessLink: string }): Promise<BridgeAddConnectionResult>;
     forget(input: { readonly id: string }): Promise<{ readonly ok: true }>;
     rename(input: { readonly id: string; readonly label: string }): Promise<{ readonly ok: true }>;
-    reopen(input: { readonly id: string }): Promise<{ readonly ok: true }>;
     /** Shared-connection seam (`ConnectionTransport.join`): token-less `POST /api/v1/join` in main. */
     join?(input: { readonly id: string; readonly cause: JoinCause }): Promise<BridgeJoinOutcome>;
     /** Shared-connection seam (`ClosedFlag.set`): persist and enforce `closed` in main. */
@@ -394,6 +370,8 @@ export interface ResolvedDesktopBridge {
   readonly fakeFallbackDomains: readonly BridgeDomainKey[];
   /** Shell methods filled in by fake when `shell` is `"preload-partial"`. */
   readonly shellFakeMethods: readonly string[];
+  /** Connection methods filled in by fake when `connections` is `"preload-partial"` or `"fake-fallback"`. */
+  readonly connectionsFakeMethods: readonly string[];
   /** Event topics wired to real preload `on.*`. */
   readonly onPreloadTopics: readonly string[];
   /** Event topics filled in by fake `on.*`. */
@@ -412,6 +390,19 @@ const ALL_BRIDGE_DOMAINS: readonly BridgeDomainKey[] = [
   "fonts",
   "updates",
   "on",
+];
+
+const CONNECTIONS_METHODS: readonly (keyof DesktopBridgeClient["connections"])[] = [
+  "add",
+  "forget",
+  "rename",
+  "join",
+  "setClosed",
+  "cancelRelay",
+  "socketOpen",
+  "socketSend",
+  "socketAck",
+  "socketClose",
 ];
 
 const SHELL_METHODS: readonly (keyof DesktopBridgeClient["shell"])[] = [
@@ -503,6 +494,7 @@ export function resolveDesktopBridge(
       preloadDomains: [],
       fakeFallbackDomains: [...ALL_BRIDGE_DOMAINS],
       shellFakeMethods: [...SHELL_METHODS],
+      connectionsFakeMethods: [...CONNECTIONS_METHODS],
       onPreloadTopics: [],
       onFakeTopics: ON_TOPIC_MAPPINGS.map((m) => m.clientMethod),
       fake,
@@ -511,6 +503,29 @@ export function resolveDesktopBridge(
 
   const realBootstrap = raw.bootstrap as DesktopBootstrapData;
   const fallback = createMemoryDesktopBridge({ bootstrap: realBootstrap });
+
+  // Adapt `connections`: prefer real preload methods individually, fill in not-yet-landed methods from fake.
+  const rawConnections = (
+    raw.connections && typeof raw.connections === "object" ? raw.connections : null
+  ) as Record<string, unknown> | null;
+  const mergedConnections: Record<string, unknown> = {};
+  const connectionsRealMethods: string[] = [];
+  const connectionsFakeMethods: string[] = [];
+  for (const method of CONNECTIONS_METHODS) {
+    if (rawConnections && typeof rawConnections[method] === "function") {
+      mergedConnections[method] = (rawConnections[method] as (...a: unknown[]) => unknown).bind(rawConnections);
+      connectionsRealMethods.push(method);
+    } else {
+      mergedConnections[method] = fallback.bridge.connections[method];
+      connectionsFakeMethods.push(method);
+    }
+  }
+  const connectionsSource: BridgeDomainSource =
+    connectionsRealMethods.length === CONNECTIONS_METHODS.length
+      ? "preload"
+      : connectionsRealMethods.length > 0
+        ? "preload-partial"
+        : "fake-fallback";
 
   // Adapt `shell`: prefer real preload methods, fill in not-yet-landed `managed*` from fake.
   const rawShell = (raw.shell && typeof raw.shell === "object" ? raw.shell : null) as Record<string, unknown> | null;
@@ -563,10 +578,9 @@ export function resolveDesktopBridge(
         ? "preload-partial"
         : "fake-fallback";
 
-  const hasDomain = (key: "connections" | "popups" | "pages" | "chrome" | "fonts" | "updates"): boolean =>
+  const hasDomain = (key: "popups" | "pages" | "chrome" | "fonts" | "updates"): boolean =>
     Boolean(raw[key] && typeof raw[key] === "object");
 
-  const connectionsSource: BridgeDomainSource = hasDomain("connections") ? "preload" : "fake-fallback";
   const popupsSource: BridgeDomainSource = hasDomain("popups") ? "preload" : "fake-fallback";
   const pagesSource: BridgeDomainSource = hasDomain("pages") ? "preload" : "fake-fallback";
   const chromeSource: BridgeDomainSource = hasDomain("chrome") ? "preload" : "fake-fallback";
@@ -590,9 +604,7 @@ export function resolveDesktopBridge(
 
   const bridge: DesktopBridgeClient = {
     bootstrap: realBootstrap,
-    connections: connectionsSource === "preload"
-      ? (raw.connections as DesktopBridgeClient["connections"])
-      : fallback.bridge.connections,
+    connections: mergedConnections as unknown as DesktopBridgeClient["connections"],
     shell: mergedShell as unknown as DesktopBridgeClient["shell"],
     popups: popupsSource === "preload"
       ? (raw.popups as DesktopBridgeClient["popups"])
@@ -612,7 +624,11 @@ export function resolveDesktopBridge(
     on: mergedOn as unknown as DesktopBridgeClient["on"],
   };
 
-  const hasAnyFake = fakeFallbackDomains.length > 0 || shellFakeMethods.length > 0 || onFakeTopics.length > 0;
+  const hasAnyFake =
+    fakeFallbackDomains.length > 0
+    || shellFakeMethods.length > 0
+    || connectionsFakeMethods.length > 0
+    || onFakeTopics.length > 0;
   return {
     mode: "preload",
     bridge,
@@ -620,6 +636,7 @@ export function resolveDesktopBridge(
     preloadDomains,
     fakeFallbackDomains,
     shellFakeMethods,
+    connectionsFakeMethods,
     onPreloadTopics,
     onFakeTopics,
     ...(hasAnyFake ? { fake: fallback } : {}),
@@ -990,7 +1007,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           return forced;
         }
         if (!/^fleet:\/\/join\?/u.test(input.accessLink.trim())) {
-          return { ok: false, reason: "invalid_access_link" };
+          return { ok: false, reason: "pairing_target_invalid" };
         }
         const id = `remote-${nextRemoteSeq++}`;
         const created: BridgeConnectionRecord = {
@@ -1012,7 +1029,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async forget(input) {
         record("connections.forget", input);
-        if (typeof input?.id !== "string" || input.id.length === 0 || input.id.length > MAX_CONNECTION_ID_LENGTH) {
+        if (!isValidConnectionId(input?.id)) {
           throw createBridgeRejectionError("invalid_args");
         }
         if (input.id === currentHomeId) {
@@ -1040,7 +1057,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       async rename(input) {
         record("connections.rename", input);
         const label = typeof input?.label === "string" ? input.label.trim() : "";
-        if (typeof input?.id !== "string" || input.id.length === 0 || label.length === 0 || label.length > 120) {
+        if (!isValidConnectionId(input?.id) || label.length === 0 || label.length > 120) {
           throw createBridgeRejectionError("invalid_args");
         }
         const idx = connectionsList.findIndex((c) => c.id === input.id);
@@ -1050,27 +1067,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
         return { ok: true };
       },
-      async reopen(input) {
-        record("connections.reopen", input);
-        if (typeof input?.id !== "string" || input.id.length === 0) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        const target = connectionsList.find((c) => c.id === input.id);
-        if (!target || target.status !== "closed") {
-          return { ok: true };
-        }
-        connectionsList = connectionsList.map((c) => (c.id === input.id ? { ...c, status: "connecting" } : c));
-        connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
-        connectionsList = connectionsList.map((c) => (c.id === input.id ? { ...c, status: "open" } : c));
-        connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
-        return { ok: true };
-      },
       async join(input) {
         record("connections.join", input);
         if (
-          typeof input?.id !== "string"
-          || input.id.length === 0
-          || input.id.length > MAX_CONNECTION_ID_LENGTH
+          !isValidConnectionId(input?.id)
           || (input.cause !== "open" && input.cause !== "session-lost" && input.cause !== "reopen")
         ) {
           throw createBridgeRejectionError("invalid_args");
@@ -1094,13 +1094,11 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async setClosed(input) {
         record("connections.setClosed", input);
-        if (typeof input?.id !== "string" || input.id.length === 0 || typeof input.closed !== "boolean") {
+        if (!isValidConnectionId(input?.id) || input.closed !== true) {
           throw createBridgeRejectionError("invalid_args");
         }
-        // Main persists `closed = true` and ignores renderer `set(false)` (only `"reopen"` join clears `closed`).
-        if (input.closed) {
-          persistedClosed.set(input.id, true);
-        }
+        // Main persists `closed = true` and rejects renderer `set(false)` (only `"reopen"` join clears `closed`).
+        persistedClosed.set(input.id, true);
         return { ok: true };
       },
       async cancelRelay(input) {
