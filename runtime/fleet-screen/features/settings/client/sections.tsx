@@ -29,7 +29,12 @@ import { PasswordManagerCard } from "../../browser/client/password-manager.js";
 import { saveSuggestionSettings, useSuggestionSettings } from "../../browser/client/suggestion-settings.js";
 import { setActiveTheme } from "../../../core/client/src/integration/store.js";
 import { type GlobalSettingsState, type ThemeId } from "../../../core/client/src/integration/types.js";
-import { loadDeviceFontsFromSlot, useDeviceFonts } from "./device-fonts.js";
+import {
+  loadDeviceFontsFromSlot,
+  useDeviceFonts,
+  useDeviceFontsAvailability,
+  usePageVisible,
+} from "./device-fonts.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import {
@@ -584,7 +589,27 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   }, [t]);
   const fontsSlot = getTransitionalSlots()?.fonts ?? null;
   const deviceFonts = useDeviceFonts();
+  const deviceAvailability = useDeviceFontsAvailability(fontsSlot);
+  const pageVisible = usePageVisible();
   const deviceLoaded = deviceFonts.status === "loaded";
+  const autoAttemptedForGrantRef = useRef(false);
+  // 이미 허용(`granted`)된 기기라면 단추 없이 보이는 화면에서 자동으로 불러온다.
+  // `denied`에서 `granted`로 돌아온 경우도 되살리며, `failed`나 같은 `granted` 안에서의 `null` 반환은 되풀이하지 않는다.
+  useEffect(() => {
+    if (deviceAvailability !== "granted") {
+      autoAttemptedForGrantRef.current = false;
+      return;
+    }
+    if (
+      fontsSlot !== null
+      && pageVisible
+      && !autoAttemptedForGrantRef.current
+      && (deviceFonts.status === "idle" || deviceFonts.status === "denied")
+    ) {
+      autoAttemptedForGrantRef.current = true;
+      void loadDeviceFontsFromSlot(fontsSlot);
+    }
+  }, [fontsSlot, pageVisible, deviceAvailability, deviceFonts.status]);
   // 이 기기의 목록을 받았으면 그것이 진실이다. 호스트에만 있는 family는 "이 기기에 없음"으로 내린다.
   // Windows 호스트 목록은 등폭 여부가 비어 온다 — 이 화면이 그릴 수 있는 것은 여기서 재서 고친다.
   const hostFonts = useMemo(() => correctHostMonospace(installedFonts, (family) => fontResolves(family)), [installedFonts]);
@@ -623,9 +648,17 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   // 저장된 서체가 축 목록에서 빠져도(예: 등폭 서체를 UI 축에 저장) 이 기기의 목록이 있으면 그것으로 답한다.
   // 목록에서 찾으면 있는 것이고, 못 찾았다고 없는 것은 아니다(이름 체계가 다를 수 있다) — 그때는 폭 탐침에 맡긴다.
   const deviceFontAvailable = (family: string): true | undefined => deviceFonts.status === "loaded" && deviceFonts.fonts.some((font) => font.family.toLocaleLowerCase() === family.toLocaleLowerCase()) ? true : undefined;
-  // 기기 서체는 `slots.fonts.listDeviceFonts()` 단일 경로로 요청한다(권한 프롬프트 포함).
-  const canLoadDeviceFonts = fontsSlot !== null && !deviceLoaded && deviceFonts.status !== "denied";
-  const deviceDenied = deviceFonts.status === "denied" && !deviceLoaded;
+  // `prompt`일 때 단추를 세우고(`null` 응답 후에도 자리가 여전히 `prompt`면 단추 유지),
+  // `granted`에서는 자동 로드가 실패(`failed`)했을 때만 재시도 단추를 세운다.
+  // `denied`는 안내 문구만, `unavailable`은 아무것도 보이지 않는다.
+  const canLoadDeviceFonts = fontsSlot !== null && !deviceLoaded && (
+    deviceAvailability === "prompt"
+    || (deviceAvailability === "granted" && deviceFonts.status === "failed")
+  );
+  const deviceDenied = !deviceLoaded && (
+    deviceAvailability === "denied"
+    || (deviceAvailability !== "unavailable" && deviceFonts.status === "denied")
+  );
   const pickerFooter = (axisFonts: readonly FontPickerInstalledFont[]): ReactNode => {
     const mismatch = !deviceLoaded && hostMismatch(axisFonts);
     const notes = [
