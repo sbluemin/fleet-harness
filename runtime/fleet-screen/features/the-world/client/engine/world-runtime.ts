@@ -77,11 +77,12 @@ import {
   type SkyRingPositionOut,
   type WorkingVillageFxInput,
 } from "./living-workflow-fx.js";
-import { disposeUnitGeometries } from "./instanced-buckets.js";
+import { acquireUnitGeometries, releaseUnitGeometries } from "./instanced-buckets.js";
 import { createMeadowScene, MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import {
+  acquireSharedMongleRigResources,
   createMongleActorRig,
-  disposeSharedMongleRigResources,
+  releaseSharedMongleRigResources,
   type MongleActorRig,
   type WorldAnimMode,
   type WorldExpression,
@@ -568,6 +569,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   renderer.toneMappingExposure = 0.94;
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.info.autoReset = false;
+
+  // 중첩 런타임(StrictMode·빠른 재진입·재시도)에서 먼저 끝난 런타임이 공용 풀을 해제하지 못하도록 참조를 잡는다.
+  acquireSharedMongleRigResources();
+  acquireUnitGeometries();
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(46, 16 / 9, 0.4, 720);
@@ -4059,6 +4064,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     getRenderStats,
     dispose() {
+      if (disposed) return;
       disposed = true;
       loopStarted = false;
       if (prewarmTimeoutId !== null) {
@@ -4125,9 +4131,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         bloomPipeline.composer.dispose();
         bloomPipeline = null;
       }
-      disposeSharedMongleRigResources();
-      disposeUnitGeometries();
+      releaseSharedMongleRigResources();
+      releaseUnitGeometries();
       renderer.dispose();
+      // React StrictMode나 runtimeRetryNonce 재시도처럼 같은 <canvas> 위에 런타임을 다시 세울 때는
+      // 컨텍스트를 영구 유실시키지 않도록 DOM에서 떨어진 캔버스(!isConnected)만 즉시 해제한다.
+      // 닫힘 시 캔버스가 아직 붙어 있는 경로가 있으면 다음 런타임이 재사용하거나 GC 수거 시 컨텍스트가 풀린다.
       if (!config.canvas.isConnected) {
         renderer.forceContextLoss();
         config.canvas.width = 0;
