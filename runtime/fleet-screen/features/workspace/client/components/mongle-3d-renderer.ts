@@ -1320,8 +1320,10 @@ function computeMongleAnimRig(p: DrawParams): MongleAnimRig {
 
 interface MountedAvatar {
   readonly canvas: HTMLCanvasElement;
+  readonly observed: boolean;
   spec: Mongle3DSpec;
   visible: boolean;
+  hadZeroRect: boolean;
   lastRenderedAt: number;
   staticKey: string | null;
   ctx: CanvasRenderingContext2D | null | undefined;
@@ -1438,6 +1440,80 @@ let documentObserved = false;
 let intersectionObserver: IntersectionObserver | null = null;
 let osReducedMotion = false;
 const mounted = new Map<HTMLCanvasElement, MountedAvatar>();
+const visibleObserved = new Set<MountedAvatar>();
+let mountedVersion = 0;
+let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+const scrollerEntriesCache = new WeakMap<Element, { readonly version: number; readonly entries: readonly MountedAvatar[] }>();
+
+/** 정지(frozen) 아바타 2D 스프라이트 소형 LRU 캐시 — 빠른 스크롤 점프 시 WebGL 재드로우·GPU 동기화 없이 즉시 복사한다. */
+const FROZEN_SPRITE_CACHE_LIMIT = 32;
+const frozenSprites = new Map<string, HTMLCanvasElement>();
+
+function clearFrozenSprites(): void {
+  for (const sprite of frozenSprites.values()) {
+    sprite.width = 0;
+    sprite.height = 0;
+  }
+  frozenSprites.clear();
+}
+
+function getFrozenSprite(key: string): HTMLCanvasElement | undefined {
+  const hit = frozenSprites.get(key);
+  if (!hit) return undefined;
+  frozenSprites.delete(key);
+  frozenSprites.set(key, hit);
+  return hit;
+}
+
+function putFrozenSprite(key: string, source: CanvasImageSource, x: number, y: number, res: number): void {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return;
+  let sprite = frozenSprites.get(key);
+  if (!sprite) {
+    if (frozenSprites.size >= FROZEN_SPRITE_CACHE_LIMIT) {
+      const oldestKey = frozenSprites.keys().next().value;
+      if (oldestKey !== undefined) {
+        const oldest = frozenSprites.get(oldestKey);
+        if (oldest) {
+          oldest.width = 0;
+          oldest.height = 0;
+        }
+        frozenSprites.delete(oldestKey);
+      }
+    }
+    sprite = document.createElement("canvas");
+  } else {
+    frozenSprites.delete(key);
+  }
+  if (sprite.width !== res || sprite.height !== res) {
+    sprite.width = res;
+    sprite.height = res;
+  }
+  const ctx = sprite.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, res, res);
+  ctx.drawImage(source, x, y, res, res, 0, 0, res, res);
+  frozenSprites.set(key, sprite);
+}
+
+function getScrollerEntries(scroller: Element): readonly MountedAvatar[] {
+  const cached = scrollerEntriesCache.get(scroller);
+  if (cached && cached.version === mountedVersion) return cached.entries;
+  const measured: { entry: MountedAvatar; top: number }[] = [];
+  for (const entry of mounted.values()) {
+    if (!entry.observed || !scroller.contains(entry.canvas)) continue;
+    const rect = entry.canvas.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      entry.hadZeroRect = true;
+      continue;
+    }
+    entry.hadZeroRect = false;
+    measured.push({ entry, top: rect.top });
+  }
+  measured.sort((a, b) => a.top - b.top);
+  const entries = measured.map((item) => item.entry);
+  scrollerEntriesCache.set(scroller, { version: mountedVersion, entries });
+  return entries;
+}
 
 const renderStats: MongleRenderStats = {
   frames: 0,
@@ -1484,6 +1560,7 @@ export function setAvatarFuzzPreview(value: number | null): void {
 }
 
 function invalidateAllStatic(): void {
+  clearFrozenSprites();
   for (const entry of mounted.values()) entry.staticKey = null;
   scheduleLoop();
 }
@@ -1545,26 +1622,66 @@ function ensureDocumentObservers(): void {
     intersectionObserver = new IntersectionObserver(
       (entries) => {
         const newlyVisible: MountedAvatar[] = [];
+        const toRelease: MountedAvatar[] = [];
         for (const item of entries) {
           const target = mounted.get(item.target as HTMLCanvasElement);
-          if (!target) continue;
+          if (!target || !target.observed) continue;
           const next = item.isIntersecting;
           if (next === target.visible) continue;
           target.visible = next;
           if (next) {
+            if (target.hadZeroRect) {
+              target.hadZeroRect = false;
+              mountedVersion += 1;
+            }
+            visibleObserved.add(target);
             newlyVisible.push(target);
           } else {
-            releaseCanvasBacking(target);
+            visibleObserved.delete(target);
+            toRelease.push(target);
           }
         }
+        for (const target of toRelease) releaseCanvasBacking(target);
         if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
       },
-      { rootMargin: "480px 0px" },
+      { rootMargin: "480px 120px" },
     );
 
     // 급격한 스크롤 점프(스크롤바 드래그·Home/End 등 rootMargin 초과 이동)에서는 IntersectionObserver 콜백이
-    // 첫 페인트 뒤에 닿을 수 있다. 200px 이상 점프 시에만 첫 페인트 직전 scroll 이벤트에서 뷰포트 캔버스를 즉시 채운다.
+    // 첫 페인트 뒤에 닿을 수 있다. 200px 이상 점프 시에만 해당 스크롤러 안의 아바타를 이분 탐색(O(log N))으로
+    // 찾아 순수 읽기 뒤 즉시 그린다. 해제는 IntersectionObserver와 스크롤 멈춤 뒤 지연 정리만 맡아 스크롤 중 쓰기 경합을 없앤다.
     const lastScrollTop = new WeakMap<Element, number>();
+    const sweepFarVisible = (scroller: Element): void => {
+      if (visibleObserved.size === 0 || document.hidden) return;
+      const sRect = scroller.getBoundingClientRect();
+      const exitTop = Math.max(0, sRect.top) - 480;
+      const exitBottom = Math.min(window.innerHeight || 900, sRect.bottom) + 480;
+      const toRelease: MountedAvatar[] = [];
+      for (const entry of visibleObserved) {
+        if (!scroller.contains(entry.canvas)) continue;
+        const rect = entry.canvas.getBoundingClientRect();
+        if (rect.bottom < exitTop || rect.top > exitBottom) toRelease.push(entry);
+      }
+      for (const entry of toRelease) {
+        entry.visible = false;
+        visibleObserved.delete(entry);
+        releaseCanvasBacking(entry);
+      }
+    };
+
+    const lowerBoundByBottom = (list: readonly MountedAvatar[], enterTop: number): { index: number; sawZeroRect: boolean } => {
+      let lo = 0;
+      let hi = list.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const r = list[mid]!.canvas.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return { index: 0, sawZeroRect: true };
+        if (r.bottom <= enterTop) lo = mid + 1;
+        else hi = mid;
+      }
+      return { index: lo, sawZeroRect: false };
+    };
+
     document.addEventListener(
       "scroll",
       (event) => {
@@ -1574,23 +1691,58 @@ function ensureDocumentObservers(): void {
         const top = scroller.scrollTop;
         const prev = lastScrollTop.get(scroller);
         lastScrollTop.set(scroller, top);
-        if (prev !== undefined && Math.abs(top - prev) < 200) return;
-        const vh = window.innerHeight || 900;
+        if (prev === undefined ? top < 200 : Math.abs(top - prev) < 200) return;
+
+        let entries = getScrollerEntries(scroller);
+        if (entries.length === 0) return;
+
+        // 1. 순수 읽기 단계: 스크롤러 클립 사각형 + Y-정렬 이분 탐색으로 뷰포트 안쪽만 읽고 DOM 쓰기를 섞지 않는다.
+        const sRect = scroller.getBoundingClientRect();
+        const clipTop = Math.max(0, sRect.top);
+        const clipBottom = Math.min(window.innerHeight || 900, sRect.bottom);
+        const enterTop = clipTop - 32;
+        const enterBottom = clipBottom + 32;
+
+        let search = lowerBoundByBottom(entries, enterTop);
+        if (search.sawZeroRect) {
+          mountedVersion += 1;
+          entries = getScrollerEntries(scroller);
+          if (entries.length === 0) return;
+          search = lowerBoundByBottom(entries, enterTop);
+        }
+
         const newlyVisible: MountedAvatar[] = [];
-        for (const entry of mounted.values()) {
+        let pastBottomStreak = 0;
+        for (let i = Math.max(0, search.index - 4); i < entries.length; i += 1) {
+          const entry = entries[i]!;
           const rect = entry.canvas.getBoundingClientRect();
-          const inJumpZone = rect.width > 0 && rect.height > 0 && rect.bottom > -240 && rect.top < vh + 240;
-          if (inJumpZone) {
-            if (!entry.visible) {
-              entry.visible = true;
-              newlyVisible.push(entry);
-            }
-          } else if (entry.visible && (rect.bottom < -480 || rect.top > vh + 480)) {
-            entry.visible = false;
-            releaseCanvasBacking(entry);
+          if (rect.width === 0 && rect.height === 0) continue;
+          if (rect.top >= enterBottom) {
+            pastBottomStreak += 1;
+            if (pastBottomStreak >= 4) break;
+            continue;
+          }
+          pastBottomStreak = 0;
+          if (!entry.visible && rect.bottom > enterTop) {
+            newlyVisible.push(entry);
           }
         }
-        if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
+
+        // 2. 순수 쓰기 단계: 새로 보이는 아바타만 첫 페인트 직전에 즉시 그린다(해제는 IO·유휴 정리 담당).
+        if (newlyVisible.length > 0) {
+          for (const entry of newlyVisible) {
+            entry.visible = true;
+            visibleObserved.add(entry);
+          }
+          renderEntriesNow(newlyVisible);
+        }
+
+        // 연속 순간 점프로 IO 전환을 건너뛴 원거리 캔버스는 스크롤이 멈춘 뒤 한 번에 정리한다.
+        if (idleReleaseTimer !== null) clearTimeout(idleReleaseTimer);
+        idleReleaseTimer = setTimeout(() => {
+          idleReleaseTimer = null;
+          sweepFarVisible(scroller);
+        }, 250);
       },
       { capture: true, passive: true },
     );
@@ -1755,6 +1907,7 @@ function initEngine(): SharedEngine | null {
   surface.addEventListener("webglcontextlost", (event: Event) => {
     event.preventDefault();
     engine = null;
+    clearFrozenSprites();
     stopLoop();
   });
   surface.addEventListener("webglcontextrestored", () => {
@@ -2016,6 +2169,7 @@ function copyBatch(batch: AtlasBatch, jobs: readonly DrawJob[], source: CanvasIm
   for (const slot of batch.slots) {
     const job = jobs[slot.index];
     if (!job) continue;
+    if (job.params.frozen === 1) putFrozenSprite(job.key, source, slot.x, slot.y, job.res);
     for (const target of job.targets) copyToTarget(target, source, slot.x, slot.y, job.res);
   }
 }
@@ -2208,8 +2362,6 @@ function releaseCanvasBacking(entry: MountedAvatar): void {
  */
 function renderEntriesNow(targets: readonly MountedAvatar[]): void {
   if (typeof document !== "undefined" && document.hidden) return;
-  const activeEngine = initEngine();
-  if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
 
   const now = typeof performance !== "undefined" ? performance.now() : Date.now();
   const elapsedSec = (now - startTime) * 0.001;
@@ -2217,19 +2369,12 @@ function renderEntriesNow(targets: readonly MountedAvatar[]): void {
   const fuzz = currentAvatarFuzz();
   const stepped = isSteppedMotion();
 
+  let activeEngine: SharedEngine | null = null;
   const jobs = new Map<string, DrawJob>();
   let needsLoop = false;
 
   for (const entry of targets) {
     if (!entry.visible) continue;
-    const variant: ShaderVariant = entry.spec.quaker ? "quaker" : "mongle";
-    const programSlot = ensureProgram(activeEngine, variant);
-    if (!programSlot || programSlot.status === "failed") continue;
-    if (programSlot.status === "linking") {
-      needsLoop = true;
-      continue;
-    }
-
     const frozen = isMotionFrozenFor(entry.spec, stepped);
     const res = resolveCanvasResolution(entry.spec.size);
     const time = frozen ? 0 : elapsedSec;
@@ -2237,16 +2382,50 @@ function renderEntriesNow(targets: readonly MountedAvatar[]): void {
       entry.prevState = entry.spec.state;
       entry.prevActivity = entry.spec.activity;
       entry.transProgress = 1;
-      const key = staticSignature(entry.spec, lightBg, fuzz);
-      if (entry.staticKey === key && entry.canvas.width === res && entry.canvas.height === res) continue;
-      entry.staticKey = key;
-    } else {
-      entry.staticKey = null;
-      needsLoop = true;
+      const sig = staticSignature(entry.spec, lightBg, fuzz);
+      if (entry.staticKey === sig && entry.canvas.width === res && entry.canvas.height === res) continue;
+      entry.tier = "frozen";
+      const params = resolveDrawParams(entry, true, 0, lightBg, fuzz);
+      const key = drawKey(res, params);
+      const cached = getFrozenSprite(key);
+      if (cached) {
+        entry.staticKey = sig;
+        entry.lastRenderedAt = now;
+        copyToTarget(entry, cached, 0, 0, res);
+        continue;
+      }
+      if (!activeEngine) {
+        activeEngine = initEngine();
+        if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
+      }
+      const variant: ShaderVariant = entry.spec.quaker ? "quaker" : "mongle";
+      const programSlot = ensureProgram(activeEngine, variant);
+      if (!programSlot || programSlot.status === "failed") continue;
+      if (programSlot.status === "linking") {
+        needsLoop = true;
+        continue;
+      }
+      entry.staticKey = sig;
+      const job = jobs.get(key);
+      if (job) job.targets.push(entry);
+      else jobs.set(key, { key, variant, res, params, targets: [entry] });
+      entry.lastRenderedAt = now;
+      continue;
     }
 
-    entry.tier = frozen ? "frozen" : isActiveSpec(entry.spec) ? "active" : "idle";
-    const params = resolveDrawParams(entry, frozen, time, lightBg, fuzz);
+    entry.staticKey = null;
+    needsLoop = true;
+    if (!activeEngine) {
+      activeEngine = initEngine();
+      if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
+    }
+    const variant: ShaderVariant = entry.spec.quaker ? "quaker" : "mongle";
+    const programSlot = ensureProgram(activeEngine, variant);
+    if (!programSlot || programSlot.status === "failed") continue;
+    if (programSlot.status === "linking") continue;
+
+    entry.tier = isActiveSpec(entry.spec) ? "active" : "idle";
+    const params = resolveDrawParams(entry, false, time, lightBg, fuzz);
     const key = drawKey(res, params);
     const job = jobs.get(key);
     if (job) job.targets.push(entry);
@@ -2254,22 +2433,27 @@ function renderEntriesNow(targets: readonly MountedAvatar[]): void {
     entry.lastRenderedAt = now;
   }
 
-  if (jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
+  if (activeEngine && jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
   if (needsLoop) scheduleLoop();
 }
 
 /** 캔버스를 공용 3D 플러시 렌더러에 등록하거나 사양을 갱신한다. */
 export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpec): () => void {
   ensureDocumentObservers();
-  const hasObserver = intersectionObserver !== null;
-  if (hasObserver) {
+  // Desktop PopupPortal처럼 별도 문서(ownerDocument !== document)에 붙은 캔버스는 주 문서의
+  // IntersectionObserver가 가시성을 알리지 못하므로 지연하지 않고 바로 그린다.
+  const inOwnDocument = typeof document !== "undefined" && (!canvas.ownerDocument || canvas.ownerDocument === document);
+  const observed = intersectionObserver !== null && inOwnDocument;
+  if (observed) {
     if (canvas.width !== 0) canvas.width = 0;
     if (canvas.height !== 0) canvas.height = 0;
   }
   const entry: MountedAvatar = {
     canvas,
+    observed,
     spec,
-    visible: !hasObserver,
+    visible: !observed,
+    hadZeroRect: false,
     lastRenderedAt: 0,
     staticKey: null,
     ctx: undefined,
@@ -2280,13 +2464,23 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     transStartedAt: 0,
   };
   mounted.set(canvas, entry);
-  intersectionObserver?.observe(canvas);
-  if (!hasObserver) scheduleLoop();
+  mountedVersion += 1;
+  if (observed) intersectionObserver?.observe(canvas);
+  else scheduleLoop();
   return () => {
-    intersectionObserver?.unobserve(canvas);
+    if (observed) intersectionObserver?.unobserve(canvas);
     mounted.delete(canvas);
+    visibleObserved.delete(entry);
+    mountedVersion += 1;
     releaseCanvasBacking(entry);
-    if (mounted.size === 0) stopLoop();
+    if (mounted.size === 0) {
+      if (idleReleaseTimer !== null) {
+        clearTimeout(idleReleaseTimer);
+        idleReleaseTimer = null;
+      }
+      clearFrozenSprites();
+      stopLoop();
+    }
   };
 }
 

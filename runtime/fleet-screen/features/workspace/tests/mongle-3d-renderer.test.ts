@@ -265,4 +265,45 @@ describe("mongle 3D renderer engine", () => {
     expect(h.renderer.readMongleRenderStats().draws).toBe(1);
     expect(mark.draws).toHaveLength(1);
   });
+
+  it("다른 문서(팝업 층)에 붙은 캔버스는 IntersectionObserver를 기다리지 않고 즉시 그린다", async () => {
+    const observedElements: Element[] = [];
+    const ioCallbacks: ((entries: readonly { target: Element; isIntersecting: boolean }[]) => void)[] = [];
+    class FakeIntersectionObserver {
+      constructor(cb: (entries: readonly { target: Element; isIntersecting: boolean }[]) => void) {
+        ioCallbacks.push(cb);
+      }
+      observe(el: Element) { observedElements.push(el); }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+    const h = await setup();
+    const foreignDocument = {} as Document;
+    const popupTarget = h.canvas();
+    const mainTarget = h.canvas();
+    (popupTarget.canvas as { ownerDocument?: Document }).ownerDocument = foreignDocument;
+    (mainTarget.canvas as { ownerDocument?: Document }).ownerDocument = globalThis.document;
+
+    h.renderer.mountMongle3DCanvas(popupTarget.canvas, spec({ state: "idle", placement: "transcript", size: 22 }));
+    h.renderer.mountMongle3DCanvas(mainTarget.canvas, spec({ state: "idle", placement: "transcript", size: 22 }));
+
+    // 주 문서 캔버스만 IO에 등록되고, 다른 문서 팝업 캔버스는 IO 없이 첫 프레임에 바로 그려진다.
+    expect(observedElements).toEqual([mainTarget.canvas]);
+    h.flush(1000);
+    expect(popupTarget.draws).toHaveLength(1);
+    expect(mainTarget.draws).toHaveLength(0);
+
+    // 주 문서 캔버스는 IO가 교차를 알리면 즉시 그려지고, 벗어나면 0x0으로 백킹을 해제한다.
+    const emitIO = ioCallbacks[0];
+    expect(emitIO).toBeDefined();
+    emitIO!([{ target: mainTarget.canvas as unknown as Element, isIntersecting: true }]);
+    expect(mainTarget.draws).toHaveLength(1);
+    expect(mainTarget.canvas.width).toBeGreaterThan(0);
+
+    emitIO!([{ target: mainTarget.canvas as unknown as Element, isIntersecting: false }]);
+    expect(mainTarget.canvas.width).toBe(0);
+    expect(mainTarget.canvas.height).toBe(0);
+  });
 });
