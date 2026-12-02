@@ -72,6 +72,7 @@ import { createDesktopAppProtocolHandler, DESKTOP_APP_SCHEME, DESKTOP_SCREEN_ENT
 import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, type RemoteApprovalPrompt } from "./connection-join.js";
 import { createConnectionRegistry, type ConnectionProjection } from "./connection-registry.js";
 import { createDeviceStorage } from "./device-storage.js";
+import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
 import { createOwnScreenController, isOwnScreenMode } from "./own-screen-controller.js";
 import { createScreenBridge } from "./screen-bridge.js";
 import { keepWindowEnabled, withOwnModal } from "./native-modal-guard.js";
@@ -217,6 +218,9 @@ async function boot(): Promise<void> {
     else if (browserProfileMigration === "occupied") logger.info("left legacy browser profiles in place because the userData profile directory already has content");
   } catch (error) {
     logger.warn?.(`browser profile migration failed: ${describeError(error)}`);
+  }
+  if (ownScreenMode) {
+    migrateLegacyDeviceStorage({ userDataDir: app.getPath("userData"), consoleLockPath: path.join(environment.consoleDir, "console.lock"), log: (message) => logger.info(message) });
   }
   const releases = createReleaseChecker();
   let pushRuntimeProgress: RuntimeProgress | null = null;
