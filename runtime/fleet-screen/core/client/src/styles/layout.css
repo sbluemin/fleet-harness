@@ -246,11 +246,10 @@
 
 .update-outcome-dismiss:hover { color: var(--text-primary); }
 
-/* Windows Desktop — 셸이 캡션 버튼(최소화·최대화·닫기)을 창 오른쪽 위에 겹쳐 세운다. 이 줄은 창 맨 위에 서므로 그 폭만큼
-   오른쪽을 비워 닫기(×)가 캡션 버튼 밑에 깔리지 않게 한다. 폭 식은 conversation.css 의 --conversation-caption-width 와 같다
-   (env 실측과 46 DIP × 3 계약 중 큰 쪽). 플릿 브라우저 칸이 붙어 있으면 캡션 버튼이 그 칸 위에 서므로 비우지 않는다. */
-html[data-desktop-shell="true"][data-desktop-platform="win32"]:not([data-browser-pane="true"]) .update-outcome {
-  padding-right: calc(var(--space-2) + max(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw), 138px / var(--desktop-zoom, 1)));
+/* 창 오른쪽 위 네이티브 캡션 버튼 예약 폭(`titleBar.cutouts.trailing`).
+   플릿 브라우저 칸이 붙어 있으면 캡션 버튼이 그 칸 위에 서므로 비우지 않는다. */
+html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outcome {
+  padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px));
 }
 
 .update-outcome-dismiss:focus-visible {
@@ -473,4 +472,201 @@ html[data-desktop-shell="true"][data-desktop-platform="win32"]:not([data-browser
   }
 
   .right-rail-stale-veil { animation: none !important; }
+}
+
+/* 공용 화면 루트 프레임·연결 상태 화면·최소 서버 전환 바 (`mountScreen`, 얇은 경로).
+   단일 서버 웹 탭에서는 서버 전환 바가 서지 않아 기존 웹 배치와 높이가 1px도 어긋나지 않는다. */
+.screen-root-frame {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.screen-root-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
+.screen-server-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  padding-left: calc(var(--space-2) + var(--titlebar-leading-width, 0px));
+  padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px));
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-chrome);
+  overflow-x: auto;
+  flex: none;
+}
+
+.screen-server-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+}
+
+.screen-server-chip.is-active {
+  border-color: var(--hairline-strong);
+  background: var(--control-wash);
+}
+
+.screen-server-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.screen-server-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  background: var(--control-wash);
+  color: var(--text-primary);
+}
+
+.screen-server-mark.is-large,
+.screen-brand-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+  background: var(--control-wash);
+  color: var(--text-primary);
+}
+
+.screen-server-copy {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
+}
+
+.screen-server-detail {
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+}
+
+.screen-server-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.screen-server-dot[data-status="open"] { background: var(--positive); }
+.screen-server-dot[data-status="reconnecting"],
+.screen-server-dot[data-status="connecting"] { background: var(--warn); }
+.screen-server-dot[data-status="unauthorized"],
+.screen-server-dot[data-status="incompatible"] { background: var(--coral); }
+
+.screen-server-reopen-btn,
+.screen-server-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.screen-server-btn.is-primary {
+  border-color: transparent;
+  background: var(--brass);
+  color: var(--text-on-brass);
+}
+
+.screen-status-shell {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: var(--ink-abyss);
+  color: var(--text-primary);
+}
+
+.screen-status-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 420px;
+  width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  text-align: center;
+}
+
+.screen-status-detail {
+  color: var(--text-tertiary);
+  font-size: var(--t-sm);
+}
+
+.screen-server-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.screen-server-add-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--ink-abyss);
+  color: var(--text-primary);
+}
+
+.screen-server-add-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.screen-server-error {
+  color: var(--coral-ink);
+  font-size: var(--t-xs);
+}
+
+.screen-monitoring-bar,
+.screen-readonly-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 4px var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-chrome);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  flex: none;
 }

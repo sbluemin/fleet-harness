@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react";
 import { isConsoleRosterSummary, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
 
 import { createListenerSet } from "./listener-set.js";
-import { getMobileAppearanceSnapshot, postMobileShellMessage, type MobileIdentityTone } from "./mobile-appearance-store.js";
+import { type MobileIdentityTone } from "./mobile-appearance-store.js";
+import { getTransitionalSlots } from "../runtime/transitional/index.js";
 
 /*
  * Fleet Mobile 심리스 콘솔(브리지 v1.6, 공유 계약 m2-contract.md 1·2·4·6·7절, 개정 r1).
@@ -300,9 +301,30 @@ export function mobileConsolesSeamless(value: MobileConsolesSnapshot): value is 
   return value.capable && value.state !== null && value.state.consoles.length > 1;
 }
 
+function postLegacyMobileShellMessage(body: Record<string, string | number>): boolean {
+  if (getTransitionalSlots() !== null || typeof window === "undefined") return false;
+  const scope = window as unknown as {
+    webkit?: { messageHandlers?: Record<string, { postMessage(body: string): void } | undefined> };
+  } & Record<string, unknown>;
+  const target = scope.webkit?.messageHandlers?.fleetAppearance ?? (scope.fleetAppearance as { postMessage(body: string): void } | undefined);
+  if (!target || typeof target.postMessage !== "function") return false;
+  try {
+    target.postMessage(JSON.stringify(body));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function post(body: Record<string, string | number>): boolean {
-  if (!snapshot.capable || !getMobileAppearanceSnapshot().nativeOwned) return false;
-  return postMobileShellMessage(body);
+  if (!snapshot.capable) return false;
+  return postLegacyMobileShellMessage(body);
+}
+
+/** 옛 모바일 셸 호환(임무 #19/#20 삭제 예정). */
+export function openLegacyMobileConsoleSwitcher(): boolean {
+  if (!snapshot.capable) return false;
+  return postLegacyMobileShellMessage({ v: 1, type: "consoles" });
 }
 
 /** 셸에 다른 콘솔 명부를 새로 읽어 달라고 한다(홈 표시 중 30s마다). */

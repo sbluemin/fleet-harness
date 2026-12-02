@@ -1,4 +1,5 @@
 import type { PaneDescriptor, PaneWidthClass } from "@fleet-console/protocol/features/workspace/shared/pane";
+import { getTransitionalStorage } from "../../runtime/transitional/index.js";
 
 /**
  * 레일 카드 폭의 단일 출처 — 등급표, 기본값 해석, 그리고 도구별 기억.
@@ -77,15 +78,15 @@ function sanitize(value: unknown): number | null {
 }
 
 function writeOuter(width: number): void {
-  try { localStorage.setItem(PREFS_OUTER_WIDTH, JSON.stringify(width)); } catch { /* ignore */ }
+  getTransitionalStorage().device.set(PREFS_OUTER_WIDTH, JSON.stringify(width));
 }
 
 function drop(key: string): void {
-  try { localStorage.removeItem(key); } catch { /* ignore */ }
+  getTransitionalStorage().device.set(key, null);
 }
 
 function readOuterNumber(): number | null {
-  const raw = localStorage.getItem(PREFS_OUTER_WIDTH);
+  const raw = getTransitionalStorage().device.get(PREFS_OUTER_WIDTH);
   if (raw === null) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { parsed = Number(raw); }
@@ -97,7 +98,7 @@ function readOuterNumber(): number | null {
  * 항목이 없으면 함께 남아 있던 옛 단일 폭을 버릴 근거도 없다.
  */
 function readWidthMap(): Record<string, number> | null {
-  const raw = localStorage.getItem(LEGACY_PREFS_PANEL_WIDTHS);
+  const raw = getTransitionalStorage().device.get(LEGACY_PREFS_PANEL_WIDTHS);
   if (raw === null) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { return null; }
@@ -122,9 +123,10 @@ function chooseLegacyOuterWidth(activePanelId: string | null): number | null {
   if (map !== null && activePanelId !== null && activePanelId !== "" && map[activePanelId] !== undefined) {
     return map[activePanelId];
   }
-  const card = sanitize(Number(localStorage.getItem(LEGACY_PREFS_CARD_WIDTH)));
+  const dev = getTransitionalStorage().device;
+  const card = sanitize(Number(dev.get(LEGACY_PREFS_CARD_WIDTH)));
   if (card !== null) return card;
-  const panel = sanitize(Number(localStorage.getItem(LEGACY_PREFS_PANEL_WIDTH)));
+  const panel = sanitize(Number(dev.get(LEGACY_PREFS_PANEL_WIDTH)));
   if (panel !== null) return panel;
   if (map === null) return null;
   const first = Object.keys(map).sort()[0];

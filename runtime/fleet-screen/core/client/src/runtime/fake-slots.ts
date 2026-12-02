@@ -26,6 +26,8 @@ import type {
   WindowControls,
 } from "../../../../slots/index.js";
 import type { ServerIdentityTone } from "./server-store.js";
+import { createScreenStorage, type ScreenStorage } from "./screen-storage.js";
+import { bindTransitionalStorage } from "./transitional/index.js";
 
 export interface FakeSlotValue<T> extends SlotValue<T> {
   set(next: T): void;
@@ -197,8 +199,10 @@ export interface FakeServerConnectionOptions {
   readonly onRequest?: (path: string, init?: RequestInit) => Response | Promise<Response>;
   /** `SocketOpenError`를 던지면 `refused`·`unreachable` 실패를 흉내 낼 수 있다. */
   readonly onSocket?: (kind: "terminal" | "chat", fields: Readonly<Record<string, string>>) => FakeOpenedSocket | Promise<FakeOpenedSocket>;
-  /** true(기본)이면 reopen() 호출 시 closed → connecting → open(마이크로태스크)으로 자동 전이한다. */
+  /** true(기본)이면 reopen() 호출 시 closed·incompatible → connecting → open(마이크로태스크)으로 자동 전이한다. */
   readonly autoOpenOnReopen?: boolean;
+  /** `reopen()`이 불렸을 때 커스텀 동작(예: `incompatible` 유지 시뮬레이션). */
+  readonly onReopen?: (status: "closed" | "incompatible") => void;
 }
 
 export interface FakeServerConnection extends ServerConnection {
@@ -320,8 +324,13 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
     },
 
     reopen(): void {
-      if (status.get() !== "closed") return;
+      const current = status.get();
+      if (current !== "closed" && current !== "incompatible") return;
       reopenCalls += 1;
+      if (options.onReopen) {
+        options.onReopen(current);
+        return;
+      }
       status.set("connecting");
       if (options.autoOpenOnReopen !== false) {
         queueMicrotask(() => {
@@ -343,6 +352,7 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
 
 export interface FakeDeviceStorage extends DeviceStorage {
   readonly map: Map<string, string>;
+  readonly reads: string[];
   readonly writes: Array<{ readonly key: string; readonly value: string | null }>;
 }
 
@@ -351,13 +361,16 @@ export function createFakeDeviceStorage(
   caps?: { readonly maxKeyLength?: number; readonly maxValueBytes?: number; readonly maxTotalBytes?: number },
 ): FakeDeviceStorage {
   const map = new Map<string, string>(Object.entries(initial));
+  const reads: string[] = [];
   const writes: Array<{ readonly key: string; readonly value: string | null }> = [];
   const byteLength = (text: string): number => new TextEncoder().encode(text).byteLength;
 
   return {
     map,
+    reads,
     writes,
     get(key: string): string | null {
+      reads.push(key);
       return map.get(key) ?? null;
     },
     set(key: string, value: string | null): void {
@@ -717,6 +730,41 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
     },
     pages,
     managed,
+  };
+}
+
+export interface BoundTestStorage {
+  readonly storage: ScreenStorage;
+  readonly device: FakeDeviceStorage;
+  unbind(): void;
+}
+
+/**
+ * `mountScreen` 없이 화면 모듈을 부르는 단위 시험에서 저장소 창구를 명시적으로 묶는 도우미.
+ * `afterEach`에서 `unbind()`를 불러 정돈한다.
+ */
+export function bindTestStorage(options?: {
+  readonly initial?: Readonly<Record<string, string>>;
+  readonly backend?: DeviceStorage | null;
+  readonly coalesceMs?: number;
+}): BoundTestStorage {
+  const device = createFakeDeviceStorage(options?.initial);
+  const backend = options?.backend !== undefined ? options.backend : device;
+  const storage = createScreenStorage({
+    backend,
+    ...(options?.coalesceMs !== undefined ? { coalesceMs: options.coalesceMs } : {}),
+  });
+  const release = bindTransitionalStorage(storage);
+  let unbound = false;
+  return {
+    storage,
+    device,
+    unbind(): void {
+      if (unbound) return;
+      unbound = true;
+      release();
+      storage.dispose();
+    },
   };
 }
 

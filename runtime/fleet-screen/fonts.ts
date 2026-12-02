@@ -1,0 +1,10 @@
+// 계약 6.5절: 묶음 서체는 각 진입점이 싣고 `FontSlot.bundled`로 알린다.
+// 공용 화면(`mountScreen`)은 이 파일을 직접 import하지 않으며, 7종 묶음 서체를 쓰는 진입점(예: `fleet-web`)이 선택적으로 싣는다.
+import "@fontsource-variable/manrope";
+import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
+import "@fontsource/nanum-gothic-coding/korean-400.css";
+import "@fontsource/nanum-gothic-coding/korean-700.css";
+import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/cascadia-code";
+import "@fontsource-variable/fira-code";
+import "@fontsource-variable/source-code-pro";

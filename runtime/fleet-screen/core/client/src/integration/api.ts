@@ -1,5 +1,6 @@
 import { parseConsoleUpdateFailureReason, parseConsoleUpdateOldConsoleEnding } from "@fleet-console/protocol/lifecycle/update";
 import { parseConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
+import { serverRequest } from "../runtime/transitional/index.js";
 import type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateProgress, ObjectiveGroup, ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
 
 export interface TheaterFolderListEntry {
@@ -86,7 +87,7 @@ export class ConsoleUpdateApplyFailure extends ApiError {
 
 export async function fetchObserverStatus(commodoreId: string | null, signal?: AbortSignal): Promise<ObserverStatus> {
   const suffix = commodoreId ? `?commodoreId=${encodeURIComponent(commodoreId)}` : "";
-  const response = await fetch(`/api/v1/status${suffix}`, { signal });
+  const response = await serverRequest(`/api/v1/status${suffix}`, { signal });
   await assertOk(response);
   return assertObserverStatus(await response.json(), response.status);
 }
@@ -96,7 +97,7 @@ export async function fetchReleaseNotes(options: ReleaseNotesFetchOptions = {}):
   if (options.locale) query.set("locale", options.locale);
   if (options.force) query.set("force", "true");
   const suffix = query.size > 0 ? `?${query}` : "";
-  const response = await fetch(`/api/v1/updates/release-notes${suffix}`, { signal: options.signal });
+  const response = await serverRequest(`/api/v1/updates/release-notes${suffix}`, { signal: options.signal });
   await assertOk(response);
   return assertReleaseNotesResponse(await response.json(), response.status);
 }
@@ -113,7 +114,7 @@ export interface ApplyConsoleUpdateOptions {
 
 /** 캐시를 건너뛰고 Release를 지금 다시 묻는다. 응답이 곧 최신 상태다. */
 export async function checkConsoleUpdate(signal?: AbortSignal): Promise<{ readonly updateAvailable: boolean; readonly latestVersion: string | null; readonly shellUpdateRequired: boolean }> {
-  const response = await fetch("/api/v1/updates/check", { method: "POST", ...(signal ? { signal } : {}) });
+  const response = await serverRequest("/api/v1/updates/check", { method: "POST", ...(signal ? { signal } : {}) });
   await assertOk(response);
   const payload = await response.json() as { readonly updateAvailable?: unknown; readonly latestVersion?: unknown; readonly shellUpdateRequired?: unknown };
   return {
@@ -125,7 +126,7 @@ export async function checkConsoleUpdate(signal?: AbortSignal): Promise<{ readon
 
 export async function applyConsoleUpdate(options: ApplyConsoleUpdateOptions = {}): Promise<ConsoleUpdateApplyAcceptedResponse> {
   const body = options.acknowledgeHostRestart === true ? JSON.stringify({ acknowledgeHostRestart: true }) : undefined;
-  const response = await fetch("/api/v1/updates/apply", {
+  const response = await serverRequest("/api/v1/updates/apply", {
     method: "POST",
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body }),
     ...(options.signal ? { signal: options.signal } : {}),
@@ -151,40 +152,22 @@ export async function applyConsoleUpdate(options: ApplyConsoleUpdateOptions = {}
   return assertConsoleUpdateApplyAccepted(await response.json(), response.status);
 }
 
-/**
- * 이 화면의 세션은 콘솔이 재기동하면 사라진다 — 세션은 메모리에만 있기 때문이다. 그러나
- * 페어링은 남고, 그 비밀은 이 브라우저의 쿠키가 들고 있다. 토큰 없는 join은 "이 기기를
- * 기억하는가"를 묻는 것이며, 기억한다면 새 세션이 열린다. 새 액세스 링크는 필요 없다.
- *
- * 원격 리스너는 조인 시도에 실패 예산을 매기고 거절 횟수를 주인에게 보고하므로, 이것은
- * 한 번의 단절에 한 번만 불려야 한다. 호출자가 그 규율을 소유한다.
- */
-export async function resumeConsoleSession(signal?: AbortSignal): Promise<void> {
-  const response = await fetch("/api/v1/join", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-    ...(signal ? { signal } : {}),
-  });
-  await assertOk(response);
-}
-
 export async function fetchUpdateProgress(signal?: AbortSignal): Promise<ConsoleUpdateProgress> {
-  const response = await fetch("/api/v1/updates/progress", { cache: "no-store", signal });
+  const response = await serverRequest("/api/v1/updates/progress", { cache: "no-store", signal });
   await assertOk(response);
   return assertConsoleUpdateProgress(await response.json(), response.status);
 }
 
 /** 별칭은 사령관 UUID로 쓴다. 자율 운영 상태와 무관하다. */
 export async function setCommodoreAlias(commodoreId: string, alias: string | null, signal?: AbortSignal): Promise<void> {
-  const response = await fetch("/api/v1/commodore/alias", {
+  const response = await serverRequest("/api/v1/commodore/alias", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ commodoreId, alias }), signal,
   });
   await assertOk(response);
 }
 
 export async function listTheaterFolders(path: string | null, signal?: AbortSignal): Promise<TheaterFolderListResponse> {
-  const response = await fetch("/api/v1/theaters/folder-listings", {
+  const response = await serverRequest("/api/v1/theaters/folder-listings", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path }),
@@ -195,7 +178,7 @@ export async function listTheaterFolders(path: string | null, signal?: AbortSign
 }
 
 export async function issueTheaterFolderGrant(path: string, signal?: AbortSignal): Promise<string> {
-  const response = await fetch("/api/v1/theaters/folder-grants", {
+  const response = await serverRequest("/api/v1/theaters/folder-grants", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path }),
@@ -208,13 +191,13 @@ export async function issueTheaterFolderGrant(path: string, signal?: AbortSignal
 }
 
 export async function deleteObjective(objectiveId: string, signal?: AbortSignal): Promise<DeferredDeletionResponse> {
-  const response = await fetch(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, { method: "DELETE", signal });
+  const response = await serverRequest(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, { method: "DELETE", signal });
   await assertOk(response);
   return assertDeferredDeletionResponse(await response.json(), response.status);
 }
 
 export async function restoreDeletion(deletionId: string, signal?: AbortSignal): Promise<DeferredRestoreResponse> {
-  const response = await fetch(`/api/v1/deletions/${encodeURIComponent(deletionId)}/restore`, { method: "POST", signal });
+  const response = await serverRequest(`/api/v1/deletions/${encodeURIComponent(deletionId)}/restore`, { method: "POST", signal });
   await assertOk(response);
   const payload = await response.json() as Partial<DeferredRestoreResponse>;
   if (!payload || payload.ok !== true || (payload.kind !== "objectiveRecord" && payload.kind !== "theater") || typeof payload.targetId !== "string" || hasForbiddenBrowserPayloadKey(payload)) {
@@ -225,7 +208,7 @@ export async function restoreDeletion(deletionId: string, signal?: AbortSignal):
 
 export async function fetchObjectiveRecords(theaterId?: string | null, signal?: AbortSignal): Promise<readonly ObjectiveRecord[]> {
   const suffix = theaterId ? `?theaterId=${encodeURIComponent(theaterId)}` : "";
-  const response = await fetch(`/api/v1/objectives/records${suffix}`, { signal });
+  const response = await serverRequest(`/api/v1/objectives/records${suffix}`, { signal });
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecords?: unknown };
   if (!Array.isArray(payload.objectiveRecords)) throw new ApiError(response.status, "Invalid objectives response");
@@ -233,7 +216,7 @@ export async function fetchObjectiveRecords(theaterId?: string | null, signal?: 
 }
 
 export async function putObjectiveOrder(theaterId: string, objectiveIds: readonly string[]): Promise<readonly ObjectiveRecord[]> {
-  const response = await fetch("/api/v1/objectives/records/order", {
+  const response = await serverRequest("/api/v1/objectives/records/order", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ theaterId, objectiveIds }),
@@ -246,7 +229,7 @@ export async function putObjectiveOrder(theaterId: string, objectiveIds: readonl
 
 export async function fetchGroups(commodoreId?: string | null, signal?: AbortSignal): Promise<readonly ObjectiveGroup[]> {
   const suffix = commodoreId ? `?commodoreId=${encodeURIComponent(commodoreId)}` : "";
-  const response = await fetch(`/api/v1/objectives/records/groups${suffix}`, { signal });
+  const response = await serverRequest(`/api/v1/objectives/records/groups${suffix}`, { signal });
   await assertOk(response);
   const payload = await response.json() as { readonly groups?: unknown };
   if (!Array.isArray(payload.groups)) throw new ApiError(response.status, "Invalid groups response");
@@ -257,7 +240,7 @@ export async function createGroup(input: ObjectiveGroupCreateInput, signal?: Abo
   // 그룹은 사령관의 것이다 — 부르는 쪽이 자기 문맥의 사령관을 싣는다. Theater 에서 주인을 찾지 않는다.
   const commodoreId = input.commodoreId ?? null;
   if (!commodoreId) throw new Error("commodore_required");
-  const response = await fetch("/api/v1/objectives/records/groups", {
+  const response = await serverRequest("/api/v1/objectives/records/groups", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...input, commodoreId }),
@@ -269,7 +252,7 @@ export async function createGroup(input: ObjectiveGroupCreateInput, signal?: Abo
 }
 
 export async function updateGroup(groupId: string, patch: ObjectiveGroupPatchInput, signal?: AbortSignal): Promise<ObjectiveGroup> {
-  const response = await fetch(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, {
+  const response = await serverRequest(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -281,7 +264,7 @@ export async function updateGroup(groupId: string, patch: ObjectiveGroupPatchInp
 }
 
 export async function deleteGroup(groupId: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, { method: "DELETE", signal });
+  const response = await serverRequest(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, { method: "DELETE", signal });
   await assertOk(response);
 }
 
@@ -290,7 +273,7 @@ export async function renameObjective(objectiveId: string, title: string, signal
 }
 
 export async function patchObjective(objectiveId: string, input: ObjectivePatchClientInput, signal?: AbortSignal): Promise<ObjectiveRecord> {
-  const response = await fetch(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
+  const response = await serverRequest(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
@@ -314,7 +297,7 @@ export async function createObjective(input: {
   // Objective 은 사령관의 것이다 — 부르는 쪽이 자기 문맥의 사령관을 싣는다. Theater 에서 주인을 찾지 않는다.
   const commodoreId = input.commodoreId ?? null;
   if (!commodoreId) throw new Error("commodore_required");
-  const response = await fetch("/api/v1/objectives/records", {
+  const response = await serverRequest("/api/v1/objectives/records", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...input, commodoreId }),
@@ -323,21 +306,6 @@ export async function createObjective(input: {
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecord?: unknown };
   return assertObjectiveRecord(payload.objectiveRecord, response.status);
-}
-
-export async function requestTerminalTicket(sessionId: string, signal?: AbortSignal): Promise<{ readonly ticket: string; readonly ttlMs: number }> {
-  const response = await fetch("/terminal/ticket", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId }),
-    signal,
-  });
-  await assertOk(response);
-  const payload = (await response.json()) as { ticket?: unknown; ttlMs?: unknown };
-  if (typeof payload.ticket !== "string" || typeof payload.ttlMs !== "number") {
-    throw new ApiError(response.status, "Invalid terminal ticket response");
-  }
-  return { ticket: payload.ticket, ttlMs: payload.ttlMs };
 }
 
 function assertObjectiveRecord(value: unknown, status: number): ObjectiveRecord {
