@@ -2,109 +2,487 @@ import type { ServerEventStream } from "../../../../slots/index.js";
 import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import type { SessionEndedReason } from "../../../../features/remote-access/client/control-session.js";
-import { getTransitionalServer, serverEvents } from "../runtime/transitional/index.js";
-import { isConnectionStoppedError } from "../runtime/server-store.js";
+import { getTransitionalServer } from "../runtime/transitional/index.js";
+import { isServerBootAuthorized } from "../runtime/server-boot.js";
+import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
 import { fetchGroups, fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
 import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
 import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";
 import { refreshObjectiveArchive } from "./objective-archive.js";
 import {
-  applyControlHolder,
-  applyControlReclaimed,
-  applyGroupRemoved,
-  applyGroupUpdate,
-  applyObserverStatus,
-  applyObjectiveRemoved,
-  applyObjectiveUpdate,
-  getState,
-  hydrateGroups,
-  hydrateObjectiveRecords,
-  setConnectionState,
+  applyServerControlHolder,
+  applyServerControlReclaimed,
+  applyServerGroupRemoved,
+  applyServerGroupUpdate,
+  applyServerObserverStatus,
+  applyServerObjectiveRemoved,
+  applyServerObjectiveUpdate,
+  getServerConsoleState,
+  hydrateServerGroups,
+  hydrateServerObjectiveRecords,
+  setServerConnectionState,
 } from "./store.js";
 import type { ControlHolder, ObjectiveRecord } from "./types.js";
 
 /**
- * `/api/v1/objectives/events` 스트림 소비자.
+ * `/api/v1/objectives/events` 스트림 소비자(`core:sse`, 서버별 `ServerStore.retain` 분리).
  *
- * 재연결·백오프·멈춤 상태 너머 스트림 유지·세션 재개는 연결 구현(`ServerConnection.events`)이 소유한다
- * (계약 6.1·7.1, `connection-lifetime.md`).
- * 화면은 연결당 스트림 상한(2) 안에서 스트림을 열고, 서버 전환·언마운트·세션 종료 시 `close()`로 예산을 회수한다.
- * `wake` 등으로 스트림이 잠깐 내려갔다가 `STREAM_RECONNECT_GRACE_MS` 안에 다시 열리면 연결 표시를 흔들지 않는다.
+ * - 각 서버가 자신의 `ServerSseController`를 `ServerStore.retain("core:sse", ...)`에 보관한다.
+ * - 스트림은 `store.events("/api/v1/objectives/events")`로 직접 열어, 활성 서버 전환 시 닫지 않고
+ *   백그라운드에서 유지하며(연결당 1스트림 예산), 오직 `ServerStore.dispose()`(목록 이탈·언마운트)나
+ *   `control:reclaimed`·명시적 `disconnectObjectiveRecordsSse()`에서만 닫는다.
+ * - SSE 프레임 배달과 재연결 스냅숏·상태 기록은 전역 묶음(`getTransitionalServer()`)을 거치지 않고
+ *   항상 `store` 버킷(`getBucket(store)`)에 명시적으로 기록하며, 활성 화면 구독자 알림만 `store.ts`의
+ *   `emitBucket`과 전역 과도기 리스너 계층에서 분리 처리한다.
  */
+
+export const CONSOLE_SSE_RETAIN_KEY = "core:sse";
 
 /** `wake`·짧은 끊김에서 연결 표시(끊김 띠·상태 점·레일 베일)가 번쩍이지 않도록 기다리는 유예(ms, canary `FRESHNESS_GRACE_MS` 기준). */
 export const STREAM_RECONNECT_GRACE_MS = 1_500;
 
-let activeStream: ServerEventStream | null = null;
-let unsubscribeStreamState: (() => void) | null = null;
-let unsubscribeConnectionStatus: (() => void) | null = null;
-let streamListenerCleanups: Array<() => void> = [];
-let connectionGeneration = 0;
-let statusRefreshInFlight: Promise<void> | null = null;
-let statusRefreshPending = false;
-let hasOpenedOnce = false;
-let needsReconnectNotify = false;
-let pendingDropTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingDropState: "connecting" | "offline" | null = null;
+type ChannelListener = (payload: unknown) => void;
+type ReconnectListener = () => void;
 
-function clearPendingDropTimer(): void {
-  if (pendingDropTimer !== null) {
-    clearTimeout(pendingDropTimer);
-    pendingDropTimer = null;
-  }
-  pendingDropState = null;
+const globalChannelListeners = new Map<string, Set<ChannelListener>>();
+const globalReconnectListeners = new Set<ReconnectListener>();
+const liveControllers = new Set<ServerSseController>();
+
+interface ServerSseController {
+  readonly store: ServerStore;
+  activeStream: ServerEventStream | null;
+  unsubscribeStreamState: (() => void) | null;
+  unsubscribeConnectionStatus: (() => void) | null;
+  streamListenerCleanups: Array<() => void>;
+  attachedChannels: Set<string>;
+  readonly serverChannelListeners: Map<string, Set<ChannelListener>>;
+  readonly serverReconnectListeners: Set<ReconnectListener>;
+  connectionGeneration: number;
+  statusRefreshInFlight: Promise<void> | null;
+  statusRefreshPending: boolean;
+  hasOpenedOnce: boolean;
+  needsReconnectNotify: boolean;
+  needsSnapshotRefreshOnActivate: boolean;
+  pendingDropTimer: ReturnType<typeof setTimeout> | null;
+  pendingDropState: "connecting" | "offline" | null;
+  connect(options?: { readonly snapshotsAlreadyRefreshed?: boolean; readonly reuseExisting?: boolean }): void;
+  reconnectNow(): void;
+  refreshObserverStatus(): void;
+  attachChannel(channel: string): void;
+  flushPendingActivationRefresh(): void;
+  disconnect(): void;
+  dispose(): void;
 }
 
-const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
-let attachedChannels = new Set<string>();
+function isHaltedConnectionStatus(status: string): boolean {
+  return status === "closed" || status === "unauthorized" || status === "incompatible";
+}
 
-export function subscribeConsoleChannel(channel: string, listener: (payload: unknown) => void): () => void {
-  let listeners = channelListeners.get(channel);
-  if (!listeners) {
-    listeners = new Set();
-    channelListeners.set(channel, listeners);
-  }
-  listeners.add(listener);
-  if (activeStream) attachChannel(activeStream, channel);
-  return () => {
-    listeners.delete(listener);
+function createServerSseController(store: ServerStore): ServerSseController {
+  // 활성 여부 확인은 미분리 전역 채널·재연결 알림과 비활성 서버 선제 HTTP 조회 억제에만 쓰며,
+  // 코어 스토어 프레임 배달과 응답 기록은 전역 묶음을 거치지 않고 항상 `store` 버킷으로 직행한다.
+  const isActive = (): boolean => getTransitionalServer() === store;
+  const readConsoleState = () => getServerConsoleState(store);
+  const setConnState = (next: "connecting" | "live" | "offline"): void => {
+    setServerConnectionState(store, next);
   };
-}
 
-function attachChannel(stream: ServerEventStream, channel: string): void {
-  if (attachedChannels.has(channel)) return;
-  attachedChannels.add(channel);
-  const off = stream.on(channel, (rawData) => {
-    if (activeStream !== stream) return;
-    let payload: unknown = null;
-    try {
-      payload = JSON.parse(rawData);
-    } catch {
-      return;
-    }
-    for (const listener of channelListeners.get(channel) ?? []) {
-      try {
-        listener(payload);
-      } catch (error) {
-        console.error(`Console channel listener failed: ${channel}`, error);
+  const controller: ServerSseController = {
+    store,
+    activeStream: null,
+    unsubscribeStreamState: null,
+    unsubscribeConnectionStatus: null,
+    streamListenerCleanups: [],
+    attachedChannels: new Set(),
+    serverChannelListeners: new Map(),
+    serverReconnectListeners: new Set(),
+    connectionGeneration: 0,
+    statusRefreshInFlight: null,
+    statusRefreshPending: false,
+    hasOpenedOnce: false,
+    needsReconnectNotify: false,
+    needsSnapshotRefreshOnActivate: false,
+    pendingDropTimer: null,
+    pendingDropState: null,
+
+    attachChannel(channel: string): void {
+      const stream = controller.activeStream;
+      if (!stream || controller.attachedChannels.has(channel)) return;
+      controller.attachedChannels.add(channel);
+      const off = stream.on(channel, (rawData) => {
+        if (controller.activeStream !== stream) return;
+        let payload: unknown = null;
+        try {
+          payload = JSON.parse(rawData);
+        } catch {
+          return;
+        }
+        for (const listener of controller.serverChannelListeners.get(channel) ?? []) {
+          try {
+            listener(payload);
+          } catch (error) {
+            console.error(`Console server channel listener failed: ${channel}`, error);
+          }
+        }
+        if (isActive()) {
+          for (const listener of globalChannelListeners.get(channel) ?? []) {
+            try {
+              listener(payload);
+            } catch (error) {
+              console.error(`Console channel listener failed: ${channel}`, error);
+            }
+          }
+        }
+      });
+      controller.streamListenerCleanups.push(off);
+    },
+
+    connect(options?: { readonly snapshotsAlreadyRefreshed?: boolean; readonly reuseExisting?: boolean }): void {
+      if (readConsoleState().controlReclaimed !== null) return;
+      if (options?.reuseExisting === true) {
+        if (controller.activeStream !== null) return;
+        if (!isServerBootAuthorized(store)) return;
       }
-    }
-  });
-  streamListenerCleanups.push(off);
-}
 
-const reconnectListeners = new Set<() => void>();
+      let skipFirstReconnectSnapshot = options?.snapshotsAlreadyRefreshed === true;
 
-export function subscribeConsoleReconnect(listener: () => void): () => void {
-  reconnectListeners.add(listener);
-  return () => {
-    reconnectListeners.delete(listener);
+      closeActiveStream(controller);
+      const generation = ++controller.connectionGeneration;
+      const stream = store.events("/api/v1/objectives/events");
+      controller.activeStream = stream;
+      liveControllers.add(controller);
+      const isCurrent = () => generation === controller.connectionGeneration && controller.activeStream === stream;
+
+      controller.attachedChannels = new Set();
+      for (const channel of controller.serverChannelListeners.keys()) controller.attachChannel(channel);
+      for (const channel of globalChannelListeners.keys()) controller.attachChannel(channel);
+
+      const listen = (event: string, handler: (data: string) => void): void => {
+        controller.streamListenerCleanups.push(stream.on(event, (data) => {
+          if (!isCurrent()) return;
+          handler(data);
+        }));
+      };
+
+      listen("heartbeat", () => undefined);
+
+      listen("objective:changed", (raw) => {
+        try {
+          const data = JSON.parse(raw) as { readonly objectiveRecord?: unknown };
+          if (isRecord(data.objectiveRecord)) {
+            applyServerObjectiveUpdate(store, data.objectiveRecord as unknown as ObjectiveRecord);
+          }
+        } catch { /* ignore malformed SSE event */ }
+      });
+
+      listen("objective:removed", (raw) => {
+        try {
+          const data = JSON.parse(raw) as { readonly objectiveId?: unknown };
+          if (typeof data.objectiveId === "string") {
+            applyServerObjectiveRemoved(store, data.objectiveId);
+          }
+        } catch { /* ignore malformed SSE event */ }
+      });
+
+      listen(OBJECTIVE_CLUSTER_CHANGED_EVENT, (raw) => {
+        try {
+          const data = JSON.parse(raw) as { readonly removedIds?: unknown; readonly objectiveRecords?: unknown };
+          if (Array.isArray(data.removedIds)) {
+            for (const id of data.removedIds) {
+              if (typeof id === "string") applyServerObjectiveRemoved(store, id);
+            }
+          }
+          if (Array.isArray(data.objectiveRecords)) {
+            for (const objectiveRecord of data.objectiveRecords) {
+              if (isRecord(objectiveRecord)) {
+                applyServerObjectiveUpdate(store, objectiveRecord as unknown as ObjectiveRecord);
+              }
+            }
+          }
+        } catch { /* ignore malformed SSE event */ }
+      });
+
+      listen("group:changed", (raw) => {
+        try {
+          const data = JSON.parse(raw) as { readonly group?: unknown };
+          const group = data.group as Record<string, unknown> | undefined;
+          if (isRecord(group) && typeof group.id === "string" && typeof group.name === "string" && typeof group.color === "string" && typeof group.commodoreId === "string" && typeof group.theaterId === "string" && typeof group.order === "number") {
+            applyServerGroupUpdate(store, {
+              id: group.id,
+              commodoreId: group.commodoreId,
+              name: group.name,
+              color: group.color,
+              theaterId: group.theaterId,
+              order: group.order,
+              createdAt: typeof group.createdAt === "number" ? group.createdAt : Date.now(),
+            });
+          }
+        } catch { /* ignore malformed SSE event */ }
+      });
+
+      listen("group:removed", (raw) => {
+        try {
+          const data = JSON.parse(raw) as { readonly groupId?: unknown };
+          if (typeof data.groupId === "string") {
+            applyServerGroupRemoved(store, data.groupId);
+          }
+        } catch { /* ignore malformed SSE event */ }
+      });
+
+      for (const event of ["registered", "forgotten", "restored", "updated"] as const) {
+        listen(`theater:${event}`, () => {
+          if (isActive()) void refreshCommodoreList().catch(() => {});
+        });
+      }
+
+      listen("update:available", () => {
+        if (isActive()) controller.refreshObserverStatus();
+      });
+
+      listen("desktop:shell", (raw) => {
+        if (!isActive()) return;
+        try { applyDesktopShellSnapshot(JSON.parse(raw)); } catch { /* ignore */ }
+      });
+
+      listen("desktop:shell-update", (raw) => {
+        if (!isActive()) return;
+        try { applyDesktopShellUpdateSnapshot(JSON.parse(raw)); } catch { /* ignore */ }
+      });
+
+      // 얇은 경로 조정 #2: 제어권 이벤트 처리는 임무 "원격 접속 화면 교체"까지 유지한다.
+      listen("control:changed", (raw) => {
+        try {
+          const data = JSON.parse(raw) as { readonly holder?: unknown };
+          if (isControlHolderSnapshot(data)) {
+            applyServerControlHolder(store, data.holder);
+          }
+        } catch { /* ignore malformed SSE event */ }
+      });
+
+      listen("control:reclaimed", (raw) => {
+        try {
+          const data = JSON.parse(raw) as { readonly reason?: unknown };
+          if (!isSessionEnded(data)) return;
+          endSessionInController(controller, data.reason);
+        } catch { /* ignore malformed SSE event */ }
+      });
+
+      const scheduleDropState = (target: "connecting" | "offline"): void => {
+        if (!controller.hasOpenedOnce || readConsoleState().connection !== "live") {
+          clearPendingDropTimer(controller);
+          setConnState(target);
+          return;
+        }
+        controller.pendingDropState = target;
+        if (controller.pendingDropTimer !== null) return;
+        controller.pendingDropTimer = setTimeout(() => {
+          controller.pendingDropTimer = null;
+          const nextState = controller.pendingDropState;
+          controller.pendingDropState = null;
+          if (!isCurrent() || nextState === null) return;
+          setConnState(nextState);
+        }, STREAM_RECONNECT_GRACE_MS);
+      };
+
+      const handleStreamState = (): void => {
+        if (!isCurrent()) return;
+        const streamState = stream.state.get();
+        if (streamState === "open") {
+          clearPendingDropTimer(controller);
+          setConnState("live");
+          if (isActive()) {
+            controller.refreshObserverStatus();
+            void refreshObjectiveArchive(store);
+          }
+          if (controller.needsReconnectNotify) {
+            controller.needsReconnectNotify = false;
+            const skipSnapshot = skipFirstReconnectSnapshot;
+            skipFirstReconnectSnapshot = false;
+            if (isActive()) {
+              if (!skipSnapshot) refreshSnapshotsAfterReconnect(controller, generation);
+              notifyReconnected(controller, true);
+            } else {
+              // 비활성 서버가 백그라운드에서 재연결되면 무거운 전체 스냅숏은 활성 승격 시점으로 미루고
+              // 서버별 리스너(주의 표시 등)만 먼저 깨운다.
+              if (!skipSnapshot) controller.needsSnapshotRefreshOnActivate = true;
+              notifyReconnected(controller, false);
+            }
+          }
+          controller.hasOpenedOnce = true;
+          return;
+        }
+        if (streamState === "connecting") {
+          if (controller.hasOpenedOnce) controller.needsReconnectNotify = true;
+          if (isHaltedConnectionStatus(store.connection.status.get())) return;
+          scheduleDropState("connecting");
+          return;
+        }
+        if (controller.hasOpenedOnce) controller.needsReconnectNotify = true;
+        scheduleDropState("offline");
+      };
+
+      controller.unsubscribeStreamState = stream.state.subscribe(handleStreamState);
+      controller.unsubscribeConnectionStatus = store.subscribeStatus((next) => {
+        if (!isCurrent()) return;
+        if (isHaltedConnectionStatus(next)) {
+          clearPendingDropTimer(controller);
+          if (controller.hasOpenedOnce) controller.needsReconnectNotify = true;
+          setConnState("offline");
+          return;
+        }
+        if (next === "reconnecting") {
+          if (controller.hasOpenedOnce) controller.needsReconnectNotify = true;
+          scheduleDropState("offline");
+          return;
+        }
+        if (next === "connecting") {
+          scheduleDropState("connecting");
+        }
+      });
+      handleStreamState();
+      const initialStatus = store.connection.status.get();
+      if (isHaltedConnectionStatus(initialStatus)) {
+        clearPendingDropTimer(controller);
+        setConnState("offline");
+      }
+    },
+
+    reconnectNow(): void {
+      if (readConsoleState().controlReclaimed !== null) return;
+      const status = store.connection.status.get();
+      if (isHaltedConnectionStatus(status)) return;
+
+      controller.needsReconnectNotify = true;
+      closeActiveStream(controller);
+      const attemptGeneration = ++controller.connectionGeneration;
+      setConnState("connecting");
+      void Promise.all([fetchObjectiveRecords(null, undefined, store), fetchGroups(null, undefined, store).catch(() => null)])
+        .then(([objectiveRecords, groups]) => {
+          if (attemptGeneration !== controller.connectionGeneration) return;
+          if (groups) hydrateServerGroups(store, groups);
+          hydrateServerObjectiveRecords(store, objectiveRecords);
+        })
+        .catch((error: unknown) => {
+          if (isConnectionStoppedError(error)) return;
+        })
+        .finally(() => {
+          if (attemptGeneration === controller.connectionGeneration) {
+            controller.connect({ snapshotsAlreadyRefreshed: true });
+          }
+        });
+    },
+
+    refreshObserverStatus(): void {
+      if (readConsoleState().controlReclaimed !== null) return;
+      const status = store.connection.status.get();
+      if (isHaltedConnectionStatus(status)) return;
+      if (!isActive()) return;
+      if (controller.statusRefreshInFlight) {
+        controller.statusRefreshPending = true;
+        return;
+      }
+      const generation = controller.connectionGeneration;
+      controller.statusRefreshInFlight = fetchObserverStatus(null, undefined, store)
+        .then((observerStatus) => {
+          if (generation !== controller.connectionGeneration) return;
+          applyServerObserverStatus(store, observerStatus);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          controller.statusRefreshInFlight = null;
+          if (!controller.statusRefreshPending) return;
+          controller.statusRefreshPending = false;
+          controller.refreshObserverStatus();
+        });
+    },
+
+    flushPendingActivationRefresh(): void {
+      if (!controller.needsSnapshotRefreshOnActivate) return;
+      if (!isServerBootAuthorized(store) || readConsoleState().controlReclaimed !== null) return;
+      controller.needsSnapshotRefreshOnActivate = false;
+      refreshSnapshotsAfterReconnect(controller, controller.connectionGeneration);
+      controller.refreshObserverStatus();
+      notifyReconnected(controller, true);
+    },
+
+    disconnect(): void {
+      controller.connectionGeneration += 1;
+      closeActiveStream(controller);
+      controller.hasOpenedOnce = false;
+      controller.needsReconnectNotify = false;
+      controller.needsSnapshotRefreshOnActivate = false;
+      controller.statusRefreshInFlight = null;
+      controller.statusRefreshPending = false;
+    },
+
+    dispose(): void {
+      controller.disconnect();
+      controller.serverChannelListeners.clear();
+      controller.serverReconnectListeners.clear();
+      liveControllers.delete(controller);
+    },
   };
+
+  return controller;
 }
 
-function notifyReconnected(): void {
-  reconcileDesktopTitleBarOverlay();
-  for (const listener of reconnectListeners) {
+function clearPendingDropTimer(controller: ServerSseController): void {
+  if (controller.pendingDropTimer !== null) {
+    clearTimeout(controller.pendingDropTimer);
+    controller.pendingDropTimer = null;
+  }
+  controller.pendingDropState = null;
+}
+
+function closeActiveStream(controller: ServerSseController): void {
+  clearPendingDropTimer(controller);
+  controller.unsubscribeStreamState?.();
+  controller.unsubscribeStreamState = null;
+  controller.unsubscribeConnectionStatus?.();
+  controller.unsubscribeConnectionStatus = null;
+  for (const off of controller.streamListenerCleanups) {
+    try { off(); } catch { /* ignore */ }
+  }
+  controller.streamListenerCleanups = [];
+  controller.attachedChannels = new Set();
+  if (controller.activeStream) {
+    const closing = controller.activeStream;
+    controller.activeStream = null;
+    try { closing.close(); } catch { /* ignore */ }
+  }
+}
+
+function endSessionInController(controller: ServerSseController, reason: SessionEndedReason): void {
+  closeActiveStream(controller);
+  controller.connectionGeneration += 1;
+  setServerConnectionState(controller.store, "offline");
+  applyServerControlReclaimed(controller.store, reason);
+}
+
+function refreshSnapshotsAfterReconnect(controller: ServerSseController, generation: number): void {
+  const originStore = controller.store;
+  void Promise.all([fetchObjectiveRecords(null, undefined, originStore), fetchGroups(null, undefined, originStore).catch(() => null)])
+    .then(([objectiveRecords, groups]) => {
+      if (generation !== controller.connectionGeneration) return;
+      if (groups) hydrateServerGroups(originStore, groups);
+      hydrateServerObjectiveRecords(originStore, objectiveRecords);
+    })
+    .catch((error: unknown) => {
+      if (isConnectionStoppedError(error)) return;
+    });
+}
+
+function notifyReconnected(controller: ServerSseController, includeGlobal: boolean): void {
+  if (includeGlobal) reconcileDesktopTitleBarOverlay();
+  for (const listener of [...controller.serverReconnectListeners]) {
+    try {
+      listener();
+    } catch (error) {
+      console.error("Console server reconnect listener failed", error);
+    }
+  }
+  if (!includeGlobal) return;
+  for (const listener of [...globalReconnectListeners]) {
     try {
       listener();
     } catch (error) {
@@ -113,244 +491,92 @@ function notifyReconnected(): void {
   }
 }
 
-function closeActiveStream(): void {
-  clearPendingDropTimer();
-  unsubscribeStreamState?.();
-  unsubscribeStreamState = null;
-  unsubscribeConnectionStatus?.();
-  unsubscribeConnectionStatus = null;
-  for (const off of streamListenerCleanups) {
-    try { off(); } catch { /* ignore */ }
-  }
-  streamListenerCleanups = [];
-  attachedChannels = new Set();
-  if (activeStream) {
-    const closing = activeStream;
-    activeStream = null;
-    try { closing.close(); } catch { /* ignore */ }
-  }
+function getOrCreateController(store: ServerStore): ServerSseController {
+  return store.retain<ServerSseController>(
+    CONSOLE_SSE_RETAIN_KEY,
+    () => createServerSseController(store),
+    (controller) => controller.dispose(),
+  );
 }
 
-/** 서버 전환·언마운트 시 열린 스트림과 구독을 즉시 정리해 연결 예산을 회수한다. */
-export function disconnectObjectiveRecordsSse(): void {
-  connectionGeneration += 1;
-  closeActiveStream();
-  hasOpenedOnce = false;
-  needsReconnectNotify = false;
-  statusRefreshInFlight = null;
-  statusRefreshPending = false;
+/** 활성 서버 기준 전역 채널 구독(미분리 기능·테스트 호환). 비활성 서버 이벤트는 배달하지 않는다. */
+export function subscribeConsoleChannel(channel: string, listener: ChannelListener): () => void {
+  let listeners = globalChannelListeners.get(channel);
+  if (!listeners) {
+    listeners = new Set();
+    globalChannelListeners.set(channel, listeners);
+  }
+  listeners.add(listener);
+  for (const controller of liveControllers) controller.attachChannel(channel);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
-/** 테스트 전용 — 모듈 전역 구독과 스트림을 비운다. */
+/** 특정 서버의 SSE 채널을 구독한다(비활성 서버의 주의 표시·보관함 갱신 포함). */
+export function subscribeServerConsoleChannel(store: ServerStore, channel: string, listener: ChannelListener): () => void {
+  const controller = getOrCreateController(store);
+  let listeners = controller.serverChannelListeners.get(channel);
+  if (!listeners) {
+    listeners = new Set();
+    controller.serverChannelListeners.set(channel, listeners);
+  }
+  listeners.add(listener);
+  controller.attachChannel(channel);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function subscribeConsoleReconnect(listener: ReconnectListener): () => void {
+  globalReconnectListeners.add(listener);
+  return () => {
+    globalReconnectListeners.delete(listener);
+  };
+}
+
+export function subscribeServerConsoleReconnect(store: ServerStore, listener: ReconnectListener): () => void {
+  const controller = getOrCreateController(store);
+  controller.serverReconnectListeners.add(listener);
+  return () => {
+    controller.serverReconnectListeners.delete(listener);
+  };
+}
+
+/**
+ * 특정 서버의 `/api/v1/objectives/events` 스트림이 열려 있음을 보장한다(중복 열기 없음).
+ * 미개봉·정지 서버(`!isServerBootAuthorized`)에서는 0건 실행한다.
+ */
+export function ensureServerSseConnected(store: ServerStore): void {
+  if (!isServerBootAuthorized(store)) return;
+  getOrCreateController(store).connect({ reuseExisting: true });
+}
+
+/** 활성 서버 전환 직후 백그라운드에서 재연결을 겪은 서버의 지연 스냅숏 갱신을 반영한다. */
+export function notifySseActiveServerChanged(store: ServerStore | null): void {
+  if (!store) return;
+  const existing = store.getRetained<ServerSseController>(CONSOLE_SSE_RETAIN_KEY);
+  existing?.flushPendingActivationRefresh();
+}
+
+/** 명시적 연결 해제(언마운트·테스트). 활성 서버 전환에서는 부르지 않고 `ServerStore.dispose()`가 정리한다. */
+export function disconnectObjectiveRecordsSse(targetStore?: ServerStore | null): void {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return;
+  store.getRetained<ServerSseController>(CONSOLE_SSE_RETAIN_KEY)?.disconnect();
+}
+
+/** 테스트 전용 — 모듈 전역 구독과 열린 스트림을 비운다. */
 export function resetConsoleChannelsForTest(): void {
-  disconnectObjectiveRecordsSse();
-  channelListeners.clear();
-  reconnectListeners.clear();
+  for (const controller of [...liveControllers]) controller.disconnect();
+  globalChannelListeners.clear();
+  globalReconnectListeners.clear();
 }
 
-function refreshSnapshotsAfterReconnect(generation: number): void {
-  void Promise.all([fetchObjectiveRecords(null), fetchGroups(null).catch(() => null)])
-    .then(([objectiveRecords, groups]) => {
-      if (generation !== connectionGeneration) return;
-      if (groups) hydrateGroups(groups);
-      hydrateObjectiveRecords(objectiveRecords);
-    })
-    .catch((error: unknown) => {
-      if (isConnectionStoppedError(error)) return;
-    });
-}
-
-export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlreadyRefreshed?: boolean }): void {
-  if (getState().controlReclaimed !== null) return;
+export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlreadyRefreshed?: boolean; readonly reuseExisting?: boolean }): void {
   const store = getTransitionalServer();
   if (!store) return;
-
-  let skipFirstReconnectSnapshot = options?.snapshotsAlreadyRefreshed === true;
-
-  closeActiveStream();
-  const generation = ++connectionGeneration;
-  const stream = serverEvents("/api/v1/objectives/events");
-  activeStream = stream;
-  const isCurrent = () => generation === connectionGeneration && activeStream === stream;
-
-  attachedChannels = new Set();
-  for (const channel of channelListeners.keys()) attachChannel(stream, channel);
-
-  const listen = (event: string, handler: (data: string) => void): void => {
-    streamListenerCleanups.push(stream.on(event, (data) => {
-      if (!isCurrent()) return;
-      handler(data);
-    }));
-  };
-
-  listen("heartbeat", () => undefined);
-
-  listen("objective:changed", (raw) => {
-    try {
-      const data = JSON.parse(raw) as { readonly objectiveRecord?: unknown };
-      if (isRecord(data.objectiveRecord)) applyObjectiveUpdate(data.objectiveRecord as unknown as ObjectiveRecord);
-    } catch { /* ignore malformed SSE event */ }
-  });
-
-  listen("objective:removed", (raw) => {
-    try {
-      const data = JSON.parse(raw) as { readonly objectiveId?: unknown };
-      if (typeof data.objectiveId === "string") applyObjectiveRemoved(data.objectiveId);
-    } catch { /* ignore malformed SSE event */ }
-  });
-
-  listen(OBJECTIVE_CLUSTER_CHANGED_EVENT, (raw) => {
-    try {
-      const data = JSON.parse(raw) as { readonly removedIds?: unknown; readonly objectiveRecords?: unknown };
-      if (Array.isArray(data.removedIds)) {
-        for (const id of data.removedIds) {
-          if (typeof id === "string") applyObjectiveRemoved(id);
-        }
-      }
-      if (Array.isArray(data.objectiveRecords)) {
-        for (const objectiveRecord of data.objectiveRecords) {
-          if (isRecord(objectiveRecord)) applyObjectiveUpdate(objectiveRecord as unknown as ObjectiveRecord);
-        }
-      }
-    } catch { /* ignore malformed SSE event */ }
-  });
-
-  listen("group:changed", (raw) => {
-    try {
-      const data = JSON.parse(raw) as { readonly group?: unknown };
-      const group = data.group as Record<string, unknown> | undefined;
-      if (isRecord(group) && typeof group.id === "string" && typeof group.name === "string" && typeof group.color === "string" && typeof group.commodoreId === "string" && typeof group.theaterId === "string" && typeof group.order === "number") {
-        applyGroupUpdate({
-          id: group.id,
-          commodoreId: group.commodoreId,
-          name: group.name,
-          color: group.color,
-          theaterId: group.theaterId,
-          order: group.order,
-          createdAt: typeof group.createdAt === "number" ? group.createdAt : Date.now(),
-        });
-      }
-    } catch { /* ignore malformed SSE event */ }
-  });
-
-  listen("group:removed", (raw) => {
-    try {
-      const data = JSON.parse(raw) as { readonly groupId?: unknown };
-      if (typeof data.groupId === "string") applyGroupRemoved(data.groupId);
-    } catch { /* ignore malformed SSE event */ }
-  });
-
-  for (const event of ["registered", "forgotten", "restored", "updated"] as const) {
-    listen(`theater:${event}`, () => {
-      void refreshCommodoreList().catch(() => {});
-    });
-  }
-
-  listen("update:available", () => {
-    refreshObserverStatus();
-  });
-
-  listen("desktop:shell", (raw) => {
-    try { applyDesktopShellSnapshot(JSON.parse(raw)); } catch { /* ignore */ }
-  });
-
-  listen("desktop:shell-update", (raw) => {
-    try { applyDesktopShellUpdateSnapshot(JSON.parse(raw)); } catch { /* ignore */ }
-  });
-
-  // 얇은 경로 조정 #2: 제어권 이벤트 처리는 임무 "원격 접속 화면 교체"까지 유지한다.
-  listen("control:changed", (raw) => {
-    try {
-      const data = JSON.parse(raw) as { readonly holder?: unknown };
-      if (isControlHolderSnapshot(data)) applyControlHolder(data.holder);
-    } catch { /* ignore malformed SSE event */ }
-  });
-
-  listen("control:reclaimed", (raw) => {
-    try {
-      const data = JSON.parse(raw) as { readonly reason?: unknown };
-      if (!isSessionEnded(data)) return;
-      endSession(data.reason);
-    } catch { /* ignore malformed SSE event */ }
-  });
-
-  const scheduleDropState = (target: "connecting" | "offline"): void => {
-    if (!hasOpenedOnce || getState().connection !== "live") {
-      clearPendingDropTimer();
-      setConnectionState(target);
-      return;
-    }
-    pendingDropState = target;
-    if (pendingDropTimer !== null) return;
-    pendingDropTimer = setTimeout(() => {
-      pendingDropTimer = null;
-      const nextState = pendingDropState;
-      pendingDropState = null;
-      if (!isCurrent() || nextState === null) return;
-      setConnectionState(nextState);
-    }, STREAM_RECONNECT_GRACE_MS);
-  };
-
-  const handleStreamState = (): void => {
-    if (!isCurrent()) return;
-    const streamState = stream.state.get();
-    if (streamState === "open") {
-      clearPendingDropTimer();
-      setConnectionState("live");
-      refreshObserverStatus();
-      void refreshObjectiveArchive();
-      if (needsReconnectNotify) {
-        needsReconnectNotify = false;
-        const skipSnapshot = skipFirstReconnectSnapshot;
-        skipFirstReconnectSnapshot = false;
-        if (!skipSnapshot) refreshSnapshotsAfterReconnect(generation);
-        notifyReconnected();
-      }
-      hasOpenedOnce = true;
-      return;
-    }
-    if (streamState === "connecting") {
-      if (hasOpenedOnce) needsReconnectNotify = true;
-      // 연결이 멈춘 동안(closed·unauthorized·incompatible) 스트림은 살아남아 "connecting"에 머문다(connection-lifetime.md).
-      // 그 표시는 연결 상태가 정한 "offline"이 맞다. 알림 순서와 무관하게 여기서 덮어쓰지 않는다.
-      if (isHaltedConnectionStatus(store.connection.status.get())) return;
-      scheduleDropState("connecting");
-      return;
-    }
-    // streamState === "closed"
-    if (hasOpenedOnce) needsReconnectNotify = true;
-    scheduleDropState("offline");
-  };
-
-  unsubscribeStreamState = stream.state.subscribe(handleStreamState);
-  unsubscribeConnectionStatus = store.subscribeStatus((next) => {
-    if (!isCurrent()) return;
-    if (next === "closed" || next === "unauthorized" || next === "incompatible") {
-      // 스트림은 멈춤 상태를 넘어 살아남으므로 닫지 않는다(connection-lifetime.md).
-      clearPendingDropTimer();
-      if (hasOpenedOnce) needsReconnectNotify = true;
-      setConnectionState("offline");
-      return;
-    }
-    if (next === "reconnecting") {
-      if (hasOpenedOnce) needsReconnectNotify = true;
-      scheduleDropState("offline");
-      return;
-    }
-    if (next === "connecting") {
-      scheduleDropState("connecting");
-    }
-  });
-  handleStreamState();
-  const initialStatus = store.connection.status.get();
-  if (initialStatus === "closed" || initialStatus === "unauthorized" || initialStatus === "incompatible") {
-    clearPendingDropTimer();
-    setConnectionState("offline");
-  }
-}
-
-function isHaltedConnectionStatus(status: string): boolean {
-  return status === "closed" || status === "unauthorized" || status === "incompatible";
+  getOrCreateController(store).connect(options);
 }
 
 /** 재연결·깨우기는 연결 구현이 소유하므로 화면 측 전역 wake 리스너는 더 설치하지 않는다. */
@@ -358,64 +584,16 @@ export function installObjectiveRecordsSseWake(): void {
   // no-op (계약 6.1: 재연결은 ServerConnection 소유)
 }
 
-function endSession(reason: SessionEndedReason): void {
-  closeActiveStream();
-  connectionGeneration += 1;
-  setConnectionState("offline");
-  applyControlReclaimed(reason);
-}
-
-/**
- * 수동 재연결 버튼(얇은 경로). `closed` 상태는 사용자가 직접 `reopen()`을 눌러야 벗어나며,
- * `open`/`reconnecting`에서는 스냅숏을 다시 읽고 스트림을 새로 연다.
- */
 export function reconnectObjectiveRecordsSseNow(): void {
-  if (getState().controlReclaimed !== null) return;
   const store = getTransitionalServer();
   if (!store) return;
-  const status = store.connection.status.get();
-  if (status === "closed" || status === "unauthorized" || status === "incompatible") return;
-
-  needsReconnectNotify = true;
-  closeActiveStream();
-  const attemptGeneration = ++connectionGeneration;
-  setConnectionState("connecting");
-  void Promise.all([fetchObjectiveRecords(null), fetchGroups(null).catch(() => null)])
-    .then(([objectiveRecords, groups]) => {
-      if (attemptGeneration !== connectionGeneration) return;
-      if (groups) hydrateGroups(groups);
-      hydrateObjectiveRecords(objectiveRecords);
-    })
-    .catch((error: unknown) => {
-      if (isConnectionStoppedError(error)) return;
-    })
-    .finally(() => {
-      if (attemptGeneration === connectionGeneration) connectObjectiveRecordsSse({ snapshotsAlreadyRefreshed: true });
-    });
+  getOrCreateController(store).reconnectNow();
 }
 
-export function refreshObserverStatus(): void {
-  if (getState().controlReclaimed !== null) return;
-  const store = getTransitionalServer();
+export function refreshObserverStatus(targetStore?: ServerStore | null): void {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
   if (!store) return;
-  const status = store.connection.status.get();
-  if (status === "closed" || status === "unauthorized" || status === "incompatible") return;
-  if (statusRefreshInFlight) {
-    statusRefreshPending = true;
-    return;
-  }
-  const generation = connectionGeneration;
-  statusRefreshInFlight = fetchObserverStatus(null)
-    .then((observerStatus) => {
-      if (generation === connectionGeneration) applyObserverStatus(observerStatus);
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      statusRefreshInFlight = null;
-      if (!statusRefreshPending) return;
-      statusRefreshPending = false;
-      refreshObserverStatus();
-    });
+  getOrCreateController(store).refreshObserverStatus();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -433,5 +611,5 @@ function isControlHolderSnapshot(value: unknown): value is { readonly holder: Co
 }
 
 function isSessionEnded(value: unknown): value is { readonly reason: SessionEndedReason } {
-  return isRecord(value) && Object.keys(value).length === 1 && (value.reason === "reclaimed" || value.reason === "superseded");
+  return isRecord(value) && (value.reason === "reclaimed" || value.reason === "superseded");
 }

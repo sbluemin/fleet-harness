@@ -78,6 +78,8 @@ export {
   ScreenRuntimeProvider,
   useActiveConnection,
   useActiveServerStore,
+  useOptionalActiveServerStore,
+  useOptionalSlotValue,
   useScreenRuntime,
   useScreenSlots,
   useScreenStorage,
@@ -87,3 +89,52 @@ export {
   useSlotValue,
   type ScreenRuntimeValue,
 } from "./core/client/src/runtime/screen-context.js";
+
+export {
+  SERVER_BOOT_RETAIN_KEY,
+  getServerBootState,
+  isServerBootAuthorized,
+  listRegisteredServerBootHooks,
+  markServerSettingsBooted,
+  registerServerBootHook,
+  resetServerBootState,
+  runServerBootHooks,
+  subscribeServerBoot,
+  useServerBootState,
+  type ServerBootHook,
+  type ServerBootHookCleanup,
+  type ServerBootSnapshot,
+} from "./core/client/src/runtime/server-boot.js";
+
+export {
+  SCROLL_MEMORY_RETAIN_KEY,
+  captureElementScrollSnapshot,
+  getServerScrollMemory,
+  restoreElementScrollSnapshot,
+  useServerScrollMemory,
+  type ScrollSnapshot,
+  type ServerScrollMemory,
+  type UseServerScrollMemoryOptions,
+} from "./core/client/src/runtime/scroll-memory.js";
+
+export {
+  SERVER_ATTENTION_RETAIN_KEY,
+  getServerAttentionSnapshot,
+  markServerAttentionRead,
+  startServerAttention,
+  subscribeServerAttention,
+  useServerAttention,
+  type ServerAttentionSnapshot,
+} from "./core/client/src/runtime/server-attention.js";
+
+export {
+  CLIENT_STORE_CLASSIFICATION,
+  NON_STORE_UTILITY_MODULES,
+  listRegisteredConnectionSwitchResets,
+  registerConnectionSwitchReset,
+  resetUnmigratedStoresForConnectionSwitch,
+  type ClientStoreCategory,
+  type ClientStoreClassificationEntry,
+  type ClientStoreOwner,
+  type ConnectionSwitchResetFn,
+} from "./core/client/src/runtime/store-classification.js";

@@ -1,5 +1,6 @@
 import { parseConsoleUpdateFailureReason, parseConsoleUpdateOldConsoleEnding } from "@fleet-console/protocol/lifecycle/update";
 import { parseConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
+import type { ServerStore } from "../runtime/server-store.js";
 import { serverRequest } from "../runtime/transitional/index.js";
 import type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateProgress, ObjectiveGroup, ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
 
@@ -85,9 +86,10 @@ export class ConsoleUpdateApplyFailure extends ApiError {
   }
 }
 
-export async function fetchObserverStatus(commodoreId: string | null, signal?: AbortSignal): Promise<ObserverStatus> {
+export async function fetchObserverStatus(commodoreId: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObserverStatus> {
   const suffix = commodoreId ? `?commodoreId=${encodeURIComponent(commodoreId)}` : "";
-  const response = await serverRequest(`/api/v1/status${suffix}`, { signal });
+  const path = `/api/v1/status${suffix}`;
+  const response = await (targetStore ? targetStore.request(path, { signal }) : serverRequest(path, { signal }));
   await assertOk(response);
   return assertObserverStatus(await response.json(), response.status);
 }
@@ -206,30 +208,33 @@ export async function restoreDeletion(deletionId: string, signal?: AbortSignal):
   return { ok: true, kind: payload.kind, targetId: payload.targetId };
 }
 
-export async function fetchObjectiveRecords(theaterId?: string | null, signal?: AbortSignal): Promise<readonly ObjectiveRecord[]> {
+export async function fetchObjectiveRecords(theaterId?: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ObjectiveRecord[]> {
   const suffix = theaterId ? `?theaterId=${encodeURIComponent(theaterId)}` : "";
-  const response = await serverRequest(`/api/v1/objectives/records${suffix}`, { signal });
+  const path = `/api/v1/objectives/records${suffix}`;
+  const response = await (targetStore ? targetStore.request(path, { signal }) : serverRequest(path, { signal }));
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecords?: unknown };
   if (!Array.isArray(payload.objectiveRecords)) throw new ApiError(response.status, "Invalid objectives response");
   return payload.objectiveRecords.map((objectiveRecord) => assertObjectiveRecord(objectiveRecord, response.status));
 }
 
-export async function putObjectiveOrder(theaterId: string, objectiveIds: readonly string[]): Promise<readonly ObjectiveRecord[]> {
-  const response = await serverRequest("/api/v1/objectives/records/order", {
+export async function putObjectiveOrder(theaterId: string, objectiveIds: readonly string[], targetStore?: ServerStore | null): Promise<readonly ObjectiveRecord[]> {
+  const init: RequestInit = {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ theaterId, objectiveIds }),
-  });
+  };
+  const response = await (targetStore ? targetStore.request("/api/v1/objectives/records/order", init) : serverRequest("/api/v1/objectives/records/order", init));
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecords?: unknown };
   if (!Array.isArray(payload.objectiveRecords)) throw new ApiError(response.status, "Invalid objectives response");
   return payload.objectiveRecords.map((objectiveRecord) => assertObjectiveRecord(objectiveRecord, response.status));
 }
 
-export async function fetchGroups(commodoreId?: string | null, signal?: AbortSignal): Promise<readonly ObjectiveGroup[]> {
+export async function fetchGroups(commodoreId?: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ObjectiveGroup[]> {
   const suffix = commodoreId ? `?commodoreId=${encodeURIComponent(commodoreId)}` : "";
-  const response = await serverRequest(`/api/v1/objectives/records/groups${suffix}`, { signal });
+  const path = `/api/v1/objectives/records/groups${suffix}`;
+  const response = await (targetStore ? targetStore.request(path, { signal }) : serverRequest(path, { signal }));
   await assertOk(response);
   const payload = await response.json() as { readonly groups?: unknown };
   if (!Array.isArray(payload.groups)) throw new ApiError(response.status, "Invalid groups response");

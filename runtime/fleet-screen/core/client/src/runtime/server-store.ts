@@ -213,7 +213,10 @@ async function isMonitoringReadOnlyResponse(response: Response): Promise<boolean
   }
 }
 
-function combineSignals(a: AbortSignal, b: AbortSignal | null | undefined): { readonly signal: AbortSignal; readonly cleanup: () => void } {
+function combineSignals(
+  a: AbortSignal,
+  b: AbortSignal | null | undefined,
+): { readonly signal: AbortSignal; readonly cleanup: (keepBodyWatch?: boolean) => void } {
   if (!b) return { signal: a, cleanup: () => undefined };
   if (typeof AbortSignal.any === "function") {
     return { signal: AbortSignal.any([a, b]), cleanup: () => undefined };
@@ -230,15 +233,26 @@ function combineSignals(a: AbortSignal, b: AbortSignal | null | undefined): { re
     forward(b);
     return { signal: controller.signal, cleanup: () => undefined };
   }
-  const onA = () => forward(a);
-  const onB = () => forward(b);
+  const detach = () => {
+    a.removeEventListener("abort", onA);
+    b.removeEventListener("abort", onB);
+  };
+  const onA = () => {
+    detach();
+    forward(a);
+  };
+  const onB = () => {
+    detach();
+    forward(b);
+  };
   a.addEventListener("abort", onA, { once: true });
   b.addEventListener("abort", onB, { once: true });
   return {
     signal: controller.signal,
-    cleanup: () => {
-      a.removeEventListener("abort", onA);
-      b.removeEventListener("abort", onB);
+    // 헤더 도착 뒤 본문 읽기 중 연결 정지(`epochAbort`)·전환(`init.signal`) 중단을 계속 전달해야 하므로
+    // 성공 응답 반환 시(`keepBodyWatch === true`)에는 `{ once: true }` 감시를 유지한다.
+    cleanup: (keepBodyWatch = false) => {
+      if (!keepBodyWatch) detach();
     },
   };
 }
@@ -358,6 +372,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
         throw new ConnectionUnavailableError(connection.id, currentStatus);
       }
       const { signal, cleanup } = combineSignals(epochAbort.signal, init?.signal);
+      let succeeded = false;
       try {
         const execute = (): Promise<Response> => connection.request(path, init ? { ...init, signal } : { signal });
         const response = await (requestGate
@@ -372,6 +387,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
           onMonitoringReadOnly?.({ connectionId: connection.id, path });
           throw new MonitoringReadOnlyError(connection.id, path);
         }
+        succeeded = true;
         return response;
       } catch (error) {
         if (!isMonitoringReadOnlyError(error)) {
@@ -383,7 +399,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
         }
         throw error;
       } finally {
-        cleanup();
+        cleanup(succeeded);
       }
     },
 
