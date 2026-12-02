@@ -16,6 +16,7 @@ public final class DeviceStorage {
 
   private let fileURL: URL
   private let lock = NSLock()
+  private var version: Int64 = 0
   private var values: [String: String] = [:]
   private var totalBytes: Int = 0
 
@@ -43,6 +44,11 @@ public final class DeviceStorage {
   public func snapshot() -> [String: String] {
     lock.lock(); defer { lock.unlock() }
     return values
+  }
+
+  public func currentVersion() -> Int64 {
+    lock.lock(); defer { lock.unlock() }
+    return version
   }
 
   public func currentTotalBytes() -> Int {
@@ -75,11 +81,13 @@ public final class DeviceStorage {
       if values[key] == value { return true }
       values[key] = value
       totalBytes = newTotal
+      version += 1
       persistLocked()
       return true
     } else {
       guard let removed = values.removeValue(forKey: key) else { return true }
       totalBytes = max(0, totalBytes - (key.utf8.count + removed.utf8.count))
+      version += 1
       persistLocked()
       return true
     }
@@ -97,6 +105,7 @@ public final class DeviceStorage {
         totalBytes = max(0, totalBytes - (key.utf8.count + removed.utf8.count))
       }
     }
+    version += 1
     persistLocked()
     return matching.count
   }
@@ -104,7 +113,19 @@ public final class DeviceStorage {
   /// 문서 시작 때 한 번 주입하는 `window.__fleetMobileStorage` 스크립트(규격 4.2절).
   /// JSON 인코딩 후 JS 문자열로 한 번 더 인용해 코드 삽입을 차단한다.
   public func script(gatewayOrigin: String) -> String {
-    let snap = snapshot()
+    scriptWithVersion(gatewayOrigin: gatewayOrigin).script
+  }
+
+  /// 잠금 안에서 버전과 스냅샷만 복사하고, 최대 4 MiB JSON 직렬화는 잠금 밖에서 수행한다.
+  public func scriptWithVersion(gatewayOrigin: String) -> (version: Int64, script: String) {
+    lock.lock()
+    let snapVersion = version
+    let snap = values
+    lock.unlock()
+    return (snapVersion, Self.buildScript(values: snap, gatewayOrigin: gatewayOrigin))
+  }
+
+  private static func buildScript(values snap: [String: String], gatewayOrigin: String) -> String {
     let payload: [String: Any] = ["v": 1, "values": snap]
     let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
       .flatMap { String(data: $0, encoding: .utf8) } ?? "{\"v\":1,\"values\":{}}"
@@ -153,5 +174,165 @@ public final class DeviceStorage {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.withoutEscapingSlashes]
     return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+  }
+}
+
+/// 문서 시작용 `__fleetMobileStorage` 스크립트 재구성을 백그라운드(storageQueue)에서 묶어 처리한다.
+///
+/// 잦은 `shell.storage` 쓰기는 낡음 표시만 하고 `coalesceMs`(기본 300ms) 뒤 한 번만 직렬화·설치해
+/// 최대 4 MiB JSON 직렬화가 메인 스레드를 막지 않게 한다. 재적재 경로(`mountWebView`, `retry`,
+/// 웹 콘텐츠 프로세스 복구)는 `scriptForReload(origin:)`으로 대기 타이머를 취소하고 최신 값을 즉시 만든다.
+public final class StorageStartScriptSync {
+  public static let minCoalesceMs = 250
+  public static let defaultCoalesceMs = 300
+
+  public typealias ScheduleFn = (_ delayMs: Int, _ task: @escaping () -> Void) -> () -> Void
+  public typealias OnScriptReadyFn = (_ origin: String, _ script: String) -> Void
+
+  private let store: DeviceStorage
+  private let coalesceMs: Int
+  private let schedule: ScheduleFn
+  private let onScriptReady: OnScriptReadyFn
+  private let lock = NSLock()
+
+  private var closed = false
+  private var dirty = false
+  private var scheduleToken: Int64 = 0
+  private var cachedOrigin: String?
+  private var cachedVersion: Int64 = -1
+  private var cachedScript: String?
+  private var pendingOrigin: String?
+  private var pendingCancel: (() -> Void)?
+
+  public init(
+    store: DeviceStorage,
+    coalesceMs: Int = defaultCoalesceMs,
+    schedule: @escaping ScheduleFn,
+    onScriptReady: @escaping OnScriptReadyFn
+  ) {
+    precondition(coalesceMs >= Self.minCoalesceMs, "coalesceMs must be >= \(Self.minCoalesceMs)")
+    self.store = store
+    self.coalesceMs = coalesceMs
+    self.schedule = schedule
+    self.onScriptReady = onScriptReady
+  }
+
+  /// 쓰기 직후 낡음 표시만 하고 `coalesceMs` 뒤 백그라운드 직렬화·설치 한 번으로 묶는다.
+  public func markDirty(origin: String) {
+    lock.lock()
+    if closed {
+      lock.unlock()
+      return
+    }
+    dirty = true
+    pendingOrigin = origin
+    scheduleToken += 1
+    let token = scheduleToken
+    let previousCancel = pendingCancel
+    pendingCancel = nil
+    lock.unlock()
+
+    previousCancel?()
+    let nextCancel = schedule(coalesceMs) { [weak self] in
+      self?.flushPending(token: token)
+    }
+
+    lock.lock()
+    let cancelImmediately: Bool
+    if closed || scheduleToken != token {
+      cancelImmediately = true
+    } else {
+      pendingCancel = nextCancel
+      cancelImmediately = false
+    }
+    lock.unlock()
+
+    if cancelImmediately {
+      nextCancel()
+    }
+  }
+
+  /// 문서 적재·재적재(`mountWebView`, `retry`, 복구) 직전에 최신 스크립트를 반환하고 대기 타이머를 취소한다.
+  public func scriptForReload(origin: String) -> String {
+    lock.lock()
+    if !dirty, let existing = cachedScript, cachedOrigin == origin, cachedVersion == store.currentVersion() {
+      lock.unlock()
+      return existing
+    }
+    scheduleToken += 1
+    let token = scheduleToken
+    let previousCancel = pendingCancel
+    pendingCancel = nil
+    pendingOrigin = nil
+    lock.unlock()
+
+    previousCancel?()
+    let (builtVersion, builtScript) = store.scriptWithVersion(gatewayOrigin: origin)
+
+    lock.lock()
+    if !closed && scheduleToken == token {
+      cachedOrigin = origin
+      cachedVersion = builtVersion
+      cachedScript = builtScript
+      dirty = false
+    }
+    lock.unlock()
+
+    return builtScript
+  }
+
+  /// 재적재가 아닌 갱신(appearance/insets·servers 목록 갱신)에서 이미 직렬화된 스크립트를 재사용한다.
+  /// 캐시가 없거나 `dirty`가 아닌 상태에서 저장소 버전이 바뀌었으면(예: 대상 삭제 접두 제거) 즉시 다시 만든다.
+  public func cachedOrBuild(origin: String) -> String {
+    lock.lock()
+    if let existing = cachedScript, cachedOrigin == origin, (dirty || cachedVersion == store.currentVersion()) {
+      lock.unlock()
+      return existing
+    }
+    lock.unlock()
+    return scriptForReload(origin: origin)
+  }
+
+  /// 뷰 분리(teardown) 시 대기 타이머와 이후 설치 콜백만 끊는다. storageQueue에 이미 올라간 쓰기는 건드리지 않는다.
+  public func close() {
+    lock.lock()
+    closed = true
+    dirty = false
+    scheduleToken += 1
+    pendingOrigin = nil
+    let previousCancel = pendingCancel
+    pendingCancel = nil
+    lock.unlock()
+
+    previousCancel?()
+  }
+
+  private func flushPending(token: Int64) {
+    lock.lock()
+    guard !closed, dirty, scheduleToken == token, let origin = pendingOrigin else {
+      lock.unlock()
+      return
+    }
+    pendingCancel = nil
+    pendingOrigin = nil
+    lock.unlock()
+
+    let (builtVersion, builtScript) = store.scriptWithVersion(gatewayOrigin: origin)
+
+    lock.lock()
+    guard !closed, scheduleToken == token else {
+      lock.unlock()
+      return
+    }
+    let alreadyInstalled = (cachedOrigin == origin && cachedVersion == builtVersion)
+    cachedOrigin = origin
+    cachedVersion = builtVersion
+    cachedScript = builtScript
+    dirty = false
+    lock.unlock()
+
+    if !alreadyInstalled {
+      onScriptReady(origin, builtScript)
+    }
   }
 }
