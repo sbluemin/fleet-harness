@@ -24,6 +24,8 @@ const SKIP_DIRS = new Set(["node_modules", "dist", ".cache", "coverage", "androi
 /** Files a package must still have on disk before a matching stamp can skip its build. */
 const OUTPUT_MARKERS = {
   "@dotobokuri/fleet-console": ["dist/cli.mjs", "dist/fleet.mjs", "dist/client/index.html", "dist/lifecycle-worker-runtime.mjs"],
+  "@fleet-console/core": ["dist/cli.mjs", "dist/fleet.mjs", "dist/console-reaper.mjs", "dist/lifecycle-worker-runtime.mjs", "dist/access-protocol.mjs", "dist/access-protocol.d.ts", "dist/desktop-protocol.mjs", "dist/desktop-protocol.d.ts", "dist/cli.d.ts"],
+  "@fleet-console/web": ["dist/index.html"],
   "@fleet-console/agent-runtime": ["dist/index.js", "dist/index.d.ts", "dist/claude/index.js"],
   "@fleet-console/process": ["dist/index.js", "dist/index.d.ts"],
   "@fleet-console/infra": ["dist/index.js", "dist/index.d.ts"],
@@ -32,6 +34,7 @@ const OUTPUT_MARKERS = {
 };
 
 const EXTRA_INPUTS = {
+  "@fleet-console/core": ["scripts"],
   "@dotobokuri/fleet-console": ["scripts"],
 };
 

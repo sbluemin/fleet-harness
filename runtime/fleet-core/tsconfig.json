@@ -1,0 +1,56 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "isolatedModules": true,
+    "ignoreDeprecations": "6.0",
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": [
+      "node"
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@fleet-console/agent-runtime": [
+        "../../runtime/fleet-core/foundation/agent-runtime/dist/index.d.ts"
+      ],
+      "@fleet-console/infra": [
+        "../../runtime/fleet-core/foundation/infra/dist/index.d.ts"
+      ],
+      "@fleet-console/ai-gateway": [
+        "../../runtime/fleet-core/features/ai-gateway/runtime/dist/index.d.ts"
+      ],
+      "@fleet-console/protocol/desktop": [
+        "../fleet-protocol/desktop/index.ts"
+      ],
+      "@fleet-console/protocol/lifecycle": [
+        "../fleet-protocol/lifecycle/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "cli/**/*.ts",
+    "core/host/**/*.ts",
+    "../fleet-screen/core/client/src/vite-env.d.ts",
+    "tests/**/*.ts",
+    "tsup.config.ts",
+    "vitest.config.ts",
+    "features/*/host/**/*.ts",
+    "features/*/shared/**/*.ts",
+    "features/*/tests/**/*.ts",
+    "features/*/tests/**/*.tsx",
+    "features/updates/runtime/**/*.ts"
+  ]
+}

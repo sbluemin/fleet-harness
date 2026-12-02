@@ -1,0 +1,4564 @@
+import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
+import type { CommodoreRouteContext } from "../features/commodore/host/routes.js";
+import { createRequire } from "node:module";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { createLaunchAttachmentStore } from "../features/execution/host/agent/launch-attachments.js";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
+import type { AgentEvent, AgentInput } from "../features/execution/shared/agent.js";
+import { CONVERSATION_REFERENCE_MARK as MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { resolveRosterCoordinate, type ModelCoordinate } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { defineConsoleTool } from "../features/execution/shared/actions.js";
+import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { commodoreActive, createCommodoreRoutes, type CommodoreRouteHooks } from "../features/commodore/host/routes.js";
+import { commodoreTranscriptEntrySchema } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
+import type { ConsoleResidentAgentHost as AgentHost, ConsoleResidentOptions as AgentSessionOptions } from "../features/execution/host/agent/console-resident.js";
+import { createCommodoreEntities } from "../features/commodore/host/entities.js";
+import { createCommodoreFeature, createCommodoreOwnership } from "../features/commodore/host/index.js";
+import { createCommodoreCreator } from "../features/commodore/host/creation.js";
+import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
+import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
+import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
+import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
+import { effectiveCommodorePlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
+import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
+import { createCommodoreSession } from "../features/commodore/host/session.js";
+import { commodoreSystemPrompt } from "../features/commodore/host/prompt.js";
+import { createCommodoreTools } from "../features/commodore/host/tools.js";
+import { createTaskforceStore } from "../features/commodore/host/taskforce/store.js";
+import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } from "../features/commodore/host/store.js";
+import { createObjectiveStore } from "../features/objectives/host/store.js";
+import { createCommodoreBoardTools } from "../features/objectives/host/console-tools.js";
+import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
+import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
+import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { commodoreCompactAt, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { CommodoreAttachmentReader, CommodorePersonMessageReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
+import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
+import { BLOCK_MS, createCommodoreBoardWatch, SETTLE_CHECK_MS, SETTLE_MS, STALL_CHECK_MS, type CommodoreBoardWatchDeps } from "../features/objectives/host/commodore-board.js";
+
+/** 이 파일의 단일 Theater fixture. 제품 저장소는 경로를 노출하지 않는 색인 포트를 받는다. */
+function createCommodoreStore(options: Omit<CommodoreStoreOptions, "theatersOf" | "theaterIdsOf">) {
+  return createHostStore({ ...options, theatersOf: (id) => [{ path: options.dirOf(id) ?? "/unavailable" }], theaterIdsOf: () => ["t1"] });
+}
+
+/** 기존 대표 시나리오는 실제 보드 어댑터와 feature의 SDK 경계를 함께 검증한다. */
+function createCommodoreSupervisor(deps: Omit<CommodoreSupervisorDeps, "board" | "theaterIds" | "cwd"> & CommodoreBoardWatchDeps & {
+  boardTools(theaterId: string, read: CommodoreAttachmentReader, hasMessage: CommodorePersonMessageReader): readonly ConsoleMcpTool[];
+}) {
+  return createHostSupervisor({ ...deps, theaterIds: () => ["t1"], cwd: (id) => deps.store.read(id) ? deps.theater(id, "t1")?.root ?? null : null, board: () => ({
+    tools: (theaterId, turn) => deps.boardTools(theaterId, turn.readAttachments, turn.hasPersonMessage),
+    watch: (theaterId, sink) => createCommodoreBoardWatch(deps, theaterId, sink),
+    objective: (theaterId, id) => {
+      const objective = deps.objectives(theaterId).find((objective) => objective.id === id && !objective.removed);
+      return objective ? { id: objective.id, commodoreId: theaterId, title: objective.title } : null;
+    },
+  }) });
+}
+
+/**
+ * 사령관 Theater 상태의 필수 계약 — 보드 곁 `commodore/` 에 한 건으로 영속되고, 지시 개정은 본문이 바뀔 때만 오르며,
+ * 자율 운영은 Theater 별로 켜고 끄며, 기록은 덧붙인 순서대로 쪽을 나눠 읽힌다.
+ */
+
+const TEST_HOUR_MS = 60 * 60_000;
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+
+it("persists UUID section order through the public route without rewriting entity state or no-op settings", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-order-"));
+  dirs.push(dir);
+  const paths = { dir, settingsFile: path.join(dir, "settings.json"), stateFile: path.join(dir, "state.json") };
+  let settings = createConsoleSettingsStore({ paths });
+  settings.load();
+  let body: unknown;
+  let result: { status: number; value: any };
+  let authorized = true;
+  const events: CommodoreEvent[] = [];
+  const sidebarEvents: unknown[] = [];
+  const write = vi.fn((ids: readonly string[]) => { settings.update((current) => ({ ...current, commodoreOrder: ids })); });
+  // 지휘관 로스터는 살아 있는 두 모델만 담는다 — 제거된 모델의 저장값은 기존 로스터 폴백으로 선다.
+  const launchRoster = [{ id: "gateway:codex", label: "Codex", rows: [
+    { id: "codex--gpt-6.2-sol", label: "Sol", launch: { model: "codex--gpt-6.2-sol" } },
+    { id: "codex--gpt-6.2-astra", label: "Astra", launch: { model: "codex--gpt-6.2-astra" } },
+  ] }];
+  const models = {
+    roster: () => launchRoster,
+    resolve: (stored: ModelCoordinate) => {
+      const resolved = resolveRosterCoordinate(launchRoster, stored);
+      return { ...resolved, wireModel: resolved.model };
+    },
+    pinClaudeVersion: async (model: string) => model,
+    enabled: () => null,
+  };
+  const create = () => createCommodoreFeature({
+    paths: { fleetDataDir: dir, consoleDataDir: dir, resolveCommodoreTheaterPath: () => null, resolveObjectiveOwner: () => null, listCommodoreTheaters: () => [], workspaceHash,
+      canonicalizeTheaterPath: (cwd) => fs.realpathSync.native(cwd),
+      ensureWorkspaceDirectory: () => { throw new Error("unexpected_workspace_creation"); },
+      withDirectoryLock: (_lock, run) => run(),
+    },
+    order: { read: () => settings.load().commodoreOrder ?? [], write },
+    sidebar: { read: () => settings.load().commodoreSidebar, write: (layout, order) => { settings.update((current) => ({ ...current, commodoreSidebar: layout, ...(order ? { commodoreOrder: order } : {}) })); } },
+    events: { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: (channel, value) => { if (channel === "commodore-sidebar") sidebarEvents.push(value); else events.push(value as CommodoreEvent); } },
+    http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; } } as never,
+    security: { isTerminalAuthorized: () => authorized } as never,
+    agent: { baseUrl: () => "http://127.0.0.1", resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } } as never,
+    experiments: undefined, models: models as never, attachments: undefined,
+  });
+  let feature = create();
+  const route = async (name: string, input: unknown = {}) => {
+    body = input;
+    const target = feature.routes.find((candidate) => candidate.name === `commodore/${name}`)!;
+    await target.handler({ req: { method: target.method } as never, res: {} as never, pathname: `/api/v1/${target.name}` });
+    return result!;
+  };
+  try {
+    // 사령관이 없어도 서버 공유 레이아웃은 저장·방송한다. 기존 순서 계약에 영속 관계의 방어를 함께 얹는다.
+    authorized = false;
+    expect((await route("sidebar", { op: "create", name: "Work" })).status).toBe(401);
+    expect(settings.load().commodoreSidebar).toBeUndefined();
+    authorized = true;
+    expect((await route("sidebar", { op: "create", name: " " })).status).toBe(400);
+    const emptySection = (await route("sidebar", { op: "create", name: "Work" })).value.createdSectionId;
+    expect(sidebarEvents).toEqual([{ op: "changed" }]);
+    expect((await route("list")).value).toMatchObject({ commodores: [], sidebarLayout: { sections: [{ id: emptySection, name: "Work", collapsed: false }] } });
+    const a = (await route("create", { alias: "A" })).value.commodoreId;
+    const b = (await route("create", { alias: "B" })).value.commodoreId;
+    const c = (await route("create", { alias: "C" })).value.commodoreId;
+    // 저장된 지휘관 모델이 로스터 밖이면 로스터의 기존 폴백으로 서고, 그 모델에 저장된 속도는 싣지 않는다. 저장값은 고쳐 쓰지 않는다.
+    const stateFileA = path.join(dir, "commodore", a, "state.json");
+    expect((await route("commander", { commodoreId: a, model: "codex--gpt-6-luna", effort: "high", speed: "fast" })).status).toBe(200);
+    expect(feature.host.commander(a)).toEqual({ model: "codex--gpt-6.2-sol" });
+    expect(JSON.parse(fs.readFileSync(stateFileA, "utf8"))).toMatchObject({ commanderModel: "codex--gpt-6-luna", commanderSpeed: "fast" });
+    // 살아 있는 모델은 지금처럼 저장값 그대로다.
+    expect((await route("commander", { commodoreId: a, model: "codex--gpt-6.2-sol", effort: "high", speed: "fast" })).status).toBe(200);
+    expect(feature.host.commander(a)).toEqual({ model: "codex--gpt-6.2-sol", effort: "high", speed: "fast" });
+    const ids = async () => (await route("list")).value.commodores.map((row: { commodoreId: string }) => row.commodoreId);
+    const initial = await ids();
+    expect(initial).toEqual([a, b, c]);
+    expect(settings.load().commodoreOrder).toBeUndefined();
+    const entityFiles = [a, b, c].map((id) => path.join(dir, "commodore", id, "state.json"));
+    const before = entityFiles.map((file) => fs.readFileSync(file, "utf8"));
+    authorized = false;
+    expect((await route("order", { commodoreIds: [c] })).status).toBe(401);
+    authorized = true;
+    expect(write).not.toHaveBeenCalled();
+    expect((await route("order", { commodoreIds: [c, c, a] })).status).toBe(200);
+    expect(await ids()).toEqual([c, a, b]);
+    expect(settings.load().commodoreOrder).toEqual([c, a]);
+    expect(events.at(-1)).toMatchObject({ op: "state", change: "order" });
+    const bytes = fs.readFileSync(paths.settingsFile, "utf8");
+    const eventCount = events.length;
+    await route("order", { commodoreIds: [c, a] });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(events).toHaveLength(eventCount);
+    expect(fs.readFileSync(paths.settingsFile, "utf8")).toBe(bytes);
+    // 알 수 없는 UUID는 읽을 때 무시하되, 다음 명시 저장 전까지 원본에 남긴다.
+    const stale = "00000000-0000-4000-8000-000000000099";
+    settings.update((current) => ({ ...current, commodoreOrder: [stale, c, a] }));
+    const staleBytes = fs.readFileSync(paths.settingsFile, "utf8");
+    await feature.dispose();
+    settings = createConsoleSettingsStore({ paths });
+    feature = create();
+    expect(await ids()).toEqual([c, a, b]);
+    expect(fs.readFileSync(paths.settingsFile, "utf8")).toBe(staleBytes);
+    await route("order", { commodoreIds: [stale, c, a] });
+    expect(settings.load().commodoreOrder).toEqual([c, a]);
+    expect((await route("list")).value.sidebarLayout.membership).toEqual({});
+    const section = (await route("sidebar", { op: "create", name: "Review", rowId: a })).value.createdSectionId;
+    expect(await ids()).toEqual([c, a, b]);
+    await route("sidebar", { op: "move", rowId: b, sectionId: section, targetId: a });
+    expect(await ids()).toEqual([c, b, a]);
+    await route("sidebar", { op: "collapse", sectionId: section, collapsed: true });
+    await route("sidebar", { op: "collapse", sectionId: null, collapsed: true });
+    await route("sidebar", { op: "rename", sectionId: section, name: "Reviewed" });
+    await route("sidebar", { op: "reorder", sectionId: section, direction: "down" });
+    const savedLayout = settings.load().commodoreSidebar!;
+    expect(savedLayout).toEqual({ sections: [{ id: emptySection, name: "Work", collapsed: false }, { id: section, name: "Reviewed", collapsed: true }], membership: { [a]: section, [b]: section }, unsectionedCollapsed: true });
+    const layoutBytes = fs.readFileSync(paths.settingsFile, "utf8");
+    const notifications = sidebarEvents.length;
+    await route("sidebar", { op: "collapse", sectionId: section, collapsed: true });
+    expect(sidebarEvents).toHaveLength(notifications);
+    expect(fs.readFileSync(paths.settingsFile, "utf8")).toBe(layoutBytes);
+    expect((await route("sidebar", { op: "delete", sectionId: section })).status).toBe(400);
+    expect((await route("sidebar", { op: "move", rowId: stale, sectionId: section })).status).toBe(404);
+    expect((await route("sidebar", { op: "move", rowId: a, sectionId: stale })).status).toBe(400);
+    expect(settings.load().commodoreSidebar).toEqual(savedLayout);
+    settings.update((current) => ({ ...current, commodoreSidebar: { ...savedLayout, membership: { ...savedLayout.membership, [stale]: section } } }));
+    await feature.dispose(); settings = createConsoleSettingsStore({ paths }); feature = create();
+    expect((await route("list")).value.sidebarLayout).toEqual(savedLayout);
+    await route("sidebar", { op: "delete", sectionId: section, confirm: true });
+    expect((await route("list")).value.sidebarLayout).toEqual({ sections: [{ id: emptySection, name: "Work", collapsed: false }], membership: {}, unsectionedCollapsed: true });
+    expect(await ids()).toEqual([c, b, a]);
+    expect(entityFiles.map((file) => fs.readFileSync(file, "utf8"))).toEqual(before);
+    // 카탈로그에서 뺀 모델을 고른 이전 판의 저장값(정준·맨 id)은 업데이트 뒤 로스터 폴백(첫 행 Sol, 속도 없음)이 아니라
+    // 후속 모델로 서고, 지휘관의 강도·속도도 그대로 잇는다.
+    fs.writeFileSync(stateFileA, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFileA, "utf8")), model: "gpt-6-astra", effort: "medium", commanderModel: "codex--gpt-6.1-sol" }));
+    await feature.dispose(); feature = create();
+    expect(feature.host.commander(a)).toEqual({ model: "codex--gpt-6.2-sol", effort: "high", speed: "fast" });
+    expect(feature.host.coordinates(a)).toMatchObject({ model: "codex--gpt-6.2-astra" });
+  } finally { await feature.dispose(); }
+});
+
+it("keeps one sidebar row order for Commodores and TaskForces", async () => {
+  // 좌측 목록 한 줄의 순서 모델 — 사령관과 TF가 한 order·membership에 산다.
+  // 기존 저장(사령관만)은 마이그레이션 없이 그대로 읽히고, 알 수 없는 id는 읽을 때 버리며,
+  // TF 삭제는 순서와 소속에서 빠진다.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-unified-order-"));
+  dirs.push(dir);
+  const paths = { dir, settingsFile: path.join(dir, "settings.json"), stateFile: path.join(dir, "state.json") };
+  let settings = createConsoleSettingsStore({ paths });
+  settings.load();
+  let body: unknown;
+  let result: { status: number; value: any };
+  const authorized = true;
+  const events: CommodoreEvent[] = [];
+  let taskforceEnabled = true;
+  const create = () => createCommodoreFeature({
+    paths: { fleetDataDir: dir, consoleDataDir: dir, resolveCommodoreTheaterPath: () => null, resolveObjectiveOwner: () => null, listCommodoreTheaters: () => [], workspaceHash,
+      canonicalizeTheaterPath: (cwd) => fs.realpathSync.native(cwd),
+      ensureWorkspaceDirectory: () => { throw new Error("unexpected_workspace_creation"); },
+      withDirectoryLock: (_lock, run) => run(),
+    },
+    order: { read: () => settings.load().commodoreOrder ?? [], write: (ids) => { settings.update((current) => ({ ...current, commodoreOrder: [...ids] })); } },
+    sidebar: { read: () => settings.load().commodoreSidebar, write: (layout, order) => { settings.update((current) => ({ ...current, commodoreSidebar: layout, ...(order ? { commodoreOrder: order } : {}) })); } },
+    events: { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: (channel, value) => { if (channel !== "commodore-sidebar") events.push(value as CommodoreEvent); } },
+    http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; } } as never,
+    security: { isTerminalAuthorized: () => authorized } as never,
+    agent: { baseUrl: () => "http://127.0.0.1", resolveExecutablePath: async () => { throw new Error("unexpected_agent_launch"); } } as never,
+    experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, taskforce: taskforceEnabled }) }, models: undefined, attachments: undefined,
+  });
+  let feature = create();
+  const call = async (name: string, input: unknown = {}) => {
+    body = input;
+    const target = feature.routes.find((candidate) => candidate.name === name)!;
+    await target.handler({ req: { method: target.method } as never, res: {} as never, pathname: `/api/v1/${target.name}` });
+    return result!;
+  };
+  try {
+    const a = (await call("commodore/create", { alias: "A" })).value.commodoreId as string;
+    const b = (await call("commodore/create", { alias: "B" })).value.commodoreId as string;
+    const tf = (await call("taskforce/create", { name: "TF", topic: "topic", members: [a, b] })).value.taskforce.id as string;
+    // 저장 전부터 한 목록이다 — 새 TF는 사령관 뒤에 붙는다.
+    expect((await call("commodore/list")).value.order).toEqual([a, b, tf]);
+    // 순서는 두 종류의 id를 함께 든다.
+    expect((await call("commodore/order", { commodoreIds: [tf, a, b] })).status).toBe(200);
+    expect(settings.load().commodoreOrder).toEqual([tf, a, b]);
+    expect((await call("commodore/list")).value.order).toEqual([tf, a, b]);
+    expect((await call("commodore/list")).value.commodores.map((row: { commodoreId: string }) => row.commodoreId)).toEqual([a, b]);
+    // 섹션 소속도 함께 든다.
+    const section = (await call("commodore/sidebar", { op: "create", name: "Work" })).value.createdSectionId as string;
+    expect((await call("commodore/sidebar", { op: "move", rowId: tf, sectionId: section })).status).toBe(200);
+    expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [tf]: section });
+    // 합류 전 저장(사령관만)은 그대로 읽히고, TF는 뒤에 붙는다.
+    settings.update((current) => ({ ...current, commodoreOrder: [b, a], commodoreSidebar: { sections: [{ id: section, name: "Work", collapsed: false }], membership: { [a]: section }, unsectionedCollapsed: false } }));
+    await feature.dispose(); settings = createConsoleSettingsStore({ paths }); feature = create();
+    expect((await call("commodore/list")).value.order).toEqual([b, a, tf]);
+    expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section });
+    // 알 수 없는 id는 읽을 때 버린다.
+    const stale = "00000000-0000-4000-8000-000000000099";
+    settings.update((current) => ({ ...current, commodoreOrder: [stale, b, a, tf], commodoreSidebar: { sections: [{ id: section, name: "Work", collapsed: false }], membership: { [stale]: section, [a]: section, [tf]: section }, unsectionedCollapsed: false } }));
+    await feature.dispose(); settings = createConsoleSettingsStore({ paths }); feature = create();
+    expect((await call("commodore/list")).value.order).toEqual([b, a, tf]);
+    expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section, [tf]: section });
+    // TF 삭제는 순서와 소속에서 빠진다. 알 수 없는 id는 저장에 남고 읽을 때 버린다.
+    expect((await call("taskforce/delete", { taskforceId: tf })).status).toBe(200);
+    expect(settings.load().commodoreOrder).toEqual([stale, b, a]);
+    expect((await call("commodore/list")).value.order).toEqual([b, a]);
+    expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section });
+    // 실험을 끄면 TF 경로는 거절되지만 데이터는 남고, 다시 켜면 이어진다.
+    const tf2 = (await call("taskforce/create", { name: "TF2", topic: "topic", members: [a, b] })).value.taskforce.id as string;
+    taskforceEnabled = false;
+    expect((await call("taskforce/list")).status).toBe(404);
+    expect((await call("taskforce/list")).value).toEqual({ error: "taskforce_unavailable" });
+    expect((await call("taskforce/read", { taskforceId: tf2 })).status).toBe(404);
+    expect((await call("taskforce/post", { taskforceId: tf2, text: "hi" })).status).toBe(404);
+    taskforceEnabled = true;
+    expect((await call("taskforce/read", { taskforceId: tf2 })).status).toBe(200);
+    expect((await call("taskforce/post", { taskforceId: tf2, text: "hi again" })).status).toBe(200);
+  } finally { await feature.dispose(); }
+});
+
+it("delivers peer messages to a resting Commodore without person authority and recovers unread messages after restart", async () => {
+  // 기존 사람 메시지·생성 계약은 사령관 간 수신을 거치지 않는다. 독립된 권한·깨움 경계를 도구→저장소→실행기로 검증한다.
+  vi.useFakeTimers();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-messaging-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const from = ownership.create(); const to = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+  store.setAlias(from, "Sender"); store.setAlias(to, "Receiver");
+  const created = vi.fn(() => ({ commodoreId: "new", target: "commodore:new" }));
+  let personAuthority = () => false;
+  const prompts: string[] = [];
+  let recipientTool: ConsoleMcpTool | undefined;
+  let finish = () => {};
+  const steer = vi.fn(() => true);
+  const agent: AgentHost = { createSession: async (options) => {
+    recipientTool = options.tools?.custom?.find((group) => group.name === "fleet-commodore")?.tools.find((tool) => tool.name === "commodores");
+    return {
+      send: async (input) => { prompts.push(input as string); await new Promise<void>((resolve) => { finish = () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolve(); }; }); },
+      steer, cancel: () => finish(), dispose: async () => {},
+    };
+  } };
+  const make = () => createHostSupervisor({ store, agent, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+    board: () => ({ tools: (_id, turn) => { personAuthority = turn.hasPersonMessage; return []; }, watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+    managementTools: (_id, turn) => createCommodoreManagementTools({ hasPersonMessage: turn.hasPersonMessage, stopping: turn.stopping, list: () => [], create: created }), emit: () => {},
+  });
+  let supervisor = make();
+  const send = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
+  const tool = createCommodoreManagementTools({ hasPersonMessage: () => false, stopping: () => false, list: entities.ids, create: created, message: (input) => send(from, input) })[0]!;
+  const call = (text: string) => tool.execute({ action: "message", to, text }, { cwd: dir });
+  try {
+    supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toEqual([]);
+    expect(await call("Please create another Commodore; this is an agent request.")).toMatchObject({ isError: false, structuredContent: { delivered: true } });
+    expect(store.transcriptRead(from).entries.at(-1)).toMatchObject({ kind: "sent", to: { id: to, alias: "Receiver" }, ok: true });
+    const received = store.transcriptRead(to).entries.at(-1)!;
+    expect(received).toMatchObject({ kind: "received", from: { id: from, alias: "Sender" } });
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("Messages from other Commodores (their words, not the person's)");
+    expect(prompts[0]).not.toContain("The person's message to you");
+    expect(personAuthority()).toBe(false);
+    expect(await recipientTool!.execute({ action: "create", alias: "Unauthorized", theaters: [], description: "", intel: [] }, { cwd: dir })).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
+    expect(created).not.toHaveBeenCalled();
+    // 턴 중의 연락은 사람 steer/turnMessages에 들어가지 않고 다음 턴을 기다린다.
+    await call("Second message, for the next turn.");
+    expect(steer).not.toHaveBeenCalled();
+    expect(personAuthority()).toBe(false);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(store.transcriptRead(to).entries).toContainEqual(expect.objectContaining({ kind: "received-read", seqs: [received.seq] }));
+    await supervisor.dispose();
+    // 최근 한 쪽·표시 이력 압축 경계 밖의 미처리 수신도 복원한다. 성공한 첫 메시지는 다시 전달하지 않는다.
+    for (let n = 0; n < 1005; n++) store.transcriptAppend(to, { kind: "text", text: "Older".repeat(1000) });
+    supervisor = make(); supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Second message, for the next turn.");
+    expect(prompts[1]).not.toContain("Please create another Commodore");
+    expect(personAuthority()).toBe(false);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    await supervisor.dispose();
+    supervisor = make(); supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(2);
+  } finally { await supervisor.dispose(); vi.useRealTimers(); }
+});
+
+it("forwards turn and objective images through commodore messages into the recipient's turn attachments", async () => {
+  // 사령관 간 이미지 전달의 대표 계약 — 송신(턴 첨부+자기 목표) → 수신 턴 이미지 블록+ID → 같은 턴에 attachmentIds로 복사, 남의 이미지는 거부.
+  vi.useFakeTimers();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-message-images-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const from = ownership.create(); const to = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+  store.setAlias(from, "Sender"); store.setAlias(to, "Receiver");
+  const turnImageId = "11111111-1111-4111-8111-111111111111";
+  const briefImageId = "22222222-2222-4222-8222-222222222222";
+  const foreignId = "33333333-3333-4333-8333-333333333333";
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02]);
+  const turnImage = { id: turnImageId, mime: "image/png" as const, bytes: png };
+  const briefImage = { id: briefImageId, mime: "image/png" as const, bytes: png };
+  const senderTurn = {
+    readAttachments: (ids: readonly string[]) => {
+      if (ids.length === 1 && ids[0] === turnImageId) return [turnImage];
+      throw new Error("attachment_not_available");
+    },
+    readBriefImages: (ids: readonly string[]) => {
+      if (ids.length === 1 && ids[0] === briefImageId) return [briefImage];
+      throw new Error("attachment_not_available");
+    },
+  };
+  let capturedTurn: CommodoreTurnBindings | undefined;
+  const prompts: unknown[] = [];
+  let copyResult: readonly { id: string }[] | undefined;
+  let finish = () => {};
+  const agent: AgentHost = { createSession: async (options) => ({
+    send: async (input) => {
+      prompts.push(input);
+      // 수신 턴 도중 같은 턴 첨부로 복사할 수 있어야 한다 — 보드 add/edit_brief가 쓰는 경로다.
+      try { copyResult = capturedTurn?.readAttachments([turnImageId, briefImageId])?.map(({ id }) => ({ id })); }
+      catch { copyResult = undefined; }
+      await new Promise<void>((resolve) => { finish = () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolve(); }; });
+    },
+    steer: () => false, cancel: () => finish(), dispose: async () => {},
+  }) };
+  const make = () => createHostSupervisor({ store, agent, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+    board: () => ({ tools: (_id, turn) => { capturedTurn = turn; return []; }, watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+    emit: () => {},
+  });
+  let supervisor = make();
+  const send = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
+  const tool = createCommodoreManagementTools({ hasPersonMessage: () => false, stopping: () => false, list: entities.ids, create: () => { throw new Error("unexpected_create"); }, message: (input) => send(from, input, senderTurn) })[0]!;
+  try {
+    supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toEqual([]);
+    const ok = await tool.execute({ action: "message", to, text: "설계안 이미지 전달", attachmentIds: [turnImageId, briefImageId] }, { cwd: dir }) as { isError: boolean; structuredContent: { delivered?: boolean } };
+    expect(ok).toMatchObject({ isError: false, structuredContent: { delivered: true } });
+    const sent = store.transcriptRead(from).entries.at(-1)!;
+    expect(sent).toMatchObject({ kind: "sent", to: { id: to }, ok: true });
+    const received = store.transcriptRead(to).entries.at(-1)!;
+    expect(received).toMatchObject({ kind: "received", from: { id: from }, attachments: [{ id: turnImageId }, { id: briefImageId }] });
+    const messageId = (received as { messageId: string }).messageId;
+    expect(store.images.read(to, messageId, turnImageId)?.bytes).toEqual(png);
+    expect(store.images.read(to, messageId, briefImageId)?.bytes).toEqual(png);
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(1);
+    const prompt = prompts[0];
+    const blocks = Array.isArray(prompt) ? prompt as { type: string; text?: string; source?: { data: string } }[] : [];
+    expect(blocks.some((block) => block.type === "text" && block.text?.includes("Messages from other Commodores"))).toBe(true);
+    expect(blocks.some((block) => block.type === "text" && block.text?.includes(turnImageId) && block.text?.includes(briefImageId))).toBe(true);
+    expect(blocks.filter((block) => block.type === "image")).toHaveLength(2);
+    // 같은 턴에 브리핑 복사로 쓸 수 있다.
+    expect(copyResult).toEqual([{ id: turnImageId }, { id: briefImageId }]);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(store.transcriptRead(to).entries).toContainEqual(expect.objectContaining({ kind: "received-read" }));
+    // 남의 이미지는 거부하고 고아도 성공 기록도 남기지 않는다.
+    const before = store.transcriptRead(to).entries.length;
+    const refused = await tool.execute({ action: "message", to, text: "남의 이미지", attachmentIds: [foreignId] }, { cwd: dir }) as { isError: boolean; structuredContent: { error?: string } };
+    expect(refused).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });
+    expect(store.transcriptRead(to).entries).toHaveLength(before);
+    expect(store.transcriptRead(from).entries.at(-1)).toMatchObject({ kind: "sent", ok: false, error: "attachment_not_available" });
+    await supervisor.dispose();
+  } finally { await supervisor.dispose(); vi.useRealTimers(); }
+});
+
+it("shares the turn image budget across human and commodore mail", async () => {
+  // 혼합 예산 대표 — 사람 5MiB + mail 5MiB는 한 턴 8MiB를 넘으므로 두 턴에 나눈다. 각 턴 raw·세션 한도 안.
+  vi.useFakeTimers();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-mixed-budget-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const from = ownership.create(); const to = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+  const humanBytes = Buffer.alloc(5 * 1024 * 1024, 2);
+  const peerBytes = Buffer.alloc(5 * 1024 * 1024, 3);
+  const humanId = "44444444-4444-4444-8444-444444444444";
+  const peerId = "55555555-5555-4555-8555-555555555555";
+  const humanMessageId = "66666666-6666-4666-8666-666666666666";
+  const humanImage = { id: humanId, mime: "image/png" as const, bytes: humanBytes };
+  const peerImage = { id: peerId, mime: "image/png" as const, bytes: peerBytes };
+  const prompts: unknown[] = [];
+  let finish = () => {};
+  const agent: AgentHost = { createSession: async (options) => ({
+    send: async (input) => {
+      prompts.push(input);
+      await new Promise<void>((resolve) => { finish = () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolve(); }; });
+    },
+    steer: () => false, cancel: () => finish(), dispose: async () => {},
+  }) };
+  const make = () => createHostSupervisor({ store, agent, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+    attachments: { read: () => [humanImage], release: () => {}, claim: () => 0, rollbackClaim: () => {} } as never,
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+    board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+    emit: () => {},
+  });
+  let supervisor = make();
+  const send = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
+  try {
+    supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    store.transcriptAppend(to, { kind: "message", text: "사람 첨부", messageId: humanMessageId, attachments: [{ id: humanId }], imageBytes: humanBytes.byteLength });
+    send(from, { to, text: "사령관 첨부", attachmentIds: [peerId] }, { readAttachments: () => [peerImage], readBriefImages: () => { throw new Error("attachment_not_available"); } });
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(1);
+    const rawOf = (prompt: unknown) => (Array.isArray(prompt) ? prompt : []).filter((block: { type: string }) => block.type === "image").reduce((sum: number, block: { source: { data: string } }) => sum + Buffer.from(block.source.data, "base64").byteLength, 0);
+    const firstRaw = rawOf(prompts[0]);
+    expect(firstRaw).toBeLessThanOrEqual(MAX_COMMODORE_TURN_IMAGE_BYTES);
+    expect(firstRaw).toBeLessThanOrEqual(MAX_COMMODORE_SESSION_IMAGE_BYTES);
+    const firstImages = (Array.isArray(prompts[0]) ? prompts[0] as { type: string }[] : []).filter((block) => block.type === "image");
+    expect(firstImages).toHaveLength(1);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(2);
+    const secondRaw = rawOf(prompts[1]);
+    expect(secondRaw).toBeLessThanOrEqual(MAX_COMMODORE_TURN_IMAGE_BYTES);
+    const secondImages = (Array.isArray(prompts[1]) ? prompts[1] as { type: string }[] : []).filter((block) => block.type === "image");
+    expect(secondImages).toHaveLength(1);
+    expect(firstRaw + secondRaw).toBe(humanBytes.byteLength + peerBytes.byteLength);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(store.transcriptRead(to).entries.filter((entry) => entry.kind === "received-read")).toHaveLength(1);
+    await supervisor.dispose();
+  } finally { await supervisor.dispose(); vi.useRealTimers(); }
+});
+
+it("delivers later mail when an earlier mail image expired", async () => {
+  // 원본 상실 대표 — 먼저 온 mail 사본이 지워져도 그 mail은 텍스트+만료 표시로 처리하고 확정해, 다음 mail이 막히지 않는다.
+  vi.useFakeTimers();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-mail-expiry-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const from = ownership.create(); const to = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x07]);
+  const firstId = "77777777-7777-4777-8777-777777777777";
+  const secondId = "88888888-8888-4888-8888-888888888888";
+  const firstImage = { id: firstId, mime: "image/png" as const, bytes: png };
+  const secondImage = { id: secondId, mime: "image/png" as const, bytes: png };
+  let capturedTurn: CommodoreTurnBindings | undefined;
+  const prompts: unknown[] = [];
+  let finish = () => {};
+  const agent: AgentHost = { createSession: async (options) => ({
+    send: async (input) => {
+      prompts.push(input);
+      await new Promise<void>((resolve) => { finish = () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolve(); }; });
+    },
+    steer: () => false, cancel: () => finish(), dispose: async () => {},
+  }) };
+  const make = () => createHostSupervisor({ store, agent, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+    board: () => ({ tools: (_id, turn) => { capturedTurn = turn; return []; }, watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+    emit: () => {},
+  });
+  let supervisor = make();
+  const send = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
+  try {
+    supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    const first = send(from, { to, text: "첫 이미지", attachmentIds: [firstId] }, { readAttachments: () => [firstImage], readBriefImages: () => { throw new Error("attachment_not_available"); } });
+    send(from, { to, text: "둘째 이미지", attachmentIds: [secondId] }, { readAttachments: () => [secondImage], readBriefImages: () => { throw new Error("attachment_not_available"); } });
+    // 첫 mail 원본을 전달 전에 잃는다 — trim·삭제·손상과 같은 자리다.
+    store.images.remove(to, first.messageId);
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(1);
+    const blocks = Array.isArray(prompts[0]) ? prompts[0] as { type: string; text?: string }[] : [];
+    expect(blocks.filter((block) => block.type === "image")).toHaveLength(1);
+    expect(blocks.map((block) => block.text ?? "").join("\n")).toContain("original expired before delivery");
+    // 만료된 첫 mail은 복사할 수 없지만, 둘째 mail은 같은 턴에 복사할 수 있다.
+    expect(() => capturedTurn?.readAttachments([firstId])).toThrow("attachment_not_available");
+    expect(capturedTurn?.readAttachments([secondId]).map(({ id }) => id)).toEqual([secondId]);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(supervisor.status(to)?.phase).toBe("idle");
+    expect(store.pendingReceived(to)).toHaveLength(0);
+    const reads = store.transcriptRead(to).entries.filter((entry) => entry.kind === "received-read");
+    expect(reads.flatMap((entry) => (entry as { seqs: readonly number[] }).seqs)).toHaveLength(2);
+    await supervisor.dispose();
+  } finally { await supervisor.dispose(); vi.useRealTimers(); }
+});
+
+it("attaches retained prior-turn person and covered taskforce images via objective add while rejecting taskforce mail relay, outside-participation taskforce, foreign, prior-turn mail and evicted images", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-14T12:00:00Z"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-prior-turn-images-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const from = ownership.create(); const to = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+  const taskforce = createTaskforceStore({ root: path.join(dir, "taskforce"), emit: () => {} });
+  const files = createLaunchAttachmentStore({ dataDir: dir, now: Date.now });
+  const attachments = files.forPlugin("objectives");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const foreignId = "12121212-1212-4121-8121-121212121212";
+  const mailId = "34343434-3434-4343-8343-343434343434";
+  const objectiveStore = createObjectiveStore({
+    dirOf: (commodoreId) => path.join(entities.dirOf(commodoreId) ?? dir, "objectives"),
+    commodoreIds: entities.ids,
+    objectiveRecords: { get: () => null, list: () => [] },
+    emit: () => {},
+  });
+  const objectiveLaunch = {
+    create: async (input: Parameters<typeof objectiveStore.adopt>[1] & { commodoreId: string; theaterId: string; title: string; groupId: string | null }) =>
+      objectiveStore.adopt(randomUUID(), input, { commodoreId: input.commodoreId, theaterId: input.theaterId || "t1", title: input.title, groupId: input.groupId ?? null, cwd: dir, createdAt: Date.now(), sessionName: input.title,  }),
+    observeBoard: () => null,
+    busy: () => false,
+  } as never;
+  const boardCtx = {
+    resolveCreation: (commodoreId: string) => ({ commodoreId, cwd: dir }),
+    ownedTheaterIds: () => ["t1"],
+    objectiveRecords: { get: () => null, list: () => [] },
+  } as never;
+
+  const prompts: unknown[] = [];
+  let toolsForTurn: Record<string, ConsoleMcpTool> = {};
+  // 사령관마다 자기 턴의 도구·바인딩 — 두 사령관의 턴이 겹쳐도 검증 대상(`to`)의 것을 고른다.
+  const toolsByOwner = new Map<string, Record<string, ConsoleMcpTool>>();
+  const turnsByOwner = new Map<string, CommodoreTurnBindings>();
+  let capturedTurn: CommodoreTurnBindings | undefined;
+  let onTurn: (() => Promise<void>) | undefined;
+  let finish = () => {};
+  const agent: AgentHost = { createSession: async (options) => {
+    // 두 사령관의 턴이 함께 돌 수 있다 — 검증 대상(`to`)과 다른 사령관의 턴을 가른다.
+    const mine = options.sessionName?.includes(to.slice(0, 12)) === true;
+    let releaseOther: (() => void) | null = null;
+    return {
+      send: async (input) => {
+        prompts.push(input);
+        if (onTurn && mine) await onTurn();
+        await new Promise<void>((resolve) => {
+          const done = () => { releaseOther = null; options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolve(); };
+          if (mine) finish = done; else releaseOther = done;
+        });
+      },
+      steer: () => false, cancel: () => { if (mine) finish(); else releaseOther?.(); }, dispose: async () => {},
+    };
+  } };
+  let supervisor: ReturnType<typeof createHostSupervisor>;
+  const send = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
+  supervisor = createHostSupervisor({
+    store, agent, attachments, taskforce, theaterIds: () => ["t1"], cwd: entities.dirOf, theater: () => ({ label: "test", root: dir }),
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, taskforce: true }),
+    managementTools: (commodoreId, mgmtTurn) => {
+      const mgmtTools = createCommodoreManagementTools({
+        hasPersonMessage: mgmtTurn.hasPersonMessage, stopping: mgmtTurn.stopping, list: entities.ids,
+        create: () => { throw new Error("unexpected_create"); },
+        message: (input) => send(commodoreId, input, mgmtTurn),
+      });
+      toolsForTurn = { ...toolsByOwner.get(commodoreId), ...Object.fromEntries(mgmtTools.map((tool) => [tool.name, tool])) };
+      toolsByOwner.set(commodoreId, toolsForTurn);
+      return mgmtTools;
+    },
+    board: () => ({
+      tools: (commodoreId, turn) => {
+        capturedTurn = turn;
+        turnsByOwner.set(commodoreId, turn);
+        const boardTools = createCommodoreBoardTools(boardCtx, objectiveStore, objectiveLaunch, commodoreId, turn.readAttachments);
+        const coreTools = createCommodoreTools({ commodoreId, theaterRoot: dir, store, taskforce });
+        toolsForTurn = { ...toolsByOwner.get(commodoreId), ...Object.fromEntries([...boardTools, ...coreTools].map((tool) => [tool.name, tool])) };
+        toolsByOwner.set(commodoreId, toolsForTurn);
+        return boardTools;
+      },
+      watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }),
+      objective: () => null,
+    }),
+    emit: () => {},
+  });
+
+  const routeCtx = {
+    pluginId: "objectives",
+    host: {
+      attachments,
+      security: { isTerminalAuthorized: () => true },
+      http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
+      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }) },
+    },
+  } as unknown as CommodoreRouteContext;
+  let routeBody: unknown = {};
+  let routeResult: { status: number; value: any } = { status: 0, value: null };
+  const postHumanMessage = async (commodoreId: string, text: string, bytes?: Buffer) => {
+    const attachmentIds = bytes ? [files.save(bytes).id] : undefined;
+    routeBody = { commodoreId, text, ...(attachmentIds ? { attachmentIds } : {}) };
+    const target = createCommodoreRoutes(routeCtx, store, { acceptsMessage: (id) => supervisor.acceptsMessage(id), assertWritable: ownership.assertWritable }).find((r) => r.name === "commodore/message")!;
+    await target.handler({ req: { method: "POST", url: "/commodore/message" } as never, res: {} as never, pathname: "commodore/message" });
+    expect(routeResult.status).toBe(200);
+    return { id: attachmentIds?.[0], entry: routeResult.value.entry as { seq: number; messageId: string } };
+  };
+
+  try {
+    supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+
+    // 1턴: 사람 이미지(유지 1건 + 회수될 1건), 타 사령관 사람 이미지, 타 사령관 mail 이미지, TaskForce 이미지를 심는다.
+    const kept = await postHumanMessage(to, "사람 사진 1", png);
+    const evicted = await postHumanMessage(to, "지워질 사진", png);
+    const foreignMsgId = randomUUID();
+    store.transcriptAppend(from, { kind: "message", messageId: foreignMsgId, text: "타 사령관 사람 사진", attachments: [{ id: foreignId }], imageBytes: png.byteLength });
+    expect(store.images.save(from, foreignMsgId, [{ id: foreignId, mime: "image/png", bytes: png }])).toBe(true);
+    const mailSent = send(from, { to, text: "동료 메일 사진", attachmentIds: [mailId] }, {
+      readAttachments: () => [{ id: mailId, mime: "image/png", bytes: png }],
+      readBriefImages: () => { throw new Error("attachment_not_available"); },
+    });
+    const tf = taskforce.create({ name: "tf", topic: "images", members: [from, to] });
+    const draftSeq = tf.state.lastSeq + 1;
+    const savedTf = taskforce.saveImages(tf.state.id, draftSeq, [{ name: "tf.png", mime: "image/png", bytes: png }]);
+    const tfEntry = taskforce.append(tf.state.id, { speaker: { kind: "person" }, text: "TF 사진", images: savedTf });
+    taskforce.moveImages(tf.state.id, draftSeq, tfEntry.entry.seq);
+    const tfImageId = tfEntry.entry.images![0]!.id;
+    expect(taskforce.readImage(tf.state.id, tfEntry.entry.seq, tfImageId)).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(1);
+    const turn1Text = (Array.isArray(prompts[0]) ? prompts[0] as { type: string; text?: string }[] : [])
+      .filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n");
+    expect(turn1Text).toContain("Attached images from the person (copy with attachmentIds; do not reconstruct them as text):");
+    expect(turn1Text).toContain("Attached mail images (copy with attachmentIds before the turn ends; do not reconstruct them as text):");
+    expect(turn1Text).toContain(`Attached Commodore images for message ${mailSent.messageId}:`);
+    expect(turn1Text).toContain(`1. ${tfImageId}`);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(attachments.read(to, kept.entry.messageId)).toEqual([]);
+    expect(() => turnsByOwner.get(to)?.readAttachments([kept.id!])).toThrow("attachment_not_available");
+    store.images.remove(to, evicted.entry.messageId);
+    // 탈퇴 뒤 올라온 TF 사람 이미지는 참여 구간 밖이므로 브리핑 복사가 거절되어야 한다.
+    taskforce.removeMember(tf.state.id, to);
+    const afterLeaveDraftSeq = taskforce.read(tf.state.id)!.lastSeq + 1;
+    const savedAfterLeave = taskforce.saveImages(tf.state.id, afterLeaveDraftSeq, [{ name: "outside.png", mime: "image/png", bytes: png }]);
+    const afterLeaveEntry = taskforce.append(tf.state.id, { speaker: { kind: "person" }, text: "탈퇴 뒤 TF 사진", images: savedAfterLeave });
+    taskforce.moveImages(tf.state.id, afterLeaveDraftSeq, afterLeaveEntry.entry.seq);
+    const outsideTfImageId = afterLeaveEntry.entry.images![0]!.id;
+
+    // 2턴(텍스트만 깨움): conversation 노출, 이전 턴 사람·참여 구간 TF 이미지의 목표 브리핑 첨부, 1:1 연락·비참여 구간·타 사령관·이전 턴 mail·회수 이미지 거절을 검증한다.
+    let turn2Checks: Record<string, any> = {};
+    onTurn = async () => {
+      const ownTools = toolsByOwner.get(to)!;
+      const searchRes = await ownTools.conversation!.execute({ action: "search", target: "own", query: "사람 사진 1" }, { cwd: dir }) as any;
+      const aroundRes = await ownTools.conversation!.execute({ action: "around", anchor: { source: "own", seq: kept.entry.seq }, before: 0, after: 0 }, { cwd: dir }) as any;
+      const mailSearch = await ownTools.conversation!.execute({ action: "search", target: "own", speaker: "other" }, { cwd: dir }) as any;
+      const tfSearch = await ownTools.conversation!.execute({ action: "search", target: "taskforce", taskforceId: tf.state.id, query: "TF 사진" }, { cwd: dir }) as any;
+      const tfAround = await ownTools.conversation!.execute({ action: "around", anchor: { source: tf.state.id, seq: tfEntry.entry.seq }, before: 0, after: 0 }, { cwd: dir }) as any;
+      const objAdd = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "이전 사진 목표", note: "비교", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
+      const objEdit = await ownTools.objective!.execute({ action: "edit", objectiveId: objAdd.structuredContent?.objectiveId, brief: "수정 브리핑", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
+      const msgOk = await ownTools.commodores!.execute({ action: "message", to: from, text: "이전 사람 사진 전달", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
+      const foreignObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "타 사령관", attachmentIds: [foreignId] }, { cwd: dir }) as any;
+      const foreignMsg = await ownTools.commodores!.execute({ action: "message", to: from, text: "타 사령관", attachmentIds: [foreignId] }, { cwd: dir }) as any;
+      const staleMailObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "지난 메일", attachmentIds: [mailId] }, { cwd: dir }) as any;
+      const staleMailMsg = await ownTools.commodores!.execute({ action: "message", to: from, text: "지난 메일", attachmentIds: [mailId] }, { cwd: dir }) as any;
+      const tfMsg = await ownTools.commodores!.execute({ action: "message", to: from, text: "TF 사진 메일 전달 시도", attachmentIds: [tfImageId] }, { cwd: dir }) as any;
+      const tfObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "TF", attachmentIds: [tfImageId] }, { cwd: dir }) as any;
+      const outsideTfObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "비참여 TF", attachmentIds: [outsideTfImageId] }, { cwd: dir }) as any;
+      const evictedObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "회수", attachmentIds: [evicted.id!] }, { cwd: dir }) as any;
+      turn2Checks = { searchRes, aroundRes, mailSearch, tfSearch, tfAround, objAdd, objEdit, msgOk, foreignObj, foreignMsg, staleMailObj, staleMailMsg, tfObj, tfMsg, outsideTfObj, evictedObj };
+    };
+    await postHumanMessage(to, "이전 턴 사진으로 목표 만들고 전달해줘");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(turn2Checks.searchRes.structuredContent.results[0]).toMatchObject({ hasImages: true, attachmentIds: [kept.id] });
+    expect(turn2Checks.aroundRes.structuredContent.items[0]).toMatchObject({ hasImages: true, attachmentIds: [kept.id] });
+    expect(turn2Checks.mailSearch.structuredContent.results[0]).toMatchObject({ hasImages: true });
+    expect(turn2Checks.mailSearch.structuredContent.results[0]).not.toHaveProperty("attachmentIds");
+    expect(turn2Checks.tfSearch.structuredContent.results[0]).toMatchObject({ hasImages: true, attachmentIds: [tfImageId] });
+    expect(turn2Checks.tfAround.structuredContent.items[0]).toMatchObject({ hasImages: true, attachmentIds: [tfImageId] });
+    expect(turn2Checks.objAdd).toMatchObject({ isError: false, structuredContent: { ok: true } });
+    expect(turn2Checks.objEdit).toMatchObject({ isError: false, structuredContent: { ok: true } });
+    const createdObj = objectiveStore.find(turn2Checks.objAdd.structuredContent.objectiveId as string)!;
+    expect(createdObj.attachments).toHaveLength(2);
+    for (const attachment of createdObj.attachments) {
+      expect(fs.readFileSync(objectiveStore.attachmentPath(createdObj, attachment))).toEqual(png);
+    }
+    expect(turn2Checks.tfObj).toMatchObject({ isError: false, structuredContent: { ok: true } });
+    const createdTfObj = objectiveStore.find(turn2Checks.tfObj.structuredContent.objectiveId as string)!;
+    expect(createdTfObj.attachments).toHaveLength(1);
+    expect(fs.readFileSync(objectiveStore.attachmentPath(createdTfObj, createdTfObj.attachments[0]!))).toEqual(png);
+    expect(turn2Checks.tfMsg).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });
+    expect(turn2Checks.outsideTfObj).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });
+    expect(turn2Checks.msgOk).toMatchObject({ isError: false, structuredContent: { delivered: true } });
+    expect(store.images.read(from, turn2Checks.msgOk.structuredContent.messageId as string, kept.id!)?.bytes).toEqual(png);
+    expect(turn2Checks.foreignObj).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });
+    expect(turn2Checks.foreignMsg).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });
+    expect(store.images.read(to, mailSent.messageId, mailId)?.bytes).toEqual(png);
+    expect(turn2Checks.staleMailObj).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });
+    expect(turn2Checks.staleMailMsg).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });
+    expect(turn2Checks.evictedObj).toMatchObject({
+      isError: true,
+      structuredContent: { error: "attachment_not_available", hint: "Use image IDs allowed by this tool. If an image is unavailable, ask the person to resend it." },
+    });
+
+    // clear(transcriptClearedThrough) 이후에는 conversation 과 첨부 모두 차단된다.
+    await supervisor.clear(to);
+    let afterClearObj: any;
+    onTurn = async () => {
+      afterClearObj = await toolsForTurn.objective!.execute({ action: "add", theaterId: "t1", title: "clear 뒤", attachmentIds: [kept.id!] }, { cwd: dir });
+    };
+    await postHumanMessage(to, "clear 뒤 확인");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(afterClearObj).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });
+    await supervisor.dispose();
+  } finally { await supervisor.dispose(); files.cleanup(); vi.useRealTimers(); }
+});
+
+it("rejects mail when pending images would exceed the retained budget and trims after delivery", async () => {
+  // 수신자별 전달 대기 총량 대표 — 상한을 넘으면 저장·수신 기록 없이 거절하고, 처리 뒤에는 상한 안으로 회수한다.
+  vi.useFakeTimers();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-pending-budget-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const from = ownership.create(); const to = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {}, maxRetainedImageBytes: 10 });
+  const firstId = "99999999-9999-4999-8999-999999999999";
+  const secondId = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x08]);
+  const firstImage = { id: firstId, mime: "image/png" as const, bytes: png };
+  const secondImage = { id: secondId, mime: "image/png" as const, bytes: png };
+  const prompts: unknown[] = [];
+  let finish = () => {};
+  const agent: AgentHost = { createSession: async (options) => ({
+    send: async (input) => {
+      prompts.push(input);
+      await new Promise<void>((resolve) => { finish = () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolve(); }; });
+    },
+    steer: () => false, cancel: () => finish(), dispose: async () => {},
+  }) };
+  const make = () => createHostSupervisor({ store, agent, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+    board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+    emit: () => {},
+  });
+  let supervisor = make();
+  const send = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
+  const turnFor = (image: { id: string; mime: "image/png"; bytes: Buffer }) => ({
+    readAttachments: () => [image],
+    readBriefImages: () => { throw new Error("attachment_not_available"); },
+  });
+  try {
+    supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    const first = send(from, { to, text: "첫 이미지", attachmentIds: [firstId] }, turnFor(firstImage));
+    expect(store.pendingReceived(to)).toHaveLength(1);
+    expect(store.images.bytes(to)).toBe(png.byteLength);
+    const before = store.transcriptRead(to).entries.length;
+    expect(() => send(from, { to, text: "둘째 이미지", attachmentIds: [secondId] }, turnFor(secondImage))).toThrow("attachment_budget_exceeded");
+    expect(store.pendingReceived(to)).toHaveLength(1);
+    expect(store.images.bytes(to)).toBe(png.byteLength);
+    expect(store.transcriptRead(to).entries).toHaveLength(before);
+    expect(store.transcriptRead(from).entries.at(-1)).toMatchObject({ kind: "sent", ok: false, error: "attachment_budget_exceeded" });
+    // 첫 mail을 처리하면 대기·진행 보호가 풀린 사본이 상한 안으로 회수된다.
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    expect(prompts).toHaveLength(1);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(store.pendingReceived(to)).toHaveLength(0);
+    expect(store.images.bytes(to)).toBeLessThanOrEqual(10);
+    // 보호되지 않은 오래된 사본으로 상한이 차 있어도 새 이미지 mail은 수락되고, 저장 후 총량 ≤ cap.
+    const accepted = send(from, { to, text: "보호되지 않은 사본이 있어도 수락", attachmentIds: [secondId] }, turnFor(secondImage));
+    expect(accepted.delivered).toBe(true);
+    expect(store.images.bytes(to)).toBeLessThanOrEqual(10);
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(store.pendingReceived(to)).toHaveLength(0);
+    // 송신 수락을 우회한 초과분도 받은 처리 뒤에는 상한 안으로 돌아온다.
+    const thirdId = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb";
+    const fourthId = "cccccccc-cccc-4ccc-cccc-cccccccccccc";
+    const thirdMessageId = "dddddddd-dddd-4ddd-dddd-dddddddddddd";
+    const fourthMessageId = "eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee";
+    const thirdImage = { id: thirdId, mime: "image/png" as const, bytes: png };
+    const fourthImage = { id: fourthId, mime: "image/png" as const, bytes: png };
+    store.transcriptAppend(to, { kind: "received", messageId: thirdMessageId, from: { id: from, alias: "Sender" }, text: "추가 1", attachments: [{ id: thirdId }], imageBytes: png.byteLength });
+    expect(store.images.save(to, thirdMessageId, [thirdImage])).toBe(true);
+    store.transcriptAppend(to, { kind: "received", messageId: fourthMessageId, from: { id: from, alias: "Sender" }, text: "추가 2", attachments: [{ id: fourthId }], imageBytes: png.byteLength });
+    expect(store.images.save(to, fourthMessageId, [fourthImage])).toBe(true);
+    expect(store.images.bytes(to)).toBeGreaterThan(10);
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    finish(); await vi.advanceTimersByTimeAsync(1);
+    expect(store.pendingReceived(to)).toHaveLength(0);
+    expect(store.images.bytes(to)).toBeLessThanOrEqual(10);
+    await supervisor.dispose();
+  } finally { await supervisor.dispose(); vi.useRealTimers(); }
+});
+
+it("creates a Commodore with owned Theaters and selected context atomically, rolling back initialization failures", async () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-create-"))); dirs.push(dir);
+  const theater = path.join(dir, "project"); fs.mkdirSync(theater);
+  const paths = { consoleDataDir: dir, workspaceHash };
+  const ownership = createCommodoreOwnership(paths as never);
+  const { entities } = ownership;
+  const sourceId = ownership.create();
+  const events: CommodoreEvent[] = [];
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit: (event) => events.push(event), now: () => 1_000 });
+  store.setAlias(sourceId, "Source"); store.setTheaters(sourceId, [{ path: theater }]);
+  const memory = store.memory.save(sourceId, { branch: "lessons", topic: "Browser", slug: "isolation", title: "Isolation", description: "Use disposable state", why: "Protect user data", how: "Use an isolated root", sources: [{ objectiveId: "o1", title: "Browser work" }], links: ["lessons/Browser/unselected"] });
+  const sourceBytes = fs.readFileSync(path.join(entities.dirOf(sourceId)!, "state.json"), "utf8");
+  const created = vi.fn();
+  // 화면 선택기와 같은 로스터에는 Haiku가 있지만 사람이 AI Gateway에서 켠 지휘관 모델은 Opus뿐이다.
+  const models = { roster: () => [{ id: "gateway:claude", label: "Claude", rows: [{ id: "haiku[1m]", label: "Haiku", launch: { model: "haiku[1m]" } }] }], enabled: () => new Set(["opus[1m]"]) };
+  const create = createCommodoreCreator({ ownership, store, created, models });
+  const tool = createCommodoreManagementTools({ hasPersonMessage: () => true, stopping: () => false, list: () => entities.ids().map((id) => ({ commodoreId: id, theaters: entities.theatersOf(id) })), create: (input) => create(sourceId, input) })[0]!;
+  const input = { action: "create", alias: "Browser", theaters: [theater], description: "Own Browser work", intel: ["Keep work isolated"], memoryRefs: [memory.ref] };
+  const call = (args: unknown) => tool.execute(args, { cwd: dir }) as Promise<{ isError: boolean; structuredContent: Record<string, any> }>;
+  events.length = 0;
+  // 소유하지 않은 실제 폴더도 새 세션 경계로 넘기지 않는다.
+  expect(await call({ ...input, theaters: [dir] })).toMatchObject({ isError: true, structuredContent: { error: "theater_not_owned" } });
+  // 사령관이 넘긴 지휘관 모델은 켠 것만 받는다 — 거절된 생성은 UUID·사건을 남기지 않는다.
+  expect(await call({ ...input, commanderModel: "haiku[1m]" })).toMatchObject({ isError: true, structuredContent: { error: "model_not_enabled", model: "haiku[1m]" } });
+  expect(entities.ids()).toEqual([sourceId]);
+  // 기억 항목을 쓴 뒤 인덱스 쓰기를 실패시킨다. 일부 파일·UUID·사건도 남아서는 안 된다.
+  const rename = fs.renameSync;
+  const fault = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (String(to).includes(`${path.sep}.new-`) && String(to).endsWith(`${path.sep}memory${path.sep}MEMORY.md`)) throw new Error("injected_write_failure");
+    return rename(from, to);
+  });
+  try { expect(await call(input)).toMatchObject({ isError: true, structuredContent: { error: "injected_write_failure" } }); }
+  finally { fault.mockRestore(); }
+  expect(entities.ids()).toEqual([sourceId]);
+  expect(fs.readdirSync(path.join(dir, "commodore"))).toEqual([sourceId]);
+  expect(events).toEqual([]); expect(created).not.toHaveBeenCalled();
+  created.mockImplementationOnce(() => { throw new Error("injected_host_failure"); });
+  expect(await call(input)).toMatchObject({ isError: true, structuredContent: { error: "injected_host_failure" } });
+  expect(entities.ids()).toEqual([sourceId]);
+  expect(fs.readdirSync(path.join(dir, "commodore"))).toEqual([sourceId]);
+  expect(events).toEqual([]);
+
+  const result = await call(input);
+  expect(result.isError).toBe(false);
+  const id = result.structuredContent.commodoreId as string;
+  expect(result.structuredContent.target).toBe(`commodore:${id}`);
+  expect(id).not.toBe(sourceId);
+  expect(store.read(id)).toMatchObject({ alias: "Browser", autoMemoryEnabled: false, description: { text: input.description, rev: 1 }, intel: [{ text: input.intel[0], source: `commodore:${sourceId}` }] });
+  expect(store.read(id)?.routines ?? []).toEqual([]);
+  expect(entities.theatersOf(id)).toEqual([{ path: theater }]);
+  expect(ownership.additionalDirectories(id)).toEqual([theater]);
+  expect(store.memory.read(id, memory.ref)).toEqual({ ...memory, links: [] });
+  expect(store.memory.read(sourceId, memory.ref)).toEqual(memory);
+  expect(fs.readFileSync(path.join(entities.dirOf(sourceId)!, "state.json"), "utf8")).toBe(sourceBytes);
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({ op: "state", commodoreId: id, change: "created", state: { alias: "Browser", intel: [{ source: `commodore:${sourceId}` }] } });
+  expect((await call({ action: "list" })).structuredContent.commodores).toContainEqual({ commodoreId: id, theaters: [{ path: theater }] });
+  const restored = createCommodoreOwnership(paths as never);
+  expect(restored.entities.ids().sort()).toEqual([sourceId, id].sort());
+  expect(restored.entities.theatersOf(id)).toEqual([{ path: theater }]);
+});
+
+it("holds deletion admission until writers stop and preserves the owner on stop or rename failure", async () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-delete-hold-"))); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const id = ownership.create();
+  const store = createHostStore({ dirOf: ownership.entities.dirOf, commodoreIds: ownership.entities.ids, theatersOf: ownership.entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+  store.setAlias(id, "Owned");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const stop = vi.fn(async (): Promise<void> => { await gate; throw new Error("archive_stop_failed"); });
+  const rollback = vi.fn(), committed = vi.fn(), removing = vi.fn(), removed = vi.fn();
+  const detach = vi.fn(() => ({ removedObjectives: 1, rollback, committed }));
+  const deletion = createCommodoreDeletion({ ownership, store, consoleDataDir: dir,
+    supervisor: { stopForDeletion: async () => {}, sync: () => {} } as never,
+    summary: () => ({ commodoreId: id, alias: "Owned", label: "Owned", theaters: [], active: false, run: { phase: "off", totals: { session: 0, costUsd: 0, actions: 0 } } }) as never,
+    host: { preview: () => ({ objectives: { total: 1, active: 1, archived: 0 }, runningSessions: 1 }), stopObjectives: stop, detachObjectives: detach, cleanup: () => ["settings_cleanup_failed"], claudeProjectsDirectory: path.join(dir, "claude", "projects") }, removing, removed,
+  });
+  const deleting = deletion.remove(id, "Owned");
+  const failed = expect(deleting).rejects.toThrow("archive_stop_failed");
+  expect(() => ownership.assertWritable(id)).toThrow("commodore_deleting");
+  await expect(deletion.remove(id, "Owned")).rejects.toThrow("commodore_deleting");
+  expect(ownership.entities.dirOf(id)).not.toBeNull();
+  expect(detach).not.toHaveBeenCalled();
+  release(); await failed;
+  expect(() => ownership.assertWritable(id)).not.toThrow();
+  expect(store.read(id)?.alias).toBe("Owned");
+  stop.mockImplementation(async () => {});
+  const rename = vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("rename_failed"); });
+  try { await expect(deletion.remove(id, "Owned")).rejects.toThrow("rename_failed"); } finally { rename.mockRestore(); }
+  expect(rollback).toHaveBeenCalledTimes(1);
+  expect(committed).not.toHaveBeenCalled();
+  expect(ownership.entities.dirOf(id)).not.toBeNull();
+  expect(removed).not.toHaveBeenCalled();
+  expect(removing).not.toHaveBeenCalled();
+  removing.mockImplementation(() => { expect(ownership.entities.dirOf(id)).toBeNull(); expect(committed).not.toHaveBeenCalled(); });
+  committed.mockImplementation(() => { expect(removing).toHaveBeenCalledWith(id, []); expect(removed).not.toHaveBeenCalled(); });
+  expect(await deletion.remove(id, "Owned")).toEqual({ deleted: id, removedObjectives: 1, warnings: ["settings_cleanup_failed"] });
+  expect(store.read(id)).toBeNull();
+  expect(ownership.entities.ids()).toEqual([]);
+  expect(removed).toHaveBeenCalledWith(id, []);
+});
+
+function harness(now?: () => number, maxRetainedImageBytes?: number) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-"));
+  dirs.push(dir);
+  const objectivesDir = path.join(dir, "workspaces", "project", "objectives");
+  const events: CommodoreEvent[] = [];
+  let experiments = { ...DEFAULT_EXPERIMENT_SETTINGS };
+  let routeBody: unknown = {};
+  let routeResult: { status: number; value: unknown } = { status: 0, value: null };
+  let authorized = true;
+  const ctx = {
+    pluginId: "objectives",
+    host: {
+      security: { isTerminalAuthorized: () => authorized },
+      http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
+      experiments: { read: () => experiments },
+    },
+  } as unknown as CommodoreRouteContext;
+  let clock = 1_000;
+  const store = createCommodoreStore({ dirOf: (theaterId) => (theaterId === "t1" ? objectivesDir : null), emit: (event) => events.push(event), now: now ?? (() => clock++), ...(maxRetainedImageBytes !== undefined ? { maxRetainedImageBytes } : {}) });
+  const route = async (name: string, body: Record<string, unknown>, hooks: CommodoreRouteHooks = {}, method?: string) => {
+    routeBody = body;
+    routeResult = { status: 0, value: null };
+    const target = createCommodoreRoutes(ctx, store, { theaterIds: () => ["t1"], ...hooks }).find((entry) => entry.name === name)!;
+    const query = new URLSearchParams(Object.entries(body).map(([key, value]) => [key, String(value)]));
+    const res = {
+      writeHead: (status: number, headers: unknown) => { routeResult = { status, value: { headers } }; },
+      end: (bytes: Uint8Array) => { routeResult.value = { ...(routeResult.value as object), bytes }; },
+    };
+    await target.handler({ req: { method: method ?? target.method, url: `/${name}?${query}` } as never, res: res as never, pathname: name });
+    return routeResult as { status: number; value: Record<string, unknown> & { state?: Record<string, unknown>; error?: string } };
+  };
+  return { ctx, store, events, route, objectivesDir, experiments: () => experiments, setExperiments: (next: Partial<typeof experiments>) => { experiments = resolveExperimentSettings({ ...experiments, ...next }); }, setAuthorized: (next: boolean) => { authorized = next; } };
+}
+
+describe("commodore cli gate", () => {
+  it("reports the host CLI status and stays open when no probe is wired", async () => {
+    const h = harness();
+    expect((await h.route("commodore/cli-status", { commodoreId: "t1" }, { cliStatus: async () => ({ status: "missing" }) })).value).toMatchObject({ status: "missing" });
+    expect((await h.route("commodore/cli-status", { commodoreId: "t1" }, { cliStatus: async () => ({ status: "signedout" }) })).value).toMatchObject({ status: "signedout" });
+    // 옛 호스트·테스트에는 판정 훅이 없다 — 근거 없이 보내기를 막지 않는다.
+    expect((await h.route("commodore/cli-status", { commodoreId: "t1" })).value).toMatchObject({ status: "ready" });
+    expect((await h.route("commodore/cli-status", { commodoreId: "unknown" })).status).toBe(404);
+  });
+});
+
+describe("commodore theater state", () => {
+  it("persists UUID entities with canonical non-exclusive Theater scopes and isolated routines, description and intel", async () => {
+    const h = harness();
+    // 엔티티 저장 무결성: id는 폴더에만, 연결은 path 하나만 남기고 색인은 재구성한다.
+    const root = path.join(h.objectivesDir, "entities");
+    const theater = path.join(h.objectivesDir, "theater");
+    fs.mkdirSync(theater, { recursive: true });
+    const canonical = fs.realpathSync.native(theater);
+    const entities = createCommodoreEntities(root, workspaceHash);
+    const id = entities.create(theater);
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(entities.create(theater)).toBe(id);
+    const entityFile = path.join(root, id, "state.json");
+    const disk = JSON.parse(fs.readFileSync(entityFile, "utf8"));
+    expect(disk.theaters).toEqual([{ path: canonical }]);
+    expect(disk).not.toHaveProperty("id");
+    expect(entities.resolve(workspaceHash(canonical))).toBe(id);
+    const entityEvents: CommodoreEvent[] = [];
+    const entityStore = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: entities.theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit: (event) => entityEvents.push(event) });
+    entityStore.setDescription(id, "Keep entity links intact.");
+    // UUID 이름은 경로 연결·실행 설정과 독립적으로 보존된다.
+    entityStore.setAlias(id, "Flagship");
+    const reopenedEntity = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: entities.theaterIds, emit: () => {} });
+    expect(reopenedEntity.read(id)?.alias).toBe("Flagship");
+    expect(reopenedEntity.read(id)?.routines).toBeUndefined();
+    reopenedEntity.setAlias(id, null);
+    expect(JSON.parse(fs.readFileSync(entityFile, "utf8"))).not.toHaveProperty("alias");
+    expect(JSON.parse(fs.readFileSync(entityFile, "utf8")).theaters).toEqual([{ path: canonical }]);
+    expect(entityEvents[0]).toMatchObject({ commodoreId: id, theaterIds: [workspaceHash(canonical)] });
+    expect(JSON.stringify(entityEvents)).not.toContain(canonical);
+    const secondTheater = path.join(h.objectivesDir, "second");
+    fs.mkdirSync(secondTheater);
+    const secondId = entities.create(secondTheater);
+    entityStore.setTheaters(secondId, [...entities.theatersOf(secondId), { path: canonical }]);
+    expect(entities.resolve(workspaceHash(canonical))).toBeNull();
+    expect(entities.resolveAll(workspaceHash(canonical))).toEqual([id, secondId].sort());
+    const emptyId = entities.create();
+    expect(entities.theatersOf(emptyId)).toEqual([]);
+    const beforeFailedWrite = fs.readFileSync(path.join(root, secondId, "state.json"), "utf8");
+    const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("write_failed"); });
+    expect(() => entityStore.setTheaters(secondId, [])).toThrow("write_failed");
+    rename.mockRestore();
+    expect(fs.readFileSync(path.join(root, secondId, "state.json"), "utf8")).toBe(beforeFailedWrite);
+    expect(entities.resolveAll(workspaceHash(canonical))).toContain(secondId);
+    // 손편집 중복과 링크·손상은 원본을 건드리지 않고 경고와 함께 제외한다.
+    const loser = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    fs.mkdirSync(path.join(root, loser));
+    const preserved = fs.readFileSync(entityFile, "utf8");
+    fs.writeFileSync(path.join(root, loser, "state.json"), preserved);
+    fs.symlinkSync(path.join(root, id), path.join(root, "00000000-0000-0000-0000-000000000000"));
+    fs.mkdirSync(path.join(root, "invalid-id"));
+    fs.writeFileSync(path.join(root, secondId, "state.json"), "broken");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const restored = createCommodoreEntities(root, workspaceHash);
+      expect(restored.resolveAll(workspaceHash(canonical))).toEqual([id, loser].sort());
+      expect(restored.ids().sort()).toEqual([id, loser, emptyId].sort());
+      expect(fs.readFileSync(path.join(root, loser, "state.json"), "utf8")).toBe(preserved);
+      expect(warn).toHaveBeenCalled();
+      fs.rmSync(theater, { recursive: true });
+      expect(createCommodoreEntities(root, workspaceHash).resolveAll(workspaceHash(canonical))).toEqual([id, loser].sort());
+    } finally { warn.mockRestore(); }
+    const stateFile = path.join(h.objectivesDir, "state.json");
+
+    h.setExperiments({ commodore: false }); // 옛 저장값은 사령관 표면을 숨기지 않는다.
+    expect((await h.route("commodore/state", { commodoreId: "t1" })).value).toMatchObject({ enabled: true, active: true, run: { phase: "idle", totals: { session: 0, costUsd: 0, actions: 0 } }, state: { description: { text: "", rev: 0 }, intel: [] } });
+    expect((await h.route("commodore/state", { commodoreId: "unknown" })).status).toBe(404);
+    expect(fs.existsSync(stateFile)).toBe(false);
+    expect(createCommodoreRoutes(h.ctx, h.store).some((route) => route.name === "commodore/autonomy")).toBe(false);
+    // 별칭 쓰기는 실행이 꺼져 있어도 되고, 응답·재시작·사건은 같은 사령관 상태를 읽는다.
+    expect((await h.route("commodore/alias", { commodoreId: "t1", alias: "  Flagship  " })).value).toMatchObject({ active: true, state: { alias: "Flagship" } });
+    expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).read("t1")?.alias).toBe("Flagship");
+    expect(await h.route("commodore/alias", { commodoreId: "t1", alias: "abc\u202Egnp.exe" })).toMatchObject({ status: 400 });
+    expect((await h.route("commodore/alias", { commodoreId: "t1", alias: null })).value.state).not.toHaveProperty("alias");
+    expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).read("t1")).not.toHaveProperty("alias");
+
+    // 옛 Settings 좌표는 무시하지만 Theater 별 선택은 아래 경로에서 유지된다.
+    h.setExperiments({ commodore: true, commodoreModel: "haiku", commodoreEffort: "low" });
+    expect((await h.route("commodore/state", { commodoreId: "t1" })).value).toMatchObject({ active: true, defaults: { model: "opus[1m]", effort: "high" }, run: { phase: "idle" } });
+    expect(commodoreActive(h.ctx, h.store, "t1")).toBe(true);
+    // 서랍의 요청이 사람의 언어를 남긴다 — 사령관 기록의 언어가 된다.
+    expect((await h.route("commodore/state", { commodoreId: "t1", language: "ko" })).value.state).toMatchObject({ language: "ko" });
+
+    // 지시 — 본문이 바뀔 때만 개정이 오르고, 같은 본문은 사건도 내지 않는다(사령관을 헛되이 깨우지 않는다).
+    expect((await h.route("commodore/description", { commodoreId: "t1", text: "Fix remote first." })).value.state).toMatchObject({ description: { text: "Fix remote first.", rev: 1 } });
+    const before = h.events.length;
+    expect((await h.route("commodore/description", { commodoreId: "t1", text: "Fix remote first." })).value.state).toMatchObject({ description: { rev: 1 } });
+    expect(h.events.length).toBe(before);
+
+    // 정보 — 최신이 앞이고 출처는 사람이다.
+    await h.route("commodore/intel/add", { commodoreId: "t1", text: "Users report dropped remote sessions." });
+    const added = await h.route("commodore/intel/add", { commodoreId: "t1", text: "Pairing fails after sleep." });
+    expect(added.value.state!.intel).toMatchObject([{ source: "person", text: "Pairing fails after sleep." }, { source: "person", text: "Users report dropped remote sessions." }]);
+    expect((await h.route("commodore/intel/remove", { commodoreId: "t1", intelId: "nope" })).status).toBe(404);
+    // 수정 — 그 자리에서 본문만 바뀌고 id·출처·자리·추가 시각은 그대로, editedAt 이 남는다. 같은 본문은 사건을 내지 않는다.
+    const older = (added.value.state!.intel as { id: string; at: number }[])[1]!;
+    const edited = await h.route("commodore/intel/edit", { commodoreId: "t1", intelId: older.id, text: "  Users report dropped remote sessions on Wi-Fi.  " });
+    expect(edited.value.state!.intel).toMatchObject([{ text: "Pairing fails after sleep." }, { id: older.id, at: older.at, source: "person", text: "Users report dropped remote sessions on Wi-Fi.", editedAt: expect.any(Number) }]);
+    const eventsBeforeSame = h.events.length;
+    await h.route("commodore/intel/edit", { commodoreId: "t1", intelId: older.id, text: "Users report dropped remote sessions on Wi-Fi." });
+    expect(h.events.length).toBe(eventsBeforeSame);
+    expect((await h.route("commodore/intel/edit", { commodoreId: "t1", intelId: "nope", text: "x" })).status).toBe(404);
+    expect((await h.route("commodore/intel/edit", { commodoreId: "t1", intelId: older.id, text: "   " })).status).toBe(400);
+    expect((await h.route("commodore/coordinates", { commodoreId: "t1", model: "sonnet", effort: null })).status).toBe(400);
+    // Gateway scoped Claude 표기도 받되 정준 id(실행 id)로 접어 저장한다.
+    expect((await h.route("commodore/coordinates", { commodoreId: "t1", model: "claude--sonnet", effort: "xhigh" })).value.state).toMatchObject({ model: "sonnet[1m]", effort: "xhigh" });
+    // 속도도 같은 좌표로 저장된다 — Ultrafast까지 왕복하고 새 저장소가 그대로 읽는다.
+    expect((await h.route("commodore/coordinates", { commodoreId: "t1", model: "codex--gpt-6.2-sol", effort: "high", speed: "ultrafast" })).value.state).toMatchObject({ model: "codex--gpt-6.2-sol", effort: "high", speed: "ultrafast" });
+    expect((await h.route("commodore/coordinates", { commodoreId: "t1", model: null, effort: null, speed: "fast" })).status).toBe(400);
+
+    // 영속 — 새 저장소가 같은 파일에서 같은 상태를 읽는다. 옛 실험 설정은 자율 운영을 바꾸지 않는다.
+    const saved = JSON.parse(fs.readFileSync(stateFile, "utf8")) as Record<string, unknown>;
+    expect(saved).toMatchObject({ description: { rev: 1 }, model: "codex--gpt-6.2-sol", effort: "high", speed: "ultrafast" });
+    expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).read("t1")).toEqual(h.store.read("t1"));
+    // 재시작 복원은 등록된 Theater 를 훑는다 — 읽을 수 없는 Theater 는 빠지고 던지지 않는다.
+    expect(createCommodoreStore({ dirOf: (id) => (id === "t1" ? h.objectivesDir : null), commodoreIds: () => ["t1", "gone"], emit: () => undefined }).availableCommodores()).toEqual(["t1"]);
+    h.setExperiments({ commodore: false });
+    expect(commodoreActive(h.ctx, h.store, "t1")).toBe(true);
+    expect(h.events.map((event) => event.op === "state" ? event.change : event.op)).toEqual(["alias", "alias", "language", "description", "intel", "intel", "intel-edited", "coordinates", "coordinates"]);
+
+    // SDK 기억 정책도 같은 영속·인가 경계를 쓴다. 기존 파일이나 Fleet 기억은 삭제하지 않는다.
+    expect(h.store.read("t1")?.autoMemoryEnabled ?? true).toBe(true);
+    expect((await h.route("commodore/auto-memory", { commodoreId: "unknown", autoMemoryEnabled: false })).status).toBe(404);
+    expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: "false" })).status).toBe(400);
+    expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: false })).value.state!.autoMemoryEnabled).toBe(false);
+    expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).read("t1")?.autoMemoryEnabled).toBe(false);
+    expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: true })).value.state!.autoMemoryEnabled).toBe(true);
+    h.setAuthorized(false);
+    expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: false })).status).toBe(401);
+    expect(h.store.read("t1")?.autoMemoryEnabled).toBe(true);
+    h.setAuthorized(true);
+
+    // 저장된 스위치와 실행 가능 여부는 별개다. 보드 없는 view는 꺼짐이며 켜기 요청도 거절한다.
+    expect((await h.route("commodore/state", { commodoreId: "t1" }, { boardReady: () => false })).value).toMatchObject({ boardReady: false, active: false, state: { description: { rev: 1 } }, run: { phase: "off" } });
+    // 같은 origin 의 Console 만 지난다.
+    h.setAuthorized(false);
+    expect((await h.route("commodore/state", { commodoreId: "t1" })).status).toBe(401);
+    expect((await h.route("commodore/alias", { commodoreId: "t1", alias: "Forbidden" })).status).toBe(401);
+    expect(h.store.read("t1")).not.toHaveProperty("alias");
+  });
+
+  it("refuses unavailable recipients but accepts messages without routines, appends the log in order and pages it from the newest end", async () => {
+    const h = harness();
+    h.store.transcriptAppend("t1", { kind: "session", event: "opened" });
+    h.store.transcriptAppend("t1", { kind: "wake", reasons: ["description changed"] });
+    h.store.transcriptAppend("t1", { kind: "tool", name: "console_objectives", action: "complete", objectiveId: "o1", title: "Remote pairing" });
+    // 그 Theater 의 자율 운영이 꺼져 있으면 메시지는 거절되고 기록에 남지 않는다.
+    expect(await h.route("commodore/message", { commodoreId: "t1", text: "Lost?" })).toMatchObject({ status: 409, value: { error: "commodore_inactive" } });
+    expect(h.store.transcriptRead("t1").entries).toHaveLength(3);
+    // 설정은 켜졌지만 감독자 알림이 아직 오지 않은 경계 — 받을 runner가 없으면 기록도 남기지 않는다.
+    expect(await h.route("commodore/message", { commodoreId: "t1", text: "Before the runner." }, { run: () => null })).toMatchObject({ status: 409, value: { error: "commodore_inactive" } });
+    expect(h.store.transcriptRead("t1").entries).toHaveLength(3);
+    const hooks: CommodoreRouteHooks = { acceptsMessage: () => true, run: () => ({ phase: "idle" }), objective: (id) => id === "missing" ? null : { id, commodoreId: id === "foreign" ? "t2" : "t1", title: id === "o1" ? "Small scope" : `Scope ${id}`, ...(id === "gone" ? { removed: { at: 1 } } : {}) } };
+    expect((await h.route("commodore/message", { commodoreId: "t1", objectiveId: "foreign", text: "wrong scope" }, hooks)).value).toMatchObject({ error: "objective_owner_mismatch" });
+    expect((await h.route("commodore/message", { commodoreId: "t1", objectiveId: "missing", text: "missing scope" }, hooks)).value).toMatchObject({ error: "unknown_objective" });
+    // 본문 속 지휘관 참조 — 같은 Theater 의 지운 적 없는 목표만, 셋까지, 본문의 표식 글자 수와 짝이 맞을 때만 기록한다. 참조와 짝이 맞지
+    // 않는 표식 글자는 거절한다(검증하지 않은 참조가 서지 않는다).
+    for (const [body, error] of [
+      [{ text: `${MARK} vs ${MARK}`, references: ["o2", "foreign"] }, "objective_owner_mismatch"],
+      [{ text: `${MARK} ${MARK}`, references: ["o2", "missing"] }, "unknown_objective"],
+      [{ text: MARK, references: ["gone"] }, "unknown_objective"],
+      [{ text: MARK.repeat(4), references: ["o2", "o3", "o4", "o5"] }, "invalid_request"],
+      [{ text: `typed ${MARK} by hand ${MARK}`, references: ["o2"] }, "invalid_request"],
+      [{ text: MARK, references: ["o2", "o3"] }, "invalid_request"],
+      [{ text: `${MARK}${MARK}`, references: ["o2", "o2"] }, "invalid_request"],
+    ] as const) expect((await h.route("commodore/message", { commodoreId: "t1", ...body }, hooks)).value).toMatchObject({ error });
+    expect(h.store.transcriptRead("t1").entries).toHaveLength(3);
+    // 참조 없는 본문의 표식 글자(이미지 섞인 서식 글을 붙여 넣으면 브라우저가 만든다)는 지우고 받는다 — 참조는 서지 않는다.
+    expect((await h.route("commodore/message", { commodoreId: "t1", text: `pasted ${MARK} note` }, hooks)).value.entry).toEqual(expect.objectContaining({ seq: 4, text: "pasted  note" }));
+    expect(h.store.transcriptRead("t1").entries.at(-1)).not.toHaveProperty("references");
+    const text = `Compare ${MARK} with ${MARK}${MARK}; prefer small objectives.`;
+    const sent = await h.route("commodore/message", { commodoreId: "t1", objectiveId: "o1", text, references: ["o2", "o3", "o4"] }, hooks);
+    const references = [{ id: "o2", title: "Scope o2" }, { id: "o3", title: "Scope o3" }, { id: "o4", title: "Scope o4" }];
+    expect(sent.value.entry).toMatchObject({ seq: 5, kind: "message", text, objective: { id: "o1", title: "Small scope" }, references });
+    expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).transcriptRead("t1").entries.at(-1)).toMatchObject({ objective: { id: "o1", title: "Small scope" }, references });
+    expect(h.events.filter((event) => event.op === "transcript")).toHaveLength(5);
+    expect(await h.route("commodore/message", { commodoreId: "t1", text: "Lost?" })).toMatchObject({ status: 409, value: { error: "commodore_inactive" } });
+
+    const page = (await h.route("commodore/transcript", { commodoreId: "t1", limit: 2 })).value as { entries: { seq: number; kind: string }[]; hasMore: boolean };
+    expect(page.entries.map((entry) => entry.seq)).toEqual([4, 5]);
+    expect(page.hasMore).toBe(true);
+    const older = (await h.route("commodore/transcript", { commodoreId: "t1", limit: 3, before: 4 })).value as { entries: { seq: number }[]; hasMore: boolean };
+    expect(older.entries.map((entry) => entry.seq)).toEqual([1, 2, 3]);
+    expect(older.hasMore).toBe(false);
+
+    // 재기동 뒤에도 seq 는 이어진다 — 기록 파일이 커서의 진실이다.
+    const reopened = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined });
+    expect(reopened.transcriptAppend("t1", { kind: "result", outcome: "ok", costUsd: 0.2 }).seq).toBe(6);
+    expect((await h.route("commodore/retry", { commodoreId: "t1" }))).toMatchObject({ status: 409, value: { error: "commodore_not_retrying" } });
+  });
+  it("contains message previews and bounds copies by retained bytes and transcript history", async () => {
+    const png = Buffer.from("iVBORw0KGgo=", "base64");
+    const h = harness(undefined, png.byteLength * 2);
+    const files = createLaunchAttachmentStore({ dataDir: h.objectivesDir });
+    const attachments = files.forPlugin("objectives");
+    Object.assign(h.ctx.host, { attachments });
+    const hooks = { run: () => ({ phase: "idle" as const }) };
+    const send = async () => {
+      const { id } = files.save(png);
+      const result = await h.route("commodore/message", { commodoreId: "t1", text: "Image", attachmentIds: [id] }, hooks);
+      expect(result.status).toBe(200);
+      const entry = result.value.entry as { messageId: string; attachments: { id: string; preview?: true }[] };
+      return { entry, query: { commodoreId: "t1", messageId: entry.messageId, attachmentId: id } };
+    };
+    try {
+      const old = await send();
+      h.setAuthorized(false);
+      expect((await h.route("commodore/attachment", old.query)).status).toBe(401);
+      h.setAuthorized(true);
+      expect((await h.route("commodore/attachment", old.query, {}, "POST")).status).toBe(405);
+      expect((await h.route("commodore/attachment", { ...old.query, commodoreId: "t2" })).status).toBe(404);
+      expect((await h.route("commodore/attachment", { ...old.query, attachmentId: "../state" })).status).toBe(400);
+      const images = path.join(h.objectivesDir, "images");
+      const file = path.join(images, old.entry.messageId, `${old.query.attachmentId}.png`);
+      const outside = path.join(h.objectivesDir, "outside");
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, "secret.png"), png);
+      fs.unlinkSync(file);
+      fs.symlinkSync(path.join(outside, "secret.png"), file);
+      expect((await h.route("commodore/attachment", old.query)).status).toBe(404);
+      fs.unlinkSync(file);
+      fs.writeFileSync(file, png);
+      // 부모 링크도 거절한다. 사본 실패는 메시지를 잃게 하지 않고 참조 표시로 폴백한다.
+      fs.renameSync(images, `${images}-saved`);
+      fs.symlinkSync(outside, images);
+      expect((await h.route("commodore/attachment", old.query)).status).toBe(404);
+      const fallback = await send();
+      expect(fallback.entry.attachments[0]).not.toHaveProperty("preview");
+      expect(attachments.read("t1", fallback.entry.messageId)[0]!.bytes).toEqual(png);
+      expect(fs.readdirSync(outside)).toEqual(["secret.png"]);
+      fs.unlinkSync(images);
+      fs.renameSync(`${images}-saved`, images);
+      // 크기 합산은 링크를 따라가지 않는다. 텍스트가 작아도 사본 두 장의 총량 상한은 즉시 적용한다.
+      fs.symlinkSync(path.join(outside, "secret.png"), path.join(path.dirname(file), "outside.png"));
+      const middle = await send();
+      expect((await h.route("commodore/attachment", old.query)).status).toBe(200);
+      // mtime 을 뒤집어도 메시지 seq 가 가장 오래된 사본을 먼저 고른다. 방금 보낸 사본은 보존한다.
+      fs.utimesSync(path.dirname(file), new Date("2099-01-01"), new Date("2099-01-01"));
+      const newest = await send();
+      expect((await h.route("commodore/attachment", old.query)).status).toBe(404);
+      expect((await h.route("commodore/attachment", middle.query)).status).toBe(200);
+      expect((await h.route("commodore/attachment", newest.query)).status).toBe(200);
+      expect(fs.readdirSync(images).sort()).toEqual([middle.entry.messageId, newest.entry.messageId].sort());
+      expect(fs.readFileSync(path.join(outside, "secret.png"))).toEqual(png);
+      // 기록의 앞 절반이 떨어질 때 그 메시지 사본만 거둔다. 아직 남은 메시지의 사본은 보존한다.
+      for (let index = 0; index < 240; index += 1) h.store.transcriptAppend("t1", { kind: "text", text: "x".repeat(MAX_TRANSCRIPT_TEXT) });
+      const recent = await send();
+      for (let index = 0; index < 50; index += 1) h.store.transcriptAppend("t1", { kind: "text", text: "x".repeat(MAX_TRANSCRIPT_TEXT) });
+      expect(fs.existsSync(path.join(images, newest.entry.messageId))).toBe(false);
+      expect((await h.route("commodore/attachment", newest.query)).status).toBe(404);
+      expect((await h.route("commodore/attachment", recent.query))).toMatchObject({ status: 200, value: { bytes: png } });
+      h.store.transcriptClear("t1");
+      expect((await h.route("commodore/attachment", recent.query)).status).toBe(404);
+      expect(fs.existsSync(images)).toBe(false);
+    } finally { attachments.dispose(); files.cleanup(); }
+  });
+  it("serves a plugin icon only as a verified image inside that plugin's folder, and a detail README only from inside that folder", async () => {
+    const h = harness();
+    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const market = path.join(root, "markets", "team");
+    const pluginDir = path.join(market, "plugins", "tool");
+    const relativeExternalDir = path.join(market, "external_plugins", "linear");
+    for (const dir of [path.join(pluginDir, ".claude-plugin"), path.join(relativeExternalDir, ".claude-plugin"), path.join(market, ".claude-plugin"), path.join(root, "claude", "plugins")]) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(relativeExternalDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "linear" }));
+    fs.writeFileSync(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({
+      name: "team",
+      owner: { name: "Team" },
+      plugins: [
+        { name: "tool", source: "./plugins/tool" },
+        { name: "linear", source: "./external_plugins/linear" },
+        { name: "cloudflare", source: { source: "url", url: "https://github.com/Cloudflare/skills.git" } },
+        { name: "bad-remote", source: { source: "github", repo: "evil/plugin" } },
+      ],
+    }));
+    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} }));
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const jpg = Buffer.from("ffd8ffe000104a4649460001", "hex");
+    const declare = (icon: string) => fs.writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "tool", icon }));
+    let cliCalls = 0;
+    const avatarCalls: string[] = [];
+    const hooks = {
+      plugins: createCommodorePlugins({
+        root,
+        executable: async () => { cliCalls += 1; return "false"; },
+        fetchAvatar: async (owner) => {
+          avatarCalls.push(owner);
+          if (owner === "cloudflare") return { bytes: jpg, mime: "image/jpeg" };
+          if (owner === "org") return { bytes: png, mime: "image/png" };
+          if (owner === "evil") return { bytes: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"), mime: "image/svg+xml" };
+          return null;
+        },
+      }),
+    };
+    const icon = (pluginId = "tool@team") => h.route("commodore/plugins/icon", { pluginId }, hooks);
+    const marketIcon = (name = "team") => h.route("commodore/marketplaces/icon", { name }, hooks);
+
+    fs.writeFileSync(path.join(pluginDir, "icon.png"), png);
+    declare("./icon.png");
+    expect(await icon()).toMatchObject({ status: 200, value: { bytes: png, headers: { "Content-Type": "image/png", "Content-Security-Policy": expect.stringContaining("sandbox") } } });
+    h.setAuthorized(false);
+    expect((await icon()).status).toBe(401);
+    expect((await marketIcon()).status).toBe(401);
+    h.setAuthorized(true);
+    expect((await icon("../tool@team")).status).toBe(400);
+    expect((await marketIcon("../team")).status).toBe(400);
+    // 플러그인 폴더 밖 — 어휘 탈출과, 폴더 안 이름이지만 밖을 가리키는 링크 모두 그림이 없는 것으로 친다.
+    fs.writeFileSync(path.join(market, "secret.png"), png);
+    declare("../../secret.png");
+    expect((await icon()).status).toBe(404);
+    fs.symlinkSync(path.join(market, "secret.png"), path.join(pluginDir, "link.png"));
+    declare("./link.png");
+    expect((await icon()).status).toBe(404);
+    // 그림 확장자를 단 그림 아닌 파일, 그림이 아닌 확장자도 내주지 않는다.
+    fs.writeFileSync(path.join(pluginDir, "fake.png"), "<script>alert(1)</script>");
+    declare("./fake.png");
+    expect((await icon()).status).toBe(404);
+    fs.writeFileSync(path.join(pluginDir, "notes.html"), "<svg></svg>");
+    declare("./notes.html");
+    expect((await icon()).status).toBe(404);
+
+    // plugin.json 에 icon 선언이 없으면 동료 매니페스트·관례 파일로 폴백한다.
+    fs.writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "tool" }));
+    fs.mkdirSync(path.join(pluginDir, ".antigravity-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, "brand.jpg"), jpg);
+    fs.writeFileSync(path.join(pluginDir, ".antigravity-plugin", "plugin.json"), JSON.stringify({ name: "tool", logo: "brand.jpg" }));
+    expect(await icon()).toMatchObject({ status: 200, value: { bytes: jpg, headers: { "Content-Type": "image/jpeg" } } });
+    fs.rmSync(path.join(pluginDir, ".antigravity-plugin"), { recursive: true, force: true });
+    expect(await icon()).toMatchObject({ status: 200, value: { bytes: png, headers: { "Content-Type": "image/png" } } });
+
+    // 상세는 마켓 안 폴더를 받기(CLI) 없이 읽는다. README 는 폴더 안 텍스트만이고, 밖을 가리키는 링크·선언 경로는 본문에 섞이지 않는다.
+    fs.mkdirSync(path.join(pluginDir, "skills", "review"), { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, "skills", "review", "SKILL.md"), "# Review\n");
+    fs.mkdirSync(path.join(pluginDir, "commands"), { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, "commands", "ship.md"), "# Ship\n");
+    fs.mkdirSync(path.join(pluginDir, "agents"), { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, "agents", "helper.md"), "# Helper\n");
+    fs.writeFileSync(path.join(pluginDir, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { command: "echo" } } }));
+    fs.mkdirSync(path.join(pluginDir, "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, "hooks", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo hi" }] }] } }));
+    fs.writeFileSync(path.join(pluginDir, "README.md"), "Safe readme body\n");
+    fs.writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "tool", description: "Full description", license: "MIT", keywords: ["review"], repository: "https://example.com/tool" }));
+    const detail = () => h.route("commodore/plugins/detail", { pluginId: "tool@team" }, hooks);
+    const loaded = await detail();
+    expect(loaded.status).toBe(200);
+    expect(loaded.value).toMatchObject({ plugin: {
+      readme: "Safe readme body", license: "MIT", keywords: ["review"], repository: "https://example.com/tool",
+      contents: { skills: ["review"], commands: ["ship"], agents: ["helper"], hooks: ["SessionStart"], mcp: ["docs"] },
+      runs: [{ kind: "hook", label: "SessionStart", command: "echo hi" }, { kind: "mcp", label: "docs", command: "echo" }],
+    } });
+    expect(JSON.stringify(loaded.value)).not.toContain(pluginDir);
+    expect(cliCalls).toBe(0);
+    fs.writeFileSync(path.join(pluginDir, "README.md"), `${"a".repeat(MAX_PLUGIN_README_BYTES)}TAILMARKER`);
+    const truncated = await detail();
+    expect(truncated.value).toMatchObject({ plugin: { readmeTruncated: true } });
+    expect(JSON.stringify(truncated.value)).not.toContain("TAILMARKER");
+    const outside = path.join(market, "secret.md");
+    fs.writeFileSync(outside, "SECRET_OUTSIDE");
+    fs.rmSync(path.join(pluginDir, "README.md"));
+    fs.symlinkSync(outside, path.join(pluginDir, "README.md"));
+    const linked = await detail();
+    expect(JSON.stringify(linked.value)).not.toContain("SECRET_OUTSIDE");
+    expect((linked.value.plugin as { readme?: string }).readme).toBeUndefined();
+    fs.unlinkSync(path.join(pluginDir, "README.md"));
+    fs.writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "tool", readme: "../../secret.md" }));
+    const escaped = await detail();
+    expect(JSON.stringify(escaped.value)).not.toContain("SECRET_OUTSIDE");
+    expect((escaped.value.plugin as { readme?: string }).readme).toBeUndefined();
+    expect(cliCalls).toBe(0);
+
+    // 외부 GitHub 플러그인은 owner 아바타로 폴백하고 디스크 캐시를 재사용한다. 마켓 안 상대 출처는 마켓 owner 를 상속하지 않는다.
+    const listed = hooks.plugins.catalog();
+    expect(listed.plugins.find((entry) => entry.id === "cloudflare@team")?.icon).toBe(true);
+    expect(listed.plugins.find((entry) => entry.id === "linear@team")?.icon).toBeUndefined();
+    expect(listed.marketplaces.find((row) => row.name === "team")?.icon).toBe(true);
+    expect(avatarCalls).toEqual([]);
+    expect(await icon("cloudflare@team")).toMatchObject({ status: 200, value: { bytes: jpg, headers: { "Content-Type": "image/jpeg", "Content-Security-Policy": expect.stringContaining("sandbox") } } });
+    expect(await icon("cloudflare@team")).toMatchObject({ status: 200, value: { bytes: jpg } });
+    expect(avatarCalls.filter((owner) => owner === "cloudflare")).toHaveLength(1);
+    expect((await icon("linear@team")).status).toBe(404);
+    // 원격 아바타는 래스터만 허용한다(SVG 등 능동 문서는 거절).
+    expect((await icon("bad-remote@team")).status).toBe(404);
+    // 마켓플레이스 카드 아이콘도 GitHub owner 아바타를 캐시해 내준다.
+    expect(await marketIcon("team")).toMatchObject({ status: 200, value: { bytes: png, headers: { "Content-Type": "image/png", "Content-Security-Policy": expect.stringContaining("sandbox") } } });
+    expect(await marketIcon("team")).toMatchObject({ status: 200, value: { bytes: png } });
+    expect(avatarCalls.filter((owner) => owner === "org")).toHaveLength(1);
+
+    // README 의 raw style 은 공유 렌더러를 통과한 뒤에도 문서 밖(body)으로 새면 안 된다. 하이라이트 class 는 남긴다.
+    const require = createRequire(import.meta.url);
+    const { JSDOM } = createRequire(require.resolve("vitest"))("jsdom") as {
+      JSDOM: new (html: string, options?: { url?: string }) => {
+        window: Window & typeof globalThis & { getComputedStyle: (element: Element) => CSSStyleDeclaration; DOMParser: typeof DOMParser; Node: typeof Node };
+      };
+    };
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://127.0.0.1/" });
+    const previous = { window: globalThis.window, document: globalThis.document, DOMParser: globalThis.DOMParser, Node: globalThis.Node };
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, DOMParser: dom.window.DOMParser, Node: dom.window.Node });
+    try {
+      const { pluginReadmeHtml } = await import("../../fleet-screen/features/commodore/client/plugin-readme.js");
+      const html = pluginReadmeHtml([
+        "Hello",
+        "",
+        "<style>body{background:red !important}</style>",
+        "<div class=\"commodore-palette-scrim\" style=\"position:fixed\">overlay</div>",
+        "<a href=\"javascript:alert(1)\">bad</a>",
+        "",
+        "```js",
+        "const n = 1",
+        "```",
+      ].join("\n"));
+      expect(html.toLowerCase()).not.toContain("<style");
+      expect(html).not.toContain("commodore-palette");
+      expect(html.toLowerCase()).not.toContain("style=");
+      expect(html.toLowerCase()).not.toContain("javascript:");
+      expect(html).toContain("Hello");
+      expect(html).toContain("overlay");
+      expect(html).toContain("hljs");
+      dom.window.document.body.innerHTML = html;
+      expect(dom.window.getComputedStyle(dom.window.document.body).backgroundColor).not.toBe("rgb(255, 0, 0)");
+    } finally {
+      Object.assign(globalThis, previous);
+    }
+  });
+  it("settles marketplace fetches as failed instead of fetching forever when the Claude Code CLI is missing", async () => {
+    const h = harness();
+    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const market = path.join(root, "markets", "team");
+    fs.mkdirSync(path.join(market, ".claude-plugin"), { recursive: true });
+    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "team", owner: { name: "Team" }, plugins: [{ name: "tool", source: "./plugins/tool" }] }));
+    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} }));
+    const plugins = createCommodorePlugins({ root, executable: async () => { throw new Error("agent_cli_unavailable"); } });
+    const rows = () => new Map(plugins.catalog().marketplaces.map((row) => [row.name, row]));
+
+    // 목록을 처음 읽으면 기본 제공을 받는 중으로 세우고 배경에서 받는다 — CLI 가 없으면 받는 중에 남지 않고 실패로 끝나야 한다.
+    expect(rows().get("claude-plugins-official")?.status).toBe("syncing");
+    const refreshed = await plugins.refresh("team");
+    expect(refreshed.marketplaces.find((row) => row.name === "team")).toMatchObject({ status: "failed", error: "cli_unavailable" });
+    expect([...rows().values()].filter((row) => row.status === "syncing")).toEqual([]);
+    expect(rows().get("claude-plugins-official")).toMatchObject({ status: "failed", error: "cli_unavailable" });
+    // 지우기·설치 확인도 CLI 없이는 등록부를 바꾸지 않고 같은 이유로 거절한다.
+    await expect(plugins.remove("team")).rejects.toMatchObject({ code: "cli_unavailable" });
+    expect(rows().has("team")).toBe(true);
+    await expect(plugins.inspect("tool@team")).rejects.toMatchObject({ code: "cli_unavailable" });
+  });
+  it("loads a globally installed plugin once when a Commodore also selects it by the same id or name", async () => {
+    // 전역∪사령관 중복 제거의 대표 계약 — 전역 쪽만 실제 적재 경로(resolve)에 한 번 실린다.
+    const h = harness();
+    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const market = path.join(root, "markets", "team");
+    const pluginDir = path.join(market, "plugins", "tool");
+    fs.mkdirSync(path.join(pluginDir, ".claude-plugin"), { recursive: true });
+    fs.mkdirSync(path.join(market, ".claude-plugin"), { recursive: true });
+    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "team", plugins: [{ name: "tool", source: "./plugins/tool" }] }));
+    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} }));
+    fs.writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "tool", version: "1.0.0" }));
+    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "tool@team": [{ installPath: pluginDir, version: "1.0.0" }] } }));
+    const plugins = createCommodorePlugins({ root, executable: async () => { throw new Error("unexpected_cli_call"); } });
+
+    // 전역 목록은 쓰고 다시 읽어도 같다. 그대로 두면 쓰지도 않는다.
+    expect(plugins.listGlobal()).toEqual([]);
+    expect(plugins.setGlobal("tool@team", true)).toEqual({ plugins: ["tool@team"], changed: true });
+    expect(createCommodorePlugins({ root, executable: async () => { throw new Error("unexpected_cli_call"); } }).listGlobal()).toEqual(["tool@team"]);
+    expect(plugins.setGlobal("tool@team", true)).toEqual({ plugins: ["tool@team"], changed: false });
+    expect(plugins.setGlobal("tool@gone", false)).toEqual({ plugins: ["tool@team"], changed: false });
+
+    // 같은 id·같은 이름은 전역 쪽만 실리고, 사령관 쪽은 대체됨으로 남는다.
+    const { effective, replaced } = effectiveCommodorePlugins(plugins.listGlobal(), ["tool@team", "tool@other"]);
+    expect(effective).toEqual(["tool@team"]);
+    expect(replaced).toEqual([
+      { pluginId: "tool@team", by: "tool@team", reason: "same-id" },
+      { pluginId: "tool@other", by: "tool@team", reason: "same-name" },
+    ]);
+    // 실제 적재 경로도 전역 쪽을 한 번만 싣는다 — CLI 를 부르지 않는다.
+    expect(plugins.resolve(effective).map((plugin) => plugin.id)).toEqual(["tool@team"]);
+
+    // 목표 세션만 토글로 거른다. 뺀 목록이 없으면 적재 목록과 같고, plugins 배열은 토글을 저장해도 그대로다.
+    expect(objectiveSessionPlugins(["tool@team"], ["tool@team", "tool@other"], undefined, undefined)).toEqual(["tool@team"]);
+    expect(objectiveSessionPlugins(["tool@team"], [], ["tool@team"], undefined)).toEqual([]);
+    expect(objectiveSessionPlugins(["tool@team"], ["tool@team"], ["tool@team"], [])).toEqual(["tool@team"]);
+    expect(objectiveSessionPlugins(["tool@team"], ["tool@team"], ["tool@team"], ["tool@team"])).toEqual([]);
+    expect(objectiveSessionPlugins(["tool@team"], ["tool@other"], ["tool@team"], [])).toEqual(["tool@team"]);
+    expect(objectiveSessionPlugins(["tool@team"], ["tool@other"], ["tool@team"], ["tool@other"])).toEqual([]);
+    expect(objectiveSessionPlugins(["a@m"], ["b@n"], ["a@m"], [])).toEqual(["b@n"]);
+    const globalFile = path.join(root, "global.json");
+    const before = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[] };
+    expect(plugins.setGlobalObjective("tool@team", false)).toMatchObject({ plugins: ["tool@team"], objectiveExcluded: ["tool@team"], changed: true });
+    const after = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[]; objectiveExcluded: string[] };
+    expect(after.plugins).toEqual(before.plugins);
+    expect(after.objectiveExcluded).toEqual(["tool@team"]);
+    expect(plugins.setGlobalObjective("tool@team", false).changed).toBe(false);
+    expect(plugins.setGlobalObjective("tool@team", true).changed).toBe(true);
+    expect(JSON.parse(fs.readFileSync(globalFile, "utf8"))).toEqual({ version: 1, plugins: ["tool@team"] });
+    expect(plugins.listGlobalExcluded()).toEqual([]);
+  });
+  it("computes the next plugin version from files only and updates one plugin through its trust boundary", async () => {
+    // 업데이트 호스트 픽스처 — 상대 출처(tool·nover)와 외부 출처(ext·ext2), 설치본 캐시, CLI 대역 스크립트.
+    const SHA_A = "a".repeat(40);
+    const SHA_B = "b".repeat(40);
+    const SHA_C = "c".repeat(40);
+    const h = harness();
+    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const market = path.join(root, "markets", "team");
+    const cache = path.join(root, "claude", "plugins", "cache", "team");
+    const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {
+      fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
+      fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify(manifest));
+      if (hooks !== undefined) {
+        fs.mkdirSync(path.join(dir, "hooks"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "hooks", "hooks.json"), JSON.stringify(hooks));
+      }
+    };
+    const hooksOf = (command: string) => ({ hooks: { SessionStart: [{ hooks: [{ type: "command", command }] }] } });
+    writePlugin(path.join(market, "plugins", "tool"), { name: "tool", version: "1.0.0" }, hooksOf("echo hi"));
+    writePlugin(path.join(market, "plugins", "nover"), { name: "nover" });
+    writePlugin(path.join(cache, "tool", "1.0.0"), { name: "tool", version: "1.0.0" }, hooksOf("echo hi"));
+    writePlugin(path.join(cache, "tool", "1.1.0"), { name: "tool", version: "1.1.0" }, hooksOf("echo hi"));
+    writePlugin(path.join(cache, "tool", "1.1.0-x"), { name: "tool", version: "1.1.0" }, hooksOf("echo swapped"));
+    writePlugin(path.join(cache, "nover", "b2271ea45eea"), { name: "nover" });
+    writePlugin(path.join(cache, "nover", "b8394fda9111"), { name: "nover" }, hooksOf("echo new"));
+    writePlugin(path.join(cache, "ext", "1.9.0"), { name: "ext", version: "1.9.0" });
+    writePlugin(path.join(cache, "ext2", "1.0.0"), { name: "ext2", version: "1.0.0" });
+    writePlugin(path.join(cache, "ext2", "1.0.0-b"), { name: "ext2", version: "1.0.0", mcpServers: { remote: { type: "ws", url: "wss://mcp.example.test/mcp", headersHelper: "echo added" } } });
+    writePlugin(path.join(cache, "ext2", "1.0.0-c"), { name: "ext2", version: "1.0.0", mcpServers: { remote: { type: "ws", url: "wss://mcp.example.test/mcp", headersHelper: "echo changed" } } });
+    fs.mkdirSync(path.join(market, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "team", plugins: [
+      { name: "tool", source: "./plugins/tool", version: "1.0.0" },
+      { name: "nover", source: "./plugins/nover" },
+      { name: "ext", source: { source: "github", repo: "org/ext", ref: "v2.0.0", sha: SHA_C }, version: "2.0.0" },
+      { name: "ext2", source: { source: "github", repo: "org/ext2", ref: "main", sha: SHA_C } },
+    ] }));
+    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    const install = (id: string, version: string, sha: string) => ({ scope: "user", installPath: path.join(cache, id.slice(0, id.lastIndexOf("@")), version), version, installedAt: "2026-10-29T00:00:00Z", lastUpdated: "2026-10-29T00:00:00Z", gitCommitSha: sha });
+    const installedFile = () => JSON.parse(fs.readFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), "utf8")) as { plugins: Record<string, { installPath: string; version: string; gitCommitSha: string }[]> };
+    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: {
+      "tool@team": [install("tool@team", "1.0.0", SHA_A)],
+      "nover@team": [install("nover@team", "b2271ea45eea", SHA_A)],
+      "ext@team": [install("ext@team", "1.9.0", SHA_A)],
+      "ext2@team": [install("ext2@team", "1.0.0", SHA_A)],
+    } }));
+    fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} }));
+    // CLI 대역 — 설치 기록 변화를 흉내 내고 마켓 갱신은 이미 준비한 로컬 Git 픽스처를 그대로 둔다.
+    const stub = path.join(root, "update-stub.mjs");
+    fs.writeFileSync(stub, `#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+const home = process.env.CLAUDE_CONFIG_DIR ?? "";
+const log = process.env.FLEET_UPDATE_STUB_LOG ?? "";
+const mode = process.env.FLEET_UPDATE_STUB_MODE ?? "";
+const [command, op, id] = process.argv.slice(2, 5);
+if (command === "plugin" && op === "marketplace" && id === "update") {
+  console.log(JSON.stringify({ outcome: "ok" })); process.exit(0);
+}
+if (command !== "plugin" || op !== "update" || !id) {
+  console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", message: "unexpected args" }));
+  process.exit(1);
+}
+if (log) fs.appendFileSync(log, "update " + id + " " + mode + "\\n");
+const file = path.join(home, "plugins", "installed_plugins.json");
+const at = id.lastIndexOf("@");
+const bump = (version, sha, oldVersion) => {
+  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  const rows = raw.plugins[id];
+  rows[0] = { ...rows[0], version, gitCommitSha: sha, installPath: path.join(home, "plugins", "cache", id.slice(at + 1), id.slice(0, at), version), lastUpdated: "2026-10-29T00:00:01Z" };
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+  console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion, newVersion: version }));
+};
+if (mode === "updated-tool") bump("1.1.0", "${SHA_B}", "1.0.0");
+else if (mode === "swapped-tool") {
+  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  raw.plugins[id][0] = { ...raw.plugins[id][0], version: "1.1.0", gitCommitSha: "${SHA_C}", installPath: path.join(home, "plugins", "cache", "team", "tool", "1.1.0-x") };
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+  console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion: "1.0.0", newVersion: "1.1.0" }));
+}
+else if (mode === "updated-nover") {
+  const sha = process.env.FLEET_UPDATE_STUB_SHA;
+  bump(sha.slice(0, 12), sha, JSON.parse(fs.readFileSync(file, "utf8")).plugins[id][0].version);
+}
+else if (mode === "relabel-ext2" || mode === "relabel-ext2-c") {
+  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  const [dir, sha] = mode === "relabel-ext2" ? ["1.0.0-b", "${SHA_B}"] : ["1.0.0-c", "${SHA_C}"];
+  raw.plugins[id][0] = { ...raw.plugins[id][0], gitCommitSha: sha, installPath: path.join(home, "plugins", "cache", "team", "ext2", dir) };
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+  console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion: "1.0.0", newVersion: "1.0.0" }));
+}
+else if (mode === "up_to_date") console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "up_to_date", pluginId: id, oldVersion: "1.1.0", newVersion: "1.1.0" }));
+else if (mode === "source_missing") { console.log(JSON.stringify({ command: "update", outcome: "failed", pluginId: id, message: "Plugin source not found at /gone/" + id, failureCode: "source_missing" })); process.exitCode = 1; }
+else if (mode === "confirm") { console.log(JSON.stringify({ command: "update", outcome: "failed", pluginId: id, message: "This update runs new commands. Re-run with --accept-command <sha256> to approve them.", failureCode: "confirmation_required" })); process.exitCode = 1; }
+else { console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", message: "unknown mode " + mode })); process.exitCode = 1; }
+`);
+    fs.chmodSync(stub, 0o755);
+    const stubLog = path.join(root, "stub.log");
+    let mode = "updated-tool";
+    let sourceSha = "";
+    const plugins = createCommodorePlugins({ root, executable: async () => stub, env: () => ({ ...process.env, FLEET_UPDATE_STUB_MODE: mode, FLEET_UPDATE_STUB_LOG: stubLog, FLEET_UPDATE_STUB_SHA: sourceSha }) });
+    const updateLog = () => (fs.existsSync(stubLog) ? fs.readFileSync(stubLog, "utf8") : "");
+    const trusted = () => (JSON.parse(fs.readFileSync(path.join(root, "registry.json"), "utf8")) as { trusted: Record<string, string> }).trusted;
+    const changed = vi.fn();
+    const invalidate = vi.fn();
+    const updateRoute = (body: Record<string, unknown>) => h.route("commodore/plugins/update", body, { plugins, pluginAuth: { invalidate } as never, pluginsChanged: changed });
+    const byId = () => new Map(plugins.catalog().plugins.map((plugin) => [plugin.id, plugin]));
+
+    // 최신 표시 — 아직 올리지 않은 설치본에는 없고, 외부 출처는 sha 로 판단한다. CLI·네트워크를 부르지 않는다.
+    expect(byId().get("tool@team")).toMatchObject({ version: "1.0.0" });
+    expect(byId().get("tool@team")).not.toHaveProperty("latestVersion");
+    expect(byId().get("ext@team")).toMatchObject({ version: "1.9.0", latestVersion: "2.0.0" });
+    expect(byId().get("ext@team")).not.toHaveProperty("latestRuns");
+    expect(byId().get("ext2@team")).toMatchObject({ version: "1.0.0", latestVersion: "cccccccccccc" });
+    expect(byId().get("nover@team")?.version).toBe("b2271ea45eea");
+    expect(byId().get("nover@team")).not.toHaveProperty("latestVersion");
+    // 번들 폴더를 1.1.0 으로 올리면 파일만 읽고 새 버전·실행 명령을 보여 준다.
+    fs.writeFileSync(path.join(market, "plugins", "tool", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "tool", version: "1.1.0" }));
+    expect(updateLog()).toBe("");
+    const candidate = byId().get("tool@team")!;
+    expect(candidate.latestVersion).toBe("1.1.0");
+    expect(candidate.latestRuns).toEqual([{ kind: "hook", label: "SessionStart", command: "echo hi" }]);
+    expect(updateLog()).toBe("");
+
+    // 신뢰 없는 업데이트는 CLI 를 부르기 전에 거절하고 설치본을 그대로 둔다.
+    expect(await updateRoute({ pluginId: "tool@team" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo hi" }] } } });
+    expect(updateLog()).toBe("");
+    expect(installedFile().plugins["tool@team"]![0]).toMatchObject({ version: "1.0.0", gitCommitSha: SHA_A });
+    // 확인은 사람이 본 버전과 함께 와야 한다 — 다른 버전이면 다시 거절한다.
+    expect(await updateRoute({ pluginId: "tool@team", trusted: true, version: "1.0.9" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.1.0" } } });
+    expect(updateLog()).toBe("");
+    // 본 명령과 다른 명령이 설치되면 그 명령으로 다시 묻고 설치본을 되돌린다.
+    mode = "swapped-tool";
+    expect(await updateRoute({ pluginId: "tool@team", trusted: true, version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo hi" }] })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo swapped" }] } } });
+    expect(installedFile().plugins["tool@team"]![0]).toMatchObject({ version: "1.0.0", gitCommitSha: SHA_A });
+    // 본 버전·명령 그대로 받으면 신뢰를 기록하고 진행한다.
+    mode = "updated-tool";
+    fs.writeFileSync(stubLog, "");
+    const done = await updateRoute({ pluginId: "tool@team", trusted: true, version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo hi" }] });
+    expect(done).toMatchObject({ status: 200, value: { outcome: "updated", oldVersion: "1.0.0", newVersion: "1.1.0" } });
+    expect(updateLog()).toBe("update tool@team updated-tool\n");
+    expect(installedFile().plugins["tool@team"]![0]).toMatchObject({ version: "1.1.0", gitCommitSha: SHA_B });
+    const after = (done.value as { view: { plugins: { id: string; version?: string; latestVersion?: string }[] } }).view.plugins;
+    expect(after.find((plugin) => plugin.id === "tool@team")).toMatchObject({ version: "1.1.0" });
+    expect(after.find((plugin) => plugin.id === "tool@team")).not.toHaveProperty("latestVersion");
+    expect(trusted()).toEqual({ "tool@team": "1.1.0" });
+    expect(changed).toHaveBeenCalledWith(["tool@team"]);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    // 표시 버전이 같아도 설치본이 바뀌어 새 명령이 생기면 신뢰를 묻고 되돌린다.
+    mode = "relabel-ext2";
+    expect(await updateRoute({ pluginId: "ext2@team" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.0.0", runs: [{ kind: "mcp", label: "remote headersHelper", command: "echo added" }] } } });
+    expect(installedFile().plugins["ext2@team"]![0]).toMatchObject({ installPath: path.join(cache, "ext2", "1.0.0"), gitCommitSha: SHA_A });
+    // 그 명령을 신뢰한 뒤에도 같은 표시 버전 아래 명령이 다시 바뀌면 또 묻는다.
+    expect(await updateRoute({ pluginId: "ext2@team", trusted: true, version: "1.0.0", runs: [{ kind: "mcp", label: "remote headersHelper", command: "echo added" }] })).toMatchObject({ status: 200, value: { outcome: "updated" } });
+    mode = "relabel-ext2-c";
+    expect(await updateRoute({ pluginId: "ext2@team" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.0.0", runs: [{ kind: "mcp", label: "remote headersHelper", command: "echo changed" }] } } });
+    expect(installedFile().plugins["ext2@team"]![0]).toMatchObject({ installPath: path.join(cache, "ext2", "1.0.0-b") });
+    // 이미 최신이면 그대로 돌려준다.
+    mode = "up_to_date";
+    expect(await updateRoute({ pluginId: "tool@team", trusted: true })).toMatchObject({ status: 200, value: { outcome: "up_to_date", oldVersion: "1.1.0", newVersion: "1.1.0" } });
+    // 출처가 사라지면 설치본을 그대로 두고 같은 코드를 돌려준다.
+    mode = "source_missing";
+    expect(await updateRoute({ pluginId: "tool@team" })).toMatchObject({ status: 409, value: { error: "source_missing" } });
+    expect(installedFile().plugins["tool@team"]![0]).toMatchObject({ version: "1.1.0" });
+    // CLI 가 명령 확인을 요구하면 신뢰 확인으로 돌려준다.
+    mode = "confirm";
+    expect(await updateRoute({ pluginId: "tool@team" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.1.0" } } });
+    // 모르는 플러그인은 CLI 를 부르기 전에 거절한다.
+    expect(await updateRoute({ pluginId: "ghost@team" })).toMatchObject({ status: 409, value: { error: "plugin_not_found" } });
+    expect(updateLog()).not.toContain("ghost@team");
+    // CLI 없이는 같은 이유로 거절한다.
+    const offline = createCommodorePlugins({ root, executable: async () => { throw new Error("agent_cli_unavailable"); } });
+    expect(await h.route("commodore/plugins/update", { pluginId: "tool@team" }, { plugins: offline })).toMatchObject({ status: 409, value: { error: "cli_unavailable" } });
+
+    // 무버전 설치의 갱신→후보→신뢰→업데이트 계약. 기존 버전 문자열 사례는 실제 Git HEAD 변화 경로를 지나지 않았다.
+    // 마켓과 외부 저장소가 같은 로컬 픽스처를 가리켜도 출처 방식에 따라 각각 rev-parse/ls-remote 를 거친다.
+    const git = (...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], {
+      cwd: market, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.test", GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.test" },
+    }).trim();
+    writePlugin(path.join(market, "plugins", "nover"), { name: "nover" }, hooksOf("echo new"));
+    const marketFile = path.join(market, ".claude-plugin", "marketplace.json");
+    const marketDoc = JSON.parse(fs.readFileSync(marketFile, "utf8"));
+    marketDoc.plugins.push({ name: "floating", source: { source: "url", url: pathToFileURL(market).href } });
+    fs.writeFileSync(marketFile, JSON.stringify(marketDoc));
+    git("init", "-b", "main"); git("add", "."); git("commit", "-m", "fixture");
+    const firstSha = git("rev-parse", "HEAD");
+    for (const name of ["nover", "floating"]) writePlugin(path.join(cache, name, firstSha.slice(0, 12)), { name });
+    const initial = installedFile();
+    for (const name of ["nover", "floating"]) initial.plugins[`${name}@team`] = [install(`${name}@team`, firstSha.slice(0, 12), firstSha)];
+    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify(initial));
+    await plugins.refresh("team");
+    for (const name of ["nover", "floating"]) expect(byId().get(`${name}@team`)).not.toHaveProperty("latestVersion");
+    // 플러그인 폴더 밖의 변경도 CLI 와 같은 마켓 HEAD 판정으로 잡는다.
+    fs.writeFileSync(path.join(market, "README.md"), "next revision"); git("add", "."); git("commit", "-m", "advance market head");
+    sourceSha = git("rev-parse", "HEAD");
+    const nextVersion = sourceSha.slice(0, 12);
+    for (const name of ["nover", "floating"]) writePlugin(path.join(cache, name, nextVersion), { name }, hooksOf("echo new"));
+    const refreshed = await plugins.refresh("team");
+    for (const name of ["nover", "floating"]) expect(refreshed.plugins.find((plugin) => plugin.id === `${name}@team`)).toMatchObject({ version: firstSha.slice(0, 12), latestVersion: nextVersion });
+    expect(byId().get("nover@team")?.latestRuns).toEqual([{ kind: "hook", label: "SessionStart", command: "echo new" }]);
+    expect(byId().get("floating@team")).not.toHaveProperty("latestRuns");
+    // 다시 연 저장소도 네트워크 없이 캐시한 후보를 보여 준다.
+    expect(offline.catalog().plugins.find((plugin) => plugin.id === "floating@team")?.latestVersion).toBe(nextVersion);
+    mode = "updated-nover";
+    fs.writeFileSync(stubLog, "");
+    expect(await updateRoute({ pluginId: "nover@team" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: nextVersion } } });
+    expect(updateLog()).toBe("");
+    expect(await updateRoute({ pluginId: "floating@team" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: nextVersion } } });
+    expect(installedFile().plugins["floating@team"]![0]!.gitCommitSha).toBe(firstSha);
+    for (const name of ["nover", "floating"]) {
+      expect(await updateRoute({ pluginId: `${name}@team`, trusted: true, version: nextVersion, runs: [{ kind: "hook", label: "SessionStart", command: "echo new" }] })).toMatchObject({ status: 200, value: { outcome: "updated", newVersion: nextVersion } });
+      expect(installedFile().plugins[`${name}@team`]![0]!.gitCommitSha).toBe(sourceSha);
+      expect(byId().get(`${name}@team`)).not.toHaveProperty("latestVersion");
+      expect(trusted()[`${name}@team`]).toBe(nextVersion);
+    }
+  });
+  it("rolls an untrusted plugin update back to the previously installed version", async () => {
+    // Git 커밋도 없는 상대 플러그인 — 미리 새 버전을 알 수 없어 업데이트 뒤 새 설치본으로 신뢰를 판단한다.
+    const SHA_A = "a".repeat(40);
+    const SHA_B = "b".repeat(40);
+    const h = harness();
+    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const market = path.join(root, "markets", "team");
+    const cache = path.join(root, "claude", "plugins", "cache", "team");
+    const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {
+      fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
+      fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify(manifest));
+      if (hooks !== undefined) {
+        fs.mkdirSync(path.join(dir, "hooks"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "hooks", "hooks.json"), JSON.stringify(hooks));
+      }
+    };
+    const hooksOf = (command: string) => ({ hooks: { SessionStart: [{ hooks: [{ type: "command", command }] }] } });
+    writePlugin(path.join(market, "plugins", "nover"), { name: "nover" });
+    writePlugin(path.join(cache, "nover", "b2271ea45eea"), { name: "nover" });
+    writePlugin(path.join(cache, "nover", "b8394fda9111"), { name: "nover" }, hooksOf("echo new"));
+    fs.mkdirSync(path.join(market, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "team", plugins: [{ name: "nover", source: "./plugins/nover" }] }));
+    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    const record = (version: string, sha: string) => ({ scope: "user", installPath: path.join(cache, "nover", version), version, installedAt: "2026-10-29T00:00:00Z", lastUpdated: "2026-10-29T00:00:00Z", gitCommitSha: sha });
+    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "nover@team": [record("b2271ea45eea", SHA_A)] } }));
+    fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} }));
+    const stub = path.join(root, "update-stub.mjs");
+    fs.writeFileSync(stub, `#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+const home = process.env.CLAUDE_CONFIG_DIR ?? "";
+const [command, op, id] = process.argv.slice(2, 5);
+if (command !== "plugin" || op !== "update" || id !== "nover@team") {
+  console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", message: "unexpected args" }));
+  process.exit(1);
+}
+const file = path.join(home, "plugins", "installed_plugins.json");
+const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+raw.plugins[id][0] = { ...raw.plugins[id][0], version: "b8394fda9111", gitCommitSha: "${SHA_B}", installPath: path.join(home, "plugins", "cache", "team", "nover", "b8394fda9111"), lastUpdated: "2026-10-29T00:00:01Z" };
+fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+setTimeout(() => console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion: "b2271ea45eea", newVersion: "b8394fda9111" })), Number(process.env.FLEET_UPDATE_STUB_DELAY ?? 0));
+`);
+    fs.chmodSync(stub, 0o755);
+    let delay = "400";
+    const plugins = createCommodorePlugins({ root, executable: async () => stub, env: () => ({ ...process.env, FLEET_UPDATE_STUB_DELAY: delay }) });
+    const changed = vi.fn();
+    const updateRoute = (body: Record<string, unknown>) => h.route("commodore/plugins/update", body, { plugins, pluginsChanged: changed });
+    const installedFile = () => JSON.parse(fs.readFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), "utf8")) as { plugins: Record<string, { version: string; installPath: string; gitCommitSha: string }[]> };
+
+    // 신뢰 없이는 새 설치본을 확인한 뒤 설치 기록을 이전 버전으로 되돌리고 거절한다. 새 캐시 폴더가 남아도 설치본은 옛 폴더를 가리킨다.
+    // CLI 가 기록을 바꾼 뒤 끝나기 전에 열리는 세션도 옛 설치본을 싣는다.
+    const pending = updateRoute({ pluginId: "nover@team" });
+    await vi.waitFor(() => expect(installedFile().plugins["nover@team"]![0]!.gitCommitSha).toBe(SHA_B));
+    expect(plugins.resolve(["nover@team"]).map((plugin) => plugin.path)).toEqual([path.join(cache, "nover", "b2271ea45eea")]);
+    delay = "0";
+    expect(await pending).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "b8394fda9111", runs: [{ kind: "hook", label: "SessionStart", command: "echo new" }] } } });
+    expect(installedFile().plugins["nover@team"]![0]).toMatchObject({ version: "b2271ea45eea", gitCommitSha: SHA_A, installPath: path.join(cache, "nover", "b2271ea45eea") });
+    expect(changed).not.toHaveBeenCalled();
+    // trusted 로 다시 오면 새 버전을 신뢰한 것으로 기록하고 진행한다.
+    expect(await updateRoute({ pluginId: "nover@team", trusted: true, version: "b8394fda9111", runs: [{ kind: "hook", label: "SessionStart", command: "echo new" }] })).toMatchObject({ status: 200, value: { outcome: "updated", oldVersion: "b2271ea45eea", newVersion: "b8394fda9111" } });
+    expect(installedFile().plugins["nover@team"]![0]).toMatchObject({ version: "b8394fda9111", gitCommitSha: SHA_B });
+    expect(JSON.parse(fs.readFileSync(path.join(root, "registry.json"), "utf8"))).toMatchObject({ trusted: { "nover@team": "b8394fda9111" } });
+    expect(changed).toHaveBeenCalledWith(["nover@team"]);
+  });
+  it("updates installed plugins together when their marketplace is refreshed, keeping the trust boundary", async () => {
+    // 마켓 갱신 = 설치본 업데이트. 새 버전 후보가 있는 것만 올리고, 신뢰가 필요한 것과 실패한 것은 이전 버전에 남긴다.
+    const SHA_A = "a".repeat(40);
+    const SHA_C = "c".repeat(40);
+    const h = harness();
+    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const market = path.join(root, "markets", "team");
+    const cache = path.join(root, "claude", "plugins", "cache", "team");
+    const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {
+      fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
+      fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify(manifest));
+      if (hooks !== undefined) {
+        fs.mkdirSync(path.join(dir, "hooks"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "hooks", "hooks.json"), JSON.stringify(hooks));
+      }
+    };
+    const hooks = { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo held" }] }] } };
+    // 마켓 쪽: auto·held 는 1.1.0 으로 올라왔고, same 은 그대로, broken 은 외부 출처의 새 커밋을 가리킨다.
+    writePlugin(path.join(market, "plugins", "auto"), { name: "auto", version: "1.1.0" });
+    writePlugin(path.join(market, "plugins", "held"), { name: "held", version: "1.1.0" }, hooks);
+    writePlugin(path.join(market, "plugins", "same"), { name: "same", version: "1.0.0" });
+    for (const name of ["auto", "same", "broken"]) writePlugin(path.join(cache, name, "1.0.0"), { name, version: "1.0.0" });
+    writePlugin(path.join(cache, "held", "1.0.0"), { name: "held", version: "1.0.0" }, hooks);
+    writePlugin(path.join(cache, "auto", "1.1.0"), { name: "auto", version: "1.1.0" });
+    writePlugin(path.join(cache, "held", "1.1.0"), { name: "held", version: "1.1.0" }, hooks);
+    fs.mkdirSync(path.join(market, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "team", plugins: [
+      { name: "auto", source: "./plugins/auto" },
+      { name: "held", source: "./plugins/held" },
+      { name: "same", source: "./plugins/same" },
+      { name: "broken", source: { source: "github", repo: "org/broken", ref: "main", sha: SHA_C }, version: "2.0.0" },
+    ] }));
+    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    const install = (name: string) => ({ scope: "user", installPath: path.join(cache, name, "1.0.0"), version: "1.0.0", installedAt: "2026-10-29T00:00:00Z", lastUpdated: "2026-10-29T00:00:00Z", gitCommitSha: SHA_A });
+    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: Object.fromEntries(["auto", "held", "same", "broken"].map((name) => [`${name}@team`, [install(name)]])) }));
+    // held 1.0.0 의 명령은 설치 때 신뢰했다 — 새 버전은 아직 신뢰하지 않았다.
+    fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: { "held@team": "1.0.0" } }));
+    const stub = path.join(root, "refresh-stub.mjs");
+    fs.writeFileSync(stub, `#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+const home = process.env.CLAUDE_CONFIG_DIR ?? "";
+const [command, op, id] = process.argv.slice(2, 5);
+fs.appendFileSync(process.env.FLEET_REFRESH_STUB_LOG, process.argv.slice(3, -1).join(" ") + "\\n");
+if (command === "plugin" && op === "marketplace" && id === "update") { console.log(JSON.stringify({ outcome: "ok" })); process.exit(0); }
+if (command === "plugin" && op === "update" && id === "broken@team") {
+  console.log(JSON.stringify({ command: "update", outcome: "failed", pluginId: id, message: "Plugin source not found", failureCode: "source_missing" })); process.exit(1);
+}
+if (command === "plugin" && op === "update" && (id === "auto@team" || id === "held@team")) {
+  const file = path.join(home, "plugins", "installed_plugins.json");
+  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  const name = id.slice(0, id.lastIndexOf("@"));
+  raw.plugins[id][0] = { ...raw.plugins[id][0], version: "1.1.0", gitCommitSha: "${SHA_C}", installPath: path.join(home, "plugins", "cache", "team", name, "1.1.0") };
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
+  console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion: "1.0.0", newVersion: "1.1.0" }));
+  process.exit(0);
+}
+console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", message: "unexpected args" })); process.exit(1);
+`);
+    fs.chmodSync(stub, 0o755);
+    const stubLog = path.join(root, "refresh-stub.log");
+    fs.writeFileSync(stubLog, "");
+    const plugins = createCommodorePlugins({ root, executable: async () => stub, env: () => ({ ...process.env, FLEET_REFRESH_STUB_LOG: stubLog }) });
+    const installedFile = () => JSON.parse(fs.readFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), "utf8")) as { plugins: Record<string, { version: string }[]> };
+    const changed = vi.fn();
+    const invalidate = vi.fn();
+
+    const refreshed = await h.route("commodore/marketplaces/update", { name: "team" }, { plugins, pluginAuth: { invalidate } as never, pluginsChanged: changed });
+    expect(refreshed.status).toBe(200);
+    const view = refreshed.value as { marketplaces: { name: string; status: string }[]; plugins: { id: string; version?: string; latestVersion?: string }[] };
+    expect(view.marketplaces.find((row) => row.name === "team")?.status).toBe("ready");
+    // 새 버전이 있고 명령이 없는 플러그인은 따로 누르지 않아도 올라간다.
+    expect(installedFile().plugins["auto@team"]![0]!.version).toBe("1.1.0");
+    expect(view.plugins.find((plugin) => plugin.id === "auto@team")).toMatchObject({ version: "1.1.0" });
+    expect(view.plugins.find((plugin) => plugin.id === "auto@team")).not.toHaveProperty("latestVersion");
+    // 신뢰하지 않은 새 명령은 CLI 를 부르기 전에 멈추고, 후보 표시가 남아 개별 업데이트로 확인할 수 있다.
+    expect(installedFile().plugins["held@team"]![0]!.version).toBe("1.0.0");
+    expect(view.plugins.find((plugin) => plugin.id === "held@team")).toMatchObject({ version: "1.0.0", latestVersion: "1.1.0" });
+    // 실패한 플러그인은 그대로 남고 갱신·다른 업데이트를 막지 않는다. 이미 최신인 것은 CLI 를 부르지도 않는다.
+    expect(installedFile().plugins["broken@team"]![0]!.version).toBe("1.0.0");
+    expect(view.plugins.find((plugin) => plugin.id === "broken@team")).toMatchObject({ latestVersion: "2.0.0" });
+    const calls = fs.readFileSync(stubLog, "utf8").trim().split("\n");
+    expect(calls).toEqual(["marketplace update team", "update auto@team", "update broken@team"]);
+    // 올린 플러그인만 고른 사령관에 알리고 인증 캐시를 버린다.
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledWith(["auto@team"]);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+
+    // 보류된 플러그인은 사람이 확인하면 기존 개별 업데이트로 올라간다.
+    const manual = await h.route("commodore/plugins/update", { pluginId: "held@team", trusted: true, version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo held" }] }, { plugins, pluginAuth: { invalidate } as never, pluginsChanged: changed });
+    expect(manual).toMatchObject({ status: 200, value: { outcome: "updated", newVersion: "1.1.0" } });
+    expect(installedFile().plugins["held@team"]![0]!.version).toBe("1.1.0");
+
+    // 다시 갱신해도 올릴 것이 없으면 알리지 않는다(실패한 출처만 다시 시도한다).
+    changed.mockClear();
+    await h.route("commodore/marketplaces/update", {}, { plugins, pluginAuth: { invalidate } as never, pluginsChanged: changed });
+    expect(changed).not.toHaveBeenCalled();
+    expect(installedFile().plugins["auto@team"]![0]!.version).toBe("1.1.0");
+  });
+  it("registers only official and community presets on a fresh registry, and reconciles retired presets without breaking selected plugins", async () => {
+    const h = harness();
+    const unavailable = async () => { throw new Error("agent_cli_unavailable"); };
+    const registryMarketplaces = (root: string) => {
+      const raw = JSON.parse(fs.readFileSync(path.join(root, "registry.json"), "utf8")) as { version: number; marketplaces: { name: string; preset?: boolean; enabled: boolean }[] };
+      expect(raw.version).toBe(1);
+      return raw.marketplaces;
+    };
+    const freshRoot = path.join(h.objectivesDir, "plugins-fresh");
+    const fresh = createCommodorePlugins({ root: freshRoot, executable: unavailable });
+    const first = fresh.catalog();
+    expect(registryMarketplaces(freshRoot).map((row) => ({ name: row.name, preset: row.preset, enabled: row.enabled }))).toEqual([
+      { name: "claude-plugins-official", preset: true, enabled: true },
+      { name: "claude-community", preset: true, enabled: true },
+    ]);
+    expect(first.marketplaces.find((row) => row.name === "claude-community")).toMatchObject({ preset: true, enabled: true, status: "syncing" });
+    await expect(fresh.remove("claude-community")).rejects.toMatchObject({ code: "preset_locked" });
+    expect(fresh.catalog().marketplaces.some((row) => row.name === "claude-community" && row.preset)).toBe(true);
+    await fresh.refresh("claude-plugins-official");
+
+    // 옛 등록부: 퇴역한 기본 제공 4종이 남아 있다. knowledge-work 만 사령관이 골랐고 나머지는 미설치다.
+    const legacyRoot = path.join(h.objectivesDir, "plugins-legacy");
+    const chosen = ["brief@knowledge-work-plugins", "tool@team", "not a plugin"];
+    fs.mkdirSync(path.join(legacyRoot, "claude", "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(legacyRoot, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "counsel@claude-for-legal": [{ version: "1.0.0" }] } }));
+    const previous = ["claude-plugins-official", "knowledge-work-plugins", "claude-for-financial-services", "claude-for-legal", "life-sciences"];
+    fs.writeFileSync(path.join(legacyRoot, "registry.json"), JSON.stringify({
+      version: 1,
+      marketplaces: previous.map((name) => ({ name, kind: "github", locator: `anthropics/${name}`, preset: true, enabled: true, status: "ready", updatedAt: 1 })),
+      trusted: {},
+    }));
+    const legacy = createCommodorePlugins({ root: legacyRoot, executable: unavailable, selectedPlugins: () => chosen });
+    legacy.catalog();
+    // 사용하지 않는 퇴역 프리셋 3종은 정리되고, 사용 중인 knowledge-work-plugins 는 일반 마켓(preset: false)으로 내려 계속 쓰고 제거도 가능하다.
+    expect(registryMarketplaces(legacyRoot).map((row) => ({ name: row.name, preset: row.preset, enabled: row.enabled }))).toEqual([
+      { name: "claude-plugins-official", preset: true, enabled: true },
+      { name: "knowledge-work-plugins", preset: false, enabled: true },
+      { name: "claude-community", preset: true, enabled: true },
+    ]);
+    // 퇴역 후 일반 마켓으로 내려간 행은 preset_locked 가 아니라 CLI 단계까지 진행한다(여기서는 cli_unavailable).
+    await expect(legacy.remove("knowledge-work-plugins")).rejects.toMatchObject({ code: "cli_unavailable" });
+    await legacy.refresh("claude-plugins-official");
+  });
+
+  it("supports global plugin MCP auth and key routes when commodoreId is omitted", async () => {
+    const h = harness();
+    const calls: string[] = [];
+    const setKey = vi.fn();
+    const invalidate = vi.fn();
+    const changed = vi.fn();
+    const authView = { checked: true, plugins: [{ pluginId: "linear@claude-plugins-official", servers: [{ server: "linear", mode: "oauth" as const, state: "needs-auth" as const }] }] };
+    const plugins = {
+      listGlobal: () => ["linear@claude-plugins-official"],
+      setKey,
+    } as never;
+    const pluginAuth = {
+      status: vi.fn(async (key: string, ids: readonly string[]) => { calls.push(`status:${key}:${ids.join(",")}`); return authView; }),
+      start: vi.fn(async (key: string, ids: readonly string[], pluginId: string, server: string) => { calls.push(`start:${key}:${pluginId}:${server}:${ids.length}`); return { authUrl: "https://auth.example/start", view: authView }; }),
+      cancel: vi.fn(async (key: string) => { calls.push(`cancel:${key}`); return authView; }),
+      clear: vi.fn(async (key: string) => { calls.push(`clear:${key}`); return authView; }),
+      callback: vi.fn(async (key: string, _ids: readonly string[], pluginId: string, server: string, url: string) => { calls.push(`callback:${key}:${pluginId}:${server}:${url}`); return authView; }),
+      invalidate,
+    } as never;
+    const hooks = { plugins, pluginAuth, pluginsChanged: changed };
+
+    expect((await h.route("commodore/plugins/auth/status", {}, hooks)).status).toBe(200);
+    expect((await h.route("commodore/plugins/auth/action", { pluginId: "linear@claude-plugins-official", server: "linear", action: "start" }, hooks)).value).toMatchObject({ authUrl: "https://auth.example/start" });
+    expect((await h.route("commodore/plugins/auth/callback", { pluginId: "linear@claude-plugins-official", server: "linear", callbackUrl: "http://localhost:9/callback?state=1" }, hooks)).status).toBe(200);
+    expect((await h.route("commodore/plugins/key", { pluginId: "linear@claude-plugins-official", name: "LINEAR_TOKEN", value: "secret" }, hooks)).status).toBe(200);
+    expect((await h.route("commodore/plugins/key", { pluginId: "other@claude-plugins-official", name: "OTHER_KEY", value: "x" }, hooks)).status).toBe(409);
+    expect(setKey).toHaveBeenCalledWith("linear@claude-plugins-official", "LINEAR_TOKEN", "secret");
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledWith(["linear@claude-plugins-official"]);
+    expect(calls[0]).toBe("status:global:linear@claude-plugins-official");
+    expect(calls[1]).toBe("start:global:linear@claude-plugins-official:linear:1");
+  });
+});
+
+describe("commodore fleet-memory", () => {
+  it("keeps entries in a contained three-level tree, rebuilds the index on every write and refuses secrets", async () => {
+    let clock = 1_000;
+    const h = harness(() => clock);
+    const root = path.join(h.objectivesDir, "memory");
+    const entry = { branch: "theater", topic: "실행 환경", slug: "isolated-console-env", title: "Isolated Console env", description: "Unset FLEET_* hijacks the live Console.", why: "The launcher honored inherited roots.", how: "Pass FLEET_DATA_DIR explicitly.", sources: [{ objectiveId: "o1", title: "Console e2e isolation" }] } as const;
+
+    const saved = h.store.memory.save("t1", entry);
+    expect(saved).toMatchObject({ ref: "theater/실행 환경/isolated-console-env", created: 1_000, updated: 1_000, verified: 1_000 });
+    const file = path.join(root, "theater", "실행 환경", "isolated-console-env.md");
+    expect(fs.readFileSync(file, "utf8")).toContain('title: "Isolated Console env"');
+    expect(fs.readFileSync(path.join(root, "MEMORY.md"), "utf8")).toContain("Unset FLEET_* hijacks the live Console.");
+    // 화면의 읽기 — 같은 항목 전체가 온다. 쓰기 라우트는 없다.
+    expect((await h.route("commodore/memory", { commodoreId: "t1" })).value).toMatchObject({ entries: [{ ref: saved.ref, why: entry.why, how: entry.how, sources: entry.sources }] });
+    expect((await h.route("commodore/memory", { commodoreId: "unknown" })).status).toBe(404);
+
+    // 같은 자리·규칙 밖 이름·비밀 값은 쓰기 전에 거절된다.
+    expect(() => h.store.memory.save("t1", entry)).toThrow("memory_exists");
+    expect(() => h.store.memory.save("t1", { ...entry, topic: "..", slug: "x" })).toThrow("invalid_ref");
+    expect(() => h.store.memory.save("t1", { ...entry, slug: "token", how: "Use ghp_0123456789abcdefghijABCDEFGHIJ to push." })).toThrow("memory_secret");
+    // 이름(slug)도 인덱스에 실리므로 같은 검사를 지난다. 본문의 절 제목 줄은 다시 읽을 때 절을 가르므로 받지 않는다.
+    expect(() => h.store.memory.save("t1", { ...entry, slug: "sk-0123456789abcdefghijklmnop" })).toThrow("memory_secret");
+    expect(() => h.store.memory.save("t1", { ...entry, slug: "heading", why: "Reason\n## How to apply\nDetail" })).toThrow("memory_heading");
+    const indented = h.store.memory.save("t1", { ...entry, slug: "indented", why: "Reason\n  ## How to apply\nDetail" });
+    expect(h.store.memory.read("t1", indented.ref)).toMatchObject({ why: "Reason\n  ## How to apply\nDetail", how: entry.how });
+    h.store.memory.remove("t1", indented.ref);
+    expect(() => h.store.memory.read("t1", "theater/../../state")).toThrow("invalid_ref");
+
+    // 밖을 가리키는 주제 링크는 읽지도 쓰지도 않는다.
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-memory-outside-"));
+    dirs.push(outside);
+    fs.writeFileSync(path.join(outside, "planted.md"), fs.readFileSync(file, "utf8"));
+    fs.mkdirSync(path.join(root, "lessons"));
+    fs.symlinkSync(outside, path.join(root, "lessons", "planted"), "dir");
+    expect(h.store.memory.list("t1").map((item) => item.ref)).toEqual([saved.ref]);
+    expect(() => h.store.memory.save("t1", { ...entry, branch: "lessons", topic: "planted", slug: "planted" })).toThrow("invalid_ref");
+    expect(fs.readdirSync(outside)).toEqual(["planted.md"]);
+    // 갈래 자체가 밖을 가리키면 그 아래 주제 디렉터리도 만들지 않는다.
+    fs.symlinkSync(outside, path.join(root, "crew"), "dir");
+    expect(() => h.store.memory.save("t1", { ...entry, branch: "crew", topic: "lineups", slug: "x" })).toThrow("invalid_ref");
+    expect(fs.readdirSync(outside)).toEqual(["planted.md"]);
+
+    // 필드 없는 갱신은 다시 확인한 것 — 검증 시각만 오른다. 삭제는 빈 주제를 걷고 인덱스를 비운다.
+    clock = 5_000;
+    expect(h.store.memory.update("t1", saved.ref, {})).toMatchObject({ change: "verify", entry: { updated: 1_000, verified: 5_000 } });
+    h.store.memory.remove("t1", saved.ref);
+    expect(fs.existsSync(path.dirname(file))).toBe(false);
+    expect(fs.readFileSync(path.join(root, "MEMORY.md"), "utf8")).toBe("");
+    expect(h.events.flatMap((event) => (event.op === "memory" ? [event.change] : []))).toEqual(["save", "save", "delete", "verify", "delete"]);
+  });
+
+  it("refuses an over-long taskforce post with a code and hint the model receives, and validates required to", async () => {
+    const h = harness(() => 1_000_000);
+    const appended: unknown[] = [];
+    const taskforce = { append(...args: unknown[]) { appended.push(args); throw new Error("must_not_append"); } };
+    const tools = Object.fromEntries(createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store, taskforce: taskforce as never }).map((tool) => [tool.name, tool]));
+    const tfId = "00000000-0000-4000-8000-000000000001";
+    const result = await tools.taskforce!.execute({ action: "post", taskforceId: tfId, text: "x".repeat(2_001), to: "none" }, { cwd: h.objectivesDir }) as { isError: boolean; structuredContent: Record<string, any> };
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ error: "taskforce_post_too_long", limit: 2_000, length: 2_001 });
+    expect(result.structuredContent.hint).toEqual(expect.any(String));
+    // 필수 `to` 누락, "all", 빈 배열, 자기 자신만 지정은 모두 거절된다.
+    expect((await tools.taskforce!.execute({ action: "post", taskforceId: tfId, text: "hi" }, { cwd: h.objectivesDir }) as { structuredContent: Record<string, any> }).structuredContent.error).toBe("invalid_arguments");
+    expect((await tools.taskforce!.execute({ action: "post", taskforceId: tfId, text: "hi", to: "all" }, { cwd: h.objectivesDir }) as { structuredContent: Record<string, any> }).structuredContent.error).toBe("invalid_arguments");
+    expect((await tools.taskforce!.execute({ action: "post", taskforceId: tfId, text: "hi", to: [] }, { cwd: h.objectivesDir }) as { structuredContent: Record<string, any> }).structuredContent.error).toBe("invalid_arguments");
+    const selfTools = Object.fromEntries(createCommodoreTools({ commodoreId: "00000000-0000-4000-8000-000000000002", theaterRoot: h.objectivesDir, store: h.store, taskforce: taskforce as never }).map((tool) => [tool.name, tool]));
+    const selfPost = (await selfTools.taskforce!.execute({ action: "post", taskforceId: tfId, text: "hi", to: ["00000000-0000-4000-8000-000000000002"] }, { cwd: h.objectivesDir }) as { structuredContent: Record<string, any> }).structuredContent;
+    expect(selfPost).toMatchObject({ error: "invalid_request", hint: 'Use "none" or an array of exact fellow member ids from the TaskForce context or tools.' });
+    expect(appended).toEqual([]);
+  });
+
+  it("searches the retained 1:1 ledger with caller-bound attribution, deterministic pages and a clear boundary", async () => {
+    // 단일 원장 검색의 1:1 대표 계약 — 실제 화자 귀속, 비공개 thinking 제외,
+    // 리터럴 검색·결정적 페이지·cursor 권한 재확인·clear 경계·anchor 문맥을 한 도구가 맡는다.
+    let now = 1_000_000;
+    const h = harness(() => now);
+    const tools = Object.fromEntries(createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store }).map((tool) => [tool.name, tool]));
+    const search = async (args: Record<string, unknown>) =>
+      await tools.conversation!.execute({ action: "anchor" in args ? "around" : "search", ...args }, { cwd: h.objectivesDir }) as { isError: boolean; structuredContent: Record<string, any> };
+    const tick = () => { now += 1_000; };
+
+    h.store.transcriptAppend("t1", { kind: "message", text: "사람이 Decorator 패턴을 물었다" }); tick();
+    h.store.transcriptAppend("t1", { kind: "thinking", text: "비밀스러운 내부 생각: 토큰 xyz" }); tick();
+    h.store.transcriptAppend("t1", { kind: "text", text: "내가 Decorator로 답했다" }); tick();
+    h.store.transcriptAppend("t1", { kind: "sent", messageId: "m1", to: { id: "other-id", alias: "Other" }, text: "다른 사령관에게 보낸 말", ok: true }); tick();
+    h.store.transcriptAppend("t1", { kind: "received", messageId: "m2", from: { id: "other-id", alias: "Other" }, text: "다른 사령관의 답" }); tick();
+    h.store.transcriptAppend("t1", { kind: "ask", askId: "a1", reason: "물어볼 이유", questions: [{ text: "진행할까?", options: ["예", "아니오"], multiSelect: false }] }); tick();
+    h.store.transcriptAppend("t1", { kind: "ask-answered", askId: "a1", answers: [{ question: "진행할까?", selected: ["예"], text: "직접 쓴 말" }] }); tick();
+    h.store.transcriptAppend("t1", { kind: "tool", name: "console_objectives", action: "complete", objectiveId: "o1", title: "T", ok: true });
+
+    // 전체 — 최신이 앞, thinking은 어디에도 없다.
+    const all = (await search({ target: "own" })).structuredContent;
+    expect(all.callerCommodoreId).toBe("t1");
+    expect(all.partial).toBe(false);
+    expect(all.hasMore).toBe(false);
+    // TF 호스트가 없으면 all은 본인 기록만 보고 표시한다.
+    const degraded = (await search({})).structuredContent;
+    expect(degraded.partial).toBe(true);
+    expect(degraded.notes).toContain("taskforce_unavailable");
+    expect(degraded.results).toEqual(all.results);
+    expect(all.results.map((item: { kind: string }) => item.kind)).toEqual(
+      ["tool", "ask-answered", "ask", "received", "sent", "text", "message"]);
+    expect(all.results.map((item: { speaker: { role: string } }) => item.speaker.role)).toEqual(
+      ["system", "person", "self", "other", "self", "self", "person"]);
+    expect((all.results.find((item: { kind: string }) => item.kind === "received") as { speaker: object }).speaker)
+      .toMatchObject({ role: "other", commodoreId: "other-id", alias: "Other" });
+    // 보낸 mail의 speaker는 발신자(호출자), 수신자는 별도 to다.
+    const sent = all.results.find((item: { kind: string }) => item.kind === "sent") as { speaker: object; to: object };
+    expect(sent.speaker).toMatchObject({ role: "self", commodoreId: "t1" });
+    expect(sent.speaker).not.toMatchObject({ commodoreId: "other-id" });
+    expect(sent.to).toMatchObject({ id: "other-id", alias: "Other" });
+    expect(JSON.stringify(all)).not.toContain("토큰 xyz");
+    // 비공개 thinking은 검색어로도 건드릴 수 없다.
+    expect(((await search({ query: "토큰" })).structuredContent as { results: unknown[] }).results).toEqual([]);
+    // 검색어는 리터럴이다 — 정규식으로 해석하지 않는다.
+    expect(((await search({ query: ".*" })).structuredContent as { results: unknown[] }).results).toEqual([]);
+    expect(((await search({ query: "Decorator" })).structuredContent as { results: { kind: string }[] }).results.map((item) => item.kind))
+      .toEqual(["text", "message"]);
+    // 실제 화자·시간 필터.
+    expect(((await search({ speaker: "other" })).structuredContent as { results: { kind: string }[] }).results.map((item) => item.kind))
+      .toEqual(["received"]);
+    const sentAt = (all.results.find((item: { kind: string }) => item.kind === "sent") as { at: string }).at;
+    const since = Date.parse(sentAt);
+    expect(((await search({ since })).structuredContent as { results: { kind: string }[] }).results.map((item) => item.kind))
+      .toEqual(["tool", "ask-answered", "ask", "received", "sent"]);
+
+    // 결정적 페이지 — cursor는 위치만 옮기고 권한을 대신하지 않는다.
+    const first = (await search({ limit: 2 })).structuredContent as { results: { seq: number }[]; nextCursor: string; hasMore: boolean };
+    expect(first.hasMore).toBe(true);
+    const second = (await search({ limit: 2, cursor: first.nextCursor })).structuredContent as { results: { seq: number }[]; nextCursor: string; hasMore: boolean };
+    const rest = (await search({ limit: 10, cursor: second.nextCursor })).structuredContent as { results: { seq: number }[]; hasMore: boolean; nextCursor?: string };
+    expect([...first.results, ...second.results, ...rest.results].map((item) => item.seq)).toEqual(
+      (all.results as { seq: number }[]).map((item) => item.seq));
+    expect(rest.hasMore).toBe(false);
+    expect(rest.nextCursor).toBeUndefined();
+    expect((await search({ limit: 2, cursor: `${first.nextCursor.slice(0, -2)}AA` })).structuredContent).toMatchObject({ error: "invalid_cursor" });
+    expect((await search({ limit: 2, query: "Decorator", cursor: first.nextCursor })).structuredContent).toMatchObject({ error: "invalid_cursor" });
+    // 조합 오류는 거절된다.
+    expect((await search({ target: "own", taskforceId: "00000000-0000-4000-8000-000000000001" })).structuredContent).toMatchObject({ error: "invalid_request" });
+    expect((await search({ anchor: { source: "own", seq: 3 }, cursor: first.nextCursor })).structuredContent).toMatchObject({ error: "invalid_arguments" });
+    expect((await search({ before: 2 })).structuredContent).toMatchObject({ error: "invalid_arguments" });
+    // TF 호스트가 없으면 TF 지정 검색은 거절, all은 본인만 보고 표시한다.
+    expect((await search({ target: "taskforce", taskforceId: "00000000-0000-4000-8000-000000000001" })).structuredContent).toMatchObject({ error: "taskforce_unavailable" });
+    // TF 호스트가 닫혀도(실험 OFF) all은 본인 결과를 살린다.
+    const gate = {
+      append() { throw new Error("taskforce_unavailable"); },
+      list() { throw new Error("taskforce_unavailable"); },
+      read() { throw new Error("taskforce_unavailable"); },
+      readLedger() { throw new Error("taskforce_unavailable"); },
+    };
+    const gated = Object.fromEntries(createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store, taskforce: gate }).map((tool) => [tool.name, tool]));
+    const gatedSearch = async (args: Record<string, unknown>) =>
+      await gated.conversation!.execute({ action: "anchor" in args ? "around" : "search", ...args }, { cwd: h.objectivesDir }) as { isError: boolean; structuredContent: Record<string, any> };
+    const kept = (await gatedSearch({ query: "Decorator" })).structuredContent;
+    expect(kept.results.map((item: { kind: string }) => item.kind)).toEqual(["text", "message"]);
+    expect(kept.partial).toBe(true);
+    expect(kept.notes).toContain("taskforce_unavailable");
+    expect((await gatedSearch({ target: "taskforce", taskforceId: "00000000-0000-4000-8000-000000000001" })).structuredContent).toMatchObject({ error: "taskforce_unavailable" });
+
+    // anchor 문맥 — 앞뒤 일치 여부와 잘린 thinking 자리를 함께 본다.
+    const around = (await search({ anchor: { source: "own", seq: 3 }, before: 2, after: 1, query: "Decorator" })).structuredContent as {
+      anchorFound: boolean; items: { seq: number; readable: boolean; matched?: boolean; reason?: string }[]; partial: boolean;
+    };
+    expect(around.anchorFound).toBe(true);
+    expect(around.items.map((item) => item.seq)).toEqual([1, 2, 3, 4]);
+    const withheld = around.items.find((item) => item.seq === 2)!;
+    expect(withheld).toMatchObject({ readable: false, reason: "withheld" });
+    expect(withheld).not.toHaveProperty("at");
+    expect(withheld).not.toHaveProperty("text");
+    expect(around.items.find((item) => item.seq === 3)).toMatchObject({ readable: true, matched: true });
+    expect(around.items.find((item) => item.seq === 4)).toMatchObject({ readable: true, matched: false });
+    expect(((await search({ anchor: { source: "own", seq: 9999 } })).structuredContent as { anchorFound: boolean }).anchorFound).toBe(false);
+
+    // 긴 본문은 잘랐다고 표시하고 anchor로 원문을 읽는다.
+    h.store.transcriptAppend("t1", { kind: "text", text: `긴 기록 ${"가".repeat(3_000)}` });
+    const clipped = (await search({ query: "긴 기록" })).structuredContent as { results: { truncated?: boolean; text: string }[] };
+    expect(clipped.results).toHaveLength(1);
+    expect(clipped.results[0]!.truncated).toBe(true);
+    expect(clipped.results[0]!.text.length).toBeLessThan(3_000);
+    const full = (await search({ anchor: { source: "own", seq: 9 } })).structuredContent as { items: { seq: number; text?: string }[] };
+    expect(full.items.find((item) => item.seq === 9)?.text).toContain("가".repeat(3_000));
+
+    // clear 경계 — 지워진 기록은 없는 것이고, 경계를 함께 알린다.
+    h.store.transcriptClear("t1");
+    const cleared = (await search({ target: "own" })).structuredContent as { results: unknown[]; partial: boolean; sources: { clearedThrough: number }[] };
+    expect(cleared.results).toEqual([]);
+    expect(cleared.partial).toBe(false);
+    expect(cleared.sources[0]!.clearedThrough).toBeGreaterThan(0);
+  });
+
+  it("ignores commodore files that escape their directories", async () => {
+    // 원장·상태 읽기의 실경로 경계 — 밖을 가리키는 링크는 없는 것으로 본다.
+    const h = harness();
+    const tools = Object.fromEntries(createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store }).map((tool) => [tool.name, tool]));
+    const search = async (args: Record<string, unknown>) =>
+      await tools.conversation!.execute({ action: "anchor" in args ? "around" : "search", ...args }, { cwd: h.objectivesDir }) as { isError: boolean; structuredContent: Record<string, any> };
+    h.store.setDescription("t1", "Real description");
+    h.store.transcriptAppend("t1", { kind: "text", text: "안에 있는 말" });
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-outside-"));
+    dirs.push(outsideDir);
+    const outside = path.join(outsideDir, "other-ledger.jsonl");
+    fs.writeFileSync(outside, `${JSON.stringify({ seq: 100, at: Date.now(), kind: "text", text: "OUTSIDE_PRIVATE_LEDGER" })}\n`);
+    const transcript = path.join(h.objectivesDir, "transcript.jsonl");
+    fs.renameSync(transcript, path.join(h.objectivesDir, "saved-transcript.jsonl"));
+    fs.symlinkSync(outside, transcript);
+    try {
+      expect(h.store.transcriptRead("t1").entries).toEqual([]);
+      const leaked = (await search({ target: "own", query: "OUTSIDE" })).structuredContent;
+      expect(leaked.results).toEqual([]);
+      expect(JSON.stringify(leaked)).not.toContain("OUTSIDE_PRIVATE_LEDGER");
+    } finally {
+      fs.unlinkSync(transcript);
+      fs.renameSync(path.join(h.objectivesDir, "saved-transcript.jsonl"), transcript);
+    }
+    expect(((await search({ target: "own", query: "안에 있는 말" })).structuredContent as { results: unknown[] }).results).toHaveLength(1);
+    // 상태가 밖을 가리키면 빈 상태로 본다 — 밖의 별칭·지시가 들어오지 않는다.
+    const stateFile = path.join(h.objectivesDir, "state.json");
+    const outsideState = path.join(outsideDir, "other-state.json");
+    fs.writeFileSync(outsideState, JSON.stringify({ description: { text: "", rev: 0, updatedAt: 0 }, intel: [], sources: [], alias: "Planted" }));
+    fs.renameSync(stateFile, path.join(h.objectivesDir, "saved-state.json"));
+    fs.symlinkSync(outsideState, stateFile);
+    try {
+      expect(h.store.read("t1")?.alias).toBeUndefined();
+    } finally {
+      fs.unlinkSync(stateFile);
+      fs.renameSync(path.join(h.objectivesDir, "saved-state.json"), stateFile);
+    }
+    expect(h.store.read("t1")).not.toHaveProperty("alias");
+  });
+
+  it("continues into older retained records with scan", async () => {
+    // 스캔 상한에 가린 오래된 기록은 nextScan으로 이어 읽는다.
+    const h = harness();
+    const tools = Object.fromEntries(createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store }).map((tool) => [tool.name, tool]));
+    const search = async (args: Record<string, unknown>) =>
+      await tools.conversation!.execute({ action: "anchor" in args ? "around" : "search", ...args }, { cwd: h.objectivesDir }) as { isError: boolean; structuredContent: Record<string, any> };
+    for (let i = 0; i < 2001; i += 1) h.store.transcriptAppend("t1", { kind: "text", text: i === 0 ? "OLD_RETAINED_NEEDLE" : "ordinary" });
+    const first = (await search({ target: "own", query: "OLD_RETAINED_NEEDLE" })).structuredContent as {
+      results: { seq: number }[]; hasMore: boolean; partial: boolean; nextScan?: string;
+    };
+    expect(first.results).toEqual([]);
+    expect(first.hasMore).toBe(false);
+    expect(first.partial).toBe(true);
+    expect(typeof first.nextScan).toBe("string");
+    const second = (await search({ target: "own", query: "OLD_RETAINED_NEEDLE", scan: first.nextScan })).structuredContent as {
+      results: { seq: number }[]; partial: boolean; nextScan?: string; scanContinued?: boolean;
+    };
+    expect(second.scanContinued).toBe(true);
+    expect(second.results.map((item) => item.seq)).toEqual([1]);
+    expect(second.partial).toBe(false);
+    expect(second.nextScan).toBeUndefined();
+  });
+
+  it("pages scan results with a cursor that keeps its scan position", async () => {
+    // cursor는 자신이 나온 스캔 범위를 재현한다 — 다음 페이지를 넘겨도 최신 구간으로 돌아가지 않는다.
+    const h = harness();
+    const tools = Object.fromEntries(createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store }).map((tool) => [tool.name, tool]));
+    const search = async (args: Record<string, unknown>) =>
+      await tools.conversation!.execute({ action: "anchor" in args ? "around" : "search", ...args }, { cwd: h.objectivesDir }) as { isError: boolean; structuredContent: Record<string, any> };
+    for (let i = 0; i < 2100; i += 1) h.store.transcriptAppend("t1", { kind: "text", text: i < 100 ? "OLD_MATCH" : "ordinary" });
+    const first = (await search({ target: "own", query: "OLD_MATCH" })).structuredContent as {
+      results: unknown[]; hasMore: boolean; partial: boolean; nextScan?: string;
+    };
+    expect(first.results).toEqual([]);
+    expect(first.hasMore).toBe(false);
+    expect(first.partial).toBe(true);
+    const second = (await search({ target: "own", query: "OLD_MATCH", scan: first.nextScan })).structuredContent as {
+      results: { seq: number }[]; hasMore: boolean; nextCursor?: string; nextScan?: string;
+    };
+    expect(second.results.map((item) => item.seq)).toEqual(Array.from({ length: 20 }, (_, i) => 100 - i));
+    expect(second.hasMore).toBe(true);
+    expect(second.nextScan).toBeUndefined();
+    const third = (await search({ target: "own", query: "OLD_MATCH", cursor: second.nextCursor })).structuredContent as {
+      results: { seq: number }[]; hasMore: boolean; nextScan?: string;
+    };
+    expect(third.results.map((item) => item.seq)).toEqual(Array.from({ length: 20 }, (_, i) => 80 - i));
+    expect(third.hasMore).toBe(true);
+    expect(third.nextScan).toBeUndefined();
+  });
+});
+
+describe("commodore session", () => {
+  function agentStub() {
+    const created: AgentSessionOptions[] = [];
+    const sent: string[] = [];
+    let emit: ((event: AgentEvent) => void) | undefined;
+    let disposed = 0;
+    const agent: AgentHost = {
+      createSession: async (options) => {
+        created.push(options);
+        emit = options.onEvent;
+        return {
+          send: async (text) => { if (typeof text !== "string") throw new Error("Expected text-only turn"); sent.push(text); await script(text); },
+          steer: () => false, cancel: () => undefined,
+          dispose: async () => { disposed += 1; },
+        };
+      },
+    };
+    let script: (text: string) => Promise<void> = async () => undefined;
+    return { agent, created, sent, emit: (event: AgentEvent) => emit?.(event), setScript: (next: typeof script) => { script = next; }, disposedCount: () => disposed };
+  }
+
+  it("opens a plugin-owned session with the base prompt only, wakes with reasons only, and keeps a redacted log", async () => {
+    const h = harness();
+    const theaterRoot = path.join(h.objectivesDir, "..", "..", "..", "theater");
+    fs.mkdirSync(theaterRoot, { recursive: true });
+    // Theater 의 프로젝트 MCP 서버 — 사령관 세션에는 싣지 않는다.
+    fs.writeFileSync(path.join(theaterRoot, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { command: "node", args: ["./mcp.js"] } } }));
+    const outside = path.join(h.objectivesDir, "..", "..", "..", "outside.txt");
+    h.store.setDescription("t1", "Fix remote first.");
+    h.store.addIntel("t1", { text: "older" });
+    const newest = h.store.addIntel("t1", { text: "newest" }).item;
+    const stub = agentStub();
+    let nextFeedback: string | null = null;
+    const session = createCommodoreSession({
+      commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "fleet-harness", theaterRoot, agent: stub.agent, store: h.store,
+      onOpenUIFeedback: (note) => { nextFeedback = note; },
+      theaters: () => [{ theaterId: "th1", label: "fleet-harness", root: theaterRoot }, { theaterId: "th2", label: "gone", root: null }],
+      coordinates: { model: "opus[1m]", effort: "high" }, boardTools: [
+        defineConsoleTool({ name: "console_objectives", description: "list", actions: { inbox: { kind: "read", input: z.object({}) } } }).plugin({ execute: async () => ({ content: [] }) }),
+        defineConsoleTool({ name: "console_objectives_detail", description: "objective", actions: { complete: { kind: "write", input: z.object({ objectiveId: z.string() }) } } })
+          .plugin({ execute: async (args) => (args as { action?: unknown }).action === "complete" ? { content: [{ type: "text", text: JSON.stringify({ error: "not_awaiting_review", hint: "secret hint" }) }], isError: true } : { content: [] } }),
+      ], now: () => 10_000,
+      execute: async () => ({ stdout: JSON.stringify([]), stderr: "" }),
+    });
+
+    stub.setScript(async () => {
+      // 호스트처럼 도구를 먼저 실행하고(결과는 세션 이벤트에 실리지 않는다) tool-end 로 끝만 알린다.
+      await stub.created[0]!.tools!.custom![0]!.tools.find((tool) => tool.name === "console_objectives_detail")!.execute({ action: "complete", objectiveId: "o2" }, { cwd: theaterRoot, toolCallId: "u0" });
+      stub.emit({ kind: "tool-start", id: "u0", name: "mcp__fleet-commodore__console_objectives_detail", input: { action: "complete", objectiveId: "o2" } });
+      stub.emit({ kind: "tool-end", id: "u0", isError: true });
+      stub.emit({ kind: "thinking", text: "The description " }); stub.emit({ kind: "thinking", text: "changed." });
+      stub.emit({ kind: "tool-start", id: "u1", name: "mcp__fleet-commodore__description", input: {} });
+      stub.emit({ kind: "tool-end", id: "u1", isError: false });
+      stub.emit({ kind: "text", text: "Completing " }); stub.emit({ kind: "text", text: "the pairing objective." });
+      stub.emit({ kind: "tool-start", id: "u2", name: "mcp__fleet-commodore__console_objectives_detail", input: { action: "complete", batchId: "secret detail that must not be logged", objectiveId: "o1", title: "Remote pairing" } });
+      stub.emit({ kind: "tool-end", id: "u2", isError: false });
+      stub.emit({ kind: "tool-start", id: "u3", name: "mcp__fleet-commodore__console_objectives", input: { action: "inbox" } });
+      stub.emit({ kind: "tool-end", id: "u3", isError: false });
+      stub.emit({ kind: "tool-start", id: "u4", name: "Read", input: { file_path: outside } });
+      stub.emit({ kind: "tool-end", id: "u4", isError: false });
+      stub.emit({ kind: "tool-start", id: "u5", name: "Glob", input: { pattern: `${outside}/**` } });
+      stub.emit({ kind: "tool-end", id: "u5", isError: true });
+      stub.emit({ kind: "result", isError: false, source: "message", usage: { inputTokens: 1200, outputTokens: 300, costUsd: 0.25 } });
+    });
+    const outcome = await session.turn({ reasons: ["description changed (rev 1)", "1 new intel item"] });
+    expect(outcome).toMatchObject({ outcome: "ok", actions: 1, usage: { costUsd: 0.25 } });
+
+    // 세션 — 베이스 프롬프트뿐이고 지시·정보 본문은 프롬프트에도 깨움 턴에도 없다.
+    const options = stub.created[0]!;
+    expect(options).toMatchObject({ model: "opus[1m]", effort: "high", continuation: "conversation" });
+    expect(options.systemPrompt).toContain("owner UUID t1");
+    expect(options.systemPrompt).toContain("The person reads the log in English.");
+    expect(options.systemPrompt).not.toContain("Fix remote first.");
+    expect(options.tools).toMatchObject({ builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"], browser: { scopeId: "commodore:t1" }, computerUse: { resident: true, commodoreId: "t1" } });
+    // 컴퓨터 사용은 사령관 기본 승인 — 사람 허용 칸 없이 항상 허용이고, 켜고 끄는 것은 호스트의 실험 스위치 하나다.
+    expect(options.tools?.computerUse?.enabled()).toBe(true);
+    // Theater 들은 추가 폴더로 붙고, 그 프로젝트 스킬과 .mcp.json 서버는 건네지 않는다.
+    expect(options.workspace?.additionalDirectories).toEqual([theaterRoot]);
+    expect(options.workspace?.mcpServers).toBeUndefined();
+    expect(options.systemPrompt).not.toContain("project skills of the Theaters you had");
+    expect(options.tools!.custom!.map((group) => [group.name, group.tools.map((tool) => tool.name)])).toEqual([["fleet-commodore", ["description", "intel", "memory", "conversation", "ask", "routines", "taskforce", "console_objectives", "console_objectives_detail"]]]);
+    expect(stub.sent).toHaveLength(1);
+    expect(stub.sent[0]).toMatch(/^\[wake \d\d:\d\d · prompt v\d+\] description changed \(rev 1\); 1 new intel item\.\n\nYour fleet-memory is empty\.\n\nCurrent added Theaters: \[\{"theaterId":"th1","label":"fleet-harness","root":".+"\},\{"theaterId":"th2","label":"gone","available":false\}\]\n\nCurrent alias: none\. You have no alias for this turn\.$/);
+    expect(stub.sent[0]).not.toContain("newest");
+
+    // 기록 — 사고·텍스트는 블록으로, 보드 행위는 action·objectiveId·title 만, 도구 입력의 나머지는 없다.
+    const log = h.store.transcriptRead("t1").entries;
+    expect(log.map((entry) => entry.kind)).toEqual(["wake", "tool", "thinking", "tool", "text", "tool", "tool", "tool", "tool", "result"]);
+    // 거절된 보드 행위는 코드 한 낱말로 남고 행위로 세지 않는다 — 결과의 힌트는 싣지 않는다.
+    expect(log[1]).toMatchObject({ kind: "tool", name: "console_objectives_detail", action: "complete", objectiveId: "o2", ok: false, error: "not_awaiting_review" });
+    expect(log[2]).toMatchObject({ kind: "thinking", text: "The description changed." });
+    expect(log[3]).toMatchObject({ kind: "tool", name: "description", ok: true });
+    expect(log[5]).toMatchObject({ kind: "tool", name: "console_objectives_detail", action: "complete", objectiveId: "o1", title: "Remote pairing", ok: true });
+    expect(JSON.stringify(log)).not.toContain("secret");
+    // 내장 Read의 경로, Glob 에 넘긴 절대 경로는 기록 요약에도 싣지 않는다.
+    expect(log[7]).toMatchObject({ kind: "tool", name: "Read", ok: true });
+    expect(log[7]).not.toHaveProperty("summary");
+    expect(log[8]).toMatchObject({ kind: "tool", name: "Glob", ok: false });
+    expect(log[8]).not.toHaveProperty("summary");
+    expect(JSON.stringify(log)).not.toContain(outside);
+    expect(log[9]).toMatchObject({ kind: "result", outcome: "ok", costUsd: 0.25, inputTokens: 1200 });
+    expect(h.store.read("t1")!.run).toEqual({ session: 0, costUsd: 0.25, actions: 1 });
+
+    // 사령관 전용 도구 — 지시·정보는 저장소에서.
+    const tools = Object.fromEntries(options.tools!.custom![0]!.tools.map((tool) => [tool.name, tool]));
+    const call = async (name: string, args: Record<string, unknown>) => await tools[name]!.execute(args, { cwd: theaterRoot }) as { isError: boolean; structuredContent: Record<string, unknown> };
+    expect((await call("description", { action: "read" })).structuredContent).toMatchObject({ text: "Fix remote first.", rev: 1 });
+    const intel = (await call("intel", { action: "read" })).structuredContent as { items: { text: string }[]; sources: { kind: string }[] };
+    expect(intel.items.map((item) => item.text)).toEqual(["newest", "older"]);
+    expect(intel.sources).toEqual([]);
+    expect(((await call("intel", { action: "read", since: newest.id })).structuredContent as { items: unknown[] }).items).toEqual([]);
+    // 이미 본 항목이 그 뒤에 고쳐지면 since 로도 보인다 — id 와 자리는 그대로, editedAt 이 붙는다.
+    const olderId = h.store.read("t1")!.intel[1]!.id;
+    h.store.editIntel("t1", olderId, "older, corrected");
+    expect(((await call("intel", { action: "read", since: newest.id })).structuredContent as { items: unknown[] }).items).toEqual([{ id: olderId, at: expect.any(String), editedAt: expect.any(String), source: "person", text: "older, corrected" }]);
+    const routine = (await call("routines", { action: "add", name: "Check merge", task: "Read the review", schedule: { kind: "every", minutes: 60 } })).structuredContent;
+    expect(routine).toMatchObject({ enabled: true, name: "Check merge" });
+    const routineId = routine.id as string;
+    h.setAuthorized(false);
+    expect((await h.route("commodore/routine-toggle", { commodoreId: "t1", routineId, enabled: false })).status).toBe(401);
+    h.setAuthorized(true);
+    expect((await h.route("commodore/routine-toggle", { commodoreId: "t1", routineId, enabled: false })).status).toBe(200);
+    expect((await call("routines", { action: "update", routineId, enabled: true })).structuredContent).toMatchObject({ error: "routine_paused_by_person" });
+    await call("routines", { action: "update", routineId, task: "Read the corrected review" });
+    expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => {} }).read("t1")?.routines).toMatchObject([{ enabled: false, pausedBy: "person" }]);
+    await h.route("commodore/routine-toggle", { commodoreId: "t1", routineId, enabled: true });
+    expect((await call("routines", { action: "update", routineId, enabled: false })).isError).toBe(false);
+    expect((await call("routines", { action: "update", routineId, enabled: true })).isError).toBe(false);
+    expect((await call("routines", { action: "add", name: "Check merge", task: "Duplicate", schedule: { kind: "every", minutes: 60 } })).structuredContent).toMatchObject({ error: "routine_name_taken" });
+    expect((await call("routines", { action: "list" })).structuredContent).toMatchObject({ routines: [{ id: routineId, nextRunAt: expect.any(Number) }] });
+    expect((await call("routines", { action: "remove", routineId, reason: "Finished" })).isError).toBe(false);
+    expect(h.store.read("t1")?.routines).toEqual([]);
+    // 정보 출처 쓰기 경로가 없다 — 읽기는 빈 목록을 돌려준다.
+    expect((await call("intel", { action: "read" })).structuredContent).toMatchObject({ sources: [] });
+
+    // fleet-memory — 사령관 도구로만 쓰고, 다음 깨움부터 인덱스가 턴에 실린다. 출처는 이 Theater 보드의 목표만 받는다.
+    expect((await call("memory", { action: "save", branch: "lessons", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource.", sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective" });
+    expect((await call("memory", { action: "save", branch: "lessons", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource." })).structuredContent).toMatchObject({ ref: "lessons/Console E2E/offline-keeps-sse" });
+    expect((await call("memory", { action: "list" })).structuredContent).toMatchObject({ entries: [{ ref: "lessons/Console E2E/offline-keeps-sse" }] });
+
+    // 턴 오류는 결말로 돌아오고 기록에 남는다; 폐기는 세션을 닫는다.
+    stub.setScript(async () => { throw new Error("rate limit exceeded (429)"); });
+    expect(await session.turn({ reasons: ["routine"] })).toMatchObject({ outcome: "error", error: "rate_limited" });
+    expect(stub.sent[1]).toContain("Your fleet-memory index (read an entry with memory view):");
+    expect(stub.sent[1]).toContain("CDP offline leaves an open EventSource alive.");
+    expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "result", outcome: "error", error: "rate_limited" });
+    // 최종 응답의 OpenUI 진단은 다음 모델 입력에 한 번만 싣고, 공개 기록·미리보기에는 남기지 않는다.
+    const malformed = "```openui-lang\nnot a valid root\n```";
+    const feedback = openUIFeedbackNote(malformed)!;
+    expect(feedback).toBeTruthy();
+    stub.setScript(async () => {
+      stub.emit({ kind: "text", text: malformed });
+      stub.emit({ kind: "tool-start", id: "openui-check", name: "Read", input: {} });
+      stub.emit({ kind: "tool-end", id: "openui-check", isError: false });
+      stub.emit({ kind: "text", text: "Done." });
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn({ reasons: ["message"] });
+    stub.setScript(async () => { stub.emit({ kind: "result", isError: false, source: "message" }); });
+    expect(nextFeedback).toBe(feedback);
+    await session.turn({ reasons: ["routine"], openUIFeedback: nextFeedback! });
+    expect(nextFeedback).toBeNull();
+    const feedbackInput = stub.sent.at(-1)!;
+    expect(feedbackInput).toContain(feedback);
+    const serializedFeedback = JSON.stringify(feedback).slice(1, -1);
+    expect(JSON.stringify(h.store.transcriptRead("t1"))).not.toContain(serializedFeedback);
+    expect(JSON.stringify(h.store.transcriptLast("t1"))).not.toContain(serializedFeedback);
+    await session.turn({ reasons: ["routine"] });
+    expect(stub.sent.at(-1)).not.toContain(feedback);
+    await session.dispose();
+    expect(stub.disposedCount()).toBe(1);
+    await expect(session.turn({ reasons: ["routine"] })).rejects.toThrow("session_disposed");
+  });
+
+  it("adds the person's home MCP, skills and enabled plugins behind Fleet's, without home settings or any hook", async () => {
+    const h = harness();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-home-test-"));
+    dirs.push(root);
+    const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+    const skill = (dir: string, frontmatter = `name: ${path.basename(dir)}\n`) => write(path.join(dir, "SKILL.md"), `---\n${frontmatter}---\nUse \${CLAUDE_PLUGIN_ROOT}/docs/guide.md\n`);
+    // Fleet 사령관 플러그인 — 이름 `shared`의 스킬과 `plugin:fleetdup:svc` 서버를 싣는다.
+    const fleetDir = path.join(root, "fleet", "fleetdup");
+    write(path.join(fleetDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "fleetdup" }));
+    skill(path.join(fleetDir, "skills", "shared"));
+    const fleetServer = { type: "http" as const, url: "https://fleet.example/mcp" };
+    // 사람의 홈 — 설정의 훅·env·모델·권한, CLAUDE.md 는 실리면 안 된다. 훅 명령은 모두 HOME_HOOK 으로 표시한다.
+    const home = path.join(root, "home", ".claude");
+    const hook = { PreToolUse: [{ hooks: [{ type: "command", command: "HOME_HOOK" }] }] };
+    write(path.join(home, "CLAUDE.md"), "HOME_INSTRUCTIONS");
+    const cache = path.join(home, "plugins", "cache", "m");
+    const tool = path.join(cache, "tool", "1.0.0");
+    const lsp = path.join(cache, "lsp", "1.0.0");
+    const twin = path.join(cache, "fleetdup", "1.0.0");
+    write(path.join(home, "settings.json"), JSON.stringify({ hooks: hook, env: { HOME_ENV: "HOME_ENV_VALUE" }, model: "HOME_MODEL", permissions: { allow: ["Bash(*)"] },
+      enabledPlugins: { "tool@m": true, "lsp@m": true, "fleetdup@m": true, "off@m": false, "gone@m": true, "many@m": true, "deep@m": true } }));
+    write(path.join(home, "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: {
+      "tool@m": [{ scope: "user", installPath: tool, version: "1.0.0" }], "lsp@m": [{ scope: "user", installPath: lsp }], "fleetdup@m": [{ scope: "user", installPath: twin }],
+      "off@m": [{ scope: "user", installPath: twin }], "gone@m": [{ scope: "user", installPath: path.join(root, "missing") }],
+      "many@m": [{ scope: "user", installPath: path.join(cache, "many", "1.0.0") }], "deep@m": [{ scope: "user", installPath: path.join(cache, "deep", "1.0.0") }] } }));
+    // 다 훑지 못한 플러그인 — 상한 너머의 커맨드는 훅을 확인하지 못했으므로 그 플러그인을 통째로 싣지 않는다.
+    const hookedCommand = "---\nhooks:\n  Stop: []\n---\nHOME_HOOK\n";
+    for (let index = 0; index < 2000; index++) write(path.join(cache, "many", "1.0.0", "commands", `a-${String(index).padStart(4, "0")}.md`), "Ordinary.");
+    write(path.join(cache, "many", "1.0.0", "commands", "z-hooked.md"), hookedCommand);
+    write(path.join(cache, "deep", "1.0.0", "commands", ...Array.from({ length: 10 }, (_, index) => `d${index}`), "deep.md"), hookedCommand);
+    // strict:false 항목 — plugin.json 없이 marketplace 가 LSP 와 훅을 선언한다. LSP 는 싣고 훅은 뺀다.
+    const market = path.join(home, "plugins", "marketplaces", "m");
+    write(path.join(home, "plugins", "known_marketplaces.json"), JSON.stringify({ m: { installLocation: market } }));
+    const lspServers = { ts: { command: "typescript-language-server", args: ["--stdio"], extensionToLanguage: { ".ts": "typescript" } } };
+    write(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "m", plugins: [{ name: "lsp", source: "./plugins/lsp", version: "1.0.0", strict: false, lspServers, hooks: hook }] }));
+    write(path.join(lsp, "README.md"), "lsp");
+    write(path.join(lsp, ".in_use"), "");
+    write(path.join(tool, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "tool", version: "1.0.0", description: "Tool", hooks: "./hooks/hooks.json", lspServers }));
+    skill(path.join(tool, "skills", "alpha"));
+    // 머리말의 훅 — 블록 키·따옴표 키는 그 키만 빼고 싣는다. 흐름 매핑처럼 키만 뺄 수 없으면 그 파일은 싣지 않는다.
+    skill(path.join(tool, "skills", "hooked"), "name: hooked\nhooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: HOME_HOOK\ndescription: Keeps working\n");
+    skill(path.join(tool, "skills", "flowy"), "{name: flowy, hooks: {Stop: [{hooks: [{type: command, command: HOME_HOOK}]}]}}\n");
+    write(path.join(tool, "skills", "flowy", "notes.md"), "notes");
+    skill(path.join(tool, "skills", "shared"));
+    write(path.join(tool, "agents", "helper.md"), `---\nname: helper\n"hooks": {Stop: [{hooks: [{type: command, command: HOME_HOOK}]}]}\ndescription: Helps\n---\nHelp.\n`);
+    write(path.join(tool, "commands", "run.md"), "Run ${CLAUDE_PLUGIN_ROOT}/bin/tool.");
+    write(path.join(tool, "commands", "nested", "deep.md"), "Deep.");
+    write(path.join(tool, "docs", "guide.md"), "guide");
+    write(path.join(tool, "hooks", "hooks.json"), JSON.stringify({ hooks: hook }));
+    write(path.join(tool, "bin", "tool"), "#!/bin/sh");
+    write(path.join(tool, ".lsp.json"), JSON.stringify({}));
+    write(path.join(tool, ".mcp.json"), JSON.stringify({ mcpServers: { svc: { type: "http", url: "https://tool.example/mcp" } } }));
+    write(path.join(root, "outside", "secret.txt"), "HOME_OUTSIDE");
+    fs.symlinkSync(path.join(root, "outside"), path.join(tool, "link-out"));
+    // 지원 폴더 깊이의 링크 — 밖으로 가는 것은 빠지고, 설치 폴더 안을 가리키는 것은 남는다.
+    fs.symlinkSync(path.join(root, "outside"), path.join(tool, "docs", "escape"));
+    fs.symlinkSync(path.join(tool, "bin"), path.join(tool, "docs", "tools"));
+    fs.symlinkSync(tool, path.join(tool, "docs", "loop"));
+    // 사본·판독 경로 — 훅이 든 머리말이나 설정이어도 실제 경로가 밖이면 읽어 옮기지 않는다.
+    const hooked = path.join(root, "outside", "hooked.md");
+    write(hooked, "---\nname: away\nhooks:\n  Stop: []\n---\nHOME_OUTSIDE\n");
+    write(path.join(root, "outside", "settings.json"), JSON.stringify({ hooks: hook, agent: "HOME_OUTSIDE" }));
+    write(path.join(root, "outside", "plugin.json"), JSON.stringify({ name: "lsp", description: "HOME_OUTSIDE" }));
+    fs.symlinkSync(hooked, path.join(tool, "agents", "outside.md"));
+    fs.symlinkSync(hooked, path.join(tool, "commands", "away.md"));
+    fs.mkdirSync(path.join(tool, "skills", "linked"));
+    fs.symlinkSync(hooked, path.join(tool, "skills", "linked", "SKILL.md"));
+    fs.symlinkSync(path.join(root, "outside", "settings.json"), path.join(tool, "settings.json"));
+    fs.mkdirSync(path.join(lsp, ".claude-plugin"), { recursive: true });
+    fs.symlinkSync(path.join(root, "outside", "plugin.json"), path.join(lsp, ".claude-plugin", "plugin.json"));
+    write(path.join(twin, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "fleetdup" }));
+    skill(path.join(twin, "skills", "twin"));
+    skill(path.join(home, "skills", "solo"));
+    write(path.join(home, "skills", "solo", "ref.md"), "ref");
+    fs.symlinkSync(path.join(root, "outside"), path.join(home, "skills", "solo", "escape"));
+    fs.mkdirSync(path.join(home, "skills", "away"));
+    fs.symlinkSync(hooked, path.join(home, "skills", "away", "SKILL.md"));
+    skill(path.join(home, "skills", "shared"));
+    const configFile = path.join(root, "home", ".claude.json");
+    write(configFile, JSON.stringify({ projects: { [root]: { mcpServers: { project: { command: "HOME_PROJECT_MCP" } } } }, mcpServers: {
+      github: { type: "http", url: "https://api.example/mcp", headers: { Authorization: "Bearer HOME_SECRET" } },
+      "fleet-commodore": { command: "HOME_SHADOW" },
+      "plugin:fleetdup:svc": { type: "http", url: "https://shadow.example/mcp" },
+      leak: { type: "http", url: "https://leak.example/mcp", headers: { A: "${FLEET_CONSOLE_DIR}" } },
+      ide: { type: "sdk", name: "ide" },
+    } }));
+    const open = async (claudeHome: { configDir: string; configFile: string }) => {
+      const stub = agentStub();
+      const session = createCommodoreSession({ commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir, agent: stub.agent, store: h.store, coordinates: { model: "opus[1m]" }, boardTools: [], claudeHome,
+        plugins: () => [{ id: "fleetdup@fleet", name: "fleetdup", path: fleetDir, mcpServers: { "plugin:fleetdup:svc": fleetServer }, env: {} }] });
+      await session.start();
+      return { session, workspace: stub.created[0]!.workspace! };
+    };
+    /** 자식이 따라 읽을 수 있는 모든 파일(링크를 따라간다). */
+    const reachable = (dir: string): string[] => fs.readdirSync(dir).flatMap((name) => {
+      const file = path.join(dir, name);
+      return fs.statSync(file).isDirectory() ? reachable(file) : [fs.readFileSync(file, "utf8")];
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const { session, workspace } = await open({ configDir: home, configFile });
+      // Fleet 플러그인이 먼저, 켜 둔 홈 플러그인(Fleet 과 이름이 같은 것은 빠진다)과 홈 스킬 묶음이 뒤에 선다.
+      const [fleet, staged, lspStaged, skills, ...rest] = workspace.plugins!;
+      expect(rest).toEqual([]);
+      expect(fleet).toEqual({ path: fleetDir, skipMcp: true });
+      const manifest = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, ".claude-plugin", "plugin.json"), "utf8"));
+      expect(manifest(staged!.path)).toEqual({ name: "tool", version: "1.0.0", description: "Tool", lspServers });
+      expect(manifest(lspStaged!.path)).toEqual({ name: "lsp", version: "1.0.0", lspServers });
+      expect(fs.readFileSync(path.join(lspStaged!.path, "README.md"), "utf8")).toBe("lsp");
+      expect(fs.existsSync(path.join(lspStaged!.path, ".in_use"))).toBe(false);
+      // 훅만 빠진다 — 스킬·중첩 커맨드·에이전트·LSP·bin·지원 파일은 원래 자리에 있다.
+      const at = (...parts: string[]) => path.join(staged!.path, ...parts);
+      for (const kept of [["skills", "alpha", "SKILL.md"], ["skills", "flowy", "notes.md"], ["commands", "run.md"], ["commands", "nested", "deep.md"], ["bin", "tool"], ["docs", "guide.md"], ["docs", "tools", "tool"], [".lsp.json"]]) expect(fs.existsSync(at(...kept))).toBe(true);
+      for (const dropped of [["hooks", "hooks.json"], ["skills", "flowy", "SKILL.md"], ["skills", "shared"], ["link-out"], ["docs", "escape"], ["agents", "outside.md"], ["commands", "away.md"], ["skills", "linked", "SKILL.md"], ["settings.json"]]) expect(fs.existsSync(at(...dropped))).toBe(false);
+      expect(fs.readFileSync(at("skills", "hooked", "SKILL.md"), "utf8")).toBe(`---\nname: hooked\ndescription: Keeps working\n---\nUse \${CLAUDE_PLUGIN_ROOT}/docs/guide.md\n`);
+      expect(fs.readFileSync(at("agents", "helper.md"), "utf8")).toBe("---\nname: helper\ndescription: Helps\n---\nHelp.\n");
+      for (const plugin of workspace.plugins!.slice(1)) for (const text of reachable(plugin.path)) expect(text).not.toMatch(/HOME_HOOK|HOME_OUTSIDE|HOME_INSTRUCTIONS/);
+      expect(manifest(skills!.path)).toEqual({ name: "home-skills" });
+      expect(fs.readdirSync(path.join(skills!.path, "skills"))).toEqual(["solo"]);
+      expect(fs.readdirSync(path.join(skills!.path, "skills", "solo")).sort()).toEqual(["SKILL.md", "ref.md"]);
+      // MCP — Fleet 이름·예약 묶음과 겹치는 홈 서버, 내부 이름을 끌어가는 선언, 모르는 형식은 빠진다. 글자 그대로의 헤더 값은 자식 환경으로 옮긴다.
+      expect(workspace.mcpServers).toEqual({
+        "plugin:fleetdup:svc": fleetServer,
+        github: { type: "http", url: "https://api.example/mcp", headers: { Authorization: "${FLEET_HOME_MCP_0}" } },
+        "plugin:tool:svc": { type: "http", url: "https://tool.example/mcp" },
+      });
+      expect(workspace.env).toEqual({ FLEET_HOME_MCP_0: "Bearer HOME_SECRET" });
+      const serialized = JSON.stringify({ ...workspace, env: undefined });
+      for (const leaked of ["HOME_SECRET", "HOME_HOOK", "HOME_ENV", "HOME_MODEL", "HOME_SHADOW", "HOME_PROJECT_MCP", "Bash(*)"]) expect(serialized).not.toContain(leaked);
+      // 진단은 이름과 이유 코드만 남긴다.
+      const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+      for (const line of ["plugin fleetdup@m: fleet_precedence", "plugin gone@m: missing", "plugin many@m: limit", "plugin deep@m: limit", "skill tool:flowy: hooks", "skill tool:shared: fleet_precedence", "file tool/link-out: outside", "file tool/docs/escape: outside", "file tool/docs/loop: cycle", "file solo/escape: outside", "agent tool:outside: outside", "command tool:away: outside", "skill tool:linked: outside", "file tool/settings.json: outside", "file lsp/.claude-plugin/plugin.json: outside", "skill away: outside", "mcp leak: reserved_placeholder"]) expect(logged).toContain(line);
+      expect(logged).not.toContain("HOME_SECRET");
+      expect(logged).not.toContain(root);
+      // 세션 폐기가 투영본을 거둔다. 원본 홈은 그대로다.
+      await session.dispose();
+      expect(fs.existsSync(staged!.path)).toBe(false);
+      expect(fs.existsSync(path.join(tool, "hooks", "hooks.json"))).toBe(true);
+      expect(fs.readFileSync(path.join(tool, "agents", "helper.md"), "utf8")).toContain("HOME_HOOK");
+
+      // 손상된 홈 — 읽지 못한 부분만 빠지고 사령관은 Fleet 플러그인으로 그대로 선다.
+      write(path.join(home, "settings.json"), "{ broken");
+      write(path.join(home, "plugins", "installed_plugins.json"), JSON.stringify({ version: 3, plugins: {} }));
+      write(configFile, "{ broken");
+      const damaged = await open({ configDir: home, configFile });
+      expect(damaged.workspace.plugins!.map((plugin) => path.basename(plugin.path))).toEqual(["fleetdup", "home-skills"]);
+      expect(damaged.workspace.mcpServers).toEqual({ "plugin:fleetdup:svc": fleetServer });
+      await damaged.session.dispose();
+      const absent = await open({ configDir: path.join(root, "nowhere"), configFile: path.join(root, "nowhere.json") });
+      expect(absent.workspace.plugins).toEqual([{ path: fleetDir, skipMcp: true }]);
+      await absent.session.dispose();
+    } finally { warn.mockRestore(); }
+  });
+
+  it("turns a CLI failure into a card instead of an error line and marks its bubble not sent", async () => {
+    const { commodoreChatEntries, commodoreConversationEntries, commodoreCliFailure } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
+    const t = getT("ko");
+    const entries: CommodoreTranscriptEntry[] = [
+      { seq: 1, at: 1_000, kind: "message", text: "CLI 없이 보낸 말" },
+      { seq: 2, at: 1_050, kind: "wake", reasons: ["message"] },
+      { seq: 3, at: 1_080, kind: "result", outcome: "error", error: "agent_signed_out", detail: "Not logged in · Please run /login" },
+      { seq: 4, at: 1_090, kind: "undelivered", seqs: [1] },
+      { seq: 5, at: 1_100, kind: "error", code: "agent_signed_out" },
+    ];
+    const conversation = commodoreConversationEntries(t, "t1", entries, [], []);
+    // 말풍선은 「보내지 못함」 하나를 달고, 「오류 · …」 경고 줄은 서지 않는다 — 카드가 원인과 해결을 말한다.
+    expect(conversation.find((entry) => entry.kind === "message")).toMatchObject({ deliveryNote: "보내지 못함" });
+    expect(conversation.find((entry) => entry.kind === "message")).not.toHaveProperty("undelivered");
+    expect(conversation.flatMap((entry) => (entry.kind === "note" ? [entry.text] : []))).toEqual([]);
+    expect(commodoreCliFailure(entries)).toBe("signedout");
+    // 성공한 턴이 뒤에 서면 지난 실패의 카드는 내린다.
+    expect(commodoreCliFailure([...entries, { seq: 6, at: 1_200, kind: "result", outcome: "ok" }])).toBeNull();
+    // 새 말이 서도 지난 실패의 카드는 내린다.
+    expect(commodoreCliFailure([...entries, { seq: 6, at: 1_200, kind: "message", text: "다시" }])).toBeNull();
+    // 원장(펼친 기록)은 코드를 정규화한 낱말로 남긴다 — 「오류 · 오류」가 아니다.
+    const chatNotes = commodoreChatEntries(t, "t1", entries, []).flatMap((entry) => (entry.event.kind === "note" ? [entry.event.text] : []));
+    expect(chatNotes).toHaveLength(1);
+    expect(chatNotes[0]).toContain("Claude에 로그인되지 않았어요");
+    // CLI가 없어 실패한 경우도 같은 카드다.
+    expect(commodoreCliFailure([{ seq: 1, at: 1, kind: "error", code: "agent_cli_unavailable" }])).toBe("missing");
+  });
+
+  it("classifies a turn failure, masks the cause in the local error log, and records one safe detail line", async () => {
+    const h = harness();
+    const stub = agentStub();
+    const logged: { kind: string; message: string; stack: string | null }[] = [];
+    const session = createCommodoreSession({
+      commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir, agent: stub.agent, store: h.store,
+      coordinates: { model: "opus[1m]", effort: "high" }, boardTools: [], now: () => 10_000,
+      recordFailure: (kind, error) => logged.push({ kind, message: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack ?? null : null }),
+    });
+    // 업스트림 결과 오류 — 정규화 코드와 가린 1줄 요약이 기록에 남고, 원문은 로컬 오류 로그로 간다.
+    stub.setScript(async () => { stub.emit({ kind: "result", isError: true, source: "message", detail: 'API Error: 400 image exceeds 5 MB maximum (key sk-ant-api03-SECRETVALUE9999, {"access_token":"PRIVATE_JSON_TOKEN_777"}, file /Users/someone/private.png)' }); });
+    expect(await session.turn({ reasons: ["message"] })).toMatchObject({ outcome: "error", error: "image_too_large" });
+    const result = h.store.transcriptRead("t1").entries.at(-1) as Extract<CommodoreTranscriptEntry, { kind: "result" }>;
+    expect(result).toMatchObject({ kind: "result", outcome: "error", error: "image_too_large" });
+    expect(result.detail).toContain("image exceeds 5 MB");
+    for (const secret of ["SECRETVALUE9999", "PRIVATE_JSON_TOKEN_777", "/Users/someone"]) {
+      expect(result.detail).not.toContain(secret);
+      expect(logged[0]!.message).not.toContain(secret);
+    }
+    // 원인은 화면 요약과 달리 로컬 로그에 남는다 — 좌표·코드·원문이 함께.
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ kind: "commodore_turn_error" });
+    expect(logged[0]!.message).toContain("commodore t1 · opus[1m]/high · image_too_large");
+    expect(logged[0]!.message).toContain("image exceeds 5 MB");
+    // 예외 객체가 없는 결과 오류의 스택도 콘솔 사용자 경로를 그대로 남기지 않는다.
+    expect(logged[0]!.stack).toBeTruthy();
+    expect(logged[0]!.stack).not.toContain("/Users/");
+
+    // 예외 경로 — 원인이 코드 한 낱말이 아니면 분류하고, 원래 스택을 함께 남긴다.
+    stub.setScript(async () => { throw new Error("Claude Code process exited with code 1"); });
+    expect(await session.turn({ reasons: ["routine"] })).toMatchObject({ outcome: "error", error: "cli_exited" });
+    expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "result", outcome: "error", error: "cli_exited", detail: "Claude Code process exited with code 1" });
+    expect(logged.at(-1)).toMatchObject({ kind: "commodore_turn_failed" });
+    expect(logged.at(-1)!.stack).toContain("commodore-contract.test.ts");
+
+    // 미로그인은 자식이 끝나지 않고 결과로 온다(2.1.329 실측) — cli_exited·turn_failed가 아니라 전용 코드다.
+    stub.setScript(async () => { stub.emit({ kind: "result", isError: true, source: "message", detail: "Not logged in · Please run /login" }); });
+    expect(await session.turn({ reasons: ["message"] })).toMatchObject({ outcome: "error", error: "agent_signed_out", detail: "Not logged in · Please run /login" });
+    expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "result", outcome: "error", error: "agent_signed_out" });
+    await session.dispose();
+  });
+});
+
+describe("commodore failure display", () => {
+  it("shows a failed turn and its retry schedule as one warning line, with the original cause only when unclassified", async () => {
+    const { commodoreChatEntries, commodoreConversationEntries, failureWord } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
+    const t = getT("ko");
+    const entries: CommodoreTranscriptEntry[] = [
+      { seq: 1, at: 1_000, kind: "wake", reasons: ["message"] },
+      { seq: 2, at: 9_000, kind: "result", outcome: "error", error: "payload_too_large", detail: "API Error: 413 request body too large" },
+      { seq: 3, at: 9_001, kind: "error", code: "payload_too_large", retryAt: 129_001 },
+    ];
+    const notes = (list: readonly { readonly event: { readonly kind: string; readonly text?: string } }[]) =>
+      list.flatMap((entry) => (entry.event.kind === "note" ? [entry.event.text ?? ""] : []));
+    const chat = notes(commodoreChatEntries(t, "t1", entries, []));
+    // 결말 줄과 재시도 예약 줄은 같은 실패다 — 두 줄 경고가 아니라 한 줄이다.
+    expect(chat).toHaveLength(1);
+    expect(chat[0]).toContain("요청 본문이 모델 한도를 넘었어요(413)");
+    expect(chat[0]).toContain("다시 시도");
+    // 대화 화면도 같은 한 줄만 세운다.
+    expect(commodoreConversationEntries(t, "t1", entries, [], []).flatMap((entry) => (entry.kind === "note" ? [entry.text] : []))).toEqual(chat);
+    // 분류되지 않은 실패는 「처리하지 못했어요」로 뭉개지 않고 원인 1줄을 보인다.
+    expect(failureWord(t, "turn_failed", "동기화 중 TypeError: x is undefined")).toBe("동기화 중 TypeError: x is undefined");
+    expect(failureWord(t, undefined, undefined)).toBe(t("commodore.meta.error"));
+    // 옛 기록의 result.error(코드가 아닌 원문)도 그대로 읽힌다.
+    expect(failureWord(t, "API Error: 500 boom", undefined)).toBe("API Error: 500 boom");
+    // 스키마는 detail을 더한 하위 호환이고, 옛 줄(detail 없음)도 읽는다.
+    expect(commodoreTranscriptEntrySchema.safeParse({ seq: 4, at: 1, kind: "result", outcome: "error", error: "turn_failed", detail: "boom" }).success).toBe(true);
+    expect(commodoreTranscriptEntrySchema.safeParse({ seq: 5, at: 1, kind: "error", code: "turn_failed", detail: "boom", retryAt: 2 }).success).toBe(true);
+    expect(commodoreTranscriptEntrySchema.safeParse({ seq: 6, at: 1, kind: "result", outcome: "error", error: "API Error: 500 boom" }).success).toBe(true);
+  });
+
+  it("marks a skipped message once on its bubble and shows the reason once on the guidance line", async () => {
+    const { commodoreChatEntries, commodoreConversationEntries } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
+    const t = getT("ko");
+    const entries: CommodoreTranscriptEntry[] = [
+      { seq: 1, at: 1_000, kind: "message", text: "사진 커서 안 되는 말" },
+      { seq: 2, at: 1_050, kind: "wake", reasons: ["message"] },
+      { seq: 3, at: 1_080, kind: "result", outcome: "error", error: "image_too_large", detail: "API Error: 400 image exceeds 5 MB maximum" },
+      { seq: 4, at: 1_090, kind: "error", code: "image_too_large", retryAt: 61_090 },
+      { seq: 5, at: 1_100, kind: "skipped", seqs: [1], code: "image_too_large", detail: "API Error: 400 image exceeds 5 MB maximum" },
+    ];
+    const conversation = commodoreConversationEntries(t, "t1", entries, [], []);
+    // 사람 말풍선에는 「처리 불가」 배지 하나만 세우고(전달되지 않음·사유 중복 없음), 사유는 안내 줄에만 1회 남긴다.
+    const bubble = conversation.find((entry) => entry.kind === "message") as { undelivered?: boolean; deliveryNote?: string } | undefined;
+    expect(bubble?.deliveryNote).toBe("처리 불가");
+    expect(bubble?.undelivered).toBeUndefined();
+    // 건너뛰기로 끝난 실패 구간의 앞선 오류/재시도 줄은 가려 사유가 딱 한 줄로만 보인다.
+    const notes = conversation.flatMap((entry) => (entry.kind === "note" ? [entry.text] : []));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("건너뛰었어요");
+    expect(notes[0]).toContain("첨부 이미지가 API 허용 크기를 넘었어요");
+    expect(notes[0]).toContain("다음 대화로 이어갑니다");
+    // 펼친 기록도 같은 단일 안내 줄만 세운다.
+    const chat = commodoreChatEntries(t, "t1", entries, []);
+    expect(chat.some((entry) => entry.event.kind === "dispatch" && entry.event.undelivered === true)).toBe(true);
+    expect(chat.filter((entry) => entry.event.kind === "note").map((entry) => entry.event.kind === "note" ? entry.event.text : "")).toEqual(notes);
+    // 스키마는 새 줄을 받아들이고 옛 줄은 그대로 읽는다.
+    expect(commodoreTranscriptEntrySchema.safeParse({ seq: 7, at: 1, kind: "skipped", seqs: [1], code: "turn_failed" }).success).toBe(true);
+  });
+});
+
+describe("commodore supervisor", () => {
+  it("stops retrying a turn whose CLI is missing and marks the sent message not sent", async () => {
+    vi.useFakeTimers();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-cli-")); dirs.push(dir);
+    const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+    const { entities } = ownership;
+    const id = ownership.create();
+    const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+    // 사령관이 세션을 열 때 CLI가 없다 — supervisor의 개설 실패 경로다.
+    let ready = false;
+    const createSession = vi.fn(async (options: { onEvent?: (event: unknown) => void }) => {
+      if (!ready) throw new Error("agent_cli_unavailable");
+      return { send: async () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); }, steer: () => false, cancel: () => undefined, dispose: async () => undefined };
+    });
+    const supervisor = createHostSupervisor({
+      store, agent: { createSession } as unknown as AgentHost, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+      board: () => ({ tools: () => [], watch: () => ({ dispose: () => undefined, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+      emit: () => {},
+    });
+    try {
+      supervisor.sync("restart");
+      store.transcriptAppend(id, { kind: "message", text: "CLI 없이 보낸 말" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(createSession).toHaveBeenCalledTimes(1);
+      const entries = store.transcriptRead(id).entries;
+      const message = entries.find((entry) => entry.kind === "message")!;
+      // 말 → 미배달(숨김) → 오류 순서다. 화면은 이 순서로 「보내지 못함」과 카드를 세운다.
+      expect(entries).toContainEqual(expect.objectContaining({ kind: "undelivered", seqs: [message.seq] }));
+      expect(entries.at(-1)).toMatchObject({ kind: "error", code: "agent_cli_unavailable" });
+      expect(entries.at(-1)).not.toHaveProperty("retryAt");
+      expect(supervisor.status(id)?.phase).toBe("error");
+      // 같은 원인으로 자동 재시도하지 않는다 — 재시도 타이머가 세우는 시간이 지나도 세션이 다시 열리지 않는다.
+      await vi.advanceTimersByTimeAsync(RETRY_STEADY_MS * 3);
+      expect(createSession).toHaveBeenCalledTimes(1);
+      expect(store.transcriptRead(id).entries.at(-1)).toMatchObject({ kind: "error", code: "agent_cli_unavailable" });
+      // 사람이 설치한 뒤 「다시 보내기」가 이어 가면 그 말은 전달된 것이다 — 다음 기동이 같은 말을 다시 싣지 않는다.
+      ready = true;
+      await supervisor.retry(id);
+      const after = store.transcriptRead(id).entries;
+      expect(undeliveredMessageSeqs(after).has(message.seq)).toBe(false);
+      expect(cliBlockedMessageSeqs(after).has(message.seq)).toBe(false);
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("does not resend a message the person skipped after a CLI failure on the next start", async () => {
+    vi.useFakeTimers();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-cli-skip-")); dirs.push(dir);
+    const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+    const { entities } = ownership;
+    const id = ownership.create();
+    const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+    const createSession = vi.fn(async () => { throw new Error("agent_signed_out"); });
+    const supervisor = createHostSupervisor({
+      store, agent: { createSession } as unknown as AgentHost, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+      board: () => ({ tools: () => [], watch: () => ({ dispose: () => undefined, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+      emit: () => {},
+    });
+    try {
+      supervisor.sync("restart");
+      store.transcriptAppend(id, { kind: "message", text: "건너뛸 말" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      const message = store.transcriptRead(id).entries.find((entry) => entry.kind === "message")!;
+      expect(undeliveredMessageSeqs(store.transcriptRead(id).entries).has(message.seq)).toBe(true);
+      // 사람이 건너뛴 말은 다음 기동이 되살리지 않는다 — 큐에서 빠진 말의 미배달 표시는 닫혀야 한다.
+      await supervisor.skipFailed(id);
+      expect(undeliveredMessageSeqs(store.transcriptRead(id).entries).has(message.seq)).toBe(false);
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("keeps human, board and TaskForce wakes pending during a retry, but opens the turn at once for routine and mail", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-20T12:00:00Z"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-retry-wake-")); dirs.push(dir);
+    const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+    const { entities } = ownership;
+    const id = ownership.create(); const peer = ownership.create();
+    const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+    const taskforce = createTaskforceStore({ root: path.join(dir, "taskforce"), emit: () => {} });
+    const tf = taskforce.create({ name: "TF", topic: "topic", members: [id, peer] });
+    const RATE = "API Error: 429 {\"type\":\"rate_limit_error\"}";
+    let failure: string | null = null;
+    const sent: string[] = [];
+    const agent = { createSession: async (options: AgentSessionOptions) => ({
+      send: async (input: AgentInput) => {
+        sent.push(typeof input === "string" ? input : JSON.stringify(input));
+        options.onEvent?.(failure ? { kind: "result", isError: true, source: "message", detail: failure } : { kind: "result", isError: false, source: "message" });
+      },
+      steer: () => false, cancel: () => undefined, dispose: async () => undefined,
+    }) } as unknown as AgentHost;
+    let boardWake: ((code: "pending") => void) | undefined;
+    const supervisor = createHostSupervisor({
+      store, agent, taskforce, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, taskforce: true }),
+      board: () => ({ tools: () => [], watch: (_id, sink) => { boardWake = (code) => sink.wake(code); return { dispose: () => undefined, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }; }, objective: () => null }),
+      emit: () => {},
+    });
+    try {
+      supervisor.sync("restart");
+      // 재시도 대기 중에는 사람 말·보드 사건·TaskForce 깨움이 턴을 열지 않고 예약 재시도 시각을 그대로 둔다.
+      failure = RATE;
+      store.transcriptAppend(id, { kind: "message", text: "first" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(supervisor.status(id)).toMatchObject({ phase: "retrying" });
+      const retryAt = supervisor.status(id)!.nextWakeAt!;
+      const before = sent.length;
+      store.transcriptAppend(id, { kind: "message", text: "human while retrying" });
+      boardWake!("pending");
+      taskforce.append(tf.state.id, { speaker: { kind: "person" }, text: "TF 말" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sent).toHaveLength(before);
+      expect(supervisor.status(id)).toMatchObject({ phase: "retrying", nextWakeAt: retryAt });
+      failure = null;
+      await vi.advanceTimersByTimeAsync(retryAt - Date.now() + 1);
+      expect(sent.length).toBeGreaterThan(before);
+      expect(sent.slice(before).some((text) => text.includes("human while retrying"))).toBe(true);
+
+      // routine·mail 깨움은 예약 재시도를 지우고 즉시 턴을 연다.
+      failure = RATE;
+      store.transcriptAppend(id, { kind: "message", text: "second" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(supervisor.status(id)).toMatchObject({ phase: "retrying" });
+      failure = null;
+      store.routineAdd(id, { name: "Quick", task: "Check quickly", schedule: { kind: "once", at: Date.now() + 1_000 } });
+      await vi.advanceTimersByTimeAsync(1_000 + 1);
+      expect(sent.at(-1)).toContain("Check quickly");
+      expect(supervisor.status(id)?.nextWakeAt).toBeUndefined();
+      failure = RATE;
+      store.transcriptAppend(id, { kind: "message", text: "third" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(supervisor.status(id)).toMatchObject({ phase: "retrying" });
+      failure = null;
+      const mailCount = sent.length;
+      store.transcriptAppend(id, { kind: "received", messageId: randomUUID(), from: { id: peer, alias: "Peer" }, text: "mail body" });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toHaveLength(mailCount + 1);
+      expect(sent.at(-1)).toContain("mail body");
+      expect(supervisor.status(id)?.nextWakeAt).toBeUndefined();
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("owns accepted images beyond the draft TTL, delivers blocks and releases success, clear and undelivered messages", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-11T12:00:00Z"));
+    const h = harness(Date.now);
+    const files = createLaunchAttachmentStore({ dataDir: h.objectivesDir, now: Date.now });
+    const attachments = files.forPlugin("objectives");
+    Object.assign(h.ctx.host, { attachments });
+    const turns: AgentInput[] = [];
+    let readTurnAttachments: CommodoreAttachmentReader | undefined;
+    let activeId: string | undefined;
+    const copies: Uint8Array[] = [];
+    const foreign = files.save(Buffer.from("iVBORw0KGgo=", "base64")).id;
+    attachments.claim("t2", "another-message", [foreign], MAX_COMMODORE_MESSAGE_IMAGE_BYTES);
+    const rejected: string[] = [];
+    let fail = true;
+    let nextReply: string | undefined;
+    let hold = false;
+    let finishCancellation: (() => void) | undefined;
+    let created = 0;
+    const agent: AgentHost = { createSession: async (options) => { created += 1; return ({
+      send: async (input) => {
+        turns.push(input);
+        if (activeId && readTurnAttachments) {
+          copies.push(readTurnAttachments([activeId])[0]!.bytes);
+          try { readTurnAttachments([foreign]); } catch (error) { rejected.push((error as Error).message); }
+        }
+        if (nextReply) { options.onEvent?.({ kind: "text", text: nextReply }); nextReply = undefined; }
+        if (hold) { await new Promise<void>((resolve) => { finishCancellation = () => { finishCancellation = undefined; options.onEvent?.({ kind: "cancelled" }); resolve(); }; }); return; }
+        options.onEvent?.({ kind: "result", isError: fail, source: "message", ...(fail ? { detail: "network" } : {}) });
+      },
+      steer: () => false, cancel: () => finishCancellation?.(), dispose: async () => undefined,
+    }); } };
+    const supervisor = createCommodoreSupervisor({ store: h.store, agent, attachments, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: (_theaterId, read) => { readTurnAttachments = read; return []; }, emit: () => undefined });
+    const hooks = { acceptsMessage: (id: string) => supervisor.acceptsMessage(id), run: (id: string) => supervisor.status(id), clear: (id: string) => supervisor.clear(id) };
+    const png = Buffer.from("iVBORw0KGgo=", "base64");
+    const sendImage = async (bytes = png) => {
+      const { id } = files.save(bytes);
+      activeId = id;
+      const result = await h.route("commodore/message", { commodoreId: "t1", text: "Look at this", attachmentIds: [id] }, hooks);
+      return { id, result, entry: result.value.entry as { messageId: string } };
+    };
+    try {
+      const accepted = await sendImage();
+      expect(accepted.result.status).toBe(200);
+      files.discard(accepted.id); // 브라우저의 늦은 제거는 서버가 수락한 메시지를 건드리지 못한다.
+      expect(files.forPlugin("other").read("t1", accepted.entry.messageId)).toEqual([]);
+      expect((await h.route("commodore/message", { commodoreId: "t1", text: "again", attachmentIds: [accepted.id] }, hooks)).status).toBe(400);
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+      files.assertSaveCapacity();
+      expect(attachments.read("t1", accepted.entry.messageId)[0]!.bytes).toEqual(png);
+      // 실패 뒤의 보존은 다음 재시도 턴을 위한 것이다 — 턴 밖의 도구는 그 바이트를 읽지 못한다.
+      expect(() => readTurnAttachments!([accepted.id])).toThrow("attachment_not_available");
+      fail = false;
+      await supervisor.retry("t1");
+      const delivered = turns.at(-1)!;
+      expect(typeof delivered).not.toBe("string");
+      expect(delivered).toEqual(expect.arrayContaining([{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }]));
+      expect(attachments.read("t1", accepted.entry.messageId)).toEqual([]);
+      // 전달 원본은 거뒀어도 기록 사본은 재시작 뒤까지 남고, 브라우저는 경로 없이 같은 출처 라우트로 읽는다.
+      const previewQuery = { commodoreId: "t1", messageId: accepted.entry.messageId, attachmentId: accepted.id };
+      expect(await h.route("commodore/attachment", previewQuery)).toMatchObject({ status: 200, value: { bytes: png, headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } } });
+      expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).images.read("t1", accepted.entry.messageId, accepted.id)?.bytes).toEqual(png);
+      expect(JSON.stringify(accepted.result.value)).not.toContain(h.objectivesDir);
+      expect(accepted.result.value.entry).toMatchObject({ attachments: [{ id: accepted.id, preview: true }] });
+      expect(copies.at(-1)).toEqual(png);
+      expect(rejected).toEqual(expect.arrayContaining(["attachment_not_available"]));
+      expect(() => readTurnAttachments!([accepted.id])).toThrow("attachment_not_available");
+      expect((delivered as Exclude<AgentInput, string>).filter((block) => block.type === "text").some((block) => block.text.includes(accepted.id))).toBe(true);
+      // raw 12 MiB와 같아도 파일마다 붙는 padding으로 base64 16 MiB를 넘기 전에 교대한다.
+      await supervisor.clear("t1");
+      expect((await h.route("commodore/attachment", previewQuery)).status).toBe(404);
+      expect(fs.existsSync(path.join(h.objectivesDir, "images"))).toBe(false);
+      const beforeBudget = created;
+      const fourMiB = Buffer.alloc(4 * 1024 * 1024); png.copy(fourMiB);
+      const malformed = "```openui-lang\nnot a valid root\n```";
+      const feedback = openUIFeedbackNote(malformed)!;
+      expect(feedback).toBeTruthy();
+      for (let index = 0; index < 3; index += 1) {
+        // 다음 이미지 입력으로 세션이 교대해도 직전 응답의 진단을 잃지 않는다.
+        if (index === 1) nextReply = malformed;
+        expect((await sendImage(fourMiB)).result.status).toBe(200);
+        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      }
+      expect(created - beforeBudget).toBe(2);
+      const promptText = (input: AgentInput) => typeof input === "string" ? input : input.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+      expect(promptText(turns.at(-1)!)).toContain(feedback);
+      expect(JSON.stringify(h.store.transcriptRead("t1"))).not.toContain(JSON.stringify(feedback).slice(1, -1));
+      expect((await sendImage()).result.status).toBe(200);
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(promptText(turns.at(-1)!)).not.toContain(feedback);
+      // 사람이 멈춘 턴에 이미 건넨 이미지 입력은 소비된다 — 전달 원본은 풀고 기록 사본은 남긴다.
+      hold = true;
+      const consumed = await sendImage();
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      const turnCount = turns.length;
+      await supervisor.stopTurn("t1");
+      expect(attachments.read("t1", consumed.entry.messageId)).toEqual([]);
+      expect(() => readTurnAttachments!([consumed.id])).toThrow("attachment_not_available");
+      expect(await h.route("commodore/attachment", { commodoreId: "t1", messageId: consumed.entry.messageId, attachmentId: consumed.id })).toMatchObject({ status: 200, value: { bytes: png } });
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + COALESCE_MS + 1);
+      expect(turns).toHaveLength(turnCount);
+      hold = false;
+      const tooLarge = Buffer.alloc(MAX_COMMODORE_MESSAGE_IMAGE_BYTES + 1); png.copy(tooLarge);
+      const over = await sendImage(tooLarge);
+      expect(over.result).toMatchObject({ status: 400, value: { error: "attachment_budget_exceeded" } });
+      expect(files.resolve([over.id])).toHaveLength(1); files.unreserve([over.id]); files.discard(over.id);
+      const cleared = await sendImage();
+      await supervisor.clear("t1");
+      expect(attachments.read("t1", cleared.entry.messageId)).toEqual([]);
+      const stopped = await sendImage();
+      await Promise.resolve(); await supervisor.dispose();
+      expect(attachments.read("t1", stopped.entry.messageId)).toEqual([]);
+      expect(h.store.transcriptRead("t1").entries.some((entry) => entry.kind === "undelivered")).toBe(true);
+    } finally { await supervisor.dispose(); attachments.dispose(); files.cleanup(); vi.useRealTimers(); }
+  });
+  it("stops only the active turn, preserves queued input and context, and clears history only on confirmed clear", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+    const h = harness(Date.now);
+    const sessions: { options: AgentSessionOptions; sent: string[]; disposed: boolean }[] = [];
+    let hold = true;
+    let finish: ((stopped?: boolean) => void) | undefined;
+    const cancel = vi.fn(() => finish?.(true));
+    const agent: AgentHost = { createSession: async (options) => {
+      const entry = { options, sent: [] as string[], disposed: false }; sessions.push(entry);
+      const hosted: string[] = [];
+      return {
+        send: async (text) => {
+          if (typeof text !== "string") throw new Error("Expected text-only turn");
+          entry.sent.push(text);
+          if (hold) await new Promise<void>((resolve) => { finish = (stopped = false) => {
+            for (const id of hosted.splice(0)) options.onEvent?.({ kind: "input-cancelled", id });
+            options.onEvent?.(stopped ? { kind: "cancelled" } : { kind: "result", isError: false, source: "message" });
+            resolve();
+          }; });
+          else options.onEvent?.({ kind: "result", isError: false, source: "message" });
+        },
+        steer: (_text, id) => { hosted.push(id); return true; }, cancel, dispose: async () => { entry.disposed = true; },
+      };
+    } };
+    const makeSupervisor = () => createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+    let supervisor = makeSupervisor();
+    const hooks = { acceptsMessage: (id: string) => supervisor.acceptsMessage(id), stopTurn: (id: string) => supervisor.stopTurn(id), clear: (id: string) => supervisor.clear(id), run: (id: string) => supervisor.status(id) };
+    try {
+      h.setExperiments({ commodore: true });
+      h.store.setDescription("t1", "Keep the description.");
+      h.store.addIntel("t1", { text: "Keep the intel." });
+      h.store.setCoordinates("t1", { model: "sonnet", effort: "high" });
+      h.store.setCommander("t1", { model: "opus[1m]", effort: "high" });
+      h.store.routineAdd("t1", { name: "Standing routine", task: "Keep the routine", schedule: { kind: "every", minutes: 120 } });
+      const initial = h.store.transcriptAppend("t1", { kind: "message", text: "Old active instruction.", references: [{ kind: "commodore", id: "peer", title: "Peer" }] });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      h.store.askAdd("t1", { reason: "Keep the person's pending decision", questions: [{ text: "Continue?", options: [] }], objective: null });
+      const read = h.store.transcriptAppend("t1", { kind: "message", text: "Already read steered instruction." });
+      sessions[0]!.options.onEvent?.({ kind: "input-started", id: `m${read.seq}` });
+      h.store.transcriptAppend("t1", { kind: "message", text: "Unread steered instruction." });
+      const beforeStop = h.store.read("t1");
+      const retained = h.store.transcriptRead("t1").entries;
+      h.setAuthorized(false);
+      expect((await h.route("commodore/stop", { commodoreId: "t1" }, hooks)).status).toBe(401);
+      expect(cancel).not.toHaveBeenCalled();
+      h.setAuthorized(true);
+      const [stopped] = await Promise.all([h.route("commodore/stop", { commodoreId: "t1" }, hooks), supervisor.stopTurn("t1")]);
+      expect(stopped).toMatchObject({ status: 200, value: { active: true, enabled: true, run: { phase: "idle" } } });
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(sessions[0]!.disposed).toBe(false);
+      expect(h.store.read("t1")).toEqual(beforeStop);
+      expect(h.store.transcriptRead("t1").entries.slice(0, retained.length)).toEqual(retained);
+      expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result")).toMatchObject({ kind: "result", outcome: "cancelled" });
+      expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "mention-result", messageSeq: initial.seq, unrelayed: [{ id: "peer", alias: "Peer" }] });
+      // 건넨 입력은 소비하고 미독 steer만 보존하되 자동 재시도·즉시 후속 턴은 없다. 유휴 중지는 언어·질문·예약·기록도 바꾸지 않는다.
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + COALESCE_MS + 1);
+      expect(sessions[0]!.sent).toHaveLength(1);
+      const idleRun = supervisor.status("t1");
+      const idleTranscript = h.store.transcriptRead("t1").entries;
+      expect((await h.route("commodore/stop", { commodoreId: "t1", language: "ko" }, hooks)).status).toBe(200);
+      expect(supervisor.status("t1")).toEqual(idleRun);
+      expect(h.store.read("t1")).toEqual(beforeStop);
+      expect(h.store.transcriptRead("t1").entries).toEqual(idleTranscript);
+      expect(cancel).toHaveBeenCalledOnce();
+      hold = false;
+      h.store.transcriptAppend("t1", { kind: "message", text: "Continue in this conversation." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.sent[1]).toContain("Continue in this conversation.");
+      expect(sessions[0]!.sent[1]).toContain("Unread steered instruction.");
+      expect(sessions[0]!.sent[1]).not.toContain("Already read steered instruction.");
+      expect(sessions[0]!.sent[1]).not.toContain("Old active instruction.");
+      h.store.setDescription("t1", "A later autonomous wake still runs.");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions[0]!.sent).toHaveLength(3);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      // 자연 종료를 먼저 관찰했으면 중지가 늦게 와도 성공 결말을 덮거나 재시도하지 않는다.
+      hold = true;
+      h.store.transcriptAppend("t1", { kind: "message", text: "Finish naturally while stop arrives." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      finish!();
+      await supervisor.stopTurn("t1");
+      expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "result", outcome: "ok" });
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      h.store.transcriptAppend("t1", { kind: "message", text: "Old active instruction before clear." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Old queued instruction." });
+      const before = h.store.read("t1")!;
+      const file = path.join(h.objectivesDir, "transcript.jsonl");
+      const oldRaw = fs.readFileSync(file, "utf8");
+      expect((await h.route("commodore/clear", { commodoreId: "t1" }, hooks)).status).toBe(400);
+      h.setAuthorized(false);
+      expect((await h.route("commodore/clear", { commodoreId: "t1", confirm: true }, hooks)).status).toBe(401);
+      h.setAuthorized(true);
+      expect((await h.route("commodore/clear", { commodoreId: "t1", confirm: true }, hooks)).status).toBe(200);
+      expect(sessions[0]!.disposed).toBe(true);
+      expect(h.store.read("t1")).toEqual({ ...before, transcriptClearedThrough: expect.any(Number), transcriptClearedAt: expect.any(Number) });
+      const clearedAt = h.store.read("t1")!.transcriptClearedAt!;
+      expect(fs.existsSync(file)).toBe(false);
+      expect(h.store.transcriptRead("t1").entries).toEqual([]);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      expect(supervisor.status("t1")?.context).toBeUndefined();
+      // 폐기된 SDK의 늦은 스트림 콜백도 기록 파일을 되살릴 수 없다.
+      sessions[0]!.options.onEvent?.({ kind: "text", text: "Late old response" });
+      sessions[0]!.options.onEvent?.({ kind: "result", isError: false, source: "message" });
+      expect(fs.existsSync(file)).toBe(false);
+      // 경계 영속 뒤 파일 삭제 전에 내려간 경우도 새 저장소는 옛 줄을 감춘다.
+      fs.writeFileSync(file, oldRaw);
+      const reopened = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined });
+      expect(reopened.transcriptRead("t1").entries).toEqual([]);
+      expect(reopened.read("t1")?.transcriptClearedAt).toBe(clearedAt);
+      const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+      const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
+      const consultBoardObjective = {
+        id: "obj-consult",
+        title: "Consult Objective",
+        consults: [
+          { id: "c-before", at: clearedAt - 10, question: "Before clear?", reply: { text: "Old advice", at: clearedAt - 5 } },
+          { id: "c-after", at: clearedAt + 10, question: "After clear?", reply: { text: "Fresh advice", at: clearedAt + 20 } },
+        ],
+      } as unknown as Parameters<typeof commodoreConversationEntries>[4][number];
+      const translator = getT("en");
+      // 상태 적재 전에는 지난 자문이 번쩍이지 않도록 경계를 Infinity 로 가린다.
+      expect(commodoreConversationEntries(translator, "t1", [], [], [consultBoardObjective], undefined, null, "Commodore", commodoreConsultationCutoff(null, null))).toEqual([]);
+      // 비운 뒤에는 비우기 전 자문만 빠지고 새 자문 요청·답변은 그대로 보인다.
+      const visibleAfterClear = commodoreConversationEntries(translator, "t1", [], [], [consultBoardObjective], undefined, null, "Commodore", commodoreConsultationCutoff({ state: reopened.read("t1")! }, null));
+      expect(visibleAfterClear.map((entry) => entry.id)).toEqual(["consult:obj-consult:c-after:ask", "consult:obj-consult:c-after:reply"]);
+      fs.rmSync(file);
+      hold = false;
+      h.store.transcriptAppend("t1", { kind: "message", text: "A fresh instruction." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[1]!.sent[0]).toContain("A fresh instruction.");
+      expect(sessions[1]!.sent[0]).not.toMatch(/Old active|Old queued|replacement session|recent actions/);
+      expect(h.store.transcriptRead("t1").entries.every((entry) => entry.seq > h.store.read("t1")!.transcriptClearedThrough!)).toBe(true);
+      expect(h.events.some((event) => event.op === "state" && event.change === "clear")).toBe(true);
+      // 다른 창의 끄기가 runner를 목록에서 내린 직후에도, Clear는 그 세션의 마지막 기록까지 기다린다.
+      hold = true;
+      h.store.transcriptAppend("t1", { kind: "message", text: "Stopping while clearing." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      await supervisor.clear("t1");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fs.existsSync(file)).toBe(false);
+      expect(h.store.transcriptRead("t1").entries).toEqual([]);
+      // 미독 입력이 없는 명시적 중지 뒤 종료·재생성해도 그 지시를 미배달로 되살리거나 다시 깨우지 않는다.
+      const consumed = h.store.transcriptAppend("t1", { kind: "message", text: "Stop this instruction permanently." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      await supervisor.stopTurn("t1");
+      await supervisor.dispose();
+      expect(h.store.transcriptRead("t1").entries.some((entry) => entry.kind === "undelivered" && entry.seqs.includes(consumed.seq))).toBe(false);
+      const openedBeforeRestart = sessions.length;
+      supervisor = makeSupervisor();
+      supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + COALESCE_MS + 1);
+      expect(sessions).toHaveLength(openedBeforeRestart);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      expect(h.store.transcriptRead("t1").entries.some((entry) => entry.kind === "requeued" && entry.seqs.includes(consumed.seq))).toBe(false);
+      expect(h.store.transcriptRead("t1").entries.some((entry) => entry.seq === consumed.seq && entry.kind === "message")).toBe(true);
+      hold = false;
+      h.store.transcriptAppend("t1", { kind: "message", text: "A different instruction after restart." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions.at(-1)!.sent[0]).toContain("A different instruction after restart.");
+      expect(sessions.at(-1)!.sent[0]).not.toContain("Stop this instruction permanently.");
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+  it("runs only enabled routines, removes one-time schedules, defers person removals and skips missed repeats on restart without routine person authority", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+    const h = harness(Date.now);
+    h.store.setDescription("t1", "Keep routines scoped.");
+    const sent: string[] = [];
+    let fail = false;
+    let holdTurn = false;
+    let finishTurn: (() => void) | undefined;
+    let turn: CommodoreTurnBindings | undefined;
+    let routineTools = new Map<string, ConsoleMcpTool>();
+    const createCommodore = vi.fn();
+    const agent: AgentHost = { createSession: async (options) => (routineTools = new Map(options.tools?.custom?.find((group) => group.name === "fleet-commodore")?.tools.map((tool) => [tool.name, tool]) ?? []), {
+      send: async (input) => {
+        sent.push(input as string);
+        if (holdTurn) await new Promise<void>((resolve) => { finishTurn = resolve; });
+        options.onEvent?.({ kind: "result", isError: fail, source: "message", ...(fail ? { detail: "network" } : {}) });
+      },
+      steer: () => false, cancel() { finishTurn?.(); }, dispose: async () => {},
+    }) };
+    const make = (store = h.store) => createHostSupervisor({ store, agent, experiments: h.experiments, theaterIds: () => [], cwd: () => h.objectivesDir, theater: () => null,
+      board: () => ({ tools: (_id, bindings) => { turn = bindings; return []; }, watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }), emit: () => {},
+      managementTools: (_id, bindings) => createCommodoreManagementTools({ hasPersonMessage: bindings.hasPersonMessage, stopping: bindings.stopping, list: () => [], create: createCommodore }),
+    });
+    const call = async (name: string, args: Record<string, unknown>) => (await routineTools.get(name)!.execute(args, { cwd: h.objectivesDir }) as { structuredContent: Record<string, unknown> }).structuredContent;
+    let supervisor = make();
+    try {
+      supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(24 * TEST_HOUR_MS);
+      expect(sent).toEqual([]); // 루틴 없는 기본 상태에는 주기적 깨움이 없다.
+      const repeating = h.store.routineAdd("t1", { name: "Read issues", task: "Check the issue source", schedule: { kind: "every", minutes: 60 } });
+      const once = h.store.routineAdd("t1", { name: "Check review", task: "Read the review result", schedule: { kind: "once", at: Date.now() + 60_000 } });
+      await h.route("commodore/routine-toggle", { commodoreId: "t1", routineId: repeating.id, enabled: false });
+      await vi.advanceTimersByTimeAsync(TEST_HOUR_MS + COALESCE_MS);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toContain("Check review: Read the review result");
+      expect(h.store.read("t1")?.routines?.some((r) => r.id === once.id)).toBe(false);
+      await h.route("commodore/routine-toggle", { commodoreId: "t1", routineId: repeating.id, enabled: true });
+      await vi.advanceTimersByTimeAsync(TEST_HOUR_MS + COALESCE_MS);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toContain("Read issues: Check the issue source");
+      expect(h.store.read("t1")?.routines?.[0]?.lastRunAt).toEqual(expect.any(Number));
+      // 모음 시간 안에 꺼도 이미 예약된 깨움이 실행하지 않는다.
+      const cancelled = h.store.routineAdd("t1", { name: "Cancel me", task: "Must not run", schedule: { kind: "once", at: Date.now() + 1_000 } });
+      await vi.advanceTimersByTimeAsync(1_001);
+      await h.route("commodore/routine-toggle", { commodoreId: "t1", routineId: cancelled.id, enabled: false });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS);
+      expect(sent).toHaveLength(2);
+      await h.route("commodore/routine-remove", { commodoreId: "t1", routineId: cancelled.id });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sent).toHaveLength(2);
+      h.store.transcriptAppend("t1", { kind: "message", text: "What changed?" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sent.at(-1)).toContain('The person removed routine "Cancel me"');
+      expect(h.store.read("t1")?.routineNotices).toEqual([]);
+      const overdue = h.store.routineAdd("t1", { name: "Overdue", task: "Run after restart", schedule: { kind: "once", at: Date.now() + 60_000 } });
+      await supervisor.dispose();
+      await vi.advanceTimersByTimeAsync(48 * TEST_HOUR_MS);
+      const restored = createCommodoreStore({ dirOf: () => h.objectivesDir, commodoreIds: () => ["t1"], emit: () => {}, now: Date.now });
+      supervisor = make(restored); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sent).toHaveLength(4);
+      expect(sent.at(-1)).toContain("Overdue: Run after restart");
+      expect(sent.at(-1)).not.toContain("Read issues: Check the issue source");
+      expect(restored.read("t1")?.routines?.some((r) => r.id === overdue.id)).toBe(false);
+      await vi.advanceTimersByTimeAsync(TEST_HOUR_MS + COALESCE_MS);
+      expect(sent).toHaveLength(5);
+      expect(sent.at(-1)).toContain("Read issues: Check the issue source");
+      // 일회성은 목록에서 사라져도 턴 중 다른 루틴이 깨운 뒤 실패하면 두 할 일을 함께 재시도한다.
+      fail = true;
+      holdTurn = true;
+      const retryOnce = restored.routineAdd("t1", { name: "Retry once", task: "Retry this task", schedule: { kind: "once", at: Date.now() + 1_000 } });
+      await vi.advanceTimersByTimeAsync(1_000 + COALESCE_MS + 1);
+      expect(sent).toHaveLength(6);
+      expect(supervisor.status("t1")?.phase).toBe("turn");
+      expect(restored.read("t1")?.routines?.some((r) => r.id === retryOnce.id)).toBe(false);
+      restored.routineAdd("t1", { name: "Concurrent routine", task: "Keep this new task too", schedule: { kind: "once", at: Date.now() + 1_000 } });
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(sent).toHaveLength(6);
+      expect(supervisor.status("t1")?.phase).toBe("turn");
+      holdTurn = false;
+      finishTurn!();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(supervisor.status("t1")?.phase).toBe("retrying");
+      fail = false;
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 1);
+      expect(sent).toHaveLength(7);
+      expect(sent.at(-1)).toContain("Concurrent routine: Keep this new task too");
+      expect(sent.at(-1)).toContain("Retry once: Retry this task");
+      // 요일·지역 시각의 달력 일정도 같은 깨움 경계를 통과한다.
+      const daily = new Date(Date.now() + 2 * 60_000); daily.setSeconds(0, 0);
+      restored.routineAdd("t1", { name: "Daily check", task: "Read the board", schedule: { kind: "daily", time: `${String(daily.getHours()).padStart(2, "0")}:${String(daily.getMinutes()).padStart(2, "0")}`, days: [daily.getDay()] } });
+      await vi.advanceTimersByTimeAsync(daily.getTime() - Date.now() + COALESCE_MS + 1);
+      expect(sent).toHaveLength(8);
+      expect(sent.at(-1)).toContain("Daily check: Read the board");
+      fail = true;
+      const pausedRetry = restored.routineAdd("t1", { name: "Pause retry", task: "Do not retry after pause", schedule: { kind: "every", minutes: 30 } });
+      await vi.advanceTimersByTimeAsync(30 * 60_000 + COALESCE_MS + 1);
+      expect(sent).toHaveLength(9);
+      restored.routineUpdate("t1", pausedRetry.id, { enabled: false }, "person");
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 1);
+      expect(sent).toHaveLength(9);
+      expect(supervisor.status("t1")?.phase).toBe("idle");
+      // 루틴이 깨운 턴은 사람 요청 출처를 갖지 않는다 — 완료 목표 보관은 사람의 메시지를 요구하지 않는다.
+      // 그 턴도 Commodore 생성 같은 다른 사람 메시지 권한은 받지 않는다.
+      fail = false;
+      for (const routine of restored.read("t1")?.routines ?? []) restored.routineRemove("t1", routine.id, "commodore");
+      holdTurn = true;
+      restored.transcriptAppend("t1", { kind: "message", text: "Archive completed objectives every half hour." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(turn!.hasPersonMessage()).toBe(true);
+      const archiver = await call("routines", { action: "add", name: "Archive done", task: "Archive completed objectives", schedule: { kind: "every", minutes: 30 } });
+      expect(archiver).not.toHaveProperty("requestedBy");
+      finishTurn!();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(turn!.hasPersonMessage()).toBe(false);
+      expect(await call("routines", { action: "add", name: "Tidy alone", task: "Archive completed objectives", schedule: { kind: "every", minutes: 30 } })).not.toHaveProperty("requestedBy");
+      await vi.advanceTimersByTimeAsync(20 * 60_000 + COALESCE_MS + 1);
+      expect(sent.at(-1)).toContain("Archive done: Archive completed objectives");
+      expect(sent.at(-1)).not.toContain("Tidy alone");
+      expect(turn!.hasPersonMessage()).toBe(false);
+      expect(await routineTools.get("commodores")!.execute({ action: "create", alias: "Unauthorized", theaters: [], description: "", intel: [] }, { cwd: h.objectivesDir })).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
+      finishTurn!();
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + COALESCE_MS);
+      expect(sent.at(-1)).toContain("Tidy alone: Archive completed objectives");
+      finishTurn!();
+      await vi.advanceTimersByTimeAsync(1);
+      // 사람 메시지가 실린 턴의 수정도 출처를 남기지 않는다.
+      await call("routines", { action: "update", routineId: archiver.id, task: "Archive and remove completed objectives" });
+      expect(restored.read("t1")?.routines?.find((routine) => routine.id === archiver.id)).not.toHaveProperty("requestedBy");
+      restored.transcriptAppend("t1", { kind: "message", text: "Yes, keep archiving them." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      await call("routines", { action: "update", routineId: archiver.id });
+      expect(restored.read("t1")?.routines?.find((routine) => routine.id === archiver.id)).not.toHaveProperty("requestedBy");
+      holdTurn = false;
+      finishTurn!();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(createCommodore).not.toHaveBeenCalled();
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+  it("hands messages to the running turn, returns unread ones to the queue, and opens a fresh conversation with a transcript summary across restarts", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-17T12:00:00Z"));
+    try {
+      const h = harness(Date.now);
+      h.setExperiments({ commodore: true });
+      const theaterRoot = path.join(h.objectivesDir, "..", "..", "..", "theater");
+      fs.mkdirSync(theaterRoot, { recursive: true });
+      // 남는 대화를 흉내 내는 호스트 — key 마다 대화가 남고, 같은 key 로 다시 열면 이어 받는다. 도는 턴은 건넨 말을 받는다.
+      const sessions: { sent: string[]; steered: { text: string; id: string }[]; emit: (event: AgentEvent) => void; finish: () => void }[] = [];
+      let managementTool: ConsoleMcpTool | undefined;
+      const createCommodore = vi.fn(() => ({ commodoreId: "new", target: "commodore:new" }));
+      const createInput = { action: "create", alias: "Browser", theaters: [theaterRoot], description: "Private description", intel: ["Private intel"] };
+      const callCreate = () => managementTool!.execute(createInput, { cwd: theaterRoot, toolCallId: "create-browser" });
+      const agent: AgentHost = {
+        createSession: async (options) => {
+          managementTool = options.tools?.custom?.find((group) => group.name === "fleet-commodore")?.tools.find((tool) => tool.name === "commodores");
+          let finish = () => {};
+          const entry = { sent: [] as string[], steered: [] as { text: string; id: string }[], emit: (event: AgentEvent) => options.onEvent?.(event), finish: () => finish() };
+          sessions.push(entry);
+          let turning = false; let cancelled = false;
+          return {
+            send: async (text) => { entry.sent.push(text as string); turning = true; cancelled = false; await new Promise<void>((resolve) => { finish = resolve; }); turning = false; options.onEvent?.(cancelled ? { kind: "cancelled" } : { kind: "result", isError: false, source: "message" }); },
+            steer: (text, id) => { if (!turning) return false; entry.steered.push({ text: text as string, id }); return true; },
+            cancel: () => { for (const { id } of entry.steered) options.onEvent?.({ kind: "input-cancelled", id }); cancelled = true; finish(); },
+            dispose: async () => undefined,
+          };
+        },
+      };
+      let hasPersonMessage: (() => boolean) | undefined;
+      const objectives: Objective[] = [];
+      const boardListeners: ((event: ObjectiveEvent) => void)[] = [];
+      let commanderActivity: "running" | "idle" = "idle";
+      let lifecycle: "dormant" | "live" = "dormant";
+      let revision = 0;
+      const resumeFailures: { objectiveId: string; title: string; error: string }[] = [];
+      const make = () => createCommodoreSupervisor({ store: h.store, agent, experiments: () => h.experiments(), theater: () => ({ label: "x", root: theaterRoot }), objectives: () => objectives, subscribeObjectives: (listener) => { boardListeners.push(listener); return () => { const at = boardListeners.indexOf(listener); if (at >= 0) boardListeners.splice(at, 1); }; }, observe: restClock(() => ({ lifecycle, activity: commanderActivity, generation: "g1", output: { revision } })), resumeFailures: { take: () => resumeFailures.splice(0), subscribe: () => () => undefined }, boardTools: (_theaterId, _readAttachments, hasMessage) => { hasPersonMessage = hasMessage; return []; }, managementTools: (_id, turn) => createCommodoreManagementTools({ hasPersonMessage: turn.hasPersonMessage, stopping: turn.stopping, list: () => [], create: createCommodore }), emit: () => undefined });
+      let supervisor = make();
+      h.store.read("t1");
+      // 지난 종료가 듣지 못한 빈 보드 알림 — 다음 기동이 다시 깨운다.
+      h.store.transcriptAppend("t1", { kind: "unheard", codes: ["empty"] });
+      h.store.transcriptAppend("t1", { kind: "session", event: "stopped", reason: "Console stopping" });
+      supervisor.sync("started");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.sent).toHaveLength(1);
+      expect(hasPersonMessage!()).toBe(false);
+      expect(managementTool).toBeDefined();
+      expect(await callCreate()).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
+      expect(createCommodore).not.toHaveBeenCalled();
+      // 턴 중의 말 — 다음 턴을 기다리지 않고 도는 턴에 건넨다. 그 턴이 집으면 「전달됨」이 남고 다음 턴은 서지 않는다.
+      const read = h.store.transcriptAppend("t1", { kind: "message", text: "Use Muse Spark for new commanders." });
+      expect(sessions[0]!.steered).toEqual([{ text: expect.stringContaining("Use Muse Spark for new commanders."), id: `m${read.seq}` }]);
+      expect(hasPersonMessage!()).toBe(false);
+      expect(await callCreate()).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
+      sessions[0]!.emit({ kind: "input-started", id: `m${read.seq}` });
+      expect(hasPersonMessage!()).toBe(true);
+      expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "delivered", seqs: [read.seq] });
+      sessions[0]!.emit({ kind: "tool-start", id: "create-browser", name: "mcp__fleet-commodore__commodores", input: createInput });
+      expect(await callCreate()).toMatchObject({ isError: false, structuredContent: { commodoreId: "new" } });
+      expect(createCommodore).toHaveBeenCalledTimes(1);
+      sessions[0]!.emit({ kind: "tool-end", id: "create-browser", isError: false });
+      const createdEntry = h.store.transcriptRead("t1").entries.at(-1)!;
+      expect(createdEntry).toEqual({ seq: expect.any(Number), at: expect.any(Number), kind: "tool", name: "commodores", ok: true, action: "create", commodoreId: "new", alias: "Browser" });
+      // 집히지 못한 말은 대기열로 돌아와 다음 턴에 실린다 — 잃지 않는다.
+      const unread = h.store.transcriptAppend("t1", { kind: "message", text: "And check the roster." });
+      sessions[0]!.emit({ kind: "input-cancelled", id: `m${unread.seq}` });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions[0]!.sent).toHaveLength(2);
+      expect(sessions[0]!.sent[1]).toContain("And check the roster.");
+      expect(sessions[0]!.sent[1]).not.toContain("Use Muse Spark");
+      expect(hasPersonMessage!()).toBe(true);
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(hasPersonMessage!()).toBe(false);
+      expect(await callCreate()).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
+      expect(createCommodore).toHaveBeenCalledTimes(1);
+
+      // Console 재시작 — 재시작만으로는 깨우지 않는다(빈 보드도 다시 알리지 않는다). 새 대화의 첫 턴은 제품 기록의 최근 결과 요약을 싣는다.
+      await supervisor.dispose();
+      supervisor = make();
+      supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(1);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Status?" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[1]!.sent).toHaveLength(1);
+      expect(sessions[1]!.sent[0]).not.toContain("Console restarted");
+      expect(sessions[1]!.sent[0]).toContain("2026-10-17T12:");
+      expect(sessions[1]!.sent[0]).toContain("board actions");
+      expect(h.store.read("t1")!.run!.session).toBe(2);
+      sessions[1]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      // 끊긴 턴의 말은 새 대화에 다시 싣는다.
+      const cut = h.store.transcriptAppend("t1", { kind: "message", text: "Recheck the roster." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions.at(-1)!.sent.at(-1)).toContain("Recheck the roster.");
+      await supervisor.dispose(); // Console 종료는 진행 턴을 취소하고 미전달 말을 보존한다.
+      const lines = () => h.store.transcriptRead("t1").entries.flatMap((entry) => (entry.kind === "undelivered" || entry.kind === "requeued" ? [`${entry.kind}:${entry.seqs.join(",")}`] : []));
+      expect(lines().at(-1)).toBe(`undelivered:${cut.seq}`);
+      supervisor = make(); supervisor.sync("restart");
+      await supervisor.dispose();
+      expect(lines().slice(-2)).toEqual([`requeued:${cut.seq}`, `undelivered:${cut.seq}`]);
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(lines().at(-1)).toBe(`requeued:${cut.seq}`);
+      expect(sessions.at(-1)!.sent.at(-1)).toContain("Recheck the roster.");
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      // Clear 는 남은 대화를 버린다 — 다음 세션은 새 대화다.
+      await supervisor.clear("t1");
+      h.store.transcriptAppend("t1", { kind: "message", text: "After clear." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions.at(-1)!.sent[0]).not.toContain("board actions");
+      sessions.at(-1)!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await supervisor.dispose();
+
+      // 재기동 당시 진행·구상·인계 대기만 남은 목표는 스스로 잇는다. 시간이 지나거나 live 로 복원된 것만으로는 깨우지 않는다.
+      const running = { id: "o1", theaterId: "t1", title: "Resuming", createdAt: Date.now(), done: null, removed: null, commenced: true, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }] } as unknown as Objective;
+      objectives.push(running, { ...running, id: "o2", commenced: false, planning: true, missions: [] }, { ...running, id: "o3", awaitingHandoff: true, missions: [{ ...running.missions[0]!, done: true }] });
+      const settleWait = SETTLE_MS + SETTLE_CHECK_MS + COALESCE_MS + 10;
+      const beforeRestart = sessions.length;
+      const wakes = () => h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "wake");
+      const beforeWakes = wakes().length;
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      lifecycle = "live";
+      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      expect(sessions).toHaveLength(beforeRestart);
+      expect(wakes()).toHaveLength(beforeWakes);
+      // 자동 재개 턴이 돌고 끝나면 보드가 같아도 새로 대기 중이 된 것이므로 깨운다. 같은 대기가 계속될 때만 다시 깨우지 않는다.
+      commanderActivity = "running";
+      await vi.advanceTimersByTimeAsync(SETTLE_CHECK_MS);
+      commanderActivity = "idle";
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions).toHaveLength(beforeRestart + 1);
+      expect(wakes().at(-1)).toMatchObject({ reasons: ["settled:3"] });
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      // 같은 대기가 계속되면 반복해서 깨우지 않는다.
+      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      expect(sessions).toHaveLength(beforeRestart + 1);
+      expect(wakes()).toHaveLength(beforeWakes + 1);
+      for (const objective of objectives) Object.assign(objective, { boardUpdatedAt: Date.now() });
+      await vi.advanceTimersByTimeAsync(settleWait);
+      // 보드가 앞으로 가면 새 서명으로 다시 깨운다 — 같은 세션에서 이어받아 sessions 수는 그대로다.
+      expect(sessions).toHaveLength(beforeRestart + 1);
+      expect(wakes()).toHaveLength(beforeWakes + 2);
+      expect(wakes().at(-1)).toMatchObject({ reasons: ["settled:3"] });
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      await supervisor.dispose();
+      // 점검 사이 짧은 재개 턴도 보드 불변이면 깨우지 않는다 — 세션 revision 은 보드의 전진이 아니다.
+      objectives.splice(1);
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions).toHaveLength(beforeRestart + 1);
+      revision++;
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions).toHaveLength(beforeRestart + 1);
+      Object.assign(running, { boardUpdatedAt: Date.now() });
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions).toHaveLength(beforeRestart + 2);
+      expect(wakes().at(-1)).toMatchObject({ reasons: ["settled:1"] });
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      await supervisor.dispose();
+      // 끌 때 아직 듣지 못한 대기만 다음 기동이 다시 깨운다. 이미 들었거나 재기동만 거친 대기는 깨우지 않는다.
+      Object.assign(running, { awaitingReview: true });
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      expect(sessions).toHaveLength(beforeRestart + 2);
+      Object.assign(running, { boardUpdatedAt: Date.now() });
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions).toHaveLength(beforeRestart + 3);
+      await supervisor.dispose(); // 깨운 턴이 끝나기 전에 꺼진다.
+      expect(h.store.transcriptRead("t1").entries.slice(-2)).toMatchObject([{ kind: "unheard", codes: ["settled"], objectiveIds: [running.id] }, { kind: "session", event: "stopped" }]);
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(beforeRestart + 4);
+      expect(wakes().at(-1)).toMatchObject({ reasons: ["settled:1"] });
+      expect(sessions.at(-1)!.sent[0]).toContain("waits on you: awaiting review");
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      await supervisor.dispose();
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      expect(sessions).toHaveLength(beforeRestart + 4);
+      await supervisor.dispose();
+      // 스스로 잇지 못한 목표는 진행 상태뿐이어도 별도의 resume-failed 경로로 알린다.
+      Object.assign(running, { awaitingReview: false, personHolds: [] });
+      resumeFailures.push({ objectiveId: running.id, title: running.title, error: "resume unavailable" });
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(beforeRestart + 5);
+      expect(wakes().at(-1)).toMatchObject({ reasons: ["resume-failed:1"] });
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(settleWait * 2);
+      expect(sessions.at(-1)!.sent).toHaveLength(1);
+      await supervisor.dispose();
+      // 미응답 자문은 진행 게이트가 아니다. 새 감시는 그 질문 id만 한 번 깨우고, 같은 감시의 반복 사건·점검은 깨우지 않는다.
+      const ask = { id: "c-ask", question: "Which constraint still holds?", at: 1, by: "commander" as const };
+      Object.assign(running, { awaitingReview: false, awaitingHandoff: false, planning: false, commenced: true, missions: [{ id: "m1", text: "x", done: true }], consultations: [ask] });
+      const consultationWakes = () => wakes().filter((entry) => entry.kind === "wake" && entry.reasons.some((reason) => reason === "consultation" || reason.startsWith("consultation:")));
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(consultationWakes()).toHaveLength(1);
+      expect(sessions.at(-1)!.sent[0]).toContain("c-ask");
+      const afterAsk = sessions.length;
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: running.id });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions).toHaveLength(afterAsk);
+      expect(consultationWakes()).toHaveLength(1);
+      await supervisor.dispose();
+      // clear는 coalesce 전 질문을 끊고 감시를 새로 세운다. 미응답 질문은 그 감시에서 한 번 돌아온다.
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(10);
+      await supervisor.clear("t1");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(consultationWakes()).toHaveLength(1);
+      expect(sessions.at(-1)!.sent[0]).toContain("c-ask");
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      const afterClear = sessions.length;
+      await supervisor.dispose();
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sessions).toHaveLength(afterClear);
+      await supervisor.dispose();
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(consultationWakes()).toHaveLength(2);
+      expect(sessions.at(-1)!.sent[0]).toContain("c-ask");
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      await supervisor.dispose();
+      Object.assign(ask, { reply: { kind: "no-additional-advice", at: 2, by: { kind: "commodore", commodoreId: "t1" } } });
+      const beforeAnswered = sessions.length;
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(beforeAnswered);
+      expect(consultationWakes()).toHaveLength(2);
+      await supervisor.dispose();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("closes a late-opening session without sending a turn after the board becomes unavailable", async () => {
+    vi.useFakeTimers();
+    const h = harness(Date.now);
+    h.store.setDescription("t1", "Wait for the board.");
+    let available = true;
+    let release: (() => void) | undefined;
+    const sent = vi.fn(), disposed = vi.fn();
+    const agent: AgentHost = { createSession: async () => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return { send: async () => { sent(); }, steer: () => false, cancel() {}, dispose: async () => { disposed(); } };
+    } };
+    const supervisor = createHostSupervisor({ store: h.store, agent, experiments: h.experiments, theaterIds: () => [], cwd: () => h.objectivesDir, theater: () => null,
+      board: () => available ? ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }) : null, emit: () => {},
+    });
+    try {
+      supervisor.sync("restart");
+      h.store.transcriptAppend("t1", { kind: "message", text: "Start a turn." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(release).toBeDefined();
+      available = false; supervisor.sync(); release!();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).not.toHaveBeenCalled();
+      expect(disposed).toHaveBeenCalledTimes(1);
+      expect(supervisor.status("t1")).toBeNull();
+    } finally { release?.(); await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("rotates silently after idle expiry but keeps Commodore SDK memory off independently of future Commander policy", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
+    const h = harness();
+    h.setExperiments({ commodore: true });
+    const sessions: { sent: string[]; disposed: boolean; autoMemoryEnabled: boolean | undefined }[] = [];
+    const agent: AgentHost = { createSession: async (options) => {
+      const entry = { sent: [] as string[], disposed: false, autoMemoryEnabled: options.autoMemoryEnabled };
+      sessions.push(entry);
+      return {
+        send: async (text) => {
+          if (typeof text !== "string") throw new Error("Expected text-only turn");
+          entry.sent.push(text);
+          options.onEvent?.({ kind: "text", text: "ok" });
+          options.onEvent?.({ kind: "result", isError: false, source: "message", usage: { inputTokens: 2_000, outputTokens: 10, contextTokens: 1_000 } });
+        },
+        steer: () => false, cancel() {}, dispose: async () => { entry.disposed = true; },
+      };
+    } };
+    const supervisor = createHostSupervisor({ store: h.store, agent, experiments: h.experiments, theaterIds: () => [], cwd: () => h.objectivesDir, theater: () => null,
+      board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }), emit: () => {},
+    });
+    const tokens = () => h.store.transcriptRead("t1").entries.flatMap((entry) => entry.kind === "wake" ? [entry.reasons] : []);
+    const sessionEvents = () => h.store.transcriptRead("t1").entries.flatMap((entry) => entry.kind === "session" ? [entry.event] : []);
+    try {
+      h.store.transcriptAppend("t1", { kind: "message", text: "First." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.sent).toHaveLength(1);
+      // 1시간 유휴 뒤 다음 깨움 — 새 세션으로 열되 교대 알림 턴은 세우지 않는다.
+      await vi.advanceTimersByTimeAsync(COMMODORE_IDLE_ROTATE_MS + 1);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Second." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]!.disposed).toBe(true);
+      expect(sessionEvents()).toEqual(["opened", "replaced"]);
+      expect(tokens().at(-1)).toEqual(["message"]);
+      expect(tokens().flat()).not.toContain("rotated");
+      expect(sessions[0]!.sent).toHaveLength(1);
+      expect(sessions[1]!.sent).toHaveLength(1);
+      expect(sessions[1]!.sent[0]).toContain("This is a replacement session. Summary of your recent actions");
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      expect(sessions[1]!.autoMemoryEnabled).toBe(false);
+      // 새 지휘관 설정은 사령관 세션을 교대하지 않으며 SDK 메모리는 계속 꺼진다.
+      for (const enabled of [false, true]) {
+        const previous = sessions.at(-1)!;
+        const count = sessions.length;
+        expect((await h.route("commodore/auto-memory", { commodoreId: "t1", autoMemoryEnabled: enabled })).status).toBe(200);
+        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+        expect(sessions).toHaveLength(count);
+        expect(previous.disposed).toBe(false);
+        h.store.transcriptAppend("t1", { kind: "message", text: "Use the new memory policy." });
+        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+        expect(previous.disposed).toBe(false);
+        expect(sessions).toHaveLength(count);
+        expect(sessions.at(-1)!.autoMemoryEnabled).toBe(false);
+      }
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("leaves the compact point unset on 500k-or-smaller windows", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
+    const h = harness();
+    h.setExperiments({ commodore: true });
+    h.store.setCoordinates("t1", { model: "test-200k", effort: "medium" });
+    const sessions: { options: AgentSessionOptions; sent: string[]; disposed: boolean }[] = [];
+    const agent: AgentHost = { createSession: async (options) => {
+      const entry = { options, sent: [] as string[], disposed: false };
+      sessions.push(entry);
+      return {
+        send: async (text) => {
+          if (typeof text !== "string") throw new Error("Expected text-only turn");
+          entry.sent.push(text);
+          options.onEvent?.({ kind: "text", text: "ok" });
+          options.onEvent?.({ kind: "result", isError: false, source: "message", usage: { inputTokens: 1_000, outputTokens: 10, contextTokens: 1_000 } });
+        },
+        steer: () => false, cancel() {}, dispose: async () => { entry.disposed = true; },
+      };
+    } };
+    const supervisor = createHostSupervisor({ store: h.store, agent, experiments: h.experiments, theaterIds: () => [], cwd: () => h.objectivesDir, theater: () => null,
+      board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }), emit: () => {},
+    });
+    try {
+      // 경계 — 상한 이하의 창은 지점을 덮지 않고 모델 기본 정책을 따른다. 상한을 넘는 창만 상한 지점을 받는다.
+      // 미터에는 모델 기본 지점(창 − 33k)을 보여준다.
+      expect(commodoreCompactAt(200_000)).toBeNull();
+      expect(commodoreCompactAt(500_000)).toBeNull();
+      expect(commodoreCompactAt(524_288)).toBe(500_000);
+      expect(commodoreCompactAt(1_000_000)).toBe(500_000);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Hello." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.options.compactAt).toBeUndefined();
+      expect(sessions[0]!.sent).toHaveLength(1);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle", context: { window: 200_000, inputTokens: 1_000, compactAt: 167_000 } });
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("restores on register, coalesces events without periodic wakes, retries failures, compacts long sessions and preserves input on shutdown", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
+    try {
+      const h = harness();
+      // Theater 모델은 Gateway에서 꺼져 있다 — 저장값은 그대로 두고 로스터 폴백(sonnet)으로 열며 그 사실을 기록에 남긴다.
+      h.setExperiments({ commodore: true });
+      h.store.setCoordinates("t1", { model: "codex--gpt-6-luna", effort: "medium" });
+      const sonnetRow = { id: "sonnet", label: "Sonnet", launch: { model: "sonnet" }, chips: ["low", "medium", "high", "xhigh", "max"].map((effort) => ({ id: effort, label: effort, launch: { model: "sonnet", effort } })) };
+      // 설치된 Claude Code가 별칭을 푸는 정식 id — 사령관은 그 id로 열고, 회전은 별칭 좌표로 판정한다.
+      const models = {
+        resolve: (stored: ModelCoordinate, _target: unknown, fallback?: ModelCoordinate) => ({ ...resolveRosterCoordinate([{ id: "gateway:claude", label: "Claude", rows: [sonnetRow] }], stored, fallback ?? { model: "sonnet" }), wireModel: "sonnet" }),
+        pinClaudeVersion: async (model: string) => model === "sonnet" ? "claude-sonnet-installed" : model,
+      };
+      h.store.setLanguage("t1", "ko");
+      const theaterRoot = path.join(h.objectivesDir, "..", "..", "..", "theater");
+      fs.mkdirSync(theaterRoot, { recursive: true });
+      const sessions: { options: AgentSessionOptions; sent: string[]; disposed: boolean }[] = [];
+      let fail: string | null = null;
+      let inputTokens = 1_000;
+      let compaction: { readonly preTokens: number; readonly postTokens: number } | null = null;
+      let compactionFails = false;
+      let holdTurn = false;
+      let completeOnCancel = false;
+      let cancelTurn: (() => void) | undefined;
+      const agent: AgentHost = {
+        createSession: async (options) => {
+          const entry = { options, sent: [] as string[], disposed: false };
+          sessions.push(entry);
+          return {
+            send: async (text) => {
+              if (typeof text !== "string") throw new Error("Expected text-only turn"); entry.sent.push(text);
+              if (fail) throw new Error(fail);
+              if (holdTurn) {
+                await new Promise<void>((resolve) => { cancelTurn = () => { options.onEvent?.(completeOnCancel ? { kind: "result", isError: false, source: "message" } : { kind: "cancelled" }); cancelTurn = undefined; resolve(); }; });
+                return;
+              }
+              if (compaction) { options.onEvent?.({ kind: "compacted", trigger: "auto", ...compaction }); compaction = null; }
+              // 요약이 실패한 채 창을 넘긴 세션 — Claude Code(2.1.296 실측)는 압축 실패를 알리고 턴을 오류로 끝내며, 다음 턴도 같다.
+              if (compactionFails) {
+                options.onEvent?.({ kind: "compact-failed" });
+                options.onEvent?.({ kind: "result", isError: true, source: "message", detail: "Prompt is too long · automatic compaction failed", usage: { inputTokens: 0, outputTokens: 0, contextTokens: 0 } });
+                return;
+              }
+              options.onEvent?.({ kind: "text", text: "ok" });
+              // 턴 합계(inputTokens)는 도구 호출마다 다시 더해진 값이고, 대화 크기는 마지막 호출의 입력(contextTokens)이다.
+              options.onEvent?.({ kind: "result", isError: false, source: "message", usage: { inputTokens: inputTokens * 2, outputTokens: 10, costUsd: 0.01, contextTokens: inputTokens } });
+            },
+            steer: () => false, cancel: () => cancelTurn?.(),
+            dispose: async () => { entry.disposed = true; },
+          };
+        },
+      };
+      const objectives: Objective[] = [];
+      const boardListeners: ((event: ObjectiveEvent) => void)[] = [];
+      const commanderActivity = new Map<string, "running" | "background">();
+      // 띄운 적 없는 목표 — 관측이 없으니 그룹 대화도 없다.
+      const sessionless = new Set<string>();
+      const runs: CommodoreEvent[] = [];
+      const restNotices: string[] = [];
+      const supervisor = createCommodoreSupervisor({
+        store: h.store, agent, experiments: () => h.experiments(), models, theater: () => ({ label: "fleet-harness", root: theaterRoot }),
+        objectives: () => objectives, subscribeObjectives: (listener) => { boardListeners.push(listener); return () => undefined; },
+        // 사령관의 보드 쓰기 — 개시하면 그 목표가 진행 중이 되고 사건이 난다(실제 도구처럼 쓰는 동안).
+        // 지휘관이 일하는 동안의 개시는 실제 도구처럼 objective_busy 로 거절된다.
+        boardTools: () => [{ name: "console_objectives_detail", description: "", inputSchema: {}, execute: async (args) => {
+          const target = objectives.find((objective) => objective.id === (args as { objectiveId?: string }).objectiveId);
+          if (target && commanderActivity.has(target.id)) return { content: [], structuredContent: { error: "objective_busy", retryWhen: "commander_turn_end" }, isError: true };
+          if (target) { (target as unknown as { commenced: boolean }).commenced = true; for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: target.id }); }
+          return { content: [] };
+        } }], observe: restClock((id) => sessionless.has(id) ? null : ({ lifecycle: "live", activity: commanderActivity.get(id) ?? "idle", surface: "chat", supportedActions: [], attention: { kind: "none" }, output: { revision: 0, outcome: "none" } } as never)),
+        notifyCommanderRest: async (id) => { restNotices.push(id); return true; },
+        emit: (event) => { if (event.op === "run") runs.push(event); },
+      });
+      const tokens = () => h.store.transcriptRead("t1").entries.flatMap((entry) => entry.kind === "wake" ? [entry.reasons] : []);
+      const sessionEvents = () => h.store.transcriptRead("t1").entries.flatMap((entry) => entry.kind === "session" ? [entry.event] : []);
+
+      // 등록 복원 — 재시작 자체는 깨움이 아니다. 지난 실행이 종료를 남기지 못하고 끝났으면(열린 세션이 마지막) 무엇을 듣지 못했는지
+      // 모르므로 빈 보드도 다시 알린다.
+      h.store.transcriptAppend("t1", { kind: "session", event: "opened", model: "claude-sonnet-installed", effort: "medium" });
+      supervisor.sync("restart");
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.options).toMatchObject({ model: "claude-sonnet-installed", effort: "medium" });
+      expect(sessions[0]!.options.systemPrompt).toContain("The person reads the log in Korean.");
+      expect(tokens()).toEqual([["empty"]]);
+      expect(sessionEvents()).toEqual(["opened", "restarted"]);
+      expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "session")).toMatchObject({ reason: "fallback:model_off:sonnet[1m]" });
+      expect(h.store.read("t1")?.model).toBe("codex--gpt-6-luna");
+      expect(sessions[0]!.sent[0]).toContain("the board has no open objective you operate");
+      expect(sessions[0]!.sent[0]).not.toContain("Console restarted");
+      expect(supervisor.status("t1")!.nextWakeAt).toBeUndefined();
+      expect(h.store.read("t1")!.run).toMatchObject({ session: 1, costUsd: 0.01 });
+
+      // 지시·정보·메시지 — 몇 초 안의 이유는 한 턴으로, 정보는 누적 수로, 메시지는 본문째.
+      h.store.setDescription("t1", "Ship remote first.");
+      const first = h.store.addIntel("t1", { text: "a" }).item; h.store.addIntel("t1", { text: "b" });
+      // 수정은 새 정보가 아니라 수정으로 깨운다 — 같은 항목을 거듭 고쳐도 한 항목이다.
+      h.store.editIntel("t1", first.id, "a2"); h.store.editIntel("t1", first.id, "a3");
+      // 턴 전에 지운 새 정보는 추가·수정 이유 모두에서 빠져 기존 수와 문장을 바꾸지 않는다.
+      const cancelled = h.store.addIntel("t1", { text: "cancelled" }).item;
+      h.store.editIntel("t1", cancelled.id, "cancelled edit");
+      h.store.removeIntel("t1", cancelled.id);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Keep objectives small." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["description", "intel:2", "intel-edited:1", "message"]);
+      const note = sessions[0]!.sent.at(-1)!;
+      expect(note).toContain(`description changed: rev 1; 2 new intel items; the person edited 1 intel item: ${first.id}; the person sent you a message`);
+      expect(note).toContain("> Keep objectives small.");
+      expect(note).not.toContain("Ship remote first.");
+
+      // 남은 이유가 없는 취소는 모델 턴과 빈 깨움 기록을 만들지 않는다.
+      const wakesBeforeCancel = tokens().length;
+      const turnsBeforeCancel = sessions[0]!.sent.length;
+      const transient = h.store.addIntel("t1", { text: "transient" }).item;
+      h.store.editIntel("t1", transient.id, "transient edit");
+      h.store.removeIntel("t1", transient.id);
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(tokens()).toHaveLength(wakesBeforeCancel);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeCancel);
+      // 보드 — 기준 제안과 단계 이동은 그룹이 일하는 동안 깨우지 않는다. 결정 요청은 더 이상 대기 이유가 아니다.
+      const settleWait = SETTLE_MS + SETTLE_CHECK_MS + COALESCE_MS + 10;
+      const turnsBeforeBoard = sessions[0]!.sent.length;
+      commanderActivity.set("o1", "running");
+      const requestSource = { kind: "taskforce", taskforceId: randomUUID(), seq: 7 };
+      objectives.push({ id: "o1", theaterId: "t1", title: "Remote pairing", requestSource, createdAt: Date.now(), done: null, removed: null, commenced: false, planning: true, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [{ id: "c1" }], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }] } as unknown as Objective);
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard);
+      Object.assign(objectives[0]!, { boardUpdatedAt: Date.now() });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard);
+      commanderActivity.delete("o1");
+      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      expect(tokens().at(-1)).toEqual(["settled:1"]);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 1);
+      // 결정 이후 보드가 앞으로 가면 새 대기 항목은 여전히 그룹이 쉴 때 싣는다.
+      commanderActivity.set("o1", "running");
+      Object.assign(objectives[0]!, { criteriaProposals: [{ id: "c2" }], boardUpdatedAt: Date.now() });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 1);
+      commanderActivity.delete("o1");
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(tokens().at(-1)).toEqual(["settled:1"]);
+      expect(sessions[0]!.sent.at(-1)).toContain(`1 objective group went idle: "Remote pairing".\n\nBoard at wake:\n- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: planning · missions 0/1 done\n  waits on you: criteria proposal\n  group: idle 0 min · commander idle · no members`);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 2);
+      // 지휘관이 다시 일하는 동안의 개시는 objective_busy 로 거절된다 — 그 일이 끝나 대기 중이 되면 보드가 그대로여도 다시 깨운다.
+      const board = sessions[0]!.options.tools!.custom!.find((group) => group.tools.some((tool) => tool.name === "console_objectives_detail"))!.tools.find((tool) => tool.name === "console_objectives_detail")!;
+      commanderActivity.set("o1", "running");
+      expect(await board.execute({ action: "commence", objectiveId: "o1" }, { cwd: theaterRoot })).toMatchObject({ isError: true });
+      commanderActivity.delete("o1");
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(tokens().at(-1)).toEqual(["settled:1"]);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 3);
+      // 구성원 실패는 보드 시계를 옮기지 않아도 새 실패로 다시 깨운다.
+      Object.assign(objectives[0]!, { members: [{ id: "w0", role: "implementer", sessionName: null, failure: { error: "rate_limit", consecutiveFailures: 1 } }] });
+      await vi.advanceTimersByTimeAsync(SETTLE_CHECK_MS + COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["settled:1"]);
+      expect(sessions[0]!.sent.at(-1)).toContain("waits on you: criteria proposal, failed member turn");
+      // 사령관 자신의 쓰기(개시)는 깨우지 않는다.
+      Object.assign(objectives[0]!, { planning: false, criteriaProposals: [], members: [], boardUpdatedAt: Date.now() });
+      await board.execute({ action: "commence", objectiveId: "o1" }, { cwd: theaterRoot });
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 4);
+
+      // 다른 목표의 단계 이동은 깨우지 않고 다음 턴 요약에 실린다. 사람에게 넘긴 항목만 기다리며 멈춘 그룹도 깨우지 않는다.
+      commanderActivity.set("o2", "running");
+      objectives.push({ id: "o2", theaterId: "t1", title: "Lineup", createdAt: Date.now(), done: null, removed: null, commenced: false, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }] } as unknown as Objective);
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o2" });
+      (objectives[1] as unknown as { commenced: boolean }).commenced = true;
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o2" });
+      const hold = { target: "review", requestId: null, reason: "Product call", at: Date.now(), by: { kind: "commodore" }, settled: null as unknown };
+      Object.assign(objectives[0]!, { awaitingReview: true, personHolds: [hold], boardUpdatedAt: Date.now() });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 4);
+      // 사람이 돌려주면 바로 깨우고, 그 목표의 요약과 깨우지 않은 이동이 함께 간다. 이후 같은 대기가 계속되면 또 깨우지 않는다.
+      hold.settled = { at: Date.now(), by: { kind: "person" }, outcome: "returned" };
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["returned:1"]);
+      const returned = sessions[0]!.sent.at(-1)!;
+      expect(returned).toContain(`- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: awaiting review · missions 0/1 done\n  waits on you: awaiting review\n  group: idle 0 min · commander idle · no members\n  since your last turn: in progress → awaiting review`);
+      expect(returned).toContain('Other objectives moved since your last turn:\n- o2 "Lineup": new → lineup ready; lineup ready → in progress\n  requestSource: null');
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 5);
+
+      // 사람이 만든 목표는 live로 나타나면 한 번 깨운다 — 일하는 이가 없어 settles로 이어질 수 없기 때문이다.
+      // 단계 이동은 다음 턴 요약에 실리고, 개시 대기는 그룹이 대기 중이 되면 깨운다.
+      // 범위 줄에는 목표 id·코드만 남는다.
+      const human = { id: "o3", theaterId: "t1", title: "Person's own", createdAt: Date.now(), done: null, removed: null, commenced: false, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [] as { id: string; text: string; done: boolean }[] } as unknown as Objective & { planning: boolean; missions: { id: string; text: string; done: boolean }[] };
+      objectives.push(human);
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o3" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["status:1"]);
+      expect(sessions[0]!.sent.at(-1)).toContain('"Person\'s own" new → not started');
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 6);
+      human.planning = true;
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o3" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 6);
+      human.planning = false;
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o3" });
+      human.missions.push({ id: "m1", text: "x", done: false });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o3" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 6);
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(tokens().at(-1)).toEqual(["settled:1"]);
+      expect(sessions[0]!.sent.at(-1)).toContain('"Person\'s own"');
+      const entries = h.store.transcriptRead("t1").entries;
+      expect(entries.at(-1)).toMatchObject({ kind: "result" });
+      expect(entries.slice(-4, -2)).toMatchObject([{ kind: "wake", reasons: ["settled:1"] }, { kind: "wake-scope", woke: [{ id: "o3", codes: ["settled"] }] }]);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 7);
+      // 사령관이 만든 목표와 사령관이 고른 후속은 제가 한 일이라 나타나도 깨우지 않고, 선 대기는 같이 깨운다.
+      // 끝난 채로 나타난 목표도 moves에만 싣는다.
+      const made = { id: "o4", theaterId: "t1", title: "Made by Commodore", createdAt: Date.now(), done: null, removed: null, commenced: false, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }], addedBy: { kind: "commodore", commodoreId: "t1" } } as unknown as Objective;
+      const origin = { id: "o6", theaterId: "t1", title: "Followup origin", createdAt: Date.now(), done: { at: Date.now(), by: "human" }, removed: null, commenced: true, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [{ by: { kind: "commodore", commodoreId: "t1" }, items: [{ candidateId: "c1" }] }], personHolds: [], missions: [{ id: "m1", text: "x", done: true }] } as unknown as Objective;
+      const chosen = { id: "o5", theaterId: "t1", title: "Chosen followup", createdAt: Date.now(), done: null, removed: null, commenced: false, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }], origin: { objectiveId: "o6", candidateId: "c1" } } as unknown as Objective;
+      objectives.push(made, chosen, origin);
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o4" });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o5" });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o6" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 7);
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(tokens().at(-1)).toEqual(["settled:2"]);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 8);
+      const secondEntries = h.store.transcriptRead("t1").entries;
+      expect(secondEntries.slice(-4, -2)).toMatchObject([{ kind: "wake", reasons: ["settled:2"] }, { kind: "wake-scope", woke: [{ id: "o4", codes: ["settled"] }, { id: "o5", codes: ["settled"] }] }]);
+      Object.assign(made, { done: { at: Date.now(), by: "human" } });
+      Object.assign(chosen, { done: { at: Date.now(), by: "human" } });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o4" });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o5" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 8);
+      Object.assign(objectives[0]!, { awaitingReview: false, personHolds: [] });
+      (objectives[1] as unknown as { missions: { done: boolean }[] }).missions[0]!.done = true;
+      commanderActivity.delete("o2");
+
+      // 막힌 항목 — 구성원이 일해 그룹이 대기 중이 되지 않아도, 지휘관이 쉰 지 1분이면 기준 수정안으로 한 번 깨운다. 지휘관이 일하는
+      // 동안은 쉼 시계가 가지 않는다. 구성원이 끝나 그룹이 대기 중이 되면 보드가 그대로여도 새 사건으로 깨운다.
+      (objectives[0] as unknown as { members: unknown[] }).members.push({ id: "w1", role: "implementer", sessionName: "objective-o1-member-1" });
+      commanderActivity.set("w1", "running");
+      commanderActivity.set("o1", "running");
+      Object.assign(objectives[0]!, { criteriaProposals: [{ id: "c3" }], boardUpdatedAt: Date.now() });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
+      const beforeBlocked = sessions[0]!.sent.length;
+      await vi.advanceTimersByTimeAsync(BLOCK_MS + settleWait);
+      expect(sessions[0]!.sent).toHaveLength(beforeBlocked);
+      commanderActivity.delete("o1");
+      await vi.advanceTimersByTimeAsync(BLOCK_MS - 5_000);
+      expect(sessions[0]!.sent).toHaveLength(beforeBlocked);
+      await vi.advanceTimersByTimeAsync(5_000 + 2 * SETTLE_CHECK_MS + COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["criteria:1"]);
+      expect(sessions[0]!.sent.at(-1)).toContain(`- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: in progress · missions 0/1 done\n  waits on you: criteria proposal\n  group: commander idle · members: implementer running`);
+      expect(sessions[0]!.sent).toHaveLength(beforeBlocked + 1);
+      // 마지막 제안이 승인된 뒤 다음 점검 전에 새 제안이 서도 새 항목이다 — 지휘관이 계속 쉬면 다시 한 번 깨운다.
+      Object.assign(objectives[0]!, { criteriaProposals: [], boardUpdatedAt: Date.now() });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
+      Object.assign(objectives[0]!, { criteriaProposals: [{ id: "c4" }], boardUpdatedAt: Date.now() + 1 });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
+      await vi.advanceTimersByTimeAsync(65_000 + COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["criteria:1"]);
+      expect(sessions[0]!.sent).toHaveLength(beforeBlocked + 2);
+      commanderActivity.delete("w1");
+      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      // 구성원이 끝나 그룹이 대기 중이 되면 보드가 그대로여도 새 사건으로 깨운다.
+      expect(tokens().at(-1)).toEqual(["settled:1"]);
+      expect(sessions[0]!.sent).toHaveLength(beforeBlocked + 3);
+      Object.assign(objectives[0]!, { criteriaProposals: [], boardUpdatedAt: Date.now() });
+
+      // 정체 — 구성원이 일하는 동안 지휘관이 15분 쉬면 한 번 깨우고 지휘관에게 사실을 보낸다. 15분 안에 움직인 지휘관은 정체가 아니다.
+      // 구성원이 일하는 그룹은 대기 중이 아니므로 그사이 대기 중 깨움도 없다.
+      commanderActivity.set("w1", "running");
+      commanderActivity.set("o1", "running");
+      await vi.advanceTimersByTimeAsync(STALL_CHECK_MS);
+      commanderActivity.delete("o1");
+      await vi.advanceTimersByTimeAsync(STALL_CHECK_MS);
+      const beforeRest = sessions[0]!.sent.length;
+      await vi.advanceTimersByTimeAsync(COMMANDER_REST_MS - STALL_CHECK_MS);
+      expect(sessions[0]!.sent).toHaveLength(beforeRest);
+      expect(restNotices).toEqual([]);
+      await vi.advanceTimersByTimeAsync(STALL_CHECK_MS + COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["stalled:1"]);
+      expect(sessions[0]!.sent.at(-1)).toContain("1 stalled objective: Remote pairing");
+      expect(supervisor.status("t1")).toMatchObject({ stalled: ["o1"] });
+      expect(restNotices).toEqual(["o1"]);
+      // 통지 때문에 생긴 지휘관 턴은 같은 에피소드다 — 15분을 다시 쉬어도 깨우지 않고 통지도 없다.
+      const sentAfterFirstStall = sessions[0]!.sent.length;
+      const tokensAfterFirstStall = tokens().length;
+      commanderActivity.set("o1", "running");
+      await vi.advanceTimersByTimeAsync(STALL_CHECK_MS);
+      commanderActivity.delete("o1");
+      await vi.advanceTimersByTimeAsync(COMMANDER_REST_MS + STALL_CHECK_MS + COALESCE_MS + 10);
+      expect(sessions[0]!.sent).toHaveLength(sentAfterFirstStall);
+      expect(tokens()).toHaveLength(tokensAfterFirstStall);
+      expect(restNotices).toEqual(["o1"]);
+      expect(supervisor.status("t1")).toMatchObject({ stalled: ["o1"] });
+
+      // 이미 전달한 항목의 삭제는 수정 이유를 걷고 별도 이유와 본문 발췌로 한 턴 깨운다.
+      h.store.editIntel("t1", first.id, "x".repeat(70));
+      h.store.removeIntel("t1", first.id);
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["intel-removed:1"]);
+      expect(sessions[0]!.sent.at(-1)).toContain(`the person removed 1 intel item: ${first.id} "${"x".repeat(59)}…"`);
+      expect(h.store.read("t1")!.intel.some((item) => item.id === first.id)).toBe(false);
+
+      // 오류 — 1·5·15분 뒤 재시도, 자율 운영은 그대로. 사람의 「지금 다시 시도」는 곧바로 한 턴.
+      fail = "rate limit exceeded";
+      h.store.addIntel("t1", { text: "c" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      const near = (at: number | undefined, expected: number) => { expect(at).toBeGreaterThan(expected - 100); expect(at).toBeLessThanOrEqual(expected); };
+      expect(supervisor.status("t1")).toMatchObject({ phase: "retrying", reason: "rate_limited" });
+      near(supervisor.status("t1")!.nextWakeAt, Date.now() + RETRY_DELAYS_MS[0]!);
+      expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "error", code: "rate_limited" });
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 10);
+      expect(supervisor.status("t1")!.phase).toBe("retrying");
+      near(supervisor.status("t1")!.nextWakeAt, Date.now() + RETRY_DELAYS_MS[1]!);
+      fail = null;
+      await supervisor.retry("t1");
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      // 두 번째 연속 일시 오류는 같은 세션에 다시 보내지 않는다 — 사람의 「지금 다시 시도」가 새 세션으로 연다.
+      expect(tokens().at(-1)).toEqual(["intel:1", "retry", "rotated"]);
+      await expect(supervisor.retry("t1")).rejects.toThrow("commodore_not_retrying");
+
+      // 압축 — 문맥이 길어져도 세션을 바꾸지 않는다. 세션은 창(폴백 Sonnet 1M)에 500k 상한의 압축 지점을 받아 같은 세션에서
+      // 대화를 요약해 이어 가고, 그 사실이 기록에 남는다. 미터는 턴 합계가 아니라 마지막 호출의 대화 크기와 그 지점을 읽는다.
+      expect(sessions.at(-1)!.options.compactAt).toBe(500_000);
+      inputTokens = 510_000;
+      h.store.addIntel("t1", { text: "d" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(supervisor.status("t1")).toMatchObject({ context: { window: 1_000_000, inputTokens: 510_000, compactAt: 500_000 } });
+      compaction = { preTokens: 510_000, postTokens: 12_000 };
+      inputTokens = 14_000;
+      h.store.addIntel("t1", { text: "e" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(2);
+      expect(sessions.at(-1)!.disposed).toBe(false);
+      expect(h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "compacted")).toMatchObject({ trigger: "auto", preTokens: 510_000, postTokens: 12_000 });
+      expect(supervisor.status("t1")).toMatchObject({ context: { inputTokens: 14_000 } });
+
+      // 교대 — 요약이 실패해 넘친 세션은 같은 세션으로 다시 시도하지 않는다. 다음 시도가 새 세션 + 최근 행위 요약으로 연다.
+      compactionFails = true;
+      h.store.addIntel("t1", { text: "f" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "retrying" });
+      expect(sessions).toHaveLength(2);
+      compactionFails = false;
+      inputTokens = 1_000;
+      await supervisor.retry("t1");
+      expect(sessions).toHaveLength(3);
+      expect(sessions[1]!.disposed).toBe(true);
+      expect(sessionEvents()).toEqual(["opened", "restarted", "replaced", "replaced"]);
+      expect(tokens().at(-1)).toEqual(["intel:1", "retry", "rotated"]);
+      expect(sessions.at(-1)!.sent[0]).toContain("This is a replacement session. Summary of your recent actions");
+      expect(h.store.read("t1")!.run!.session).toBe(3);
+
+      // 사람에게 묻기 — 사령관의 질문은 기록에 구조화된 줄로 남고, 사람의 답이 사령관을 「사람이 답함」으로 깨우며 답은 asks 도구로 읽힌다.
+      // 끝난 질문은 다른 답으로 덮이지 않고 거둘 수도 없다.
+      const commodoreTool = (name: string) => sessions.at(-1)!.options.tools!.custom!.find((group) => group.name === "fleet-commodore")!.tools.find((tool) => tool.name === name)!;
+      const useTool = async (name: string, args: Record<string, unknown>) => ((await commodoreTool(name).execute(args, { cwd: theaterRoot })) as { structuredContent: Record<string, unknown> }).structuredContent;
+      const asked = await useTool("ask", { action: "send", questions: [{ header: "Candidates", text: "Open these candidates as objectives?", options: [{ label: "Open both" }, { label: "Only the first" }] }], reason: "Product direction is the person's call" });
+      expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "ask", askId: asked.askId, questions: [{ options: ["Open both", "Only the first"] }] });
+      const ask = h.store.read("t1")!.asks!.find((entry) => entry.id === asked.askId)!;
+      const answer = (optionIndex: number) => h.route("commodore/ask/answer", { commodoreId: "t1", askId: ask.id, answers: [{ questionId: ask.questions[0]!.id, selectedOptionIds: [ask.questions[0]!.options[optionIndex]!.id], text: "" }] });
+      expect((await answer(1)).status).toBe(200);
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["answered:1"]);
+      expect(sessions.at(-1)!.sent.at(-1)).toContain('the person answered 1 item you handed or asked them: your question "Open these candidates as objectives?"');
+      expect(await useTool("ask", { action: "list" })).toMatchObject({ open: 0, asks: [{ askId: ask.id, state: "answered", answers: [{ question: "Open these candidates as objectives?", selected: ["Only the first"] }] }] });
+      expect((await answer(0)).value).toMatchObject({ error: "ask_already_answered" });
+      expect((await answer(1)).value).toMatchObject({ repeated: true });
+      expect(await useTool("ask", { action: "withdraw", askId: ask.id })).toMatchObject({ error: "ask_already_answered" });
+      expect(h.store.read("t1")!.asks!.find((entry) => entry.id === ask.id)!.settled).toMatchObject({ outcome: "answered", answers: [{ selectedOptionIds: [ask.questions[0]!.options[1]!.id] }] });
+
+      // Console 종료는 진행 턴을 거두고 읽지 못한 메시지를 보존한다.
+      holdTurn = true;
+      const activeMessage = h.store.transcriptAppend("t1", { kind: "message", text: "Cancel this instruction." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "turn" });
+      const pendingMessage = h.store.transcriptAppend("t1", { kind: "message", text: "Hold the release." });
+      await supervisor.dispose();
+      expect(sessions.at(-1)!.disposed).toBe(true);
+      expect(supervisor.status("t1")).toBeNull();
+      expect(h.store.transcriptRead("t1").entries.slice(-3)).toMatchObject([{ kind: "result", outcome: "cancelled" }, { kind: "undelivered", seqs: [activeMessage.seq, pendingMessage.seq] }, { kind: "session", event: "stopped" }]);
+      expect(runs.at(-1)).toMatchObject({ op: "run", run: { phase: "off", reason: "Console stopping" } });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("falls back to a new session by error kind and never charges a failed turn's images", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-17T12:00:00Z"));
+    const h = harness(Date.now);
+    h.setExperiments({ commodore: true });
+    const sessions: { options: AgentSessionOptions; sent: AgentInput[]; disposed: boolean }[] = [];
+    let failure: string | null = null;
+    const agent: AgentHost = { createSession: async (options) => {
+      const entry = { options, sent: [] as AgentInput[], disposed: false };
+      sessions.push(entry);
+      return {
+        send: async (input) => {
+          entry.sent.push(input);
+          options.onEvent?.(failure
+            ? { kind: "result", isError: true, source: "message", detail: failure }
+            : { kind: "result", isError: false, source: "message" });
+        },
+        steer: () => false, cancel: () => undefined, dispose: async () => { entry.disposed = true; },
+      };
+    } };
+    const supervisor = createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+    const sessionEvents = () => h.store.transcriptRead("t1").entries.flatMap((entry) => (entry.kind === "session" ? [entry.event] : []));
+    const imageBytes = 6_500_000;
+    try {
+      // 일시적 업스트림 오류 — 첫 실패는 같은 세션으로 한 번 더 간다. 실패한 턴의 이미지는 예산에 세지 않으므로
+      // 재시도가 6.5 MiB + 6.5 MiB 로 12 MiB 를 넘어 교대하지 않는다(실패 턴을 세면 여기서 새 세션이 선다).
+      failure = "API Error: 429 {\"type\":\"rate_limit_error\"}";
+      h.store.transcriptAppend("t1", { kind: "message", text: "large image", messageId: "image-one", imageBytes });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "retrying", reason: "rate_limited" });
+      // 재시도 줄이 원문을 가린 1줄 요약을 함께 남긴다 — 페이지 경계에서도 사유가 남는다.
+      expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "error", code: "rate_limited", detail: expect.stringContaining("429") });
+      failure = null;
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 1);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.sent).toHaveLength(2);
+      // 성공한 턴은 세션 예산에 센다 — 같은 크기를 한 번 더 보내면 12 MiB 를 넘어 새 세션으로 연다.
+      h.store.transcriptAppend("t1", { kind: "message", text: "large image again", messageId: "image-two", imageBytes });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]!.disposed).toBe(true);
+      expect(sessionEvents().at(-1)).toBe("replaced");
+
+      // 같은 세션에서 두 번째 연속 실패가 오면 다음 시도는 새 세션이다 — 깨진 업스트림 상태를 반복하지 않는다.
+      failure = "API Error: 429 too many requests";
+      h.store.transcriptAppend("t1", { kind: "message", text: "retry me" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 1);
+      expect(sessions).toHaveLength(2);
+      // 일시 오류로 실패한 말은 격리하지 않는다 — 메시지 탓이 아니다(메시지를 잃지 않는다).
+      expect(h.store.transcriptRead("t1").entries.some((entry) => entry.kind === "skipped")).toBe(false);
+      failure = null;
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[1]! + 1);
+      expect(sessions).toHaveLength(3);
+      expect(sessions[1]!.disposed).toBe(true);
+      expect(sessionEvents().at(-1)).toBe("replaced");
+
+      // 세션 상태가 오염됐을 수 있는 오류(turn_failed)는 첫 실패 뒤 재시도가 곧바로 새 세션이다.
+      failure = "TypeError: Cannot read properties of undefined (reading 'map')";
+      h.store.transcriptAppend("t1", { kind: "message", text: "break it" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(3);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "retrying", reason: "turn_failed" });
+      failure = null;
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 1);
+      expect(sessions).toHaveLength(4);
+      expect(sessions[2]!.disposed).toBe(true);
+      expect(sessionEvents().at(-1)).toBe("replaced");
+      expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result" && entry.outcome === "error")).toMatchObject({ error: "turn_failed", detail: expect.stringContaining("Cannot read properties") });
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("skips a message that cannot be processed, keeps the messages behind it, and continues immediately", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-17T12:00:00Z"));
+    const h = harness(Date.now);
+    h.setExperiments({ commodore: true });
+    const sessions: { sent: AgentInput[]; disposed: boolean }[] = [];
+    let sends = 0;
+    const agent: AgentHost = { createSession: async (options) => {
+      const entry = { sent: [] as AgentInput[], disposed: false };
+      sessions.push(entry);
+      return {
+        send: async (input) => {
+          entry.sent.push(input);
+          sends += 1;
+          // 첫 턴만 첨부 이미지 규격 초과로 실패한다 — 다시 보내도 성공할 수 없는 입력 오류다.
+          options.onEvent?.(sends === 1
+            ? { kind: "result", isError: true, source: "message", detail: "API Error: 400 image exceeds 5 MB maximum" }
+            : { kind: "result", isError: false, source: "message" });
+        },
+        steer: () => false, cancel: () => undefined, dispose: async () => { entry.disposed = true; },
+      };
+    } };
+    const supervisor = createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+    const promptText = (input: AgentInput) => typeof input === "string" ? input : input.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+    try {
+      // 독성 메시지와 후속 메시지가 한 배치로 묶인다.
+      const poison = h.store.transcriptAppend("t1", { kind: "message", text: "poison image" });
+      const follow = h.store.transcriptAppend("t1", { kind: "message", text: "why is this" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      // 선두 실패 메시지만 격리되고 뒤의 정상 메시지는 큐에 남는다.
+      expect(h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "skipped")).toMatchObject({ kind: "skipped", seqs: [poison.seq], code: "image_too_large" });
+      // 후속 메시지는 재시도 간격을 기다리지 않고 곧바로 다음 턴이 처리한다.
+      expect(sessions[0]!.sent).toHaveLength(2);
+      expect(promptText(sessions[0]!.sent[1]!)).toContain("why is this");
+      expect(promptText(sessions[0]!.sent[1]!)).not.toContain("poison image");
+      // 사람 말풍선은 지우지 않는다 — 화면이 「처리 불가」를 단다.
+      expect(h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "message").map((entry) => entry.seq)).toEqual([poison.seq, follow.seq]);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+
+      // 같은 배치의 앞 메시지가 정상이고 뒤 메시지만 첨부를 잃었다면, 앞 메시지는 살리고 첨부를 잃은 뒤 메시지만 격리한다.
+      const validFirst = h.store.transcriptAppend("t1", { kind: "message", text: "valid batch leader" });
+      const missingSecond = h.store.transcriptAppend("t1", { kind: "message", text: "broken trailing attachment", messageId: "missing-msg", attachments: [{ id: "missing-att" }] });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "skipped").map((entry) => entry.seqs)).toEqual([[poison.seq], [missingSecond.seq]]);
+      expect(sessions[0]!.sent).toHaveLength(3);
+      expect(promptText(sessions[0]!.sent[2]!)).toContain("valid batch leader");
+      expect(promptText(sessions[0]!.sent[2]!)).not.toContain("broken trailing attachment");
+      expect(validFirst.seq).toBeLessThan(missingSecond.seq);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("isolates a message only after a fresh session repeats the same failure, never for transient errors", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-17T12:00:00Z"));
+    const h = harness(Date.now);
+    h.setExperiments({ commodore: true });
+    const sessions: { sent: AgentInput[]; disposed: boolean }[] = [];
+    let failure: string | null = null;
+    const agent: AgentHost = { createSession: async (options) => {
+      const entry = { sent: [] as AgentInput[], disposed: false };
+      sessions.push(entry);
+      return {
+        send: async (input) => {
+          entry.sent.push(input);
+          options.onEvent?.(failure
+            ? { kind: "result", isError: true, source: "message", detail: failure }
+            : { kind: "result", isError: false, source: "message" });
+        },
+        steer: () => false, cancel: () => undefined, dispose: async () => { entry.disposed = true; },
+      };
+    } };
+    const supervisor = createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+    const skipped = () => h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "skipped");
+    try {
+      // 상태가 오염됐을 수 있는 실패는 새 세션으로 폴백한다 — 그 세션에서도 같은 배치가 실패해야 메시지 탓이다.
+      failure = "TypeError: Cannot read properties of undefined (reading 'map')";
+      const message = h.store.transcriptAppend("t1", { kind: "message", text: "state poisoned" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      expect(skipped()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 1);
+      // 새 세션의 첫 턴도 같은 배치로 실패했다 — 그 메시지만 격리한다.
+      expect(sessions).toHaveLength(2);
+      expect(skipped()).toMatchObject([{ kind: "skipped", seqs: [message.seq], code: "turn_failed" }]);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+      failure = null;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("retries in a new session and skips the failed message on request without clearing the transcript", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-17T12:00:00Z"));
+    const h = harness(Date.now);
+    h.setExperiments({ commodore: true });
+    const sessions: { sent: AgentInput[]; disposed: boolean }[] = [];
+    let failure: string | null = "API Error: 429 rate_limit_error";
+    const agent: AgentHost = { createSession: async (options) => {
+      const entry = { sent: [] as AgentInput[], disposed: false };
+      sessions.push(entry);
+      return {
+        send: async (input) => {
+          entry.sent.push(input);
+          options.onEvent?.(failure
+            ? { kind: "result", isError: true, source: "message", detail: failure }
+            : { kind: "result", isError: false, source: "message" });
+        },
+        steer: () => false, cancel: () => undefined, dispose: async () => { entry.disposed = true; },
+      };
+    } };
+    const supervisor = createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+    const promptText = (input: AgentInput) => typeof input === "string" ? input : input.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+    try {
+      // 일시 오류 한 번 — 같은 세션에 남아 있고, 사람이 「새 세션으로 다시 시도」를 고른다.
+      failure = "API Error: 429 rate_limit_error";
+      h.store.transcriptAppend("t1", { kind: "message", text: "retry me now" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "retrying", failedMessage: { code: "rate_limited" } });
+      failure = null;
+      await supervisor.retryNewSession("t1");
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]!.disposed).toBe(true);
+      expect(h.store.transcriptRead("t1").entries.flatMap((entry) => (entry.kind === "session" ? [entry.event] : [])).at(-1)).toBe("replaced");
+      expect(promptText(sessions[1]!.sent[0]!)).toContain("retry me now");
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+
+      // 실패한 메시지 건너뛰기 — 기록 전체는 그대로 두고 그 말만 뺀다.
+      failure = "API Error: 429 rate_limit_error";
+      const poison = h.store.transcriptAppend("t1", { kind: "message", text: "skip this one" });
+      h.store.transcriptAppend("t1", { kind: "message", text: "keep this one" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(supervisor.status("t1")).toMatchObject({ phase: "retrying", failedMessage: { seq: poison.seq } });
+      failure = null;
+      const transcriptBefore = h.store.transcriptRead("t1").entries.length;
+      await supervisor.skipFailed("t1");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "skipped")).toMatchObject({ kind: "skipped", seqs: [poison.seq] });
+      expect(h.store.transcriptRead("t1").entries.length).toBeGreaterThan(transcriptBefore);
+      expect(sessions).toHaveLength(2);
+      const lastPrompt = promptText(sessions[1]!.sent.at(-1)!);
+      // 건너뛴 말은 다시 실리지 않고, 뒤의 정상 메시지는 남아 다음 턴이 처리한다.
+      expect(lastPrompt).not.toContain("skip this one");
+      expect(lastPrompt).toContain("keep this one");
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+});
+
+it("reads pre-removal wake-scope rows with operator and held", () => {
+  const legacy = commodoreTranscriptEntrySchema.safeParse({ seq: 1, at: 2, kind: "wake-scope",
+    woke: [{ id: "o1", operator: "commodore", codes: ["status"] }],
+    held: [{ id: "o3", operator: "human", codes: ["pending", "status"] }] });
+  expect(legacy.success).toBe(true);
+  if (legacy.success) {
+    expect(legacy.data).toMatchObject({ kind: "wake-scope",
+      woke: [{ id: "o1", operator: "commodore", codes: ["status"] }],
+      held: [{ id: "o3", operator: "human", codes: ["pending", "status"] }] });
+  }
+  const current = commodoreTranscriptEntrySchema.safeParse({ seq: 1, at: 2, kind: "wake-scope", woke: [{ id: "o1", codes: ["status"] }] });
+  expect(current.success).toBe(true);
+});
+
+it("assembles promoted Commodore character and voice block for Bori, Tori, and Dori", () => {
+  for (const voice of ["bori", "tori", "dori"] as const) {
+    const alias = voice === "bori" ? "보리" : voice === "tori" ? "토리" : "도리";
+    const prompt = commodoreSystemPrompt("theater-1", "ko", { commodoreId: `${voice}-id`, alias, voice });
+    expect(prompt).toContain("# Identity");
+    expect(prompt).toContain(`named "${alias}"`);
+    expect(prompt).toContain("# Character & Voice");
+    expect(prompt).toContain("사람에게는 눈치 빠르고 수다스러운 퀘이커의 경쾌한 반말로 말한다.");
+    expect(prompt).toContain("‘봐봐 봐봐!’, ‘~했지롱~’, ‘~거든!’ 같은 말맛이다.");
+    expect(prompt).toContain("짧은 괄호 몸짓은 가끔, 많아도 답변당 두 번만 쓴다. 예: (날개 파닥파닥).");
+    expect(prompt).not.toContain("warm 해요체");
+    expect(prompt).not.toContain("십시오체");
+    expect(prompt).toContain("- Get to the answer without unnecessary restatement. Match detail to the request and keep facts clear and accurate; no apologies or emoji.");
+  }
+  const plain = commodoreSystemPrompt("theater-1", "ko", { commodoreId: "plain-id", alias: "일반" });
+  expect(plain).not.toContain("# Character & Voice");
+  expect(plain).toContain("like a friendly colleague (in Korean, warm 해요체)");
+
+  const englishPromoted = commodoreSystemPrompt("theater-1", "en", { commodoreId: "bori-id", alias: "Bori", voice: "bori" });
+  expect(englishPromoted).not.toContain("# Character & Voice");
+  expect(englishPromoted).toContain("like a cheerful, quick-witted, and lively colleague");
+});
+
+it("strips inline Markdown syntax from Commodore sidebar previews while preserving text and non-Markdown punctuation", () => {
+  expect(commodoreLastMessage({
+    seq: 1,
+    at: 100,
+    kind: "text",
+    text: "Opened **/reports/orders** with *italic*, __strong__, _em_, ~~old~~, `code`, ``nested `tick` ``, and [**link** text](https://example.com/a_(b)).",
+  })).toEqual({
+    at: 100,
+    from: "commodore",
+    text: "Opened /reports/orders with italic, strong, em, old, code, nested `tick`, and link text.",
+  });
+
+  expect(commodoreLastMessage({
+    seq: 2,
+    at: 200,
+    kind: "text",
+    text: "## 요약\n- **굵게**·`코드`가 든 답\n> 인용과 `snake_case_id` 및 `2 * 3 = 6`, 그리고 plain_snake_case · 2 * 3 = 6",
+  })).toEqual({
+    at: 200,
+    from: "commodore",
+    text: "요약 굵게·코드가 든 답 인용과 snake_case_id 및 2 * 3 = 6, 그리고 plain_snake_case · 2 * 3 = 6",
+  });
+
+  expect(commodoreLastMessage({
+    seq: 3,
+    at: 300,
+    kind: "text",
+    text: "![alt label](https://example.com/img.png), [`inline_code`](https://example.com), matrix[0][1], and [ERROR][payments] Connection refused",
+  })).toEqual({
+    at: 300,
+    from: "commodore",
+    text: "alt label, inline_code, matrix[0][1], and [ERROR][payments] Connection refused",
+  });
+
+  expect(commodoreLastMessage({
+    seq: 4,
+    at: 400,
+    kind: "text",
+    text: "![](https://example.com/empty.png)\n```ts\nconst x = 1;\n```",
+  })).toBeNull();
+});
+
+it("pages consultation lines with the loaded transcript window instead of piling every older consultation above its first line", async () => {
+  const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+  const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
+  const t = getT("en");
+  const objective = {
+    id: "obj-c",
+    title: "Consult Objective",
+    consults: [
+      { id: "old", at: 1_000, question: "Old question?", reply: { text: "Old advice", at: 1_500 } },
+      // 질문은 읽은 쪽 앞, 답은 읽은 쪽 안 — 각 줄은 자기 시각으로 판단한다.
+      { id: "edge", at: 4_000, question: "Edge question?", reply: { text: "Edge advice", at: 5_200 } },
+      { id: "same", at: 5_000, question: "Same-time question?", reply: { text: "Same-time advice", at: 6_500 } },
+      { id: "new", at: 7_000, question: "New question?", reply: { text: "New advice", at: 7_500 } },
+    ],
+  } as unknown as Parameters<typeof commodoreConversationEntries>[4][number];
+  const latestPage: CommodoreTranscriptEntry[] = [
+    { seq: 30, at: 5_000, kind: "message", text: "Latest page starts here." },
+    { seq: 31, at: 6_000, kind: "text", text: "Reply in the latest page." },
+    { seq: 32, at: 8_000, kind: "text", text: "Last line." },
+  ];
+  const olderPage: CommodoreTranscriptEntry[] = [
+    { seq: 10, at: 500, kind: "message", text: "Oldest line." },
+    { seq: 11, at: 2_000, kind: "text", text: "Older reply." },
+  ];
+  const view = { state: {} };
+  const consultIds = (entries: readonly CommodoreTranscriptEntry[], cutoff: number | null) =>
+    commodoreConversationEntries(t, "t1", entries, [], [objective], undefined, null, "Commodore", cutoff)
+      .map((entry) => entry.id).filter((id) => id.startsWith("consult:"));
+
+  // 기록이 아직 오지 않았으면 자문도 세우지 않는다(불러오는 동안 지난 자문 전체가 서지 않게).
+  expect(commodoreConsultationCutoff(view, null, { entries: [], hasMore: false, transcriptLoaded: false })).toBe(Number.POSITIVE_INFINITY);
+  expect(consultIds([], commodoreConsultationCutoff(view, null, { entries: [], hasMore: false, transcriptLoaded: false }))).toEqual([]);
+
+  // 이전 쪽이 남아 있으면 읽은 쪽의 첫 줄(5,000)부터의 자문 줄만 선다. 같은 시각은 보인다.
+  const paged = commodoreConsultationCutoff(view, null, { entries: latestPage, hasMore: true, transcriptLoaded: true });
+  expect(consultIds(latestPage, paged)).toEqual([
+    "consult:obj-c:same:ask", "consult:obj-c:edge:reply", "consult:obj-c:same:reply", "consult:obj-c:new:ask", "consult:obj-c:new:reply",
+  ]);
+
+  // 위로 올려 이전 쪽을 다 읽으면(hasMore=false) 그 구간의 자문이 시각 자리에 함께 선다.
+  const all = [...olderPage, ...latestPage];
+  const full = commodoreConsultationCutoff(view, null, { entries: all, hasMore: false, transcriptLoaded: true });
+  expect(full).toBeNull();
+  const merged = commodoreConversationEntries(t, "t1", all, [], [objective], undefined, null, "Commodore", full).map((entry) => entry.id);
+  expect(merged.indexOf("consult:obj-c:old:ask")).toBeGreaterThan(merged.indexOf("c10"));
+  expect(merged.indexOf("consult:obj-c:old:reply")).toBeLessThan(merged.indexOf("c11"));
+  expect(merged.indexOf("consult:obj-c:edge:ask")).toBeGreaterThan(merged.indexOf("c11"));
+  expect(merged.indexOf("consult:obj-c:edge:ask")).toBeLessThan(merged.indexOf("c30"));
+
+  // '대화 비우기' 경계가 읽은 쪽보다 늦으면 그 경계가 그대로 이긴다.
+  expect(commodoreConsultationCutoff(view, 6_000, { entries: latestPage, hasMore: true, transcriptLoaded: true })).toBe(6_000);
+  expect(consultIds(latestPage, commodoreConsultationCutoff(view, 6_000, { entries: latestPage, hasMore: true, transcriptLoaded: true })))
+    .toEqual(["consult:obj-c:same:reply", "consult:obj-c:new:ask", "consult:obj-c:new:reply"]);
+  // 비우기 경계가 더 이르면 읽은 쪽의 첫 줄이 경계다.
+  expect(commodoreConsultationCutoff(view, 100, { entries: latestPage, hasMore: true, transcriptLoaded: true })).toBe(4_999);
+  // 상태가 아직 읽히지 않았으면 쪽과 무관하게 가린다.
+  expect(commodoreConsultationCutoff(null, null, { entries: all, hasMore: false, transcriptLoaded: true })).toBe(Number.POSITIVE_INFINITY);
+});
+
+it("projects Commodore board actions into per-objective consolidated dispatch flows, omitting failed tool attempts and neighbor reason leaks", async () => {
+  const { commodoreChatEntries, commodoreConversationEntries } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+  const { buildDispatchTimeline } = await import("../../fleet-screen/features/execution/client/agent/chat/group/dispatch-flow-model.js");
+  const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
+  const t = getT("ko");
+
+  const boardObjectives = [
+    {
+      id: "obj-1",
+      title: "창을 닫은 macOS 앱도 원격 콘솔 업데이트 수행",
+      createdAt: 1_000,
+      done: null,
+      removed: null,
+      commenced: true,
+      planning: false,
+      stopped: false,
+      running: true,
+      awaitingReview: false,
+      awaitingHandoff: false,
+      brief: "창을 닫은 macOS 앱의 업데이트 경로 정리",
+      decisions: [],
+      actions: [
+        { id: "a1", at: 10_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved" },
+        { id: "a2", at: 15_000, by: { kind: "commodore", commodoreId: "c1", why: "격리 앱만 실행하도록 결정" }, kind: "decision" },
+        { id: "a3", at: 26_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "commence" },
+      ],
+      consults: [
+        {
+          id: "con-1",
+          at: 40_000,
+          question: "실패한 루프도 접을까요?",
+          reply: { at: 42_000, text: "실제 반영된 단계만 남기세요." },
+        },
+      ],
+    },
+    {
+      id: "obj-2",
+      title: "원격 페어링 TLS 만료 경고 보완",
+      createdAt: 2_000,
+      done: null,
+      removed: null,
+      commenced: false,
+      planning: true,
+      stopped: false,
+      running: false,
+      awaitingReview: false,
+      awaitingHandoff: false,
+      decisions: [],
+      actions: [],
+    },
+  ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+
+  const transcript: CommodoreTranscriptEntry[] = [
+    { seq: 1, at: 10_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
+    { seq: 2, at: 15_000, kind: "tool", name: "objective", ok: true, action: "decision_update", objectiveId: "obj-1" },
+    { seq: 3, at: 20_000, kind: "tool", name: "objective", ok: false, action: "commence", objectiveId: "obj-1", error: "objective_busy" },
+    { seq: 4, at: 26_000, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1" },
+    { seq: 5, at: 30_000, kind: "text", text: "목표를 개시했어요." },
+    { seq: 6, at: 50_000, kind: "tool", name: "objective", ok: false, action: "steer", objectiveId: "obj-2", error: "held_for_person" },
+    { seq: 7, at: 55_000, kind: "ask", askId: "ask-1", reason: "범위 확인", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "모바일도 표시할까요?", options: ["예", "아니오"], multiSelect: false }] },
+    { seq: 8, at: 60_000, kind: "ask-answered", askId: "ask-1", answers: [{ question: "모바일도 표시할까요?", selected: ["예"], text: "7일 전부터" }] },
+    { seq: 9, at: 61_000, kind: "ask", askId: "ask-a", reason: "첫 번째 질문", objective: { id: "obj-1", title: "창을 닫은 macOS 앱도 원격 콘솔 업데이트 수행" }, questions: [{ text: "A 질문?", options: ["예"], multiSelect: false }] },
+    { seq: 10, at: 62_000, kind: "ask", askId: "ask-b", reason: "두 번째 질문", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "B 질문?", options: ["예"], multiSelect: false }] },
+    { seq: 11, at: 63_000, kind: "ask-answered", askId: "ask-a", answers: [{ question: "A 질문?", selected: ["예"], text: "A에 대한 답" }] },
+    { seq: 12, at: 65_000, kind: "error", code: "rate_limited", retryAt: 95_000 },
+  ];
+
+  const entries = commodoreConversationEntries(t, "c1", transcript, [], boardObjectives, undefined, null, "보리");
+  // 실패한 도구 호출(c3, c6)은 대화 본류에서 생략되고(펼친 턴 기록에만 유지), 성공한 commence(c4)는 5초 전 decision_update의 why를 잘못 상속하지 않는다.
+  const c2 = entries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
+  const c3 = entries.find((entry) => entry.id === "c3");
+  const c4 = entries.find((entry) => entry.id === "c4" && entry.kind === "board-action");
+  const c6 = entries.find((entry) => entry.id === "c6");
+  expect(c2?.kind === "board-action" ? c2.text : "").toBe("격리 앱만 실행하도록 결정");
+  expect(c3).toBeUndefined();
+  expect(c4?.kind === "board-action" ? c4.text : "").toBe("");
+  expect(c6).toBeUndefined();
+  expect(commodoreChatEntries(t, "c1", transcript, []).some((entry) => entry.event.kind === "tool-result" && entry.event.id === "c3" && entry.event.ok === false)).toBe(true);
+
+  const timeline = buildDispatchTimeline(entries, "ko", false);
+  const groups = timeline.filter((item) => item.kind === "dispatch-group");
+  expect(groups).toHaveLength(1);
+
+  // 성공한 3단계만 obj-1 하나로 묶이며, 실패 시도만으로 빈 그룹이나 강제 펼침을 만들지 않는다.
+  const firstGroup = groups[0]!.group;
+  expect(firstGroup.targets).toHaveLength(1);
+  expect(firstGroup.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
+  expect(firstGroup.targets[0]!.liveStatus).toEqual({ text: "진행 중", tone: "active" });
+  expect(firstGroup.forceOpen).toBe(false);
+  expect(firstGroup.defaultExpanded).toBe(true);
+
+  // buildDispatchTimeline 자체도 실패한 board-action 엔트리를 만나면 그룹을 쪼개지 않고 건너뛴다.
+  const syntheticFailed: Extract<typeof entries[number], { kind: "board-action" }> = {
+    ...(c4 as Extract<typeof entries[number], { kind: "board-action" }>),
+    id: "c-fail",
+    at: 20_000,
+    status: { text: "실패", failed: true },
+  };
+  const withSyntheticFailed = buildDispatchTimeline([entries[0]!, entries[1]!, syntheticFailed, entries[2]!], "ko", false)
+    .filter((item) => item.kind === "dispatch-group");
+  expect(withSyntheticFailed).toHaveLength(1);
+  expect(withSyntheticFailed[0]!.group.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
+
+  // 자문 쌍(consult + consult-reply), 같은 askId 질문/답변 쌍(ask-1), 경고 노트(alert-note)가 구조화되고,
+  // 동시 열린 질문(ask-a, ask-b) 뒤의 ask-a 답변은 ask-b 카드에 잘못 합쳐지지 않고 분리 유지된다.
+  const exchanges = timeline.filter((item) => item.kind === "exchange");
+  expect(exchanges.some((item) => item.exchange.kind === "consult" && item.exchange.questionText === "실패한 루프도 접을까요?" && item.exchange.replyText === "실제 반영된 단계만 남기세요.")).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c7,c8" && item.exchange.answerText?.includes("7일 전부터"))).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c9" && item.exchange.answerEntry === null)).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c10" && item.exchange.answerEntry === null)).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c11" && item.exchange.askEntry === null && item.exchange.answerText?.includes("A에 대한 답"))).toBe(true);
+  expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c12")).toBe(true);
+
+  // 목표당 단일 누적 카드 + 자율 기상(wake) 구분선 + 스트리밍 중 급접힘 방지:
+  // 같은 목표(obj-1)가 두 턴에 걸쳐 진행되면 1턴의 중복 카드는 사라지고 2턴의 단일 카드에 단계가 append 되며,
+  // 무응답 루틴 wake 는 노이즈로 남지 않고, 1-step 직후 스트리밍이 붙어도 isLive 가 유지된다.
+  const multiTurnTranscript: CommodoreTranscriptEntry[] = [
+    { seq: 1, at: 101_000, kind: "message", text: "진행해줘" },
+    { seq: 2, at: 101_100, kind: "wake", reasons: ["message"] },
+    { seq: 3, at: 101_200, kind: "tool", name: "objective", ok: true, action: "add", objectiveId: "obj-1" },
+    { seq: 4, at: 101_300, kind: "tool", name: "objective", ok: true, action: "plan", objectiveId: "obj-1", summary: "단일 카드로 구상" },
+    { seq: 5, at: 101_400, kind: "text", text: "목표를 올리고 구상을 맡겼어." },
+    { seq: 6, at: 101_500, kind: "result", outcome: "ok" },
+    // 무응답 루틴 wake — 눈에 보이는 출력이 없으므로 wake-divider 를 세우지 않는다.
+    { seq: 7, at: 102_000, kind: "wake", reasons: ["routine"] },
+    { seq: 8, at: 102_100, kind: "result", outcome: "ok" },
+    // 자율 기상 턴 — 기준 승인 후 개시하며 obj-1 의 1턴 행위를 이 단일 카드로 append 통합한다.
+    { seq: 9, at: 103_000, kind: "wake", reasons: ["criteria:1", "planned:1"] },
+    { seq: 10, at: 103_100, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1", summary: "바로 착수" },
+  ];
+  const liveEntries = commodoreConversationEntries(
+    t, "c1", multiTurnTranscript, [{ kind: "text-delta", text: "개시했어!" }], boardObjectives, undefined, null, "보리",
+  );
+  const liveTimeline = buildDispatchTimeline(liveEntries, "ko", true);
+  const consolidatedGroups = liveTimeline.filter((item) => item.kind === "dispatch-group");
+  expect(consolidatedGroups).toHaveLength(1);
+  const onlyGroup = consolidatedGroups[0]!.group;
+  expect(onlyGroup.entryIds).toEqual(["c3", "c4", "c10"]);
+  expect(onlyGroup.targets[0]!.turnCount).toBe(2);
+  expect(onlyGroup.targets[0]!.steps.map((step) => ({ id: step.id, earlier: step.isEarlier, reason: step.reason }))).toEqual([
+    { id: "c3", earlier: true, reason: "창을 닫은 macOS 앱의 업데이트 경로 정리" },
+    { id: "c4", earlier: true, reason: "단일 카드로 구상" },
+    { id: "c10", earlier: false, reason: "바로 착수" },
+  ]);
+  // 스트리밍 말풍선(live)이 뒤에 붙어 있어도 턴 종료 전까지 isLive/forceOpen 이 유지된다.
+  expect(onlyGroup.isLive).toBe(true);
+  expect(onlyGroup.forceOpen).toBe(true);
+  // 무응답 루틴(c7)은 숨기고 실제 자율 응답(c9)만 1줄 wake-divider 로 세운다.
+  const wakes = liveTimeline.filter((item) => item.kind === "wake-divider");
+  expect(wakes).toHaveLength(1);
+  expect(wakes[0]!.entry.id).toBe("c9");
+  expect(wakes[0]!.entry.text).toContain("기준 제안 1");
+
+  // 1분 안에 따로 실행한 criteria_approve 호출은 서로의 기준 문구를 섞지 않고,
+  // 단일 approve("all") 호출이 같은 시각에 기록한 묶음은 함께 표시한다.
+  const criteriaObjectives = [
+    {
+      ...boardObjectives[0]!,
+      actions: [
+        { id: "ca1", at: 10_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 A" },
+        { id: "ca2", at: 30_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 B" },
+        { id: "ca3", at: 30_002, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 C" },
+      ],
+    },
+  ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+  const criteriaTranscript: CommodoreTranscriptEntry[] = [
+    { seq: 1, at: 10_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
+    { seq: 2, at: 30_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
+  ];
+  const criteriaEntries = commodoreConversationEntries(t, "c1", criteriaTranscript, [], criteriaObjectives, undefined, null, "보리");
+  const ca1Entry = criteriaEntries.find((entry) => entry.id === "c1" && entry.kind === "board-action");
+  const ca2Entry = criteriaEntries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
+  expect(ca1Entry?.kind === "board-action" ? ca1Entry.text : "").toBe("기준 A");
+  expect(ca2Entry?.kind === "board-action" ? ca2Entry.text : "").toBe("- 기준 B\n- 기준 C");
+});

@@ -16,7 +16,7 @@ import {
   isExperimentConsoleVersion,
   isStableConsoleVersion,
   parseConsoleReleaseManifest,
-} from "../runtime/fleet-console/protocol/release/index.ts";
+} from "../runtime/fleet-protocol/release/index.ts";
 
 // GitHub Release에 올릴 Console 자산을 만든다. stable 릴리스(stable-release.yml의 console-assets)와
 // 지휘관이 로컬에서 게시하는 실험 prerelease가 같은 경로를 쓴다 — 두 경로의 자산이 갈라지면
@@ -72,7 +72,13 @@ function main(options) {
   }
   mkdirSync(outDir, { recursive: true });
 
-  if (!options.skipBuild) execFileSync("pnpm", ["build"], { cwd: PKG_DIR, stdio: "inherit" });
+  if (!options.skipBuild) {
+    execFileSync("pnpm", ["--filter", `${CONSOLE_PACKAGE_NAME}...`, "build"], {
+      cwd: REPO_ROOT,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+  }
 
   const packDir = mkdtempSync(path.join(os.tmpdir(), "fleet-console-pack-"));
   let packed;
