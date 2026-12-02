@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.23, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.24, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -184,8 +184,11 @@ export interface ServerConnection {
   request(path: string, init?: RequestInit): Promise<Response>;
   /** Server-sent events. Reconnection belongs to the connection. */
   events(path: string): ServerEventStream;
-  /** A socket for the given purpose. Ticket issue and credentials belong to the connection. */
-  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<SocketLike>;
+  /**
+   * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
+   * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.
+   */
+  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /** An address the document may open directly: <img>, downloads. */
   mediaUrl(path: string): string;
   /**
@@ -201,6 +204,27 @@ export interface ServerEventStream {
   close(): void;
 }
 
+export interface OpenedSocket {
+  readonly socket: SocketLike;
+  /** The ticket's success answer without `ticket` and `ttlMs`. */
+  readonly grant: Readonly<Record<string, string | number>>;
+}
+
+/** What `ServerConnection.socket` rejects with. */
+export interface SocketOpenError extends Error {
+  /**
+   * `refused`: the server refused the ticket; `code` is its error code. `unreachable`: the server was not reached, answered
+   * 503, refused the upgrade, or the relay is at its limit (`code` "busy"). `unavailable`: the connection is `closed`,
+   * `unauthorized` or `incompatible`, so nothing was asked; `code` is that status.
+   */
+  readonly kind: "refused" | "unreachable" | "unavailable";
+  readonly code: string | null;
+}
+
+/**
+ * Frames and a close that arrive after `socket()` resolved but before `onmessage` and `onclose` are set are kept and
+ * delivered in order once they are. Binary frames arrive as `ArrayBuffer`.
+ */
 export interface SocketLike {
   send(data: string | ArrayBufferLike | ArrayBufferView): void;
   close(code?: number, reason?: string): void;
@@ -765,3 +789,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.21 | 2026-12-02 | Section 6.3: `PopupLayerSlot.show()`, counted apart from `hold`, for popups that take pointer input only over their own elements and never take focus (screen-web request 04 B, shaped by desktop). Section 6.2: required `shell.setLocale(locale)` (screen-web request 05). Section 9: the compatibility floor — Desktop 0.33.0 to 0.49.2 and matching Mobile; older shells only boot and show the update prompt. |
 | v0.22 | 2026-12-02 | Section 7, relay rule 5: at most two event streams per connection from the screen; the runtime keeps 2N streams clear of the origin's connection limit (mobile lane's measurement). |
 | v0.23 | 2026-12-02 | Section 7.2 added (core lane): per-kind ticket fields, the terminal ticket's `generation`, refusal codes and socket close codes; relays do not interpret frames. Section 8: input-right frames inside the terminal socket; `4002`, `4000` and the global demotion are gone. Section 9: the OPEN inventory is closed with the desktop lane's survey of old-shell signals. |
+| v0.24 | 2026-12-02 | Section 6.1 (screen-web request 04 A, with the answers of core, desktop and mobile): `socket()` resolves an `OpenedSocket { socket, grant }` and rejects with `SocketOpenError { kind, code }`; early frames are buffered; binary frames are `ArrayBuffer`. |

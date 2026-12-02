@@ -47,8 +47,11 @@ export interface ServerConnection {
   request(path: string, init?: RequestInit): Promise<Response>;
   /** Server-sent events. Reconnection belongs to the connection. */
   events(path: string): ServerEventStream;
-  /** A socket for the given purpose. Ticket issue and credentials belong to the connection. */
-  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<SocketLike>;
+  /**
+   * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
+   * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.
+   */
+  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /** An address the document may open directly: <img>, downloads. */
   mediaUrl(path: string): string;
   /**
@@ -64,6 +67,27 @@ export interface ServerEventStream {
   close(): void;
 }
 
+export interface OpenedSocket {
+  readonly socket: SocketLike;
+  /** The ticket's success answer without `ticket` and `ttlMs`. */
+  readonly grant: Readonly<Record<string, string | number>>;
+}
+
+/** What `ServerConnection.socket` rejects with. */
+export interface SocketOpenError extends Error {
+  /**
+   * `refused`: the server refused the ticket; `code` is its error code. `unreachable`: the server was not reached, answered
+   * 503, refused the upgrade, or the relay is at its limit (`code` "busy"). `unavailable`: the connection is `closed`,
+   * `unauthorized` or `incompatible`, so nothing was asked; `code` is that status.
+   */
+  readonly kind: "refused" | "unreachable" | "unavailable";
+  readonly code: string | null;
+}
+
+/**
+ * Frames and a close that arrive after `socket()` resolved but before `onmessage` and `onclose` are set are kept and
+ * delivered in order once they are. Binary frames arrive as `ArrayBuffer`.
+ */
 export interface SocketLike {
   send(data: string | ArrayBufferLike | ArrayBufferView): void;
   close(code?: number, reason?: string): void;
