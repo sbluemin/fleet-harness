@@ -1274,6 +1274,73 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(cIncompat.events("/api/v1/objectives/events").state.get()).toBe("closed");
   });
 
+  it("runs wake contract check and stream reopening with zero timer delay (no 1s backoff wait)", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport();
+    const conn = createConnection(transport, defaultOptions(timers, { reconnect: { baseMs: 1_000, maxMs: 10_000 } }));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+    expect(timers.now()).toBe(0);
+    expect(timers.pendingCount()).toBe(0);
+
+    const stream = conn.events("/api/v1/objectives/events");
+    transport.eventStreams[0]?.emitOpen();
+    expect(stream.state.get()).toBe("open");
+
+    // 1. Healthy open stream: wake("resume") checks contract and reopens stream immediately with 0 timer waits.
+    const contractsBeforeWake1 = transport.requests.filter((r) => r.path === API_CONTRACT_PATH).length;
+    conn.wake("resume");
+    expect(timers.pendingCount()).toBe(0);
+    await flushMicrotasks();
+    expect(transport.requests.filter((r) => r.path === API_CONTRACT_PATH).length).toBe(contractsBeforeWake1 + 1);
+    expect(timers.pendingCount()).toBe(0);
+    expect(timers.now()).toBe(0);
+    expect(transport.eventStreams).toHaveLength(2);
+    expect(transport.openEventStreams()).toHaveLength(1);
+    transport.eventStreams[1]?.emitOpen();
+    expect(stream.state.get()).toBe("open");
+
+    // 2. Stream currently waiting on a 1s retry timer after an error: wake("resume") clears the wait and reopens immediately.
+    transport.eventStreams[1]?.emitError();
+    await flushMicrotasks();
+    expect(timers.pendingCount()).toBe(1);
+    expect(timers.pendingDelays()).toEqual([1_000]);
+
+    const contractsBeforeWake2 = transport.requests.filter((r) => r.path === API_CONTRACT_PATH).length;
+    conn.wake("resume");
+    expect(timers.pendingCount()).toBe(0);
+    await flushMicrotasks();
+    expect(transport.requests.filter((r) => r.path === API_CONTRACT_PATH).length).toBe(contractsBeforeWake2 + 1);
+    expect(timers.pendingCount()).toBe(0);
+    expect(timers.now()).toBe(0);
+    expect(transport.eventStreams).toHaveLength(3);
+    expect(transport.openEventStreams()).toHaveLength(1);
+    transport.eventStreams[2]?.emitOpen();
+    expect(stream.state.get()).toBe("open");
+
+    // 3. Connection in reconnecting with a pending backoff timer: wake("online") recovers and reopens stream immediately.
+    transport.enqueueRequestFor(API_CONTRACT_PATH, () => {
+      throw createTransportError("unreachable", "offline");
+    });
+    transport.eventStreams[2]?.emitError();
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("reconnecting");
+    expect(timers.pendingCount()).toBe(1);
+    expect(timers.pendingDelays()).toEqual([1_000]);
+
+    conn.wake("online");
+    expect(timers.pendingCount()).toBe(0);
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+    expect(timers.pendingCount()).toBe(0);
+    expect(timers.now()).toBe(0);
+    expect(transport.eventStreams).toHaveLength(4);
+    expect(transport.openEventStreams()).toHaveLength(1);
+    transport.eventStreams[3]?.emitOpen();
+    expect(stream.state.get()).toBe("open");
+    conn.dispose();
+  });
+
   it("leaves zero timers, zero open streams, and zero open sockets after dispose()", async () => {
     const timers = createFakeConnectionTimers();
     const transport = createFakeConnectionTransport();

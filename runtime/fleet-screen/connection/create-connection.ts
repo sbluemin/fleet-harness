@@ -521,6 +521,7 @@ export const createConnection: CreateConnection = (
       try {
         let prior: Promise<JoinAttemptOutcome> | null =
           queuedStrongJoin !== null ? queuedStrongJoin.promise : inFlightJoin;
+        // Guaranteed to terminate: exits once lifecycleEpoch advances, a matching join starts in callerEpoch, or prior drains.
         while (prior !== null) {
           await prior;
           if (disposed || callerEpoch !== lifecycleEpoch || isHaltedStatus(status.get())) {
