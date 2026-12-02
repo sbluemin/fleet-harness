@@ -530,6 +530,11 @@ describe("--own-screen boot sequence and home-server seam", () => {
       consoleContents: { isDestroyed: () => false, getZoomFactor: () => 1 },
     };
 
+    const publishedShellHomes: string[] = [];
+    const publishShellHome = vi.fn(async (origin: string) => {
+      publishedShellHomes.push(origin);
+      order.push(`publishShellHome:${origin}`);
+    });
     const controller = createOwnScreenController({
       platform: "darwin",
       appVersion: "0.49.2",
@@ -540,6 +545,7 @@ describe("--own-screen boot sequence and home-server seam", () => {
         openedUrls.push(url);
       },
       getWindow: () => fakeWin,
+      publishShellHome,
     });
 
     const entryContents = {
@@ -587,6 +593,9 @@ describe("--own-screen boot sequence and home-server seam", () => {
 
     expect(loadedUrls).toEqual([DESKTOP_SCREEN_ENTRY_URL]);
     expect(controller.homeServerConnection()).toEqual({ origin: "http://127.0.0.1:4173" });
+    expect(publishShellHome).toHaveBeenCalledTimes(1);
+    expect(publishedShellHomes).toEqual(["http://127.0.0.1:4173"]);
+    expect(order.indexOf("publishShellHome:http://127.0.0.1:4173")).toBeGreaterThan(order.indexOf("handoffOrigin"));
     // Home origin MUST NOT leak into renderer bootstrap data
     expect(JSON.stringify(controller.getBootstrapData())).not.toContain("127.0.0.1");
     expect(JSON.stringify(controller.getBootstrapData())).not.toContain("4173");

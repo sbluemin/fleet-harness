@@ -1419,6 +1419,7 @@ async function boot(): Promise<void> {
             localConsoleOrigin = origin;
             await followSupervisedConsoleUpdates();
             await syncManagedBrowsers(policy?.currentConsoleOrigin() ?? origin);
+            void publishShellHome(origin);
             return origin;
           },
         },
@@ -1607,6 +1608,7 @@ async function boot(): Promise<void> {
             height: ownScreenController?.currentBandHeight() ?? (chromeBand ?? CONVERSATION_TOP_ROW),
           });
         },
+        publishShellHome: (origin) => publishShellHome(origin),
         onHomeServerRegistered: () => {
           logger.info("own-screen registered home server connection seam");
         },
