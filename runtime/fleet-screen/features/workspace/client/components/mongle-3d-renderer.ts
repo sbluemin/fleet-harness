@@ -1446,8 +1446,9 @@ let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null;
 const scrollerEntriesCache = new WeakMap<Element, { readonly version: number; readonly entries: readonly MountedAvatar[] }>();
 
 /** 정지(frozen) 아바타 2D 스프라이트 소형 LRU 캐시 — 빠른 스크롤 점프 시 WebGL 재드로우·GPU 동기화 없이 즉시 복사한다. */
-const FROZEN_SPRITE_CACHE_LIMIT = 32;
+const FROZEN_SPRITE_CACHE_LIMIT = 64;
 const frozenSprites = new Map<string, HTMLCanvasElement>();
+const EMPTY_MOUNTED_ENTRIES: readonly MountedAvatar[] = [];
 
 function clearFrozenSprites(): void {
   for (const sprite of frozenSprites.values()) {
@@ -1498,6 +1499,10 @@ function putFrozenSprite(key: string, source: CanvasImageSource, x: number, y: n
 function getScrollerEntries(scroller: Element): readonly MountedAvatar[] {
   const cached = scrollerEntriesCache.get(scroller);
   if (cached && cached.version === mountedVersion) return cached.entries;
+  if (typeof scroller.querySelector === "function" && !scroller.querySelector("canvas.mongle-avatar")) {
+    scrollerEntriesCache.set(scroller, { version: mountedVersion, entries: EMPTY_MOUNTED_ENTRIES });
+    return EMPTY_MOUNTED_ENTRIES;
+  }
   const measured: { entry: MountedAvatar; top: number }[] = [];
   for (const entry of mounted.values()) {
     if (!entry.observed || !scroller.contains(entry.canvas)) continue;
@@ -2297,9 +2302,20 @@ function tick(now: number): void {
       entry.prevState = entry.spec.state;
       entry.prevActivity = entry.spec.activity;
       entry.transProgress = 1;
+      const res = resolveCanvasResolution(entry.spec.size);
       const key = staticSignature(entry.spec, lightBg, fuzz);
-      if (entry.staticKey !== key) {
-        enqueue(entry, variant, true, 0);
+      if (entry.staticKey !== key || entry.canvas.width !== res || entry.canvas.height !== res) {
+        entry.tier = "frozen";
+        const params = resolveDrawParams(entry, true, 0, lightBg, fuzz);
+        const dKey = drawKey(res, params);
+        const cached = getFrozenSprite(dKey);
+        if (cached) {
+          copyToTarget(entry, cached, 0, 0, res);
+        } else {
+          const job = jobs.get(dKey);
+          if (job) job.targets.push(entry);
+          else jobs.set(dKey, { key: dKey, variant, res, params, targets: [entry] });
+        }
         entry.staticKey = key;
         entry.lastRenderedAt = now;
       }
