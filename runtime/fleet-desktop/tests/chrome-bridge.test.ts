@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { DesktopBrowserChrome } from "@fleet-console/protocol/desktop";
 import { describe, expect, it } from "vitest";
 import {
   CHROME_BRIDGE_ACTION_LIST,
@@ -11,14 +10,7 @@ import {
   DETACHED_WINDOW_CHROME_ACTIONS,
   validateChromeBridgeCall,
   validateSurfaceRef,
-  type ChromeBrowserState,
 } from "../bridge/chrome.js";
-
-// Compile-time bidirectional structural identity check between main protocol and Node-free bridge projection.
-const _assertProtocolToBridge = (value: DesktopBrowserChrome): ChromeBrowserState => value;
-const _assertBridgeToProtocol = (value: ChromeBrowserState): DesktopBrowserChrome => value;
-void _assertProtocolToBridge;
-void _assertBridgeToProtocol;
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const surface = { connectionId: "conn-1", surfaceId: "surface-main" } as const;

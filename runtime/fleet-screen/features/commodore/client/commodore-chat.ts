@@ -196,9 +196,9 @@ function quotedMessageWords(entry: Extract<CommodoreTranscriptEntry, { kind: "me
 
 /**
  * 사령관 기록 → 대화 중심 화면의 대화 어휘(SDK `ctx.chat.Conversation`). Objective 대화와 같은 문법이다: 사람의 말은 오른쪽 말풍선,
- * 사령관의 글은 왼쪽 말풍선(턴 안의 글마다 하나 — 그룹 대화의 저널과 같다), 보드에 쓴 행위는 가운데 행위 줄, 턴 중지·실패와 모델 대체는
- * 노트 줄이다. 보드를 읽기만 한 도구는 Objective 대화가 도구 단계를 본류에 두지 않듯 세우지 않는다. 메신저처럼 대화만 남도록
- * 깨움·세션 교대(열림·재시작·멈춤)·문맥 압축 같은 실행 경과는 세우지 않는다 — 그 경과는 펼친 턴 기록(`commodoreChatEntries`)이 보인다.
+ * 사령관의 글은 왼쪽 말풍선(턴 안의 글마다 하나 — 그룹 대화의 저널과 같다), 보드에 반영된 행위는 가운데 행위 줄, 턴 중지·실패와 모델 대체는
+ * 노트 줄이다. 보드를 읽기만 한 도구와 실패한 도구 시도(`ok === false`)는 실제 보드 변화를 만들지 않으므로 본류에 두지 않는다. 메신저처럼 대화만 남도록
+ * 깨움·세션 교대(열림·재시작·멈춤)·문맥 압축 같은 실행 경과도 세우지 않는다 — 그 경과는 펼친 턴 기록(`commodoreChatEntries`)이 보인다.
  * 라이브 글자 흐름은 마지막 확정 줄 뒤의 흐르는 말풍선 하나다.
  */
 export function commodoreConversationEntries(t: T, theaterId: string, entries: readonly CommodoreTranscriptEntry[], live: readonly CommodoreLiveEvent[], objectives: readonly Objective[], asks?: readonly CommodoreAsk[], finished: readonly Objective[] | null = null, name = t("commodore.name"), clearedAt: number | null = null): readonly AgentConversationEntry[] {
@@ -262,16 +262,15 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         }
         break;
       case "tool": {
-        if (!entry.action) break;
+        if (!entry.action || entry.ok === false) break;
         // 해낸 자문 답은 그 답의 말풍선(보드의 자문 기록)이 말한다 — 같은 행위를 가운데 줄로 겹쳐 세우지 않는다.
-        if (entry.action === "consult_answer" && entry.ok !== false) break;
+        if (entry.action === "consult_answer") break;
         flushWake();
         const target = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
         const targetState = createdCommodoreTarget(entry) ? undefined : objectiveLiveStatus(t, index, entry.objectiveId);
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
           action: actionWord(t, entry.action), actionKey: entry.action, target,
           ...(targetState ? { targetState } : {}),
-          ...(entry.ok === false ? { status: { text: errorWord(t, entry.error ?? "failed"), failed: true as const } } : {}),
           text: actionReason(theaterId, index, entry) ?? "" });
         break;
       }
@@ -590,11 +589,12 @@ function actionReason(theaterId: string, index: CommodoreObjectiveIndex, tool: E
  * 이하의 마지막 줄. 기록 창이 그 시각까지 닿지 않으면 null 이다(더 읽어야 한다).
  */
 export function commodoreConversationTarget(entries: readonly AgentConversationEntry[], at: number): string | null {
-  const action = entries.find((entry) => entry.kind === "board-action" && entry.at !== null && entry.at >= at && entry.at - at <= 60_000);
+  const action = entries.find((entry) => entry.kind === "board-action" && !entry.status?.failed && entry.at !== null && entry.at >= at && entry.at - at <= 60_000);
   if (action) return action.id;
   let found: string | null = null;
   for (const entry of entries) {
     if (entry.at === null) continue;
+    if (entry.kind === "board-action" && entry.status?.failed) continue;
     if (entry.at <= at) found = entry.id;
     else break;
   }

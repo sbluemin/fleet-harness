@@ -4,7 +4,12 @@
  * No DOM or React imports — directly testable in Node unit tests.
  */
 
-import type { ChromeSnapshot, ChromeSpace, ChromeTab, ChromeViewOnly } from "../../bridge/chrome.js";
+import type {
+  ChromeSnapshot,
+  ChromeViewOnly,
+  DesktopBrowserChromeSpace,
+  DesktopBrowserChromeTab,
+} from "../../bridge/chrome.js";
 import type { ChromeTranslator } from "./messages.js";
 
 /** True when view-only mode locks navigation and tab mutations (remote control is NOT locked). */
@@ -17,17 +22,17 @@ export function isAgentLocked(state: Pick<ChromeSnapshot, "control">): boolean {
   return state.control?.holder === "agent";
 }
 
-export function shownSpaceOf(state: Pick<ChromeSnapshot, "chrome" | "spaceId">): ChromeSpace | null {
+export function shownSpaceOf(state: Pick<ChromeSnapshot, "chrome" | "spaceId">): DesktopBrowserChromeSpace | null {
   return state.chrome?.spaces.find((space) => space.id === state.spaceId) ?? null;
 }
 
-export function activeTabOf(state: Pick<ChromeSnapshot, "chrome">): ChromeTab | null {
+export function activeTabOf(state: Pick<ChromeSnapshot, "chrome">): DesktopBrowserChromeTab | null {
   const chrome = state.chrome;
   if (!chrome || chrome.activeTabId === null) return null;
   return chrome.tabs.find((tab) => tab.id === chrome.activeTabId) ?? null;
 }
 
-export function spaceName(t: ChromeTranslator, space: ChromeSpace | null): string {
+export function spaceName(t: ChromeTranslator, space: DesktopBrowserChromeSpace | null): string {
   if (!space || space.kind === "default") return t("space.default");
   return space.label || t("space.commodore");
 }

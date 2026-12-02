@@ -4,7 +4,7 @@
  * agent-control lock state, detached window cutouts, light/dark themes, and ko/en locales.
  */
 
-import type { ChromeBrowserState, ChromeLang, ChromeSnapshot, ChromeSurfaceMode } from "../../../bridge/chrome.js";
+import type { ChromeLang, ChromeSnapshot, ChromeSurfaceMode, DesktopBrowserChrome } from "../../../bridge/chrome.js";
 import type { RemoteFramePacket } from "../remote-input.js";
 
 export type PreviewMode = "managed" | "remote-control" | "view-only";
@@ -33,7 +33,7 @@ const PREVIEW_FAVICON_BLUE =
 const PREVIEW_FAVICON_GREEN =
   "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PHJlY3Qgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiByeD0iNCIgZmlsbD0iIzJlYTA2ZSIvPjxwYXRoIGQ9Ik00LjUgOC4ybDIuNCAyLjMgNC42LTUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxLjgiIGZpbGw9Im5vbmUiLz48L3N2Zz4=";
 
-export function buildPreviewChrome(options: PreviewOptions): ChromeBrowserState {
+export function buildPreviewChrome(options: PreviewOptions): DesktopBrowserChrome {
   const unavailable = options.scenario === "unavailable-shared";
   const empty = options.scenario === "empty" || unavailable;
   const agentLocked = options.scenario === "agent-locked";
