@@ -1085,20 +1085,20 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
     host.style.width = "560px";
     document.body.appendChild(host);
 
-    let detach: (() => void) | null = null;
+    const detachRef: { current: (() => void) | null } = { current: null };
     const unsubHostReq = assembled.slots.pages!.onHostRequest((req) => {
-      if (req.action === "show" && !detach) {
-        detach = assembled.slots.pages!.attach(req.surface, host);
-      } else if (req.action === "hide" && detach) {
-        detach();
-        detach = null;
+      if (req.action === "show" && !detachRef.current) {
+        detachRef.current = assembled.slots.pages!.attach(req.surface, host);
+      } else if (req.action === "hide" && detachRef.current) {
+        detachRef.current();
+        detachRef.current = null;
       }
     });
 
     try {
       // 1) Main asks to show surface -> BrowserColumn attaches host.
       fake.emitHostRequest({ connectionId: "home", surfaceId: "global", action: "show" });
-      expect(detach).not.toBeNull();
+      expect(detachRef.current).not.toBeNull();
       expect(fake.calls.find((c) => c.action === "pages.attach")?.args).toEqual({
         connectionId: "home",
         surfaceId: "global",
@@ -1131,8 +1131,8 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
       const offPres = assembled.slots.pages!.presentation(surface).subscribe(() => {
         if (assembled.slots.pages!.presentation(surface).get() === "detached") {
           sawDetached = true;
-          detach?.();
-          detach = null;
+          detachRef.current?.();
+          detachRef.current = null;
         }
       });
       fake.emitPresentation({ connectionId: "home", surfaceId: "global", presentation: "detached" });
@@ -1141,7 +1141,7 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
       expect(fake.calls.some((c) => c.action === "pages.detach")).toBe(true);
     } finally {
       unsubHostReq();
-      detach?.();
+      detachRef.current?.();
       host.remove();
       assembled.dispose();
     }
