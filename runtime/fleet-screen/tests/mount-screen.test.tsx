@@ -4,8 +4,25 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const appMock = vi.hoisted(() => ({
+  useRealApp: false,
   renders: [] as Array<{ readonly connectionId?: string | null; readonly hasManaged: boolean }>,
 }));
+
+vi.mock("../features/workspace/client/objective-records.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../features/workspace/client/objective-records.js")>();
+  const { ConsoleHelpMenu } = await import("../core/client/src/chrome/components/command-band-system-cluster.js");
+  return {
+    ...actual,
+    ObjectiveRecords: (props: Record<string, unknown>) => {
+      if (!appMock.useRealApp) return <actual.ObjectiveRecords {...(props as never)} />;
+      return (
+        <div data-testid="real-app-workspace">
+          <ConsoleHelpMenu />
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
@@ -14,12 +31,15 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   return {
     ...actual,
     App: (props: { readonly managed?: unknown; readonly connectionId?: string | null }) => {
+      appMock.renders.push({ connectionId: props.connectionId, hasManaged: Boolean(props.managed) });
+      if (appMock.useRealApp) {
+        return <actual.App managed={props.managed as never} connectionId={props.connectionId} />;
+      }
       const location = useLocation();
       const consoleState = useConsoleState();
       const viewMode = useScreenViewMode();
       const isMobile = viewMode.effective === "mobile";
       const linkDown = consoleState.connection !== "live" && consoleState.connectionLostAt !== null;
-      appMock.renders.push({ connectionId: props.connectionId, hasManaged: Boolean(props.managed) });
       return (
         <div
           data-testid="real-app-mount"
@@ -49,21 +69,37 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
 
 vi.mock("../core/client/src/integration/feature-registry.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/integration/feature-registry.js")>();
+  const EMPTY_CLUSTERS: readonly never[] = [];
+  const stubClusterSource = { subscribe: () => () => undefined, get: () => EMPTY_CLUSTERS };
   const stubRegistry = {
     objectives: {},
-    theWorld: { isEnabled: () => false, toggleShortcut: () => undefined },
+    theWorld: { isEnabled: () => false, toggleShortcut: () => undefined, open: () => undefined, close: () => undefined },
     install: () => () => undefined,
     commodore: {},
     providers: [],
     objectiveRecordKinds: [],
+    settingsSections: [],
+    notificationKinds: [],
+    railPanels: [],
+    railEntries: [],
+    panes: [],
+    persistentComponents: [],
     conversationSurfaces: [],
+    floatingWidgets: [],
+    commandBandEntries: [],
+    sidebarTopEntries: [],
+    sidebarFooterEntries: [],
     composerTopEntries: [],
-    objectiveRecordClusters: [],
+    expandedSurfaces: [],
+    objectiveRecordCaptionContributions: [],
+    theaterContributions: [],
     theaterInboxSections: [],
+    objectiveRecordClusters: stubClusterSource,
+    archiveSections: [],
   };
   return {
     ...actual,
-    loadFeatureRegistry: async () => stubRegistry,
+    loadFeatureRegistry: async () => (appMock.useRealApp ? actual.loadFeatureRegistry() : stubRegistry),
   };
 });
 
@@ -101,6 +137,7 @@ describe("mountScreen thin vertical slice", () => {
   let warnSpy: ReturnType<typeof vi.spyOn> | null = null;
 
   beforeEach(() => {
+    appMock.useRealApp = false;
     appMock.renders = [];
     activeHandle = null;
     warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -138,7 +175,15 @@ describe("mountScreen thin vertical slice", () => {
       controlReclaimed: null,
       connection: "connecting",
       connectionLostAt: null,
+      releaseNotes: [],
+      releaseNotesLoading: false,
+      releaseNotesLocale: null,
+      whatsNewOpen: false,
+      fleetAtAGlanceOpen: false,
+      featureCardsReplayOpen: false,
+      onboardingOpen: false,
     });
+    appMock.useRealApp = false;
   });
 
   function mount(slots: Parameters<MountScreen>[1]): ReturnType<MountScreen> {
@@ -794,5 +839,180 @@ describe("mountScreen thin vertical slice", () => {
       unmountActive();
       setState({ connection: "connecting", connectionLostAt: null, objectiveRecords: [] });
     }
+  });
+
+  it("boots real App through mountScreen, resolves bootstrapped after delayed global settings, fetches release notes once, and opens What's New from Help menu", async () => {
+    appMock.useRealApp = true;
+    window.history.replaceState(null, "", "/console/objectives");
+    const popupRoot = document.createElement("div");
+    document.body.appendChild(popupRoot);
+
+    const requestedPaths: string[] = [];
+    const conn = createFakeServerConnection({
+      id: "srv-real-boot",
+      kind: "home",
+      label: "Real Boot Console",
+      status: "open",
+      onRequest: async (path) => {
+        requestedPaths.push(path);
+        if (path === "/api/v1/settings/global") {
+          // Deliberately resolve slower than /api/v1/commodore/list to catch bootstrap ordering races.
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          return new Response(JSON.stringify({
+            consolePortMode: "dynamic",
+            consoleStaticPort: null,
+            seenFeatureTours: ["commissioning"],
+            theme: "dark",
+            language: "ko",
+          }), { status: 200 });
+        }
+        if (path === "/api/v1/commodore/list") {
+          return new Response(JSON.stringify({
+            commodores: [{ commodoreId: "comm-1", label: "Alpha", theaters: [], run: { phase: "idle" } }],
+            order: ["comm-1"],
+          }), { status: 200 });
+        }
+        if (path.startsWith("/api/v1/updates/release-notes")) {
+          return new Response(JSON.stringify({
+            notes: [{
+              version: "1.324.0",
+              date: "2026-12-03",
+              localizationFallback: false,
+              sections: [{
+                heading: "Added",
+                items: [{ text: "Multi-server foundation", packageTags: ["fleet-console"], product: "fleet-console" }],
+              }],
+            }],
+            sourceRef: "main",
+            fetchedAt: 1700000000000,
+            stale: false,
+          }), { status: 200 });
+        }
+        if (path.startsWith("/api/v1/objectives/records/groups")) {
+          return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        }
+        if (path.startsWith("/api/v1/objectives/records")) {
+          return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        }
+        if (path.startsWith("/api/v1/status")) {
+          return new Response(JSON.stringify({
+            name: "Real Boot Console",
+            workspaces: 1,
+            version: "1.324.0",
+            channel: "local",
+            updateAvailable: false,
+            port: 3000,
+            portMode: "dynamic",
+            requestedPort: null,
+            effectivePort: 3000,
+            portHonored: true,
+          }), { status: 200 });
+        }
+        if (path.startsWith("/api/v1/updates/progress")) {
+          return new Response(JSON.stringify({ state: "idle" }), { status: 200 });
+        }
+        if (path.startsWith("/api/v1/models/roster")) {
+          return new Response(JSON.stringify({ roster: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+    const bundle = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      layout: "wide",
+      routeBase: "/console",
+      popupRoot,
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+
+    // Stub global fetch & jsdom missing DOM APIs (getAnimations/ResizeObserver/EventSource) for real App mount.
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
+
+    mount(bundle.slots);
+    // 1) Flush loadFeatureRegistry() -> mounts ActiveServerAppHost and starts /api/v1/settings/global (25ms).
+    await flushUi();
+    // 2) Wait for delayed /api/v1/settings/global to settle -> mounts real App and runs App boot effects.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    // 3) Flush App's post-mount requests (/api/v1/commodore/list, /api/v1/updates/release-notes, etc.).
+    await flushUi();
+
+    // Every boot-time serverRequest fired and state.bootstrapped is true
+    expect(getState().bootstrapped).toBe(true);
+    expect(getState().objectiveRecordsHydrated).toBe(true);
+    expect(getState().releaseNotesLoading).toBe(false);
+    expect(getState().releaseNotes).toHaveLength(1);
+    expect(bundle.shell.getSignalReadyCalls()).toBeGreaterThanOrEqual(1);
+
+    const releaseNotesCalls = requestedPaths.filter((p) => p.startsWith("/api/v1/updates/release-notes"));
+    // In StrictMode, mount -> cleanup (abort) -> mount runs twice, but EVERY request must use the hydrated "ko" locale (zero premature "en" calls).
+    expect(releaseNotesCalls.length).toBeGreaterThanOrEqual(1);
+    expect([...new Set(releaseNotesCalls)]).toEqual(["/api/v1/updates/release-notes?locale=ko"]);
+    expect(requestedPaths).toContain("/api/v1/settings/global");
+    expect(requestedPaths).toContain("/api/v1/objectives/records");
+    expect(requestedPaths).toContain("/api/v1/objectives/records/groups");
+    expect(requestedPaths).toContain("/api/v1/status");
+    expect(requestedPaths).toContain("/api/v1/updates/progress");
+    expect(requestedPaths).toContain("/api/v1/commodore/list");
+
+    // Open Help menu -> verify "새 소식" is enabled -> click -> What's New dialog opens
+    const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");
+    expect(helpBtn).not.toBeNull();
+    act(() => { helpBtn!.click(); });
+    await flushUi();
+
+    const menuItems = [...root.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
+    const whatsNewBtn = menuItems.find((item) => item.textContent?.includes("새 소식") || item.textContent?.includes("What's New"));
+    expect(whatsNewBtn).not.toBeUndefined();
+    expect(whatsNewBtn!.disabled).toBe(false);
+
+    act(() => { whatsNewBtn!.click(); });
+    await flushUi();
+
+    const whatsNewDialog = root.querySelector<HTMLElement>('.whatsnew-overlay[role="dialog"]');
+    expect(whatsNewDialog).not.toBeNull();
+    expect(whatsNewDialog?.textContent).toContain("v1.324.0");
+    expect(whatsNewDialog?.textContent).toContain("Multi-server foundation");
+
+    // Close What's New and verify "한눈에 보기" (also gated on state.bootstrapped) opens from Help menu
+    act(() => { root.querySelector<HTMLButtonElement>("button.whatsnew-close")?.click(); });
+    await flushUi();
+    expect(root.querySelector('.whatsnew-overlay[role="dialog"]')).toBeNull();
+
+    act(() => { helpBtn!.click(); });
+    await flushUi();
+    const glanceBtn = [...root.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+      .find((item) => item.textContent?.includes("한눈에 보기") || item.textContent?.includes("Fleet at a Glance"));
+    expect(glanceBtn).not.toBeUndefined();
+    act(() => { glanceBtn!.click(); });
+    await flushUi();
+    expect(document.querySelector('.glance-dialog[role="dialog"]')).not.toBeNull();
+
+    unmountActive();
+    if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+    else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+    popupRoot.remove();
   });
 });
