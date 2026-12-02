@@ -17,8 +17,8 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { FleetConsoleView } from "./modules/fleet-console-view/src";
 import type { FleetAppearance, FleetConsoleEvent, FleetConsoleViewHandle } from "./modules/fleet-console-view/src";
 import { OVERLAY_PEAK, Pill, PressLayer, usePressFace } from "./shell/controls";
-import { PALETTE, SCANNER } from "./shell/palette";
-import type { Palette } from "./shell/palette";
+import { PALETTE, SCANNER, mergeCustomColors } from "./shell/palette";
+import type { CustomColors, Palette } from "./shell/palette";
 import { shellStrings } from "./shell/strings";
 
 type ShellState = "booting" | "connected" | "error";
@@ -29,15 +29,6 @@ const NO_INSETS: WindowInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** The surfaces the page reports behind the status bar and the gesture bar. */
 type Chrome = { readonly top: "bg" | "bg-deep" | "scrim"; readonly bottom: "bg" | "bg-deep" | "surface" | "scrim" };
-type CustomColors = {
-  readonly scheme: "dark" | "light";
-  readonly background: string;
-  readonly foreground: string;
-  readonly bg: string;
-  readonly bgDeep: string;
-  readonly surface: string;
-  readonly scrim: string;
-};
 
 const PLAIN_CHROME: Chrome = { top: "bg", bottom: "bg" };
 const CHROME_FILL = { bg: "bg", "bg-deep": "bgDeep", surface: "surface", scrim: "bgUnderScrim" } as const;
@@ -126,25 +117,7 @@ export default function App(): React.JSX.Element {
         setEdge(nativeEvent.on === true);
         return;
       case "colors":
-        if (
-          nativeEvent.scheme &&
-          nativeEvent.background &&
-          nativeEvent.foreground &&
-          nativeEvent.bg &&
-          nativeEvent.bgDeep &&
-          nativeEvent.surface &&
-          nativeEvent.scrim
-        ) {
-          setCustomColors({
-            scheme: nativeEvent.scheme,
-            background: nativeEvent.background,
-            foreground: nativeEvent.foreground,
-            bg: nativeEvent.bg,
-            bgDeep: nativeEvent.bgDeep,
-            surface: nativeEvent.surface,
-            scrim: nativeEvent.scrim,
-          });
-        }
+        setCustomColors((prev) => mergeCustomColors(prev, nativeEvent));
         return;
       case "locale":
         if (nativeEvent.locale) setShellLocale(nativeEvent.locale);

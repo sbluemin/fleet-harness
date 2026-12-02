@@ -55,13 +55,19 @@ class AppearanceBridgeTest {
   fun acceptsSpecV1MessagesAndRejectsMalformedShapes() {
     fun accept(body: String) = AppearanceBridge.accept(true, true, true, body)
 
-    // colors
+    // colors (both full and surfaces-omitted shapes; invalid hex or unknown keys still rejected)
     assertEquals(
       AppearanceMessage.Colors("dark", "#151515", "#f0f0f0", "#151515", "#0d0d0d", "#1e1e1e", "#00000080"),
       accept("""{"v":1,"type":"colors","scheme":"dark","background":"#151515","foreground":"#f0f0f0","bg":"#151515","bgDeep":"#0d0d0d","surface":"#1e1e1e","scrim":"#00000080"}"""),
     )
+    assertEquals(
+      AppearanceMessage.Colors("dark", "#151515", "#f0f0f0"),
+      accept("""{"v":1,"type":"colors","scheme":"dark","background":"#151515","foreground":"#f0f0f0"}"""),
+    )
     assertNull(accept("""{"v":1,"type":"colors","scheme":"sepia","background":"#151515","foreground":"#f0f0f0","bg":"#151515","bgDeep":"#0d0d0d","surface":"#1e1e1e","scrim":"#00000080"}"""))
     assertNull(accept("""{"v":1,"type":"colors","scheme":"dark","background":"red","foreground":"#f0f0f0","bg":"#151515","bgDeep":"#0d0d0d","surface":"#1e1e1e","scrim":"#00000080"}"""))
+    assertNull(accept("""{"v":1,"type":"colors","scheme":"dark","background":"#151515","foreground":"#f0f0f0","bg":"red"}"""))
+    assertNull(accept("""{"v":1,"type":"colors","scheme":"dark","background":"#151515","foreground":"#f0f0f0","extra":"#ffffff"}"""))
 
     // store (including bodies > 256 bytes and null delete)
     val largeVal = "v".repeat(1024)

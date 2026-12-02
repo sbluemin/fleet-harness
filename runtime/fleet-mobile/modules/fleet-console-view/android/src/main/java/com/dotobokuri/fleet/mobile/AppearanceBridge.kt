@@ -91,10 +91,10 @@ internal sealed interface AppearanceMessage {
     val scheme: String,
     val background: String,
     val foreground: String,
-    val bg: String,
-    val bgDeep: String,
-    val surface: String,
-    val scrim: String,
+    val bg: String? = null,
+    val bgDeep: String? = null,
+    val surface: String? = null,
+    val scrim: String? = null,
   ) : AppearanceMessage
   data class Store(val key: String, val value: String?) : AppearanceMessage
   data class Open(val url: String) : AppearanceMessage
@@ -115,7 +115,8 @@ internal object AppearanceBridge {
   private const val MAX_STORE_BODY = 2 * 1024 * 1024
   private val HEX_COLOR = Regex("^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
   private val LOCALE_TAG = Regex("^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$")
-  private val COLOR_KEYS = setOf("v", "type", "scheme", "background", "foreground", "bg", "bgDeep", "surface", "scrim")
+  private val COLOR_REQUIRED_KEYS = setOf("v", "type", "scheme", "background", "foreground")
+  private val COLOR_ALLOWED_KEYS = COLOR_REQUIRED_KEYS + setOf("bg", "bgDeep", "surface", "scrim")
   private val switchRequired = setOf("v", "type", "console", "commodore")
   private val switchAllowed = switchRequired + setOf("commander", "scrollTop")
   // "scrim" (v1.5): the mode's bg under the page's sheet scrim, so the bars dim with the page.
@@ -156,15 +157,15 @@ internal object AppearanceBridge {
         AppearanceMessage.Edge(on)
       }
       "colors" -> {
-        if (keys != COLOR_KEYS) return null
+        if (!keys.containsAll(COLOR_REQUIRED_KEYS) || !COLOR_ALLOWED_KEYS.containsAll(keys)) return null
         val scheme = json.opt("scheme") as? String ?: return null
         if (scheme != "dark" && scheme != "light") return null
         val background = validHexColor(json.opt("background")) ?: return null
         val foreground = validHexColor(json.opt("foreground")) ?: return null
-        val bg = validHexColor(json.opt("bg")) ?: return null
-        val bgDeep = validHexColor(json.opt("bgDeep")) ?: return null
-        val surface = validHexColor(json.opt("surface")) ?: return null
-        val scrim = validHexColor(json.opt("scrim")) ?: return null
+        val bg = if (json.has("bg")) validHexColor(json.opt("bg")) ?: return null else null
+        val bgDeep = if (json.has("bgDeep")) validHexColor(json.opt("bgDeep")) ?: return null else null
+        val surface = if (json.has("surface")) validHexColor(json.opt("surface")) ?: return null else null
+        val scrim = if (json.has("scrim")) validHexColor(json.opt("scrim")) ?: return null else null
         AppearanceMessage.Colors(scheme, background, foreground, bg, bgDeep, surface, scrim)
       }
       "store" -> {

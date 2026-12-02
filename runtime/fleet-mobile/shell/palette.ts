@@ -75,3 +75,46 @@ export const SCANNER = {
   inverseInk: "#151515",
   danger: PALETTE.dark.danger,
 } as const;
+
+export interface CustomColors {
+  readonly scheme: Scheme;
+  readonly background: string;
+  readonly foreground: string;
+  readonly bg: string;
+  readonly bgDeep: string;
+  readonly surface: string;
+  readonly scrim: string;
+}
+
+export interface ColorsEventPayload {
+  readonly scheme?: Scheme;
+  readonly background?: string;
+  readonly foreground?: string;
+  readonly bg?: string;
+  readonly bgDeep?: string;
+  readonly surface?: string;
+  readonly scrim?: string;
+}
+
+/**
+ * Merge a native `colors` event into the shell's active custom colors.
+ * Requires only `scheme`, `background`, and `foreground`; when surface tokens are omitted
+ * (e.g., screen handoff 8 when scrim could not be resolved), retains the last surface values
+ * for the same scheme or falls back to `background`.
+ */
+export function mergeCustomColors(
+  previous: CustomColors | null,
+  event: ColorsEventPayload,
+): CustomColors | null {
+  if (!event.scheme || !event.background || !event.foreground) return previous;
+  const reuse = previous && previous.scheme === event.scheme ? previous : null;
+  return {
+    scheme: event.scheme,
+    background: event.background,
+    foreground: event.foreground,
+    bg: event.bg ?? reuse?.bg ?? event.background,
+    bgDeep: event.bgDeep ?? reuse?.bgDeep ?? event.background,
+    surface: event.surface ?? reuse?.surface ?? event.background,
+    scrim: event.scrim ?? reuse?.scrim ?? event.background,
+  };
+}

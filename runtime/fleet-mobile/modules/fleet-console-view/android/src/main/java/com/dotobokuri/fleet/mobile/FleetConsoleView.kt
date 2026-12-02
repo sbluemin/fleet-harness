@@ -1366,18 +1366,17 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
           embeddedView?.setBackgroundColor(color)
           activeView?.setBackgroundColor(color)
         }
-        emitPayload(
-          mapOf(
-            "type" to "colors",
-            "scheme" to message.scheme,
-            "background" to message.background,
-            "foreground" to message.foreground,
-            "bg" to message.bg,
-            "bgDeep" to message.bgDeep,
-            "surface" to message.surface,
-            "scrim" to message.scrim,
-          ),
+        val payload = linkedMapOf<String, Any>(
+          "type" to "colors",
+          "scheme" to message.scheme,
+          "background" to message.background,
+          "foreground" to message.foreground,
         )
+        message.bg?.let { payload["bg"] = it }
+        message.bgDeep?.let { payload["bgDeep"] = it }
+        message.surface?.let { payload["surface"] = it }
+        message.scrim?.let { payload["scrim"] = it }
+        emitPayload(payload)
       }
       is AppearanceMessage.Store -> {
         storageWorker.execute {
