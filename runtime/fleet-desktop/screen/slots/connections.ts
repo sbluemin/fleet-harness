@@ -155,7 +155,11 @@ export function createConnectionSlot(
       const existingIdsBefore = new Set(byId.keys());
       const result = await bridge.connections.add({ accessLink });
       if (!result.ok) {
-        return result;
+        const failure: { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number } =
+          typeof result.retryAfterMs === "number" && Number.isFinite(result.retryAfterMs)
+            ? { ok: false, reason: result.reason, retryAfterMs: result.retryAfterMs }
+            : { ok: false, reason: result.reason };
+        return failure;
       }
       // If main re-paired an existing connection (same id), notify the shared connection so
       // `unauthorized` transitions back through `connecting` -> `join("open")` -> `open`.

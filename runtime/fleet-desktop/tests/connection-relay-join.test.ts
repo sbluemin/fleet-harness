@@ -19,6 +19,7 @@ import { HOME_CONNECTION_ID, createConnectionRegistry } from "../src/connection-
 import {
   RELAY_ERROR_HEADER,
   RELAY_REQUEST_ID_HEADER,
+  RelayPinMismatchError,
   createConnectionRelay,
 } from "../src/connection-relay.js";
 
@@ -910,13 +911,14 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
       label: "Impostor",
     });
     allowApproval = true;
-    expect(await joinExec.add(badFpLink)).toEqual({ ok: false, reason: "remote_link_fingerprint_mismatch" });
+    expect(await joinExec.add(badFpLink)).toEqual({ ok: false, reason: "pin_mismatch" });
     expect(httpHits).toBe(0);
 
-    // 3. Approved valid link -> tokenized join runs, returns opaque id & access
+    // 3. Approved valid link -> tokenized join runs, returns opaque id only (no extra fields)
     const added = await joinExec.add(link);
-    expect(added).toMatchObject({ ok: true, access: "monitoring" });
+    expect(added.ok).toBe(true);
     if (!added.ok) throw new Error("expected ok");
+    expect(Object.keys(added).sort()).toEqual(["id", "ok"]);
     expect(httpHits).toBe(1);
     expect(registry.get(added.id)?.approved).toBe(true);
 
@@ -924,7 +926,7 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     joinExec.setClosed(added.id, true);
     expect(registry.get(added.id)?.closed).toBe(true);
     const repaired = await joinExec.add(link);
-    expect(repaired).toEqual({ ok: true, id: added.id, repaired: true, access: "monitoring" });
+    expect(repaired).toEqual({ ok: true, id: added.id, repaired: true });
     expect(registry.get(added.id)?.closed).toBe(false);
 
     // 5. Rename & forget (forget triggers c:<id>: prefix cleanup and blocks home)
@@ -1134,7 +1136,7 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     const repairElapsedMs = Date.now() - t0;
     const stalled1Result = await stalled1;
 
-    expect(repairResult).toEqual({ ok: true, id: remote.id, repaired: true, access: "full" });
+    expect(repairResult).toEqual({ ok: true, id: remote.id, repaired: true });
     expect(stalled1Result).toEqual({ kind: "unreachable", retryAfterMs: null });
     expect(repairElapsedMs).toBeLessThan(2_000);
     // Strict queue order preserved: stall-1 aborted before repair-join-ok committed!
@@ -1154,7 +1156,7 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     expect(registry.get(remote.id)).toBeNull();
   });
 
-  it("sends the old pairing cookie on re-pair ONLY when the fingerprint matches, and maps 409 paired_device_limit to remote_link_device_limit", async () => {
+  it("sends the old pairing cookie on re-pair ONLY when the fingerprint matches, and returns paired_device_limit on 409", async () => {
     const cookiesSeenA: Array<string | undefined> = [];
     const serverA = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
       if (req.url === "/api/v1/join" && req.method === "POST") {
@@ -1208,12 +1210,12 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
       label: "Same Identity",
     });
     const firstA = await joinExec.add(linkA);
-    expect(firstA).toMatchObject({ ok: true, access: "full" });
+    expect(firstA.ok).toBe(true);
     if (!firstA.ok) throw new Error("expected ok");
     expect(cookiesSeenA[0]).toBeUndefined();
 
     const repairSameFp = await joinExec.add(linkA);
-    expect(repairSameFp).toEqual({ ok: true, id: firstA.id, repaired: true, access: "full" });
+    expect(repairSameFp).toEqual({ ok: true, id: firstA.id, repaired: true });
     expect(cookiesSeenA[1]).toContain(`fleet_console_pairing_${serverA.port}=PAIR_IDENTITY_A`);
 
     // 2. Existing entry on serverB's origin has OLD fingerprint FP_A + OLD cookie PAIR_FROM_OLD_IDENTITY.
@@ -1237,9 +1239,9 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
       label: "Rotated Server",
     });
 
-    // 2a. Server returns 409 paired_device_limit -> old cookie NOT leaked, returns remote_link_device_limit, old entry preserved!
+    // 2a. Server returns 409 paired_device_limit -> old cookie NOT leaked, returns paired_device_limit, old entry preserved!
     const limitRes = await joinExec.add(linkNewFp);
-    expect(limitRes).toEqual({ ok: false, reason: "remote_link_device_limit" });
+    expect(limitRes).toEqual({ ok: false, reason: "paired_device_limit" });
     expect(cookiesSeenB[0]).toBeUndefined();
     expect(registry.get(oldIdentity.id)?.fingerprint).toBe(FP_A);
     expect(registry.snapshotRequestCredentials(oldIdentity.id)?.cookieHeader).toContain("PAIR_FROM_OLD_IDENTITY");
@@ -1247,12 +1249,250 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     // 2b. After user clears an old device on server settings, retry succeeds -> still NO old cookie sent, and old cookies cleared!
     returnDeviceLimit = false;
     const okNewFp = await joinExec.add(linkNewFp);
-    expect(okNewFp).toEqual({ ok: true, id: oldIdentity.id, repaired: true, access: "full" });
+    expect(okNewFp).toEqual({ ok: true, id: oldIdentity.id, repaired: true });
     expect(cookiesSeenB[1]).toBeUndefined();
     expect(registry.get(oldIdentity.id)?.fingerprint).toBe(FP_B);
     const finalCookies = registry.snapshotRequestCredentials(oldIdentity.id)?.cookieHeader ?? "";
     expect(finalCookies).toContain(`fleet_console_session_${serverB.port}=SESS_IDENTITY_B`);
     expect(finalCookies).not.toContain("PAIR_FROM_OLD_IDENTITY");
+  });
+
+  it("maps every add() failure branch to the 12-code ServerAddResult table with retryAfterMs and atomic rollback", async () => {
+    let responder: (req: http.IncomingMessage, res: http.ServerResponse) => void = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=SESS_OK; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    const server = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => responder(req, res));
+
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "state.json");
+    const cookiesPath = path.join(dir, "cookies.json");
+    let failWriteTarget: "none" | "state" | "cookies" = "none";
+
+    const registry = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      fileSystem: {
+        existsSync: (p) => fs.existsSync(p),
+        readFileSync: (p, enc) => fs.readFileSync(p, enc),
+        mkdirSync: (p, opts) => fs.mkdirSync(p, opts),
+        writeFileSync: (p, content, enc) => {
+          if (failWriteTarget === "state" && p.startsWith(statePath)) throw new Error("EACCES_STATE");
+          if (failWriteTarget === "cookies" && p.startsWith(cookiesPath)) throw new Error("ENOSPC_COOKIES");
+          fs.writeFileSync(p, content, enc);
+        },
+        renameSync: (o, n) => fs.renameSync(o, n),
+      },
+    });
+    // Seed an existing entry on another port so we can verify neither registry list nor cookies mutate on any failure.
+    const baseline = registry.upsertRemote({
+      origin: "https://127.0.0.1:49999",
+      hostname: "127.0.0.1",
+      port: 49999,
+      fingerprint: FP_B,
+      label: "Baseline",
+      approved: true,
+    }).connection;
+    await registry.seedCookiesIfEmpty(baseline.id, [
+      { name: "fleet_console_pairing_49999", value: "BASELINE_COOKIE" },
+    ]);
+    const snapshotBefore = () => ({
+      projections: registry.listProjections(),
+      baselineCookie: registry.snapshotRequestCredentials(baseline.id)?.cookieHeader,
+      serverEntry: registry.findByOrigin(server.origin),
+    });
+    const initialSnap = snapshotBefore();
+
+    const link = encodeAccessLink({
+      endpoint: server.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_A,
+      label: "Target",
+    });
+
+    // Helper for fixed-clock join executor
+    let confirmError: Error | null = null;
+    let sendJoinOverride: (() => Promise<never>) | null = null;
+    let approve = true;
+    let selfOriginToBlock: string | null = null;
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      isSelfOrigin: (origin) => origin === selfOriginToBlock,
+      confirmIdentity: async () => {
+        if (confirmError) throw confirmError;
+      },
+      confirmApproval: async () => approve,
+      sendJoinRequest: async (opts) => {
+        if (sendJoinOverride) return sendJoinOverride();
+        const { executePinnedHttpRequest } = await import("../src/connection-relay.js");
+        return executePinnedHttpRequest(opts);
+      },
+      now: () => 1_700_000_000_000,
+    });
+
+    // 1. pairing_target_invalid
+    expect(await joinExec.add("not-a-valid-link")).toEqual({ ok: false, reason: "pairing_target_invalid" });
+
+    // 2. remote_host_is_self (link points back to this Desktop's own home console remote listener)
+    selfOriginToBlock = server.origin;
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_host_is_self" });
+    selfOriginToBlock = null;
+
+    // 3. confirmIdentity failures: pin_mismatch & unreachable
+    confirmError = new Error("remote_link_fingerprint_mismatch");
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "pin_mismatch" });
+    confirmError = new Error("ECONNREFUSED");
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    confirmError = null;
+
+    // 4. approval_canceled
+    approve = false;
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "approval_canceled" });
+    approve = true;
+
+    // 5. sendJoinRequest failures: RelayPinMismatchError -> pin_mismatch, network error -> unreachable
+    sendJoinOverride = async () => { throw new RelayPinMismatchError(); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "pin_mismatch" });
+    sendJoinOverride = async () => { throw new Error("socket hang up"); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    sendJoinOverride = null;
+
+    // 6. 401 -> remote_link_rejected
+    responder = (_req, res) => { res.writeHead(401); res.end(JSON.stringify({ error: "unauthorized" })); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_rejected" });
+
+    // 7. 403 -> host_mismatch
+    responder = (_req, res) => { res.writeHead(403); res.end(JSON.stringify({ error: "forbidden" })); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "host_mismatch" });
+
+    // 8. 409 paired_device_limit -> paired_device_limit; any other/missing 409 -> unreachable (NEVER forwards server text!)
+    responder = (_req, res) => { res.writeHead(409); res.end(JSON.stringify({ error: "paired_device_limit" })); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "paired_device_limit" });
+    responder = (_req, res) => { res.writeHead(409); res.end(JSON.stringify({ error: "attacker_arbitrary_string" })); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    responder = (_req, res) => { res.writeHead(409); res.end("{}"); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+
+    // 9. 429 -> too_many_attempts (with and without Retry-After)
+    responder = (_req, res) => {
+      res.writeHead(429, { "Retry-After": "12" });
+      res.end(JSON.stringify({ error: "too_many_attempts" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "too_many_attempts", retryAfterMs: 12_000 });
+    responder = (_req, res) => {
+      res.writeHead(429, { "Retry-After": "not-a-date" });
+      res.end(JSON.stringify({ error: "too_many_attempts" }));
+    };
+    const res429NoRetry = await joinExec.add(link);
+    expect(res429NoRetry).toEqual({ ok: false, reason: "too_many_attempts" });
+    expect("retryAfterMs" in res429NoRetry).toBe(false);
+
+    // 10. 503 -> busy (with and without Retry-After)
+    responder = (_req, res) => {
+      res.writeHead(503, { "Retry-After": "5" });
+      res.end(JSON.stringify({ error: "busy" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "busy", retryAfterMs: 5_000 });
+    responder = (_req, res) => {
+      res.writeHead(503);
+      res.end(JSON.stringify({ error: "busy" }));
+    };
+    const res503NoRetry = await joinExec.add(link);
+    expect(res503NoRetry).toEqual({ ok: false, reason: "busy" });
+    expect("retryAfterMs" in res503NoRetry).toBe(false);
+
+    // 11. Other non-2xx (500) & out-of-contract 200 body -> unreachable
+    responder = (_req, res) => { res.writeHead(500); res.end("internal error"); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    responder = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `fleet_console_session_${server.port}=X; HttpOnly; Secure` });
+      res.end("<html>not json</html>");
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    responder = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": `fleet_console_session_${server.port}=X; HttpOnly; Secure` });
+      res.end(JSON.stringify({ access: "admin" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+
+    // 12. Cookie policy failures -> remote_link_cookie_failed (no cookies, Domain=, wrong port, missing Secure)
+    responder = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_cookie_failed" });
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=BAD; Domain=127.0.0.1; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_cookie_failed" });
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port + 1}=BAD; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_cookie_failed" });
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=BAD; HttpOnly`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_cookie_failed" });
+
+    // 13. Persistence failures (state write fails, OR cookies write fails after state write) -> remote_target_persist_failed + FULL ROLLBACK
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=SESS_OK; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    failWriteTarget = "state";
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_target_persist_failed" });
+    expect(registry.findByOrigin(server.origin)).toBeNull();
+
+    failWriteTarget = "cookies";
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_target_persist_failed" });
+    expect(registry.findByOrigin(server.origin)).toBeNull();
+    // State file on disk was also rolled back so restart won't see a half-registered entry!
+    const reloadedRegistry = createConnectionRegistry({ statePath, cookiesPath });
+    expect(reloadedRegistry.findByOrigin(server.origin)).toBeNull();
+
+    // After ALL 13 failure categories, registry list and baseline cookies are 100% untouched!
+    expect(snapshotBefore().projections).toEqual(
+      expect.arrayContaining(initialSnap.projections as unknown[]),
+    );
+    expect(snapshotBefore().serverEntry).toBeNull();
+    expect(snapshotBefore().baselineCookie).toBe(initialSnap.baselineCookie);
+
+    // 14. Re-pair rollback: seed target with old fingerprint+cookie, fail cookies write -> old fingerprint & old cookie remain intact!
+    failWriteTarget = "none";
+    const created = await joinExec.add(link);
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error("expected ok");
+    const cookieBeforeFailedRepair = registry.snapshotRequestCredentials(created.id)?.cookieHeader;
+    expect(cookieBeforeFailedRepair).toContain("SESS_OK");
+
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=SESS_SHOULD_ROLLBACK; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    failWriteTarget = "cookies";
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_target_persist_failed" });
+    expect(registry.snapshotRequestCredentials(created.id)?.cookieHeader).toBe(cookieBeforeFailedRepair);
   });
 });
 

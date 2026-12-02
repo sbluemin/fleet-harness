@@ -239,7 +239,10 @@ export type BridgeUnsubscribe = () => void;
 export interface DesktopBridgeClient {
   readonly bootstrap: DesktopBootstrapData;
   readonly connections: {
-    add(input: { readonly accessLink: string }): Promise<{ readonly ok: true; readonly id: string; readonly repaired?: boolean } | { readonly ok: false; readonly reason: string }>;
+    add(input: { readonly accessLink: string }): Promise<
+      | { readonly ok: true; readonly id: string; readonly repaired?: boolean }
+      | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number }
+    >;
     forget(input: { readonly id: string }): Promise<{ readonly ok: true }>;
     rename(input: { readonly id: string; readonly label: string }): Promise<{ readonly ok: true }>;
     reopen(input: { readonly id: string }): Promise<{ readonly ok: true }>;
@@ -652,7 +655,7 @@ export interface MemoryDesktopBridgeController {
   setNextAddResult(
     result:
       | { readonly ok: true; readonly id: string; readonly repaired?: boolean }
-      | { readonly ok: false; readonly reason: string }
+      | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number }
       | null,
   ): void;
   setNextJoinOutcome(outcome: BridgeJoinOutcome | null): void;
@@ -874,7 +877,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   let nextSocketOpenResult: BridgeSocketOpenResult | null = null;
   let nextAddResult:
     | { readonly ok: true; readonly id: string; readonly repaired?: boolean }
-    | { readonly ok: false; readonly reason: string }
+    | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number }
     | null = null;
   let nextJoinOutcome: BridgeJoinOutcome | null = null;
   const persistedClosed = new Map<string, boolean>();

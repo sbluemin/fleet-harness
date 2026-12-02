@@ -556,6 +556,17 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       fake.setNextAddResult({ ok: true, id: "remote-repair", repaired: true });
       const addRes = await slot.manage!.add("fleet://join?code=fresh");
       expect(addRes).toEqual({ ok: true, id: "remote-repair" });
+      expect(Object.keys(addRes).sort()).toEqual(["id", "ok"]);
+
+      // Failures carry only { ok: false, reason } plus optional retryAfterMs (zero extra fields).
+      fake.setNextAddResult({ ok: false, reason: "too_many_attempts", retryAfterMs: 12_000 });
+      const rateLimited = await slot.manage!.add("fleet://join?code=slow");
+      expect(rateLimited).toEqual({ ok: false, reason: "too_many_attempts", retryAfterMs: 12_000 });
+      expect(Object.keys(rateLimited).sort()).toEqual(["ok", "reason", "retryAfterMs"]);
+      fake.setNextAddResult({ ok: false, reason: "paired_device_limit" });
+      const limitErr = await slot.manage!.add("fleet://join?code=limit");
+      expect(limitErr).toEqual({ ok: false, reason: "paired_device_limit" });
+      expect(Object.keys(limitErr).sort()).toEqual(["ok", "reason"]);
       await flushMicrotasks();
       expect(slot.all.get()[0]).toBe(conn);
       expect(conn.status.get()).toBe("open");

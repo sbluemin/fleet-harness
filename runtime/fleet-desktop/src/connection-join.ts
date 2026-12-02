@@ -39,9 +39,12 @@ export type AddRemoteConnectionResult =
     readonly ok: true;
     readonly id: string;
     readonly repaired?: boolean;
-    readonly access?: "full" | "monitoring" | null;
   }
-  | { readonly ok: false; readonly reason: string };
+  | {
+    readonly ok: false;
+    readonly reason: string;
+    readonly retryAfterMs?: number;
+  };
 
 export interface RemoteApprovalPrompt {
   readonly label: string;
@@ -78,6 +81,11 @@ export interface ConnectionJoinExecutorDeps {
   readonly joinBudget?: JoinRateBudget;
   readonly joinTimeoutMs?: number;
   readonly now?: () => number;
+  /**
+   * 이 Desktop이 이미 집(로컬) 서버로 들고 있는 리스너 출처인지 확인한다(원격 리스너 포함).
+   * 일치하면 자기 자신을 원격으로 추가하지 않도록 `remote_host_is_self`로 거절한다.
+   */
+  readonly isSelfOrigin?: (origin: string) => Promise<boolean> | boolean;
   /** 기존 `known-hosts.json` / 집 Console과 호환 동기화가 필요할 때 호출한다. */
   readonly onKnownHostSync?: {
     readonly added?: (link: ValidatedAccessLink, connection: RegisteredConnection) => Promise<void> | void;
@@ -362,10 +370,21 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       return { ok: false, reason: "pairing_target_invalid" };
     }
 
-    // 자기 집 서버나 관리 대상 출처를 원격으로 추가하는 것은 거절한다.
+    // 자기 집 서버나 관리 대상 출처(집 서버의 원격 HTTPS 리스너 포함)를 원격으로 추가하는 것은 거절한다.
     const existingByOrigin = registry.findByOrigin(link.origin);
     if (existingByOrigin && (!existingByOrigin.requiresJoin || existingByOrigin.kind === "home")) {
       return { ok: false, reason: "remote_host_is_self" };
+    }
+    if (deps.isSelfOrigin) {
+      let isSelf = false;
+      try {
+        isSelf = await deps.isSelfOrigin(link.origin);
+      } catch {
+        isSelf = false;
+      }
+      if (isSelf) {
+        return { ok: false, reason: "remote_host_is_self" };
+      }
     }
 
     // 1. 평문 TLS 소켓으로 라이브 인증서 지문을 먼저 대조한다(HTTP 요청 없음).
@@ -374,9 +393,9 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
     } catch (error: unknown) {
       const code = error instanceof Error ? error.message : "";
       if (code === "remote_link_fingerprint_mismatch") {
-        return { ok: false, reason: "remote_link_fingerprint_mismatch" };
+        return { ok: false, reason: "pin_mismatch" };
       }
-      return { ok: false, reason: "remote_link_unreachable" };
+      return { ok: false, reason: "unreachable" };
     }
 
     // 2. 메인의 네이티브 지문 확인 대화상자. 승인 전에는 서버로 어떤 HTTP 요청도 보내지 않는다.
@@ -409,7 +428,7 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       // - 지문이 같으면 core 토큰 join(`features/remote-access/host/pairing-routes.ts` 122~149행)이
       //   같은 기기의 자기 교체로 처리해 PAIRED_DEVICE_LIMIT에 닿아 있어도 순증가 0으로 통과한다.
       // - 지문이 다르면 옛 쿠키는 옛 신원이 발급한 자격이므로 가짜 링크·다른 서버로 새지 않게 싣지 않고
-      //   토큰만으로 join한다(409 `paired_device_limit`가 돌아오면 아래에서 `remote_link_device_limit`로 안내).
+      //   토큰만으로 join한다(409 `paired_device_limit`가 돌아오면 아래에서 `paired_device_limit`로 안내).
       const normalizedLinkFp = normalizeFingerprint(link.fingerprint);
       const sameIdentityRepair = latestExisting !== null
         && latestExisting.fingerprint !== null
@@ -446,9 +465,9 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
         bodyBuffer = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
       } catch (error: unknown) {
         if (error instanceof RelayPinMismatchError) {
-          return { ok: false, reason: "remote_link_fingerprint_mismatch" };
+          return { ok: false, reason: "pin_mismatch" };
         }
-        return { ok: false, reason: "remote_link_unreachable" };
+        return { ok: false, reason: "unreachable" };
       } finally {
         if (activeJoinAbortByServer.get(link.origin) === attemptAbort) {
           activeJoinAbortByServer.delete(link.origin);
@@ -457,41 +476,63 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
 
       const json = parseJsonRecord(bodyBuffer);
 
-      if (response.status === 409) {
-        const errCode = typeof json?.error === "string" && json.error.trim().length > 0 ? json.error.trim() : null;
-        if (errCode === "paired_device_limit") {
-          // 페어링 기기 한도 도달(지문이 바뀐 재페어링에서 옛 쿠키를 싣지 않았을 때도 발생 가능).
-          // 사람에게 "서버 설정에서 옛 기기를 지운 뒤 다시 페어링"을 안내하는 공용 사유 코드를 돌려준다.
-          return { ok: false, reason: "remote_link_device_limit" };
-        }
-        return {
-          ok: false,
-          reason: errCode ?? "remote_link_conflict",
-        };
-      }
+      // 실패 사유는 `ServerAddResult` 표의 12개 코드로만 정규화해 원격 서버의 임의 문자열이 문서로 넘어가게 두지 않는다.
       if (response.status === 401) {
         return { ok: false, reason: "remote_link_rejected" };
       }
       if (response.status === 403) {
-        return { ok: false, reason: "remote_link_host_mismatch" };
+        return { ok: false, reason: "host_mismatch" };
+      }
+      if (response.status === 409) {
+        if (json?.error === "paired_device_limit") {
+          return { ok: false, reason: "paired_device_limit" };
+        }
+        // 1.0 계약 밖 409(알 수 없는 코드·누락)는 서버 임의 문자열을 넘기지 않고 unreachable로 닫는다.
+        return { ok: false, reason: "unreachable" };
+      }
+      if (response.status === 429) {
+        const retryAfterMs = parseRetryAfterHeader(response.headers["retry-after"], now());
+        return retryAfterMs !== null
+          ? { ok: false, reason: "too_many_attempts", retryAfterMs }
+          : { ok: false, reason: "too_many_attempts" };
+      }
+      if (response.status === 503) {
+        const retryAfterMs = parseRetryAfterHeader(response.headers["retry-after"], now());
+        return retryAfterMs !== null
+          ? { ok: false, reason: "busy", retryAfterMs }
+          : { ok: false, reason: "busy" };
       }
       if (response.status < 200 || response.status >= 300) {
-        return { ok: false, reason: "remote_link_unverified" };
+        return { ok: false, reason: "unreachable" };
       }
 
-      const access = json?.access === "full" || json?.access === "monitoring" ? json.access : null;
-      const { connection, repaired } = registry.upsertRemote({
-        origin: link.origin,
-        hostname: link.hostname,
-        port: link.port,
-        fingerprint: link.fingerprint,
-        label: link.label,
-        approved: true,
-        clearClosed: true,
-      });
+      // 2xx라도 본문이 계약 밖(JSON이 아니거나 access가 full/monitoring이 아님)이면 등록하지 않고 unreachable로 끝낸다.
+      if (json === null || (json.access !== "full" && json.access !== "monitoring")) {
+        return { ok: false, reason: "unreachable" };
+      }
 
-      // 새 쿠키 저장 + 세대 증가 + closed 해제(재페어링 시).
-      await registry.commitJoinCookies(connection.id, response.setCookies, { clearClosed: true });
+      // 쿠키 정책 검증 + 명부 등록/재페어링 + 영속 저장을 원자적으로 커밋한다.
+      // 실패 시 반쯤 등록된 항목이나 쿠키를 남기지 않고 예외도 밖으로 던지지 않는다.
+      let committed;
+      try {
+        committed = await registry.commitRemotePairing({
+          origin: link.origin,
+          hostname: link.hostname,
+          port: link.port,
+          fingerprint: link.fingerprint,
+          label: link.label,
+          setCookieHeaders: response.setCookies,
+          clearClosed: true,
+        });
+      } catch (error: unknown) {
+        deps.log?.(`connection-join commitRemotePairing failed: ${error instanceof Error ? error.message : String(error)}`);
+        return { ok: false, reason: "remote_target_persist_failed" };
+      }
+      if (!committed.ok) {
+        return { ok: false, reason: committed.reason };
+      }
+
+      const { connection, repaired } = committed;
       deps.relay?.cancelConnection(connection.id);
 
       try {
@@ -500,12 +541,9 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
         deps.log?.(`known-hosts sync on add failed: ${error instanceof Error ? error.message : String(error)}`);
       }
 
-      return {
-        ok: true,
-        id: connection.id,
-        ...(repaired ? { repaired: true } : {}),
-        access,
-      };
+      return repaired
+        ? { ok: true, id: connection.id, repaired: true }
+        : { ok: true, id: connection.id };
     });
   };
 
