@@ -50,7 +50,6 @@
     "features/*/host/**/*.ts",
     "features/*/shared/**/*.ts",
     "features/*/tests/**/*.ts",
-    "features/*/tests/**/*.tsx",
     "features/updates/runtime/**/*.ts"
   ]
 }
