@@ -55,7 +55,7 @@ function closeGenerationTransports(previousId: string | null): void {
   }
 }
 
-function mergeSignal(generationSignal: AbortSignal, callerSignal?: AbortSignal | null): { readonly signal: AbortSignal; readonly cleanup: (keepGenerationWatch?: boolean) => void } {
+function mergeSignal(generationSignal: AbortSignal, callerSignal?: AbortSignal | null): { readonly signal: AbortSignal; readonly cleanup: () => void } {
   if (!callerSignal) return { signal: generationSignal, cleanup: () => undefined };
   if (typeof AbortSignal.any === "function") {
     return { signal: AbortSignal.any([generationSignal, callerSignal]), cleanup: () => undefined };
@@ -88,12 +88,9 @@ function mergeSignal(generationSignal: AbortSignal, callerSignal?: AbortSignal |
   callerSignal.addEventListener("abort", onCaller, { once: true });
   return {
     signal: controller.signal,
-    // 응답 헤더가 도착한 뒤 본문(`response.json()` 등) 읽는 도중에도 전환 중단을 전달해야 하므로
-    // `keepGenerationWatch === true`이면 `generationSignal` 감시(`{ once: true }`)를 유지한다.
-    // 본문 읽기가 끝나거나 전환으로 `generationSignal`이 중단되면 양쪽 리스너를 즉시 해제한다.
-    cleanup: (keepGenerationWatch = false) => {
-      if (!keepGenerationWatch) detach();
-    },
+    // 응답 헤더가 돌아오면 세대·호출자 신호의 리스너를 즉시 해제해 긴 세션 누수를 막는다.
+    // 헤더 뒤 늦은 본문 읽기의 세대 격리는 `guardResponseGeneration`이 전담한다.
+    cleanup: detach,
   };
 }
 
@@ -110,12 +107,10 @@ function guardResponseGeneration(
   response: Response,
   generation: number,
   connectionId: string,
-  onBodySettled?: () => void,
 ): Response {
   const assertCurrent = (): void => {
     if (generation !== currentGeneration) throw new ConnectionSwitchedError(connectionId);
   };
-  let cloned = false;
   return new Proxy(response, {
     get(target, prop) {
       if (
@@ -136,15 +131,12 @@ function guardResponseGeneration(
           } catch (error) {
             assertCurrent();
             throw error;
-          } finally {
-            if (!cloned) onBodySettled?.();
           }
         };
       }
       if (prop === "clone") {
         return () => {
           assertCurrent();
-          cloned = true;
           return guardResponseGeneration(target.clone(), generation, connectionId);
         };
       }
@@ -195,21 +187,19 @@ export async function serverRequest(path: string, init?: RequestInit): Promise<R
   if (!store) throw new NoActiveConnectionError();
   const generation = currentGeneration;
   const { signal, cleanup } = mergeSignal(generationAbort.signal, init?.signal);
-  let succeeded = false;
   try {
     const response = await store.request(path, init ? { ...init, signal } : { signal });
     if (generation !== currentGeneration) {
       throw new ConnectionSwitchedError(store.id);
     }
-    succeeded = true;
-    return guardResponseGeneration(response, generation, store.id, () => cleanup(false));
+    return guardResponseGeneration(response, generation, store.id);
   } catch (error) {
     if (generation !== currentGeneration) {
       throw new ConnectionSwitchedError(store.id);
     }
     throw error;
   } finally {
-    cleanup(succeeded);
+    cleanup();
   }
 }
 
