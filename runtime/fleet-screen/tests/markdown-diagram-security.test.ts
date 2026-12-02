@@ -9,6 +9,7 @@ import { createChatFileLinkPorts } from "../features/execution/client/agent/chat
 
 interface InstalledHydrator {
   installDiagramHydrator: (root: ParentNode) => void;
+  releaseDiagramHydrator: (root: ParentNode) => void;
 }
 
 type DialogConstructor = typeof HTMLDialogElement;
@@ -29,11 +30,15 @@ vi.mock("mermaid", () => ({
   },
 }));
 
+let lastHydrator: InstalledHydrator | null = null;
+
 async function loadHydrator(): Promise<InstalledHydrator> {
+  lastHydrator?.releaseDiagramHydrator(document.body);
   vi.resetModules();
   initializeMock.mockClear();
   renderMock.mockClear();
-  return (await import("@fleet-console/markdown/mermaid")) as unknown as InstalledHydrator;
+  lastHydrator = (await import("@fleet-console/markdown/mermaid")) as unknown as InstalledHydrator;
+  return lastHydrator;
 }
 
 async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void> {
@@ -130,6 +135,8 @@ describe("diagram hydrator security", () => {
   });
 
   afterEach(() => {
+    lastHydrator?.releaseDiagramHydrator(document.body);
+    lastHydrator = null;
     renderMock.mockReset();
     initializeMock.mockReset();
   });
@@ -166,6 +173,33 @@ describe("diagram hydrator security", () => {
     expect(block.querySelector("foreignObject")).toBeNull();
     expect(block.outerHTML).not.toMatch(/<foreignObject/i);
     expect(block.querySelector("text")?.textContent).toBe("safe");
+  });
+
+  it("disconnects root MutationObserver on releaseDiagramHydrator and allows clean re-install", async () => {
+    renderMock.mockResolvedValue({
+      svg: `<svg xmlns="http://www.w3.org/2000/svg"><text>ok</text></svg>`,
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const { installDiagramHydrator, releaseDiagramHydrator } = await loadHydrator();
+    installDiagramHydrator(host);
+
+    host.innerHTML = placeholderHtml("graph TD; A-->B");
+    await waitFor(() => host.querySelector<HTMLElement>(".diagram-block")?.dataset.diagramState === "rendered");
+    expect(renderMock).toHaveBeenCalledTimes(1);
+
+    releaseDiagramHydrator(host);
+    host.innerHTML = placeholderHtml("graph TD; C-->D");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // 해제 후에는 새 블록이 추가돼도 관찰자가 반응하지 않는다.
+    expect(renderMock).toHaveBeenCalledTimes(1);
+    expect(host.querySelector<HTMLElement>(".diagram-block")?.dataset.diagramState).toBe("pending");
+
+    // 다시 설치(StrictMode 등)하면 즉시 스캔·관찰을 재개한다.
+    installDiagramHydrator(host);
+    await waitFor(() => host.querySelector<HTMLElement>(".diagram-block")?.dataset.diagramState === "rendered");
+    expect(renderMock).toHaveBeenCalledTimes(2);
+    releaseDiagramHydrator(host);
   });
 
   it("source declares strict Mermaid config (static check)", async () => {
