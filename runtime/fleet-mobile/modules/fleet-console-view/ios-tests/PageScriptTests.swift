@@ -3,39 +3,31 @@ import JavaScriptCore
 import XCTest
 @testable import FleetConsoleCore
 
-// 셸이 페이지에 넣는 스크립트를 문자열이 아니라 실제 JavaScript 엔진에서 돌려 본다. WKWebView가 주는 것 중
-// 스크립트가 쓰는 표면(window 이벤트, fetch, URL, 타이머, messageHandlers)만 흉내 낸다.
+// 셸이 WKWebView에 주입하는 스크립트(규격 4.2·5.1절)를 실제 JavaScriptCore 엔진에서 실행해 검증한다:
+// - 주 프레임 + 정확한 앱 출처 가드(서브프레임·타 출처는 무변경·무발행)
+// - JSON 이중 인용(라벨·값의 따옴표/스크립트 종료 문자열 이스케이프)
+// - Object.freeze 불변성 및 이벤트 전용 스크립트의 window.* 전역 미오염
 final class PageScriptTests: XCTestCase {
   private final class Page {
     let context = JSContext()!
-    var posted: [String] = []
     var exceptions: [String] = []
 
-    init(origin: String, status: String = #"{"name":"Fleet","version":"1.0.0"}"#) {
+    init(origin: String, isTopFrame: Bool = true) {
       context.exceptionHandler = { [weak self] _, value in self?.exceptions.append(value?.toString() ?? "?") }
-      let post: @convention(block) (String) -> Void = { [weak self] value in self?.posted.append(value) }
-      context.setObject(post, forKeyedSubscript: "__post" as NSString)
       context.evaluateScript("""
       const listeners = {};
-      const timers = [];
       globalThis.window = globalThis;
-      window.top = window;
+      window.top = \(isTopFrame ? "window" : "{}");
       globalThis.location = { origin: \(Self.quote(origin)) };
       window.addEventListener = (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); };
       window.removeEventListener = (type, fn) => { listeners[type] = (listeners[type] || []).filter((f) => f !== fn); };
       window.dispatchEvent = (event) => { (listeners[event.type] || []).slice().forEach((fn) => fn(event)); return true; };
-      globalThis.Event = class { constructor(type) { this.type = type; } };
       globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } };
-      globalThis.setTimeout = (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length - 1; };
-      globalThis.clearTimeout = (id) => { if (timers[id]) timers[id].live = false; };
-      globalThis.__fire = () => { timers.forEach((t) => { if (t.live) { t.live = false; t.fn(); } }); };
-      globalThis.__timerDelays = () => timers.map((t) => t.ms);
-      globalThis.__listenerCount = (type) => (listeners[type] || []).length;
-      globalThis.URL = class { constructor(url) { this.origin = url.match(/^[a-z]+:\\/\\/[^/]+/)[0]; } };
-      globalThis.fetch = async (path) => ({ ok: true, redirected: false, url: location.origin + path, json: async () => (\(status)) });
-      window.webkit = { messageHandlers: { fleetReadiness: { postMessage: (v) => __post(v) } } };
-      globalThis.__consoleEvents = [];
-      window.addEventListener('fleet-mobile-consoles', (e) => __consoleEvents.push(e.detail));
+      globalThis.__events = {};
+      for (const name of ['fleet-mobile-appearance', 'fleet-mobile-servers', 'fleet-mobile-call', 'fleet-mobile-lifecycle', 'fleet-mobile-link-result']) {
+        __events[name] = [];
+        window.addEventListener(name, (e) => __events[name].push(e.detail));
+      }
       """)
     }
 
@@ -47,88 +39,126 @@ final class PageScriptTests: XCTestCase {
     }
   }
 
-  private let readiness = ReadinessScript.source(nonce: "nonce-1", handler: "fleetReadiness")
+  func testAppearanceStorageAndServersScriptsFreezeGlobalsAndGuardOriginAndFrame() throws {
+    let origin = "https://127.0.0.1:41234"
+    let dangerousLabel = "\"); alert(1); (\"</script>"
 
-  // MARK: r7 — readiness waits for the page's first meaningful paint
+    let appearanceScript = AppearanceBridge.appScript(
+      Appearance(colorMode: .dark, fontScale: .large),
+      systemDark: true,
+      systemFontScale: 1.25,
+      appVersion: "1.2.3",
+      insets: AppearanceInsets(top: 59, right: 0, bottom: 34, left: 0),
+      gatewayOrigin: origin
+    )
 
-  func testAnOldPageWithoutThePaintSignalIsReadyAtOnce() {
-    let page = Page(origin: "https://127.0.0.1:41000")
-    page.run(readiness)
-    XCTAssertEqual(page.posted, ["nonce-1"])
+    let storage = DeviceStorage(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("page-script-\(UUID().uuidString).json"))
+    XCTAssertTrue(storage.set("fleet.theme", dangerousLabel))
+    let storageScript = storage.script(gatewayOrigin: origin)
+
+    let kv = InMemoryKeyValueStore()
+    let store = TargetStore(store: kv)
+    let rec = try XCTUnwrap(store.upsertRecord(PersistedTarget(
+      origin: "https://remote.example:7443",
+      hostname: "remote.example",
+      port: 7443,
+      label: dangerousLabel,
+      fingerprint: String(repeating: "A", count: 64),
+      loopback: LoopbackIdentity(host: "127.0.0.1", port: 0)
+    )))
+    let serversScript = ServersBridge.script(
+      MobileServersSnapshot(preferred: rec.id, servers: [ServerPresentationItem.from(record: rec, state: .ready)]),
+      gatewayOrigin: origin
+    )
+
+    // 1. 주 프레임 + 정확한 앱 출처에서는 전역 주입·Object.freeze·이벤트 발행이 모두 동작한다.
+    let page = Page(origin: origin, isTopFrame: true)
+    page.run(appearanceScript)
+    page.run(storageScript)
+    page.run(serversScript)
     XCTAssertEqual(page.exceptions, [])
+
+    XCTAssertEqual(page.value("window.__fleetMobileAppearance.colorMode").toString(), "dark")
+    XCTAssertEqual(page.value("window.__fleetMobileAppearance.systemFontScale").toDouble(), 1.25)
+    XCTAssertTrue(page.value("Object.isFrozen(window.__fleetMobileAppearance)").toBool())
+    XCTAssertTrue(page.value("Object.isFrozen(window.__fleetMobileAppearance.insets)").toBool())
+    XCTAssertEqual(page.value("__events['fleet-mobile-appearance'].length").toInt32(), 1)
+
+    XCTAssertEqual(page.value("window.__fleetMobileStorage.values['fleet.theme']").toString(), dangerousLabel)
+    XCTAssertTrue(page.value("Object.isFrozen(window.__fleetMobileStorage)").toBool())
+    XCTAssertTrue(page.value("Object.isFrozen(window.__fleetMobileStorage.values)").toBool())
+
+    XCTAssertEqual(page.value("window.__fleetMobileServers.preferred").toString(), rec.id)
+    XCTAssertEqual(page.value("window.__fleetMobileServers.servers[0].label").toString(), dangerousLabel)
+    XCTAssertTrue(page.value("Object.isFrozen(window.__fleetMobileServers)").toBool())
+    XCTAssertTrue(page.value("Object.isFrozen(window.__fleetMobileServers.servers[0])").toBool())
+    XCTAssertEqual(page.value("__events['fleet-mobile-servers'].length").toInt32(), 1)
+
+    // 2. 다른 출처 또는 서브프레임에서는 전역도 이벤트도 전혀 실행되지 않는다.
+    let foreign = Page(origin: "https://127.0.0.1:41235", isTopFrame: true)
+    foreign.run(appearanceScript)
+    foreign.run(storageScript)
+    foreign.run(serversScript)
+    XCTAssertEqual(foreign.exceptions, [])
+    XCTAssertTrue(foreign.value("window.__fleetMobileAppearance === undefined").toBool())
+    XCTAssertTrue(foreign.value("window.__fleetMobileStorage === undefined").toBool())
+    XCTAssertTrue(foreign.value("window.__fleetMobileServers === undefined").toBool())
+    XCTAssertEqual(foreign.value("__events['fleet-mobile-servers'].length").toInt32(), 0)
+
+    let iframe = Page(origin: origin, isTopFrame: false)
+    iframe.run(appearanceScript)
+    iframe.run(storageScript)
+    iframe.run(serversScript)
+    XCTAssertEqual(iframe.exceptions, [])
+    XCTAssertTrue(iframe.value("window.__fleetMobileAppearance === undefined").toBool())
+    XCTAssertTrue(iframe.value("window.__fleetMobileStorage === undefined").toBool())
+    XCTAssertTrue(iframe.value("window.__fleetMobileServers === undefined").toBool())
   }
 
-  func testAPageWithThePaintSignalIsReadyOnlyAfterItPainted() {
-    let page = Page(origin: "https://127.0.0.1:41000")
-    page.run("window.__fleetMobilePaintSignal = true;")
-    page.run(readiness)
-    XCTAssertEqual(page.posted, [], "readiness must wait for the paint event")
-    XCTAssertEqual(page.value("__timerDelays()[0]").toInt32(), 2500)
-    page.run("window.__fleetMobilePainted = true; window.dispatchEvent(new Event('fleet-mobile-painted'));")
-    XCTAssertEqual(page.posted, ["nonce-1"])
-    // 마감 타이머가 나중에 다시 보내지 않고, 리스너도 남지 않는다.
-    page.run("__fire();")
-    XCTAssertEqual(page.posted, ["nonce-1"])
-    XCTAssertEqual(page.value("__listenerCount('fleet-mobile-painted')").toInt32(), 0)
-  }
+  func testEventOnlyScriptsDeliverFrozenDetailsWithoutAddingGlobals() throws {
+    let origin = "https://127.0.0.1:41234"
+    let callScript = try XCTUnwrap(ServersBridge.callEventScript(requestId: "req-42", gatewayOrigin: origin))
+    let lifecycleScript = try XCTUnwrap(ServersBridge.lifecycleEventScript(type: "online", gatewayOrigin: origin))
+    let linkOkScript = try XCTUnwrap(ServersBridge.linkResultEventScript(
+      OsLinkResultEvent(result: .ok(id: "srv-1"), seq: 1),
+      gatewayOrigin: origin
+    ))
+    let linkFailScript = try XCTUnwrap(ServersBridge.linkResultEventScript(
+      OsLinkResultEvent(result: .failed(reason: "too_many_attempts", retryAfterSeconds: 30), seq: 2),
+      gatewayOrigin: origin
+    ))
 
-  func testAPageThatAlreadyPaintedIsReadyAtOnce() {
-    let page = Page(origin: "https://127.0.0.1:41000")
-    page.run("window.__fleetMobilePaintSignal = true; window.__fleetMobilePainted = true;")
-    page.run(readiness)
-    XCTAssertEqual(page.posted, ["nonce-1"])
-  }
-
-  func testAPageThatNeverPaintsIsStillReadyAtTheDeadline() {
-    let page = Page(origin: "https://127.0.0.1:41000")
-    page.run("window.__fleetMobilePaintSignal = true;")
-    page.run(readiness)
-    XCTAssertEqual(page.posted, [])
-    page.run("__fire();")
-    XCTAssertEqual(page.posted, ["nonce-1"])
-    page.run("window.dispatchEvent(new Event('fleet-mobile-painted'));")
-    XCTAssertEqual(page.posted, ["nonce-1"])
-  }
-
-  func testThePaintWaitNeverReplacesTheStatusCheck() {
-    let page = Page(origin: "https://127.0.0.1:41000", status: #"{"name":""}"#)
-    page.run("window.__fleetMobilePaintSignal = true; window.__fleetMobilePainted = true;")
-    page.run(readiness)
-    page.run("__fire();")
-    XCTAssertEqual(page.posted, [])
-  }
-
-  // MARK: r6 — a failed switch is announced once, in the event only
-
-  func testAFailedSwitchRidesOnlyOnTheOneEventDetail() throws {
-    let store = TargetStore(store: InMemoryKeyValueStore())
-    store.upsert(PersistedTarget(origin: "https://home.example:7443", hostname: "home.example", port: 7443, label: "Home",
-                                 fingerprint: String(repeating: "A", count: 64), loopback: LoopbackIdentity(host: "127.0.0.1", port: 41000)))
-    store.upsert(PersistedTarget(origin: "https://other.example:7444", hostname: "other.example", port: 7444, label: "Other",
-                                 fingerprint: String(repeating: "A", count: 64), loopback: LoopbackIdentity(host: "127.0.0.1", port: 41001)))
-    let records = store.records()
-    let hub = MobileConsolesHub()
-    // 이미 unavailable이었던 대상: 상태는 바뀌지 않지만 실패는 알려야 한다.
-    hub.recordConnectFailure(records[1].id, code: "remote_link_unreachable")
-    XCTAssertFalse(hub.attemptFailed(targetId: records[1].id, code: "remote_link_unreachable", seamless: true, activeVisible: true).changed)
-    let state = hub.state(records: records, activeOrigin: records[0].target.origin, arrivalFor: records[0].id, now: Date())
-
-    let page = Page(origin: "https://127.0.0.1:41000")
-    page.run(MobileConsolesBridge.script(state, gatewayOrigin: "https://127.0.0.1:41000", failed: records[1].id))
+    let page = Page(origin: origin, isTopFrame: true)
+    page.run(callScript)
+    page.run(lifecycleScript)
+    page.run(linkOkScript)
+    page.run(linkFailScript)
     XCTAssertEqual(page.exceptions, [])
-    XCTAssertEqual(page.value("__consoleEvents.length").toInt32(), 1)
-    XCTAssertEqual(page.value("__consoleEvents[0].failed").toString(), records[1].id)
-    XCTAssertEqual(page.value("__consoleEvents[0].consoles[1].status").toString(), "unavailable")
-    XCTAssertTrue(page.value("Object.isFrozen(__consoleEvents[0])").toBool())
-    XCTAssertTrue(page.value("window.__fleetMobileConsoles.failed === undefined").toBool(), "the document-start global never carries failed")
-    XCTAssertTrue(page.value("Object.isFrozen(window.__fleetMobileConsoles.consoles[1])").toBool())
 
-    // 다음 재발행(실패 없음)에는 failed가 없다. 다른 오리진의 문서는 아무것도 받지 않는다.
-    page.run(MobileConsolesBridge.script(state, gatewayOrigin: "https://127.0.0.1:41000"))
-    XCTAssertTrue(page.value("__consoleEvents[1].failed === undefined").toBool())
-    let foreign = Page(origin: "https://127.0.0.1:41001")
-    foreign.run(MobileConsolesBridge.script(state, gatewayOrigin: "https://127.0.0.1:41000", failed: records[1].id))
-    XCTAssertEqual(foreign.value("__consoleEvents.length").toInt32(), 0)
-    XCTAssertTrue(foreign.value("window.__fleetMobileConsoles === undefined").toBool())
+    XCTAssertEqual(page.value("__events['fleet-mobile-call'][0].request").toString(), "req-42")
+    XCTAssertTrue(page.value("Object.isFrozen(__events['fleet-mobile-call'][0])").toBool())
+    XCTAssertEqual(page.value("__events['fleet-mobile-lifecycle'][0].type").toString(), "online")
+
+    XCTAssertEqual(page.value("__events['fleet-mobile-link-result'].length").toInt32(), 2)
+    XCTAssertTrue(page.value("__events['fleet-mobile-link-result'][0].ok").toBool())
+    XCTAssertEqual(page.value("__events['fleet-mobile-link-result'][0].id").toString(), "srv-1")
+    XCTAssertEqual(page.value("__events['fleet-mobile-link-result'][0].seq").toInt32(), 1)
+    XCTAssertFalse(page.value("__events['fleet-mobile-link-result'][1].ok").toBool())
+    XCTAssertEqual(page.value("__events['fleet-mobile-link-result'][1].reason").toString(), "too_many_attempts")
+    XCTAssertEqual(page.value("__events['fleet-mobile-link-result'][1].retryAfterSeconds").toInt32(), 30)
+    XCTAssertEqual(page.value("__events['fleet-mobile-link-result'][1].seq").toInt32(), 2)
+    XCTAssertTrue(page.value("Object.isFrozen(__events['fleet-mobile-link-result'][1])").toBool())
+
+    // 이벤트 전용 스크립트는 window.* 전역을 만들지 않는다.
+    XCTAssertTrue(page.value("Object.keys(window).filter((k) => k.startsWith('__fleetMobile')).length === 0").toBool())
+
+    // 타 출처에서는 아무 이벤트도 전달되지 않는다.
+    let foreign = Page(origin: "https://127.0.0.1:49999", isTopFrame: true)
+    foreign.run(callScript)
+    foreign.run(lifecycleScript)
+    foreign.run(linkOkScript)
+    XCTAssertEqual(foreign.value("__events['fleet-mobile-call'].length").toInt32(), 0)
+    XCTAssertEqual(foreign.value("__events['fleet-mobile-lifecycle'].length").toInt32(), 0)
+    XCTAssertEqual(foreign.value("__events['fleet-mobile-link-result'].length").toInt32(), 0)
   }
 }

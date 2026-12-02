@@ -71,16 +71,20 @@ public extension Headers {
 }
 
 public enum HttpCodec {
-  private static let maxHeaderBytes = 64 * 1024
-  private static let maxLineBytes = 8 * 1024
+  static let maxHeaderBytes = 64 * 1024
+  static let maxLineBytes = 8 * 1024
   private static let CR: UInt8 = 0x0d
   private static let LF: UInt8 = 0x0a
 
   // MARK: - Reading
 
   public static func readRequest(_ input: ByteInput) throws -> HttpRequest {
-    let lines = try readHead(input)
-    let parts = lines[0].split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+    try parseRequestLines(try readHead(input))
+  }
+
+  static func parseRequestLines(_ lines: [String]) throws -> HttpRequest {
+    guard let first = lines.first else { throw HttpCodecError("empty_head") }
+    let parts = first.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
     if parts.count != 3 || parts[2] != "HTTP/1.1" || !isMethod(parts[0]) {
       throw HttpCodecError("bad_request_line")
     }
@@ -90,8 +94,12 @@ public enum HttpCodec {
   }
 
   public static func readResponse(_ input: ByteInput, requestMethod: String = "GET") throws -> HttpResponse {
-    let lines = try readHead(input)
-    guard let code = parseStatusCode(lines[0]) else { throw HttpCodecError("bad_status_line") }
+    try parseResponseLines(try readHead(input), requestMethod: requestMethod)
+  }
+
+  static func parseResponseLines(_ lines: [String], requestMethod: String = "GET") throws -> HttpResponse {
+    guard let first = lines.first else { throw HttpCodecError("empty_head") }
+    guard let code = parseStatusCode(first) else { throw HttpCodecError("bad_status_line") }
     let headers = try parseHeaders(Array(lines.dropFirst()))
     let body: BodyKind
     if requestMethod == "HEAD" || (100...199).contains(code) || code == 204 || code == 304 {
@@ -104,7 +112,7 @@ public enum HttpCodec {
       body = .untilClose
     }
     try validateFraming(headers)
-    return HttpResponse(statusLine: lines[0], code: code, headers: headers, bodyKind: body)
+    return HttpResponse(statusLine: first, code: code, headers: headers, bodyKind: body)
   }
 
   // MARK: - Writing

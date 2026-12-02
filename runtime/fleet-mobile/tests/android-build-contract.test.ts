@@ -58,11 +58,14 @@ describe("Fleet Mobile Android build contract", () => {
 
   it("verifies the dedicated access-link activity and secure loopback transport", () => {
     const tools = read("runtime/fleet-mobile/scripts/lib/android-tools.mjs");
-    const gateway = read("runtime/fleet-mobile/modules/fleet-console-view/android/src/main/java/com/dotobokuri/fleet/mobile/LoopbackGateway.kt");
+    const gateway = read("runtime/fleet-mobile/modules/fleet-console-view/android/src/main/java/com/dotobokuri/fleet/mobile/AppGateway.kt");
+    const support = read("runtime/fleet-mobile/modules/fleet-console-view/android/src/main/java/com/dotobokuri/fleet/mobile/GatewaySupport.kt");
     expect(tools).toContain("FleetLinkActivity");
     expect(tools).toContain("disable cleartext traffic");
     expect(gateway).toContain("SSLServerSocket");
     expect(gateway).toContain("validWebSocketAccept");
+    expect(support).toContain("validWebSocketAccept");
     expect(gateway).not.toContain("127.0.0.1\"");
+    expect(support).not.toContain("127.0.0.1\"");
   });
 });

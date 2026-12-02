@@ -1,16 +1,11 @@
 package com.dotobokuri.fleet.mobile
 
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.ServerSocket
+import java.math.BigInteger
 import java.net.Socket
 import java.net.URI
-import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -18,9 +13,10 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ExecutorService
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLServerSocket
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.Extension
@@ -29,265 +25,6 @@ import org.bouncycastle.asn1.x509.GeneralNames
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.Semaphore
-import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SSLSocket
-
-internal class LoopbackGateway(
-  private val target: PersistedTarget,
-  private val remote: RemoteConnection,
-  private val cookies: FleetCookieStore,
-) : AutoCloseable {
-  private val localTls = LocalTlsIdentity.create(target.loopback.host)
-  private val running = AtomicBoolean(false)
-  private val permits = Semaphore(MAX_CONNECTIONS)
-  private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
-  private val workers: ExecutorService = Executors.newCachedThreadPool { task ->
-    Thread(task, "fleet-mobile-gateway-client").apply { isDaemon = true }
-  }
-  private var server: ServerSocket? = null
-  private var acceptThread: Thread? = null
-  val secret: String = ByteArray(32).also(SecureRandom()::nextBytes).let {
-    Base64.getUrlEncoder().withoutPadding().encodeToString(it)
-  }
-  val port: Int get() = target.loopback.port
-  val host: String get() = target.loopback.host
-  val origin: String get() = target.loopback.origin
-  val consoleUrl: String get() = "$origin/console/"
-  val localCertificate: X509Certificate get() = localTls.certificate
-
-  fun start() {
-    check(running.compareAndSet(false, true))
-    try {
-      server = (localTls.context.serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
-        bind(InetSocketAddress(InetAddress.getByName(host), port), MAX_CONNECTIONS)
-        enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
-      }
-      acceptThread = Thread(::acceptLoop, "fleet-mobile-gateway-accept").apply {
-        isDaemon = true
-        start()
-      }
-    } catch (failure: Exception) {
-      running.set(false)
-      throw failure
-    }
-  }
-
-  fun installLocalCookie() {
-    cookies.applyAndAwait(
-      origin,
-      listOf("$COOKIE_NAME=$secret; HttpOnly; Secure; SameSite=Strict; Path=/"),
-    )
-  }
-
-  private fun acceptLoop() {
-    while (running.get()) {
-      val client = try { server?.accept() ?: break } catch (_: Exception) { break }
-      if (!permits.tryAcquire()) {
-        client.use { writeError(it, 503, "Gateway busy") }
-        continue
-      }
-      activeSockets += client
-      if (!running.get()) {
-        closeSocket(client)
-        permits.release()
-        continue
-      }
-      try {
-        workers.execute {
-          try {
-            handle(client)
-          } catch (_: Exception) {
-            // A client disconnect must never escape a gateway worker and terminate the app process.
-          } finally {
-            closeSocket(client)
-            permits.release()
-          }
-        }
-      } catch (_: RejectedExecutionException) {
-        closeSocket(client)
-        permits.release()
-      }
-    }
-  }
-
-  private fun handle(client: Socket) {
-    client.soTimeout = SOCKET_TIMEOUT_MS
-    val input = BufferedInputStream(client.getInputStream())
-    val output = BufferedOutputStream(client.getOutputStream())
-    val request = try { HttpCodec.readRequest(input) } catch (_: Exception) {
-      writeError(output, 400, "Bad request")
-      return
-    }
-    val expectedHost = "$host:$port"
-    if (request.host != expectedHost || !request.hasCookie(COOKIE_NAME, secret)) {
-      writeError(output, 403, "Forbidden")
-      return
-    }
-    if (request.method == "CONNECT" || request.target.startsWith("http://") || request.target.startsWith("https://") ||
-      !request.target.startsWith("/") || request.target.startsWith("//")) {
-      writeError(output, 400, "Bad request")
-      return
-    }
-    val websocket = request.isWebSocketUpgrade
-    val websocketKey = if (websocket) request.headers.first("Sec-WebSocket-Key")?.takeIf(String::isNotBlank) else null
-    if (websocket && websocketKey == null) {
-      writeError(output, 400, "Bad WebSocket request")
-      return
-    }
-    val upstream = try { remote.openPinnedSocket(target) } catch (_: Exception) {
-      writeError(output, 502, "Bad gateway")
-      return
-    }
-    activeSockets += upstream
-    if (!running.get()) {
-      closeSocket(upstream)
-      return
-    }
-    try {
-      relayRequest(request, input, upstream, websocket)
-      relayResponse(client, input, upstream, output, request.method, websocket, websocketKey)
-    } catch (_: Exception) {
-      if (!client.isClosed) {
-        try { writeError(output, 502, "Bad gateway") } catch (_: Exception) { }
-      }
-    } finally {
-      closeSocket(upstream)
-    }
-  }
-
-  private fun relayRequest(request: HttpRequest, localInput: InputStream, upstream: SSLSocket, websocket: Boolean) {
-    val output = BufferedOutputStream(upstream.outputStream)
-    val remoteCookie = cookies.readRemote(target.origin, target.port)
-    var rewritten = GatewayPolicy.rewriteRequestHeaders(
-      request.headers,
-      origin,
-      target.origin,
-      target.authority,
-      remoteCookie,
-      websocket,
-    )
-    if (request.bodyKind == BodyKind.CHUNKED) {
-      rewritten = Headers(rewritten.entries + Header("Transfer-Encoding", "chunked"))
-    }
-    HttpCodec.writeHead(output, "${request.method} ${request.target} HTTP/1.1", rewritten)
-    when (request.bodyKind) {
-      BodyKind.NONE -> output.flush()
-      is BodyKind.FIXED -> {
-        HttpCodec.copyExactly(localInput, output, request.bodyKind.length)
-        output.flush()
-      }
-      BodyKind.CHUNKED -> {
-        HttpCodec.copyChunked(localInput, output, decode = false)
-        output.flush()
-      }
-      BodyKind.UNTIL_CLOSE -> throw IllegalArgumentException("request_body_until_close")
-    }
-  }
-
-  private fun relayResponse(
-    client: Socket,
-    localInput: InputStream,
-    upstream: SSLSocket,
-    localOutput: BufferedOutputStream,
-    requestMethod: String,
-    websocket: Boolean,
-    websocketKey: String?,
-  ) {
-    val input = BufferedInputStream(upstream.inputStream)
-    // Response headers may legitimately arrive late. The 8s connect budget inherited from
-    // openPinnedSocket would cut such responses, so only the header wait is widened;
-    // prepare() below restores the connect budget for body reads.
-    ResponseSocketPolicy.prepareForHeaders(upstream)
-    val response = HttpCodec.readResponse(input, requestMethod)
-    if (response.code in 300..399) {
-      writeError(localOutput, 502, "Remote redirect refused")
-      return
-    }
-    if (websocket && response.code == 101 && !GatewayPolicy.validWebSocketAccept(websocketKey!!, response.headers)) {
-      writeError(localOutput, 502, "Bad WebSocket handshake")
-      return
-    }
-    val setCookies = response.headers.values("Set-Cookie")
-    if (setCookies.isNotEmpty()) cookies.applyRemoteAndAwait(target.origin, target.port, setCookies)
-    val rewritten = try {
-      GatewayPolicy.rewriteResponseHeaders(response.headers, target.origin, origin, websocket && response.code == 101)
-    } catch (_: IllegalArgumentException) {
-      writeError(localOutput, 502, "Bad gateway")
-      return
-    }
-    HttpCodec.writeHead(localOutput, response.statusLine, rewritten)
-    localOutput.flush()
-    if (websocket && response.code == 101) {
-      client.soTimeout = 0
-      upstream.soTimeout = 0
-      relayBidirectionally(client, localInput, input, localOutput, upstream)
-      return
-    }
-    ResponseSocketPolicy.prepare(upstream, response)
-    when (response.bodyKind) {
-      BodyKind.NONE -> Unit
-      is BodyKind.FIXED -> HttpCodec.copyExactly(input, localOutput, response.bodyKind.length, flushEach = response.isEventStream)
-      BodyKind.CHUNKED -> HttpCodec.copyChunked(input, localOutput, decode = false, flushEach = response.isEventStream)
-      BodyKind.UNTIL_CLOSE -> HttpCodec.copyUntilEof(input, localOutput, response.isEventStream)
-    }
-    localOutput.flush()
-  }
-
-  private fun relayBidirectionally(
-    client: Socket,
-    localInput: InputStream,
-    upstreamInput: InputStream,
-    localOutput: OutputStream,
-    upstream: SSLSocket,
-  ) {
-    BidirectionalRelay.run(
-      client,
-      localInput,
-      upstreamInput,
-      localOutput,
-      upstream,
-      workers,
-      ::closeSocket,
-    )
-  }
-
-  override fun close() {
-    if (!running.compareAndSet(true, false)) return
-    try { server?.close() } catch (_: Exception) { }
-    acceptThread?.interrupt()
-    activeSockets.toList().forEach(::closeSocket)
-    workers.shutdownNow()
-  }
-
-  private fun closeSocket(socket: Socket) {
-    activeSockets -= socket
-    try { socket.close() } catch (_: Exception) { }
-  }
-
-  private fun writeError(socket: Socket, code: Int, reason: String) {
-    try {
-      writeError(BufferedOutputStream(socket.getOutputStream()), code, reason)
-    } catch (_: Exception) {
-      // The peer may already be gone; the error response is best-effort only.
-    }
-  }
-
-  private fun writeError(output: OutputStream, code: Int, reason: String) {
-    GatewayErrorResponse.write(output, code, reason)
-  }
-
-  private companion object {
-    const val COOKIE_NAME = "fleet_mobile_gateway"
-    const val MAX_CONNECTIONS = 16
-    const val SOCKET_TIMEOUT_MS = 30_000
-  }
-}
 
 internal object ResponseSocketPolicy {
   /** Connect-phase budget (RemoteConnection's 8s). Restored for body reads after headers arrive. */
@@ -304,28 +41,6 @@ internal object ResponseSocketPolicy {
 
   fun prepare(upstream: Socket, response: HttpResponse) {
     upstream.soTimeout = if (response.isEventStream) 0 else BODY_TIMEOUT_MS
-  }
-}
-
-internal object GatewayErrorResponse {
-  fun write(output: OutputStream, code: Int, reason: String) {
-    try {
-      val body = "$reason\n".toByteArray(Charsets.UTF_8)
-      HttpCodec.writeHead(
-        output,
-        "HTTP/1.1 $code $reason",
-        Headers(listOf(
-          Header("Content-Type", "text/plain; charset=utf-8"),
-          Header("Content-Length", body.size.toString()),
-          Header("Cache-Control", "no-store"),
-          Header("Connection", "close"),
-        )),
-      )
-      output.write(body)
-      output.flush()
-    } catch (_: Exception) {
-      // A closed TLS socket cannot receive an error body and must not crash the process.
-    }
   }
 }
 
@@ -359,11 +74,13 @@ internal object BidirectionalRelay {
 
 internal data class LocalTlsIdentity(val context: SSLContext, val certificate: X509Certificate) {
   companion object {
-    fun create(host: String, now: Date = Date()): LocalTlsIdentity {
+    const val DEFAULT_TTL_MS = 30L * 24 * 60 * 60 * 1000L
+
+    fun create(host: String, now: Date = Date(), ttlMs: Long = DEFAULT_TTL_MS): LocalTlsIdentity {
       val keys = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
       val subject = X500Name("CN=$host")
       val notBefore = Date(now.time - 60_000)
-      val notAfter = Date(now.time + 24 * 60 * 60 * 1000L)
+      val notAfter = Date(now.time + ttlMs)
       val certificate = JcaX509CertificateConverter().getCertificate(
         JcaX509v3CertificateBuilder(
           subject,

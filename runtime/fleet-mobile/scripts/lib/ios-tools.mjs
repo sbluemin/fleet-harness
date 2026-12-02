@@ -168,3 +168,19 @@ export function verifyEmbeddedBundle(zipEntries) {
   const bundles = zipEntries.filter((entry) => /^Payload\/[^/]+\.app\/main\.jsbundle$/.test(entry));
   if (bundles.length !== 1) fail(`IPA must embed exactly one main.jsbundle; got ${bundles.length}`);
 }
+
+// IPA(zip)의 엔트리 목록에 실은 화면(console/manifest.json·index.html)이 들어 있고 .map 소스맵이 없는지 확인한다.
+export function verifyEmbeddedConsoleAssets(zipEntries) {
+  const manifests = zipEntries.filter((entry) => /^Payload\/[^/]+\.app\/console\/manifest\.json$/.test(entry));
+  if (manifests.length !== 1) {
+    fail(`IPA must embed exactly one console/manifest.json; got ${manifests.length}`);
+  }
+  const entries = zipEntries.filter((entry) => /^Payload\/[^/]+\.app\/console\/index\.html$/.test(entry));
+  if (entries.length !== 1) {
+    fail(`IPA must embed exactly one console/index.html; got ${entries.length}`);
+  }
+  const maps = zipEntries.filter((entry) => /^Payload\/[^/]+\.app\/console\/.*\.map$/i.test(entry));
+  if (maps.length > 0) {
+    fail(`IPA must not embed sourcemaps under console/: ${maps.join(", ")}`);
+  }
+}
