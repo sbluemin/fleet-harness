@@ -1,12 +1,16 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
-import { isFleetMobileShell, openInDefaultOsBrowser } from "@fleet-console/link/core";
 import { createPortal } from "react-dom";
 import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import {
+  getTransitionalServer,
+  getTransitionalSlots,
+  serverMediaUrl,
+} from "../../../core/client/src/runtime/transitional/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -219,6 +223,19 @@ function initialsOf(name: string): string {
   return (words.length === 1 ? first(words[0]!) : first(words[0]!) + first(words[1]!)).toUpperCase();
 }
 
+function resolvePluginMediaUrl(path: string): string {
+  return getTransitionalServer() ? serverMediaUrl(path) : path;
+}
+
+function openExternalAuthUrl(url: string): void {
+  const openExternal = getTransitionalSlots()?.shell.openExternal;
+  if (openExternal) {
+    openExternal(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 /**
  * 마켓플레이스·플러그인 머리 타일 — 아이콘이 없으면(대부분이다) 무채색 이니셜, 플러그인이 낸 아이콘이 있으면 같은 자리·같은 모서리의
  * 그림이다. 그림을 읽지 못하면 이니셜로 돌아간다. 이름은 옆 글자가 말하므로 타일은 장식이다.
@@ -228,7 +245,7 @@ function PluginTile({ name, iconId, size }: { readonly name: string; readonly ic
   if (iconId && broken !== iconId) {
     return (
       <span className={`commodore-tile is-${size} has-icon`} aria-hidden="true">
-        <img src={pluginIconPath(iconId)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(iconId)} />
+        <img src={resolvePluginMediaUrl(pluginIconPath(iconId))} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(iconId)} />
       </span>
     );
   }
@@ -364,7 +381,7 @@ function MarketplaceTile({ marketplace, size }: { readonly marketplace: Marketpl
   return (
     <span className={`commodore-tile is-${size} commodore-market-tile${showIcon ? " has-icon" : ""}${marketplace.enabled ? "" : " is-off"}`} aria-hidden="true">
       {showIcon
-        ? <img src={marketplaceIconPath(marketplace.name)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(marketplace.name)} />
+        ? <img src={resolvePluginMediaUrl(marketplaceIconPath(marketplace.name))} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(marketplace.name)} />
         : initialsOf(marketplace.name)}
     </span>
   );
@@ -645,12 +662,18 @@ function prepareExternalWindow(): (url: string | null) => void {
     if (placeholder && !placeholder.closed) {
       try { placeholder.opener = null; placeholder.location.href = url; return; } catch { placeholder.close(); }
     }
-    openInDefaultOsBrowser(url);
+    openExternalAuthUrl(url);
   };
 }
 
-/** Console 을 이 컴퓨터의 loopback 으로 열었는가 — 아니면 인증 콜백이 브라우저 쪽 기기로 돌아오지 못한다. */
-const onConsoleComputer = (): boolean => ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
+/** Console 을 이 컴퓨터의 loopback(또는 네이티브 앱의 home 서버)으로 열었는가 — 아니면 인증 콜백이 브라우저 쪽 기기로 돌아오지 못한다. */
+const onConsoleComputer = (): boolean => {
+  const server = getTransitionalServer();
+  if (server?.kind === "remote") return false;
+  const slots = getTransitionalSlots();
+  if (slots?.shell.appVersion !== null && slots !== null && server?.kind === "home") return true;
+  return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
+};
 
 /** 전역·사령관·상세가 함께 쓰는 인라인 MCP OAuth·API 키 제어기. */
 function usePluginAuthController(t: T, scope: string | null, installedKey: string) {
@@ -673,8 +696,15 @@ function usePluginAuthController(t: T, scope: string | null, installedKey: strin
   };
   const startAuth = (pluginId: string, server: string) => {
     if (busyPlugin) return;
-    const shell = isFleetMobileShell();
-    const open = shell ? null : prepareExternalWindow();
+    const shellSlot = getTransitionalSlots()?.shell ?? null;
+    // 네이티브 모바일 앱(compact + appVersion)에서는 빈 탭 선점 없이 단추를 세우고,
+    // 네이티브 데스크톱(wide + appVersion)은 `shell.openExternal`로, 웹 탭은 팝업 차단 회피용 선점 창으로 연다.
+    const compactNative = shellSlot !== null && shellSlot.appVersion !== null && shellSlot.layout === "compact";
+    const open = compactNative
+      ? null
+      : shellSlot !== null && shellSlot.appVersion !== null
+        ? (url: string | null) => { if (url) shellSlot.openExternal(url); }
+        : prepareExternalWindow();
     setBusyPlugin(pluginId); setFailure(null); setReady(null);
     const apply = auth.track();
     void postCommodorePlugins<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { ...scopeBody, pluginId, server, action: "start" })
@@ -727,9 +757,9 @@ function usePluginAuthController(t: T, scope: string | null, installedKey: strin
               <Fragment key={server.server}>
                 <span className="commodore-plugins-state is-syncing" role="status"><span className="commodore-market-spin" aria-hidden="true" />{t("commodore.plugins.auth.pending")}</span>
                 {readyHit?.server === server.server ? (
-                  <button type="button" className="commodore-plugins-text is-go" onClick={() => { openInDefaultOsBrowser(readyHit.url); setReady(null); }}>{t("commodore.plugins.auth.openBrowser")}</button>
+                  <button type="button" className="commodore-plugins-text is-go" onClick={() => { openExternalAuthUrl(readyHit.url); setReady(null); }}>{t("commodore.plugins.auth.openBrowser")}</button>
                 ) : server.authUrl ? (
-                  <button type="button" className="commodore-plugins-text" onClick={() => { openInDefaultOsBrowser(server.authUrl!); }}>{t("commodore.plugins.auth.reopen")}</button>
+                  <button type="button" className="commodore-plugins-text" onClick={() => { openExternalAuthUrl(server.authUrl!); }}>{t("commodore.plugins.auth.reopen")}</button>
                 ) : null}
                 {server.local && !onConsoleComputer() ? (
                   <button type="button" className="commodore-plugins-text" onClick={() => setForm({ pluginId, kind: "callback", server: server.server })}>{t("commodore.plugins.auth.paste")}</button>

@@ -1,7 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { openInDefaultOsBrowser } from "@fleet-console/link/core";
 
 import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { useBrowserEngine } from "./browser-engine.js";
@@ -122,7 +121,7 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
     onClose();
     const external = openExternal ?? getTransitionalSlots()?.shell.openExternal;
     if (external) external(url);
-    else openInDefaultOsBrowser(url);
+    else window.open(url, "_blank", "noopener,noreferrer");
   };
 
   const unavailableHelp = viewOnly
