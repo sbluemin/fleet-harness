@@ -215,9 +215,9 @@ export function MobileSettingsPage({ embedded = false }: {
   }
 
   const connected = consoleState.connection === "live";
-  const consoleName = appearance.console?.label ?? window.location.hostname;
-  // 앱에서는 네이티브가 알려 준 주소만 보인다 — 웹뷰가 보는 루프백 주소는 사용자의 Console 주소가 아니다(NV-5).
-  const consoleAddress = appearance.nativeOwned ? appearance.console?.address ?? null : window.location.host;
+  const consoleName = appearance.console?.label ?? (consoleState.consoleName || "Fleet Console");
+  // 계약 v0.11: 화면은 주소를 받지 않는다. 런타임이 준 표시 전용 보조 글(`detail`)이 있을 때만 보조 줄을 그린다.
+  const consoleAddress = appearance.console?.address ?? null;
   return (
     <section className={`mobile-settings-page${embedded ? " is-embedded" : ""}`} aria-labelledby="mobile-settings-title">
       <h1 id="mobile-settings-title" className="mobile-visually-hidden">{t("mobile.home.settings")}</h1>

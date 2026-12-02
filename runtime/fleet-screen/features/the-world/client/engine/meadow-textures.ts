@@ -1049,6 +1049,7 @@ interface CachedMeadowTextures {
   readonly localeKey: "en" | "ko";
   readonly pack: Omit<MeadowTexturePack, "dispose">;
   readonly all: readonly Texture[];
+  refCount: number;
 }
 
 let cachedMeadowTextures: CachedMeadowTextures | null = null;
@@ -1060,13 +1061,24 @@ function resolveMeadowTextureLocale(): "en" | "ko" {
   return "ko";
 }
 
+function disposeMeadowEntry(entry: CachedMeadowTextures): void {
+  for (const tex of entry.all) {
+    const img: unknown = tex.image;
+    if (typeof HTMLCanvasElement !== "undefined" && img instanceof HTMLCanvasElement) {
+      img.width = 0;
+      img.height = 0;
+    }
+    tex.dispose();
+  }
+}
+
 function ensureCachedMeadowTextures(): CachedMeadowTextures {
   const localeKey = resolveMeadowTextureLocale();
   if (cachedMeadowTextures && cachedMeadowTextures.localeKey === localeKey) {
     return cachedMeadowTextures;
   }
-  if (cachedMeadowTextures) {
-    for (const tex of cachedMeadowTextures.all) tex.dispose();
+  if (cachedMeadowTextures && cachedMeadowTextures.refCount === 0) {
+    disposeMeadowEntry(cachedMeadowTextures);
     cachedMeadowTextures = null;
   }
 
@@ -1136,26 +1148,37 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
       roadSignLeftMap,
     },
     all,
+    refCount: 0,
   };
   return cachedMeadowTextures;
 }
 
 /**
- * 초원 PBR 텍스처 팩을 모듈 싱글톤 캐시에서 반환한다.
- * 더 월드를 닫았다 다시 입장해도 15개 Canvas2D 텍스처를 재생성하지 않아 재입장 히치가 0ms가 된다.
+ * 초원 PBR 텍스처 팩을 생성·반환한다.
+ * 참조 수로 중첩 런타임을 보호하며, 마지막 참조가 멱등하게 `dispose()`될 때 텍스처와 Canvas2D 백킹을
+ * 전부 정리해 이전 WebGLRenderer 참조 누적을 끊는다.
  */
 export function createMeadowTexturePack(): MeadowTexturePack {
-  const { pack } = ensureCachedMeadowTextures();
+  const entry = ensureCachedMeadowTextures();
+  entry.refCount += 1;
+  let disposed = false;
   return {
-    ...pack,
+    ...entry.pack,
     dispose() {
-      // 모듈 싱글톤 캐시가 수명 동안 텍스처를 보관한다.
+      if (disposed) return;
+      disposed = true;
+      if (entry.refCount > 0) entry.refCount -= 1;
+      if (entry.refCount > 0) return;
+      if (cachedMeadowTextures === entry) cachedMeadowTextures = null;
+      disposeMeadowEntry(entry);
     },
   };
 }
 
+/** 활성 참조가 없을 때만 모듈 캐시 텍스처와 Canvas2D 백킹을 정리한다. */
 export function disposeMeadowTexturePackCache(): void {
-  if (!cachedMeadowTextures) return;
-  for (const tex of cachedMeadowTextures.all) tex.dispose();
+  if (!cachedMeadowTextures || cachedMeadowTextures.refCount > 0) return;
+  const entry = cachedMeadowTextures;
   cachedMeadowTextures = null;
+  disposeMeadowEntry(entry);
 }

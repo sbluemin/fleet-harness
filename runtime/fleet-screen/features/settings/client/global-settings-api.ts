@@ -3,12 +3,13 @@ import { resolveExperimentSettings } from "@fleet-console/protocol/features/sett
 import { sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { ApiError } from "../../../core/client/src/integration/api.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import { normalizeUiFont } from "./ui-font.js";
 import { type ConsoleLanguagePreference, type CommanderFolds, type CommanderSortKey, type CommanderSortPreference, type GlobalSettingsMutationResult, type GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, REMOTE_PORT_MAX, REMOTE_PORT_MIN, isValidRemoteAccessAcknowledgment, isValidRemoteAccessId, isValidRemoteAccessPort, isValidRemoteAccessState, isValidRemoteFingerprint, isValidRemoteTimestamp, type RemoteAccessClass, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessLinkSummary, type RemoteAccessPairedDevice, type RemoteAccessStatus } from "../../remote-access/client/contracts.js";
 
 export async function fetchGlobalSettingsState(signal?: AbortSignal): Promise<GlobalSettingsState> {
-  const response = await fetch("/api/v1/settings/global", { signal });
+  const response = await serverRequest("/api/v1/settings/global", { signal });
   await assertOk(response);
   const payload = await response.json() as Partial<GlobalSettingsState>;
   const initial = assertGlobalSettingsState(payload, response.status);
@@ -20,13 +21,13 @@ export async function fetchGlobalSettingsState(signal?: AbortSignal): Promise<Gl
     if (raw) terminal = JSON.parse(raw);
   } catch { /* 접근 불가·손상 값은 서버 값과 기본값으로 이관한다. */ }
   if (!migrateTerminalFont(terminal)) terminal = null;
-  const migrated = await fetch("/api/v1/settings/fonts/migration", {
+  const migrated = await serverRequest("/api/v1/settings/fonts/migration", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ terminal }), signal,
   });
   // 모니터링 클라이언트는 읽을 수 있지만 쓸 수 없다. 이관이 권한 없는 읽기까지 가로막으면 안 된다.
   if (migrated.status === 401 || migrated.status === 403) return initial;
   await assertOk(migrated);
-  const confirmed = await fetch("/api/v1/settings/global", { signal });
+  const confirmed = await serverRequest("/api/v1/settings/global", { signal });
   await assertOk(confirmed);
   return assertGlobalSettingsState(await confirmed.json(), confirmed.status);
 }

@@ -1,5 +1,6 @@
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { serverRequest } from "../runtime/transitional/index.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
@@ -530,7 +531,7 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
   const url = refresh ? `${THE_WORLD_METRICS_PATH}?refresh=1` : THE_WORLD_METRICS_PATH;
   const run = async (): Promise<void> => {
     try {
-      const response = await fetch(url, {
+      const response = await serverRequest(url, {
         method: "GET",
         headers: { Accept: "application/json" },
       });
