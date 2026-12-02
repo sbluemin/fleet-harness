@@ -923,10 +923,16 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
 
       const existing = [...entries.values()].find((e) => e.origin === input.origin && e.kind === "remote");
       if (existing) {
+        const fingerprintChanged = existing.fingerprint !== null && existing.fingerprint !== fingerprint;
         existing.hostname = parsed.hostname;
         existing.port = parsed.port;
         existing.fingerprint = fingerprint;
         existing.approved = approved;
+        if (fingerprintChanged && existing.cookies.size > 0) {
+          // 지문이 바뀌면 옛 신원이 발급한 쿠키는 새 신원에 전달되지 않게 비운다.
+          existing.cookies.clear();
+          persistCookies();
+        }
         if (input.clearClosed) {
           existing.closed = false;
         }

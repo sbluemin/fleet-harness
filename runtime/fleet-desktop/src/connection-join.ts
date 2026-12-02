@@ -1,4 +1,4 @@
-import { parseAccessLink, type ValidatedAccessLink } from "@fleet-console/protocol/remote";
+import { normalizeFingerprint, parseAccessLink, type ValidatedAccessLink } from "@fleet-console/protocol/remote";
 
 import {
   RelayPinMismatchError,
@@ -322,8 +322,8 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       }
 
       if (response.status === 409) {
-        // 409(paired_device_limit·control_held)는 네트워크 장애("unreachable")가 아니다.
-        // 공용 JoinOutcome에 전용 conflict 종류가 없으므로 재시도 루프를 피하기 위해 ended로 보고한다.
+        // 1.0 서버는 토큰 없는 join에 409를 내지 않는다(`control_held`는 core `12f07d026`에서 제거된
+        // 옛 서버 규칙). 계약 밖 409 응답은 재시도 루프("unreachable")를 피하기 위해 ended로 닫아 둔다.
         const errorCode = typeof json?.error === "string" && json.error.trim().length > 0
           ? json.error.trim()
           : "conflict";
@@ -405,9 +405,16 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
-      // 이미 등록된 원격을 다시 페어링할 때는 기존 페어링 쿠키를 함께 실어 서버가 자기 교체로 처리하게 한다
-      // (PAIRED_DEVICE_LIMIT에 닿아 있어도 순증가 0으로 통과).
-      if (latestExisting) {
+      // 이미 등록된 원격을 다시 페어링할 때, 옛 페어링 쿠키는 새 링크의 지문이 저장된 지문과 같을 때만 싣는다.
+      // - 지문이 같으면 core 토큰 join(`features/remote-access/host/pairing-routes.ts` 122~149행)이
+      //   같은 기기의 자기 교체로 처리해 PAIRED_DEVICE_LIMIT에 닿아 있어도 순증가 0으로 통과한다.
+      // - 지문이 다르면 옛 쿠키는 옛 신원이 발급한 자격이므로 가짜 링크·다른 서버로 새지 않게 싣지 않고
+      //   토큰만으로 join한다(409 `paired_device_limit`가 돌아오면 아래에서 `remote_link_device_limit`로 안내).
+      const normalizedLinkFp = normalizeFingerprint(link.fingerprint);
+      const sameIdentityRepair = latestExisting !== null
+        && latestExisting.fingerprint !== null
+        && normalizeFingerprint(latestExisting.fingerprint) === normalizedLinkFp;
+      if (sameIdentityRepair) {
         const creds = registry.snapshotRequestCredentials(latestExisting.id);
         if (creds?.cookieHeader) {
           headers.Cookie = creds.cookieHeader;
@@ -451,10 +458,15 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       const json = parseJsonRecord(bodyBuffer);
 
       if (response.status === 409) {
-        const errCode = typeof json?.error === "string" && json.error.length > 0 ? json.error : "remote_link_control_held";
+        const errCode = typeof json?.error === "string" && json.error.trim().length > 0 ? json.error.trim() : null;
+        if (errCode === "paired_device_limit") {
+          // 페어링 기기 한도 도달(지문이 바뀐 재페어링에서 옛 쿠키를 싣지 않았을 때도 발생 가능).
+          // 사람에게 "서버 설정에서 옛 기기를 지운 뒤 다시 페어링"을 안내하는 공용 사유 코드를 돌려준다.
+          return { ok: false, reason: "remote_link_device_limit" };
+        }
         return {
           ok: false,
-          reason: errCode === "paired_device_limit" ? "paired_device_limit" : errCode,
+          reason: errCode ?? "remote_link_conflict",
         };
       }
       if (response.status === 401) {

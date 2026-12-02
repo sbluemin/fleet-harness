@@ -1059,6 +1059,107 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     expect(forgetElapsedMs).toBeLessThan(2_000);
     expect(registry.get(remote.id)).toBeNull();
   });
+
+  it("sends the old pairing cookie on re-pair ONLY when the fingerprint matches, and maps 409 paired_device_limit to remote_link_device_limit", async () => {
+    const cookiesSeenA: Array<string | undefined> = [];
+    const serverA = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        cookiesSeenA.push(req.headers.cookie);
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": [
+            `fleet_console_pairing_${serverA.port}=PAIR_IDENTITY_A; HttpOnly; Secure`,
+            `fleet_console_session_${serverA.port}=SESS_IDENTITY_A; HttpOnly; Secure`,
+          ],
+        });
+        res.end(JSON.stringify({ access: "full" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const cookiesSeenB: Array<string | undefined> = [];
+    let returnDeviceLimit = true;
+    const serverB = await startHttpsTestServer(CERT_B, KEY_B, FP_B, (req, res) => {
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        cookiesSeenB.push(req.headers.cookie);
+        if (returnDeviceLimit) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "paired_device_limit" }));
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": `fleet_console_session_${serverB.port}=SESS_IDENTITY_B; HttpOnly; Secure`,
+        });
+        res.end(JSON.stringify({ access: "full" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const registry = createConnectionRegistry();
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      confirmApproval: async () => true,
+    });
+
+    // 1. Initial pair on serverA -> re-pair with SAME fingerprint FP_A includes old pairing cookie!
+    const linkA = encodeAccessLink({
+      endpoint: serverA.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_A,
+      label: "Same Identity",
+    });
+    const firstA = await joinExec.add(linkA);
+    expect(firstA).toMatchObject({ ok: true, access: "full" });
+    if (!firstA.ok) throw new Error("expected ok");
+    expect(cookiesSeenA[0]).toBeUndefined();
+
+    const repairSameFp = await joinExec.add(linkA);
+    expect(repairSameFp).toEqual({ ok: true, id: firstA.id, repaired: true, access: "full" });
+    expect(cookiesSeenA[1]).toContain(`fleet_console_pairing_${serverA.port}=PAIR_IDENTITY_A`);
+
+    // 2. Existing entry on serverB's origin has OLD fingerprint FP_A + OLD cookie PAIR_FROM_OLD_IDENTITY.
+    //    Re-pairing with DIFFERENT fingerprint FP_B must NOT send the old cookie!
+    const oldIdentity = registry.upsertRemote({
+      origin: serverB.origin,
+      hostname: "127.0.0.1",
+      port: serverB.port,
+      fingerprint: FP_A,
+      label: "Rotated Server",
+      approved: true,
+    }).connection;
+    await registry.seedCookiesIfEmpty(oldIdentity.id, [
+      { name: `fleet_console_pairing_${serverB.port}`, value: "PAIR_FROM_OLD_IDENTITY" },
+    ]);
+
+    const linkNewFp = encodeAccessLink({
+      endpoint: serverB.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_B,
+      label: "Rotated Server",
+    });
+
+    // 2a. Server returns 409 paired_device_limit -> old cookie NOT leaked, returns remote_link_device_limit, old entry preserved!
+    const limitRes = await joinExec.add(linkNewFp);
+    expect(limitRes).toEqual({ ok: false, reason: "remote_link_device_limit" });
+    expect(cookiesSeenB[0]).toBeUndefined();
+    expect(registry.get(oldIdentity.id)?.fingerprint).toBe(FP_A);
+    expect(registry.snapshotRequestCredentials(oldIdentity.id)?.cookieHeader).toContain("PAIR_FROM_OLD_IDENTITY");
+
+    // 2b. After user clears an old device on server settings, retry succeeds -> still NO old cookie sent, and old cookies cleared!
+    returnDeviceLimit = false;
+    const okNewFp = await joinExec.add(linkNewFp);
+    expect(okNewFp).toEqual({ ok: true, id: oldIdentity.id, repaired: true, access: "full" });
+    expect(cookiesSeenB[1]).toBeUndefined();
+    expect(registry.get(oldIdentity.id)?.fingerprint).toBe(FP_B);
+    const finalCookies = registry.snapshotRequestCredentials(oldIdentity.id)?.cookieHeader ?? "";
+    expect(finalCookies).toContain(`fleet_console_session_${serverB.port}=SESS_IDENTITY_B`);
+    expect(finalCookies).not.toContain("PAIR_FROM_OLD_IDENTITY");
+  });
 });
 
 describe("relay concurrency: open SSE streams do not block concurrent requests across 4 servers", () => {
