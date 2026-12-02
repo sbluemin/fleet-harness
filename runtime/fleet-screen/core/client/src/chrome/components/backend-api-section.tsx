@@ -5,6 +5,7 @@ import type { Translate } from "@fleet-console/i18n";
 import { loadApiCatalog, useApiCatalogStore } from "../../integration/backend-api-catalog.js";
 import { useT, type CoreMessageKey } from "../../i18n/index.js";
 import type { ApiCatalogEntry } from "../../integration/types.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 
 import { SettingsHelp } from "./settings-help.js";
 
@@ -43,9 +44,16 @@ type FacetKey = `method:${string}` | `gate:${string}` | `transport:${string}`;
 
 export function BackendApiSection() {
   const t = useT();
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const store = useApiCatalogStore();
+  const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [query, setQuery] = useState("");
   const [facets, setFacets] = useState<ReadonlySet<FacetKey>>(() => new Set());
+  if (trackedKey !== activeServerKey) {
+    setTrackedKey(activeServerKey);
+    if (query !== "") setQuery("");
+    if (facets.size > 0) setFacets(new Set());
+  }
   const entries = store.state ?? [];
 
   const hierarchy = useMemo(
@@ -67,7 +75,7 @@ export function BackendApiSection() {
     const controller = new AbortController();
     void loadApiCatalog(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [activeServerKey]);
 
   const toggleFacet = (facet: FacetKey) => {
     setFacets((current) => {
@@ -162,7 +170,13 @@ function routeSummaryKey(routeCount: number, groupCount: number): CoreMessageKey
  * DOM에도 없다. 카탈로그가 두 배가 되어도 첫 화면은 그룹 줄 수만큼만 길어진다.
  */
 export function ApiCatalogIndex({ heading, groups }: { readonly heading: string; readonly groups: readonly ApiCatalogGroup[] }) {
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  if (trackedKey !== activeServerKey) {
+    setTrackedKey(activeServerKey);
+    if (expanded.size > 0) setExpanded(new Set());
+  }
   const headingId = useId();
 
   const toggle = (label: string) => {

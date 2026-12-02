@@ -11,6 +11,7 @@ import type { ConversationToolScope, PaneDescriptor, PaneOpenRequest } from "../
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 import { createHostCapabilities } from "../../integration/feature-capabilities.js";
+import { useOptionalActiveServerStore, useOptionalServerRegistry } from "../../runtime/screen-context.js";
 import { isPaneExpanded, openExpandedPane } from "./expanded-pane-surface.js";
 import { EXPANDED_PANE_SURFACE_ID } from "./pane-target.js";
 import { PaneBody, usePaneContext } from "./pane-body.js";
@@ -139,16 +140,25 @@ export const RailSurface = memo(function RailSurface({
   // 되살아난다(닫기=언마운트 계약). React는 물러나는 트리의 passive cleanup을 도착 트리의
   // mount effect보다 먼저 돌리므로 도착 본문이 마운트에서 여는 detail은 여기 걸리지 않고,
   // StrictMode 예행에서도 효과가 세운 열은 재설치가 다시 세운다.
+  const originServer = useOptionalActiveServerStore();
+  const serverRegistry = useOptionalServerRegistry();
+  const originServerRef = useRef(originServer);
   const panesRef = useRef(binding.panes);
   panesRef.current = binding.panes;
   useEffect(() => () => {
+    // 서버 전환으로 언마운트되는 경우는 떠나는 서버의 `core:pane` 버킷을 보존해야 하며
+    // 도착 서버의 버킷에서 페인을 닫아서는 안 된다.
+    const mountedServer = originServerRef.current;
+    if (mountedServer !== null && serverRegistry !== null && serverRegistry.activeId.get() !== mountedServer.id) {
+      return;
+    }
     for (const pane of panesRef.current) {
       if (pane.role === "primary" || pane.keepAlive === true) continue;
       // 호스트가 닫는 모든 경로는 onClose를 통보한다(Workspace pane 계약) — 캡션 닫기와 같은 문.
       // 빼먹으면 플러그인은 그 문서가 여전히 열려 있다 믿고 다음 상태 발행에서 되살린다.
       closePane(pane.id, pane.onClose ? { onClose: pane.onClose } : {});
     }
-  }, []);
+  }, [serverRegistry]);
 
   const primary = useMemo(
     () => binding.panes.find((pane) => pane.role === "primary") ?? binding.panes[0],

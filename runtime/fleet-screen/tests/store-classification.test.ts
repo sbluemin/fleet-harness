@@ -56,6 +56,8 @@ import {
   notifyConsoleStoreActiveServerChanged,
   setActiveObjective,
 } from "../core/client/src/integration/store.js";
+import { observeConsoleVersion } from "../core/client/src/integration/console-version.js";
+import { ensureTheaterMetrics, readTheaterMetrics } from "../core/client/src/integration/world-bridge.js";
 import { createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { getServerScrollMemory } from "../core/client/src/runtime/scroll-memory.js";
@@ -156,6 +158,9 @@ describe("client store classification table and per-server core isolation (M1-ë‚
         if (reqPath === "/api/v1/objectives/records/archive") {
           return new Response(JSON.stringify({ total: 3, revision: 1, entries: [] }), { status: 200 });
         }
+        if (reqPath.startsWith("/api/v1/the-world/metrics")) {
+          return new Response(JSON.stringify({ metrics: { "t-a": { status: "ready", fileCount: 11, dirCount: 2, totalEntries: 13, truncated: false } } }), { status: 200 });
+        }
         return new Response(JSON.stringify({}), { status: 200 });
       },
     });
@@ -173,6 +178,9 @@ describe("client store classification table and per-server core isolation (M1-ë‚
         }
         if (reqPath === "/api/v1/objectives/records/archive") {
           return new Response(JSON.stringify({ total: 7, revision: 2, entries: [] }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/the-world/metrics")) {
+          return new Response(JSON.stringify({ metrics: { "t-b": { status: "ready", fileCount: 42, dirCount: 5, totalEntries: 47, truncated: false } } }), { status: 200 });
         }
         return new Response(JSON.stringify({}), { status: 200 });
       },
@@ -219,7 +227,11 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     ensureServerSseConnected(storeA);
     ensureServerObjectiveArchiveInstalled(storeA);
     await loadApiCatalog();
+    await ensureTheaterMetrics();
+    const reloadSpy = vi.fn();
+    expect(observeConsoleVersion("1.0.0", reloadSpy, storeA)).toBe(false);
     await vi.waitFor(() => expect(getObjectiveArchiveState().total).toBe(3));
+    expect(readTheaterMetrics()["t-a"]?.fileCount).toBe(11);
 
     // Switch to Server B: transient sheet & (ë‹¤) reset run; all core (ê°€) stores show B's clean state
     switchTo(storeB);
@@ -236,6 +248,10 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     expect(getServerScrollMemory(storeB).read("chat:obj-a1")).toBeNull();
     expect(getApiCatalogStoreState().state).toBeNull();
     expect(getObjectiveArchiveState().total).toBe(0);
+    expect(readTheaterMetrics()).toEqual({});
+    // Different compatible version on Server B does NOT trigger a bogus reload
+    expect(observeConsoleVersion("1.0.1", reloadSpy, storeB)).toBe(false);
+    expect(reloadSpy).not.toHaveBeenCalled();
 
     // Populate Server B with distinct values
     applyObjectiveUpdate({
@@ -254,8 +270,10 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     ensureServerSseConnected(storeB);
     ensureServerObjectiveArchiveInstalled(storeB);
     await loadApiCatalog();
+    await ensureTheaterMetrics();
     await vi.waitFor(() => expect(getObjectiveArchiveState().total).toBe(7));
     expect(getApiCatalogStoreState().state?.[0]?.path).toBe("/api/v1/beta");
+    expect(readTheaterMetrics()["t-b"]?.fileCount).toBe(42);
 
     // Switch back to Server A: EVERY core (ê°€) store preserved A's exact state!
     switchTo(storeA);
@@ -270,6 +288,7 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     expect(getServerScrollMemory(storeA).read("chat:obj-a1")?.scrollTop).toBe(340);
     expect(getApiCatalogStoreState().state?.[0]?.path).toBe("/api/v1/alpha");
     expect(getObjectiveArchiveState().total).toBe(3);
+    expect(readTheaterMetrics()["t-a"]?.fileCount).toBe(11);
 
     unregisterReset();
     storeA.dispose();

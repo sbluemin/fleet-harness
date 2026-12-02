@@ -5,7 +5,8 @@ import type { Translate } from "@fleet-console/i18n";
 
 import { refreshConsole, useConsoleUpdateAction, useVersionRefresh } from "./console-update-action.js";
 import { fetchPublicGithubStars, isGithubStarCacheFresh, isPublicReadDisabledForLayout, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
-import { getTransitionalServer, getTransitionalSlots } from "../../runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { getTransitionalSlots } from "../../runtime/transitional/index.js";
 import { PICKER_ANCHOR_PARAM, PICKER_AT_PARAM, PICKER_PLACE_PARAM, PICKER_PLACE_SIDE, PICKER_SURFACE_OPEN, PICKER_SURFACE_PARAM, useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useUpdateSignals } from "./update-notice-bubble.js";
@@ -112,7 +113,7 @@ export function ConsoleHelpMenu({ menuItem = false, sideSubmenuGroup }: { readon
  */
 export function useStandingAway(): boolean {
   const state = useConsoleState();
-  const activeStore = getTransitionalServer();
+  const activeStore = useOptionalActiveServerStore();
   return state.controlHolder === null && activeStore?.kind === "remote";
 }
 
@@ -137,6 +138,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, lates
   readonly version: string;
 }) {
   const t = useT();
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const rootRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -151,6 +153,10 @@ function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, lates
     group: menuItem === true ? sideSubmenuGroup : undefined,
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useEffect(() => {
+    setOpen(false);
+    setShortcutsOpen(false);
+  }, [activeServerKey]);
   // 메뉴가 열릴 때마다 셸 스냅샷을 다시 읽는다 — 느린 핸드오프에서는 버전이 첫 읽기 뒤에 도착한다.
   const [opens, setOpens] = useState(0);
   useEffect(() => { if (open) setOpens((count) => count + 1); }, [open]);

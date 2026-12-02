@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
 
 import { ApiError, checkConsoleUpdate } from "../../integration/api.js";
-import { setState } from "../../integration/store.js";
+import { setServerConsoleState, setState } from "../../integration/store.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { getTransitionalServer } from "../../runtime/transitional/index.js";
 import { requestConsoleUpdate, useUpdateProgress } from "../../../../../features/updates/client/update-progress-store.js";
 import type { CoreMessageKey } from "../../i18n/index.js";
 
@@ -30,8 +32,11 @@ export interface UpdateApplyCopy {
  * 새 버전이 있으면 true: 행이 칩 행으로 바뀌므로 "최신" 표시는 필요 없다.
  */
 export async function refreshConsole(): Promise<boolean> {
+  const originStore = getTransitionalServer();
   const status = await checkConsoleUpdate();
-  setState({ updateAvailable: status.updateAvailable, latestVersion: status.latestVersion, shellUpdateRequired: status.shellUpdateRequired });
+  const patch = { updateAvailable: status.updateAvailable, latestVersion: status.latestVersion, shellUpdateRequired: status.shellUpdateRequired };
+  if (originStore) setServerConsoleState(originStore, patch);
+  else setState(patch);
   return status.updateAvailable;
 }
 
@@ -41,25 +46,37 @@ export const VERSION_REFRESH_RESULT_MS = 3000;
 
 /** 「최신 버전 확인」의 상태 — 결과(최신·확인 실패)는 3초만 서고 idle로 돌아간다. 새 버전이면 호출자의 행이 바뀌므로 결과를 싣지 않는다. */
 export function useVersionRefresh(onRefresh: () => Promise<boolean>): { readonly state: VersionRefreshState; readonly refresh: () => Promise<void> } {
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const activeServerKeyRef = useRef(activeServerKey);
+  activeServerKeyRef.current = activeServerKey;
+  const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [state, setRefreshState] = useState<VersionRefreshState>("idle");
+  if (trackedKey !== activeServerKey) {
+    setTrackedKey(activeServerKey);
+    if (state !== "idle") setRefreshState("idle");
+  }
+  const effectiveState = trackedKey === activeServerKey ? state : "idle";
 
   useEffect(() => {
-    if (state !== "current" && state !== "failed") return;
+    if (effectiveState !== "current" && effectiveState !== "failed") return;
     const timer = setTimeout(() => setRefreshState("idle"), VERSION_REFRESH_RESULT_MS);
     return () => clearTimeout(timer);
-  }, [state]);
+  }, [effectiveState, activeServerKey]);
 
   const refresh = async () => {
-    if (state === "busy") return;
+    if (effectiveState === "busy") return;
+    const originKey = activeServerKeyRef.current;
     setRefreshState("busy");
     try {
       const newer = await onRefresh();
+      if (activeServerKeyRef.current !== originKey) return;
       setRefreshState(newer ? "idle" : "current");
     } catch {
+      if (activeServerKeyRef.current !== originKey) return;
       setRefreshState("failed");
     }
   };
-  return { state, refresh };
+  return { state: effectiveState, refresh };
 }
 
 /**
@@ -73,21 +90,35 @@ export function useConsoleUpdateAction(latestVersion: string | null, t: Translat
   readonly copy: UpdateApplyCopy;
   readonly apply: () => Promise<boolean>;
 } {
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const activeServerKeyRef = useRef(activeServerKey);
+  activeServerKeyRef.current = activeServerKey;
+  const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [applyState, setApplyState] = useState<UpdateApplyState>("idle");
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  if (trackedKey !== activeServerKey) {
+    setTrackedKey(activeServerKey);
+    if (applyState !== "idle") setApplyState("idle");
+    if (errorCode !== null) setErrorCode(null);
+  }
+  const effectiveApplyState = trackedKey === activeServerKey ? applyState : "idle";
+  const effectiveErrorCode = trackedKey === activeServerKey ? errorCode : null;
   const preparing = useUpdateProgress().preparing !== null;
-  const copy = resolveUpdateApplyCopyFor(applyState, errorCode, latestVersion, t);
+  const copy = resolveUpdateApplyCopyFor(effectiveApplyState, effectiveErrorCode, latestVersion, t);
 
   const apply = async (): Promise<boolean> => {
     if (latestVersion === null || copy.disabled || preparing) return false;
-    const acknowledgeHostRestart = applyState === "armed";
+    const originKey = activeServerKeyRef.current;
+    const acknowledgeHostRestart = effectiveApplyState === "armed";
     setErrorCode(null);
     try {
       const result = await requestConsoleUpdate(latestVersion, acknowledgeHostRestart ? { acknowledgeHostRestart: true } : {});
+      if (activeServerKeyRef.current !== originKey) return false;
       if (result === "busy") return false;
       setApplyState("idle");
       return true;
     } catch (error) {
+      if (activeServerKeyRef.current !== originKey) return false;
       const code = error instanceof ApiError ? error.message : "network_error";
       setErrorCode(code);
       if (code === "host_restart_confirmation_required") {
@@ -98,7 +129,7 @@ export function useConsoleUpdateAction(latestVersion: string | null, t: Translat
       return false;
     }
   };
-  return { applyState, preparing, copy, apply };
+  return { applyState: effectiveApplyState, preparing, copy, apply };
 }
 
 export function resolveUpdateApplyCopyFor(
