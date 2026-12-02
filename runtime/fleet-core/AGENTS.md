@@ -2,6 +2,16 @@
 
 `runtime/fleet-core` (`@fleet-console/core`) owns the Console HTTP/WebSocket API server, streaming, PTY/provider runtime, durable state, host features and foundation, and `cli/` (the published `fleet` entry: Console lifecycle, updates, and gateway configuration; it does not launch Claude Code).
 
+## Directory index
+
+| Directory | Responsibility |
+|---|---|
+| `cli/` | Published `fleet` entry: Console lifecycle, updates, and interactive gateway configuration |
+| `core/host/` | Bootstrap, transport, feature composition, and native-shell composition |
+| `features/` | Vertical product owners (host): execution, AI Gateway, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Commodore, Objectives, Quota |
+| `foundation/` | Agent runtime, process/infra/approval primitives |
+| `tests/` | Service, security, state, and integration contracts |
+
 ## Package boundaries
 
 - Import rule R2/R6: `fleet-core` never imports `fleet-screen`, `fleet-web`, `fleet-desktop`, or `fleet-mobile`, and consumes other packages through declared `exports` only (`pnpm check:package-boundary`; see [section 3](../../docs/arch-transition-contract.md#3-import-rules)). It may import `@fleet-console/openui` and `@fleet-console/protocol` (including Node-only parts).

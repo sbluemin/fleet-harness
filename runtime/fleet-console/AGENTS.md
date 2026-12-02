@@ -2,13 +2,17 @@
 
 `runtime/fleet-console` is the sole published package (`@dotobokuri/fleet-console`) for Fleet Console and the `fleet` terminal launcher; it holds no source files and packs the `../fleet-core/` and `../fleet-web/` builds.
 
-Package rules live beside the code they govern:
+## Directory index
 
-- Server, CLI, features, domain boundaries, and security/state constraints: `../fleet-core/AGENTS.md`
-- Shared screens, markdown/Mermaid rendering security, and design invariants: `../fleet-screen/AGENTS.md`
-- Shared protocol contracts and Node-only protocol boundaries: `../fleet-protocol/AGENTS.md`
-- Browser entry and legacy shell compatibility: `../fleet-web/AGENTS.md`
-- Shared OpenUI judgment engine: `../fleet-openui/AGENTS.md`
+| Directory | Responsibility |
+|---|---|
+| `../fleet-core/` | Console API server, `fleet` CLI entry, host features/foundation, domain and security/state rules (`../fleet-core/AGENTS.md`) |
+| `../fleet-screen/` | Shared feature screens, screen state, slots, UI foundation, and design invariants (`../fleet-screen/AGENTS.md`) |
+| `../fleet-protocol/` | Versioned API contract, shell/lifecycle/release conventions, and per-feature shared contracts (`../fleet-protocol/AGENTS.md`) |
+| `../fleet-openui/` | Shared OpenUI judgment engine and language guide (`../fleet-openui/AGENTS.md`) |
+| `../fleet-web/` | Browser entry, web slot implementations, and legacy shell compatibility (`../fleet-web/AGENTS.md`) |
+| `../fleet-desktop/` | Electron native shell and bundled Desktop screen (`../fleet-desktop/AGENTS.md`) |
+| `../fleet-mobile/` | Mobile shell and bundled Mobile screen |
 
 ## Distribution constraints
 
