@@ -1,4 +1,4 @@
-import { openUIFeedbackNote } from "@fleet-console/markdown/openui-feedback";
+import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { mergePluginEnv, type ResolvedPlugin } from "./plugins.js";
 import { modelSpeedLaunchEnv, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
 import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";

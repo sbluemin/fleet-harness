@@ -20,9 +20,9 @@ export interface OpenUIHydratorLabels extends OpenUIRenderLabels {
 
 export type { OpenUIRenderLabels, OpenUIState, OpenUITone };
 
-import type { OpenUIDraftPort, OpenUIOpenPort, OpenUISendPort } from "./openui-actions.js";
-export { composeChecklistDraft, composeDraft, parseOpenUIOpenTarget, sendableDraft, sendableReply } from "./openui-actions.js";
-export type { OpenUIDraftPort, OpenUIEntityBadgeTone, OpenUIIdentityTone, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity, OpenUISendPort } from "./openui-actions.js";
+import type { OpenUIDraftPort, OpenUIOpenPort, OpenUISendPort } from "@fleet-console/openui/actions";
+export { composeChecklistDraft, composeDraft, parseOpenUIOpenTarget, sendableDraft, sendableReply } from "@fleet-console/openui/actions";
+export type { OpenUIDraftPort, OpenUIEntityBadgeTone, OpenUIIdentityTone, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity, OpenUISendPort } from "@fleet-console/openui/actions";
 
 type Library = typeof import("./openui-library.js");
 interface Mounted {

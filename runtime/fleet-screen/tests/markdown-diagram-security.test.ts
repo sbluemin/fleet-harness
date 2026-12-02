@@ -359,7 +359,7 @@ describe("openui hydrator containment", () => {
     expect([...blocks[3]!.querySelectorAll(".openui-tags .openui-tag")].map((tag) => tag.textContent)).toEqual(["a"]);
     expect([...blocks[4]!.querySelectorAll(".openui-stat-label")].map((label) => label.textContent)).toEqual(["목표"]);
     // 다음 턴 되먹임은 같은 정제 판정으로 무엇이 왜 빠졌는지 모델용 메모로 만든다. 화면에는 그리지 않는다.
-    const { openUIFeedbackNote } = await import("@fleet-console/markdown/openui-feedback");
+    const { openUIFeedbackNote } = await import("@fleet-console/openui/feedback");
     const note = openUIFeedbackNote(["```openui-lang", 'root = Card("x", [Callout("남는다"), Button("X", @Run("anything"))])', "```"].join("\n"));
     expect(note).toContain("block 1 · Button");
     expect(openUIFeedbackNote(["```openui-lang", 'root = Card("x", [Callout("남는다")])', "```"].join("\n"))).toBeNull();
