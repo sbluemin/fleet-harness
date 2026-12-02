@@ -1,9 +1,46 @@
+/* 콘솔 본문(Console 영역)과 오른쪽 Fleet Browser 칸의 최상위 수평 분할 틀(계약 6.4·v0.42 6.3 규칙 1).
+   웹·모바일(`pages === null`)에서는 `.browser-column-split`이 그려지지 않아 `.console-area`·`.console-shell`이 100% 폭을 그대로 차지한다. */
+.console-layout-frame {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Console 영역(계약 v0.42 6.3 규칙 1): 브라우저 칸을 뺀 나머지 영역.
+   `.console-shell`을 감싸는 단일 영역 요소로 두고, 항목 4에서 container-name(`console-area`),
+   테두리 상자 ResizeObserver, `--console-vw`, 화면 문서 팝업 뿌리(`.console-shell` 형제 — 모달의 `.console-shell.inert` 격리 유지)가 이 자리에 붙는다. */
+.console-layout-frame > .console-area {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 브라우저 칸이 열려 있을 때 콘솔 최소 폭 600px를 지키고(창이 좁아지면 칸부터 줄어듦),
+   우상단 네이티브 캡션 버튼 예약은 브라우저 칸 위로 넘어가므로 콘솔 영역에서는 0으로 접는다. */
+.console-layout-frame:has(> .browser-column-split) > .console-area {
+  min-width: 600px;
+  --titlebar-trailing-width: 0px;
+  --titlebar-trailing-height: 0px;
+}
+
 .console-shell {
   --z-floating: 60;
   position: relative;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
+  width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -247,8 +284,8 @@
 .update-outcome-dismiss:hover { color: var(--text-primary); }
 
 /* 창 오른쪽 위 네이티브 캡션 버튼 예약 폭(`titleBar.cutouts.trailing`).
-   플릿 브라우저 칸이 붙어 있으면 캡션 버튼이 그 칸 위에 서므로 비우지 않는다. */
-html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outcome {
+   플릿 브라우저 칸이 붙어 있으면 `.console-area`에서 `--titlebar-trailing-width: 0px`로 덮어 자동으로 접힌다. */
+html[data-titlebar-trailing="true"] .update-outcome {
   padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px));
 }
 

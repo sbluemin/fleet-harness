@@ -1009,6 +1009,12 @@ describe("mountScreen thin vertical slice", () => {
     expect(requestedPaths).toContain("/api/v1/updates/progress");
     expect(requestedPaths).toContain("/api/v1/commodore/list");
 
+    // Web (pages === null): .console-layout-frame > .console-area > .console-shell renders with zero browser column DOM.
+    const webLayoutFrame = root.querySelector<HTMLElement>(".console-layout-frame");
+    expect(webLayoutFrame).not.toBeNull();
+    expect(webLayoutFrame?.querySelector(":scope > .console-area > .console-shell")).not.toBeNull();
+    expect(webLayoutFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
+
     // Open Help menu -> verify "새 소식" is enabled -> click -> What's New dialog opens
     const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");
     expect(helpBtn).not.toBeNull();
@@ -1041,6 +1047,41 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { glanceBtn!.click(); });
     await flushUi();
     expect(document.querySelector('.glance-dialog[role="dialog"]')).not.toBeNull();
+
+    unmountActive();
+
+    // Desktop (pages !== null): BrowserColumnHost mounts beside .console-area inside .console-layout-frame on host show/hide.
+    const desktopBundle = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      layout: "wide",
+      routeBase: "",
+      withPages: true,
+      popupRoot,
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+    window.history.replaceState(null, "", "/objectives");
+    mount(desktopBundle.slots);
+    await flushUi();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    await flushUi();
+
+    const desktopFrame = root.querySelector<HTMLElement>(".console-layout-frame");
+    expect(desktopFrame?.querySelector(":scope > .console-area > .console-shell")).not.toBeNull();
+    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
+
+    const surface = { connectionId: conn.id, surfaceId: "global" };
+    act(() => { desktopBundle.pages!.emitHostRequest({ surface, action: "show" }); });
+    await flushUi();
+    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).not.toBeNull();
+    expect(desktopBundle.pages!.attached.size).toBe(1);
+
+    act(() => { desktopBundle.pages!.emitHostRequest({ surface, action: "hide" }); });
+    await flushUi();
+    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
+    expect(desktopBundle.pages!.attached.size).toBe(0);
 
     unmountActive();
     if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
