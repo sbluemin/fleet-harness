@@ -121,11 +121,11 @@ async function connect(host: ReturnType<typeof createComputerUseMcpHost>) {
   const connection = host.connect();
   const endpoint = (await connection.getEndpoint()).servers[0]!;
   const createToken = (label: string) => connection.issueSessionToken({ label, cwd: process.cwd() });
-  const rpc = async (token: string, method: string, params = {}) => (await fetch(endpoint.url, {
+  const rpc = async <T = unknown>(token: string, method: string, params = {}) => (await fetch(endpoint.url, {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  })).json();
-  const call = async (token: string, name: string, args = {}): Promise<McpResult> => (await rpc(token, "tools/call", { name, arguments: args })).result;
+  })).json() as Promise<{ result?: T; error?: unknown }>;
+  const call = async (token: string, name: string, args = {}): Promise<McpResult> => (await rpc<McpResult>(token, "tools/call", { name, arguments: args })).result!;
   return { connection, createToken, rpc, call };
 }
 const objective = (id: string, computerUse?: ObjectiveRecord["computerUse"]): ObjectiveRecord => ({ id, commodoreId: "c", theaterId: "t", type: "agent", pluginId: null, title: id, geometry: null, ts: { createdAt: 0, updatedAt: 0 }, computerUse });
@@ -637,7 +637,7 @@ describe("Fleet Computer Use", () => {
       expect(createToken("off")).toEqual([]);
       f.enable(true);
       const { token } = createToken("a")[0]!;
-      const list = (await rpc(token, "tools/list")).result.tools;
+      const list = (await rpc<{ tools: unknown[] }>(token, "tools/list")).result!.tools;
       expect(list).toEqual(computerUseTools.map((t) => ({ ...t, description: `${t.description} Desktop calls may wait up to 4 min for device access in the Objective panel.` })));
       for (const op of ["status", "end"]) expect(text(await call(token, "computer_session", { op }))).toContain("declined_by_user");
       expect(requests.hold).toHaveBeenCalledTimes(2);
@@ -663,7 +663,7 @@ describe("Fleet Computer Use", () => {
     try {
       const { createToken, rpc, call } = await connect(host);
       const { token } = createToken("a")[0]!;
-      const list = (await rpc(token, "tools/list")).result.tools;
+      const list = (await rpc<{ tools: unknown[] }>(token, "tools/list")).result!.tools;
       expect(list).toHaveLength(7);
       expect(list.at(-1)).toEqual(computerUseFeedbackTool);
       const fields = { tool: "computer_action", kind: "failure", summary: "Separate device issue" };
@@ -677,8 +677,8 @@ describe("Fleet Computer Use", () => {
       expect(ticket).toContain('recentCalls:\n  - "computer_session ok"');
       expect(ticket).toContain("objectiveId: a\nactor: a");
       experiment = false;
-      expect((await rpc(token, "tools/list")).result.tools.map((tool: { name: string }) => tool.name)).not.toContain("report_feedback");
-      const disabled = await rpc(token, "tools/call", { name: "report_feedback", arguments: fields });
+      expect((await rpc<{ tools: { name: string }[] }>(token, "tools/list")).result!.tools.map((tool) => tool.name)).not.toContain("report_feedback");
+      const disabled = await rpc<McpResult>(token, "tools/call", { name: "report_feedback", arguments: fields });
       expect(disabled.result?.isError || disabled.error !== undefined).toBe(true);
     } finally {
       await host.dispose();
