@@ -4,6 +4,7 @@ import type { OpenUIHydratorLabels } from "@fleet-console/markdown/openui";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
 import * as React from "react";
+import { getTransitionalServer, serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { MOBILE_MESSAGES } from "./mobile-messages.js";
 
 
@@ -1225,17 +1226,18 @@ function ensureTerminalLocaleShared(): void {
   }
 
   if (localeBootstrapped) return;
-  localeBootstrapped = true;
 
   const fromDom = readDocumentLang();
   if (fromDom) {
+    localeBootstrapped = true;
     setLocaleSnapshot(fromDom);
     return;
   }
 
-  if (typeof fetch !== "function") return;
+  if (!getTransitionalServer()) return;
+  localeBootstrapped = true;
   bootstrapController = new AbortController();
-  void fetch("/api/v1/settings/global", { signal: bootstrapController.signal })
+  void serverRequest("/api/v1/settings/global", { signal: bootstrapController.signal })
     .then(async (response) => {
       if (!response.ok) return;
       const body = await response.json() as { readonly language?: unknown };

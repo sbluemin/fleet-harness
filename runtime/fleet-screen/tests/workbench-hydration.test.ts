@@ -1,5 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 
+import {
+  bindTestStorage,
+  createFakeServerConnection,
+  type BoundTestStorage,
+} from "../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../core/client/src/runtime/server-store.js";
+import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
 import * as workbench from "../features/workspace/client/conversation/workbench/workbench-store.js";
 import { EMPTY_WORKBENCH_LAYOUT, sanitizeWorkbenchLayout, workbenchTiles, type WorkbenchLayout, type WorkbenchWrite } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
@@ -14,19 +21,36 @@ const stored: WorkbenchLayout = {
   splitRatio: 0.6,
 };
 
+let boundStorage: BoundTestStorage | null = null;
+let unbindServer: (() => void) | null = null;
+
 function server() {
   let read!: (response: Response) => void;
   const writes: WorkbenchWrite[] = [];
   let saved = stored;
-  vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
-    if (init?.method === "PUT") {
-      const write = JSON.parse(String(init.body)) as WorkbenchWrite;
-      writes.push(write);
-      if (write.key === key) saved = write.layout ?? EMPTY_WORKBENCH_LAYOUT;
-      return Promise.resolve(new Response("{}"));
-    }
-    return new Promise<Response>((resolve) => { read = resolve; });
-  }));
+  unbindServer?.();
+  boundStorage?.unbind();
+  boundStorage = bindTestStorage();
+  const conn = createFakeServerConnection({
+    id: "srv-workbench-test",
+    kind: "home",
+    status: "open",
+    onRequest: (_path, init) => {
+      if (init?.method === "PUT") {
+        const write = JSON.parse(String(init.body)) as WorkbenchWrite;
+        writes.push(write);
+        if (write.key === key) saved = write.layout ?? EMPTY_WORKBENCH_LAYOUT;
+        return Promise.resolve(new Response("{}"));
+      }
+      return new Promise<Response>((resolve) => { read = resolve; });
+    },
+  });
+  const store = createServerStore({ connection: conn, screenStorage: boundStorage.storage });
+  const unbind = bindTransitionalServer(store);
+  unbindServer = () => {
+    unbind();
+    store.dispose();
+  };
   return {
     writes,
     async hydrate(ok = true) {
@@ -38,6 +62,10 @@ function server() {
 
 afterEach(() => {
   workbench.resetWorkbenchForTest();
+  unbindServer?.();
+  unbindServer = null;
+  boundStorage?.unbind();
+  boundStorage = null;
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

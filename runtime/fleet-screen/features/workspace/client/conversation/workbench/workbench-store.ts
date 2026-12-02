@@ -16,6 +16,7 @@ import {
   type WorkbenchTile,
   type WorkbenchTileSource,
 } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
+import { getTransitionalServer, serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 사령관별 도구 작업대 — 목표·구성원 화면은 소유 사령관과 같은 도구 키로 배치를 읽는다.
@@ -110,9 +111,9 @@ export function forgetWorkbenchConversation(key: string): void {
 
 /** 서버의 배치를 먼저 읽고, 기다리던 조작을 그 배치 위에 순서대로 적용한다. 읽기 실패를 빈 배치로 저장하지 않는다. */
 export function loadWorkbenchLayouts(): void {
-  if (loadState !== "idle" || typeof fetch === "undefined") return;
+  if (loadState !== "idle" || !getTransitionalServer()) return;
   loadState = "loading";
-  void fetch(CONVERSATION_WORKBENCH_API_PATH, { headers: { Accept: "application/json" } })
+  void serverRequest(CONVERSATION_WORKBENCH_API_PATH, { headers: { Accept: "application/json" } })
     .then(async (response) => {
       if (!response.ok) throw new Error("Workbench load failed");
       return await response.json() as unknown;
@@ -171,10 +172,10 @@ function scheduleSave(key: string): void {
 export function flushWorkbenchSaves(): void {
   if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
   if (loadState !== "loaded") return;
-  if (typeof fetch === "undefined") { dirty.clear(); return; }
+  if (!getTransitionalServer()) { dirty.clear(); return; }
   for (const key of dirty) {
     const layout = layouts.get(key) ?? null;
-    void fetch(CONVERSATION_WORKBENCH_API_PATH, {
+    void serverRequest(CONVERSATION_WORKBENCH_API_PATH, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ key, layout: layout === null || isWorkbenchEmpty(layout) ? null : persistable(layout) }),
