@@ -1,0 +1,253 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ChromeSnapshot } from "../../bridge/chrome.js";
+import { createChromeTranslator } from "./messages.js";
+import {
+  deriveAddressBarModel,
+  deriveEmptyStageModel,
+  deriveTabStripModel,
+  isSafeFaviconSrc,
+  isSafeFrameSrc,
+  splitDisplayUrl,
+} from "./model.js";
+import { buildPreviewSnapshot } from "./preview/fixtures.js";
+import {
+  contentRect,
+  createRemoteInputSender,
+  formatRemoteChord,
+  isComposingKey,
+  matchesConsoleShortcut,
+  REMOTE_FRAME_ALIGN,
+  toRemoteMouseEvent,
+  toViewportPoint,
+} from "./remote-input.js";
+
+describe("chrome pure view-model projections", () => {
+  const tEn = createChromeTranslator("en");
+  const tKo = createChromeTranslator("ko");
+
+  it("derives managed, agent-locked, remote-control, view-only, and detached address bar states", () => {
+    const managed = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-collapsed",
+      scenario: "active",
+      surfaceMode: "pane",
+      lang: "en",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const m = deriveAddressBarModel(managed, tEn, false);
+    expect(m.viewing).toBe(false);
+    expect(m.viewLocked).toBe(false);
+    expect(m.agentLocked).toBe(false);
+    expect(m.backDisabled).toBe(false);
+    expect(m.forwardDisabled).toBe(true);
+    expect(m.detachGlyph).toBe("↗");
+    expect(m.showClose).toBe(true);
+    expect(m.elsewhere).toBe(true);
+    expect(m.needsYou).toBe(true); // commodore:beta has control === "user"
+    expect(m.working).toBe(false); // attention overrides working pulse
+
+    const locked = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-collapsed",
+      scenario: "agent-locked",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const lm = deriveAddressBarModel(locked, tKo, false);
+    expect(lm.agentLocked).toBe(true);
+    expect(lm.backDisabled).toBe(true);
+    expect(lm.reloadDisabled).toBe(true);
+    expect(lm.inputDisabled).toBe(true);
+    expect(lm.navLockTitle).toBe(tKo("control.locked"));
+
+    const viewOnly = buildPreviewSnapshot({
+      mode: "view-only",
+      layout: "horizontal",
+      scenario: "active",
+      surfaceMode: "window",
+      lang: "en",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const vm = deriveAddressBarModel(viewOnly, tEn, false);
+    expect(vm.viewing).toBe(true);
+    expect(vm.viewLocked).toBe(true);
+    expect(vm.inputReadOnly).toBe(true);
+    expect(vm.inputDisabled).toBe(false);
+    expect(vm.detachGlyph).toBe("↙");
+    expect(vm.leadingPx).toBe(0); // horizontal strip takes top cutouts instead of address bar
+    expect(vm.viewBadge).toBe("View only");
+    expect(vm.viewPlace).toBe("Managing Desktop");
+  });
+
+  it("filters tabs by space, computes cutout pads for horizontal strip, and locks agent-tab close", () => {
+    const horizontalDetached = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "horizontal",
+      scenario: "agent-locked",
+      surfaceMode: "window",
+      lang: "en",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const strip = deriveTabStripModel(horizontalDetached, tEn);
+    expect(strip.horizontal).toBe(true);
+    expect(strip.leadingPx).toBe(76);
+    expect(strip.newTabDisabled).toBe(true);
+    expect(strip.tabs.map((tab) => tab.id)).toEqual(["tab-1", "tab-2", "tab-3"]);
+    expect(strip.tabs[0]!.isAgent).toBe(true);
+    expect(strip.tabs[0]!.closeLocked).toBe(true);
+    expect(strip.tabs[1]!.closeLocked).toBe(false);
+  });
+
+  it("derives empty, unavailable, and remote waiting/disconnected stage states", () => {
+    const activeManaged = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-collapsed",
+      scenario: "active",
+      surfaceMode: "pane",
+      lang: "en",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    expect(deriveEmptyStageModel(activeManaged, tEn, false).visible).toBe(false);
+
+    const sharedUnavailable = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-collapsed",
+      scenario: "unavailable-shared",
+      surfaceMode: "pane",
+      lang: "en",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: null,
+    });
+    const unavail = deriveEmptyStageModel(sharedUnavailable, tEn, false);
+    expect(unavail.visible).toBe(true);
+    expect(unavail.title).toBe(tEn("unavailable.shared"));
+    expect(unavail.body).toBe(tEn("unavailable.sharedBody"));
+
+    const disconnected: ChromeSnapshot = buildPreviewSnapshot({
+      mode: "remote-control",
+      layout: "vertical-collapsed",
+      scenario: "disconnected",
+      surfaceMode: "pane",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const disc = deriveEmptyStageModel(disconnected, tKo, false);
+    expect(disc.visible).toBe(true);
+    expect(disc.title).toBe(tKo("viewOnly.disconnected"));
+  });
+
+  it("splits display URLs and enforces safe favicon and remote frame URLs", () => {
+    expect(splitDisplayUrl("https://docs.fleet.dev/")).toEqual({ host: "docs.fleet.dev", rest: "" });
+    expect(splitDisplayUrl("https://docs.fleet.dev/guide?v=1#top")).toEqual({
+      host: "docs.fleet.dev",
+      rest: "/guide?v=1#top",
+    });
+    expect(isSafeFaviconSrc("data:image/png;base64,AAAA")).toBe(true);
+    expect(isSafeFaviconSrc("/s/conn-1/api/v1/browser/objectives/global/favicon?tabId=1")).toBe(true);
+    expect(isSafeFaviconSrc("https://evil.example/icon.png")).toBe(false);
+    expect(isSafeFaviconSrc("javascript:alert(1)")).toBe(false);
+    expect(isSafeFrameSrc("data:image/jpeg;base64,/9j/4AAQ")).toBe(true);
+    expect(isSafeFrameSrc("blob:fleet-desktop://app/uuid")).toBe(true);
+    expect(isSafeFrameSrc("/s/conn-1/api/v1/browser/viewer/frame?tabId=1")).toBe(true);
+    expect(isSafeFrameSrc("https://remote.example/frame.jpg")).toBe(false);
+    expect(isSafeFrameSrc("data:text/html;base64,PHNjcmlwdD4=")).toBe(false);
+    expect(tEn("detachFailed")).not.toBe("detachFailed");
+    expect(tKo("detachFailed")).not.toBe("detachFailed");
+  });
+});
+
+describe("remote frame coordinate mapping, shortcut exclusion, and input coalescing", () => {
+  it("maps client coordinates through top-center letterbox contentRect and clamps outside points", () => {
+    const box = { x: 100, y: 50, width: 800, height: 600 };
+    const css = { width: 400, height: 600 }; // scale = 1 -> drawn width 400 centered at x = 300..700, top y = 50..650
+    expect(contentRect(box, css, REMOTE_FRAME_ALIGN)).toEqual({ x: 300, y: 50, width: 400, height: 600 });
+    expect(toViewportPoint(500, 350, box, css, REMOTE_FRAME_ALIGN)).toEqual({ x: 200, y: 300 });
+    // Left letterbox clamps to x = 0, right letterbox clamps to css.width
+    expect(toViewportPoint(120, 100, box, css, REMOTE_FRAME_ALIGN)).toEqual({ x: 0, y: 50 });
+    expect(toViewportPoint(880, 700, box, css, REMOTE_FRAME_ALIGN)).toEqual({ x: 400, y: 600 });
+  });
+
+  it("matches Console global shortcuts per platform while ignoring Windows/Linux AltGr", () => {
+    const shortcuts = new Set(["Mod+KeyK", "Ctrl+Space", "Mod+Shift+KeyP"]);
+    expect(
+      matchesConsoleShortcut({ meta: true, ctrl: false, alt: false, shift: false, code: "KeyK" }, shortcuts, "darwin"),
+    ).toBe(true);
+    expect(
+      matchesConsoleShortcut({ meta: false, ctrl: true, alt: false, shift: false, code: "KeyK" }, shortcuts, "win32"),
+    ).toBe(true);
+    // Non-mac explicit Ctrl+ fallback
+    expect(
+      matchesConsoleShortcut({ meta: false, ctrl: true, alt: false, shift: false, code: "Space" }, shortcuts, "win32"),
+    ).toBe(true);
+    // AltGr on Windows (Ctrl+Alt) must NOT match shortcuts
+    expect(
+      formatRemoteChord({ meta: false, ctrl: true, alt: true, shift: false, code: "KeyK" }, "win32"),
+    ).toBeNull();
+    expect(
+      matchesConsoleShortcut({ meta: false, ctrl: true, alt: true, shift: false, code: "KeyK" }, shortcuts, "win32"),
+    ).toBe(false);
+    // IME composition keys are excluded from raw key forwarding
+    expect(isComposingKey({ keyCode: 229, isComposing: false, key: "a" })).toBe(true);
+    expect(isComposingKey({ keyCode: 65, isComposing: true, key: "a" })).toBe(true);
+    expect(isComposingKey({ keyCode: 65, isComposing: false, key: "Process" })).toBe(true);
+    expect(isComposingKey({ keyCode: 65, isComposing: false, key: "a" })).toBe(false);
+  });
+
+  it("swaps vertical wheel to horizontal on Shift and coalesces inflight moves/wheels without crossing discrete events", async () => {
+    expect(
+      toRemoteMouseEvent("wheel", { x: 10, y: 20 }, {
+        alt: false,
+        ctrl: false,
+        meta: false,
+        shift: true,
+        deltaX: 0,
+        deltaY: 120,
+      }),
+    ).toMatchObject({ kind: "mouse", type: "wheel", deltaX: 120, deltaY: 0 });
+
+    const sent: unknown[] = [];
+    let releaseFirst!: () => void;
+    const send = vi.fn(async (batch: unknown) => {
+      sent.push(batch);
+      if (sent.length === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+    });
+    const sender = createRemoteInputSender({ tabId: "tab-1", startSeq: 10, transport: { send } });
+    sender.pushMouse({ kind: "mouse", type: "down", x: 1, y: 1, button: "left" });
+    sender.pushMouse({ kind: "mouse", type: "move", x: 2, y: 2 });
+    sender.pushMouse({ kind: "mouse", type: "move", x: 5, y: 6 }); // coalesces over previous move
+    sender.pushMouse({ kind: "mouse", type: "wheel", x: 5, y: 6, deltaX: 0, deltaY: 30 });
+    sender.pushMouse({ kind: "mouse", type: "wheel", x: 5, y: 6, deltaX: 0, deltaY: 45 }); // sums wheel deltas
+    sender.pushMouse({ kind: "mouse", type: "up", x: 5, y: 6, button: "left" });
+
+    releaseFirst();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+
+    expect(sent[0]).toMatchObject({ seq: 11, events: [{ kind: "mouse", type: "down", x: 1, y: 1 }] });
+    expect(sent[1]).toMatchObject({
+      seq: 12,
+      events: [
+        { kind: "mouse", type: "move", x: 5, y: 6 },
+        { kind: "mouse", type: "wheel", deltaX: 0, deltaY: 75 },
+        { kind: "mouse", type: "up", x: 5, y: 6 },
+      ],
+    });
+  });
+});

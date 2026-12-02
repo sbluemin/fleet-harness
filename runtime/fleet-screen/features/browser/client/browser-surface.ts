@@ -1,6 +1,6 @@
 import * as React from "react";
-import type { DesktopBrowserSurface } from "@fleet-console/protocol/desktop";
-import { commodoreBrowserSpaceId, DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop";
+import type { DesktopBrowserSurface } from "@fleet-console/protocol/desktop/browser-surface";
+import { commodoreBrowserSpaceId, DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop/browser-chrome";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 import type { PageSlot, PageSurface } from "../../../slots/index.js";

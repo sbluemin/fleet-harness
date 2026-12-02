@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { withNodeSystemCa } from "@fleet-console/process";
 import { DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, isDesktopResourceRootMarkerValid } from "@fleet-console/protocol/desktop";
 import { isExperimentConsoleVersion, isStableConsoleVersion, type ConsoleReleaseManifest } from "@fleet-console/protocol/release";
+
+import { withNodeSystemCa } from "../child-env.js";
 
 import { satisfiesNodeEngine } from "./node-bootstrap.js";
 import { downloadVerifiedConsoleTarball } from "./release-check.js";

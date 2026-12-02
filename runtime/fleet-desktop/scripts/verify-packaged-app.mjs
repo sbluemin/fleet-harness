@@ -14,6 +14,11 @@ const cliArguments = invokedAsCli ? parseCliArguments(process.argv.slice(2)) : {
 const requiresReleaseSignature = process.env.FLEET_DESKTOP_RELEASE === "1" || cliArguments.release;
 // CLI 실행은 모듈 평가 도중 검증을 돌리므로 검증이 쓰는 상수는 그보다 위에 둔다.
 const MAC_COMPUTER_USE_HELPER_APP = ["Contents", "Helpers", "Fleet Computer Use.app"];
+const SCREEN_HTML_DOCUMENTS = [
+  { path: "dist/screen/index.html", requiresAssetScript: true },
+  { path: "dist/screen/popup.html", requiresAssetScript: false },
+  { path: "dist/screen/browser-window.html", requiresAssetScript: true },
+];
 
 export default async function verifyAfterPack(context) {
   const platform = context?.electronPlatformName ?? process.platform;
@@ -73,15 +78,59 @@ async function applyRequiredFuses(outputDirectory, platform) {
   }
 }
 
-async function assertShellOnlyAsar(asar) {
+export async function assertShellOnlyAsar(asar) {
   const files = new Map(listPackage(asar, { isPack: false }).map((file) => [normalizeAsarContractPath(file), normalizeAsarEntryPath(file)]));
-  const required = ["dist/assets/entry/index.html", "dist/assets/entry/entry.css", "dist/assets/entry/switch.html", "dist/assets/entry/switch.css", "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2", "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2", "dist/build/node-runtime.json", "dist/build/tray.png", "dist/build/tray@2x.png"];
+  assertShellOnlyAsarEntries(files.keys(), (contractPath) => extractFile(asar, files.get(contractPath)).toString("utf8"));
+}
+
+export function assertShellOnlyAsarEntries(entryPaths, readUtf8) {
+  const files = new Set(Array.from(entryPaths, (file) => normalizeAsarContractPath(file)));
+  const required = [
+    "dist/assets/entry/index.html",
+    "dist/assets/entry/entry.css",
+    "dist/assets/entry/switch.html",
+    "dist/assets/entry/switch.css",
+    "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2",
+    "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2",
+    "dist/build/node-runtime.json",
+    "dist/build/tray.png",
+    "dist/build/tray@2x.png",
+    "dist/preload/screen.cjs",
+    "dist/screen/index.html",
+    "dist/screen/popup.html",
+    "dist/screen/browser-window.html",
+    "dist/screen/theme-boot.js",
+    "dist/screen/popup.css",
+  ];
   for (const file of required) if (!files.has(file)) throw new Error(`Shell ASAR is missing ${file}`);
   const forbidden = [".fleet-console-resource-root", "dist/cli.mjs", "fleet-console/", "node-pty/", "node_modules/"];
-  for (const file of files.keys()) if (forbidden.some((prefix) => file === prefix || file.includes(`/${prefix}`))) throw new Error(`Shell ASAR embeds forbidden runtime payload: ${file}`);
-  const entryHtml = extractFile(asar, files.get("dist/assets/entry/index.html")).toString("utf8");
+  for (const file of files) if (forbidden.some((prefix) => file === prefix || (prefix.endsWith("/") && file.startsWith(prefix)) || file.includes(`/${prefix}`))) throw new Error(`Shell ASAR embeds forbidden runtime payload: ${file}`);
+  const entryHtml = readUtf8("dist/assets/entry/index.html");
   if (!entryHtml.includes("default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'")) throw new Error("Entry CSP contract is missing");
   if (/<(script|button|a|form|input)\b|contenteditable|tabindex/i.test(entryHtml)) throw new Error("Entry HTML is not passive and scriptless");
+  const preloadContent = readUtf8("dist/preload/screen.cjs");
+  if (preloadContent.trim().length === 0) throw new Error("Screen preload dist/preload/screen.cjs is empty");
+  for (const doc of SCREEN_HTML_DOCUMENTS) {
+    const html = readUtf8(doc.path);
+    if (/<script(?![^>]*\bsrc\s*=\s*["'])/i.test(html) || /<style\b/i.test(html)) {
+      throw new Error(`Screen HTML ${doc.path} contains an inline <script> or <style>`);
+    }
+    let hasAssetScript = false;
+    for (const match of html.matchAll(/(?:src|href)=["']([^"']+)["']/g)) {
+      const url = (match[1] ?? "").split(/[?#]/, 1)[0] ?? "";
+      if (!url.startsWith("/")) {
+        throw new Error(`Screen HTML ${doc.path} contains non-absolute asset URL: ${url}`);
+      }
+      const assetPath = `dist/screen${url}`;
+      if (!files.has(assetPath)) {
+        throw new Error(`Screen HTML ${doc.path} references missing ASAR asset: ${assetPath}`);
+      }
+      if (url.startsWith("/assets/") && url.endsWith(".js")) hasAssetScript = true;
+    }
+    if (doc.requiresAssetScript && !hasAssetScript) {
+      throw new Error(`Screen HTML ${doc.path} is missing a bundled /assets/*.js script`);
+    }
+  }
 }
 
 async function findApplications(root, platform) {
@@ -141,9 +190,9 @@ async function assertMacSignature(application, platform) {
 }
 
 /** macOS 패키지에 Computer Use 헬퍼 실행 파일이 빠지면 기능이 꺼진 설치본이 조용히 나간다. */
-export async function assertMacComputerUseHelper(appBundle) {
+export async function assertMacComputerUseHelper(appBundle, { statFile = stat } = {}) {
   const helper = join(appBundle, ...MAC_COMPUTER_USE_HELPER_APP, "Contents", "MacOS", "fleet-computer-use");
-  const info = await stat(helper).catch(() => null);
+  const info = await statFile(helper).catch(() => null);
   if (!info?.isFile() || (info.mode & 0o111) === 0) throw new Error(`Computer Use helper is missing or not executable: ${helper}`);
   const marker = join(appBundle, ...MAC_COMPUTER_USE_HELPER_APP, "Contents", "Resources", "computer-use-platform-version");
   if (await readFile(marker, "utf8").catch(() => null) !== "1\n") throw new Error(`Computer Use helper platform ABI marker is missing or incompatible: ${marker}`);
