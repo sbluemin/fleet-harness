@@ -36,13 +36,19 @@ internal class MultiplexedEventHub(
   private val targetLookup: (String) -> PersistedTarget?,
   private val remote: RemoteConnection,
   private val cookies: FleetCookieStore,
+  private val cookieLedger: OriginCookieLedger,
   private val relayQuota: RelayQuota,
   private val workers: ExecutorService,
   private val onServerReclaimed: (String) -> Unit,
   private val keepaliveIntervalMs: Long = KEEPALIVE_INTERVAL_MS,
   private val logSink: (String) -> Unit = {},
-  private val cookieLedger: OriginCookieLedger = OriginCookieLedger(cookies),
 ) : AutoCloseable {
+
+  init {
+    require(remote.cookieLedger === cookieLedger) {
+      "MultiplexedEventHub and RemoteConnection must share the same OriginCookieLedger instance"
+    }
+  }
 
   internal sealed interface OpenChannelResult {
     data class Opened(val channelId: String) : OpenChannelResult

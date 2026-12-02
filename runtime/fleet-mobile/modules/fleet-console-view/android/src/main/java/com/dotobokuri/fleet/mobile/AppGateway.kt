@@ -140,6 +140,7 @@ internal class AppGateway(
   private val deviceStorage: DeviceStorageStore,
   private val remote: RemoteConnection,
   private val cookies: FleetCookieStore,
+  private val cookieLedger: OriginCookieLedger,
   private val deviceNameProvider: () -> String,
   private val onServersChanged: () -> Unit = {},
   private val onScanRequested: (String) -> Unit = {},
@@ -149,8 +150,13 @@ internal class AppGateway(
   private val keepaliveIntervalMs: Long = MultiplexedEventHub.KEEPALIVE_INTERVAL_MS,
   private val identityFactory: () -> LoopbackIdentity = { LoopbackIdentity.create() },
   private val logSink: (String) -> Unit = ::defaultLogSink,
-  private val cookieLedger: OriginCookieLedger = OriginCookieLedger(cookies),
 ) : AutoCloseable {
+
+  init {
+    require(remote.cookieLedger === cookieLedger) {
+      "AppGateway and RemoteConnection must share the same OriginCookieLedger instance"
+    }
+  }
 
   private val running = AtomicBoolean(false)
   private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()

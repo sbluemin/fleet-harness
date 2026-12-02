@@ -28,8 +28,8 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
 internal class RemoteConnection(
-  private val cookies: FleetCookieStore = FleetCookieStore(),
-  private val cookieLedger: OriginCookieLedger = OriginCookieLedger(cookies),
+  private val cookies: FleetCookieStore,
+  internal val cookieLedger: OriginCookieLedger,
 ) {
   fun preflight(target: PersistedTarget) {
     openPinnedSocket(target).use { }

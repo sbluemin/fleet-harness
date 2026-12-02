@@ -1617,4 +1617,25 @@ class AppGatewayTest {
       srvB.close()
     }
   }
+
+  @Test
+  fun rejectsMismatchedCookieLedgerBetweenGatewayAndRemoteConnection() {
+    val separateLedger = OriginCookieLedger(cookies)
+    var thrown: IllegalArgumentException? = null
+    try {
+      AppGateway(
+        assets = assets,
+        targetStore = targetStore,
+        deviceStorage = deviceStorage,
+        remote = remote,
+        cookies = cookies,
+        cookieLedger = separateLedger,
+        deviceNameProvider = { "Test Android" },
+        identityFactory = GatewayTestClient::macSafeLoopbackIdentity,
+      )
+    } catch (e: IllegalArgumentException) {
+      thrown = e
+    }
+    assertNotNull("Expected AppGateway to reject a mismatched OriginCookieLedger", thrown)
+  }
 }
