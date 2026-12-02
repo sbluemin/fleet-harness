@@ -617,8 +617,12 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   }
 
   private func runOsDeepLinkSync(on gw: AppGateway, rawLink: String) {
-    guard let ctrl = gw.control else { return }
-    let result = ctrl.addAccessLink(rawLink)
+    let result: AppControlHandler.AddResult
+    if let ctrl = gw.control {
+      result = ctrl.addAccessLink(rawLink)
+    } else {
+      result = .failed(reason: "unreachable", retryAfterSeconds: nil)
+    }
     // addAccessLink는 성공 시 반환 전에 onServersChanged(-> main republishServers)를 먼저 예약한다.
     // main 큐 FIFO 순서에 따라 결과 이벤트는 목록 갱신 뒤에 도착한다.
     main { [weak self] in
