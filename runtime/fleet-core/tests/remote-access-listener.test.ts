@@ -16,6 +16,8 @@ import { PAIRED_DEVICE_LIMIT } from "../features/remote-access/host/paired-devic
 import * as remoteAuth from "../features/remote-access/host/auth.js";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
+import { CONSOLE_SIDEBAR_PATH, SIDEBAR_OPERATIONS } from "@fleet-console/protocol/desktop/sidebar";
+import { FROZEN_LEGACY_ROSTER_PATH, FROZEN_SIDEBAR_ROUTES } from "../features/remote-access/host/frozen-sidebar-routes.js";
 import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, rosterCommanderIncluded, ROSTER_SORT_DEFAULT, type RosterCommanderSource } from "../features/commodore/host/roster.js";
 import { normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
 import { parseAccessLink } from "../features/remote-access/host/access-link.js";
@@ -154,8 +156,26 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const answer = JSON.stringify({ id: requests[0].id, decision: "always" });
     const headers = { origin: `https://${BIND_HOST}:${fixture.remotePort}` };
     expect(spawnHelper).not.toHaveBeenCalled();
-    expect((await remoteRequest(fixture, "POST", "/api/v1/approvals/answer", answer, monitor, headers)).status).toBe(401);
-    expect((await remoteRequest(fixture, "POST", "/api/v1/commodore/message", JSON.stringify({ commodoreId, text: "test" }), monitor, headers)).status).toBe(401);
+    for (const [route, payload] of [
+      ["/api/v1/approvals/answer", answer],
+      ["/api/v1/commodore/message", JSON.stringify({ commodoreId, text: "test" })],
+      ["/api/v1/standalone-cli/ticket", JSON.stringify({ cli: "claude" })],
+      ["/api/v1/agent/ticket", JSON.stringify({ objectiveId: objectiveRecord.id, channel: "chat" })],
+    ] as const) {
+      const denied = await remoteRequest(fixture, "POST", route, payload, monitor, headers);
+      expect(denied.status).toBe(403);
+      expect(JSON.parse(denied.body)).toEqual({ error: "monitoring_read_only" });
+    }
+    // 403 거절은 세션을 끊지 않는다 — 같은 monitoring 세션의 읽기는 그대로 200이다.
+    expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, monitor, headers)).status).toBe(200);
+    // 미인증·오류 쿠키는 유효 경로와 무관하게 모두 동일한 401이다(403 구분은 유효 자격에만 보인다).
+    for (const badCookie of [undefined, `fleet_console_pairing_${fixture.remotePort}=invalid`]) {
+      for (const route of ["/api/v1/approvals/answer", "/api/v1/console-sidebar/alias", "/api/v1/console-sidebar/unknown"]) {
+        const unauth = await remoteRequest(fixture, "POST", route, "{}", badCookie, headers);
+        expect(unauth.status).toBe(401);
+        expect(JSON.parse(unauth.body)).toEqual({ error: "unauthorized" });
+      }
+    }
     monitorEvents.close();
     const full = await joinAs(fixture, "full", "Full-access device");
     expect((await remoteRequest(fixture, "POST", "/api/v1/approvals/answer", answer, full, headers)).status).toBe(200);
@@ -268,7 +288,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const monitorHead = await remoteRequest(fixture, "HEAD", API_CONTRACT_PATH, undefined, monitoring);
     expect(monitorHead.status).toBe(200);
     expect(monitorHead.body).toBe("");
-    expect((await remoteRequest(fixture, "POST", API_CONTRACT_PATH, "{}", monitoring)).status).toBe(401);
+    const monitorPost = await remoteRequest(fixture, "POST", API_CONTRACT_PATH, "{}", monitoring);
+    expect(monitorPost.status).toBe(403);
+    expect(JSON.parse(monitorPost.body)).toEqual({ error: "monitoring_read_only" });
 
     const full = await joinAs(fixture, "full", "contract-full");
     const fullGet = await remoteRequest(fixture, "GET", API_CONTRACT_PATH, undefined, full);
@@ -330,15 +352,18 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const fullSession = full.split("; ").find((cookie) => cookie.startsWith("fleet_console_session_"))!;
     expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_PATH, undefined, fullSession)).status).toBe(200);
     const paired = full.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
-    // 다른 기기가 제어 중인 경우에도 페어링 명부가 그 세션을 바꾸면 안 된다.
+    // 다른 기기가 동시에 붙어 있는 경우에도 페어링 명부가 그 세션을 바꾸면 안 된다.
     const monitoring = await joinAs(fixture, "monitoring", "roster-monitor");
-    expect(snapshot()).toMatchObject({ full: false, monitoring: true });
+    expect(snapshot()).toMatchObject({ full: true, monitoring: true });
     await readWithoutChange(monitoring);
     await readWithoutChange(paired);
     const monitoringSession = monitoring.split("; ").find((cookie) => cookie.startsWith("fleet_console_session_"))!;
     expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_PATH, undefined, monitoringSession)).status).toBe(200);
-    const held = (await readRemoteStatus(fixture)).devices.find((device) => device.device === "roster-monitor")!;
-    expect(await revoke(fixture, `access-sessions/${held.sessionHandle}`)).toBe(204);
+    const devicesNow = (await readRemoteStatus(fixture)).devices;
+    const heldMonitor = devicesNow.find((device) => device.device === "roster-monitor")!;
+    const heldFull = devicesNow.find((device) => device.device === "roster-device")!;
+    expect(await revoke(fixture, `access-sessions/${heldMonitor.sessionHandle}`)).toBe(204);
+    expect(await revoke(fixture, `access-sessions/${heldFull.sessionHandle}`)).toBe(204);
     expect(snapshot()).toMatchObject({ full: false, monitoring: false });
     await readWithoutChange(paired);
     const head = await remoteRequest(fixture, "HEAD", CONSOLE_ROSTER_PATH, undefined, paired);
@@ -357,7 +382,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(monitorDirectory.status).toBe(200);
     expect(JSON.parse(monitorDirectory.body).writable).toBe(false);
     const edit = JSON.stringify({ commodoreId, alias: "미전환 편집" });
-    expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, monitoring)).status).toBe(401);
+    const monitorAlias = await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, monitoring);
+    expect(monitorAlias.status).toBe(403);
+    expect(JSON.parse(monitorAlias.body)).toEqual({ error: "monitoring_read_only" });
     expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, paired, { Origin: "https://foreign.invalid" })).status).toBe(403);
     expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, paired)).status).toBe(200);
     expect(JSON.parse((await remoteRequest(fixture, "GET", `${sidebar}runtime`, undefined, paired)).body).commodores[0].name).toBe("미전환 편집");
@@ -466,7 +493,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const token = grantTokenOf(await createLink(fixture));
 
     const joined = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token }));
-    expect(joined.status).toBe(204);
+    expect(joined.status).toBe(200);
+    expect(joined.headers["cache-control"]).toBe("no-store");
+    expect(JSON.parse(joined.body)).toEqual({ access: "full" });
     const cookie = joined.headers["set-cookie"]?.[0] ?? "";
     expect(cookie).toContain("Secure");
 
@@ -484,7 +513,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       // :authority만 보내도 소켓의 실제 리스너를 찾아야 한다. 로컬로 오인하면 이 요청이 통과한다.
       expect((await h2Request(client, { ":path": "/api/v1/objectives/records" })).status).toBe(401);
       const joined = await h2Request(client, { ":method": "POST", ":path": "/api/v1/join", "content-type": "application/json" }, JSON.stringify({ token: grantTokenOf(await createLink(fixture)) }));
-      expect(joined.status).toBe(204);
+      expect(joined.status).toBe(200);
+      expect(JSON.parse(joined.body)).toEqual({ access: "full" });
       const cookie = cookiesOf(joined);
       const admitted = { ":path": "/api/v1/objectives/records", cookie };
       expect((await h2Request(client, admitted)).status).toBe(200);
@@ -534,11 +564,18 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const token = grantTokenOf(await createLink(fixture));
 
     const first = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token, device: "once" }));
-    expect(first.status).toBe(204);
+    expect(first.status).toBe(200);
+    expect(JSON.parse(first.body)).toEqual({ access: "full" });
     expect((first.headers["set-cookie"] ?? []).some((cookie) => cookie.startsWith("fleet_console_pairing_"))).toBe(true);
 
     const second = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token, device: "once" }));
     expect(second.status).toBe(401);
+
+    const monitorCookie = await joinAs(fixture, "monitoring", "monitor-once");
+    const resumedMonitor = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({}), monitorCookie);
+    expect(resumedMonitor.status).toBe(200);
+    expect(resumedMonitor.headers["cache-control"]).toBe("no-store");
+    expect(JSON.parse(resumedMonitor.body)).toEqual({ access: "monitoring" });
   });
 
   it("refuses a remote link grant presented to the loopback listener", async () => {
@@ -591,133 +628,151 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
   });
 
   /**
-   * 붙어 있는 원격은 하나다. 둘이 동시에 붙으면 커튼이 "누가" 몰고 있는지 하나로 말하지 못하고
-   * 회수 버튼의 대상도 갈라진다. 그래서 둘째를 거절하는 대신 첫째를 대신한다 — 페어링 목록은
-   * 둘 다 기억하되, 접속 줄은 언제나 하나만 살아 있다.
+   * 서로 다른 기기는 동시에 붙고, 한 기기는 세션 하나만 가진다 — 같은 기기가 다시 join하면
+   * 자기 옛 세션만 안내 없이 조용히 대체하고 다른 기기의 세션은 건드리지 않는다.
    */
-  it("hands the single remote seat to the newest join and leaves the earlier pairing intact", async () => {
+  it("keeps concurrent sessions across distinct paired devices and silently replaces only the same device's prior session", async () => {
     const realNow = Date.now.bind(Date);
     let clockOffset = 0;
     vi.spyOn(Date, "now").mockImplementation(() => realNow() + clockOffset);
     const fixture = await startFixture({ remote: true });
     const first = await joinAs(fixture, "full", "first");
+    const firstStream = await openRemoteEvents(fixture, first);
     const secondLink = await createLink(fixture);
-
     const secondJoin = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token: grantTokenOf(secondLink), device: "second" }));
-    expect(secondJoin.status).toBe(204);
+    expect(secondJoin.status).toBe(200);
+    expect(JSON.parse(secondJoin.body)).toEqual({ access: "full" });
     const second = cookiesOf(secondJoin);
+    const secondStream = await openRemoteEvents(fixture, second);
+    const monitor = await joinAs(fixture, "monitoring", "watcher");
+    const monitorStream = await openRemoteEvents(fixture, monitor);
 
-    // 페어링은 둘이지만 접속은 하나다. 살아 있는 줄은 방금 붙은 쪽이다.
-    const held = await readRemoteStatus(fixture);
-    expect(held.devices).toHaveLength(2);
-    expect(held.devices.filter((entry) => entry.sessionHandle !== null).map((entry) => entry.device)).toEqual(["second"]);
-
-    // 프레임을 못 받은 기기도 자기 페어링 쿠키로 사유만 받는다. 다른 세션의 정보는 실리지 않는다.
-    const ended = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, first);
-    expect(ended.status).toBe(401);
-    expect(JSON.parse(ended.body)).toEqual({ error: "unauthorized", reason: "superseded" });
-    const secondPairing = second.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
-    for (const cookie of [undefined, "unrelated=secret", secondPairing]) {
-      const denied = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookie);
-      expect(denied.status).toBe(401);
-      expect(JSON.parse(denied.body)).toEqual({ error: "unauthorized" });
-    }
-    const deniedStatus = await readRemoteStatus(fixture);
-    expect(deniedStatus.rejectedJoins.count).toBe(0);
-    expect(deniedStatus.devices.find((entry) => entry.device === "first")!.lastSeenAt)
-      .toBe(held.devices.find((entry) => entry.device === "first")!.lastSeenAt);
-
-    // 명시적 재오픈은 성공하고 그 페어링의 사유를 지운다. 옛 세션 쿠키는 여전히 죽어 있다.
-    const resumed = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({}), first);
-    expect(resumed.status).toBe(204);
-    const current = cookiesOf(resumed);
-    const cleared = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, first);
-    expect(JSON.parse(cleared.body)).toEqual({ error: "unauthorized" });
-    const resumedStatus = await readRemoteStatus(fixture);
-    expect(resumedStatus.devices.filter((entry) => entry.sessionHandle !== null).map((entry) => entry.device)).toEqual(["first"]);
-
-    // 주인 회수도 스트림을 닫고 같은 재연결 표면에 사유를 남긴다.
-    const device = resumedStatus.devices.find((entry) => entry.device === "first")!;
-    const stream = await openRemoteEvents(fixture, current);
-    expect(await revoke(fixture, `access-sessions/${device.sessionHandle}`)).toBe(204);
-    await expect(stream.waitFor("control:reclaimed", () => true)).resolves.toEqual({ reason: "reclaimed" });
-    await stream.waitForClose();
-    const reclaimed = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, current);
-    expect(reclaimed.status).toBe(401);
-    expect(JSON.parse(reclaimed.body)).toEqual({ error: "unauthorized", reason: "reclaimed" });
-
-    // 재시작은 메모리 사유를 잊어 vanished가 된다. 페어링은 남고 다시 join할 수 있다.
-    const restarted = await restartFixture(fixture);
-    const vanished = await remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, current);
-    expect(vanished.status).toBe(401);
-    expect(JSON.parse(vanished.body)).toEqual({ error: "unauthorized" });
-    const reopened = await remoteRequest(restarted, "POST", "/api/v1/join", "{}", current);
-    expect(reopened.status).toBe(204);
-    let reopenedCookie = cookiesOf(reopened);
-    await expect(remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, reopenedCookie)).resolves.toMatchObject({ status: 200 });
-
-    // 유휴 만료는 그 세션의 모든 장수명 채널을 함께 닫는다 — Objective 스트림만이 아니라 다른 SSE도.
-    // 루프백 구독은 그대로 남고, 페어링된 기기는 말없이 다시 붙는다.
-    const writeLocal = async (route: string, method: string, body: unknown) => {
-      const response = await fetch(`${restarted.loopbackEndpoint}api/v1/${route}`, {
-        method, headers: { Origin: restarted.loopbackEndpoint.replace(/\/$/u, ""), "Content-Type": "application/json" }, body: JSON.stringify(body),
-      });
-      expect(response.ok).toBe(true);
-      return response.json();
-    };
-    const grant = await writeLocal("theaters/folder-grants", "POST", { path: restarted.dir });
-    const { commodoreId } = await writeLocal("commodore/create", "POST", { alias: "Remote seat fixture" });
-    const { theaterId } = await writeLocal("commodore/theaters/add", "POST", { commodoreId, folderGrantId: grant.folderGrantId });
-    const { objectiveRecord } = await writeLocal("objectives/records", "POST", { commodoreId, theaterId, type: "agent", pluginId: null, title: "before-idle", payload: {} });
-    const idleStream = await openRemoteEvents(restarted, reopenedCookie);
-    const secondIdleStream = await openRemoteEvents(restarted, reopenedCookie);
-    const localStream = await openLoopbackEvents(restarted);
-    const idleTheme = await openRemoteEvents(restarted, reopenedCookie, "/api/v1/desktop/theme/events");
-    const localTheme = await openLoopbackEvents(restarted, "/api/v1/desktop/theme/events");
     try {
-      await idleTheme.waitFor("desktop:theme", () => true);
-      await localTheme.waitFor("desktop:theme", () => true);
-      clockOffset += 61 * 60_000;
-      await writeLocal(`objectives/records/${objectiveRecord.id}`, "PATCH", { title: "after-idle" });
-      await idleStream.waitForClose();
-      await secondIdleStream.waitForClose();
-      for (const stream of [idleStream, secondIdleStream]) {
-        expect(stream.seen("objective:changed")).toBe(0);
-        expect(stream.seen("control:reclaimed")).toBe(0);
+      // 세 기기 모두 동시에 살아 있고, 어느 쪽도 superseded로 끊기지 않는다.
+      const held = await readRemoteStatus(fixture);
+      expect(held.devices).toHaveLength(3);
+      expect(held.devices.filter((entry) => entry.sessionHandle !== null).map((entry) => entry.device).sort()).toEqual(["first", "second", "watcher"]);
+      for (const cookie of [first, second, monitor]) {
+        expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookie)).status).toBe(200);
       }
-      await localStream.waitFor("objective:changed", (data) => data.objectiveRecord.title === "after-idle");
-      // 만료는 위 전송에서 이미 판정됐다. 테마 스트림은 자기 방송을 기다리지 않고 같은 종료 신호로 닫혀 있어야 한다.
-      await idleTheme.waitForClose();
-      await writeLocal("settings/global", "PUT", { theme: "light" });
-      await localTheme.waitFor("desktop:theme", (data) => data.theme === "light");
-      expect(idleTheme.seen("desktop:theme")).toBe(1);
-      const expired = await remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, reopenedCookie);
-      expect(expired.status).toBe(401);
-      expect(JSON.parse(expired.body)).toEqual({ error: "unauthorized" });
-      const rejoined = await remoteRequest(restarted, "POST", "/api/v1/join", "{}", reopenedCookie);
-      expect(rejoined.status).toBe(204);
-      reopenedCookie = cookiesOf(rejoined);
-      const freshStream = await openRemoteEvents(restarted, reopenedCookie);
-      try {
-        await writeLocal(`objectives/records/${objectiveRecord.id}`, "PATCH", { title: "after-rejoin" });
-        await freshStream.waitFor("objective:changed", (data) => data.objectiveRecord.title === "after-rejoin");
-        expect(idleStream.seen("objective:changed")).toBe(0);
-      } finally { freshStream.close(); }
-    } finally {
-      localStream.close();
-      idleStream.close();
-      secondIdleStream.close();
-      idleTheme.close();
-      localTheme.close();
-    }
 
-    // 언페어링은 돌아올 권한까지 걷는다. 남은 쿠키에는 사유도 재합류도 주지 않는다.
-    const reopenedDevice = (await readRemoteStatus(restarted)).devices.find((entry) => entry.device === "first")!;
-    expect(await revoke(restarted, `access-sessions/${reopenedDevice.sessionHandle}`)).toBe(204);
-    expect(await revoke(restarted, `paired-devices/${device.id}`)).toBe(204);
-    const unpaired = await remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, reopenedCookie);
-    expect(JSON.parse(unpaired.body)).toEqual({ error: "unauthorized" });
-    await expect(remoteRequest(restarted, "POST", "/api/v1/join", "{}", reopenedCookie)).resolves.toMatchObject({ status: 401 });
+      // 같은 기기(first)가 페어링 쿠키로 다시 join하면 first의 옛 세션과 SSE만 안내 없이 닫히고 second·watcher는 유지된다.
+      const resumed = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({}), first);
+      expect(resumed.status).toBe(200);
+      expect(JSON.parse(resumed.body)).toEqual({ access: "full" });
+      const current = cookiesOf(resumed);
+      await firstStream.waitForClose();
+      expect(firstStream.seen("control:reclaimed")).toBe(0);
+      const oldFirst = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, first);
+      expect(oldFirst.status).toBe(401);
+      expect(JSON.parse(oldFirst.body)).toEqual({ error: "unauthorized" });
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, current)).status).toBe(200);
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, second)).status).toBe(200);
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, monitor)).status).toBe(200);
+      expect(secondStream.seen("control:reclaimed")).toBe(0);
+      expect(monitorStream.seen("control:reclaimed")).toBe(0);
+
+      // 미인증·무관 쿠키·페어링 단독 쿠키는 사유 없는 401이다.
+      const secondPairing = second.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+      for (const cookie of [undefined, "unrelated=secret", secondPairing]) {
+        const denied = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookie);
+        expect(denied.status).toBe(401);
+        expect(JSON.parse(denied.body)).toEqual({ error: "unauthorized" });
+      }
+      const resumedStatus = await readRemoteStatus(fixture);
+      expect(resumedStatus.rejectedJoins.count).toBe(0);
+      expect(resumedStatus.devices.filter((entry) => entry.sessionHandle !== null).map((entry) => entry.device).sort()).toEqual(["first", "second", "watcher"]);
+
+      // 주인 회수는 해당 세션 스트림만 닫고 재연결 표면에 reason: "reclaimed"를 남긴다(다른 기기 무영향).
+      const device = resumedStatus.devices.find((entry) => entry.device === "first")!;
+      const stream = await openRemoteEvents(fixture, current);
+      expect(await revoke(fixture, `access-sessions/${device.sessionHandle}`)).toBe(204);
+      await expect(stream.waitFor("control:reclaimed", () => true)).resolves.toEqual({ reason: "reclaimed" });
+      await stream.waitForClose();
+      const reclaimed = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, current);
+      expect(reclaimed.status).toBe(401);
+      expect(JSON.parse(reclaimed.body)).toEqual({ error: "unauthorized", reason: "reclaimed" });
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, second)).status).toBe(200);
+
+      // 재시작은 메모리 사유를 잊어 사유 없는 401이 된다. 페어링은 남고 다시 join할 수 있다.
+      const restarted = await restartFixture(fixture);
+      const vanished = await remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, current);
+      expect(vanished.status).toBe(401);
+      expect(JSON.parse(vanished.body)).toEqual({ error: "unauthorized" });
+      const reopened = await remoteRequest(restarted, "POST", "/api/v1/join", "{}", current);
+      expect(reopened.status).toBe(200);
+      expect(JSON.parse(reopened.body)).toEqual({ access: "full" });
+      let reopenedCookie = cookiesOf(reopened);
+      await expect(remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, reopenedCookie)).resolves.toMatchObject({ status: 200 });
+
+      // 유휴 만료는 그 세션의 모든 장수명 채널을 함께 닫는다 — Objective 스트림만이 아니라 다른 SSE도.
+      // 루프백 구독은 그대로 남고, 페어링된 기기는 말없이 다시 붙는다.
+      const writeLocal = async (route: string, method: string, body: unknown) => {
+        const response = await fetch(`${restarted.loopbackEndpoint}api/v1/${route}`, {
+          method, headers: { Origin: restarted.loopbackEndpoint.replace(/\/$/u, ""), "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
+        expect(response.ok).toBe(true);
+        return response.json();
+      };
+      const grant = await writeLocal("theaters/folder-grants", "POST", { path: restarted.dir });
+      const { commodoreId } = await writeLocal("commodore/create", "POST", { alias: "Remote seat fixture" });
+      const { theaterId } = await writeLocal("commodore/theaters/add", "POST", { commodoreId, folderGrantId: grant.folderGrantId });
+      const { objectiveRecord } = await writeLocal("objectives/records", "POST", { commodoreId, theaterId, type: "agent", pluginId: null, title: "before-idle", payload: {} });
+      const idleStream = await openRemoteEvents(restarted, reopenedCookie);
+      const secondIdleStream = await openRemoteEvents(restarted, reopenedCookie);
+      const localStream = await openLoopbackEvents(restarted);
+      const idleTheme = await openRemoteEvents(restarted, reopenedCookie, "/api/v1/desktop/theme/events");
+      const localTheme = await openLoopbackEvents(restarted, "/api/v1/desktop/theme/events");
+      try {
+        await idleTheme.waitFor("desktop:theme", () => true);
+        await localTheme.waitFor("desktop:theme", () => true);
+        clockOffset += 61 * 60_000;
+        await writeLocal(`objectives/records/${objectiveRecord.id}`, "PATCH", { title: "after-idle" });
+        await idleStream.waitForClose();
+        await secondIdleStream.waitForClose();
+        for (const idle of [idleStream, secondIdleStream]) {
+          expect(idle.seen("objective:changed")).toBe(0);
+          expect(idle.seen("control:reclaimed")).toBe(0);
+        }
+        await localStream.waitFor("objective:changed", (data) => data.objectiveRecord.title === "after-idle");
+        // 만료는 위 전송에서 이미 판정됐다. 테마 스트림은 자기 방송을 기다리지 않고 같은 종료 신호로 닫혀 있어야 한다.
+        await idleTheme.waitForClose();
+        await writeLocal("settings/global", "PUT", { theme: "light" });
+        await localTheme.waitFor("desktop:theme", (data) => data.theme === "light");
+        expect(idleTheme.seen("desktop:theme")).toBe(1);
+        const expired = await remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, reopenedCookie);
+        expect(expired.status).toBe(401);
+        expect(JSON.parse(expired.body)).toEqual({ error: "unauthorized" });
+        const rejoined = await remoteRequest(restarted, "POST", "/api/v1/join", "{}", reopenedCookie);
+        expect(rejoined.status).toBe(200);
+        expect(JSON.parse(rejoined.body)).toEqual({ access: "full" });
+        reopenedCookie = cookiesOf(rejoined);
+        const freshStream = await openRemoteEvents(restarted, reopenedCookie);
+        try {
+          await writeLocal(`objectives/records/${objectiveRecord.id}`, "PATCH", { title: "after-rejoin" });
+          await freshStream.waitFor("objective:changed", (data) => data.objectiveRecord.title === "after-rejoin");
+          expect(idleStream.seen("objective:changed")).toBe(0);
+        } finally { freshStream.close(); }
+      } finally {
+        localStream.close();
+        idleStream.close();
+        secondIdleStream.close();
+        idleTheme.close();
+        localTheme.close();
+      }
+
+      // 언페어링은 돌아올 권한까지 걷는다. 남은 쿠키에는 사유도 재합류도 주지 않는다.
+      const reopenedDevice = (await readRemoteStatus(restarted)).devices.find((entry) => entry.device === "first")!;
+      expect(await revoke(restarted, `access-sessions/${reopenedDevice.sessionHandle}`)).toBe(204);
+      expect(await revoke(restarted, `paired-devices/${device.id}`)).toBe(204);
+      const unpaired = await remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, reopenedCookie);
+      expect(JSON.parse(unpaired.body)).toEqual({ error: "unauthorized" });
+      await expect(remoteRequest(restarted, "POST", "/api/v1/join", "{}", reopenedCookie)).resolves.toMatchObject({ status: 401 });
+    } finally {
+      firstStream.close();
+      secondStream.close();
+      monitorStream.close();
+    }
   });
 
   /**
@@ -760,6 +815,121 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(stored).not.toContain(secret!);
     expect(JSON.parse(stored)).toMatchObject({ version: 1, devices: [{ device: "MacBook Pro", access: "full" }] });
   });
+
+  it("replaces the existing pairing and its live session on re-pair without duplicating devices or clearing old credentials on failure", async () => {
+    const fixture = await startFixture({ remote: true });
+    const initialCookies = await joinAs(fixture, "monitoring", "Phone");
+    const initialPairing = initialCookies.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+    const before = await readRemoteStatus(fixture);
+    expect(before.devices).toHaveLength(1);
+    const initialId = before.devices[0]!.id;
+
+    // 1. 실패한 재페어링(잘못된 token)은 옛 페어링·활성 세션·클라이언트 페어링 쿠키를 건드리지 않는다.
+    const failed = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token: "bogus-token" }), initialCookies);
+    expect(failed.status).toBe(401);
+    expect(failed.headers["set-cookie"]).toBeUndefined();
+    expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, initialCookies)).status).toBe(200);
+    expect((await readRemoteStatus(fixture)).devices.map((entry) => entry.id)).toEqual([initialId]);
+
+    // 2. 유효한 페어링 쿠키를 든 채 새 full 링크로 재페어링하면 목록이 중복되지 않고 새 등급으로 교체된다.
+    const oldStream = await openRemoteEvents(fixture, initialCookies);
+    try {
+      const upgradeLink = await createLink(fixture);
+      const repaired = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token: grantTokenOf(upgradeLink) }), initialCookies);
+      expect(repaired.status).toBe(200);
+      expect(JSON.parse(repaired.body)).toEqual({ access: "full" });
+      const repairedCookies = cookiesOf(repaired);
+
+      // 옛 세션과 SSE는 control:reclaimed 없이 조용히 닫히고, 옛 페어링 쿠키는 더 이상 통하지 않는다.
+      await oldStream.waitForClose();
+      expect(oldStream.seen("control:reclaimed")).toBe(0);
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, initialCookies)).status).toBe(401);
+      expect((await remoteRequest(fixture, "POST", "/api/v1/join", "{}", initialPairing)).status).toBe(401);
+
+      const after = await readRemoteStatus(fixture);
+      expect(after.devices).toHaveLength(1);
+      expect(after.devices[0]!.id).not.toBe(initialId);
+      expect(after.devices[0]!.access).toBe("full");
+      expect(after.devices[0]!.device).toBe("Phone");
+      expect(after.devices[0]!.sessionHandle).not.toBeNull();
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, repairedCookies)).status).toBe(200);
+    } finally {
+      oldStream.close();
+    }
+  });
+
+  it("refuses pairing-only admission for every path outside the frozen 18 sidebar paths, normalization variants, and non-exact roster paths", async () => {
+    const fixture = await startFixture({ remote: true });
+    const fullCookies = await joinAs(fixture, "full", "sidebar-guard-device");
+    const pairingOnly = fullCookies.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+    const fullSession = fullCookies.split("; ").find((cookie) => cookie.startsWith("fleet_console_session_"))!;
+    const originHeaders = { Origin: `https://${BIND_HOST}:${fixture.remotePort}` };
+
+    // 기준 확인: 정확히 고정 목록에 든 경로는 페어링 쿠키만으로 통과한다.
+    expect((await remoteRequest(fixture, "GET", "/api/v1/console-sidebar/runtime", undefined, pairingOnly, originHeaders)).status).toBe(200);
+    expect((await remoteRequest(fixture, "GET", FROZEN_LEGACY_ROSTER_PATH, undefined, pairingOnly, originHeaders)).status).toBe(200);
+
+    // 목록 밖 경로, 삭제된 옛 작업, 하위 경로, 끝 슬래시, 정규화 우회(%-인코딩·겹친 슬래시·대소문자·dot-segment),
+    // 메서드 불일치, 명부 하위 경로, 일반 API는 페어링 쿠키만으로 전부 401이어야 한다.
+    const deniedForPairingOnly: ReadonlyArray<readonly [string, string, string | undefined]> = [
+      ["GET", "/api/v1/console-sidebar/unknown", undefined],
+      ["POST", "/api/v1/console-sidebar/unknown", "{}"],
+      ["POST", "/api/v1/console-sidebar/computerUse", "{}"],
+      ["POST", "/api/v1/console-sidebar/objective", "{}"],
+      ["GET", "/api/v1/console-sidebar/evidence", undefined],
+      ["GET", "/api/v1/console-sidebar/runtime/extra", undefined],
+      ["GET", "/api/v1/console-sidebar/runtime/", undefined],
+      ["GET", "/api/v1/console-sidebar/%72untime", undefined],
+      ["GET", "//api/v1/console-sidebar/runtime", undefined],
+      ["GET", "//127.0.0.1/api/v1/console-sidebar/runtime", undefined],
+      ["GET", "/api/v1/console-sidebar//runtime", undefined],
+      ["GET", "/api/v1/console-sidebar/Runtime", undefined],
+      ["GET", "/API/v1/console-sidebar/runtime", undefined],
+      ["GET", "/api/v1/console-sidebar/foo/../runtime", undefined],
+      ["GET", "/api/v1/console-sidebar/./runtime", undefined],
+      ["GET", "/api/v1/console-sidebar/alias", undefined],
+      ["POST", "/api/v1/console-sidebar/runtime", "{}"],
+      ["GET", "/api/v1/console-roster/runtime", undefined],
+      ["GET", "/api/v1/console-roster/changes", undefined],
+      ["POST", "/api/v1/console-roster/preferences", "{}"],
+      ["GET", "/api/v1/console-roster/extra", undefined],
+      ["GET", "/api/v1/console-roster/", undefined],
+      ["GET", "//127.0.0.1/api/v1/console-roster", undefined],
+      ["GET", "/api/v1/foo/../console-roster", undefined],
+      ["GET", "/api/v1/status", undefined],
+      ["GET", "/api/v1/objectives/records", undefined],
+    ];
+    for (const [method, targetPath, body] of deniedForPairingOnly) {
+      const response = await remoteRequest(fixture, method, targetPath, body, pairingOnly, originHeaders);
+      expect(response.status, `${method} ${targetPath}`).toBe(401);
+      expect(JSON.parse(response.body), `${method} ${targetPath}`).toEqual({ error: "unauthorized" });
+    }
+
+    // 살아 있는 full 세션에서도 console-roster 하위 3개 핸들러가 접두 일치로 /extra를 받지 않아야 한다.
+    for (const [method, targetPath, body] of [
+      ["GET", "/api/v1/console-roster/runtime/extra", undefined],
+      ["GET", "/api/v1/console-roster/changes/extra", undefined],
+      ["POST", "/api/v1/console-roster/preferences/extra", "{}"],
+    ] as const) {
+      expect((await remoteRequest(fixture, method, targetPath, body, fullSession, originHeaders)).status, `${method} ${targetPath}`).toBe(404);
+    }
+  });
+
+  it("matches the frozen 18 sidebar routes exactly against protocol SIDEBAR_OPERATIONS", () => {
+    const protocolEntries = Object.entries(SIDEBAR_OPERATIONS);
+    expect(FROZEN_SIDEBAR_ROUTES.size).toBe(18);
+    expect(FROZEN_LEGACY_ROSTER_PATH).toBe(CONSOLE_ROSTER_PATH);
+    expect(protocolEntries.map(([op]) => `${CONSOLE_SIDEBAR_PATH}${op}`).sort()).toEqual([...FROZEN_SIDEBAR_ROUTES.keys()].sort());
+    for (const [operation, spec] of protocolEntries) {
+      const frozen = FROZEN_SIDEBAR_ROUTES.get(`${CONSOLE_SIDEBAR_PATH}${operation}`);
+      expect(frozen, operation).toEqual({
+        operation,
+        method: spec.method,
+        targetPath: `/api/v1/${spec.path}`,
+        read: spec.read,
+      });
+    }
+  });
 });
 
 interface RemoteAccessStatus {
@@ -779,6 +949,9 @@ async function joinAs(fixture: Fixture, access: string, device: string): Promise
   });
   const token = grantTokenOf((await response.json() as { link: string }).link);
   const joined = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token, device }));
+  expect(joined.status).toBe(200);
+  expect(joined.headers["cache-control"]).toBe("no-store");
+  expect(JSON.parse(joined.body)).toEqual({ access });
   return cookiesOf(joined);
 }
 

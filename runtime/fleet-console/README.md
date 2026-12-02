@@ -123,4 +123,4 @@ pnpm --filter @dotobokuri/fleet-console build
 
 `build` emits `dist/fleet.mjs`, `dist/cli.mjs`, `dist/client/`, and the other `tsup.config.ts` entries. There is no external embed step.
 
-See `AGENTS.md` for ownership, token-boundary, and streaming invariants.
+See `AGENTS.md` for packaging and distribution constraints, `../fleet-core/AGENTS.md` for ownership, token-boundary, and streaming invariants, and `../fleet-screen/AGENTS.md` for design invariants.
