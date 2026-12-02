@@ -20,6 +20,22 @@ export interface BridgeConnectionRecord {
   readonly status: ConnectionStatus;
   readonly contract: ApiContractInfo | null;
   readonly access: "full" | "monitoring" | null;
+  /** Persisted `closed` flag read synchronously by shared `createConnection` (`ClosedFlag.get`). */
+  readonly closed?: boolean;
+  /** Whether this connection uses pairing-cookie `POST /api/v1/join` (false for home server -> `join: null`). */
+  readonly requiresJoin?: boolean;
+}
+
+export type BridgeJoinOutcome =
+  | { readonly kind: "joined"; readonly access: "full" | "monitoring" | null }
+  | { readonly kind: "pairing-needed" }
+  | { readonly kind: "ended"; readonly reason: string }
+  | { readonly kind: "unreachable"; readonly retryAfterMs: number | null };
+
+export interface BridgeConnectionsWakeEvent {
+  readonly reason: "online" | "resume";
+  /** Optional connection id when a single managed server (e.g. home/WSL) came back online. */
+  readonly id?: string;
 }
 
 export interface BridgeWindowState {
@@ -180,6 +196,10 @@ export interface DesktopBridgeClient {
     forget(input: { readonly id: string }): Promise<{ readonly ok: true }>;
     rename(input: { readonly id: string; readonly label: string }): Promise<{ readonly ok: true }>;
     reopen(input: { readonly id: string }): Promise<{ readonly ok: true }>;
+    /** Shared-connection seam (`ConnectionTransport.join`): token-less `POST /api/v1/join` in main. */
+    join?(input: { readonly id: string }): Promise<BridgeJoinOutcome>;
+    /** Shared-connection seam (`ClosedFlag.set`): persist and enforce `closed` in main. */
+    setClosed?(input: { readonly id: string; readonly closed: boolean }): Promise<{ readonly ok: true }>;
     cancelRelay(input: { readonly relayId: string }): Promise<{ readonly ok: true }>;
     socketOpen(input: {
       readonly id: string;
@@ -235,6 +255,7 @@ export interface DesktopBridgeClient {
   };
   readonly on: {
     connectionsChanged(listener: (payload: { readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }) => void): BridgeUnsubscribe;
+    connectionsWake?(listener: (payload: BridgeConnectionsWakeEvent) => void): BridgeUnsubscribe;
     socketMessage(listener: (payload: BridgeSocketMessageEvent) => void): BridgeUnsubscribe;
     socketClosed(listener: (payload: BridgeSocketClosedEvent) => void): BridgeUnsubscribe;
     insetsChanged(listener: (payload: BridgeInsets) => void): BridgeUnsubscribe;
@@ -323,9 +344,12 @@ export interface MemoryDesktopBridgeController {
   readonly closedSockets: Array<{ readonly socketId: string; readonly code?: number; readonly reason?: string }>;
   readonly forwardedShortcuts: string[][];
   readonly attachmentReplies: Array<{ readonly requestId: string; readonly accepted: boolean }>;
+  readonly persistedClosed: Map<string, boolean>;
   readonly capturePrepared: { target: string; windowId: string } | null;
   setConnections(all: readonly BridgeConnectionRecord[], homeId?: string | null): void;
   setConnectionStatus(id: string, status: ConnectionStatus): void;
+  emitConnectionsWake(event: BridgeConnectionsWakeEvent): void;
+  setNextJoinOutcome(outcome: BridgeJoinOutcome | null): void;
   emitSocketMessage(socketId: string, data: string | Uint8Array): void;
   emitSocketClosed(socketId: string, code: number, reason: string, hadError?: boolean): void;
   emitWindowState(state: BridgeWindowState): void;
@@ -530,6 +554,11 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
     | null = null;
   let nextSocketOpenResult: BridgeSocketOpenResult | null = null;
+  let nextJoinOutcome: BridgeJoinOutcome | null = null;
+  const persistedClosed = new Map<string, boolean>();
+  for (const c of connectionsList) {
+    persistedClosed.set(c.id, c.closed ?? c.status === "closed");
+  }
   let fakeDeviceFonts: readonly BridgeDeviceFont[] | null = [
     { family: "Menlo", monospace: true },
     { family: "SF Pro", monospace: false },
@@ -555,6 +584,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   };
 
   const connectionsChanged = createTopicEmitter<{ readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }>();
+  const connectionsWake = createTopicEmitter<BridgeConnectionsWakeEvent>();
   const socketMessage = createTopicEmitter<BridgeSocketMessageEvent>();
   const socketClosed = createTopicEmitter<BridgeSocketClosedEvent>();
   const insetsChanged = createTopicEmitter<BridgeInsets>();
@@ -651,6 +681,32 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
         connectionsList = connectionsList.map((c) => (c.id === input.id ? { ...c, status: "open" } : c));
         connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+        return { ok: true };
+      },
+      async join(input) {
+        record("connections.join", input);
+        if (typeof input?.id !== "string" || input.id.length === 0 || input.id.length > MAX_CONNECTION_ID_LENGTH) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const outcome: BridgeJoinOutcome = nextJoinOutcome ?? (() => {
+          const conn = connectionsList.find((c) => c.id === input.id);
+          if (!conn) return { kind: "pairing-needed" };
+          return { kind: "joined", access: conn.access ?? "full" };
+        })();
+        nextJoinOutcome = null;
+        if (outcome.kind === "joined") {
+          persistedClosed.set(input.id, false);
+        } else if (outcome.kind === "ended") {
+          persistedClosed.set(input.id, true);
+        }
+        return outcome;
+      },
+      async setClosed(input) {
+        record("connections.setClosed", input);
+        if (typeof input?.id !== "string" || input.id.length === 0 || typeof input.closed !== "boolean") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        persistedClosed.set(input.id, input.closed);
         return { ok: true };
       },
       async cancelRelay(input) {
@@ -974,6 +1030,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     on: {
       connectionsChanged: connectionsChanged.subscribe,
+      connectionsWake: connectionsWake.subscribe,
       socketMessage: socketMessage.subscribe,
       socketClosed: socketClosed.subscribe,
       insetsChanged: insetsChanged.subscribe,
@@ -1001,6 +1058,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     closedSockets,
     forwardedShortcuts,
     attachmentReplies,
+    persistedClosed,
     get capturePrepared() {
       return capturePrepared;
     },
@@ -1012,6 +1070,12 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     setConnectionStatus(id, status) {
       connectionsList = connectionsList.map((c) => (c.id === id ? { ...c, status } : c));
       connectionsChanged.emit({ all: connectionsList, homeId: currentHomeId });
+    },
+    emitConnectionsWake(event) {
+      connectionsWake.emit(event);
+    },
+    setNextJoinOutcome(outcome) {
+      nextJoinOutcome = outcome;
     },
     emitSocketMessage(socketId, data) {
       const byteLength = typeof data === "string" ? utf8ByteLength(data) : data.byteLength;
