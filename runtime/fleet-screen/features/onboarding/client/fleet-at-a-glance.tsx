@@ -960,7 +960,13 @@ export function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="glance-scrim">
+      <div
+        className="glance-scrim"
+        onMouseDown={(event) => {
+          // 막은 닫지 않는다. 누름이 포커스를 대화상자 밖으로 빼면 ←/→가 닿지 않으니 포커스를 그 자리에 둔다.
+          if (event.target === event.currentTarget) event.preventDefault();
+        }}
+      >
         <div
           ref={dialogRef}
           className="glance-dialog"
