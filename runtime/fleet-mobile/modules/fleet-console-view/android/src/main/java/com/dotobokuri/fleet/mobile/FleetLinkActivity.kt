@@ -28,7 +28,7 @@ class FleetLinkActivity : Activity() {
 
     val foreground = Intent().apply {
       setClassName(this@FleetLinkActivity, "com.dotobokuri.fleet.mobile.MainActivity")
-      addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
     startActivity(foreground)
     finish()

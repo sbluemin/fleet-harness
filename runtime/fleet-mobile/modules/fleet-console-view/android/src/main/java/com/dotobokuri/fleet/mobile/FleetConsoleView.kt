@@ -114,7 +114,8 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private var embeddedReadyFallback: Runnable? = null
   private var embeddedPendingRecovery = false
   private var embeddedRendererReloadStopped = false
-  @Volatile private var embeddedInitialLink: String? = null
+  private val embeddedLinkLock = Any()
+  private val embeddedPendingLinks = ArrayDeque<String>()
   private var embeddedSurfaceColors: AppearanceMessage.Colors? = null
   private var embeddedNetworkCallback: ConnectivityManager.NetworkCallback? = null
   private val embeddedSawNetworkLoss = AtomicBoolean(false)
@@ -265,11 +266,15 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   private fun receiveLink(rawLink: String) {
     if (embeddedMode) {
-      val gateway = appGateway
-      if (gateway != null) {
+      val gateway = synchronized(embeddedLinkLock) {
+        val current = appGateway
+        if (current == null) {
+          embeddedPendingLinks.addLast(rawLink)
+        }
+        current
+      }
+      if (gateway != null && !detached) {
         worker.execute { gateway.addServerFromLink(rawLink) }
-      } else {
-        embeddedInitialLink = rawLink
       }
       return
     }
@@ -574,16 +579,20 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         gateway.close()
         return@execute
       }
-      appGateway = gateway
+      val initialLinks = synchronized(embeddedLinkLock) {
+        appGateway = gateway
+        val queued = embeddedPendingLinks.toList()
+        embeddedPendingLinks.clear()
+        queued
+      }
       main.post {
         if (!detached && appGateway === gateway) {
           registerEmbeddedNetworkCallback()
           mountEmbeddedWebView(gateway)
         }
       }
-      val initialLink = embeddedInitialLink
-      embeddedInitialLink = null
-      if (initialLink != null && !detached) {
+      for (initialLink in initialLinks) {
+        if (detached) break
         gateway.addServerFromLink(initialLink)
       }
     }

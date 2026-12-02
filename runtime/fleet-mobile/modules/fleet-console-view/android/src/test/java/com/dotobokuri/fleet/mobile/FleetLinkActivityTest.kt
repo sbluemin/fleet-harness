@@ -28,6 +28,9 @@ class FleetLinkActivityTest {
     assertNull(foreground.data)
     assertNull(foreground.action)
     assertEquals("com.dotobokuri.fleet.mobile.MainActivity", foreground.component?.className)
+    assertTrue((foreground.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+    assertTrue((foreground.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
+    assertTrue((foreground.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
   }
 
   @Test
