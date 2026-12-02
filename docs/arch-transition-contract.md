@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.10, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.11, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -158,7 +158,10 @@ export interface ServerConnection {
   readonly id: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
-  /** A second line that tells apart servers with the same label. Display only: the screen never parses it, sends it, or uses it in a storage key. Null when the runtime has nothing to show. */
+  /**
+   * A second line of display text for the server's row. The runtime never puts the server's origin, host, port, address or
+   * certificate fingerprint in it. The screen never parses it, sends it, or uses it in a storage key. Null when there is none.
+   */
   readonly detail: SlotValue<string | null>;
   readonly status: SlotValue<ConnectionStatus>;
   /** Null until the contract answer has been read. */
@@ -228,7 +231,7 @@ Who draws what:
 - **A runtime draws only what only it can:** certificate fingerprint confirmation, QR capture (`scanAccessLink`), native permission prompts, WSL management.
 - **Zero connections is a screen state.** When `connections.all` is empty (a Mobile app before its first pairing, where `home` is `null`), `fleet-screen` draws the first-run screen and offers `manage.add` and, when present, `manage.scanAccessLink`. The entry mounts the screen in that state; it does not put its own page in front.
 
-- The runtime creates connections. The screen never learns addresses, certificates or credentials.
+- The runtime creates connections. The screen never learns another server's origin, host, port, address, certificate fingerprint or credentials — not as data and not as display text either (`detail` included). The screen tells servers apart by label, monogram, tint and status words, and must be able to do so when `detail` is null.
 - **`access` is what the join success response said** ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The runtime sets `full` for the home server.
 - **`closed` is left only by `reopen()`.** A connection the server's owner ended (`reclaimed`, [section 7.1](#71-remote-attach-credentials-flow-and-signals)) stays `closed`: `request`, `events` and `socket` on a closed connection fail without contacting the server, so a background fetch can never undo "disconnect". The screen draws "reconnect" on the row of a closed server and calls `reopen()` when the person presses it. The runtime remembers `closed` across app restarts and mounts the screen with the connection still closed.
 - **Several connections stay alive at once.** Switching servers changes which one the screen shows; the document is not reloaded and the streams of the server that was left stay open.
@@ -636,3 +639,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.8 | 2026-12-02 | Section 6.1 (mobile lane): `ServerConnection.reopen()`, required of every runtime; `closed` is left only through it and survives app restarts; requests on a closed connection do not reach the server. Section 4: the order of changing the slot file before and after the baseline. |
 | v0.9 | 2026-12-02 | Section 6.2 OPEN answered (screen-web lane): `shell.layout`, `shell.signalReady`, `window.titleBar` (`cutouts`, `setBackdropTransparent`), `preferences.systemScheme`, `managed.requestPermission`. Section 6.4: `setForwardedShortcuts` and `setCurrentSurface` (which surface a detached window and a reopened column follow). Section 6.1: `ServerConnection.detail`, display only. |
 | v0.10 | 2026-12-02 | Desktop lane's two objections to v0.9. `TitleBar.setBand(height)`: the strip height is the screen's design value and flows screen to runtime; `cutouts.bandHeight` is what the runtime applied. `PageSlot.selectSpace(surface, spaceId)` replaces `setCurrentSurface`: a surface holds a server's spaces and `surfaceId` does not name one. |
+| v0.11 | 2026-12-02 | Section 6.1: `ServerConnection.detail` never carries origin, host, port, address or fingerprint; the screen learns no address even as display text and distinguishes servers without `detail`. Follows the person's decision of 2026-11-28 recorded in `runtime/fleet-mobile/TRANSPORT_BLOCKERS.md`. |

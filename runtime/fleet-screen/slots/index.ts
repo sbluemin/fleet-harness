@@ -28,7 +28,10 @@ export interface ServerConnection {
   readonly id: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
-  /** A second line that tells apart servers with the same label. Display only: the screen never parses it, sends it, or uses it in a storage key. Null when the runtime has nothing to show. */
+  /**
+   * A second line of display text for the server's row. The runtime never puts the server's origin, host, port, address or
+   * certificate fingerprint in it. The screen never parses it, sends it, or uses it in a storage key. Null when there is none.
+   */
   readonly detail: SlotValue<string | null>;
   readonly status: SlotValue<ConnectionStatus>;
   /** Null until the contract answer has been read. */
