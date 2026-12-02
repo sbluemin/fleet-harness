@@ -4,6 +4,9 @@ import type { ReactNode } from "react";
 
 import type { LocalizedText } from "@fleet-console/i18n";
 import type { ConversationReference } from "./references.js";
+import type { GroupWriteResult } from "./write-result.js";
+
+export type { GroupWriteResult };
 
 /** 그룹 대화의 읽기 계약. 실행 원장과 플러그인 보드를 복제 저장하지 않는 표시 모델이다. */
 export type ConversationSpeakerKind = "human" | "commander" | "member" | "commodore" | "objectiveRecord";
@@ -173,10 +176,6 @@ export interface GroupDecisionAnswer {
   readonly questionId: string;
   readonly selectedOptionIds: readonly string[];
   readonly text: string;
-}
-export interface GroupWriteResult {
-  readonly targets: readonly { readonly targetId: string; readonly outcome: "sent" | "stopped" | "skipped" | "failed"; readonly reason?: string }[];
-  readonly commanderNotified?: boolean;
 }
 export interface GroupConversationActions {
   /**
