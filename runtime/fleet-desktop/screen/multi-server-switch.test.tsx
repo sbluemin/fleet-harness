@@ -307,13 +307,14 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         );
       }, 4_000, "all 3 servers settled");
 
-      // Attach a live background event stream on `home` to verify the left server stays open across switches.
+      // Attach a live background event stream on `home` (distinct from fleet-screen's own feature streams)
+      // to verify the Desktop connection slot keeps the left server's stream alive across switches.
       const homeConn = slotsHandle.slots.connections.all.get().find((c) => c.id === "home")!;
       const bgEvents: string[] = [];
-      const bgStream = homeConn.events("/api/v1/agent/events");
+      const bgStream = homeConn.events("/api/v1/bg-keepalive/events");
       const unsubBg = bgStream.on("ping", (data) => bgEvents.push(data));
       await waitUntil(() => bgStream.state.get() === "open", 2_000, "home background SSE open");
-      const homeBgSse = harness.sseStreams.find((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events")!;
+      const homeBgSse = harness.sseStreams.find((s) => s.connectionId === "home" && s.path === "/api/v1/bg-keepalive/events")!;
       expect(homeBgSse).toBeDefined();
 
       // Plant document-reload marker and perform 5 alternating switches (home <-> remote-a).
@@ -349,7 +350,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       });
       expect(bgEvents).toEqual(["alive-while-away"]);
       expect(
-        harness.sseStreams.filter((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events"),
+        harness.sseStreams.filter((s) => s.connectionId === "home" && s.path === "/api/v1/bg-keepalive/events"),
       ).toHaveLength(1);
 
       // Select incompatible `remote-b`: shows incompatible card ONLY on `remote-b`, peers stay open.
@@ -555,7 +556,9 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(slotsHandle.slots.shell.storage!.get("c:remote-old:pane")).toBeNull();
       expect(slotsHandle.slots.shell.storage!.get("fleet-console.theme-hint")).toBe("dark");
       expect(slotsHandle.slots.connections.all.get().find((c) => c.id === "home")).toBe(homeConnBefore);
-      expect(findServerChip(rootEl, "Home Mac")?.dataset.status).toBe("open");
+      expect(homeConnBefore.status.get()).toBe("open");
+      // With only 1 server left, MinimalServerSwitcherBar hides itself cleanly.
+      expect(rootEl.querySelector(".screen-server-bar")).toBeNull();
     } finally {
       await act(async () => {
         screenHandle.unmount();

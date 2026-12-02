@@ -342,6 +342,12 @@ export function createPageSlot(
         surfaceId: surface.surfaceId,
       });
     },
+    closeWindow(surface) {
+      void bridge.pages.closeWindow?.({
+        connectionId: surface.connectionId,
+        surfaceId: surface.surfaceId,
+      });
+    },
     onHostRequest(listener) {
       hostRequestListeners.add(listener);
       return () => {

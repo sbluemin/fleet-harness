@@ -29,11 +29,17 @@ import {
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
 } from "./shell.js";
+import {
+  UPDATES_BRIDGE_ACTIONS,
+  UPDATES_BRIDGE_EVENTS,
+  type BridgeAppUpdateState,
+} from "./updates.js";
 
 export * from "./connections.js";
 export * from "./pages.js";
 export * from "./popups.js";
 export * from "./shell.js";
+export * from "./updates.js";
 
 export const BRIDGE_BOOTSTRAP_CHANNEL = "fleet-desktop:bootstrap";
 export const BRIDGE_CALL_CHANNEL = "fleet-desktop:call";
@@ -50,13 +56,6 @@ export function bridgeRejectionError(reason: BridgeRejectionReason): Error {
 }
 
 // ─── Bootstrap & Shared DTOs (bridge-needs-screen.md §1) ──────────────────────
-
-export type BridgeAppUpdateState =
-  | { readonly phase: "idle" }
-  | { readonly phase: "available"; readonly version: string }
-  | { readonly phase: "downloading"; readonly version: string; readonly progress: number | null }
-  | { readonly phase: "ready"; readonly version: string }
-  | { readonly phase: "failed"; readonly reason: string };
 
 export interface DesktopBootstrapData {
   readonly schemaVersion: 1;
@@ -133,11 +132,13 @@ export function createBridgeActionRegistry(
 export const DESKTOP_BRIDGE_DOMAINS = {
   shell: SHELL_BRIDGE_ACTIONS,
   connections: CONNECTIONS_BRIDGE_ACTIONS,
+  updates: UPDATES_BRIDGE_ACTIONS,
 } as const;
 
 export const DESKTOP_BRIDGE_EVENTS = {
   ...SHELL_BRIDGE_EVENTS,
   ...CONNECTIONS_BRIDGE_EVENTS,
+  ...UPDATES_BRIDGE_EVENTS,
 } as const;
 
 export type DesktopBridgeDomains = typeof DESKTOP_BRIDGE_DOMAINS;

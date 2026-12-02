@@ -617,7 +617,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
   it("scans bootstrap, EVERY declared bridge action response, EVERY declared push topic, and relay HTTP/SSE responses for zero leaked secrets", async () => {
     // Pin the exact audited catalogs from DESKTOP_BRIDGE_DOMAINS & DESKTOP_BRIDGE_EVENTS so adding ANY
     // future domain, action, or push topic breaks this test until audited here.
-    expect(Object.keys(DESKTOP_BRIDGE_DOMAINS).sort()).toEqual(["connections", "shell"]);
+    expect(Object.keys(DESKTOP_BRIDGE_DOMAINS).sort()).toEqual(["connections", "shell", "updates"]);
     const declaredActionsFromDomains = Object.values(DESKTOP_BRIDGE_DOMAINS)
       .flatMap((catalog) => Object.values(catalog).map((spec) => spec.name))
       .sort();
@@ -629,10 +629,12 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketMessage",
       "connections.wake",
       "shell.insetsChanged",
+      "shell.managedDetailsChanged",
       "shell.managedTargetsChanged",
       "shell.storagePrefixRemoved",
       "shell.titleBarCutoutsChanged",
       "shell.windowStateChanged",
+      "updates.stateChanged",
     ]);
     expect(declaredActionsFromDomains).toEqual([
       "connections.add",
@@ -645,7 +647,16 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketClose",
       "connections.socketOpen",
       "connections.socketSend",
+      "shell.managedGetDetails",
+      "shell.managedOpenLogsFolder",
+      "shell.managedRemove",
+      "shell.managedRequestPermission",
       "shell.managedRun",
+      "shell.managedTakeOver",
+      "shell.managedUpdate",
+      "shell.managedWslAdd",
+      "shell.managedWslInspect",
+      "shell.managedWslList",
       "shell.openExternal",
       "shell.setAppearance",
       "shell.setLocale",
@@ -656,6 +667,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.windowClose",
       "shell.windowMinimize",
       "shell.windowToggleMaximize",
+      "updates.check",
+      "updates.download",
+      "updates.install",
     ]);
 
     const dir = makeTempDir();
@@ -829,6 +843,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       powerMonitor,
       emitWake: (ev) => bridge?.emit("connections.wake", ev),
       emitManagedTargetsChanged: (targets) => bridge?.emit("shell.managedTargetsChanged", { targets }),
+      emitManagedDetailsChanged: (ev) => bridge?.emit("shell.managedDetailsChanged", ev),
+      requestPermission: () => true,
+      openLogsFolder: async () => undefined,
       log: (msg) => logs.push(msg),
     });
     cleanups.push(() => managedLifecycle.dispose());
@@ -843,6 +860,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       openExternal: async () => undefined,
       getWindow: () => fakeWin.win,
       connections: { registry, relay, joinExecutor, socketRelay, managedLifecycle },
+      updates: {
+        state: () => ({ phase: "idle" }),
+        check: () => undefined,
+        download: () => undefined,
+        install: () => undefined,
+      },
+      updatesEnabled: true,
       log: (msg) => logs.push(msg),
     });
     cleanups.push(() => controller.dispose());
@@ -896,7 +920,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       value: ipc.sendSyncBootstrap(mainDoc.contents, mainDoc.mainFrame),
     });
 
-    // Exercise ALL 11 shell.* actions.
+    // Exercise ALL shell.* and updates.* actions.
     await callAction("shell.signalReady", {});
     await callAction("shell.setLocale", { locale: "ko" });
     await callAction("shell.setAppearance", { scheme: "dark", background: "#121212", foreground: "#f0f1f2" });
@@ -908,6 +932,19 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.titleBarSetBand", { height: 48 });
     await callAction("shell.titleBarSetBackdropTransparent", { transparent: true });
     await callAction("shell.managedRun", { target: "home", action: "restart" });
+    await callAction("shell.managedGetDetails", { target: "home" });
+    await callAction("shell.managedRequestPermission", { target: "home", kind: "screen-recording" });
+    await callAction("shell.managedWslList", {});
+    await callAction("shell.managedWslInspect", { distro: "Ubuntu" });
+    await callAction("shell.managedWslAdd", { distro: "Ubuntu" });
+    await callAction("shell.managedTakeOver", { target: "home" });
+    await callAction("shell.managedUpdate", { target: "home" });
+    await callAction("shell.managedRemove", { target: "home" });
+    await callAction("shell.managedOpenLogsFolder", { target: "home" });
+    await callAction("updates.check", {});
+    await callAction("updates.download", {});
+    await callAction("updates.install", {});
+    bridge.emit("updates.stateChanged", { phase: "available", version: "0.50.0" });
 
     // Also test shell.managedRun error sanitization when supervisor throws secrets.
     failHomeRunWithSecrets = true;

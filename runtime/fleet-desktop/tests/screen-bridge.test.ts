@@ -13,6 +13,7 @@ import {
   DESKTOP_BRIDGE_ACTIONS_BY_NAME,
   DESKTOP_BRIDGE_EVENTS,
   SHELL_BRIDGE_ACTIONS,
+  UPDATES_BRIDGE_ACTIONS,
   createBridgeActionRegistry,
   isValidConnectionId,
   utf8ByteLength,
@@ -145,6 +146,15 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.titleBarSetBand": () => ({ ok: true }),
     "shell.titleBarSetBackdropTransparent": () => ({ ok: true }),
     "shell.managedRun": () => ({ ok: true }),
+    "shell.managedRequestPermission": () => ({ ok: true }),
+    "shell.managedWslList": () => ({ distros: [] }),
+    "shell.managedWslInspect": () => ({ ok: false, error: "failed" }),
+    "shell.managedWslAdd": () => ({ ok: false, error: "failed" }),
+    "shell.managedGetDetails": () => ({ details: null }),
+    "shell.managedTakeOver": () => ({ ok: false, reason: "not_managed" }),
+    "shell.managedUpdate": () => ({ ok: false, reason: "not_managed" }),
+    "shell.managedRemove": () => ({ ok: false, reason: "not_managed" }),
+    "shell.managedOpenLogsFolder": () => ({ ok: true }),
     "connections.add": () => ({ ok: false, reason: "unreachable" }),
     "connections.forget": () => ({ ok: true }),
     "connections.rename": () => ({ ok: true }),
@@ -155,6 +165,9 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "connections.socketSend": () => ({ ok: false }),
     "connections.socketAck": () => ({ ok: true }),
     "connections.socketClose": () => ({ ok: true }),
+    "updates.check": () => ({ ok: true }),
+    "updates.download": () => ({ ok: true }),
+    "updates.install": () => ({ ok: true }),
   };
 }
 
@@ -407,16 +420,18 @@ describe("sandboxed preload API surface", () => {
     expect(Object.isFrozen(api)).toBe(true);
     expect(Object.isFrozen(api.bootstrap)).toBe(true);
     expect(Object.isFrozen(api.bootstrap.storage.entries)).toBe(true);
-    expect(Object.keys(api).sort()).toEqual(["bootstrap", "connections", "on", "shell"]);
+    expect(Object.keys(api).sort()).toEqual(["bootstrap", "connections", "on", "shell", "updates"]);
     expect("ipcRenderer" in api).toBe(false);
     expect("invoke" in api).toBe(false);
     expect("send" in api).toBe(false);
     expect("invoke" in api.shell).toBe(false);
     expect("invoke" in api.connections).toBe(false);
+    expect("invoke" in api.updates).toBe(false);
 
-    // Fixed methods match SHELL_BRIDGE_ACTIONS and CONNECTIONS_BRIDGE_ACTIONS 1:1
+    // Fixed methods match SHELL_BRIDGE_ACTIONS, CONNECTIONS_BRIDGE_ACTIONS, and UPDATES_BRIDGE_ACTIONS 1:1
     expect(Object.keys(api.shell).sort()).toEqual(Object.keys(SHELL_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.connections).sort()).toEqual(Object.keys(CONNECTIONS_BRIDGE_ACTIONS).sort());
+    expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 
