@@ -146,7 +146,6 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "workspace:commander-expansion",
   "workspace:commander-folds",
   "workspace:commander-sort",
-  "workspace:context-rail",
   "workspace:conversation-slots",
   "workspace:group-collapse",
   "workspace:mobile-context-rail",
@@ -162,6 +161,7 @@ const PROMOTED_RETAINED_KEYS = [
   "execution:composer-inbox",
   "execution:group-drafts",
   "execution:view-state",
+  "workspace:context-rail",
   "workspace:conversation-surface",
 ] as const;
 

@@ -74,6 +74,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
   { path: "features/execution/client/agent/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent" },
   { path: "features/execution/client/objective-view-state.ts", category: "per-server", owner: "feature-a", retainKey: "execution:view-state" },
+  { path: "features/workspace/client/conversation/context-rail/store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:context-rail" },
   { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:conversation-surface" },
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
@@ -118,7 +119,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workspace/client/commander-tab/commander-folds.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:commander-folds') 등록(임시 비움, 배치 4b retain 예정)" },
   { path: "features/workspace/client/commander-tab/commander-sort.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:commander-sort') 등록(임시 비움, 배치 4b retain 예정)" },
   { path: "features/workspace/client/conversation/context-rail/mobile.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:mobile-context-rail') 등록" },
-  { path: "features/workspace/client/conversation/context-rail/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:context-rail') 등록(임시 비움, 배치 4a retain 예정)" },
   { path: "features/workspace/client/conversation/conversation-slots.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:conversation-slots') 등록(거울 3종만 초기화)" },
   { path: "features/workspace/client/conversation/workbench/workbench-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:workbench') 등록(임시 비움, 배치 4a retain 예정)" },
   { path: "features/workspace/client/sidebar/commander-expansion.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:commander-expansion') 등록(임시 비움, 배치 4b retain 예정)" },
