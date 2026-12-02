@@ -121,7 +121,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
 
     mountIntoBody(
       <ScreenRuntimeProvider value={runtime}>
-        <ScreenPopupLayerProvider screenRoot={document.body}>
+        <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
           <PopupPortal open mode="modal">
             <div data-testid="modal-box">menu</div>
           </PopupPortal>
@@ -166,7 +166,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
 
     mountIntoBody(
       <ScreenRuntimeProvider value={runtime}>
-        <ScreenPopupLayerProvider screenRoot={document.body}>
+        <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
           <PopupPortal open mode="passive">
             <span data-testid="tooltip">tip</span>
           </PopupPortal>
@@ -205,7 +205,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
       const [undone, setUndone] = useState(false);
       return (
         <ScreenRuntimeProvider value={runtime}>
-          <ScreenPopupLayerProvider screenRoot={document.body}>
+          <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
             <button type="button" data-testid="screen-btn">목록 항목</button>
             {undone ? <span data-testid="undone-marker">복원됨</span> : null}
             <PopupPortal open={toastOpen} mode="passive" interactive>
@@ -424,7 +424,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     function NestedDialogWithSelect() {
       return (
         <ScreenRuntimeProvider value={runtime}>
-          <ScreenPopupLayerProvider screenRoot={document.body}>
+          <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
             <NestedDialogWithSelectInner />
           </ScreenPopupLayerProvider>
         </ScreenRuntimeProvider>
@@ -522,7 +522,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     function ConfirmHarness({ open, busy }: { readonly open: boolean; readonly busy: boolean }) {
       return (
         <ScreenRuntimeProvider value={runtime}>
-          <ScreenPopupLayerProvider screenRoot={document.body}>
+          <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
             <button type="button" data-testid="delete-trigger">삭제</button>
             {open ? (
               <ConfirmDialog
@@ -607,7 +607,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
 
     mountIntoBody(
       <ScreenRuntimeProvider value={runtime}>
-        <ScreenPopupLayerProvider screenRoot={document.body}>
+        <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
           <ParentWithBusyConfirm />
         </ScreenPopupLayerProvider>
       </ScreenRuntimeProvider>,
@@ -824,7 +824,7 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
         const { runtime } = createScreenRuntime(popupRoot);
         const harness = mountIntoBody(
           <ScreenRuntimeProvider value={runtime}>
-            <ScreenPopupLayerProvider screenRoot={document.body}>
+            <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
               {renderChild()}
             </ScreenPopupLayerProvider>
           </ScreenRuntimeProvider>,
