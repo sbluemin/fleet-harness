@@ -57,7 +57,7 @@ internal object LegacyScreenMemoryMigrator {
     extracted: Map<String, String>,
     storage: DeviceStorageStore,
   ): Int {
-    if (!MobileConsoles.validId(targetId)) return 0
+    if (!ServersBridge.validId(targetId)) return 0
     var written = 0
     for ((key, value) in extracted) {
       if (!isAllowedKey(key)) continue

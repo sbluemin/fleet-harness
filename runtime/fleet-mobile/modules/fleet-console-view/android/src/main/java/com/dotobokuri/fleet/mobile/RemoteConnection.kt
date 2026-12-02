@@ -8,8 +8,6 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
@@ -38,23 +36,6 @@ internal class RemoteConnection(
 
   fun openPinnedSocket(target: PersistedTarget): SSLSocket = openPinnedSocket(target) { }
 
-  /** A roster GET is not a join or a gateway request. It has no access to a cookie writer. */
-  fun readRoster(target: PersistedTarget): RosterReading {
-    var deadline: ScheduledFuture<*>? = null
-    return try {
-      val url = target.origin + RosterHttp.PATH
-      requireExpectedAuthority(target, url)
-      val pairing = cookies.readPairing(url, target.port) ?: return RosterReading(RosterStatus.UNSUPPORTED)
-      openPinnedSocket(target) { socket ->
-        deadline = rosterTimeouts.schedule({ try { socket.close() } catch (_: Exception) { } }, TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
-      }.use { RosterHttp.exchange(it.getInputStream(), it.getOutputStream(), target, pairing) }
-    } catch (_: Exception) {
-      RosterReading(RosterStatus.UNAVAILABLE)
-    } finally {
-      deadline?.cancel(false)
-    }
-  }
-
   private fun openPinnedSocket(target: PersistedTarget, onSocket: (Socket) -> Unit): SSLSocket {
     val trust = StrictPinnedTrustManager(target)
     val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
@@ -82,33 +63,6 @@ internal class RemoteConnection(
     } catch (failure: Exception) {
       try { socket.close() } catch (_: Exception) { }
       throw mappedTlsFailure(failure)
-    }
-  }
-
-  fun join(target: PersistedTarget, token: String?, deviceName: String) {
-    request(
-      target = target,
-      url = target.joinUrl,
-      method = "POST",
-      body = JSONObject().apply {
-        if (token != null) put("token", token)
-        put("device", deviceName)
-      }.toString(),
-      advanceGenerationOnSuccess = true,
-    ).use { response ->
-      when (response.code) {
-        in 200..299 -> Unit
-        401 -> throw ConnectionFailure(if (token == null) "remote_host_not_paired" else "remote_link_rejected")
-        403 -> throw ConnectionFailure("remote_link_host_mismatch")
-        409 -> throw ConnectionFailure(
-          if (response.errorCode() == "paired_device_limit") "remote_link_device_limit" else "remote_link_control_held",
-        )
-        // The join guard rejects these before reading the body, so even a valid token is refused
-        // until Retry-After passes; they are wait states, not identity failures.
-        429 -> throw ConnectionFailure("remote_link_throttled", retryAfterSeconds = response.retryAfterSeconds())
-        503 -> throw ConnectionFailure("remote_host_busy", retryAfterSeconds = response.retryAfterSeconds())
-        else -> throw ConnectionFailure("remote_link_unverified")
-      }
     }
   }
 
@@ -185,15 +139,6 @@ internal class RemoteConnection(
       JoinOutcome.Failure(reason = mapped, retryAfterSeconds = failure.retryAfterSeconds)
     } catch (_: Exception) {
       JoinOutcome.Failure(reason = "unreachable")
-    }
-  }
-
-  fun verifyReachable(target: PersistedTarget) {
-    request(target, target.readinessUrl, "GET", null).use { response ->
-      if (response.code == 401) throw ConnectionFailure("remote_host_session_expired")
-      if (response.code !in 200..299 || !response.isConsoleStatus()) {
-        throw ConnectionFailure("remote_host_unavailable")
-      }
     }
   }
 
@@ -328,11 +273,6 @@ internal class RemoteConnection(
 
     fun retryAfterSeconds(): Int? = RetryAfterHeader.seconds(connection.getHeaderField("Retry-After"))
 
-    fun isConsoleStatus(): Boolean = try {
-      val value = JSONObject(body() ?: return false)
-      value.getString("name").isNotEmpty() && value.getString("version").isNotEmpty()
-    } catch (_: Exception) { false }
-
     override fun close() { connection.disconnect() }
   }
 
@@ -362,10 +302,6 @@ internal class RemoteConnection(
 
   companion object {
     private const val TIMEOUT_MS = 8_000
-    private val rosterTimeouts by lazy {
-      ScheduledThreadPoolExecutor(1) { task -> Thread(task, "fleet-mobile-roster-timeout").apply { isDaemon = true } }
-        .apply { removeOnCancelPolicy = true }
-    }
 
     fun fingerprint(certificate: X509Certificate): String = MessageDigest.getInstance("SHA-256")
       .digest(certificate.encoded)

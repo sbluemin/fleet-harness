@@ -135,7 +135,7 @@ class TargetStoreTest {
     val firstId = oldDeck.getJSONArray("targets").getJSONObject(0).remove("id")
     preferences().edit().putString("targets-v4", oldDeck.toString()).commit()
     val migratedId = requireNotNull(store().active()).id
-    assertTrue(MobileConsoles.validId(migratedId))
+    assertTrue(ServersBridge.validId(migratedId))
     assertFalse(firstId == migratedId)
     assertEquals(migratedId, store().active()?.id)
 
@@ -453,7 +453,7 @@ class TargetStoreTest {
   }
 
   private fun assertNotNullId(id: String) {
-    assertTrue(MobileConsoles.validId(id))
+    assertTrue(ServersBridge.validId(id))
   }
 
   @Test

@@ -105,7 +105,7 @@ internal class TargetStore(
         closed = false,
       ).also { next[index] = it }
     } else {
-      val uniqueId = if (MobileConsoles.validId(target.id) && current.targets.none { it.id == target.id }) {
+      val uniqueId = if (ServersBridge.validId(target.id) && current.targets.none { it.id == target.id }) {
         target.id
       } else {
         UUID.randomUUID().toString()
@@ -178,7 +178,7 @@ internal class TargetStore(
         closed = false,
       ).also { next[index] = it }
     } else {
-      val uniqueId = if (MobileConsoles.validId(target.id) && current.targets.none { it.id == target.id }) {
+      val uniqueId = if (ServersBridge.validId(target.id) && current.targets.none { it.id == target.id }) {
         target.id
       } else {
         UUID.randomUUID().toString()
@@ -428,7 +428,7 @@ internal class TargetStore(
     val port = (record.opt("port") as? Number)?.toInt() ?: return null
     val label = record.opt("label") as? String ?: return null
     val fingerprint = record.opt("fingerprint") as? String ?: return null
-    val id = (record.opt("id") as? String)?.takeIf(MobileConsoles::validId) ?: UUID.randomUUID().toString()
+    val id = (record.opt("id") as? String)?.takeIf(ServersBridge::validId) ?: UUID.randomUUID().toString()
     val renamed = record.optBoolean("renamed", false)
     val closed = record.optBoolean("closed", false)
 
@@ -510,7 +510,7 @@ internal class TargetStore(
       uri.host.equals(target.hostname, ignoreCase = true) && port == target.port &&
       target.port in 1..65535 && target.fingerprint.matches(Regex("^[0-9A-F]{64}$")) &&
       target.label.isNotBlank() && target.label.length <= 48 &&
-      MobileConsoles.validId(target.id)
+      ServersBridge.validId(target.id)
   }
 
   companion object {

@@ -14,6 +14,9 @@ import org.json.JSONObject
 internal object ServersBridge {
   const val MAX_FRAME_BYTES = 65_536
   private val TONES = listOf("crimson", "amber", "moss", "teal", "cerulean", "indigo", "plum", "rose")
+  private val ID_PATTERN = Regex("[A-Za-z0-9-]{1,64}")
+
+  fun validId(id: String): Boolean = ID_PATTERN.matches(id)
 
   fun lettersFor(label: String): String {
     val trimmed = label.trim()
@@ -21,7 +24,7 @@ internal object ServersBridge {
     return String(Character.toChars(trimmed.codePointAt(0))).uppercase()
   }
 
-  /** Exact same FNV-1a tone mapping as `ConsolePresentation.of` / `shell/palette.ts`; emits only one of the 8 color names. */
+  /** Stable FNV-1a tone mapping over remote origin; emits only one of the 8 color names. */
   fun toneFor(origin: String): String {
     var hash = 0x811c9dc5.toInt()
     for (unit in origin) {
