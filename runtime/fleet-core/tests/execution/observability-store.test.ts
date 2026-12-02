@@ -1,9 +1,13 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SSE_KEEPALIVE_INTERVAL_MS } from "../../core/host/transport/http-infra.js";
+import { writeAgentSessionEvents } from "../../features/execution/host/agent/observability-routes.js";
 import { createConsoleObservabilityStore } from "../../features/execution/host/agent/observability-store.js";
 import { projectWorkspace } from "../../features/execution/host/agent/workspace-context.js";
 
@@ -88,5 +92,71 @@ describe("agent activity observability state", () => {
     });
     expect(dormant).toMatchObject({ status: "dormant", attentionPending: true });
     expect(store.getTerminalSessionInfo("session-a")).toMatchObject({ attentionPending: true });
+  });
+
+  it("emits named heartbeat events every 30s on /api/v1/agent/events and stops writing after close", () => {
+    vi.useFakeTimers();
+    try {
+      const store = createStore();
+      const openStream = () => {
+        const req = new EventEmitter();
+        const res = new EventEmitter() as EventEmitter & {
+          writableEnded: boolean;
+          destroyed: boolean;
+          timeoutMs: number | null;
+          status: number;
+          headers: Record<string, string>;
+          chunks: string[];
+          writeHead: (status: number, headers: Record<string, string>) => void;
+          write: (chunk: string) => boolean;
+          setTimeout: (ms: number) => void;
+        };
+        res.writableEnded = false;
+        res.destroyed = false;
+        res.timeoutMs = null;
+        res.status = 0;
+        res.headers = {};
+        res.chunks = [];
+        res.writeHead = (status, headers) => { res.status = status; res.headers = headers; };
+        res.write = (chunk) => { res.chunks.push(chunk); return true; };
+        res.setTimeout = (ms) => { res.timeoutMs = ms; };
+        writeAgentSessionEvents(req as unknown as http.IncomingMessage, res as unknown as http.ServerResponse, store);
+        return { req, res };
+      };
+
+      const { req, res } = openStream();
+      expect(res.status).toBe(200);
+      expect(res.headers["Content-Type"]).toBe("text/event-stream");
+      expect(res.headers["Cache-Control"]).toBe("no-store");
+      expect(res.timeoutMs).toBe(0);
+      expect(res.chunks).toEqual([": connected\n\n"]);
+
+      vi.advanceTimersByTime(SSE_KEEPALIVE_INTERVAL_MS);
+      expect(res.chunks.join("")).toContain("event: heartbeat\ndata: {}\n\n");
+      expect(res.chunks.join("")).not.toContain(": keepalive");
+
+      const session = store.getTerminalSessionInfo("session-a")!;
+      store.notifySessionUpdated(session);
+      store.notifySessionAttention(session, "permission_prompt");
+      const output = res.chunks.join("");
+      expect(output).toContain("event: session:updated\n");
+      expect(output).toContain("event: session:attention\n");
+
+      const countBeforeClose = res.chunks.length;
+      req.emit("close");
+      vi.advanceTimersByTime(SSE_KEEPALIVE_INTERVAL_MS * 2);
+      store.notifySessionUpdated(session);
+      expect(res.chunks.length).toBe(countBeforeClose);
+
+      // Closing through res (e.g. socket drop) must also clear timer and unsubscribe.
+      const second = openStream();
+      const secondCountBeforeClose = second.res.chunks.length;
+      second.res.emit("close");
+      vi.advanceTimersByTime(SSE_KEEPALIVE_INTERVAL_MS * 2);
+      store.notifySessionUpdated(session);
+      expect(second.res.chunks.length).toBe(secondCountBeforeClose);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
