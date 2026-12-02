@@ -5,7 +5,7 @@
  * 쿼터 미상(`unknown`)은 측정된 후보 뒤에 원래 순서대로(미상끼리 무순위) 둔다.
  */
 
-import { isProviderCatalogVisible } from "../model-family.js";
+import { isProviderCatalogVisible } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import { buildGatewayModelConstraints, type GatewayModel, type GatewayModelConstraints, type GatewayQuotaScope } from "../models.js";
 import { deriveQuotaWindowRisk, type QuotaWindowPressure } from "../quota/pressure.js";
 import type { GatewayProviderQuota, GatewayQuotaSnapshot } from "./quota-snapshot.js";

@@ -1,10 +1,10 @@
-import type { ConsoleCaller } from "../../execution/shared/control.js";
+import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
 import type { PromptLanguage } from "./prompts.js";
-import type { ObjectiveResult } from "../shared/results.js";
+import type { ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/results";
 import type { ObjectiveStore } from "./store.js";
-import { commanderMode, extensionOf, latestRecord, missionReady, ownAnswer, type Objective } from "../shared/types.js";
+import { commanderMode, extensionOf, latestRecord, missionReady, ownAnswer, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /** 목록 한 줄에 싣는 브리핑의 앞부분 길이 — 목표 여럿을 한 번에 견주는 데 쓰고, 전문은 목표 하나를 읽는다. */
 const ROW_BRIEF = 600;

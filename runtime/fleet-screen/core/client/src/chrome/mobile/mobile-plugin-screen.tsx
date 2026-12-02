@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
-import type { ConsoleTheme } from "../../../../../features/settings/shared/theme.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 import { getState, subscribe } from "../../integration/store.js";
 import { useExpandedSurfaceDescriptors } from "../../integration/feature-registry.js";

@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
 
-import { IDENTITY_TONES, normalizeIdentityTone, type IdentityTone } from "../../shared/identity-tones.js";
+import { IDENTITY_TONES, normalizeIdentityTone, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
 /**
  * 정체성 톤 피커 — Objective 강조색과 그룹 색을 고르는 한 줄의 스와치.

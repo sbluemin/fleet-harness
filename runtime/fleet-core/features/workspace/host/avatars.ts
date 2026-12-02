@@ -2,7 +2,7 @@ import type http from "node:http";
 import path from "node:path";
 
 import { createDurableJsonStore, type DurableJsonStore } from "@fleet-console/infra";
-import { applyAvatarWrite, AVATARS_API_PATH, sanitizeAvatarBook, sanitizeAvatarWrite, type MongleLook } from "../shared/avatars.js";
+import { applyAvatarWrite, AVATARS_API_PATH, sanitizeAvatarBook, sanitizeAvatarWrite, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 
 /**

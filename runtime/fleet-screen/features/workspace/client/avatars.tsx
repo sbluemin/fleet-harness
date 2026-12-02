@@ -3,13 +3,13 @@ import { createPortal } from "react-dom";
 
 import { useViewportFit } from "@fleet-console/ui/react";
 
-import { commodoreAvatarKey, commodoreIdOfAvatarKey, isPromotedBaseId, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "../shared/avatars.js";
+import { commodoreAvatarKey, commodoreIdOfAvatarKey, isPromotedBaseId, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { claimMongleLooks, drawMongleBase, resolveMongleLook, setMongleLook, useAvatarBook, useMongleLook } from "./avatar-events.js";
 import { MongleAvatar } from "./components/mongle-avatar.js";
 import type { MonglePlacement } from "./components/mongle-3d-renderer.js";
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 import { MongleAvatarPicker, type MongleAvatarPickerLabels, type MongleAvatarPreviewState } from "./components/mongle-avatar-picker.js";
-import { IDENTITY_TONES, type IdentityTone } from "../shared/identity-tones.js";
+import { IDENTITY_TONES, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";

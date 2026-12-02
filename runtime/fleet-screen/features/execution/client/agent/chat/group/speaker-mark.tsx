@@ -1,6 +1,6 @@
-import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
+import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { commodoreAvatarKey, mongleBase, mongleStateOf, objectiveRecordAvatarKey, type MongleRole, type MongleState } from "../../../../../workspace/shared/avatars.js";
+import { commodoreAvatarKey, mongleBase, mongleStateOf, objectiveRecordAvatarKey, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ObjectiveCluster } from "../../../../../objectives/shared/objective-clusters.js";
 import * as React from "react";
 

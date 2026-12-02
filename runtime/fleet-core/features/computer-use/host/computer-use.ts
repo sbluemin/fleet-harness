@@ -2,7 +2,7 @@ import { marked } from "marked";
 import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { FleetHelperError, type FleetHelperClient, type Frame, type HelperElement, type HelperWindow, type SnapshotWindow } from "../runtime/fleet-helper.js";
 import type { ClipboardLease, ClipboardRestoration, ComputerUseCaptureFailure, ComputerUseHostState, ComputerUsePermissions, ComputerUsePlatform, ComputerUseResult, ComputerUseWindowIdentity, ComputerUseWindowState } from "../runtime/platform.js";
-import { COMPUTER_USE_PERMISSIONS, type ComputerUseOs, type ComputerUsePermission, type ComputerUseSettingsStatus } from "../shared/status.js";
+import { COMPUTER_USE_PERMISSIONS, type ComputerUseOs, type ComputerUsePermission, type ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { computerUseTools, computerUseToolsFor } from "./computer-use-tools.js";
 import { dragPoint, InvalidComputerUseParameters, isElementId, parseDeviceInput, type Action, type ActionArgs, type DeviceTool, type OpenArgs, type Point, type StateArgs, type VerifyArgs } from "./computer-use-input.js";
 import { gateResult, nativeRole, offeredAction, renderAction, renderApps, renderError, renderOpen, renderSessionEnd, renderSessionStatus, renderState, renderVerify, windowLine } from "./computer-use-render.js";

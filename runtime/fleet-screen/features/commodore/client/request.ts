@@ -1,4 +1,4 @@
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { serverReached } from "./board.js";
 
 export async function post<T>(api: ClientApiCapability, path: string, body: unknown): Promise<T> {

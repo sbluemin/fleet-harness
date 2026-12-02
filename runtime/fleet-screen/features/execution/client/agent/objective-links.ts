@@ -1,6 +1,6 @@
 import { gestureFromEvent } from "@fleet-console/link/core";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ClientNavigateCapability } from "../../../workspace/shared/navigation.js";
+import type { ClientNavigateCapability } from "@fleet-console/protocol/features/workspace/shared/navigation";
 import * as React from "react";
 
 import { useBrowserEngine } from "../../../browser/client/browser-engine.js";

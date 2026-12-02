@@ -1,4 +1,4 @@
-import type { Objective } from "../shared/types.js";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { openFollowups, readBatches, readHistory, readOrigin } from "./followups.js";
 import type { DetailTab } from "./objectives-panel.js";
 

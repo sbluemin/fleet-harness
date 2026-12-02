@@ -5,7 +5,7 @@ import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { getSystemPromptSettingsStoreState, loadSystemPromptSettings, setSystemPromptSettingsField, subscribe as subscribeSystemPromptSettings, useSystemPromptSettingsStore, type CompactCeiling } from "../../settings/client/execution-settings.js";
 import { ModelCoordinatePicker, type ModelCoordinatePickerLabels } from "./components/model-coordinate-picker.js";
-import { findRosterRow, rosterRows } from "../shared/models.js";
+import { findRosterRow, rosterRows } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { useModelRoster } from "./model-roster-store.js";
 
 /** 이 화면의 모델 선택기 문구 — 접근 이름은 그 행의 제목이다. */

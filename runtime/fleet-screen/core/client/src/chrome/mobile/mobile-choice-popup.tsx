@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { MobileCoordinateChoiceProps, MobileModelChoiceProps, MobileModelGroup } from "../../../../../features/settings/client/mobile-host.js";
-import { clampRosterEffort, findRosterRow, rosterRowEfforts } from "../../../../../features/ai-gateway/shared/models.js";
+import { clampRosterEffort, findRosterRow, rosterRowEfforts } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderGlyph, removedLaunchProviderName } from "../../../../../features/ai-gateway/client/components/launch-provider-glyphs.js";
 import { prettyModelId } from "../../../../../features/ai-gateway/client/components/model-coordinate-picker.js";
 

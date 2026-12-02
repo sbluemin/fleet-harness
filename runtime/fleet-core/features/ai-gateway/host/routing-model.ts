@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createClaudeGatewaySdk, type ClaudeGatewaySdk, type ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import { catalogModelRuntime, claudeGatewayModelPolicy, difficultyQuestionId, gatewayProviderDefault, type ProviderStatusMap, type RoutingChoice, type RoutingDifficultyQuestion } from "@fleet-console/ai-gateway";
-import { clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts } from "../shared/models.js";
+import { clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { buildModelRoster, canonicalGatewayModelId, rosterWireModelId } from "./model-roster.js";
 
 /** 목표 id. 세션 맵의 키이며 경로로 쓰지 않는다. */

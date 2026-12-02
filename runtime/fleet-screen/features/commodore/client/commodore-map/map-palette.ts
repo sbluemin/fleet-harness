@@ -1,4 +1,4 @@
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
 /**
  * 토큰→RGB 다리 — theme 토큰을 `getComputedStyle`로 읽어 셰이더·Canvas에 RGB로 넘긴다.

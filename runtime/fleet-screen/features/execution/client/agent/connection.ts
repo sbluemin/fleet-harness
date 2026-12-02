@@ -1,8 +1,8 @@
-import type { ObjectiveRecord } from "../../../objectives/shared/records/types.js";
-import { sessionRuntime } from "../../../objectives/shared/records/activity.js";
-export { sessionRuntime, sessionActivity } from "../../../objectives/shared/records/activity.js";
-import type { ClientNotificationsCapability } from "../../shared/notification-ports.js";
-import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability, ObjectiveActivity, ObjectiveRuntimeState } from "../../shared/client-contract.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
+export { sessionRuntime, sessionActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
+import type { ClientNotificationsCapability } from "@fleet-console/protocol/features/execution/shared/notification-ports";
+import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability, ObjectiveActivity, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay, waitForReconnectDelay } from "../reconnect-delay.js";
 import { currentTerminalLocale, getT } from "./i18n/index.js";

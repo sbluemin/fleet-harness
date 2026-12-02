@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import type { SharedFolderList } from "../shared/shared-folder.js";
-import type { Objective } from "../shared/types.js";
+import type { SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { sharedListUrl } from "./file-urls.js";
 
 /**

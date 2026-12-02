@@ -1,19 +1,19 @@
 import { boardFromDocument, documentFromBoard, documentFromObjective, type ObjectiveDocument } from "./storage-codec.js";
 import type { ObjectiveBoardStorage } from "./storage.js";
-import { missionDispatch } from "../shared/signals.js";
+import { missionDispatch } from "@fleet-console/protocol/features/objectives/shared/signals";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { canonicalModelId } from "../../ai-gateway/shared/models.js";
-import { readObjectiveLaunch, type ObjectiveRecord } from "../shared/records/types.js";
-import { type ObjectiveDescription } from "../shared/records/archive.js";
-import type { ConsoleTurnFailure } from "../../execution/shared/control.js";
+import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { readObjectiveLaunch, type ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { type ObjectiveDescription } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import type { ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
 
 import { ATTACHMENT_TYPES, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, attachmentName, imageInfo, type BriefAttachmentInput } from "./attachments.js";
-import { FOLLOWUPS_AT_REVIEW_HINT, followupsJudgeable, heldItemStands, type HoldSubject } from "../shared/board-state.js";
-import { checkedResultInput, completionResultsSchema, patchedResultInput, prTarget, artifactTarget, resultIdentity, ResultValidationError, RESULT_LIMITS, storedResultsSchema, evidenceMetadataSchema, type CompletionResultInput, type EvidenceMetadata, type ObjectiveResult, type ResultInput, type ResultPatch, type PrObservation, prObservationSchema, storedEvidenceSchema } from "../shared/results.js";
+import { FOLLOWUPS_AT_REVIEW_HINT, followupsJudgeable, heldItemStands, type HoldSubject } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { checkedResultInput, completionResultsSchema, patchedResultInput, prTarget, artifactTarget, resultIdentity, ResultValidationError, RESULT_LIMITS, storedResultsSchema, evidenceMetadataSchema, type CompletionResultInput, type EvidenceMetadata, type ObjectiveResult, type ResultInput, type ResultPatch, type PrObservation, prObservationSchema, storedEvidenceSchema } from "@fleet-console/protocol/features/objectives/shared/results";
 import { EVIDENCE_EXTENSIONS, type EvidenceBytes } from "./evidence.js";
 import { deriveFailedOutcome } from "./views.js";
 import {
@@ -94,7 +94,7 @@ import {
   type StoredPersonHold,
   storedExtensionsSchema,
   MAX_CONTEXT,
-} from "../shared/types.js";
+} from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
  * 목표 저장소 — Theater 의 목표 폴더(`workspaces/<프로젝트>/objectives`) 안에 목표마다 디렉터리 하나.

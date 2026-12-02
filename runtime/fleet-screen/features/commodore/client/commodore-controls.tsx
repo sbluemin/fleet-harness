@@ -1,10 +1,10 @@
 import { ModelCoordinatePicker, rosterCoordinateWords, type ModelCoordinatePickerExtra, type ModelCoordinateValue } from "../../ai-gateway/client/components/model-coordinate-picker.js";
 import type { Translate } from "@fleet-console/i18n";
-import { isAgentEffort, type ModelRosterRow, type ModelRosterTarget } from "../../ai-gateway/shared/models.js";
+import { isAgentEffort, type ModelRosterRow, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 
 import { useCommodoreRoster, type useCommodore } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
-import { COMMANDER_PRESET } from "../../objectives/shared/types.js";
+import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 import { CommodoreJudgmentMark } from "./commodore-glyphs.js";
 
 /**

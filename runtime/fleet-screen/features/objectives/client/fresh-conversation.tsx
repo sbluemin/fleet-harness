@@ -1,9 +1,9 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { objectiveRecordAvatarKey } from "../../workspace/shared/avatars.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
-import type { Objective } from "../shared/types.js";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getT } from "./i18n/index.js";
 import { openObjectivePopup } from "./objectives-panel.js";
 import { FRESH_SURFACE_ID, loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, finishedObjectivesFailed, finishedObjectivesLoaded, finishedObjectivesLoading, loadFinishedObjectives, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";

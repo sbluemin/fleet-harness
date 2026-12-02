@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { MAX_TRANSCRIPT_TEXT } from "../shared/contracts/types.js";
-import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "../shared/contracts/attachment-budget.js";
+import { MAX_TRANSCRIPT_TEXT } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AttachmentHost } from "../../execution/shared/agent.js";
 import { safeErrorCode } from "./errors.js";
 import type { CommodoreStore } from "./store.js";

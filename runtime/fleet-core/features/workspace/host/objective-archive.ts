@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveAccessIntent, type ObjectiveAccessResult, type ObjectiveArchiveCapability, type ObjectiveArchiveReceipt, type ObjectiveDescription, type ObjectivePendingPurge, type ObjectivePurgeConfirmation } from "../../objectives/shared/records/archive.js";
+import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveAccessIntent, type ObjectiveAccessResult, type ObjectiveArchiveCapability, type ObjectiveArchiveReceipt, type ObjectiveDescription, type ObjectivePendingPurge, type ObjectivePurgeConfirmation } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ObjectiveRecord, ObjectiveRecordsStore } from "../../objectives/host/records/objective-records-domain.js";
 import type { DurableConsoleState } from "./durable-state.js";
 import { archiveEvent, archiveSessionNodes, ObjectiveArchiveError, type ArchivedObjective, type ArchiveLifecycleEvent, type ObjectiveArchiveStorage } from "./objective-archive-storage.js";

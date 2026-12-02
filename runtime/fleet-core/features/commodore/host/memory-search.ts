@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
-import { TASKFORCE_ID, type TaskforceState, type TaskforceSummary } from "../shared/contracts/taskforce.js";
-import type { CommodoreTranscriptEntry } from "../shared/contracts/types.js";
+import { TASKFORCE_ID, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { TaskforceStore } from "./taskforce/store.js";
 import type { CommodoreStore } from "./store.js";
 

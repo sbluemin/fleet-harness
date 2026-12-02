@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { ConversationSpeaker } from "../../../../shared/conversation/types.js";
+import type { ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 
 /**
  * 원장 분할 화면의 칸 표식 — 어떤 Objective 의 본문이 지금 분할 칸 안에 서 있고, 그 칸의 주인이 누구인가.

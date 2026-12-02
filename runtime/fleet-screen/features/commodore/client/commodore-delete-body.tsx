@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { CommodoreDeletePreview } from "../shared/contracts/deletion.js";
+import type { CommodoreDeletePreview } from "@fleet-console/protocol/features/commodore/shared/contracts/deletion";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { commodoreSectionLabel, readCommodoreList, refreshCommodoreList } from "./commodore-list.js";
 import { holdCommodoreDeletion, subscribeCommodoreLifecycle, type CommodoreDeletionNotice } from "./commodore-delete-events.js";

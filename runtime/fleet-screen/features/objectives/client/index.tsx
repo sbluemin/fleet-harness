@@ -1,7 +1,7 @@
 import type { ObjectivesClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
-import type { PaneDescriptor } from "../../workspace/shared/pane.js";
+import type { PaneDescriptor } from "@fleet-console/protocol/features/workspace/shared/pane";
 import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 
 import { installCommodoreHost, isCommodoreConversationActive, subscribeCommodoreConversationActive } from "./board-commodore.js";

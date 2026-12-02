@@ -12,7 +12,7 @@
 
 import { launchProviderFromModelId, type LaunchProviderGlyphId } from "../../../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { prettyModelId, rosterCoordinateWords, rosterProviderOf } from "../../../../ai-gateway/client/components/model-coordinate-picker.js";
-import { canonicalModelId, findRosterRow, type ModelRoster } from "../../../../ai-gateway/shared/models.js";
+import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 
 /** 게이트웨이 모델 id의 Console 접두. 표시에서는 벗긴다. */
 const GATEWAY_MODEL_PREFIX = "claude-gateway--";

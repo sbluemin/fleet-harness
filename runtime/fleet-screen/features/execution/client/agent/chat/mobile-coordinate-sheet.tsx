@@ -1,7 +1,7 @@
 import { isRosterFallbackGroup, RosterFallbackNotice } from "../../../../ai-gateway/client/roster-fallback.js";
 import * as React from "react";
 import { createPortal } from "react-dom";
-import type { ObjectiveLaunchVariantRow } from "../../../../objectives/shared/records/types.js";
+import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 import { MobileSheet } from "../../../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { pushBackLayer } from "../../../../../core/client/src/chrome/mobile/mobile-back.js";

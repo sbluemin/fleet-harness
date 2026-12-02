@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ConsoleTheaterSummary } from "./console-state.js";
+import type { ConsoleTheaterSummary } from "@fleet-console/protocol/features/workspace/shared/console-state";
 import type { ConversationPanelLayout } from "./conversation-surfaces.js";
 
 /**

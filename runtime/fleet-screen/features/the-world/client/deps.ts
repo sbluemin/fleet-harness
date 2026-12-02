@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
-import type { ConsoleCommodoreSummary } from "../../commodore/shared/contracts/theaters.js";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
-import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type {
   WorldActorConversationState,
   WorldActorPanelMode,

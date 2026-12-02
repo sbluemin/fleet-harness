@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { PaneContext, PaneDescriptor, PaneSearchProvider } from "../../workspace/shared/pane.js";
+import type { PaneContext, PaneDescriptor, PaneSearchProvider } from "@fleet-console/protocol/features/workspace/shared/pane";
 import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 import type { SettingsSectionDescriptor, SettingsSectionGroup } from "../shared/types.js";
 

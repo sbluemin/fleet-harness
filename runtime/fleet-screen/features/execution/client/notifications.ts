@@ -1,4 +1,4 @@
-import type { NotificationKindDescriptor } from "../shared/notifications.js";
+import type { NotificationKindDescriptor } from "@fleet-console/protocol/features/execution/shared/notifications";
 
 export function defineNotificationKind(descriptor: NotificationKindDescriptor): NotificationKindDescriptor {
   return descriptor;

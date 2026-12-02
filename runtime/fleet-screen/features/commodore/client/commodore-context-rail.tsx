@@ -7,8 +7,8 @@ import { useCommandBoardEnabled } from "../../workspace/client/command-board/com
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
 import type { ContextRailExtraItem, ContextRailMeasure } from "../../workspace/shared/context-rail.js";
-import { commodoreAvatarKey, type MongleState } from "../../workspace/shared/avatars.js";
-import type { CommodoreRunStatus } from "../shared/contracts/types.js";
+import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";

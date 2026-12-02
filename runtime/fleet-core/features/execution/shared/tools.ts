@@ -1,6 +1,6 @@
-import type { ConsoleCaller } from "./control.js";
+import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ConsoleActionSchema } from "./actions.js";
-import type { ConsoleActionInput, ConsoleActionKind, ConsoleHumanInput, ConsoleHumanInputAct, ConsoleActionResult, ConsoleActivity, ConsoleAutomation, ConsoleAutomationInput, ConsoleControlState, ConsoleCoordinates, ConsoleCoordinatesFailureCause, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnFailure, ConsoleTurnEnd, ConsoleTurnReport } from "./control.js";
+import type { ConsoleActionInput, ConsoleActionKind, ConsoleHumanInput, ConsoleHumanInputAct, ConsoleActionResult, ConsoleActivity, ConsoleAutomation, ConsoleAutomationInput, ConsoleControlState, ConsoleCoordinates, ConsoleCoordinatesFailureCause, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnFailure, ConsoleTurnEnd, ConsoleTurnReport } from "@fleet-console/protocol/features/execution/shared/control";
 
 /** 검증기의 원문·메시지가 아닌 필드·코드·상한만 받는 구조적 계약. */
 interface ArgumentIssue {
@@ -27,7 +27,7 @@ export function inputIssues(issues: readonly ArgumentIssue[]): { path: readonly 
   }]);
 }
 
-export type { ConsoleCaller, ConsoleActionInput, ConsoleActionKind, ConsoleHumanInput, ConsoleHumanInputAct, ConsoleActionResult, ConsoleActivity, ConsoleAutomation, ConsoleAutomationInput, ConsoleControlState, ConsoleCoordinates, ConsoleCoordinatesFailureCause, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnFailure, ConsoleTurnEnd, ConsoleTurnReport } from "./control.js";
+export type { ConsoleCaller, ConsoleActionInput, ConsoleActionKind, ConsoleHumanInput, ConsoleHumanInputAct, ConsoleActionResult, ConsoleActivity, ConsoleAutomation, ConsoleAutomationInput, ConsoleControlState, ConsoleCoordinates, ConsoleCoordinatesFailureCause, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnFailure, ConsoleTurnEnd, ConsoleTurnReport } from "@fleet-console/protocol/features/execution/shared/control";
 
 /** 어느 화면 자리에 제스처가 닿는가. 내용(전사·diff·파일 본문)은 싣지 않는다 — 원격 세션도 받는 채널이다. */
 export type ConsoleUseCallTarget =

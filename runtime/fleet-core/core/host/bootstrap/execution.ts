@@ -160,7 +160,7 @@ export async function startConsoleExecution(
     actions: agent.actions,
     listSessions: agent.listSessions,
     subscribeSessionChanged: agent.subscribeSessionChanged,
-    stopForArchive: async (objectiveRecord: import("../../../features/objectives/shared/records/types.js").ObjectiveRecord, preserveState = true) => {
+    stopForArchive: async (objectiveRecord: import("@fleet-console/protocol/features/objectives/shared/records/types").ObjectiveRecord, preserveState = true) => {
       runtime.invalidateTicketsForSession(objectiveRecord.id);
       {
         await agent.stopForArchive(objectiveRecord.id);

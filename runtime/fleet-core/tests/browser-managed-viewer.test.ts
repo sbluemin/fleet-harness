@@ -10,7 +10,7 @@ import { createBrowserDesktopRouter } from "../features/browser/host/desktop-rou
 import { BrowserPolicyError, BrowserService } from "../features/browser/host/service.js";
 import { createBrowserRouter } from "../features/browser/host/routes.js";
 import { createViewerStreamHandler } from "../features/browser/host/viewer-stream.js";
-import { BROWSER_GLOBAL_ID } from "../features/browser/shared/browser-id.js";
+import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 describe("managed desktop browser engine", () => {
   it("keeps tabs when another host is proposed, and serves only the newest watched frame", async () => {

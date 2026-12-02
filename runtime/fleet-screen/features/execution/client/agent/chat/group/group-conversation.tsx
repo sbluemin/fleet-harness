@@ -4,7 +4,7 @@ import * as React from "react";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
-import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "../../../../../workspace/shared/avatars.js";
+import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
@@ -14,7 +14,7 @@ import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { ChatReferenceContext, ChatReferenceText } from "../chat-reference.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
 import { getT } from "../../i18n/index.js";
-import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
+import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock, DispatchWakeDivider } from "./dispatch-flow.js";

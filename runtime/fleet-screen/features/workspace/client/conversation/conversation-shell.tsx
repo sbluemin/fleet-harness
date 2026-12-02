@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ConversationSurfaceContext, ConversationSurfaceDescriptor } from "../../shared/conversation-surfaces.js";
-import type { ObjectiveKindDescriptor } from "../../../execution/shared/client-contract.js";
+import type { ObjectiveKindDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
 import { findAgentObjectiveKind } from "../../../execution/shared/objective-kind.js";
 import type { RailEntryDescriptor } from "../../shared/rail.js";
 
@@ -29,7 +29,7 @@ import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js"
 import { useTheaterInboxState } from "../theater-inbox/store.js";
 import { useDesktopRailEntries, type RailEntryBinding } from "../../../../core/client/src/chrome/pane/pane-registry.js";
 import { SETTINGS_RAIL_ENTRY_ID } from "../../../settings/client/settings-entry.js";
-import { objectiveRecordAvatarKey, type MongleState } from "../../shared/avatars.js";
+import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { TheaterGlyph } from "../components/theater-glyph.js";
 import { AvatarEditor, KeyedAvatar, ObjectiveAvatar, objectiveRecordAvatarRole, objectiveRecordMongleState } from "../avatars.js";
 import { useAvatarAccent } from "../avatar-accent.js";
@@ -65,7 +65,7 @@ import { ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
 import { useTaskforceExperiment } from "../../../commodore/client/taskforce/state.js";
 import { theaterLabelOf as theaterLabelFromOwner } from "../../../commodore/client/theater-owner.js";
 import { ConversationWorkbench } from "./workbench/conversation-workbench.js";
-import type { WorkbenchTile } from "../../shared/conversation-workbench.js";
+import type { WorkbenchTile } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 import { computeWorkbenchGeometry } from "./workbench/workbench-geometry.js";
 import { useConversationWorkbenchHost, useConversationWorkLocation } from "./workbench/workbench-host.js";
 import { getWorkbenchKey, isWorkbenchEntryShown, subscribeWorkbench, isWorkbenchSurfaceShown, useWorkbenchFocusedTileId, useWorkbenchLayout, workbenchLayoutKeeping } from "./workbench/workbench-store.js";
@@ -1242,7 +1242,7 @@ function registerSurfaceTabs(descriptor: ResolvedConversationSurface, context: C
  */
 function ConversationProfilePopover({ title, avatar, onRename, subject = "surface", footer, onClose }: {
   readonly title: string;
-  readonly avatar: { readonly key: string; readonly role: import("../../shared/avatars.js").MongleRole; readonly label: string; readonly state?: MongleState; readonly activityObjectiveId?: string | null } | null;
+  readonly avatar: { readonly key: string; readonly role: import("@fleet-console/protocol/features/workspace/shared/avatars").MongleRole; readonly label: string; readonly state?: MongleState; readonly activityObjectiveId?: string | null } | null;
   readonly onRename: ((title: string) => void) | null;
   readonly subject?: "objective" | "surface";
   readonly footer: ReactNode;

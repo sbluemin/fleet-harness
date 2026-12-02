@@ -1,12 +1,12 @@
 export type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateApplyFailureResponse } from "@fleet-console/protocol/lifecycle/update";
 import type { ConsoleUpdateFailureStage, ConsoleUpdateFailureReason, ConsoleUpdateOldConsoleEnding } from "@fleet-console/protocol/lifecycle/update";
 import type { ConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
-import type { ConsoleFontSettings } from "../../../../features/settings/shared/fonts.js";
-import type { ConsoleExperimentSettings } from "../../../../features/settings/shared/experiments.js";
-import type { ShortcutBindings } from "../../../../features/settings/shared/shortcuts.js";
+import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import type { ApiCatalogEntry as SdkApiCatalogEntry } from "@fleet-console/infra/http/catalog";
-import type { ConsoleTheme } from "../../../../features/settings/shared/theme.js";
-import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
+import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
 export type ThemeId = "dark" | "light";
 

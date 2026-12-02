@@ -10,7 +10,7 @@ import { macEditCommand, modifierBits, parseKeyChord, type Modifiers } from "./k
 import { applyRemoteInputBatch, applySelectChoice, createRemoteSelectRegistry, probeSelectPresence, probeSelectTarget, RemoteInputError, type RemoteBatchResult, type RemoteInputCommand, type RemotePointerState } from "./remote-input.js";
 import { DESKTOP_BROWSER_POPUP_EVENT, type BrowserPageDialog, type DesktopEngine } from "./desktop-engine.js";
 import { DESKTOP_BROWSER_ANSWER_PERMISSION, DESKTOP_BROWSER_CHROME_PROFILES, DESKTOP_BROWSER_CLEANUP_FILES, DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_DEFAULT_PROFILE, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_IMPORT_COOKIES, DESKTOP_BROWSER_PASSWORD_ACTION, DESKTOP_BROWSER_SELECT_POPUP, DESKTOP_BROWSER_STAGE_FILES, DESKTOP_BROWSER_TAB_LIMITS, browserSpaceKindOf, browserSpaceTabLimit, commodoreBrowserSpaceId, commodoreOfBrowserSpace, isRemoteBrowserFileChooserAction, isRemoteBrowserInputBatch, isRemoteBrowserPasswordAction, isRemoteBrowserPermissionAction, isRemoteBrowserSelectPopupAction, type BrowserExecutionHost, type DesktopBrowserChrome, type DesktopBrowserChromeSpace, type DesktopBrowserControl, type DesktopBrowserViewerSnapshot, type DesktopBrowserPointer, type RemoteBrowserFileChooserPrompt, type RemoteBrowserInputBatch, type RemoteBrowserPasswordAction, type RemoteBrowserPasswordPrompt, type RemoteBrowserPermissionAction, type RemoteBrowserPermissionPrompt, type RemoteBrowserSelectPopup, type RemoteBrowserSelectPopupAction } from "@fleet-console/protocol/desktop";
-import { BROWSER_GLOBAL_ID } from "../shared/browser-id.js";
+import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 /**
  * Fleet Browser — Console 전체의 단일 브라우저 컨텍스트(쿠키·스토리지 파티션)와 탭을 소유하는

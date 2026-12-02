@@ -1,4 +1,4 @@
-import type { CommodoreEvent } from "../shared/contracts/types.js";
+import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 export interface CommodoreDeletionNotice {
   readonly commodoreId: string;

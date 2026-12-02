@@ -3,8 +3,8 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { Translate } from "@fleet-console/i18n";
 
 import type { CoreMessageKey } from "../../../core/client/src/i18n/index.js";
-import type { MongleActivity } from "../../workspace/shared/avatars.js";
-import type { ObjectiveRuntimeState } from "../shared/client-contract.js";
+import type { MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
 import { getState as getConsoleState, subscribe as subscribeConsole } from "../../../core/client/src/integration/store.js";
 import { getSessionStep, subscribeSessionStep } from "./agent/store.js";

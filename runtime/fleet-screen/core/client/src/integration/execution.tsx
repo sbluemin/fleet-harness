@@ -1,5 +1,5 @@
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
-import { DEFAULT_FONTS } from "../../../../features/settings/shared/fonts.js";
+import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { getGlobalSettingsStoreState, subscribe } from "../../../../features/settings/client/global-settings-store.js";
 import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
 

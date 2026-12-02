@@ -1,4 +1,4 @@
-import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "../../../features/settings/shared/fonts.js";
+import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { DesktopEntryFonts } from "@fleet-console/protocol/desktop";
 import type http from "node:http";
 

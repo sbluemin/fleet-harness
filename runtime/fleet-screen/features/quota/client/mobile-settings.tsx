@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 
@@ -9,7 +9,7 @@ import { isSpendProvider, SpendRows } from "./spend-section.js";
 import type { QuotaWindow } from "@fleet-console/ai-gateway";
 import { beginLogin, creditBalanceText, expiredMessageKey, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, meterSeverity, needsConsoleLogin, useLoginCodeField, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
 import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins } from "./provider-login.js";
-import type { LoginProvider, ProviderId } from "../shared/provider-order.js";
+import type { LoginProvider, ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import "./mobile.css";
 import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
 import { QUOTA_USAGE_SECTION_ID } from "./section-id.js";

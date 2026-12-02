@@ -1,4 +1,4 @@
-import { commodoreAvatarKey, type MongleActivity, type MongleState } from "../../workspace/shared/avatars.js";
+import { commodoreAvatarKey, type MongleActivity, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useMongleLook } from "../../workspace/client/avatar-events.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { useCommodore } from "./commodore-state.js";

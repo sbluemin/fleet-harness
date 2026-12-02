@@ -3,7 +3,7 @@ import type { DesktopBrowserSurface } from "@fleet-console/protocol/desktop";
 import { commodoreBrowserSpaceId, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, DESKTOP_BROWSER_SURFACE_CAPABILITY, DESKTOP_WINDOW_COMMAND_PATH } from "@fleet-console/protocol/desktop";
 import { desktopShellCapabilities, isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
-import { BROWSER_GLOBAL_ID } from "../shared/browser-id.js";
+import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 import { getBrowserEngineSnapshot } from "./browser-engine.js";
 import { toggleBrowserViewerShell } from "./browser-viewer-shell.js";
 

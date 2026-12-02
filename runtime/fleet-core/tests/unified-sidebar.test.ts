@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createSidebarMotionJournal } from "../features/workspace/host/sidebar-motion.js";
 
-import { COMMODORE_ALIAS_MAX_LENGTH } from "../features/commodore/shared/alias.js";
+import { COMMODORE_ALIAS_MAX_LENGTH } from "@fleet-console/protocol/features/commodore/shared/alias";
 import { sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import {
   UNIFIED_CREATE_ALIAS_MAX,
@@ -15,8 +15,8 @@ import {
   seedUnifiedSidebar,
   withoutUnifiedConsole,
   type UnifiedMachineSnapshot,
-} from "../protocol/desktop/console-section.js";
-import { unifiedEntryForRow } from "../features/workspace/client/sidebar/unified-sidebar-sections.js";
+} from "@fleet-console/protocol/desktop/console-section";
+import { unifiedEntryForRow } from "../../fleet-screen/features/workspace/client/sidebar/unified-sidebar-sections.js";
 
 const ids = () => {
   let n = 0;

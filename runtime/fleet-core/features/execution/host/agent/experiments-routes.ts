@@ -1,10 +1,10 @@
-import type { ObjectiveRecord } from "../../../objectives/shared/records/types.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleRuntimeContext } from "../context.js";
 import type http from "node:http";
 
 
 import { registerRouter } from "../context.js";
-import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "../../../settings/shared/experiments.js";
+import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 /**
  * Agent Objective 하나에 실험 능력(Console 사용·Computer Use)을 허용하거나 거두는 서버 몫. 설정이 꺼진

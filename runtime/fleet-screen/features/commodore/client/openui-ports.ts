@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
-import { commodoreAvatarKey } from "../../workspace/shared/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
 import { finishedObjectives, readTheater } from "./board.js";
 import { openReferencedObjective, useCommodoreObjectiveIndex } from "./commodore-reference-input.js";

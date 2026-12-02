@@ -2,8 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { CommodoreBoardClient, CommodoreBoardObjective, CommodoreBoardSnapshot, CommodoreInboxHold } from "../shared/commodore-board-client.js";
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
 export { askObjectiveTitle } from "../../commodore/shared/contracts/client-helpers.js";
-import { livePersonHold } from "../shared/board-state.js";
-import { PERSON_HOLD_TARGETS, type Objective, type ObjectivePersonHold } from "../shared/types.js";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { PERSON_HOLD_TARGETS, type Objective, type ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
 import { commanderMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { HandedFollowupCard } from "./handed-followups.js";
@@ -53,8 +53,8 @@ export function personTurnAt(objective: Objective): number | null {
  * 사령관이 맡아 기다리는 목표 — 사람에게 넘기지 않은 대기 항목(개시 전·기준 제안·검토·후속)이 남았다.
  * 사람에게 넘긴 항목만 남은 목표는 사령관을 기다리지 않는다.
  */
-export { isCommodoreWaiting } from "../shared/board-state.js";
-import { isCommodoreWaiting } from "../shared/board-state.js";
+export { isCommodoreWaiting } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { isCommodoreWaiting } from "@fleet-console/protocol/features/objectives/shared/board-state";
 
 
 let host: CommodoreClientHost | undefined;

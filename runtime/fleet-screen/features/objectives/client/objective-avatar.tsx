@@ -1,8 +1,8 @@
-import { mongleStateOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "../../workspace/shared/avatars.js";
+import { mongleStateOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useMongleLook } from "../../workspace/client/avatar-events.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 
-import type { Objective } from "../shared/types.js";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
  * 목표 표면의 몽글 아바타 — 지휘관과 구성원의 얼굴.

@@ -16,12 +16,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
-import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
+import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
 import { useT, useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { requestTaskforceCreate, requestTaskforceDelete, TASKFORCE_SURFACE_ID, TaskforceRowMenu, TaskforceStack, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
 import { loadTaskforce, readTaskforce, useTaskforceExperiment, useTaskforces } from "../../../commodore/client/taskforce/state.js";
-import type { TaskforceSummary } from "../../../commodore/shared/contracts/taskforce.js";
+import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
 import type { ObjectiveRecord, TheaterInfo } from "../../../../core/client/src/integration/types.js";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
@@ -34,7 +34,7 @@ import { refreshCommodoreList, replaceCommodoreList, replaceSidebarOrder, setZon
 import { saveCommodoreOrder } from "../../../commodore/client/theaters-api.js";
 import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
-import { commodoreAvatarKey } from "../../shared/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { AnchoredAvatarEditor, KeyedAvatar } from "../avatars.js";
 import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";

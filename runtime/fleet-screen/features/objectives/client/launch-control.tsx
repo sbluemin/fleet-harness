@@ -1,15 +1,15 @@
 import type { ReactNode } from "react";
 
 import { ModelCoordinatePicker, type ModelCoordinatePickerExtra } from "../../ai-gateway/client/components/model-coordinate-picker.js";
-import { canonicalModelId as sdkCanonicalModelId, type ModelRoster } from "../../ai-gateway/shared/models.js";
+import { canonicalModelId as sdkCanonicalModelId, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
-import type { ObjectiveLaunchVariantRow } from "../shared/records/types.js";
+import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientModelsCapability } from "../../ai-gateway/shared/model-ports.js";
 import { useModelRoster } from "../../ai-gateway/client/use-model-roster.js";
 
-import { memberFailureReason } from "../shared/signals.js";
-import { COMMANDER_PRESET, type MemberLaunch, type Objective, type ObjectiveMember } from "../shared/types.js";
+import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
+import { COMMANDER_PRESET, type MemberLaunch, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getT, objectivesEn, type ObjectiveMessageKey } from "./i18n/index.js";
 
 /**

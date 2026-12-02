@@ -22,7 +22,7 @@ import type {
   GatewayProvider,
   GatewayReasoningEffort,
 } from "../models.js";
-import { aiGatewayModelFamilyKey, canonicalEffortSelection, gatewayModelSuccessor, isAiGatewaySpeedTier, type AiGatewayRoleThresholds, type AiGatewaySpeedTier } from "../model-family.js";
+import { aiGatewayModelFamilyKey, canonicalEffortSelection, gatewayModelSuccessor, isAiGatewaySpeedTier, type AiGatewayRoleThresholds, type AiGatewaySpeedTier } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 
 // AI Gateway 모델 선별의 저장 형태·카탈로그 대조·검증은 이 패키지가 소유한다. 카탈로그를 아는
 // 계층만이 "지금 고를 수 있는 모델·강도"를 판정할 수 있기 때문이다. 호스트는 저장 위치와 HTTP

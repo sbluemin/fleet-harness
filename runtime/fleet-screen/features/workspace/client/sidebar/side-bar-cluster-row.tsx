@@ -3,14 +3,14 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ObjectiveClusterRow, ObjectiveClusterRowGlyph, ObjectiveClusterRowMark } from "../../../objectives/shared/objective-clusters.js";
-import { MAX_TITLE } from "../../../objectives/shared/types.js";
+import { MAX_TITLE } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { objectiveRecordMarkLabel, resolveObjectiveActivity, resolveObjectiveMarkVisual, type ObjectiveActivityVisual, type ObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
 import { getIdleArrivalIds } from "../../../execution/client/objective-marks.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../execution/client/avatar-activity.js";
-import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
+import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 import type { ObjectiveNotification, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { sortObjectiveRecordsByOrder } from "../../../../core/client/src/integration/store.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
@@ -20,7 +20,7 @@ import { useLongPress } from "../long-press.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { commanderObjectiveId, type ClusterIndex, type ClusterLayout } from "../objective-clusters.js";
 import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../avatars.js";
-import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity, type MongleState } from "../../shared/avatars.js";
+import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CONVERSATION_ROW_PHRASE } from "./side-bar-row-style.js";
 import { useObjectivesToolUse, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../components/caption-actions.js";

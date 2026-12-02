@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
-import type { CommodoreRoutine } from "../shared/contracts/types.js";
+import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { removeCommodoreRoutine, toggleCommodoreRoutine, useCommodore, useCommodoreOnline } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
 import { TrashIcon } from "../../workspace/client/sidebar/sidebar-menu-icons.js";

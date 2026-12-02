@@ -7,7 +7,7 @@ import type { DurableConsoleState } from "../features/workspace/host/durable-sta
 import { createDeferredDeletionCoordinator } from "../features/workspace/host/deferred-deletion.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreOwnership, prepareTheaterRegistryRetirement } from "../features/commodore/host/index.js";
-import { EMPTY_COMMODORE_STATE } from "../features/commodore/shared/contracts/types.js";
+import { EMPTY_COMMODORE_STATE } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";

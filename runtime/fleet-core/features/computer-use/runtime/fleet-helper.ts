@@ -2,7 +2,7 @@ import path from "node:path";
 import { DESKTOP_COMPUTER_USE_RELAY_VERSION, type DesktopComputerUseHello } from "@fleet-console/protocol/desktop";
 import { isRecord, permissionHolderName, type ComputerUseHostState, type ComputerUsePlatform, type HelperProcess, type SpawnHelper } from "./platform.js";
 import { callPlatform, COMPUTER_USE_PLATFORM_VERSION, prepareClipboardLease } from "./platform-helper.js";
-import { REMOTE_PREVIEW_MAX_BYTES, REMOTE_PREVIEW_MAX_WIDTH } from "../shared/remote-preview.js";
+import { REMOTE_PREVIEW_MAX_BYTES, REMOTE_PREVIEW_MAX_WIDTH } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 
 export interface Frame { x: number; y: number; w: number; h: number }
 export interface HelperWindow {

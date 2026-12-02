@@ -5,7 +5,7 @@
 
 import type { Translate } from "@fleet-console/i18n";
 
-import type { ObjectiveActor } from "../shared/types.js";
+import type { ObjectiveActor } from "@fleet-console/protocol/features/objectives/shared/types";
 import { handedOffWithoutRetro } from "./actors.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";

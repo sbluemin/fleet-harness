@@ -8,7 +8,7 @@ import { ComputerUseService } from "../../features/computer-use/host/computer-us
 import { createComputerUseMcpHost } from "../../features/computer-use/host/mcp.js";
 import { computerUseToolsFor } from "../../features/computer-use/host/computer-use-tools.js";
 import { createFleetComputerUsePlatform } from "../../features/computer-use/runtime/fleet-helper.js";
-import type { ObjectiveRecord } from "../../features/objectives/shared/records/types.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 const hello = (platform: DesktopComputerUsePlatform, accessPath: "loopback" | "wsl" = "loopback"): DesktopComputerUseHello => ({ relayVersion: 1, platform, osRelease: "10.0.26300", hostLabel: "VM", accessPath, helper: { available: true, platformVersion: 1 } });
 const TOKEN = "lock-token";

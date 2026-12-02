@@ -7,7 +7,7 @@ import {
   useTaskforceRowHighlight,
   useTheWorldRowHighlight,
 } from "./taskforce-highlight.js";
-import type { ConsoleExperimentSettings } from "../shared/experiments.js";
+import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import { ComputerUseRow } from "./computer-use-row.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";

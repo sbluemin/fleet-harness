@@ -1,4 +1,4 @@
-import type { CommodoreRoutine } from "./contracts/types.js";
+import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 지역 달력은 날짜를 더해 DST를 따르고, 간격은 생성/수정 시점의 고정 위상을 잇는다. 지난 반복은 재생하지 않는다. */
 export function nextRoutineAt(routine: CommodoreRoutine, after: number): number | null {

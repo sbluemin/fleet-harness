@@ -1,4 +1,4 @@
-import type { ModelCoordinate, ModelRoster, ModelRosterTarget, ResolvedWireCoordinate } from "../shared/models.js";
+import type { ModelCoordinate, ModelRoster, ModelRosterTarget, ResolvedWireCoordinate } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 /** 서버 쪽 모델 로스터 읽기. 저장값을 매번 읽으므로 Gateway를 저장한 직후의 요청부터 새 로스터를 본다. */
 export interface ModelRosterHost {
   roster(target: ModelRosterTarget): ModelRoster;

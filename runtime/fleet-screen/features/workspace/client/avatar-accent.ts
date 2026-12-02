@@ -1,7 +1,7 @@
 import { useCallback, useMemo, type CSSProperties } from "react";
 import { resolveMongleLook, useAvatarBook } from "./avatar-events.js";
-import { mongleBase, type AvatarBook } from "../shared/avatars.js";
-import type { IdentityTone } from "../shared/identity-tones.js";
+import { mongleBase, type AvatarBook } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
 /** 아바타 키의 정체성 톤 — 저장된 톤, 없으면 베이스의 원래 색. 대화 강조색과 같은 규칙이라 그 색을 쓰는 표면은 이 함수를 거친다. */
 export function avatarToneOf(book: AvatarBook | null, key: string): IdentityTone {

@@ -1,7 +1,7 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { objectiveRecordAvatarKey } from "../../../../../features/workspace/shared/avatars.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { RailEntryFinishedItem } from "../../../../../features/workspace/shared/rail.js";
 import { KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";

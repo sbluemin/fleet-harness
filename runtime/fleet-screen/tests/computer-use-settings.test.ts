@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { MobileSettingsHostContext } from "../features/settings/client/mobile-host.js";
 import { ComputerUseRow } from "../features/settings/client/computer-use-row.js";
-import type { ComputerUseSettingsStatus } from "../features/computer-use/shared/status.js";
+import type { ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 
 const ready: ComputerUseSettingsStatus = { enabled: true, supported: true, helperAvailable: true, missingPermissions: [], permissionHolder: null, selfCheckFailed: false };
 const mounted: (() => void)[] = [];

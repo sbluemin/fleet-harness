@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ProviderDto, QuotaWindow } from "@fleet-console/ai-gateway";
-import { AI_GATEWAY_OPT_IN_EFFORTS as OPT_IN, aiGatewayModelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type AiGatewayRoleThresholds } from "@fleet-console/ai-gateway/model-family";
+import { AI_GATEWAY_OPT_IN_EFFORTS as OPT_IN, aiGatewayModelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type AiGatewayRoleThresholds } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
@@ -9,7 +9,7 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { prettyModelId } from "../../ai-gateway/client/components/model-coordinate-picker.js";
-import { canonicalModelId, findRosterRow, type ModelRoster } from "../../ai-gateway/shared/models.js";
+import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { formatResetInstant, meterSeverity } from "../../quota/client/quota-panel.js";
 import { getQuotaSummarySnapshot, holdQuotaSummary, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";

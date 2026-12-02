@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { defineConsoleTool } from "../../execution/shared/actions.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
-import { normalizeCommodoreAlias } from "../shared/alias.js";
+import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 import type { CommodoreMessageInput } from "./messaging.js";
-import { COMMODORE_EFFORTS, MAX_DESCRIPTION, MAX_INTEL_ITEMS, MAX_INTEL_TEXT, MAX_TRANSCRIPT_TEXT } from "../shared/contracts/types.js";
-import { MAX_COMMODORE_MESSAGE_IMAGES } from "../shared/contracts/attachment-budget.js";
-import { isExperimentModelId } from "../../settings/shared/experiments.js";
+import { COMMODORE_EFFORTS, MAX_DESCRIPTION, MAX_INTEL_ITEMS, MAX_INTEL_TEXT, MAX_TRANSCRIPT_TEXT } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
+import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { MAX_MEMORY_ENTRIES, memoryRefSchema } from "./memory.js";
 import type { CommodoreCreateInput } from "./creation.js";
-import { commodoreSessionToolName } from "../shared/tool-names.js";
+import { commodoreSessionToolName } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { parseFail, refuse, text } from "./tool-results.js";
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
 

@@ -20,7 +20,7 @@ import {
   REMOTE_PREVIEW_SEQ_HEADER,
   REMOTE_PREVIEW_STATE_PATH,
   readRemotePreviewState,
-} from "../features/computer-use/shared/remote-preview.js";
+} from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 
 /**
  * 원격 미리보기(결정 8cd1a62d)의 노출 범위: 원격 full에게만, 메모리 최신 1장만, 대상이 바뀌거나 끝나거나 호스트가 끄면 즉시 폐기.

@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import type { ConsoleRosterCommander, ConsoleRosterCommodore, ConsoleRosterRun } from "@fleet-console/protocol/desktop/console-section";
 
 import { commodoreListLoaded, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
-import type { ConsoleCommodoreSummary } from "../../../../../features/commodore/shared/contracts/theaters.js";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { MongleAvatar } from "../../../../../features/workspace/client/components/mongle-avatar.js";
-import { commodoreAvatarKey, fallbackMongleBase, type MongleState } from "../../../../../features/workspace/shared/avatars.js";
-import { isIdentityTone } from "../../../../../features/workspace/shared/identity-tones.js";
+import { commodoreAvatarKey, fallbackMongleBase, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
 import { openConsoleSwitcher } from "../../integration/mobile-appearance-store.js";

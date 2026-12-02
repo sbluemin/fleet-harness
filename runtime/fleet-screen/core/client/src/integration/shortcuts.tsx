@@ -3,7 +3,7 @@
 // Installation of the window-level listeners stays in global-shortcuts.ts, which reads
 // the dialog module — folding it in here would make the two files import each other.
 
-import type { CompanionPanelDescriptor } from "../../../../features/execution/shared/client-contract.js";
+import type { CompanionPanelDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
 import type { CoreMessageKey } from "../i18n/index.js";
 import type { Translate } from "@fleet-console/i18n";
 

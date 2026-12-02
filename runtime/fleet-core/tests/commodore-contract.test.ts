@@ -9,18 +9,18 @@ import os from "node:os";
 import path from "node:path";
 
 import { createLaunchAttachmentStore } from "../features/execution/host/agent/launch-attachments.js";
-import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES } from "../features/commodore/shared/contracts/attachment-budget.js";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AgentEvent, AgentInput } from "../features/execution/shared/agent.js";
-import { CONVERSATION_REFERENCE_MARK as MARK } from "../features/execution/shared/conversation/references.js";
-import { resolveRosterCoordinate, type ModelCoordinate } from "../features/ai-gateway/shared/models.js";
+import { CONVERSATION_REFERENCE_MARK as MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { resolveRosterCoordinate, type ModelCoordinate } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { defineConsoleTool } from "../features/execution/shared/actions.js";
-import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "../features/settings/shared/experiments.js";
+import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { commodoreActive, createCommodoreRoutes, type CommodoreRouteHooks } from "../features/commodore/host/routes.js";
-import { commodoreTranscriptEntrySchema } from "../features/commodore/shared/contracts/types.js";
-import { commodoreLastMessage } from "../features/commodore/shared/last-message.js";
+import { commodoreTranscriptEntrySchema } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import type { ConsoleResidentAgentHost as AgentHost, ConsoleResidentOptions as AgentSessionOptions } from "../features/execution/host/agent/console-resident.js";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
 import { createCommodoreFeature, createCommodoreOwnership } from "../features/commodore/host/index.js";
@@ -29,7 +29,7 @@ import { createCommodoreManagementTools } from "../features/commodore/host/conso
 import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
 import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
-import { effectiveCommodorePlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "../features/commodore/shared/contracts/plugins.js";
+import { effectiveCommodorePlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
@@ -39,11 +39,11 @@ import { createTaskforceStore } from "../features/commodore/host/taskforce/store
 import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } from "../features/commodore/host/store.js";
 import { createObjectiveStore } from "../features/objectives/host/store.js";
 import { createCommodoreBoardTools } from "../features/objectives/host/console-tools.js";
-import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "../features/commodore/shared/contracts/delivery.js";
+import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
-import { COMMANDER_REST_MS, restClock } from "../features/objectives/shared/board-state.js";
-import { commodoreCompactAt, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreTranscriptEntry } from "../features/commodore/shared/contracts/types.js";
-import type { Objective, ObjectiveEvent } from "../features/objectives/shared/types.js";
+import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { commodoreCompactAt, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { CommodoreAttachmentReader, CommodorePersonMessageReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 import { BLOCK_MS, createCommodoreBoardWatch, SETTLE_CHECK_MS, SETTLE_MS, STALL_CHECK_MS, type CommodoreBoardWatchDeps } from "../features/objectives/host/commodore-board.js";
@@ -1395,7 +1395,7 @@ describe("commodore theater state", () => {
     const previous = { window: globalThis.window, document: globalThis.document, DOMParser: globalThis.DOMParser, Node: globalThis.Node };
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, DOMParser: dom.window.DOMParser, Node: dom.window.Node });
     try {
-      const { pluginReadmeHtml } = await import("../features/commodore/client/plugin-readme.js");
+      const { pluginReadmeHtml } = await import("../../fleet-screen/features/commodore/client/plugin-readme.js");
       const html = pluginReadmeHtml([
         "Hello",
         "",
@@ -2564,8 +2564,8 @@ describe("commodore session", () => {
   });
 
   it("turns a CLI failure into a card instead of an error line and marks its bubble not sent", async () => {
-    const { commodoreChatEntries, commodoreConversationEntries, commodoreCliFailure } = await import("../features/commodore/client/commodore-chat.js");
-    const { getT } = await import("../features/commodore/client/i18n/index.js");
+    const { commodoreChatEntries, commodoreConversationEntries, commodoreCliFailure } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
     const t = getT("ko");
     const entries: CommodoreTranscriptEntry[] = [
       { seq: 1, at: 1_000, kind: "message", text: "CLI 없이 보낸 말" },
@@ -2637,8 +2637,8 @@ describe("commodore session", () => {
 
 describe("commodore failure display", () => {
   it("shows a failed turn and its retry schedule as one warning line, with the original cause only when unclassified", async () => {
-    const { commodoreChatEntries, commodoreConversationEntries, failureWord } = await import("../features/commodore/client/commodore-chat.js");
-    const { getT } = await import("../features/commodore/client/i18n/index.js");
+    const { commodoreChatEntries, commodoreConversationEntries, failureWord } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
     const t = getT("ko");
     const entries: CommodoreTranscriptEntry[] = [
       { seq: 1, at: 1_000, kind: "wake", reasons: ["message"] },
@@ -2666,8 +2666,8 @@ describe("commodore failure display", () => {
   });
 
   it("marks a skipped message once on its bubble and shows the reason once on the guidance line", async () => {
-    const { commodoreChatEntries, commodoreConversationEntries } = await import("../features/commodore/client/commodore-chat.js");
-    const { getT } = await import("../features/commodore/client/i18n/index.js");
+    const { commodoreChatEntries, commodoreConversationEntries } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
     const t = getT("ko");
     const entries: CommodoreTranscriptEntry[] = [
       { seq: 1, at: 1_000, kind: "message", text: "사진 커서 안 되는 말" },
@@ -3065,8 +3065,8 @@ describe("commodore supervisor", () => {
       const reopened = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined });
       expect(reopened.transcriptRead("t1").entries).toEqual([]);
       expect(reopened.read("t1")?.transcriptClearedAt).toBe(clearedAt);
-      const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../features/commodore/client/commodore-chat.js");
-      const { getT } = await import("../features/commodore/client/i18n/index.js");
+      const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+      const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
       const consultBoardObjective = {
         id: "obj-consult",
         title: "Consult Objective",
@@ -4329,8 +4329,8 @@ it("strips inline Markdown syntax from Commodore sidebar previews while preservi
 });
 
 it("pages consultation lines with the loaded transcript window instead of piling every older consultation above its first line", async () => {
-  const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../features/commodore/client/commodore-chat.js");
-  const { getT } = await import("../features/commodore/client/i18n/index.js");
+  const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+  const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
   const t = getT("en");
   const objective = {
     id: "obj-c",
@@ -4388,9 +4388,9 @@ it("pages consultation lines with the loaded transcript window instead of piling
 });
 
 it("projects Commodore board actions into per-objective consolidated dispatch flows without leaking neighbor reasons onto failed or mismatched calls", async () => {
-  const { commodoreConversationEntries } = await import("../features/commodore/client/commodore-chat.js");
-  const { buildDispatchTimeline } = await import("../features/execution/client/agent/chat/group/dispatch-flow-model.js");
-  const { getT } = await import("../features/commodore/client/i18n/index.js");
+  const { commodoreConversationEntries } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
+  const { buildDispatchTimeline } = await import("../../fleet-screen/features/execution/client/agent/chat/group/dispatch-flow-model.js");
+  const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
   const t = getT("ko");
 
   const boardObjectives = [

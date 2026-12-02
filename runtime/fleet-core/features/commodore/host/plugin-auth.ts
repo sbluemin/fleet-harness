@@ -3,7 +3,7 @@ import { ClaudeMcpControlUnsupportedError, type ClaudeGatewayExternalMcpServer, 
 
 import { CommodoreStoreError } from "./errors.js";
 import type { PluginAuthServer } from "./plugins.js";
-import type { CommodorePluginAuthView, PluginAuthFailure, PluginServerAuthView } from "../shared/contracts/plugins.js";
+import type { CommodorePluginAuthView, PluginAuthFailure, PluginServerAuthView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 
 /**
  * 사령관 플러그인 MCP 인증 — 상태를 읽고, Claude Code 의 내장 MCP OAuth 로 로그인시키고, 해제한다.

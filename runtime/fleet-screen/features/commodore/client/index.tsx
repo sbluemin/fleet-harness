@@ -3,7 +3,7 @@ import type { CommodoreClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
 import type { CommodoreBoardClient } from "../../objectives/shared/commodore-board-client.js";
 import type { CommodoreClientHost, CommodoreClientSnapshot } from "../shared/contracts/client.js";
-import type { PaneDescriptor } from "../../workspace/shared/pane.js";
+import type { PaneDescriptor } from "@fleet-console/protocol/features/workspace/shared/pane";
 import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 import { commodoreInboxSection } from "./commodore-inbox-section.js";
 import { GlobalPluginsHost, GlobalPluginsEntry } from "./commodore-plugins.js";

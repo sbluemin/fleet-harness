@@ -1,4 +1,4 @@
-import type { WorkbenchLayout, WorkbenchStack, WorkbenchTile } from "../../../shared/conversation-workbench.js";
+import type { WorkbenchLayout, WorkbenchStack, WorkbenchTile } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
 /**
  * 작업대 기하 — 왼쪽·오른쪽 사이드바 사이, 맨 위 줄 아래(작업 영역) 안에서 대화·분할 영역·아래 줄·칸의 자리를 정한다. 순수 함수다.

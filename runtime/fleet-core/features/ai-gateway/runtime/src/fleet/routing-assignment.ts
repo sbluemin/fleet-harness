@@ -1,5 +1,5 @@
 /** 위임 요청 계약과 실행 소유권 가드. 모델 배정은 코드 규칙이 담당한다. */
-import { isProviderCatalogVisible } from "../model-family.js";
+import { isProviderCatalogVisible } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import { toRoutingLabel } from "./routing-table.js";
 import { FLEET_EXECUTION_AGENT_TYPE } from "@fleet-console/agent-runtime/fleet";
 import type { GatewayModel, GatewayEffortExposure, GatewayProvider, GatewayReasoningEffort } from "../models.js";

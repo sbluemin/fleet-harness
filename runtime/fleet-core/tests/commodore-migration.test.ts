@@ -13,7 +13,7 @@ import { createCommodoreFeature, type CommodoreFeatureDeps } from "../features/c
 import { migrateCommodoreData } from "../features/commodore/host/migrate.js";
 import { migrateCommodoreState } from "../features/commodore/host/state-migration.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
-import { EMPTY_COMMODORE_STATE } from "../features/commodore/shared/contracts/types.js";
+import { EMPTY_COMMODORE_STATE } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 데이터 이동과 조건부 삭제는 한 기동 경계에서 검증한다. 이름 변형별 단위 테스트로 쪼개지 않는다. */
 it("migrates legacy workspaces without registration-driven issuance, resumes interrupted commits and preserves unresolved data before destructive cleanup", async () => {

@@ -2,8 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { createPortal } from "react-dom";
 
 import { ApiError, previewObjectivePurge, previewObjectiveBatch, purgeArchivedObjectiveRecords, restoreArchivedObjectiveRecords, restoreObjectiveCluster, undoObjectivePurge } from "../../../execution/client/objective-records.js";
-import { readObjectiveLaunch } from "../../../objectives/shared/records/types.js";
-import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveDescription, type ObjectivePendingPurge, type ObjectivePurgeConfirmation, type ObjectivePurgeResult } from "../../../objectives/shared/records/archive.js";
+import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveDescription, type ObjectivePendingPurge, type ObjectivePurgeConfirmation, type ObjectivePurgeResult } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ArchiveRetentionDays } from "../../../../core/client/src/integration/types.js";
 
@@ -16,7 +16,7 @@ import { fetchObjectiveRecords } from "../../../../core/client/src/integration/a
 import { getState, hydrateObjectiveRecords } from "../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useArchiveSections } from "./archive-entry.js";
-import { commodoreAvatarKey } from "../../shared/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useMongleLook } from "../avatar-events.js";
 import { MongleAvatar } from "../components/mongle-avatar.js";
 

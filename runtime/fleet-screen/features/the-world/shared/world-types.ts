@@ -1,12 +1,12 @@
-import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "../../workspace/shared/avatars.js";
-import type { IdentityTone } from "../../workspace/shared/identity-tones.js";
+import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   WorldDevelopmentTier,
   WorldDevelopmentTierCode,
   WorldMetricsResponse,
   WorldTheaterMetrics,
   WorldTheaterStatus,
-} from "./world-metrics-contract.js";
+} from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 
 export type {
   WorldDevelopmentTier,

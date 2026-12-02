@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 
-import type { ClientNavigateCapability } from "../../shared/navigation.js";
+import type { ClientNavigateCapability } from "@fleet-console/protocol/features/workspace/shared/navigation";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";

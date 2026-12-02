@@ -8,7 +8,7 @@
  * 세션은 AI Gateway 설정의 속도 선택을 따른다.
  */
 
-import { isAiGatewaySpeed, type AiGatewaySpeed } from "../model-family.js";
+import { isAiGatewaySpeed, type AiGatewaySpeed } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 
 export const FLEET_MODEL_SPEED_HEADER = "x-fleet-model-speed";
 

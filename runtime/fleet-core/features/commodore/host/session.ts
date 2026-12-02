@@ -14,9 +14,9 @@ import type { AgentToolGroup } from "../../execution/shared/agent.js";
 
 import { aliasNote, commodoreSystemPrompt, memoryNote, messageNote, replacementNote, wakeNote, type CommodoreLanguage, type CommodoreVoice } from "./prompt.js";
 import type { CommodoreStore } from "./store.js";
-import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "../shared/tool-names.js";
+import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { createCommodoreTools, type CommandExecute, type CommodoreTaskforceLedger } from "./tools.js";
-import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreTranscriptEntry, type CommodoreTranscriptInput } from "../shared/contracts/types.js";
+import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreTranscriptEntry, type CommodoreTranscriptInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 사령관 세션 — Console 내부 상주 자식을 매번 새 대화로 연다. 제품 기록·기억만 다음 세션으로 이어진다. */
 

@@ -5,8 +5,8 @@ import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePo
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
-import { missionTitle, type Objective, type ObjectiveResult } from "../shared/types.js";
-import type { SharedFolderEntry } from "../shared/shared-folder.js";
+import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { getT } from "./i18n/index.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 import { absolute, bytesLabel, EvidenceTextContent, groupSharedFolderEntries, PrRow, sharedFolderPreviewable, useNow } from "./result-content.js";

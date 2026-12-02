@@ -3,16 +3,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { createPortal } from "react-dom";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
-import type { MobileBarMenuItem, PaneContext } from "../../workspace/shared/pane.js";
+import type { ConsoleObjectiveSummary } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { MobileBarMenuItem, PaneContext } from "@fleet-console/protocol/features/workspace/shared/pane";
 import type { RailEntryAttentionItem, RailEntryFinishedItem } from "../../workspace/shared/rail.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 
-import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "../shared/types.js";
+import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandChoices, bandFailure } from "./board-actions.js";
 import { commodoreBoardOf, livePersonHolds, openAsks, openCommodoreMobile, personTurnAt, subscribeCommodore } from "./board-commodore.js";
-import type { CommodoreAsk } from "../../commodore/shared/contracts/types.js";
+import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultWindow } from "./result-window.js";

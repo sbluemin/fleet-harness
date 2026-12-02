@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError } from "../features/execution/client/objective-records.js";
-import { type ObjectiveDescription, type ObjectivePurgeConfirmation } from "../features/objectives/shared/records/archive.js";
+import { type ObjectiveDescription, type ObjectivePurgeConfirmation } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../core/client/src/integration/feature-registry.js", () => ({ useFeatureRegistry: () => ({ archiveSections: [] }) }));

@@ -1,5 +1,5 @@
 import { nextRoutineAt } from "../shared/routines.js";
-import { BOARD_WRITE_TOOL_NAMES } from "../shared/tool-names.js";
+import { BOARD_WRITE_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import type { ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
@@ -7,9 +7,9 @@ import { Buffer } from "node:buffer";
 import type { AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
 import type { McpServerTools } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
-import { canonicalModelId, isAgentEffort } from "../../ai-gateway/shared/models.js";
+import { canonicalModelId, isAgentEffort } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import type { ModelRosterHost } from "../../ai-gateway/host/model-ports.js";
-import { DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, type ConsoleExperimentSettings } from "../../settings/shared/experiments.js";
+import { DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import type { CommodoreAttachmentReader, CommodoreBoardWakeCode, CommodoreBoardAdapter, CommodoreBoardWatch, CommodoreTurnBindings } from "../../objectives/shared/commodore-board.js";
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
@@ -18,12 +18,12 @@ import type { CommodoreStore } from "./store.js";
 import type { CommandExecute } from "./tools.js";
 import { findCoveredTaskforcePersonImages } from "./memory-search.js";
 import { messagePromptText } from "./prompt.js";
-import { undeliveredMessageSeqs, unheardWakes, type CommodoreUnheardWakes } from "../shared/contracts/delivery.js";
-import { COMMODORE_CLI_FAILURE_CODES } from "../shared/contracts/cli-status.js";
-import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_TURN_MESSAGE_CHARS } from "../shared/contracts/attachment-budget.js";
-import type { TaskforceAction, TaskforceEvent, TaskforceJudgingStatus, TaskforceLedgerEntry, TaskforceState } from "../shared/contracts/taskforce.js";
+import { undeliveredMessageSeqs, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
+import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_TURN_MESSAGE_CHARS } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
+import type { TaskforceAction, TaskforceEvent, TaskforceJudgingStatus, TaskforceLedgerEntry, TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { TaskforceStore } from "./taskforce/store.js";
-import { commodoreCompactAt, EMPTY_RUN_TOTALS, type CommodoreContextDetail, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_PAGE, type CommodoreEvent, type CommodoreRunStatus, type CommodoreTranscriptEntry } from "../shared/contracts/types.js";
+import { commodoreCompactAt, EMPTY_RUN_TOTALS, type CommodoreContextDetail, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_PAGE, type CommodoreEvent, type CommodoreRunStatus, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
  * 사령관별 감독자. 사건과 켜진 루틴만 깨우며 고정 주기는 없다.

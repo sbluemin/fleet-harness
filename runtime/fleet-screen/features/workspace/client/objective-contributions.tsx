@@ -1,5 +1,5 @@
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { createPortal } from "react-dom";
 import { ChevronGlyph, MenuCheckGlyph, useSelect } from "@fleet-console/ui/react";
 
-import type { IdentityTone } from "../../workspace/shared/identity-tones.js";
-import { COMMODORE_ALIAS_MAX_LENGTH, clampCommodoreAlias } from "../shared/alias.js";
-import { commodoreAvatarKey, isPromotedBaseId, pickMongleBase } from "../../workspace/shared/avatars.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { COMMODORE_ALIAS_MAX_LENGTH, clampCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
+import { commodoreAvatarKey, isPromotedBaseId, pickMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setMongleLook } from "../../workspace/client/avatar-events.js";
 import { MongleBaseGrid, MonglePreviewStates, MongleToneDots, type MongleAvatarPreviewState } from "../../workspace/client/components/mongle-avatar-picker.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";

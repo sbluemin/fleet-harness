@@ -1,6 +1,6 @@
 import type { AgentChatReferenceHost } from "../../../shared/chat-renderer.js";
 import { MentionChip } from "../../composer-primitives/mention-chip.js";
-import { splitReferenceText, type ConversationReference } from "../../../shared/conversation/references.js";
+import { splitReferenceText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import * as React from "react";
 
 /**

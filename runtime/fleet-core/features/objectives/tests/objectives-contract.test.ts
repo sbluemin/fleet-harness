@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
-import type { ConsoleActionInput } from "../../execution/shared/control.js";
+import type { ConsoleActionInput } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
-import type { ObjectiveGroupedEvent, ObjectiveRecord } from "../shared/records/types.js";
+import type { ObjectiveGroupedEvent, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "../host/deps.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -14,19 +14,19 @@ import { createDurableJsonStore } from "@fleet-console/infra";
 import { sanitizeDurableConsoleState } from "../../workspace/host/durable-state.js";
 import { createObjectiveStorage } from "../host/storage.js";
 import { createObjectivesFeature, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "../host/index.js";
-import { clustersOf } from "../client/clusters.js";
+import { clustersOf } from "../../../../fleet-screen/features/objectives/client/clusters.js";
 import { imageInfo } from "../host/attachments.js";
-import { criteriaSettleAdvice, inboxReasons } from "../shared/board-state.js";
+import { criteriaSettleAdvice, inboxReasons } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK, MAX_TOOL_TITLE } from "../host/console-tools.js";
 import { createCommodoreBoardWatch } from "../host/commodore-board.js";
 import { createLaunchService, recipientReplyTool } from "../host/launch.js";
 import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
-import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_TITLE, type Objective, type ObjectiveEvent } from "../shared/types.js";
-import { RESULT_LIMITS, type ObjectiveResult } from "../shared/results.js";
+import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { RESULT_LIMITS, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/results";
 import { createGhPrLookup, createPrStatusService } from "../host/pr-status.js";
-import { readLaunchVariantGroups } from "../shared/records/launch-variants.js";
+import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 
 /**
  * 목표의 필수 계약 — 목표 레코드는 Objective 없이 태어나고, 개시·구상 때 같은 id 의 지휘관이 한 번만 선다.
@@ -52,7 +52,7 @@ type Saved = {
   readonly rank: number;
   readonly note?: string;
   readonly members?: readonly { readonly role: string }[];
-  readonly memberHistory?: readonly import("../shared/types.js").ObjectiveMemberHistoryEntry[];
+  readonly memberHistory?: readonly import("@fleet-console/protocol/features/objectives/shared/types").ObjectiveMemberHistoryEntry[];
   readonly criteriaProposals?: readonly unknown[];
   readonly followupBatches?: readonly { readonly items: readonly unknown[] }[];
   readonly lifecycleIntent?: { readonly requestId: string; readonly action: "archive" | "ensure-active" };
@@ -126,8 +126,8 @@ ts: child.ts};
   const deliveries: ConsoleActionInput[] = [];
   const activity = new Map<string, "idle" | "running" | "awaiting" | "background" | "dormant">();
   const outcomes = new Map<string, "running" | "succeeded" | "completed" | "failed" | "interrupted" | "unknown">();
-  const outputDetails = new Map<string, { readonly revision: number; readonly failure?: InjectedFailure; readonly report?: import("../../execution/shared/control.js").ConsoleTurnReport }>();
-  const turnEndListeners = new Set<(event: import("../../execution/shared/control.js").ConsoleTurnEnd) => void>();
+  const outputDetails = new Map<string, { readonly revision: number; readonly failure?: InjectedFailure; readonly report?: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnReport }>();
+  const turnEndListeners = new Set<(event: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnEnd) => void>();
   // 떠 있는 세션이 init 에서 광고한 도구 — 없으면 호스트가 아직 모른다(null).
   const advertised = new Map<string, readonly string[]>();
   const interrupted: string[] = [];
@@ -148,11 +148,11 @@ ts: child.ts};
   // afterCreate — 생성 뒤 응답을 잃는 장애다.
   // rejectModel — 호스트가 그 모델의 기동·재개를 거절한다(그새 Gateway 노출이 꺼진 모델). 재개는 세션 좌표의 모델을 읽는다.
   // coordinates — 떠 있는 채팅의 자식이 다음 좌표 변경 하나를 거절한다(호스트가 돌려주는 결과 그대로).
-  const hostFault = { afterCreate: 0, sendError: null as string | null, rejectModel: null as string | null, coordinates: null as import("../../execution/shared/control.js").ConsoleCoordinatesResult | null, duringSend: null as (() => void) | null };
+  const hostFault = { afterCreate: 0, sendError: null as string | null, rejectModel: null as string | null, coordinates: null as import("@fleet-console/protocol/features/execution/shared/control").ConsoleCoordinatesResult | null, duringSend: null as (() => void) | null };
   // 사람이 지운 사이드바 그룹 — 호스트의 groups.get 이 더는 돌려주지 않는다.
   const removedGroups = new Set<string>();
   const objectiveRecordsHost = {
-    create: (input: import("../shared/records/types.js").ObjectiveRecordCreateInput) => {
+    create: (input: import("@fleet-console/protocol/features/objectives/shared/records/types").ObjectiveRecordCreateInput) => {
       const id = input.id!;
       if (objectiveRecords.has(id) || archivedObjectiveRecords.has(id)) throw new Error("objectiveRecord_id_taken");
       const node = add(id, {...(input ?? {}),
@@ -190,7 +190,7 @@ title: input.title});
     },
     get: (id: string) => objectiveRecords.get(id) ?? null,
     list: () => [...objectiveRecords.values()],
-    patch: (id: string, input: import("../shared/records/types.js").ObjectiveRecordPatchInput) => {
+    patch: (id: string, input: import("@fleet-console/protocol/features/objectives/shared/records/types").ObjectiveRecordPatchInput) => {
       const node = objectiveRecords.get(id); if (!node) return null;
       Object.assign(node, input);
       // 호스트처럼 자식 세션의 payload 패치는 부모 안의 그 자식 기록에 남는다.
@@ -268,7 +268,7 @@ title: input.title});
       // 전사 — 호스트가 소유를 따진 뒤 돌려주는 한 쪽. 어느 세션을 읽었는지만 남긴다.
       transcript: async (objectiveId: string, input: { cursor?: string; limit: number; tail?: boolean }) => ({ source: "chat", entries: [{ kind: "assistant", text: `from ${objectiveId}` }], nextCursor: input.tail ? null : "7", truncated: false }),
       observe: observeSession,
-      subscribeTurnEnds: (listener: (event: import("../../execution/shared/control.js").ConsoleTurnEnd) => void) => { turnEndListeners.add(listener); return () => { turnEndListeners.delete(listener); }; },
+      subscribeTurnEnds: (listener: (event: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnEnd) => void) => { turnEndListeners.add(listener); return () => { turnEndListeners.delete(listener); }; },
       setUnstartedPreset: async (objectiveId: string, input: { model: string; effort: string | null }) => {
         const node = objectiveRecords.get(objectiveId)!;
         seedLaunchCoordinate(objectiveId, input.model, input.effort);
@@ -1250,7 +1250,7 @@ describe("Objectives contract", () => {
     await launch.archive(shelved.id);
     const archivedAt = new Map([[started.id, 100], [shelved.id, 200]]);
     let revision = 1;
-    const purge = vi.fn(async (confirmation: import("../shared/records/archive.js").ObjectivePurgeConfirmation) => {
+    const purge = vi.fn(async (confirmation: import("@fleet-console/protocol/features/objectives/shared/records/archive").ObjectivePurgeConfirmation) => {
       if (confirmation.revision !== revision) throw new Error("archive_revision_conflict");
       revision += 1;
       return { objectiveIds: confirmation.objectiveIds, revision, purgeId: `purge-${confirmation.targetId}`, purgeAt: 10_500 };
@@ -2924,7 +2924,7 @@ describe("Objectives contract", () => {
       launch.watchLiveOutcomes();
       // 정상 종료 대표 경우 — 신호도 통지도 없다. 배정 뒤 아직 보고하지 않은 구성원이라도 ① 사람이 입력창에서 연 턴 ② 보고를 관측하지 않는
       // 표면(터미널)의 턴 ③ 외부 대기(백그라운드 셸·모니터·깨움 예약)를 걸고 닫은 턴은 멈춘 턴이 아니다.
-      const turn = (revision: number, outcome: "succeeded" | "completed", report?: Omit<import("../../execution/shared/control.js").ConsoleTurnReport, "pendingWork"> & { pendingWork?: boolean }) => {
+      const turn = (revision: number, outcome: "succeeded" | "completed", report?: Omit<import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnReport, "pendingWork"> & { pendingWork?: boolean }) => {
         outcomes.set(memberId, outcome);
         outputDetails.set(memberId, { revision, ...(report ? { report: { pendingWork: false, ...report } } : {}) });
         h.emitTurnEnd(memberId);

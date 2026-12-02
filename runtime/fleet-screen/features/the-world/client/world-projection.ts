@@ -9,13 +9,13 @@ import {
   type AvatarBook,
   type MongleActivity,
   type MongleState,
-} from "../../workspace/shared/avatars.js";
-import type { IdentityTone } from "../../workspace/shared/identity-tones.js";
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   computeDevelopmentProgress,
   type WorldDevelopmentTier,
   type WorldTheaterStatus,
-} from "../shared/world-metrics-contract.js";
+} from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import type {
   WorldActorSpec,
   WorldDistrictSpec,

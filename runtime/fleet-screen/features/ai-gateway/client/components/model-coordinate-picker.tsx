@@ -1,8 +1,8 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 
-import type { ObjectiveLaunchVariantRow } from "../../../objectives/shared/records/types.js";
-import { canonicalModelId, findRosterRow, resolveRosterCoordinate, type ModelRoster, type ModelRosterRow } from "../../shared/models.js";
+import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { canonicalModelId, findRosterRow, resolveRosterCoordinate, type ModelRoster, type ModelRosterRow } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { useMobileSettingsHost, MobileSettingsRowLabelContext, type MobileCoordinateChoiceProps } from "../../../settings/client/mobile-host.js";
 import { EffortTrack, resolveRowEffort } from "../../../execution/client/composer-primitives/effort-track.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, removedLaunchProviderName, type LaunchProviderGlyphId } from "./launch-provider-glyphs.js";

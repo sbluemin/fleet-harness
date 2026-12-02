@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   WorldCameraMode,
   WorldDistrictSpec,

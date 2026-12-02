@@ -3,7 +3,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { commodoreEntitySchema, type CommodoreEntities } from "./entities.js";
 import { writeFileAtomic } from "./store.js";
-import { normalizeCommodoreAlias } from "../shared/alias.js";
+import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
 /** 원본 읽기·제거는 명부 저장소가 맡는다. 이 포트는 사령관 대상의 커밋과 재확인만 수행한다. */
 /** 커밋했거나 버려도 되는 theaterId만 돌려준다. 실패한 별칭은 명부에 남고, 이 함수는 던지지 않는다. */

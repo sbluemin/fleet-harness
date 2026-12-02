@@ -9,7 +9,7 @@ import { useT, useConsoleLocale } from "../../../../core/client/src/i18n/index.j
 import { TaskforceCreateDialog } from "../../../commodore/client/taskforce/taskforce.js";
 import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
 import { ObjectiveScheduleMenu } from "./group-context-menu.js";
-import type { SidebarRemoteCommodore, SidebarRemoteObjective, SidebarRemotePage } from "../../shared/sidebar-remote.js";
+import type { SidebarRemoteCommodore, SidebarRemoteObjective, SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
 import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-section";
 import { sidebarJson } from "../../../remote-access/client/sidebar-transport.js";
 import { objectiveSidebarRow } from "../../../objectives/client/clusters.js";
@@ -18,7 +18,7 @@ import { sortCommanderRows } from "../commander-tab/commander-sort.js";
 import { isNotStartedRow, type CommanderSection } from "../commander-tab/commander-rows.js";
 import { CommanderSidebarSections } from "../commander-tab/commander-list.js";
 import { MongleAvatar } from "../components/mongle-avatar.js";
-import { fallbackMongleBase, objectiveRecordAvatarKey, commodoreAvatarKey } from "../../shared/avatars.js";
+import { fallbackMongleBase, objectiveRecordAvatarKey, commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { SideBarClusterRow, type SideBarRowItem } from "./side-bar-cluster-row.js";
 import { TheaterSectionHeader } from "./objective-records-side-bar.js";
 import type { UnifiedStandingFrame } from "./unified-sidebar-sections.js";

@@ -7,7 +7,7 @@ import { useGlobalSettingsStore } from "../../settings/client/global-settings-st
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
 import { requestTheWorldRowHighlight } from "../../settings/client/taskforce-highlight.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
-import { MONGLE_BASES, PROMOTED_BASES, mongleBase } from "../../workspace/shared/avatars.js";
+import { MONGLE_BASES, PROMOTED_BASES, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./the-world-intro.css";
 

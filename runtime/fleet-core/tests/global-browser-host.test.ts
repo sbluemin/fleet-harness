@@ -13,7 +13,7 @@ import { BrowserHistory } from "../features/browser/host/history.js";
 import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
 import { BrowserService, GLOBAL_BROWSER_OWNER_ID } from "../features/browser/host/service.js";
 import { createBrowserRouter } from "../features/browser/host/routes.js";
-import { BROWSER_GLOBAL_ID } from "../features/browser/shared/browser-id.js";
+import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_TAB_LIMITS, commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 

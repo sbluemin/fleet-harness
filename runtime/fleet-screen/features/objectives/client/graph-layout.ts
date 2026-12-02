@@ -1,4 +1,4 @@
-import { missionDepths, type ObjectiveMission } from "../shared/types.js";
+import { missionDepths, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 
 export interface Point { x: number; y: number }
 export interface Rect extends Point { w: number; h: number }

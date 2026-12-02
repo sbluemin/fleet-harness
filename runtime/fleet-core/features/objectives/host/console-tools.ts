@@ -1,20 +1,20 @@
 import type { CommodoreAttachmentReader } from "../shared/commodore-board.js";
-import { commodoreSessionToolName } from "../../commodore/shared/tool-names.js";
+import { commodoreSessionToolName } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 export type { CommodoreAttachmentReader, CommodorePersonMessageReader } from "../shared/commodore-board.js";
-import { type ConsoleCaller } from "../../execution/shared/control.js";
+import { type ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import { type ConsoleUseCallTarget, type ConsoleMcpTool, inputIssues } from "../../execution/shared/tools.js";
 import { defineConsoleTool, type ConsoleToolFilter } from "../../execution/shared/actions.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 import { z } from "zod";
 
-import { FOLLOWUPS_AT_REVIEW_HINT, criteriaSettleAdvice, followupsJudgeable, inboxAwaits, inboxReasons, livePersonHold } from "../shared/board-state.js";
+import { FOLLOWUPS_AT_REVIEW_HINT, criteriaSettleAdvice, followupsJudgeable, inboxAwaits, inboxReasons, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { ATTACHMENT_TYPES, MAX_ATTACHMENTS, type BriefAttachmentInput } from "./attachments.js";
 import { createModelCatalog } from "./catalog.js";
 import { createObjectiveActions } from "./actions.js";
 import { createLaunchService, PERSON_COMMANDER_NOTICE, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { CONSULT_ANSWER_DESCRIPTION, CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
-import { COMMODORE_TIDY_PREFIX, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, followupSelectionSchema, patchObjectiveSchema, objectiveRequestSourceSchema, type Objective, type ObjectiveReviewer } from "../shared/types.js";
+import { COMMODORE_TIDY_PREFIX, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, followupSelectionSchema, patchObjectiveSchema, objectiveRequestSourceSchema, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 import { consoleObjectivePage, createConsoleBoardViews, OBJECTIVE_READ_SECTIONS } from "./console-views.js";
 import { searchInputShape, searchObjectives } from "./search.js";

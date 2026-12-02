@@ -1,7 +1,7 @@
 // Objective lifecycle actions issued from chrome: archive a card, or focus a resumed one.
 
 import { ApiError, archiveObjective } from "../../../../features/execution/client/objective-records.js";
-import { type ObjectiveArchiveReceipt } from "../../../../features/objectives/shared/records/archive.js";
+import { type ObjectiveArchiveReceipt } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
 import type { ObjectiveRecord } from "./types.js";
 import { fetchObjectiveRecords } from "./api.js";

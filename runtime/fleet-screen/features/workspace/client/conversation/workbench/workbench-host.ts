@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo } from "react";
 
-import type { ConversationWorkLocation } from "../../../shared/pane.js";
+import type { ConversationWorkLocation } from "@fleet-console/protocol/features/workspace/shared/pane";
 import {
   announceExpandedSurfacesClosed,
   bindExpandedSurfaceHost,

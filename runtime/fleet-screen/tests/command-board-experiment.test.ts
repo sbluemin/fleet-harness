@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_FONTS } from "../features/settings/shared/fonts.js";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "../features/settings/shared/experiments.js";
+import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 
 vi.mock("../features/settings/client/global-settings-api.js", () => ({

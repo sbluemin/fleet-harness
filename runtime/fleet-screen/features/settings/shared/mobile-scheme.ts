@@ -1,4 +1,4 @@
-import type { ConsoleTheme } from "./theme.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 /**
  * 모바일 팔레트의 공개 신호 — 루트(`<html>`) 속성 두 개다.

@@ -1,4 +1,4 @@
-import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
+import type { ClientSettingsCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
 
 import {
   PROVIDER_ORDER_DEFAULT,
@@ -8,7 +8,7 @@ import {
   shiftProviderOrder,
   toggledProviderSet,
   type ProviderId,
-} from "../shared/provider-order.js";
+} from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 /**
  * 「도구모음 요약」에 세울 공급자와, 패널·글리프 줄·요약이 함께 따르는 표시 순서.

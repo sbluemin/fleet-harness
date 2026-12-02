@@ -1,10 +1,10 @@
 import { useMemo } from "react";
 
-import type { ConversationDecision, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import type { ConversationDecision, ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import type { Translate } from "@fleet-console/i18n";
 
-import type { CommodoreAsk } from "../shared/contracts/types.js";
-import { MAX_DECISION_ANSWER_INPUT } from "../shared/contracts/questions.js";
+import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_DECISION_ANSWER_INPUT } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
 import { answerCommodoreAsk, askObjectiveTitle, commodoreDecisionCardRenderer, useCommodore, useCommodoreName } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { openObjectiveFromCluster, openObjectiveOnPhone, useObjectiveTheater } from "./board.js";

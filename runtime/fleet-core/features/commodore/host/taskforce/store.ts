@@ -24,9 +24,9 @@ import {
   type TaskforceStateChange,
   type TaskforceSummary,
   type TaskforceSystemCode,
-} from "../../shared/contracts/taskforce.js";
+} from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { TaskforceStoreError } from "../errors.js";
-import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "../../shared/contracts/attachment-budget.js";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 
 /**
  * TaskForce 저장소 — Console 데이터의 `taskforce/<TF UUID>/` 하나.

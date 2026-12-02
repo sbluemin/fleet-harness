@@ -19,7 +19,7 @@ import {
   REMOTE_PREVIEW_TARGET_PARAM,
   REMOTE_PREVIEW_VIEWERS_EVENT,
   readRemotePreviewState,
-} from "../shared/remote-preview.js";
+} from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import "../../execution/client/agent/computer-screen-share.css";
 
 /**

@@ -7,13 +7,13 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 
-import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "../../features/settings/shared/experiments.js";
-import { readObjectiveLaunch, type ObjectiveRecordCreateInput, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "../../features/objectives/shared/records/types.js";
+import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { readObjectiveLaunch, type ObjectiveRecordCreateInput, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleRuntimeContext } from "../../features/execution/host/context.js";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { chatOriginLabel, readChatJournalEvent, type AgentChatOrigin } from "../../features/execution/client/agent/chat/chat-events.js";
+import { chatOriginLabel, readChatJournalEvent, type AgentChatOrigin } from "../../../fleet-screen/features/execution/client/agent/chat/chat-events.js";
 import { registerAgentRoutes } from "../../features/execution/host/agent/routes.js";
 import { attachAgentChatSocket } from "../../features/execution/host/agent/chat-ws.js";
 import { createConsoleControl } from "../../features/execution/host/console-control.js";
@@ -262,7 +262,7 @@ describe("agent chat mode routes", () => {
 
     // SDK 원시 오류 result만 도착해도 실패 구조와 종료 포트가 만들어진다. 모델 텍스트·도구 호출은 주입하지 않는다.
     const apiError = "API Error: 529 The backend is temporarily overloaded. Please retry.";
-    const turnEnds: import("../../features/execution/shared/control.js").ConsoleTurnEnd[] = [];
+    const turnEnds: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnEnd[] = [];
     cleanups.push(harness.consoleControl.subscribeTurnEnds(plugin, (event) => turnEnds.push(event)));
     const sendsBefore = harness.sends.length;
     harness.emitToLatest({ type: "result", subtype: "error_during_execution", is_error: true, errors: [apiError], duration_ms: 1 });

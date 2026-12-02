@@ -1,7 +1,7 @@
 import type { ObjectiveRecordsHost } from "../../objectives/host/records/ports.js";
 import type { createObjectiveRecordsStore, ObjectiveRecord } from "../../objectives/host/records/objective-records-domain.js";
 import type { createDeferredDeletionCoordinator } from "./deferred-deletion.js";
-import type { ConsoleCaller } from "../../execution/shared/control.js";
+import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 const OBJECTIVE_CLOSING_EVENT_CHANNEL = "objective:closing";
 const OBJECTIVE_RENAMED_EVENT_CHANNEL = "objective:renamed";
 const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";
@@ -9,7 +9,7 @@ const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";
 export type SidebarPosition = "first" | "last" | { readonly before: string } | { readonly after: string };
 
 export interface WorkspaceActions {
-  close?(objectiveId: string, by?: ConsoleCaller): Promise<import("../../objectives/shared/records/archive.js").ObjectiveArchiveReceipt | null> | { readonly deletionId: string; readonly undoUntil: string } | null;
+  close?(objectiveId: string, by?: ConsoleCaller): Promise<import("@fleet-console/protocol/features/objectives/shared/records/archive").ObjectiveArchiveReceipt | null> | { readonly deletionId: string; readonly undoUntil: string } | null;
   rename?(objectiveId: string, title: string): boolean;
   groups?(commodoreId: string, theaterId?: string): readonly { readonly id: string; readonly name: string; readonly color: string; readonly theaterId: string; readonly order: number }[];
   groupPatch?(input: { readonly commodoreId: string; readonly id: string; readonly name?: string; readonly color?: string; readonly delete?: boolean; readonly position?: SidebarPosition }): { readonly ok: true; readonly name: string; readonly theaterId: string; readonly groupOrder?: readonly string[] } | { readonly ok: false; readonly error: string };
@@ -31,7 +31,7 @@ function insertPosition<T extends { readonly id: string }>(remaining: readonly T
 interface WorkspaceActionDeps {
   readonly objectiveRecords: ReturnType<typeof createObjectiveRecordsStore>;
   readonly deletionCoordinator: ReturnType<typeof createDeferredDeletionCoordinator>;
-  readonly archive?: (id: string) => Promise<import("../../objectives/shared/records/archive.js").ObjectiveArchiveReceipt>;
+  readonly archive?: (id: string) => Promise<import("@fleet-console/protocol/features/objectives/shared/records/archive").ObjectiveArchiveReceipt>;
   readonly listObjectiveUse: NonNullable<WorkspaceActions["using"]>;
   readonly patchObjective: ObjectiveRecordsHost["patch"];
   readonly publishPluginEvent: (channel: string, payload: unknown) => void;

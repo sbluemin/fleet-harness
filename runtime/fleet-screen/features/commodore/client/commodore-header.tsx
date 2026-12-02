@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { mongleStateOf, type MongleState } from "../../workspace/shared/avatars.js";
+import { mongleStateOf, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { TheaterContribution, TheaterContributionContext } from "../../workspace/shared/surface-contracts.js";
 
 import {

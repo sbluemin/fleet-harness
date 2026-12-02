@@ -6,7 +6,7 @@ import { openArchiveSheet, useObjectiveArchive } from "../../../../core/client/s
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore } from "../../../commodore/client/commodore-state.js";
-import { commodoreAvatarKey } from "../../shared/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarToneOf } from "../avatar-accent.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { openCommanderRowGlyphTab } from "../commander-tab/commander-popups.js";

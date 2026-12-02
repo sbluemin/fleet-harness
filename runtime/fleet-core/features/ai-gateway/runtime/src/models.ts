@@ -2,7 +2,7 @@ import modelsData from "../models.json" with { type: "json" };
 import { z } from "zod";
 
 import { clampReasoningEffort, type ReasoningEffort } from "./canonical/index.js";
-import { GATEWAY_MODEL_SUCCESSORS, recommendedRole, type AiGatewaySpeed } from "./model-family.js";
+import { GATEWAY_MODEL_SUCCESSORS, recommendedRole, type AiGatewaySpeed } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import type { QuotaScope } from "./quota/types.js";
 import { isQuotaScope, modelQuotaScope } from "./quota/windows.js";
 

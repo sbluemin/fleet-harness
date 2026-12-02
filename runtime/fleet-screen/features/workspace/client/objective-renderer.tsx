@@ -1,20 +1,20 @@
-import type { ClientRailCapability } from "../shared/navigation-ports.js";
-import type { ClientNavigateCapability } from "../shared/navigation.js";
-import type { ClientComposerCapability } from "../../execution/shared/composer-ports.js";
-import type { ClientObjectiveStatusDetailCapability } from "../../execution/shared/client-contract.js";
-import type { ClientObjectiveRuntimeCapability } from "../../execution/shared/client-contract.js";
-import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
-import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
-import type { ClientObjectiveRecordsCapability } from "../../execution/shared/client-contract.js";
-import type { ClientNotificationsCapability } from "../../execution/shared/notification-ports.js";
-import type { ClientTerminalCapability } from "../../execution/shared/client-contract.js";
-import type { ClientLifecycleCapability } from "@fleet-console/infra/http/client-ports";
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
+import type { ClientRailCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
+import type { ClientNavigateCapability } from "@fleet-console/protocol/features/workspace/shared/navigation";
+import type { ClientComposerCapability } from "@fleet-console/protocol/features/execution/shared/composer-ports";
+import type { ClientObjectiveStatusDetailCapability } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientObjectiveRuntimeCapability } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientSettingsCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
+import type { ClientPreferencesCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
+import type { ClientObjectiveRecordsCapability } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientNotificationsCapability } from "@fleet-console/protocol/features/execution/shared/notification-ports";
+import type { ClientTerminalCapability } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ConsoleTheme } from "../../settings/shared/theme.js";
-import type { ObjectiveRenderContext, ObjectiveRuntimeState } from "../../execution/shared/client-contract.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
+import type { ObjectiveRenderContext, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
 import type { ObjectiveGeometry, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 

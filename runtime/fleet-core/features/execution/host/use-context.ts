@@ -1,4 +1,4 @@
-import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 /**
  * 사용 컨텍스트 — Fleet Browser·Computer Use 가 「누구의 것인가」를 정하는 실행 도메인의 규칙.

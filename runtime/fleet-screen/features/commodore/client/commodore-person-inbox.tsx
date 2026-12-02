@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import type { CommodoreInboxKind } from "../../objectives/shared/commodore-board-client.js";
-import type { CommodoreAsk } from "../shared/contracts/types.js";
+import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { extendObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openObjectiveFromCluster, openObjectiveOnPhone, renderHandedFollowup, renderInboxDetail, renderInboxQuick, renderObjectiveAvatar, subscribeFinishedObjectivesStore, useObjectiveTheater } from "./board.js";
 import { CommodoreAskCard } from "./commodore-ask.js";
 import { sendComposerText } from "./commodore-composer-bridge.js";

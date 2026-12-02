@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { bandChoices, objectiveBoardActions } from "./board-actions.js";
-import type { Objective, ObjectivePersonHold } from "../shared/types.js";
+import type { Objective, ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /** 보드 행동이 읽는 값만 채운 검토 대기 목표 — 지휘관이 서 있고 편집·제안·후속 후보가 없다. */
 function reviewObjective(extra: Partial<Objective> = {}): Objective {

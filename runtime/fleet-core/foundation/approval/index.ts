@@ -10,7 +10,7 @@ import {
   type ApprovalRetention,
   type ApprovalSnapshot,
   type ApprovalStatus,
-} from "./contract.js";
+} from "@fleet-console/protocol/foundation/approval/contract";
 
 export {
   APPROVAL_ANSWER_ROUTE,
@@ -25,7 +25,7 @@ export {
   type ApprovalRetention,
   type ApprovalSnapshot,
   type ApprovalStatus,
-} from "./contract.js";
+} from "@fleet-console/protocol/foundation/approval/contract";
 
 /**
  * 승인 기록. 타입의 본문과 승인 때 일어나는 일은 등록된 타입이 알고, 이 코어는 상태 전이와 저장만 한다.

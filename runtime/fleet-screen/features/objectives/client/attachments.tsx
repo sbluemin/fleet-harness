@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { AttachImageIcon } from "../../execution/client/composer-primitives/icons.js";
 import type { Translate } from "@fleet-console/i18n";
 
-import type { ObjectiveAttachment, Objective } from "../shared/types.js";
+import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { openAttachmentWindow } from "./result-window.js";
 import { attachmentFileUrl } from "./file-urls.js";

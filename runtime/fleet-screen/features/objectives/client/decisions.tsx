@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
 
-import { ownAnswer, type Decision, type Objective } from "../shared/types.js";
+import { ownAnswer, type Decision, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { actorDid } from "./actors.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";

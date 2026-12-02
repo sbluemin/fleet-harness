@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
-import type { GlobalPluginsView } from "../shared/contracts/plugins.js";
-import type { CommodoreEvent } from "../shared/contracts/types.js";
+import type { ClientConsoleEventsCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
+import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { COMMODORE_CHANNEL, postCommodorePlugins } from "./commodore-state.js";
 
 interface GlobalPluginsState {

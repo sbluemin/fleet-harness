@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { sessionActivity } from "../../features/execution/client/agent/connection.js";
+import { sessionActivity } from "../../../fleet-screen/features/execution/client/agent/connection.js";
 import { createConsoleObservabilityStore } from "../../features/execution/host/agent/observability-store.js";
 import { projectWorkspace } from "../../features/execution/host/agent/workspace-context.js";
 

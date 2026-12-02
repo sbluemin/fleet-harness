@@ -1,5 +1,5 @@
 import type { Translate } from "@fleet-console/i18n";
-import { normalizeIdentityTone, type IdentityTone } from "../shared/identity-tones.js";
+import { normalizeIdentityTone, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
 import type { CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 

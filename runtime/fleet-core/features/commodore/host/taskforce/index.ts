@@ -2,8 +2,8 @@ import path from "node:path";
 
 import type { EventPort, HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 
-import { COMMODORE_CHANNEL, type CommodoreEvent } from "../../shared/contracts/types.js";
-import type { TaskforceEvent } from "../../shared/contracts/taskforce.js";
+import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { createTaskforceRoutes, type TaskforceRoute, type TaskforceRouteHooks } from "./routes.js";
 import { createTaskforceStore, type TaskforceStore } from "./store.js";
 

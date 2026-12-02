@@ -1,6 +1,6 @@
 import { createContext, createElement, Fragment, useContext, useEffect, useMemo, useRef } from "react";
 
-import type { ClientMobileBarCapability, MobileBarSpec } from "../../../../../features/workspace/shared/pane.js";
+import type { ClientMobileBarCapability, MobileBarSpec } from "@fleet-console/protocol/features/workspace/shared/pane";
 
 import { closeTopBackLayer, pushBackLayer } from "./mobile-back.js";
 import { MobileIcon } from "./mobile-icons.js";

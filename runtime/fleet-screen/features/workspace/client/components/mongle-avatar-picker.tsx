@@ -1,5 +1,5 @@
-import { isPromotedBaseId, MONGLE_BASES, mongleBase, PROMOTED_BASES, type MongleBase, type MongleRole, type MongleState } from "../../shared/avatars.js";
-import { IDENTITY_TONES, type IdentityTone } from "../../shared/identity-tones.js";
+import { isPromotedBaseId, MONGLE_BASES, mongleBase, PROMOTED_BASES, type MongleBase, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { IDENTITY_TONES, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { MongleAvatar } from "./mongle-avatar.js";
 
 /**

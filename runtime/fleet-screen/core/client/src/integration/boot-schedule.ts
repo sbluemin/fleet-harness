@@ -1,6 +1,6 @@
 import { DESKTOP_WINDOW_COMMAND_PATH } from "@fleet-console/protocol/desktop";
 
-import { COMMODORE_ROUTES } from "../../../../features/commodore/shared/contracts/theaters.js";
+import { COMMODORE_ROUTES } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { fetchGroups, fetchObjectiveRecords } from "./api.js";
 
 /**

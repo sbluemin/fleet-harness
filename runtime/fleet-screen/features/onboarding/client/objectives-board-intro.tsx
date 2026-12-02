@@ -8,7 +8,7 @@ import { openCommandBoard } from "../../workspace/client/command-board/command-b
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
 import { isCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
-import { mongleBase } from "../../workspace/shared/avatars.js";
+import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./objectives-board-intro.css";
 

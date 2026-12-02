@@ -5,7 +5,7 @@ import type { QuotaService } from "@fleet-console/ai-gateway";
 import { describe, expect, it, vi } from "vitest";
 
 import { handleConnect, handleProviderLogin, handleSummary } from "../host/handlers.js";
-import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder, shiftProviderOrder } from "../shared/provider-order.js";
+import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder, shiftProviderOrder } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import type { LoginGateway, SettingsSerializer } from "../host/handlers.js";
 
 function createSerializer(): SettingsSerializer {

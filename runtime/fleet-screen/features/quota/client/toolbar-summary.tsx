@@ -11,7 +11,7 @@ import type { ComposerTopEntryContext } from "../../workspace/shared/surface-con
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/ai-gateway";
-import { sanitizeProviderOrder, type ProviderId } from "../shared/provider-order.js";
+import { sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
 import type { LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";

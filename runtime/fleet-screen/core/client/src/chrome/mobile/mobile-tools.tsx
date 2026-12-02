@@ -2,7 +2,7 @@ import { getViewedTheaterId, useViewedCommodoreId } from "../../integration/view
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { FeatureErrorBoundary, ChevronGlyph } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
-import type { ConsoleTheme } from "../../../../../features/settings/shared/theme.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import { useT } from "../../i18n/index.js";
 import { navigateConsoleRoute } from "../../integration/console-location.js";
 import { useFeatureRegistry } from "../../integration/feature-registry.js";

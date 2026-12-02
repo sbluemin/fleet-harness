@@ -1,4 +1,4 @@
-import { clampCommodoreAlias } from "../../../../features/commodore/shared/alias.js";
+import { clampCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { setCommodoreAlias } from "./api.js";
 

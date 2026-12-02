@@ -1,5 +1,5 @@
 import { localFontsPermission, localFontsSupported, queryLocalFontFamilies, watchLocalFontsPermission, type LocalFontsPermission } from "@fleet-console/font-picker/local-fonts";
-import type { SystemFontRecord } from "@fleet-console/font-picker/system-fonts";
+import type { SystemFontRecord } from "@fleet-console/protocol/foundation/font-picker/system-fonts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { desktopLocalFontsUrl } from "../../../core/client/src/integration/desktop-shell.js";

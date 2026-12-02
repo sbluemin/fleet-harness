@@ -7,7 +7,7 @@ import {
   type DurableJsonStore,
 } from "@fleet-console/infra";
 
-import { DEFAULT_OBJECTIVE_GROUP_COLOR, isObjectiveGroupColor } from "../shared/identity-tones.js";
+import { DEFAULT_OBJECTIVE_GROUP_COLOR, isObjectiveGroupColor } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
 import { createConsoleDataPaths, type ConsoleDataPaths } from "../../../core/host/bootstrap/paths.js";
 import { MAX_GROUP_NAME_LENGTH, type ObjectiveRecord } from "../../objectives/host/records/objective-records-domain.js";

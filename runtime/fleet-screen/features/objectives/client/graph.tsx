@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { Translate } from "@fleet-console/i18n";
-import { extensionOf, isLoose, missionReady, missionTitle, unseenRecords, wouldCycle, type Objective, type ObjectiveMission } from "../shared/types.js";
+import { extensionOf, isLoose, missionReady, missionTitle, unseenRecords, wouldCycle, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { graphLayout, horizontalLayout, type Point } from "./graph-layout.js";
 import { GraphPopup, scrollContainer } from "./graph-popup.js";

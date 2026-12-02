@@ -1,7 +1,7 @@
 import { commodoreAliasEditor } from "../../integration/commodore-identity.js";
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { MobileConfirmSpec } from "../../../../../features/workspace/shared/mobile.js";
+import type { MobileConfirmSpec } from "@fleet-console/protocol/features/workspace/shared/mobile";
 import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { describeTheaterRegistrationError } from "../../integration/failure-notices.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
@@ -14,8 +14,8 @@ import { commodoreSectionLabel, readCommodoreList, refreshCommodoreList, setZone
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { useCommodoreSidebarCommands } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
-import type { IdentityTone } from "../../../../../features/workspace/shared/identity-tones.js";
-import { commodoreAvatarKey, isPromotedBaseId, mongleVoiceOf, pickMongleBase } from "../../../../../features/workspace/shared/avatars.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { commodoreAvatarKey, isPromotedBaseId, mongleVoiceOf, pickMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setMongleLook, useMongleLook } from "../../../../../features/workspace/client/avatar-events.js";
 import { MongleAvatarPicker, type MongleAvatarPreviewState } from "../../../../../features/workspace/client/components/mongle-avatar-picker.js";
 import { MongleAvatar } from "../../../../../features/workspace/client/components/mongle-avatar.js";

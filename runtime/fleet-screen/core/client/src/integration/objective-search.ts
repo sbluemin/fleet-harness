@@ -2,9 +2,9 @@ import { parseFileRef } from "@fleet-console/markdown/file-ref";
 import type { ReactNode } from "react";
 import type { ObjectiveActivityVisual } from "../../../../features/execution/client/objective-activity.js";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
-import type { ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
+import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { PaneSearchProvider, PaneSearchResult } from "../../../../features/workspace/shared/pane.js";
+import type { PaneSearchProvider, PaneSearchResult } from "@fleet-console/protocol/features/workspace/shared/pane";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { TheaterInboxSectionDescriptor } from "../../../../features/workspace/shared/theater-inbox.js";
 

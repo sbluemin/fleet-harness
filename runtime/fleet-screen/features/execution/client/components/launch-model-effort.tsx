@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ChevronGlyph, MenuCheckGlyph } from "@fleet-console/ui/react";
 import { createPortal } from "react-dom";
-import type { ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "../../../objectives/shared/records/types.js";
+import type { ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 import { isRosterFallbackGroup, RosterFallbackNotice } from "../../../ai-gateway/client/roster-fallback.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";

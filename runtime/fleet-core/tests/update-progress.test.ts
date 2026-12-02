@@ -13,7 +13,7 @@ import {
   requestConsoleUpdate,
   useUpdateProgress,
   type UpdateProgressSnapshot,
-} from "../features/updates/client/update-progress-store.js";
+} from "../../fleet-screen/features/updates/client/update-progress-store.js";
 import {
   CONSOLE_UPDATE_OUTCOME_TTL_MS,
   CONSOLE_UPDATE_PROGRESS_STALE_MS,

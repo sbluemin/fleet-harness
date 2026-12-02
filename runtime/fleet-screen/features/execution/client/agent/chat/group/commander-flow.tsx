@@ -5,13 +5,13 @@ import { ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
-import { objectiveRecordAvatarKey } from "../../../../../workspace/shared/avatars.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 import { getT } from "../../i18n/index.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
-import type { ConversationParticipant, ConversationSpeaker, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
+import type { ConversationParticipant, ConversationSpeaker, GroupTimelineSnapshot } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import {
   buildCommanderFlow,
   type FlowEdge,

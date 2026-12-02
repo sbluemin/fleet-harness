@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from "react";
 
-import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
-import type { CommodoreLastMessage, CommodoreTheaterSummary, ConsoleCommodoreSummary } from "../shared/contracts/theaters.js";
-import type { CommodoreEvent } from "../shared/contracts/types.js";
-import { commodoreLastMessage } from "../shared/last-message.js";
+import type { ClientConsoleEventsCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
+import type { CommodoreLastMessage, CommodoreTheaterSummary, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { fetchCommodores } from "./theaters-api.js";
 import { wasCommodoreRemoved } from "./commodore-delete-events.js";
-import { COMMODORE_SIDEBAR_CHANNEL, EMPTY_SIDEBAR_LAYOUT, type CommodoreSidebarLayout } from "../shared/contracts/sidebar-layout.js";
+import { COMMODORE_SIDEBAR_CHANNEL, EMPTY_SIDEBAR_LAYOUT, type CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 
 /**
  * 사령관 목록 — `fetchCommodores()` 와 commodore SSE 의 state/run 이 다시 읽게 한다.

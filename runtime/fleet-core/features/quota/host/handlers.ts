@@ -3,9 +3,9 @@ import type http from "node:http";
 import type { QuotaRouteContext } from "./index.js";
 import type { QuotaService, QuotaSummaryDto } from "@fleet-console/ai-gateway";
 
-import { isProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "../shared/provider-order.js";
+import { isProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
-export { LOGIN_PROVIDERS, loginActionsOf, type LoginProvider } from "../shared/provider-order.js";
+export { LOGIN_PROVIDERS, loginActionsOf, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 export type SettingsSerializer = <T>(objectiveRecord: () => Promise<T>) => Promise<T>;
 
@@ -130,7 +130,7 @@ export async function handleConnect(
   ctx.host.http.writeJson(res, 200, summary);
 }
 
-export type { LoginAction } from "../shared/provider-order.js";
+export type { LoginAction } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 /**
  * 지출 원장의 주 예산을 가진 공급자 — Quota 화면에서 지출 카드를 그리는 둘뿐이다. 플러그인 라우트

@@ -9,14 +9,14 @@ import { useAgentChatStream, type AgentChatViewState, type ChatWebSocketLike } f
 import { splitAgentChatTurn, type AgentChatStreamEvent, type AgentChatTurn } from "./chat-events.js";
 import { AgentChatView } from "./chat-view.js";
 import { HistoryFoldButton } from "./composer.js";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "../../../../settings/shared/experiments.js";
-import type { GroupTimelineSnapshot } from "../../../shared/conversation/types.js";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import type { GroupTimelineSnapshot } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
 import { clearObjectiveRuntime, getState, setObjectiveRuntime, setState } from "../../../../../core/client/src/integration/store.js";
 import { getAgentState, setAgentState } from "../store.js";
 import { GroupClusterProvider, installGroupTimeline, useGroupTimeline } from "./group-timeline-store.js";
 import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState, readTerminalViewPosition, saveTerminalViewPosition } from "../../objective-view-state.js";
-import type { ClientConsoleStateCapability } from "../../../../workspace/shared/console-state.js";
+import type { ClientConsoleStateCapability } from "@fleet-console/protocol/features/workspace/shared/console-state";
 
 class FakeWebSocket implements ChatWebSocketLike {
   static instances: FakeWebSocket[] = [];

@@ -6,10 +6,10 @@ import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
 import { modelCoordinateDisplay, prettyModelId, type ModelCoordinateValue } from "../../ai-gateway/client/components/model-coordinate-picker.js";
 import { launchProviderFromGroupId, launchProviderFromModelId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
-import { findRosterRow, type ModelRoster } from "../../ai-gateway/shared/models.js";
+import { findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { resolveRowEffort } from "../../execution/client/composer-primitives/effort-track.js";
-import type { ObjectiveLaunchVariantRow } from "../../objectives/shared/records/types.js";
-import { COMMANDER_PRESET } from "../../objectives/shared/types.js";
+import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import { commanderByJudgment, commanderCoordinates, commanderValue, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
 import { CommodoreJudgmentMark } from "./commodore-glyphs.js";

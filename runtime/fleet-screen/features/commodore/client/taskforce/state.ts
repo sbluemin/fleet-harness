@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { CommodoreClientDeps } from "../deps.js";
 import { post } from "../request.js";
-import { MAX_TASKFORCE_LEDGER_PAGE, TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "../../shared/contracts/taskforce.js";
+import { MAX_TASKFORCE_LEDGER_PAGE, TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 
 type Snapshot = {
   readonly state?: TaskforceState;

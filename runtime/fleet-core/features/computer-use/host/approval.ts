@@ -2,7 +2,7 @@ import { ApprovalError, type ApprovalCore } from "@fleet-console/approval";
 
 import type { ComputerUseLedger, UseHoldOutcome, UseRequestView } from "./use-requests.js";
 import { USE_REQUEST_HOLD_MS } from "./use-requests.js";
-import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 /**
  * 컴퓨터 사용 허용 요청의 기록은 승인 코어뿐이다.

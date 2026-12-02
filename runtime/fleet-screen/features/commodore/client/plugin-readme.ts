@@ -1,6 +1,6 @@
 import { decodeMermaidSource, renderMarkdown } from "@fleet-console/markdown/core";
 
-import { httpUrl } from "../shared/url.js";
+import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
 
 export { httpUrl };
 

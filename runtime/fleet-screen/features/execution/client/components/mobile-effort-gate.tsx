@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { ObjectiveLaunchVariantRow } from "../../../objectives/shared/records/types.js";
+import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { buildEffortDeck } from "../launch-selection.js";

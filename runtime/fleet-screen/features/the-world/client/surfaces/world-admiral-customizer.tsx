@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo, useEffect, useRef } from "react";
 
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   WorldActorSpec,
   WorldAdmiralCape,

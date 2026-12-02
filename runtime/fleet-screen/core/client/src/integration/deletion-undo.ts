@@ -1,4 +1,4 @@
-import type { ObjectiveArchiveReceipt } from "../../../../features/objectives/shared/records/archive.js";
+import type { ObjectiveArchiveReceipt } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 
 import type { DeferredDeletionReceipt } from "./api.js";
 

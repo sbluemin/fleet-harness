@@ -1,4 +1,4 @@
-import type { SidebarMotion } from "../shared/sidebar-remote.js";
+import type { SidebarMotion } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
 /** 생산자의 상태 전환을 보관한다. 폴링 사이에 끝난 짧은 턴도 시작/끝이 각각 도착한다. */
 export function createSidebarMotionJournal() {
   let revision = 0;

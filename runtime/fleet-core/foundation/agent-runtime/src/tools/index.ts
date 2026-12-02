@@ -6,17 +6,17 @@ export type {
   RegisteredTool,
   RegisterExecutorToolOptions,
   ToolInputSchemaVariant,
-} from "../tools/spec.js";
+} from "./spec.js";
 export type {
   McpToolRegistry,
-} from "../tools/registry.js";
+} from "./registry.js";
 export type {
   McpToolSnapshotStore,
-} from "../tools/snapshot.js";
+} from "./snapshot.js";
 export {
   createMcpToolRegistry,
-} from "../tools/registry.js";
+} from "./registry.js";
 export {
   convertToolSchema,
   createMcpToolSnapshotStore,
-} from "../tools/snapshot.js";
+} from "./snapshot.js";

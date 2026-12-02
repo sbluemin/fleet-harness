@@ -7,7 +7,7 @@ import { getViewedTheaterId, useViewedCommodoreId } from "../../integration/view
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { openTaskforce, requestTaskforceCreate, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { useTaskforceExperiment, useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
-import type { TaskforceSummary } from "../../../../../features/commodore/shared/contracts/taskforce.js";
+import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
 import { fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
@@ -19,7 +19,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Keyboa
 import { useLocation, useNavigate } from "react-router-dom";
 
 import type { ClientFeatureDescriptor } from "../../../../../features/workspace/shared/feature-surfaces.js";
-import type { PaneSearchResult, PaneTarget } from "../../../../../features/workspace/shared/pane.js";
+import type { PaneSearchResult, PaneTarget } from "@fleet-console/protocol/features/workspace/shared/pane";
 import { openExpandedSurface } from "../expanded-surface/store.js";
 import { useDesktopRailEntries } from "../pane/pane-registry.js";
 import type { RailPanelDescriptor, RailSearchResult } from "../../../../../features/workspace/shared/rail.js";
@@ -82,7 +82,7 @@ import {
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../integration/types.js";
 import { resolveMongleLook, useAvatarBook } from "../../../../../features/workspace/client/avatar-events.js";
-import { commodoreAvatarKey, mongleBase, type MongleState } from "../../../../../features/workspace/shared/avatars.js";
+import { commodoreAvatarKey, mongleBase, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 interface ObjectiveSearchProps {
   readonly state: ConsoleState;

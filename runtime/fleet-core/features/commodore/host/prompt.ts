@@ -6,9 +6,9 @@
  * 있지만, 그 프로젝트 스킬과 어느 폴더의 CLAUDE.md·규칙도 싣지 않는다. 사령관이 받는 시스템 지침은 이것뿐이다.
  */
 
-import { CONVERSATION_REFERENCE_MARK } from "../../execution/shared/conversation/references.js";
+import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 
-import { OPENUI_GUIDE } from "@fleet-console/markdown/openui-guide";
+import { OPENUI_GUIDE } from "@fleet-console/protocol/foundation/markdown/openui-guide";
 import { MAX_MEMORY_INDEX_PROMPT } from "./memory.js";
 
 export const COMMODORE_PROMPT_VERSION = 47;

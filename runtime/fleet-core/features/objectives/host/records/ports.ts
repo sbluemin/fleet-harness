@@ -1,5 +1,5 @@
-import type { ObjectiveArchiveCapability } from "../../shared/records/archive.js";
-import type { ObjectiveRecordCreateInput, ObjectiveLaunchCatalogProvider, ObjectiveRecord, ObjectiveRecordPatchInput } from "../../shared/records/types.js";
+import type { ObjectiveArchiveCapability } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import type { ObjectiveRecordCreateInput, ObjectiveLaunchCatalogProvider, ObjectiveRecord, ObjectiveRecordPatchInput } from "@fleet-console/protocol/features/objectives/shared/records/types";
 export type SidebarPosition = "first" | "last" | { readonly before: string } | { readonly after: string };
 
 

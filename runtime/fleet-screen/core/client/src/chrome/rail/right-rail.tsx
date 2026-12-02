@@ -6,8 +6,8 @@ import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
-import type { ObjectiveLaunchKind } from "../../../../../features/objectives/shared/records/types.js";
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
+import type { ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { RailEntryDescriptor, RailPanelContext } from "../../../../../features/workspace/shared/rail.js";
 
 import { useExpandedSurfaces } from "../expanded-surface/store.js";

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { isIdentityTone, type IdentityTone } from "../../workspace/shared/identity-tones.js";
+import { isIdentityTone, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   WorldActorEmote,
   WorldActorPanelMode,

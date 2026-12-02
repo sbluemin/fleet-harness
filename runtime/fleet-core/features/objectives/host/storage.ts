@@ -7,7 +7,7 @@ import { createDurableJsonStore, ensureSafeDirectory, NOFOLLOW_FLAG, type Durabl
 import type { ObjectiveRecord } from "./records/objective-records-domain.js";
 import { STATE_VERSION, sanitizeDurableConsoleState, deletionObjectiveRecords, type DurableConsoleState, type DurableDeletionTombstone, type DurableObjectiveGroup } from "../../workspace/host/durable-state.js";
 import { ObjectiveArchiveError, validateLocations, type ArchivedObjective, type ArchiveLifecycleEvent } from "../../workspace/host/objective-archive-storage.js";
-import type { StoredObjective } from "../shared/types.js";
+import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { assertMinimal, boardFromDocument, documentFromBoard, documentFromObjective, object, objectiveRecordFromDocument, normalizeObjectiveDocument, type ObjectiveDocumentContext, type ObjectiveDocument } from "./storage-codec.js";
 import { clearPendingIndex, importMissingObjectives, readImportedIds, readPendingIndex, rememberImported } from "./legacy-import.js";
 

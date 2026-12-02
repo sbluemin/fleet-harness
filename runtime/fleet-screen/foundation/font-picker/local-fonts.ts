@@ -1,6 +1,6 @@
-import { isDeniedFontFamily, normalizeSystemFonts, type SystemFontFace } from "./classify.js";
+import { isDeniedFontFamily, normalizeSystemFonts, type SystemFontFace } from "@fleet-console/protocol/foundation/font-picker/classify";
 import { quoteFontFamily } from "./resolve.js";
-import type { SystemFontRecord } from "./system-fonts.js";
+import type { SystemFontRecord } from "@fleet-console/protocol/foundation/font-picker/system-fonts";
 
 /**
  * 이 화면을 그리는 기기의 서체 목록(Local Font Access API). 호스트 목록은 Console이 도는 기기의

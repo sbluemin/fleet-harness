@@ -9,11 +9,11 @@ import { buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, G
 import { writeGatewayModelCacheForHome } from "@fleet-console/ai-gateway";
 import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { ensureWorkspaceDirectory, withDirectoryLock, type AgentOptionsService } from "@fleet-console/infra";
-import type { ConsoleCaller, ConsoleCoordinatesResult } from "../../shared/control.js";
-import { sessionRuntime } from "../../../objectives/shared/records/activity.js";
+import type { ConsoleCaller, ConsoleCoordinatesResult } from "@fleet-console/protocol/features/execution/shared/control";
+import { sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import { createConsoleTerminalObserver } from "./console-terminal.js";
 import { ConsoleControlError } from "../console-control.js";
-import { readObjectiveLaunch, type ObjectiveGeometry, type ObjectiveLaunchKind, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "../../../objectives/shared/records/types.js";
+import { readObjectiveLaunch, type ObjectiveGeometry, type ObjectiveLaunchKind, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { registerRouter } from "../context.js";
 import type { ConsoleRuntimeContext } from "../context.js";
 import { PRIOR_WRITER_EXIT_WAIT_MS, readTicketChannel } from "../terminal/index.js";

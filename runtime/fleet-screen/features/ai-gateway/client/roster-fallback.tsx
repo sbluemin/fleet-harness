@@ -1,4 +1,4 @@
-import { isRosterFallbackGroup } from "../shared/models.js";
+import { isRosterFallbackGroup } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";

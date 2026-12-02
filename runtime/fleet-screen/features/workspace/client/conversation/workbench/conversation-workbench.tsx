@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
-import type { WorkbenchLayout, WorkbenchTile } from "../../../shared/conversation-workbench.js";
+import type { WorkbenchLayout, WorkbenchTile } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import type { ConsoleState } from "../../../../../core/client/src/integration/types.js";
 import { useHostCapabilities } from "../../../../../core/client/src/integration/use-host-capabilities.js";

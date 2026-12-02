@@ -8,17 +8,17 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
-import { commodoreAvatarKey } from "../../workspace/shared/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { AttachImageIcon } from "../../execution/client/composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuItem, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../execution/client/composer-primitives/quote-tray.js";
-import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes } from "../../execution/client/composer-primitives/quotes.js";
+import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
 import { createComposerAttachments, type ComposerAttachmentLimits, type ComposerAttachmentPort } from "../../execution/client/composer-primitives/attachment-store.js";
 import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
 import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
 import { SyncedTextarea } from "../../execution/client/composer-primitives/input.js";
-import { referencePlainText } from "../../execution/shared/conversation/references.js";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
 import { SettingsRow, SettingsToggle } from "../../settings/client/preferences-context.js";
@@ -26,7 +26,7 @@ import { CommanderSubagentsSection, CommodoreBasePromptSection, useCommanderSuba
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import type { TheaterInboxBodyContext, TheaterInboxSectionDescriptor, TheaterInboxSectionState } from "../../workspace/shared/theater-inbox.js";
 
-import type { CommodoreLiveEvent, CommodoreState, CommodoreTranscriptEntry } from "../shared/contracts/types.js";
+import type { CommodoreLiveEvent, CommodoreState, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreLogBlocks, commodoreTurnCovering, errorWord, type CommodoreLogTurn } from "./commodore-chat.js";
 import { CommodoreCliGate, cliGateBlocks, useCommodoreCliStatus } from "./commodore-cli-status.js";
 import { commanderByJudgment, commanderCoordinates, commanderValue, CommodoreCoordinateField, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
@@ -74,7 +74,7 @@ import {
 } from "./commodore-state.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
-import { COMMANDER_PRESET } from "../../objectives/shared/types.js";
+import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
 type T = Translate<CommodoreMessageKey>;
 

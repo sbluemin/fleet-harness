@@ -1,7 +1,7 @@
-import type { ConsoleCommodoreSummary } from "../shared/contracts/theaters.js";
-import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "../../../protocol/desktop/console-section.js";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle } from "./roster.js";
-import { commodoreSidebarCommandSchema } from "../shared/contracts/sidebar-layout.js";
+import { commodoreSidebarCommandSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import type { createCommodoreSidebar } from "./sidebar-layout.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
@@ -9,27 +9,27 @@ import type { AttachmentHost } from "../../execution/shared/agent.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
 import type http from "node:http";
 import { randomUUID } from "node:crypto";
-import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "../shared/contracts/attachment-budget.js";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { validCommodoreImageId } from "./images.js";
 
-import { CONVERSATION_REFERENCE_MARK } from "../../execution/shared/conversation/references.js";
-import { canonicalModelId } from "../../ai-gateway/shared/models.js";
+import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 
 export interface CommodoreRouteContext {
   readonly host: { readonly experiments?: ExperimentsHost; readonly attachments?: AttachmentHost; readonly http: HttpPort; readonly security: HttpSecurityPort; };
 }
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentModelId, type ExperimentAideSelection } from "../../settings/shared/experiments.js";
+import { DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentModelId, type ExperimentAideSelection } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { z } from "zod";
-import { normalizeCommodoreAlias } from "../shared/alias.js";
+import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
-import { commodorePluginSetSchema, effectiveCommodorePlugins, effectivePluginsQuerySchema, globalPluginSetSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginKeySetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, MAX_COMMODORE_PLUGINS, pluginIconQuerySchema, pluginInspectSchema, pluginUpdateSchema } from "../shared/contracts/plugins.js";
-import type { EffectiveCommodorePluginsView, GlobalPluginsView } from "../shared/contracts/plugins.js";
-import { decisionAnswersSchema } from "../shared/contracts/questions.js";
+import { commodorePluginSetSchema, effectiveCommodorePlugins, effectivePluginsQuerySchema, globalPluginSetSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginKeySetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, MAX_COMMODORE_PLUGINS, pluginIconQuerySchema, pluginInspectSchema, pluginUpdateSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import type { EffectiveCommodorePluginsView, GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { decisionAnswersSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
 import type { CommodoreStore } from "./store.js";
-import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_COMMODORE_REFERENCES, MAX_DESCRIPTION, MAX_INTEL_TEXT, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "../shared/contracts/types.js";
-import type { CommodoreCliStatusView } from "../shared/contracts/cli-status.js";
+import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_COMMODORE_REFERENCES, MAX_DESCRIPTION, MAX_INTEL_TEXT, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
 /**
  * 「사령관 기록」 서랍이 부르는 라우트 — 이미지 사본 읽기만 GET이고 나머지는 POST + JSON, 같은 origin 의 Console 만 지난다. 화면은 응답이 아니라
@@ -46,8 +46,8 @@ export interface CommodoreRoute {
   readonly handler: RouteHandler;
 }
 
-export type { CommodoreStateView } from "../shared/contracts/types.js";
-import type { CommodoreStateView } from "../shared/contracts/types.js";
+export type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 감독자가 라우트에 꽂는 손 — 메시지는 실제 runner가 있을 때만 받는다. */
 export interface CommodoreRouteHooks {

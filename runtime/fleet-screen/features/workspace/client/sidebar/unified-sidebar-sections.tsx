@@ -13,15 +13,15 @@ import type {
   UnifiedSidebarRow,
 } from "@fleet-console/protocol/desktop/console-section";
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import { IDENTITY_TONES, isIdentityTone } from "../../shared/identity-tones.js";
-import { commodoreAvatarKey, fallbackMongleBase } from "../../shared/avatars.js";
+import { IDENTITY_TONES, isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { MongleAvatar } from "../components/mongle-avatar.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { openCommanderRowGlyphTab } from "../commander-tab/commander-popups.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useRemoteSidebarDirectory } from "./remote-sidebar-store.js";
 import { RemoteSidebarRow } from "./remote-sidebar-row.js";
-import type { SidebarRemotePage } from "../../shared/sidebar-remote.js";
+import type { SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { useLongPress } from "../long-press.js";
 import { CommanderRosterRow, currentRightPanel } from "./console-roster.js";

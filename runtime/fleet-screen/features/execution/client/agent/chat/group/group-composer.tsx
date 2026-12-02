@@ -1,14 +1,14 @@
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { ComposerTrailingControls } from "../composer-top-entries.js";
-import type { ObjectiveClusterConversation } from "../../../../shared/conversation/types.js";
-import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "../../../../shared/conversation/types.js";
+import type { ObjectiveClusterConversation } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import { AttachImageIcon } from "../../../composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "../../../composer-primitives/attachment-surface.js";
 import { ComposerDeck, ComposerDeckGroup, ComposerMentionRow, composerDeckKeyDown } from "../../../composer-primitives/deck.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../../composer-primitives/quote-tray.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { composerAttachmentNoticeText, composerT } from "../../../composer-primitives/messages.js";
-import { composeQuotedPrompt, composerQuoteValues } from "../../../composer-primitives/quotes.js";
+import { composeQuotedPrompt, composerQuoteValues } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { createComposerAttachments } from "../../../composer-primitives/attachment-store.js";
 import { useComposerAttachmentInput, useComposerAttachmentSnapshot } from "../../../composer-primitives/attachment-input.js";
 import { SyncedTextarea, consumeComposerSubmitKey } from "../../../composer-primitives/input.js";
@@ -28,7 +28,7 @@ import { claimComposerInbox } from "../composer-inbox.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { SpeakerMark, speakerKey, speakerTone } from "./speaker-mark.js";
 import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
-import { objectiveRecordAvatarKey } from "../../../../../workspace/shared/avatars.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 /**
  * 그룹 대화 입력창 — 가운데 칸 바닥의 캡슐.

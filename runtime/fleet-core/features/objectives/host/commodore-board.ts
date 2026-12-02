@@ -1,7 +1,7 @@
 import type { CommodoreBoardWakeCode, CommodoreBoardWatch, CommodoreTurnBindings, CommodoreWakeSink } from "../shared/commodore-board.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
-import { groupIdle, holdTargetOf, inboxReasons, livePersonHold, objectiveStatus, stalledObjectives, stallEpisode, type BoardObserver, type InboxReason, type ObjectiveStatus } from "../shared/board-state.js";
-import type { Objective, ObjectiveEvent } from "../shared/types.js";
+import { groupIdle, holdTargetOf, inboxReasons, livePersonHold, objectiveStatus, stalledObjectives, stallEpisode, type BoardObserver, type InboxReason, type ObjectiveStatus } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 
 export const STALL_CHECK_MS = 5 * 60_000;
 /** 그룹 대화의 대기 중을 보는 주기. */

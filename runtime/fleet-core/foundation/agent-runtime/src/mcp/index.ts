@@ -6,17 +6,17 @@ export type {
   McpResource,
   McpServerConfig,
   TrackStatus,
-} from "../mcp/types.js";
+} from "./types.js";
 export type {
   McpRouterRuntime,
   McpRouterServer,
   ToolCallArrivedCallback,
-} from "../mcp/served/router.js";
+} from "./served/router.js";
 export type {
   CreateServedMcpEndpointDeps,
   ServedMcpEndpoint,
   ServedMcpEndpointInfo,
-} from "../mcp/served/jsonrpc.js";
+} from "./served/jsonrpc.js";
 export type {
   CoreExecutorMcpSession,
   CoreExecutorMcpSessionRequest,
@@ -34,25 +34,25 @@ export type {
   ExecutorServerToken,
   ExecutorSessionManager,
   ExecutorSessionRequest,
-} from "../mcp/served/session-manager.js";
+} from "./served/session-manager.js";
 export {
   cleanupExecutorSession,
   installExecutorToolCallRouter,
   registerExecutorSessionTools,
   specToMcpTool,
-} from "../mcp/served/router.js";
+} from "./served/router.js";
 export {
   createServedMcpEndpoint,
   type McpHttpTransport,
-} from "../mcp/served/jsonrpc.js";
+} from "./served/jsonrpc.js";
 export {
   createExecutorMcpRuntimeProviderRuntime,
   createExecutorPortRuntime,
   createExecutorSessionManager,
   executorMcpRuntimeProviderRuntime,
   executorPortRuntime,
-} from "../mcp/served/session-manager.js";
+} from "./served/session-manager.js";
 export {
   assertInternalMcpTokensNotShared,
   resolveBuiltinExternalMcpServers,
-} from "../mcp/served/external-catalog.js";
+} from "./served/external-catalog.js";

@@ -4,9 +4,9 @@ import { AgentChatRegistry, type AgentChatSessionSeed } from "../../features/exe
 import { chatReplayFromTranscriptLine } from "../../features/execution/host/agent/chat-events.js";
 import { probeClaudeAuth } from "../../features/execution/host/agent/claude-auth-status.js";
 import type { AgentChatStreamEvent } from "../../features/execution/host/agent/chat-events.js";
-import { agentChatCliFailure, initialAgentChatLogState, reduceAgentChatLog } from "../../features/execution/client/agent/chat/chat-events.js";
-import { composeGroupTimeline, EMPTY_CONVERSATION_JOURNAL, reduceConversationJournal } from "../../features/execution/client/agent/chat/group-timeline.js";
-import { buildCommanderFlow } from "../../features/execution/client/agent/chat/group/commander-flow-model.js";
+import { agentChatCliFailure, initialAgentChatLogState, reduceAgentChatLog } from "../../../fleet-screen/features/execution/client/agent/chat/chat-events.js";
+import { composeGroupTimeline, EMPTY_CONVERSATION_JOURNAL, reduceConversationJournal } from "../../../fleet-screen/features/execution/client/agent/chat/group-timeline.js";
+import { buildCommanderFlow } from "../../../fleet-screen/features/execution/client/agent/chat/group/commander-flow-model.js";
 
 function baseSeed(overrides: Partial<AgentChatSessionSeed> = {}): AgentChatSessionSeed {
   return {

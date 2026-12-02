@@ -1,6 +1,6 @@
 export { createObjectiveStorage } from "./storage.js";
 
-import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL, OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, type ObjectiveGroupedEvent } from "../shared/records/types.js";
+import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL, OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, type ObjectiveGroupedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { CommodoreBoardAdapter } from "../shared/commodore-board.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 import { createCommodoreBoardWatch } from "./commodore-board.js";
@@ -12,8 +12,8 @@ import { createObjectiveRoutes } from "./routes.js";
 import { createObjectiveStore } from "./store.js";
 import { ObjectiveStoreError } from "./store.js";
 import fs from "node:fs";
-import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "../shared/types.js";
-import { RESULT_LIMITS } from "../shared/results.js";
+import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
 
 export type { ObjectivesFeatureDeps } from "./deps.js";
 export { FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "./objective-tools.js";

@@ -10,7 +10,7 @@ import {
   sanitizeWorkbenchStoreData,
   sanitizeWorkbenchWrite,
   type WorkbenchStoreData,
-} from "../shared/conversation-workbench.js";
+} from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
 /**
  * 사령관별 도구 작업대 배치 — 도구 키 → 열린 도구·순서·비율·펼침. 목표·구성원 화면도 소유 사령관의 키를 쓴다. Console 서버가 유일한 writer 다.

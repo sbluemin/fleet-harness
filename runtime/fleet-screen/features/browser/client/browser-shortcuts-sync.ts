@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
+import type { CompanionPanelDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
 import { isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";

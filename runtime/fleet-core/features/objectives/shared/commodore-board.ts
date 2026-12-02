@@ -1,6 +1,6 @@
 import type { AttachmentHost } from "../../execution/shared/agent.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
-import type { CommodoreScopeItem } from "../../commodore/shared/contracts/types.js";
+import type { CommodoreScopeItem } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 export type CommodoreAttachmentReader = (ids: readonly string[]) => ReturnType<AttachmentHost["read"]>;
 
 export type CommodorePersonMessageReader = () => boolean;

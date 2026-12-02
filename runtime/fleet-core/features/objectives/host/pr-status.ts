@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { prTarget, RESULT_LIMITS, type PrObservation } from "../shared/results.js";
+import { prTarget, RESULT_LIMITS, type PrObservation } from "@fleet-console/protocol/features/objectives/shared/results";
 import type { ObjectiveStore } from "./store.js";
 
 export type PrErrorCode = Extract<PrObservation, { state: "error" }>["error"]["code"];

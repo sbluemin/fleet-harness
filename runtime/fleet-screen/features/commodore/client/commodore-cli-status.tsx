@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { Translate } from "@fleet-console/i18n";
 
 import type { CommodoreMessageKey } from "./i18n/index.js";
-import type { CommodoreTranscriptEntry } from "../shared/contracts/types.js";
-import type { CommodoreCliStatus } from "../shared/contracts/cli-status.js";
+import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreCliStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { readCommodoreCliStatus, retryCommodore } from "./commodore-state.js";
 import { commodoreCliFailure } from "./commodore-chat.js";
 import { beginClaudeLogin, getLoginStates, subscribeLogins } from "../../quota/client/provider-login.js";

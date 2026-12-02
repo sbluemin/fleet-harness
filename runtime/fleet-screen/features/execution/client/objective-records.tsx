@@ -1,9 +1,9 @@
-export * from "../../objectives/shared/records/archive.js";
-export { readObjectiveLaunch, wasObjectiveBornDormant } from "../../objectives/shared/records/types.js";
+export * from "@fleet-console/protocol/features/objectives/shared/records/archive";
+export { readObjectiveLaunch, wasObjectiveBornDormant } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import * as React from "react";
 
-import { readLaunchVariantGroups } from "../../objectives/shared/records/launch-variants.js";
-import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "../../objectives/shared/records/types.js";
+import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
+import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 export interface ObjectiveBodyProps {
   readonly children: React.ReactNode;
@@ -27,7 +27,7 @@ export class ApiError extends Error {
 
 export const OBJECTIVE_CATALOG_CHANGED_EVENT = "fleet:objective-catalog-changed";
 
-import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveArchiveReceipt, ObjectiveArchiveRestoreResult, ObjectiveArchiveSnapshot, ObjectiveDescription, ObjectivePurgeConfirmation, ObjectivePurgeResult } from "../../objectives/shared/records/archive.js";
+import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveArchiveReceipt, ObjectiveArchiveRestoreResult, ObjectiveArchiveSnapshot, ObjectiveDescription, ObjectivePurgeConfirmation, ObjectivePurgeResult } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 
 async function archiveRequest<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/v1/objectives/records${path}`, {

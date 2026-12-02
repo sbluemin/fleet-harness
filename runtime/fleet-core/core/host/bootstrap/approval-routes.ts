@@ -1,7 +1,7 @@
 import type http from "node:http";
 
 import { ApprovalError, type ApprovalCore } from "@fleet-console/approval";
-import { APPROVAL_ANSWER_ROUTE, APPROVAL_DECISIONS, APPROVAL_LIST_ROUTE } from "@fleet-console/approval/contract";
+import { APPROVAL_ANSWER_ROUTE, APPROVAL_DECISIONS, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { z } from "zod";

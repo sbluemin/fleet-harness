@@ -1,4 +1,4 @@
-import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "../../../objectives/shared/records/types.js";
+import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 export type SideBarObjectiveAction =
   | "rename"

@@ -26,7 +26,7 @@ import {
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import type { CommodoreLiveEvent, CommodoreRunStep, CommodoreTranscriptEntry } from "../../../../features/commodore/shared/contracts/types.js";
+import type { CommodoreLiveEvent, CommodoreRunStep, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
 import { DecisionCard } from "../../../../features/execution/client/agent/chat/group/group-cards.js";
 import { GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
@@ -34,15 +34,15 @@ import { GroupConversation } from "../../../../features/execution/client/agent/c
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { approvalItems, approvalTick, openApprovalList, subscribeApprovals } from "../../../../features/execution/client/approval/store.js";
-import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
+import type { ConversationSpeaker, GroupTimelineEntry } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import { CommanderRowPanel } from "../../../../features/objectives/client/objectives-panel.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
-import type { ConsoleTheme } from "../../../../features/settings/shared/theme.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import {
   THE_WORLD_METRICS_PATH,
   type WorldMetricsResponse,
   type WorldTheaterMetrics,
-} from "../../../../features/the-world/shared/world-metrics-contract.js";
+} from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import type {
   WorldActorConversationState,
   WorldActorPanelMode,

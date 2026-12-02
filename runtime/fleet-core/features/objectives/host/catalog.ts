@@ -1,5 +1,5 @@
-import { canonicalModelId } from "../../ai-gateway/shared/models.js";
-import { readLaunchVariantGroups } from "../shared/records/launch-variants.js";
+import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
 import { ObjectiveStoreError } from "./store.js";

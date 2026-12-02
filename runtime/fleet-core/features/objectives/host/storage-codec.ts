@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { ObjectiveRecord } from "./records/objective-records-domain.js";
 import { readObjectiveLaunchSource } from "../shared/records/launch-source.js";
-import type { StoredObjective } from "../shared/types.js";
+import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /** 소유는 디렉터리, 위치는 목표의 cwd가 나타낸다. */
 export interface ObjectiveDocument extends Record<string, unknown> {

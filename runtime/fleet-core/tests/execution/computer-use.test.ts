@@ -20,7 +20,7 @@ import { createApprovalCore } from "@fleet-console/approval";
 import { createApprovalRouter, APPROVAL_ANSWER_PATH } from "../../core/host/bootstrap/approval-routes.js";
 import { createUseRequestBroker, type ComputerUseLedger } from "../../features/computer-use/host/use-requests.js";
 import { createFeedbackStore } from "../../features/feedback/store.js";
-import type { ObjectiveRecord } from "../../features/objectives/shared/records/types.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 const fixture = String.raw`
 const readline = require('node:readline');

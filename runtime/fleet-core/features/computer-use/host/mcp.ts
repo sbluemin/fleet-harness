@@ -6,7 +6,7 @@ import { createEmbeddedMcpServer, defineTool, type ClaudeGatewayMcpServer } from
 import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { z } from "zod";
-import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ComputerUseService } from "./computer-use.js";
 import type { ComputerUseHostState } from "../runtime/platform.js";
 import { gateResult, renderSessionEnd, textResult } from "./computer-use-render.js";

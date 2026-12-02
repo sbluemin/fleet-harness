@@ -28,9 +28,9 @@ import {
   QUAKER_MORPH_CODE,
   QUAKER_PASTEL_TONES,
 } from "../../../workspace/shared/mongle-3d-glsl.js";
-import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "../../../workspace/shared/avatars.js";
+import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type { WorldAdmiralCape, WorldAdmiralHat } from "../../shared/world-types.js";
 
 /**

@@ -5,7 +5,7 @@ import {
   WORLD_METRICS_LIMITS,
   type WorldTheaterMetrics,
   type WorldTheaterStatus,
-} from "../shared/world-metrics-contract.js";
+} from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 
 /**
  * 사령관 소속 Theater 디렉터리의 파일·폴더 수를 안전하고 빠르게 집계하는 제한 BFS 스캐너.

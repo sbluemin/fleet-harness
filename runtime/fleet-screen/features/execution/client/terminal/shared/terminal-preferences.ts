@@ -1,4 +1,4 @@
-import { fontFamilyForAxis, type ConsoleFontSettings } from "../../../../settings/shared/fonts.js";
+import { fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 export type TerminalRenderer = "webgl" | "dom";
 
 export type TerminalInactiveFlush = "saving" | "balanced" | "instant";
@@ -261,7 +261,7 @@ function sanitizeCustomFontFamilyName(name: string): string {
 
 import { useSyncExternalStore } from "react";
 
-import type { ClientSettingsCapability } from "../../../../settings/shared/client-ports.js";
+import type { ClientSettingsCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
 
 
 interface TerminalPrefsState {

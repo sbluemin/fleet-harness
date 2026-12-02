@@ -1,6 +1,6 @@
 import { getViewedTheaterId } from "./viewed-theater.js";
 import { taskforceT } from "../../../../features/commodore/client/taskforce/i18n.js";
-import type { ConsoleCommodoreSummary } from "../../../../features/commodore/shared/contracts/theaters.js";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { ReactNode } from "react";
 
 import type { LocalizedText, Translate } from "@fleet-console/i18n";

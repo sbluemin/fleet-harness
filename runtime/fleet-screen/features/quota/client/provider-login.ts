@@ -1,7 +1,7 @@
 import type { LoginStart, LoginStatus, QuotaSummaryDto } from "@fleet-console/ai-gateway";
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
-import { LOGIN_PROVIDERS, type LoginProvider } from "../shared/provider-order.js";
+import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { publishQuotaSummary } from "./summary-store.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */

@@ -2,7 +2,7 @@ import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { memo, useEffect, useMemo, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   WorldActorSpec,
   WorldQuestAskSummary,

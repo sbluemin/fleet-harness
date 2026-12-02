@@ -10,9 +10,9 @@ import { ConversationPillContext, useConversationPillHost } from "../../workspac
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
-import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import type { ConversationParticipant, ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import type { Translate } from "@fleet-console/i18n";
-import type { ClientMobileBarCapability, PaneContext } from "../../workspace/shared/pane.js";
+import type { ClientMobileBarCapability, PaneContext } from "@fleet-console/protocol/features/workspace/shared/pane";
 import type { RailEntryDestinationTrailing, RailEntryDestinationTrailingValue } from "../../workspace/shared/rail.js";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 import { registerCommodoreDeparture } from "./commodore-delete-events.js";
@@ -22,11 +22,11 @@ import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-bac
 import { pushOverlayHistory, releaseOverlayHistory, runAfterOverlayRelease } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 
-import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "../shared/contracts/types.js";
+import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreMobileSessions } from "./deps.js";
 import { actionFailureWord, commodoreChatEntries, commodoreCliFailure, commodoreConsultationCutoff, commodoreConversationEntries, commodoreConversationLiveEntries, errorWord } from "./commodore-chat.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
-import { commodoreCliCause } from "../shared/contracts/cli-status.js";
+import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { useCommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { CommodoreTrailSection } from "./commodore-trail.js";
 import { commanderByJudgment, commanderCoordinates, commanderValue, CommodoreCoordinateField, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
@@ -77,7 +77,7 @@ import {
   type CommodoreMobileTab,
 } from "./commodore-state.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
-import { COMMANDER_PRESET } from "../../objectives/shared/types.js";
+import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 import { isRunningObjective, openObjectiveOnPhone, useObjectiveTheater } from "./board.js";
 import "./commodore-mobile.css";
 

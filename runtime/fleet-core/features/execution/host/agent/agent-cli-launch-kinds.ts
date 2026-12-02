@@ -5,7 +5,7 @@
 // available/signedIn은 불린만 노출하며 경로·버전·providerId는 싣지 않는다(Token Boundary).
 // IO(탐지)는 호출자가 수행하고, 결합 함수는 환경에 의존하지 않는 deterministic 단위 테스트가 가능하다.
 
-import type { ObjectiveLaunchKind, ObjectiveLaunchVariantGroup } from "../../../objectives/shared/records/types.js";
+import type { ObjectiveLaunchKind, ObjectiveLaunchVariantGroup } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { AgentCliId } from "@fleet-console/agent-runtime/fleet";
 import type { ProviderStatusMap } from "@fleet-console/ai-gateway";
 

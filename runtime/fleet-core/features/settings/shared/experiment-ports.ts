@@ -1,4 +1,4 @@
-import type { ConsoleExperimentSettings } from "./experiments.js";
+import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 /** 서버 쪽 실험 설정 읽기 — 저장값을 매번 읽으므로 설정을 바꾼 직후의 요청부터 새 값을 본다. */
 export interface ExperimentsHost {
   read(): ConsoleExperimentSettings;

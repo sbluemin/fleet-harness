@@ -16,7 +16,7 @@ import {
   taskforceUpdateSchema,
   type TaskforceJudgingStatus,
   type TaskforceState,
-} from "../../shared/contracts/taskforce.js";
+} from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { safeErrorCode, TaskforceStoreError } from "../errors.js";
 import type { TaskforceStore } from "./store.js";
 

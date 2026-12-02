@@ -1,7 +1,7 @@
-import { readFontSettings, migrateFontSettings, migrateTerminalFont, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "../shared/fonts.js";
+import { readFontSettings, migrateFontSettings, migrateTerminalFont, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import crypto from "node:crypto";
-import { sanitizeCommodoreSidebarLayout, type CommodoreSidebarLayout } from "../../commodore/shared/contracts/sidebar-layout.js";
-import { isUnifiedSidebarLayout, type UnifiedSidebarLayout } from "../../../protocol/desktop/console-section.js";
+import { sanitizeCommodoreSidebarLayout, type CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { isUnifiedSidebarLayout, type UnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
@@ -15,9 +15,9 @@ import {
 } from "@fleet-console/infra";
 
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
-import { DEFAULT_EXPERIMENT_SETTINGS, isExperimentEffort, isExperimentModelId, resolveExperimentSettings, type ConsoleExperimentSettings } from "../shared/experiments.js";
-import { isShortcutBindingsInput, sanitizeShortcutBindings, type ShortcutBindings } from "../shared/shortcuts.js";
-import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "../../workspace/shared/avatars.js";
+import { DEFAULT_EXPERIMENT_SETTINGS, isExperimentEffort, isExperimentModelId, resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { isShortcutBindingsInput, sanitizeShortcutBindings, type ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
+import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { GlobalSettingsMutationResult, GlobalSettingsState } from "../../../core/host/transport/console-contract-types.js";
 import { createConsoleDataPaths, type ConsoleDataPaths } from "../../../core/host/bootstrap/paths.js";
 

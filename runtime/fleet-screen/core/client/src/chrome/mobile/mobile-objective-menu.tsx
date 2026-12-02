@@ -1,4 +1,4 @@
-import type { MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
+import type { MobileBarMenuItem } from "@fleet-console/protocol/features/workspace/shared/pane";
 
 import type { useT } from "../../i18n/index.js";
 import type { ObjectiveRecord } from "../../integration/types.js";

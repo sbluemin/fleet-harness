@@ -3,11 +3,11 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
-import { livePersonHold } from "../shared/board-state.js";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { BriefAttachmentInput } from "./attachments.js";
 import type { LaunchOptions, LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
-import type { MemberLaunch, MemberPatchInput, MissionAddInput, MissionPatchInput, Objective, ObjectiveEditKind, ObjectivePersonHold, ObjectiveReviewer, PatchObjectiveInput, PersonHoldTarget } from "../shared/types.js";
+import type { MemberLaunch, MemberPatchInput, MissionAddInput, MissionPatchInput, Objective, ObjectiveEditKind, ObjectivePersonHold, ObjectiveReviewer, PatchObjectiveInput, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 
 type Ref = { readonly objectiveId: string; readonly language?: "en" | "ko" };
 type ContextRef = Ref & { readonly context?: string; readonly commander?: { readonly model?: string; readonly effort?: string }; readonly signal?: AbortSignal };

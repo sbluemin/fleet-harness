@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import type { AgentChatReferenceHost } from "../../execution/shared/chat-renderer.js";
 import { ComposerDeck, ComposerDeckEmpty, ComposerDeckGroup, ComposerMentionRow, composerDeckActiveIndex, composerDeckKeyDown } from "../../execution/client/composer-primitives/deck.js";
 import { MENTION_CHIP_CLASS, MENTION_CHIP_MARK_CLASS, MENTION_CHIP_REMOVE_CLASS, mentionChipElement, mentionChipHtml, type MentionChipMarkup } from "../../execution/client/composer-primitives/mention-chip.js";
-import { CONVERSATION_REFERENCE_MARK } from "../../execution/shared/conversation/references.js";
+import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { Translate } from "@fleet-console/i18n";
 
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";

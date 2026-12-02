@@ -98,7 +98,7 @@ export {
   aiGatewayModelFamilyKey,
   canonicalEffortSelection,
   defaultEffortSelection,
-} from "./model-family.js";
+} from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 export {
   isProviderCatalogVisible,
   visibleGatewayModels,

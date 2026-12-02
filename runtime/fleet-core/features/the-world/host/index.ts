@@ -6,7 +6,7 @@ import { z } from "zod";
 import {
   THE_WORLD_METRICS_PATH,
   type WorldMetricsResponse,
-} from "../shared/world-metrics-contract.js";
+} from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import {
   createTheaterMetricsScanner,
   type TheaterMetricsScannerOptions,

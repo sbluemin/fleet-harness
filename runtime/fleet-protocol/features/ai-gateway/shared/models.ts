@@ -1,4 +1,4 @@
-import { gatewayModelSuccessor } from "@fleet-console/ai-gateway/model-family";
+import { gatewayModelSuccessor } from "../runtime/src/model-family.js";
 import { readLaunchVariantGroups } from "../../objectives/shared/records/launch-variants.js";
 import type { ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "../../objectives/shared/records/types.js";
 

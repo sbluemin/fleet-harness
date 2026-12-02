@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { ModelRoster, ModelRosterTarget } from "../shared/models.js";
+import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import type { ClientModelsCapability } from "../shared/model-ports.js";
 /**
  * 모델 로스터 구독 — 마운트(와 대상 변경)가 읽기를 시작하고, 로스터가 바뀌면 다시 그린다. 읽기 전에는 null이다.

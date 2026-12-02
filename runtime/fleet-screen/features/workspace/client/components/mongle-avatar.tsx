@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
-import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "../../shared/avatars.js";
-import type { IdentityTone } from "../../shared/identity-tones.js";
+import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { mountMongle3DCanvas, updateMongle3DCanvas, type Mongle3DSpec, type MonglePlacement } from "./mongle-3d-renderer.js";
 
 /**

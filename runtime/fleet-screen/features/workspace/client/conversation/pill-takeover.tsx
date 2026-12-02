@@ -1,6 +1,6 @@
 import { createContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import type { ConversationPillOwner, ConversationPillPort, ConversationPillTakeover } from "../../shared/conversation-pill.js";
+import type { ConversationPillOwner, ConversationPillPort, ConversationPillTakeover } from "@fleet-console/protocol/features/workspace/shared/conversation-pill";
 import "./pill-takeover.css";
 
 /** 머리를 실제로 세운 호스트만 자기 본문에 이 포트를 준다. 머리 없는 대화는 본문 칩으로 폴백한다. */

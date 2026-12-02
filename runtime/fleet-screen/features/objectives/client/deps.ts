@@ -1,13 +1,13 @@
-import type { ClientNavigateCapability } from "../../workspace/shared/navigation.js";
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
-import type { ClientComposerCapability } from "../../execution/shared/composer-ports.js";
-import type { ClientConsoleEventsCapability, ClientExpandedSurfacesCapability, ClientNavigationCapability, ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
-import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
+import type { ClientNavigateCapability } from "@fleet-console/protocol/features/workspace/shared/navigation";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import type { ClientComposerCapability } from "@fleet-console/protocol/features/execution/shared/composer-ports";
+import type { ClientConsoleEventsCapability, ClientExpandedSurfacesCapability, ClientNavigationCapability, ClientRailCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
+import type { ClientConsoleStateCapability } from "@fleet-console/protocol/features/workspace/shared/console-state";
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
 import type { ClientModelsCapability } from "../../ai-gateway/shared/model-ports.js";
-import type { ClientNotificationsCapability } from "../../execution/shared/notification-ports.js";
-import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability } from "../../execution/shared/client-contract.js";
-import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
+import type { ClientNotificationsCapability } from "@fleet-console/protocol/features/execution/shared/notification-ports";
+import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientPreferencesCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
 export interface ObjectivesClientDeps {
   readonly api: ClientApiCapability;
   readonly consoleEvents: ClientConsoleEventsCapability;

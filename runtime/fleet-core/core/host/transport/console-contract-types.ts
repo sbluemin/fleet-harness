@@ -1,8 +1,8 @@
 export type { ConsoleUpdateApplyFailureResponse } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleUpdateFailureReason, ConsoleUpdateFailureStage, ConsoleUpdateOldConsoleEnding } from "@fleet-console/protocol/lifecycle";
-import type { ConsoleFontSettings } from "../../../features/settings/shared/fonts.js";
-import type { ConsoleExperimentSettings } from "../../../features/settings/shared/experiments.js";
-import type { ShortcutBindings } from "../../../features/settings/shared/shortcuts.js";
+import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import type { CommanderFolds, CommanderSortPreference, ConsoleThemeId, ConversationViewMode, UiFontSettings } from "../../../features/settings/host/settings-domain.js";
 
 export interface ConsoleLockPayload {

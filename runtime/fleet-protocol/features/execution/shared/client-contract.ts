@@ -5,7 +5,7 @@ import type { ObjectiveLaunchKind, ObjectiveRecord, ObjectiveGeometry } from "..
 import type { ClientComposerCapability } from "./composer-ports.js";
 import type { ClientPreferencesCapability, ClientSettingsCapability } from "../../settings/shared/client-ports.js";
 import type { ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
-import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/infra/http/client-ports";
+import type { ClientApiCapability, ClientLifecycleCapability } from "../../../foundation/infra/src/http/client-ports.js";
 import type { ClientNotificationsCapability } from "./notification-ports.js";
 import type { ConsoleTheme } from "../../settings/shared/theme.js";
 import type { ClientMobileObjectiveCapability } from "../../workspace/shared/mobile.js";

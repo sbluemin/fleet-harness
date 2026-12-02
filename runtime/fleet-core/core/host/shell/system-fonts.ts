@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import type http from "node:http";
 
-import { normalizeSystemFonts, type SystemFontFace } from "@fleet-console/font-picker/classify";
-import type { SystemFontRecord, SystemFontsResponse } from "@fleet-console/font-picker/system-fonts";
+import { normalizeSystemFonts, type SystemFontFace } from "@fleet-console/protocol/foundation/font-picker/classify";
+import type { SystemFontRecord, SystemFontsResponse } from "@fleet-console/protocol/foundation/font-picker/system-fonts";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import fontList from "font-list";
 

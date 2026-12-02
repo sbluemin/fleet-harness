@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import { createGlobalSettingsRouter, createSettingsDocumentRouter, sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import type { ConsoleSettingsData, ConsoleGeneralSettings } from "../features/settings/host/settings-domain.js";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "../features/settings/shared/experiments.js";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
-import { THE_WORLD_METRICS_PATH } from "../features/the-world/shared/world-metrics-contract.js";
+import { THE_WORLD_METRICS_PATH } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 
 const DEFAULT_REMOTE_ACCESS = {
   enabled: false,

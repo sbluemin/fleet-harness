@@ -7,8 +7,8 @@ import {
   type MongleShape,
   type MongleState,
   type QuakerMorph,
-} from "../../shared/avatars.js";
-import type { IdentityTone } from "../../shared/identity-tones.js";
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   MONGLE_ACTIVITY_CODE as ACTIVITY_CODE,
   MONGLE_BODY_GLSL,

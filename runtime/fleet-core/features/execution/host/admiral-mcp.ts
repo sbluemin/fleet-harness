@@ -3,7 +3,7 @@ import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTran
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
 import { inputIssues, type ConsoleMcpTool } from "../shared/tools.js";
 import { type AdmiralMcpSession, type AdmiralMcpRegistration, type McpServerTools } from "../shared/admiral-mcp.js";
-import { type ConsoleCaller } from "../shared/control.js";
+import { type ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import { z } from "zod";
 
 export interface AdmiralMcpHostOptions {

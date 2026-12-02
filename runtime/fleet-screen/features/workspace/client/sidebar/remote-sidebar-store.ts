@@ -3,9 +3,9 @@ import { CONSOLE_SIDEBAR_CAPABILITY } from "@fleet-console/protocol/desktop/cons
 import { useDesktopHomeOrigin } from "../../../../core/client/src/integration/desktop-shell.js";
 import { sidebarJson } from "../../../remote-access/client/sidebar-transport.js";
 import type { ConsoleSections } from "../../../remote-access/client/console-sections.js";
-import { mongleStateOf } from "../../shared/avatars.js";
-import { isCommodoreWaiting } from "../../../objectives/shared/board-state.js";
-import type { SidebarMotion, SidebarRemotePage } from "../../shared/sidebar-remote.js";
+import { mongleStateOf } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { isCommodoreWaiting } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import type { SidebarMotion, SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
 
 const pages = new Map<string, SidebarRemotePage>();
 const errors = new Map<string, string>();

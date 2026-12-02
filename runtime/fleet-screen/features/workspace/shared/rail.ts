@@ -1,15 +1,15 @@
 import type { ConsoleClientCapabilities } from "../../../core/client/src/integration/client-capabilities.js";
-import type { OpenFileRequest, OpenResult } from "./navigation.js";
-import type { ConversationToolScope, PaneTarget } from "./pane.js";
+import type { OpenFileRequest, OpenResult } from "@fleet-console/protocol/features/workspace/shared/navigation";
+import type { ConversationToolScope, PaneTarget } from "@fleet-console/protocol/features/workspace/shared/pane";
 import type { ReactNode } from "react";
 
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import type { OpenLinkHandler } from "@fleet-console/link/core";
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
-import type { ClientExpandedSurfacesCapability, ClientRailCapability } from "./navigation-ports.js";
-import type { ConsoleTheme } from "../../settings/shared/theme.js";
-import type { ObjectiveLaunchKind } from "../../objectives/shared/records/types.js";
-import type { PaneSearchProvider } from "./pane.js";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import type { ClientExpandedSurfacesCapability, ClientRailCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
+import type { ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { PaneSearchProvider } from "@fleet-console/protocol/features/workspace/shared/pane";
 
 /** @deprecated Rail panels now always operate at the Theater root. */
 export interface RailPathContext {

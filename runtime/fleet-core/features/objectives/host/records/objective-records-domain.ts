@@ -3,12 +3,12 @@ const EXECUTION_FIELDS = ["cwd", "session", "dormantBorn", "restoredDormant", "l
 function executionFields(value: object): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([key]) => EXECUTION_FIELDS.includes(key)));
 }
-import type { ObjectiveCatalogPlugin } from "../../shared/records/types.js";
-import { MESSAGE_CHANNEL_KNOWN_KEY, type ObjectiveRecordCreateInput as SdkObjectiveRecordCreateInput, type ObjectiveGroupedEvent, type ObjectiveGroupRemovedEvent, type ObjectiveRecord as SdkObjectiveRecord, type ObjectiveRecordPatchInput as SdkObjectiveRecordPatchInput, type ChildSession } from "../../shared/records/types.js";
+import type { ObjectiveCatalogPlugin } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { MESSAGE_CHANNEL_KNOWN_KEY, type ObjectiveRecordCreateInput as SdkObjectiveRecordCreateInput, type ObjectiveGroupedEvent, type ObjectiveGroupRemovedEvent, type ObjectiveRecord as SdkObjectiveRecord, type ObjectiveRecordPatchInput as SdkObjectiveRecordPatchInput, type ChildSession } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
-import { isObjectiveGroupColor } from "../../../workspace/shared/identity-tones.js";
+import { isObjectiveGroupColor } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
-export type { ObjectiveGeometry, ObjectiveTimestamps } from "../../shared/records/types.js";
+export type { ObjectiveGeometry, ObjectiveTimestamps } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 export interface ObjectiveGroup {
   readonly commodoreId: string;

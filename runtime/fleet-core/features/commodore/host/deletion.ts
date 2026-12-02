@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
-import type { CommodoreDeletePreview, CommodoreDeleteResult } from "../shared/contracts/deletion.js";
-import type { ConsoleCommodoreSummary } from "../shared/contracts/theaters.js";
+import type { CommodoreDeletePreview, CommodoreDeleteResult } from "@fleet-console/protocol/features/commodore/shared/contracts/deletion";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { CommodoreStoreError } from "./errors.js";
 import type { createCommodoreOwnership } from "./ownership.js";
 import type { CommodoreStore } from "./store.js";

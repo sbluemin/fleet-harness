@@ -1,8 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH, parseModelRoster, type ModelRoster, type ModelRosterTarget } from "../shared/models.js";
+import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH, parseModelRoster, type ModelRoster, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../execution/client/objective-records.js";
 import { launchProviderFromGroupId } from "./components/launch-provider-glyphs.js";
-import type { ExperimentModelOption } from "../../settings/shared/experiments.js";
+import type { ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 

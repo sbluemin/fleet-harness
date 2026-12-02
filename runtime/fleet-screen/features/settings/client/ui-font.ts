@@ -1,7 +1,7 @@
 import { sanitizeFontFamilyName } from "@fleet-console/font-picker/resolve";
 
 import type { UiFontId, UiFontSettings } from "../../../core/client/src/integration/types.js";
-import { UI_FONT_SIZE_RANGE } from "../shared/fonts.js";
+import { UI_FONT_SIZE_RANGE } from "@fleet-console/protocol/features/settings/shared/fonts";
 
 export const DEFAULT_UI_FONT: UiFontSettings = { source: "builtin", id: "manrope", size: UI_FONT_SIZE_RANGE.defaultValue };
 

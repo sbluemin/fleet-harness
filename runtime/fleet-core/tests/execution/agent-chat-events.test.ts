@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
-import { createConversationStream } from "../../features/execution/shared/conversation/stream.js";
+import { createConversationStream } from "../../../fleet-screen/features/execution/shared/conversation/stream.js";
 
 import {
   chatEventsFromSdkMessage,
@@ -16,7 +16,7 @@ import {
   type AgentChatStreamEvent,
 } from "../../features/execution/host/agent/chat-events.js";
 import { LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX } from "../../features/execution/host/agent/launch-attachments.js";
-import { initialAgentChatLogState, readChatJournalEvent, reduceAgentChatLog, type AgentChatStreamEvent as AgentChatEvent } from "../../features/execution/client/agent/chat/chat-events.js";
+import { initialAgentChatLogState, readChatJournalEvent, reduceAgentChatLog, type AgentChatStreamEvent as AgentChatEvent } from "../../../fleet-screen/features/execution/client/agent/chat/chat-events.js";
 
 // 프레임 적용은 새 수명 경계다. 기존 매핑 계약만으로는 숨은 탭·정정 뒤의 늦은 델타를 잡지 못한다.
 describe("conversation stream lifecycle", () => {

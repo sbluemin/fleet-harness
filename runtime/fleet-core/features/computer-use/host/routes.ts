@@ -1,7 +1,7 @@
 import type * as http from "node:http";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import type { ComputerUseService } from "./computer-use.js";
-import { COMPUTER_USE_PERMISSION_REQUEST_PATH } from "../shared/status.js";
+import { COMPUTER_USE_PERMISSION_REQUEST_PATH } from "@fleet-console/protocol/features/computer-use/shared/status";
 interface ComputerUseRouteDeps {
   readonly computerUse: ComputerUseService;
   readonly isLoopbackListener: (req: http.IncomingMessage) => boolean;

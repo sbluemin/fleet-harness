@@ -9,7 +9,7 @@ import {
 } from "@fleet-console/protocol/desktop";
 import type { DesktopEngine } from "./desktop-engine.js";
 import type { BrowserService } from "./service.js";
-import { BROWSER_GLOBAL_ID } from "../shared/browser-id.js";
+import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 /**
  * 보기 전용 저지연 프레임 스트림 — `GET /api/v1/browser/viewer/stream?tabId=&afterSeq=`.

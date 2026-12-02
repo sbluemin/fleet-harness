@@ -27,8 +27,8 @@ import {
   type PluginComponents,
   type PluginContents,
   type PluginDetail,
-} from "../shared/contracts/plugins.js";
-import { httpUrl } from "../shared/url.js";
+} from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
 
 /**
  * 사령관 플러그인 등록부 — Console 데이터의 Fleet 전용 Claude 홈 하나를 소유한다.

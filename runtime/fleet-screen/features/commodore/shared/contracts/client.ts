@@ -1,4 +1,4 @@
-import type { CommodoreAsk, CommodoreStateView } from "./types.js";
+import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 export interface CommodoreClientSnapshot {
   readonly commodoreId: string | null;
   readonly active: boolean;

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
-import { livePersonHold } from "../shared/board-state.js";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
-import type { Objective } from "../shared/types.js";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createBoardViews } from "./views.js";
 
 /** 토큰 수의 환산값이 아니라 파일 fallback을 피하기 위한 Console 도구의 직렬화 예산이다. */

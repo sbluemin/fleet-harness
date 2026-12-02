@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildAgentCliLaunchKinds } from "../../features/execution/host/agent/agent-cli-launch-kinds.js";
 import { buildModelRoster, createModelRosterHost } from "../../features/ai-gateway/host/model-roster.js";
-import { parseModelRoster } from "../../features/ai-gateway/shared/models.js";
+import { parseModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 
 describe("buildModelRoster login filter", () => {
   it("shows a signed-in provider's whole catalog and ladder, hides signed-out providers, and keeps unknown providers", () => {

@@ -3,9 +3,9 @@ import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import { commodoreName, messageCommodore, renameCommodore, useCommodoreName } from "./commodore-state.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { commodoreAvatarKey } from "../../workspace/shared/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
-import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import type { ConversationParticipant, ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import type { Translate } from "@fleet-console/i18n";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";
@@ -14,7 +14,7 @@ import { actionFailureWord, commodoreChatEntries, commodoreCliFailure, commodore
 import { useCommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { attachToCommodoreComposer, CommodoreClearButton, CommodoreComposer, CommodoreDescription, CommodoreIntel, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
-import { commodoreCliCause } from "../shared/contracts/cli-status.js";
+import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { CommodoreComposerSettings, requestCommodoreComposerSettings, type CommodoreComposerSettingsSection } from "./commodore-composer-settings.js";
 import { openReferencedObjective, useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { commodoreMongleState, commodoreSummary } from "./commodore-header.js";

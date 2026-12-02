@@ -4,18 +4,18 @@ import { uploadComposerAttachment, discardComposerAttachment } from "../../execu
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 
 import type { AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
-import type { ModelRoster, ModelRosterTarget } from "../../ai-gateway/shared/models.js";
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
+import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { useModelRoster } from "../../ai-gateway/client/use-model-roster.js";
 
-import type { MemoryEntry } from "../shared/contracts/memory.js";
-import type { CommodoreStateView } from "../shared/contracts/types.js";
-import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreTranscriptEntry } from "../shared/contracts/types.js";
-import type { CommodoreCliStatus } from "../shared/contracts/cli-status.js";
+import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreCliStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { post } from "./request.js";
 import { publishCommodoreLifecycle, wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { readCommodoreList, refreshCommodoreList, subscribeCommodoreList } from "./commodore-list.js";
-import { clampCommodoreAlias } from "../shared/alias.js";
+import { clampCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 import type { getT } from "./i18n/index.js";
 export { askObjectiveTitle } from "../shared/contracts/client-helpers.js";
 

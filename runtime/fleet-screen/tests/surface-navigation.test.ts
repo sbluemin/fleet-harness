@@ -2,11 +2,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
-import type { SidebarRemotePage } from "../features/workspace/shared/sidebar-remote.js";
-import type { Objective } from "../features/objectives/shared/types.js";
+import type { SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { Terminal, type ILink } from "@xterm/xterm";
 import { createFileLinkProvider } from "../features/execution/client/terminal/shared/terminal-file-links.js";
-import type { PaneDescriptor } from "../features/workspace/shared/pane.js";
+import type { PaneDescriptor } from "@fleet-console/protocol/features/workspace/shared/pane";
 import { parseFileRef, isAbsolute } from "@fleet-console/markdown/file-ref";
 import { createHostCapabilities, createHostPaneTargetPorts } from "../core/client/src/integration/feature-capabilities.js";
 import { landPaneTarget, type PaneTargetBinding } from "../core/client/src/chrome/pane/pane-target.js";
@@ -22,7 +22,7 @@ import { clearConversationStage, closeConversationSurface, getConversationSurfac
 import { closeTheaterInbox, readTheaterInboxState } from "../features/workspace/client/theater-inbox/store.js";
 import { getViewedTheaterId } from "../core/client/src/integration/viewed-theater.js";
 import { replaceCommodoreList, setZoneCommodore } from "../features/commodore/client/commodore-list.js";
-import { EMPTY_RUN_TOTALS } from "../features/commodore/shared/contracts/types.js";
+import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { __setViewportNarrowForTests } from "../core/client/src/integration/view-mode-store.js";
 import { getMobileDestination, registerMobileDestinationEntries, setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 

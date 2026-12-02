@@ -1,7 +1,7 @@
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import type { RailEntryConversationPane, RailEntryConversationTab, RailEntryConversationTabsState } from "../../workspace/shared/rail.js";
 
-import { unseenRecords, type Objective } from "../shared/types.js";
+import { unseenRecords, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { subscribeFreshConversation, subscribeShownFinished } from "./fresh-conversation.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { objectiveOfObjective } from "./mobile.js";

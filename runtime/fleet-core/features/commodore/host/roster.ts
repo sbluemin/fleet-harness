@@ -1,4 +1,4 @@
-import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_SECTIONS, CONSOLE_ROSTER_PREVIEW_MAX, type ConsoleRosterCommander, type ConsoleRosterLook, type ConsoleRosterRun, type ConsoleRosterSection, type ConsoleRosterSummary } from "../../../protocol/desktop/console-section.js";
+import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_SECTIONS, CONSOLE_ROSTER_PREVIEW_MAX, type ConsoleRosterCommander, type ConsoleRosterLook, type ConsoleRosterRun, type ConsoleRosterSection, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
 
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 /** 치환용 — 한 줄에 제어 문자가 여럿이어도 모두 바꾼다. 하나라도 남으면 명부 검증기가 응답 전체를 거절한다. */

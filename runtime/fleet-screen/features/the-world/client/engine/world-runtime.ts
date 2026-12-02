@@ -58,7 +58,7 @@ import {
   type WorldVillageSpec,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import { brookProfile } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";

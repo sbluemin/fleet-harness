@@ -3,8 +3,8 @@ import { renderMarkdown } from "@fleet-console/markdown/core";
 import { installDiagramHydrator } from "@fleet-console/markdown/mermaid";
 import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import type { ObjectiveResult, PrObservation } from "../shared/types.js";
-import type { SharedFolderEntry } from "../shared/shared-folder.js";
+import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 

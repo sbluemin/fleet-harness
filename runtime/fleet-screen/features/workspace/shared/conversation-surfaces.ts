@@ -1,8 +1,8 @@
-import type { MongleState } from "./avatars.js";
-import type { ConversationPillOwner } from "./conversation-pill.js";
+import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { ConversationPillOwner } from "@fleet-console/protocol/features/workspace/shared/conversation-pill";
 import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { ConsoleTheme } from "../../settings/shared/theme.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 /** 가운데 칸에 선 플러그인 대화가 받는 문맥. `params` 는 연 쪽이 넘긴 값 그대로다(호스트는 해석하지 않는다). */
 export interface ConversationSurfaceContext {
@@ -56,7 +56,7 @@ export interface ConversationSurfaceDescriptor {
    * 아바타를 세우고 대화 중심 화면에서 고칠 수 있게 한다. 없으면 `mark` 가 두 자리에 선다.
    * `state` 는 그 주인의 지금 얼굴(`mongleStateOf` 로 고른 값)이다 — 생략하면 쉼(idle)이다. 값이 바뀌면 `subscribe` 로 알린다.
    */
-  readonly avatar?: (ctx: ConversationSurfaceContext) => { readonly key: string; readonly role: import("./avatars.js").MongleRole; readonly label: string; readonly state?: import("./avatars.js").MongleState } | null;
+  readonly avatar?: (ctx: ConversationSurfaceContext) => { readonly key: string; readonly role: import("@fleet-console/protocol/features/workspace/shared/avatars").MongleRole; readonly label: string; readonly state?: import("@fleet-console/protocol/features/workspace/shared/avatars").MongleState } | null;
   /**
    * 오른쪽 패널 머리의 이름(`title`)을 고치는 길. 함수를 돌려주면 호스트가 그 이름을 Objective 대화 머리와 같은 문법(같은 자리 캐럿 편집,
    * Enter·blur 확정, Esc 취소)으로 고칠 수 있게 하고, 앞뒤 공백을 걷어 비지 않았고 지금 이름과 다른 새 이름만 넘긴다.

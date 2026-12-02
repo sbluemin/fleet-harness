@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { TextDecoder } from "node:util";
 
 import { attachmentName, imageInfo } from "./attachments.js";
-import { RESULT_LIMITS, type EvidenceMetadata } from "../shared/results.js";
+import { RESULT_LIMITS, type EvidenceMetadata } from "@fleet-console/protocol/features/objectives/shared/results";
 
 export const EVIDENCE_EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "text/plain": "txt" } as const;
 export class EvidenceError extends Error {

@@ -2,13 +2,13 @@ import { commodoreIds, subscribeCommodore } from "./board-commodore.js";
 import type { ObjectivesClientDeps } from "./deps.js";
 import { useSyncExternalStore } from "react";
 
-import { OBJECTIVE_PURGED_EVENT } from "../shared/records/archive.js";
+import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { accessObjective, describeObjective } from "../../execution/client/objective-records.js";
-import { readObjectiveLaunch } from "../shared/records/types.js";
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
-import type { ConsoleObjectiveSummary, ObjectiveRuntimeHydration } from "../../execution/shared/client-contract.js";
+import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import type { ConsoleObjectiveSummary, ObjectiveRuntimeHydration } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
-import type { Objective, ObjectiveEvent, PersonHoldTarget } from "../shared/types.js";
+import type { Objective, ObjectiveEvent, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
  * 표면·캡션·팔레트가 함께 구독하는 모듈 스토어.

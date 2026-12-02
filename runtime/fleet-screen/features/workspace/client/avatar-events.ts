@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import type { IdentityTone } from "../shared/identity-tones.js";
-import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "../shared/avatars.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 /**
  * 몽글 아바타 책의 브라우저 쪽 — 서버가 단일 진실이다.

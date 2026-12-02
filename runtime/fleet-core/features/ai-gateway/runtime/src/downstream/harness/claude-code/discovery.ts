@@ -11,7 +11,7 @@ import {
   type CatalogModelRuntime,
   type RuntimeNativeModel,
 } from "../../../models.js";
-import { GATEWAY_MODEL_SUCCESSORS } from "../../../model-family.js";
+import { GATEWAY_MODEL_SUCCESSORS } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import { buildAnthropicModelListPayload } from "../../wire/anthropic-messages/protocol.js";
 import type {
   AnthropicModelEntry,

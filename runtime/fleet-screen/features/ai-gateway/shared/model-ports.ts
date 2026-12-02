@@ -1,4 +1,4 @@
-import type { ModelRoster, ModelRosterTarget } from "./models.js";
+import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 /**
  * 모델 로스터 읽기 — Console의 모든 모델 선택지가 쓰는 원천. 코어 스토어 하나가 캐시를 갖고, Gateway 저장·
  * 서버 브로드캐스트(다른 탭·기기의 저장 포함)·화면 복귀 때 읽은 적 있는 대상을 다시 읽는다. React에서는

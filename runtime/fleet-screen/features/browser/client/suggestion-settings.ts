@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useDesktopShellHome } from "../../../core/client/src/integration/desktop-shell.js";
-import type { BrowserSuggestionSettings } from "../shared/suggestions.js";
+import type { BrowserSuggestionSettings } from "@fleet-console/protocol/features/browser/shared/suggestions";
 
 const endpoint = "/api/v1/browser/suggestion-settings";
 const listeners = new Set<() => void>();

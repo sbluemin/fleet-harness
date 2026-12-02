@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import type { OpenLinkHandler } from "@fleet-console/link/core";
-import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/infra/http/client-ports";
+import type { ClientApiCapability, ClientLifecycleCapability } from "../../../foundation/infra/src/http/client-ports.js";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
 import type { ConsoleTheme } from "../../settings/shared/theme.js";
 

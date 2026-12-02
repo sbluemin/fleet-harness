@@ -1,4 +1,4 @@
-import type { ObjectiveActivity, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../shared/client-contract.js";
+import type { ObjectiveActivity, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
 import { getGlobalSettingsStoreState } from "../../settings/client/global-settings-store.js";
 import { getT } from "../../../core/client/src/i18n/index.js";

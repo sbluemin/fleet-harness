@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { ExpandedSurfaceOpenRequest } from "../../../shared/expanded-surface.js";
+import type { ExpandedSurfaceOpenRequest } from "@fleet-console/protocol/features/workspace/shared/expanded-surface";
 
 import {
   CONVERSATION_WORKBENCH_API_PATH,
@@ -15,7 +15,7 @@ import {
   type WorkbenchStack,
   type WorkbenchTile,
   type WorkbenchTileSource,
-} from "../../../shared/conversation-workbench.js";
+} from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
 /**
  * 사령관별 도구 작업대 — 목표·구성원 화면은 소유 사령관과 같은 도구 키로 배치를 읽는다.

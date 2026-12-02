@@ -1,6 +1,6 @@
 import { antigravityInputSchema } from "./antigravity-schemas.js";
 import { inputIssues, type ConsoleMcpTool } from "../../execution/shared/tools.js";
-import { type ConsoleCaller } from "../../execution/shared/control.js";
+import { type ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 import path from "node:path";
 
@@ -9,12 +9,12 @@ import { z } from "zod";
 import { createModelCatalog } from "./catalog.js";
 import type { LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
-import { completionResultsSchema, resultPatchSchema, RESULT_LIMITS } from "../shared/results.js";
+import { completionResultsSchema, resultPatchSchema, RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
 import { EvidenceError, readSharedEvidence } from "./evidence.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
-import { criterionProposalSchema, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_MISSION_TITLE, missionTextSchema, missionTitleSchema, MAX_SHORT_INPUT, followupBodySchema, followupReviseSchema, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, retrospectiveSchema, type Objective, type ObjectiveMission } from "../shared/types.js";
+import { criterionProposalSchema, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_MISSION_TITLE, missionTextSchema, missionTitleSchema, MAX_SHORT_INPUT, followupBodySchema, followupReviseSchema, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, retrospectiveSchema, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 
 /**

@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 
-import type { MongleState } from "../../../../../features/workspace/shared/avatars.js";
+import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ObjectiveClusterRowMark } from "../../../../../features/objectives/shared/objective-clusters.js";
 
 import { ObjectiveAvatar, clusterFaceFacts, clusterWorkingMembers, mongleStateOfMark, type ClusterWorkingMember } from "../../../../../features/workspace/client/avatars.js";

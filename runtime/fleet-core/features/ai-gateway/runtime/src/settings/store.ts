@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { createDurableJsonStore, createStoreCarryOver, jsonFileExists } from "@fleet-console/infra";
 
 import type { CompactCeiling } from "../downstream/harness/claude-code/context.js";
-import { defaultEffortSelection } from "../model-family.js";
+import { defaultEffortSelection } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import { findGatewayModel } from "../models.js";
 import {
   ROSTER_SEED_VERSION,

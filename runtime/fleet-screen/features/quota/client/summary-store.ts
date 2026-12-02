@@ -1,4 +1,4 @@
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 import type { QuotaSummaryDto } from "@fleet-console/ai-gateway";
 

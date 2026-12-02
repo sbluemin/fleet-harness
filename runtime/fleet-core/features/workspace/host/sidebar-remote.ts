@@ -1,7 +1,7 @@
-import { sidebarDisplayJson } from "../../../protocol/desktop/console-section.js";
-import type { Objective } from "../../objectives/shared/types.js";
-import { mongleStateOf, objectiveRecordAvatarKey, type AvatarBook } from "../shared/avatars.js";
-import type { SidebarSort, SidebarRemoteCommodore, SidebarRemoteFace, SidebarRemotePage } from "../shared/sidebar-remote.js";
+import { sidebarDisplayJson } from "@fleet-console/protocol/desktop/console-section";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { mongleStateOf, objectiveRecordAvatarKey, type AvatarBook } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { SidebarSort, SidebarRemoteCommodore, SidebarRemoteFace, SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
 
 export function parseSidebarPreferences(value: unknown): { commanderSort?: SidebarSort; commanderFolds?: SidebarRemotePage["preferences"]["folds"]; commanderKeepExpanded?: boolean; commanderShowSettled?: boolean } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;

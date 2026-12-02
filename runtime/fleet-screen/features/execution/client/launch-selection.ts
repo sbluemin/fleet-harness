@@ -1,5 +1,5 @@
-import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "../../objectives/shared/records/types.js";
-import { canonicalModelId } from "../../ai-gateway/shared/models.js";
+import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { COMPOSER_MAX_ATTACHMENTS } from "./composer-primitives/attachments.js";
 
 /**

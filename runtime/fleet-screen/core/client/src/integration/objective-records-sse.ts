@@ -1,7 +1,7 @@
 import { ApiError, fetchGroups, fetchObserverStatus, fetchObjectiveRecords, resumeConsoleSession } from "./api.js";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { refreshObjectiveArchive } from "./objective-archive.js";
-import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "../../../../features/objectives/shared/records/archive.js";
+import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { SessionEndedReason } from "../../../../features/remote-access/client/control-session.js";
 import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
 import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";

@@ -1,6 +1,6 @@
 import { openObjectivePopup } from "./objectives-panel.js";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
-import { missionTitle, type Objective } from "../shared/types.js";
+import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { goToObjective } from "./fresh-conversation.js";
 import { findAnyObjective, findFinishedObjective, readBoard, viewedCommodoreId } from "./objectives-state.js";
 

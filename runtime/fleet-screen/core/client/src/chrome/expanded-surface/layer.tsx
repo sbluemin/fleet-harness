@@ -1,9 +1,9 @@
 import { useDetailOverlayLeft } from "../rail/rail-store.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import type { ExpandedSurfaceContext, ExpandedSurfaceDescriptor } from "../../../../../features/workspace/shared/expanded-surface.js";
+import type { ExpandedSurfaceContext, ExpandedSurfaceDescriptor } from "@fleet-console/protocol/features/workspace/shared/expanded-surface";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ConversationToolScope } from "../../../../../features/workspace/shared/pane.js";
+import type { ConversationToolScope } from "@fleet-console/protocol/features/workspace/shared/pane";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
 import { openOtherSurfaceLink } from "../../../../../features/browser/client/global-link.js";

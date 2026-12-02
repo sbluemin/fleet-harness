@@ -2,7 +2,7 @@ import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { ServerOriginPort } from "@fleet-console/infra/http/host-ports";
 import type { ConsoleControlHost } from "../../execution/shared/control-port.js";
-import type { ConsoleCaller } from "../../execution/shared/control.js";
+import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ObjectiveRecordsHost } from "./records/ports.js";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import type { WorkspacePaths } from "../../workspace/host/path-port.js";

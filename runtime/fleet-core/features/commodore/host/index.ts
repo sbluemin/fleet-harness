@@ -1,8 +1,8 @@
 import fs from "node:fs";
-import type { ConsoleRosterCommodore, ConsoleRosterCommander } from "../../../protocol/desktop/console-section.js";
+import type { ConsoleRosterCommodore, ConsoleRosterCommander } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterPreview } from "./roster.js";
 import { createCommodoreSidebar, type CommodoreSidebarPersistence } from "./sidebar-layout.js";
-import { COMMODORE_SIDEBAR_CHANNEL } from "../shared/contracts/sidebar-layout.js";
+import { COMMODORE_SIDEBAR_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import os from "node:os";
 import { openClaudeMcpControl } from "@fleet-console/agent-runtime/claude";
 import { createCommodorePluginAuth } from "./plugin-auth.js";
@@ -11,9 +11,9 @@ import type { FolderGrantStore } from "../../workspace/host/theaters/theater-dom
 import { ClaudeTrustError, trustClaudeTheater } from "../../workspace/host/theaters/claude-trust.js";
 import { createCommodoreDeletion, type CommodoreDeletionHost } from "./deletion.js";
 export type { CommodoreDeletionHost } from "./deletion.js";
-import type { ConsoleCommodoreSummary } from "../shared/contracts/theaters.js";
-import { effectiveCommodorePlugins, objectiveSessionPlugins } from "../shared/contracts/plugins.js";
-import { EMPTY_RUN_TOTALS } from "../shared/contracts/types.js";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { effectiveCommodorePlugins, objectiveSessionPlugins } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
 import { createCommodoreOwnership } from "./ownership.js";
 export { createCommodoreOwnership } from "./ownership.js";
@@ -28,9 +28,9 @@ import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 import path from "node:path";
 import type { CommodoreBoardAdapter, CommodoreBoardHost } from "../../objectives/shared/commodore-board.js";
-import type { CommodoreEvent } from "../shared/contracts/types.js";
-import type { TaskforceEvent } from "../shared/contracts/taskforce.js";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "../../settings/shared/experiments.js";
+import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createConsoleResidentAgentHost, type ConsoleResidentAgentDeps } from "../../execution/host/agent/console-resident.js";
 import { createCommodoreRoutes, commodoreActive } from "./routes.js";
 import { createCommodoreStore } from "./store.js";
@@ -44,7 +44,7 @@ export { userClaudeHome, type ClaudeHomeLocation } from "./home-overlay.js";
 export { readMcpAuthSignal } from "./plugin-auth.js";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import { createCommodoreSupervisor } from "./supervisor.js";
-import { COMMODORE_CHANNEL } from "../shared/contracts/types.js";
+import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ApprovalCore } from "@fleet-console/approval";
 import { bindDescriptionProposals, type DescriptionProposalBinding } from "./description-proposals.js";
 import { bindIntelProposals, type IntelProposalBinding } from "./intel-proposals.js";
@@ -95,7 +95,7 @@ export interface CommodoreFeatureDeps {
    * 사령관 채팅이 답할 수 있는가 — 사령관 세션을 여는 것과 같은 CLI 리졸버·실행 환경으로 읽기 전용 판정한다.
    * 자격 증명은 읽기만 한다. 없으면 라우트는 `ready`다.
    */
-  readonly readCliStatus?: () => Promise<import("../shared/contracts/cli-status.js").CommodoreCliStatusView>;
+  readonly readCliStatus?: () => Promise<import("@fleet-console/protocol/features/commodore/shared/contracts/cli-status").CommodoreCliStatusView>;
 }
 
 /** Console 조합이 소유하는 UUID 엔티티와 비영속 상주 실행. */

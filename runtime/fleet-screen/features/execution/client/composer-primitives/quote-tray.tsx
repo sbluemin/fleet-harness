@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent }
 
 import type { Translate } from "@fleet-console/i18n";
 import type { ComposerMessageKey } from "./messages.js";
-import type { ComposerQuote, ComposerQuoteItem, ComposerQuoteKind, ComposerQuotes } from "./quotes.js";
-import { COMPOSER_QUOTE_MAX_NOTE } from "./quotes.js";
+import type { ComposerQuote, ComposerQuoteItem, ComposerQuoteKind, ComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
+import { COMPOSER_QUOTE_MAX_NOTE } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { SyncedTextarea } from "./input.js";
 
 /**

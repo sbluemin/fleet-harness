@@ -1,4 +1,4 @@
-import type { MentionTargetDescriptor } from "../../execution/shared/composer-ports.js";
+import type { MentionTargetDescriptor } from "@fleet-console/protocol/features/execution/shared/composer-ports";
 
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { commodoreMongleState } from "./commodore-header.js";

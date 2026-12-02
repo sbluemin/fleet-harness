@@ -1,5 +1,5 @@
 import { feedbackToolSpec } from "../../feedback/tool.js";
-import type { ComputerUseOs } from "../shared/status.js";
+import type { ComputerUseOs } from "@fleet-console/protocol/features/computer-use/shared/status";
 
 export const computerUseTools = [
  {"name": "computer_apps",

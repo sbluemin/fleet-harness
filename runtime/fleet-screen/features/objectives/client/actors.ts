@@ -1,6 +1,6 @@
 import type { Translate } from "@fleet-console/i18n";
 
-import type { Objective, ObjectiveActionKind, ObjectiveActor } from "../shared/types.js";
+import type { Objective, ObjectiveActionKind, ObjectiveActor } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 
 type T = Translate<ObjectiveMessageKey>;

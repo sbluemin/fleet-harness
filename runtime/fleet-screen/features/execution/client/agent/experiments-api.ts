@@ -1,4 +1,4 @@
-import type { ClientApiCapability } from "@fleet-console/infra/http/client-ports";
+import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 /** 서버 `server.ts`의 채널 이름과 같은 값 — 사용자 화면에 보내는 사건. */
 export const OBJECTIVE_REVEAL_EVENT_CHANNEL = "objective:reveal";

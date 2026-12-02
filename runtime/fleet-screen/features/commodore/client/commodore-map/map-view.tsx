@@ -4,10 +4,10 @@ import type { Translate } from "@fleet-console/i18n";
 import { PlusGlyph } from "@fleet-console/ui/react";
 
 import { useAvatarToneOf } from "../../../workspace/client/avatar-accent.js";
-import { commodoreAvatarKey } from "../../../workspace/shared/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useGlobalSettingsStore, getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
-import type { CommodoreState } from "../../shared/contracts/types.js";
-import type { MemoryBranch } from "../../shared/contracts/memory.js";
+import type { CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { MemoryBranch } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { loadCommodoreMemory, useCommodoreMemory } from "../commodore-state.js";
 import { MEMORY_BRANCH_LABEL } from "../commodore-memory.js";
 import type { CommodoreMessageKey } from "../i18n/index.js";

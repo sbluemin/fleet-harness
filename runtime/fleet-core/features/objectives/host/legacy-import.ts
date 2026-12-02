@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
 import { sanitizeObjectiveRecord, type DurableObjectiveGroup } from "../../workspace/host/durable-state.js";
 import { documentFromBoard, documentFromObjective, object, type ObjectiveDocument, type ObjectiveDocumentContext } from "./storage-codec.js";
-import type { StoredObjective } from "../shared/types.js";
+import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /** 옛 원본에서 아직 없는 id만 현재 owner 트리로 복사한다. 원본은 지우지 않는다. */
 export interface LegacyQuarantine {

@@ -1,6 +1,6 @@
 import type http from "node:http";
-import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveDescription, ObjectivePurgeConfirmation } from "../../objectives/shared/records/archive.js";
-import type { ObjectiveRecord } from "../../objectives/shared/records/types.js";
+import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveDescription, ObjectivePurgeConfirmation } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { ObjectiveArchiveCoordinator } from "./objective-archive.js";
 import { ObjectiveArchiveError } from "./objective-archive-storage.js";

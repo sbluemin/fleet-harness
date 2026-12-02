@@ -7,17 +7,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTaskforceRoutes, type TaskforceRouteContext } from "../features/commodore/host/taskforce/routes.js";
 import { createTaskforceStore, type TaskforceStore } from "../features/commodore/host/taskforce/store.js";
-import type { TaskforceEvent } from "../features/commodore/shared/contracts/taskforce.js";
+import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { createCommodoreStore, type CommodoreStore } from "../features/commodore/host/store.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { COALESCE_MS, TF_PERSON_QUIET_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import type { ConsoleResidentAgentHost as AgentHost } from "../features/execution/host/agent/console-resident.js";
 import type { AgentEvent, AgentInputBlock } from "../features/execution/shared/agent.js";
-import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "../features/commodore/shared/contracts/attachment-budget.js";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 import type { CommodoreBoardAdapter, CommodoreBoardWakeCode } from "../features/objectives/shared/commodore-board.js";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "../features/settings/shared/experiments.js";
-import type { CommodoreEvent } from "../features/commodore/shared/contracts/types.js";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
  * TaskForce 원장의 필수 계약 — 덧붙인 순서대로 seq가 오르고, 재기동 복원이 같은

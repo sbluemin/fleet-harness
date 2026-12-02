@@ -8,7 +8,7 @@ import { useSyncExternalStore } from "react";
 import { getState, requestObjectiveKeyboardFocus, setActiveObjective } from "./store.js";
 import { closeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 
-import { OBJECTIVE_ARCHIVE_CHANGED_EVENT, OBJECTIVE_CLUSTER_CHANGED_EVENT, type ObjectiveArchiveSnapshot } from "../../../../features/objectives/shared/records/archive.js";
+import { OBJECTIVE_ARCHIVE_CHANGED_EVENT, OBJECTIVE_CLUSTER_CHANGED_EVENT, type ObjectiveArchiveSnapshot } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { fetchObjectiveArchive } from "../../../../features/execution/client/objective-records.js";
 import { createListenerSet } from "./listener-set.js";
 

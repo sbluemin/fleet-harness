@@ -5,7 +5,7 @@ import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 import { createCommodoreEntities } from "./entities.js";
 import { migrateCommodoreData } from "./migrate.js";
 import { CommodoreStoreError } from "./errors.js";
-import type { CommodoreTheaterSummary } from "../shared/contracts/theaters.js";
+import type { CommodoreTheaterSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 
 /** 실행 복원보다 먼저 UUID 소유와 현재 작업 범위를 분리해 준비한다. */
 export function createCommodoreOwnership(paths: WorkspacePaths) {

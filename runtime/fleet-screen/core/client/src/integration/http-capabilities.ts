@@ -1,7 +1,7 @@
 import * as React from "react";
 import { assertObjectiveRecord, ApiError } from "../../../../features/execution/client/objective-records.js";
-import type { ObjectiveRecord } from "../../../../features/objectives/shared/records/types.js";
-import type { ModelRoster, ModelRosterTarget } from "../../../../features/ai-gateway/shared/models.js";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 
 

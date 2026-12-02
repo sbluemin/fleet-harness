@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
-import type { PaneDescriptor } from "../../../../../features/workspace/shared/pane.js";
+import type { PaneDescriptor } from "@fleet-console/protocol/features/workspace/shared/pane";
 import type { RailPanelContext } from "../../../../../features/workspace/shared/rail.js";
 
 import { readAgentChatSessionCoordinates } from "../../../../../features/execution/client/agent/chat/session-coordinates.js";

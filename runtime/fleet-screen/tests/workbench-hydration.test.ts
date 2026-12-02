@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import * as workbench from "../features/workspace/client/conversation/workbench/workbench-store.js";
-import { EMPTY_WORKBENCH_LAYOUT, sanitizeWorkbenchLayout, workbenchTiles, type WorkbenchLayout, type WorkbenchWrite } from "../features/workspace/shared/conversation-workbench.js";
+import { EMPTY_WORKBENCH_LAYOUT, sanitizeWorkbenchLayout, workbenchTiles, type WorkbenchLayout, type WorkbenchWrite } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
 const key = "session:commodore:commodore:owner";
 const stored: WorkbenchLayout = {

@@ -1,6 +1,6 @@
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
-import { MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "../../shared/contracts/memory.js";
-import type { CommodoreState } from "../../shared/contracts/types.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import type { CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
  * 지도 그래프 모델 — 순수 TS. `commodore/state` 한 건과 `commodore/memory` 목록을

@@ -1,13 +1,13 @@
 import { followupGate, isFollowupSelectable, requestFollowupFocus, setFollowupOpen } from "./followups.js";
 import { openObjectivePopup } from "./objectives-panel.js";
-import type { GroupBoardActions } from "../../execution/shared/conversation/types.js";
+import type { GroupBoardActions } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
+import type { ConsoleObjectiveSummary } from "@fleet-console/protocol/features/execution/shared/client-contract";
 import type { ObjectiveCluster, ObjectiveClusterMember, ObjectiveClusterProgress, ObjectiveClusterRow, ObjectiveClusterRowNote, ObjectiveClusterRowProvenance, ObjectiveClusterSource } from "../shared/objective-clusters.js";
 
-import { inboxReasons, livePersonHold, stalledObjectives, type BoardObservation, type BoardObserver } from "../shared/board-state.js";
-import { memberFailureReason } from "../shared/signals.js";
-import { latestRecord, missionReady, missionTitle, type Objective } from "../shared/types.js";
+import { inboxReasons, livePersonHold, stalledObjectives, type BoardObservation, type BoardObserver } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
+import { latestRecord, missionReady, missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { actorKind, actorName, lastAct } from "./actors.js";
 import { objectiveConversation } from "./conversation.js";
 import { objectiveConversationActions } from "./conversation-actions.js";

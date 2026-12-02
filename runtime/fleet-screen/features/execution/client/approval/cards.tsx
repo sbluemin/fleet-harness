@@ -1,6 +1,6 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { ApprovalDecision } from "@fleet-console/approval/contract";
+import type { ApprovalDecision } from "@fleet-console/protocol/foundation/approval/contract";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/index.js";

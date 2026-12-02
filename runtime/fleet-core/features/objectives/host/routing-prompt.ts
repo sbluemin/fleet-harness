@@ -1,4 +1,4 @@
-import type { Objective, ObjectiveMember } from "../shared/types.js";
+import type { Objective, ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
  * 구성원 하나의 라우팅 판단에 건넬 프롬프트.

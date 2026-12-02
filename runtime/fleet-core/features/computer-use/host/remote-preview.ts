@@ -12,7 +12,7 @@ import {
   REMOTE_PREVIEW_TARGET_PARAM,
   type RemotePreviewState,
   type RemotePreviewTarget,
-} from "../shared/remote-preview.js";
+} from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 
 /**
  * 원격 미리보기의 호스트 쪽 — 최신 정지 화면 1장과 그것을 기다리는 원격 full 세션들.

@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState } from "react";
 
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   WORLD_ROUNDTABLE_POS,
   type WorldTaskforceSummary,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { Objective, Retrospective } from "../shared/types.js";
+import type { Objective, Retrospective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
  * 보드 검색 — 사령관(`fleet-commodore` objective search)과 지휘관·구성원(`fleet-commander`·`fleet-member` objective_search)이 같은 입력과 같은 함수로 부른다.

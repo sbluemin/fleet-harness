@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
 
-import type { Objective } from "../shared/types.js";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 
 /**

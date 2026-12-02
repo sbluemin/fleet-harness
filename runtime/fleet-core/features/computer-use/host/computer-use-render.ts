@@ -1,7 +1,7 @@
 import type { HelperAction, HelperElement, HelperHello, HelperVerify, HelperWindow, HelperWindows, SnapshotWindow } from "../runtime/fleet-helper.js";
 import { FleetHelperError } from "../runtime/fleet-helper.js";
 import { permissionHolderName, type ClipboardRestoration, type ComputerUseResult } from "../runtime/platform.js";
-import type { ComputerUseOs } from "../shared/status.js";
+import type { ComputerUseOs } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { InvalidComputerUseParameters, isElementId, type ActionArgs, type Expectation } from "./computer-use-input.js";
 
 export function quoteApp(value: string): string {

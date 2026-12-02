@@ -1,5 +1,5 @@
-import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "./avatars.js";
-import type { IdentityTone } from "./identity-tones.js";
+import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
 /**
  * 몽글·진급 퀘이커 3D 아바타의 공통 팔레트·코드 매핑 및 순수 GLSL SDF 조형 원천(SSOT).

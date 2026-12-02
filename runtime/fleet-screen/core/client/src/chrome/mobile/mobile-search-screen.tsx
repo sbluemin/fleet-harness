@@ -7,7 +7,7 @@ import { useTaskforceExperiment, useTaskforces } from "../../../../../features/c
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import { KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
 import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
-import { commodoreAvatarKey, objectiveRecordAvatarKey } from "../../../../../features/workspace/shared/avatars.js";
+import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
 import type { ConsoleState } from "../../integration/types.js";

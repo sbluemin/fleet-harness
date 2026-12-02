@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { fontFamilyForAxis, type ConsoleFontSettings } from "../shared/fonts.js";
+import { fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 
 import { fetchGlobalSettingsState, updateGlobalSettings } from "./global-settings-api.js";
 import { getShortcutOverrides, setShortcutOverrides } from "../../../core/client/src/integration/shortcut-bindings.js";

@@ -1,6 +1,6 @@
 import type { Readable, Writable } from "node:stream";
 import type { DesktopComputerUseMode, DesktopComputerUsePlatform } from "@fleet-console/protocol/desktop";
-import type { ComputerUseHostStatus, ComputerUsePermission } from "../shared/status.js";
+import type { ComputerUseHostStatus, ComputerUsePermission } from "@fleet-console/protocol/features/computer-use/shared/status";
 import type { FleetHelperClient } from "./fleet-helper.js";
 
 /**

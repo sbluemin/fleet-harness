@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import type { ConsoleTheaterSummary } from "../shared/console-state.js";
+import type { ConsoleTheaterSummary } from "@fleet-console/protocol/features/workspace/shared/console-state";
 import type { TheaterContribution } from "../shared/surface-contracts.js";
 import type { ClientTheaterInboxCapability, TheaterInboxAddress, TheaterInboxSnapshot } from "../shared/theater-inbox.js";
 

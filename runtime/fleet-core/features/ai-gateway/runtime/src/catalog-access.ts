@@ -1,4 +1,4 @@
-import { isProviderCatalogVisible } from "./model-family.js";
+import { isProviderCatalogVisible } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import { GATEWAY_MODELS, type GatewayModel, type GatewayProvider } from "./models.js";
 import type { ProviderStatus } from "./quota/types.js";
 

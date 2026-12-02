@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation } from "../../execution/shared/control.js";
-import { canonicalModelId } from "../../ai-gateway/shared/models.js";
-import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset, type ObjectiveGroupedEvent } from "../shared/records/types.js";
+import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation } from "@fleet-console/protocol/features/execution/shared/control";
+import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset, type ObjectiveGroupedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
-import { commanderRestFacts, restClock } from "../shared/board-state.js";
+import { commanderRestFacts, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { openUIFeedbackNote } from "@fleet-console/markdown/openui-feedback";
 import { commanderFreshTurnNotice, commanderRestTurn, humanWords, interruptedMemberMissionsNotice, memberFreshTurnNotice, memberMessageTurn, memberFailureTurn, memberUnreportedTurn, planTurn, restartTurn, startTurn, steerTurn, type PromptLanguage } from "./prompts.js";
 import { consultationNotice, decisionUpdateNotice, decisionsChangedForConsult } from "../shared/consultations.js";
@@ -13,8 +13,8 @@ import { createModelCatalog } from "./catalog.js";
 import { commanderRoutingPrompt, memberRoutingPrompt, ROUTING_ASSIGN_MAX_ITEMS, ROUTING_ASSIGN_MAX_PROMPT_SUM } from "./routing-prompt.js";
 import { COMMANDER_TOOL_RENAMES, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, MEMBER_TOOL_RENAMES } from "./objective-tools.js";
 import { checkedCriteria, lacksReportTool, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "./store.js";
-import { describeQuietMission, expectsReport, objectiveUnderway, quietElapsed, quietSince, REPORT_QUIET_MS } from "../shared/signals.js";
-import { COMMANDER_PRESET, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "../shared/types.js";
+import { describeQuietMission, expectsReport, objectiveUnderway, quietElapsed, quietSince, REPORT_QUIET_MS } from "@fleet-console/protocol/features/objectives/shared/signals";
+import { COMMANDER_PRESET, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
 import { deriveFailedOutcome } from "./views.js";
 
 /**
@@ -131,7 +131,7 @@ export interface LaunchService {
    */
   relay(fromSessionId: string, to: string, text: string, options?: { readonly replyTo?: string }): Promise<{ readonly messageId: string; readonly to: string; readonly delivery: ObjectiveMessageDelivery }>;
   /** 사람의 방송 — live 대상만 동시에 보내고, 휴면·미관측은 깨우지 않는다. */
-  broadcast(objectiveId: string, text: string, options?: LaunchOptions): Promise<import("../../execution/shared/conversation/types.js").GroupWriteResult>;
+  broadcast(objectiveId: string, text: string, options?: LaunchOptions): Promise<import("@fleet-console/protocol/features/execution/shared/conversation/types").GroupWriteResult>;
   /** 전체 중단 — 이미 있는 지휘관과 담당 Objective 에 인터럽트를 보낸다. */
   stop(objectiveId: string): Promise<{ readonly objective: Objective; readonly interrupted: number; readonly targets: readonly StopTarget[] }>;
   /** 전체 압축 — 지휘관과 objectiveId 가 있는 모든 구성원에게 "/compact" 를 보낸다. 큐잉·깨움·거절은 호스트 전달 경로가 정한다. */
@@ -317,7 +317,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (current.done) throw new ObjectiveStoreError("objective_done");
     return current;
   };
-  const patchObjective = (sessionId: string, patch: import("../shared/records/types.js").ObjectiveRecordPatchInput) => {
+  const patchObjective = (sessionId: string, patch: import("@fleet-console/protocol/features/objectives/shared/records/types").ObjectiveRecordPatchInput) => {
     if (!ctx.objectiveRecords.patch(sessionId, patch)) throw new ObjectiveStoreError("unknown_objective");
   };
   /**
@@ -2056,7 +2056,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const current = editableObjective(objectiveId);
       const ids = [current.id, ...current.members.map((member) => member.id)];
       const humanId = randomUUID();
-      const targets = await Promise.all(ids.map(async (targetId): Promise<import("../../execution/shared/conversation/types.js").GroupWriteResult["targets"][number]> => {
+      const targets = await Promise.all(ids.map(async (targetId): Promise<import("@fleet-console/protocol/features/execution/shared/conversation/types").GroupWriteResult["targets"][number]> => {
         if (!ctx.objectiveRecords.get(targetId)) return { targetId, outcome: "skipped", reason: "unknown_objectiveRecord" };
         if (ctx.consoleControl?.observe(targetId)?.lifecycle !== "live") return { targetId, outcome: "skipped", reason: "session_not_live" };
         try {

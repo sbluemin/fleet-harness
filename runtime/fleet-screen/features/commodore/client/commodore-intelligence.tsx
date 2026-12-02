@@ -1,7 +1,7 @@
-import { lowestQualifyingEffort, type AiGatewayRole, type AiGatewayRoleThresholds } from "@fleet-console/ai-gateway/model-family";
+import { lowestQualifyingEffort, type AiGatewayRole, type AiGatewayRoleThresholds } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import type { Translate } from "@fleet-console/i18n";
 
-import type { ObjectiveLaunchVariantRow } from "../../objectives/shared/records/types.js";
+import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 
 /**

@@ -4,8 +4,8 @@ import { createPortal } from "react-dom";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 
-import { DISPLAY_QUIET_MS, describeQuietMission, objectiveUnderway, quietElapsed, quietSince } from "../shared/signals.js";
-import { commanderMode, extensionOf, missionReady, missionTitle, unseenRecords, MAX_MISSION_TEXT, MAX_MISSION_TITLE, MAX_ROLE, type CommanderMode, type ObjectiveCriterion, type ObjectiveCriterionProposal, type ObjectiveMember, type MissionRecord, type Objective, type ObjectiveMission } from "../shared/types.js";
+import { DISPLAY_QUIET_MS, describeQuietMission, objectiveUnderway, quietElapsed, quietSince } from "@fleet-console/protocol/features/objectives/shared/signals";
+import { commanderMode, extensionOf, missionReady, missionTitle, unseenRecords, MAX_MISSION_TEXT, MAX_MISSION_TITLE, MAX_ROLE, type CommanderMode, type ObjectiveCriterion, type ObjectiveCriterionProposal, type ObjectiveMember, type MissionRecord, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { DecisionList } from "./decisions.js";
 import { Retrospective } from "./retrospective.js";
 import { ExtensionChip, ExtensionDivider, ExtensionHistory } from "./extensions.js";
@@ -23,7 +23,7 @@ import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, mem
 import { canOpenLedger, toggleLedger, useLedgerObjective, focusObjective, loadBoard, post, useObjectiveSummaries, objectivesApi, findAnyObjective, subscribeObjectiveOrFinished, loadObjective, openObjectiveOnPhone } from "./objectives-state.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
-import { commodoreAvatarKey } from "../../workspace/shared/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import {
   openFollowups,

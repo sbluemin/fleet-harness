@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
-import type { ObjectiveLaunchVariantChip, ObjectiveLaunchVariantRow } from "../../../objectives/shared/records/types.js";
+import type { ObjectiveLaunchVariantChip, ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 /** 트랙 좌우 안쪽 여백 — 손잡이 반지름과 같아야 양 끝 스톱에서 손잡이가 트랙을 넘지 않는다. */
 const EDGE = 13;

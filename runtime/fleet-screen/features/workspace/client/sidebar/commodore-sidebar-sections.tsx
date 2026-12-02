@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { MenuCheckGlyph, ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useCommodoreSidebarCommands } from "../../../commodore/client/sidebar-sections.js";
-import { MAX_SIDEBAR_SECTION_NAME, type CommodoreSidebarCommand, type CommodoreSidebarSection } from "../../../commodore/shared/contracts/sidebar-layout.js";
+import { MAX_SIDEBAR_SECTION_NAME, type CommodoreSidebarCommand, type CommodoreSidebarSection } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { useLongPress } from "../long-press.js";
 import { useContextMenuKeyboard } from "./context-menu-keyboard.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";

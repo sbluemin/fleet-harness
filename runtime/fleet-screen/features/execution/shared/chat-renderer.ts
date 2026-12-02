@@ -1,11 +1,11 @@
 import type { OpenUIDraftPort, OpenUIOpenPort, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 export type { OpenUIDraftPort, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
-import type { ComposerQuote } from "../client/composer-primitives/quotes.js";
+import type { ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { ComponentType, ReactNode } from "react";
 
-import type { ConversationReference } from "./conversation/references.js";
-import type { ConversationDecision, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "./conversation/types.js";
-import type { MongleActivity } from "../../workspace/shared/avatars.js";
+import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import type { ConversationDecision, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 /**
  * Agent chat transcript — the Objective chat view's turn renderer, offered to plugins that keep their own agent transcript.

@@ -1,4 +1,4 @@
-import type { ObjectiveGeometry, ObjectiveRecord } from "../../../objectives/shared/records/types.js";
+import type { ObjectiveGeometry, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import {
   readAgentChatCatalogPayload,
   readAgentChatJobDetailPayload,

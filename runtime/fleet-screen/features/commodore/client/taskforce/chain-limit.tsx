@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { createPortal } from "react-dom";
 import { MenuCheckGlyph, useSelect } from "@fleet-console/ui/react";
 import { SettingsRow } from "../../../settings/client/preferences-context.js";
-import { TASKFORCE_CHAIN_LIMITS, type TaskforceChainLimit } from "../../shared/contracts/taskforce.js";
+import { TASKFORCE_CHAIN_LIMITS, type TaskforceChainLimit } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "./i18n.js";
 
 const keyOf = (limit: TaskforceChainLimit) => limit === null ? "none" as const : `${limit}` as const;

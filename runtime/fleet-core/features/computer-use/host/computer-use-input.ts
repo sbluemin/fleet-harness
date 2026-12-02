@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { computerUseTools, WINDOWS_MENU_PROPERTY } from "./computer-use-tools.js";
 import { FleetHelperError } from "../runtime/fleet-helper.js";
-import type { ComputerUseOs } from "../shared/status.js";
+import type { ComputerUseOs } from "@fleet-console/protocol/features/computer-use/shared/status";
 
 const toZod = (inputSchema: unknown) => z.fromJSONSchema(inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
 const schemas = new Map(computerUseTools.map(({ name, inputSchema }) => [name, toZod(inputSchema)]));

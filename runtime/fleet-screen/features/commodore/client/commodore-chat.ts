@@ -1,13 +1,13 @@
 import type { AgentChatTranscriptAttachment, AgentChatTranscriptEntry, AgentChatTranscriptEvent, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
-import { splitQuotedPrompt } from "../../execution/client/composer-primitives/quotes.js";
-import { CONVERSATION_REFERENCE_MARK, referencePlainText, type ConversationReference } from "../../execution/shared/conversation/references.js";
-import { type ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import { splitQuotedPrompt } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
+import { CONVERSATION_REFERENCE_MARK, referencePlainText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { type ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
 import type { Translate } from "@fleet-console/i18n";
 
-import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } from "../shared/contracts/delivery.js";
-import { commodoreCliCause } from "../shared/contracts/cli-status.js";
-import { BOARD_TOOL_NAMES, COMMODORES_TOOL_NAMES } from "../shared/tool-names.js";
-import type { CommodoreAsk, CommodoreLiveEvent, CommodoreTranscriptEntry } from "../shared/contracts/types.js";
+import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
+import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import { BOARD_TOOL_NAMES, COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
+import type { CommodoreAsk, CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { readCommodore } from "./commodore-state.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";

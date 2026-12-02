@@ -1,6 +1,6 @@
-import { OPENUI_GUIDE } from "@fleet-console/markdown/openui-guide";
-import { memberFailureReason } from "../shared/signals.js";
-import { MAX_CONTEXT, missionTitle, type ObjectiveActor, type ObjectiveEditKind, type Objective, type ObjectiveMember, type ObjectiveMemberFailure, type ObjectiveMemberUnreported } from "../shared/types.js";
+import { OPENUI_GUIDE } from "@fleet-console/protocol/foundation/markdown/openui-guide";
+import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
+import { MAX_CONTEXT, missionTitle, type ObjectiveActor, type ObjectiveEditKind, type Objective, type ObjectiveMember, type ObjectiveMemberFailure, type ObjectiveMemberUnreported } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
  * 프롬프트 — 지휘관에게 가는 사람의 말 한 줄뿐이다. 시스템 지침은 없다: 지휘관은 `fleet-commander` 도구 설명과 보드를 읽고

@@ -1,4 +1,4 @@
-import type { ObjectiveResult } from "../shared/results.js";
+import type { ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/results";
 
 type EvidenceResult = Extract<ObjectiveResult, { kind: "evidence" }>;
 

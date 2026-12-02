@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type { createCommodoreOwnership } from "./ownership.js";
 import { createCommodoreStore, type CommodoreStore } from "./store.js";
-import type { CommodoreCoordinates } from "../shared/contracts/types.js";
+import type { CommodoreCoordinates } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
-import { canonicalModelId, clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts, type ModelRosterTarget } from "../../ai-gateway/shared/models.js";
+import { canonicalModelId, clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import type { ModelRosterHost } from "../../ai-gateway/host/model-ports.js";
 
 /** 생성 도구에서 모델을 생략했을 때의 사령관·지휘관 기본 좌표. */

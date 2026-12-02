@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { COMPUTER_USE_PERMISSION_REQUEST_PATH, type ComputerUseSettingsStatus } from "../../computer-use/shared/status.js";
+import { COMPUTER_USE_PERMISSION_REQUEST_PATH, type ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { SettingsRow, SettingsToggle } from "./preferences-context.js";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";

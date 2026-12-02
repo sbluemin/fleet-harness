@@ -31,7 +31,7 @@ import {
   Vector3,
 } from "three";
 
-import type { IdentityTone } from "../../../workspace/shared/identity-tones.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,

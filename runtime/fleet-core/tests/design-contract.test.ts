@@ -12,7 +12,7 @@ import {
   PANE_CONTAINER_INSET_ALLOWANCE,
   PANE_WIDTH_CLASS_PX,
   resolvePaneDefaultWidth,
-} from "../core/client/src/chrome/rail/pane-width.js";
+} from "../../fleet-screen/core/client/src/chrome/rail/pane-width.js";
 
 const CONSOLE_ROOT = new URL("../", import.meta.url);
 const CLIENT_ROOT = new URL("../core/client/src/", import.meta.url);
