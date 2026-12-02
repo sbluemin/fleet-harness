@@ -125,7 +125,7 @@ async function objectiveSession(service: ComputerUseService, language: "en" | "k
   const call = async (name: string, args: unknown = {}) => (await (await fetch(endpoint.url, {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${issued[0]!.token}` },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-  })).json()).result as { isError: boolean; content: { text: string }[] };
+  })).json() as { result: { isError: boolean; content: { text: string }[] } }).result;
   return { issued, call };
 }
 

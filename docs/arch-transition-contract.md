@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.44, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.46, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -254,9 +254,39 @@ export interface ConnectionSlot {
   readonly preferred: string | null;
 }
 
+/** What an addition of a server came to: one started with `ServerManagement.add`, or one the runtime started itself. */
+export type ServerAddResult =
+  /** The server is in `connections.all` under `id` (an existing `id` when the link was for a server already there). */
+  | { readonly ok: true; readonly id: string }
+  | {
+      readonly ok: false;
+      /**
+       * One of: `pairing_target_invalid` (the link cannot be read), `pin_mismatch` (the certificate does not match the link's
+       * fingerprint; nothing was sent), `unreachable` (not reached, or an answer outside the contract), `remote_link_rejected`
+       * (join 401: the link expired or was used), `host_mismatch` (join 403), `paired_device_limit` (join 409),
+       * `too_many_attempts` (join 429), `busy` (join 503), `remote_link_cookie_failed` (the server's cookie breaks the policy),
+       * `remote_target_persist_failed` (the device could not store the server), `remote_host_is_self` (the link is for the
+       * server this device already holds as its home), `approval_canceled` (the person cancelled the runtime's own confirmation,
+       * such as the fingerprint check; the screen shows no failure for it). A runtime may also pass a code the server
+       * gave. The screen treats the value as a code only: it shows its own sentence for the codes above and a general one for any
+       * other value, and never shows the value itself.
+       */
+      readonly reason: string;
+      /** The server's `Retry-After` in milliseconds, when it sent one (`too_many_attempts`, `busy`). */
+      readonly retryAfterMs?: number;
+    };
+
 export interface ServerManagement {
   /** Starts pairing from an access link or QR payload. Fingerprint confirmation is the runtime's own UI. */
-  add(accessLink: string): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string }>;
+  add(accessLink: string): Promise<ServerAddResult>;
+  /**
+   * Results of additions the runtime started itself, outside the screen: an access link the operating system handed to the app
+   * (`fleet://join…`). The listener is called once per result, in the order they ended, so the same failure twice is reported
+   * twice. A success is reported after `connections.all` holds its `id`. A result that ended before any listener was attached is
+   * kept, the latest one only, and delivered to the next listener attached. Carries no link, token, origin or fingerprint.
+   * Returns unsubscribe. Null where the runtime never starts an addition itself.
+   */
+  readonly onExternalAdd: ((listener: (result: ServerAddResult) => void) => () => void) | null;
   forget(id: string): Promise<void>;
   /** Change the label the person sees. The connection's `label` value follows. */
   rename(id: string, label: string): Promise<void>;
@@ -473,6 +503,8 @@ export interface PageSlot {
   presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
   /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
   focusWindow(surface: PageSurface): void;
+  /** Close the surface's detached window, with the same result as the person pressing that window's own close button. Does nothing unless the surface is detached. */
+  closeWindow(surface: PageSurface): void;
   /**
    * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
    * calling the detach function. Returns unsubscribe.
@@ -667,7 +699,7 @@ Refusals of the ticket request, as `{"error": …}`:
 | both | 401 | `unauthorized` | Handled by the connection as in section 7.1, not passed to the screen as a refusal |
 | both | 503 | `console_starting`, `archive_recovery_required` | The server is not ready; the connection treats it as unreachable |
 
-After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 terminal_unavailable` or `1013 chat_unavailable` (nothing to attach to), `4001 terminal_closed` (the PTY ended) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
+After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 terminal_unavailable` or `1013 chat_unavailable` (nothing to attach to), `4001 terminal_closed` (the PTY ended, or the session went away while the socket was being attached), `1008 terminal_buffer_overflow` (a `control` terminal socket sent more than 64 frames or more than 64 KiB while the server was still attaching it, that is while the session started and its replay was sent: the server discards the frames it had kept for that socket and closes it; the session is unaffected, and the client may reconnect) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
 
 ## 8. Concurrent access rules
 
@@ -852,3 +884,5 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.42 | 2026-12-03 | Section 6.3 rule 1 replaced (screen-web decision `dfd43182`, Commodore request): the screen draws its popups in the console area of its own document, which is the containing block and size reference of a popup; `popups.root` is only for a popup that cannot stay inside the console area, decided once when it opens; the runtime's own chrome popups are the runtime's. The opening sentence follows. Rules 2–5 and the slot's shape are unchanged. |
 | v0.43 | 2026-12-03 | Section 7 (desktop lane request, answer `98661f83`): the Desktop relay reaches a remote server over per-connection Node TLS sockets pinned to its fingerprint, not Electron's `net` stack (in the Windows measurement Chromium's per-host certificate decision mixed ports and WSL servers), so it does not use the operating system's proxy settings; home and WSL servers are reached over loopback HTTP; remote sockets upgrade on the same pinned socket. Relay rule 5's Desktop sentence: at most 12 sockets per server, ten left for requests beside two streams, above the screen's budget of 6; the open-stream case over the Node relay is not yet measured. One sentence the desktop lane asked for (where the management proof is attached) waits for its code fix. |
 | v0.44 | 2026-12-03 | Section 7 relay rule 5: the open-stream case over the Desktop Node relay is measured in a unit test (desktop `4933f3e39`: four servers with two SSE streams each, six concurrent requests per server, all 24 answered, over loopback HTTP and pinned HTTPS, macOS); the real-app numbers come from the desktop lane's multi-server measurement. |
+| v0.45 | 2026-12-03 | Section 6.1 (Commodore decision B, screen-web decision `1b2df3c2`, text from `runtime/fleet-screen/slots/index.ts` at screen-web `93f91428b`): `ServerAddResult` names the result of adding a server, with twelve failure reasons and `retryAfterMs`; `ServerManagement.add` returns it; new `ServerManagement.onExternalAdd` reports additions the runtime started itself (an access link the operating system handed to the app), once per result, a success only after `connections.all` holds its id, the latest result kept until a listener attaches, no link, token, origin or fingerprint; null where the runtime never starts one. The screen treats `reason` as a code only and never shows it. The list of what a runtime draws itself is unchanged. |
+| v0.46 | 2026-12-03 | Section 6.4 (screen-web proposal, desktop agreed, Commodore request): `PageSlot.closeWindow(surface)`, the pair of `focusWindow`: closes the detached window with the same result as its own close button (rule 5: `none`, then a `show` request); does nothing unless detached. Canary's screen close button also closed the detached window, and the slot had no way to do it; Mobile has no detached window. Section 7.2 close codes (screen-web draft, Commodore request; server facts from core `session-manager.ts`, `2a2b60501` and `62efc7d3e`): `1008 terminal_buffer_overflow` when a `control` terminal socket sends more than 64 frames or 64 KiB before the server finishes attaching it (the kept frames are discarded, the session is unaffected, the client may reconnect); `4001 terminal_closed` also when the session went away while the socket was being attached. |
