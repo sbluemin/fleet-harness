@@ -153,8 +153,26 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const answer = JSON.stringify({ id: requests[0].id, decision: "always" });
     const headers = { origin: `https://${BIND_HOST}:${fixture.remotePort}` };
     expect(spawnHelper).not.toHaveBeenCalled();
-    expect((await remoteRequest(fixture, "POST", "/api/v1/approvals/answer", answer, monitor, headers)).status).toBe(401);
-    expect((await remoteRequest(fixture, "POST", "/api/v1/commodore/message", JSON.stringify({ commodoreId, text: "test" }), monitor, headers)).status).toBe(401);
+    for (const [route, payload] of [
+      ["/api/v1/approvals/answer", answer],
+      ["/api/v1/commodore/message", JSON.stringify({ commodoreId, text: "test" })],
+      ["/api/v1/standalone-cli/ticket", JSON.stringify({ cli: "claude" })],
+      ["/api/v1/agent/ticket", JSON.stringify({ objectiveId: objectiveRecord.id, channel: "chat" })],
+    ] as const) {
+      const denied = await remoteRequest(fixture, "POST", route, payload, monitor, headers);
+      expect(denied.status).toBe(403);
+      expect(JSON.parse(denied.body)).toEqual({ error: "monitoring_read_only" });
+    }
+    // 403 거절은 세션을 끊지 않는다 — 같은 monitoring 세션의 읽기는 그대로 200이다.
+    expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, monitor, headers)).status).toBe(200);
+    // 미인증·오류 쿠키는 유효 경로와 무관하게 모두 동일한 401이다(403 구분은 유효 자격에만 보인다).
+    for (const badCookie of [undefined, `fleet_console_pairing_${fixture.remotePort}=invalid`]) {
+      for (const route of ["/api/v1/approvals/answer", "/api/v1/console-sidebar/alias", "/api/v1/console-sidebar/unknown"]) {
+        const unauth = await remoteRequest(fixture, "POST", route, "{}", badCookie, headers);
+        expect(unauth.status).toBe(401);
+        expect(JSON.parse(unauth.body)).toEqual({ error: "unauthorized" });
+      }
+    }
     monitorEvents.close();
     const full = await joinAs(fixture, "full", "Full-access device");
     expect((await remoteRequest(fixture, "POST", "/api/v1/approvals/answer", answer, full, headers)).status).toBe(200);
@@ -321,7 +339,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(monitorDirectory.status).toBe(200);
     expect(JSON.parse(monitorDirectory.body).writable).toBe(false);
     const edit = JSON.stringify({ commodoreId, alias: "미전환 편집" });
-    expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, monitoring)).status).toBe(401);
+    const monitorAlias = await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, monitoring);
+    expect(monitorAlias.status).toBe(403);
+    expect(JSON.parse(monitorAlias.body)).toEqual({ error: "monitoring_read_only" });
     expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, paired, { Origin: "https://foreign.invalid" })).status).toBe(403);
     expect((await remoteRequest(fixture, "POST", `${sidebar}alias`, edit, paired)).status).toBe(200);
     expect(JSON.parse((await remoteRequest(fixture, "GET", `${sidebar}runtime`, undefined, paired)).body).commodores[0].name).toBe("미전환 편집");

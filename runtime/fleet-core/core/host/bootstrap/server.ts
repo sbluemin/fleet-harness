@@ -1870,7 +1870,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * 지나간다. 나머지는 이 리스너에서 발급된 세션을 요구한다. 라우트마다 흩어진 게이트에
    * 원격을 맡기면 하나만 빠져도 통째로 열리므로, 판정을 라우팅 이전 한 곳에서 끝낸다.
    */
-  function remoteRequestAdmission(listener: ListenerIdentity, req: http.IncomingMessage, pathname: string): { admitted: true; sessionHandle: string | null } | { admitted: false; reason?: ControlReclaimedReason } {
+  function remoteRequestAdmission(
+    listener: ListenerIdentity,
+    req: http.IncomingMessage,
+    pathname: string,
+  ):
+    | { readonly admitted: true; readonly sessionHandle: string | null }
+    | { readonly admitted: false; readonly status: 401; readonly reason?: ControlReclaimedReason }
+    | { readonly admitted: false; readonly status: 403; readonly error: "monitoring_read_only" } {
     // 자격 없이 판정까지 가는 경로는 조인뿐이다. 페어링은 전용 앱으로만 이루어지고 브라우저는
     // 자기서명 인증서의 지문을 대조할 수 없으므로, 브라우저를 향한 안내 표면을 두지 않는다.
     //
@@ -1881,29 +1888,36 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (pathname === "/api/v1/join") return { admitted: true, sessionHandle: null };
     if (pathname.startsWith(CONSOLE_SIDEBAR_PATH)) {
       const target = sidebarTarget(pathname);
-      if (!target || req.method !== target.method) return { admitted: false };
+      if (!target || req.method !== target.method) return { admitted: false, status: 401 };
       const paired = pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience);
+      // 미인증·오류 페어링은 항상 401로 통일해 유효 경로 여부를 드러내지 않는다.
+      if (!paired) return { admitted: false, status: 401 };
       // 사이드바는 화면 접속이 아니다. full 페어링만 쓰며 monitoring은 읽기만 하고,
       // resolveSession/join/lastSeenAt/제어 보유자를 전혀 건드리지 않는다.
-      return paired && (target.read || paired.access === "full") ? { admitted: true, sessionHandle: null } : { admitted: false };
+      return target.read || paired.access === "full"
+        ? { admitted: true, sessionHandle: null }
+        : { admitted: false, status: 403, error: "monitoring_read_only" };
     }
     if (pathname === CONSOLE_ROSTER_PATH) {
-      if (!isReadOnlyRequest(req)) return { admitted: false };
+      if (!isReadOnlyRequest(req)) return { admitted: false, status: 401 };
       // 페어링 명부는 접속이 아니다. 세션 쿠키가 함께 와도 세션을 해석·연장·묶지 않고,
       // peek만 써서 lastSeenAt과 제어권, 끝난 세션의 사유까지 그대로 둔다.
       if (pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience) !== null) return { admitted: true, sessionHandle: null };
     }
     const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
     if (session !== null) {
-      // monitoring 자격은 보기만 한다. 등급이 사고 후 범위를 좁히려면 여기서 실제로 막혀야 한다.
-      return session.access !== "monitoring" || isReadOnlyRequest(req) ? { admitted: true, sessionHandle: session.handle } : { admitted: false };
+      // monitoring 자격은 보기만 한다. 살아 있는 monitoring 세션의 쓰기는 403 monitoring_read_only로
+      // 거절해 릴레이가 세션 만료(401)로 오인해 재조인하지 않게 한다.
+      return session.access !== "monitoring" || isReadOnlyRequest(req)
+        ? { admitted: true, sessionHandle: session.handle }
+        : { admitted: false, status: 403, error: "monitoring_read_only" };
     }
-    // 세션이 없다는 것은 회수·대체·만료·재시작 중 하나다. 그 기기가 아직 들고 있는 페어링
+    // 세션이 없다는 것은 회수·만료·재시작 중 하나다. 그 기기가 아직 들고 있는 페어링
     // 쿠키로 끝난 사유를 찾아 — handle·기기 이름·openedAt은 들여다보지 않는다. 페어링이 없거나
     // 사유가 없으면(재시작·유휴) 지금처럼 사유 없는 401이다.
     const paired = pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience);
     const reason = paired === null ? null : access.lookupSessionEnd(paired.id);
-    return reason === null ? { admitted: false } : { admitted: false, reason };
+    return reason === null ? { admitted: false, status: 401 } : { admitted: false, status: 401, reason };
   }
 
 
@@ -1943,7 +1957,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (listener && listener.audience !== "local") {
       const admission = remoteRequestAdmission(listener, req, pathname);
       if (!admission.admitted) {
-        writeJson(res, 401, admission.reason === undefined ? { error: "unauthorized" } : { error: "unauthorized", reason: admission.reason });
+        if (admission.status === 403) {
+          writeJson(res, 403, { error: admission.error });
+        } else {
+          writeJson(res, 401, admission.reason === undefined ? { error: "unauthorized" } : { error: "unauthorized", reason: admission.reason });
+        }
         return;
       }
       // 입장시킨 세션에 이 응답을 묶는다. 그 세션이 끝나면 SSE든 진행 중 요청이든 함께 닫힌다.
