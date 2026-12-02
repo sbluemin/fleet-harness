@@ -66,7 +66,6 @@ function createBucket(server: ServerStore | null): CommanderFoldsBucket {
   const synced = createServerSyncedValue({
     field: "commanderFolds",
     server,
-    isActive: () => server === activeServer,
     defaultValue: OPEN,
     readCache: () => readCache(storage),
     writeCache: (next) => writeCache(storage, next),

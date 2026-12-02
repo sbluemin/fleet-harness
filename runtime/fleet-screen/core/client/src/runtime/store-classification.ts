@@ -80,12 +80,16 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/standalone-cli/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:standalone-cli" },
   { path: "features/objectives/client/followups.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:followups" },
   { path: "features/objectives/client/objectives-state.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:state" },
+  { path: "features/workspace/client/command-board/command-board-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:command-board", note: "2층 분리: open·selectedCommodores는 서버별, viewMode는 storage.device" },
   { path: "features/workspace/client/commander-tab/commander-folds.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:commander-folds" },
   { path: "features/workspace/client/commander-tab/commander-sort.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:commander-sort" },
   { path: "features/workspace/client/conversation/context-rail/store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:context-rail" },
   { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:conversation-surface" },
   { path: "features/workspace/client/conversation/workbench/workbench-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:workbench" },
   { path: "features/workspace/client/sidebar/commander-expansion.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:commander-expansion" },
+  { path: "features/workspace/client/sidebar/group-collapse-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:group-collapse" },
+  { path: "features/workspace/client/sidebar/objective-records-side-bar-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:sidebar-activity", note: "2층 분리: 폭·수동 접힘은 storage.device, 활동 전이 기준선은 workspace:sidebar-activity" },
+  { path: "features/workspace/client/theater-inbox/store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:theater-inbox" },
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
   { path: "core/client/src/runtime/layout-policy.ts", category: "device", owner: "skeleton", note: "slots.shell.layout 반응형 배치 정책" },
@@ -119,14 +123,10 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/quota/client/summary-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:summary') 등록" },
   { path: "features/quota/client/toolbar-setting.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:toolbar-setting') 등록" },
   { path: "features/workspace/client/avatar-events.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:avatar-book') 등록" },
-  { path: "features/workspace/client/command-board/command-board-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:command-board') 등록(임시 비움, 배치 4c retain 예정)" },
   { path: "features/workspace/client/conversation/context-rail/mobile.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:mobile-context-rail') 등록" },
   { path: "features/workspace/client/conversation/conversation-slots.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:conversation-slots') 등록(거울 3종만 초기화)" },
-  { path: "features/workspace/client/sidebar/group-collapse-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:group-collapse') 등록(배치 4c serverStore.storage 분리 예정)" },
-  { path: "features/workspace/client/sidebar/objective-records-side-bar-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:sidebar-activity') 등록(활동 기준선만 초기화, 배치 4c retain 예정)" },
   { path: "features/workspace/client/sidebar/remote-sidebar-store.ts", category: "reset-on-switch", owner: "feature-a", note: "M2 새 사이드바 통합 후 삭제 예정 · registerConnectionSwitchReset('workspace:remote-sidebar') 등록" },
   { path: "features/workspace/client/sidebar/unified-sidebar.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:unified-sidebar') 등록" },
-  { path: "features/workspace/client/theater-inbox/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:theater-inbox') 등록(임시 비움, 배치 4c retain 예정)" },
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },

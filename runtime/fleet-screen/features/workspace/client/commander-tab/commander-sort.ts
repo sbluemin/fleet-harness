@@ -89,7 +89,6 @@ function createBucket(server: ServerStore | null): CommanderSortBucket {
   const synced = createServerSyncedValue({
     field: "commanderSort",
     server,
-    isActive: () => server === activeServer,
     defaultValue: DEFAULT_SORT,
     readCache: () => readCache(storage),
     writeCache: (next) => writeCache(storage, next),

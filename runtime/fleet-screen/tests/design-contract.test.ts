@@ -1171,8 +1171,8 @@ describe("Console core design contract", () => {
     expect(app).toContain("useEffect(() => subscribeObjectiveActivityTracking(), []);");
     expect(idleArrival).toContain("idleArrivalIds: new Set(),");
     expect(idleArrival).toContain("export function subscribeIdleArrival(");
-    expect(sideBarStore).toContain("let previousActivityById = new Map<string, SideBarStatus>();");
-    expect(sideBarStore).toContain("let baselinedLiveActivityIds = new Set<string>();");
+    expect(sideBarStore).toContain("previousActivityById: new Map(),");
+    expect(sideBarStore).toContain("baselinedLiveActivityIds: new Set(),");
     expect(sideBarStore).not.toContain("idleUnseenIds");
     // 마크 축과 표시 활동 축은 갈라진 채로 각자의 자리에 실린다 — 하나로 합치면 색이 칸을 따라간다.
     expect(activity).toContain('return activity === "idle" && idleArrivalIds.has(objectiveId) ? "unseen" : activity;');
