@@ -346,29 +346,70 @@ final class TargetStoreTests: XCTestCase {
     XCTAssertEqual(kvV4.string(forKey: TargetStore.unreadableV4Key), corruptV4)
   }
 
-  func testResumeIdentityReusesSavedIdentityUnlessTheLiveGatewayHoldsIt() {
-    let kv = InMemoryKeyValueStore()
-    let deck = TargetStore(store: kv)
-    let stored = target("https://one.example:1001", "one.example", 1001)
-    let other = target("https://two.example:1002", "two.example", 1002)
-    let fresh = LoopbackIdentity(host: "127.0.0.1", port: 49999)
+  /// 규격 6절 끝(임무 4 사): targets-v3 안에 같은 출처가 중복돼 있어도 옮긴 것으로 세어 옛 키를 지우고
+  /// legacy_partial을 찍지 않는다. 못 옮긴 것은 읽히지 않는 항목만 센다.
+  func testMigrationCountsDuplicateOriginsAsMigratedAndDeletesLegacyV3() throws {
+    var logs: [String] = []
+    let logLock = NSLock()
+    FleetLog.setGatewaySink { line in
+      logLock.lock(); logs.append(line); logLock.unlock()
+    }
+    defer { FleetLog.setGatewaySink(nil) }
 
-    XCTAssertEqual(deck.resumeIdentity(stored, live: nil, hasLiveGateway: false) { fresh }, stored.loopback)
-    XCTAssertEqual(deck.resumeIdentity(stored, live: other, hasLiveGateway: true) { fresh }, stored.loopback)
-    XCTAssertEqual(deck.resumeIdentity(stored, live: stored, hasLiveGateway: true) { fresh }, fresh)
-  }
+    // 1. 같은 출처 중복만 있는 v3 -> 중복은 옮긴 것으로 세고 v3 키 삭제, legacy_partial 로그 없음.
+    let kvDup = InMemoryKeyValueStore()
+    let v3Dup: [String: Any] = [
+      "active": "https://one.example:1001",
+      "targets": [
+        ["id": "dup-1", "origin": "https://one.example:1001", "hostname": "one.example", "port": 1001, "label": "OneFirst",
+         "fingerprint": String(repeating: "A", count: 64)],
+        ["id": "dup-2", "origin": "https://one.example:1001", "hostname": "one.example", "port": 1001, "label": "OneSecond",
+         "fingerprint": String(repeating: "B", count: 64)],
+        ["id": "ok-2", "origin": "https://two.example:1002", "hostname": "two.example", "port": 1002, "label": "Two",
+         "fingerprint": String(repeating: "C", count: 64)],
+      ],
+    ]
+    let v3DupRaw = String(decoding: try JSONSerialization.data(withJSONObject: v3Dup), as: UTF8.self)
+    kvDup.set(v3DupRaw, forKey: TargetStore.legacyV3Key)
 
-  func testLiveSameTargetGetsFreshIdentityButColdRestartReusesPersistedIdentity() {
-    let activeIdentity = LoopbackIdentity(host: "127.0.0.1", port: 43871)
-    let active = PersistedTarget(
-      origin: "https://fleet.example", hostname: "fleet.example", port: 443, label: "Fleet",
-      fingerprint: String(repeating: "A", count: 64), loopback: activeIdentity)
-    let candidate = AccessTarget(
-      origin: "https://fleet.example", hostname: "fleet.example", port: 443, label: "Fleet",
-      token: "token-token-token-1", fingerprint: String(repeating: "A", count: 64))
-    let freshIdentity = LoopbackIdentity(host: "127.0.0.1", port: 43872)
-    XCTAssertEqual(TargetStore.selectIdentity(candidate, active, false) { freshIdentity }, activeIdentity)
-    XCTAssertEqual(TargetStore.selectIdentity(candidate, active, true) { freshIdentity }, freshIdentity)
+    let migratedDup = TargetStore(store: kvDup)
+    XCTAssertEqual(migratedDup.records().map(\.id), ["dup-1", "ok-2"])
+    XCTAssertEqual(migratedDup.records().first?.target.label, "OneFirst")
+    XCTAssertNil(kvDup.string(forKey: TargetStore.legacyV3Key), "출처 중복만 있는 targets-v3는 지워져야 한다")
+    logLock.lock()
+    let dupLogs = logs
+    logs.removeAll()
+    logLock.unlock()
+    XCTAssertTrue(dupLogs.isEmpty, "출처 중복만 있으면 legacy_partial 로그가 찍히면 안 된다: \(dupLogs)")
+
+    // v4가 이미 있을 때 출처 중복만 있는 잔여 v3도 정리된다.
+    kvDup.set(v3DupRaw, forKey: TargetStore.legacyV3Key)
+    _ = TargetStore(store: kvDup).records()
+    XCTAssertNil(kvDup.string(forKey: TargetStore.legacyV3Key))
+
+    // 2. 중복 항목 + 깨진 항목이 섞인 v3 -> 읽힌 2건(중복 포함)/전체 3건으로 세고 v3 키 보존.
+    let kvMixed = InMemoryKeyValueStore()
+    let v3Mixed: [String: Any] = [
+      "active": "https://one.example:1001",
+      "targets": [
+        ["id": "mix-1", "origin": "https://one.example:1001", "hostname": "one.example", "port": 1001, "label": "One",
+         "fingerprint": String(repeating: "A", count: 64)],
+        ["id": "mix-dup", "origin": "https://one.example:1001", "hostname": "one.example", "port": 1001, "label": "OneDup",
+         "fingerprint": String(repeating: "B", count: 64)],
+        ["id": "mix-bad", "origin": "https://bad.example:1003", "hostname": "bad.example", "port": 1003, "label": "Bad",
+         "fingerprint": "not-a-valid-fingerprint"],
+      ],
+    ]
+    let v3MixedRaw = String(decoding: try JSONSerialization.data(withJSONObject: v3Mixed), as: UTF8.self)
+    kvMixed.set(v3MixedRaw, forKey: TargetStore.legacyV3Key)
+
+    let migratedMixed = TargetStore(store: kvMixed)
+    XCTAssertEqual(migratedMixed.records().map(\.id), ["mix-1"])
+    XCTAssertEqual(kvMixed.string(forKey: TargetStore.legacyV3Key), v3MixedRaw, "깨진 항목이 있으면 targets-v3를 보존해야 한다")
+    logLock.lock()
+    let mixedLogs = logs
+    logLock.unlock()
+    XCTAssertEqual(mixedLogs, ["gw store legacy_partial 2/3"])
   }
 
   func testStableLoopbackOriginsAreHostScopedAndHttps() {

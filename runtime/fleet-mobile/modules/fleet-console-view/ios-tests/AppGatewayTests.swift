@@ -1096,6 +1096,28 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(reopenUnpaired.bodyString, #"{"ok":false,"reason":"unauthorized"}"#)
     XCTAssertEqual(gw2.targetState(for: try XCTUnwrap(store2.find(id: recA.id))), .unpaired)
     XCTAssertEqual(store2.find(id: recA.id)?.closed, false)
+
+    // 7. 규격 4.3절: 토큰 없는 join(attach·reopen)의 409 -> reason:"unreachable" + serverReason + closed 저장 + 뒤따르는 attach join 0건
+    lock.lock(); joinStatus = 409; joinBody = #"{"error":"session_conflict"}"#; lock.unlock()
+    let hitsBefore409 = serverA.hitCount()
+    let attach409 = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/attach")
+    XCTAssertEqual(attach409.status, 200)
+    XCTAssertEqual(attach409.bodyString, #"{"ok":false,"reason":"unreachable","serverReason":"session_conflict"}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true, "토큰 없는 join 409는 closed로 저장해야 한다")
+    XCTAssertEqual(serverA.hitCount(), hitsBefore409 + 1)
+
+    // 뒤따르는 attach는 closed 문에서 차단되어 서버에 닿지 않는다(join 0건).
+    let followUpAttach = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/attach")
+    XCTAssertEqual(followUpAttach.status, 200)
+    XCTAssertEqual(followUpAttach.bodyString, #"{"ok":false,"reason":"closed"}"#)
+    XCTAssertEqual(serverA.hitCount(), hitsBefore409 + 1, "closed 뒤 attach는 서버로 join을 보내면 안 된다")
+
+    // 코드 없는 409(reopen) -> serverReason:"conflict" 기본값 + closed 유지
+    lock.lock(); joinStatus = 409; joinBody = #"{}"#; lock.unlock()
+    let reopen409Empty = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+    XCTAssertEqual(reopen409Empty.status, 200)
+    XCTAssertEqual(reopen409Empty.bodyString, #"{"ok":false,"reason":"unreachable","serverReason":"conflict"}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true)
   }
 
   func testReasoned401ClosesOtherSocketsAndChannelsForSameTargetWhileDeliveringBodyAndPreservingOtherTargets() throws {
@@ -2188,6 +2210,226 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertNil(try jar.readRemote(origin, server.port), "버려진 쿠키가 저장되면 안 된다")
   }
 
+  /// 규격 5.1절 "자격의 순서" 6번: 잊기 요청이 걸린(응답 없는 소켓) attach·reopen join을 즉시 끊어
+  /// 1초 안에 기록 삭제·목록 알림이 끝나며, 같은 출처의 진행 중인 add는 끊지 않는다.
+  func testDeleteCancelsHungAttachAndReopenImmediatelyWithoutCancellingInFlightAdd() throws {
+    let lock = NSLock()
+    var heldConnections: [NWConnection] = []
+    var joinEntered: DispatchSemaphore?
+    var addRelease: DispatchSemaphore?
+    var respondToAdd = false
+
+    let server = try ScriptableTlsServer { req, conn in
+      guard req.target == "/api/v1/join" else {
+        ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+        return
+      }
+      let json = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
+      let hasToken = (json?["token"] as? String) != nil
+      lock.lock()
+      let entered = joinEntered
+      let release = addRelease
+      let shouldReplyAdd = respondToAdd && hasToken
+      if !shouldReplyAdd {
+        heldConnections.append(conn)
+      }
+      lock.unlock()
+
+      if shouldReplyAdd {
+        DispatchQueue.global().async {
+          entered?.signal()
+          _ = release?.wait(timeout: .now() + .seconds(5))
+          ScriptableTlsServer.sendSimple(
+            conn, status: 200, contentType: "application/json",
+            body: Data(#"{"access":"full"}"#.utf8),
+            extraHeaders: [
+              "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-add-survived; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+              "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-add-survived; HttpOnly; Secure; SameSite=Strict; Path=/",
+            ]
+          )
+        }
+      } else {
+        // 응답하지 않는 소켓: 요청만 받고 답을 보내지 않은 채 연결을 유지한다.
+        entered?.signal()
+      }
+    }
+    defer {
+      lock.lock(); let conns = heldConnections; heldConnections.removeAll(); lock.unlock()
+      for c in conns { c.cancel() }
+      server.stop()
+    }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let client = TestTlsClient(gateway: gw)
+
+    // 1. 응답 없는 서버에 attach 중 DELETE -> 1초 안에 삭제 + onServersChanged 도착
+    let recAttach = try registerServer(server, in: store, jar: jar, label: "HungAttach")
+    let attachEntered = DispatchSemaphore(value: 0)
+    let attachChanged = DispatchSemaphore(value: 0)
+    lock.lock(); joinEntered = attachEntered; respondToAdd = false; lock.unlock()
+    gw.onServersChanged = { attachChanged.signal() }
+
+    let attachDone = DispatchGroup()
+    var attachResp: ClientHttpResponse?
+    attachDone.enter()
+    DispatchQueue.global().async {
+      attachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recAttach.id)/attach", timeoutMs: 12_000)
+      attachDone.leave()
+    }
+    XCTAssertEqual(attachEntered.wait(timeout: .now() + .seconds(3)), .success)
+
+    let tAttach = DispatchTime.now()
+    let delAttachResp = try client.http(method: "DELETE", path: "/app/v1/servers/\(recAttach.id)", timeoutMs: 12_000)
+    let changedAttachOk = attachChanged.wait(timeout: .now() + .seconds(2)) == .success
+    let deleteAttachMs = Int((DispatchTime.now().uptimeNanoseconds - tAttach.uptimeNanoseconds) / 1_000_000)
+    print("METRIC delete_during_hung_attach_ms=\(deleteAttachMs)")
+
+    XCTAssertEqual(delAttachResp.status, 204)
+    XCTAssertTrue(changedAttachOk, "DELETE 뒤 목록 갱신 알림(onServersChanged)이 와야 한다")
+    XCTAssertNil(store.find(id: recAttach.id))
+    XCTAssertEqual(attachDone.wait(timeout: .now() + .seconds(3)), .success)
+    XCTAssertEqual(attachResp?.status, 404)
+    XCTAssertLessThan(deleteAttachMs, 1_000, "걸린 attach 중 잊기는 1초 안에 끝나야 한다 (실측 \(deleteAttachMs)ms)")
+
+    // 2. 응답 없는 서버에 closed 대상 reopen 중 DELETE -> 1초 안에 삭제 + onServersChanged 도착
+    let recReopen = try registerServer(server, in: store, jar: jar, label: "HungReopen")
+    XCTAssertTrue(store.setClosed(id: recReopen.id, true))
+    let reopenEntered = DispatchSemaphore(value: 0)
+    let reopenChanged = DispatchSemaphore(value: 0)
+    lock.lock(); joinEntered = reopenEntered; respondToAdd = false; lock.unlock()
+    gw.onServersChanged = { reopenChanged.signal() }
+
+    let reopenDone = DispatchGroup()
+    var reopenResp: ClientHttpResponse?
+    reopenDone.enter()
+    DispatchQueue.global().async {
+      reopenResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recReopen.id)/reopen", timeoutMs: 12_000)
+      reopenDone.leave()
+    }
+    XCTAssertEqual(reopenEntered.wait(timeout: .now() + .seconds(3)), .success)
+
+    let tReopen = DispatchTime.now()
+    let delReopenResp = try client.http(method: "DELETE", path: "/app/v1/servers/\(recReopen.id)", timeoutMs: 12_000)
+    let changedReopenOk = reopenChanged.wait(timeout: .now() + .seconds(2)) == .success
+    let deleteReopenMs = Int((DispatchTime.now().uptimeNanoseconds - tReopen.uptimeNanoseconds) / 1_000_000)
+    print("METRIC delete_during_hung_reopen_ms=\(deleteReopenMs)")
+
+    XCTAssertEqual(delReopenResp.status, 204)
+    XCTAssertTrue(changedReopenOk)
+    XCTAssertNil(store.find(id: recReopen.id))
+    XCTAssertEqual(reopenDone.wait(timeout: .now() + .seconds(3)), .success)
+    XCTAssertEqual(reopenResp?.status, 404)
+    XCTAssertLessThan(deleteReopenMs, 1_000, "걸린 reopen 중 잊기는 1초 안에 끝나야 한다 (실측 \(deleteReopenMs)ms)")
+
+    // 3. 같은 출처의 진행 중인 add는 DELETE가 끊지 않고 끝까지 완료시킨 뒤 줄 순서대로 삭제한다.
+    let recForAdd = try registerServer(server, in: store, jar: jar, label: "KeepAddAlive")
+    let addEntered = DispatchSemaphore(value: 0)
+    let releaseAdd = DispatchSemaphore(value: 0)
+    lock.lock()
+    joinEntered = addEntered
+    addRelease = releaseAdd
+    respondToAdd = true
+    lock.unlock()
+    gw.onServersChanged = nil
+
+    let linkPayload: [String: Any] = [
+      "v": 1,
+      "endpoint": "https://127.0.0.1:\(server.port)",
+      "token": "tok_add_not_cancelled_111111111111111111111",
+      "fingerprint": server.fingerprint,
+      "label": "KeepAddAlive",
+    ]
+    let code = try JSONSerialization.data(withJSONObject: linkPayload).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    let addBody = try JSONSerialization.data(withJSONObject: ["accessLink": "fleet://join?code=\(code)"])
+
+    let addGroup = DispatchGroup()
+    var addResp: ClientHttpResponse?
+    var delAfterAddResp: ClientHttpResponse?
+    var delAfterAddMs = 0
+
+    addGroup.enter()
+    DispatchQueue.global().async {
+      addResp = try? client.http(method: "POST", path: "/app/v1/servers", body: addBody, timeoutMs: 12_000)
+      addGroup.leave()
+    }
+    XCTAssertEqual(addEntered.wait(timeout: .now() + .seconds(3)), .success)
+
+    let tDelAdd = DispatchTime.now()
+    addGroup.enter()
+    DispatchQueue.global().async {
+      delAfterAddResp = try? client.http(method: "DELETE", path: "/app/v1/servers/\(recForAdd.id)", timeoutMs: 12_000)
+      delAfterAddMs = Int((DispatchTime.now().uptimeNanoseconds - tDelAdd.uptimeNanoseconds) / 1_000_000)
+      addGroup.leave()
+    }
+    // 250ms 동안 add 소켓을 붙잡고 기다린 뒤 응답을 내준다 — DELETE가 add를 끊지 않았다면 add는 ok:true로 끝난다.
+    Thread.sleep(forTimeInterval: 0.25)
+    releaseAdd.signal()
+    XCTAssertEqual(addGroup.wait(timeout: .now() + .seconds(5)), .success)
+
+    XCTAssertEqual(addResp?.status, 200)
+    let addJson = try XCTUnwrap(addResp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] })
+    XCTAssertEqual(addJson["ok"] as? Bool, true, "진행 중인 같은 출처 add는 DELETE에 의해 끊기면 안 된다")
+    XCTAssertEqual(delAfterAddResp?.status, 204)
+    XCTAssertGreaterThanOrEqual(delAfterAddMs, 200, "DELETE는 진행 중인 add를 끊지 않고 줄에서 기다려야 한다")
+    XCTAssertNil(store.find(id: recForAdd.id))
+  }
+
+  /// 사령관 01:50 덧붙임 (가): 업스트림의 이름 있는 `event: heartbeat` + `data: {}`가
+  /// 묶음 스트림의 해당 채널 `e` 사건(`e: "heartbeat"`, `d: "{}"`)으로 그대로 내려간다.
+  func testNamedHeartbeatEventForwardsOnChannelAsEventE() throws {
+    let server = try ScriptableTlsServer { req, conn in
+      if req.target == "/api/v1/agent/events" {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+          + "event: heartbeat\ndata: {}\n\n"
+          + "event: status\ndata: {\"ok\":true}\n\n"
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+    }
+    defer { server.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let rec = try registerServer(server, in: store, jar: jar, label: "HbServer")
+    let client = TestTlsClient(gateway: gw)
+
+    let mux = try client.openEventStream()
+    defer { mux.close() }
+    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
+    let ch = try client.openChannel(streamId: sid, serverId: rec.id, path: "/api/v1/agent/events")
+
+    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
+      evs.contains { ev in
+        ev.event == "e"
+          && (ev.json?["c"] as? String) == ch
+          && (ev.json?["e"] as? String) == "heartbeat"
+          && (ev.json?["d"] as? String) == "{}"
+      }
+    }, "업스트림 event: heartbeat + data: {}가 채널 e 사건(e=heartbeat, d={})으로 내려와야 한다")
+  }
+
+  /// 사령관 01:50 덧붙임 (나): 묶음 스트림 자신의 keepalive(`:keepalive`)는 SSE 사건이 아니라 주석 줄로만 내려간다.
+  func testMultiplexedStreamKeepaliveArrivesOnlyAsSseCommentNeverAsEvent() throws {
+    let (gw, _, _, _) = try makeGateway()
+    defer { gw.close() }
+    gw.events?.keepaliveIntervalMs = 80
+    let client = TestTlsClient(gateway: gw)
+
+    let mux = try client.openEventStream()
+    defer { mux.close() }
+    _ = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
+
+    let sawTwoKeepalives = waitCondition(timeout: 2.0) {
+      mux.rawBody().components(separatedBy: ":keepalive\n\n").count - 1 >= 2
+    }
+    XCTAssertTrue(sawTwoKeepalives, "묶음 스트림은 주석 줄(:keepalive)을 주기적으로 내려보내야 한다")
+    let allEvents = mux.events()
+    XCTAssertEqual(allEvents.map(\.event), ["hello"], "keepalive 주석은 어떤 SSE 사건(event:/data:)으로도 내려가면 안 된다: \(allEvents)")
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {
@@ -2403,7 +2645,8 @@ private final class TestTlsClient {
     includeCookie: Bool = true,
     hostOverride: String? = nil,
     extraHeaders: [Header] = [],
-    body: Data? = nil
+    body: Data? = nil,
+    timeoutMs: Int = 5_000
   ) throws -> ClientHttpResponse {
     let conn = try connect()
     defer { conn.cancel() }
@@ -2426,7 +2669,7 @@ private final class TestTlsClient {
     _ = sendDone.wait(timeout: .now() + .seconds(5))
 
     let stream = GatewayClientStream(conn)
-    stream.setReadTimeout(milliseconds: 5_000)
+    stream.setReadTimeout(milliseconds: timeoutMs)
     let response = try HttpCodec.readResponse(stream, requestMethod: method)
     let sink = ByteArrayOutput()
     switch response.bodyKind {
@@ -2521,6 +2764,7 @@ private final class TestMuxStream {
   private let queue: DispatchQueue
   private let lock = NSLock()
   private var received: [ParsedMuxEvent] = []
+  private var rawBodyBuffer = ""
   private var headBuffer = Data()
   private var headParsed = false
   private var chunkDecoder = ChunkedBodyDecoder()
@@ -2557,12 +2801,12 @@ private final class TestMuxStream {
     if let steps = try? chunkDecoder.feed(Array(payload)) {
       for s in steps {
         if case .payload(let bytes) = s {
+          let chunkText = String(decoding: bytes, as: UTF8.self)
           let evs = sseParser.feed(bytes)
-          if !evs.isEmpty {
-            lock.lock()
-            for e in evs { received.append(ParsedMuxEvent(event: e.event, data: e.data)) }
-            lock.unlock()
-          }
+          lock.lock()
+          rawBodyBuffer.append(chunkText)
+          for e in evs { received.append(ParsedMuxEvent(event: e.event, data: e.data)) }
+          lock.unlock()
         }
       }
     }
@@ -2571,6 +2815,11 @@ private final class TestMuxStream {
   func events() -> [ParsedMuxEvent] {
     lock.lock(); defer { lock.unlock() }
     return received
+  }
+
+  func rawBody() -> String {
+    lock.lock(); defer { lock.unlock() }
+    return rawBodyBuffer
   }
 
   func waitForHello(timeout: TimeInterval) -> String? {
@@ -2595,4 +2844,40 @@ private final class TestMuxStream {
   }
 
   func close() { conn.cancel() }
+}
+
+private final class GatewayClientStream: ByteInput, ByteOutput {
+  private let connection: NWConnection
+  private var readTimeoutMs: Int? = 30_000
+  init(_ connection: NWConnection) { self.connection = connection }
+
+  func read(_ maxLength: Int) throws -> [UInt8] {
+    if maxLength <= 0 { return [] }
+    let done = DispatchSemaphore(value: 0)
+    var result: [UInt8] = []
+    var failed = false
+    connection.receive(minimumIncompleteLength: 1, maximumLength: maxLength) { data, _, isComplete, error in
+      if error != nil { failed = true }
+      else if let data, !data.isEmpty { result = [UInt8](data) }
+      _ = isComplete
+      done.signal()
+    }
+    let timeout: DispatchTime = readTimeoutMs.map { .now() + .milliseconds($0) } ?? .distantFuture
+    if done.wait(timeout: timeout) == .timedOut { connection.cancel(); throw HttpCodecError("client_timeout") }
+    if failed { throw HttpCodecError("client_closed") }
+    return result
+  }
+
+  func setReadTimeout(milliseconds: Int?) { readTimeoutMs = milliseconds }
+
+  func write(_ bytes: [UInt8]) throws {
+    let done = DispatchSemaphore(value: 0)
+    var failed = false
+    connection.send(content: Data(bytes), completion: .contentProcessed { error in failed = (error != nil); done.signal() })
+    if done.wait(timeout: .now() + .milliseconds(30_000)) == .timedOut { connection.cancel(); throw HttpCodecError("client_timeout") }
+    if failed { throw HttpCodecError("client_closed") }
+  }
+
+  func flush() throws {}
+  func close() { connection.cancel() }
 }

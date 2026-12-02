@@ -18,6 +18,32 @@ public struct LoopbackIdentity: Equatable, Codable, Sendable {
   }
 
   public var origin: String { "https://\(host):\(port)" }
+
+  /// iOS 루프백 identity: 127.0.0.1 + OS 할당 포트를 예약한다(bind:0 후 닫음). 게이트웨이가
+  /// 그 포트를 다시 바인딩한다.
+  public static func reserve() -> LoopbackIdentity {
+    var port = 0
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    if fd >= 0 {
+      var addr = sockaddr_in()
+      addr.sin_family = sa_family_t(AF_INET)
+      addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+      addr.sin_port = 0
+      let bound = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+      }
+      if bound == 0 {
+        var out = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &out) {
+          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+        }
+        port = Int(UInt16(bigEndian: out.sin_port))
+      }
+      Foundation.close(fd)
+    }
+    return LoopbackIdentity(host: "127.0.0.1", port: port)
+  }
 }
 
 /// AccessLink.kt AccessTarget의 이식 — 파싱 직후의, 아직 크리덴셜(token)을 들고 있는 타깃.
@@ -73,10 +99,8 @@ public struct PersistedTarget: Equatable, Codable, Sendable {
 
   public var consoleUrl: String { "\(origin)/console/" }
   public var joinUrl: String { "\(origin)/api/v1/join" }
-  public var readinessUrl: String { "\(origin)/api/v1/status" }
 
-  /// LoopbackGateway.kt PersistedTarget.authority의 이식 — Host 헤더용 authority.
-  /// IPv6는 브래킷, 443은 생략.
+  /// Host 헤더용 authority. IPv6는 브래킷, 443은 생략.
   public var authority: String {
     let host = hostname.contains(":") ? "[\(hostname)]" : hostname
     return port == 443 ? host : "\(host):\(port)"
@@ -149,15 +173,27 @@ public struct FleetCookieSnapshot: Equatable, Codable, Sendable {
 }
 
 /// 게이트웨이와 코덱이 실제 소켓과 테스트 픽스처를 같은 코드로 다루기 위한 블로킹 바이트 IO.
-/// LoopbackGateway가 NWConnection 어댑터를 제공하고, 테스트는 바이트 배열 구현을 쓴다.
 public protocol ByteInput: AnyObject {
   /// 최대 maxLength 바이트를 블로킹으로 읽는다. 빈 배열이 EOF다.
   func read(_ maxLength: Int) throws -> [UInt8]
-  /// nil이면 읽기 타임아웃 해제 — SSE와 WebSocket 릴레이가 쓴다.
+  /// nil이면 읽기 타임아웃 해제.
   func setReadTimeout(milliseconds: Int?)
 }
 
 public protocol ByteOutput: AnyObject {
   func write(_ bytes: [UInt8]) throws
   func flush() throws
+}
+
+/// 작은 스레드-세이프 원자적 값 컨테이너.
+final class Atomic<T: Equatable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: T
+  init(_ value: T) { self.value = value }
+  func get() -> T { lock.lock(); defer { lock.unlock() }; return value }
+  func compareAndSet(expected: T, new: T) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    if value == expected { value = new; return true }
+    return false
+  }
 }

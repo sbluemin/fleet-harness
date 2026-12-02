@@ -81,3 +81,80 @@ public enum FleetLinkInbox {
     lock.unlock()
   }
 }
+
+/// 게이트웨이가 뜨기 전에 도착한 차가운 시작 딥링크를 상한(기본 4)까지 보관하는 대기열(Android `PendingLinkQueue`와 동일).
+/// - 게이트웨이가 이미 떠 있으면 즉시 대상을 돌려준다.
+/// - 대기열이 가득 차면 가장 오래된 항목을 버리고 새 항목을 넣는다.
+/// - `activate(_:)`는 같은 잠금 안에서 대상을 게시하고 대기 링크를 FIFO 순으로 비워 돌려준다.
+/// - `onStartFailed()`·`onDetached()`는 대기 링크를 즉시 비우고 닫아 토큰이 메모리에 남지 않게 한다.
+/// - 링크 원문은 절대 로그하지 않는다.
+public final class PendingLinkQueue<Target: AnyObject>: @unchecked Sendable {
+  public static var defaultMaxEntries: Int { 4 }
+
+  public let maxEntries: Int
+  private let lock = NSLock()
+  private var queue: [String] = []
+  private var target: Target?
+  private var closed = false
+
+  public init(maxEntries: Int = PendingLinkQueue.defaultMaxEntries) {
+    precondition(maxEntries > 0, "maxEntries must be positive")
+    self.maxEntries = maxEntries
+  }
+
+  /// 활성 게이트웨이가 있으면 돌려주고, 없으면 상한까지 보관하고 nil을 돌려준다.
+  /// 이미 닫혔으면(뷰 분리·게이트웨이 부팅 실패) 버리고 nil을 돌려준다.
+  public func enqueueOrTarget(_ link: String) -> Target? {
+    lock.lock(); defer { lock.unlock() }
+    if closed { return nil }
+    if let target { return target }
+    while queue.count >= maxEntries {
+      queue.removeFirst()
+    }
+    queue.append(link)
+    return nil
+  }
+
+  /// 게이트웨이 시작 성공 시 같은 잠금 안에서 대상을 게시하고 대기 링크를 FIFO 순서로 비워 돌려준다.
+  /// 이미 닫혔으면 큐를 비우고 nil을 돌려준다.
+  public func activate(_ readyTarget: Target) -> [String]? {
+    lock.lock(); defer { lock.unlock() }
+    if closed {
+      queue.removeAll()
+      return nil
+    }
+    target = readyTarget
+    let drained = queue
+    queue.removeAll()
+    return drained
+  }
+
+  /// 게이트웨이 부팅 실패 시 대기 링크를 즉시 비우고 이후 보관을 막는다.
+  public func onStartFailed() {
+    lock.lock(); defer { lock.unlock() }
+    closed = true
+    target = nil
+    queue.removeAll()
+  }
+
+  /// 뷰 분리/종료 시 대기 링크를 즉시 비우고 닫으며, 이미 게시된 대상이 있으면 돌려준다.
+  @discardableResult
+  public func onDetached() -> Target? {
+    lock.lock(); defer { lock.unlock() }
+    let previous = target
+    closed = true
+    target = nil
+    queue.removeAll()
+    return previous
+  }
+
+  func pendingCount() -> Int {
+    lock.lock(); defer { lock.unlock() }
+    return queue.count
+  }
+
+  func pendingSnapshot() -> [String] {
+    lock.lock(); defer { lock.unlock() }
+    return queue
+  }
+}
