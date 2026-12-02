@@ -5,6 +5,8 @@ import type { NativeAppearanceOutMessage } from "./bridge.js";
 export const DEVICE_STORAGE_MAX_KEY_LENGTH = 256;
 export const DEVICE_STORAGE_MAX_VALUE_BYTES = 512 * 1024;
 export const DEVICE_STORAGE_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+/** Native `store` bridge message ceiling (Android `MAX_STORE_BODY` / iOS `maxStoreBody`). */
+export const DEVICE_STORAGE_MAX_STORE_MESSAGE_BYTES = 2 * 1024 * 1024;
 
 // Control characters 0x00–0x1f and 0x7f are disallowed in storage keys.
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -45,6 +47,7 @@ export interface CreateMobileDeviceStorageOptions {
   readonly maxKeyLength?: number;
   readonly maxValueBytes?: number;
   readonly maxTotalBytes?: number;
+  readonly maxStoreMessageBytes?: number;
 }
 
 /**
@@ -57,6 +60,7 @@ export function createMobileDeviceStorage(options: CreateMobileDeviceStorageOpti
   const maxKeyLength = options.maxKeyLength ?? DEVICE_STORAGE_MAX_KEY_LENGTH;
   const maxValueBytes = options.maxValueBytes ?? DEVICE_STORAGE_MAX_VALUE_BYTES;
   const maxTotalBytes = options.maxTotalBytes ?? DEVICE_STORAGE_MAX_TOTAL_BYTES;
+  const maxStoreMessageBytes = options.maxStoreMessageBytes ?? DEVICE_STORAGE_MAX_STORE_MESSAGE_BYTES;
 
   const entries = new Map<string, { value: string; bytes: number }>();
   let totalBytes = 0;
@@ -114,9 +118,16 @@ export function createMobileDeviceStorage(options: CreateMobileDeviceStorageOpti
         throw createQuotaExceededError("DeviceStorage total cap exceeded");
       }
 
+      const message: NativeAppearanceOutMessage = { v: 1, type: "store", key, value };
+      // Guard against JSON escaping inflation (e.g. control chars `\u0000`) exceeding native `store` cap.
+      const serialized = JSON.stringify(message);
+      if (serialized.length > maxStoreMessageBytes || utf8ByteLength(serialized) > maxStoreMessageBytes) {
+        throw createQuotaExceededError("DeviceStorage serialized store message exceeds native bridge cap");
+      }
+
       entries.set(key, { value, bytes: nextEntryBytes });
       totalBytes = nextTotalBytes;
-      options.postMessage({ v: 1, type: "store", key, value });
+      options.postMessage(message);
     },
 
     removeByPrefixLocal(prefix: string): void {

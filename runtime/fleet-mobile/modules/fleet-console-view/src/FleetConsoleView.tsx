@@ -3,21 +3,21 @@ import { forwardRef, useImperativeHandle, useRef } from "react";
 import type { ComponentType, RefAttributes } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 
+/** Native-to-RN events retained after moving console management into `@fleet-console/screen` (mobile-internal-spec §8.1). */
 export interface FleetConsoleEvent {
-  readonly type: "waiting" | "connecting" | "connected" | "error" | "insets" | "appearance" | "chrome" | "edge" | "consoles" | "switch-failed" | "colors" | "locale" | "scan-request";
+  readonly type:
+    | "connected"
+    | "error"
+    | "insets"
+    | "appearance"
+    | "chrome"
+    | "edge"
+    | "colors"
+    | "locale"
+    | "scan-request";
+  /** On "error": fatal local gateway, embedded asset, or WebView renderer error code. */
   readonly code?: string;
-  /** 표시할 Console 이름. 링크 파싱 오류에는 대상이 없으므로 생략한다. */
-  readonly label?: string;
-  /** Origin of the target the event is about; on an error this is the target that failed. */
-  readonly origin?: string;
-  readonly active?: boolean;
-  /**
-   * On "connecting": the page asked to switch to another paired console (bridge v1.6). The live console stays on
-   * screen while the new one loads behind it, so no connecting screen is shown over it.
-   */
-  readonly seamless?: boolean;
-  readonly retryAfterSeconds?: number;
-  /** On "connected": the page came back after its web content process died, so whatever it held is gone. */
+  /** On "connected": the page came back after its web content process died, so transient state was lost. */
   readonly recovered?: boolean;
   /** Window chrome insets in dp (status bar, cutout, navigation), sent on "insets" events; the keyboard inset stays native. */
   readonly insetTop?: number;
@@ -44,12 +44,6 @@ export interface FleetConsoleEvent {
   readonly locale?: string;
   /** On "scan-request": async QR scan request id from POST /app/v1/scan (mobile-internal-spec §4.3). */
   readonly request?: string;
-  /*
-   * "switch-failed" (bridge v1.6): a switch the page started could not reach `label` (`code`, `origin`). The live
-   * console, its gateway and its page are untouched, so this is a notice, never the error screen.
-   * "consoles" with `origin` and `code: "remote_host_not_paired"`: the page asked to switch to a console whose pairing
-   * is gone; the shell opens the console sheet instead of switching.
-   */
 }
 
 export type ColorMode = "system" | "dark" | "light";
@@ -60,16 +54,6 @@ export interface FleetAppearance {
   readonly fontScale: FontScale;
 }
 
-export interface FleetConsoleTarget {
-  readonly origin: string;
-  readonly label: string;
-  readonly host: string;
-  readonly port: number;
-  /** First 8 hex characters of the pinned certificate fingerprint. */
-  readonly fingerprint: string;
-  readonly active: boolean;
-}
-
 export interface FleetConsoleViewHandle {
   getAppearance(): Promise<FleetAppearance>;
   getLocale(): Promise<string | null>;
@@ -77,13 +61,6 @@ export interface FleetConsoleViewHandle {
   completeScan(requestId: string, accessLink: string | null): void;
   retry(): void;
   resume(): void;
-  dismissLinkError(): void;
-  submitAccessLink(link: string): void;
-  connectTo(origin: string): void;
-  removeTarget(origin: string): void;
-  /** The person's own name for a saved console; resolves false when native refuses it (blank, over 48, gone). */
-  renameTarget(origin: string, label: string): Promise<boolean>;
-  listTargets(): Promise<FleetConsoleTarget[]>;
   navigateBack(): Promise<boolean>;
 }
 
@@ -94,13 +71,6 @@ interface NativeFleetConsoleViewHandle {
   completeScan?: (requestId: string, accessLink: string | null) => void;
   retry(): void;
   resume(): void;
-  dismissLinkError(): void;
-  submitAccessLink(link: string): void;
-  connectTo(origin: string): void;
-  removeTarget(origin: string): void;
-  /** The person's own name for a saved console; resolves false when native refuses it (blank, over 48, gone). */
-  renameTarget(origin: string, label: string): Promise<boolean>;
-  listTargets(): Promise<FleetConsoleTarget[]>;
   navigateBack(): Promise<boolean>;
 }
 
@@ -115,27 +85,23 @@ const NativeFleetConsoleView = requireNativeViewManager<FleetConsoleViewProps>("
 export const FleetConsoleView = forwardRef<FleetConsoleViewHandle, FleetConsoleViewProps>(function FleetConsoleView(props, ref) {
   const nativeRef = useRef<NativeFleetConsoleViewHandle>(null);
   useImperativeHandle(ref, () => ({
-    retry(): void { nativeRef.current?.retry(); },
-    resume(): void { nativeRef.current?.resume(); },
-    dismissLinkError(): void { nativeRef.current?.dismissLinkError(); },
-    submitAccessLink(link: string): void { nativeRef.current?.submitAccessLink(link); },
-    connectTo(origin: string): void { nativeRef.current?.connectTo(origin); },
-    removeTarget(origin: string): void { nativeRef.current?.removeTarget(origin); },
-    async renameTarget(origin: string, label: string): Promise<boolean> {
-      return (await nativeRef.current?.renameTarget(origin, label)) ?? false;
-    },
-    async listTargets(): Promise<FleetConsoleTarget[]> {
-      return (await nativeRef.current?.listTargets()) ?? [];
-    },
     async getAppearance(): Promise<FleetAppearance> {
       return (await nativeRef.current?.getAppearance()) ?? { colorMode: "system", fontScale: "default" };
     },
     async getLocale(): Promise<string | null> {
       return (await nativeRef.current?.getLocale?.()) ?? null;
     },
-    setNavigationBarStyle(dark: boolean): void { nativeRef.current?.setNavigationBarStyle(dark); },
+    setNavigationBarStyle(dark: boolean): void {
+      nativeRef.current?.setNavigationBarStyle(dark);
+    },
     completeScan(requestId: string, accessLink: string | null): void {
       nativeRef.current?.completeScan?.(requestId, accessLink);
+    },
+    retry(): void {
+      nativeRef.current?.retry();
+    },
+    resume(): void {
+      nativeRef.current?.resume();
     },
     async navigateBack(): Promise<boolean> {
       return (await nativeRef.current?.navigateBack()) ?? false;

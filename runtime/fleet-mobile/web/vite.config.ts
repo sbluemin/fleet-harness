@@ -7,6 +7,7 @@ import { defineConfig, type Plugin } from "vite";
 const webRoot = path.resolve(__dirname);
 const packageRoot = path.resolve(webRoot, "..");
 const repoRoot = path.resolve(packageRoot, "../..");
+const screenNodeModules = path.resolve(repoRoot, "runtime/fleet-screen/node_modules");
 const outDir = path.resolve(packageRoot, "dist/console");
 
 const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
@@ -126,11 +127,39 @@ export default defineConfig({
   root: webRoot,
   base: "/console/",
   assetsInclude: ["**/*.glb", "**/*.gltf"],
+  esbuild: {
+    jsx: "automatic",
+  },
   plugins: [fleetMobileManifestPlugin()],
+  resolve: {
+    dedupe: ["react", "react-dom"],
+    alias: {
+      "@openuidev/devtools": path.resolve(webRoot, "openui-devtools-stub.ts"),
+      // Align web bundle on fleet-screen's React 19.2.7 / ReactDOM / xterm instances (distinct from RN React).
+      react: path.join(screenNodeModules, "react"),
+      "react-dom": path.join(screenNodeModules, "react-dom"),
+      "@xterm/addon-fit": path.join(screenNodeModules, "@xterm/addon-fit"),
+      "@xterm/addon-unicode11": path.join(screenNodeModules, "@xterm/addon-unicode11"),
+      "@xterm/addon-webgl": path.join(screenNodeModules, "@xterm/addon-webgl"),
+      "@xterm/xterm": path.join(screenNodeModules, "@xterm/xterm"),
+    },
+  },
   build: {
     outDir,
     emptyOutDir: true,
     sourcemap: false,
+    // Keep .glb/.gltf as static /console/assets/* files so CSP connect-src 'self' never blocks data: fetches.
     assetsInlineLimit: (filePath) => (/\.(?:glb|gltf)$/iu.test(filePath) ? false : undefined),
+    rollupOptions: {
+      output: {
+        // Keep Three.js out of the entry chunk so initial paint does not parse 3D map code.
+        manualChunks(id) {
+          if (id.includes("/node_modules/three/") || id.includes("\\node_modules\\three\\")) {
+            return "three";
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

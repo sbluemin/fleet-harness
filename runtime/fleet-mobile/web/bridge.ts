@@ -56,6 +56,16 @@ export interface NativeServersSnapshot {
   readonly servers: readonly NativeServerEntry[];
 }
 
+export type NativeLinkResult =
+  | { readonly v: 1; readonly ok: true; readonly id: string; readonly seq: number }
+  | {
+      readonly v: 1;
+      readonly ok: false;
+      readonly reason: string;
+      readonly retryAfterSeconds?: number;
+      readonly seq: number;
+    };
+
 export type NativeAppearanceOutMessage =
   | { readonly v: 1; readonly type: "set"; readonly colorMode: ColorMode; readonly fontScale: TextSize }
   | { readonly v: 1; readonly type: "chrome"; readonly top: TopSurfaceToken; readonly bottom: BottomSurfaceToken }
@@ -218,4 +228,53 @@ export function normalizeServersSnapshot(raw: unknown): NativeServersSnapshot {
 
 export function readEventDetail(event: Event): unknown {
   return "detail" in event ? (event as CustomEvent<unknown>).detail : undefined;
+}
+
+/**
+ * Parse a `fleet-mobile-link-result` event payload (mobile-internal-spec v1.1 §4.2).
+ * Security boundary: accepts only opaque `id` or `reason`/`retryAfterSeconds` + positive `seq`.
+ */
+export function normalizeLinkResult(raw: unknown): NativeLinkResult | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 1) return null;
+  const seq = obj.seq;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) return null;
+  if (obj.ok === true) {
+    const id = typeof obj.id === "string" && obj.id.length > 0 ? obj.id : null;
+    if (!id) return null;
+    return { v: 1, ok: true, id, seq };
+  }
+  if (obj.ok === false) {
+    const reason = typeof obj.reason === "string" && obj.reason.length > 0 ? obj.reason : null;
+    if (!reason) return null;
+    const retryRaw = obj.retryAfterSeconds;
+    const retryAfterSeconds =
+      typeof retryRaw === "number" && Number.isFinite(retryRaw) && retryRaw >= 0
+        ? Math.floor(retryRaw)
+        : undefined;
+    return retryAfterSeconds !== undefined
+      ? { v: 1, ok: false, reason, retryAfterSeconds, seq }
+      : { v: 1, ok: false, reason, seq };
+  }
+  return null;
+}
+
+/**
+ * Subscribe to OS deep-link results (`fleet-mobile-link-result`, spec §4.2).
+ * Never deduplicates by `reason`, so consecutive identical failures with distinct `seq` both deliver.
+ */
+export function subscribeLinkResult(
+  win: MobileBridgeWindow | undefined,
+  listener: (result: NativeLinkResult) => void,
+): () => void {
+  if (!win) return () => undefined;
+  const handler = (event: Event): void => {
+    const parsed = normalizeLinkResult(readEventDetail(event));
+    if (parsed) listener(parsed);
+  };
+  win.addEventListener("fleet-mobile-link-result", handler);
+  return () => {
+    win.removeEventListener("fleet-mobile-link-result", handler);
+  };
 }
