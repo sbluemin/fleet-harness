@@ -1,3 +1,11 @@
+import {
+  POPUP_LAYER_SLOT_DEFAULT_Z,
+  POPUP_LAYER_SLOT_IDS,
+  buildPopupSlotUrl,
+  type BridgePopupSlotInputMode,
+  type BridgePopupSlotRect,
+  type PopupLayerSlotId,
+} from "../../bridge/popups.js";
 import type {
   BridgePopupHitTestMode,
   BridgePopupRect,
@@ -5,7 +13,7 @@ import type {
   DesktopBridgeClient,
 } from "../bridge-client.js";
 import type { PopupLayerSlot, SlotValue } from "./contract.js";
-import { createSlotValue } from "./slot-value.js";
+import { createSlotValue, type MutableSlotValue } from "./slot-value.js";
 
 /** Narrowed bridge slice required by the popup layer backend (satisfied by both main screen and detached window bridges). */
 export interface PopupLayerBridgeSlice {
@@ -14,6 +22,89 @@ export interface PopupLayerBridgeSlice {
   };
   readonly popups: DesktopBridgeClient["popups"];
   readonly on: Pick<DesktopBridgeClient["on"], "popupHitTestConfigChanged" | "popupHitTestQuery">;
+}
+
+export interface ChromePopupSlotTarget {
+  readonly slot: PopupLayerSlotId;
+  readonly root: SlotValue<HTMLElement | null>;
+  readonly getOffset: () => { readonly x: number; readonly y: number };
+}
+
+/**
+ * Multi-slot Chrome popup pool (`E-chrome-split` / `view-pool`).
+ * Keeps Chrome's 4 slots (`primary`, `guard`, `toast`, `rail`) on a single `popups.setSlots`
+ * rect-list channel, separate from Screen's `PopupLayerSlot.hold()`/`show()` lifetime.
+ */
+export interface ChromePopupPool {
+  readonly mode: "view-pool" | "fallback";
+  getSlot(slot: PopupLayerSlotId): ChromePopupSlotTarget;
+  setSlotRect(
+    slot: PopupLayerSlotId,
+    rect: BridgePopupRect | null,
+    options?: { readonly zIndex?: number; readonly inputMode?: BridgePopupSlotInputMode },
+  ): void;
+  getSlotOffset(slot: PopupLayerSlotId): { readonly x: number; readonly y: number };
+  getActiveSlots(): readonly BridgePopupSlotRect[];
+  getScreenHoldCount(): number;
+}
+
+export interface ScreenPopupPlacementInput {
+  readonly preferredSize: { readonly width: number; readonly height: number };
+  readonly anchorRect?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
+  readonly consoleAreaRect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly marginPx?: number;
+}
+
+export type ScreenPopupPlacement = "inline" | "popup-layer";
+
+/**
+ * Contract §6.3 Rule 1 open-time placement check:
+ * returns `"inline"` when a screen popup fits inside the Console area without clipping into
+ * the native browser page column, and `"popup-layer"` when it overflows and must escalate
+ * onto `PopupLayerSlot` (`primary`) above the page view.
+ */
+export function decideScreenPopupLayerPlacement(input: ScreenPopupPlacementInput): ScreenPopupPlacement {
+  const { preferredSize, anchorRect, consoleAreaRect } = input;
+  const margin = input.marginPx ?? 16;
+  if (
+    !Number.isFinite(consoleAreaRect.width)
+    || !Number.isFinite(consoleAreaRect.height)
+    || consoleAreaRect.width <= 0
+    || consoleAreaRect.height <= 0
+  ) {
+    return "inline";
+  }
+  if (
+    preferredSize.width + margin * 2 > consoleAreaRect.width
+    || preferredSize.height + margin * 2 > consoleAreaRect.height
+  ) {
+    return "popup-layer";
+  }
+  if (anchorRect) {
+    const areaLeft = consoleAreaRect.x + margin;
+    const areaRight = consoleAreaRect.x + consoleAreaRect.width - margin;
+    const areaTop = consoleAreaRect.y + margin;
+    const areaBottom = consoleAreaRect.y + consoleAreaRect.height - margin;
+
+    const fitsRight = anchorRect.x >= areaLeft && anchorRect.x + preferredSize.width <= areaRight;
+    const fitsLeft = anchorRect.x + anchorRect.width <= areaRight
+      && anchorRect.x + anchorRect.width - preferredSize.width >= areaLeft;
+    const fitsBelow = anchorRect.y + anchorRect.height + preferredSize.height <= areaBottom;
+    const fitsAbove = anchorRect.y - preferredSize.height >= areaTop;
+
+    if ((!fitsRight && !fitsLeft) || (!fitsBelow && !fitsAbove)) {
+      return "popup-layer";
+    }
+  }
+  return "inline";
+}
+
+export interface ViewPoolPopupBackendOptions {
+  readonly screenDocument?: Document;
+  readonly openWindow?: (url: string, target?: string, features?: string) => Window | null;
+  readonly origin?: string;
+  readonly readyTimeoutMs?: number;
+  readonly getViewportSize?: () => { readonly width: number; readonly height: number };
 }
 
 /**
@@ -26,6 +117,7 @@ export interface PopupLayerBridgeSlice {
  */
 export interface PopupLayerBackend {
   readonly root: SlotValue<HTMLElement | null>;
+  readonly chromePool?: ChromePopupPool | null;
   syncCounts(holdCount: number, showCount: number): void;
   /** Manually re-sync `document.adoptedStyleSheets` if a caller mutates them dynamically. */
   syncAdoptedStyleSheets?(): void;
@@ -912,9 +1004,428 @@ export function createChildWindowPopupBackend(
   };
 }
 
+function resolvePopupPoolOrigin(screenDoc: Document, explicitOrigin?: string): string {
+  if (explicitOrigin && explicitOrigin.length > 0) return explicitOrigin;
+  const loc = screenDoc.defaultView?.location;
+  if (loc && loc.protocol === "fleet-desktop:" && loc.host) {
+    return `${loc.protocol}//${loc.host}`;
+  }
+  return "fleet-desktop://app";
+}
+
+function clampRectToViewportCss(
+  rect: BridgePopupRect,
+  vw: number,
+  vh: number,
+): BridgePopupRect | null {
+  if (
+    !Number.isFinite(rect.x)
+    || !Number.isFinite(rect.y)
+    || !Number.isFinite(rect.width)
+    || !Number.isFinite(rect.height)
+    || rect.width <= 0
+    || rect.height <= 0
+  ) {
+    return null;
+  }
+  const maxW = Math.max(1, Math.round(vw));
+  const maxH = Math.max(1, Math.round(vh));
+  const x1 = Math.max(0, Math.min(maxW, Math.round(rect.x)));
+  const y1 = Math.max(0, Math.min(maxH, Math.round(rect.y)));
+  const x2 = Math.max(0, Math.min(maxW, Math.round(rect.x + rect.width)));
+  const y2 = Math.max(0, Math.min(maxH, Math.round(rect.y + rect.height)));
+  const width = x2 - x1;
+  const height = y2 - y1;
+  if (width < 1 || height < 1) return null;
+  return { x: x1, y: y1, width, height };
+}
+
+function measureSlotContentUnionRect(
+  rootEl: HTMLElement | null,
+  offset: { readonly x: number; readonly y: number },
+  vw: number,
+  vh: number,
+): BridgePopupRect | null {
+  if (!rootEl) return null;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  const candidates = rootEl.querySelectorAll<HTMLElement>("[data-popup-layer-content], [role='dialog'], [role='alertdialog'], [role='status'], [role='alert'], [role='menu'], [role='listbox']");
+  const elements = candidates.length > 0 ? Array.from(candidates) : Array.from(rootEl.children).filter((n): n is HTMLElement => n instanceof HTMLElement);
+  for (const el of elements) {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    minX = Math.min(minX, r.left + offset.x);
+    minY = Math.min(minY, r.top + offset.y);
+    maxX = Math.max(maxX, r.right + offset.x);
+    maxY = Math.max(maxY, r.bottom + offset.y);
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  return clampRectToViewportCss(
+    { x: minX - 8, y: minY - 8, width: maxX - minX + 16, height: maxY - minY + 16 },
+    vw,
+    vh,
+  );
+}
+
+/**
+ * 4-slot `E-chrome-split` (`view-pool`) popup layer backend.
+ *
+ * - Pre-opens the 4 fixed slots (`primary`, `guard`, `toast`, `rail`) via
+ *   `window.open("fleet-desktop://app/popup.html?slot=<id>")` so main wraps Chromium's
+ *   opener-bound `WebContents` into transparent views sharing the screen renderer process.
+ * - Mirrors screen stylesheets (`@fleet-console/screen/theme.css` `<link>`/`<style>`/`adoptedStyleSheets`)
+ *   and `:root` theme attributes live into every slot document — zero copied theme tokens.
+ * - Exposes `PopupLayerSlot.root` on the `primary` slot's `#fleet-popup-root`, keeping Screen
+ *   `hold()`/`show()` escalation separate from Chrome's pane-bounded `chromePool.setSlotRect(...)`.
+ * - Falls back cleanly to a same-document container when `window.open` returns `null` (e.g., jsdom).
+ */
+export function createViewPoolPopupBackend(
+  bridge: PopupLayerBridgeSlice,
+  options: ViewPoolPopupBackendOptions = {},
+): PopupLayerBackend & { readonly chromePool: ChromePopupPool } {
+  const screenDoc = options.screenDocument ?? (typeof document !== "undefined" ? document : null);
+  const screenWin = screenDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  const openWindow = options.openWindow ?? (screenWin ? screenWin.open.bind(screenWin) : null);
+  const timeoutMs = options.readyTimeoutMs ?? 5_000;
+  const origin = screenDoc ? resolvePopupPoolOrigin(screenDoc, options.origin) : "fleet-desktop://app";
+
+  interface SlotState {
+    readonly slot: PopupLayerSlotId;
+    readonly root: MutableSlotValue<HTMLElement | null>;
+    win: Window | null;
+    rootEl: HTMLElement | null;
+    styleMirror: { readonly syncAdopted: () => void; readonly dispose: () => void } | null;
+    rootMirror: { readonly dispose: () => void } | null;
+    pollTimer: ReturnType<typeof setTimeout> | null;
+    offset: { x: number; y: number };
+    usingFallback: boolean;
+  }
+
+  const slotStates = new Map<PopupLayerSlotId, SlotState>();
+  const chromeRects = new Map<
+    PopupLayerSlotId,
+    { readonly rect: BridgePopupRect; readonly zIndex: number; readonly inputMode: BridgePopupSlotInputMode }
+  >();
+  let screenHoldCount = 0;
+  let screenShowCount = 0;
+  let disposed = false;
+  let lastSentSlotsJson = "";
+  let currentActiveSlots: readonly BridgePopupSlotRect[] = [];
+  let fallbackContainer: HTMLElement | null = null;
+
+  const ensureFallbackContainer = (): HTMLElement | null => {
+    if (!screenDoc) return null;
+    if (fallbackContainer && fallbackContainer.isConnected) return fallbackContainer;
+    const container = screenDoc.createElement("div");
+    container.id = `${POPUP_LAYER_ROOT_ID}-pool-fallback`;
+    container.setAttribute("data-popup-layer-mode", "same-document");
+    container.style.position = "fixed";
+    container.style.inset = "0";
+    container.style.zIndex = "9999";
+    container.style.pointerEvents = "none";
+    (screenDoc.body ?? screenDoc.documentElement)?.appendChild(container);
+    fallbackContainer = container;
+    return container;
+  };
+
+  const readViewportSize = (): { readonly width: number; readonly height: number } => {
+    if (options.getViewportSize) {
+      const custom = options.getViewportSize();
+      if (Number.isFinite(custom.width) && custom.width > 0 && Number.isFinite(custom.height) && custom.height > 0) {
+        return { width: Math.round(custom.width), height: Math.round(custom.height) };
+      }
+    }
+    const w = screenWin?.innerWidth ?? 0;
+    const h = screenWin?.innerHeight ?? 0;
+    return {
+      width: Number.isFinite(w) && w > 0 ? Math.round(w) : 1200,
+      height: Number.isFinite(h) && h > 0 ? Math.round(h) : 800,
+    };
+  };
+
+  const applySlotCssOffset = (
+    state: SlotState,
+    rect: BridgePopupRect | null,
+    vw: number,
+    vh: number,
+  ): void => {
+    const offsetX = rect ? rect.x : 0;
+    const offsetY = rect ? rect.y : 0;
+    state.offset = { x: offsetX, y: offsetY };
+    const el = state.rootEl;
+    if (!el || state.usingFallback) return;
+    el.setAttribute("data-slot-offset", "true");
+    el.style.setProperty("--fleet-screen-width", `${vw}px`);
+    el.style.setProperty("--fleet-screen-height", `${vh}px`);
+    el.style.setProperty("--fleet-slot-offset-x", `${offsetX}px`);
+    el.style.setProperty("--fleet-slot-offset-y", `${offsetY}px`);
+  };
+
+  const reconcileSlots = (): void => {
+    if (disposed) return;
+    const { width: vw, height: vh } = readViewportSize();
+    const nextSlots: BridgePopupSlotRect[] = [];
+
+    for (const slotId of POPUP_LAYER_SLOT_IDS) {
+      const state = slotStates.get(slotId)!;
+      let effectiveRect: BridgePopupRect | null = null;
+      let zIndex: number = POPUP_LAYER_SLOT_DEFAULT_Z[slotId];
+      let inputMode: BridgePopupSlotInputMode = slotId === "primary" ? "hold" : "passive";
+
+      if (slotId === "primary") {
+        if (screenHoldCount > 0) {
+          // Escalated screen modal/popup covers full host window above both Console and native page view.
+          effectiveRect = { x: 0, y: 0, width: vw, height: vh };
+          zIndex = POPUP_LAYER_SLOT_DEFAULT_Z.primary;
+          inputMode = "hold";
+        } else {
+          const chromeEntry = chromeRects.get("primary");
+          if (chromeEntry) {
+            effectiveRect = clampRectToViewportCss(chromeEntry.rect, vw, vh);
+            zIndex = chromeEntry.zIndex;
+            inputMode = chromeEntry.inputMode;
+          } else if (screenShowCount > 0) {
+            effectiveRect =
+              measureSlotContentUnionRect(state.rootEl, state.offset, vw, vh)
+              ?? { x: 0, y: 0, width: vw, height: vh };
+            zIndex = POPUP_LAYER_SLOT_DEFAULT_Z.primary;
+            inputMode = "passive";
+          }
+        }
+      } else {
+        const chromeEntry = chromeRects.get(slotId);
+        if (chromeEntry) {
+          effectiveRect = clampRectToViewportCss(chromeEntry.rect, vw, vh);
+          zIndex = slotId === "guard" ? POPUP_LAYER_SLOT_DEFAULT_Z.guard : chromeEntry.zIndex;
+          inputMode = chromeEntry.inputMode;
+        }
+      }
+
+      applySlotCssOffset(state, effectiveRect, vw, vh);
+      nextSlots.push({
+        slot: slotId,
+        rect: effectiveRect,
+        zIndex,
+        inputMode,
+      });
+    }
+
+    currentActiveSlots = nextSlots;
+    const serialized = JSON.stringify(nextSlots);
+    if (serialized !== lastSentSlotsJson) {
+      lastSentSlotsJson = serialized;
+      void bridge.popups.setSlots?.({ slots: nextSlots });
+    }
+  };
+
+  const attachSlotFallback = (state: SlotState): void => {
+    if (disposed || state.rootEl) return;
+    state.usingFallback = true;
+    const parent = ensureFallbackContainer();
+    if (!parent || !screenDoc) return;
+    const el = screenDoc.createElement("div");
+    el.setAttribute("data-popup-slot", state.slot);
+    el.setAttribute("data-popup-layer-mode", "same-document");
+    el.style.position = "fixed";
+    el.style.inset = "0";
+    el.style.pointerEvents = "none";
+    parent.appendChild(el);
+    state.rootEl = el;
+    state.root.set(el);
+    reconcileSlots();
+  };
+
+  const attachSlotDocument = (state: SlotState, popupWin: Window): void => {
+    if (disposed || !screenDoc) return;
+    const popupDoc = popupWin.document;
+    if (!popupDoc || !popupDoc.documentElement) return;
+    popupDoc.documentElement.classList.add(POPUP_LAYER_DOC_CLASS);
+    popupDoc.body?.classList.add(POPUP_LAYER_BODY_CLASS);
+    let rootEl = popupDoc.getElementById(POPUP_LAYER_ROOT_ID);
+    if (!rootEl) {
+      rootEl = popupDoc.createElement("div");
+      rootEl.id = POPUP_LAYER_ROOT_ID;
+      (popupDoc.body ?? popupDoc.documentElement).appendChild(rootEl);
+    }
+    rootEl.setAttribute("data-popup-layer-mode", "view-pool");
+    rootEl.setAttribute("data-popup-slot", state.slot);
+    rootEl.setAttribute("data-slot-offset", "true");
+    if (state.slot === "primary") {
+      rootEl.setAttribute("data-hold-count", String(screenHoldCount));
+      rootEl.setAttribute("data-show-count", String(screenShowCount));
+    }
+
+    state.styleMirror = mirrorScreenStylesToPopup(screenDoc, popupDoc);
+    state.rootMirror = mirrorScreenRootToPopup(screenDoc, popupDoc);
+    state.rootEl = rootEl;
+    state.usingFallback = false;
+    state.root.set(rootEl);
+    reconcileSlots();
+  };
+
+  // Pre-open all 4 fixed slots immediately when the window loads (Judgment Condition #2).
+  for (const slotId of POPUP_LAYER_SLOT_IDS) {
+    const state: SlotState = {
+      slot: slotId,
+      root: createSlotValue<HTMLElement | null>(null),
+      win: null,
+      rootEl: null,
+      styleMirror: null,
+      rootMirror: null,
+      pollTimer: null,
+      offset: { x: 0, y: 0 },
+      usingFallback: false,
+    };
+    slotStates.set(slotId, state);
+
+    let opened: Window | null = null;
+    if (openWindow && screenDoc) {
+      try {
+        opened = openWindow(buildPopupSlotUrl(origin, slotId), `fleet-popup-${slotId}`, "popup=yes,width=240,height=80");
+      } catch {
+        opened = null;
+      }
+    }
+
+    if (!opened) {
+      attachSlotFallback(state);
+      continue;
+    }
+
+    state.win = opened;
+    const tryReady = (): boolean => {
+      if (disposed || !state.win) return true;
+      try {
+        const d = state.win.document;
+        if (d && (d.readyState === "complete" || d.readyState === "interactive") && d.body) {
+          attachSlotDocument(state, state.win);
+          return true;
+        }
+      } catch {
+        // Still navigating into fleet-desktop://app/popup.html?slot=<id>
+      }
+      return false;
+    };
+
+    if (!tryReady()) {
+      const deadline = Date.now() + timeoutMs;
+      const poll = (): void => {
+        state.pollTimer = null;
+        if (disposed) return;
+        if (tryReady()) return;
+        if (Date.now() >= deadline) {
+          try {
+            if (state.win && !state.win.closed) state.win.close();
+          } catch { /* ignore */ }
+          state.win = null;
+          attachSlotFallback(state);
+          return;
+        }
+        state.pollTimer = setTimeout(poll, 10);
+      };
+      state.pollTimer = setTimeout(poll, 10);
+    }
+  }
+
+  const onHostResize = (): void => {
+    reconcileSlots();
+  };
+  screenWin?.addEventListener("resize", onHostResize);
+
+  const primaryState = slotStates.get("primary")!;
+  const chromePool: ChromePopupPool = {
+    get mode(): "view-pool" | "fallback" {
+      return primaryState.usingFallback ? "fallback" : "view-pool";
+    },
+    getSlot(slotId) {
+      const state = slotStates.get(slotId)!;
+      return {
+        slot: slotId,
+        root: state.root,
+        getOffset: () => ({ x: state.offset.x, y: state.offset.y }),
+      };
+    },
+    setSlotRect(slotId, rect, opts) {
+      if (disposed) return;
+      if (rect === null) {
+        chromeRects.delete(slotId);
+      } else {
+        chromeRects.set(slotId, {
+          rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+          zIndex: opts?.zIndex ?? POPUP_LAYER_SLOT_DEFAULT_Z[slotId],
+          inputMode: opts?.inputMode ?? (slotId === "primary" ? "hold" : "passive"),
+        });
+      }
+      reconcileSlots();
+    },
+    getSlotOffset(slotId) {
+      const state = slotStates.get(slotId);
+      return state ? { x: state.offset.x, y: state.offset.y } : { x: 0, y: 0 };
+    },
+    getActiveSlots() {
+      return currentActiveSlots;
+    },
+    getScreenHoldCount() {
+      return screenHoldCount;
+    },
+  };
+
+  return {
+    root: primaryState.root,
+    chromePool,
+    syncCounts(holdCount, showCount) {
+      screenHoldCount = holdCount;
+      screenShowCount = showCount;
+      if (primaryState.rootEl) {
+        primaryState.rootEl.setAttribute("data-hold-count", String(holdCount));
+        primaryState.rootEl.setAttribute("data-show-count", String(showCount));
+      }
+      reconcileSlots();
+    },
+    syncAdoptedStyleSheets() {
+      for (const state of slotStates.values()) {
+        state.styleMirror?.syncAdopted();
+      }
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      screenWin?.removeEventListener("resize", onHostResize);
+      chromeRects.clear();
+      screenHoldCount = 0;
+      screenShowCount = 0;
+      for (const state of slotStates.values()) {
+        if (state.pollTimer !== null) {
+          clearTimeout(state.pollTimer);
+          state.pollTimer = null;
+        }
+        state.styleMirror?.dispose();
+        state.styleMirror = null;
+        state.rootMirror?.dispose();
+        state.rootMirror = null;
+        state.rootEl = null;
+        state.root.set(null);
+        if (state.win) {
+          try {
+            if (!state.win.closed) state.win.close();
+          } catch { /* ignore */ }
+          state.win = null;
+        }
+      }
+      if (fallbackContainer) {
+        fallbackContainer.remove();
+        fallbackContainer = null;
+      }
+    },
+  };
+}
+
 export interface PopupLayerSlotOptions {
   readonly backend?: PopupLayerBackend;
   readonly childWindowOptions?: ChildWindowPopupBackendOptions;
+  readonly viewPoolOptions?: ViewPoolPopupBackendOptions;
 }
 
 export function createPopupLayerSlot(
@@ -922,13 +1433,16 @@ export function createPopupLayerSlot(
   options: PopupLayerSlotOptions = {},
 ): {
   readonly slot: PopupLayerSlot;
+  readonly chromePool: ChromePopupPool | null;
   readonly getCounts: () => { readonly holdCount: number; readonly showCount: number };
   readonly dispose: () => void;
 } {
   const backend = options.backend
-    ?? (bridge.bootstrap.popupLayer.mode === "child-window"
-      ? createChildWindowPopupBackend(bridge, options.childWindowOptions)
-      : createSameDocumentPopupBackend());
+    ?? (bridge.bootstrap.popupLayer.mode === "view-pool"
+      ? createViewPoolPopupBackend(bridge, options.viewPoolOptions)
+      : bridge.bootstrap.popupLayer.mode === "child-window"
+        ? createChildWindowPopupBackend(bridge, options.childWindowOptions)
+        : createSameDocumentPopupBackend());
 
   let holdCount = 0;
   let showCount = 0;
@@ -966,6 +1480,7 @@ export function createPopupLayerSlot(
 
   return {
     slot,
+    chromePool: backend.chromePool ?? null,
     getCounts: () => ({ holdCount, showCount }),
     dispose() {
       holdCount = 0;

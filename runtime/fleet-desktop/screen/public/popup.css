@@ -21,3 +21,21 @@ html.fleet-popup-doc body.fleet-popup-body {
   pointer-events: none !important;
   background: transparent !important;
 }
+
+/* Content-sized slot WebContentsViews (E-chrome-split / view-pool):
+ * Translate #fleet-popup-root by (-slotOffsetX, -slotOffsetY) and size it to the
+ * host screen viewport so position: fixed descendants paint in exact host CSS coords.
+ */
+#fleet-popup-root[data-slot-offset="true"] {
+  left: 0;
+  top: 0;
+  right: auto;
+  bottom: auto;
+  width: var(--fleet-screen-width, 100vw);
+  height: var(--fleet-screen-height, 100vh);
+  transform: translate(
+    calc(-1 * var(--fleet-slot-offset-x, 0px)),
+    calc(-1 * var(--fleet-slot-offset-y, 0px))
+  );
+  transform-origin: 0 0;
+}

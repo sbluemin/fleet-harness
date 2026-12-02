@@ -27,6 +27,7 @@ import type { ChromeTranslator } from "../messages.js";
 import { isChromeViewLocked } from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import { clampToViewport } from "./geometry.js";
+import { useChromePopupPool } from "./pool-context.js";
 
 export interface TabsContextMenuProps {
   readonly state: ChromeSnapshot;
@@ -46,6 +47,7 @@ export function TabsContextMenu({
   onClose,
 }: TabsContextMenuProps): ReactElement {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const poolCtx = useChromePopupPool();
   const [pos, setPos] = useState<{ readonly left: number; readonly top: number }>({
     left: at.x,
     top: at.y,
@@ -58,7 +60,8 @@ export function TabsContextMenu({
   useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
-    const win = el.ownerDocument.defaultView;
+    // Measure viewport size from the host screen window (not the content-sized slot view).
+    const win = poolCtx?.hostDocument?.defaultView ?? el.ownerDocument.defaultView;
     const box = el.getBoundingClientRect();
     const vw = win?.innerWidth ?? 0;
     const vh = win?.innerHeight ?? 0;
@@ -67,7 +70,7 @@ export function TabsContextMenu({
     } else {
       setPos({ left: at.x, top: at.y });
     }
-  }, [at.x, at.y, horizontal, state.pinned, state.autoExpand, viewLocked]);
+  }, [poolCtx, at.x, at.y, horizontal, state.pinned, state.autoExpand, viewLocked]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const el = menuRef.current;
@@ -95,6 +98,7 @@ export function TabsContextMenu({
     <ChromePopupPortal
       name="tabs-menu"
       tier="popover"
+      primaryScope="full-pane"
       mode="modal"
       backdrop="transparent"
       lang={state.lang}

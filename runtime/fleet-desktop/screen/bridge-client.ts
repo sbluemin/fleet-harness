@@ -17,6 +17,7 @@ import {
   MAX_STORAGE_KEY_LENGTH,
   normalizeServerAddReason,
   sanitizeServerAddResult,
+  POPUPS_BRIDGE_ACTIONS,
   SERVER_ADD_FAILURE_REASONS,
   utf8ByteLength,
   type BridgeAddConnectionResult,
@@ -42,6 +43,9 @@ import {
   type BridgePagePresentation,
   type BridgePagePresentationEntry,
   type BridgePageViewport,
+  type BridgePopupSetSlotsInput,
+  type BridgePopupSlotInputMode,
+  type BridgePopupSlotRect,
   type BridgeRejectionReason,
   type BridgeSocketClosedEvent,
   type BridgeSocketMessageEvent,
@@ -57,6 +61,7 @@ import {
   type BridgeWslInspection,
   type DesktopBootstrapData as PreloadDesktopBootstrapData,
   type DesktopPreloadApi,
+  type PopupLayerSlotId,
   type SanitizedServerAddResult,
   type ServerAddFailureReason,
 } from "../bridge/index.js";
@@ -93,6 +98,9 @@ export {
   type BridgePagePresentation,
   type BridgePagePresentationEntry,
   type BridgePageViewport,
+  type BridgePopupSetSlotsInput,
+  type BridgePopupSlotInputMode,
+  type BridgePopupSlotRect,
   type BridgeRejectionReason,
   type BridgeSocketClosedEvent,
   type BridgeSocketMessageEvent,
@@ -107,6 +115,7 @@ export {
   type BridgeWslDistro,
   type BridgeWslInspection,
   type DesktopPreloadApi,
+  type PopupLayerSlotId,
   type SanitizedServerAddResult,
   type ServerAddFailureReason,
 };
@@ -226,6 +235,7 @@ export interface DesktopBridgeClient {
   };
   readonly popups: {
     setState(input: { readonly holdCount: number; readonly showCount: number }): Promise<{ readonly ok: true }>;
+    setSlots?(input: BridgePopupSetSlotsInput): Promise<{ readonly ok: true }>;
     setInputRegions?(input: { readonly regions: readonly BridgePopupRect[] }): Promise<{ readonly ok: true }>;
     hitTestResult?(input: BridgePopupHitTestResult): Promise<{ readonly ok: true }>;
     setPointerPassThrough?(input: { readonly ignore: boolean }): Promise<{ readonly ok: true }>;
@@ -1400,6 +1410,13 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           || input.showCount < 0
           || input.showCount > 1024
         ) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async setSlots(input) {
+        record("popups.setSlots", input);
+        if (POPUPS_BRIDGE_ACTIONS.setSlots.validate(input) === null) {
           throw createBridgeRejectionError("invalid_args");
         }
         return { ok: true };
