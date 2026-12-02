@@ -8,11 +8,14 @@ This file defines repository-wide boundaries. Apply child `AGENTS.md` files alon
 
 | Owner | Path |
 |---|---|
-| Reusable Console capabilities | `runtime/fleet-console/foundation/` |
-| Console product features | `runtime/fleet-console/features/` |
-| `fleet` terminal launcher, Console server and web product | `runtime/fleet-console/` |
-| Electron native shell | `runtime/fleet-desktop/` |
-| Mobile shell | `runtime/fleet-mobile/` |
+| Shared protocol contracts, shell/lifecycle/release conventions | `runtime/fleet-protocol/` |
+| Shared OpenUI judgment engine and language guide | `runtime/fleet-openui/` |
+| `fleet` terminal launcher, Console API server, host features and foundation | `runtime/fleet-core/` |
+| Shared feature screens, screen state, slots, and UI foundation | `runtime/fleet-screen/` |
+| Browser entry, web slots, and legacy shell compatibility | `runtime/fleet-web/` |
+| Published `@dotobokuri/fleet-console` packaging (core + web bundle, no source) | `runtime/fleet-console/` |
+| Electron native shell and bundled Desktop screen | `runtime/fleet-desktop/` |
+| Mobile shell and bundled Mobile screen | `runtime/fleet-mobile/` |
 | Generation, packaging, and boundary checks | `scripts/` |
 | Development references | `docs/` |
 | Task-specific execution and verification procedures | `.claude/skills/` |
@@ -25,8 +28,8 @@ This file defines repository-wide boundaries. Apply child `AGENTS.md` files alon
 
 ## Architecture boundaries
 
-- Dependencies flow from Console composition to features to foundation. Foundation must not import feature, core, or CLI implementations or contracts; host-specific behavior crosses explicit injected ports. Shared Fleet execution policy may live in foundation without importing product features.
-- Runtime hosts own composition, process lifecycle, UI, and host adapters. Console is the sole published host for the `fleet` launcher and Console web product, and its product surfaces are Console features; Console has no plugin runtime and loads no third-party extension code. Desktop remains a shell over the Console public protocol.
+- Cross-package dependencies follow the six import rules (R1–R6, enforced by `pnpm check:package-boundary` with `scripts/package-boundary-allowlist.json`, which may only shrink and must be empty in the final commit; `.github/workflows/core-boundary.yml` runs `pnpm check:package-boundary` and `pnpm check:old-shell-node-floor` on every PR): `fleet-protocol` imports nothing outside itself (Node built-ins only in its explicit Node-only parts); `fleet-core` and `fleet-screen` never import each other; entry points (`fleet-web`, Desktop renderer, Mobile web) import workspace code only from `fleet-screen`, `fleet-protocol`, and self; Desktop main imports workspace code only from `fleet-protocol` and self; `fleet-openui` imports npm packages only and is consumed only by `fleet-core` and `fleet-screen`. Inside each package, dependencies still flow from composition to features to foundation: foundation must not import feature, core, or CLI implementations or contracts; host-specific behavior crosses explicit injected ports; shared Fleet execution policy may live in foundation without importing product features.
+- Runtime hosts own composition, process lifecycle, UI, and host adapters. The web build belongs to `fleet-web`; Desktop and Mobile carry their own bundle of the shared screen (`fleet-screen`). `@dotobokuri/fleet-console` stays the sole published package for the `fleet` launcher and packs core and web; Console product surfaces are features, and Console has no plugin runtime and loads no third-party extension code. Desktop loads its own bundled screen from the app origin and still reaches core only through the protocol.
 - Cross-package construction uses explicit dependency objects. Do not add DI containers, service locators, or hidden cross-layer lookups.
 - Consume other packages through declared exports only. Source deep imports must not create shadow APIs.
 

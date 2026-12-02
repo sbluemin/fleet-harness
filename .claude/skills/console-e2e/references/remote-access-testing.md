@@ -39,7 +39,7 @@ const status = await (await fetch(`${origin}/api/v1/access-links`)).json();
 const remotePort = Number(new URL(status.listener.origin).port || 443); // URL drops the default HTTPS port
 ```
 
-Recheck the input contract in `runtime/fleet-console/features/settings/host/settings-domain.ts` (`isValidRemoteAccessInput`) when the request is refused; a `400 invalid_remote_access` is a fixture error, not a product result.
+Recheck the input contract in `runtime/fleet-core/features/settings/host/settings-domain.ts` (`isValidRemoteAccessInput`) when the request is refused; a `400 invalid_remote_access` is a fixture error, not a product result.
 
 `listener.listening: false` with a `listener.lastError` means the bind failed; the console stays up and the UI must say so. Never read the setting and call it proof.
 
@@ -158,7 +158,7 @@ Confirm the wire, not the state: read the certificate the listener actually pres
 
 ## Standing away from home
 
-Away is which origin this window is standing on. It is not the public endpoint (`publicEndpointEnabled` does not enter the predicate; [Turn the listener on](#turn-the-listener-on) leaves it off) and it is not a second loopback Console. The dock dot reads `isStandingAtHome` in `runtime/fleet-console/core/client/src/chrome/components/command-band-system-cluster.tsx`:
+Away is which origin this window is standing on. It is not the public endpoint (`publicEndpointEnabled` does not enter the predicate; [Turn the listener on](#turn-the-listener-on) leaves it off) and it is not a second loopback Console. The dock dot reads `isStandingAtHome` in `runtime/fleet-screen/core/client/src/chrome/components/command-band-system-cluster.tsx`:
 
 - With no Desktop shell, home is a loopback `http` origin (`127.0.0.1`, `localhost`, or `[::1]`). The remote listener's `https://<LAN>:<remotePort>` is away. Another isolated Console at `http://127.0.0.1:<other port>` is still home.
 - With a Desktop shell, home is `location.origin` equal to the shell's published `homeOrigin` (`GET /api/v1/desktop/shell`). Until that answer arrives the shell is pending and the window is not treated as home. A neighbor Console is away once the window origin differs, even when that neighbor is also loopback.

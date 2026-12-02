@@ -20,9 +20,10 @@
 ## Scope
 
 <!-- Which areas does this touch? -->
-- [ ] `runtime/fleet-console/foundation/`
-- [ ] `runtime/fleet-console/features/`
-- [ ] `runtime/fleet-console/` host (launcher, server, web product)
+- [ ] `runtime/fleet-protocol/` or `runtime/fleet-openui/`
+- [ ] `runtime/fleet-core/` (launcher, server, host features/foundation)
+- [ ] `runtime/fleet-screen/` or `runtime/fleet-web/` (shared screens, browser entry)
+- [ ] `runtime/fleet-console/` (published packaging)
 - [ ] `runtime/fleet-desktop/`
 - [ ] `runtime/fleet-mobile/`
 - [ ] `scripts/` or root tooling

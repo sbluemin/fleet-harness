@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.28, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.35, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -25,7 +25,7 @@ All under `runtime/`.
 |---|---|---|---|
 | `fleet-protocol` | `@fleet-console/protocol` (unchanged) | Versioned API contract; shell, lifecycle and release conventions; contracts shared by server and screen | Any import from outside the package |
 | `fleet-core` | `@fleet-console/core` | Harness, API server, CLI | Screen code |
-| `fleet-screen` | `@fleet-console/screen` | Feature screens, screen state, slot definitions, the assembly function | Entry points, platform detection, platform code |
+| `fleet-screen` | `@fleet-console/screen` | Feature screens, screen state, slot definitions, the assembly function, and the one shared implementation of connection behaviour (`@fleet-console/screen/connection`, [section 7.1](#71-remote-attach-credentials-flow-and-signals)) | Entry points, platform detection, platform code |
 | `fleet-web` | `@fleet-console/web` | Browser entry, web slot implementations, compatibility folders for old Desktop and old Mobile apps | Feature screens |
 | `fleet-desktop` | `@dotobokuri/fleet-desktop` (unchanged) | Electron main process, the Desktop entry and slot implementations, Fleet Browser chrome in React, the bundled screen | Core implementation |
 | `fleet-mobile` | `@dotobokuri/fleet-mobile` (unchanged) | App shell and native modules, the Mobile entry and slot implementations, the bundled screen | Core implementation |
@@ -53,7 +53,7 @@ Layout rules for the move:
 - **A pure file both sides reach leaves its package for `fleet-protocol`**, path kept, so that no lane has to ask another to move it later: `foundation/infra/src/http/client-ports.ts`, `foundation/approval/contract.ts`, `foundation/font-picker/classify.ts`, `foundation/font-picker/system-fonts.ts`, `features/ai-gateway/runtime/src/model-family.ts`, `features/execution/client/composer-primitives/quotes.ts`. Other packages import a protocol file as `@fleet-console/protocol/<path below fleet-protocol, no extension>`.
 - **The browser entry files** (`index.html`, `vite.config.ts`, `public/`, `openui-devtools-stub.ts`) are at the root of `fleet-web`. The entry module `core/client/src/app/main.tsx` is still in `fleet-screen` because it is mixed with screen assembly; the screen-web lane splits it when it builds `mountScreen`.
 - **Tests follow the code they test.** Eleven test files use both the server and the screen; they sit with the side they use more and import the other by relative path until their lane splits them.
-- The file-level authority is the move map in the integration evidence directory (`move-map/commander/move-map.tsv`, 1,511 rows), with the imports that break a rule after the move listed in `violations.md`. That list is the first allow-list of [section 3](#3-import-rules):
+- The file-level authority is the move map in the integration evidence directory (`move-map/commander/move-map.tsv`, 1,511 rows), with the imports that break a rule after the move listed in `violations.md`. That list was the first allow-list of [section 3](#3-import-rules); the list of record is now `scripts/package-boundary-allowlist.json`, and the table below is kept as the starting count:
 
   | Rule | Count | What | Burns it down |
   |---|---:|---|---|
@@ -68,7 +68,7 @@ Layout rules for the move:
 
 ## 3. Import rules
 
-Six rules. A check script (`scripts/check-package-boundary.mjs`, integration-owned) enforces them; existing violations start on an allow-list that may only shrink and must be empty in the final commit. Each lane burns down the entries in its own paths.
+Six rules. A check script (`scripts/check-package-boundary.mjs`, integration-owned; `pnpm check:package-boundary`, run on every pull request by `core-boundary.yml`) enforces them and the declared-exports rule below. Existing violations are on the allow-list `scripts/package-boundary-allowlist.json`, which may only shrink and must be empty in the final commit. Each entry names its rule, the importing file, the target and the lane that owns it; the lane removes the entry in the same hand-over that removes the import, and the check fails on an entry that no longer matches an import. At v0.30 the list has 50 entries: core 31 (R1 15, R2 16 in tests), screen-web 14 (R3 9, R1 5), desktop 5 (R1 3, R5 2). A new entry needs a contract revision.
 
 | # | Rule |
 |---|---|
@@ -78,6 +78,8 @@ Six rules. A check script (`scripts/check-package-boundary.mjs`, integration-own
 | R4 | An entry point (all of `fleet-web`; the renderer side of `fleet-desktop`; the web side of `fleet-mobile`) imports workspace code only from `fleet-screen`, `fleet-protocol` and its own package. |
 | R5 | The Desktop main process imports workspace code only from `fleet-protocol` and its own package. |
 | R6 | `fleet-openui` imports npm packages only, never another workspace package. `fleet-core` and `fleet-screen` may import it; `fleet-protocol` and the Desktop main process may not. |
+
+The check tells the sides of `fleet-desktop` apart by folder: `screen/**` is the renderer (R4), as are the chrome documents under `src/chrome/doc/**` until they are deleted; `bridge/**` holds the Node-free types both sides load and imports only `fleet-protocol` (never a Node-only part) and its own package; everything else (`src/**`, `preload/**`) is the main process (R5). In `fleet-mobile`, `web/**` and `src/web/**` are the web side (R4).
 
 Third-party npm packages are not restricted by R2–R5. `fleet-openui` is the only package both sides share outside the protocol; another shared leaf needs a contract revision, and a directory that collects unrelated shared code is not allowed. Packages are consumed through declared `exports` only; no source deep imports.
 
@@ -152,6 +154,7 @@ Conventions that hold for every slot:
 - **State is a `SlotValue`**; `get()` returns a stable reference until the value changes, so it can back `useSyncExternalStore`.
 - **Additive, optional members** may be added by notice (see [Changing this contract](#changing-this-contract)). Anything else is a revision.
 - Desktop-only and mobile-only code is imported only from the desktop and mobile entries. The web build contains none of it.
+- **Screen routes stay clear of the relay.** Below `shell.routeBase`, no route of the screen starts with `/s/`, `/api/` or `/assets/`: at the root of an app origin those prefixes belong to the relay, the API and the bundle. (The Mobile gateway also keeps app control paths under `/app/` at its origin, which is why it serves the document under `/console`.) A test in `fleet-screen` keeps this.
 
 ### 6.1 Server connection
 
@@ -284,6 +287,12 @@ export interface ShellSlot {
   readonly appVersion: string | null;
   /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
   readonly layout: "auto" | "compact" | "wide";
+  /**
+   * Path prefix under which this runtime serves the screen document: "/console" on the web and on Mobile, "" on Desktop, where
+   * the document sits at the root of the app origin. Either "" or a string that starts with "/" and does not end with "/". Constant
+   * for one mount. The screen uses this value, and nothing else, as its router base and for every history write.
+   */
+  readonly routeBase: string;
   /** The screen calls this once, after its first meaningful frame has painted. Null when the runtime does not wait for it. */
   readonly signalReady: (() => void) | null;
   /**
@@ -550,7 +559,7 @@ How a runtime reaches a server sits behind `ServerConnection` and belongs to tha
 Rules for relays (Desktop main process, Mobile gateway):
 
 1. No request leaves for a server before the runtime has confirmed and pinned that server's certificate fingerprint.
-2. The document reaches only the app origin.
+2. The document reaches only the app origin, with one named exception: **public read addresses**. `PUBLIC_READ_ADDRESSES` in `runtime/fleet-protocol/api/public-addresses.ts` (integration-owned) is a fixed list of public https URLs. A runtime opens each entry for `GET` by exact match and nothing else: a sub-path, a query string or another method is refused, and the request carries no cookie and no credential. The runtime's gate and its content security policy, and the server's `connect-src` for the web, all take their entries from that list; a native gateway that cannot import the file repeats the list and a test compares the two. The list has one entry today, `https://api.github.com/repos/sbluemin/fleet-harness` (the star count in the top band). Adding an entry is a contract revision. The screen calls these addresses directly and treats a failure as "no value". A runtime may open fewer entries than the list, never more: Mobile, whose fixed `compact` layout never issues the request, keeps its document's `connect-src` at the app origin alone.
 3. A relay accepts only connection ids the runtime issued and contract paths. It never relays to an arbitrary address and never falls back to a default server.
 4. The home server is reached through the same relay; the main process authenticates with its management proof.
 5. The screen opens at most two `events()` streams per connection and keeps the streams of every attached connection open, so N servers mean up to 2N streams. The runtime makes sure that number is never stopped by the origin's connection limit: an Android WebView allows six HTTP/1.1 connections to one origin, and at six open SSE streams every other fetch stalled in measurement. On Desktop the limit is not at the app origin (measured on Electron 43.1.0, Windows and macOS alike) but upstream of the main process: six HTTP/1.1 connections to one server. The Desktop relay therefore needs no bundling to keep this rule, the screen's budget of concurrent requests to one server stays six as before the transition, and the relay closes the upstream of every stream the document closed.
@@ -560,6 +569,8 @@ A lane that needs a different value requests a revision; the server-side half of
 ### 7.1 Remote attach: credentials, flow and signals
 
 What a relay (Desktop main process, Mobile gateway) and a server say to each other. Requested by the core lane from the server code at the base commit and the released old apps (Desktop 0.49.2, Mobile 0.10.0).
+
+**Who decides.** The client side of this section and of [section 7.2](#72-sockets-tickets-fields-and-refusals) has one implementation: the shared connection in `fleet-screen` (`@fleet-console/screen/connection`, screen-web lane). It runs in the document of every runtime — browser tab, Desktop renderer, Mobile web view — and it alone decides a connection's status and when to attach again. A relay holds the credentials and does what it is asked: it sends the join and hands back only which kind of answer came (joined and the access level, pairing needed, ended and the reason, unreachable and the retry delay), carries requests and frames, and enforces `closed`. Every join request names its cause (`JoinCause`: `"session-lost"` when the connection attaches again by itself, `"reopen"` when the person reopened a closed connection). While a connection is closed the relay sends only a `"reopen"` join to the server. The relay stores `closed` when the connection reports it, so that it holds across an app restart; what lifts it is the success of a `"reopen"` join, which the relay sees itself. No cookie, ticket, fingerprint, socket address or server origin crosses to the document. A runtime plugs in through the transport type in `runtime/fleet-screen/connection/transport.ts`; its members may still change while the desktop and mobile lanes fit it, this division does not. "The connection" below means the shared connection.
 
 **Credentials.** Names and form stay as they are today.
 
@@ -585,25 +596,25 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 
 - A device that joins with a new `token` while holding a valid pairing cookie has its old pairing and that pairing's session replaced by the new one. The device list never shows one device twice. This is the server half of "pairing again" in [section 6.1](#61-server-connection).
 
-**Access level.** The runtime reads `ServerConnection.access` from the join success body. The level is fixed when the pairing is made; changing it means pairing again. The home server has no join; the runtime sets `full`.
+**Access level.** The relay reports the level from the join success body and the connection shows it as `ServerConnection.access`. The level is fixed when the pairing is made; changing it means pairing again. The home server has no join; the runtime sets `full`.
 
 **Opening a connection.** In this order: TLS against the pinned fingerprint; `POST /api/v1/join` (attach again); `GET /api/v1/contract`. A `404` on the last makes the connection `incompatible` ([section 5](#5-api-contract-version)). `GET /api/v1/status`, which old apps use as a readiness check, stays served under [section 9](#9-old-app-compatibility); a new relay does not use it.
 
 **Signals.** A request without a session is answered `401 {"error":"unauthorized"}`, with `"reason"` only when there is one.
 
-| The server answers | What happened | What the relay does | Connection status |
+| The server answers | What happened | What the connection does (through the relay) | Connection status |
 |---|---|---|---|
 | 401, no `reason` | Idle expiry, server restart, or this device's own newer session silently replacing this one | Joins again **once** and, on success, carries on with the original request. A 401 right after that join is not answered with another join. | Not shown to the person when the join succeeds; `reconnecting` when the 401 repeats |
-| 401, `"reason":"reclaimed"` | The server's owner ended this session with "disconnect" in Settings | Does not attach again by itself, not even after an app restart. Joins again when the screen calls `reopen()`. | `closed` |
+| 401, `"reason":"reclaimed"` | The server's owner ended this session with "disconnect" in Settings | Does not attach again by itself, not even after an app restart. Joins again when the screen calls `reopen()`. A 401 that carries a `reason` is treated as `closed` whatever the value: a 1.0 server sends only `reclaimed`, and any `reason` means "the owner's side ended this attachment; do not attach again by yourself". | `closed` |
 | 401 to a join without `token` | The pairing was revoked, or the server does not know this device | **Pairing is needed again.** The way out is `manage.add` ([section 6.1](#61-server-connection)). | `unauthorized` |
 | A certificate that does not match the pinned fingerprint | The server's certificate was replaced | **Pairing is needed again.** No request is sent. | `unauthorized` |
 | 403 to a join (`forbidden`, `host_mismatch`) | The address this pairing was made for is no longer the server's | **Pairing is needed again.** | `unauthorized` |
-| 429 or 503 to a join | Temporary refusal | Tries again after `Retry-After`, or at the relay's own interval when there is none. This is not a re-pairing case. | `reconnecting` |
+| 429 or 503 to a join | Temporary refusal | Tries again after `Retry-After`, or at its own interval when there is none. This is not a re-pairing case. | `reconnecting` |
 | 403 `{"error":"monitoring_read_only"}` to a write | A live `monitoring` session tried to write | Passes the answer on. Does not join again. | Unchanged |
 
-- Idle expiry closes that session's open transports and nothing more. While the pairing is alive the relay attaches again by itself, as in the first row.
-- **Only HTTP answers decide connection status.** A relay and the new screen do not change a connection's status on the SSE event `control:reclaimed`. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can. The event stays for old apps ([section 9](#9-old-app-compatibility)).
-- **How a socket ends.** When a session ends the server drops its terminal and chat sockets without a close frame; the client sees code 1006. After a drop the relay or the screen learns the reason from an HTTP request, by the table above.
+- Idle expiry closes that session's open transports and nothing more. While the pairing is alive the connection attaches again by itself, as in the first row.
+- **Only HTTP answers decide connection status.** The connection does not change its status on the SSE event `control:reclaimed`, and a relay does not either. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can. The event stays for old apps ([section 9](#9-old-app-compatibility)).
+- **How a socket ends.** When a session ends the server drops its terminal and chat sockets without a close frame; the client sees code 1006. After a drop the connection learns the reason from an HTTP request, by the table above.
 - **The reason check is one request.** After a transport (SSE or socket) drops, the request that learns the reason is a single `GET /api/v1/contract`: `200` means reopen only the transport that dropped, `401` is read by the table above, `404` makes the connection `incompatible`. It is not used for periodic polling — every request that carries a session pushes that session's idle clock.
 - A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
 
@@ -650,14 +661,16 @@ Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The
   |---|---|---|
   | server → screen | `{"type":"input","held":boolean}` | Whether this socket holds the input right. Sent once after `replay_end` on every attach, then on every change. Always `false` on a `viewer` socket. |
   | server → screen | `{"type":"grid","cols":number,"rows":number}` | The PTY grid now. Sent once after `replay_end`, then on every change. |
-  | screen → server | `{"type":"take_input"}` | "Take input". `control` sockets only. |
-  | screen → server | input bytes (binary frames, as today) | From a `control` socket that does not hold the input right: the right moves to that socket and the input is delivered. |
-  | screen → server | `{"type":"resize","cols":…,"rows":…}` (as today) | Applied to the PTY only from the socket holding the input right. A screen sends its size when it receives `held: true`. |
+  | screen → server | `{"type":"take_input"}` | The only thing that moves the input right. `control` sockets only. |
+  | screen → server | input bytes (binary frames, as today) | Delivered to the PTY only from the socket holding the input right. From any other socket the server drops them; they never move the right. |
+  | screen → server | `{"type":"resize","cols":…,"rows":…}`, `flow`, `ack` (as today) | Honoured only from the socket holding the input right; dropped from any other. A screen sends its size when it receives `held: true`. |
 
-  Attaching does not take the input right; a `control` socket that attaches while nobody holds it does. When the holder's socket drops the right is free until a `control` socket types or sends `take_input`. The existing frames (`replay_state`, `replay_end`, `flow`, `ack`) are unchanged.
+  Input bytes cannot move the right because a terminal emulator sends the person's keystrokes and its own answers (cursor-position and device-attribute replies, focus and mouse reports) down the same channel: a watching screen would take the right merely by answering a TUI's query. So the screen does the telling apart. When the person really presses a key or pastes, the screen sends `take_input` first and then that input. While it does not hold the right it sends none of the terminal's own answers. The server handles the frames of one socket in the order they arrive and finishes moving the input right before it reads the next frame, so input bytes that follow `take_input` on the same socket are delivered to the PTY. The screen does not wait for `held: true` before it sends them. "Pressing a key on another screen moves it there" stays true for the person.
+
+  Attaching does not take the input right; a `control` socket that attaches while nobody holds it does. When the holder's socket drops, the right is free until a `control` socket sends `take_input`. The server-to-screen frames `replay_state` and `replay_end` are unchanged.
 - A 1.0 server no longer sends `4002 terminal_control_changed` or `4000 terminal_replaced`, and no longer demotes the local screen's terminal while a remote `full` session exists.
 - Chat sends stay open to every `full` session. The local screen is never curtained. `monitoring` stays read-only.
-- Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. Idle expiry only closes them: while the pairing is alive the relay attaches again by itself ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The Settings "disconnect" action stays.
+- Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. Idle expiry only closes them: while the pairing is alive the shared connection attaches again by itself ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The Settings "disconnect" action stays.
 - Removed **from the new screen and the new shells** (what a server still answers for old shells is governed by [section 9](#9-old-app-compatibility), which wins where the two meet — `/api/v1/console-roster`, for instance, stays served while old Desktop and old Mobile apps call it): the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason that reclaiming control produced (the `reclaimed` that the Settings "disconnect" action sends stays, with the meaning section 7.1 gives it); confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.
 - Kept: pairing by single-use access link; certificate fingerprint confirmation; the join failure budget; sensitive-data boundaries (provider session identities, raw transcripts and real paths stay out of screen DTOs).
 - Fleet Browser and Computer Use person/agent control is unchanged.
@@ -803,3 +816,10 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.26 | 2026-12-02 | Section 7 rule 5: where the connection limit sits on Desktop (upstream of the main process, six per server), from the desktop lane's measurement. Status line names the buildable baseline. |
 | v0.27 | 2026-12-02 | Section 9: how an old Mobile app below the floor gets its update prompt (a static banner from `compat/mobile-legacy`), from the screen-web lane's measurement of Mobile 0.2.0 to 0.10.0. |
 | v0.28 | 2026-12-02 | Section 9 (core lane's measurements): the bundle must stay runnable by the old shells' embedded Node 22.23.1, pinned by a check; the inventory matches Desktop 0.42.0 to 0.49.2, not 0.40.0; the condition for removing the sidebar relays and the roster read. |
+| v0.29 | 2026-12-02 | Section 8 corrected (core lane): only `take_input` moves the input right; input bytes, `resize`, `flow` and `ack` from a socket without the right are dropped; the screen sends `take_input` before real keystrokes and withholds the terminal's own answers while it does not hold the right. |
+| v0.30 | 2026-12-02 | Section 7 relay rule 2 gains the named exception for public read addresses (desktop measurement, Commodore decision): fixed list `PUBLIC_READ_ADDRESSES` in `runtime/fleet-protocol/api/public-addresses.ts`, exact-match `GET` without credentials, one entry. Section 8 states the server's ordering guarantee: frames of one socket are handled in arrival order, so input right after `take_input` reaches the PTY and the screen does not wait for `held: true`. Section 3 names the allow-list file of record (`scripts/package-boundary-allowlist.json`, 50 entries by lane) and the CI job that runs the check. |
+| v0.31 | 2026-12-02 | Section 6.2 gains the required `ShellSlot.routeBase` (screen-web proposal, from a desktop question): the path prefix the runtime serves the document under, `"/console"` on the web and `""` on Desktop and Mobile, the screen's only source for its router base and history writes. Section 6 conventions: screen routes below `routeBase` never start with `/s/`, `/api/` or `/assets/`. The slot file follows in the screen-web lane's next hand-over. |
+| v0.32 | 2026-12-03 | `ShellSlot.routeBase` values corrected by the mobile lane's measurement: `"/console"` on the web and on Mobile (its gateway keeps app control paths under `/app/` at the app origin), `""` on Desktop. Section 7 relay rule 2: a runtime may open fewer public read addresses than the list, never more. |
+| v0.33 | 2026-12-03 | Section 3 states the folder split the check uses inside `fleet-desktop` (desktop lane): `screen/**` renderer, `bridge/**` shared Node-free types, the rest main process. The check script follows. |
+| v0.34 | 2026-12-03 | Section 7.1 names who decides (Commodore decision `00432e23`; mobile proposal, desktop agreed): the shared connection in `fleet-screen` (`@fleet-console/screen/connection`) runs in every runtime's document and decides status and re-attach; a relay keeps credentials, sends the join it is asked for, reports only the kind of answer and enforces `closed`. The signal table's subject and section 8 follow. Section 2 lists the `connection` subpath under `fleet-screen`. Only the principle is fixed; the transport type may still change. |
+| v0.35 | 2026-12-03 | Section 7.1 (desktop and mobile lanes, names from `runtime/fleet-screen/connection/transport.ts`): a 401 with any `reason` is `closed`; every join request carries its cause (`"session-lost"` or `"reopen"`), a relay sends only `"reopen"` joins while closed, stores `closed` when told and lifts it only on a successful `"reopen"` join. |

@@ -1,6 +1,6 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
-import type { QuotaSummaryDto } from "@fleet-console/ai-gateway";
+import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 
 /**
  * 사용 한도 요약의 공유 원천 — 팝업 패널과 도구모음 요약이 같은 한 장을 읽는다.

@@ -126,6 +126,12 @@ export interface ShellSlot {
   readonly appVersion: string | null;
   /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
   readonly layout: "auto" | "compact" | "wide";
+  /**
+   * Path prefix under which this runtime serves the screen document: "/console" on the web and on Mobile, "" on Desktop, where
+   * the document sits at the root of the app origin. Either "" or a string that starts with "/" and does not end with "/". Constant
+   * for one mount. The screen uses this value, and nothing else, as its router base and for every history write.
+   */
+  readonly routeBase: string;
   /** The screen calls this once, after its first meaningful frame has painted. Null when the runtime does not wait for it. */
   readonly signalReady: (() => void) | null;
   /**

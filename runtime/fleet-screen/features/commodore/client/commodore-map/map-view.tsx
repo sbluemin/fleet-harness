@@ -981,7 +981,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               </>
             )}
             {floatingVisible ? (
-              <div ref={floatingPanelRef} className="commodore-map-stage-panel" data-covers-native-view="">
+              <div ref={floatingPanelRef} className="commodore-map-stage-panel">
                 <MapPanel
                   t={t}
                   commodoreId={commodoreId}

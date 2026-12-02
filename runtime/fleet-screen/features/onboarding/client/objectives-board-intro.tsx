@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
@@ -60,9 +61,6 @@ interface ObjectivesBoardIntroCopy {
   readonly toastArchived: (name: string) => string;
   readonly empty: string;
 }
-
-const isApplePlatform = (): boolean =>
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
 const copyKo = (shortcut: string): ObjectivesBoardIntroCopy => ({
   eyebrow: "새 기능",
@@ -141,7 +139,7 @@ const copyEn = (shortcut: string): ObjectivesBoardIntroCopy => ({
 });
 
 function boardCopy(locale: ConsoleLocale): ObjectivesBoardIntroCopy {
-  const shortcut = isApplePlatform() ? "⌘B" : "Ctrl+B";
+  const shortcut = usesAppleCommandKey() ? "⌘B" : "Ctrl+B";
   return locale === "ko" ? copyKo(shortcut) : copyEn(shortcut);
 }
 

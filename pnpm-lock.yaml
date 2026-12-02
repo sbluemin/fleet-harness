@@ -463,18 +463,12 @@ importers:
 
   runtime/fleet-screen:
     dependencies:
-      '@fleet-console/ai-gateway':
-        specifier: workspace:*
-        version: link:../fleet-core/features/ai-gateway/runtime
       '@fleet-console/font-picker':
         specifier: workspace:*
         version: link:foundation/font-picker
       '@fleet-console/i18n':
         specifier: workspace:*
         version: link:../fleet-protocol/foundation/i18n
-      '@fleet-console/infra':
-        specifier: workspace:*
-        version: link:../fleet-core/foundation/infra
       '@fleet-console/link':
         specifier: workspace:*
         version: link:../fleet-protocol/foundation/link
@@ -705,6 +699,9 @@ importers:
       vite:
         specifier: ^7.2.7
         version: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
+      vitest:
+        specifier: 4.1.10
+        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
 
 packages:
 
