@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.41, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.42, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -416,7 +416,7 @@ export interface ManagedConsoleControls {
 
 ### 6.3 Popup layer
 
-Where menus, popovers, dialogs, toasts and tooltips are drawn. On Desktop a native page view is drawn above the screen document, so a popup inside the document would be hidden behind a page. The popup layer is a surface the shell stacks **above** page views.
+Where menus, popovers, dialogs, toasts and tooltips are drawn. On Desktop a native page view is drawn above the screen document, so a popup that reached over a page host would be hidden behind the page. The popup layer is a surface the shell stacks **above** page views.
 
 ```ts
 export interface PopupLayerSlot {
@@ -434,7 +434,7 @@ export interface PopupLayerSlot {
 
 Rules:
 
-1. **Every popup portals into `popups.root`.** No popup is positioned inside the screen document's own stacking context.
+1. **Popups are drawn in the console area; the layer is for what must sit over a page.** The screen draws its popups in its own document, inside the *console area*: the part of the screen document that is not given to a page host ([section 6.4](#64-page-slot)). The console area, not the document's viewport, is the containing block of a popup's fixed position and the reference of every size the screen asks about: width queries, viewport-relative lengths, and the box a popup is clamped to. A screen popup therefore never lies over a page, as none did while the Fleet Browser column stood outside the Console document. `popups.root` is the portal target only of a popup that cannot be kept inside the console area. The screen decides that once, when the popup opens; it never moves an open popup between documents. Where the runtime draws the popups of its own chrome is its own ([section 6.4](#64-page-slot)); it may use the layer.
 2. **Congruent viewports.** The layer's viewport has the same size, origin and zoom as the screen document's viewport. A rectangle measured in the screen document is valid in the layer without conversion. Keeping this true is the runtime's duty; no coordinate crosses the slot.
 3. **`hold()` brackets a popup's life.** While the count is above zero the layer is visible and takes input over its whole area; a press outside every popup reaches the screen's own dismiss handling in the layer. At zero the layer takes no input and what is below it does.
 4. **`show()` is for popups that stay out of the way.** While the hold count is zero and the show count is above zero, the layer takes pointer input only over elements of the layer document that accept it (CSS `pointer-events` other than `none`); everywhere else, and over a popup with `pointer-events: none`, input goes to what is below. The runtime keeps `root` itself from taking input. A popup raised with `show()` alone never takes keyboard focus: when the person presses a button in it, focus stays where it was. A popup that needs typed input uses `hold()`. On web and mobile the layer is the same document, so `show()` does nothing.
@@ -849,3 +849,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.39 | 2026-12-03 | Section 3: a `vectors/` directory may sit beside the contract it exercises, one level below `shared/` (core lane's `execution/shared/conversation/vectors/`). |
 | v0.40 | 2026-12-03 | Section 6.5 gains `FontSlot.deviceFonts` (Commodore decision, screen-web proposal): `granted`, `prompt`, `denied` or `unavailable`, known before `listDeviceFonts()` is called. Section 6.3 rule 5: the screen mirrors `data-theme`, `lang` and `data-view-mode` onto the popup layer document's `<html>`. The slot file follows in the screen-web lane's next hand-over. |
 | v0.41 | 2026-12-03 | Section 7.1: named `heartbeat` events every 30 seconds on the SSE streams the screen reads (core lane, Commodore approved); shell streams unchanged. Section 6.1: an event stream object lives across `closed`, `unauthorized` and `incompatible` and is attached again by the connection, while sockets are closed and reopened by the consumer (screen-web lane). Section 6.2: `setAppearance` colours are sRGB hex `#rrggbb` or `#rrggbbaa`; a runtime keeps its last valid value for a colour that arrives in another form (mobile lane, Commodore decision). |
+| v0.42 | 2026-12-03 | Section 6.3 rule 1 replaced (screen-web decision `dfd43182`, Commodore request): the screen draws its popups in the console area of its own document, which is the containing block and size reference of a popup; `popups.root` is only for a popup that cannot stay inside the console area, decided once when it opens; the runtime's own chrome popups are the runtime's. The opening sentence follows. Rules 2–5 and the slot's shape are unchanged. |
