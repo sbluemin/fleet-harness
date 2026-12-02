@@ -32,8 +32,9 @@ const PACE_ELEVATED = 1.1;
 const USED_CRITICAL_PERCENT = 95;
 const USED_ELEVATED_PERCENT = 80;
 
-export type QuotaCadence = "session" | "daily" | "weekly" | "monthly";
-export type QuotaWindowPressure = "ok" | "elevated" | "critical";
+import type { QuotaCadence, QuotaWindowPressure, QuotaWindowRisk } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+
+export type { QuotaCadence, QuotaWindowPressure, QuotaWindowRisk };
 
 /** The facts a risk verdict is derived from; a superset of them is fine. */
 export interface QuotaWindowRiskInput {
@@ -43,29 +44,6 @@ export interface QuotaWindowRiskInput {
     readonly durationMs: number;
     readonly startsAt?: number;
   };
-}
-
-export interface QuotaWindowRisk {
-  /** Normalized reset-length class; window ids like `cycle` do not name one. */
-  readonly cadence?: QuotaCadence;
-  /**
-   * How much of the window's clock has run, 0–1. The companion to
-   * `usedPercent`: the two together are what makes a spend rate legible, and a
-   * surface that draws one without the other is drawing half the reading.
-   */
-  readonly elapsedFraction?: number;
-  /**
-   * (used fraction) ÷ (elapsed fraction). Above 1.0 the window is being spent
-   * faster than its clock refills it. Omitted while the window is too young for
-   * the ratio to mean anything.
-   */
-  readonly paceRatio?: number;
-  /** Linear projection of when the window empties; present only when that lands before the reset. */
-  readonly projectedExhaustionAt?: number;
-  /** Half the window length: the average lockout bought by draining this pool now. */
-  readonly recoveryHalfLifeMs?: number;
-  /** The verdict on this window's state. It describes the window, never a choice. */
-  readonly pressure: QuotaWindowPressure;
 }
 
 export function quotaWindowCadence(durationMs: number): QuotaCadence {
