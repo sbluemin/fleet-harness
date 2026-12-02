@@ -63,13 +63,18 @@ export const PROTOCOL_NODE_ONLY_FILES = new Set([
 
 /**
  * R4/R5 folder split for runtime/fleet-desktop/.
- * Matched prefixes are the renderer side (R4 entry point); everything else in
- * runtime/fleet-desktop/ is the Electron main process side (R5).
+ * screen/ is the renderer side (R4 entry point), and so are the chrome documents under src/chrome/doc/ until the
+ * desktop lane deletes them. bridge/ holds the Node-free types both sides share. Everything else in
+ * runtime/fleet-desktop/ (src/, preload/, tests, scripts) is the Electron main process side (R5).
  */
 export const DESKTOP_RENDERER_PREFIXES = [
+  "runtime/fleet-desktop/screen/",
   "runtime/fleet-desktop/src/chrome/doc/",
-  "runtime/fleet-desktop/src/renderer/",
-  "runtime/fleet-desktop/renderer/",
+];
+
+/** Types the Desktop main process and its renderer both import: fleet-protocol (never a Node-only part) and nothing else. */
+export const DESKTOP_BRIDGE_PREFIXES = [
+  "runtime/fleet-desktop/bridge/",
 ];
 
 /**
@@ -93,6 +98,7 @@ export function classifySourceZone(relPath) {
   const top = topPackageOfRel(relPath);
   if (!top) return null;
   if (top === "fleet-desktop") {
+    if (DESKTOP_BRIDGE_PREFIXES.some((prefix) => relPath.startsWith(prefix))) return { topPackage: top, zone: "desktop-bridge" };
     const isRenderer = DESKTOP_RENDERER_PREFIXES.some((prefix) => relPath.startsWith(prefix));
     return { topPackage: top, zone: isRenderer ? "desktop-renderer" : "desktop-main" };
   }
@@ -381,6 +387,27 @@ function evaluatePackageRule(fromTop, zone, fromRel, target) {
         from: fromRel,
         to: target.target,
         reason: `fleet-mobile shell must not import ${target.topPackage} (${target.target})`,
+      };
+    }
+    return null;
+  }
+
+  // Desktop bridge types are loaded on both sides of the process boundary: fleet-protocol (non-Node-only) and its own package.
+  if (zone === "desktop-bridge") {
+    if (target.topPackage === "fleet-protocol" && isProtocolNodeOnly(target.target)) {
+      return {
+        rule: "R1",
+        from: fromRel,
+        to: target.target,
+        reason: `Desktop bridge must not import Node-only protocol file ${target.target}`,
+      };
+    }
+    if (target.topPackage !== "fleet-desktop" && target.topPackage !== "fleet-protocol") {
+      return {
+        rule: "R5",
+        from: fromRel,
+        to: target.target,
+        reason: `Desktop bridge must not import ${target.topPackage} (${target.target})`,
       };
     }
     return null;
