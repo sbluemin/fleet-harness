@@ -357,10 +357,14 @@ class MultiplexedEventHubTest {
         val rejected = ds.openChannel(t.id, "/api/v1/events/stream2")
         assertEquals(403, rejected.code)
         assertEquals("closed", rejected.headers.first("X-Fleet-Gateway-Error"))
-        // Percent-encoded traversal/separator bytes in channel path are rejected with 404 before reaching target/server!
+        // Percent-encoded traversal/separator bytes, whitespace/control chars, and /api/v1/join are rejected with 404 before reaching target/server!
         assertEquals(404, ds.openChannel(t.id, "/api/v1/%2e%2e/console/").code)
         assertEquals(404, ds.openChannel(t.id, "/api/v1/%2E%2E%2Fconsole").code)
         assertEquals(404, ds.openChannel(t.id, "/api/v1/x%5c..%5cy").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/events HTTP/1.1").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/events\tbad").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/join").code)
+        assertEquals(404, ds.openChannel(t.id, "/api/v1/join/?x=1").code)
         assertEquals(hitsBefore, srv.hits.get())
         assertTrue(logs.any { it == "gw ch ${t.id} open 403 closed" })
       }

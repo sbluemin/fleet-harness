@@ -650,12 +650,12 @@ internal class AppGateway(
     val setCookies = response.headers.values("Set-Cookie")
     if (setCookies.isNotEmpty()) cookies.applyRemoteAndAwait(target.origin, target.port, setCookies)
 
-    // Spec v1 §5.1: inspect 401 response body (<= 4 KiB) for "reason":"reclaimed" -> persist closed synchronously.
+    // Spec v1 §5.1: inspect 401 response body (<= 4 KiB); any non-empty string `reason` persists closed synchronously.
     if (!websocket && response.code == 401) {
       ResponseSocketPolicy.prepare(upstream, response)
       val bodyBytes = MultiplexedEventHub.readBoundedBody(input, response.bodyKind, MultiplexedEventHub.MAX_401_INSPECT_BYTES)
-      val reclaimed = MultiplexedEventHub.parseReasonField(bodyBytes) == "reclaimed"
-      if (reclaimed) {
+      val sessionEnded = MultiplexedEventHub.parseReasonField(bodyBytes) != null
+      if (sessionEnded) {
         // Persist closed BEFORE handing response back to document so an immediate retry is already blocked.
         targetStore.setClosed(targetId, true)
       }
@@ -675,7 +675,7 @@ internal class AppGateway(
       HttpCodec.writeHead(localOutput, response.statusLine, filtered)
       localOutput.write(bodyBytes)
       localOutput.flush()
-      if (reclaimed) {
+      if (sessionEnded) {
         // Close all OTHER sockets/channels of this target and publish updated server state.
         socketsByTarget[targetId]?.remove(client)
         closeTargetSockets(targetId)
@@ -900,12 +900,34 @@ internal class AppGateway(
               is JoinOutcome.Success -> JSONObject().put("ok", true).put("access", outcome.access ?: JSONObject.NULL)
               is JoinOutcome.Failure -> JSONObject().put("ok", false).put("reason", outcome.reason).apply {
                 outcome.retryAfterSeconds?.let { put("retryAfterSeconds", it) }
+                outcome.serverReason?.let { put("serverReason", it) }
               }
             }
             writeJson(output, 200, "OK", json)
             logLocal("app", request.method, 200, startNs)
           }
         }
+        return
+      }
+
+      // 7b. POST /app/v1/servers/<id>/close (spec §4.3 — persist closed without contacting server; tighten-only)
+      val closeMatch = REGEX_SERVER_CLOSE.matchEntire(pathOnly)
+      if (closeMatch != null) {
+        if (request.method != "POST") {
+          writePlainError(output, 405, "Method Not Allowed")
+          logLocal("app", request.method, 405, startNs)
+          return
+        }
+        drainControlBody(request, input)
+        val id = closeMatch.groupValues[1]
+        if (targetStore.findById(id) == null) {
+          writeGatewayError(output, 404, "Not Found", "unknown_server")
+          logLocal("app", request.method, 404, startNs)
+          return
+        }
+        markServerClosed(id, closeSocketsNow = true)
+        writeJson(output, 200, "OK", JSONObject().put("ok", true))
+        logLocal("app", request.method, 200, startNs)
         return
       }
 
@@ -1134,6 +1156,7 @@ internal class AppGateway(
     private val REGEX_SERVER_LABEL = Regex("^/app/v1/servers/([A-Za-z0-9-]{1,64})/label$")
     private val REGEX_SERVER_ATTACH = Regex("^/app/v1/servers/([A-Za-z0-9-]{1,64})/attach$")
     private val REGEX_SERVER_REOPEN = Regex("^/app/v1/servers/([A-Za-z0-9-]{1,64})/reopen$")
+    private val REGEX_SERVER_CLOSE = Regex("^/app/v1/servers/([A-Za-z0-9-]{1,64})/close$")
     private val REGEX_SCAN_ITEM = Regex("^/app/v1/scan/([A-Za-z0-9-]{1,64})$")
 
     fun sanitizeConnectionId(raw: String): String =

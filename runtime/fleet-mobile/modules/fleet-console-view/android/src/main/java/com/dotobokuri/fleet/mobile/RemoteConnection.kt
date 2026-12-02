@@ -131,6 +131,7 @@ internal class RemoteConnection(
           401 -> JoinOutcome.Failure(
             reason = if (token == null) "unauthorized" else "remote_link_rejected",
             httpStatus = 401,
+            serverReason = response.reasonField(),
           )
           403 -> JoinOutcome.Failure(
             reason = response.errorCode() ?: "host_mismatch",
@@ -259,6 +260,10 @@ internal class RemoteConnection(
 
     fun errorCode(): String? = try {
       body()?.let { JSONObject(it).optString("error").takeIf(String::isNotEmpty) }
+    } catch (_: Exception) { null }
+
+    fun reasonField(): String? = try {
+      body()?.let { JSONObject(it).opt("reason") as? String }?.takeIf(String::isNotBlank)
     } catch (_: Exception) { null }
 
     fun accessLevel(): String? = try {
@@ -489,6 +494,7 @@ internal sealed interface JoinOutcome {
     val reason: String,
     val httpStatus: Int? = null,
     val retryAfterSeconds: Int? = null,
+    val serverReason: String? = null,
   ) : JoinOutcome
 }
 

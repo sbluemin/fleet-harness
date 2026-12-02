@@ -358,9 +358,9 @@ internal class MultiplexedEventHub(
           ResponseSocketPolicy.prepare(upstream, response)
           val snippet = readBoundedBody(rawInput, response.bodyKind, MAX_401_INSPECT_BYTES)
           endReason = parseReasonField(snippet)
-          if (endReason == "reclaimed") {
+          if (endReason != null) {
             // Detach this channel before invoking onServerReclaimed so closeTargetChannels
-            // closes only sibling channels and this channel's finally emits (401, reason="reclaimed").
+            // closes only sibling channels and this channel's finally emits (401, reason=<endReason>).
             channelsByTarget[channel.target.id]?.remove(channel)
             onServerReclaimed(channel.target.id)
           }
@@ -439,19 +439,47 @@ internal class MultiplexedEventHub(
     private val ENCODED_TRAVERSAL_REGEX = Regex("%(?:2e|2f|5c)", RegexOption.IGNORE_CASE)
 
     fun isValidContractApiPath(rawPath: String): Boolean {
+      if (rawPath.any { it.code <= 0x20 || it.code == 0x7f }) return false
       val pathOnly = rawPath.substringBefore('?')
-      return pathOnly.startsWith("/api/v1/") &&
-        !pathOnly.contains("..") &&
-        !pathOnly.contains("//") &&
-        !pathOnly.contains('\\') &&
-        !ENCODED_TRAVERSAL_REGEX.containsMatchIn(pathOnly) &&
-        !rawPath.any { it == '\r' || it == '\n' || it == '\u0000' }
+      if (!pathOnly.startsWith("/api/v1/")) return false
+      if (pathOnly.contains("..") || pathOnly.contains("//") || pathOnly.contains('\\')) return false
+      if (ENCODED_TRAVERSAL_REGEX.containsMatchIn(pathOnly)) return false
+      if (isJoinPath(pathOnly)) return false
+      return true
+    }
+
+    /** Join reaches the server ONLY via `/app/v1/servers`, `attach`, and `reopen` — never via relay or SSE channels. */
+    private fun isJoinPath(pathOnly: String): Boolean {
+      val decoded = decodePercentAscii(pathOnly)
+      return pathOnly.equals("/api/v1/join", ignoreCase = true) ||
+        pathOnly.startsWith("/api/v1/join/", ignoreCase = true) ||
+        decoded.equals("/api/v1/join", ignoreCase = true) ||
+        decoded.startsWith("/api/v1/join/", ignoreCase = true)
+    }
+
+    private fun decodePercentAscii(input: String): String {
+      if (!input.contains('%')) return input
+      val sb = StringBuilder(input.length)
+      var i = 0
+      while (i < input.length) {
+        if (input[i] == '%' && i + 2 < input.length) {
+          val hex = input.substring(i + 1, i + 3).toIntOrNull(16)
+          if (hex != null && hex in 0x20..0x7e) {
+            sb.append(hex.toChar())
+            i += 3
+            continue
+          }
+        }
+        sb.append(input[i])
+        i += 1
+      }
+      return sb.toString()
     }
 
     internal fun parseReasonField(bodyBytes: ByteArray): String? = try {
       val text = bodyBytes.toString(Charsets.UTF_8).trim()
       if (text.isEmpty()) null
-      else JSONObject(text).opt("reason")?.let { it as? String }?.takeIf(String::isNotEmpty)
+      else (JSONObject(text).opt("reason") as? String)?.trim()?.takeIf(String::isNotEmpty)
     } catch (_: Exception) {
       null
     }

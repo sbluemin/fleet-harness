@@ -381,11 +381,19 @@ class AppGatewayTest {
         "/api/v1/%2E%2E%2Fconsole",
         "/api/v1/x%5c..%5cy",
         "/api/v1/x%5cy",
+        "/api/v1/join",
+        "/api/v1/join/",
+        "/api/v1/join?token=abc",
+        "/api/v1/join/?x=1",
+        "/api/v1/%6aoin",
       )
       for (badPath in encodedBadPaths) {
         assertFalse("isValidContractApiPath must reject $badPath", MultiplexedEventHub.isValidContractApiPath(badPath))
-        assertEquals("Relay must reject $badPath", 404, GatewayTestClient.request(gw, "GET", "/s/${validTarget.id}$badPath").code)
+        assertEquals("Relay must reject $badPath", 404, GatewayTestClient.request(gw, "POST", "/s/${validTarget.id}$badPath", body = "{}").code)
       }
+      assertFalse(MultiplexedEventHub.isValidContractApiPath("/api/v1/has space"))
+      assertFalse(MultiplexedEventHub.isValidContractApiPath("/api/v1/has\ttab"))
+      assertFalse(MultiplexedEventHub.isValidContractApiPath("/api/v1/has\u007fdel"))
       assertTrue(MultiplexedEventHub.isValidContractApiPath("/api/v1/items/hello%20world%3A1"))
 
       val closedResp = GatewayTestClient.request(gw, "GET", "/s/${closedTarget.id}/api/v1/status")
@@ -792,6 +800,88 @@ class AppGatewayTest {
       assertEquals(404, contractResp.code)
       assertNull(contractResp.headers.first("X-Fleet-Gateway-Error"))
       assertTrue(contractResp.body.contains("not_found"))
+    } finally {
+      gw.close()
+      srv.close()
+    }
+  }
+
+  /**
+   * Mission 2 cleanup checks:
+   * - `POST /app/v1/servers/<id>/close` persists closed without touching the server (idempotent when already closed).
+   * - Relayed 401 with ANY non-empty string `reason` (e.g., unknown `"owner_revoked"`) persists closed synchronously.
+   * - `attach` surfaces server's 401 JSON `reason` as `serverReason` (omitted when absent).
+   */
+  @Test
+  fun supportsCloseRouteAnyNonEmpty401ReasonAndAttachServerReason() {
+    val attach401Body = java.util.concurrent.atomic.AtomicReference("""{"error":"unauthorized","reason":"owner_ended"}""")
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      when {
+        req.target.startsWith("/api/v1/join") -> {
+          MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 401 Unauthorized", attach401Body.get())
+        }
+        req.target.startsWith("/api/v1/unknown-reason") -> {
+          MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 401 Unauthorized", """{"error":"unauthorized","reason":"custom_future_reason"}""")
+        }
+        else -> {
+          MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 200 OK", """{"ok":true}""")
+        }
+      }
+    }
+    val t1 = requireNotNull(targetStore.upsertServer(srv.target("CloseTarget", id = "id-close-ctl")))
+    val t2 = requireNotNull(targetStore.upsertServer(PersistedTarget(srv.origin, "127.0.0.1", srv.port, "Other", srv.fingerprint, id = "id-close-ctl")))
+    srv.seedCookies(cookies)
+
+    val gw = newGateway()
+    gw.start()
+    try {
+      // 1. attach 401 WITH server reason -> carries serverReason
+      val attWithReason = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/attach")
+      assertEquals(200, attWithReason.code)
+      val attJson1 = JSONObject(attWithReason.body)
+      assertEquals(false, attJson1.getBoolean("ok"))
+      assertEquals("unauthorized", attJson1.getString("reason"))
+      assertEquals("owner_ended", attJson1.getString("serverReason"))
+
+      // 2. attach 401 WITHOUT server reason -> serverReason omitted
+      attach401Body.set("""{"error":"unauthorized"}""")
+      val attNoReason = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/attach")
+      val attJson2 = JSONObject(attNoReason.body)
+      assertEquals("unauthorized", attJson2.getString("reason"))
+      assertFalse(attJson2.has("serverReason"))
+
+      // 3. Relayed 401 with unknown non-empty string reason -> sets closed=true synchronously
+      val r401 = GatewayTestClient.request(gw, "GET", "/s/${t1.id}/api/v1/unknown-reason")
+      assertEquals(401, r401.code)
+      assertEquals(true, TargetStore(context).findById(t1.id)?.closed)
+
+      // Clear closed via store so we can test POST /app/v1/servers/<id>/close directly
+      assertNotNull(targetStore.setClosed(t1.id, false))
+      val hitsBeforeClose = srv.hits.get()
+
+      // 4. POST /app/v1/servers/<id>/close persists closed=true without touching server
+      val close1 = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/close")
+      assertEquals(200, close1.code)
+      assertEquals(true, JSONObject(close1.body).getBoolean("ok"))
+      assertEquals(true, TargetStore(context).findById(t1.id)?.closed)
+      assertEquals(hitsBeforeClose, srv.hits.get())
+
+      // Idempotent when already closed, still 0 server hits
+      val close2 = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/close")
+      assertEquals(200, close2.code)
+      assertEquals(true, JSONObject(close2.body).getBoolean("ok"))
+      assertEquals(hitsBeforeClose, srv.hits.get())
+
+      // Relay blocked with 403 closed, 0 server hits
+      val blocked = GatewayTestClient.request(gw, "GET", "/s/${t2.id}/api/v1/status")
+      assertEquals(403, blocked.code)
+      assertEquals("closed", blocked.headers.first("X-Fleet-Gateway-Error"))
+      assertEquals(hitsBeforeClose, srv.hits.get())
+
+      // Unknown server id on /close -> 404 unknown_server
+      val closeUnknown = GatewayTestClient.request(gw, "POST", "/app/v1/servers/no-such-id/close")
+      assertEquals(404, closeUnknown.code)
+      assertEquals("unknown_server", closeUnknown.headers.first("X-Fleet-Gateway-Error"))
     } finally {
       gw.close()
       srv.close()

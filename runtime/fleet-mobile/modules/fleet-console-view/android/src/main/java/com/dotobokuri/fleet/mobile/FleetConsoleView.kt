@@ -81,6 +81,9 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private val worker = Executors.newSingleThreadExecutor { task ->
     Thread(task, "fleet-mobile-connection").apply { isDaemon = true }
   }
+  private val storageWorker = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "fleet-mobile-storage").apply { isDaemon = true }
+  }
   private val main = Handler(Looper.getMainLooper())
   private val seamless = SeamlessSwitch()
   private val rosterWorker = Executors.newFixedThreadPool(2) { task ->
@@ -522,6 +525,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     activeView = null
     activeGateway?.close()
     activeGateway = null
+    storageWorker.shutdown()
     worker.shutdownNow()
     super.onDetachedFromWindow()
   }
@@ -1285,7 +1289,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         )
       }
       is AppearanceMessage.Store -> {
-        worker.execute {
+        storageWorker.execute {
           deviceStorage.set(message.key, message.value)
         }
       }
