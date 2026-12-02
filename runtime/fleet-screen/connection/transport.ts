@@ -50,7 +50,7 @@ export type JoinOutcome =
 
 /**
  * What `ConnectionTransport.request` rejects with when there is no answer from the server to hand back. Any other
- * rejection is read as `unreachable`. An answer the server did give, 401 included, is resolved as a `Response`, never
+ * rejection, the caller's own abort excepted, is read as `unreachable`. An answer the server did give, 401 included, is resolved as a `Response`, never
  * rejected: the shared part reads the status and the `reason` itself, and a 401 that carries a `reason` closes the
  * connection whatever the value.
  */
@@ -68,9 +68,9 @@ export interface TransportEventStream {
   /** Called once, when the stream is open. Set by the shared part right after `openEvents` returns; an open that happened before that is delivered then. */
   onopen: (() => void) | null;
   /**
-   * Called once, when the stream dropped or could not be opened. The shared part then closes this object, asks the server
-   * why with one `GET /api/v1/contract`, and opens a new stream if the answer allows. A dropped stream that was already
-   * reported is not reported again.
+   * Called once, when the stream dropped or could not be opened; a failure that happened before this was set is delivered
+   * when it is set. The shared part then closes this object, asks the server why with one `GET /api/v1/contract`, and
+   * opens a new stream if the answer allows. A dropped stream that was already reported is not reported again.
    */
   onerror: (() => void) | null;
   /** Listen to one named event. `data` is the event's data field, unparsed. */
@@ -99,13 +99,15 @@ export interface ConnectionTransport {
   /**
    * One HTTP exchange with this server. `path` is a contract path, "/api/v1/...": the shared part passes nothing else
    * and the runtime accepts nothing else. Resolves with the server's answer whatever its status. Rejects with a
-   * `TransportError` when there is none. `init.signal` aborts it.
+   * `TransportError` when there is none. A request the caller aborted through `init.signal` rejects with the abort
+   * error as it is: that error goes back to the caller and never changes the connection's status.
    */
   request(path: string, init?: RequestInit): Promise<Response>;
   /**
    * Attach with the credential the runtime holds. The shared part joins first whenever it opens the connection
    * (`"open"`), so `access` is known from the start; a connection created `closed` is not joined until `reopen()`.
-   * A runtime sends only a `"reopen"` join to the server while it holds the connection `closed`.
+   * A runtime sends only a `"reopen"` join to the server while it holds the connection `closed`, and lifts its own
+   * `closed` before it resolves that join as `joined`, so the contract request that follows is not refused.
    *
    * Null where this server admits the runtime without a join (the home server): the connection's access is then `full`
    * from the start and a 401 is never answered with a join. The shared part calls it at most once per opening and per
@@ -121,6 +123,9 @@ export interface ConnectionTransport {
    *
    * A ticket request answered 401 is reported as `unreachable` with code `"unauthorized"`. The shared part then learns
    * the reason with its one contract request, joins again if the table allows, and calls this function once more.
+   * A ticket request the runtime did not send, because the certificate no longer matches or it holds no credential, is
+   * reported the same way; the contract request that follows is then rejected with `pairing-needed` and the connection
+   * becomes `unauthorized`.
    * The returned socket keeps frames and a close that arrive before `onmessage` and `onclose` are set.
    */
   openSocket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
