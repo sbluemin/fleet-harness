@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BaseWindow, clipboard, dialog, Menu, nativeImage, Notification, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
+import { app, BaseWindow, clipboard, dialog, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, DESKTOP_BROWSER_SURFACE_CAPABILITY, DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
@@ -67,7 +67,11 @@ import { createBrowserPasswordVault } from "./browser-password-vault.js";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 import { type DesktopShellWindow } from "./shell-window.js";
-import { applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
+import { applyOwnScreenWindowPolicy, applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
+import { createDesktopAppProtocolHandler, DESKTOP_APP_SCHEME, DESKTOP_SCREEN_ENTRY_URL, DESKTOP_SCREEN_PARTITION, installScreenSessionRequestGate, isDesktopAppOrigin, registerDesktopAppScheme } from "./app-scheme.js";
+import { createDeviceStorage } from "./device-storage.js";
+import { createOwnScreenController, isOwnScreenMode } from "./own-screen-controller.js";
+import { createScreenBridge } from "./screen-bridge.js";
 import { keepWindowEnabled, withOwnModal } from "./native-modal-guard.js";
 import { createSwitchHold } from "./switch-hold.js";
 import { createThemeMemory, opaqueTitleBarOverlay } from "./theme-memory.js";
@@ -141,7 +145,11 @@ function browserTargetSession(params: Record<string, unknown>): { readonly sessi
 }
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url));
 const isPackaged = app.isPackaged;
+const ownScreenMode = isOwnScreenMode(process.argv);
 const desktopResources = resolveDesktopResourcePaths(isPackaged);
+
+// 특권 앱 스킴 등록은 반드시 app.whenReady() 전에 호출해야 한다.
+registerDesktopAppScheme(protocol);
 
 applyDesktopIdentity(app);
 if (!isPackaged) app.setPath("userData", resolveDesktopUserDataDirectory(app.getPath("userData"), desktopResources.serviceRoot, false));
@@ -1176,6 +1184,8 @@ async function boot(): Promise<void> {
   wslConsoles?.watch(15_000);
   /** Console을 보여 주고 있는 창만 인사한다 — 진입 화면에서 떠날 때는 이미 그 화면이 떠 있다. */
   let consoleShown = false;
+  let ownScreenDisposeHook: (() => void) | null = null;
+  let ownScreenCutoutsHook: (() => void) | null = null;
   const createEntryView = (): WebContentsView => {
     const view = new WebContentsView({
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false },
@@ -1211,6 +1221,71 @@ async function boot(): Promise<void> {
     return Promise.race([work, timeout]).finally(() => { if (timer) clearTimeout(timer); });
   };
   const lifecycle = createDesktopLifecycle(app, async () => {
+    const ownScreenSession = ownScreenMode ? session.fromPartition(DESKTOP_SCREEN_PARTITION) : null;
+    if (ownScreenSession && !ownScreenSession.protocol.isProtocolHandled(DESKTOP_APP_SCHEME)) {
+      ownScreenSession.protocol.handle(
+        DESKTOP_APP_SCHEME,
+        createDesktopAppProtocolHandler({
+          screenDistDir: desktopResources.screenDistDir,
+          log: (message) => logger.info(message),
+        }),
+      );
+      installScreenSessionRequestGate(ownScreenSession, {
+        onBlocked: (originOrScheme) => logger.info(`own-screen blocked external request: ${originOrScheme}`),
+      });
+    }
+    const ownScreenController = ownScreenMode
+      ? createOwnScreenController({
+        platform: process.platform,
+        appVersion: app.getVersion(),
+        initialLocale: entryLanguage,
+        ...(chromeBand !== undefined ? { initialBandHeight: chromeBand } : {}),
+        deviceStorage: createDeviceStorage(path.join(app.getPath("userData"), "desktop-device-storage.json")),
+        desktopState,
+        openExternal: (external) => shell.openExternal(external),
+        getWindow: () => window,
+        onBandChanged: (nextBand) => {
+          chromeBand = nextBand;
+          refreshNativeChrome();
+        },
+        onAppearanceChanged: (appearance, backdropTransparent) => {
+          const hex = /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/iu;
+          const color = backdropTransparent
+            ? "#00000000"
+            : hex.test(appearance.background) ? appearance.background : INITIAL_WINDOWS_TITLE_BAR_OVERLAY.color;
+          const symbolColor = hex.test(appearance.foreground) ? appearance.foreground : INITIAL_WINDOWS_TITLE_BAR_OVERLAY.symbolColor;
+          overlayRefresher?.applyOverlay({
+            color,
+            symbolColor,
+            height: ownScreenController?.currentBandHeight() ?? (chromeBand ?? CONVERSATION_TOP_ROW),
+          });
+        },
+        onHomeServerRegistered: () => {
+          logger.info("own-screen registered home server connection seam");
+        },
+        updatesEnabled: isPackaged || Boolean(process.env.FLEET_DESKTOP_DEV_UPDATE_FEED),
+        log: (message) => logger.info(message),
+      })
+      : null;
+    const screenBridge = ownScreenController
+      ? createScreenBridge({
+        getBootstrap: () => ownScreenController.getBootstrapData(),
+        handlers: ownScreenController.handlers,
+        log: (message) => logger.info(message),
+      })
+      : null;
+    let detachScreenBridge: (() => void) | null = null;
+    let unbindOwnScreenWindow: (() => void) | null = null;
+    ownScreenDisposeHook = (): void => {
+      detachScreenBridge?.();
+      detachScreenBridge = null;
+      unbindOwnScreenWindow?.();
+      unbindOwnScreenWindow = null;
+      screenBridge?.dispose();
+      ownScreenController?.dispose();
+    };
+    ownScreenCutoutsHook = ownScreenController ? () => ownScreenController.notifyCutoutsChanged() : null;
+
     const launch = createLaunchController({
       createWindow: async () => {
         const initialWindow = resolveInitialWindow(
@@ -1225,8 +1300,10 @@ async function boot(): Promise<void> {
           ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
           ...(rememberedTheme ? { titleBarOverlay: rememberedTheme.titleBarOverlay } : {}),
           ...(chromeBand !== undefined ? { chromeBand } : {}),
+          ...(ownScreenSession ? { screenPreloadPath: desktopResources.screenPreloadPath, screenSession: ownScreenSession } : {}),
         });
         window = createdWindow;
+        ownScreenController?.resetSignalReady();
         // maximize()는 숨은 창도 먼저 띄우므로 첫 show 뒤에 건다.
         if (initialWindow.maximized) createdWindow.base.once("show", () => createdWindow.base.maximize());
         trackWindowState(createdWindow.base, desktopState.window);
@@ -1240,6 +1317,11 @@ async function boot(): Promise<void> {
           })
           : null;
         createdWindow.base.once("closed", () => {
+          detachScreenBridge?.();
+          detachScreenBridge = null;
+          unbindOwnScreenWindow?.();
+          unbindOwnScreenWindow = null;
+          ownScreenController?.dispose();
           cancelComputerCapture?.();
           cancelComputerCapture = null;
           themeSynchronizer.stop();
@@ -1266,38 +1348,50 @@ async function boot(): Promise<void> {
         });
         controls.attachWindow(createdWindow);
         lifecycle.attachWindow(createdWindow);
-        policy = applyWindowPolicy(createdWindow.consoleContents, async (external) => shell.openExternal(external), {
-          onPermissionDenied: (permission, phase) => logger.info(`window permission ${phase} denied permission=${permission}`),
-          confirmRemoteLocalFonts: async (origin) => !createdWindow.isDestroyed()
-            && (await withOwnModal(createdWindow.base, () => dialog.showMessageBox(createdWindow.base, localFontsConsentDialog(origin)))).response === 1,
-        });
-        cancelComputerCapture = installComputerCapture(createdWindow.consoleContents, managedCaptureOrigin, (message) => logger.info(message),
-          computerUseHelper.platformVersion === 1 && computerUseHelper.executable
-            ? { executable: computerUseHelper.executable, env: computerUseHelper.env } : undefined);
-        consoleSection.attach(createdWindow.consoleContents);
-        bridge.attach(createdWindow.consoleContents);
-        // 붙잡아 둔 옛 화면 아래의 렌더러가 죽었다 — 판만 남기지 않는다.
-        createdWindow.consoleContents.on("render-process-gone", () => switchHold.release("render_gone"));
-        createdWindow.consoleContents.on("did-navigate", (_event, url) => {
-          // 창이 어디로 옮겨 가든 덮개는 따라가지 않는다 — 새 콘솔 위에 남은 옛 목록은 거짓말이다.
-          picker.close();
-          // 셸이 넘긴 항해는 도착 전에 게시했다. 그 밖의 도착 — 새로고침, 재기동한 콘솔로 화면이 스스로
-          // 되돌아온 경우 — 는 여기서 게시한다. 재기동한 콘솔은 앞선 게시를 잊었기 때문이다.
-          let origin: string;
-          try { origin = new URL(url).origin; } catch { return; }
-          if (!isConsoleOrigin(origin) || policy?.currentConsoleOrigin() !== origin) return;
-          controls.onConsoleCommitted(createdWindow.consoleContents);
-          void republishShellHomeOnArrival({
-            publish: publishShellHome,
-            stillAt: (at) => !createdWindow.isDestroyed() && policy?.currentConsoleOrigin() === at,
-          }, origin).then((outcome) => {
-            if (outcome !== "accepted") logger.error(`shell home republish after arrival ended outcome=${outcome} origin=${origin}`);
+        if (ownScreenController && screenBridge) {
+          applyOwnScreenWindowPolicy(createdWindow.consoleContents, {
+            onPermissionDenied: (permission, phase) => logger.info(`own-screen permission ${phase} denied permission=${permission}`),
           });
-        });
+          detachScreenBridge = screenBridge.attach(createdWindow.consoleContents, { role: "main" });
+          unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
+          createdWindow.consoleContents.on("did-navigate", (_event, url) => {
+            if (isDesktopAppOrigin(url)) controls.onConsoleCommitted(createdWindow.consoleContents);
+          });
+        } else {
+          policy = applyWindowPolicy(createdWindow.consoleContents, async (external) => shell.openExternal(external), {
+            onPermissionDenied: (permission, phase) => logger.info(`window permission ${phase} denied permission=${permission}`),
+            confirmRemoteLocalFonts: async (origin) => !createdWindow.isDestroyed()
+              && (await withOwnModal(createdWindow.base, () => dialog.showMessageBox(createdWindow.base, localFontsConsentDialog(origin)))).response === 1,
+          });
+          cancelComputerCapture = installComputerCapture(createdWindow.consoleContents, managedCaptureOrigin, (message) => logger.info(message),
+            computerUseHelper.platformVersion === 1 && computerUseHelper.executable
+              ? { executable: computerUseHelper.executable, env: computerUseHelper.env } : undefined);
+          consoleSection.attach(createdWindow.consoleContents);
+          bridge.attach(createdWindow.consoleContents);
+          // 붙잡아 둔 옛 화면 아래의 렌더러가 죽었다 — 판만 남기지 않는다.
+          createdWindow.consoleContents.on("render-process-gone", () => switchHold.release("render_gone"));
+          createdWindow.consoleContents.on("did-navigate", (_event, url) => {
+            // 창이 어디로 옮겨 가든 덮개는 따라가지 않는다 — 새 콘솔 위에 남은 옛 목록은 거짓말이다.
+            picker.close();
+            // 셸이 넘긴 항해는 도착 전에 게시했다. 그 밖의 도착 — 새로고침, 재기동한 콘솔로 화면이 스스로
+            // 되돌아온 경우 — 는 여기서 게시한다. 재기동한 콘솔은 앞선 게시를 잊었기 때문이다.
+            let origin: string;
+            try { origin = new URL(url).origin; } catch { return; }
+            if (!isConsoleOrigin(origin) || policy?.currentConsoleOrigin() !== origin) return;
+            controls.onConsoleCommitted(createdWindow.consoleContents);
+            void republishShellHomeOnArrival({
+              publish: publishShellHome,
+              stillAt: (at) => !createdWindow.isDestroyed() && policy?.currentConsoleOrigin() === at,
+            }, origin).then((outcome) => {
+              if (outcome !== "accepted") logger.error(`shell home republish after arrival ended outcome=${outcome} origin=${origin}`);
+            });
+          });
+        }
         createdWindow.consoleContents.on("before-input-event", (event) => { if (startupEntry) event.preventDefault(); });
         createdWindow.consoleContents.on("zoom-changed", (_event, zoomDirection) => {
           controls.zoomChanged(createdWindow.consoleContents, zoomDirection);
           refreshNativeChrome();
+          ownScreenController?.notifyCutoutsChanged();
           browserHost.refresh();
         });
         // 칸의 자리와 페이지 자리는 이 셸이 정한다 — 창 크기가 바뀌면 같은 틱에 Console·크롬·페이지를 함께 다시 놓는다.
@@ -1307,7 +1401,10 @@ async function boot(): Promise<void> {
           browserHost.refresh();
         });
         // 시작 시 복원되는 줌은 이벤트를 내지 않는다 — 로드가 끝난 자리에서 네이티브 크롬의 기하를 재확인한다.
-        createdWindow.consoleContents.on("did-finish-load", () => refreshNativeChrome());
+        createdWindow.consoleContents.on("did-finish-load", () => {
+          refreshNativeChrome();
+          ownScreenController?.notifyCutoutsChanged();
+        });
         // 스냅·최대화 전환(Win+Shift+화살표 등)은 moved 없이 모니터를 건널 수 있다 — 게이트가
         // no-op이므로 상태 전환마다 배율 정합을 재확인해도 비용이 없다.
         createdWindow.base.on("maximize", () => refreshNativeChrome());
@@ -1322,6 +1419,13 @@ async function boot(): Promise<void> {
         startupEntry.webContents.focus();
         return createdWindow;
       },
+      ...(ownScreenController ? {
+        screenUrl: DESKTOP_SCREEN_ENTRY_URL,
+        waitForScreenReady: async () => {
+          const signaled = await ownScreenController.waitForSignalReady(3_000);
+          logger.info(`own-screen signalReady ${signaled ? "received" : "timed out; continuing dismiss"}`);
+        },
+      } : {}),
       dev: !isPackaged,
       lang: entryLanguage,
       desktopVersion: app.getVersion(),
@@ -1343,14 +1447,21 @@ async function boot(): Promise<void> {
       dismissEntry: dismissStartupEntry,
       handoffOrigin: (origin) => {
         localConsoleOrigin = origin;
+        if (ownScreenController) {
+          // 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매로 넘긴다.
+          ownScreenController.registerHomeServerConnection({ origin });
+          controls.handoffStarted();
+          placeTrafficLights();
+          return;
+        }
         policy?.activateConsoleOrigin(origin);
         controls.handoffStarted();
         placeTrafficLights();
         void publishShellHome(origin);
       },
-      synchronizeTheme: (origin) => followConsole(origin, () => true, true),
+      ...(ownScreenController ? {} : { synchronizeTheme: (origin: string) => followConsole(origin, () => true, true) }),
       // 프로그램이 건 줌은 zoom-changed를 내지 않는다 — 저장 줌을 건 뒤 신호등을 실제 줌에 다시 맞춘다(Windows 오버레이는 손대지 않는다).
-      onConsoleLoaded: () => { consoleShown = true; controls.onConsoleLoaded(); placeTrafficLights(); },
+      onConsoleLoaded: () => { consoleShown = true; controls.onConsoleLoaded(); placeTrafficLights(); ownScreenController?.notifyCutoutsChanged(); },
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
@@ -1358,6 +1469,8 @@ async function boot(): Promise<void> {
     });
     return launch.start() as Promise<DesktopShellWindow>;
   }, () => farewell.run(async () => {
+    ownScreenDisposeHook?.();
+    ownScreenDisposeHook = null;
     if (browserSyncTimer) clearInterval(browserSyncTimer);
     browserSyncTimer = null;
     cancelComputerCapture?.();
@@ -1409,9 +1522,9 @@ async function boot(): Promise<void> {
     quit: () => { void lifecycle.quit(); },
     diagnostics: () => { void shell.openPath(path.join(app.getPath("userData"), "logs")); },
     // 줌이 바뀌면 떠 있는 호스트 목록을 걷는다 — 판을 매단 칩이 어디로 갔는지는 아래 콘솔만 안다.
-    zoomIn: () => { picker.close(); controls.zoomIn(); refreshNativeChrome(); },
-    zoomOut: () => { picker.close(); controls.zoomOut(); refreshNativeChrome(); },
-    actualSize: () => { picker.close(); controls.actualSize(); refreshNativeChrome(); },
+    zoomIn: () => { picker.close(); controls.zoomIn(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
+    zoomOut: () => { picker.close(); controls.zoomOut(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
+    actualSize: () => { picker.close(); controls.actualSize(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
     reloadConsole: () => controls.reloadConsole(),
     consoleReady: () => controls.consoleReady(),
     updates,

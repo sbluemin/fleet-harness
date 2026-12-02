@@ -1,6 +1,7 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
-import type { BaseWindow, BaseWindowConstructorOptions, WebContents, WebContentsView } from "electron";
+import type { BaseWindow, BaseWindowConstructorOptions, HandlerDetails, Session, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
 
+import { isAllowedDesktopScreenUrl, isDesktopAppOrigin } from "./app-scheme.js";
 import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.js";
 import { keepWindowEnabled } from "./native-modal-guard.js";
 import { createDesktopShellWindow, createDesktopViewStack, type DesktopShellWindow } from "./shell-window.js";
@@ -16,6 +17,10 @@ export interface SecureWindowOptions {
   readonly chromeBand?: number;
   /** 첫 창의 자리와 크기(resolveInitialWindow). 없으면 기본 크기로, 자리는 OS가 정한다. */
   readonly bounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  /** `--own-screen` 전용: 앱 스킴 화면 문서에만 붙는 샌드박스 preload 경로. 페이지 뷰에는 붙이지 않는다. */
+  readonly screenPreloadPath?: string;
+  /** `--own-screen` 전용: 앱 스킴과 요청 관문이 걸린 화면 전용 세션. */
+  readonly screenSession?: Session;
 }
 
 export interface WindowPolicy {
@@ -148,7 +153,12 @@ export function createSecureShellWindow(
   const base = new BaseWindowCtor(secureShellWindowOptions(options));
   keepWindowEnabled(base, options.platform);
   const consoleView = new WebContentsViewCtor({
-    webPreferences: { ...SECURE_RENDERER_PREFERENCES, backgroundThrottling: false },
+    webPreferences: {
+      ...SECURE_RENDERER_PREFERENCES,
+      backgroundThrottling: false,
+      ...(options.screenPreloadPath ? { preload: options.screenPreloadPath } : {}),
+      ...(options.screenSession ? { session: options.screenSession } : {}),
+    },
   });
   consoleView.setBackgroundColor(options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR);
   const stack = createDesktopViewStack(base, consoleView);
@@ -283,6 +293,79 @@ export function confinePickerNavigation(
   });
   // 덮개에서 새 창은 열리지 않는다. 바깥으로 나가는 링크는 메인 창의 몫이다.
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
+}
+
+export interface OwnScreenWindowPolicyOptions {
+  /**
+   * 팝업 층 구현안이 `window.open`을 쓰기로 확정되면 이 한 곳에서만 허용 대상을 연다.
+   * null 또는 미지정이면 모든 `window.open`을 거절한다.
+   */
+  readonly allowPopupWindowOpen?: (details: HandlerDetails) => WindowOpenHandlerResponse | null;
+  /** `shell.managedPrepareCapture` 1회성 캡처 예약이 살아 있을 때만 true. */
+  readonly isCaptureReservationActive?: () => boolean;
+  readonly onPermissionDenied?: (permission: string, phase: "check" | "request") => void;
+}
+
+/**
+ * `--own-screen` 화면 문서(`fleet-desktop://app`) 전용 항해·팝업·권한 울타리.
+ *
+ * - 항해는 `fleet-desktop://app` 안으로만 가둔다.
+ * - `window.open`은 기본적으로 모두 거절하며, 팝업 층 허용이 필요하면 `allowPopupWindowOpen`
+ *   한 곳에서만 제어한다.
+ * - 권한은 자기 문서의 `clipboard-sanitized-write`·`local-fonts`(mainFrame), 그리고 캡처 예약이
+ *   살아 있을 때의 `display-capture`(mainFrame)만 허용한다.
+ */
+export function applyOwnScreenWindowPolicy(
+  contents: WebContents,
+  options: OwnScreenWindowPolicyOptions = {},
+): void {
+  contents.on("will-navigate", (event, url) => {
+    if (!isAllowedDesktopScreenUrl(url)) {
+      event.preventDefault();
+    }
+  });
+
+  contents.setWindowOpenHandler((details) => {
+    const allowed = options.allowPopupWindowOpen?.(details);
+    return allowed ?? { action: "deny" };
+  });
+
+  const permitsClipboardWrite = (permission: string, requestingUrl: string): boolean =>
+    permission === "clipboard-sanitized-write" && isDesktopAppOrigin(requestingUrl);
+  const permitsLocalFonts = (permission: string, requestingUrl: string): boolean =>
+    permission === "local-fonts" && isDesktopAppOrigin(requestingUrl);
+  const permitsDisplayCapture = (permission: string, requestingUrl: string): boolean =>
+    permission === "display-capture"
+    && isDesktopAppOrigin(requestingUrl)
+    && options.isCaptureReservationActive?.() === true;
+
+  const reportedDenials = new Set<string>();
+  const deny = (permission: string, phase: "check" | "request"): false => {
+    const key = `${phase}\u0000${permission}`;
+    if (!reportedDenials.has(key)) {
+      reportedDenials.add(key);
+      options.onPermissionDenied?.(permission, phase);
+    }
+    return false;
+  };
+
+  contents.session.setPermissionCheckHandler((requestingContents, permission, requestingOrigin, details) => {
+    const requestingUrl = details.requestingUrl ?? requestingOrigin;
+    return ((requestingContents === null || requestingContents === contents)
+      && (permitsClipboardWrite(permission, requestingUrl)
+        || (requestingContents === contents && details.isMainFrame && permitsLocalFonts(permission, requestingUrl))
+        || (requestingContents === contents && details.isMainFrame && permitsDisplayCapture(permission, requestingUrl))))
+      || deny(permission, "check");
+  });
+
+  contents.session.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const allowed = ((wc === null || wc === contents) && permitsClipboardWrite(permission, details.requestingUrl))
+      || (wc === contents && details.isMainFrame && permitsLocalFonts(permission, details.requestingUrl))
+      || (wc === contents && details.isMainFrame && permission === "media" && "mediaTypes" in details && details.mediaTypes?.length === 0
+        && permitsDisplayCapture("display-capture", details.requestingUrl))
+      || (wc === contents && details.isMainFrame && permitsDisplayCapture(permission, details.requestingUrl));
+    callback(allowed || deny(permission, "request"));
+  });
 }
 
 export function isAllowedConsoleUrl(url: string, origin: string): boolean { try { const parsed = new URL(url); return parsed.origin === origin && parsed.pathname.startsWith("/console/"); } catch { return false; } }

@@ -1,0 +1,392 @@
+import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
+
+import type {
+  BridgeAppearanceInput,
+  BridgeInsets,
+  BridgeTitleBarCutouts,
+  BridgeWindowState,
+  DesktopBootstrapData,
+  DesktopBridgeHandlers,
+} from "../bridge/index.js";
+import type { DesktopState } from "./desktop-state.js";
+import type { DeviceStorage } from "./device-storage.js";
+import type { ScreenBridge } from "./screen-bridge.js";
+import { CANVAS_FAR_BACKGROUND_COLOR, CONVERSATION_TOP_ROW, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
+
+/** Windows WCO 캡션 버튼 3개(46×3) 폭(DIP). */
+const WINDOWS_CAPTION_BUTTONS_WIDTH_DIP = 138;
+const DEFAULT_SIGNAL_READY_TIMEOUT_MS = 3_000;
+
+export function isOwnScreenMode(argv: readonly string[] = process.argv): boolean {
+  return argv.includes("--own-screen");
+}
+
+export function computeTitleBarCutouts(params: {
+  readonly platform: NodeJS.Platform;
+  readonly fullscreen: boolean;
+  readonly zoomFactor: number;
+  readonly bandHeight: number;
+}): BridgeTitleBarCutouts {
+  const factor = params.zoomFactor > 0 ? params.zoomFactor : 1;
+  if (params.fullscreen) {
+    return { bandHeight: params.bandHeight, leading: null, trailing: null };
+  }
+  if (params.platform === "darwin") {
+    const leadingDip = MACOS_TRAFFIC_LIGHTS.left + MACOS_TRAFFIC_LIGHTS.span + MACOS_TRAFFIC_LIGHTS.right;
+    return {
+      bandHeight: params.bandHeight,
+      leading: { width: Math.ceil(leadingDip / factor), height: params.bandHeight },
+      trailing: null,
+    };
+  }
+  if (params.platform === "win32") {
+    return {
+      bandHeight: params.bandHeight,
+      leading: null,
+      trailing: { width: Math.ceil(WINDOWS_CAPTION_BUTTONS_WIDTH_DIP / factor), height: params.bandHeight },
+    };
+  }
+  return { bandHeight: params.bandHeight, leading: null, trailing: null };
+}
+
+export interface OwnScreenWindowLike {
+  readonly base: {
+    isDestroyed(): boolean;
+    isFullScreen(): boolean;
+    isMaximized(): boolean;
+    isFocused(): boolean;
+    minimize(): void;
+    maximize(): void;
+    unmaximize(): void;
+    close(): void;
+    setBackgroundColor(color: string): void;
+    on(event: string, listener: () => void): unknown;
+    removeListener(event: string, listener: () => void): unknown;
+  };
+  readonly consoleView: {
+    setBackgroundColor(color: string): void;
+  };
+  readonly consoleContents: {
+    isDestroyed(): boolean;
+    getZoomFactor(): number;
+  };
+}
+
+export interface HomeServerConnectionSeam {
+  readonly origin: string;
+}
+
+export interface OwnScreenControllerDeps {
+  readonly platform: NodeJS.Platform;
+  readonly appVersion: string;
+  readonly initialLocale: string;
+  readonly initialBandHeight?: number;
+  readonly deviceStorage: DeviceStorage;
+  readonly desktopState: Pick<DesktopState, "locale">;
+  readonly openExternal: (url: string) => Promise<void>;
+  readonly getWindow: () => OwnScreenWindowLike | null;
+  readonly onBandChanged?: (bandHeight: number) => void;
+  readonly onAppearanceChanged?: (appearance: BridgeAppearanceInput, backdropTransparent: boolean) => void;
+  readonly onLocaleChanged?: (locale: string) => void;
+  readonly onHomeServerRegistered?: (home: HomeServerConnectionSeam) => void;
+  readonly updatesEnabled?: boolean;
+  readonly log?: (message: string) => void;
+}
+
+export interface OwnScreenController {
+  readonly handlers: DesktopBridgeHandlers;
+  getBootstrapData(): DesktopBootstrapData;
+  /** 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매로 넘긴다. 출처는 메인에만 남긴다. */
+  registerHomeServerConnection(home: HomeServerConnectionSeam): void;
+  homeServerConnection(): HomeServerConnectionSeam | null;
+  resetSignalReady(): void;
+  waitForSignalReady(timeoutMs?: number): Promise<boolean>;
+  bindWindow(window: OwnScreenWindowLike, bridge: ScreenBridge): () => void;
+  notifyCutoutsChanged(): void;
+  currentBandHeight(): number;
+  dispose(): void;
+}
+
+export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScreenController {
+  const platform: "darwin" | "win32" | "linux" =
+    deps.platform === "darwin" || deps.platform === "win32" ? deps.platform : "linux";
+
+  let locale = deps.desktopState.locale.load() ?? deps.initialLocale;
+  let bandHeight = deps.initialBandHeight ?? CONVERSATION_TOP_ROW;
+  let backdropTransparent = false;
+  let appearance: BridgeAppearanceInput = {
+    scheme: "dark",
+    background: CANVAS_FAR_BACKGROUND_COLOR,
+    foreground: INITIAL_WINDOWS_TITLE_BAR_OVERLAY.symbolColor,
+  };
+  let homeConnection: HomeServerConnectionSeam | null = null;
+  let activeBridge: ScreenBridge | null = null;
+
+  let readySignaled = false;
+  let resolveReady: (() => void) | null = null;
+  let readyPromise = new Promise<void>((resolve) => {
+    resolveReady = resolve;
+  });
+
+  const resetSignalReady = (): void => {
+    readySignaled = false;
+    readyPromise = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
+  };
+
+  const readWindowState = (): BridgeWindowState => {
+    const win = deps.getWindow();
+    if (!win || win.base.isDestroyed()) {
+      return { fullscreen: false, maximized: false, focused: false };
+    }
+    return {
+      fullscreen: win.base.isFullScreen(),
+      maximized: win.base.isMaximized(),
+      focused: win.base.isFocused(),
+    };
+  };
+
+  const readCutouts = (): BridgeTitleBarCutouts => {
+    const win = deps.getWindow();
+    const fullscreen = win && !win.base.isDestroyed() ? win.base.isFullScreen() : false;
+    const zoomFactor = win && !win.consoleContents.isDestroyed() ? win.consoleContents.getZoomFactor() : 1;
+    return computeTitleBarCutouts({
+      platform: deps.platform,
+      fullscreen,
+      zoomFactor,
+      bandHeight,
+    });
+  };
+
+  const readInsets = (): BridgeInsets => ({ top: 0, right: 0, bottom: 0, left: 0 });
+
+  let lastWindowStateJson = "";
+  let lastCutoutsJson = "";
+
+  const emitWindowStateIfChanged = (): void => {
+    if (!activeBridge) return;
+    const next = readWindowState();
+    const serialized = JSON.stringify(next);
+    if (serialized === lastWindowStateJson) return;
+    lastWindowStateJson = serialized;
+    activeBridge.emit("shell.windowStateChanged", next);
+  };
+
+  const emitCutoutsIfChanged = (): void => {
+    if (!activeBridge) return;
+    const next = readCutouts();
+    const serialized = JSON.stringify(next);
+    if (serialized === lastCutoutsJson) return;
+    lastCutoutsJson = serialized;
+    activeBridge.emit("shell.titleBarCutoutsChanged", next);
+  };
+
+  const applyNativeAppearance = (): void => {
+    const win = deps.getWindow();
+    if (win && !win.base.isDestroyed()) {
+      const bgHex = normalizeHexBackground(appearance.background);
+      if (bgHex) {
+        win.base.setBackgroundColor(bgHex);
+        win.consoleView.setBackgroundColor(bgHex);
+      }
+    }
+    deps.onAppearanceChanged?.(appearance, backdropTransparent);
+  };
+
+  const handlers: DesktopBridgeHandlers = {
+    "shell.signalReady": () => {
+      if (!readySignaled) {
+        readySignaled = true;
+        resolveReady?.();
+        resolveReady = null;
+      }
+      return { ok: true as const };
+    },
+
+    "shell.setLocale": ({ locale: nextLocale }) => {
+      locale = nextLocale;
+      deps.desktopState.locale.save(nextLocale);
+      deps.onLocaleChanged?.(nextLocale);
+      return { ok: true as const };
+    },
+
+    "shell.setAppearance": (nextAppearance) => {
+      appearance = nextAppearance;
+      applyNativeAppearance();
+      return { ok: true as const };
+    },
+
+    "shell.storageSet": ({ entries }) => {
+      return deps.deviceStorage.applyEntries(entries);
+    },
+
+    "shell.openExternal": async ({ url }) => {
+      try {
+        await deps.openExternal(url);
+        return { ok: true as const };
+      } catch (error: unknown) {
+        const reason = error instanceof Error ? error.message : "open_external_failed";
+        deps.log?.(`own-screen openExternal failed: ${reason}`);
+        return { ok: false as const, reason };
+      }
+    },
+
+    "shell.windowMinimize": () => {
+      const win = deps.getWindow();
+      if (win && !win.base.isDestroyed()) win.base.minimize();
+      return { ok: true as const };
+    },
+
+    "shell.windowToggleMaximize": () => {
+      const win = deps.getWindow();
+      if (win && !win.base.isDestroyed()) {
+        if (win.base.isMaximized()) win.base.unmaximize();
+        else win.base.maximize();
+      }
+      return { ok: true as const };
+    },
+
+    "shell.windowClose": () => {
+      const win = deps.getWindow();
+      if (win && !win.base.isDestroyed()) win.base.close();
+      return { ok: true as const };
+    },
+
+    "shell.titleBarSetBand": ({ height }) => {
+      bandHeight = height;
+      deps.onBandChanged?.(bandHeight);
+      emitCutoutsIfChanged();
+      return { ok: true as const };
+    },
+
+    "shell.titleBarSetBackdropTransparent": ({ transparent }) => {
+      backdropTransparent = transparent;
+      applyNativeAppearance();
+      return { ok: true as const };
+    },
+  };
+
+  return {
+    handlers,
+
+    getBootstrapData(): DesktopBootstrapData {
+      const storage = deps.deviceStorage.snapshot();
+      return {
+        schemaVersion: 1,
+        platform,
+        appVersion: deps.appVersion,
+        locale,
+        storage,
+        // 서버 연결 등록·중계는 다음 임무에서 채운다. 출처·포트·지문은 초기 값에 절대 싣지 않는다.
+        connections: {
+          all: [],
+          homeId: null,
+          preferredId: null,
+        },
+        window: {
+          state: readWindowState(),
+          insets: readInsets(),
+          titleBar: {
+            supported: platform === "darwin" || platform === "win32",
+            supportsBackdropTransparent: platform === "win32",
+            cutouts: readCutouts(),
+          },
+        },
+        managed: {
+          targets: [],
+          canAddManaged: platform === "win32",
+          canRequestPermission: platform === "darwin",
+          canCaptureWindow: platform === "darwin" || platform === "win32",
+        },
+        pages: {
+          viewport: null,
+          presentations: [],
+        },
+        fonts: {
+          scale: 1,
+        },
+        updates: {
+          enabled: deps.updatesEnabled === true,
+          state: { phase: "idle" },
+        },
+        popupLayer: {
+          mode: "same-document",
+        },
+      };
+    },
+
+    registerHomeServerConnection(home: HomeServerConnectionSeam): void {
+      homeConnection = home;
+      deps.onHomeServerRegistered?.(home);
+    },
+
+    homeServerConnection(): HomeServerConnectionSeam | null {
+      return homeConnection;
+    },
+
+    resetSignalReady,
+
+    async waitForSignalReady(timeoutMs: number = DEFAULT_SIGNAL_READY_TIMEOUT_MS): Promise<boolean> {
+      if (readySignaled) return true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const reached = await Promise.race([
+        readyPromise.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+      if (timer !== undefined) clearTimeout(timer);
+      return reached;
+    },
+
+    bindWindow(window: OwnScreenWindowLike, bridge: ScreenBridge): () => void {
+      activeBridge = bridge;
+      lastWindowStateJson = JSON.stringify(readWindowState());
+      lastCutoutsJson = JSON.stringify(readCutouts());
+
+      const onWindowState = (): void => {
+        emitWindowStateIfChanged();
+      };
+      const onFullscreenState = (): void => {
+        emitWindowStateIfChanged();
+        emitCutoutsIfChanged();
+      };
+
+      for (const event of ["focus", "blur", "maximize", "unmaximize"]) {
+        window.base.on(event, onWindowState);
+      }
+      for (const event of ["enter-full-screen", "leave-full-screen"]) {
+        window.base.on(event, onFullscreenState);
+      }
+
+      return () => {
+        if (activeBridge === bridge) activeBridge = null;
+        for (const event of ["focus", "blur", "maximize", "unmaximize"]) {
+          window.base.removeListener(event, onWindowState);
+        }
+        for (const event of ["enter-full-screen", "leave-full-screen"]) {
+          window.base.removeListener(event, onFullscreenState);
+        }
+      };
+    },
+
+    notifyCutoutsChanged(): void {
+      emitCutoutsIfChanged();
+    },
+
+    currentBandHeight(): number {
+      return bandHeight;
+    },
+
+    dispose(): void {
+      activeBridge = null;
+      deps.deviceStorage.flush();
+    },
+  };
+}
+
+function normalizeHexBackground(color: string): string | null {
+  return /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/iu.test(color) ? color : null;
+}
