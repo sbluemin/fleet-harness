@@ -3,9 +3,15 @@ import type { DesktopBrowserChrome } from "@fleet-console/protocol/desktop/brows
 import type { RemoteBrowserUploadFile } from "@fleet-console/protocol/desktop/browser-remote";
 
 import {
+  BRIDGE_CALL_CHANNEL,
+  SHELL_BRIDGE_ACTIONS,
+  createBridgeActionRegistry,
+} from "../bridge/index.js";
+import {
   CHROME_BRIDGE_ACTIONS,
   CHROME_BRIDGE_ACTION_LIST,
   CHROME_BRIDGE_ACTIONS_BY_NAME,
+  CHROME_BRIDGE_TOPICS,
   DETACHED_WINDOW_CHROME_ACTIONS,
   type ChromeControl,
   type ChromeCssRect,
@@ -14,6 +20,15 @@ import {
   type ChromeSurfaceMode,
   type ChromeSurfaceRef,
 } from "../bridge/chrome.js";
+import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
+import {
+  createScreenBridgeDispatcher,
+  type BridgeIpcMainEvent,
+  type BridgeIpcMainInvokeEvent,
+  type BridgeIpcMainLike,
+  type BridgeSenderFrame,
+  type BridgeWebContents,
+} from "../src/screen-bridge.js";
 import { createBrowserSpaceView } from "../src/browser-spaces.js";
 import {
   createChromeAttachmentBroker,
@@ -605,5 +620,83 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     bundle.dispose();
     expect(bundle.attachments.pendingCount()).toBe(0);
     await expect(pending).resolves.toEqual({ delivered: false });
+  });
+
+  it("mounts directly onto src/screen-bridge.ts createScreenBridgeDispatcher with name, validation, budget, detachedAllowed, and bridge_rejected errors", async () => {
+    const ref: ChromeSurfaceRef = { connectionId: "home", surfaceId: "s-1" };
+    const fake = createFakeSurface({ ref, kind: "managed" });
+    const { events } = createFakePageEvents();
+    const bundle = createChromeBridgeHandlers({
+      resolver: createSingleConsoleSurfaceResolver({ getActiveSurface: () => fake.surface }),
+      pageEvents: events,
+      lang: () => "en",
+    });
+
+    const invokeHandlers = new Map<
+      string,
+      (event: BridgeIpcMainInvokeEvent, action: unknown, args: unknown) => Promise<unknown>
+    >();
+    const onHandlers = new Map<string, (event: BridgeIpcMainEvent) => void>();
+    const fakeIpc: BridgeIpcMainLike = {
+      on(channel, listener) { onHandlers.set(channel, listener); },
+      removeListener(channel) { onHandlers.delete(channel); },
+      handle(channel, listener) { invokeHandlers.set(channel, listener); },
+      removeHandler(channel) { invokeHandlers.delete(channel); },
+    };
+
+    const actions = createBridgeActionRegistry([SHELL_BRIDGE_ACTIONS, CHROME_BRIDGE_ACTIONS]);
+    const shellStubs = Object.fromEntries(
+      Object.values(SHELL_BRIDGE_ACTIONS).map((spec) => [spec.name, () => ({ ok: true })]),
+    );
+    const chromeHandlers = bundle.bindCallerByActionName({ kind: "screen", windowId: "win-main" });
+
+    let clockMs = 10_000;
+    const dispatcher = createScreenBridgeDispatcher({
+      ipcMain: fakeIpc,
+      actions,
+      handlers: { ...shellStubs, ...chromeHandlers },
+      allowedTopics: new Set([CHROME_BRIDGE_TOPICS.snapshot]),
+      getBootstrap: () => ({ schemaVersion: 1 }),
+      now: () => clockMs,
+    });
+
+    const makeContents = (url: string): { readonly contents: BridgeWebContents; readonly frame: BridgeSenderFrame } => {
+      const frame: BridgeSenderFrame = { url, origin: DESKTOP_APP_ORIGIN, send: vi.fn() };
+      const contents: BridgeWebContents = { mainFrame: frame, isDestroyed: () => false };
+      return { contents, frame };
+    };
+
+    const mainDoc = makeContents(`${DESKTOP_APP_ORIGIN}/index.html`);
+    const detachedDoc = makeContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
+    dispatcher.attach(mainDoc.contents, { role: "main" });
+    dispatcher.attach(detachedDoc.contents, { role: "detached" });
+
+    const invoke = invokeHandlers.get(BRIDGE_CALL_CHANNEL)!;
+    const mainEvent: BridgeIpcMainInvokeEvent = { sender: mainDoc.contents, senderFrame: mainDoc.frame };
+    const detachedEvent: BridgeIpcMainInvokeEvent = { sender: detachedDoc.contents, senderFrame: detachedDoc.frame };
+
+    // Valid call reaches the chrome handler directly through screen-bridge dispatcher.
+    await invoke(mainEvent, "chrome.setStripPrefs", { surface: ref, pinned: true });
+    expect(fake.uiPatches).toContainEqual({ pinned: true });
+
+    // Validation failure produces bridge_rejected:invalid_args.
+    await expect(invoke(mainEvent, "chrome.navigate", { surface: ref, url: 42 })).rejects.toThrow("bridge_rejected:invalid_args");
+    // Unknown action produces bridge_rejected:unknown_action.
+    await expect(invoke(mainEvent, "chrome.notRegistered", { surface: ref })).rejects.toThrow("bridge_rejected:unknown_action");
+    // Detached window blocked from detachedAllowed=false action (`chrome.detach`) with bridge_rejected:unauthorized_frame.
+    await expect(invoke(detachedEvent, "chrome.detach", { surface: ref })).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    // Detached window allowed for detachedAllowed=true action (`chrome.setStripPrefs`).
+    await invoke(detachedEvent, "chrome.setStripPrefs", { surface: ref, autoExpand: false });
+    expect(fake.uiPatches).toContainEqual({ autoExpand: false });
+
+    // Token-bucket budget on chrome.clearProfile (capacity: 3) enforces bridge_rejected:rate_limited on 4th burst call.
+    await invoke(mainEvent, "chrome.clearProfile", { surface: ref });
+    await invoke(mainEvent, "chrome.clearProfile", { surface: ref });
+    await invoke(mainEvent, "chrome.clearProfile", { surface: ref });
+    await expect(invoke(mainEvent, "chrome.clearProfile", { surface: ref })).rejects.toThrow("bridge_rejected:rate_limited");
+    clockMs += 3_000; // refillPerSecond: 0.5 -> +1.5 tokens
+    await invoke(mainEvent, "chrome.clearProfile", { surface: ref });
+
+    dispatcher.dispose();
   });
 });
