@@ -61,6 +61,14 @@ class FleetMobileModule : Module() {
       AsyncFunction("setNavigationBarStyle") { view: FleetConsoleView, dark: Boolean ->
         view.setNavigationBarStyle(dark)
       }
+
+      AsyncFunction("completeScan") { view: FleetConsoleView, requestId: String, accessLink: String? ->
+        view.completeScan(requestId, accessLink)
+      }
+
+      AsyncFunction("getLocale") { view: FleetConsoleView ->
+        view.getLocale()
+      }
     }
   }
 }
