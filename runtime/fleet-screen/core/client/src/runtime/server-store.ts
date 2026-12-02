@@ -1,4 +1,5 @@
 import { judgeApiContract, type ApiContractCompatibility } from "@fleet-console/protocol/api/contract";
+import { REQUIRED_API_MINOR } from "../../../../connection/index.js";
 import type {
   ConnectionSlot,
   ConnectionStatus,
@@ -11,8 +12,8 @@ import type {
 } from "../../../../slots/index.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY, type KeyValueStore, type ScreenStorage } from "./screen-storage.js";
 
-/** 이 화면이 요구하는 최소 API minor 버전 (계약 5절). */
-export const REQUIRED_API_MINOR = 0;
+/** 이 화면이 요구하는 최소 API minor 버전 (단일 출처: `@fleet-console/screen/connection`). */
+export { REQUIRED_API_MINOR };
 
 /** 연결 하나당 동시에 열 수 있는 `events()` 스트림 상한 (계약 7절 규칙 5, v0.22). */
 export const MAX_EVENT_STREAMS_PER_CONNECTION = 2;
