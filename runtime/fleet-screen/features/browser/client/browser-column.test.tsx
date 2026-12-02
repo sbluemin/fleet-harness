@@ -4,9 +4,23 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createFakePageSlot } from "../../../core/client/src/runtime/fake-slots.js";
+import {
+  bindTestStorage,
+  createFakePageSlot,
+  createFakeScreenSlots,
+  createFakeServerConnection,
+} from "../../../core/client/src/runtime/fake-slots.js";
 import { BROWSER_COLUMN_WIDTH_KEY, type KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
-import { BrowserColumn } from "./browser-column.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
+import {
+  bindTransitionalServer,
+  bindTransitionalSlots,
+} from "../../../core/client/src/runtime/transitional/index.js";
+import { BrowserColumn, BrowserColumnHost } from "./browser-column.js";
+import {
+  BROWSER_COLUMN_DIVIDER_PX,
+  CONSOLE_MIN_WIDTH_PX,
+} from "./browser-pane-width.js";
 import {
   createBrowserPageSurface,
   resolveBrowserSurfaceMode,
@@ -14,17 +28,28 @@ import {
   usePageAttachmentReceiver,
   usePageShortcutsSync,
 } from "./browser-page-slot.js";
+import {
+  focusBrowserWindow,
+  resetBrowserSurfaceStateForTests,
+  selectBrowserSpaceForCommodore,
+  toggleBrowserPane,
+  useBrowserSurface,
+} from "./browser-surface.js";
+import { toggleBrowserViewerShell, useBrowserViewerShell } from "./browser-viewer-shell.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+const cleanups: Array<() => void> = [];
 
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
   root = null;
   container = null;
+  while (cleanups.length > 0) cleanups.pop()?.();
+  resetBrowserSurfaceStateForTests();
 });
 
 function createMemoryStore(initial: Record<string, string> = {}): KeyValueStore & { readonly values: Map<string, string> } {
@@ -158,5 +183,118 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     act(() => root?.unmount());
     root = null;
     expect(pages.forwardedShortcuts.at(-1)).toEqual([]);
+  });
+
+  it("shrinks the browser column first when the window narrows so Console never drops below 600px", () => {
+    const pages = createFakePageSlot();
+    const storage = createMemoryStore({ [BROWSER_COLUMN_WIDTH_KEY]: "560" });
+
+    const renderWidth = (containerWidth: number) => {
+      if (!container) {
+        container = document.createElement("div");
+        document.body.append(container);
+        root = createRoot(container);
+      }
+      act(() => {
+        root!.render(
+          createElement(BrowserColumn, {
+            pages,
+            surface,
+            open: true,
+            widthStorage: storage,
+            containerWidth,
+          }),
+        );
+      });
+      const host = container.querySelector<HTMLElement>(".browser-column-host")!;
+      return Number.parseInt(host.style.width, 10);
+    };
+
+    // Wide window: desired 560px fits alongside >= 600px Console.
+    expect(renderWidth(1400)).toBe(560);
+
+    // Narrowing below 560 + 600 + 4 = 1164 shrinks the browser column first, keeping Console at 600px.
+    for (const totalWidth of [1000, 900, 700]) {
+      const columnWidth = renderWidth(totalWidth);
+      const remainingConsoleWidth = totalWidth - columnWidth - BROWSER_COLUMN_DIVIDER_PX;
+      expect(remainingConsoleWidth).toBeGreaterThanOrEqual(CONSOLE_MIN_WIDTH_PX);
+      expect(columnWidth).toBe(totalWidth - CONSOLE_MIN_WIDTH_PX - BROWSER_COLUMN_DIVIDER_PX);
+    }
+
+    // Widening back restores the persisted 560px preference without having overwritten storage.
+    expect(renderWidth(1400)).toBe(560);
+    expect(storage.values.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("560");
+  });
+
+  it("mounts BrowserColumnHost with zero listeners when pages is null, and wires toggle/viewer-shell/selectSpace when pages exists", () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    const conn = createFakeServerConnection({ id: "srv-home", kind: "home", status: "open" });
+    const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+    cleanups.push(() => server.dispose());
+    cleanups.push(bindTransitionalServer(server));
+
+    // 1. Web/Mobile (`pages === null`): renders nothing, attaches no listeners, viewer shell is false.
+    const webFake = createFakeScreenSlots({ withPages: false });
+    const unbindWebSlots = bindTransitionalSlots(webFake.slots);
+    cleanups.push(unbindWebSlots);
+
+    let observedSurface: ReturnType<typeof useBrowserSurface> = null;
+    let observedViewerShell = true;
+    function Probe() {
+      observedSurface = useBrowserSurface();
+      observedViewerShell = useBrowserViewerShell();
+      return createElement(BrowserColumnHost);
+    }
+
+    const webNode = mount(createElement(Probe));
+    expect(webNode.querySelector(".browser-column-split")).toBeNull();
+    expect(observedSurface).toBeNull();
+    expect(observedViewerShell).toBe(false);
+    act(() => {
+      toggleBrowserPane();
+      toggleBrowserViewerShell();
+    });
+    expect(webNode.querySelector(".browser-column-split")).toBeNull();
+
+    // Unmount web probe & switch to Desktop (`pages !== null`).
+    act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    unbindWebSlots();
+
+    const desktopFake = createFakeScreenSlots({ withPages: true });
+    cleanups.push(bindTransitionalSlots(desktopFake.slots));
+    const node = mount(createElement(Probe));
+    expect(observedViewerShell).toBe(true);
+    expect(observedSurface).toBeNull();
+    expect(node.querySelector(".browser-column-host")).toBeNull();
+
+    // Opening via toggleBrowserViewerShell (compatibility delegation) mounts host & attaches PageSlot.
+    act(() => { toggleBrowserViewerShell(); });
+    const host = node.querySelector<HTMLElement>(".browser-column-host");
+    expect(host).not.toBeNull();
+    expect(desktopFake.pages!.attached.get("srv-home:global")?.host).toBe(host);
+    expect(observedSurface).toEqual({ id: "global", browserId: "global", mode: "pane" });
+
+    // Commodore space selection delegates through PageSlot.selectSpace with active server's connectionId.
+    const commodoreId = "11111111-2222-3333-4444-555555555555";
+    selectBrowserSpaceForCommodore(commodoreId);
+    expect(desktopFake.pages!.selectedSpaces).toEqual([
+      { surface: createBrowserPageSurface("srv-home"), spaceId: `commodore:${commodoreId}` },
+    ]);
+
+    // Detaching collapses host, exposes mode="window", and toggle/focus calls pages.focusWindow.
+    act(() => { desktopFake.pages!.setPresentation(createBrowserPageSurface("srv-home"), "detached"); });
+    expect(node.querySelector(".browser-column-host")).toBeNull();
+    expect(observedSurface).toEqual({ id: "global", browserId: "global", mode: "window" });
+    expect(focusBrowserWindow()).toBe(true);
+    act(() => { toggleBrowserPane(); });
+    expect(desktopFake.pages!.focusedWindows).toEqual([
+      createBrowserPageSurface("srv-home"),
+      createBrowserPageSurface("srv-home"),
+    ]);
   });
 });

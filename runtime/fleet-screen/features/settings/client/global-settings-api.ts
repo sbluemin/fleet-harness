@@ -33,7 +33,7 @@ export async function fetchGlobalSettingsState(signal?: AbortSignal): Promise<Gl
 }
 
 export async function updateGlobalSettings(patch: Partial<GlobalSettingsState>, signal?: AbortSignal): Promise<GlobalSettingsMutationResult> {
-  const response = await fetch("/api/v1/settings/global", {
+  const response = await serverRequest("/api/v1/settings/global", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),

@@ -1,9 +1,8 @@
 import { getT as getBrowserT } from "./i18n.js";
 import { useBrowserEngine } from "./browser-engine.js";
 import { useBrowserClosedTabs, useBrowserDriving, useBrowserTabCount, useBrowserSurface, openBrowserPane } from "./browser-surface.js";
-import { toggleBrowserViewerShell, useBrowserViewerShell } from "./browser-viewer-shell.js";
 import { useObjectiveUse } from "../../computer-use/client/computer-screen-share.js";
-import { isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 
 /**
@@ -21,14 +20,13 @@ export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: st
   const tabs = useBrowserTabCount();
   const closedTabs = useBrowserClosedTabs();
   const agentUsing = useObjectiveUse(objectiveId).browser;
-  const viewer = engine?.surfaceMode === "viewer" || (engine === null && !isDesktopShell());
+  const hasNativePages = getTransitionalSlots()?.pages != null;
+  const viewer = !hasNativePages || engine?.surfaceMode === "viewer";
   const streamedShell = viewer || engine?.surfaceMode === "remote";
-  const viewerShell = useBrowserViewerShell();
   const engineMissing = !streamedShell && engine !== null && !engine.available;
-  const canLaunch = !engineMissing && (!streamedShell || viewerShell);
+  const canLaunch = hasNativePages && !engineMissing;
   const openAction = () => {
-    if (streamedShell) toggleBrowserViewerShell();
-    else openBrowserPane();
+    openBrowserPane();
   };
   // 에이전트가 이 대화의 세션으로 쓰는 중이거나, 전역 브라우저가 구동 중이면 그 사실이 먼저다.
   // 칸이 닫혀 있어도 에이전트가 쓰는 동안은 이 줄이 남는다 — 보기로 다시 열 수 있다.

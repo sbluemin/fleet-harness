@@ -1,4 +1,5 @@
 import { normalizeBrowserPasswordOrigin } from "@fleet-console/protocol/desktop/browser-passwords";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /** 설정 화면이 다루는 비밀번호 메타데이터. 원문은 여기 담지 않는다. */
 export interface SavedPassword {
@@ -95,7 +96,7 @@ export function passwordOriginDraft(raw: string): string | null {
 }
 
 async function send(method: string, path: string, body?: unknown): Promise<unknown> {
-  const response = await fetch(path, {
+  const response = await serverRequest(path, {
     method,
     cache: "no-store",
     headers: body === undefined ? undefined : { "content-type": "application/json" },

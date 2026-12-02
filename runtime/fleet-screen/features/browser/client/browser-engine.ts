@@ -1,6 +1,13 @@
 import type { BrowserExecutionHost, BrowserSurfaceModeKind } from "@fleet-console/protocol/desktop";
 import * as React from "react";
 
+import {
+  getTransitionalServer,
+  getTransitionalSlots,
+  serverRequest,
+} from "../../../core/client/src/runtime/transitional/index.js";
+import { resolveBrowserSurfaceMode } from "./browser-page-slot.js";
+
 /**
  * 플릿 브라우저의 크롬(주소줄·탭 레일·메뉴·주석)은 Desktop 셸이 그린다. 이 모듈이 아는 것은 Console 쪽에 남은 두 가지뿐이다:
  * 이 Console 에서 브라우저를 열 수 있는가(지구본이 읽는다), 그리고 Desktop 이 넘긴 이미지를 받을 입력창 손잡이.
@@ -55,14 +62,23 @@ export type BrowserEngineState = {
 const UNMANAGED_HOST: BrowserExecutionHost = { managed: false, connected: false, status: "unmanaged", hostLabel: null, platform: null, accessPath: null };
 
 let engineState: BrowserEngineState = null;
+let engineServerId: string | null = null;
 let engineAskedAt = 0;
 let engineInflight: Promise<void> | null = null;
 const engineListeners = new Set<() => void>();
 /** 패널이 열려 있지 않은 동안에도 다른 화면이 붙었다 떠난 사실을 글리프가 따라가는 간격. */
 const ENGINE_RECHECK_MS = 10_000;
 
-function isDesktopShellDocument(): boolean {
-  return typeof document !== "undefined" && document.documentElement.dataset.desktopShell === "true";
+function syncEngineServerScope(): void {
+  const activeId = getTransitionalServer()?.id ?? null;
+  if (activeId === engineServerId) return;
+  engineServerId = activeId;
+  engineAskedAt = 0;
+  engineInflight = null;
+  if (engineState !== null) {
+    engineState = null;
+    for (const listener of engineListeners) listener();
+  }
 }
 
 function sameEngine(current: BrowserEngineState, next: Exclude<BrowserEngineState, null>): boolean {
@@ -74,6 +90,7 @@ function sameEngine(current: BrowserEngineState, next: Exclude<BrowserEngineStat
 
 /** 스트림으로 같은 사실을 들은 쪽(패널)이 알려 준다 — 글리프가 다음 물음까지 기다리지 않게. */
 export function publishBrowserEngine(next: Exclude<BrowserEngineState, null>): void {
+  engineServerId = getTransitionalServer()?.id ?? null;
   if (sameEngine(engineState, next)) return;
   engineState = next;
   for (const listener of engineListeners) listener();
@@ -94,20 +111,27 @@ export function readBrowserEngineBody(body: { readonly available?: unknown; read
     : body.available ? { ...UNMANAGED_HOST, managed: true, connected: true, status: "connected" } : UNMANAGED_HOST;
   const surfaceMode: BrowserSurfaceMode = body.surfaceMode === "native" || body.surfaceMode === "remote" || body.surfaceMode === "viewer"
     ? body.surfaceMode
-    : isDesktopShellDocument() ? "native" : "viewer";
+    : resolveBrowserSurfaceMode(
+      getTransitionalSlots()?.pages ?? null,
+      getTransitionalServer()?.kind ?? "home",
+      null,
+    );
   return body.available ? { available: true, surfaceMode, executionHost } : { available: false, reason: "desktop_required", surfaceMode, executionHost };
 }
 
 export function refreshBrowserEngine(): void { void (engineInflight ?? Promise.resolve()).then(() => askEngine()); }
 
 function askEngine(): void {
+  syncEngineServerScope();
   // 웹·모바일·원격도 서버의 surfaceMode 를 따른다 — 링크 안내와 지구본의 까닭이 그 값을 읽는다.
-  if (engineInflight || typeof fetch !== "function") return;
+  const activeServer = getTransitionalServer();
+  if (engineInflight || activeServer === null) return;
+  const requestServerId = activeServer.id;
   engineAskedAt = Date.now();
   engineInflight = Promise.resolve()
-    .then(() => fetch("/api/v1/browser"))
+    .then(() => serverRequest("/api/v1/browser"))
     .then(async (response) => {
-      if (!response?.ok) return;
+      if (!response?.ok || getTransitionalServer()?.id !== requestServerId) return;
       const next = readBrowserEngineBody(await response.json() as { available?: unknown; surfaceMode?: unknown; executionHost?: Partial<BrowserExecutionHost> | null });
       if (next) publishBrowserEngine(next);
     })
@@ -117,6 +141,7 @@ function askEngine(): void {
 
 /** 전역 호스트(`BrowserSessionHost`) 한 곳에서만 주기 조회를 돌린다 — 개별 소비 컴포넌트가 부수 요청을 내지 않게 한다. */
 export function watchBrowserEngine(): () => void {
+  syncEngineServerScope();
   askEngine();
   if (typeof document === "undefined") return () => undefined;
   const onVisible = () => { if (document.visibilityState === "visible" && Date.now() - engineAskedAt > ENGINE_RECHECK_MS) askEngine(); };

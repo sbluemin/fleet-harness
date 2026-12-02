@@ -10,6 +10,7 @@ import {
   type JoinCause,
   type JoinOutcome,
 } from "../connection/index.js";
+import { createSingleFlightJoinQueue } from "../connection/create-connection.js";
 import {
   createFakeConnectionTimers,
   createFakeConnectionTransport,
@@ -1491,5 +1492,85 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     });
     expect(transport.requests.length).toBe(reqsAfter);
     expect(transport.joins.length).toBe(joinsAfter);
+  });
+
+  it("serializes same-epoch session-lost -> open -> reopen waiters in sequence order without mutual deadlock", async () => {
+    let epoch = 0;
+    let activeAttempts = 0;
+    let maxConcurrent = 0;
+    const started: JoinCause[] = [];
+    const resolvers: Array<(value: string) => void> = [];
+
+    const queue = createSingleFlightJoinQueue<string>({
+      getEpoch: () => epoch,
+      isCancelled: (callerEpoch) => callerEpoch !== epoch,
+      cancelledResult: "cancelled",
+      startAttempt: (cause) => {
+        started.push(cause);
+        activeAttempts += 1;
+        maxConcurrent = Math.max(maxConcurrent, activeAttempts);
+        return new Promise<string>((resolve) => {
+          resolvers.push((result) => {
+            activeAttempts -= 1;
+            resolve(result);
+          });
+        });
+      },
+    });
+
+    // Exact sequence that previously deadlocked: in-flight session-lost, then open, then reopen in one epoch.
+    const sessionLost = queue.enqueue("session-lost");
+    const open = queue.enqueue("open");
+    const reopen = queue.enqueue("reopen");
+    // Coalesce checks while both strong joins are queued behind session-lost.
+    const openCoalesced = queue.enqueue("open");
+    const reopenCoalesced = queue.enqueue("reopen");
+    const sessionLostCoalesced = queue.enqueue("session-lost");
+
+    expect(openCoalesced).toBe(open);
+    expect(reopenCoalesced).toBe(reopen);
+    expect(sessionLostCoalesced).toBe(open);
+    expect(started).toEqual(["session-lost"]);
+    expect(queue.isBusy()).toBe(true);
+
+    // 1. session-lost finishes -> open runs next (reopen still waits behind open, never deadlocks).
+    resolvers[0]!("ok:session-lost");
+    await expect(sessionLost).resolves.toBe("ok:session-lost");
+    await flushMicrotasks();
+    expect(started).toEqual(["session-lost", "open"]);
+    expect(maxConcurrent).toBe(1);
+
+    // 2. open finishes -> reopen runs next.
+    resolvers[1]!("ok:open");
+    await expect(open).resolves.toBe("ok:open");
+    await expect(sessionLostCoalesced).resolves.toBe("ok:open");
+    await flushMicrotasks();
+    expect(started).toEqual(["session-lost", "open", "reopen"]);
+    expect(maxConcurrent).toBe(1);
+
+    // 3. reopen finishes -> queue drains cleanly.
+    resolvers[2]!("ok:reopen");
+    await expect(reopen).resolves.toBe("ok:reopen");
+    await flushMicrotasks();
+    expect(queue.isBusy()).toBe(false);
+
+    // 4. Epoch advance cancels queued earlier-epoch waiters without starting stale attempts,
+    //    while a new-epoch waiter queued behind them still drains and executes once in-flight finishes.
+    const staleInFlight = queue.enqueue("session-lost");
+    const staleOpen = queue.enqueue("open");
+    epoch += 1;
+    const freshReopen = queue.enqueue("reopen");
+    expect(started).toEqual(["session-lost", "open", "reopen", "session-lost"]);
+
+    resolvers[3]!("ok:stale");
+    await expect(staleInFlight).resolves.toBe("ok:stale");
+    await expect(staleOpen).resolves.toBe("cancelled");
+    await flushMicrotasks();
+    expect(started).toEqual(["session-lost", "open", "reopen", "session-lost", "reopen"]);
+    expect(maxConcurrent).toBe(1);
+
+    resolvers[4]!("ok:fresh-reopen");
+    await expect(freshReopen).resolves.toBe("ok:fresh-reopen");
+    expect(queue.isBusy()).toBe(false);
   });
 });
