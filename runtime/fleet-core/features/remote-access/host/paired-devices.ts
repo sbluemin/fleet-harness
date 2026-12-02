@@ -172,18 +172,17 @@ export function createPairedDeviceStore(consoleDir: string, deps: PairedDeviceSt
     revoke(id) {
       const target = devices.find((entry) => entry.id === id);
       if (!target) return null;
-      const nextDevices = devices.filter((entry) => entry.id !== id);
-      write(nextDevices);
-      devices = nextDevices;
+      // 해지는 즉시 차단이 우선이다 — 디스크 쓰기가 실패해도 메모리에서 먼저 지워 그 프로세스에서 다시 붙지 못하게 한다.
+      devices = devices.filter((entry) => entry.id !== id);
+      write();
       return publish(target);
     },
 
     revokeAll(audience) {
       const removed = devices.filter((entry) => entry.audience === audience);
       if (removed.length === 0) return [];
-      const nextDevices = devices.filter((entry) => entry.audience !== audience);
-      write(nextDevices);
-      devices = nextDevices;
+      devices = devices.filter((entry) => entry.audience !== audience);
+      write();
       return removed.map(publish);
     },
   };
