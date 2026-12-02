@@ -2482,7 +2482,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 .the-world-chat-log {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: 10px 14px 40px;
+  padding: 10px 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -11722,32 +11722,20 @@ html[data-desktop-shell="true"] .the-world-root :is(
 }
 
 /* ── 월드 채팅 빠른 지시 칩 ──
-   입력창 위에 절대 배치해 첫 글자 입력/삭제 시 DOM 마운트·채팅 로그 높이 변이와 강제 레이아웃을 없앤다. */
+   흐름 배치를 유지해 스크롤 시 말풍선 겹침·입력 중 하단 여백 왜곡을 막고,
+   DOM은 유지한 채 display: none으로 전환해 첫 글자 입력/삭제 시 노드 반복 마운트를 피한다. */
 
 .the-world-chat-quick-directives {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(100% + 1px);
-  z-index: 2;
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 8px;
+  padding: 5px 8px 2px;
   overflow-x: auto;
   scrollbar-width: none;
-  pointer-events: none;
-  opacity: 1;
-  transition: opacity var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-chat-quick-directives.is-hidden {
-  opacity: 0;
-  visibility: hidden;
-}
-
-.the-world-chat-quick-directives:not(.is-hidden) .the-world-chat-quick-chip {
-  pointer-events: auto;
+  display: none;
 }
 
 .the-world-chat-quick-directives::-webkit-scrollbar {
@@ -11995,7 +11983,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 .the-world-chat-jump-latest {
   position: absolute;
   left: 50%;
-  bottom: 38px;
+  bottom: 8px;
   transform: translateX(-50%);
   z-index: 3;
   display: inline-flex;
@@ -12262,7 +12250,6 @@ html[data-desktop-shell="true"] .the-world-root :is(
   .the-world-live-event-chip,
   .the-world-recap-card,
   .the-world-district-switch-pill,
-  .the-world-chat-quick-directives,
   .the-world-chat-jump-latest,
   .the-world-chat-reply-btn,
   .the-world-wr-target-chip {

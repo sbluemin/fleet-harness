@@ -1504,10 +1504,18 @@ export const WorldChatLog = memo(function WorldChatLog({
   const searchOpenRef = useRef(searchOpen);
   searchOpenRef.current = searchOpen;
   const stickToBottomRef = useRef(true);
+  const scrollRafRef = useRef<number | null>(null);
   const lastSeenIdRef = useRef<string | null>(null);
   const unreadBaselineReadyRef = useRef(false);
   const actorsRef = useRef(actors);
   actorsRef.current = actors;
+
+  useEffect(() => () => {
+    if (scrollRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
+  }, []);
 
   // 채팅창 활성 ↔ 앰비언트 전환 시 입력 포커스·설정 팝오버·스크롤을 동기화한다.
   useEffect(() => {
@@ -1768,9 +1776,25 @@ export const WorldChatLog = memo(function WorldChatLog({
     composerRef.current?.addReplyMention(actorId);
   }, []);
 
+  const handleLogScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = listRef.current;
+      if (!el) return;
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+      stickToBottomRef.current = atBottom;
+      setIsAtBottom((prev) => (prev === atBottom ? prev : atBottom));
+    });
+  }, []);
+
   const scrollToLatest = useCallback(() => {
     const el = listRef.current;
     if (!el) return;
+    if (scrollRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
     stickToBottomRef.current = true;
     setIsAtBottom(true);
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
@@ -2094,12 +2118,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                 <div
                   ref={listRef}
                   className="the-world-chat-log"
-                  onScroll={(e) => {
-                    const el = e.currentTarget;
-                    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
-                    stickToBottomRef.current = atBottom;
-                    setIsAtBottom((prev) => (prev === atBottom ? prev : atBottom));
-                  }}
+                  onScroll={handleLogScroll}
                 >
                   {visibleEntries.length === 0 ? (
                     <div className="the-world-chat-empty">
