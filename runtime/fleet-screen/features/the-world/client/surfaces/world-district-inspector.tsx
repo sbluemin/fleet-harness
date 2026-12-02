@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -247,10 +248,37 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   const siblingDistricts = village?.districts ?? [];
   const showSiblingStrip = Boolean(village && onSelectDistrict && siblingDistricts.length >= 2);
 
+  const cardRef = useRef<HTMLElement | null>(null);
+  const opFlagInputRef = useRef<HTMLInputElement | null>(null);
+
+  usePopupDismiss({
+    open: true,
+    surfaceRef: cardRef,
+    dismissOnOutsidePointer: false,
+    outsidePolicy: "topmost",
+    onDismiss: (_reason, event) => {
+      const target = event?.target instanceof HTMLElement ? event.target : null;
+      if (opFlagFormOpen && target && target === opFlagInputRef.current) {
+        setOpFlagFormOpen(false);
+        return;
+      }
+      if (
+        target
+        && cardRef.current?.contains(target)
+        && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
+      ) {
+        target.blur();
+        return;
+      }
+      onClose();
+    },
+  });
+
   useEffect(() => {
     if (!showSiblingStrip || !village || !onSelectDistrict) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (document.documentElement.hasAttribute("data-modal-open")) return;
       if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
       if (event.target instanceof HTMLElement) {
         const tag = event.target.tagName;
@@ -267,8 +295,8 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
       playDistrictHover();
       onSelectDistrict(next, village);
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [district.id, onSelectDistrict, showSiblingStrip, siblingDistricts, village]);
 
   const commitNote = (nextValue: string) => {
@@ -337,6 +365,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
 
   return (
     <aside
+      ref={cardRef}
       className="the-world-district-card"
       role="dialog"
       aria-label={t("theWorld.district.inspectorAria", { name: district.label })}
@@ -730,6 +759,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                   }}
                 >
                   <input
+                    ref={opFlagInputRef}
                     type="text"
                     className="the-world-district-note-input"
                     value={opFlagDirective}

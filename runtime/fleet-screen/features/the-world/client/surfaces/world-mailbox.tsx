@@ -1,5 +1,6 @@
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import { memo, useEffect, useMemo, useState } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { memo, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -122,34 +123,30 @@ export const WorldMailbox = memo(function WorldMailbox({
   const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, string>>>({});
   const [sendingAskId, setSendingAskId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.key !== "Escape") return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      if (
-        target
-        && !target.closest(".the-world-mailbox-modal")
-        && target.closest('[aria-modal="true"], .approval-surface, .fc-coord-menu, .fc-select__popup, .quota-popover')
-      ) {
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside") {
+        if (event?.target === backdropRef.current) onClose();
         return;
       }
-      event.preventDefault();
-      event.stopPropagation();
+      const target = event?.target instanceof HTMLElement ? event.target : null;
       if (
         target
-        && target.closest(".the-world-mailbox-modal")
+        && panelRef.current?.contains(target)
         && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
       ) {
         target.blur();
         return;
       }
       onClose();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, onClose]);
+    },
+  });
 
   const actorById = useMemo(() => {
     const map = new Map<string, WorldActorSpec>();
@@ -312,13 +309,13 @@ export const WorldMailbox = memo(function WorldMailbox({
 
   return (
     <div
+      ref={backdropRef}
       className="the-world-panel-backdrop"
-      onPointerDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
       <section
+        ref={panelRef}
         className="the-world-panel the-world-mailbox-modal"
         role="dialog"
         aria-modal="true"
