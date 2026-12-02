@@ -94,11 +94,11 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     const interpreted = interpretAgentSessionFrame({ event, data: rawData });
     if (!interpreted) return;
     if (interpreted.kind === "session") {
-      applySessionUpdate(interpreted.session);
+      applySessionUpdate(interpreted.session, targetStore);
       applyRuntime(options, interpreted.session.sessionId, sessionRuntime(interpreted.session), targetStore);
       return;
     }
-    applySessionUpdate(interpreted.session);
+    applySessionUpdate(interpreted.session, targetStore);
     // idle_prompt(정상 유휴)는 새 hook matcher에서 제외되지만, 업그레이드 전환기의 in-flight 세션이나
     // 아직 재렌더되지 않은 hooks.json이 옛 matcher로 idle_prompt를 보낼 수 있다. 그 호환성을 위해
     // idle_prompt는 client에서도 명시적으로 드롭한다(awaiting 전이 안 함). 나머지(permission_prompt·
@@ -119,7 +119,7 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
       if (disposed || attempt !== syncAttempt || activeStream !== stream || boundStore !== targetStore || stream.state.get() !== "open") return;
       activeSyncAbort = null;
       reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-      setAgentState({ connection: "live", connectionError: null });
+      setAgentState({ connection: "live", connectionError: null }, targetStore);
       // 스냅샷이 권위로 자리잡은 뒤에야 축을 신뢰할 수 있다고 말한다.
       options.runtime.setHydration("ready");
     }).catch((error: unknown) => {
@@ -129,12 +129,12 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
         return;
       }
       if (isConnectionStoppedError(error)) {
-        setAgentState({ connection: "connecting", connectionError: null });
+        setAgentState({ connection: "connecting", connectionError: null }, targetStore);
         options.runtime.setHydration("degraded");
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
-      setAgentState({ connection: "connecting", connectionError: message });
+      setAgentState({ connection: "connecting", connectionError: message }, targetStore);
       // 스트림이 끊긴 동안의 상태는 모르는 상태다 — 유휴로 접지 않고 모른다고 말한다.
       options.runtime.setHydration("degraded", message);
       if (stream.state.get() !== "open") return;
@@ -198,7 +198,7 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
         streamCleanup = null;
         detachAndClose(false);
       }
-      setAgentState({ connection: "connecting", connectionError: null });
+      setAgentState({ connection: "connecting", connectionError: null }, targetStore);
       if (wasOpen) {
         options.runtime.setHydration("degraded");
       }
@@ -220,14 +220,14 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
       }
     }
     if (boundStore === null) {
-      setAgentState({ connection: "connecting", connectionError: null });
+      setAgentState({ connection: "connecting", connectionError: null }, null);
       return;
     }
     if (!isServerBootAuthorized(boundStore)) {
       if (activeStream !== null) {
         closeCurrentStream();
       }
-      setAgentState({ connection: "connecting", connectionError: null });
+      setAgentState({ connection: "connecting", connectionError: null }, boundStore);
       return;
     }
     if (activeStream === null) {
@@ -291,7 +291,7 @@ async function resyncSnapshots(signal: AbortSignal, options: AgentConnectionOpti
     fetchAgentState(signal),
     fetchSessions(signal),
   ]);
-  hydrateAgentClis(agentClis);
-  hydrateSessions(sessions);
+  hydrateAgentClis(agentClis, targetStore);
+  hydrateSessions(sessions, targetStore);
   for (const session of sessions) applyRuntime(options, session.sessionId, sessionRuntime(session), targetStore);
 }

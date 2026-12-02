@@ -72,6 +72,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
+  { path: "features/execution/client/agent/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent" },
   { path: "features/execution/client/objective-view-state.ts", category: "per-server", owner: "feature-a", retainKey: "execution:view-state" },
   { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:conversation-surface" },
 
@@ -102,7 +103,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/agent/chat/group/conversation-view.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:conversation-view') 등록(임시 비움, 배치 4b retain 예정)" },
   { path: "features/execution/client/agent/chat/group/ledger-split-panes.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:ledger-split-panes') 등록" },
   { path: "features/execution/client/agent/experiments-api.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:objective-reveals') 등록" },
-  { path: "features/execution/client/agent/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:agent') 등록(임시 비움, 배치 3a retain 예정)" },
   { path: "features/execution/client/approval/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:approvals') 등록(임시 비움, 배치 3b retain 예정)" },
   { path: "features/execution/client/objective-marks.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:marks') 등록(임시 비움, 배치 3b retain 예정)" },
   { path: "features/execution/client/standalone-cli/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:standalone-cli') 등록(임시 비움, 배치 3b retain 예정)" },

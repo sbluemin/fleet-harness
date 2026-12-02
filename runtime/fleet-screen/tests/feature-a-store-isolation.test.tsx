@@ -126,7 +126,6 @@ import { openTheaterInbox, readTheaterInbox } from "../features/workspace/client
 
 const EXPECTED_FEATURE_A_RESET_KEYS = [
   "ai-gateway:model-roster",
-  "execution:agent",
   "execution:approvals",
   "execution:commander-ledger",
   "execution:conversation-view",
@@ -158,7 +157,8 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "workspace:workbench",
 ] as const;
 
-const PROMOTED_BATCH1_KEYS = [
+const PROMOTED_RETAINED_KEYS = [
+  "execution:agent",
   "execution:composer-inbox",
   "execution:group-drafts",
   "execution:view-state",
@@ -194,7 +194,7 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     for (const key of EXPECTED_FEATURE_A_RESET_KEYS) {
       expect(registered.has(key), `missing reset registration: ${key}`).toBe(true);
     }
-    for (const key of PROMOTED_BATCH1_KEYS) {
+    for (const key of PROMOTED_RETAINED_KEYS) {
       expect(registered.has(key), `retained store must not register switch reset: ${key}`).toBe(false);
     }
   });
@@ -769,5 +769,57 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       notifyTransitionalServerListeners("switch");
     });
     await vi.waitFor(() => expect(connA.sockets).toHaveLength(2));
+  });
+
+  it("retains execution:agent sessions, steps, and activeTerminalSessionId per server across A -> B -> A", () => {
+    const serverA = createMockServer("srv-a");
+    const serverB = createMockServer("srv-b");
+
+    unbindServer = bindTransitionalServer(serverA);
+    hydrateSessions([{
+      sessionId: "sess-shared",
+      terminalSessionId: "sess-shared",
+      cwdLabel: "alpha-repo",
+      status: "live",
+      createdAt: 100,
+      turnState: "running",
+      step: { kind: "tool", label: "read_file" },
+    } as never]);
+    selectSession("sess-shared");
+
+    // Switch A -> B: zero Server A sessions/steps visible on Server B
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverB);
+    resetUnmigratedStoresForConnectionSwitch();
+    expect(getAgentState().sessions).toEqual({});
+    expect(getAgentState().activeTerminalSessionId).toBeNull();
+    expect(getSessionStep("sess-shared")).toBeUndefined();
+
+    // Populate independent Server B session
+    hydrateSessions([{
+      sessionId: "sess-shared",
+      terminalSessionId: "sess-shared",
+      cwdLabel: "beta-repo",
+      status: "live",
+      createdAt: 200,
+      turnState: "idle",
+      step: { kind: "tool", label: "write_file" },
+    } as never]);
+    selectSession("sess-beta-term");
+
+    // Switch B -> A: Server A's sessions, steps, and activeTerminalSessionId are intact!
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverA);
+    resetUnmigratedStoresForConnectionSwitch();
+    expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("alpha-repo");
+    expect(getAgentState().activeTerminalSessionId).toBe("sess-shared");
+    expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "read_file" });
+
+    // Switch A -> B: Server B's own state is intact too!
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverB);
+    expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("beta-repo");
+    expect(getAgentState().activeTerminalSessionId).toBe("sess-beta-term");
+    expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "write_file" });
   });
 });

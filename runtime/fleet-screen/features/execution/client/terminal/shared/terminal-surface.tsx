@@ -27,6 +27,7 @@ import { createXtermGestureOriginGuard } from "./terminal-xterm-gesture-origin.j
 import { FailureNotice } from "../../components/failure-notice.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usesAppleCommandKey, usesWindowsSelectionCopy } from "../../../../../core/client/src/runtime/keyboard-convention.js";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { MOBILE_SCHEME_ATTRIBUTES, readMobileScheme, type MobileScheme } from "../../../../settings/shared/mobile-scheme.js";
 
 import { getT } from "../../agent/i18n/index.js";
@@ -319,11 +320,12 @@ export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", 
   useEffect(() => {
     setWebglLost(false);
   }, [active, visible, keyboardFocusRequestId, webglWanted]);
+  const activeServer = useOptionalActiveServerStore();
   const outputSchedulerRef = useRef<TerminalOutputScheduler | null>(null);
   const humanInputGateRef = useRef<TerminalHumanInputGate | null>(null);
   const statusDetailReporterRef = useRef<TerminalStatusDetailReporter | null>(null);
   const scrollFollowRef = useRef<TerminalScrollFollowController | null>(null);
-  const restoredPositionRef = useRef<TerminalViewPosition | undefined>(surface === "panel" ? readTerminalViewPosition(objectiveId) : undefined);
+  const restoredPositionRef = useRef<TerminalViewPosition | undefined>(surface === "panel" ? readTerminalViewPosition(objectiveId, activeServer ?? undefined) : undefined);
   const previousFocusRef = useRef({ active, keyboardFocusRequestId });
   // 줌 보정 effect에서 fit()을 재호출하기 위해 마운트 effect의 지역 FitAddon을 ref로 끌어올린다.
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -680,6 +682,7 @@ export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", 
       const isFollowingRemoteGrid = () => (inputHeldRef.current === false || statusKindRef.current === "viewer")
         && serverGridRef.current !== null;
       const connection = createTerminalConnection({
+        serverStore: activeServer,
         ...(ticketFieldsRef.current ? { ticketFields: ticketFieldsRef.current } : {}),
         // spawn env COLORFGBG 힌트 — 연결 생성 시점의 최신 극성으로 고정된다(PTY는 최초 spawn 시 env 확정).
         colorScheme: colorSchemeRef.current,
@@ -929,7 +932,7 @@ export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", 
             generation: attachedGeneration,
             following: scrollFollow.isFollowing(),
             bottomDistance: Math.max(0, buffer.baseY - buffer.viewportY),
-          });
+          }, activeServer ?? undefined);
         }
         if (resizeDebounce) clearTimeout(resizeDebounce);
         imeEventTarget.removeEventListener("compositionstart", imeHandler.onCompositionStart);
@@ -985,7 +988,7 @@ export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", 
       resizeObserver?.disconnect();
       cleanupMountedTerminal?.();
     };
-  }, [objectiveId, surface]);
+  }, [objectiveId, surface, activeServer]);
 
   // 활성 전환 시 이미 마운트된 xterm에 포커스를 다시 주고 기존 contract대로 bottom following을 재개한다.
   // keyboard request는 동일 Objective 재선택 시 active 불변을, input-ready epoch는 비동기 마운트 갭을 대응한다.
