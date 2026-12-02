@@ -109,7 +109,7 @@ export function resolvePlayerCurrentZone(
   };
 }
 const MAX_VISIBLE_OUTPOSTS = 8;
-const MAX_WORLD_PLACE_RADIUS = 78.0;
+const MAX_WORLD_PLACE_RADIUS = 81.5;
 
 function nudgeClearOfBrook(x: number, z: number, clearance: number): { readonly x: number; readonly z: number } {
   if (Math.abs(x) >= BROOK_SPAN_HALF_X) return { x, z };
@@ -158,16 +158,115 @@ const FALLBACK_OUTPOST_SLOTS: readonly { readonly x: number; readonly z: number 
   { x: 44.0, z: 52.0 },
 ];
 
-function resolveVillageAnchor(idx: number, villageRadius: number): { readonly x: number; readonly z: number } {
+interface PlacedCircle {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
+function resolveVillageAnchor(
+  idx: number,
+  villageRadius: number,
+  placedVillages: readonly PlacedCircle[],
+): { readonly x: number; readonly z: number } {
   const preset = VILLAGE_ANCHOR_SLOTS[idx];
   if (preset) return preset;
+
+  // 12명 초과 사령관은 외곽 다중 링(66m · 74m · 80m)에서 기존 마을·광장·시냇물과 겹치지 않는
+  // 최대 여유 각도 슬롯을 선택해 마을 중첩을 근본 차단한다.
   const overflowIdx = idx - VILLAGE_ANCHOR_SLOTS.length;
-  const ringAngle = -Math.PI * 0.85 + overflowIdx * 0.56;
-  const radius = Math.min(74.0, 68.0 + Math.floor(overflowIdx / 8) * 3.0);
-  const rawX = Math.cos(ringAngle) * radius;
-  const rawZ = Math.sin(ringAngle) * radius;
-  const clear = nudgeClearOfBrook(rawX, rawZ, villageRadius + 2.0);
-  return clampToWorldRadius(clear.x, clear.z, MAX_WORLD_PLACE_RADIUS - villageRadius * 0.5);
+  const candidateRings = [66.0, 74.0, Math.min(80.5, MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35)];
+  const steps = 36;
+  const phase = -Math.PI * 0.85 + overflowIdx * 2.3999632297;
+  let bestX = 0;
+  let bestZ = -68;
+  let bestMinClearance = Number.NEGATIVE_INFINITY;
+
+  for (let ri = 0; ri < candidateRings.length; ri += 1) {
+    const ringR = candidateRings[ri]!;
+    for (let si = 0; si < steps; si += 1) {
+      const ang = phase + (si / steps) * Math.PI * 2;
+      const rawX = Math.cos(ang) * ringR;
+      const rawZ = Math.sin(ang) * ringR;
+      const clear = nudgeClearOfBrook(rawX, rawZ, villageRadius + 2.2);
+      const clamped = clampToWorldRadius(clear.x, clear.z, MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35);
+      const plazaClear = Math.hypot(clamped.x - PLAZA_X, clamped.z - PLAZA_Z) - (PLAZA_ZONE_RADIUS + villageRadius + 4.0);
+      let minClearance = plazaClear;
+      for (let pi = 0; pi < placedVillages.length; pi += 1) {
+        const pv = placedVillages[pi]!;
+        const c = Math.hypot(clamped.x - pv.x, clamped.z - pv.z) - (pv.radius + villageRadius + 4.0);
+        if (c < minClearance) minClearance = c;
+      }
+      if (minClearance > bestMinClearance) {
+        bestMinClearance = minClearance;
+        bestX = clamped.x;
+        bestZ = clamped.z;
+      }
+      if (minClearance >= 4.5) {
+        return { x: bestX, z: bestZ };
+      }
+    }
+  }
+  return { x: bestX, z: bestZ };
+}
+
+function resolveOutpostAnchor(
+  ownerVillage: WorldVillageSpec,
+  satIdx: number,
+  allVillages: readonly PlacedCircle[],
+  placedOutposts: readonly PlacedCircle[],
+): { readonly x: number; readonly z: number } {
+  // 한 사령관 아래 여러 목표가 동시에 활성화되어도 2열 부채꼴(안쪽 3개 + 바깥쪽 확장)로
+  // 마을·기존 캠프·광장·시냇물과 겹치지 않는 여유 자리를 선택한다.
+  const baseAngle = ownerVillage.gateAngle + Math.PI;
+  const row0Fans = [0, 0.62, -0.62, 1.24, -1.24];
+  const row1Fans = [0.31, -0.31, 0.93, -0.93, 1.55, -1.55, 2.15, -2.15];
+  const candidates: { readonly dist: number; readonly ang: number }[] = [];
+
+  if (satIdx < 3) {
+    const primaryFan = row0Fans[satIdx]!;
+    candidates.push({ dist: ownerVillage.radius + 9.0, ang: baseAngle + primaryFan });
+  } else {
+    const r1 = row1Fans[(satIdx - 3) % row1Fans.length]!;
+    candidates.push({ dist: ownerVillage.radius + 17.2, ang: baseAngle + r1 });
+  }
+  for (const f of row0Fans) candidates.push({ dist: ownerVillage.radius + 9.2, ang: baseAngle + f });
+  for (const f of row1Fans) candidates.push({ dist: ownerVillage.radius + 17.4, ang: baseAngle + f });
+
+  const OUTPOST_R = 6.4;
+  let bestX = ownerVillage.x + Math.cos(baseAngle) * (ownerVillage.radius + 9.0);
+  let bestZ = ownerVillage.z + Math.sin(baseAngle) * (ownerVillage.radius + 9.0);
+  let bestClearance = Number.NEGATIVE_INFINITY;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const cand = candidates[i]!;
+    const rawX = ownerVillage.x + Math.cos(cand.ang) * cand.dist;
+    const rawZ = ownerVillage.z + Math.sin(cand.ang) * cand.dist;
+    const clear = nudgeClearOfBrook(rawX, rawZ, 7.2);
+    const clamped = clampToWorldRadius(clear.x, clear.z, MAX_WORLD_PLACE_RADIUS);
+
+    let minClearance = Math.hypot(clamped.x - PLAZA_X, clamped.z - PLAZA_Z) - (PLAZA_ZONE_RADIUS + OUTPOST_R + 2.0);
+    for (let vi = 0; vi < allVillages.length; vi += 1) {
+      const v = allVillages[vi]!;
+      const c = Math.hypot(clamped.x - v.x, clamped.z - v.z) - (v.radius + OUTPOST_R + 1.4);
+      if (c < minClearance) minClearance = c;
+    }
+    for (let oi = 0; oi < placedOutposts.length; oi += 1) {
+      const o = placedOutposts[oi]!;
+      const c = Math.hypot(clamped.x - o.x, clamped.z - o.z) - (o.radius + OUTPOST_R + 1.2);
+      if (c < minClearance) minClearance = c;
+    }
+
+    if (minClearance > bestClearance) {
+      bestClearance = minClearance;
+      bestX = clamped.x;
+      bestZ = clamped.z;
+    }
+    if (minClearance >= 0.5) {
+      return { x: bestX, z: bestZ };
+    }
+  }
+  return { x: bestX, z: bestZ };
 }
 
 interface DistrictPlacement {
@@ -388,7 +487,7 @@ export function buildWorldSnapshot(
       : Object.keys(run.routineNextRuns ?? {}).length;
 
     const estRadius = estimateVillageRadius(row.theaters.length);
-    const anchor = resolveVillageAnchor(idx, estRadius);
+    const anchor = resolveVillageAnchor(idx, estRadius, villages);
     const gateAngle = Math.atan2(PLAZA_Z - anchor.z, PLAZA_X - anchor.x);
     const { villageRadius, placements } = computeVillageLayout(row.theaters.length, anchor.x, anchor.z, gateAngle);
     const villageId = `village:${row.commodoreId}`;
@@ -595,9 +694,23 @@ export function buildWorldSnapshot(
     });
   });
 
-  // 2. 활성 Objective 클러스터(지휘관 + 구성원) — 소속 사령관 마을 외곽 위성 캠프 투영
-  const visibleClusters = clusters.slice(0, MAX_VISIBLE_OUTPOSTS);
+  // 2. 활성 Objective 클러스터(지휘관 + 작업 중 구성원) — 주의/실행 우선순위 정렬 후 소속 사령관 마을 외곽 위성 캠프 투영
+  const clusterPriority = (cluster: (typeof clusters)[number]): number => {
+    const needsTurn =
+      cluster.row?.personTurnAt !== undefined
+      || cluster.row?.glyph === "review"
+      || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting"));
+    if (needsTurn) return 0;
+    const isActive =
+      (cluster.root ? recordById.get(cluster.root)?.status === "running" : false)
+      || cluster.members.some((m) => !m.pending && m.progress === "running");
+    return isActive ? 1 : 2;
+  };
+  const visibleClusters = [...clusters]
+    .sort((a, b) => clusterPriority(a) - clusterPriority(b))
+    .slice(0, MAX_VISIBLE_OUTPOSTS);
   const satelliteCountByCommodore = new Map<string, number>();
+  const placedOutposts: PlacedCircle[] = [];
 
   visibleClusters.forEach((cluster, cIdx) => {
     const ownerVillage = cluster.commodoreId ? villageByCommodoreId.get(cluster.commodoreId) : undefined;
@@ -607,22 +720,15 @@ export function buildWorldSnapshot(
     if (ownerVillage) {
       const satIdx = satelliteCountByCommodore.get(ownerVillage.commodoreId) ?? 0;
       satelliteCountByCommodore.set(ownerVillage.commodoreId, satIdx + 1);
-      // 마을 외곽 방사 방향(광장 반대편)으로 충분한 간격(인접 캠프 ≥9.5m)의 부채꼴 위성 배치해 오두막·울타리·테이블 간 겹침을 방지한다.
-      const baseAngle = ownerVillage.gateAngle + Math.PI;
-      const fanStep = satIdx === 0 ? 0 : (satIdx % 2 === 1 ? 1 : -1) * Math.ceil(satIdx / 2) * 0.62;
-      const satAngle = baseAngle + fanStep;
-      const satDist = ownerVillage.radius + 8.4;
-      const rawX = ownerVillage.x + Math.cos(satAngle) * satDist;
-      const rawZ = ownerVillage.z + Math.sin(satAngle) * satDist;
-      const clear = nudgeClearOfBrook(rawX, rawZ, 7.2);
-      const clamped = clampToWorldRadius(clear.x, clear.z, MAX_WORLD_PLACE_RADIUS);
-      slotX = roundCoord(clamped.x);
-      slotZ = roundCoord(clamped.z);
+      const anchor = resolveOutpostAnchor(ownerVillage, satIdx, villages, placedOutposts);
+      slotX = roundCoord(anchor.x);
+      slotZ = roundCoord(anchor.z);
     } else {
       const fallback = FALLBACK_OUTPOST_SLOTS[cIdx % FALLBACK_OUTPOST_SLOTS.length]!;
       slotX = fallback.x;
       slotZ = fallback.z;
     }
+    placedOutposts.push({ x: slotX, z: slotZ, radius: 6.4 });
 
     const zoneId = `outpost:${cluster.id}`;
     const cmdrObjId = cluster.root ?? cluster.avatarObjectiveId ?? cluster.id;
@@ -686,7 +792,16 @@ export function buildWorldSnapshot(
       ],
     });
 
-    const liveMembers = cluster.members.filter((m) => !m.pending).slice(0, MEMBER_OFFSETS.length);
+    // 완료(done)된 단계 구성원은 마당에서 퇴장시켜 인원 밀집을 방지한다 (진행 체크리스트 missions는 지휘관에 그대로 유지).
+    const memberPriority = (member: (typeof cluster.members)[number]): number => {
+      if (member.awaitingInput === true || member.progress === "awaiting") return 0;
+      if (member.progress === "running") return 1;
+      return 2;
+    };
+    const liveMembers = cluster.members
+      .filter((m) => !m.pending && m.progress !== "done")
+      .sort((a, b) => memberPriority(a) - memberPriority(b))
+      .slice(0, MEMBER_OFFSETS.length);
     liveMembers.forEach((member, mIdx) => {
       const offset = MEMBER_OFFSETS[mIdx]!;
       const memLook = resolveLookDetails(book, objectiveRecordAvatarKey(member.objectiveId));

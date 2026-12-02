@@ -42,7 +42,7 @@ const SPEECH_BOX_WIDTH_PX = 210;
 const VILLAGE_BOX_WIDTH_PX = 192;
 const LANDMARK_BOX_WIDTH_PX = 148;
 const LANDMARK_WIDE_BOX_WIDTH_PX = 176;
-const COLLIDE_MAX_SHIFT_PX = 30;
+const COLLIDE_MAX_SHIFT_PX = 38;
 const COLLIDE_SPEECH_MAX_SHIFT_PX = 72;
 const COLLIDE_FAR_DISTANCE_M = 18;
 const COLLIDE_FADED_OPACITY = 0.24;
@@ -294,6 +294,7 @@ export const WorldLabelsOverlay = memo(
     const lastActorDistanceRef = useRef<Map<string, number>>(new Map());
     const priorityActorIdsRef = useRef<Set<string>>(new Set());
     const speechActorIdsRef = useRef<Set<string>>(new Set());
+    const actorRoleMapRef = useRef<Map<string, WorldActorLabelMeta["role"]>>(new Map());
 
     // 60Hz 프레임 루프에서 DOM 쿼리·레이아웃 재계산을 피하기 위해 ResizeObserver로 스테이지 크기를 캐시한다.
     useEffect(() => {
@@ -315,11 +316,13 @@ export const WorldLabelsOverlay = memo(
       return () => ro.disconnect();
     }, []);
 
-    // Keep priority & active-speech actor lookups fresh for 0-GC frame decluttering without adding hook deps.
+    // Keep priority, role & active-speech actor lookups fresh for 0-GC frame decluttering without adding hook deps.
     priorityActorIdsRef.current.clear();
     speechActorIdsRef.current.clear();
+    actorRoleMapRef.current.clear();
     for (let i = 0; i < labelMetas.length; i += 1) {
       const m = labelMetas[i]!;
+      actorRoleMapRef.current.set(m.actorId, m.role);
       if (m.isSelected || m.isNearPlayer || m.needsAttention) {
         priorityActorIdsRef.current.add(m.actorId);
       }
@@ -654,7 +657,16 @@ export const WorldLabelsOverlay = memo(
             actorOpacity *= 1 - tFade * 0.88;
             actorScale *= 1 - tFade * 0.12;
           }
-          const prio = isPriority ? 0 : activeSpeech ? 1 : 3;
+          const role = actorRoleMapRef.current.get(p.actorId);
+          const prio = isPriority
+            ? 0
+            : activeSpeech
+              ? 1
+              : role === "commodore"
+                ? 2
+                : role === "commander"
+                  ? 3
+                  : 4;
           pushSlot(
             `actor:${p.actorId}`,
             el,
@@ -842,12 +854,38 @@ export const WorldLabelsOverlay = memo(
           }
           if (stillColliding) {
             if (curr.priority === 1 && !curr.hideSpeech) {
-              // 다중 집결 시 말풍선끼리 겹치면 하위 우선순위 말풍선만 자동 접어 이름표 가독성 유지
+              // 다중 집결 시 말풍선끼리 겹치면 하위 우선순위 말풍선만 자동 접고 compact 이름표 크기로 다시 충돌 해소
               curr.hideSpeech = true;
               curr.boxWidth = COLLIDE_X_THRESHOLD_PX;
               curr.boxHeight = COLLIDE_Y_THRESHOLD_PX;
+              curr.maxShift = COLLIDE_MAX_SHIFT_PX;
               curr.y = curr.baseY;
-              curr.opacity = Math.max(curr.opacity, 0.88);
+              let compactStillColliding = false;
+              for (let j = 0; j < i; j += 1) {
+                const other = pool[j]!;
+                if (other.opacity <= 0.15) continue;
+                const halfW = (curr.boxWidth + other.boxWidth) * 0.5;
+                if (Math.abs(curr.x - other.x) >= halfW) continue;
+                const cTop = curr.y - curr.boxHeight;
+                const cBot = curr.y;
+                const oTop = other.y - other.boxHeight;
+                const oBot = other.y;
+                if (cTop >= oBot || oTop >= cBot) continue;
+                const pushUp = oTop - cBot;
+                const pushDown = oBot - cTop;
+                const shift = curr.y <= other.y || Math.abs(pushUp) <= Math.abs(pushDown) + 10 ? pushUp : pushDown;
+                const targetY = curr.y + shift;
+                const minY = curr.baseY - curr.maxShift;
+                const maxY = curr.baseY + curr.maxShift;
+                curr.y = targetY < minY ? minY : targetY > maxY ? maxY : targetY;
+                if (curr.y - curr.boxHeight < oBot - 2 && oTop < curr.y - 2) {
+                  compactStillColliding = true;
+                }
+              }
+              curr.opacity = compactStillColliding ? 0 : Math.max(curr.opacity, 0.88);
+            } else if (curr.priority >= 3 && curr.key.startsWith("actor:")) {
+              // 밀집 구역에서 상위 우선순위(사령관·선택·근접·주의) 라벨과 겹치는 일반 지휘관/구성원 이름표는 깔끔히 숨김
+              curr.opacity = 0;
             } else if (curr.priority >= 4 && curr.distance > 30) {
               curr.opacity = 0;
             } else if (curr.distant || curr.distance > COLLIDE_FAR_DISTANCE_M || curr.priority >= 3) {

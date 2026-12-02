@@ -24,6 +24,7 @@ import type {
   WorldPlayerEmote,
   WorldVillageSpec,
   WorldWeatherMode,
+  WorldZoneSpec,
 } from "../../shared/world-types.js";
 import { BROOK_BRIDGES, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
@@ -282,8 +283,8 @@ export interface ChoreographyDirector {
   celebratingTimer: number;
   hasActiveFx(): boolean;
   syncActors(specs: readonly WorldActorSpec[]): void;
-  /** 사령관별 마을 중앙 광장 ↔ Theater 구역 입구 산책·현장 출근 경로를 동기화한다. */
-  syncVillagePatrols(villages: readonly WorldVillageSpec[]): void;
+  /** 사령관별 마을 중앙 광장 ↔ Theater 구역 입구 산책·현장 출근 경로 및 위성 캠프 좌표를 동기화한다. */
+  syncVillagePatrols(villages: readonly WorldVillageSpec[], zones?: readonly WorldZoneSpec[]): void;
   /** 씬 콜라이더·시냇물에서 베이크된 2D NavGrid(A* + 여유공간 비용맵)를 연결한다. */
   setNavGrid(grid: WorldNavGrid | null): void;
   applySpeech(actorId: string, text: string): void;
@@ -348,6 +349,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   const motions = new Map<string, LiveActorMotion>();
   let motionList: LiveActorMotion[] = [];
   const villagePatrolPlans = new Map<string, VillagePatrolPlan>();
+  const outpostZoneCenters = new Map<string, { readonly x: number; readonly z: number; readonly radius: number }>();
+  const localCrowdCounts: number[] = [];
   const patrolStates = new Map<string, ActorPatrolState>();
   const crewNavStates = new Map<string, CrewNavState>();
   const navSteerStates = new Map<string, { detourSign: 1 | -1; detourTimer: number; stuckTimer: number }>();
@@ -1026,8 +1029,16 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     return expanded.length > 0 ? expanded : waypoints;
   }
 
-  function syncVillagePatrols(villages: readonly WorldVillageSpec[]) {
+  function syncVillagePatrols(villages: readonly WorldVillageSpec[], zones?: readonly WorldZoneSpec[]) {
     villagePatrolPlans.clear();
+    if (zones) {
+      outpostZoneCenters.clear();
+      for (const z of zones) {
+        if (z.kind === "outpost") {
+          outpostZoneCenters.set(z.id, { x: z.x, z: z.z, radius: z.radius });
+        }
+      }
+    }
     for (const v of villages) {
       const gateCos = Math.cos(v.gateAngle);
       const gateSin = Math.sin(v.gateAngle);
@@ -2167,7 +2178,9 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       let nearestId: string | null = null;
       let nearestDist = 4.6;
 
-      // 라이브 Objective 팀 회의 허들 계산 (같은 rootObjectiveId의 작업 중 지휘관+멤버가 마을 광장 홀로그램 테이블 둘레 r≈1.85m 집결)
+      // 라이브 Objective 팀 회의 허들 계산:
+      // 사령관 마을 광장에 모든 목표 팀을 몰아넣지 않고, 각 Objective가 소유한 전용 위성 캠프(outpost) 앞 열린 마당에
+      // 팀 인원에 비례한 넉넉한 반경(2.05~3.15m)으로 분산 집결시켜 마을 과밀·끼임을 원천 차단한다.
       huddleGroupsScratch.clear();
       huddleSlotScratch.clear();
       for (let hi = 0; hi < motionList.length; hi += 1) {
@@ -2185,34 +2198,72 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       for (const grp of huddleGroupsScratch.values()) {
         if (grp.length < 2) continue;
         let hasActive = false;
-        let hubX = grp[0]!.spec.homeX;
-        let hubZ = grp[0]!.spec.homeZ;
-        let foundVillageHub = false;
+        let hubX = 0;
+        let hubZ = 0;
+        let foundOutpostHub = false;
+        let sumHomeX = 0;
+        let sumHomeZ = 0;
         for (let gi = 0; gi < grp.length; gi += 1) {
           const gm = grp[gi]!;
+          sumHomeX += gm.spec.homeX;
+          sumHomeZ += gm.spec.homeZ;
           if (gm.spec.state === "running" || gm.spec.activity !== null) {
             hasActive = true;
           }
-          if (!foundVillageHub && gm.spec.commodoreId) {
-            const vp = villagePatrolPlans.get(gm.spec.commodoreId);
-            if (vp) {
-              hubX = vp.centerX;
-              hubZ = vp.centerZ;
-              foundVillageHub = true;
+          if (!foundOutpostHub) {
+            const outpost = outpostZoneCenters.get(gm.spec.zoneId);
+            if (outpost) {
+              // 캠프 오두막(-2.15,-2.35)·브리핑 테이블(0.55,-0.45)·작업대 바깥의 열린 앞마당 중심
+              hubX = outpost.x + 0.35;
+              hubZ = outpost.z + 1.85;
+              foundOutpostHub = true;
             }
           }
         }
         if (!hasActive) continue;
-        const huddleRadius = 1.85;
+        if (!foundOutpostHub) {
+          hubX = sumHomeX / grp.length;
+          hubZ = sumHomeZ / grp.length;
+        }
+        const huddleRadius = Math.max(2.05, Math.min(3.15, 1.5 + grp.length * 0.28));
+        const placedHuddleSlots: { x: number; z: number }[] = [];
         for (let gi = 0; gi < grp.length; gi += 1) {
           const gm = grp[gi]!;
-          const ang = (gi / grp.length) * Math.PI * 2 + 0.35;
-          const rawX = hubX + Math.cos(ang) * huddleRadius;
-          const rawZ = hubZ + Math.sin(ang) * huddleRadius;
-          const snapped = navGrid ? navGrid.snapToOpen(rawX, rawZ, true, crewSnapScratch) : { x: rawX, z: rawZ };
+          const baseAng = (gi / grp.length) * Math.PI * 2 + 0.35;
+          let pickedX = gm.spec.homeX;
+          let pickedZ = gm.spec.homeZ;
+          let picked = false;
+          for (let probe = 0; probe < 8; probe += 1) {
+            const angOffset = probe === 0 ? 0 : (probe % 2 === 1 ? 1 : -1) * Math.ceil(probe / 2) * 0.32;
+            const rad = huddleRadius + (probe >= 4 ? 0.55 : 0);
+            const rawX = hubX + Math.cos(baseAng + angOffset) * rad;
+            const rawZ = hubZ + Math.sin(baseAng + angOffset) * rad;
+            const snapped = navGrid ? navGrid.snapToOpen(rawX, rawZ, true, crewSnapScratch) : { x: rawX, z: rawZ };
+            if (!isWalkable(snapped.x, snapped.z)) continue;
+            let tooClose = false;
+            for (let pi = 0; pi < placedHuddleSlots.length; pi += 1) {
+              const prev = placedHuddleSlots[pi]!;
+              if (Math.hypot(snapped.x - prev.x, snapped.z - prev.z) < 1.55) {
+                tooClose = true;
+                break;
+              }
+            }
+            if (!tooClose) {
+              pickedX = snapped.x;
+              pickedZ = snapped.z;
+              picked = true;
+              break;
+            }
+          }
+          if (!picked && navGrid) {
+            const fallback = navGrid.snapToOpen(gm.spec.homeX, gm.spec.homeZ, true, crewSnapScratch);
+            pickedX = fallback.x;
+            pickedZ = fallback.z;
+          }
+          placedHuddleSlots.push({ x: pickedX, z: pickedZ });
           huddleSlotScratch.set(gm.spec.id, {
-            x: snapped.x,
-            z: snapped.z,
+            x: pickedX,
+            z: pickedZ,
             hubX,
             hubZ,
           });
@@ -2960,8 +3011,24 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                       nextAway = true;
                     }
                   } else {
-                    // 이웃 사령관 마을로 마실 가기!
-                    const others = [...villagePatrolPlans.values()].filter((vp) => vp.commodoreId !== patrolPlan.commodoreId);
+                    // 이웃 사령관 마을로 마실 가기 — 사령관이 많아도 한 마을에 방문객이 몰리지 않도록 마을당 방문객 최대 1명으로 제한!
+                    const others = [...villagePatrolPlans.values()].filter((vp) => {
+                      if (vp.commodoreId === patrolPlan.commodoreId) return false;
+                      let guestCount = 0;
+                      for (let vi = 0; vi < motionList.length; vi += 1) {
+                        const om = motionList[vi]!;
+                        if (om === m || om.spec.role !== "commodore" || om.spec.commodoreId === vp.commodoreId) continue;
+                        const ops = patrolStates.get(om.spec.id);
+                        const lastHop = ops && ops.route.length > 0 ? ops.route[ops.route.length - 1]! : null;
+                        const destX = lastHop ? lastHop.x : om.tx;
+                        const destZ = lastHop ? lastHop.z : om.tz;
+                        const insideOrHeading =
+                          Math.hypot(om.x - vp.centerX, om.z - vp.centerZ) < vp.radius + 3.0
+                          || Math.hypot(destX - vp.centerX, destZ - vp.centerZ) < vp.radius + 3.0;
+                        if (insideOrHeading) guestCount += 1;
+                      }
+                      return guestCount < 1;
+                    });
                     if (others.length > 0) {
                       const neighbor = others[Math.floor(Math.random() * others.length)]!;
                       const visitSpot = Math.random() < 0.5 ? neighbor.plazaPoint : neighbor.gateExit;
@@ -3637,28 +3704,70 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         }
       }
 
-      // 캐릭터 상호 겹침 방지 소프트 분리 (NPC ↔ NPC 및 NPC ↔ 제독 최소 거리 보강, 비행 중인 동행 윙맨 제외)
+      // 캐릭터 상호 겹침 방지 밀집도 적응형 소프트 분리 + 이동 중 통과 양보(Soft Yield)
+      // - 주변 밀집도가 높아지면 분리 반경을 1.52m → 0.96m까지 단계적으로 완화해 좁은 마당/문에서 물리적 감옥(cage) 형성을 차단한다.
+      // - 정면 교차하거나 잠시 막힌 이동 캐릭터는 분리력을 28%로 낮추고 우측 통행 슬라이드(48%)로 부드럽게 스쳐 지나간다.
+      localCrowdCounts.length = motionList.length;
+      for (let i = 0; i < motionList.length; i += 1) {
+        localCrowdCounts[i] = 0;
+      }
+      for (let i = 0; i < motionList.length; i += 1) {
+        const a = motionList[i]!;
+        if (a.flightAlt > 1.2) continue;
+        for (let j = i + 1; j < motionList.length; j += 1) {
+          const b = motionList[j]!;
+          if (b.flightAlt > 1.2) continue;
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          if (dx * dx + dz * dz < 2.4 * 2.4) {
+            localCrowdCounts[i]! += 1;
+            localCrowdCounts[j]! += 1;
+          }
+        }
+      }
+
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
         if (a.flightAlt > 1.2) continue;
 
-        // NPC ↔ 제독 최소 거리 분리 (몸통 겹침 방지 + 긴급 사령관의 활동 공간 침범 억제)
+        // NPC ↔ 제독 통행 양보: 제독이 다가가면 NPC가 자연스럽게 옆으로 비켜서고, 뒤가 벽이면 측면(접선)으로 빠져나와 절대 가두지 않는다.
         const pdx = a.x - playerPos.x;
         const pdz = a.z - playerPos.z;
         const pd = Math.hypot(pdx, pdz);
-        const minPlayerSep = a.spec.needsAttention && focusedActorId !== a.spec.id ? 2.65 : 1.38;
+        const minPlayerSep = a.spec.needsAttention && focusedActorId !== a.spec.id ? 2.55 : 1.45;
         if (pd > 0.001 && pd < minPlayerSep) {
-          const pushP = (minPlayerSep - pd) * Math.min(1, dt * 8.5);
-          const ra = resolveMovement(
-            a.x,
-            a.z,
-            a.x + (pdx / pd) * pushP,
-            a.z + (pdz / pd) * pushP,
-            0.44,
-          );
-          a.x = ra.x;
-          a.z = ra.z;
+          const pnx = pdx / pd;
+          const pnz = pdz / pd;
+          const pushP = (minPlayerSep - pd) * Math.min(1, dt * 9.0);
+          const direct = resolveMovement(a.x, a.z, a.x + pnx * pushP, a.z + pnz * pushP, 0.44);
+          let bestX = direct.x;
+          let bestZ = direct.z;
+          let bestDist = Math.hypot(bestX - playerPos.x, bestZ - playerPos.z);
+          if (bestDist < pd + pushP * 0.35) {
+            // 직선 후퇴가 건물/울타리에 막히면 좌/우 접선 중 제독과 더 멀어지는 쪽으로 비켜선다.
+            const sideStep = Math.max(0.14, pushP * 0.9);
+            const left = resolveMovement(a.x, a.z, a.x - pnz * sideStep, a.z + pnx * sideStep, 0.44);
+            const right = resolveMovement(a.x, a.z, a.x + pnz * sideStep, a.z - pnx * sideStep, 0.44);
+            const dLeft = Math.hypot(left.x - playerPos.x, left.z - playerPos.z);
+            const dRight = Math.hypot(right.x - playerPos.x, right.z - playerPos.z);
+            if (dLeft > bestDist + 0.02) {
+              bestX = left.x;
+              bestZ = left.z;
+              bestDist = dLeft;
+            }
+            if (dRight > bestDist + 0.02) {
+              bestX = right.x;
+              bestZ = right.z;
+            }
+          }
+          a.x = bestX;
+          a.z = bestZ;
         }
+
+        const aStuck =
+          (patrolStates.get(a.spec.id)?.stuckTimer ?? 0) > 0.22
+          || (crewNavStates.get(a.spec.id)?.stuckTimer ?? 0) > 0.22
+          || (navSteerStates.get(a.spec.id)?.stuckTimer ?? 0) > 0.22;
 
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
@@ -3666,21 +3775,38 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const d = Math.hypot(dx, dz);
-          const minSep = 1.62;
+          const crowd = Math.max(localCrowdCounts[i]!, localCrowdCounts[j]!);
+          const minSep = crowd <= 1 ? 1.52 : crowd === 2 ? 1.32 : crowd === 3 ? 1.14 : 0.96;
           if (d > 0.001 && d < minSep) {
             const nx = dx / d;
             const nz = dz / d;
             const aMoving = a.moving && a.moveSpeed > 0.45;
             const bMoving = b.moving && b.moveSpeed > 0.45;
+            const bStuck =
+              (patrolStates.get(b.spec.id)?.stuckTimer ?? 0) > 0.22
+              || (crewNavStates.get(b.spec.id)?.stuckTimer ?? 0) > 0.22
+              || (navSteerStates.get(b.spec.id)?.stuckTimer ?? 0) > 0.22;
+            const adx = a.tx - a.x;
+            const adz = a.tz - a.z;
+            const bdx = b.tx - b.x;
+            const bdz = b.tz - b.z;
+            const aLen = Math.hypot(adx, adz);
+            const bLen = Math.hypot(bdx, bdz);
+            const headOn =
+              aMoving && bMoving && aLen > 0.25 && bLen > 0.25
+              && ((adx * bdx + adz * bdz) / (aLen * bLen)) < -0.2;
+            const yielding = aStuck || bStuck || headOn;
+
             // 도착·정지 중인 동료는 자리를 지키고 이동 중인 쪽이 주로 양보(80:20)한다.
             const wA = aMoving && !bMoving ? 0.80 : (!aMoving && bMoving ? 0.20 : 0.50);
             const wB = 1.0 - wA;
-            // 양쪽 모두 활보 중일 때만 소폭 우측 접선 슬라이드(22%)를 섞고, 저속·안착 상태에서는 순수 직선 분리만 수행해 공전 토크를 제거한다.
-            const tangentMix = aMoving && bMoving ? 0.22 : 0.0;
+            // 정면 교차·일시 막힘 시 우측 통행 슬라이드(48%) + 부드러운 통과 양보(28% 반발)로 문/골목 교착 원천 해제.
+            const tangentMix = yielding ? 0.48 : (aMoving && bMoving ? 0.26 : 0.0);
             const normalMix = 1.0 - tangentMix;
             const tx = -nz;
             const tz = nx;
-            const push = (minSep - d) * Math.min(1, dt * 8.5);
+            const strength = yielding ? 0.28 : (crowd >= 3 ? 0.58 : 1.0);
+            const push = (minSep - d) * Math.min(1, dt * 8.5) * strength;
             const dirX = nx * normalMix + tx * tangentMix;
             const dirZ = nz * normalMix + tz * tangentMix;
             const ra = resolveMovement(a.x, a.z, a.x - dirX * push * wA, a.z - dirZ * push * wA, 0.44);
