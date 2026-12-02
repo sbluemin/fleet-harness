@@ -64,6 +64,27 @@ export interface BridgePageBounds {
   readonly height: number;
 }
 
+export type BridgePopupHitTestMode = "regions" | "point-query" | "mousemove";
+
+export interface BridgePopupRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BridgePopupHitTestQuery {
+  readonly seq: number;
+  readonly x: number;
+  readonly y: number;
+  readonly onlyOnChange?: boolean;
+}
+
+export interface BridgePopupHitTestResult {
+  readonly seq: number;
+  readonly hit: boolean;
+}
+
 export interface BridgePageViewport {
   readonly width: number;
   readonly height: number;
@@ -184,6 +205,11 @@ export interface DesktopBootstrapData {
   readonly popupLayer: {
     readonly mode: "same-document" | "child-window";
     readonly layerUrl?: string;
+    /**
+     * Main-selected hit-test materials produced while `showCount > 0 && holdCount === 0`.
+     * Omitted defaults to `["mousemove"]`; `[]` disables all three.
+     */
+    readonly hitTestModes?: readonly BridgePopupHitTestMode[];
   };
 }
 
@@ -231,6 +257,8 @@ export interface DesktopBridgeClient {
   };
   readonly popups: {
     setState(input: { readonly holdCount: number; readonly showCount: number }): Promise<{ readonly ok: true }>;
+    setInputRegions?(input: { readonly regions: readonly BridgePopupRect[] }): Promise<{ readonly ok: true }>;
+    hitTestResult?(input: BridgePopupHitTestResult): Promise<{ readonly ok: true }>;
     setPointerPassThrough?(input: { readonly ignore: boolean }): Promise<{ readonly ok: true }>;
   };
   readonly pages: {
@@ -268,6 +296,8 @@ export interface DesktopBridgeClient {
     hostRequest(listener: (payload: BridgeHostRequestEvent) => void): BridgeUnsubscribe;
     attachment(listener: (payload: BridgeAttachmentEvent) => void): BridgeUnsubscribe;
     chromeSnapshot?(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
+    popupHitTestConfigChanged?(listener: (payload: { readonly modes: readonly BridgePopupHitTestMode[] }) => void): BridgeUnsubscribe;
+    popupHitTestQuery?(listener: (payload: BridgePopupHitTestQuery) => void): BridgeUnsubscribe;
     fontsScaleChanged(listener: (payload: { readonly scale: number }) => void): BridgeUnsubscribe;
     updatesStateChanged(listener: (payload: AppUpdateState) => void): BridgeUnsubscribe;
   };
@@ -361,6 +391,8 @@ export interface MemoryDesktopBridgeController {
   emitHostRequest(request: BridgeHostRequestEvent): void;
   emitAttachment(event: BridgeAttachmentEvent): void;
   emitChromeSnapshot(snapshot: ChromeSnapshot): void;
+  emitPopupHitTestConfig(modes: readonly BridgePopupHitTestMode[]): void;
+  emitPopupHitTestQuery(query: BridgePopupHitTestQuery): void;
   emitFontsScale(scale: number): void;
   emitUpdateState(state: AppUpdateState): void;
   setNextCapturePrepareResult(
@@ -597,6 +629,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const hostRequest = createTopicEmitter<BridgeHostRequestEvent>();
   const attachment = createTopicEmitter<BridgeAttachmentEvent>();
   const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
+  const popupHitTestConfigChanged = createTopicEmitter<{ readonly modes: readonly BridgePopupHitTestMode[] }>();
+  const popupHitTestQuery = createTopicEmitter<BridgePopupHitTestQuery>();
   const fontsScaleChanged = createTopicEmitter<{ readonly scale: number }>();
   const updatesStateChanged = createTopicEmitter<AppUpdateState>();
 
@@ -921,6 +955,35 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         }
         return { ok: true };
       },
+      async setInputRegions(input) {
+        record("popups.setInputRegions", input);
+        if (!Array.isArray(input?.regions) || input.regions.length > 256) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        for (const r of input.regions) {
+          if (
+            !r
+            || !Number.isFinite(r.x)
+            || !Number.isFinite(r.y)
+            || !Number.isFinite(r.width)
+            || !Number.isFinite(r.height)
+            || r.x < 0
+            || r.y < 0
+            || r.width <= 0
+            || r.height <= 0
+          ) {
+            throw createBridgeRejectionError("invalid_args");
+          }
+        }
+        return { ok: true };
+      },
+      async hitTestResult(input) {
+        record("popups.hitTestResult", input);
+        if (!Number.isSafeInteger(input?.seq) || input.seq < 0 || typeof input?.hit !== "boolean") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
       async setPointerPassThrough(input) {
         record("popups.setPointerPassThrough", input);
         if (typeof input?.ignore !== "boolean") {
@@ -1043,6 +1106,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       hostRequest: hostRequest.subscribe,
       attachment: attachment.subscribe,
       chromeSnapshot: chromeSnapshot.subscribe,
+      popupHitTestConfigChanged: popupHitTestConfigChanged.subscribe,
+      popupHitTestQuery: popupHitTestQuery.subscribe,
       fontsScaleChanged: fontsScaleChanged.subscribe,
       updatesStateChanged: updatesStateChanged.subscribe,
     },
@@ -1112,6 +1177,12 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     emitChromeSnapshot(snapshot) {
       chromeSnapshot.emit(snapshot);
+    },
+    emitPopupHitTestConfig(modes) {
+      popupHitTestConfigChanged.emit({ modes: [...modes] });
+    },
+    emitPopupHitTestQuery(query) {
+      popupHitTestQuery.emit(query);
     },
     emitFontsScale(scale) {
       fontsScaleChanged.emit({ scale });
