@@ -6,7 +6,7 @@ import {
   createConnection,
   type ManagedConnection,
 } from "@fleet-console/screen/connection";
-import { createMemoryDesktopBridge } from "../bridge-client.js";
+import { createMemoryDesktopBridge, resolveDesktopBridge } from "../bridge-client.js";
 import { createConnectionSlot, DesktopSocketOpenError, RELAY_REQUEST_ID_HEADER } from "./connections.js";
 import {
   bindDesktopWakeEvents,
@@ -736,5 +736,53 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
     } finally {
       dispose();
     }
+  });
+
+  it("sanitizes out-of-contract failure reasons on manage.add and onExternalAdd, and merges partial connections preload", async () => {
+    const fake = createMemoryDesktopBridge();
+    const fetchMock = vi.fn(async () => makeJsonResponse(CONTRACT_OK, 200));
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
+    try {
+      const seenExternal: unknown[] = [];
+      const unsub = slot.manage.onExternalAdd((res) => seenExternal.push(res));
+
+      // Out-of-contract server string collapses to "unreachable" and strips retryAfterMs.
+      fake.setNextAddResult({ ok: false, reason: "internal_sql_error_10.0.0.1", retryAfterMs: 4_000 });
+      expect(await slot.manage.add("fleet://join?token=abc")).toEqual({ ok: false, reason: "unreachable" });
+
+      // retryAfterMs is kept only for too_many_attempts and busy.
+      fake.setNextAddResult({ ok: false, reason: "remote_link_rejected", retryAfterMs: 2_000 });
+      expect(await slot.manage.add("fleet://join?token=abc")).toEqual({ ok: false, reason: "remote_link_rejected" });
+      fake.setNextAddResult({ ok: false, reason: "busy", retryAfterMs: 1_500 });
+      expect(await slot.manage.add("fleet://join?token=abc")).toEqual({ ok: false, reason: "busy", retryAfterMs: 1_500 });
+
+      // Same allowlist applies to OS-initiated externalAdd events.
+      fake.emitExternalAdd({ ok: false, reason: "raw_upstream_exception", retryAfterMs: 9_000 });
+      expect(seenExternal).toEqual([{ ok: false, reason: "unreachable" }]);
+      unsub();
+    } finally {
+      dispose();
+    }
+
+    // Partial preload for `connections` resolves as `preload-partial` and routes real methods while filling the rest.
+    const realAdd = vi.fn(async () => ({ ok: true as const, id: "remote-real" }));
+    const resolved = resolveDesktopBridge({
+      fleetDesktop: {
+        bootstrap: fake.bridge.bootstrap,
+        connections: { add: realAdd },
+        on: {
+          connectionsChanged: () => () => {},
+          connectionsExternalAdd: () => () => {},
+        },
+      },
+    });
+    expect(resolved.domainSources.connections).toBe("preload-partial");
+    expect(resolved.connectionsFakeMethods).not.toContain("add");
+    expect(resolved.connectionsFakeMethods).toContain("join");
+    expect(await resolved.bridge.connections.add({ accessLink: "fleet://join?x=1" })).toEqual({
+      ok: true,
+      id: "remote-real",
+    });
+    expect(realAdd).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,6 +11,10 @@
  */
 
 import {
+  CONNECTIONS_BRIDGE_EVENTS,
+  type BridgeConnectionRecord,
+} from "./connections.js";
+import {
   SHELL_BRIDGE_ACTIONS,
   SHELL_BRIDGE_EVENTS,
   type BridgeActionCatalog,
@@ -20,23 +24,12 @@ import {
   type BridgeWindowState,
 } from "./shell.js";
 
+export * from "./connections.js";
 export * from "./shell.js";
 
 export const BRIDGE_BOOTSTRAP_CHANNEL = "fleet-desktop:bootstrap";
 export const BRIDGE_CALL_CHANNEL = "fleet-desktop:call";
 export const BRIDGE_EVENT_CHANNEL = "fleet-desktop:event";
-
-/**
- * 메인이 발급하는 불투명 연결 id 규칙의 단일 정의.
- * 기기 저장소 키가 `c:<connectionId>:<key>` 모양이므로 콜론(`:`)을 금지하고,
- * 경로 조각 충돌을 막기 위해 `.`과 `..` 자체도 금지한다.
- * `src/app-scheme.ts`와 `bridge/chrome.ts`가 모두 이 상수를 가져다 쓴다.
- */
-export const CONNECTION_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u;
-
-export function isValidConnectionId(value: unknown): value is string {
-  return typeof value === "string" && CONNECTION_ID_PATTERN.test(value);
-}
 
 export type BridgeRejectionReason =
   | "unauthorized_frame"
@@ -49,36 +42,6 @@ export function bridgeRejectionError(reason: BridgeRejectionReason): Error {
 }
 
 // ─── Bootstrap & Shared DTOs (bridge-needs-screen.md §1) ──────────────────────
-
-export type BridgeConnectionStatus =
-  | "connecting"
-  | "open"
-  | "reconnecting"
-  | "unauthorized"
-  | "incompatible"
-  | "closed";
-
-export interface BridgeApiContractInfo {
-  readonly contract: { readonly major: number; readonly minor: number };
-  readonly server: { readonly id: string; readonly version: string };
-  readonly capabilities: readonly string[];
-}
-
-export interface BridgeConnectionRecord {
-  /** 메인이 발급한 불투명 연결 id (1..64자, 콜론 금지). 출처·지문·자격 없음. */
-  readonly id: string;
-  readonly kind: "home" | "remote";
-  readonly label: string;
-  readonly status: BridgeConnectionStatus;
-  readonly contract: BridgeApiContractInfo | null;
-  readonly access: "full" | "monitoring" | null;
-  readonly closed?: boolean;
-  readonly requiresJoin?: boolean;
-}
-
-export type BridgeExternalAddResult =
-  | { readonly ok: true; readonly id: string }
-  | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number };
 
 export interface BridgePageBounds {
   readonly x: number;
@@ -184,21 +147,7 @@ export const DESKTOP_BRIDGE_DOMAINS = {
 
 export const DESKTOP_BRIDGE_EVENTS = {
   ...SHELL_BRIDGE_EVENTS,
-  "connections.changed": {
-    topic: "connections.changed",
-    subscribeMethod: "connectionsChanged",
-    audience: "main",
-    _payload: undefined as unknown as {
-      readonly all: readonly BridgeConnectionRecord[];
-      readonly homeId: string | null;
-    },
-  },
-  "connections.externalAdd": {
-    topic: "connections.externalAdd",
-    subscribeMethod: "connectionsExternalAdd",
-    audience: "main",
-    _payload: undefined as unknown as BridgeExternalAddResult,
-  },
+  ...CONNECTIONS_BRIDGE_EVENTS,
 } as const;
 
 export type DesktopBridgeDomains = typeof DESKTOP_BRIDGE_DOMAINS;
