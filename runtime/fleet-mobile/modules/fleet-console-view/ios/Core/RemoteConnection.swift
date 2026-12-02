@@ -342,7 +342,12 @@ public final class PinnedSocket: ByteInput, ByteOutput {
 
   /// PinnedSocket과 AsyncPinnedSocket이 공유하는 단일 핀 TLS 연결 생성기.
   /// TLS 1.2~1.3, IP 리터럴 SNI 생략, ALPN 미제공, CertificatePolicy.verifyLeaf 단일 경로.
-  static func makeConnection(target: PersistedTarget, queue: DispatchQueue, verifyFailure: FailureBox) -> NWConnection {
+  static func makeConnection(
+    target: PersistedTarget,
+    queue: DispatchQueue,
+    verifyFailure: FailureBox,
+    localEndpointOverride: NWEndpoint? = nil
+  ) -> NWConnection {
     let tls = NWProtocolTLS.Options()
     let options = tls.securityProtocolOptions
     sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
@@ -376,9 +381,48 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     }, queue)
 
     let parameters = NWParameters(tls: tls)
+    if let localEndpointOverride {
+      parameters.requiredLocalEndpoint = localEndpointOverride
+    } else if target.hostname == "127.0.0.1" {
+      // 같은 프로세스에 NWListener(127.0.0.1:.any)가 살아 있을 때 requiredLocalEndpoint가 비어 있으면
+      // Network.framework 내부 포트 캐시가 리스너 포트를 반복 배정해 .waiting(POSIX 48: EADDRINUSE)에
+      // 갇힐 수 있다. 루프백은 포트 .any를 명시해 커널이 매 연결마다 빈 임시 포트를 배정하게 한다.
+      parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    } else if target.hostname == "::1" {
+      parameters.requiredLocalEndpoint = .hostPort(host: "::1", port: .any)
+    }
     let host = NWEndpoint.Host(target.hostname)
     let port = NWEndpoint.Port(rawValue: UInt16(target.port)) ?? 443
     return NWConnection(host: host, port: port, using: parameters)
+  }
+
+  private struct AddressInUseRetry: Error {
+    let fallbackLocalEndpoint: NWEndpoint
+  }
+
+  static func isAddressInUse(_ error: NWError) -> Bool {
+    guard case .posix(.EADDRINUSE) = error else { return false }
+    return true
+  }
+
+  static func fallbackLocalEndpoint(for connection: NWConnection, target: PersistedTarget) -> NWEndpoint? {
+    if case .hostPort(let host, _) = connection.currentPath?.localEndpoint {
+      switch host {
+      case .ipv4(let addr):
+        return .hostPort(host: .ipv4(addr == .loopback ? .loopback : .any), port: .any)
+      case .ipv6(let addr):
+        return .hostPort(host: .ipv6(addr == .loopback ? .loopback : .any), port: .any)
+      default:
+        break
+      }
+    }
+    if IPv4Address(target.hostname) != nil {
+      return .hostPort(host: .ipv4(target.hostname == "127.0.0.1" ? .loopback : .any), port: .any)
+    }
+    if IPv6Address(target.hostname) != nil {
+      return .hostPort(host: .ipv6(target.hostname == "::1" ? .loopback : .any), port: .any)
+    }
+    return nil
   }
 
   static func connect(
@@ -386,20 +430,45 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     failFastOnRefusal: Bool = false,
     cancellation: RemoteConnection.JoinCancellation? = nil
   ) throws -> PinnedSocket {
-    let socket = PinnedSocket(target: target)
-    cancellation?.attach { [weak socket] in socket?.close() }
-    if cancellation?.isCancelled == true {
-      socket.close()
-      throw ConnectionFailure("remote_link_unreachable")
+    let deadlineNs = DispatchTime.now().uptimeNanoseconds &+ UInt64(RemoteConnection.timeoutMs) * 1_000_000
+    var localOverride: NWEndpoint? = nil
+    for attempt in 0..<2 {
+      let socket = PinnedSocket(target: target, localEndpointOverride: localOverride)
+      cancellation?.attach { [weak socket] in socket?.close() }
+      if cancellation?.isCancelled == true {
+        socket.close()
+        throw ConnectionFailure("remote_link_unreachable")
+      }
+      let nowNs = DispatchTime.now().uptimeNanoseconds
+      let remainingMs = deadlineNs > nowNs ? max(1, Int((deadlineNs - nowNs) / 1_000_000)) : 1
+      do {
+        try socket.start(
+          target,
+          failFastOnRefusal: failFastOnRefusal,
+          timeoutMs: remainingMs,
+          allowAddressInUseRetry: attempt == 0
+        )
+        return socket
+      } catch let retry as AddressInUseRetry {
+        socket.close()
+        if cancellation?.isCancelled == true {
+          throw ConnectionFailure("remote_link_unreachable")
+        }
+        localOverride = retry.fallbackLocalEndpoint
+      }
     }
-    try socket.start(target, failFastOnRefusal: failFastOnRefusal)
-    return socket
+    throw ConnectionFailure("remote_link_unreachable")
   }
 
-  private init(target: PersistedTarget) {
+  private init(target: PersistedTarget, localEndpointOverride: NWEndpoint? = nil) {
     let box = FailureBox()
     verifyFailure = box
-    connection = Self.makeConnection(target: target, queue: queue, verifyFailure: box)
+    connection = Self.makeConnection(
+      target: target,
+      queue: queue,
+      verifyFailure: box,
+      localEndpointOverride: localEndpointOverride
+    )
   }
 
   /// 연결 거부·도달 불가. NWConnection은 이것을 .failed가 아니라 .waiting으로 알리고 경로가 바뀔 때까지
@@ -409,10 +478,18 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     return [.ECONNREFUSED, .EHOSTUNREACH, .EHOSTDOWN, .ENETUNREACH].contains(code)
   }
 
-  private func start(_ target: PersistedTarget, failFastOnRefusal: Bool) throws {
+  private func start(
+    _ target: PersistedTarget,
+    failFastOnRefusal: Bool,
+    timeoutMs: Int = RemoteConnection.timeoutMs,
+    allowAddressInUseRetry: Bool = false
+  ) throws {
     let ready = DispatchSemaphore(value: 0)
     let state = FailureBox()
-    connection.stateUpdateHandler = { [verifyFailure] update in
+    let retryLock = NSLock()
+    var retryEndpoint: NWEndpoint?
+    let conn = connection
+    conn.stateUpdateHandler = { [verifyFailure] update in
       switch update {
       case .ready:
         ready.signal()
@@ -427,6 +504,12 @@ public final class PinnedSocket: ByteInput, ByteOutput {
         if let certificate = verifyFailure.get() {
           if state.get() == nil { state.set(certificate) }
           ready.signal()
+        } else if allowAddressInUseRetry, PinnedSocket.isAddressInUse(error),
+                  let fallback = PinnedSocket.fallbackLocalEndpoint(for: conn, target: target) {
+          retryLock.lock()
+          if retryEndpoint == nil { retryEndpoint = fallback }
+          retryLock.unlock()
+          ready.signal()
         } else if failFastOnRefusal && PinnedSocket.isRefusedOrUnreachable(error) {
           // 심리스 전환만: 꺼진 콘솔을 마감까지 기다리지 않는다. 다른 .waiting과 기본 경로는 아래로 흘러 기존 마감을 쓴다.
           if state.get() == nil { state.set(CertificateError("__transport__")) }
@@ -439,23 +522,30 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     lifecycleLock.lock()
     if isClosed {
       lifecycleLock.unlock()
-      connection.cancel()
+      conn.cancel()
       throw ConnectionFailure("remote_link_unreachable")
     }
-    connection.start(queue: queue)
+    conn.start(queue: queue)
     lifecycleLock.unlock()
-    if ready.wait(timeout: .now() + .milliseconds(RemoteConnection.timeoutMs)) == .timedOut {
-      connection.cancel()
-      FleetLog.failed("pinned-tls", "handshake timed out after (RemoteConnection.timeoutMs)ms")
+    if ready.wait(timeout: .now() + .milliseconds(timeoutMs)) == .timedOut {
+      conn.cancel()
+      FleetLog.failed("pinned-tls", "handshake timed out after \(timeoutMs)ms")
       throw ConnectionFailure("remote_link_unreachable")
+    }
+    conn.stateUpdateHandler = nil
+    retryLock.lock()
+    let fallback = retryEndpoint
+    retryLock.unlock()
+    if let fallback {
+      conn.cancel()
+      throw AddressInUseRetry(fallbackLocalEndpoint: fallback)
     }
     if let failure = state.get() {
-      connection.cancel()
+      conn.cancel()
       FleetLog.failed("pinned-tls", failure.code)
       if failure.code == "__transport__" { throw ConnectionFailure("remote_link_unreachable") }
       throw RemoteConnection.mappedTlsFailure(failure)
     }
-    connection.stateUpdateHandler = nil
   }
 
   // MARK: - ByteInput / ByteOutput (블로킹)
@@ -547,18 +637,24 @@ public final class AsyncPinnedSocket: @unchecked Sendable {
     queue: DispatchQueue,
     completion: @escaping (Result<AsyncPinnedSocket, ConnectionFailure>) -> Void
   ) -> () -> Void {
-    let verifyFailure = PinnedSocket.FailureBox()
-    let connection = PinnedSocket.makeConnection(target: target, queue: queue, verifyFailure: verifyFailure)
     let settled = Atomic(false)
-
+    let connLock = NSLock()
+    var activeConnection: NWConnection?
     var timeoutWork: DispatchWorkItem?
+
     let finish: (Result<AsyncPinnedSocket, ConnectionFailure>) -> Void = { result in
       guard settled.compareAndSet(expected: false, new: true) else { return }
-      timeoutWork?.cancel()
+      connLock.lock()
+      let current = activeConnection
+      activeConnection = nil
+      let work = timeoutWork
       timeoutWork = nil
-      connection.stateUpdateHandler = nil
+      connLock.unlock()
+
+      work?.cancel()
+      current?.stateUpdateHandler = nil
       if case .failure = result {
-        connection.cancel()
+        current?.cancel()
       }
       completion(result)
     }
@@ -567,32 +663,60 @@ public final class AsyncPinnedSocket: @unchecked Sendable {
       FleetLog.failed("pinned-tls", "async handshake timed out after \(timeoutMs)ms")
       finish(.failure(ConnectionFailure("remote_link_unreachable")))
     }
+    connLock.lock()
     timeoutWork = work
+    connLock.unlock()
     queue.asyncAfter(deadline: .now() + .milliseconds(timeoutMs), execute: work)
 
-    connection.stateUpdateHandler = { update in
-      switch update {
-      case .ready:
-        finish(.success(AsyncPinnedSocket(connection: connection, queue: queue)))
-      case .failed, .cancelled:
-        if let certificate = verifyFailure.get() {
-          FleetLog.failed("pinned-tls", certificate.code)
-          finish(.failure(RemoteConnection.mappedTlsFailure(certificate)))
-        } else {
-          finish(.failure(ConnectionFailure("remote_link_unreachable")))
-        }
-      case .waiting(let error):
-        if let certificate = verifyFailure.get() {
-          FleetLog.failed("pinned-tls", certificate.code)
-          finish(.failure(RemoteConnection.mappedTlsFailure(certificate)))
-        } else if failFastOnRefusal && PinnedSocket.isRefusedOrUnreachable(error) {
-          finish(.failure(ConnectionFailure("remote_link_unreachable")))
-        }
-      default:
-        break
+    func startAttempt(localEndpointOverride: NWEndpoint?, allowAddressInUseRetry: Bool) {
+      guard !settled.get() else { return }
+      let verifyFailure = PinnedSocket.FailureBox()
+      let connection = PinnedSocket.makeConnection(
+        target: target,
+        queue: queue,
+        verifyFailure: verifyFailure,
+        localEndpointOverride: localEndpointOverride
+      )
+      connLock.lock()
+      if settled.get() {
+        connLock.unlock()
+        connection.cancel()
+        return
       }
+      activeConnection = connection
+      connLock.unlock()
+
+      connection.stateUpdateHandler = { update in
+        switch update {
+        case .ready:
+          finish(.success(AsyncPinnedSocket(connection: connection, queue: queue)))
+        case .failed, .cancelled:
+          if let certificate = verifyFailure.get() {
+            FleetLog.failed("pinned-tls", certificate.code)
+            finish(.failure(RemoteConnection.mappedTlsFailure(certificate)))
+          } else {
+            finish(.failure(ConnectionFailure("remote_link_unreachable")))
+          }
+        case .waiting(let error):
+          if let certificate = verifyFailure.get() {
+            FleetLog.failed("pinned-tls", certificate.code)
+            finish(.failure(RemoteConnection.mappedTlsFailure(certificate)))
+          } else if allowAddressInUseRetry, PinnedSocket.isAddressInUse(error),
+                    let fallback = PinnedSocket.fallbackLocalEndpoint(for: connection, target: target) {
+            connection.stateUpdateHandler = nil
+            connection.cancel()
+            startAttempt(localEndpointOverride: fallback, allowAddressInUseRetry: false)
+          } else if failFastOnRefusal && PinnedSocket.isRefusedOrUnreachable(error) {
+            finish(.failure(ConnectionFailure("remote_link_unreachable")))
+          }
+        default:
+          break
+        }
+      }
+      connection.start(queue: queue)
     }
-    connection.start(queue: queue)
+
+    startAttempt(localEndpointOverride: nil, allowAddressInUseRetry: true)
     return {
       finish(.failure(ConnectionFailure("remote_link_unreachable")))
     }
