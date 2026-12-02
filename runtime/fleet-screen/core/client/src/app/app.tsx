@@ -111,9 +111,11 @@ export const ALL_SCREEN_ROUTE_PATHS: readonly string[] = Object.values(SCREEN_RO
 export interface AppProps {
   readonly managed?: ManagedConsoleControls | null;
   readonly connectionId?: string | null;
+  /** 멈춤 오버레이가 작업 영역을 덮고 있는 동안 단축키와 토스트를 억제한다(`design.md` 2.3절). */
+  readonly stopOverlayOpen?: boolean;
 }
 
-export function App({ managed, connectionId }: AppProps = {}) {
+export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
   const settings = useGlobalSettingsStore();
   const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
@@ -133,12 +135,14 @@ export function App({ managed, connectionId }: AppProps = {}) {
   const state = useConsoleState();
   // 종료 안내는 같은 문서에 남기되 활성 화면 전체를 내려 WS·플러그인·폴링과 단축키를 정리한다.
   return state.controlReclaimed === null
-    ? <ConnectedApp managed={managed} connectionId={connectionId} />
+    ? <ConnectedApp managed={managed} connectionId={connectionId} stopOverlayOpen={stopOverlayOpen} />
     : <ControlReclaimedNotice />;
 }
 
-function ConnectedApp({ managed, connectionId }: AppProps) {
+function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppProps) {
   useViewedTheaterId();
+  const stopOverlayOpenRef = useRef(stopOverlayOpen);
+  stopOverlayOpenRef.current = stopOverlayOpen;
   const state = useConsoleState();
   const updateProgress = useUpdateProgress();
   const location = useLocation();
@@ -470,6 +474,7 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
 
   useEffect(() => {
     return installConsoleGlobalShortcuts({
+      isBlocked: () => stopOverlayOpenRef.current,
       openObjectiveSearch,
       closeObjectiveSearch,
       getObjectiveSearchMode: () => getState().objectiveRecordSearchMode,
@@ -657,7 +662,7 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
                 <main className="console-route-content">
                   <Routes>
                     <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                    <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout ? null : deletionToast} />} />
+                    <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout || stopOverlayOpen ? null : deletionToast} />} />
                     <Route path={SCREEN_ROUTE_PATHS.settings} element={mobileLayout ? <MobileSettingsPage /> : <SettingsRouteAdapter />} />
                     <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
                   </Routes>
@@ -689,10 +694,12 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
             <FleetAtAGlanceHost />
             <FeatureCardsHost />
             <ControlCurtain />
-            <ToastHost>
-              <CommodoreDeletionHost />
-              {mobileLayout ? deletionToast : null}
-            </ToastHost>
+            {stopOverlayOpen ? null : (
+              <ToastHost>
+                <CommodoreDeletionHost />
+                {mobileLayout ? deletionToast : null}
+              </ToastHost>
+            )}
           </div>
           <div className="console-area-popup-root" ref={bindConsoleAreaPopupRootRef} />
         </div>
