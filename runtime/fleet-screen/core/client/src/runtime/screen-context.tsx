@@ -31,8 +31,16 @@ export function useScreenRuntime(): ScreenRuntimeValue {
   return value;
 }
 
+export function useOptionalScreenRuntime(): ScreenRuntimeValue | null {
+  return useContext(ScreenRuntimeContext);
+}
+
 export function useScreenSlots(): ScreenSlots {
   return useScreenRuntime().slots;
+}
+
+export function useOptionalScreenSlots(): ScreenSlots | null {
+  return useContext(ScreenRuntimeContext)?.slots ?? null;
 }
 
 export function useScreenStorage(): ScreenStorage {
@@ -48,6 +56,7 @@ export function useOptionalServerRegistry(): ServerStoreRegistry | null {
 }
 
 const NOOP_SUBSCRIBE = () => () => undefined;
+const EMPTY_SERVER_STORES: readonly ServerStore[] = [];
 
 export function useSlotValue<T>(slotValue: SlotValue<T>): T {
   return useSyncExternalStore(slotValue.subscribe, slotValue.get, slotValue.get);
@@ -69,6 +78,11 @@ export function useScreenViewMode(): ViewModeSnapshot {
 export function useServerStores(): readonly ServerStore[] {
   const { servers } = useScreenRuntime();
   return useSlotValue(servers.all);
+}
+
+export function useOptionalServerStores(): readonly ServerStore[] {
+  const runtime = useContext(ScreenRuntimeContext);
+  return useOptionalSlotValue(runtime?.servers.all ?? null, EMPTY_SERVER_STORES);
 }
 
 export function useActiveServerStore(): ServerStore | null {

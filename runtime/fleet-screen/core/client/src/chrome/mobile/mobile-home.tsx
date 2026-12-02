@@ -23,6 +23,13 @@ import { openConsoleSwitcher, useMobileAppearance } from "../../integration/mobi
 import { focusObjective } from "../../integration/store.js";
 import { getViewedTheaterId } from "../../integration/viewed-theater.js";
 import type { ConsoleState } from "../../integration/types.js";
+import {
+  useOptionalActiveServerStore,
+  useOptionalServerStores,
+  useOptionalSlotValue,
+} from "../../runtime/screen-context.js";
+import { useOtherServersAttentionSummary } from "../../runtime/server-navigation.js";
+import { resolveServerMark } from "../../runtime/server-store.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { AttentionReason, useMobileAttentionRows } from "./mobile-attention.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
@@ -142,7 +149,27 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   // 이 화면이 자기 머리를 그린다 — 호스트 상단 막대는 숨긴다.
   useClaimMobileBar({ variant: "centered", title: "", leading: "back", hidden: true });
 
-  const consoleName = appearance.console?.label ?? (state.consoleName || "Fleet Console");
+  const serverStores = useOptionalServerStores();
+  const activeServerStore = useOptionalActiveServerStore();
+  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
+  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
+  useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
+  const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
+  const otherAttention = useOtherServersAttentionSummary(serverStores, activeServerStore?.id ?? null);
+  const hasMultiServer = serverStores.length > 1;
+
+  const consoleName = activeServerLabel?.trim() || appearance.console?.label || (state.consoleName || "Fleet Console");
+  const consoleTone = activeMark?.tone ?? appearance.console?.tone ?? null;
+  const consoleMonogram = activeMark?.letters ?? appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase();
+  const consoleDotState = activeServerStatus === "closed" || activeServerStatus === "unauthorized" || activeServerStatus === "incompatible"
+    ? "failed"
+    : activeServerStatus === "reconnecting" || activeServerStatus === "connecting"
+      ? "reconnecting"
+      : state.connection === "live"
+        ? "live"
+        : state.connection === "offline"
+          ? "failed"
+          : "reconnecting";
   const fallbackName = t("sidebar.commodore.fallback");
   const open = openMobileHomeCommodore;
   const openChipObjective = (commodore: ConsoleCommodoreSummary, cluster: ObjectiveCluster) => {
@@ -174,12 +201,28 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
           type="button"
           data-press="r1"
           className="mobile-home-console"
+          data-mobile-console-switcher=""
           aria-label={t("mobile.home.consoleSwitchAria", { name: consoleName })}
           onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}
         >
-          <MobileMonogram label={consoleName} toneKey={consoleName} tone={appearance.console?.tone ?? null} letters={appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase()} round size={28} />
+          <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={28} />
           <span className="mobile-home-console-name">{consoleName}</span>
-          <span className="mobile-home-console-dot" data-state={state.connection === "live" ? "live" : state.connection === "offline" ? "failed" : "reconnecting"} aria-hidden="true" />
+          <span className="mobile-home-console-dot" data-state={consoleDotState} aria-hidden="true" />
+          {hasMultiServer && otherAttention.urgentCount > 0 ? (
+            <span
+              className="mobile-home-console-badge is-urgent"
+              aria-label={t("screen.servers.otherServerBadge", { count: String(otherAttention.urgentCount) })}
+            >
+              {otherAttention.urgentCount}
+            </span>
+          ) : hasMultiServer && otherAttention.unreadCount > 0 ? (
+            <span
+              className="mobile-home-console-badge"
+              aria-label={t("screen.servers.attentionUnread", { count: String(otherAttention.unreadCount) })}
+            >
+              {otherAttention.unreadCount}
+            </span>
+          ) : null}
           <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
         </button>
         <span className="mobile-conv-gap" />

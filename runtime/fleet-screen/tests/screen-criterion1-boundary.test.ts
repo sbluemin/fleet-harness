@@ -38,11 +38,8 @@ const PERMANENT_PLATFORM_ALLOW = new Set<string>([
   "core/client/src/runtime/keyboard-convention.ts",
 ]);
 
-/** 전환 진행 중인 플랫폼 판별·옛 셸 플래그·네이티브 다리 파일 — M2 삭제 후 빈 목록 유지. */
-const REMAINING_PLATFORM_FILES = new Set<string>([
-  // 옛 모바일 네이티브 다리(`scope.webkit?.messageHandlers?.fleetAppearance` 등, M2에서 삭제 예정).
-  "core/client/src/integration/mobile-consoles-store.ts",
-]);
+/** 전환 진행 중인 플랫폼 판별·옛 셸 플래그·네이티브 다리 파일 — M2 삭제 완료로 0건 도달, 빈 목록 유지. */
+const REMAINING_PLATFORM_FILES = new Set<string>([]);
 
 const PERMANENT_DOCUMENT_API_URL_ALLOW = new Set<string>();
 

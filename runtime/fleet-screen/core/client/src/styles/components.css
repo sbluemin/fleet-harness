@@ -961,6 +961,8 @@
 .add-host-field input:disabled { cursor: not-allowed; opacity: var(--control-disabled-opacity); }
 
 .add-host-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.add-host-qr { margin-right: auto; }
+.add-host-managed-row { display: flex; justify-content: flex-start; padding-top: var(--space-1); border-top: 1px solid var(--hairline); }
 
 /* 버튼은 중립 컨트롤 면 한 장이고 테두리가 없다. 보조 버튼은 보조색 글자, 1차 버튼은 금색 글자다. */
 .add-host-cancel, .add-host-submit {
@@ -1922,6 +1924,17 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) 0;
+}
+.remote-host.is-slot-server { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
+.remote-host-mark { width: 24px; height: 24px; border-radius: 6px; font-size: var(--t-xs); }
+.remote-host-current {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
 }
 .remote-host + .remote-host { padding-top: var(--space-3); border-top: 1px solid var(--hairline); }
 
