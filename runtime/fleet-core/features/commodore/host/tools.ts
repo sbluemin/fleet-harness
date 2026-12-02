@@ -19,7 +19,8 @@ import { askAnswerLines, type CommodoreStore } from "./store.js";
 import type { CommodoreDescriptionProposals } from "./description-proposals.js";
 import type { CommodoreIntelProposals } from "./intel-proposals.js";
 import { MEMORY_STALE_MS } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
-import { MAX_ASK_REASON, MAX_DESCRIPTION, MAX_INTEL_TEXT, routineScheduleSchema, type CommodoreAsk, type CommodoreSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_ASK_REASON, MAX_DESCRIPTION, MAX_INTEL_TEXT, type CommodoreAsk, type CommodoreSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { routineScheduleSchema } from "./schemas/types.js";
 
 /**
  * 사령관 전용 도구 — `fleet-commodore` 묶음으로 사령관 세션에만 실린다. 다른 세션에는 없다.

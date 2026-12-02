@@ -37,12 +37,6 @@
   },
   {
     "rule": "R1",
-    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/types.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-protocol/features/execution/shared/client-contract.ts",
     "to": "react",
     "owner": "core"
