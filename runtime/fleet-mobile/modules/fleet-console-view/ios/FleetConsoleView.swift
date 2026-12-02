@@ -29,6 +29,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private let networkMonitorQueue = DispatchQueue(label: "fleet-mobile-network-monitor")
   private var pathMonitor: NWPathMonitor?
   private let sawNetworkLoss = Atomic(false)
+  private let pendingLinks = PendingLinkQueue<AppGateway>()
+  private let linkResults = OsLinkResultBuffer()
   private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveOsDeepLink(link) }
 
   private var gateway: AppGateway?
@@ -115,6 +117,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private func teardown() {
     guard !detached else { return }
     detached = true
+    let activeGateway = pendingLinks.onDetached()
+    linkResults.clear()
     revealTimer?.cancel()
     revealTimer = nil
     stopNetworkMonitor()
@@ -128,7 +132,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       view.removeFromSuperview()
     }
     webView = nil
-    gateway?.close()
+    (activeGateway ?? gateway)?.close()
     gateway = nil
   }
 
@@ -158,7 +162,25 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
           self?.main { self?.dispatchScanCallEvent(requestId: requestId) }
         }
         try gw.start()
+        guard let initialLinks = self.pendingLinks.activate(gw) else {
+          gw.close()
+          return
+        }
         self.gateway = gw
+        if self.detached {
+          self.pendingLinks.onDetached()?.close()
+          self.gateway = nil
+          return
+        }
+
+        if !initialLinks.isEmpty {
+          gw.controlQueue.async { [weak self] in
+            for link in initialLinks {
+              guard let self, !self.detached else { break }
+              self.runOsDeepLinkSync(on: gw, rawLink: link)
+            }
+          }
+        }
 
         self.main {
           guard !self.detached else { gw.close(); return }
@@ -169,8 +191,9 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
           self.mountWebView(gateway: gw, recovered: false)
         }
       } catch {
+        self.pendingLinks.onStartFailed()
         FleetLog.failed("app-gateway-boot", String(describing: error))
-        self.emitPayload(["type": "error", "code": "gateway_bind_failed", "active": false])
+        self.emitPayload(["type": "error", "code": "gateway_bind_failed"])
       }
     }
   }
@@ -194,6 +217,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     }
 
     readyReceivedForDocument = false
+    linkResults.markDocumentUnready()
     webViewRevealed = false
     localCertificateObserved = false
 
@@ -296,6 +320,12 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     view.evaluateJavaScript(script, completionHandler: nil)
   }
 
+  private func dispatchLinkResultEvent(_ event: OsLinkResultEvent) {
+    guard !detached, let gw = gateway, let view = webView,
+          let script = ServersBridge.linkResultEventScript(event, gatewayOrigin: gw.origin) else { return }
+    view.evaluateJavaScript(script, completionHandler: nil)
+  }
+
   private func startNetworkMonitor() {
     guard pathMonitor == nil else { return }
     let monitor = NWPathMonitor()
@@ -333,7 +363,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     revealTimer?.cancel()
     revealTimer = nil
     webView?.alpha = 1
-    var payload: [String: Any] = ["type": "connected", "active": true]
+    var payload: [String: Any] = ["type": "connected"]
     if recovered { payload["recovered"] = true }
     emitPayload(payload)
   }
@@ -432,16 +462,17 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     case .colors(let colors):
       shellColors = colors
       applyShellBackground()
-      emitPayload([
+      var payload: [String: Any] = [
         "type": "colors",
         "scheme": colors.scheme,
         "background": colors.background,
         "foreground": colors.foreground,
-        "bg": colors.bg,
-        "bgDeep": colors.bgDeep,
-        "surface": colors.surface,
-        "scrim": colors.scrim,
-      ])
+      ]
+      if let bg = colors.bg { payload["bg"] = bg }
+      if let bgDeep = colors.bgDeep { payload["bgDeep"] = bgDeep }
+      if let surface = colors.surface { payload["surface"] = surface }
+      if let scrim = colors.scrim { payload["scrim"] = scrim }
+      emitPayload(payload)
 
     case .store(let key, let value):
       storageQueue.async { [weak self] in
@@ -468,12 +499,16 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       readyReceivedForDocument = true
       revealWebView(recovered: recoveringTermination)
       recoveringTermination = false
-
-    case .consoles:
-      emitPayload(["type": "consoles"])
-
-    case .roster, .switchConsole, .arrived:
-      break
+      let buffered = linkResults.markDocumentReady()
+      if !buffered.isEmpty {
+        // 성공 결과가 하나라도 있으면 문서가 해당 id를 이미 알 수 있도록 목록을 먼저 맞춘다(규격 4.2절).
+        if buffered.contains(where: { if case .ok = $0.result { return true }; return false }) {
+          republishServers()
+        }
+        for event in buffered {
+          dispatchLinkResultEvent(event)
+        }
+      }
     }
   }
 
@@ -481,9 +516,9 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     guard let colors = shellColors else { return }
     let hex: String
     switch currentChromeTop {
-    case "bg-deep": hex = colors.bgDeep
-    case "scrim": hex = colors.scrim
-    default: hex = colors.bg
+    case "bg-deep": hex = colors.bgDeep ?? colors.background
+    case "scrim": hex = colors.scrim ?? colors.background
+    default: hex = colors.bg ?? colors.background
     }
     if let uiColor = Self.uiColor(hex: hex) {
       backgroundColor = uiColor
@@ -539,6 +574,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     readyReceivedForDocument = false
+    linkResults.markDocumentUnready()
     if edgeToEdge {
       edgeToEdge = false
       layoutWebView()
@@ -571,9 +607,27 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   // MARK: - OS deep link (규격 4.3절: fleet:// 링크는 문서를 거치지 않고 네이티브가 바로 5절 흐름)
 
   private func receiveOsDeepLink(_ rawLink: String) {
-    guard let gw = gateway, let ctrl = gw.control else { return }
-    gw.controlQueue.async {
-      _ = ctrl.addAccessLink(rawLink)
+    guard let gw = pendingLinks.enqueueOrTarget(rawLink) else { return }
+    gw.controlQueue.async { [weak self] in
+      guard let self, !self.detached else { return }
+      self.runOsDeepLinkSync(on: gw, rawLink: rawLink)
+    }
+  }
+
+  private func runOsDeepLinkSync(on gw: AppGateway, rawLink: String) {
+    let result: AppControlHandler.AddResult
+    if let ctrl = gw.control {
+      result = ctrl.addAccessLink(rawLink)
+    } else {
+      result = .failed(reason: "unreachable", retryAfterSeconds: nil)
+    }
+    // addAccessLink는 성공 시 반환 전에 onServersChanged(-> main republishServers)를 먼저 예약한다.
+    // main 큐 FIFO 순서에 따라 결과 이벤트는 목록 갱신 뒤에 도착한다.
+    main { [weak self] in
+      guard let self, !self.detached else { return }
+      if let immediate = self.linkResults.submit(result) {
+        self.dispatchLinkResultEvent(immediate)
+      }
     }
   }
 
@@ -602,46 +656,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     main {
       if self.webViewRevealed {
         self.dispatchLifecycleEvent(type: "resume")
-        self.emitPayload(["type": "connected", "active": true])
+        self.emitPayload(["type": "connected"])
       }
-    }
-  }
-
-  public func dismissLinkError() {}
-
-  public func submitAccessLink(_ link: String) {
-    receiveOsDeepLink(link)
-  }
-
-  public func connectTo(_ origin: String) {}
-
-  public func removeTarget(_ origin: String) {
-    guard let gw = gateway else { return }
-    gw.controlQueue.async {
-      if let rec = self.targetStore.records().first(where: { $0.target.origin == origin }) {
-        gw.control?.handleDeleteServer(id: rec.id) { _, _ in }
-      }
-    }
-  }
-
-  public func renameTarget(_ origin: String, _ label: String, done: @escaping (Bool) -> Void) {
-    let ok = targetStore.rename(origin, to: label) != nil
-    if ok { main { self.republishServers() } }
-    done(ok)
-  }
-
-  public func listTargets() -> [[String: Any]] {
-    let preferred = targetStore.preferredId()
-    return targetStore.records().map { rec in
-      let t = rec.target
-      return [
-        "origin": t.origin,
-        "label": t.label,
-        "host": t.hostname,
-        "port": t.port,
-        "fingerprint": String(t.fingerprint.prefix(8)),
-        "active": rec.id == preferred,
-      ]
     }
   }
 

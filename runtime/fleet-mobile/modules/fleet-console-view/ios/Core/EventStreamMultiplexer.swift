@@ -17,6 +17,8 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
   private weak var gateway: AppGateway?
   private let ioQueue: DispatchQueue
   private var streams: [String: StreamSession] = [:]
+  /// 묶음 스트림 keepalive 주석 송신 주기(기본 15초; 테스트에서만 단축 설정).
+  var keepaliveIntervalMs: Int = EventStreamMultiplexer.keepaliveIntervalSeconds * 1_000
 
   public init(gateway: AppGateway) {
     self.gateway = gateway
@@ -37,7 +39,12 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     ioQueue.async { [weak self] in
       guard let self else { client.close(); onClose(); return }
       let streamId = UUID().uuidString.lowercased()
-      let session = StreamSession(id: streamId, client: client, ioQueue: self.ioQueue) { [weak self] in
+      let session = StreamSession(
+        id: streamId,
+        client: client,
+        ioQueue: self.ioQueue,
+        keepaliveIntervalMs: max(10, self.keepaliveIntervalMs)
+      ) { [weak self] in
         self?.handleStreamClosed(streamId: streamId, onClose: onClose)
       }
       self.streams[streamId] = session
@@ -174,6 +181,7 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     let id: String
     let client: AsyncByteStream
     let ioQueue: DispatchQueue
+    private let keepaliveIntervalMs: Int
     private let onClosed: () -> Void
 
     var channels: [String: UpstreamChannel] = [:]
@@ -184,10 +192,11 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     private var writing = false
     private(set) var isClosed = false
 
-    init(id: String, client: AsyncByteStream, ioQueue: DispatchQueue, onClosed: @escaping () -> Void) {
+    init(id: String, client: AsyncByteStream, ioQueue: DispatchQueue, keepaliveIntervalMs: Int, onClosed: @escaping () -> Void) {
       self.id = id
       self.client = client
       self.ioQueue = ioQueue
+      self.keepaliveIntervalMs = keepaliveIntervalMs
       self.onClosed = onClosed
     }
 
@@ -223,11 +232,11 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
       }
       armDisconnectWatch()
 
-      // 3. 15초마다 주석 줄로 살아 있음을 알린다(규격 3절).
+      // 3. 15초마다(기본) 주석 줄로 살아 있음을 알린다(규격 3절).
       let timer = DispatchSource.makeTimerSource(queue: ioQueue)
       timer.schedule(
-        deadline: .now() + .seconds(EventStreamMultiplexer.keepaliveIntervalSeconds),
-        repeating: .seconds(EventStreamMultiplexer.keepaliveIntervalSeconds)
+        deadline: .now() + .milliseconds(keepaliveIntervalMs),
+        repeating: .milliseconds(keepaliveIntervalMs)
       )
       timer.setEventHandler { [weak self] in
         self?.enqueueSseComment(":keepalive\n\n")

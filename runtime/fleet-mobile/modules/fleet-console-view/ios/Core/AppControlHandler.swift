@@ -28,13 +28,40 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
   private let originQueueLock = NSLock()
   private var originJoinQueues: [String: DispatchQueue] = [:]
 
-  /// 출처 줄에 대기 중이거나 실행 중인 잊기 대상 ID. 비행 중인 attach/reopen이 join 뒤 성공으로 답하지 않게 막는다.
+  /// 출처 줄에 대기 중이거나 실행 중인 잊기 대상 ID와 해당 대상의 진행 중 attach/reopen 취소 토큰.
+  /// 같은 잠금으로 관리해 beginDeleting과 attach/reopen 소켓 취소가 원자적으로 맞물린다(add는 등록하지 않는다).
   private let deletingLock = NSLock()
   private var deletingCounts: [String: Int] = [:]
+  private var activeAttachCancels: [String: [UUID: RemoteConnection.JoinCancellation]] = [:]
 
-  private func beginDeleting(_ id: String) {
+  private func beginDeletingAndCancelAttaches(_ id: String) {
     deletingLock.lock()
     deletingCounts[id, default: 0] += 1
+    let cancels = activeAttachCancels.removeValue(forKey: id).map { Array($0.values) } ?? []
+    deletingLock.unlock()
+    for cancel in cancels {
+      cancel.cancel()
+    }
+  }
+
+  private func registerAttachCancel(id: String, tokenId: UUID, cancel: RemoteConnection.JoinCancellation) -> Bool {
+    deletingLock.lock()
+    if (deletingCounts[id] ?? 0) > 0 {
+      deletingLock.unlock()
+      cancel.cancel()
+      return false
+    }
+    activeAttachCancels[id, default: [:]][tokenId] = cancel
+    deletingLock.unlock()
+    return true
+  }
+
+  private func unregisterAttachCancel(id: String, tokenId: UUID) {
+    deletingLock.lock()
+    activeAttachCancels[id]?[tokenId] = nil
+    if activeAttachCancels[id]?.isEmpty == true {
+      activeAttachCancels.removeValue(forKey: id)
+    }
     deletingLock.unlock()
   }
 
@@ -127,7 +154,9 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
         if let (snap, snapGen) = snapPair {
           _ = try? gateway.cookieStore.restoreIfCurrent(origin, parsed.port, snap, expectedGeneration: snapGen)
         }
-        return .failed(reason: reason, retryAfterSeconds: retryAfterSeconds)
+        let normalized = ServersBridge.normalizeAddReason(reason)
+        let retry = (normalized == "too_many_attempts" || normalized == "busy") ? retryAfterSeconds : nil
+        return .failed(reason: normalized, retryAfterSeconds: retry)
       }
     }
 
@@ -189,8 +218,9 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
     }
 
     let origin = record.target.origin
-    // 비행 중인 attach/reopen이 join을 마쳤을 때 대상이 이미 잊히는 중임을 알 수 있도록 줄에 서기 전에 표시한다.
-    beginDeleting(id)
+    // 규격 5.1절 6번: 줄에 서기 전에 잊는 중 표시를 세우고 그 대상의 진행 중인 attach·reopen join 소켓을 즉시 끊는다.
+    // 같은 출처의 진행 중인 add는 activeAttachCancels에 들어 있지 않으므로 끊지 않는다.
+    beginDeletingAndCancelAttaches(id)
     originJoinQueue(for: origin).async { [weak self, weak gateway] in
       defer { self?.endDeleting(id) }
       guard let self, let gateway else {
@@ -284,16 +314,26 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
 
     // 같은 원격 출처로 가는 join(add·attach·reopen)과 잊기(delete)를 직렬 큐에서 한 번에 하나씩 실행한다.
     let origin = record.target.origin
+    let cancelToken = RemoteConnection.JoinCancellation()
+    let cancelKey = UUID()
+    let registered = registerAttachCancel(id: id, tokenId: cancelKey, cancel: cancelToken)
+    defer { unregisterAttachCancel(id: id, tokenId: cancelKey) }
+
     var notifyChanged = false
     let (responseData, status): (Data, Int) = originJoinQueue(for: origin).sync {
-      guard let currentRecord = gateway.targetStore.find(id: id), !isDeleting(id) else {
+      guard registered, let currentRecord = gateway.targetStore.find(id: id), !isDeleting(id) else {
         return (HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
       }
       if !allowClosed && currentRecord.closed {
         return (Self.json200(["ok": false, "reason": "closed"]), 200)
       }
 
-      let outcome = gateway.remote.joinForGateway(currentRecord.target, token: nil, deviceName: deviceNameProvider())
+      let outcome = gateway.remote.joinForGateway(
+        currentRecord.target,
+        token: nil,
+        deviceName: deviceNameProvider(),
+        cancellation: cancelToken
+      )
       let payload: [String: Any]
       switch outcome {
       case .ok(let access):

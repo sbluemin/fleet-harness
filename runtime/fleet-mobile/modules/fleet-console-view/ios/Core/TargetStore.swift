@@ -247,24 +247,6 @@ public final class TargetStore {
     return writeLocked(current)
   }
 
-  // MARK: - Legacy loopback helpers (임무 4 삭제 전까지 컴파일 유지)
-
-  public func identityFor(_ candidate: AccessTarget, live: PersistedTarget?, hasLiveGateway: Bool, fresh: () -> LoopbackIdentity) -> LoopbackIdentity {
-    let stored = find(candidate.origin)
-    let occupied = hasLiveGateway && live != nil && stored != nil && live!.loopback == stored!.loopback
-    return Self.selectIdentity(candidate, stored, occupied, fresh)
-  }
-
-  public func resumeIdentity(_ stored: PersistedTarget, live: PersistedTarget?, hasLiveGateway: Bool, fresh: () -> LoopbackIdentity) -> LoopbackIdentity {
-    if hasLiveGateway, let live, live.loopback == stored.loopback { return fresh() }
-    return stored.loopback
-  }
-
-  public static func selectIdentity(_ candidate: AccessTarget, _ active: PersistedTarget?, _ hasLiveActive: Bool, _ fresh: () -> LoopbackIdentity) -> LoopbackIdentity {
-    let sameTarget = active != nil && active!.origin == candidate.origin && active!.fingerprint == candidate.fingerprint
-    return (sameTarget && !hasLiveActive) ? active!.loopback : fresh()
-  }
-
   // MARK: - State & v3 -> v4 Migration
 
   private struct State {
@@ -289,11 +271,11 @@ public final class TargetStore {
         if materialized.changed {
           _ = writeLocked(result)
         }
-        // 이전 실행이 v4 저장 직후 v3 삭제 전에 죽었다면, 모든 항목이 읽히는 v3 키만 정리한다.
-        // 통째로 읽히지 않거나 일부만 읽힌 옛 키는 그대로 남긴다(규격 6절).
+        // 이전 실행이 v4 저장 직후 v3 삭제 전에 죽었다면, 읽히지 않는 항목이 없는 v3 키만 정리한다.
+        // 통째로 읽히지 않거나 깨진 항목이 있는 옛 키는 그대로 남긴다(규격 6절).
         if let rawV3 = store.string(forKey: Self.legacyV3Key),
            let parsedV3 = Self.readV3State(rawV3),
-           parsedV3.entries.count == parsedV3.totalCount {
+           parsedV3.unreadableCount == 0 {
           store.set(nil, forKey: Self.legacyV3Key)
         }
         return result
@@ -317,9 +299,11 @@ public final class TargetStore {
           preferred: materialized.preferred,
           records: materialized.records
         )
-        let migratedAll = parsed.entries.count == parsed.totalCount
+        // 규격 6절 끝: 출처가 겹치는 항목은 옮긴 것으로 세고, 못 옮긴 것은 읽히지 않는 항목만 센다.
+        let migratedAll = parsed.unreadableCount == 0
         if !migratedAll {
-          FleetLog.gwStore("legacy_partial \(parsed.entries.count)/\(parsed.totalCount)")
+          let movedCount = parsed.totalCount - parsed.unreadableCount
+          FleetLog.gwStore("legacy_partial \(movedCount)/\(parsed.totalCount)")
         }
         // 규격 6절: targets-v4 쓰기가 성공하고 옛 키의 모든 항목을 옮겼을 때만 targets-v3 키를 지운다.
         if writeLocked(migrated) && migratedAll {
@@ -359,6 +343,12 @@ public final class TargetStore {
     let activeOrigin: String?
     let entries: [ParsedEntry]
     let totalCount: Int
+    let unreadableCount: Int
+  }
+
+  private struct ParsedTargetArray {
+    let entries: [ParsedEntry]
+    let unreadableCount: Int
   }
 
   private func materializeIds(
@@ -416,9 +406,9 @@ public final class TargetStore {
       if let p = intOf(app["localPort"]), (0...65535).contains(p) { appPort = p }
     }
 
-    let entries = parseTargetArray(array, appHost: appHost, appPort: appPort, readClosed: true)
+    let parsed = parseTargetArray(array, appHost: appHost, appPort: appPort, readClosed: true)
     let preferred = object["preferred"] as? String
-    return ParsedV4(appHost: appHost, appPort: appPort, preferred: preferred, entries: entries)
+    return ParsedV4(appHost: appHost, appPort: appPort, preferred: preferred, entries: parsed.entries)
   }
 
   private static func readV3State(_ raw: String) -> ParsedV3? {
@@ -429,27 +419,37 @@ public final class TargetStore {
     else { return nil }
 
     // v3의 대상별 localHost/localPort는 버린다(규격 6절).
-    let entries = parseTargetArray(array, appHost: Self.appHost, appPort: 0, readClosed: false)
+    let parsed = parseTargetArray(array, appHost: Self.appHost, appPort: 0, readClosed: false)
     let activeOrigin = object["active"] as? String
-    return ParsedV3(activeOrigin: activeOrigin, entries: entries, totalCount: array.count)
+    return ParsedV3(
+      activeOrigin: activeOrigin,
+      entries: parsed.entries,
+      totalCount: array.count,
+      unreadableCount: parsed.unreadableCount
+    )
   }
 
   /// 깨진 대상 항목 하나는 건너뛰고 나머지 유효한 대상을 모두 살린다(규격 6절 규칙 3).
-  private static func parseTargetArray(_ array: [Any], appHost: String, appPort: Int, readClosed: Bool) -> [ParsedEntry] {
+  /// 출처가 겹치는 유효 항목은 옮긴 것으로 세고(unreadableCount에 넣지 않음), 읽히지 않는 항목만 못 옮긴 것으로 센다(규격 6절 끝).
+  private static func parseTargetArray(_ array: [Any], appHost: String, appPort: Int, readClosed: Bool) -> ParsedTargetArray {
     var entries: [ParsedEntry] = []
     var seenOrigins = Set<String>()
     var seenIds = Set<String>()
+    var unreadableCount = 0
     for rawItem in array {
-      guard let item = rawItem as? [String: Any] else { continue }
-      guard let target = readTargetFields(item, appHost: appHost, appPort: appPort),
-            isValidTarget(target),
-            seenOrigins.insert(target.origin).inserted else { continue }
+      guard let item = rawItem as? [String: Any],
+            let target = readTargetFields(item, appHost: appHost, appPort: appPort),
+            isValidTarget(target) else {
+        unreadableCount += 1
+        continue
+      }
+      guard seenOrigins.insert(target.origin).inserted else { continue }
       let storedId = (item["id"] as? String).flatMap { isValidId($0) && seenIds.insert($0).inserted ? $0 : nil }
       let renamed = boolOf(item["renamed"]) ?? false
       let closed = readClosed ? (boolOf(item["closed"]) ?? false) : false
       entries.append(ParsedEntry(id: storedId, target: target, renamed: renamed, closed: closed))
     }
-    return entries
+    return ParsedTargetArray(entries: entries, unreadableCount: unreadableCount)
   }
 
   private static func readTargetFields(_ value: [String: Any], appHost: String, appPort: Int) -> PersistedTarget? {

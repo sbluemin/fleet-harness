@@ -33,13 +33,13 @@ final class RemoteConnectionTests: XCTestCase {
   func testRequireExpectedAuthorityAcceptsTheTargetsOwnUrls() throws {
     let t = target("https://fleet.example:7443", "fleet.example", 7443)
     XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(t, t.joinUrl))
-    XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(t, t.readinessUrl))
+    XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(t, "\(t.origin)/api/v1/contract"))
     // 443 생략 오리진.
     let d = target("https://fleet.example", "fleet.example", 443)
     XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(d, d.joinUrl))
     // IPv6 브래킷 오리진.
     let v6 = target("https://[fd00::1]:4310", "fd00::1", 4310)
-    XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(v6, v6.readinessUrl))
+    XCTAssertNoThrow(try RemoteConnection.requireExpectedAuthority(v6, "\(v6.origin)/api/v1/contract"))
   }
 
   func testRequireExpectedAuthorityRejectsForeignAuthority() {
@@ -174,17 +174,17 @@ final class PinnedSocketRefusalTests: XCTestCase {
     return (Int((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000), failure)
   }
 
-  func testSeamlessPreflightFailsAtOnceWhenTheConsoleRefuses() {
+  func testFailFastSocketRefusalFailsAtOnceWhenTheConsoleRefuses() {
     let connection = RemoteConnection(cookies: FleetCookieJar(store: InMemoryKeyValueStore()))
-    let (ms, failure) = elapsedMs { try connection.preflight(closedLoopbackTarget(), failFastOnRefusal: true) }
+    let (ms, failure) = elapsedMs { _ = try connection.openPinnedSocket(closedLoopbackTarget(), failFastOnRefusal: true) }
     XCTAssertEqual(failure?.code, "remote_link_unreachable")
     XCTAssertLessThan(ms, 2_000)
   }
 
-  func testDefaultPreflightStillWaitsForTheDeadlineWhenTheConsoleRefuses() {
-    // 페어링·재연결 경로(기본값)는 바뀌지 않는다: 거부돼도 RemoteConnection.timeoutMs까지 기다린다.
+  func testDefaultSocketStillWaitsForTheDeadlineWhenTheConsoleRefuses() {
+    // 기본값(failFastOnRefusal: false)은 거부돼도 RemoteConnection.timeoutMs까지 기다린다.
     let connection = RemoteConnection(cookies: FleetCookieJar(store: InMemoryKeyValueStore()))
-    let (ms, failure) = elapsedMs { try connection.preflight(closedLoopbackTarget()) }
+    let (ms, failure) = elapsedMs { _ = try connection.openPinnedSocket(closedLoopbackTarget()) }
     XCTAssertEqual(failure?.code, "remote_link_unreachable")
     XCTAssertGreaterThanOrEqual(ms, RemoteConnection.timeoutMs - 250)
   }
@@ -297,18 +297,37 @@ final class PinnedSocketRefusalTests: XCTestCase {
       .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: true, serverReason: nil)
     )
 
-    // 403 attach -> unauthorized
+    // 403 add/attach -> host_mismatch (규격 4.3절 "두 플랫폼이 글자까지 같게 내는 것")
     lock.lock(); nextResponse = (403, #"{"error":"host_mismatch"}"#, nil); lock.unlock()
     XCTAssertEqual(
       conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
-      .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: false)
+      .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
+    )
+    lock.lock(); nextResponse = (403, #"{"error":"forbidden"}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
+      .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
     )
 
-    // 409 paired_device_limit
+    // 409 paired_device_limit (add), 기타 409 (add -> unreachable), 토큰 없는 409 (unreachable + serverReason)
     lock.lock(); nextResponse = (409, #"{"error":"paired_device_limit"}"#, nil); lock.unlock()
     XCTAssertEqual(
       conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
       .failed(reason: "paired_device_limit", retryAfterSeconds: nil, unpaired: false)
+    )
+    lock.lock(); nextResponse = (409, #"{"error":"other_conflict"}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+    )
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: "other_conflict")
+    )
+    lock.lock(); nextResponse = (409, #"{}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: "conflict")
     )
 
     // 429 too_many_attempts + Retry-After
@@ -323,6 +342,17 @@ final class PinnedSocketRefusalTests: XCTestCase {
     XCTAssertEqual(
       conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
       .failed(reason: "busy", retryAfterSeconds: 12, unpaired: false)
+    )
+
+    // 3xx redirect (내부 remote_link_redirect_refused) -> 닫힌 10종 표에 없으므로 add/attach 모두 unreachable
+    lock.lock(); nextResponse = (302, "", "Location: https://evil.example/\r\n"); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+    )
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
     )
 
     // 지문 불일치 -> 즉시 pin_mismatch

@@ -425,7 +425,7 @@ protocol AppControlServing: AnyObject {
 }
 
 public final class AppGateway: @unchecked Sendable {
-  public static let cookieName = LoopbackGateway.cookieName
+  public static let cookieName = "fleet_mobile_gateway"
   public static let defaultMaxTotalRelays = 48
   public static let defaultMaxPerTargetRelays = 16
   public static let maxControlBodyBytes = 8 * 1024
