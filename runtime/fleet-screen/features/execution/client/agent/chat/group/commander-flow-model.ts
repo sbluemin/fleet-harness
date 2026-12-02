@@ -6,7 +6,7 @@ import type {
   ConversationSpeaker,
   GroupTimelineEntry,
   GroupTimelineSnapshot,
-} from "@fleet-console/protocol/features/execution/shared/conversation/types";
+} from "../../../../shared/conversation/types.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { deliveryFailure } from "./group-relay.js";
 import { ledgerTarget, speakerKey } from "./speaker-mark.js";

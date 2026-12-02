@@ -1,4 +1,4 @@
-import type { ObjectiveKindDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveKindDescriptor } from "../../shared/client-contract.js";
 import { AGENT_OBJECTIVE_KIND } from "../../shared/objective-kind.js";
 import type { ExecutionClientDeps } from "../deps.js";
 import { OpenUINavigationContext } from "./openui-boundary.js";
@@ -11,7 +11,7 @@ import type { ClientModelsCapability } from "../../../ai-gateway/shared/model-po
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { defineNotificationKind } from "../notifications.js";
 import type { ClientFeatureDescriptor } from "../../../workspace/shared/feature-surfaces.js";
-import type { ObjectiveMenuContext, ObjectiveRenderContext } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveMenuContext, ObjectiveRenderContext } from "../../shared/client-contract.js";
 import * as React from "react";
 import { SegmentedThumb } from "@fleet-console/ui/react";
 import { Select } from "../../../settings/client/mobile-host.js";

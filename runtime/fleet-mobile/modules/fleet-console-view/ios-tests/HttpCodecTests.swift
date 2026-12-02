@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import FleetConsoleCore
 
-// LoopbackGatewayTest.kt의 HttpCodec/코덱 관련 케이스 이식.
+// GatewayPolicyTest.kt의 HttpCodec/코덱 관련 케이스와 대응.
 final class HttpCodecTests: XCTestCase {
   func testRequiresExactHostAndGatewayCookie() throws {
     let request = try HttpCodec.readRequest(ByteArrayInput(

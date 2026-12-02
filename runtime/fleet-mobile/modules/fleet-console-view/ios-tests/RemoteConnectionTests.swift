@@ -315,7 +315,7 @@ final class PinnedSocketRefusalTests: XCTestCase {
       conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
       .failed(reason: "paired_device_limit", retryAfterSeconds: nil, unpaired: false)
     )
-    lock.lock(); nextResponse = (409, #"{"error":"other_conflict"}"#, nil); lock.unlock()
+    lock.lock(); nextResponse = (409, #"{"error":"  other_conflict  "}"#, nil); lock.unlock()
     XCTAssertEqual(
       conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
       .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
@@ -323,6 +323,17 @@ final class PinnedSocketRefusalTests: XCTestCase {
     XCTAssertEqual(
       conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
       .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: "other_conflict")
+    )
+    // 규격 4.3절: 토큰 없는 join 409는 응답 JSON의 error 문자열(앞뒤 공백 제거)만 보고, reason 등 다른 필드는 보지 않는다.
+    lock.lock(); nextResponse = (409, #"{"reason":"only_reason"}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: "conflict")
+    )
+    lock.lock(); nextResponse = (409, #"{"error":"   ","reason":"only_reason"}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: "conflict")
     )
     lock.lock(); nextResponse = (409, #"{}"#, nil); lock.unlock()
     XCTAssertEqual(

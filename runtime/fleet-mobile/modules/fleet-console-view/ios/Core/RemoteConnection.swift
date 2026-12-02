@@ -114,7 +114,7 @@ public final class RemoteConnection {
         return .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
       case 409:
         if token == nil {
-          let sr = response.errorCode() ?? response.serverReason() ?? "conflict"
+          let sr = response.errorCode() ?? "conflict"
           return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: sr)
         }
         let code = response.errorCode() == "paired_device_limit" ? "paired_device_limit" : "unreachable"
@@ -274,7 +274,7 @@ public final class RemoteConnection {
 
   static let maxResponseBodyBytes = 1 << 20 // join/status는 작은 JSON — 1MiB 캡
 
-  // join/status만 캡을 건다. LoopbackGateway 스트리밍은 이 sink를 쓰지 않는다.
+  // join/status만 캡을 건다. AppGateway 스트리밍은 이 sink를 쓰지 않는다.
   static func readBody(_ input: ByteInput, _ response: HttpResponse) throws -> Data {
     let sink = BoundedByteSink(maxBytes: maxResponseBodyBytes)
     switch response.bodyKind {
@@ -626,7 +626,7 @@ public final class AsyncPinnedSocket: @unchecked Sendable {
 }
 
 // join/status 응답 전용. write가 캡을 넘는 순간 중단하므로 chunked/untilClose가
-// 전체를 버퍼링하지 않는다. HttpCodec과 LoopbackGateway는 이 타입을 모른다.
+// 전체를 버퍼링하지 않는다. HttpCodec과 AppGateway는 이 타입을 모른다.
 final class BoundedByteSink: ByteOutput {
   private(set) var bytes: [UInt8] = []
   private let maxBytes: Int

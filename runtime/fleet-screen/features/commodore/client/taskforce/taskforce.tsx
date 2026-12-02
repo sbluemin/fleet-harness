@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
-import type { ConversationParticipant, ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationParticipant, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../execution/shared/chat-renderer.js";
 import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TASKFORCE_IMAGES, MAX_TASKFORCE_IMAGE_BYTES, TASKFORCE_ROUTE_NAMES, type TaskforceAction, type TaskforceLedgerEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";

@@ -1,16 +1,16 @@
 import type { ComponentType, ReactNode } from "react";
 import type { ClientAgentChatCapability } from "../../execution/shared/chat-renderer.js";
-import type { ClientRailCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
-import type { ClientNavigateCapability } from "@fleet-console/protocol/features/workspace/shared/navigation";
+import type { ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
+import type { ClientNavigateCapability } from "../../workspace/shared/navigation.js";
 import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientComposerCapability } from "@fleet-console/protocol/features/execution/shared/composer-ports";
-import type { ClientConsoleEventsCapability } from "@fleet-console/protocol/features/workspace/shared/navigation-ports";
-import type { ClientConsoleStateCapability } from "@fleet-console/protocol/features/workspace/shared/console-state";
+import type { ClientComposerCapability } from "../../execution/shared/composer-ports.js";
+import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
+import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
-import type { ClientExperimentsCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
+import type { ClientExperimentsCapability } from "../../settings/shared/client-ports.js";
 import type { ClientModelsCapability } from "../../ai-gateway/shared/model-ports.js";
-import type { ClientObjectiveRecordsCapability } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ClientObjectiveRecordsCapability } from "../../execution/shared/client-contract.js";
 /** 「지휘관 세션」 탭 본문의 입력. `leave`는 다른 화면으로 옮기는 동작을 받아, 사령관 화면이 세부를 접고 그 history 항목이 걷힌 뒤에 부른다. */
 export interface CommodoreMobileSessionsProps {
   readonly commodoreId: string;

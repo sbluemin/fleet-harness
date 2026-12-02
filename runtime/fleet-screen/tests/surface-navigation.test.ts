@@ -7,7 +7,7 @@ import type { SidebarRemotePage } from "@fleet-console/protocol/features/workspa
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { Terminal, type ILink } from "@xterm/xterm";
 import { createFileLinkProvider } from "../features/execution/client/terminal/shared/terminal-file-links.js";
-import type { PaneDescriptor } from "@fleet-console/protocol/features/workspace/shared/pane";
+import type { PaneDescriptor } from "../features/workspace/shared/pane.js";
 import { parseFileRef, isAbsolute } from "@fleet-console/markdown/file-ref";
 import { createHostCapabilities, createHostPaneTargetPorts } from "../core/client/src/integration/feature-capabilities.js";
 import { landPaneTarget, type PaneTargetBinding } from "../core/client/src/chrome/pane/pane-target.js";

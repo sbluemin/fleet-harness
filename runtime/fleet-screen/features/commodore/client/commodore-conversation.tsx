@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
-import type { ConversationParticipant, ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { Translate } from "@fleet-console/i18n";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";

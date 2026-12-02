@@ -22,7 +22,7 @@ import { splitAgentChatTurn, type AgentChatStreamEvent, type AgentChatTurn } fro
 import { AgentChatView } from "./chat-view.js";
 import { HistoryFoldButton } from "./composer.js";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
-import type { GroupTimelineSnapshot } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { GroupTimelineSnapshot } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
 import { clearObjectiveRuntime, getState, setObjectiveRuntime, setState } from "../../../../../core/client/src/integration/store.js";
 import { getAgentState, setAgentState } from "../store.js";
@@ -36,7 +36,7 @@ import {
   useGroupTimeline,
 } from "./group-timeline-store.js";
 import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState, readTerminalViewPosition, saveTerminalViewPosition } from "../../objective-view-state.js";
-import type { ClientConsoleStateCapability } from "@fleet-console/protocol/features/workspace/shared/console-state";
+import type { ClientConsoleStateCapability } from "../../../../workspace/shared/console-state.js";
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;

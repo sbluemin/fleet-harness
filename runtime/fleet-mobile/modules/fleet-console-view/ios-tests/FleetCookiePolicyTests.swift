@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import FleetConsoleCore
 
-// LoopbackGatewayTest.kt의 FleetCookiePolicy 케이스 이식.
+// GatewayPolicyTest.kt의 FleetCookiePolicy 케이스와 대응.
 final class FleetCookiePolicyTests: XCTestCase {
   func testCookieRollbackRestoresOldFleetCookiesAndExpiresCandidateOnlyNames() throws {
     let snapshot = try FleetCookiePolicy.snapshot(

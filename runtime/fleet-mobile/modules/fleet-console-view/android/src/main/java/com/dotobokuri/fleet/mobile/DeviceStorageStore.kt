@@ -20,7 +20,10 @@ internal class DeviceStorageStore(private val file: File) {
 
   private val lock = Any()
   private var loaded = false
+  private var version = 0L
   private val entries = TreeMap<String, String>()
+
+  fun version(): Long = synchronized(lock) { version }
 
   fun snapshot(): Map<String, String> = synchronized(lock) {
     ensureLoaded()
@@ -52,6 +55,7 @@ internal class DeviceStorageStore(private val file: File) {
         if (previous != null) entries[key] = previous
         return false
       }
+      version += 1L
       return true
     }
     val valueBytes = utf8Length(value)
@@ -60,6 +64,7 @@ internal class DeviceStorageStore(private val file: File) {
       return false
     }
     val existing = entries[key]
+    if (existing == value) return true
     val existingBytes = if (existing != null) entryBytes(key, existing) else 0L
     val nextTotal = totalBytesLocked() - existingBytes + entryBytes(key, value)
     if (nextTotal > MAX_TOTAL_BYTES) {
@@ -71,6 +76,7 @@ internal class DeviceStorageStore(private val file: File) {
       if (existing != null) entries[key] = existing else entries.remove(key)
       return false
     }
+    version += 1L
     true
   }
 
@@ -93,11 +99,21 @@ internal class DeviceStorageStore(private val file: File) {
       entries.putAll(removed)
       return 0
     }
+    version += 1L
     removed.size
   }
 
   /** Build the document-start script that installs `window.__fleetMobileStorage` (spec §4.2). */
-  fun script(origin: String): String = buildScript(origin, snapshot())
+  fun script(origin: String): String = scriptWithVersion(origin).second
+
+  /** Snapshot under lock, then serialize outside the lock so concurrent reads/writes stay unblocked. */
+  fun scriptWithVersion(origin: String): Pair<Long, String> {
+    val (ver, snap) = synchronized(lock) {
+      ensureLoaded()
+      version to TreeMap(entries)
+    }
+    return ver to buildScript(origin, snap)
+  }
 
   private fun ensureLoaded() {
     if (loaded) return
@@ -198,5 +214,147 @@ internal class DeviceStorageStore(private val file: File) {
         "const v = JSON.parse($literal); Object.freeze(v.values); Object.freeze(v); " +
         "Object.defineProperty(window, \"__fleetMobileStorage\", { value: v, configurable: true, enumerable: false, writable: false }); })();"
     }
+  }
+}
+
+/**
+ * Coalesces WebView document-start storage script rebuilds off the main thread.
+ *
+ * Frequent `shell.storage` writes mark the cached script dirty and schedule a single trailing-edge
+ * rebuild via [schedule] after [coalesceMs] (>= 250ms), keeping up-to-4 MiB JSON serialization on
+ * the background storage worker instead of the UI thread. Any reload (`mountWebView`, `retry`,
+ * renderer recovery) calls [scriptForReload], which cancels the pending timer and builds from the
+ * latest store state immediately so the reloaded document always sees the last write.
+ */
+internal class StorageStartScriptSync(
+  private val store: DeviceStorageStore,
+  private val coalesceMs: Long = DEFAULT_COALESCE_MS,
+  private val schedule: (delayMs: Long, task: Runnable) -> (() -> Unit),
+  private val onScriptReady: (origin: String, script: String) -> Unit,
+) {
+  init {
+    require(coalesceMs >= MIN_COALESCE_MS) { "coalesceMs must be >= $MIN_COALESCE_MS" }
+  }
+
+  private val lock = Any()
+  private var closed = false
+  private var dirty = false
+  private var scheduleToken = 0L
+  private var cachedOrigin: String? = null
+  private var cachedVersion = -1L
+  private var cachedScript: String? = null
+  private var pendingOrigin: String? = null
+  private var pendingCancel: (() -> Unit)? = null
+
+  /** Mark storage dirty for [origin] and coalesce background serialization + install. */
+  fun markDirty(origin: String) {
+    val previousCancel: (() -> Unit)?
+    val token: Long
+    synchronized(lock) {
+      if (closed) return
+      dirty = true
+      pendingOrigin = origin
+      scheduleToken += 1L
+      token = scheduleToken
+      previousCancel = pendingCancel
+      pendingCancel = null
+    }
+    previousCancel?.invoke()
+    val nextCancel = schedule(coalesceMs, Runnable { flushPending(token) })
+    val cancelImmediately = synchronized(lock) {
+      if (closed || scheduleToken != token) {
+        true
+      } else {
+        pendingCancel = nextCancel
+        false
+      }
+    }
+    if (cancelImmediately) nextCancel.invoke()
+  }
+
+  /**
+   * Return the latest storage script for a document load/reload (`mountWebView`, `retry`, recovery).
+   * Cancels any pending coalesced timer and rebuilds immediately if dirty or version-stale.
+   */
+  fun scriptForReload(origin: String): String {
+    val previousCancel: (() -> Unit)?
+    val token: Long
+    synchronized(lock) {
+      val existing = cachedScript
+      if (!dirty && existing != null && cachedOrigin == origin && cachedVersion == store.version()) {
+        return existing
+      }
+      scheduleToken += 1L
+      token = scheduleToken
+      previousCancel = pendingCancel
+      pendingCancel = null
+      pendingOrigin = null
+    }
+    previousCancel?.invoke()
+    val (builtVersion, builtScript) = store.scriptWithVersion(origin)
+    synchronized(lock) {
+      if (!closed && scheduleToken == token) {
+        cachedOrigin = origin
+        cachedVersion = builtVersion
+        cachedScript = builtScript
+        dirty = store.version() != builtVersion
+      }
+    }
+    return builtScript
+  }
+
+  /**
+   * Reuse the already-serialized storage script for [origin] on non-reload updates (such as
+   * appearance/insets or server-list refreshes) so bursts of `Store` writes never force main-thread
+   * serialization. Rebuilds immediately if no script is cached yet or if a non-`Store` change
+   * (such as `forgetServer` prefix removal) bumped the store version while not dirty.
+   */
+  fun cachedOrBuild(origin: String): String {
+    synchronized(lock) {
+      val existing = cachedScript
+      if (existing != null && cachedOrigin == origin && (dirty || cachedVersion == store.version())) {
+        return existing
+      }
+    }
+    return scriptForReload(origin)
+  }
+
+  fun close() {
+    val previousCancel: (() -> Unit)?
+    synchronized(lock) {
+      closed = true
+      dirty = false
+      scheduleToken += 1L
+      pendingOrigin = null
+      previousCancel = pendingCancel
+      pendingCancel = null
+    }
+    previousCancel?.invoke()
+  }
+
+  private fun flushPending(token: Long) {
+    val origin = synchronized(lock) {
+      if (closed || !dirty || scheduleToken != token) return
+      pendingCancel = null
+      pendingOrigin ?: return
+    }
+    val (builtVersion, builtScript) = store.scriptWithVersion(origin)
+    val shouldNotify = synchronized(lock) {
+      if (closed || scheduleToken != token) return
+      val alreadyInstalled = cachedOrigin == origin && cachedVersion == builtVersion
+      cachedOrigin = origin
+      cachedVersion = builtVersion
+      cachedScript = builtScript
+      dirty = store.version() != builtVersion
+      !alreadyInstalled
+    }
+    if (shouldNotify) {
+      onScriptReady(origin, builtScript)
+    }
+  }
+
+  companion object {
+    const val MIN_COALESCE_MS = 250L
+    const val DEFAULT_COALESCE_MS = 300L
   }
 }

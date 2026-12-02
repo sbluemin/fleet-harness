@@ -4,7 +4,7 @@ import Security
 import Darwin
 #endif
 
-// LoopbackGateway.kt LocalTlsIdentity / LocalCertificatePolicy의 이식.
+// GatewaySupport.kt LocalTlsIdentity / LocalCertificatePolicy와 같은 규칙.
 // Android는 BouncyCastle로 자체서명 인증서를 만들지만 Security.framework에는 인증서 빌더가
 // 없으므로 ASN.1 DER을 직접 조립한다: P-256 키, CN=host, 랜덤 160비트 시리얼, notBefore
 // now-60s / notAfter +30d, basicConstraints CA:false(critical), SAN iPAddress=host(non-critical),

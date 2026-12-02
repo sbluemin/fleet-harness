@@ -3,7 +3,7 @@ import Security
 import XCTest
 @testable import FleetConsoleCore
 
-// LoopbackGatewayTest.localLeafMatchesOnlyExactDerAndIpSan 이식 + 인코더/파서 왕복 확인.
+// GatewayPolicyTest.localLeafMatchesOnlyExactDerAndIpSan 대응 + 인코더/파서 왕복 확인.
 // 런타임 TLS 동작(실제 서버 identity, WKWebView 핀)은 기기에서만 검증된다; 여기서는
 // DER encode+parse 왕복과 SAN/leaf/유효기간 판정을 확인한다.
 final class LocalTlsIdentityTests: XCTestCase {

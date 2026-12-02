@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientPreferencesCapability } from "@fleet-console/protocol/features/settings/shared/client-ports";
+import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
 
 export interface FloatingWidgetArrival {
   readonly objectiveId: string;

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ConversationConsultReply } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationConsultReply } from "../../execution/shared/conversation/types.js";
 
 /** 사람에게 넘긴 대기 항목 — 목록 한 줄에 필요한 것만. 처리 UI는 `renderInboxDetail`이 그린다. */
 export type CommodoreInboxKind = "criteria" | "review" | "followup";

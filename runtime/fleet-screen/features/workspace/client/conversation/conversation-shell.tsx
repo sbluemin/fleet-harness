@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ConversationSurfaceContext, ConversationSurfaceDescriptor } from "../../shared/conversation-surfaces.js";
-import type { ObjectiveKindDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveKindDescriptor } from "../../../execution/shared/client-contract.js";
 import { findAgentObjectiveKind } from "../../../execution/shared/objective-kind.js";
 import type { RailEntryDescriptor } from "../../shared/rail.js";
 

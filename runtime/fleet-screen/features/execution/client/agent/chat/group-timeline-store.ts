@@ -1,7 +1,7 @@
 import type { ExecutionClientDeps } from "../../deps.js";
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
-import { type ConversationParticipant, type ConversationPreview, type ConversationSpeaker, type GroupTimelineEntry, type GroupTimelineSnapshot, type ObjectiveClusterConversation } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import { type ConversationParticipant, type ConversationPreview, type ConversationSpeaker, type GroupTimelineEntry, type GroupTimelineSnapshot, type ObjectiveClusterConversation } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
 import { getState, ownObjectiveRuntime, subscribe as subscribeConsole } from "../../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.js";

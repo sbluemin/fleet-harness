@@ -1,7 +1,7 @@
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { ComposerTrailingControls } from "../composer-top-entries.js";
-import type { ObjectiveClusterConversation } from "@fleet-console/protocol/features/execution/shared/conversation/types";
-import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ObjectiveClusterConversation } from "../../../../shared/conversation/types.js";
+import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "../../../../shared/conversation/types.js";
 import { AttachImageIcon } from "../../../composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "../../../composer-primitives/attachment-surface.js";
 import { ComposerDeck, ComposerDeckGroup, ComposerMentionRow, composerDeckKeyDown } from "../../../composer-primitives/deck.js";
