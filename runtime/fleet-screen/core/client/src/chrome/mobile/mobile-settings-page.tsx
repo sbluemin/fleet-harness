@@ -109,6 +109,12 @@ export function MobileSettingsPage({ embedded = false }: {
   const navigate = useNavigate();
   const appearance = useMobileAppearance();
   const consoleState = useConsoleState();
+  const activeServerStore = useOptionalActiveServerStore();
+  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
+  const activeServerDetail = useOptionalSlotValue(activeServerStore?.connection.detail ?? null, null);
+  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
+  useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
+  const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -216,13 +222,6 @@ export function MobileSettingsPage({ embedded = false }: {
       </section>
     );
   }
-
-  const activeServerStore = useOptionalActiveServerStore();
-  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
-  const activeServerDetail = useOptionalSlotValue(activeServerStore?.connection.detail ?? null, null);
-  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
-  useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
-  const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
 
   const connected = consoleState.connection === "live";
   const consoleName = activeServerLabel?.trim() || appearance.console?.label || (consoleState.consoleName || "Fleet Console");

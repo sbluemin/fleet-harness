@@ -318,9 +318,13 @@ async function flushUi(ms = 400): Promise<void> {
 }
 
 function clickServerChip(root: HTMLElement, label: string): void {
-  const btn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-    .find((candidate) => candidate.textContent?.includes(label));
-  expect(btn, `Server switcher chip "${label}" should be present`).not.toBeUndefined();
+  const section = [...root.querySelectorAll<HTMLElement>("[data-server-section]")]
+    .find((candidate) => candidate.querySelector(".side-console-name b")?.textContent?.trim() === label);
+  const btn = section?.querySelector<HTMLButtonElement>("[data-server-switch]")
+    ?? [...root.querySelectorAll<HTMLButtonElement>(".screen-status-switch-btn")]
+      .find((candidate) => candidate.textContent?.includes(label));
+  expect(btn, `Server switcher entry "${label}" should be present`).not.toBeNull();
+  expect(btn, `Server switcher entry "${label}" should be present`).not.toBeUndefined();
   act(() => { btn!.click(); });
 }
 

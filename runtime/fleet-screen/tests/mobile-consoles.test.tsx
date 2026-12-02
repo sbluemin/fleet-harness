@@ -276,5 +276,13 @@ describe("mobile multi-server arrival (M2)", () => {
     mountInRuntime(runtime, createElement(Probe));
     expect(destinations).toEqual([{ kind: "plugin", entryId: "commodore", params: { commodoreId: "c-1" } }]);
     expect(focused).toEqual([]);
+
+    // Unknown commodore stays home and consumes the pending jump without navigating
+    destinations.length = 0;
+    commodoreList.selected.length = 0;
+    requestServerJump(runtime.servers, runtime.servers.get("srv-b")!, { commodoreId: "gone" });
+    mountInRuntime(runtime, createElement(Probe));
+    expect(destinations).toEqual([]);
+    expect(commodoreList.selected).toEqual([]);
   });
 });

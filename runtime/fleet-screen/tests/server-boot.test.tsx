@@ -167,7 +167,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         if (reqPath.startsWith("/api/v1/updates/release-notes")) {
           return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 1, stale: false }), { status: 200 });
         }
-        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [] }), { status: 200 });
+        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [], providers: {} }), { status: 200 });
       },
     });
 
@@ -788,7 +788,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         if (reqPath.startsWith("/api/v1/updates/release-notes")) {
           return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 1, stale: false }), { status: 200 });
         }
-        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [] }), { status: 200 });
+        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [], providers: {} }), { status: 200 });
       },
     });
 
@@ -893,8 +893,25 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(resetErrors.length).toBeGreaterThanOrEqual(2);
       expect(resetErrors.every((err) => isNoActiveConnectionError(err))).toBe(true);
 
-      // Verify MobileHome renders the M2 console switcher pill ([data-mobile-console-switcher]) on Server B's clean Home
-      expect(root.querySelector(".mobile-home-console[data-mobile-console-switcher]")).not.toBeNull();
+      // Verify MobileHome (.mobile-home-console) and MobileSettingsPage (.mobile-console-card) both expose
+      // [data-mobile-console-switcher] for compat/mobile-legacy and open ConsoleSheet when clicked
+      const homePill = root.querySelector<HTMLButtonElement>(".mobile-home-console[data-mobile-console-switcher]");
+      expect(homePill).not.toBeNull();
+      act(() => { homePill!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(root.querySelector('[data-server-id="srv-route-a"] .mobile-sheet-row-main')).not.toBeNull();
+      act(() => { root.querySelector<HTMLButtonElement>(".mobile-sheet-close")?.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+
+      act(() => { navigateConsoleRoute("/settings", ""); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      const settingsCard = root.querySelector<HTMLButtonElement>(".mobile-console-card[data-mobile-console-switcher]");
+      expect(settingsCard).not.toBeNull();
+      act(() => { settingsCard!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(root.querySelector('[data-server-id="srv-route-b"] .mobile-sheet-row-main')).not.toBeNull();
+      act(() => { root.querySelector<HTMLButtonElement>(".mobile-sheet-close")?.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 
       // Navigate Server B to /settings?section=advanced
       act(() => { navigateConsoleRoute("/settings", "?section=advanced"); });
