@@ -109,7 +109,7 @@ public final class RemoteConnection {
   /// 단일 게이트웨이의 첫 페어링(add) 및 다시 붙기(attach/reopen) 전용 join 결과(규격 4.3·5.1절).
   public enum GatewayJoinOutcome: Equatable, Sendable {
     case ok(access: String?)
-    case failed(reason: String, retryAfterSeconds: Int?, unpaired: Bool)
+    case failed(reason: String, retryAfterSeconds: Int?, unpaired: Bool, serverReason: String? = nil)
   }
 
   /// 규격 5.1절 join: 지문 확인 TLS -> POST /api/v1/join (200 {"access":"full"|"monitoring"} 또는 204 빈 본문).
@@ -127,7 +127,13 @@ public final class RemoteConnection {
         return .ok(access: response.accessGrade())
       case 401:
         if token == nil {
-          return .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: true)
+          let serverReason = response.serverReason()
+          return .failed(
+            reason: "unauthorized",
+            retryAfterSeconds: nil,
+            unpaired: serverReason == nil,
+            serverReason: serverReason
+          )
         }
         return .failed(reason: "remote_link_rejected", retryAfterSeconds: nil, unpaired: false)
       case 403:
@@ -205,6 +211,16 @@ public final class RemoteConnection {
         access == "full" || access == "monitoring"
       else { return nil }
       return access
+    }
+
+    func serverReason() -> String? {
+      guard
+        !body.isEmpty,
+        let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+        let reason = object["reason"] as? String,
+        !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      else { return nil }
+      return reason
     }
 
     func isConsoleStatus() -> Bool {

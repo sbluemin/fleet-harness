@@ -265,7 +265,7 @@ final class PinnedSocketRefusalTests: XCTestCase {
     lock.lock(); nextResponse = (204, "", nil); lock.unlock()
     XCTAssertEqual(conn.joinForGateway(target, token: nil, deviceName: "iPhone"), .ok(access: nil))
 
-    // 401 attach + 페어링 쿠키 삭제 Set-Cookie 반영
+    // 401 attach + 페어링 쿠키 삭제 Set-Cookie 반영 (사유 없음 -> unpaired: true, serverReason: nil)
     lock.lock()
     nextResponse = (
       401,
@@ -275,9 +275,27 @@ final class PinnedSocketRefusalTests: XCTestCase {
     lock.unlock()
     XCTAssertEqual(
       conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
-      .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: true)
+      .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: true, serverReason: nil)
     )
     XCTAssertNil(try jar.readPairing(target.origin, target.port), "401의 페어링 쿠키 삭제 Set-Cookie가 반영돼야 한다")
+
+    // 401 attach + 서버 reason(알려진 값 reclaimed 및 모르는 값 custom_ended) -> serverReason 전달, unpaired: false
+    lock.lock(); nextResponse = (401, #"{"reason":"reclaimed"}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: false, serverReason: "reclaimed")
+    )
+    lock.lock(); nextResponse = (401, #"{"reason":"custom_ended"}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: false, serverReason: "custom_ended")
+    )
+    // 공백만 있는 reason은 비어 있는 것으로 취급(serverReason: nil, unpaired: true)
+    lock.lock(); nextResponse = (401, #"{"reason":"   "}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: true, serverReason: nil)
+    )
 
     // 403 attach -> unauthorized
     lock.lock(); nextResponse = (403, #"{"error":"host_mismatch"}"#, nil); lock.unlock()

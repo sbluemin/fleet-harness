@@ -4,8 +4,9 @@ import Foundation
 // - POST /app/v1/servers {"accessLink":"..."} -> {"ok":true,"id":"..."} | {"ok":false,"reason":"..."}
 // - DELETE /app/v1/servers/<id> -> 204 (소켓·채널·쿠키·기기 저장소 c:<id>: 정리)
 // - PUT /app/v1/servers/<id>/label {"label":"..."} -> 204 | 400 | 404
-// - POST /app/v1/servers/<id>/attach -> closed면 서버 미접촉 거절, 대상별 single-flight join
-// - POST /app/v1/servers/<id>/reopen -> closed 해제 후 attach
+// - POST /app/v1/servers/<id>/attach -> closed면 서버 미접촉 거절, 대상별 single-flight join, join 401 reason은 serverReason으로 전달
+// - POST /app/v1/servers/<id>/reopen -> closed 유지한 채 join 시도, 2xx 성공 후에만 closed 해제
+// - POST /app/v1/servers/<id>/close -> 서버 미접촉, closed 저장·소켓/채널 닫기·목록 갱신(조이는 방향만)
 // - POST /app/v1/scan -> 202 {"request":"<id>"} (비동기 QR 촬영 요청)
 // - GET /app/v1/scan/<request> -> 204(대기) | 200 {"accessLink":...}(1회 소비 후 즉시 삭제) | 404
 
@@ -93,7 +94,7 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
       gateway.onServersChanged?()
       return .ok(id: record.id)
 
-    case .failed(let reason, let retryAfterSeconds, _):
+    case .failed(let reason, let retryAfterSeconds, _, _):
       // 규격 5절 3항: 실패하면 이 대상의 쿠키만 되돌린다. 다른 대상·게이트웨이·문서는 그대로다.
       if let snap = cookieSnapshot {
         try? gateway.cookies.restore(origin, parsed.port, snap)
@@ -178,56 +179,14 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
   }
 
   func handleAttachServer(id: String, completion: @escaping (Data, Int) -> Void) {
-    guard let gateway else {
-      completion(HttpWire.plainResponse(status: 503, reason: "Service Unavailable", text: "Unavailable\n"), 503)
-      return
-    }
-    guard let record = gateway.targetStore.find(id: id) else {
-      completion(HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
-      return
-    }
-    // 규격 4.3·5.1절 마지막 문: closed 표시가 있으면 서버로 아무것도 보내지 않고 즉시 거절한다.
-    if record.closed {
-      completion(Self.json200(["ok": false, "reason": "closed"]), 200)
-      return
-    }
-
-    // 규격 5.1절: 대상별로 한 번에 하나만 돈다(겹쳐 온 호출은 같은 결과를 공유한다).
-    attachLock.lock()
-    if var waiters = inFlightAttach[id] {
-      waiters.append(completion)
-      inFlightAttach[id] = waiters
-      attachLock.unlock()
-      return
-    }
-    inFlightAttach[id] = [completion]
-    attachLock.unlock()
-
-    let outcome = gateway.remote.joinForGateway(record.target, token: nil, deviceName: deviceNameProvider())
-    let payload: [String: Any]
-    switch outcome {
-    case .ok(let access):
-      gateway.clearUnpaired(id: id)
-      payload = ["ok": true, "access": access.map { $0 as Any } ?? NSNull()]
-    case .failed(let reason, let retryAfter, let unpaired):
-      if unpaired {
-        gateway.markUnpaired(id: id)
-      }
-      var map: [String: Any] = ["ok": false, "reason": reason]
-      if let retryAfter { map["retryAfterSeconds"] = retryAfter }
-      payload = map
-    }
-    let responseData = Self.json200(payload)
-
-    attachLock.lock()
-    let waiters = inFlightAttach.removeValue(forKey: id) ?? []
-    attachLock.unlock()
-    for waiter in waiters {
-      waiter(responseData, 200)
-    }
+    performAttach(id: id, allowClosed: false, completion: completion)
   }
 
   func handleReopenServer(id: String, completion: @escaping (Data, Int) -> Void) {
+    performAttach(id: id, allowClosed: true, completion: completion)
+  }
+
+  func handleCloseServer(id: String, completion: @escaping (Data, Int) -> Void) {
     guard let gateway else {
       completion(HttpWire.plainResponse(status: 503, reason: "Service Unavailable", text: "Unavailable\n"), 503)
       return
@@ -236,10 +195,77 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
       completion(HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
       return
     }
-    // 규격 4.3·5.1절: 사람이 reopen을 누르면 closed 표시를 지우고 attach한다.
-    gateway.targetStore.setClosed(id: id, false)
+    // 규격 4.3·5.1절: 조이는 방향만. 서버로 아무것도 보내지 않고 closed를 저장한 뒤 해당 대상 소켓·채널을 닫고 목록을 갱신한다.
+    gateway.targetStore.setClosed(id: id, true)
+    gateway.closeTargetConnections(id: id, gwError: "closed", clearUnpaired: false)
     gateway.onServersChanged?()
-    handleAttachServer(id: id, completion: completion)
+    completion(Self.json200(["ok": true]), 200)
+  }
+
+  private func performAttach(id: String, allowClosed: Bool, completion: @escaping (Data, Int) -> Void) {
+    guard let gateway else {
+      completion(HttpWire.plainResponse(status: 503, reason: "Service Unavailable", text: "Unavailable\n"), 503)
+      return
+    }
+    guard let record = gateway.targetStore.find(id: id) else {
+      completion(HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+      return
+    }
+    // 규격 4.3·5.1절 마지막 문: closed 표시가 있으면 reopen 외에는 서버로 아무것도 보내지 않고 즉시 거절한다.
+    if !allowClosed && record.closed {
+      completion(Self.json200(["ok": false, "reason": "closed"]), 200)
+      return
+    }
+
+    // 규격 5.1절: 대상별로 한 번에 하나만 돈다(겹쳐 온 호출은 같은 결과를 공유한다).
+    // reopen과 attach의 single-flight 키를 분리해 닫힌 상태의 attach가 reopen에 편승하지 않게 한다.
+    let flightKey = "\(id):\(allowClosed ? "reopen" : "attach")"
+    attachLock.lock()
+    if var waiters = inFlightAttach[flightKey] {
+      waiters.append(completion)
+      inFlightAttach[flightKey] = waiters
+      attachLock.unlock()
+      return
+    }
+    inFlightAttach[flightKey] = [completion]
+    attachLock.unlock()
+
+    let outcome = gateway.remote.joinForGateway(record.target, token: nil, deviceName: deviceNameProvider())
+    let payload: [String: Any]
+    switch outcome {
+    case .ok(let access):
+      // 규격 5.1절: reopen은 join이 2xx로 성공했을 때만 closed 표시를 지우는 저장을 끝낸 뒤 성공을 돌려준다.
+      if allowClosed {
+        let wasClosed = gateway.targetStore.find(id: id)?.closed ?? record.closed
+        gateway.targetStore.setClosed(id: id, false)
+        gateway.clearUnpaired(id: id)
+        if wasClosed {
+          gateway.onServersChanged?()
+        }
+      } else {
+        gateway.clearUnpaired(id: id)
+      }
+      payload = ["ok": true, "access": access.map { $0 as Any } ?? NSNull()]
+    case .failed(let reason, let retryAfter, let unpaired, let serverReason):
+      // join이 실패하면 reopen이라도 closed 표시는 지우지 않고 그대로 둔다.
+      if serverReason != nil {
+        gateway.markClosedFromServerReason(id: id)
+      } else if unpaired {
+        gateway.markUnpaired(id: id)
+      }
+      var map: [String: Any] = ["ok": false, "reason": reason]
+      if let retryAfter { map["retryAfterSeconds"] = retryAfter }
+      if let serverReason { map["serverReason"] = serverReason }
+      payload = map
+    }
+    let responseData = Self.json200(payload)
+
+    attachLock.lock()
+    let waiters = inFlightAttach.removeValue(forKey: flightKey) ?? []
+    attachLock.unlock()
+    for waiter in waiters {
+      waiter(responseData, 200)
+    }
   }
 
   func handleStartScan(completion: @escaping (Data, Int) -> Void) {

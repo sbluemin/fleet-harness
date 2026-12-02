@@ -197,6 +197,9 @@ final class AppGatewayTests: XCTestCase {
     // (8) 기기 로그(FleetGateway) 형식 확인 및 민감 정보 무기록 확인
     logLock.lock(); let snapshotLogs = logs; logLock.unlock()
     XCTAssertTrue(snapshotLogs.contains { $0.hasPrefix("gw console GET 200 ") && $0.hasSuffix("ms") })
+    XCTAssertTrue(snapshotLogs.contains { $0.hasPrefix("gw console GET 404 ") && $0.hasSuffix("ms") })
+    XCTAssertTrue(snapshotLogs.contains { $0.hasPrefix("gw other GET 404 ") && $0.hasSuffix("ms") })
+    XCTAssertTrue(snapshotLogs.contains { $0.hasPrefix("gw other GET 403 ") && $0.hasSuffix("ms") })
     XCTAssertTrue(snapshotLogs.contains { $0.hasPrefix("gw s \(recA.id) POST 200 ") && $0.hasSuffix("ms") })
     XCTAssertTrue(snapshotLogs.contains { $0.hasPrefix("gw s unknown-id-1 GET 404 ") && $0.hasSuffix("unknown_server") })
     XCTAssertTrue(snapshotLogs.contains { $0.hasPrefix("gw s \(recDead.id) GET 502 ") && $0.hasSuffix("unreachable") })
@@ -846,6 +849,360 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertTrue(waitCondition(timeout: 3.0) { gw64.quota.stats().activeTotal == 0 })
   }
 
+  // MARK: 8. 2026-12-03 추가 조건: join 404 차단, 경로 위생(%2e/%2f/%5c/공백·제어문자), /close, 401 reason 무관 closed, reopen 실패 시 closed 유지, attach serverReason, WS 양방향 순서, O9, 저장 비차단
+
+  func testRelayAndChannelRejectJoinEncodedTraversalAndControlCharsWithZeroServerHits() throws {
+    let server = try ScriptableTlsServer { _, conn in
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("should-not-reach".utf8))
+    }
+    defer { server.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let rec = try registerServer(server, in: store, jar: jar, label: "Guarded")
+    let client = TestTlsClient(gateway: gw)
+
+    let mux = try client.openEventStream()
+    defer { mux.close() }
+    let streamId = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
+
+    // 1. /api/v1/join 변형 전부 중계 & 채널 열기 양쪽에서 404(서버 도달 0건)
+    let blockedJoinPaths = [
+      "/api/v1/join",
+      "/api/v1/join/",
+      "/api/v1/join/extra",
+      "/api/v1/join?foo=1",
+      "/api/v1/join/?foo=1",
+      "/api/v1/JOIN",
+      "/api/v1/Join/sub",
+      "/api/v1/%6aoin",
+      "/api/v1/%4A%4f%49%4e?x=1",
+      "/api/v1/j%6Fin/",
+    ]
+    for path in blockedJoinPaths {
+      let relayResp = try client.http(method: "POST", path: "/s/\(rec.id)\(path)", body: Data("{}".utf8))
+      XCTAssertEqual(relayResp.status, 404, "중계에서 join 경로가 404여야 한다: \(path)")
+
+      let chBody = try JSONSerialization.data(withJSONObject: ["server": rec.id, "path": path])
+      let chResp = try client.http(method: "POST", path: "/app/v1/events/\(streamId)/channels", body: chBody)
+      XCTAssertEqual(chResp.status, 404, "채널 열기에서 join 경로가 404여야 한다: \(path)")
+    }
+
+    // 2. 퍼센트 인코딩 탈출(%2e, %2f, %5c 대소문자 혼합), //, \ 모두 중계 & 채널 열기 양쪽에서 404
+    let traversalPaths = [
+      "/api/v1/%2e%2e/console/",
+      "/api/v1/%2E%2e/console/",
+      "/api/v1/%2E%2E%2Fconsole",
+      "/api/v1/foo%2fbar",
+      "/api/v1/foo%2Fbar",
+      "/api/v1/x%5c..%5cy",
+      "/api/v1/x%5Cbar",
+      "/api/v1//status",
+      "/api/v1/a//b",
+      "/api/v1/a\\b",
+      "/console/",
+    ]
+    for path in traversalPaths {
+      let relayResp = try client.http(method: "GET", path: "/s/\(rec.id)\(path)")
+      XCTAssertEqual(relayResp.status, 404, "중계에서 우회 경로가 404여야 한다: \(path)")
+
+      let chBody = try JSONSerialization.data(withJSONObject: ["server": rec.id, "path": path])
+      let chResp = try client.http(method: "POST", path: "/app/v1/events/\(streamId)/channels", body: chBody)
+      XCTAssertEqual(chResp.status, 404, "채널 열기에서 우회 경로가 404여야 한다: \(path)")
+    }
+
+    // 3. 채널 열기 JSON path의 공백·제어 문자(0x00–0x20, 0x7f) 거절
+    let controlPaths = [
+      "/api/v1/ev bad",
+      "/api/v1/ev\tbad",
+      "/api/v1/ev\r\nX-Inject: 1",
+      "/api/v1/ev\u{0000}null",
+      "/api/v1/ev\u{0001}ctrl",
+      "/api/v1/ev\u{001F}us",
+      "/api/v1/ev\u{007F}del",
+    ]
+    for path in controlPaths {
+      XCTAssertFalse(EventStreamMultiplexer.isSafeApiPath(path), "제어/공백 문자를 거절해야 한다")
+      let chBody = try JSONSerialization.data(withJSONObject: ["server": rec.id, "path": path])
+      let chResp = try client.http(method: "POST", path: "/app/v1/events/\(streamId)/channels", body: chBody)
+      XCTAssertEqual(chResp.status, 404, "채널 열기에서 공백·제어 문자가 거절돼야 한다")
+    }
+
+    XCTAssertEqual(server.hitCount(), 0, "거절된 모든 경로는 서버에 단 한 번도 닿으면 안 된다")
+  }
+
+  func testCloseRouteUnknownReason401AttachServerReasonAndReopenFailurePreservesClosed() throws {
+    let lock = NSLock()
+    var joinStatus = 503
+    var joinBody = #"{}"#
+    var relayStatus = 401
+    var relayBody = #"{"reason":"future_operator_stop"}"#
+
+    var bDisconnected = false
+    let serverA = try ScriptableTlsServer(onDisconnect: { _ in
+      lock.lock(); bDisconnected = true; lock.unlock()
+    }) { req, conn in
+      if req.isWebSocketUpgrade { ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn); return }
+      if req.target == "/api/v1/join" {
+        lock.lock(); let st = joinStatus; let bd = joinBody; lock.unlock()
+        var extra: [String] = []
+        if (200...299).contains(st) {
+          extra = [
+            "Set-Cookie: fleet_console_pairing_\(req.serverPort)=p-reopen; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+            "Set-Cookie: fleet_console_session_\(req.serverPort)=s-reopen; HttpOnly; Secure; SameSite=Strict; Path=/",
+          ]
+        }
+        ScriptableTlsServer.sendSimple(conn, status: st, contentType: "application/json", body: Data(bd.utf8), extraHeaders: extra)
+        return
+      }
+      if req.target == "/api/v1/ev" {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: open\n\n"
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        return
+      }
+      lock.lock(); let st = relayStatus; let bd = relayBody; lock.unlock()
+      ScriptableTlsServer.sendSimple(conn, status: st, contentType: "application/json", body: Data(bd.utf8))
+    }
+    let serverB = try ScriptableTlsServer { req, conn in
+      if req.isWebSocketUpgrade { ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn); return }
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok-B".utf8))
+    }
+    defer { serverA.stop(); serverB.stop() }
+
+    let kv = InMemoryKeyValueStore()
+    let (gw1, store1, jar1, _) = try makeGateway(kv: kv)
+    let recA = try registerServer(serverA, in: store1, jar: jar1, label: "A")
+    let recB = try registerServer(serverB, in: store1, jar: jar1, label: "B")
+    let client1 = TestTlsClient(gateway: gw1)
+
+    // 1. 사유 없는 401 / 공백만 있는 401 reason은 closed를 세우지 않는다.
+    lock.lock(); relayStatus = 401; relayBody = #"{"reason":"   "}"#; lock.unlock()
+    XCTAssertEqual(try client1.http(method: "GET", path: "/s/\(recA.id)/api/v1/ping").status, 401)
+    XCTAssertEqual(store1.find(id: recA.id)?.closed, false)
+
+    // 2. 모르는 비지 않은 401 reason("future_operator_stop") -> 값을 가리지 않고 closed 저장
+    lock.lock(); relayStatus = 401; relayBody = #"{"reason":"future_operator_stop"}"#; lock.unlock()
+    let rUnknownReason = try client1.http(method: "GET", path: "/s/\(recA.id)/api/v1/ping")
+    XCTAssertEqual(rUnknownReason.status, 401)
+    XCTAssertEqual(rUnknownReason.bodyString, #"{"reason":"future_operator_stop"}"#)
+    XCTAssertEqual(store1.find(id: recA.id)?.closed, true)
+
+    // 3. reopen의 join이 실패(503 / 401 serverReason)하면 closed 표시는 지워지지 않고 재시작 뒤에도 남는다!
+    lock.lock(); joinStatus = 503; joinBody = #"{}"#; lock.unlock()
+    let reopenFail503 = try client1.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+    XCTAssertEqual(reopenFail503.status, 200)
+    XCTAssertEqual(reopenFail503.bodyString, #"{"ok":false,"reason":"busy"}"#)
+    XCTAssertEqual(store1.find(id: recA.id)?.closed, true, "reopen 실패 시 closed가 풀리면 안 된다")
+
+    // reopen의 join이 401 + serverReason으로 실패 -> serverReason 포함 + closed 유지
+    lock.lock(); joinStatus = 401; joinBody = #"{"reason":"custom_ended"}"#; lock.unlock()
+    let reopenFail401 = try client1.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+    XCTAssertEqual(reopenFail401.status, 200)
+    XCTAssertEqual(reopenFail401.bodyString, #"{"ok":false,"reason":"unauthorized","serverReason":"custom_ended"}"#)
+    XCTAssertEqual(store1.find(id: recA.id)?.closed, true)
+    gw1.close()
+
+    // 재시작 뒤에도 여전히 closed, 중계는 403 closed(서버 도달 0건)
+    let (gw2, store2, _, _) = try makeGateway(kv: kv)
+    defer { gw2.close() }
+    let client2 = TestTlsClient(gateway: gw2)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true)
+    let hitsBeforeBlocked = serverA.hitCount()
+    let blockedAfterRestart = try client2.http(method: "GET", path: "/s/\(recA.id)/api/v1/ping")
+    XCTAssertEqual(blockedAfterRestart.status, 403)
+    XCTAssertEqual(blockedAfterRestart.headers.first("X-Fleet-Gateway-Error"), "closed")
+    XCTAssertEqual(serverA.hitCount(), hitsBeforeBlocked)
+
+    // 4. reopen의 join이 2xx 성공 -> 저장 후 성공 반환, 중계 다시 통과
+    lock.lock(); joinStatus = 200; joinBody = #"{"access":"full"}"#; relayStatus = 200; relayBody = #"{"ok":true}"#; lock.unlock()
+    let reopenOk = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+    XCTAssertEqual(reopenOk.status, 200)
+    XCTAssertEqual(reopenOk.bodyString, #"{"access":"full","ok":true}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, false)
+    XCTAssertEqual(try client2.http(method: "GET", path: "/s/\(recA.id)/api/v1/ping").status, 200)
+
+    // 5. attach가 401 serverReason을 받으면 serverReason을 싣고 closed 저장
+    lock.lock(); joinStatus = 401; joinBody = #"{"reason":"reclaimed"}"#; lock.unlock()
+    let attachReasoned = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/attach")
+    XCTAssertEqual(attachReasoned.status, 200)
+    XCTAssertEqual(attachReasoned.bodyString, #"{"ok":false,"reason":"unauthorized","serverReason":"reclaimed"}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true)
+
+    // 다시 reopen으로 열어 둔 뒤, POST /app/v1/servers/<id>/close 검증
+    lock.lock(); joinStatus = 200; joinBody = #"{"access":"full"}"#; lock.unlock()
+    XCTAssertEqual(try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen").status, 200)
+
+    let wsA = try client2.openWebSocket(path: "/s/\(recA.id)/api/v1/ws")
+    let wsB = try client2.openWebSocket(path: "/s/\(recB.id)/api/v1/ws")
+    defer { wsA.close(); wsB.close() }
+    let mux = try client2.openEventStream()
+    defer { mux.close() }
+    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
+    let chA = try client2.openChannel(streamId: sid, serverId: recA.id, path: "/api/v1/ev")
+    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chA } })
+
+    var serverChanges = 0
+    gw2.onServersChanged = { serverChanges += 1 }
+    lock.lock(); bDisconnected = false; lock.unlock()
+    let hitsBeforeClose = serverA.hitCount()
+
+    let closeResp1 = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/close")
+    XCTAssertEqual(closeResp1.status, 200)
+    XCTAssertEqual(closeResp1.bodyString, #"{"ok":true}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true)
+    XCTAssertEqual(serverA.hitCount(), hitsBeforeClose, "/close는 서버로 아무것도 보내지 않는다")
+    XCTAssertGreaterThanOrEqual(serverChanges, 1)
+    XCTAssertTrue(waitCondition(timeout: 2.0) { lock.lock(); defer { lock.unlock() }; return bDisconnected })
+    XCTAssertTrue(mux.waitUntil(timeout: 2.0) { evs in
+      evs.contains { $0.event == "x" && ($0.json?["c"] as? String) == chA && ($0.json?["gw"] as? String) == "closed" }
+    })
+    // B는 영향 없음
+    XCTAssertEqual(try wsB.echo("still-open"), "still-open")
+
+    // 이미 닫혀 있을 때 다시 /close 호출해도 그대로 {"ok":true}, closed 유지(표시 해제 불가)
+    let closeResp2 = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/close", body: Data(#"{"closed":false}"#.utf8))
+    XCTAssertEqual(closeResp2.status, 200)
+    XCTAssertEqual(closeResp2.bodyString, #"{"ok":true}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true)
+
+    // 새 링크 add가 실패하면 closed 유지
+    lock.lock(); joinStatus = 401; joinBody = #"{"error":"invalid_token"}"#; lock.unlock()
+    let linkPayload: [String: Any] = [
+      "v": 1, "endpoint": "https://127.0.0.1:\(serverA.port)",
+      "token": "sEPaty9_Yzq-N46FjCUfme4_DrCZeYlTitGcbWd8kLA",
+      "fingerprint": serverA.fingerprint, "label": "A",
+    ]
+    let code = try JSONSerialization.data(withJSONObject: linkPayload).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    let failedAdd = try client2.http(method: "POST", path: "/app/v1/servers", body: Data("{\"accessLink\":\"fleet://join?code=\(code)\"}".utf8))
+    XCTAssertEqual(failedAdd.status, 200)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true, "실패한 add는 closed를 지우면 안 된다")
+  }
+
+  func testWebSocketBidirectionalHighVolumeOrderingAndO9DifferentOriginSameFingerprintAndNonBlockingStorage() throws {
+    // 1. 양방향 WebSocket 300개 번호 붙인 메시지 동시 송수신 순서·내용 대조(프레임 비파싱 바이트 무결성)
+    let messageCount = 300
+    let serverReceivedLock = NSLock()
+    var serverReceived = Data()
+    let serverReadDone = expectation(description: "server received all 300 client messages")
+
+    let wsServer = try ScriptableTlsServer { req, conn in
+      if req.isWebSocketUpgrade {
+        let key = req.headers.first("Sec-WebSocket-Key") ?? ""
+        let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
+        let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { err in
+          guard err == nil else { conn.cancel(); return }
+          // 서버 -> 클라이언트 300개 동시 송신
+          DispatchQueue.global().async {
+            for i in 0..<messageCount {
+              let msg = Data("S2C:\(String(format: "%04d", i)):payload\n".utf8)
+              let sem = DispatchSemaphore(value: 0)
+              conn.send(content: msg, completion: .contentProcessed { _ in sem.signal() })
+              _ = sem.wait(timeout: .now() + .seconds(5))
+            }
+          }
+          // 클라이언트 -> 서버 수신 루프
+          var expectedBytes = 0
+          for i in 0..<messageCount { expectedBytes += "C2S:\(String(format: "%04d", i)):payload\n".utf8.count }
+          func readLoop() {
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, isComplete, error in
+              if let data, !data.isEmpty {
+                serverReceivedLock.lock()
+                serverReceived.append(data)
+                let done = serverReceived.count >= expectedBytes
+                serverReceivedLock.unlock()
+                if done { serverReadDone.fulfill(); return }
+              }
+              if !isComplete && error == nil { readLoop() }
+            }
+          }
+          readLoop()
+        })
+        return
+      }
+      // 느린 join (1.2초 지연) -> 저장소 쓰기와 로컬 제어가 망 대기 뒤에 서지 않는지 검증용
+      if req.target == "/api/v1/join" {
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(1200)) {
+          ScriptableTlsServer.sendSimple(
+            conn, status: 200, contentType: "application/json",
+            body: Data(#"{"access":"full"}"#.utf8),
+            extraHeaders: ["Set-Cookie: fleet_console_pairing_\(req.serverPort)=p; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"]
+          )
+        }
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+    }
+    defer { wsServer.stop() }
+
+    let (gw, store, jar, storage) = try makeGateway()
+    defer { gw.close() }
+    let rec = try registerServer(wsServer, in: store, jar: jar, label: "WS")
+    let client = TestTlsClient(gateway: gw)
+
+    let ws = try client.openWebSocket(path: "/s/\(rec.id)/api/v1/terminal/ws?ticket=abc")
+    defer { ws.close() }
+
+    let clientReadDone = expectation(description: "client received all 300 server messages")
+    var clientReceived = Data()
+    var expectedS2C = ""
+    var expectedC2S = ""
+    for i in 0..<messageCount {
+      expectedS2C += "S2C:\(String(format: "%04d", i)):payload\n"
+      expectedC2S += "C2S:\(String(format: "%04d", i)):payload\n"
+    }
+    let expectedS2CBytes = expectedS2C.utf8.count
+    DispatchQueue.global().async {
+      while clientReceived.count < expectedS2CBytes {
+        guard let chunk = try? ws.readChunk(maxLength: 8192), !chunk.isEmpty else { break }
+        clientReceived.append(contentsOf: chunk)
+      }
+      if clientReceived.count >= expectedS2CBytes { clientReadDone.fulfill() }
+    }
+    // 클라이언트 -> 서버 300개 동시 송신
+    for i in 0..<messageCount {
+      try ws.writeRaw(Array("C2S:\(String(format: "%04d", i)):payload\n".utf8))
+    }
+
+    wait(for: [serverReadDone, clientReadDone], timeout: 10.0)
+    serverReceivedLock.lock(); let c2sStr = String(decoding: serverReceived, as: UTF8.self); serverReceivedLock.unlock()
+    let s2cStr = String(decoding: clientReceived, as: UTF8.self)
+    XCTAssertEqual(c2sStr, expectedC2S, "클라이언트->서버 300개 양방향 순서·내용이 정확히 일치해야 한다")
+    XCTAssertEqual(s2cStr, expectedS2C, "서버->클라이언트 300개 양방향 순서·내용이 정확히 일치해야 한다")
+
+    // 2. O9 닫힘: 출처가 다르고 지문이 같은 두 대상은 서로 다른 서버로 저장된다(지문으로 묶지 않음).
+    let sharedFp = String(repeating: "F", count: 64)
+    let origin1 = PersistedTarget(
+      origin: "https://127.0.0.1:41001", hostname: "127.0.0.1", port: 41001, label: "Clone1",
+      fingerprint: sharedFp, loopback: LoopbackIdentity(host: "127.0.0.1", port: 0)
+    )
+    let origin2 = PersistedTarget(
+      origin: "https://127.0.0.1:41002", hostname: "127.0.0.1", port: 41002, label: "Clone2",
+      fingerprint: sharedFp, loopback: LoopbackIdentity(host: "127.0.0.1", port: 0)
+    )
+    let r1 = try XCTUnwrap(store.upsertRecord(origin1))
+    let r2 = try XCTUnwrap(store.upsertRecord(origin2))
+    XCTAssertNotEqual(r1.id, r2.id, "출처가 다르고 지문이 같으면 새 서버로 저장돼야 한다(O9)")
+    XCTAssertNotNil(store.find(id: r1.id))
+    XCTAssertNotNil(store.find(id: r2.id))
+
+    // 3. 저장소 쓰기와 로컬 제어 경로가 느린 망 대기(1.2s add/attach) 뒤에 줄 서지 않는다.
+    let slowJoinDone = expectation(description: "slow attach completed")
+    DispatchQueue.global().async {
+      _ = try? client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/attach")
+      slowJoinDone.fulfill()
+    }
+    Thread.sleep(forTimeInterval: 0.1) // attach가 서버 1.2s 대기에 진입한 상태
+    let tStore = DispatchTime.now()
+    XCTAssertTrue(storage.set("fleet-console.nonblock", "ok"))
+    let renameResp = try client.http(method: "PUT", path: "/app/v1/servers/\(r1.id)/label", body: Data(#"{"label":"FastRename"}"#.utf8))
+    let localMs = Int((DispatchTime.now().uptimeNanoseconds - tStore.uptimeNanoseconds) / 1_000_000)
+    XCTAssertEqual(renameResp.status, 204)
+    XCTAssertLessThan(localMs, 500, "저장소 쓰기와 로컬 제어가 1.2초 망 대기 뒤에 서면 안 된다 (실측 \(localMs)ms)")
+    wait(for: [slowJoinDone], timeout: 5.0)
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {
@@ -1156,6 +1513,12 @@ private final class TestWebSocket {
       out.append(contentsOf: chunk)
     }
     return String(decoding: out, as: UTF8.self)
+  }
+  func writeRaw(_ bytes: [UInt8]) throws {
+    try stream.write(bytes)
+  }
+  func readChunk(maxLength: Int) throws -> [UInt8] {
+    try stream.read(maxLength)
   }
   func close() { conn.cancel() }
 }

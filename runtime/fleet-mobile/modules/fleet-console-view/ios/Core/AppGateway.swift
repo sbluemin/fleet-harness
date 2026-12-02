@@ -8,7 +8,7 @@ import CryptoKit
 // - 네 갈래 경로: /console/...(실은 화면), /s/<id>/api/v1/...(대상 중계), /app/v1/...(앱 제어·묶음 스트림), 그 밖 404.
 // - 스레드를 붙잡지 않는(DispatchSemaphore 미사용) NWConnection 비동기 I/O + 비동기 WebSocket 양방향 파이프.
 // - 서버 중계 용량(전체 48칸·대상별 16칸)을 /console/·/app/v1/과 분리해 계수.
-// - 401 reason="reclaimed" 감지 시 동기 커밋으로 closed 표시 및 중계·채널 차단(네이티브 마지막 문).
+// - 401 응답 본문에 비지 않은 reason이 실려 있으면(값 무관) 동기 커밋으로 closed 표시 및 중계·채널 차단(네이티브 마지막 문).
 // - 기기 로그 범주 `FleetGateway`에 규격 3절과 글자까지 같은 한 줄 기록(민감 정보 무기록).
 
 public struct AppAssetEntry: Equatable, Codable, Sendable {
@@ -100,6 +100,7 @@ public enum ServerLinkState: String, Equatable, Sendable {
 public enum AppGatewayRoute: Equatable {
   case screenEntry
   case staticAsset(path: String)
+  case consoleNotFound
   case relay(targetId: String, upstreamTarget: String)
   case appEventsStream
   case appEventsOpenChannel(streamId: String)
@@ -109,6 +110,7 @@ public enum AppGatewayRoute: Equatable {
   case appRenameServer(id: String)
   case appAttachServer(id: String)
   case appReopenServer(id: String)
+  case appCloseServer(id: String)
   case appStartScan
   case appReadScan(requestId: String)
   case appNotFound
@@ -116,8 +118,36 @@ public enum AppGatewayRoute: Equatable {
 }
 
 public enum AppGatewayRouter {
+  /// 중계 경로(`/s/<id>/…` 접두 제거 후)와 묶음 스트림 채널 열기 `path`에 공통 적용하는 계약 API 경로 검사(규격 3절·5.1절).
+  /// - `/api/v1/` 접두 필수, 4096B 이하
+  /// - 공백·제어 문자(0x00–0x20, 0x7f), `#`, `\` 거절
+  /// - `//`, `.`, `..` 및 퍼센트 인코딩된 `%2e`·`%2f`·`%5c`(대소문자 무관) 거절
+  /// - `/api/v1/join` 및 `/api/v1/join/…`(쿼리·대소문자·퍼센트 인코딩 무관) 거절: join은 add·attach·reopen만 보낸다.
+  public static func isSafeRelayApiTarget(_ rawTarget: String) -> Bool {
+    guard rawTarget.hasPrefix("/api/v1/"), rawTarget.utf8.count <= 4096 else { return false }
+    if rawTarget.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F || $0 == "#" }) {
+      return false
+    }
+    let pathOnly: String
+    if let q = rawTarget.firstIndex(of: "?") {
+      pathOnly = String(rawTarget[..<q])
+    } else {
+      pathOnly = rawTarget
+    }
+    if !hasSafePathSyntax(pathOnly) {
+      return false
+    }
+    if isBlockedJoinPath(pathOnly) {
+      return false
+    }
+    return true
+  }
+
   /// 요청 method + target(path + optional ?query)을 규격 3절·4.3절 네 갈래로 분류한다.
   public static func route(method: String, rawTarget: String, knownStaticPaths: Set<String>) -> AppGatewayRoute {
+    if rawTarget.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F || $0 == "#" }) {
+      return .notFound
+    }
     let pathOnly: String
     let querySuffix: String
     if let q = rawTarget.firstIndex(of: "?") {
@@ -128,17 +158,10 @@ public enum AppGatewayRouter {
       querySuffix = ""
     }
 
-    guard !pathOnly.isEmpty, pathOnly.hasPrefix("/"), !pathOnly.hasPrefix("//") else {
-      return .notFound
-    }
-    let lowered = pathOnly.lowercased()
-    if lowered.contains("%2e") || lowered.contains("%2f") || lowered.contains("\\") {
+    guard !pathOnly.isEmpty, pathOnly.hasPrefix("/"), hasSafePathSyntax(pathOnly) else {
       return .notFound
     }
     let segments = pathOnly.split(separator: "/", omittingEmptySubsequences: false)
-    if segments.contains("..") || segments.contains(".") {
-      return .notFound
-    }
 
     // 1. 대상 중계 경로: /s/<id>/api/v1/<...>
     if pathOnly.hasPrefix("/s/") {
@@ -147,8 +170,8 @@ public enum AppGatewayRouter {
       let targetId = String(afterPrefix[..<slash])
       guard TargetStore.isValidId(targetId) else { return .notFound }
       let strippedPath = String(afterPrefix[slash...])
-      // 규격 3절: 뗀 경로가 /api/v1/로 시작하지 않으면 404 (서버로 나가지 않는다).
-      guard strippedPath.hasPrefix("/api/v1/") else { return .notFound }
+      // 규격 3절·5.1절: /api/v1/ 밖 경로와 /api/v1/join은 서버로 나가지 않고 404.
+      guard isSafeRelayApiTarget(strippedPath + querySuffix) else { return .notFound }
       return .relay(targetId: targetId, upstreamTarget: strippedPath + querySuffix)
     }
 
@@ -176,6 +199,7 @@ public enum AppGatewayRouter {
         case "label": return .appRenameServer(id: parts[1])
         case "attach": return .appAttachServer(id: parts[1])
         case "reopen": return .appReopenServer(id: parts[1])
+        case "close": return .appCloseServer(id: parts[1])
         default: return .appNotFound
         }
       }
@@ -198,13 +222,68 @@ public enum AppGatewayRouter {
       }
       let lastSegment = String(segments.last ?? "")
       if pathOnly.hasPrefix("/console/assets/") || lastSegment.contains(".") {
-        return .notFound
+        return .consoleNotFound
       }
       return .screenEntry
     }
 
     // 4. 그 밖은 404
     return .notFound
+  }
+
+  private static func hasSafePathSyntax(_ pathOnly: String) -> Bool {
+    if pathOnly.contains("//") || pathOnly.contains("\\") {
+      return false
+    }
+    let lowered = pathOnly.lowercased()
+    if lowered.contains("%2e") || lowered.contains("%2f") || lowered.contains("%5c") {
+      return false
+    }
+    let segments = pathOnly.split(separator: "/", omittingEmptySubsequences: false)
+    if segments.contains("..") || segments.contains(".") {
+      return false
+    }
+    return true
+  }
+
+  private static func isBlockedJoinPath(_ pathOnly: String) -> Bool {
+    let rawLower = pathOnly.lowercased()
+    if rawLower == "/api/v1/join" || rawLower.hasPrefix("/api/v1/join/") {
+      return true
+    }
+    let decodedLower = percentDecodeAscii(pathOnly).lowercased()
+    return decodedLower == "/api/v1/join" || decodedLower.hasPrefix("/api/v1/join/")
+  }
+
+  /// 퍼센트 인코딩된 ASCII 바이트(%6a 등)를 풀어 join 경로 우회를 차단한다(비ASCII/잘못된 시퀀스는 그대로 둔다).
+  private static func percentDecodeAscii(_ value: String) -> String {
+    let bytes = Array(value.utf8)
+    var out: [UInt8] = []
+    out.reserveCapacity(bytes.count)
+    var i = 0
+    while i < bytes.count {
+      if bytes[i] == 0x25, i + 2 < bytes.count,
+         let hi = hexNibble(bytes[i + 1]), let lo = hexNibble(bytes[i + 2]) {
+        let decoded = (hi << 4) | lo
+        if decoded <= 0x7F {
+          out.append(decoded)
+          i += 3
+          continue
+        }
+      }
+      out.append(bytes[i])
+      i += 1
+    }
+    return String(decoding: out, as: UTF8.self)
+  }
+
+  private static func hexNibble(_ byte: UInt8) -> UInt8? {
+    switch byte {
+    case 0x30...0x39: return byte - 0x30
+    case 0x41...0x46: return byte - 0x41 + 10
+    case 0x61...0x66: return byte - 0x61 + 10
+    default: return nil
+    }
   }
 }
 
@@ -267,7 +346,7 @@ protocol AppEventStreamServing: AnyObject {
   func openStream(client: AsyncByteStream, onClose: @escaping () -> Void)
   func openChannel(streamId: String, body: Data, completion: @escaping (Data, Int) -> Void)
   func closeChannel(streamId: String, channelId: String, completion: @escaping (Data, Int) -> Void)
-  func closeTargetChannels(targetId: String)
+  func closeTargetChannels(targetId: String, gwError: String)
   func closeAll()
 }
 
@@ -278,6 +357,7 @@ protocol AppControlServing: AnyObject {
   func handleRenameServer(id: String, body: Data, completion: @escaping (Data, Int) -> Void)
   func handleAttachServer(id: String, completion: @escaping (Data, Int) -> Void)
   func handleReopenServer(id: String, completion: @escaping (Data, Int) -> Void)
+  func handleCloseServer(id: String, completion: @escaping (Data, Int) -> Void)
   func handleStartScan(completion: @escaping (Data, Int) -> Void)
   func handleReadScan(requestId: String, completion: @escaping (Data, Int) -> Void)
 }
@@ -308,8 +388,10 @@ public final class AppGateway: @unchecked Sendable {
 
   /// 모든 NWConnection 비동기 콜백이 도는 단일 직렬 I/O 큐(스레드 고갈 원천 차단).
   let ioQueue = DispatchQueue(label: "fleet-mobile-app-gateway-io")
-  /// 파일 읽기·제어 경로 join이 도는 별도 큐(느린 중계가 화면 자산·제어를 막지 않는다).
+  /// 망을 기다리는 제어 경로(add/attach/reopen)와 정적 자산 읽기가 도는 별도 큐.
   let controlQueue = DispatchQueue(label: "fleet-mobile-app-gateway-control", attributes: .concurrent)
+  /// 망을 기다리지 않는 로컬 제어 경로(close/delete/rename/scan) 전용 큐.
+  let localControlQueue = DispatchQueue(label: "fleet-mobile-app-gateway-local-control", attributes: .concurrent)
   private let acceptQueue = DispatchQueue(label: "fleet-mobile-app-gateway-accept")
 
   private var listener: NWListener?
@@ -448,20 +530,22 @@ public final class AppGateway: @unchecked Sendable {
     if removed { onServersChanged?() }
   }
 
-  /// 규격 5.1절: 401 reason="reclaimed" 수신 시 동기 커밋으로 closed를 저장하고 서버 목록을 갱신한다.
-  public func markReclaimedClosed(id: String) {
+  /// 규격 5.1절: 401 응답에 비지 않은 reason이 실려 있으면(값 무관) 동기 커밋으로 closed를 저장하고 서버 목록을 갱신한다.
+  public func markClosedFromServerReason(id: String) {
     let changed = targetStore.setClosed(id: id, true)
     if changed {
       onServersChanged?()
     }
   }
 
-  /// 대상 하나를 지울 때 그 대상의 중계 소켓과 묶음 스트림 채널만 닫는다(다른 대상 무영향).
-  public func closeTargetConnections(id: String) {
-    eventMultiplexer?.closeTargetChannels(targetId: id)
+  /// 대상 하나의 중계 소켓과 묶음 스트림 채널만 닫는다(다른 대상 무영향).
+  public func closeTargetConnections(id: String, gwError: String = "unknown_server", clearUnpaired: Bool = true) {
+    eventMultiplexer?.closeTargetChannels(targetId: id, gwError: gwError)
     stateLock.lock()
     let hooks = Array((targetCancelHooks.removeValue(forKey: id) ?? [:]).values)
-    unpairedIds.remove(id)
+    if clearUnpaired {
+      unpairedIds.remove(id)
+    }
     stateLock.unlock()
     hooks.forEach { $0() }
   }
@@ -574,6 +658,13 @@ public final class AppGateway: @unchecked Sendable {
         let lines = try result.get()
         request = try HttpCodec.parseRequestLines(lines)
       } catch {
+        // 빈 preconnect/TLS 탐색 소켓(eof)은 불필요한 400 로그를 남기지 않고 조용히 닫는다.
+        if (error as? HttpCodecError)?.reason == "eof" {
+          client.close()
+          releaseClient()
+          return
+        }
+        FleetLog.gwOther(method: "UNKNOWN", status: 400, ms: Self.elapsedMs(since: startedNs))
         self.finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), release: releaseClient)
         return
       }
@@ -581,12 +672,14 @@ public final class AppGateway: @unchecked Sendable {
       // 규격 2절 불변식 4: 정확한 Host + 앱 쿠키 문
       let expectedHost = "\(self.host):\(self.port)"
       guard request.host == expectedHost, request.hasCookie(Self.cookieName, self.secret) else {
+        FleetLog.gwOther(method: request.method, status: 403, ms: Self.elapsedMs(since: startedNs))
         self.finishClient(client, data: HttpWire.plainResponse(status: 403, reason: "Forbidden", text: "Forbidden\n"), release: releaseClient)
         return
       }
 
       if request.method == "CONNECT" || request.target.hasPrefix("http://") || request.target.hasPrefix("https://")
         || !request.target.hasPrefix("/") || request.target.hasPrefix("//") {
+        FleetLog.gwOther(method: request.method, status: 400, ms: Self.elapsedMs(since: startedNs))
         self.finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), release: releaseClient)
         return
       }
@@ -616,9 +709,14 @@ public final class AppGateway: @unchecked Sendable {
     case .staticAsset(let path):
       serveStatic(path: path, method: request.method, isEntry: path == assets.manifest.entry, client: client, startedNs: startedNs, releaseClient: releaseClient)
 
-    case .notFound:
+    case .consoleNotFound:
       let ms = Self.elapsedMs(since: startedNs)
       FleetLog.gwConsole(method: request.method, status: 404, ms: ms)
+      finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
+
+    case .notFound:
+      let ms = Self.elapsedMs(since: startedNs)
+      FleetLog.gwOther(method: request.method, status: 404, ms: ms)
       finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
 
     case .appNotFound:
@@ -707,7 +805,7 @@ public final class AppGateway: @unchecked Sendable {
         finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
         return
       }
-      controlQueue.async {
+      localControlQueue.async {
         ctrl.handleDeleteServer(id: id) { responseData, status in
           self.ioQueue.async {
             self.finishApp(method: "DELETE", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
@@ -725,7 +823,7 @@ public final class AppGateway: @unchecked Sendable {
         return
       }
       readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { body in
-        self.controlQueue.async {
+        self.localControlQueue.async {
           ctrl.handleRenameServer(id: id, body: body) { responseData, status in
             self.ioQueue.async {
               self.finishApp(method: "PUT", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
@@ -772,6 +870,25 @@ public final class AppGateway: @unchecked Sendable {
         }
       }
 
+    case .appCloseServer(let id):
+      guard request.method == "POST" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let ctrl = controlHandler else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { _ in
+        self.localControlQueue.async {
+          ctrl.handleCloseServer(id: id) { responseData, status in
+            self.ioQueue.async {
+              self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+            }
+          }
+        }
+      }
+
     case .appStartScan:
       guard request.method == "POST" else {
         finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
@@ -782,9 +899,11 @@ public final class AppGateway: @unchecked Sendable {
         return
       }
       readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { _ in
-        ctrl.handleStartScan { responseData, status in
-          self.ioQueue.async {
-            self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+        self.localControlQueue.async {
+          ctrl.handleStartScan { responseData, status in
+            self.ioQueue.async {
+              self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+            }
           }
         }
       }
@@ -798,9 +917,11 @@ public final class AppGateway: @unchecked Sendable {
         finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
         return
       }
-      ctrl.handleReadScan(requestId: requestId) { responseData, status in
-        self.ioQueue.async {
-          self.finishApp(method: "GET", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+      localControlQueue.async {
+        ctrl.handleReadScan(requestId: requestId) { responseData, status in
+          self.ioQueue.async {
+            self.finishApp(method: "GET", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+          }
         }
       }
     }
@@ -1090,8 +1211,8 @@ public final class AppGateway: @unchecked Sendable {
         return
       }
 
-      // 규격 5.1절: 401 응답은 본문(최대 4 KiB)을 먼저 검사해 "reason":"reclaimed"면 동기 커밋으로
-      // closed 표시를 저장한 뒤, 응답을 손대지 않고 문서로 넘긴다.
+      // 규격 5.1절: 401 응답은 본문(최대 4 KiB)을 먼저 검사해 비지 않은 "reason" 문자열이 실려 있으면(값 무관)
+      // 동기 커밋으로 closed 표시를 저장한 뒤, 응답을 손대지 않고 문서로 넘긴다.
       if response.code == 401 {
         upstream.readBodyPrefixForInspection(
           kind: response.bodyKind,
@@ -1103,8 +1224,8 @@ public final class AppGateway: @unchecked Sendable {
             self.logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
             self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
           case .success(let parts):
-            if Self.extractJsonReason(parts.decodedPrefix) == "reclaimed" {
-              self.markReclaimedClosed(id: targetId)
+            if Self.extractJsonReason(parts.decodedPrefix) != nil {
+              self.markClosedFromServerReason(id: targetId)
             }
             var initial = headWire
             initial.append(parts.wirePrefix)
@@ -1236,7 +1357,7 @@ public final class AppGateway: @unchecked Sendable {
     guard !data.isEmpty,
           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           let reason = obj["reason"] as? String,
-          !reason.isEmpty
+          !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return nil }
     return reason
   }

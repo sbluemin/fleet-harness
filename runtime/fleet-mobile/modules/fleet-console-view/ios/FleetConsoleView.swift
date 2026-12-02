@@ -24,6 +24,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private let deviceStorage = DeviceStorage()
   private let appearanceStore = AppearanceStore(store: UserDefaultsKeyValueStore(suiteName: "fleet-mobile-appearance"))
   private let bootQueue = DispatchQueue(label: "fleet-mobile-view-boot")
+  /// 기기 저장소 쓰기 전용 직렬 큐(망 대기 add/attach/reopen과 분리해 쓰기 순서 유지·비차단).
+  private let storageQueue = DispatchQueue(label: "fleet-mobile-device-storage")
   private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveOsDeepLink(link) }
 
   private var gateway: AppGateway?
@@ -408,9 +410,13 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       ])
 
     case .store(let key, let value):
-      _ = deviceStorage.set(key, value)
-      if let view = webView {
-        installUserScripts(on: view.configuration.userContentController, gateway: gw)
+      storageQueue.async { [weak self] in
+        guard let self else { return }
+        _ = self.deviceStorage.set(key, value)
+        self.main {
+          guard !self.detached, let view = self.webView, let currentGw = self.gateway else { return }
+          self.installUserScripts(on: view.configuration.userContentController, gateway: currentGw)
+        }
       }
 
     case .open(let url):

@@ -6,6 +6,7 @@ import os
 //   꼬리표(iOS 범주)는 `FleetGateway`. 경로, 쿼리, 주소, 쿠키, 링크, 본문은 절대 남기지 않는다.
 //   gw console <METHOD> <status> <ms>ms
 //   gw app <METHOD> <status> <ms>ms
+//   gw other <METHOD> <status> <ms>ms
 //   gw s <connectionId> <METHOD> <status> <ms>ms [<게이트웨이 오류>]
 //   gw ws <connectionId> open <status>
 //   gw ws <connectionId> end <ms>ms
@@ -60,6 +61,10 @@ enum FleetLog {
 
   static func gwApp(method: String, status: Int, ms: Int) {
     emitGateway("gw app \(method) \(status) \(max(0, ms))ms")
+  }
+
+  static func gwOther(method: String, status: Int, ms: Int) {
+    emitGateway("gw other \(method) \(status) \(max(0, ms))ms")
   }
 
   static func gwServer(id: String, method: String, status: Int, ms: Int, error: String? = nil) {

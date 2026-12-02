@@ -7,7 +7,7 @@ import Network
 // - 한 서버가 응답 머리를 늦게 주거나 이벤트 중간에 멈춰도 다른 채널의 이벤트는 지연 없이 제때 내려온다.
 // - 내려보내는 쓰기는 이벤트 단위로 직렬화돼 한 이벤트의 줄이 다른 이벤트와 절대 섞이지 않는다.
 // - 내려오는 스트림이 끊기면(FIN/RST/오류) 즉시 감지해 그 스트림의 모든 업스트림 채널 소켓을 닫는다.
-// - 채널이 401 reason="reclaimed"로 끝나면 규격 5.1절대로 동기 커밋으로 closed를 세운다.
+// - 채널이 비지 않은 reason이 실린 401(값 무관)로 끝나면 규격 5.1절대로 동기 커밋으로 closed를 세운다.
 
 public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sendable {
   public static let maxChannelsPerStream = 64
@@ -58,16 +58,14 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
       guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
             let serverId = obj["server"] as? String,
             let rawPath = obj["path"] as? String,
-            TargetStore.isValidId(serverId),
-            Self.isSafeApiPath(rawPath) else {
-        // 규격 3절: /api/v1/ 밖 경로는 서버로 나가지 않고 404 (JSON 형식이 깨진 경우는 400)
-        if let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-           let rawPath = obj["path"] as? String,
-           !rawPath.hasPrefix("/api/v1/") {
-          completion(HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), 404)
-        } else {
-          completion(HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), 400)
-        }
+            TargetStore.isValidId(serverId) else {
+        completion(HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), 400)
+        return
+      }
+      // 규격 3절·5.1절: /api/v1/ 밖 경로, /api/v1/join(쿼리·대소문자·인코딩 무관),
+      // 공백·제어 문자(0x00–0x20, 0x7f), %2e·%2f·%5c, .., //, \ 모두 서버로 보내지 않고 404.
+      guard Self.isSafeApiPath(rawPath) else {
+        completion(HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), 404)
         return
       }
 
@@ -137,14 +135,14 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     }
   }
 
-  func closeTargetChannels(targetId: String) {
+  func closeTargetChannels(targetId: String, gwError: String = "unknown_server") {
     ioQueue.async { [weak self] in
       guard let self else { return }
       for session in self.streams.values {
         let matching = session.channels.values.filter { $0.targetId == targetId }
         for channel in matching {
           session.channels.removeValue(forKey: channel.channelId)
-          channel.closeForRemovedTarget()
+          channel.closeForTarget(gwError: gwError)
         }
       }
     }
@@ -167,21 +165,7 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
   }
 
   static func isSafeApiPath(_ rawPath: String) -> Bool {
-    guard rawPath.hasPrefix("/api/v1/"), rawPath.utf8.count <= 4096 else { return false }
-    if rawPath.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F || $0 == "#" || $0 == "\\" }) {
-      return false
-    }
-    let pathOnly: String
-    if let q = rawPath.firstIndex(of: "?") {
-      pathOnly = String(rawPath[..<q])
-    } else {
-      pathOnly = rawPath
-    }
-    let lowered = pathOnly.lowercased()
-    if lowered.contains("%2e") || lowered.contains("%2f") { return false }
-    let segments = pathOnly.split(separator: "/", omittingEmptySubsequences: false)
-    if segments.contains("..") || segments.contains(".") { return false }
-    return true
+    AppGatewayRouter.isSafeRelayApiTarget(rawPath)
   }
 
   // MARK: - Downstream SSE stream session (단일 ioQueue에서 실행)
@@ -403,8 +387,9 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
       finish(status: openedStatus ?? 0, logEndStatus: openedStatus ?? 0, gwError: nil, reason: nil, emitX: false)
     }
 
-    func closeForRemovedTarget() {
-      finish(status: 0, logEndStatus: openedStatus ?? 404, gwError: "unknown_server", reason: nil, emitX: true)
+    func closeForTarget(gwError: String) {
+      let fallbackStatus = gwError == "closed" ? 403 : 404
+      finish(status: 0, logEndStatus: openedStatus ?? fallbackStatus, gwError: gwError, reason: nil, emitX: true)
     }
 
     private func sendRequest(on stream: AsyncByteStream) {
@@ -464,7 +449,7 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
           do { try gateway.cookies.applyRemote(self.target.origin, self.target.port, setCookies) } catch { /* drop invalid */ }
         }
 
-        // 401: 본문(최대 4 KiB)에서 reason 추출, reclaimed면 동기 커밋으로 closed 표시
+        // 401: 본문(최대 4 KiB)에서 비지 않은 reason이 실려 있으면(값 무관) 동기 커밋으로 closed 표시
         if response.code == 401 {
           stream.readBodyPrefixForInspection(
             kind: response.bodyKind,
@@ -478,8 +463,8 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
             } else {
               reason = nil
             }
-            if reason == "reclaimed" {
-              self.gateway?.markReclaimedClosed(id: self.targetId)
+            if reason != nil {
+              self.gateway?.markClosedFromServerReason(id: self.targetId)
             }
             FleetLog.gwChannelOpen(id: self.targetId, status: 401)
             self.finish(status: 401, logEndStatus: 401, gwError: nil, reason: reason, emitX: true)
