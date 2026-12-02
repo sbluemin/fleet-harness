@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.27, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.28, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -675,6 +675,7 @@ A packaged Desktop installs a newer Console release on every boot, while the she
 | Exports `./desktop-protocol`, `./access-protocol`, `./cli`, with the exact export sets `verify-desktop-protocol-compatibility.mjs` pins | core |
 | `/console/` address serving a working document | core serves, screen-web builds |
 | Data directory `~/.fleet/console`, readable by the new core without a manual step | core |
+| A bundle the old shells' own Node can run: every Desktop from 0.1.0 to 0.49.2 embeds Node 22.23.1 on every platform, so the published `engines.node` stays satisfiable by 22.23.1 (today `>=20.19.0`, build target `node20`); raising it past 22.23.1 makes old shells reject the bundle. A check pins this. | core (packaging), integration (the check) |
 
 ### Old shell meets new core
 
@@ -695,7 +696,7 @@ What must work for a person on an old shell with a new core:
 
 What may be missing on an old shell: popups crossing page views, several servers at once and seamless switching, anything that needs the new slots.
 
-The core keeps the server endpoints an old shell calls until the compatibility folders are retired. The inventory was measured by the desktop lane from the released shell (`v1.324.0`, Desktop 0.49.2) and is kept in that lane's evidence as `surveys/old-shell-signals.md`; the whole list matches Desktop 0.40.0 through 0.49.2, and the boot path and the shell-update way out are the same back to 0.13.0. What it comes down to:
+The core keeps the server endpoints an old shell calls until the compatibility folders are retired. The inventory was measured by the desktop lane from the released shell (`v1.324.0`, Desktop 0.49.2) and is kept in that lane's evidence as `surveys/old-shell-signals.md`; the whole list matches Desktop 0.42.0 through 0.49.2 (the eight calls only earlier shells made are already gone from `canary` and are not brought back), and the boot path and the shell-update way out are the same back to 0.13.0. What it comes down to:
 
 - **Boot:** the lock file an old shell reads (`console.lock` with `owner.kind: "desktop"` and protocol version 1), `GET /api/v1/health` (fallback `GET /health`) with the lock token, and `GET /console/` returning a document that finishes loading.
 - **Entry cover:** the document sets `data-fleet-console-ready` on `<html>` and shows a `[data-fleet-brand-mark]` element once fonts have loaded; without them the old shell waits two seconds before lifting its cover. This is the legacy web implementation's use of `shell.signalReady`.
@@ -709,6 +710,8 @@ The core keeps the server endpoints an old shell calls until the compatibility f
 - **Status:** `GET /api/v1/status` with `name`, `version`, `updateAvailable`, `latestVersion` and `shellUpdateRequired`; `GET /api/v1/desktop/theme` with its events and `PUT /api/v1/desktop/theme/overlay`.
 
 The path-by-path list — who calls each, which fields the shell reads, and what the person loses without it — is section 7 of the core lane's `measure/old-shell-requirements.md`.
+
+**When this goes away.** The sidebar relays and the roster read exist only for compatibility. They are removed when the compatibility folders are retired, which is the same decision as no longer accepting Desktop 0.49.2 and earlier and Mobile 0.10.0 and earlier.
 
 A new shell that meets an old core (a remote server not yet updated) sees 404 on the contract endpoint and reports that one connection as `incompatible` ([section 5](#5-api-contract-version)).
 
@@ -799,3 +802,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.25 | 2026-12-02 | Section 9 inventory completed from the core lane's cross-check: Stop and restart, Fleet Browser, Remote attach and roster, and Status are added to the six groups; the five pre-load `desktop/*` snapshots stay supported instead of answering 404. |
 | v0.26 | 2026-12-02 | Section 7 rule 5: where the connection limit sits on Desktop (upstream of the main process, six per server), from the desktop lane's measurement. Status line names the buildable baseline. |
 | v0.27 | 2026-12-02 | Section 9: how an old Mobile app below the floor gets its update prompt (a static banner from `compat/mobile-legacy`), from the screen-web lane's measurement of Mobile 0.2.0 to 0.10.0. |
+| v0.28 | 2026-12-02 | Section 9 (core lane's measurements): the bundle must stay runnable by the old shells' embedded Node 22.23.1, pinned by a check; the inventory matches Desktop 0.42.0 to 0.49.2, not 0.40.0; the condition for removing the sidebar relays and the roster read. |
