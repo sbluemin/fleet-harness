@@ -1,10 +1,10 @@
 import * as React from "react";
-import { createPortal } from "react-dom";
+import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { groupModelsByLaunchProvider, isLaunchProviderGlyphId, launchProviderCaption, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import type { MobileModelReset } from "./mobile-host.js";
 import { MobileSettingsRowLabelContext, Select, useMobileSettingsHost } from "./mobile-host.js";
-import { SegmentedThumb, useSelect } from "@fleet-console/ui/react";
+import { SegmentedThumb } from "@fleet-console/ui/react";
 import { type ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { SettingsSectionDescriptor } from "../shared/types.js";
 
@@ -197,6 +197,16 @@ export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProp
     setOpen(false);
     setPinned(false);
   }, []);
+  const anchorRefs = React.useMemo(() => [wrapRef] as const, []);
+
+  // 포털 없는 인라인 말풍선: `layerId`를 생략해 감싸고 있는 모달(`SettingsModal` 등)의 자식 층으로 등록해 LIFO 닫기를 보장한다.
+  usePopupDismiss({
+    open,
+    surfaceRef: bubbleRef,
+    anchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: close,
+  });
 
   React.useLayoutEffect(() => {
     if (!open) {
@@ -207,32 +217,16 @@ export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProp
     const bubble = bubbleRef.current;
     const wrap = wrapRef.current;
     if (!bubble || !wrap) return;
+    const win = getOwnerWindow(wrap);
+    const viewportW = win?.innerWidth ?? window.innerWidth;
+    const viewportH = win?.innerHeight ?? window.innerHeight;
     const rect = bubble.getBoundingClientRect();
-    const edge = wrap.closest("section")?.getBoundingClientRect().right ?? window.innerWidth;
-    setShiftX(Math.min(0, Math.round(Math.min(edge, window.innerWidth) - 8 - rect.right)));
-    if (rect.bottom > window.innerHeight - 8 && wrap.getBoundingClientRect().top > rect.height + 16) {
+    const edge = wrap.closest("section")?.getBoundingClientRect().right ?? viewportW;
+    setShiftX(Math.min(0, Math.round(Math.min(edge, viewportW) - 8 - rect.right)));
+    if (rect.bottom > viewportH - 8 && wrap.getBoundingClientRect().top > rect.height + 16) {
       setPlacement("up");
     }
   }, [open]);
-
-  React.useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (wrapRef.current && event.target instanceof Node && wrapRef.current.contains(event.target)) return;
-      close();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      close();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [open, close]);
 
   React.useEffect(() => clearCloseTimer, []);
 
