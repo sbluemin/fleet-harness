@@ -149,7 +149,7 @@ describe("password manager settings", () => {
     let leaked = false;
     const bubble = (event: Event) => { if ((event as KeyboardEvent).key === "Escape") leaked = true; };
     window.addEventListener("keydown", bubble);
-    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     window.removeEventListener("keydown", bubble);
     await flush();
     expect(leaked).toBe(false);
