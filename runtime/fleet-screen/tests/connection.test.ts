@@ -121,12 +121,12 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(conn.access.get()).toBeNull();
     expect(conn.status.get()).toBe("incompatible");
     expect(conn.contract.get()).toBeNull();
-    expect(earlyStream.state.get()).toBe("closed");
+    expect(earlyStream.state.get()).toBe("connecting");
     expect(transport.eventStreams).toHaveLength(0);
 
     const requestCountAtIncompat = transport.requests.length;
     const blockedStream = conn.events("/api/v1/agent/events");
-    expect(blockedStream.state.get()).toBe("closed");
+    expect(blockedStream.state.get()).toBe("connecting");
     expect(transport.eventStreams).toHaveLength(0);
 
     await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
@@ -274,7 +274,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
       expect(transport.joins.length).toBe(joinsBefore);
       expect(transport.closedFlag.value).toBe(true);
       expect(transport.closedFlag.writes).toEqual([true]);
-      expect(stream.state.get()).toBe("closed");
+      expect(stream.state.get()).toBe("connecting");
       expect(transport.openEventStreams()).toHaveLength(0);
       expect(openedSocket.socket.readyState).toBe(3);
       conn.dispose();
@@ -294,7 +294,9 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(transport.joins).toHaveLength(0);
 
     await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionHaltedError);
-    expect(conn.events("/api/v1/objectives/events").state.get()).toBe("closed");
+    const closedTimeStream = conn.events("/api/v1/objectives/events");
+    expect(closedTimeStream.state.get()).toBe("connecting");
+    closedTimeStream.close();
     await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
       kind: "unavailable",
       code: "closed",
@@ -402,7 +404,8 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     });
     await expect(c3.request("/api/v1/objectives/records")).rejects.toMatchObject({ transport: "pairing-needed" });
     expect(c3.status.get()).toBe("unauthorized");
-    expect(stream.state.get()).toBe("closed");
+    expect(stream.state.get()).toBe("connecting");
+    expect(t3.openEventStreams()).toHaveLength(0);
 
     // paired() recovers from unauthorized through connecting → join('open') → contract → open, and is a no-op elsewhere.
     const pairedTransitions: string[] = [];
@@ -1132,6 +1135,143 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(conn4.status.get()).toBe("open");
     expect(case4.getOverlaps()).toBe(0);
     conn4.dispose();
+  });
+
+  it("keeps event streams alive across halted states (closed, unauthorized, incompatible) and closes them only on stream.close() or dispose()", async () => {
+    const timers = createFakeConnectionTimers();
+
+    // 1. closed → reopen → open (both pre-halt stream and stream created while closed)
+    const tClosed = createFakeConnectionTransport();
+    const cClosed = createConnection(tClosed, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(cClosed.status.get()).toBe("open");
+
+    const receivedBeforeClosed: string[] = [];
+    const preStream = cClosed.events("/api/v1/objectives/events");
+    preStream.on("objective:changed", (data) => receivedBeforeClosed.push(data));
+    tClosed.eventStreams[0]?.emitOpen();
+    expect(preStream.state.get()).toBe("open");
+    tClosed.eventStreams[0]?.emitEvent("objective:changed", "{\"seq\":1}");
+    expect(receivedBeforeClosed).toEqual(["{\"seq\":1}"]);
+
+    // Enter closed via reasoned 401: upstream transport closes (0 open), stream stays "connecting" (not "closed").
+    tClosed.enqueueRequestFor(
+      "/api/v1/status",
+      createJsonResponse({ error: "unauthorized", reason: "reclaimed" }, 401),
+    );
+    await cClosed.request("/api/v1/status");
+    expect(cClosed.status.get()).toBe("closed");
+    expect(preStream.state.get()).toBe("connecting");
+    expect(tClosed.openEventStreams()).toHaveLength(0);
+
+    // Stream created while halted also stays live ("connecting") with 0 upstream opens until `open`.
+    const receivedDuringClosed: string[] = [];
+    const haltedStream = cClosed.events("/api/v1/agent/events");
+    haltedStream.on("agent:chunk", (data) => receivedDuringClosed.push(data));
+    expect(haltedStream.state.get()).toBe("connecting");
+    expect(tClosed.openEventStreams()).toHaveLength(0);
+
+    // A stream explicitly closed by caller while halted stays permanently closed even after reopen.
+    const callerClosedStream = cClosed.events("/api/v1/objectives/events");
+    callerClosedStream.close();
+    expect(callerClosedStream.state.get()).toBe("closed");
+
+    cClosed.reopen();
+    await flushMicrotasks();
+    expect(cClosed.status.get()).toBe("open");
+    expect(tClosed.openEventStreams()).toHaveLength(2);
+    const [reopenedPre, openedHalted] = tClosed.openEventStreams();
+    reopenedPre?.emitOpen();
+    openedHalted?.emitOpen();
+    expect(preStream.state.get()).toBe("open");
+    expect(haltedStream.state.get()).toBe("open");
+    expect(callerClosedStream.state.get()).toBe("closed");
+
+    reopenedPre?.emitEvent("objective:changed", "{\"seq\":2}");
+    openedHalted?.emitEvent("agent:chunk", "{\"seq\":10}");
+    expect(receivedBeforeClosed).toEqual(["{\"seq\":1}", "{\"seq\":2}"]);
+    expect(receivedDuringClosed).toEqual(["{\"seq\":10}"]);
+    cClosed.dispose();
+    expect(preStream.state.get()).toBe("closed");
+    expect(haltedStream.state.get()).toBe("closed");
+
+    // 2. unauthorized → paired() → open
+    const tUnauth = createFakeConnectionTransport();
+    const cUnauth = createConnection(tUnauth, defaultOptions(timers));
+    await flushMicrotasks();
+
+    const unauthEvents: string[] = [];
+    const unauthStream = cUnauth.events("/api/v1/objectives/events");
+    unauthStream.on("objective:changed", (data) => unauthEvents.push(data));
+    tUnauth.eventStreams[0]?.emitOpen();
+
+    tUnauth.enqueueRequestFor("/api/v1/status", () => {
+      throw createTransportError("pairing-needed", "unpaired");
+    });
+    await expect(cUnauth.request("/api/v1/status")).rejects.toThrow();
+    expect(cUnauth.status.get()).toBe("unauthorized");
+    expect(unauthStream.state.get()).toBe("connecting");
+    expect(tUnauth.openEventStreams()).toHaveLength(0);
+
+    const unauthLateEvents: string[] = [];
+    const unauthLateStream = cUnauth.events("/api/v1/agent/events");
+    unauthLateStream.on("agent:chunk", (data) => unauthLateEvents.push(data));
+    expect(unauthLateStream.state.get()).toBe("connecting");
+    expect(tUnauth.openEventStreams()).toHaveLength(0);
+
+    cUnauth.paired();
+    await flushMicrotasks();
+    expect(cUnauth.status.get()).toBe("open");
+    expect(tUnauth.openEventStreams()).toHaveLength(2);
+    for (const s of tUnauth.openEventStreams()) s.emitOpen();
+    tUnauth.openEventStreams()[0]?.emitEvent("objective:changed", "{\"after\":\"paired\"}");
+    tUnauth.openEventStreams()[1]?.emitEvent("agent:chunk", "{\"after\":\"paired\"}");
+    expect(unauthEvents).toEqual(["{\"after\":\"paired\"}"]);
+    expect(unauthLateEvents).toEqual(["{\"after\":\"paired\"}"]);
+    cUnauth.dispose();
+
+    // 3. incompatible → wake() → open (stream opened before incompatible AND stream created while incompatible)
+    const tIncompat = createFakeConnectionTransport({ home: true });
+    tIncompat.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    const cIncompat = createConnection(tIncompat, defaultOptions(timers, { id: "home", kind: "home" }));
+    const earlyIncompatEvents: string[] = [];
+    const earlyIncompatStream = cIncompat.events("/api/v1/objectives/events");
+    earlyIncompatStream.on("objective:changed", (data) => earlyIncompatEvents.push(data));
+    await flushMicrotasks();
+    expect(cIncompat.status.get()).toBe("incompatible");
+    expect(earlyIncompatStream.state.get()).toBe("connecting");
+    expect(tIncompat.openEventStreams()).toHaveLength(0);
+
+    const lateIncompatEvents: string[] = [];
+    const lateIncompatStream = cIncompat.events("/api/v1/agent/events");
+    lateIncompatStream.on("agent:chunk", (data) => lateIncompatEvents.push(data));
+    expect(lateIncompatStream.state.get()).toBe("connecting");
+    expect(tIncompat.openEventStreams()).toHaveLength(0);
+
+    // Server updates and now serves a compatible contract; wake() recovers to open and both streams open.
+    tIncompat.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+    cIncompat.wake("online");
+    await flushMicrotasks();
+    expect(cIncompat.status.get()).toBe("open");
+    expect(tIncompat.openEventStreams()).toHaveLength(2);
+    for (const s of tIncompat.openEventStreams()) s.emitOpen();
+    tIncompat.openEventStreams()[0]?.emitEvent("objective:changed", "{\"after\":\"upgrade\"}");
+    tIncompat.openEventStreams()[1]?.emitEvent("agent:chunk", "{\"after\":\"upgrade\"}");
+    expect(earlyIncompatEvents).toEqual(["{\"after\":\"upgrade\"}"]);
+    expect(lateIncompatEvents).toEqual(["{\"after\":\"upgrade\"}"]);
+
+    // dispose() while halted permanently closes surviving streams.
+    tIncompat.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    tIncompat.openEventStreams()[0]?.emitError();
+    await flushMicrotasks();
+    expect(cIncompat.status.get()).toBe("incompatible");
+    expect(earlyIncompatStream.state.get()).toBe("connecting");
+    expect(tIncompat.openEventStreams()).toHaveLength(0);
+
+    cIncompat.dispose();
+    expect(earlyIncompatStream.state.get()).toBe("closed");
+    expect(lateIncompatStream.state.get()).toBe("closed");
+    expect(cIncompat.events("/api/v1/objectives/events").state.get()).toBe("closed");
   });
 
   it("leaves zero timers, zero open streams, and zero open sockets after dispose()", async () => {
