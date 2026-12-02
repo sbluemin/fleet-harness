@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.3, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.4, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -147,6 +147,8 @@ export interface ServerConnection {
   readonly status: SlotValue<ConnectionStatus>;
   /** Null until the contract answer has been read. */
   readonly contract: SlotValue<ApiContractInfo | null>;
+  /** What this attachment may do. `full` for the home server. Null until the runtime knows. */
+  readonly access: SlotValue<"full" | "monitoring" | null>;
   /** `path` is a contract path, "/api/v1/...". */
   request(path: string, init?: RequestInit): Promise<Response>;
   /** Server-sent events. Reconnection belongs to the connection. */
@@ -179,16 +181,25 @@ export interface ConnectionSlot {
   readonly home: ServerConnection | null;
   /** Adding, pairing and forgetting servers. Null where the runtime has one fixed server (web). */
   readonly manage: ServerManagement | null;
+  /**
+   * The connection the runtime suggests showing first when the screen has no stored choice of its own
+   * (after a reinstall, the server last shown). Read once at mount. Null when the runtime has no suggestion.
+   */
+  readonly preferred: string | null;
 }
 
 export interface ServerManagement {
   /** Starts pairing from an access link or QR payload. Fingerprint confirmation is the runtime's own UI. */
   add(accessLink: string): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string }>;
   forget(id: string): Promise<void>;
+  /** Change the label the person sees. The connection's `label` value follows. */
+  rename(id: string, label: string): Promise<void>;
   /** Capture an access link with the device camera. Resolves null when the person cancels. Null where the runtime has no camera flow. */
   readonly scanAccessLink: (() => Promise<string | null>) | null;
 }
 ```
+
+Pairing again: `add` with a link to a server that is already registered re-pairs **that** connection and resolves with its existing id; the runtime decides "same server" from what it pinned. This is the way out of `unauthorized`. The connection object, its id and the screen state keyed by it survive; `status` goes back through `connecting`.
 
 Who draws what:
 
@@ -211,8 +222,19 @@ export interface ShellSlot {
   readonly appVersion: string | null;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
-  /** Tell the shell which colours the screen is showing, so native surfaces can match. */
-  setAppearance(appearance: { readonly scheme: "light" | "dark"; readonly background: string; readonly foreground: string }): void;
+  /** Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind the tokens `SystemBars` names. */
+  setAppearance(appearance: {
+    readonly scheme: "light" | "dark";
+    readonly background: string;
+    readonly foreground: string;
+    readonly surfaces?: { readonly bg: string; readonly bgDeep: string; readonly surface: string; readonly scrim: string };
+  }): void;
+  /** System bars the screen draws behind. Null where there are none. */
+  readonly systemBars: SystemBars | null;
+  /** Preferences the runtime keeps for the device. Null where the screen keeps them itself in browser storage. */
+  readonly preferences: DevicePreferences | null;
+  /** Device-level key-value storage that outlives a change of document origin. Null where browser storage already does. */
+  readonly storage: DeviceStorage | null;
   /** Open a link outside the screen. */
   openExternal(url: string): void;
   /** Window commands. Null where there is no window to command. */
@@ -228,6 +250,27 @@ export interface WindowControls {
   minimize(): void;
   toggleMaximize(): void;
   close(): void;
+}
+
+export interface SystemBars {
+  /** Which screen surface sits behind each bar now. The runtime paints the bar with that token's colour from the last `setAppearance`. */
+  setSurfaces(surfaces: { readonly top: "bg" | "bg-deep" | "scrim"; readonly bottom: "bg" | "bg-deep" | "surface" | "scrim" }): void;
+  /** Draw the screen under the system bars. `insets` then reports the bar sizes. */
+  setEdgeToEdge(enabled: boolean): void;
+}
+
+export interface DevicePreferences {
+  readonly colorMode: SlotValue<"system" | "dark" | "light">;
+  setColorMode(mode: "system" | "dark" | "light"): void;
+  readonly textSize: SlotValue<"small" | "default" | "large">;
+  setTextSize(size: "small" | "default" | "large"): void;
+}
+
+export interface DeviceStorage {
+  /** Synchronous: the runtime has loaded the stored values before it mounts the screen. */
+  get(key: string): string | null;
+  /** Null removes the key. Written through to the device; the next `get` sees it at once. */
+  set(key: string, value: string | null): void;
 }
 
 export interface BackNavigation {
@@ -302,7 +345,7 @@ export interface FontSlot {
   listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>;
   /** Families the entry bundles and has already made loadable. */
   readonly bundled: readonly string[];
-  /** Font scale the device asks for, 1 = default. */
+  /** Font scale the operating system asks for (accessibility setting), 1 = default. The person's own text-size choice is `shell.preferences.textSize`. */
   readonly scale: SlotValue<number>;
 }
 ```
@@ -450,7 +493,7 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | Console serves its own web build and is the sole published host of the web product | The web build belongs to `fleet-web`; Desktop and Mobile carry their own bundle of the shared screen. `@dotobokuri/fleet-console` stays the only published package and packs core and web. |
 | Dependencies flow Console composition → features → foundation inside one package | The five import rules of section 3 across packages; the feature and foundation layering still holds inside each package. |
 | Desktop is a shell over the Console public protocol and hands its window to `/console/` | Desktop loads its own bundled screen from the app origin; it still reaches core only through the protocol. |
-| Desktop adds no HTTP server | Unchanged, with one stated exception: the app-scheme relay, limited to registered server ids and contract paths. |
+| Desktop adds no HTTP server | Unchanged, with one stated exception: the app-scheme relay, limited to connection ids the runtime issued and contract paths. |
 | Do not add a catch-all contract package | Shared contracts live in `fleet-protocol` under per-feature directories; nothing feature-less is collected there. |
 | The remote listener holds one session at a time | Section 8. |
 
@@ -462,3 +505,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.1 | 2026-12-02 | Section 2: homes of the foundation packages and the three-way split of `features/<f>/shared` (path kept); `lifecycle` becomes a Node-only part of the protocol. R1 reworded to allow Node built-ins only in Node-only parts. Section 6.1: the screen draws the server list, switching and first-run state; `ServerManagement.scanAccessLink` added. Section 8: removal applies to the new screen and shells; section 9 governs what servers keep answering. Section 11: desktop measures in the macOS 27 and Windows 11 VMs. |
 | v0.2 | 2026-12-02 | Section 11: VM measurements run only in clones (`core-test`, `desktop-test`), never in the original VMs; clone memory cap and clean-up. |
 | v0.3 | 2026-12-02 | Sections 5 and 7: the relay path key is the runtime-issued `ServerConnection.id` (`/s/<connectionId>/`), not the server's self-declared `server.id`. |
+| v0.4 | 2026-12-02 | Slot members requested by the mobile lane, all additive: `ServerConnection.access`, `ConnectionSlot.preferred`, `ServerManagement.rename`, re-pairing through `add` keeps the connection id; `ShellSlot.systemBars`, `preferences`, `storage`, and `surfaces` on `setAppearance`. |
