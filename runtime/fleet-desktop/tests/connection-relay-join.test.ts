@@ -5,6 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import tls from "node:tls";
 
+import {
+  DESKTOP_BROWSER_OWNER_HEADER,
+  DESKTOP_BROWSER_VIEW_HEADER,
+  DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
+} from "@fleet-console/protocol/desktop";
 import { encodeAccessLink } from "@fleet-console/protocol/remote";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -243,9 +248,19 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       res.end(JSON.stringify({ server: "B" }));
     });
 
-    const homeObserved: Array<{ readonly origin: string | undefined; readonly auth: string | undefined }> = [];
+    const homeObserved: Array<{
+      readonly origin: string | undefined;
+      readonly auth: string | undefined;
+      readonly owner: string | string[] | undefined;
+      readonly secFetchSite: string | string[] | undefined;
+    }> = [];
     const homeServer = await startHttpTestServer((req, res) => {
-      homeObserved.push({ origin: req.headers.origin, auth: req.headers.authorization });
+      homeObserved.push({
+        origin: req.headers.origin,
+        auth: req.headers.authorization,
+        owner: req.headers[DESKTOP_BROWSER_OWNER_HEADER],
+        secFetchSite: req.headers["sec-fetch-site"],
+      });
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ server: "home" }));
     });
@@ -296,11 +311,7 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       approved: false,
     }).connection;
 
-    const HOME_LOCK_TOKEN = "HOME_SECRET_LOCK_TOKEN_XYZ_999";
-    const relay = createConnectionRelay({
-      registry,
-      getManagedAuth: (conn) => (conn.id === HOME_CONNECTION_ID ? { token: HOME_LOCK_TOKEN } : null),
-    });
+    const relay = createConnectionRelay({ registry });
     cleanups.push(() => relay.dispose());
 
     const appHandler = createDesktopAppProtocolHandler({
@@ -326,10 +337,17 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     expect(joinSubBlocked.status).toBe(404);
     expect(observedA).toHaveLength(0);
 
-    // 4. Home server gets managed Bearer lock token + loopback Origin; remote NEVER gets home lock token
+    // 4. Home document relay carries loopback Origin + Sec-Fetch-Site: same-origin and NEVER attaches management lock token or owner header
     const homeRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
     expect(homeRes.status).toBe(200);
-    expect(homeObserved).toEqual([{ origin: homeServer.origin, auth: `Bearer ${HOME_LOCK_TOKEN}` }]);
+    expect(homeObserved).toEqual([
+      {
+        origin: homeServer.origin,
+        auth: undefined,
+        owner: undefined,
+        secFetchSite: "same-origin",
+      },
+    ]);
 
     // 5. Upstream spoofed X-Fleet-Relay-Error and Set-Cookie are stripped; server Origin sent, X-Fleet-Relay-Request-Id stripped
     const spoofRes = await appHandler(
@@ -512,6 +530,136 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     const fastRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remote.id}/api/v1/fast`));
     expect(fastRes.status).toBe(200);
     expect(registry.snapshotRequestCredentials(remote.id)?.cookieHeader).toContain("FRESH_SAME_GEN");
+  });
+
+  it("enforces strict request header allowlist, omits lock token and owner headers, and stamps Sec-Fetch-Site: same-origin", async () => {
+    const capturedHome: Array<Record<string, string | string[] | undefined>> = [];
+    const capturedRemote: Array<Record<string, string | string[] | undefined>> = [];
+
+    const homeServer = await startHttpTestServer((req, res) => {
+      capturedHome.push({ ...req.headers });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      capturedRemote.push({ ...req.headers });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: homeServer.origin, label: "Home" });
+    const remote = registry.upsertRemote({
+      origin: remoteServer.origin,
+      hostname: "127.0.0.1",
+      port: remoteServer.port,
+      fingerprint: FP_A,
+      label: "Remote",
+      approved: true,
+    }).connection;
+
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/43.0.0",
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    const hostileHeaders: Record<string, string> = {
+      // Allowlisted standard headers
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "Accept-Language": "ko-KR,en;q=0.8",
+      "Last-Event-ID": "evt-42",
+      "If-None-Match": "\"etag-1\"",
+      "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT",
+      Range: "bytes=0-1023",
+      "Cache-Control": "no-cache",
+      // Management, spoofing, and unlisted headers that MUST NEVER reach upstream
+      Authorization: "Bearer document-forged-lock-token",
+      [DESKTOP_BROWSER_OWNER_HEADER]: "forged-owner-id",
+      [DESKTOP_BROWSER_VIEW_HEADER]: "forged-view-id",
+      "User-Agent": DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
+      Cookie: "fleet_console_session_999=forged",
+      Referer: "https://evil.example/leak",
+      "Sec-Fetch-Site": "cross-site",
+      "Sec-Fetch-Mode": "no-cors",
+      "Sec-Fetch-Dest": "empty",
+      "X-Custom-Header": "must-not-pass",
+      [RELAY_REQUEST_ID_HEADER]: "relay-header-audit-1",
+    };
+
+    const homeRes = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/desktop/browser`, {
+        method: "POST",
+        headers: hostileHeaders,
+        body: "{}",
+      }),
+    );
+    expect(homeRes.status).toBe(200);
+
+    const remoteRes = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${remote.id}/api/v1/contract`, {
+        method: "POST",
+        headers: hostileHeaders,
+        body: "{}",
+      }),
+    );
+    expect(remoteRes.status).toBe(200);
+
+    // Also verify a request with NO Sec-Fetch-Site header still arrives with Sec-Fetch-Site: same-origin.
+    const bareHomeRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
+    expect(bareHomeRes.status).toBe(200);
+
+    for (const [headers, expectedOrigin] of [
+      [capturedHome[0]!, homeServer.origin],
+      [capturedRemote[0]!, remoteServer.origin],
+    ] as const) {
+      // Allowlisted headers pass through
+      expect(headers["content-type"]).toBe("application/json");
+      expect(headers.accept).toBe("application/json, text/event-stream");
+      expect(headers["accept-language"]).toBe("ko-KR,en;q=0.8");
+      expect(headers["last-event-id"]).toBe("evt-42");
+      expect(headers["if-none-match"]).toBe("\"etag-1\"");
+      expect(headers["if-modified-since"]).toBe("Wed, 21 Oct 2015 07:28:00 GMT");
+      expect(headers.range).toBe("bytes=0-1023");
+      expect(headers["cache-control"]).toBe("no-cache");
+
+      // Management & unlisted headers NEVER reach upstream
+      expect(headers.authorization).toBeUndefined();
+      expect(headers[DESKTOP_BROWSER_OWNER_HEADER]).toBeUndefined();
+      expect(headers[DESKTOP_BROWSER_VIEW_HEADER]).toBeUndefined();
+      expect(headers.cookie).toBeUndefined();
+      expect(headers.referer).toBeUndefined();
+      expect(headers["sec-fetch-mode"]).toBeUndefined();
+      expect(headers["sec-fetch-dest"]).toBeUndefined();
+      expect(headers["x-custom-header"]).toBeUndefined();
+      expect(headers[RELAY_REQUEST_ID_HEADER.toLowerCase()]).toBeUndefined();
+
+      // Main-controlled Origin, Sec-Fetch-Site, and User-Agent (never document-forged)
+      expect(headers.origin).toBe(expectedOrigin);
+      expect(headers["sec-fetch-site"]).toBe("same-origin");
+      expect(headers["user-agent"]).toBe("FleetDesktop Electron/43.0.0");
+    }
+
+    expect(capturedHome[1]?.["sec-fetch-site"]).toBe("same-origin");
+    expect(capturedHome[1]?.authorization).toBeUndefined();
+    expect(capturedHome[1]?.[DESKTOP_BROWSER_OWNER_HEADER]).toBeUndefined();
+
+    // Even if misconfigured with the main-only shell report UA, relay refuses to emit it.
+    const reportUaRelay = createConnectionRelay({
+      registry,
+      userAgent: DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
+    });
+    cleanups.push(() => reportUaRelay.dispose());
+    const reportAppHandler = createDesktopAppProtocolHandler({
+      screenDistDir: makeTempDir(),
+      relayHandler: reportUaRelay.handler,
+    });
+    const res3 = await reportAppHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
+    expect(res3.status).toBe(200);
+    expect(capturedHome[2]?.["user-agent"]).not.toBe(DESKTOP_SCREEN_PERMISSION_REPORT_AGENT);
+    expect(capturedHome[2]?.["sec-fetch-site"]).toBe("same-origin");
   });
 });
 
