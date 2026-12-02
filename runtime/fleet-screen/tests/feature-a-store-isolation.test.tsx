@@ -133,7 +133,6 @@ import { openTheaterInbox, readTheaterInbox } from "../features/workspace/client
 
 const EXPECTED_FEATURE_A_RESET_KEYS = [
   "ai-gateway:model-roster",
-  "execution:conversation-view",
   "execution:group-timeline",
   "execution:ledger-split-panes",
   "execution:objective-reveals",
@@ -154,6 +153,7 @@ const PROMOTED_RETAINED_KEYS = [
   "execution:approvals",
   "execution:commander-ledger",
   "execution:composer-inbox",
+  "execution:conversation-view",
   "execution:group-drafts",
   "execution:marks",
   "execution:standalone-cli",
