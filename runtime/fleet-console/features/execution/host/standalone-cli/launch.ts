@@ -10,7 +10,7 @@ import type { AiGatewayStoredSettings, ProviderStatusMap } from "@fleet-console/
 import { FLEET_BROWSER_MCP_SERVER } from "../../../browser/host/mcp.js";
 import type { AiGatewayLaunchBinding } from "../agent/launch.js";
 import { applyAgentCliPathEnvOverlay, resolveAgentCliBinary } from "../agent/agent-cli-paths.js";
-import { stripConsoleInternalEnv, TERMINAL_TERM, withTerminalCapabilities } from "../terminal/launch-env.js";
+import { FLEET_CALLER_SESSION_ID_ENV, stripConsoleInternalEnv, TERMINAL_TERM, withTerminalCapabilities } from "../terminal/launch-env.js";
 import type { TerminalLaunchContext, TerminalLaunchSpec } from "../terminal/terminal-types.js";
 import { mergeStandaloneCliPluginEnv, readStandaloneCliPlugins, type StandaloneCliPlugin } from "./global-plugins.js";
 
@@ -202,6 +202,7 @@ export function createStandaloneCliLaunchResolver(
     // 전역 플러그인 MCP 선언의 `${VAR}` 키 — 자식이 플러그인을 읽으며 이 환경으로 펼친다. 키는 argv에 싣지 않는다.
     const plugins = readStandaloneCliPlugins(deps.globalPlugins);
     const launchEnv: Record<string, string> = { ...profile.env, ...mergeStandaloneCliPluginEnv(plugins) };
+    delete launchEnv[FLEET_CALLER_SESSION_ID_ENV];
     if (!inherited[FUNCTION_HOOKS_ENV_KEY]) delete launchEnv[FUNCTION_HOOKS_ENV_KEY];
     if (additionalDirectories.length > 0 && !launchEnv.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD) {
       launchEnv.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD = "1";

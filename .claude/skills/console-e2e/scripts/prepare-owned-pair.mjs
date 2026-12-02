@@ -18,11 +18,11 @@
  * and the lock is not live. A missing owner is allowed only when this run
  * created the directory and never started a live Console.
  */
-import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { callerHash as isolatedCallerHash, callerIdentity } from './isolated-env.mjs';
 
 function fail(message) {
   const error = new Error(message);
@@ -31,13 +31,8 @@ function fail(message) {
 }
 
 function callerHash() {
-  const id = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID
-    ? `fleet:${process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID}`
-    : process.env.CLAUDE_CODE_SESSION_ID
-      ? `claude:${process.env.CLAUDE_CODE_SESSION_ID}`
-      : '';
-  if (!id) fail('refusing to prepare or remove a run without a session id');
-  return createHash('sha256').update(id).digest('hex').slice(0, 16);
+  if (!callerIdentity()) fail('refusing to prepare or remove a run without a session id');
+  return isolatedCallerHash();
 }
 
 function readTrim(file) {

@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readOwnedRunReceipt } from './e2e-resources.mjs';
-import { callerHash } from './isolated-env.mjs';
+import { callerHash, callerIdentity } from './isolated-env.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const sibling = (name) => path.join(path.dirname(here), name);
@@ -384,7 +384,7 @@ async function main(argv) {
     return 0;
   }
   const opts = validateArgs(argv);
-  if (!process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID && !process.env.CLAUDE_CODE_SESSION_ID) refuse('no_caller_identity');
+  if (!callerIdentity()) refuse('no_caller_identity');
   const { action, objective, runDir, receiptFile } = opts;
   const receipt = readOwnedRunReceipt(receiptFile, opts);
   if (action === 'check' || action === 'start') {

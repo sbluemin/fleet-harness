@@ -353,6 +353,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         model: options.coordinates.model,
         // 라벨과 UUID 앞부분으로 세션 이름을 만든다. provider 세션 id와는 별개다.
         sessionName: `commodore-${(options.store.read(options.commodoreId)?.alias ?? "commodore").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 20) || "theater"}-${options.commodoreId.slice(0, 12)}`,
+        callerSessionId: `commodore:${options.commodoreId}`,
         ...(options.coordinates.effort ? { effort: options.coordinates.effort } : {}),
         systemPrompt: commodoreSystemPrompt(options.theaterLabel, options.language, { commodoreId: options.commodoreId, alias: options.store.read(options.commodoreId)?.alias, ...(options.voice ? { voice: options.voice } : {}) }),
         // 사령관은 fleet-memory를 쓴다. SDK 자동 메모리는 지휘관 설정과 무관하게 항상 끈다.

@@ -62,7 +62,7 @@ const PROTECTED_HOME_ENTRIES = [
 ];
 const MANAGED = ['HOME', 'TMPDIR', 'FLEET_DATA_DIR', 'FLEET_CONSOLE_DATA_DIR', 'FLEET_CONSOLE_DIR', 'FLEET_DESKTOP_DATA_DIR',
   'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_TMPDIR', 'PATH', 'USER', 'LOGNAME', 'ZDOTDIR', 'HISTFILE', 'INIT_CWD'];
-const REFUSED_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|COOKIE|SESSION_ACCESS|^ANTHROPIC_|^OPENAI_|^AWS_|^CLAUDE_SECURESTORAGE_CONFIG_DIR$|^CLAUDE_CODE_CHILD_SESSION$|^SSH_AUTH_SOCK$/i;
+const REFUSED_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|COOKIE|SESSION_ACCESS|^ANTHROPIC_|^OPENAI_|^AWS_|^CLAUDE_SECURESTORAGE_CONFIG_DIR$|^CLAUDE_CODE_CHILD_SESSION$|^CLAUDE_CODE_SESSION_ID$|^FLEET_CONSOLE_WORKSPACE_SESSION_ID$|^FLEET_CONSOLE_SESSION_ID$|^SSH_AUTH_SOCK$/i;
 // Fixed, publicly documented local placeholders. Anything else under a credential-like name is refused.
 const PLACEHOLDERS = { ANTHROPIC_API_KEY: 'sk-ant-fleet-local' };
 const SYSTEM_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
@@ -105,12 +105,22 @@ function findOnPath(name) {
   return null;
 }
 
-/** A non-secret caller identity that survives a session resume; only its hash is stored. */
-export function callerHash() {
-  const id = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID
-    ? `fleet:${process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID}`
-    : process.env.CLAUDE_CODE_SESSION_ID ? `claude:${process.env.CLAUDE_CODE_SESSION_ID}` : 'none';
-  return createHash('sha256').update(id).digest('hex').slice(0, 16);
+/** A non-secret caller identity that survives a session resume; Fleet session id takes precedence over standalone Claude Code. */
+export function callerIdentity(env = process.env) {
+  const fleet = typeof env.FLEET_CONSOLE_WORKSPACE_SESSION_ID === 'string'
+    ? env.FLEET_CONSOLE_WORKSPACE_SESSION_ID.trim()
+    : '';
+  if (fleet) return `fleet:${fleet}`;
+  const claude = typeof env.CLAUDE_CODE_SESSION_ID === 'string'
+    ? env.CLAUDE_CODE_SESSION_ID.trim()
+    : '';
+  if (claude) return `claude:${claude}`;
+  return null;
+}
+
+/** Short hash of the caller identity, stored in run-dir owner and receipt creator. */
+export function callerHash(env = process.env) {
+  return createHash('sha256').update(callerIdentity(env) ?? 'none').digest('hex').slice(0, 16);
 }
 
 /** Lock state from its port and pid only (references/setup.md#read-the-lock-without-the-token) and a signal-0 probe. */
