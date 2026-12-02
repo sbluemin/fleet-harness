@@ -161,9 +161,12 @@ export interface ManagedConnection extends ServerConnection {
   /**
    * The runtime's one way to say that conditions changed outside the document: the network came back (`"online"`) or the
    * device or app woke up (`"resume"`). A runtime also calls it with `"online"` when a server it manages has just come
-   * up. While `reconnecting` the connection tries again now instead of waiting out its
-   * timer. While `open` it checks its open streams and sockets, since a sleep can kill them without an error. In
-   * `closed`, `unauthorized` and `incompatible` it does nothing.
+   * up. While `reconnecting` the connection tries again now instead of waiting out its timer. While `open` it checks its
+   * open streams and sockets, since a sleep can kill them without an error. While `incompatible` it asks for the contract
+   * once more: unless the answer is still a 404 or a version this screen cannot use, the connection opens again from the
+   * start (join with `"open"`, then the contract), since a server that was updated has restarted and lost its sessions.
+   * In `closed` and `unauthorized` it does nothing. `reopen()` on an `incompatible` connection does the same check when
+   * the person asks for it.
    */
   wake(reason: "online" | "resume"): void;
   /**

@@ -9,8 +9,45 @@ import type { ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 
 import { chatReplayFromTranscriptLine } from "../../features/execution/host/agent/chat-events.js";
 import { AgentChatRegistry, createTranscriptReplayer, readTranscriptHistory, type AgentChatSessionSeed } from "../../features/execution/host/agent/chat-session.js";
-import { initialAgentChatLogState, reduceAgentChatLog, splitAgentChatTurn } from "../../../fleet-screen/features/execution/client/agent/chat/chat-events.js";
 import type { AgentChatJournalEvent, AgentChatStreamEvent } from "../../features/execution/host/agent/chat-events.js";
+
+const CHAT_SESSION_VECTORS = JSON.parse(
+  readFileSync(
+    new URL("../../../fleet-protocol/features/execution/shared/conversation/vectors/chat-session-journals.json", import.meta.url),
+    "utf8",
+  ),
+) as {
+  readonly chatBornLive: readonly AgentChatJournalEvent[];
+  readonly chatBornRestored: readonly AgentChatJournalEvent[];
+  readonly workflowActualModel: readonly AgentChatJournalEvent[];
+  readonly workflowHugeTranscript: readonly AgentChatJournalEvent[];
+  readonly workflowWide: readonly AgentChatJournalEvent[];
+  readonly compactionMidLate: readonly AgentChatJournalEvent[];
+  readonly compactionMidWatching: readonly AgentChatJournalEvent[];
+  readonly compactionBoundariesLive: readonly AgentChatJournalEvent[];
+  readonly compactionBoundariesLate: readonly AgentChatJournalEvent[];
+  readonly acpReplayTools: readonly AgentChatJournalEvent[];
+};
+
+const FIXED_VECTOR_CLOCK = 1_800_000_000_000;
+
+function normalizeJournalForVector(
+  entries: readonly AgentChatJournalEvent[],
+  windowStart: number,
+  windowEnd: number,
+): readonly AgentChatJournalEvent[] {
+  const pin = (ms: number | undefined): number | undefined =>
+    ms !== undefined && ms >= windowStart && ms <= windowEnd ? FIXED_VECTOR_CLOCK : ms;
+  return entries.map((entry) => {
+    const ev = entry.event as Record<string, unknown>;
+    const event = typeof ev.at === "number" ? { ...ev, at: pin(ev.at) } : ev;
+    return {
+      seq: entry.seq,
+      ...(entry.at !== undefined ? { at: pin(entry.at) } : {}),
+      event,
+    } as AgentChatJournalEvent;
+  });
+}
 
 const temporaryDirectories: string[] = [];
 
@@ -273,6 +310,7 @@ function withoutSnapshotEnd(events: readonly AgentChatJournalEvent[]): readonly 
 
 describe("AgentChatRegistry — chat-born sessions", () => {
   it("starts the first turn without a resume coordinate after an empty replay boundary", async () => {
+    const windowStart = Date.now();
     const home = tempDir("chat-home-");
     const { factory, openSession, sends, liveSession } = createFakeSdkFactory([
       { messages: [{ type: "assistant", message: { content: [{ type: "tool_use", id: "read-1", name: "Read", input: { file_path: "source.ts" } }] } }] },
@@ -296,8 +334,9 @@ describe("AgentChatRegistry — chat-born sessions", () => {
     ]);
     const restored: AgentChatJournalEvent[] = [];
     session.subscribe((entry) => restored.push(entry))();
-    const fold = (entries: readonly AgentChatJournalEvent[]) => entries.reduce((log, entry) => reduceAgentChatLog(log, { ...entry.event, receivedAt: entry.at }), initialAgentChatLogState);
-    expect(fold(restored).turns).toEqual(fold(events).turns);
+    const windowEnd = Date.now();
+    expect(normalizeJournalForVector(events, windowStart, windowEnd)).toEqual(CHAT_SESSION_VECTORS.chatBornLive);
+    expect(normalizeJournalForVector(restored, windowStart, windowEnd)).toEqual(CHAT_SESSION_VECTORS.chatBornRestored);
 
     expect(cancelComputerUse).toHaveBeenCalledTimes(1);
     expect(sends).toEqual(["let us talk about the render path"]);
@@ -569,6 +608,7 @@ describe("AgentChatRegistry", () => {
  */
 describe("AgentChatRegistry — background jobs", () => {
   it("shows a workflow agent's actual response model, not the requested pin", async () => {
+    const windowStart = Date.now();
     const sessionId = "sess-wf-model";
     const transcriptPath = writeTranscript(sessionId, []);
     const agentId = "a1b2c3d4e5f6a7b8";
@@ -680,23 +720,7 @@ describe("AgentChatRegistry — background jobs", () => {
     });
     expect(replayed?.event.kind === "job-progress" ? replayed.event.stages?.[0]?.agents[1]?.model : "missing").toBeUndefined();
 
-    let log = initialAgentChatLogState;
-    for (const entry of seen) {
-      log = reduceAgentChatLog(log, { ...entry.event, receivedAt: entry.at });
-    }
-    expect(log.jobs).toHaveLength(1);
-    expect(log.jobs[0]).toMatchObject({
-      id: "wf-1",
-      kind: "workflow",
-      open: false,
-      status: "completed",
-      stages: [{
-        agents: [
-          { label: "grok-run", model: "claude-gateway--xai--grok-4.7" },
-          { label: "pending-run", state: "start" },
-        ],
-      }],
-    });
+    expect(normalizeJournalForVector(seen, windowStart, Date.now())).toEqual(CHAT_SESSION_VECTORS.workflowActualModel);
     await registry.disposeAll();
   });
 
@@ -866,6 +890,7 @@ describe("AgentChatRegistry — background jobs", () => {
   });
 
   it("reads the actual model when the last assistant record is larger than the first tail window", async () => {
+    const windowStart = Date.now();
     const sessionId = "sess-wf-huge";
     const transcriptPath = writeTranscript(sessionId, []);
     const agentId = "c1d2e3f4a5b6c7d8";
@@ -914,13 +939,12 @@ describe("AgentChatRegistry — background jobs", () => {
         stages: [{ agents: [{ model: "claude-gateway--xai--grok-4.7" }] }],
       });
     });
-    let log = initialAgentChatLogState;
-    for (const entry of seen) log = reduceAgentChatLog(log, { ...entry.event, receivedAt: entry.at });
-    expect(log.jobs[0]).toMatchObject({ id: "wf-huge", open: false, status: "completed" });
+    expect(normalizeJournalForVector(seen, windowStart, Date.now())).toEqual(CHAT_SESSION_VECTORS.workflowHugeTranscript);
     await registry.disposeAll();
   });
 
   it("keeps every agent model in a workflow larger than the job-kind cap", async () => {
+    const windowStart = Date.now();
     const sessionId = "sess-wf-wide";
     const transcriptPath = writeTranscript(sessionId, []);
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
@@ -991,10 +1015,7 @@ describe("AgentChatRegistry — background jobs", () => {
       expect(painted.some((agent) => agent.model === undefined || agent.model === requested)).toBe(false);
     });
     expect(maxInflight).toBeLessThanOrEqual(4);
-    let log = initialAgentChatLogState;
-    for (const entry of seen) log = reduceAgentChatLog(log, { ...entry.event, receivedAt: entry.at });
-    expect(log.jobs[0]).toMatchObject({ id: "wf-wide", open: false, status: "completed" });
-    expect(log.jobs[0]?.stages.flatMap((stage) => stage.agents)).toHaveLength(agentCount);
+    expect(normalizeJournalForVector(seen, windowStart, Date.now())).toEqual(CHAT_SESSION_VECTORS.workflowWide);
     openSpy.mockRestore();
     statSpy.mockRestore();
     await registry.disposeAll();
@@ -1305,6 +1326,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
    * 숫자 없는 「완료」로 닫고, 뒤늦은 경계가 같은 줄을 덮어쓴다.
    */
   it("keeps a running compaction live for a view that subscribes mid-compaction", async () => {
+    const windowStart = Date.now();
     const transcriptPath = writeTranscript("sess-compact-resub", []);
     const configDir = tempDir("chat-compact-");
     let child: ReturnType<typeof fakeSession> | null = null;
@@ -1326,20 +1348,20 @@ describe("AgentChatRegistry — stopping a turn", () => {
     await vi.waitFor(() => { expect(child).not.toBeNull(); });
     child!.emit({ type: "system", subtype: "status", status: "compacting" });
 
-    const fold = (entries: readonly AgentChatJournalEvent[]) => entries.reduce((log, entry) => reduceAgentChatLog(log, { ...entry.event, receivedAt: entry.at }), initialAgentChatLogState);
     const late: AgentChatJournalEvent[] = [];
     await vi.waitFor(() => {
       late.length = 0;
       session.subscribe((entry) => late.push(entry))();
-      expect(fold(late).turns.at(-1)).toMatchObject({ state: "working", command: { name: "compact", phase: "compacting" } });
+      expect(late.some((entry) => entry.event.kind === "command-progress" && entry.event.phase === "compacting")).toBe(true);
     });
+    expect(normalizeJournalForVector(late, windowStart, Date.now())).toEqual(CHAT_SESSION_VECTORS.compactionMidLate);
 
     const watching: AgentChatJournalEvent[] = [];
     session.subscribe((entry) => watching.push(entry));
     child!.emit({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 342_000, post_tokens: 6_000, duration_ms: 90_000 } });
     child!.emit({ type: "result", subtype: "success", is_error: false, result: "", num_turns: 0, duration_ms: 1 });
     await drainTurn(registry, "op-compact-1");
-    expect(fold(watching).turns.at(-1)).toMatchObject({ state: "done", command: { name: "compact", compact: { before: 342_000, after: 6_000 } } });
+    expect(normalizeJournalForVector(watching, windowStart, Date.now())).toEqual(CHAT_SESSION_VECTORS.compactionMidWatching);
     await registry.disposeAll();
   });
 
@@ -1350,6 +1372,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
    * 턴을 열거나 턴의 시간을 늘리지 않고, 플러그인의 압축은 메인 대화가 아니므로 서지 않는다.
    */
   it("draws each compaction boundary once — live, after resubscribe, and replayed from the transcript", async () => {
+    const windowStart = Date.now();
     const stamp = (second: number) => new Date(Date.UTC(2026, 9, 6, 0, 0, second)).toISOString();
     // 실제 CLI 트랜스크립트의 줄 순서다(키만 읽어 확인). 자동 압축은 그것이 끊은 프롬프트 뒤에 경계를 적고
     // 첨부·요약을 거쳐 응답으로 이어지며, `/compact`는 경계·요약이 운반체 줄보다 먼저 적힌다.
@@ -1394,31 +1417,20 @@ describe("AgentChatRegistry — stopping a turn", () => {
     child!.emit({ type: "result", subtype: "success", is_error: false, result: "after", num_turns: 1, duration_ms: 1 });
     await drainTurn(registry, "op-compact-auto");
 
-    const fold = (entries: readonly AgentChatJournalEvent[]) => entries.reduce((log, entry) => reduceAgentChatLog(log, { ...entry.event, receivedAt: entry.at }), initialAgentChatLogState);
     const late: AgentChatJournalEvent[] = [];
     session.subscribe((entry) => late.push(entry))();
     // 재생 턴 수와 시간은 경계가 없던 때와 같다 — 경계 줄은 턴을 열지 않고 첫 턴의 끝을 늘리지 않는다.
     expect(live.find(({ event }) => event.kind === "replay-end")?.event).toMatchObject({ turns: 1 });
     expect(live.find(({ event }) => event.kind === "turn-end")?.event).toMatchObject({ durationMs: 6_000 });
-    for (const entries of [live, late]) {
-      const turns = fold(entries).turns;
-      const inTurn = turns.flatMap((turn) => turn.items.filter((item) => item.type === "compact"));
-      expect(inTurn).toEqual([
-        expect.objectContaining({ compact: expect.objectContaining({ trigger: "auto", before: 150_000, after: 9_000 }) }),
-        expect.objectContaining({ compact: expect.objectContaining({ trigger: "auto", before: 120_000, after: 8_000 }) }),
-      ]);
-      expect(turns.filter((turn) => turn.command)).toEqual([
-        expect.objectContaining({ command: expect.objectContaining({ trigger: "manual", compact: expect.objectContaining({ before: 60_000 }) }) }),
-      ]);
-      expect(turns[0]?.state).toBe("done");
-      expect(splitAgentChatTurn(turns[0]!).answer).toBe("replayed answer");
-      expect(turns.at(-1)).toMatchObject({ state: "done", answer: "after" });
-    }
+    const windowEnd = Date.now();
+    expect(normalizeJournalForVector(live, windowStart, windowEnd)).toEqual(CHAT_SESSION_VECTORS.compactionBoundariesLive);
+    expect(normalizeJournalForVector(late, windowStart, windowEnd)).toEqual(CHAT_SESSION_VECTORS.compactionBoundariesLate);
     await registry.disposeAll();
   });
 });
 
 it("restores ACP tools once in the personal chat without treating replay as live activity", async () => {
+  const windowStart = Date.now();
   const cwd = tempDir("chat-acp-replay-");
   // The provider can replay a completed snapshot, or a start plus a later update. Anything after the reply isn't history.
   const script = `
@@ -1462,12 +1474,7 @@ it("restores ACP tools once in the personal chat without treating replay as live
       const events: AgentChatJournalEvent[] = [];
       chat.subscribe((entry) => events.push(entry))();
       expect(kinds(events)).toEqual(["replay-start", "dispatch", "text", "tool", "tool-result", "tool", "tool-result", "text", "turn-end", "replay-end", "snapshot-end"]);
-      const log = events.reduce((state, { event }) => reduceAgentChatLog(state, event), initialAgentChatLogState);
-      expect(log.turns).toHaveLength(1);
-      expect(log.turns[0]?.items.filter((item) => item.type === "tool")).toMatchObject([
-        { id: "first", state: "fail", detail: "first.txt" },
-        { id: "second", state: "ok", detail: "second.txt" },
-      ]);
+      expect(normalizeJournalForVector(events, windowStart, Date.now())).toEqual(CHAT_SESSION_VECTORS.acpReplayTools);
     }
     expect(spawnProcess).toHaveBeenCalledTimes(1);
     // 읽기 전용 이력 재생(loadRuntimeHistory)은 상속된 호출자 신원을 벗기고 새 신원도 주입하지 않는다.

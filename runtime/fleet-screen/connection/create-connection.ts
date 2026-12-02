@@ -1,0 +1,1049 @@
+// Shared implementation of docs/arch-transition-contract.md sections 5, 6.1, 7.1 and 7.2.
+//
+// The connection decides when to attach again; the side that holds the credential sends the join.
+// No browser, desktop or mobile global is read here — every network call, credential and storage flag
+// crosses the injected `ConnectionTransport`.
+import {
+  API_CONTRACT_PATH,
+  judgeApiContract,
+  type ApiContractInfo,
+} from "@fleet-console/protocol/api/contract";
+
+import type {
+  ConnectionStatus,
+  OpenedSocket,
+  ServerEventStream,
+  SlotValue,
+  SocketLike,
+  SocketOpenError,
+} from "../slots/index.js";
+import type {
+  ConnectionTransport,
+  CreateConnection,
+  CreateConnectionOptions,
+  JoinCause,
+  JoinOutcome,
+  ManagedConnection,
+  TransportError,
+  TransportEventStream,
+} from "./transport.js";
+
+/** Lowest API contract minor this screen build requires (contract section 5). */
+export const REQUIRED_API_MINOR = 0;
+
+const DEFAULT_RECONNECT_BASE_MS = 1_000;
+const DEFAULT_RECONNECT_MAX_MS = 15_000;
+
+type HaltedStatus = "closed" | "unauthorized" | "incompatible";
+type ContractProbeOutcome = "reopen-transport" | "wait-reconnect" | "stop";
+type JoinAttemptOutcome = "ok" | "unauthorized" | "closed" | "reconnecting";
+
+interface MutableSlotValue<T> extends SlotValue<T> {
+  set(next: T): void;
+}
+
+interface ConnectionTimers {
+  setTimeout(handler: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/** Rejected by `ServerConnection.request` when the connection is halted (`closed`, `unauthorized`, `incompatible`, or disposed). */
+export class ConnectionHaltedError extends Error {
+  readonly connectionId: string;
+  readonly status: HaltedStatus;
+
+  constructor(connectionId: string, status: HaltedStatus = "closed") {
+    super(`Connection "${connectionId}" is ${status}`);
+    this.name = "ConnectionHaltedError";
+    this.connectionId = connectionId;
+    this.status = status;
+  }
+}
+
+/** Build a `SocketOpenError` matching contract section 7.2. */
+export function createSocketOpenError(
+  kind: SocketOpenError["kind"],
+  code: string | null,
+  message?: string,
+): SocketOpenError {
+  const err = new Error(message ?? `Socket open failed (${kind}${code ? `: ${code}` : ""})`) as Error & {
+    kind: SocketOpenError["kind"];
+    code: string | null;
+  };
+  err.name = "SocketOpenError";
+  err.kind = kind;
+  err.code = code;
+  return err;
+}
+
+/** Build a `TransportError` for runtimes implementing `ConnectionTransport.request`. */
+export function createTransportError(
+  transport: TransportError["transport"],
+  message?: string,
+): TransportError {
+  const err = new Error(message ?? `Transport error (${transport})`) as Error & {
+    transport: TransportError["transport"];
+  };
+  err.name = "TransportError";
+  err.transport = transport;
+  return err;
+}
+
+function createSlotValue<T>(initial: T): MutableSlotValue<T> {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    set(next: T): void {
+      if (Object.is(current, next)) return;
+      current = next;
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isHaltedStatus(status: ConnectionStatus): status is HaltedStatus {
+  return status === "closed" || status === "unauthorized" || status === "incompatible";
+}
+
+function assertContractPath(path: string): string {
+  if (!path.startsWith("/api/v1/")) {
+    throw new Error(`Invalid contract path: ${path}`);
+  }
+  const pathname = path.split(/[?#]/u, 1)[0] ?? "";
+  if (pathname.includes("\\") || pathname.split("/").includes("..")) {
+    throw new Error(`Invalid contract path: ${path}`);
+  }
+  return path;
+}
+
+function classifyTransportError(error: unknown): TransportError["transport"] {
+  if (isRecord(error) && error.transport === "pairing-needed") {
+    return "pairing-needed";
+  }
+  return "unreachable";
+}
+
+function isSocketOpenError(error: unknown): error is SocketOpenError {
+  return isRecord(error)
+    && (error.kind === "refused" || error.kind === "unreachable" || error.kind === "unavailable")
+    && (typeof error.code === "string" || error.code === null);
+}
+
+function isTicketUnauthorizedError(error: unknown): boolean {
+  return isSocketOpenError(error) && error.kind === "unreachable" && error.code === "unauthorized";
+}
+
+function parseApiContractInfo(value: unknown): ApiContractInfo | null {
+  if (!isRecord(value)) return null;
+  if (!isRecord(value.contract) || !isRecord(value.server) || !Array.isArray(value.capabilities)) return null;
+  const { major, minor } = value.contract;
+  const { id, version } = value.server;
+  if (
+    typeof major !== "number"
+    || !Number.isInteger(major)
+    || typeof minor !== "number"
+    || !Number.isInteger(minor)
+  ) {
+    return null;
+  }
+  if (typeof id !== "string" || typeof version !== "string") return null;
+  if (!value.capabilities.every((item) => typeof item === "string")) return null;
+  return {
+    contract: { major, minor },
+    server: { id, version },
+    capabilities: [...value.capabilities],
+  };
+}
+
+function parseRetryAfterMs(response: Response): number | null {
+  const raw = response.headers.get("retry-after");
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (/^\d+$/u.test(trimmed)) {
+    return Math.max(0, Number.parseInt(trimmed, 10) * 1_000);
+  }
+  const timestamp = Date.parse(trimmed);
+  if (Number.isFinite(timestamp)) {
+    return Math.max(0, timestamp - Date.now());
+  }
+  return null;
+}
+
+async function readClonedJson(response: Response): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = await response.clone().json();
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Any 401 with a non-empty `reason` ends the session as `closed` without auto-rejoining (section 7.1). */
+function hasSessionEndReason(body: Record<string, unknown> | null): boolean {
+  return typeof body?.reason === "string" && body.reason.trim().length > 0;
+}
+
+function defaultTimers(): ConnectionTimers {
+  return {
+    setTimeout: (handler, ms) => globalThis.setTimeout(handler, ms),
+    clearTimeout: (handle) => {
+      globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>);
+    },
+  };
+}
+
+/**
+ * Single point of contact with `ConnectionTransport`. Keeping every transport call behind this adapter
+ * limits the surface that changes if the transport seam evolves.
+ */
+function bindTransport(transport: ConnectionTransport) {
+  return {
+    hasJoin: transport.join !== null,
+    readClosedFlag: (): boolean => transport.closedFlag.get(),
+    writeClosedFlag: (closed: boolean): void => {
+      transport.closedFlag.set(closed);
+    },
+    request: (path: string, init?: RequestInit): Promise<Response> => transport.request(path, init),
+    join: (cause: JoinCause): Promise<JoinOutcome> => {
+      if (transport.join === null) {
+        throw new Error("Join called on a transport with join === null");
+      }
+      return transport.join(cause);
+    },
+    openEvents: (path: string): TransportEventStream => transport.openEvents(path),
+    openSocket: (kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket> =>
+      transport.openSocket(kind, fields),
+    mediaUrl: (path: string): string => transport.mediaUrl(path),
+  };
+}
+
+interface TrackedEventStream {
+  readonly close: () => void;
+  readonly dropForWake: () => void;
+  readonly reopenNow: () => void;
+}
+
+/**
+ * Shared connection state machine for all three runtimes (contract sections 5, 6.1, 7.1 and 7.2).
+ *
+ * The connection owns status transitions, single-flight join coalescing, contract verification,
+ * event-stream reconnection, ticket-401 single retry, wake handling and teardown.
+ */
+export const createConnection: CreateConnection = (
+  transport: ConnectionTransport,
+  options: CreateConnectionOptions,
+): ManagedConnection => {
+  const wire = bindTransport(transport);
+  const timers = options.timers ?? defaultTimers();
+  const requiredMinor = options.requiredMinor ?? REQUIRED_API_MINOR;
+  const baseMs = Math.max(0, options.reconnect?.baseMs ?? DEFAULT_RECONNECT_BASE_MS);
+  const maxMs = Math.max(baseMs, options.reconnect?.maxMs ?? DEFAULT_RECONNECT_MAX_MS);
+
+  // Read the persisted `closed` flag once on creation (transport.ts, ClosedFlag).
+  let closedFlagValue = wire.readClosedFlag();
+
+  const status = createSlotValue<ConnectionStatus>(closedFlagValue ? "closed" : "connecting");
+  const contract = createSlotValue<ApiContractInfo | null>(null);
+  // Home servers (`join === null`) start with `full`; paired servers wait for `join` (section 7.1).
+  const access = createSlotValue<"full" | "monitoring" | null>(wire.hasJoin ? null : "full");
+
+  let disposed = false;
+  let inFlightJoin: Promise<JoinAttemptOutcome> | null = null;
+  let inFlightProbe: Promise<ContractProbeOutcome> | null = null;
+  let inFlightRecovery: Promise<void> | null = null;
+  let inFlightIncompatibleRecheck: Promise<void> | null = null;
+  let joinGeneration = 0;
+  let reconnectTimer: unknown = null;
+  let hasReconnectTimer = false;
+  let reconnectDelayMs = baseMs;
+  let needsJoinOnReconnect = false;
+  // Preserves `"open"` or `"reopen"` across temporary `unreachable` retries until a join succeeds.
+  let pendingReconnectJoinCause: JoinCause = "session-lost";
+
+  const activeStreams = new Set<TrackedEventStream>();
+  const activeSockets = new Set<SocketLike>();
+
+  function clearReconnectTimer(): void {
+    if (!hasReconnectTimer) return;
+    hasReconnectTimer = false;
+    const handle = reconnectTimer;
+    reconnectTimer = null;
+    timers.clearTimeout(handle);
+  }
+
+  function pruneClosedSockets(): void {
+    for (const sock of [...activeSockets]) {
+      if (sock.readyState === 3) {
+        activeSockets.delete(sock);
+      }
+    }
+  }
+
+  function trackSocket(sock: SocketLike): void {
+    pruneClosedSockets();
+    if (sock.readyState !== 3) {
+      activeSockets.add(sock);
+    }
+  }
+
+  function closeSocketQuietly(sock: SocketLike): void {
+    if (sock.readyState === 0 || sock.readyState === 1) {
+      try {
+        sock.close(1000, "connection_closed");
+      } catch {
+        // Ignore teardown errors from already-closing sockets.
+      }
+    }
+  }
+
+  function haltAllTransports(): void {
+    clearReconnectTimer();
+    for (const stream of [...activeStreams]) {
+      stream.close();
+    }
+    activeStreams.clear();
+    for (const sock of [...activeSockets]) {
+      closeSocketQuietly(sock);
+    }
+    activeSockets.clear();
+  }
+
+  function transitionToClosed(): void {
+    if (disposed) return;
+    pendingReconnectJoinCause = "session-lost";
+    closedFlagValue = true;
+    wire.writeClosedFlag(true);
+    status.set("closed");
+    haltAllTransports();
+  }
+
+  function transitionToUnauthorized(): void {
+    if (disposed) return;
+    pendingReconnectJoinCause = "session-lost";
+    status.set("unauthorized");
+    haltAllTransports();
+  }
+
+  function transitionToIncompatible(): void {
+    if (disposed) return;
+    pendingReconnectJoinCause = "session-lost";
+    status.set("incompatible");
+    haltAllTransports();
+  }
+
+  function scheduleReconnect(delayOverrideMs: number | null, requireJoin: boolean): void {
+    if (disposed || isHaltedStatus(status.get())) return;
+    if (requireJoin) needsJoinOnReconnect = true;
+    status.set("reconnecting");
+
+    // A server's Retry-After overrides both reconnect bounds and any shorter pending timer (section 7.1).
+    if (delayOverrideMs !== null) {
+      clearReconnectTimer();
+      const delay = Math.max(0, delayOverrideMs);
+      hasReconnectTimer = true;
+      reconnectTimer = timers.setTimeout(() => {
+        hasReconnectTimer = false;
+        reconnectTimer = null;
+        if (disposed || status.get() !== "reconnecting") return;
+        void runRecoveryAttempt();
+      }, delay);
+      return;
+    }
+
+    if (hasReconnectTimer) return;
+    const delay = reconnectDelayMs;
+    reconnectDelayMs = Math.min(maxMs, Math.max(baseMs, reconnectDelayMs * 2));
+    hasReconnectTimer = true;
+    reconnectTimer = timers.setTimeout(() => {
+      hasReconnectTimer = false;
+      reconnectTimer = null;
+      if (disposed || status.get() !== "reconnecting") return;
+      void runRecoveryAttempt();
+    }, delay);
+  }
+
+  /**
+   * Single-flight join: concurrent 401s share one `transport.join(cause)` call (section 7.1).
+   * A `joined` answer with `access: null` leaves `access` null (never upgraded to `full`).
+   * `closedFlag.set(false)` is written only when a `"reopen"` join succeeds.
+   */
+  function performJoin(cause: JoinCause): Promise<JoinAttemptOutcome> {
+    if (!wire.hasJoin) return Promise.resolve("reconnecting");
+    if (inFlightJoin !== null) return inFlightJoin;
+
+    inFlightJoin = (async (): Promise<JoinAttemptOutcome> => {
+      try {
+        const outcome = await wire.join(cause);
+        if (disposed || isHaltedStatus(status.get())) return "reconnecting";
+
+        if (outcome.kind === "joined") {
+          access.set(outcome.access);
+          joinGeneration += 1;
+          const liftedReopen = cause === "reopen" || pendingReconnectJoinCause === "reopen";
+          pendingReconnectJoinCause = "session-lost";
+          if (liftedReopen) {
+            closedFlagValue = false;
+            wire.writeClosedFlag(false);
+          }
+          reconnectDelayMs = baseMs;
+          return "ok";
+        }
+        if (outcome.kind === "pairing-needed") {
+          transitionToUnauthorized();
+          return "unauthorized";
+        }
+        if (outcome.kind === "ended") {
+          transitionToClosed();
+          return "closed";
+        }
+        pendingReconnectJoinCause = cause;
+        scheduleReconnect(outcome.retryAfterMs, true);
+        return "reconnecting";
+      } catch (error) {
+        if (disposed || isHaltedStatus(status.get())) return "reconnecting";
+        if (classifyTransportError(error) === "pairing-needed") {
+          transitionToUnauthorized();
+          return "unauthorized";
+        }
+        pendingReconnectJoinCause = cause;
+        scheduleReconnect(null, true);
+        return "reconnecting";
+      } finally {
+        inFlightJoin = null;
+      }
+    })();
+
+    return inFlightJoin;
+  }
+
+  /**
+   * Single `GET /api/v1/contract` check used on open, after a transport drop, and on `wake` (sections 5 and 7.1).
+   * Never used for periodic polling.
+   */
+  async function probeContract(allowSilentJoin: boolean): Promise<ContractProbeOutcome> {
+    if (disposed || isHaltedStatus(status.get())) return "stop";
+
+    let response: Response;
+    try {
+      response = await wire.request(API_CONTRACT_PATH, { method: "GET" });
+    } catch (error) {
+      if (disposed || isHaltedStatus(status.get())) return "stop";
+      if (classifyTransportError(error) === "pairing-needed") {
+        transitionToUnauthorized();
+        return "stop";
+      }
+      scheduleReconnect(null, false);
+      return "wait-reconnect";
+    }
+
+    if (disposed || isHaltedStatus(status.get())) return "stop";
+
+    if (response.status === 200) {
+      const info = parseApiContractInfo(await readClonedJson(response));
+      if (disposed || isHaltedStatus(status.get())) return "stop";
+      if (info === null) {
+        // An unparseable 200 (e.g. proxy or captive portal HTML) is treated as unreachable, not incompatible (section 5).
+        scheduleReconnect(null, false);
+        return "wait-reconnect";
+      }
+      if (judgeApiContract(info, requiredMinor) !== "compatible") {
+        contract.set(info);
+        transitionToIncompatible();
+        return "stop";
+      }
+      contract.set(info);
+      if (pendingReconnectJoinCause === "reopen" && !wire.hasJoin) {
+        pendingReconnectJoinCause = "session-lost";
+        closedFlagValue = false;
+        wire.writeClosedFlag(false);
+      }
+      clearReconnectTimer();
+      reconnectDelayMs = baseMs;
+      needsJoinOnReconnect = false;
+      status.set("open");
+      return "reopen-transport";
+    }
+
+    if (response.status === 404) {
+      contract.set(null);
+      transitionToIncompatible();
+      return "stop";
+    }
+
+    if (response.status === 401) {
+      const body = await readClonedJson(response);
+      if (disposed || isHaltedStatus(status.get())) return "stop";
+      if (hasSessionEndReason(body)) {
+        transitionToClosed();
+        return "stop";
+      }
+      if (!wire.hasJoin) {
+        scheduleReconnect(null, false);
+        return "wait-reconnect";
+      }
+      if (!allowSilentJoin) {
+        // A 401 right after a join is not answered with another join (section 7.1).
+        scheduleReconnect(null, true);
+        return "wait-reconnect";
+      }
+      const joined = await performJoin("session-lost");
+      if (joined === "ok") {
+        return await probeContract(false);
+      }
+      return joined === "reconnecting" ? "wait-reconnect" : "stop";
+    }
+
+    if (response.status === 429 || response.status === 503) {
+      scheduleReconnect(parseRetryAfterMs(response), false);
+      return "wait-reconnect";
+    }
+
+    scheduleReconnect(null, false);
+    return "wait-reconnect";
+  }
+
+  /** Coalesce concurrent transport-drop and wake probes into one `GET /api/v1/contract` (section 7.1). */
+  function probeAfterTransportDrop(): Promise<ContractProbeOutcome> {
+    if (inFlightProbe !== null) return inFlightProbe;
+    inFlightProbe = probeContract(wire.hasJoin).finally(() => {
+      inFlightProbe = null;
+    });
+    return inFlightProbe;
+  }
+
+  /** Opening sequence: `join(cause)` (when paired) then `GET /api/v1/contract` (section 7.1). */
+  async function openConnection(cause: JoinCause): Promise<void> {
+    if (disposed || isHaltedStatus(status.get())) return;
+    if (wire.hasJoin) {
+      const joined = await performJoin(cause);
+      if (joined !== "ok" || disposed || isHaltedStatus(status.get())) return;
+    }
+    await probeContract(false);
+  }
+
+  function runRecoveryAttempt(): Promise<void> {
+    if (inFlightRecovery !== null) return inFlightRecovery;
+    inFlightRecovery = (async (): Promise<void> => {
+      if (disposed || status.get() !== "reconnecting") return;
+      if (needsJoinOnReconnect && wire.hasJoin) {
+        const joined = await performJoin(pendingReconnectJoinCause);
+        if (joined !== "ok" || disposed || isHaltedStatus(status.get())) return;
+        needsJoinOnReconnect = false;
+        await probeContract(false);
+        return;
+      }
+      await probeContract(wire.hasJoin);
+    })().finally(() => {
+      inFlightRecovery = null;
+    });
+    return inFlightRecovery;
+  }
+
+  async function request(path: string, init?: RequestInit): Promise<Response> {
+    const normalized = assertContractPath(path);
+    const current = status.get();
+    if (disposed) {
+      throw new ConnectionHaltedError(options.id, "closed");
+    }
+    if (isHaltedStatus(current)) {
+      throw new ConnectionHaltedError(options.id, current);
+    }
+
+    const generationBeforeFirst = joinGeneration;
+    let first: Response;
+    try {
+      first = await wire.request(normalized, init);
+    } catch (error) {
+      if (init?.signal?.aborted) throw error;
+      if (!disposed && !isHaltedStatus(status.get())) {
+        if (classifyTransportError(error) === "pairing-needed") {
+          transitionToUnauthorized();
+        } else {
+          // One unreachable request does not flip status by itself; let a single coalesced contract probe decide (section 7.1).
+          void probeAfterTransportDrop();
+        }
+      }
+      throw error;
+    }
+
+    if (first.status !== 401 || disposed || isHaltedStatus(status.get())) {
+      if (first.status !== 401 && !disposed && status.get() === "reconnecting") {
+        // Server answered while reconnecting: trigger recovery immediately instead of waiting out the timer.
+        clearReconnectTimer();
+        reconnectDelayMs = baseMs;
+        void runRecoveryAttempt();
+      }
+      return first;
+    }
+
+    const body = await readClonedJson(first);
+    if (disposed || isHaltedStatus(status.get())) return first;
+
+    if (hasSessionEndReason(body)) {
+      transitionToClosed();
+      return first;
+    }
+
+    // Home servers have no join; never attempt to rejoin (section 7.1, transport.ts).
+    if (!wire.hasJoin) {
+      return first;
+    }
+
+    // Unreasoned 401: coalesce into one silent join, or reuse a join that already finished while in flight.
+    if (inFlightJoin !== null) {
+      const joined = await inFlightJoin;
+      if (joined !== "ok" || disposed || isHaltedStatus(status.get())) return first;
+    } else if (joinGeneration === generationBeforeFirst) {
+      const joined = await performJoin("session-lost");
+      if (joined !== "ok" || disposed || isHaltedStatus(status.get())) return first;
+    }
+
+    let replayed: Response;
+    try {
+      replayed = await wire.request(normalized, init);
+    } catch (error) {
+      if (init?.signal?.aborted) throw error;
+      if (!disposed && !isHaltedStatus(status.get())) {
+        if (classifyTransportError(error) === "pairing-needed") {
+          transitionToUnauthorized();
+        } else {
+          void probeAfterTransportDrop();
+        }
+      }
+      throw error;
+    }
+
+    if (replayed.status === 401 && !disposed && !isHaltedStatus(status.get())) {
+      const replayBody = await readClonedJson(replayed);
+      if (disposed || isHaltedStatus(status.get())) return replayed;
+      if (hasSessionEndReason(replayBody)) {
+        transitionToClosed();
+      } else {
+        // A 401 right after a join is not answered with another join (section 7.1).
+        scheduleReconnect(null, true);
+      }
+    } else if (replayed.status !== 401 && !disposed && status.get() === "reconnecting") {
+      clearReconnectTimer();
+      reconnectDelayMs = baseMs;
+      void runRecoveryAttempt();
+    }
+
+    return replayed;
+  }
+
+  /**
+   * Event-driven single contract re-check while `incompatible` (triggered by `wake` or `reopen`).
+   * Unless the server still answers 404 or an incompatible version, opens again from the start so an updated
+   * server that restarted (losing old sessions) gets a fresh `join("open")` and `access` level.
+   * Transient errors leave the connection `incompatible` without starting reconnect timers.
+   */
+  function recheckIncompatible(): Promise<void> {
+    if (inFlightIncompatibleRecheck !== null) return inFlightIncompatibleRecheck;
+    inFlightIncompatibleRecheck = (async (): Promise<void> => {
+      if (disposed || status.get() !== "incompatible") return;
+
+      let response: Response;
+      try {
+        response = await wire.request(API_CONTRACT_PATH, { method: "GET" });
+      } catch (error) {
+        if (disposed || status.get() !== "incompatible") return;
+        if (classifyTransportError(error) === "pairing-needed") {
+          transitionToUnauthorized();
+        }
+        return;
+      }
+
+      if (disposed || status.get() !== "incompatible") return;
+
+      if (response.status === 404) {
+        contract.set(null);
+        return;
+      }
+
+      if (response.status === 200) {
+        const info = parseApiContractInfo(await readClonedJson(response));
+        if (disposed || status.get() !== "incompatible") return;
+        if (info === null) return;
+        if (judgeApiContract(info, requiredMinor) !== "compatible") {
+          contract.set(info);
+          return;
+        }
+        if (!wire.hasJoin) {
+          contract.set(info);
+          clearReconnectTimer();
+          reconnectDelayMs = baseMs;
+          needsJoinOnReconnect = false;
+          status.set("open");
+          return;
+        }
+        clearReconnectTimer();
+        reconnectDelayMs = baseMs;
+        needsJoinOnReconnect = false;
+        pendingReconnectJoinCause = "open";
+        status.set("connecting");
+        void openConnection("open");
+        return;
+      }
+
+      if (response.status === 401) {
+        const body = await readClonedJson(response);
+        if (disposed || status.get() !== "incompatible") return;
+        if (hasSessionEndReason(body)) {
+          transitionToClosed();
+          return;
+        }
+        clearReconnectTimer();
+        reconnectDelayMs = baseMs;
+        needsJoinOnReconnect = false;
+        pendingReconnectJoinCause = "open";
+        status.set("connecting");
+        void openConnection("open");
+      }
+      // 429/503/5xx stay `incompatible` with no reconnect timer; next wake or reopen tries again.
+    })().finally(() => {
+      inFlightIncompatibleRecheck = null;
+    });
+    return inFlightIncompatibleRecheck;
+  }
+
+  function createClosedEventStream(): ServerEventStream {
+    // Streams returned while halted stay permanently closed; the screen opens fresh streams once the connection recovers.
+    const state = createSlotValue<"connecting" | "open" | "closed">("closed");
+    return {
+      state,
+      on: () => () => undefined,
+      close: () => undefined,
+    };
+  }
+
+  function events(path: string): ServerEventStream {
+    const normalized = assertContractPath(path);
+    const current = status.get();
+    if (disposed || isHaltedStatus(current)) {
+      return createClosedEventStream();
+    }
+
+    const streamState = createSlotValue<"connecting" | "open" | "closed">("connecting");
+    const listenersByEvent = new Map<string, Set<(data: string) => void>>();
+    let underlying: TransportEventStream | null = null;
+    let underlyingUnsubs = new Map<string, () => void>();
+    let streamClosed = false;
+    let retryTimer: unknown = null;
+    let hasRetryTimer = false;
+    let retryDelayMs = baseMs;
+    let statusUnsubscribe: (() => void) | null = null;
+
+    const clearRetry = (): void => {
+      if (!hasRetryTimer) return;
+      hasRetryTimer = false;
+      const handle = retryTimer;
+      retryTimer = null;
+      timers.clearTimeout(handle);
+    };
+
+    const closeUnderlying = (): void => {
+      if (underlying === null) return;
+      const active = underlying;
+      underlying = null;
+      const unsubs = underlyingUnsubs;
+      underlyingUnsubs = new Map();
+      active.onopen = null;
+      active.onerror = null;
+      for (const unsub of unsubs.values()) unsub();
+      try {
+        active.close();
+      } catch {
+        // Ignore teardown errors from already-closed streams.
+      }
+    };
+
+    const attachEventOnUnderlying = (active: TransportEventStream, eventName: string): void => {
+      if (underlyingUnsubs.has(eventName)) return;
+      const unsub = active.on(eventName, (data) => {
+        if (streamClosed || underlying !== active) return;
+        const set = listenersByEvent.get(eventName);
+        if (!set) return;
+        for (const listener of [...set]) {
+          listener(data);
+        }
+      });
+      underlyingUnsubs.set(eventName, unsub);
+    };
+
+    const openUnderlying = (): void => {
+      if (streamClosed || disposed) return;
+      const connStatus = status.get();
+      if (isHaltedStatus(connStatus)) {
+        closeStream();
+        return;
+      }
+      // Wait for `open` before opening upstream so initial join/contract finishes first (section 7.1).
+      if (connStatus !== "open") {
+        streamState.set("connecting");
+        return;
+      }
+
+      clearRetry();
+      closeUnderlying();
+      streamState.set("connecting");
+
+      const next = wire.openEvents(normalized);
+      underlying = next;
+      for (const eventName of listenersByEvent.keys()) {
+        attachEventOnUnderlying(next, eventName);
+      }
+
+      let errorReported = false;
+      next.onerror = () => {
+        if (errorReported || streamClosed || underlying !== next) return;
+        errorReported = true;
+        closeUnderlying();
+        streamState.set("connecting");
+        void probeAfterTransportDrop().then((outcome) => {
+          if (streamClosed || disposed) return;
+          if (outcome === "stop") {
+            closeStream();
+            return;
+          }
+          if (outcome === "reopen-transport") {
+            const delay = retryDelayMs;
+            retryDelayMs = Math.min(maxMs, Math.max(baseMs, retryDelayMs * 2));
+            clearRetry();
+            hasRetryTimer = true;
+            retryTimer = timers.setTimeout(() => {
+              hasRetryTimer = false;
+              retryTimer = null;
+              openUnderlying();
+            }, delay);
+          }
+          // When outcome is "wait-reconnect", the status subscription reopens the stream on `open`.
+        });
+      };
+
+      next.onopen = () => {
+        if (streamClosed || underlying !== next) return;
+        retryDelayMs = baseMs;
+        streamState.set("open");
+      };
+    };
+
+    const closeStream = (): void => {
+      if (streamClosed) return;
+      streamClosed = true;
+      clearRetry();
+      closeUnderlying();
+      statusUnsubscribe?.();
+      statusUnsubscribe = null;
+      listenersByEvent.clear();
+      activeStreams.delete(handle);
+      streamState.set("closed");
+    };
+
+    const handle: TrackedEventStream = {
+      close: closeStream,
+      dropForWake(): void {
+        if (streamClosed) return;
+        clearRetry();
+        closeUnderlying();
+        retryDelayMs = baseMs;
+        streamState.set("connecting");
+      },
+      reopenNow(): void {
+        if (streamClosed || disposed || status.get() !== "open") return;
+        if (underlying !== null) return;
+        retryDelayMs = baseMs;
+        openUnderlying();
+      },
+    };
+    activeStreams.add(handle);
+
+    statusUnsubscribe = status.subscribe(() => {
+      if (streamClosed) return;
+      const next = status.get();
+      if (isHaltedStatus(next)) {
+        closeStream();
+      } else if (next === "open" && underlying === null && !hasRetryTimer) {
+        retryDelayMs = baseMs;
+        openUnderlying();
+      }
+    });
+
+    openUnderlying();
+
+    return {
+      state: streamState,
+      on(event: string, listener: (data: string) => void): () => void {
+        if (streamClosed) return () => undefined;
+        let set = listenersByEvent.get(event);
+        if (!set) {
+          set = new Set();
+          listenersByEvent.set(event, set);
+        }
+        set.add(listener);
+        if (underlying !== null) {
+          attachEventOnUnderlying(underlying, event);
+        }
+        return () => {
+          set?.delete(listener);
+        };
+      },
+      close: closeStream,
+    };
+  }
+
+  async function attemptOpenSocket(
+    socketKind: "terminal" | "chat",
+    fields: Readonly<Record<string, string>>,
+  ): Promise<OpenedSocket> {
+    const opened = await wire.openSocket(socketKind, fields);
+    const afterStatus = status.get();
+    if (disposed || isHaltedStatus(afterStatus)) {
+      closeSocketQuietly(opened.socket);
+      throw createSocketOpenError("unavailable", disposed ? "closed" : afterStatus);
+    }
+    trackSocket(opened.socket);
+    return opened;
+  }
+
+  async function socket(
+    socketKind: "terminal" | "chat",
+    fields: Readonly<Record<string, string>>,
+  ): Promise<OpenedSocket> {
+    const current = status.get();
+    if (disposed) {
+      throw createSocketOpenError("unavailable", "closed");
+    }
+    if (isHaltedStatus(current)) {
+      throw createSocketOpenError("unavailable", current);
+    }
+
+    try {
+      return await attemptOpenSocket(socketKind, fields);
+    } catch (error) {
+      // Ticket 401 arrives as `unreachable` with code `"unauthorized"` (section 7.2, transport.ts).
+      if (!isTicketUnauthorizedError(error)) {
+        throw isSocketOpenError(error) ? error : createSocketOpenError("unreachable", null);
+      }
+
+      const outcome = await probeAfterTransportDrop();
+      const afterProbeStatus = status.get();
+      if (disposed || isHaltedStatus(afterProbeStatus)) {
+        throw createSocketOpenError("unavailable", disposed ? "closed" : afterProbeStatus);
+      }
+      if (outcome !== "reopen-transport") {
+        throw error;
+      }
+
+      // Retry once after contract + join succeeded; if it still fails, pass the error to the screen.
+      try {
+        return await attemptOpenSocket(socketKind, fields);
+      } catch (retryError) {
+        throw isSocketOpenError(retryError) ? retryError : createSocketOpenError("unreachable", null);
+      }
+    }
+  }
+
+  function mediaUrl(path: string): string {
+    return wire.mediaUrl(assertContractPath(path));
+  }
+
+  function reopen(): void {
+    if (disposed) return;
+    const current = status.get();
+    if (current === "incompatible") {
+      void recheckIncompatible();
+      return;
+    }
+    if (current !== "closed") return;
+    clearReconnectTimer();
+    reconnectDelayMs = baseMs;
+    needsJoinOnReconnect = false;
+    pendingReconnectJoinCause = "reopen";
+    status.set("connecting");
+    void openConnection("reopen");
+  }
+
+  function paired(): void {
+    if (disposed || status.get() !== "unauthorized") return;
+    clearReconnectTimer();
+    reconnectDelayMs = baseMs;
+    needsJoinOnReconnect = false;
+    pendingReconnectJoinCause = "open";
+    status.set("connecting");
+    void openConnection("open");
+  }
+
+  function wake(_reason: "online" | "resume"): void {
+    if (disposed) return;
+    const current = status.get();
+    if (current === "incompatible") {
+      void recheckIncompatible();
+      return;
+    }
+    if (isHaltedStatus(current) || current === "connecting") return;
+
+    if (current === "reconnecting") {
+      clearReconnectTimer();
+      reconnectDelayMs = baseMs;
+      void runRecoveryAttempt();
+      return;
+    }
+
+    // While `open`, both sleep (`resume`) and interface changes (`online`) can silently strand streams.
+    // Drop open streams, check liveness with one coalesced contract probe, and reopen them if still open.
+    pruneClosedSockets();
+    const probeAlreadyInFlight = inFlightProbe !== null;
+    if (!probeAlreadyInFlight) {
+      for (const stream of [...activeStreams]) {
+        stream.dropForWake();
+      }
+    }
+    void probeAfterTransportDrop().then((outcome) => {
+      if (disposed || outcome !== "reopen-transport" || status.get() !== "open") return;
+      for (const stream of [...activeStreams]) {
+        stream.reopenNow();
+      }
+    });
+  }
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    haltAllTransports();
+  }
+
+  if (!closedFlagValue) {
+    pendingReconnectJoinCause = "open";
+    void openConnection("open");
+  }
+
+  return {
+    id: options.id,
+    kind: options.kind,
+    label: options.label,
+    detail: options.detail,
+    mark: options.mark,
+    status,
+    contract,
+    access,
+    request,
+    events,
+    socket,
+    mediaUrl,
+    reopen,
+    wake,
+    paired,
+    dispose,
+  };
+};

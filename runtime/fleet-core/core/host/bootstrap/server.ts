@@ -112,7 +112,7 @@ import type { ConsoleHealth, ConsoleObserverStatus } from "../transport/console-
 import { CONSOLE_SECURITY_HEADERS, encodeSseData, isLoopbackRemoteAddress, startSseKeepaliveLifecycle, withSecurityHeaders } from "../transport/http-infra.js";
 import { RouteRegistry, UpgradeRegistry } from "../transport/route-registry/registry.js";
 import { createRemoteSessionBindings } from "../transport/remote-session-bindings.js";
-import { createStaticConsoleHandler } from "../transport/static-console.js";
+import { createStaticConsoleHandler, hasStaticConsoleAssets } from "../transport/static-console.js";
 import type { DesktopShellUpdateCommandKind, DesktopShellUpdateCommandSnapshot, DesktopShellUpdateSnapshot } from "../shell/desktop-contract.js";
 import { listLocalConsoles } from "./local-consoles.js";
 import { createConsoleLock, type ConsoleLockHandle } from "./lock.js";
@@ -3430,6 +3430,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 인증서·페어링·공표 endpoint를 쓰는 원격 활성화는 lock 소유자만 한다.
       await startRemoteAccessGuarded(result.actualPort);
       lifecycle.activated();
+      if (!hasStaticConsoleAssets(release.packageRoot)) {
+        console.info("[fleet-console] Screen assets not found; serving API only.");
+      }
       // 실패 가능한 준비가 성공한 뒤에만 자동 정리를 시작한다. 그 전 실패의 cleanup은 이미 한 commit을 되돌리지 못한다.
       objectiveRecordArchive.startRetention();
     } catch (error) {
