@@ -1,0 +1,172 @@
+/* Standalone theme token fallback for the Chrome Preview workbench only.
+ * Production `screen/chrome/chrome.css` inherits these tokens directly from fleet-screen's `theme.css`.
+ */
+
+:root {
+  --ink-abyss: oklch(13% 0.014 245);
+  --ink-deep: oklch(16% 0.014 245);
+  --ink-mid: oklch(20% 0.014 245);
+  --ink-veil: oklch(100% 0 0 / 5%);
+  --ink-rim: oklch(100% 0 0 / 10%);
+  --surface: var(--ink-abyss);
+  --popover-face: oklch(19% 0.014 245);
+  --hairline: oklch(100% 0 0 / 9%);
+  --hairline-strong: oklch(100% 0 0 / 16%);
+  --text-primary: oklch(93% 0.008 245);
+  --text-secondary: oklch(72% 0.01 245);
+  --text-tertiary: oklch(54% 0.01 245);
+  --text-on-identity: oklch(98% 0 0);
+  --brass-ink: oklch(82% 0.11 75);
+  --aurora: oklch(76% 0.13 210);
+  --agent-control-badge: oklch(72% 0.15 265);
+  --agent-control-badge-ink: oklch(98% 0 0);
+  --wash-selected: oklch(100% 0 0 / 10%);
+  --focus-face: 0 0 0 2px oklch(75% 0.12 245 / 60%);
+  --field-focus-edge: 0 0 0 1.5px oklch(75% 0.12 245 / 55%);
+  --control-disabled-opacity: 0.4;
+  --font-ui: "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --t-2xs: 11px;
+  --t-xs: 12px;
+  --t-sm: 13px;
+  --t-md: 14px;
+  --t-base: 15px;
+  --weight-medium: 500;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --radius-xs: 6px;
+  --radius-md: 10px;
+  --radius-pill: 999px;
+  --motion-tap: 120ms;
+}
+
+:root[data-theme="light"] {
+  --ink-abyss: oklch(96.5% 0.004 245);
+  --ink-deep: oklch(93% 0.006 245);
+  --ink-mid: oklch(98% 0.003 245);
+  --ink-veil: oklch(0% 0 0 / 4.5%);
+  --ink-rim: oklch(0% 0 0 / 9%);
+  --surface: oklch(99% 0.002 245);
+  --popover-face: oklch(100% 0 0);
+  --hairline: oklch(0% 0 0 / 10%);
+  --hairline-strong: oklch(0% 0 0 / 18%);
+  --text-primary: oklch(20% 0.014 245);
+  --text-secondary: oklch(44% 0.012 245);
+  --text-tertiary: oklch(58% 0.01 245);
+  --brass-ink: oklch(48% 0.12 72);
+  --aurora: oklch(52% 0.14 210);
+  --agent-control-badge: oklch(54% 0.16 265);
+  --wash-selected: oklch(0% 0 0 / 8%);
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ink-deep);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+}
+
+.fc-preview-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.fc-preview-controls {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--ink-mid);
+  font-size: 12px;
+}
+
+.fc-preview-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.fc-preview-controls select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.fc-preview-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.fc-preview-host {
+  flex: 1 1 auto;
+  min-width: 320px;
+  height: 100%;
+  position: relative;
+}
+
+.fc-preview-inspector {
+  flex: none;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-left: 1px solid var(--hairline);
+  background: var(--ink-mid);
+  font-size: 12px;
+  overflow-y: auto;
+}
+
+.fc-preview-inspector h3 {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.fc-preview-meta {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ink-veil);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.fc-preview-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.fc-preview-log li {
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--ink-veil);
+  word-break: break-all;
+}
