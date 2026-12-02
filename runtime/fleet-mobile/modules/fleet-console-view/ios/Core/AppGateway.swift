@@ -1,0 +1,1244 @@
+import Foundation
+import Network
+import Security
+import CryptoKit
+
+// 규격 3절·5.1절 제품용 단일 앱 게이트웨이.
+// - 앱 소유 단일 루프백 HTTPS 출처(127.0.0.1:<저장 포트>, 점유 선검사 후 폴백, 로컬 리프 30일).
+// - 네 갈래 경로: /console/...(실은 화면), /s/<id>/api/v1/...(대상 중계), /app/v1/...(앱 제어·묶음 스트림), 그 밖 404.
+// - 스레드를 붙잡지 않는(DispatchSemaphore 미사용) NWConnection 비동기 I/O + 비동기 WebSocket 양방향 파이프.
+// - 서버 중계 용량(전체 48칸·대상별 16칸)을 /console/·/app/v1/과 분리해 계수.
+// - 401 reason="reclaimed" 감지 시 동기 커밋으로 closed 표시 및 중계·채널 차단(네이티브 마지막 문).
+// - 기기 로그 범주 `FleetGateway`에 규격 3절과 글자까지 같은 한 줄 기록(민감 정보 무기록).
+
+public struct AppAssetEntry: Equatable, Codable, Sendable {
+  public let path: String      // 예: "/console/index.html", "/console/assets/app.js"
+  public let file: String      // 번들 폴더 상대 경로, 예: "index.html", "assets/app.js"
+  public let mime: String
+  public let size: Int
+  public let sha256: String?
+
+  public init(path: String, file: String, mime: String, size: Int, sha256: String? = nil) {
+    self.path = path
+    self.file = file
+    self.mime = mime
+    self.size = size
+    self.sha256 = sha256
+  }
+}
+
+public struct AppAssetManifest: Equatable, Codable, Sendable {
+  public let version: Int
+  public let commit: String?
+  public let entry: String     // 예: "/console/index.html"
+  public let files: [AppAssetEntry]
+
+  public init(version: Int, commit: String? = nil, entry: String, files: [AppAssetEntry]) {
+    self.version = version
+    self.commit = commit
+    self.entry = entry
+    self.files = files
+  }
+}
+
+public struct AppAssetBundle: Sendable {
+  public let rootUrl: URL?
+  public let manifest: AppAssetManifest
+  public let byPath: [String: AppAssetEntry]
+  private let inMemory: [String: Data]?
+
+  /// 디스크 폴더의 manifest.json과 실파일을 대조해 적재한다(규격 7절: 어긋나면 실패).
+  public static func load(from directory: URL) throws -> AppAssetBundle {
+    let manifestUrl = directory.appendingPathComponent("manifest.json")
+    let data = try Data(contentsOf: manifestUrl)
+    let manifest = try JSONDecoder().decode(AppAssetManifest.self, from: data)
+    let rootStd = directory.standardizedFileURL.path
+    var map: [String: AppAssetEntry] = [:]
+    for entry in manifest.files {
+      let fileUrl = directory.appendingPathComponent(entry.file).standardizedFileURL
+      guard fileUrl.path.hasPrefix(rootStd + "/"),
+            FileManager.default.fileExists(atPath: fileUrl.path) else {
+        throw ConnectionFailure("static_manifest_missing_file:\(entry.file)")
+      }
+      map[entry.path] = entry
+    }
+    guard map[manifest.entry] != nil else {
+      throw ConnectionFailure("static_manifest_missing_entry")
+    }
+    return AppAssetBundle(rootUrl: directory, manifest: manifest, byPath: map, inMemory: nil)
+  }
+
+  /// 테스트용 인메모리 자산 번들.
+  public static func inMemory(entry: String = "/console/index.html", files: [(path: String, mime: String, data: Data)]) -> AppAssetBundle {
+    var entries: [AppAssetEntry] = []
+    var byPath: [String: AppAssetEntry] = [:]
+    var mem: [String: Data] = [:]
+    for item in files {
+      let e = AppAssetEntry(path: item.path, file: item.path, mime: item.mime, size: item.data.count)
+      entries.append(e)
+      byPath[item.path] = e
+      mem[item.path] = item.data
+    }
+    let manifest = AppAssetManifest(version: 1, commit: "test", entry: entry, files: entries)
+    return AppAssetBundle(rootUrl: nil, manifest: manifest, byPath: byPath, inMemory: mem)
+  }
+
+  public func readBytes(_ entry: AppAssetEntry) throws -> Data {
+    if let inMemory, let data = inMemory[entry.path] { return data }
+    guard let rootUrl else { throw ConnectionFailure("static_asset_unavailable") }
+    return try Data(contentsOf: rootUrl.appendingPathComponent(entry.file))
+  }
+}
+
+/// 대상의 네이티브 상태(규격 4.2절 window.__fleetMobileServers).
+public enum ServerLinkState: String, Equatable, Sendable {
+  case ready
+  case unpaired
+  case closed
+}
+
+public enum AppGatewayRoute: Equatable {
+  case screenEntry
+  case staticAsset(path: String)
+  case relay(targetId: String, upstreamTarget: String)
+  case appEventsStream
+  case appEventsOpenChannel(streamId: String)
+  case appEventsCloseChannel(streamId: String, channelId: String)
+  case appAddServer
+  case appDeleteServer(id: String)
+  case appRenameServer(id: String)
+  case appAttachServer(id: String)
+  case appReopenServer(id: String)
+  case appStartScan
+  case appReadScan(requestId: String)
+  case appNotFound
+  case notFound
+}
+
+public enum AppGatewayRouter {
+  /// 요청 method + target(path + optional ?query)을 규격 3절·4.3절 네 갈래로 분류한다.
+  public static func route(method: String, rawTarget: String, knownStaticPaths: Set<String>) -> AppGatewayRoute {
+    let pathOnly: String
+    let querySuffix: String
+    if let q = rawTarget.firstIndex(of: "?") {
+      pathOnly = String(rawTarget[..<q])
+      querySuffix = String(rawTarget[q...])
+    } else {
+      pathOnly = rawTarget
+      querySuffix = ""
+    }
+
+    guard !pathOnly.isEmpty, pathOnly.hasPrefix("/"), !pathOnly.hasPrefix("//") else {
+      return .notFound
+    }
+    let lowered = pathOnly.lowercased()
+    if lowered.contains("%2e") || lowered.contains("%2f") || lowered.contains("\\") {
+      return .notFound
+    }
+    let segments = pathOnly.split(separator: "/", omittingEmptySubsequences: false)
+    if segments.contains("..") || segments.contains(".") {
+      return .notFound
+    }
+
+    // 1. 대상 중계 경로: /s/<id>/api/v1/<...>
+    if pathOnly.hasPrefix("/s/") {
+      let afterPrefix = pathOnly.dropFirst(3)
+      guard let slash = afterPrefix.firstIndex(of: "/") else { return .notFound }
+      let targetId = String(afterPrefix[..<slash])
+      guard TargetStore.isValidId(targetId) else { return .notFound }
+      let strippedPath = String(afterPrefix[slash...])
+      // 규격 3절: 뗀 경로가 /api/v1/로 시작하지 않으면 404 (서버로 나가지 않는다).
+      guard strippedPath.hasPrefix("/api/v1/") else { return .notFound }
+      return .relay(targetId: targetId, upstreamTarget: strippedPath + querySuffix)
+    }
+
+    // 2. 앱 제어 및 묶음 스트림 경로: /app/v1/<...>
+    if pathOnly.hasPrefix("/app/v1/") {
+      let parts = pathOnly.dropFirst("/app/v1/".count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+      if parts == ["events"] {
+        return .appEventsStream
+      }
+      if parts.count == 3, parts[0] == "events", parts[2] == "channels", TargetStore.isValidId(parts[1]) {
+        return .appEventsOpenChannel(streamId: parts[1])
+      }
+      if parts.count == 4, parts[0] == "events", parts[2] == "channels",
+         TargetStore.isValidId(parts[1]), TargetStore.isValidId(parts[3]) {
+        return .appEventsCloseChannel(streamId: parts[1], channelId: parts[3])
+      }
+      if parts == ["servers"] {
+        return .appAddServer
+      }
+      if parts.count == 2, parts[0] == "servers", TargetStore.isValidId(parts[1]) {
+        return .appDeleteServer(id: parts[1])
+      }
+      if parts.count == 3, parts[0] == "servers", TargetStore.isValidId(parts[1]) {
+        switch parts[2] {
+        case "label": return .appRenameServer(id: parts[1])
+        case "attach": return .appAttachServer(id: parts[1])
+        case "reopen": return .appReopenServer(id: parts[1])
+        default: return .appNotFound
+        }
+      }
+      if parts == ["scan"] {
+        return .appStartScan
+      }
+      if parts.count == 2, parts[0] == "scan", TargetStore.isValidId(parts[1]) {
+        return .appReadScan(requestId: parts[1])
+      }
+      return .appNotFound
+    }
+
+    // 3. 실은 화면 자산 및 진입 문서: /console 및 /console/...
+    if pathOnly == "/console" || pathOnly == "/console/" {
+      return .screenEntry
+    }
+    if pathOnly.hasPrefix("/console/") {
+      if knownStaticPaths.contains(pathOnly) {
+        return .staticAsset(path: pathOnly)
+      }
+      let lastSegment = String(segments.last ?? "")
+      if pathOnly.hasPrefix("/console/assets/") || lastSegment.contains(".") {
+        return .notFound
+      }
+      return .screenEntry
+    }
+
+    // 4. 그 밖은 404
+    return .notFound
+  }
+}
+
+/// 서버 중계 전용 용량 풀(규격 3절: 전체 48칸, 대상별 16칸). /console/과 /app/v1/은 여기서 세지 않는다.
+public final class RelayQuota: @unchecked Sendable {
+  public let maxTotal: Int
+  public let maxPerTarget: Int
+  private let lock = NSLock()
+  private var activeTotal = 0
+  private var activeByTarget: [String: Int] = [:]
+  private var peakTotal = 0
+
+  public init(maxTotal: Int = 48, maxPerTarget: Int = 16) {
+    self.maxTotal = maxTotal
+    self.maxPerTarget = maxPerTarget
+  }
+
+  public final class Permit: @unchecked Sendable {
+    private let releaseBlock: () -> Void
+    private let released = Atomic(false)
+    fileprivate init(_ releaseBlock: @escaping () -> Void) { self.releaseBlock = releaseBlock }
+    public func release() {
+      guard released.compareAndSet(expected: false, new: true) else { return }
+      releaseBlock()
+    }
+    deinit { release() }
+  }
+
+  public func acquire(targetId: String) -> Permit? {
+    lock.lock()
+    let targetCount = activeByTarget[targetId, default: 0]
+    guard activeTotal < maxTotal, targetCount < maxPerTarget else {
+      lock.unlock()
+      return nil
+    }
+    activeTotal += 1
+    activeByTarget[targetId] = targetCount + 1
+    if activeTotal > peakTotal { peakTotal = activeTotal }
+    lock.unlock()
+
+    return Permit { [weak self] in
+      guard let self else { return }
+      self.lock.lock()
+      self.activeTotal = max(0, self.activeTotal - 1)
+      let cur = self.activeByTarget[targetId, default: 0] - 1
+      if cur <= 0 { self.activeByTarget.removeValue(forKey: targetId) }
+      else { self.activeByTarget[targetId] = cur }
+      self.lock.unlock()
+    }
+  }
+
+  public func stats() -> (activeTotal: Int, peakTotal: Int, byTarget: [String: Int]) {
+    lock.lock(); defer { lock.unlock() }
+    return (activeTotal, peakTotal, activeByTarget)
+  }
+}
+
+/// AppGateway가 /app/v1/events 묶음 스트림을 위임하는 인터페이스(단계 4에서 연결).
+protocol AppEventStreamServing: AnyObject {
+  func openStream(client: AsyncByteStream, onClose: @escaping () -> Void)
+  func openChannel(streamId: String, body: Data, completion: @escaping (Data, Int) -> Void)
+  func closeChannel(streamId: String, channelId: String, completion: @escaping (Data, Int) -> Void)
+  func closeTargetChannels(targetId: String)
+  func closeAll()
+}
+
+/// AppGateway가 /app/v1/servers 및 /app/v1/scan 제어 호출을 위임하는 인터페이스(단계 5에서 연결).
+protocol AppControlServing: AnyObject {
+  func handleAddServer(body: Data, completion: @escaping (Data, Int) -> Void)
+  func handleDeleteServer(id: String, completion: @escaping (Data, Int) -> Void)
+  func handleRenameServer(id: String, body: Data, completion: @escaping (Data, Int) -> Void)
+  func handleAttachServer(id: String, completion: @escaping (Data, Int) -> Void)
+  func handleReopenServer(id: String, completion: @escaping (Data, Int) -> Void)
+  func handleStartScan(completion: @escaping (Data, Int) -> Void)
+  func handleReadScan(requestId: String, completion: @escaping (Data, Int) -> Void)
+}
+
+public final class AppGateway: @unchecked Sendable {
+  public static let cookieName = LoopbackGateway.cookieName
+  public static let defaultMaxTotalRelays = 48
+  public static let defaultMaxPerTargetRelays = 16
+  public static let maxControlBodyBytes = 8 * 1024
+  public static let max401InspectBytes = 4 * 1024
+  public static let clientHeadTimeoutMs = 30_000
+  public static let upstreamHeaderTimeoutMs = 60_000
+  public static let upstreamBodyTimeoutMs = RemoteConnection.timeoutMs
+  public static let bindTimeoutSeconds = 5
+
+  public let host = TargetStore.appHost
+  public private(set) var port: Int = 0
+  public private(set) var persistedPortBeforeStart: Int?
+  public private(set) var portFallbackOccurred: Bool = false
+
+  public let targetStore: TargetStore
+  public let remote: RemoteConnection
+  public let cookies: FleetCookieJar
+  public let assets: AppAssetBundle
+  public let quota: RelayQuota
+  public let secret: String
+  private let localTls: LocalTlsIdentity
+
+  /// 모든 NWConnection 비동기 콜백이 도는 단일 직렬 I/O 큐(스레드 고갈 원천 차단).
+  let ioQueue = DispatchQueue(label: "fleet-mobile-app-gateway-io")
+  /// 파일 읽기·제어 경로 join이 도는 별도 큐(느린 중계가 화면 자산·제어를 막지 않는다).
+  let controlQueue = DispatchQueue(label: "fleet-mobile-app-gateway-control", attributes: .concurrent)
+  private let acceptQueue = DispatchQueue(label: "fleet-mobile-app-gateway-accept")
+
+  private var listener: NWListener?
+  private let running = Atomic(false)
+
+  private let stateLock = NSLock()
+  private var unpairedIds = Set<String>()
+  private var allClients: [ObjectIdentifier: NWConnection] = [:]
+  private var targetCancelHooks: [String: [UUID: () -> Void]] = [:]
+
+  var eventMultiplexer: AppEventStreamServing?
+  var controlHandler: AppControlServing?
+  /// 대상의 목록·이름·state(ready/unpaired/closed)가 바뀌었을 때 호출(window.__fleetMobileServers 재발행).
+  public var onServersChanged: (() -> Void)?
+
+  public init(
+    targetStore: TargetStore,
+    remote: RemoteConnection,
+    cookies: FleetCookieJar,
+    assets: AppAssetBundle,
+    maxTotalRelays: Int = AppGateway.defaultMaxTotalRelays,
+    maxPerTargetRelays: Int = AppGateway.defaultMaxPerTargetRelays
+  ) throws {
+    self.targetStore = targetStore
+    self.remote = remote
+    self.cookies = cookies
+    self.assets = assets
+    self.quota = RelayQuota(maxTotal: maxTotalRelays, maxPerTarget: maxPerTargetRelays)
+    self.localTls = try LocalTlsIdentity.create(TargetStore.appHost)
+    self.secret = Self.randomSecret()
+  }
+
+  public var origin: String { "https://\(host):\(port)" }
+  public var consoleUrl: String { "\(origin)/console/" }
+  public var localCertificate: SecCertificate { localTls.certificate }
+  public var localCookieHeader: String {
+    "\(Self.cookieName)=\(secret); HttpOnly; Secure; SameSite=Strict; Path=/"
+  }
+
+  /// 앱 출처 진입 문서의 CSP(규격 2절·3절: connect-src는 앱 출처의 HTTPS·WSS 하나뿐).
+  public var entryDocumentCsp: String {
+    let authority = "\(host):\(port)"
+    return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://\(authority) wss://\(authority); object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+  }
+
+  // MARK: - Lifecycle
+
+  /// 저장된 앱 포트를 재사용 옵션 없는 bind로 점유 선검사한 뒤 바인딩하고, 점유돼 있으면 새 포트를 저장한다.
+  public func start() throws {
+    guard running.compareAndSet(expected: false, new: true) else { return }
+    let identity = try localTls.secIdentity()
+    let savedPort = targetStore.appPort()
+    persistedPortBeforeStart = savedPort > 0 ? savedPort : nil
+
+    if (1...65535).contains(savedPort) {
+      if Self.canExclusivelyBindLoopback(port: savedPort) {
+        do {
+          try startListener(on: savedPort, identity: identity)
+          self.port = savedPort
+          return
+        } catch {
+          // 폴백으로 진행
+        }
+      }
+      portFallbackOccurred = true
+    }
+
+    let fresh = LoopbackIdentity.reserve().port
+    guard (1...65535).contains(fresh) else {
+      _ = running.compareAndSet(expected: true, new: false)
+      throw ConnectionFailure("gateway_port_reserve_failed")
+    }
+    do {
+      try startListener(on: fresh, identity: identity)
+      self.port = fresh
+      _ = targetStore.setAppPort(fresh)
+    } catch {
+      _ = running.compareAndSet(expected: true, new: false)
+      throw error
+    }
+  }
+
+  public func close() {
+    guard running.compareAndSet(expected: true, new: false) else { return }
+    listener?.cancel()
+    listener = nil
+    eventMultiplexer?.closeAll()
+
+    stateLock.lock()
+    let clients = Array(allClients.values)
+    let hooks = targetCancelHooks.values.flatMap { $0.values }
+    allClients.removeAll()
+    targetCancelHooks.removeAll()
+    stateLock.unlock()
+
+    hooks.forEach { $0() }
+    clients.forEach { $0.cancel() }
+  }
+
+  // MARK: - Target state & isolation
+
+  public func targetState(for record: ConsoleRecord) -> ServerLinkState {
+    if record.closed { return .closed }
+    stateLock.lock()
+    let explicitlyUnpaired = unpairedIds.contains(record.id)
+    stateLock.unlock()
+    if explicitlyUnpaired { return .unpaired }
+    let hasPairing = (try? cookies.readPairing(record.target.origin, record.target.port)) != nil
+    return hasPairing ? .ready : .unpaired
+  }
+
+  public func markUnpaired(id: String) {
+    stateLock.lock()
+    let inserted = unpairedIds.insert(id).inserted
+    stateLock.unlock()
+    if inserted { onServersChanged?() }
+  }
+
+  public func clearUnpaired(id: String) {
+    stateLock.lock()
+    let removed = unpairedIds.remove(id) != nil
+    stateLock.unlock()
+    if removed { onServersChanged?() }
+  }
+
+  /// 규격 5.1절: 401 reason="reclaimed" 수신 시 동기 커밋으로 closed를 저장하고 서버 목록을 갱신한다.
+  public func markReclaimedClosed(id: String) {
+    let changed = targetStore.setClosed(id: id, true)
+    if changed {
+      onServersChanged?()
+    }
+  }
+
+  /// 대상 하나를 지울 때 그 대상의 중계 소켓과 묶음 스트림 채널만 닫는다(다른 대상 무영향).
+  public func closeTargetConnections(id: String) {
+    eventMultiplexer?.closeTargetChannels(targetId: id)
+    stateLock.lock()
+    let hooks = Array((targetCancelHooks.removeValue(forKey: id) ?? [:]).values)
+    unpairedIds.remove(id)
+    stateLock.unlock()
+    hooks.forEach { $0() }
+  }
+
+  func registerTargetCancel(targetId: String, cancel: @escaping () -> Void) -> UUID {
+    let token = UUID()
+    stateLock.lock()
+    targetCancelHooks[targetId, default: [:]][token] = cancel
+    stateLock.unlock()
+    return token
+  }
+
+  func unregisterTargetCancel(targetId: String, token: UUID) {
+    stateLock.lock()
+    targetCancelHooks[targetId]?.removeValue(forKey: token)
+    if targetCancelHooks[targetId]?.isEmpty == true {
+      targetCancelHooks.removeValue(forKey: targetId)
+    }
+    stateLock.unlock()
+  }
+
+  // MARK: - Listener & Accept
+
+  /// 규격 3절: `allowLocalEndpointReuse` 사용 전에 재사용 옵션 없는 POSIX bind로 점유 여부를 선검사한다.
+  public static func canExclusivelyBindLoopback(port: Int) -> Bool {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return false }
+    defer { Foundation.close(fd) }
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    addr.sin_port = UInt16(port).bigEndian
+    let rc = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    return rc == 0
+  }
+
+  private func startListener(on candidatePort: Int, identity: SecIdentity) throws {
+    let tls = NWProtocolTLS.Options()
+    let opts = tls.securityProtocolOptions
+    sec_protocol_options_set_local_identity(opts, sec_identity_create(identity)!)
+    sec_protocol_options_set_min_tls_protocol_version(opts, .TLSv12)
+    sec_protocol_options_set_max_tls_protocol_version(opts, .TLSv13)
+
+    let params = NWParameters(tls: tls)
+    params.requiredLocalEndpoint = .hostPort(
+      host: NWEndpoint.Host(host),
+      port: NWEndpoint.Port(rawValue: UInt16(candidatePort))!
+    )
+    params.allowLocalEndpointReuse = true
+
+    let listener = try NWListener(using: params)
+    self.listener = listener
+    listener.newConnectionHandler = { [weak self] conn in
+      self?.accept(conn)
+    }
+
+    let settled = DispatchSemaphore(value: 0)
+    let bindError = Atomic<String?>(nil)
+    listener.stateUpdateHandler = { state in
+      switch state {
+      case .ready: settled.signal()
+      case .failed(let error):
+        _ = bindError.compareAndSet(expected: nil, new: "\(error)")
+        settled.signal()
+      case .cancelled:
+        _ = bindError.compareAndSet(expected: nil, new: "cancelled_before_ready")
+        settled.signal()
+      default: break
+      }
+    }
+    listener.start(queue: acceptQueue)
+
+    if settled.wait(timeout: .now() + .seconds(Self.bindTimeoutSeconds)) == .timedOut {
+      listener.cancel()
+      self.listener = nil
+      throw ConnectionFailure("gateway_bind_timeout")
+    }
+    if let err = bindError.get() {
+      listener.cancel()
+      self.listener = nil
+      throw ConnectionFailure("gateway_bind_failed:\(err)")
+    }
+  }
+
+  private func accept(_ connection: NWConnection) {
+    guard running.get() else { connection.cancel(); return }
+    let key = ObjectIdentifier(connection)
+    stateLock.lock()
+    allClients[key] = connection
+    stateLock.unlock()
+
+    connection.start(queue: ioQueue)
+    let client = AsyncByteStream(connection: connection, queue: ioQueue)
+    let startedNs = DispatchTime.now().uptimeNanoseconds
+
+    let releaseClient: () -> Void = { [weak self] in
+      self?.stateLock.lock()
+      self?.allClients.removeValue(forKey: key)
+      self?.stateLock.unlock()
+    }
+
+    client.readHttpHead(timeoutMs: Self.clientHeadTimeoutMs) { [weak self] result in
+      guard let self else { client.close(); releaseClient(); return }
+      let request: HttpRequest
+      do {
+        let lines = try result.get()
+        request = try HttpCodec.parseRequestLines(lines)
+      } catch {
+        self.finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), release: releaseClient)
+        return
+      }
+
+      // 규격 2절 불변식 4: 정확한 Host + 앱 쿠키 문
+      let expectedHost = "\(self.host):\(self.port)"
+      guard request.host == expectedHost, request.hasCookie(Self.cookieName, self.secret) else {
+        self.finishClient(client, data: HttpWire.plainResponse(status: 403, reason: "Forbidden", text: "Forbidden\n"), release: releaseClient)
+        return
+      }
+
+      if request.method == "CONNECT" || request.target.hasPrefix("http://") || request.target.hasPrefix("https://")
+        || !request.target.hasPrefix("/") || request.target.hasPrefix("//") {
+        self.finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), release: releaseClient)
+        return
+      }
+
+      let route = AppGatewayRouter.route(
+        method: request.method,
+        rawTarget: request.target,
+        knownStaticPaths: Set(self.assets.byPath.keys)
+      )
+      self.dispatch(route: route, request: request, client: client, startedNs: startedNs, releaseClient: releaseClient)
+    }
+  }
+
+  // MARK: - Dispatch
+
+  private func dispatch(
+    route: AppGatewayRoute,
+    request: HttpRequest,
+    client: AsyncByteStream,
+    startedNs: UInt64,
+    releaseClient: @escaping () -> Void
+  ) {
+    switch route {
+    case .screenEntry:
+      serveStatic(path: assets.manifest.entry, method: request.method, isEntry: true, client: client, startedNs: startedNs, releaseClient: releaseClient)
+
+    case .staticAsset(let path):
+      serveStatic(path: path, method: request.method, isEntry: path == assets.manifest.entry, client: client, startedNs: startedNs, releaseClient: releaseClient)
+
+    case .notFound:
+      let ms = Self.elapsedMs(since: startedNs)
+      FleetLog.gwConsole(method: request.method, status: 404, ms: ms)
+      finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
+
+    case .appNotFound:
+      let ms = Self.elapsedMs(since: startedNs)
+      FleetLog.gwApp(method: request.method, status: 404, ms: ms)
+      finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
+
+    case .relay(let targetId, let upstreamTarget):
+      handleRelay(request: request, targetId: targetId, upstreamTarget: upstreamTarget, client: client, startedNs: startedNs, releaseClient: releaseClient)
+
+    case .appEventsStream:
+      guard request.method == "GET" else {
+        let ms = Self.elapsedMs(since: startedNs)
+        FleetLog.gwApp(method: request.method, status: 405, ms: ms)
+        finishClient(client, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), release: releaseClient)
+        return
+      }
+      guard let mux = eventMultiplexer else {
+        let ms = Self.elapsedMs(since: startedNs)
+        FleetLog.gwApp(method: request.method, status: 404, ms: ms)
+        finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
+        return
+      }
+      // 스트림이 열리면 수명 관리를 멀티플렉서에 넘긴다(닫힐 때 releaseClient 호출).
+      let ms = Self.elapsedMs(since: startedNs)
+      FleetLog.gwApp(method: "GET", status: 200, ms: ms)
+      mux.openStream(client: client, onClose: releaseClient)
+
+    case .appEventsOpenChannel(let streamId):
+      guard request.method == "POST" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let mux = eventMultiplexer else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { body in
+        mux.openChannel(streamId: streamId, body: body) { responseData, status in
+          self.ioQueue.async {
+            self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+          }
+        }
+      }
+
+    case .appEventsCloseChannel(let streamId, let channelId):
+      guard request.method == "DELETE" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let mux = eventMultiplexer else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      mux.closeChannel(streamId: streamId, channelId: channelId) { responseData, status in
+        self.ioQueue.async {
+          self.finishApp(method: "DELETE", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+        }
+      }
+
+    case .appAddServer:
+      guard request.method == "POST" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let ctrl = controlHandler else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { body in
+        self.controlQueue.async {
+          ctrl.handleAddServer(body: body) { responseData, status in
+            self.ioQueue.async {
+              self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+            }
+          }
+        }
+      }
+
+    case .appDeleteServer(let id):
+      guard request.method == "DELETE" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let ctrl = controlHandler else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      controlQueue.async {
+        ctrl.handleDeleteServer(id: id) { responseData, status in
+          self.ioQueue.async {
+            self.finishApp(method: "DELETE", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+          }
+        }
+      }
+
+    case .appRenameServer(let id):
+      guard request.method == "PUT" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let ctrl = controlHandler else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { body in
+        self.controlQueue.async {
+          ctrl.handleRenameServer(id: id, body: body) { responseData, status in
+            self.ioQueue.async {
+              self.finishApp(method: "PUT", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+            }
+          }
+        }
+      }
+
+    case .appAttachServer(let id):
+      guard request.method == "POST" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let ctrl = controlHandler else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { _ in
+        self.controlQueue.async {
+          ctrl.handleAttachServer(id: id) { responseData, status in
+            self.ioQueue.async {
+              self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+            }
+          }
+        }
+      }
+
+    case .appReopenServer(let id):
+      guard request.method == "POST" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let ctrl = controlHandler else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { _ in
+        self.controlQueue.async {
+          ctrl.handleReopenServer(id: id) { responseData, status in
+            self.ioQueue.async {
+              self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+            }
+          }
+        }
+      }
+
+    case .appStartScan:
+      guard request.method == "POST" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let ctrl = controlHandler else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { _ in
+        ctrl.handleStartScan { responseData, status in
+          self.ioQueue.async {
+            self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+          }
+        }
+      }
+
+    case .appReadScan(let requestId):
+      guard request.method == "GET" else {
+        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      guard let ctrl = controlHandler else {
+        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
+        return
+      }
+      ctrl.handleReadScan(requestId: requestId) { responseData, status in
+        self.ioQueue.async {
+          self.finishApp(method: "GET", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
+        }
+      }
+    }
+  }
+
+  // MARK: - Route 1: /console/...
+
+  private func serveStatic(
+    path: String,
+    method: String,
+    isEntry: Bool,
+    client: AsyncByteStream,
+    startedNs: UInt64,
+    releaseClient: @escaping () -> Void
+  ) {
+    guard method == "GET" || method == "HEAD" else {
+      let ms = Self.elapsedMs(since: startedNs)
+      FleetLog.gwConsole(method: method, status: 405, ms: ms)
+      finishClient(client, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), release: releaseClient)
+      return
+    }
+    guard let entry = assets.byPath[path] else {
+      let ms = Self.elapsedMs(since: startedNs)
+      FleetLog.gwConsole(method: method, status: 404, ms: ms)
+      finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
+      return
+    }
+    controlQueue.async { [weak self] in
+      guard let self else { return }
+      let bytes = try? self.assets.readBytes(entry)
+      self.ioQueue.async {
+        guard let data = bytes else {
+          let ms = Self.elapsedMs(since: startedNs)
+          FleetLog.gwConsole(method: method, status: 404, ms: ms)
+          self.finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
+          return
+        }
+        var headers = Headers()
+        headers.append(name: "Content-Type", value: entry.mime)
+        headers.append(name: "Content-Length", value: String(data.count))
+        headers.append(name: "X-Content-Type-Options", value: "nosniff")
+        headers.append(name: "Cache-Control", value: "no-store")
+        if isEntry {
+          headers.append(name: "Content-Security-Policy", value: self.entryDocumentCsp)
+        }
+        headers.append(name: "Connection", value: "close")
+        var wire = HttpWire.head(startLine: "HTTP/1.1 200 OK", headers: headers)
+        if method != "HEAD" { wire.append(data) }
+        let ms = Self.elapsedMs(since: startedNs)
+        FleetLog.gwConsole(method: method, status: 200, ms: ms)
+        self.finishClient(client, data: wire, release: releaseClient)
+      }
+    }
+  }
+
+  // MARK: - Route 2: /s/<id>/api/v1/<...> (비동기 중계 + 비동기 WebSocket 파이프)
+
+  private func handleRelay(
+    request: HttpRequest,
+    targetId: String,
+    upstreamTarget: String,
+    client: AsyncByteStream,
+    startedNs: UInt64,
+    releaseClient: @escaping () -> Void
+  ) {
+    let websocket = request.isWebSocketUpgrade
+    let websocketKey = websocket ? request.headers.first("Sec-WebSocket-Key")?.trimmingCharacters(in: .whitespaces) : nil
+    if websocket, (websocketKey ?? "").isEmpty {
+      FleetLog.gwWsOpen(id: targetId, status: 400)
+      finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad WebSocket request\n"), release: releaseClient)
+      return
+    }
+
+    // 1. 등록된 대상 확인
+    guard let record = targetStore.find(id: targetId) else {
+      logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 404, error: "unknown_server", startedNs: startedNs)
+      finishClient(client, data: HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), release: releaseClient)
+      return
+    }
+
+    // 2. 규격 5.1절 마지막 문: closed 대상은 서버에 닿지 않고 즉시 403 closed
+    if record.closed {
+      logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 403, error: "closed", startedNs: startedNs)
+      finishClient(client, data: HttpWire.gatewayError(status: 403, reason: "Forbidden", code: "closed"), release: releaseClient)
+      return
+    }
+
+    // 3. 네이티브가 이미 unpaired임을 알면 서버에 닿지 않고 즉시 401 unpaired
+    if targetState(for: record) == .unpaired {
+      logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 401, error: "unpaired", startedNs: startedNs)
+      finishClient(client, data: HttpWire.gatewayError(status: 401, reason: "Unauthorized", code: "unpaired"), release: releaseClient)
+      return
+    }
+
+    // 4. 용량 풀 획득(전체 48칸·대상별 16칸)
+    guard let permit = quota.acquire(targetId: targetId) else {
+      logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 503, error: "busy", startedNs: startedNs)
+      finishClient(client, data: HttpWire.gatewayError(status: 503, reason: "Service Unavailable", code: "busy"), release: releaseClient)
+      return
+    }
+
+    let target = record.target
+    var cancelConnect: (() -> Void)?
+    var upstreamSocket: AsyncPinnedSocket?
+    let cleanupOnce = Atomic(false)
+    var cancelToken: UUID?
+
+    let cleanup: () -> Void = { [weak self] in
+      guard cleanupOnce.compareAndSet(expected: false, new: true) else { return }
+      if let token = cancelToken {
+        self?.unregisterTargetCancel(targetId: targetId, token: token)
+      }
+      cancelConnect?()
+      upstreamSocket?.close()
+      permit.release()
+      releaseClient()
+    }
+
+    // 대상 삭제 시 이 연결을 즉시 끊을 수 있도록 등록한다.
+    cancelToken = registerTargetCancel(targetId: targetId) {
+      cleanup()
+      client.close()
+    }
+
+    // 5. 요청마다 새 비동기 핀 TLS 소켓(거절 즉시 실패)
+    cancelConnect = remote.openAsyncPinnedSocket(target, failFastOnRefusal: true, queue: ioQueue) { [weak self] result in
+      guard let self else { cleanup(); client.close(); return }
+      cancelConnect = nil
+      switch result {
+      case .failure(let failure):
+        let gwCode = (failure.code == "remote_link_fingerprint_mismatch" || failure.code == "remote_link_unverified")
+          ? "pin_mismatch" : "unreachable"
+        self.logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: gwCode, startedNs: startedNs)
+        self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: gwCode), release: cleanup)
+
+      case .success(let socket):
+        if cleanupOnce.get() {
+          socket.close()
+          return
+        }
+        upstreamSocket = socket
+        let upstream = AsyncByteStream(connection: socket.connection, queue: self.ioQueue)
+        self.forwardRelayRequest(
+          request: request,
+          targetId: targetId,
+          target: target,
+          upstreamTarget: upstreamTarget,
+          websocket: websocket,
+          websocketKey: websocketKey,
+          client: client,
+          upstream: upstream,
+          startedNs: startedNs,
+          cleanup: cleanup
+        )
+      }
+    }
+  }
+
+  private func forwardRelayRequest(
+    request: HttpRequest,
+    targetId: String,
+    target: PersistedTarget,
+    upstreamTarget: String,
+    websocket: Bool,
+    websocketKey: String?,
+    client: AsyncByteStream,
+    upstream: AsyncByteStream,
+    startedNs: UInt64,
+    cleanup: @escaping () -> Void
+  ) {
+    let remoteCookie: String?
+    do {
+      remoteCookie = try cookies.readRemote(target.origin, target.port)
+    } catch {
+      logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
+      finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
+      return
+    }
+
+    var rewritten = GatewayPolicy.rewriteRequestHeaders(
+      request.headers, origin, target.origin, target.authority, remoteCookie, websocket
+    )
+    if case .chunked = request.bodyKind {
+      var entries = rewritten.entries
+      entries.append(Header(name: "Transfer-Encoding", value: "chunked"))
+      rewritten = Headers(entries)
+    }
+    let headData = HttpWire.head(startLine: "\(request.method) \(upstreamTarget) HTTP/1.1", headers: rewritten)
+
+    upstream.send(headData) { [weak self] ok in
+      guard let self, ok else {
+        self?.logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
+        self?.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
+        return
+      }
+      client.pumpBody(kind: request.bodyKind, to: upstream.connection, timeoutMs: Self.clientHeadTimeoutMs) { bodyOk in
+        guard bodyOk else {
+          self.logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
+          self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
+          return
+        }
+        self.readAndRelayResponse(
+          request: request,
+          targetId: targetId,
+          target: target,
+          websocket: websocket,
+          websocketKey: websocketKey,
+          client: client,
+          upstream: upstream,
+          startedNs: startedNs,
+          cleanup: cleanup
+        )
+      }
+    }
+  }
+
+  private func readAndRelayResponse(
+    request: HttpRequest,
+    targetId: String,
+    target: PersistedTarget,
+    websocket: Bool,
+    websocketKey: String?,
+    client: AsyncByteStream,
+    upstream: AsyncByteStream,
+    startedNs: UInt64,
+    cleanup: @escaping () -> Void
+  ) {
+    upstream.readHttpHead(timeoutMs: Self.upstreamHeaderTimeoutMs) { [weak self] result in
+      guard let self else { cleanup(); client.close(); return }
+      let response: HttpResponse
+      do {
+        let lines = try result.get()
+        response = try HttpCodec.parseResponseLines(lines, requestMethod: request.method)
+      } catch {
+        self.logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
+        self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
+        return
+      }
+
+      // 3xx는 절대 따라가지도 넘기지도 않는다(규격 2절 불변식 7).
+      if (300...399).contains(response.code) {
+        self.logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
+        self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
+        return
+      }
+
+      if websocket, response.code == 101, !GatewayPolicy.validWebSocketAccept(websocketKey ?? "", response.headers) {
+        self.logRelayFailure(id: targetId, method: request.method, websocket: true, status: 502, error: "unreachable", startedNs: startedNs)
+        self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
+        return
+      }
+
+      let setCookies = response.headers.values("Set-Cookie")
+      if !setCookies.isEmpty {
+        do { try self.cookies.applyRemote(target.origin, target.port, setCookies) } catch { /* 정책 위반 쿠키는 버린다 */ }
+      }
+
+      let rewritten: Headers
+      do {
+        rewritten = try GatewayPolicy.rewriteResponseHeaders(
+          response.headers, target.origin, self.origin, websocket && response.code == 101
+        )
+      } catch {
+        self.logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
+        self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
+        return
+      }
+
+      let headWire = HttpWire.head(startLine: response.statusLine, headers: rewritten)
+
+      // WebSocket 101 -> 비동기 양방향 파이프(스레드 점유 0)
+      if websocket, response.code == 101 {
+        client.send(headWire) { ok in
+          guard ok else {
+            FleetLog.gwWsOpen(id: targetId, status: 502)
+            client.close()
+            cleanup()
+            return
+          }
+          let wsOpenedNs = DispatchTime.now().uptimeNanoseconds
+          FleetLog.gwWsOpen(id: targetId, status: 101)
+          AsyncByteStream.pipeBidirectionally(client: client, upstream: upstream) {
+            FleetLog.gwWsEnd(id: targetId, ms: Self.elapsedMs(since: wsOpenedNs))
+            cleanup()
+          }
+        }
+        return
+      }
+
+      // 규격 5.1절: 401 응답은 본문(최대 4 KiB)을 먼저 검사해 "reason":"reclaimed"면 동기 커밋으로
+      // closed 표시를 저장한 뒤, 응답을 손대지 않고 문서로 넘긴다.
+      if response.code == 401 {
+        upstream.readBodyPrefixForInspection(
+          kind: response.bodyKind,
+          maxInspectBytes: Self.max401InspectBytes,
+          timeoutMs: Self.upstreamBodyTimeoutMs
+        ) { inspectResult in
+          switch inspectResult {
+          case .failure:
+            self.logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
+            self.finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
+          case .success(let parts):
+            if Self.extractJsonReason(parts.decodedPrefix) == "reclaimed" {
+              self.markReclaimedClosed(id: targetId)
+            }
+            var initial = headWire
+            initial.append(parts.wirePrefix)
+            let hasMore: Bool
+            if case .done = parts.remaining { hasMore = false } else { hasMore = true }
+            client.send(initial, isComplete: !hasMore) { ok in
+              guard ok, hasMore else {
+                self.logRelayResult(id: targetId, method: request.method, websocket: websocket, status: 401, startedNs: startedNs)
+                client.close()
+                cleanup()
+                return
+              }
+              upstream.pumpRemaining(parts.remaining, to: client.connection, timeoutMs: Self.upstreamBodyTimeoutMs) { _ in
+                self.logRelayResult(id: targetId, method: request.method, websocket: websocket, status: 401, startedNs: startedNs)
+                client.send(Data(), isComplete: true) { _ in
+                  client.close()
+                  cleanup()
+                }
+              }
+            }
+          }
+        }
+        return
+      }
+
+      // 일반 HTTP / 직접 SSE 응답: 비동기 스트리밍
+      let bodyTimeout: Int? = response.isEventStream ? nil : Self.upstreamBodyTimeoutMs
+      if response.bodyKind == .none {
+        logRelayResult(id: targetId, method: request.method, websocket: websocket, status: response.code, startedNs: startedNs)
+        finishClient(client, data: headWire, release: cleanup)
+        return
+      }
+
+      // 클라이언트 측이 중간에 끊기면(예: 직접 SSE 닫힘) FIN/오류를 즉시 감지해 업스트림을 닫는다.
+      if response.isEventStream {
+        client.connection.stateUpdateHandler = { state in
+          if case .failed = state { upstream.close() }
+          else if case .cancelled = state { upstream.close() }
+        }
+        client.connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
+          if isComplete || error != nil { upstream.close() }
+        }
+      }
+
+      client.send(headWire) { ok in
+        guard ok else {
+          self.logRelayResult(id: targetId, method: request.method, websocket: websocket, status: response.code, startedNs: startedNs)
+          client.close()
+          cleanup()
+          return
+        }
+        upstream.pumpBody(kind: response.bodyKind, to: client.connection, timeoutMs: bodyTimeout) { _ in
+          self.logRelayResult(id: targetId, method: request.method, websocket: websocket, status: response.code, startedNs: startedNs)
+          client.send(Data(), isComplete: true) { _ in
+            client.close()
+            cleanup()
+          }
+        }
+      }
+    }
+  }
+
+  // MARK: - Helpers
+
+  private func readControlBody(
+    request: HttpRequest,
+    client: AsyncByteStream,
+    startedNs: UInt64,
+    releaseClient: @escaping () -> Void,
+    onBody: @escaping (Data) -> Void
+  ) {
+    client.readSmallBody(kind: request.bodyKind, maxBytes: Self.maxControlBodyBytes, timeoutMs: Self.clientHeadTimeoutMs) { [weak self] result in
+      guard let self else { client.close(); releaseClient(); return }
+      switch result {
+      case .success(let data):
+        onBody(data)
+      case .failure(let error):
+        let isTooLarge = (error as? HttpCodecError)?.reason == "body_too_large"
+        let status = isTooLarge ? 413 : 400
+        let reason = isTooLarge ? "Payload Too Large" : "Bad Request"
+        self.finishApp(
+          method: request.method,
+          status: status,
+          data: HttpWire.plainResponse(status: status, reason: reason, text: "\(reason)\n"),
+          client: client,
+          startedNs: startedNs,
+          release: releaseClient
+        )
+      }
+    }
+  }
+
+  private func finishApp(
+    method: String,
+    status: Int,
+    data: Data,
+    client: AsyncByteStream,
+    startedNs: UInt64,
+    release: @escaping () -> Void
+  ) {
+    FleetLog.gwApp(method: method, status: status, ms: Self.elapsedMs(since: startedNs))
+    finishClient(client, data: data, release: release)
+  }
+
+  private func finishClient(_ client: AsyncByteStream, data: Data, release: @escaping () -> Void) {
+    client.send(data, isComplete: true) { _ in
+      client.close()
+      release()
+    }
+  }
+
+  private func logRelayResult(id: String, method: String, websocket: Bool, status: Int, startedNs: UInt64) {
+    if websocket {
+      FleetLog.gwWsOpen(id: id, status: status)
+    } else {
+      FleetLog.gwServer(id: id, method: method, status: status, ms: Self.elapsedMs(since: startedNs))
+    }
+  }
+
+  private func logRelayFailure(id: String, method: String, websocket: Bool, status: Int, error: String, startedNs: UInt64) {
+    if websocket {
+      FleetLog.gwWsOpen(id: id, status: status)
+    } else {
+      FleetLog.gwServer(id: id, method: method, status: status, ms: Self.elapsedMs(since: startedNs), error: error)
+    }
+  }
+
+  public static func extractJsonReason(_ data: Data) -> String? {
+    guard !data.isEmpty,
+          let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let reason = obj["reason"] as? String,
+          !reason.isEmpty
+    else { return nil }
+    return reason
+  }
+
+  static func elapsedMs(since startedNs: UInt64) -> Int {
+    let now = DispatchTime.now().uptimeNanoseconds
+    return now >= startedNs ? Int((now - startedNs) / 1_000_000) : 0
+  }
+
+  private static func randomSecret() -> String {
+    var bytes = [UInt8](repeating: 0, count: 32)
+    _ = SecRandomCopyBytes(kSecRandomDefault, 32, &bytes)
+    return Data(bytes).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+  }
+}
