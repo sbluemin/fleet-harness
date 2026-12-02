@@ -373,8 +373,24 @@ export function createDesktopLegacyPageSlot(
     },
 
     closeWindow(surface: PageSurface): void {
-      // 자리 계약의 새 멤버(계약 개정 예정, 데스크톱 동의). 옛 셸의 닫기(`pane`·`window`의 `close`, 원격 뷰어 토글)는 웹·호환이 이어서 구현한다.
-      if (disposed || !isTargetSurface(surface)) return;
+      if (disposed || !isTargetSurface(surface) || presentation.get() !== "detached") return;
+      if (isLoopback) {
+        if (rawSurface === null) return;
+        void postSurfaceAction("close", rawSurface.id);
+        return;
+      }
+
+      // 원격 Desktop: 비멱등 `toggle-browser-viewer`이므로 실제로 열려 있을 때(`viewerOpen === true`)만 닫는다.
+      if (!hasRemoteBrowserViewerCapability(getCapabilities())) return;
+      void queryRemoteViewerOpen().then((open) => {
+        if (disposed || open !== true) return;
+        void postWindowCommand({ command: "toggle-browser-viewer" }).then((ok) => {
+          if (ok && !disposed) {
+            remoteViewerOpen = false;
+            syncRemotePresentation();
+          }
+        });
+      });
     },
 
     focusWindow(surface: PageSurface): void {

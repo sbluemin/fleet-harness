@@ -1001,7 +1001,7 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
     routeBody = body;
     routeResult = { status: 0, value: null };
     const target = createCommodoreRoutes(ctx, store, { theaterIds: () => ["t1"], ...hooks }).find((entry) => entry.name === name)!;
-    const query = new URLSearchParams(Object.entries(body).map(([key, value]) => [key, String(value)]));
+    const query = new URLSearchParams(Object.entries(body).map(([key, value]): [string, string] => [key, String(value)]));
     const res = {
       writeHead: (status: number, headers: unknown) => { routeResult = { status, value: { headers } }; },
       end: (bytes: Uint8Array) => { routeResult.value = { ...(routeResult.value as object), bytes }; },

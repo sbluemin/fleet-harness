@@ -208,6 +208,26 @@ export function getConsoleAreaWidth(fallbackWindow?: Window | null): number {
   return getConsoleAreaRect(fallbackWindow).width;
 }
 
+/** `position: fixed` 요소의 `left`·`top`이 재어지는 기준점(창 좌표, CSS px). */
+export interface FixedOrigin {
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * `position: fixed`인 `element`의 `left`·`top`이 어디서부터 재어지는지 돌려준다.
+ * Console 영역은 `contain: layout`이라 그 안의 고정 위치 요소는 영역의 왼쪽 위를 기준으로 선다. 그러니
+ * `getBoundingClientRect()`(창 좌표)로 잰 닻에서 고정 위치를 정할 때는 `닻.left - origin.x`처럼 빼서 쓴다.
+ * 영역 밖(층 문서, 영역이 아직 없을 때)의 요소는 창이 기준이라 `{ x: 0, y: 0 }`이다.
+ * 영역에는 테두리를 두지 않는다(테두리 상자의 왼쪽 위 = 고정 위치의 기준점).
+ */
+export function getFixedOrigin(element: Element | null | undefined): FixedOrigin {
+  const area = getConsoleAreaElement();
+  if (!element || !area || !area.contains(element)) return { x: 0, y: 0 };
+  const rect = getConsoleAreaRect();
+  return { x: rect.left, y: rect.top };
+}
+
 /**
  * Console 영역 크기 변화를 구독한다.
  * 모든 소비자가 단일 공유 `ResizeObserver`(테두리 상자 기준)와 창 `resize` 신호를 함께 쓴다.

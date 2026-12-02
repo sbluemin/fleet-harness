@@ -8,6 +8,7 @@ import {
   bindConsoleAreaPopupRoot,
   getConsoleAreaRect,
   getConsoleAreaWidth,
+  getFixedOrigin,
   subscribeConsoleAreaResize,
 } from "@fleet-console/ui/console-area";
 import {
@@ -22,6 +23,11 @@ import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
+import {
+  getSideBarState,
+  setSideBarWidth,
+  subscribeSideBarState,
+} from "../features/workspace/client/sidebar/objective-records-side-bar-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -131,6 +137,27 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     expect(area.style.getPropertyValue(CONSOLE_AREA_VW_PROPERTY)).toBe("");
   });
 
+  it("gives the fixed-position origin: the area's top-left inside the area, the window outside it", () => {
+    installMockResizeObserver();
+    const area = document.createElement("div");
+    area.className = "console-area";
+    const inside = document.createElement("div");
+    area.appendChild(inside);
+    const outside = document.createElement("div");
+    document.body.append(area, outside);
+    cleanups.push(() => { area.remove(); outside.remove(); });
+    vi.spyOn(area, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 38, 880, 862));
+
+    // Before the area is bound every element is placed against the window.
+    expect(getFixedOrigin(inside)).toEqual({ x: 0, y: 0 });
+
+    cleanups.push(bindConsoleAreaElement(area));
+    expect(getFixedOrigin(inside)).toEqual({ x: 0, y: 38 });
+    expect(getFixedOrigin(area)).toEqual({ x: 0, y: 38 });
+    expect(getFixedOrigin(outside)).toEqual({ x: 0, y: 0 });
+    expect(getFixedOrigin(null)).toEqual({ x: 0, y: 0 });
+  });
+
   it("clamps usePopupViewportFit, dismissOnResize, and Select inside console-area width and renders popups inside console-area-popup-root without triggering inert", () => {
     const ro = installMockResizeObserver();
     vi.stubGlobal("innerWidth", 1440);
@@ -235,5 +262,56 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     expect(listbox).not.toBeNull();
     // 760 - 140 - 8 = 612px (clamped inside 760px console-area, not left: 660px!)
     expect(listbox.style.left).toBe("612px");
+  });
+
+  it("drives sidebar compact collapse, max width, and titlebar-leading compactWidth from Console Area width and TitleBar attributes", async () => {
+    const ro = installMockResizeObserver();
+    vi.stubGlobal("innerWidth", 1440);
+    vi.stubGlobal("innerHeight", 900);
+
+    const area = document.createElement("div");
+    area.className = "console-area";
+    document.body.appendChild(area);
+    cleanups.push(() => area.remove());
+
+    let areaWidth = 1100;
+    vi.spyOn(area, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, areaWidth, 900));
+    cleanups.push(bindConsoleAreaElement(area));
+
+    const prevWidth = getSideBarState().width;
+    cleanups.push(() => {
+      delete document.documentElement.dataset.titlebarLeading;
+      document.documentElement.style.removeProperty("--titlebar-leading-width");
+      setSideBarWidth(prevWidth);
+    });
+
+    const listener = vi.fn();
+    cleanups.push(subscribeSideBarState(listener));
+
+    // Wide console-area (1100px): expanded, max width = 1100 - 480 = 620px (not 1440 - 480 = 960px)
+    expect(getSideBarState().viewportCompact).toBe(false);
+    expect(getSideBarState().compact).toBe(false);
+    setSideBarWidth(900);
+    expect(getSideBarState().width).toBe(620);
+
+    // Opening browser column narrows console-area to 760px while window.innerWidth stays 1440px
+    areaWidth = 760;
+    ro.trigger(area, 760, 900);
+    expect(getSideBarState().viewportCompact).toBe(true);
+    expect(getSideBarState().compact).toBe(true);
+    expect(listener).toHaveBeenCalled();
+
+    // Closing browser column widens console-area back to 1100px -> expands again
+    areaWidth = 1100;
+    ro.trigger(area, 1100, 900);
+    expect(getSideBarState().viewportCompact).toBe(false);
+    expect(getSideBarState().compact).toBe(false);
+
+    // TitleBar leading cutout drives compactWidth without desktopShell/desktopPlatform markers
+    expect(getSideBarState().compactWidth).toBe(72);
+    document.documentElement.dataset.titlebarLeading = "true";
+    document.documentElement.style.setProperty("--titlebar-leading-width", "92px");
+    await Promise.resolve();
+    expect(getSideBarState().compactWidth).toBe(92);
   });
 });
