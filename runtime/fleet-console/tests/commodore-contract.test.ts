@@ -4387,8 +4387,8 @@ it("pages consultation lines with the loaded transcript window instead of piling
   expect(commodoreConsultationCutoff(null, null, { entries: all, hasMore: false, transcriptLoaded: true })).toBe(Number.POSITIVE_INFINITY);
 });
 
-it("projects Commodore board actions into per-objective consolidated dispatch flows without leaking neighbor reasons onto failed or mismatched calls", async () => {
-  const { commodoreConversationEntries } = await import("../features/commodore/client/commodore-chat.js");
+it("projects Commodore board actions into per-objective consolidated dispatch flows, omitting failed tool attempts and neighbor reason leaks", async () => {
+  const { commodoreChatEntries, commodoreConversationEntries } = await import("../features/commodore/client/commodore-chat.js");
   const { buildDispatchTimeline } = await import("../features/execution/client/agent/chat/group/dispatch-flow-model.js");
   const { getT } = await import("../features/commodore/client/i18n/index.js");
   const t = getT("ko");
@@ -4418,7 +4418,7 @@ it("projects Commodore board actions into per-objective consolidated dispatch fl
           id: "con-1",
           at: 40_000,
           question: "실패한 루프도 접을까요?",
-          reply: { at: 42_000, text: "오류가 있으면 접지 마세요." },
+          reply: { at: 42_000, text: "실제 반영된 단계만 남기세요." },
         },
       ],
     },
@@ -4455,39 +4455,45 @@ it("projects Commodore board actions into per-objective consolidated dispatch fl
   ];
 
   const entries = commodoreConversationEntries(t, "c1", transcript, [], boardObjectives, undefined, null, "보리");
-  // 실패한 commence(c3)와 성공한 commence(c4) 모두 5초 전 decision_update의 why를 잘못 상속하지 않아야 한다.
+  // 실패한 도구 호출(c3, c6)은 대화 본류에서 생략되고(펼친 턴 기록에만 유지), 성공한 commence(c4)는 5초 전 decision_update의 why를 잘못 상속하지 않는다.
   const c2 = entries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
-  const c3 = entries.find((entry) => entry.id === "c3" && entry.kind === "board-action");
+  const c3 = entries.find((entry) => entry.id === "c3");
   const c4 = entries.find((entry) => entry.id === "c4" && entry.kind === "board-action");
+  const c6 = entries.find((entry) => entry.id === "c6");
   expect(c2?.kind === "board-action" ? c2.text : "").toBe("격리 앱만 실행하도록 결정");
-  expect(c3?.kind === "board-action" ? c3.text : "").toBe("");
+  expect(c3).toBeUndefined();
   expect(c4?.kind === "board-action" ? c4.text : "").toBe("");
+  expect(c6).toBeUndefined();
+  expect(commodoreChatEntries(t, "c1", transcript, []).some((entry) => entry.event.kind === "tool-result" && entry.event.id === "c3" && entry.event.ok === false)).toBe(true);
 
   const timeline = buildDispatchTimeline(entries, "ko", false);
   const groups = timeline.filter((item) => item.kind === "dispatch-group");
-  expect(groups).toHaveLength(2);
+  expect(groups).toHaveLength(1);
 
-  // 첫 번째 그룹: 4단계가 obj-1 하나로 묶이고, c3 실패는 6초 뒤 c4 성공으로 recoveredErrors로 분류되며 자동 접힌다.
+  // 성공한 3단계만 obj-1 하나로 묶이며, 실패 시도만으로 빈 그룹이나 강제 펼침을 만들지 않는다.
   const firstGroup = groups[0]!.group;
   expect(firstGroup.targets).toHaveLength(1);
-  expect(firstGroup.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c3", "c4"]);
+  expect(firstGroup.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
   expect(firstGroup.targets[0]!.liveStatus).toEqual({ text: "진행 중", tone: "active" });
-  expect(firstGroup.unrecoveredErrors).toHaveLength(0);
-  expect(firstGroup.recoveredErrors).toHaveLength(1);
-  expect(firstGroup.recoveredErrors[0]!.recoveredAfterMs).toBe(6_000);
   expect(firstGroup.forceOpen).toBe(false);
-  expect(firstGroup.defaultExpanded).toBe(false);
+  expect(firstGroup.defaultExpanded).toBe(true);
 
-  // 두 번째 그룹: 복구되지 않은 held_for_person 실패가 있어 절대 접히지 않는다.
-  const secondGroup = groups[1]!.group;
-  expect(secondGroup.unrecoveredErrors).toHaveLength(1);
-  expect(secondGroup.forceOpen).toBe(true);
-  expect(secondGroup.defaultExpanded).toBe(true);
+  // buildDispatchTimeline 자체도 실패한 board-action 엔트리를 만나면 그룹을 쪼개지 않고 건너뛴다.
+  const syntheticFailed: Extract<typeof entries[number], { kind: "board-action" }> = {
+    ...(c4 as Extract<typeof entries[number], { kind: "board-action" }>),
+    id: "c-fail",
+    at: 20_000,
+    status: { text: "실패", failed: true },
+  };
+  const withSyntheticFailed = buildDispatchTimeline([entries[0]!, entries[1]!, syntheticFailed, entries[2]!], "ko", false)
+    .filter((item) => item.kind === "dispatch-group");
+  expect(withSyntheticFailed).toHaveLength(1);
+  expect(withSyntheticFailed[0]!.group.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
 
   // 자문 쌍(consult + consult-reply), 같은 askId 질문/답변 쌍(ask-1), 경고 노트(alert-note)가 구조화되고,
   // 동시 열린 질문(ask-a, ask-b) 뒤의 ask-a 답변은 ask-b 카드에 잘못 합쳐지지 않고 분리 유지된다.
   const exchanges = timeline.filter((item) => item.kind === "exchange");
-  expect(exchanges.some((item) => item.exchange.kind === "consult" && item.exchange.questionText === "실패한 루프도 접을까요?" && item.exchange.replyText === "오류가 있으면 접지 마세요.")).toBe(true);
+  expect(exchanges.some((item) => item.exchange.kind === "consult" && item.exchange.questionText === "실패한 루프도 접을까요?" && item.exchange.replyText === "실제 반영된 단계만 남기세요.")).toBe(true);
   expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c7,c8" && item.exchange.answerText?.includes("7일 전부터"))).toBe(true);
   expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c9" && item.exchange.answerEntry === null)).toBe(true);
   expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c10" && item.exchange.answerEntry === null)).toBe(true);
