@@ -266,6 +266,7 @@ export function createDesktopLegacySlots(
   let desktopVersion: string | null = options.initialAppVersion ?? null;
   let capabilities: readonly string[] = options.initialCapabilities ? [...options.initialCapabilities] : [];
   let hasCapabilitiesSnapshot = options.initialCapabilities !== undefined;
+  let initialShellSnapshotSettled = hasCapabilitiesSnapshot || options.autoFetch === false;
   let managedConfirmed = false;
   let sectionHomeId = "home";
   let sectionManagedIds: readonly string[] = [];
@@ -298,6 +299,7 @@ export function createDesktopLegacySlots(
       capabilities = parsed;
       hasCapabilitiesSnapshot = true;
     }
+    initialShellSnapshotSettled = true;
     if (isLoopback && homeOrigin !== null && homeOrigin === origin) {
       managedConfirmed = true;
     }
@@ -735,7 +737,13 @@ export function createDesktopLegacySlots(
           shellFetchedOk = true;
           applyDesktopShellBody(await response.json(), false);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          if (!disposed && !initialShellSnapshotSettled) {
+            initialShellSnapshotSettled = true;
+            recomputeDeviceFontsPermission();
+          }
+        });
     }
 
     if (!shellUpdateFetchedOk) {
@@ -935,12 +943,7 @@ export function createDesktopLegacySlots(
     layout: "wide",
     routeBase: "/console",
     signalReady,
-    setLocale(locale: string): void {
-      // 옛 Desktop 셸은 문서→셸 언어 채널이 없으므로 문서 <html lang>만 동기화한다.
-      if (doc?.documentElement && locale.trim().length > 0) {
-        doc.documentElement.lang = locale.trim();
-      }
-    },
+    setLocale: () => undefined,
     insets,
     setAppearance: () => undefined,
     systemBars: null,
@@ -957,7 +960,7 @@ export function createDesktopLegacySlots(
   // --- FontSlot(`deviceFonts` 4분기 + 원격 `requestDesktopDeviceFonts` 동의 항해·포커스 대기) ---
   const fontScale = createSlotValue(1);
   const localFontsSupported = typeof win?.queryLocalFonts === "function";
-  let rawLocalFontsPermission: RawLocalFontsPermission = "unknown";
+  let rawLocalFontsPermission: RawLocalFontsPermission | "pending" = "pending";
   let desktopDeniedInRun = false;
   let remoteFontsInFlight: Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null> | null = null;
   let postDenialPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -966,9 +969,13 @@ export function createDesktopLegacySlots(
   function computeDesktopDeviceFontsPermission(): DeviceFontsPermission {
     if (!localFontsSupported) return "unavailable";
     if (isLoopback) return "granted";
+    // 첫 권한 조회가 답하기 전에는 `"unavailable"`로 두어 이미 허용된 원격 창에서 단추가 깜박이지 않게 한다.
+    if (rawLocalFontsPermission === "pending") return "unavailable";
     if (rawLocalFontsPermission === "granted") return "granted";
     if (desktopDeniedInRun) return "denied";
     if (capabilities.includes(LOCAL_FONTS_CAPABILITY) && navigateImpl !== null) return "prompt";
+    // 원격 셸 능력 스냅숏이 아직 오지 않았다면 `"denied"`/`"prompt"` 사이 깜박임을 막기 위해 보류한다.
+    if (!initialShellSnapshotSettled) return "unavailable";
     return rawLocalFontsPermission === "unknown" ? "prompt" : rawLocalFontsPermission;
   }
 

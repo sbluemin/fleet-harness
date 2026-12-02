@@ -540,9 +540,7 @@ export function createMobileLegacySlots(
     routeBase: "/console",
     signalReady,
     setLocale(locale: string): void {
-      if (doc?.documentElement && locale.trim().length > 0) {
-        doc.documentElement.lang = locale.trim();
-      }
+      // `<html lang>`은 화면이 직접 쓴다. 호환 런타임은 받은 언어를 자체 배너 UI에만 반영한다.
       updateBanner.setLocale(locale);
     },
     insets,

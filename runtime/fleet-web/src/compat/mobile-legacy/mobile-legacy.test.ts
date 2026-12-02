@@ -203,6 +203,8 @@ describe("compat/mobile-legacy", () => {
 
     preHandle.slots.shell.setLocale("ko");
     expect(bannerEl.children[0]?.textContent).toContain("이전 버전의 Fleet Mobile");
+    // Screen owns <html lang>; compat/mobile-legacy only applies locale to its own banner UI.
+    expect(preDom.doc.documentElement.lang).toBe("en");
 
     // Delayed Android injection announces 0.10.0 → banner unmounts automatically.
     preDom.win.__fleetMobileAppearance = {

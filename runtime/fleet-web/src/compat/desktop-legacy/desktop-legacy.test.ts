@@ -580,15 +580,21 @@ describe("compat/desktop-legacy", () => {
     });
     expect(homeHandle.slots.fonts.deviceFonts.get()).toBe("granted");
     expect(await homeHandle.slots.fonts.listDeviceFonts()).toEqual([{ family: "Inter", monospace: false }]);
+    homeHandle.slots.shell.setLocale("ko");
+    expect(homeDom.doc.documentElement.lang).toBe("en");
     homeHandle.dispose();
 
-    // 2. Remote Console where shell announces `local-fonts`: starts "prompt" even if Electron permissions starts "denied",
-    //    navigates to ?desktop-surface=local-fonts, transitions to "denied" on refusal, then recovers to "granted" when allowed.
+    // 2. Remote Console where shell announces `local-fonts`: stays "unavailable" until BOTH initial
+    //    permissions.query and /api/v1/desktop/shell settle (preventing button/denial flicker), then
+    //    becomes "prompt", navigates to ?desktop-surface=local-fonts, flips to "denied" on refusal, and recovers to "granted".
     const remoteDom = createFakeDesktopDom({ protocol: "https:", host: "remote.example:7443", hostname: "remote.example" });
     let focused = true;
     (remoteDom.doc as { hasFocus: () => boolean }).hasFocus = () => focused;
     let remotePermState: "denied" | "granted" = "denied";
     const navigated: string[] = [];
+    const remotePermDeferred: { resolve: ((status: { state: "denied" | "granted" }) => void) | null } = { resolve: null };
+    const shellFetchDeferred: { resolve: ((res: Response) => void) | null } = { resolve: null };
+    let permCalls = 0;
 
     const remoteWin: DesktopLegacyWindow & { dispatch(type: string, event?: unknown): void } = {
       ...remoteDom.win,
@@ -602,8 +608,7 @@ describe("compat/desktop-legacy", () => {
       isLoopback: false,
       document: remoteDom.doc as unknown as Document,
       window: remoteWin,
-      autoFetch: false,
-      initialCapabilities: ["local-fonts"],
+      autoFetch: true,
       remoteFontsDialogTimeoutMs: 20,
       remoteFontsPollMs: 5,
       remoteFontsPollAttempts: 2,
@@ -620,13 +625,43 @@ describe("compat/desktop-legacy", () => {
         }, 5);
       },
       permissions: {
-        async query() {
-          return { state: remotePermState };
+        query() {
+          permCalls += 1;
+          if (permCalls === 1) {
+            return new Promise((resolve) => {
+              remotePermDeferred.resolve = resolve;
+            });
+          }
+          return Promise.resolve({ state: remotePermState });
         },
       },
-      connection: { isLoopback: false, closedStorage: null, fetch: async () => jsonResponse({}, 404) },
+      connection: {
+        isLoopback: false,
+        closedStorage: null,
+        fetch: async (input) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          if (url.endsWith("/api/v1/desktop/shell")) {
+            return await new Promise<Response>((resolve) => {
+              shellFetchDeferred.resolve = resolve;
+            });
+          }
+          return jsonResponse({}, 404);
+        },
+      },
     });
 
+    // Neither initial permission nor shell capability snapshot has resolved yet -> "unavailable".
+    expect(remoteHandle.slots.fonts.deviceFonts.get()).toBe("unavailable");
+    // Even after Electron reports raw "denied", wait for the initial /api/v1/desktop/shell snapshot before surfacing "denied".
+    remotePermDeferred.resolve?.({ state: remotePermState });
+    await flushMicrotasks();
+    expect(remoteHandle.slots.fonts.deviceFonts.get()).toBe("unavailable");
+    // Shell snapshot arrives with `local-fonts` capability -> transitions directly to "prompt".
+    shellFetchDeferred.resolve?.(jsonResponse({
+      homeOrigin: "http://127.0.0.1:4100",
+      version: "0.49.2",
+      capabilities: ["local-fonts"],
+    }));
     await flushMicrotasks();
     expect(remoteHandle.slots.fonts.deviceFonts.get()).toBe("prompt");
 

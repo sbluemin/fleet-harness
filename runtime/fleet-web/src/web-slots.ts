@@ -140,7 +140,9 @@ export function createLocalFontsPermissionWatcher(options: {
   }
 
   async function recheck(): Promise<RawLocalFontsPermission> {
-    if (disposed || typeof options.permissions?.query !== "function") {
+    if (disposed) return "unknown";
+    if (typeof options.permissions?.query !== "function") {
+      options.onChange("unknown");
       return "unknown";
     }
     try {
@@ -307,11 +309,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
       readySignaled = true;
       doc?.documentElement?.setAttribute("data-fleet-console-ready", "");
     },
-    setLocale(locale: string): void {
-      if (doc?.documentElement && locale.trim().length > 0) {
-        doc.documentElement.lang = locale.trim();
-      }
-    },
+    setLocale: () => undefined,
     insets,
     setAppearance: () => undefined,
     systemBars: null,
@@ -331,9 +329,8 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     ? options.permissions
     : (typeof navigator !== "undefined" ? (navigator.permissions as unknown as LocalFontsPermissionsProvider ?? null) : null);
 
-  const deviceFonts = createSlotValue<DeviceFontsPermission>(
-    localFontsSupported ? "prompt" : "unavailable",
-  );
+  // 첫 권한 조회가 답하기 전에는 `"unavailable"`로 두어 이미 허용·거부된 브라우저에서 단추가 깜박이지 않게 한다.
+  const deviceFonts = createSlotValue<DeviceFontsPermission>("unavailable");
   const permissionWatcher = createLocalFontsPermissionWatcher({
     supported: localFontsSupported,
     permissions,

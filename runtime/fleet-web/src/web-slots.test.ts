@@ -104,8 +104,9 @@ describe("createWebSlots and detectWebShell", () => {
     expect(slots.fonts.scale.get()).toBe(1);
     expect(slots.fonts.deviceFonts.get()).toBe("prompt");
 
+    // Screen owns <html lang>; web setLocale is a no-op on documentElement.lang.
     slots.shell.setLocale("ko");
-    expect(docElement.lang).toBe("ko");
+    expect(docElement.lang).toBe("en");
     expect(docElement.getAttribute("data-fleet-console-ready")).toBeNull();
     slots.shell.signalReady?.();
     expect(docElement.getAttribute("data-fleet-console-ready")).toBe("");
@@ -159,6 +160,7 @@ describe("createWebSlots and detectWebShell", () => {
     };
 
     let shouldThrowOnList = false;
+    const initialQueryDeferred: { resolve: ((status: typeof permStatus) => void) | null } = { resolve: null };
     const handle = createWebSlots({
       document: {
         get visibilityState() {
@@ -199,14 +201,23 @@ describe("createWebSlots and detectWebShell", () => {
         },
       },
       permissions: {
-        async query() {
+        query() {
           queryCount += 1;
-          return permStatus;
+          if (queryCount === 1) {
+            return new Promise((resolve) => {
+              initialQueryDeferred.resolve = resolve;
+            });
+          }
+          return Promise.resolve(permStatus);
         },
       },
       connection: { isLoopback: true, fetch: async () => new Response(null, { status: 404 }) },
     });
 
+    // Before the first permissions.query resolves, deviceFonts stays "unavailable" to avoid flashing a button.
+    expect(handle.slots.fonts.deviceFonts.get()).toBe("unavailable");
+    expect(queryCount).toBe(1);
+    initialQueryDeferred.resolve?.(permStatus);
     await Promise.resolve();
     await Promise.resolve();
     expect(handle.slots.fonts.deviceFonts.get()).toBe("prompt");
@@ -242,6 +253,31 @@ describe("createWebSlots and detectWebShell", () => {
     await Promise.resolve();
     expect(deniedList).toBeNull();
     expect(handle.slots.fonts.deviceFonts.get()).toBe("denied");
+
+    // Unknown permission name (query throws) stays "unavailable" before rejection, then falls back to "prompt".
+    const unknownPermDeferred: { reject: ((reason?: unknown) => void) | null } = { reject: null };
+    const unknownPerm = createWebSlots({
+      document: null,
+      window: {
+        async queryLocalFonts() {
+          return [{ family: "Inter" }];
+        },
+      },
+      permissions: {
+        query() {
+          return new Promise((_resolve, reject) => {
+            unknownPermDeferred.reject = reject;
+          });
+        },
+      },
+      connection: { isLoopback: true, fetch: async () => new Response(null, { status: 404 }) },
+    });
+    expect(unknownPerm.slots.fonts.deviceFonts.get()).toBe("unavailable");
+    unknownPermDeferred.reject?.(new TypeError("Unknown permission name"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(unknownPerm.slots.fonts.deviceFonts.get()).toBe("prompt");
+    unknownPerm.dispose();
 
     // Missing queryLocalFonts reports "unavailable".
     const unsupported = createWebSlots({
