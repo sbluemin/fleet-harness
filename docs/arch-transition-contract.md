@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.19, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.20, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -123,7 +123,7 @@ Clarifications:
 
 ## 6. Slots
 
-A slot is what the shared screen asks its runtime to provide. The screen never detects its platform from the user agent, a global, or a URL. Each entry builds the slots and passes them to the one assembly function:
+A slot is what the shared screen asks its runtime to provide. The screen never detects its platform from the user agent, a global, or a URL. What is forbidden is telling runtimes apart. Reading this device's operating-system keyboard conventions — ⌘ or Ctrl, copy-on-select on Windows, how a shortcut is displayed — is allowed in one module of `fleet-screen` and nowhere else: it is a fact about the device that a browser tab needs as well. Each entry builds the slots and passes them to the one assembly function:
 
 ```ts
 // runtime/fleet-screen/slots/index.ts
@@ -698,3 +698,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.17 | 2026-12-02 | Section 6.7: `@fleet-console/screen/theme.css` is the one path by which a runtime document that does not mount the screen takes theme tokens, and what it may rely on. |
 | v0.18 | 2026-12-02 | The OpenUI judgment engine becomes the leaf package `runtime/fleet-openui` (`@fleet-console/openui`), owned by core: section 2 (eight directories), rule R6, section 4. `openui-guide.ts` moves there from the protocol. The core → screen allow-list entries are gone. Commodore decision eb7ab650. |
 | v0.19 | 2026-12-02 | Section 9 corrected by the desktop lane's measurement: since Desktop 0.33.0 nothing reads the cover marker, so the legacy popup layer does nothing special and popups stay inside the Console view. Sections 6.3 and 9 reworded; no handling for shells older than 0.33.0. |
+| v0.20 | 2026-12-02 | Section 6: the ban on platform detection is a ban on telling runtimes apart; the device's keyboard conventions may be read in one module of `fleet-screen`. |
