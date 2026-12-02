@@ -33,7 +33,7 @@ function readReleaseAt(packageRoot: string, channel: FleetConsoleChannel, requir
 }
 
 function resolvePackageJsonPath(requireFromHere: NodeJS.Require): string {
-  for (const candidate of ["../package.json", "../../../package.json"]) {
+  for (const candidate of ["../package.json", "../../../../fleet-console/package.json", "../../../package.json"]) {
     try {
       return requireFromHere.resolve(candidate);
     } catch (error) {

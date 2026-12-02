@@ -87,7 +87,7 @@ export function validateDesktopDevelopmentResourceRoot(root: string): string {
 
 function resolveDesktopProtocolPackageRoot(): string {
   const requireFromHere = createRequire(import.meta.url);
-  for (const candidate of ["../package.json", "../../../package.json"]) {
+  for (const candidate of ["../package.json", "../../../../fleet-console/package.json", "../../../package.json"]) {
     try {
       return path.dirname(requireFromHere.resolve(candidate));
     } catch (error) {

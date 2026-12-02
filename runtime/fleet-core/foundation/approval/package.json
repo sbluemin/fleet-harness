@@ -8,12 +8,10 @@
       "types": "./index.ts",
       "import": "./index.ts",
       "default": "./index.ts"
-    },
-    "./contract": {
-      "types": "./contract.ts",
-      "import": "./contract.ts",
-      "default": "./contract.ts"
     }
+  },
+  "dependencies": {
+    "@fleet-console/protocol": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

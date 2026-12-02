@@ -5,7 +5,6 @@ export default defineConfig({
     index: "src/index.ts",
     "http/routing": "src/http/routing.ts",
     "http/catalog": "src/http/catalog.ts",
-    "http/client-ports": "src/http/client-ports.ts",
     "http/host-ports": "src/http/host-ports.ts",
     "http/mcp-transport": "src/http/mcp-transport.ts",
 

@@ -24,30 +24,31 @@
     "baseUrl": ".",
     "paths": {
       "@fleet-console/agent-runtime": [
-        "../../runtime/fleet-console/foundation/agent-runtime/dist/index.d.ts"
+        "../../runtime/fleet-core/foundation/agent-runtime/dist/index.d.ts"
       ],
       "@fleet-console/infra": [
-        "../../runtime/fleet-console/foundation/infra/dist/index.d.ts"
+        "../../runtime/fleet-core/foundation/infra/dist/index.d.ts"
       ],
       "@fleet-console/ai-gateway": [
-        "../../runtime/fleet-console/features/ai-gateway/runtime/dist/index.d.ts"
+        "../../runtime/fleet-core/features/ai-gateway/runtime/dist/index.d.ts"
       ],
       "@fleet-console/protocol/desktop": [
-        "protocol/desktop/index.ts"
+        "../fleet-protocol/desktop/index.ts"
       ],
       "@fleet-console/protocol/lifecycle": [
-        "protocol/lifecycle/index.ts"
+        "../fleet-protocol/lifecycle/index.ts"
       ]
     }
   },
   "include": [
     "cli/**/*.ts",
     "core/host/**/*.ts",
-    "core/client/src/vite-env.d.ts",
+    "../fleet-screen/core/client/src/vite-env.d.ts",
     "tests/**/*.ts",
     "tsup.config.ts",
     "vitest.config.ts",
     "features/*/host/**/*.ts",
+    "features/*/shared/**/*.ts",
     "features/*/tests/**/*.ts",
     "features/*/tests/**/*.tsx",
     "features/updates/runtime/**/*.ts"

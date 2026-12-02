@@ -9,11 +9,6 @@
       "import": "./browser.tsx",
       "default": "./browser.tsx"
     },
-    "./classify": {
-      "types": "./classify.ts",
-      "import": "./classify.ts",
-      "default": "./classify.ts"
-    },
     "./local-fonts": {
       "types": "./local-fonts.ts",
       "import": "./local-fonts.ts",
@@ -24,14 +19,12 @@
       "import": "./resolve.ts",
       "default": "./resolve.ts"
     },
-    "./system-fonts": {
-      "types": "./system-fonts.ts",
-      "import": "./system-fonts.ts",
-      "default": "./system-fonts.ts"
-    },
     "./styles.css": {
       "default": "./styles.css"
     }
+  },
+  "dependencies": {
+    "@fleet-console/protocol": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.0.0",

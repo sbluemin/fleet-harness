@@ -16,13 +16,11 @@
     "isolatedModules": true,
     "noEmit": true,
     "types": [
-      "vite/client"
+      "vite/client",
+      "node"
     ],
     "baseUrl": "../..",
     "paths": {
-      "@fleet-console/ai-gateway/model-family": [
-        "features/ai-gateway/runtime/src/model-family.ts"
-      ],
       "@xterm/addon-fit": [
         "node_modules/@xterm/addon-fit"
       ],
@@ -43,12 +41,16 @@
       ]
     },
     "typeRoots": [
-      "node_modules/@types"
+      "../../node_modules/@types"
     ]
   },
   "include": [
     "src",
-    "vite.config.ts",
-    "../../features/*/client/**/*"
+    "../../slots/**/*",
+    "../../features/*/client/**/*",
+    "../../features/*/shared/**/*",
+    "../../features/*/tests/**/*",
+    "../../tests/**/*",
+    "../../vitest.config.ts"
   ]
 }

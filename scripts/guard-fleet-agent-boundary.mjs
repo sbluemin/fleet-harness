@@ -4,8 +4,13 @@ import { fileURLToPath } from "node:url";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(scriptDir);
+const coreRoot = path.join(root, "runtime", "fleet-core");
 const packageRoot = path.join(root, "runtime", "fleet-console");
-const scanRoots = ["cli", "package.json", "README.md", "AGENTS.md"].map((entry) => path.join(packageRoot, entry));
+const scanRoots = [
+  path.join(coreRoot, "cli"),
+  path.join(coreRoot, "package.json"),
+  ...["package.json", "README.md", "AGENTS.md"].map((entry) => path.join(packageRoot, entry)),
+];
 const forbidden = [
   /@dotobokuri\/fleet-harness/,
   /@dotobokuri\/fleet-ai/,

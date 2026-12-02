@@ -4,7 +4,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sbluemin/fleet-harness.git",
-    "directory": "runtime/fleet-console/foundation/agent-runtime"
+    "directory": "runtime/fleet-core/foundation/agent-runtime"
   },
   "private": true,
   "author": "sbluemin",
