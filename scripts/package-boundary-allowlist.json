@@ -1,24 +1,6 @@
 [
   {
     "rule": "R1",
-    "from": "runtime/fleet-desktop/src/chrome/doc/rail.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "desktop"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-desktop/src/chrome/doc/shared.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "desktop"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-desktop/src/chrome/doc/stage.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "desktop"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-protocol/features/execution/shared/client-contract.ts",
     "to": "react",
     "owner": "core"
@@ -58,23 +40,5 @@
     "from": "runtime/fleet-protocol/features/workspace/shared/pane.ts",
     "to": "react",
     "owner": "core"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-screen/features/browser/client/browser-engine.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-screen/features/browser/client/browser-surface.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-screen/features/browser/client/browser-viewer-shell.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "screen-web"
   }
 ]

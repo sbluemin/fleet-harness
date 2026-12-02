@@ -1,4 +1,5 @@
-import { DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_WINDOW_COMMAND_PATH } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY } from "@fleet-console/protocol/desktop/browser-remote";
+import { DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_WINDOW_COMMAND_PATH } from "@fleet-console/protocol/desktop/browser-surface";
 import { isDesktopShell, useDesktopShellHome } from "../../../core/client/src/integration/desktop-shell.js";
 
 /**
