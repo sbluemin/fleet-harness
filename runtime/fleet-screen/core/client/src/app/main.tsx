@@ -30,12 +30,12 @@ import { connectObjectiveRecordsSse, installObjectiveRecordsSseWake, refreshObse
 import { installObjectiveArchive } from "../integration/objective-archive.js";
 import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
 import { installModalOpenMarker } from "../integration/modal-open-marker.js";
-import { afterBootLane, armBootLane, bootLanePending, installBootFetchGate, openBootLane, startBootSnapshots } from "../integration/boot-schedule.js";
+import { startBootSnapshots } from "../integration/boot-schedule.js";
 import { announceDesktopReady } from "../integration/desktop-ready.js";
 import { loadFeatureRegistry, FeatureRegistryProvider } from "../integration/feature-registry.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
-import { applyDesktopShellMarker, migrateStoredCommissioningSeen, readServerInjectedTheme, readStoredThemeHint, setActiveTheme } from "../integration/store.js";
+import { migrateStoredCommissioningSeen, readServerInjectedTheme, readStoredThemeHint, setActiveTheme } from "../integration/store.js";
 import { installMobileConsoles } from "../integration/mobile-consoles-store.js";
 import { installMobileAppearance } from "../integration/mobile-appearance-store.js";
 import { bindConversationSurfaceLayout } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
@@ -44,30 +44,13 @@ import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/w
 
 // 서버 주입이 첫 페인트의 권위값이며 theme-hint는 미주입 서빙 경로의 폴백이다.
 setActiveTheme(readServerInjectedTheme() ?? readStoredThemeHint() ?? "dark");
-applyDesktopShellMarker();
-// 모바일 색상 모드·글자 배율은 기기 단위 선호다(앱이면 네이티브 소유, 브라우저면 로컬 저장) —
-// 부트 스크립트가 첫 페인트에 붙인 속성을 이어받아 시스템 외관·네이티브 확정을 실시간으로 따른다.
 installMobileAppearance();
-// 심리스 콘솔(브리지 v1.6) — 문서 적재 때의 도착을 포착하고 다른 콘솔 명부를 구독한다. 능력이 없으면 아무것도 하지 않는다.
 installMobileConsoles();
-// 모달 표시는 CSS :has()가 아니라 루트 속성으로 흐른다 — 문서 전체 스타일 재계산을 막는다(modal-open-marker.ts).
 installModalOpenMarker();
 
 const app = document.querySelector("#app");
-/**
- * 집이 목록만 펼쳐 내주는 표면으로 서빙됐다면 콘솔을 세우지 않는다 — 플러그인도 SSE도
- * 이 화면과 무관하고, 그 둘을 켜는 순간 덮개 한 장이 콘솔 한 벌만큼 무거워진다.
- * 판정은 주소만 본다. 설정 조회를 기다리지 않으므로 이 갈래는 레지스트리와 목록을 시작하지 않는다.
- */
 const hostPicker = app ? readHostPickerSurface(location.search) : null;
 const auxiliary = hostPicker !== null;
-const desktopShell = document.documentElement.getAttribute("data-desktop-shell") === "true";
-// 목록이 끝나지 않아도 셸 아닌 기능(SSE·플러그인 설치)은 결국 서야 한다. ready가 그 전에 차선을 연다.
-if (app && !auxiliary && desktopShell) {
-  installBootFetchGate();
-  armBootLane();
-  window.setTimeout(openBootLane, 8_000);
-}
 
 const registryPromise = app && !auxiliary ? loadFeatureRegistry() : null;
 if (app && !auxiliary) startBootSnapshots();
@@ -116,15 +99,8 @@ if (app && hostPicker) {
   installObjectiveArchive(subscribeConsoleChannel);
   // 모델 로스터 변경(다른 탭·기기의 AI Gateway 저장)이 운영 카탈로그와 모든 모델 선택지를 다시 읽게 한다.
   installModelRosterSync();
-  const connectLive = (): void => {
-    connectObjectiveRecordsSse();
-    installObjectiveRecordsSseWake();
-  };
-  // 이벤트 스트림은 연결 하나를 계속 쥐므로, 첫 목록을 칠하고 ready를 보낸 다음에 연다.
-  if (bootLanePending()) void afterBootLane().then(connectLive);
-  else connectLive();
-  // 호스트를 갈아타는 Desktop이 붙잡아 둔 옛 화면을 걷을 때를 알린다 — 첫 목록이 칠해진 뒤 한 번.
-  // 이 시점에는 목록 플래그가 아직 거짓이다. 수화는 마운트 뒤에만 한다.
+  connectObjectiveRecordsSse();
+  installObjectiveRecordsSseWake();
   announceDesktopReady();
   createRoot(app).render(
     <StrictMode>

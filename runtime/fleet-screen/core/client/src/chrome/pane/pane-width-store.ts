@@ -1,18 +1,19 @@
 import { useSyncExternalStore } from "react";
 import { createListenerSet } from "../../integration/listener-set.js";
+import { getTransitionalStorage } from "../../runtime/transitional/index.js";
 
 /**
  * 페인 열의 폭 — 표면이 소유한다.
  *
- * 페인은 자기 폭을 지시하지 못한다(계약). 그래서 분할선이 만든 폭은 서술자도 본문도 아닌
- * 여기에 산다. 키는 페인 id다: 같은 페인은 어느 Theater에서 열리든 같은 폭으로 선다 —
- * 사용자가 "파일 트리를 이 정도로" 정한 것은 문서가 아니라 그 열에 대한 결정이기 때문이다.
+ * `DeviceStorage`는 키 열거(`.length`/`.key`)가 없으므로 페인 id가 처음 읽힐 때
+ * `ScreenStorage.device`에서 지연 조회해 메모리에 캐시한다.
  */
 
 const PREFS_PREFIX = "fleet-console.pane.width.";
 
 const { emit: notify, subscribe } = createListenerSet();
-let widths: Readonly<Record<string, number>> = readStoredWidths();
+let widths: Readonly<Record<string, number>> = Object.create(null) as Record<string, number>;
+const loadedPaneIds = new Set<string>();
 
 function emit(next: Readonly<Record<string, number>>): void {
   widths = next;
@@ -24,7 +25,17 @@ function getSnapshot(): Readonly<Record<string, number>> {
 }
 
 export function getStoredPaneWidth(paneId: string): number | undefined {
-  return widths[paneId];
+  if (widths[paneId] !== undefined) return widths[paneId];
+  if (loadedPaneIds.has(paneId)) return undefined;
+  loadedPaneIds.add(paneId);
+  const raw = getTransitionalStorage().device.get(PREFS_PREFIX + paneId);
+  const value = raw === null ? Number.NaN : Number(raw);
+  if (Number.isFinite(value) && value > 0) {
+    const rounded = Math.round(value);
+    widths = { ...widths, [paneId]: rounded };
+    return rounded;
+  }
+  return undefined;
 }
 
 /**
@@ -33,48 +44,27 @@ export function getStoredPaneWidth(paneId: string): number | undefined {
  */
 export function setPaneWidth(paneId: string, width: number): void {
   const next = Math.max(0, Math.round(width));
+  loadedPaneIds.add(paneId);
   if (widths[paneId] === next) return;
   emit({ ...widths, [paneId]: next });
-  try {
-    localStorage.setItem(PREFS_PREFIX + paneId, String(next));
-  } catch {
-    // localStorage 접근 실패는 이번 세션 폭만 잃는다.
-  }
+  getTransitionalStorage().device.set(PREFS_PREFIX + paneId, String(next));
 }
 
 export function clearPaneWidth(paneId: string): void {
+  loadedPaneIds.add(paneId);
   if (widths[paneId] === undefined) return;
   const next = { ...widths };
   delete next[paneId];
   emit(next);
-  try {
-    localStorage.removeItem(PREFS_PREFIX + paneId);
-  } catch {
-    // 무시
-  }
+  getTransitionalStorage().device.set(PREFS_PREFIX + paneId, null);
 }
 
 export function usePaneWidths(): Readonly<Record<string, number>> {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-function readStoredWidths(): Readonly<Record<string, number>> {
-  const result: Record<string, number> = Object.create(null) as Record<string, number>;
-  try {
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (key === null || !key.startsWith(PREFS_PREFIX)) continue;
-      const paneId = key.slice(PREFS_PREFIX.length);
-      const value = Number(localStorage.getItem(key));
-      if (paneId && Number.isFinite(value) && value > 0) result[paneId] = Math.round(value);
-    }
-  } catch {
-    // localStorage를 못 읽으면 서술자 기본값으로 시작한다.
-  }
-  return result;
-}
-
 /** 테스트 전용 — 모듈 스코프 상태를 초기화한다. */
 export function __resetPaneWidthsForTests(): void {
   widths = Object.create(null) as Record<string, number>;
+  loadedPaneIds.clear();
 }

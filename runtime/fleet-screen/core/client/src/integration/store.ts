@@ -1,6 +1,6 @@
 import { isConversationStageEmpty, resumeConversationStage } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 import { remapReleaseNoteKey, firstReleaseNoteKey, releaseNoteKeyExists } from "../../../../features/updates/client/release-state.js";
+import { getTransitionalStorage } from "../runtime/transitional/index.js";
 import { rememberSeen } from "../../../../features/onboarding/client/seen-store.js";
 import { liftNestedActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import type { ClientNotification } from "@fleet-console/protocol/features/execution/shared/notifications";
@@ -309,12 +309,9 @@ function applyThemeToDocument(theme: ThemeId): void {
   if (typeof document !== "undefined") {
     document.documentElement.setAttribute("data-theme", theme);
   }
-  try {
-    globalThis.localStorage?.setItem(THEME_HINT_STORAGE_KEY, theme);
-    globalThis.localStorage?.removeItem(RETIRED_LAST_DARK_THEME_STORAGE_KEY);
-  } catch {
-    // localStorage 접근 불가 환경에서는 DOM 테마만 적용한다.
-  }
+  const dev = getTransitionalStorage().device;
+  dev.set(THEME_HINT_STORAGE_KEY, theme);
+  dev.set(RETIRED_LAST_DARK_THEME_STORAGE_KEY, null);
 }
 
 /**
@@ -329,11 +326,7 @@ function readThemeId(value: string | null | undefined): ThemeId | null {
 }
 
 export function readStoredThemeHint(): ThemeId | null {
-  try {
-    return readThemeId(globalThis.localStorage?.getItem(THEME_HINT_STORAGE_KEY));
-  } catch {
-    return null;
-  }
+  return readThemeId(getTransitionalStorage().device.get(THEME_HINT_STORAGE_KEY));
 }
 
 export function readServerInjectedTheme(): ThemeId | null {
@@ -342,96 +335,42 @@ export function readServerInjectedTheme(): ThemeId | null {
   return readThemeId(document.documentElement.getAttribute("data-theme"));
 }
 
-// Electron 데스크톱 셸에서만 `data-desktop-shell` 마커를 심는다 — 브라우저에는 마커가 없어
-// `-webkit-app-region` 드래그 규칙이 적용되지 않는다. channel status는 첫 페인트 이후 도착하므로,
-// 초기 렌더부터 창 드래그가 필요한 이 마커는 즉시 확인 가능한 userAgent로 판별한다.
-export function applyDesktopShellMarker(): void {
-  if (typeof document === "undefined" || typeof navigator === "undefined") return;
-  if (navigator.userAgent.includes("Electron")) {
-    document.documentElement.setAttribute("data-desktop-shell", "true");
-    const platform = navigator.userAgent.includes("Windows")
-      ? "win32"
-      : navigator.userAgent.includes("Mac OS X")
-        ? "darwin"
-        : "linux";
-    document.documentElement.setAttribute("data-desktop-platform", platform);
-    if (platform === "darwin" || platform === "win32") trackDesktopZoomFactor();
-  }
-}
+/** 미전환 기능 코드(`objective-records-side-bar-store.ts`) 호환 스텁. 새 화면은 `titleBar.cutouts`를 쓴다. */
+export function getDesktopZoomFactor(): number { return 1; }
+export function subscribeDesktopZoomFactor(_listener: () => void): () => void { return () => undefined; }
 
-/**
- * 네이티브 창 컨트롤은 페이지 줌을 타지 않는다 — macOS 신호등은 좌측 76 DIP에, Windows 캡션
- * 버튼 스트립은 우측 138 DIP에 그대로 머문다. 그런데 그 자리를 비워 두는 밴드 양 끝의 예약
- * 폭은 CSS px이라 줌에 비례해 자라고 줄었다: 확대하면 브랜드가 신호등에서 떨어져 나가고(실측
- * 131%에서 40 DIP), 축소하면 신호등 위로 올라탔다(76%에서 8.5 DIP 겹침). Windows에서는 같은
- * 어긋남이 축소 쪽에서 도움말·호스트 칩을 캡션 버튼 아래로 밀어 넣는다.
- *
- * 창 높이(outerHeight, DIP)와 뷰포트 높이(innerHeight, CSS px)의 비가 곧 줌이다 — 타이틀바를 숨긴
- * 창(hiddenInset·hidden)에는 웹 콘텐츠 밖의 크롬이 없고 Console 뷰는 늘 창의 전체 높이를 쓴다.
- * 폭으로는 재지 않는다: 플릿 브라우저 칸이 창 오른쪽에 붙으면 Console 뷰가 창보다 좁아져
- * 폭의 비는 줌이 아니라 창 폭 ÷ Console 폭이 된다(실측: 줌 1, 1440 창에 872 뷰에서 1.65). 그 비를
- * 문서에 심어 예약 폭을 DIP로 되돌리면 양 끝 클러스터는 어느 줌에서든 네이티브 컨트롤 옆
- * 같은 자리에 선다. 세로 정렬은 이 축의 몫이 아니다 — 셸이 신호등을 밴드 중앙으로 옮기고
- * 캡션 스트립 높이를 줌만큼 키워 맡는다(window-policy.ts·title-bar-overlay-refresh.ts).
- */
-let desktopZoomFactor = 1;
-const desktopZoomListeners = createListenerSet();
-
-export function getDesktopZoomFactor(): number { return desktopZoomFactor; }
-export const subscribeDesktopZoomFactor = desktopZoomListeners.subscribe;
-
-function trackDesktopZoomFactor(): void {
-  let pendingMeasurement = false;
-  const retry = (): void => apply();
-  const retryWhenVisible = (): void => {
-    if (document.visibilityState === "visible") apply();
-  };
-  const apply = (): void => {
-    const outerHeight = window.outerHeight;
-    const innerHeight = window.innerHeight;
-    // 비활성 창을 다시 읽으면 높이가 0일 수 있다. 이전 줌을 보존하고 유효한 높이를 얻을 때까지만 임시 신호로 재시도한다.
-    // resize를 상시 관측하면 아래에 기록한 전체화면 전환의 서로 다른 프레임을 줌으로 오인하므로 대기가 끝나면 반드시 걷는다.
-    if (outerHeight <= 0 || innerHeight <= 0) {
-      if (!pendingMeasurement) {
-        pendingMeasurement = true;
-        window.addEventListener("resize", retry);
-        window.addEventListener("focus", retry);
-        document.addEventListener("visibilitychange", retryWhenVisible);
-      }
-      return;
-    }
-    if (pendingMeasurement) {
-      pendingMeasurement = false;
-      window.removeEventListener("resize", retry);
-      window.removeEventListener("focus", retry);
-      document.removeEventListener("visibilitychange", retryWhenVisible);
-    }
-    const factor = outerHeight / innerHeight;
-    desktopZoomFactor = factor;
-    const style = document.documentElement.style;
-    style.setProperty("--desktop-zoom", `${factor}`);
-    const lights = MACOS_TRAFFIC_LIGHTS;
-    // 셸의 52px 줄 가운데 배치와 같은 DIP 반올림을 적용한다.
-    style.setProperty("--desktop-traffic-bottom", `${(Math.round((52 * factor - lights.height) / 2) + lights.height) / factor}px`);
-    desktopZoomListeners.emit();
-  };
-  /**
-   * 다시 재는 신호는 resize가 아니라 devicePixelRatio의 변화다. 줌이 바뀌면 둘 다 오지만,
-   * resize는 줌과 무관한 전환에서도 오고 그중 네이티브 전체화면 전환은 두 값이 서로 다른
-   * 프레임에 갱신된다 — 폭으로 재던 때의 실측에서 innerWidth는 이미 전체화면인데 outerWidth는
-   * 아직 창 크기여서, 줌 1.31인 창이 0.64로 기록됐다(전체화면은 이 여백을 쓰지 않아 눈에 띄지
-   * 않을 뿐 그대로 남는 거짓값이다). devicePixelRatio는 줌이 실제로 바뀔 때만 움직이고, 그 순간
-   * 창 크기는 건드려지지 않으므로 두 값이 언제나 같은 창을 가리킨다.
-   *
-   * 배율이 다른 모니터로 건너가도 이 신호가 오지만, 그때 두 높이는 그대로라 같은 줌이 다시
-   * 계산될 뿐이다. 미디어 쿼리는 현재 배율에서만 참이므로 한 번 울릴 때마다 다시 건다.
-   */
-  const watch = (): void => {
-    const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-    query.addEventListener("change", () => { apply(); watch(); }, { once: true });
-  };
-  apply();
-  watch();
+/** 서버 전환 시 직전 서버의 인메모리 콘솔 상태를 비워 새 서버 상태와 섞이지 않게 한다. */
+export function resetConsoleStoreForConnectionSwitch(): void {
+  rawObjectiveRuntime = {};
+  nestedMembersByParent = new Map();
+  pendingUseRequestIds = new Set();
+  setState({
+    connection: "connecting",
+    connectionLostAt: null,
+    controlHolder: null,
+    controlCurtainDismissed: false,
+    controlReclaimed: null,
+    consoleName: "",
+    channel: "unknown",
+    version: "",
+    updateAvailable: false,
+    latestVersion: null,
+    shellUpdateRequired: false,
+    objectiveRecords: [],
+    nestedBodySelection: {},
+    objectiveRecordsHydrated: false,
+    groups: [],
+    activeObjectiveId: null,
+    activeObjectiveAcknowledged: true,
+    selectedObjectiveId: null,
+    objectiveRecordRuntime: {},
+    objectiveRecordRuntimeHydration: "ready",
+    objectiveRecordRuntimeError: null,
+    bootstrapped: false,
+    onboardingOpen: false,
+    pendingObjectiveFocus: null,
+    objectiveRecordNotifications: {},
+  });
 }
 
 export function hydrateObjectiveRecords(objectiveRecords: readonly ObjectiveRecord[]): void {
@@ -1028,9 +967,8 @@ function mapNotificationKind(kind: string): NotificationKind {
 }
 
 function readStoredNotificationPreferences(): NotificationPreferences {
-  if (typeof window === "undefined") return DEFAULT_NOTIFICATION_PREFERENCES;
   try {
-    const stored = window.localStorage.getItem(NOTIFICATION_PREFERENCES_STORAGE_KEY);
+    const stored = getTransitionalStorage().device.get(NOTIFICATION_PREFERENCES_STORAGE_KEY);
     if (!stored) return DEFAULT_NOTIFICATION_PREFERENCES;
     const parsed: unknown = JSON.parse(stored);
     if (!isNotificationPreferencesBlob(parsed)) return DEFAULT_NOTIFICATION_PREFERENCES;
@@ -1045,21 +983,11 @@ function readStoredNotificationPreferences(): NotificationPreferences {
 }
 
 export function readStoredCommissioningSeen(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage.getItem(COMMISSIONING_SEEN_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return getTransitionalStorage().device.get(COMMISSIONING_SEEN_STORAGE_KEY) === "1";
 }
 
 function removeStoredCommissioningSeen(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(COMMISSIONING_SEEN_STORAGE_KEY);
-  } catch {
-    // 저장소가 막힌 환경에서는 legacy 표식을 그대로 둔다.
-  }
+  getTransitionalStorage().device.set(COMMISSIONING_SEEN_STORAGE_KEY, null);
 }
 
 function isNotificationPreferencesBlob(value: unknown): value is {

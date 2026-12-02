@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { createListenerSet } from "../../integration/listener-set.js";
+import { getTransitionalServer, getTransitionalStorage } from "../../runtime/transitional/index.js";
 
 /* 레일은 다중 고정(pin) 스택에서 단일 독점 슬롯으로 회귀했다 — 카드에는 패널이 하나만 상주한다.
    - activePanelId: 카드에 상주하는 유일한 패널. localStorage에 영속.
@@ -40,7 +41,7 @@ let store: RailStore = {
   expandedMinWidthPx: 0,
   detailOverlayLeft: null,
 };
-try { localStorage.removeItem(LEGACY_PREFS_CHROME_EXPANDED); } catch { /* ignore */ }
+getTransitionalStorage().device.set(LEGACY_PREFS_CHROME_EXPANDED, null);
 
 export const subscribeRailStore = listeners.subscribe;
 
@@ -229,25 +230,25 @@ function deactivateRailPanel(): void {
   saveStoredActivePanelId(null);
 }
 
+function railPanelScope() {
+  return getTransitionalServer()?.storage ?? getTransitionalStorage().device;
+}
+
 function readStoredActivePanelId(): string | null {
   try {
-    const stored = localStorage.getItem(PREFS_ACTIVE_PANEL);
+    const scope = railPanelScope();
+    const stored = scope.get(PREFS_ACTIVE_PANEL);
     if (stored !== null) {
       // 스택 키가 남아 있으면 함께 걷는다 — 활성 키가 지워진 뒤 옛 스택이 되살아나면 안 된다.
-      try { localStorage.removeItem(LEGACY_PREFS_PINNED_PANELS); } catch { /* ignore */ }
+      scope.set(LEGACY_PREFS_PINNED_PANELS, null);
       const active = normalizeStoredPanelId(stored);
       // 퇴역 id는 같은 키에 살아 있다. 정규화만 하고 다시 쓰지 않으면
       // 매 로드가 유령 키를 되살린다(출시본 1회성 승격).
-      if (active !== stored) {
-        try {
-          if (active === null) localStorage.removeItem(PREFS_ACTIVE_PANEL);
-          else localStorage.setItem(PREFS_ACTIVE_PANEL, active);
-        } catch { /* best-effort migration */ }
-      }
+      if (active !== stored) scope.set(PREFS_ACTIVE_PANEL, active);
       return active;
     }
     // 스택 시절의 기억을 독점 슬롯으로 승격한다 — 첫 고정(최상단 섹션)이 살아남는다(1회성 마이그레이션).
-    const raw = localStorage.getItem(LEGACY_PREFS_PINNED_PANELS);
+    const raw = scope.get(LEGACY_PREFS_PINNED_PANELS);
     if (raw === null) return null;
     let active: string | null = null;
     const parsed: unknown = JSON.parse(raw);
@@ -255,11 +256,8 @@ function readStoredActivePanelId(): string | null {
       const first = parsed.find((id): id is string => typeof id === "string" && id !== "");
       active = first === undefined ? null : normalizeStoredPanelId(first);
     }
-    try {
-      if (active === null) localStorage.removeItem(PREFS_ACTIVE_PANEL);
-      else localStorage.setItem(PREFS_ACTIVE_PANEL, active);
-      localStorage.removeItem(LEGACY_PREFS_PINNED_PANELS);
-    } catch { /* best-effort migration */ }
+    scope.set(PREFS_ACTIVE_PANEL, active);
+    scope.set(LEGACY_PREFS_PINNED_PANELS, null);
     return active;
   } catch { return null; }
 }
@@ -279,10 +277,7 @@ function normalizeStoredPanelId(stored: string): string | null {
 }
 
 function saveStoredActivePanelId(id: string | null): void {
-  try {
-    if (id === null) localStorage.removeItem(PREFS_ACTIVE_PANEL);
-    else localStorage.setItem(PREFS_ACTIVE_PANEL, id);
-  } catch { /* ignore */ }
+  railPanelScope().set(PREFS_ACTIVE_PANEL, id);
 }
 
 function setStore(next: RailStore): void {

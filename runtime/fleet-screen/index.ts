@@ -1,6 +1,6 @@
-// @fleet-console/screen public entry point (Commit 1: contracts & runtime skeleton).
-// `mountScreen` implementation is exported from `./core/client/src/app/mount-screen.js` in Commit 3 (Mission #9).
+// @fleet-console/screen public entry point.
 export type * from "./slots/index.js";
+export { mountScreen } from "./core/client/src/app/mount-screen.js";
 
 export {
   ACTIVE_CONNECTION_STORAGE_KEY,

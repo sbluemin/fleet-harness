@@ -1,4 +1,5 @@
-import type { OpenedSocket, ServerEventStream, SocketLike } from "../../../../../slots/index.js";
+import type { OpenedSocket, ScreenSlots, ServerEventStream, SocketLike } from "../../../../../slots/index.js";
+import { createScreenStorage, type ScreenStorage } from "../screen-storage.js";
 import { ConnectionSwitchedError, type ServerStore } from "../server-store.js";
 
 /**
@@ -21,6 +22,9 @@ export function isNoActiveConnectionError(error: unknown): error is NoActiveConn
 }
 
 let activeStore: ServerStore | null = null;
+let activeSlots: ScreenSlots | null = null;
+let activeStorage: ScreenStorage | null = null;
+let fallbackStorage: ScreenStorage | null = null;
 let currentGeneration = 0;
 let generationAbort = new AbortController();
 const generationStreams = new Set<ServerEventStream>();
@@ -188,4 +192,32 @@ export function serverMediaUrl(path: string): string {
   const store = activeStore;
   if (!store) throw new NoActiveConnectionError();
   return store.mediaUrl(path);
+}
+
+/** `mountScreen`이 현재 화면의 자리 묶음을 과도기 어댑터에 연결한다(임무 #22에서 삭제). */
+export function bindTransitionalSlots(slots: ScreenSlots | null): () => void {
+  activeSlots = slots;
+  return () => {
+    if (activeSlots === slots) activeSlots = null;
+  };
+}
+
+export function getTransitionalSlots(): ScreenSlots | null {
+  return activeSlots;
+}
+
+/** `mountScreen`이 단일 `ScreenStorage`를 과도기 모듈 스토어에 연결한다(임무 #22에서 삭제). */
+export function bindTransitionalStorage(storage: ScreenStorage | null): () => void {
+  activeStorage = storage;
+  return () => {
+    if (activeStorage === storage) activeStorage = null;
+  };
+}
+
+export function getTransitionalStorage(): ScreenStorage {
+  if (activeStorage) return activeStorage;
+  if (!fallbackStorage) {
+    fallbackStorage = createScreenStorage({ backend: null });
+  }
+  return fallbackStorage;
 }
