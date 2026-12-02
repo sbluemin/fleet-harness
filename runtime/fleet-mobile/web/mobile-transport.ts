@@ -85,6 +85,8 @@ export interface MobileSocketPrimitives {
 
 export interface MobileServerTransport extends ConnectionTransport {
   readonly serverId: string;
+  /** Mobile always supplies `join` (there is no home server). */
+  readonly join: (cause: JoinCause) => Promise<JoinOutcome>;
   readonly socketPrimitives: MobileSocketPrimitives;
   /** Sync local mirror of the native closed flag (never sends a request back to native). */
   syncClosedFromNative(closed: boolean): void;
