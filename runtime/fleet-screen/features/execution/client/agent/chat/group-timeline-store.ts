@@ -7,6 +7,7 @@ import { getState, ownObjectiveRuntime, subscribe as subscribeConsole } from "..
 import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { isConnectionSwitchedError } from "../../../../../core/client/src/runtime/server-store.js";
+import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
 import { serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { getAgentState, subscribe as subscribeAgent } from "../store.js";
 import { readChatJournalEvent, type AgentChatContext } from "./chat-events.js";
@@ -200,6 +201,8 @@ export function resetGroupTimelineStore(): void {
   activeSubscribers.clear();
   notify();
 }
+
+registerConnectionSwitchReset("execution:group-timeline", resetGroupTimelineStore);
 
 /** 서버가 트랜스크립트에서 투영한 지난 대화. 응답 줄은 소켓 저널과 같은 모양이라 같은 해석기를 지난다. */
 async function fetchHistory(objectiveId: string, signal: AbortSignal): Promise<ConversationJournal | null> {

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 import { createServerSyncedValue } from "../commander-tab/commander-server-sync.js";
 
@@ -124,3 +125,10 @@ export function useCommanderExpanded(): ReadonlySet<string> {
     () => open,
   );
 }
+
+registerConnectionSwitchReset("workspace:commander-expansion", () => {
+  syncedKeep.reset();
+  if (open.size === 0) return;
+  open = new Set();
+  for (const listener of listeners) listener();
+});

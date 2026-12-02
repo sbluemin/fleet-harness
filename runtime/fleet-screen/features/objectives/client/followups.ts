@@ -7,6 +7,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
@@ -353,6 +354,18 @@ export function requestFollowupFocus(objectiveId: string): void {
 export function takeFollowupFocus(objectiveId: string): boolean {
   return focusRequests.delete(objectiveId);
 }
+
+registerConnectionSwitchReset("objectives:followups", () => {
+  const hadSelection = selections.size > 0 || selectionSnapshots.size > 0 || selectionRevSnapshots.size > 0;
+  const hadComp = compOpens.size > 0;
+  selections.clear();
+  selectionSnapshots.clear();
+  selectionRevSnapshots.clear();
+  compOpens.clear();
+  focusRequests.clear();
+  if (hadSelection) notifySelections();
+  if (hadComp) notifyComp();
+});
 
 export function useFollowupOpen(objectiveId: string): boolean {
   return useSyncExternalStore(subscribeComp, () => isFollowupOpen(objectiveId), () => isFollowupOpen(objectiveId));

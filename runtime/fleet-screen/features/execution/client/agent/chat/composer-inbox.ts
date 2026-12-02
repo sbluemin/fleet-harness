@@ -5,6 +5,8 @@
  * 로 자리를 쥔다. 보내는 일은 하지 않는다 — 발사는 언제나 사람의 Enter 다.
  */
 
+import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
+
 export interface ComposerInboxEntry {
   readonly files: readonly File[];
 }
@@ -12,6 +14,15 @@ export interface ComposerInboxEntry {
 const pending = new Map<string, ComposerInboxEntry[]>();
 const listeners = new Map<string, Set<() => void>>();
 const claims = new Map<string, Array<(entry: ComposerInboxEntry) => void>>();
+
+registerConnectionSwitchReset("execution:composer-inbox", () => {
+  if (pending.size === 0) return;
+  const affected = [...pending.keys()];
+  pending.clear();
+  for (const objectiveId of affected) {
+    for (const listener of [...(listeners.get(objectiveId) ?? [])]) listener();
+  }
+});
 
 export function pushComposerInbox(objectiveId: string, entry: ComposerInboxEntry): void {
   // 이 Objective 의 입력창 자리를 다른 입력창이 쥐고 있으면(대화 중심 화면의 그룹 입력창) 그쪽이 받는다 — 주차된 원장 채팅의

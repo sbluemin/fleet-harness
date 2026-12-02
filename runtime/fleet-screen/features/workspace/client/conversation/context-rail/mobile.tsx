@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { MobileSheet } from "../../../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { pushBackLayer } from "../../../../../core/client/src/chrome/mobile/mobile-back.js";
 import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
+import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import type { ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { ContextArc, ContextCard, RailGlyph, chipLabel, percentOf, ratioOf, toneOf } from "./rail.js";
@@ -25,6 +26,10 @@ function publishScope(next: ContextRailScope | null): void {
   scopeKey = key;
   for (const listener of listeners) listener();
 }
+
+registerConnectionSwitchReset("workspace:mobile-context-rail", () => {
+  publishScope(null);
+});
 
 /** 이 화면이 보이는 동안 레일이 읽을 대화를 알린다. `null`이면 이 화면은 레일이 없다. 화면이 내려가면 거둔다. */
 export function useMobileContextRailScope(next: ContextRailScope | null): void {

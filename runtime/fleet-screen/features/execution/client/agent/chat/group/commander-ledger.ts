@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../../../../core/client/src/runtime/store-classification.js";
 
 /**
  * 지휘관 원장 보기 — 「구성원」 탭에서 지휘관 줄을 눌러 가운데 칸에 지휘관의 기존 본문을 읽기 전용으로 세운 상태.
@@ -22,6 +23,13 @@ function notify(): void {
   revision += 1;
   for (const listener of listeners) listener();
 }
+
+registerConnectionSwitchReset("execution:commander-ledger", () => {
+  if (chosen.size === 0 && framed.size === 0) return;
+  chosen = new Set();
+  framed.clear();
+  notify();
+});
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);

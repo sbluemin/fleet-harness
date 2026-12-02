@@ -1,6 +1,7 @@
 import { commodoreIds, subscribeCommodore } from "./board-commodore.js";
 import type { ObjectivesClientDeps } from "./deps.js";
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { accessObjective, describeObjective } from "../../execution/client/objective-records.js";
@@ -91,6 +92,7 @@ const loadRetries = new Map<string, LoadRetry>();
 let degraded: { readonly failures: number; readonly until: number } | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAt = Number.POSITIVE_INFINITY;
+let switchGeneration = 0;
 
 /** 일시 거절 — 네트워크(상태 없음)·401·408·429·5xx. 나머지 4xx 는 다시 물어도 같은 답이 오는 확정 거절이다. */
 function isTransient(error: unknown): boolean {
@@ -544,8 +546,10 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
     const failures = (previous?.failures ?? 0) + 1;
     loadRetries.set(commodoreId, { permanent: false, failures, failedAt: now, nextAt: now + retryDelay(failures) });
   };
+  const capturedGeneration = switchGeneration;
   const task = post<{ objectives: Objective[]; groups: ObjectiveGroup[]; launch: { available: boolean } }>(api, "/state", { commodoreId })
     .then((state) => {
+      if (capturedGeneration !== switchGeneration) return;
       // 200 인데 모양이 다르면 확정 실패다 — 다시 물어도 같은 답이 온다.
       if (!Array.isArray(state?.objectives) || !Array.isArray(state.groups) || typeof state.launch !== "object" || state.launch === null) { fail(true); return; }
       loadRetries.delete(commodoreId);
@@ -553,11 +557,12 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
       setBoard(commodoreId, { objectives: state.objectives.filter((objective) => !objective.archived && !isClosedObjective(objective.id)), groups: [...state.groups].sort((a, b) => a.order - b.order), loaded: true, launchAvailable: state.launch.available });
       // 읽는 사이 생긴 Objective 도 목표로 — 스냅숏 기준으로 한 번 맞춘다.
       if (installed) { objectiveRecordsSnapshot = installed.consoleState.getObjectiveRecords({ nested: true }); reconcileObjectiveRecords(installed.api); }
-    }, (error: unknown) => { fail(!isTransient(error)); })
+    }, (error: unknown) => { if (capturedGeneration === switchGeneration) fail(!isTransient(error)); })
     // 응답을 적용하다 던진 것은 요청 실패가 아니다 — 같은 답이 다시 올 테니 확정으로 정착시킨다.
-    .catch(() => { fail(true); })
+    .catch(() => { if (capturedGeneration === switchGeneration) fail(true); })
     .finally(() => {
-      inflight.delete(commodoreId);
+      if (capturedGeneration !== switchGeneration) return;
+      if (inflight.get(commodoreId) === task) inflight.delete(commodoreId);
       // 아직 미룬 Theater 가 남았으면 그 기한에 다시 깨운다 — 더 이른 예약(게이트가 내려간 스윕 등)은 그대로 둔다.
       if (installed) scheduleRetry();
     });
@@ -611,15 +616,17 @@ export function loadFinishedObjectives(commodoreId: string): void {
   finishedInflight.add(commodoreId);
   finishedFailed.delete(commodoreId);
   noteFinished();
+  const capturedGeneration = switchGeneration;
   void post<{ objectives: Objective[] }>(api, "/finished", { commodoreId })
     .then((result) => {
-      if (removedOwners.has(commodoreId)) return;
+      if (capturedGeneration !== switchGeneration || removedOwners.has(commodoreId)) return;
       if (!Array.isArray(result?.objectives)) throw new Error("finished_unreadable");
       finishedByOwner.set(commodoreId, result.objectives);
       finishedRevision += 1;
     })
-    .catch(() => { if (!removedOwners.has(commodoreId)) finishedFailed.add(commodoreId); })
+    .catch(() => { if (capturedGeneration === switchGeneration && !removedOwners.has(commodoreId)) finishedFailed.add(commodoreId); })
     .finally(() => {
+      if (capturedGeneration !== switchGeneration) return;
       finishedInflight.delete(commodoreId);
       noteFinished();
       if (finishedDirty.delete(commodoreId)) loadFinishedObjectives(commodoreId);
@@ -685,7 +692,9 @@ export function loadObjective(objectiveId: string): Promise<Objective> {
   if (pending) return pending;
   const api = objectivesApi();
   if (!api) return Promise.reject(new Error("console_unavailable"));
+  const capturedGeneration = switchGeneration;
   const task = post<{ objective: Objective }>(api, "/objective/get", { objectiveId }).then(({ objective }) => {
+    if (capturedGeneration !== switchGeneration) return objective;
     if (removedOwners.has(objective.commodoreId)) throw new Error("unknown_objective");
     if (objective.archived) {
       const previous = finishedByOwner.get(objective.commodoreId) ?? [];
@@ -693,7 +702,7 @@ export function loadObjective(objectiveId: string): Promise<Objective> {
       finishedRevision += 1; noteFinished();
     } else upsertObjectiveLocally(objective);
     return objective;
-  }).finally(() => { objectiveRequests.delete(objectiveId); });
+  }).finally(() => { if (objectiveRequests.get(objectiveId) === task) objectiveRequests.delete(objectiveId); });
   objectiveRequests.set(objectiveId, task);
   return task;
 }
@@ -838,6 +847,41 @@ export function useOwnerView(commodoreId: string | null): ObjectiveViewState {
     () => readOwnerView(commodoreId),
   );
 }
+
+registerConnectionSwitchReset("objectives:state", () => {
+  switchGeneration += 1;
+  clearRetryTimer();
+  boards.clear();
+  boardsRevision += 1;
+  allObjectivesCachedRev = -1;
+  allObjectivesSnapshot = [];
+  removedOwners.clear();
+  removedOwnerObjectiveIds.clear();
+  reveal = null;
+  objectiveRecordsSnapshot = [];
+  inflight.clear();
+  fetching.clear();
+  unknownToServer.clear();
+  refreshAfterReconnect.clear();
+  loadRetries.clear();
+  degraded = null;
+  described.clear();
+  describing.clear();
+  combinedSnapshot = [];
+  combinedSource = null;
+  describedRevision += 1;
+  objectiveRecordLocations.clear();
+  finishedByOwner.clear();
+  finishedInflight.clear();
+  finishedFailed.clear();
+  finishedDirty.clear();
+  finishedRevision += 1;
+  objectiveRequests.clear();
+  views.clear();
+  notify();
+  noteFinished();
+  for (const listener of [...viewListeners]) listener();
+});
 
 const ACCESS_ARRIVAL_TIMEOUT_MS = 5_000;
 

@@ -15,6 +15,7 @@ import {
   type UnifiedSidebarState,
 } from "@fleet-console/protocol/desktop/console-section";
 import { useDesktopHomeOrigin } from "../../../../core/client/src/integration/desktop-shell.js";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 /**
  * Desktop 심리스 사이드바가 통합 배치를 읽고 쓰는 자리.
@@ -27,6 +28,11 @@ let unifiedState: UnifiedSidebarState | null = null;
 const stateListeners = new Set<() => void>();
 const createListeners = new Set<(result: ConsoleCommodoreCreateResult) => void>();
 const emitState = (): void => { for (const listener of stateListeners) listener(); };
+registerConnectionSwitchReset("workspace:unified-sidebar", () => {
+  if (unifiedState === null) return;
+  unifiedState = null;
+  emitState();
+});
 if (typeof window !== "undefined") {
   window.addEventListener(CONSOLE_UNIFIED_SIDEBAR_EVENT, (event) => {
     const value: unknown = (event as CustomEvent).detail;

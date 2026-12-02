@@ -18,6 +18,7 @@ import * as React from "react";
 
 import { useMenuButtonKeyboard } from "../../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import { getState, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
+import { registerConnectionSwitchReset } from "../../../../../../core/client/src/runtime/store-classification.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
 import { discardLaunchAttachment, fetchAgentCliStatus, uploadLaunchAttachment } from "../../api.js";
@@ -128,6 +129,12 @@ function createGroupDraft() {
       current = { ...current, ...patch };
       for (const listener of listeners) listener();
     },
+    dispose: () => {
+      attachments.dispose();
+      current = { text: "", textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
+      for (const listener of [...listeners]) listener();
+      listeners.clear();
+    },
   };
 }
 function groupDraft(rootObjectiveId: string) {
@@ -135,6 +142,10 @@ function groupDraft(rootObjectiveId: string) {
   if (!draft) { draft = createGroupDraft(); groupDrafts.set(rootObjectiveId, draft); }
   return draft;
 }
+registerConnectionSwitchReset("execution:group-drafts", () => {
+  for (const draft of groupDrafts.values()) draft.dispose();
+  groupDrafts.clear();
+});
 const groupDraftFocusListeners = new Map<string, Set<() => void>>();
 function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void): () => void {
   const set = groupDraftFocusListeners.get(rootObjectiveId) ?? new Set<() => void>();
