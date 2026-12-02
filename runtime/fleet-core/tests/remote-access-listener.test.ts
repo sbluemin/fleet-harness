@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readConsoleLockFile } from "@fleet-console/lifecycle";
 import { PAIRED_DEVICE_LIMIT } from "../features/remote-access/host/paired-devices.js";
 import * as remoteAuth from "../features/remote-access/host/auth.js";
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
 import { CONSOLE_SIDEBAR_PATH, SIDEBAR_OPERATIONS } from "@fleet-console/protocol/desktop/sidebar";
 import { FROZEN_LEGACY_ROSTER_PATH, FROZEN_SIDEBAR_ROUTES } from "../features/remote-access/host/frozen-sidebar-routes.js";
@@ -267,6 +268,44 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     await expect(remoteRequest(fixture, "GET", "/api/v1/objectives/records")).resolves.toMatchObject({ status: 401 });
     await expect(remoteRequest(fixture, "GET", "/console/")).resolves.toMatchObject({ status: 401 });
     await expect(remoteRequest(fixture, "GET", "/api/v1/status")).resolves.toMatchObject({ status: 401 });
+    await expect(remoteRequest(fixture, "GET", API_CONTRACT_PATH)).resolves.toMatchObject({ status: 401 });
+  });
+
+  it("admits GET/HEAD /api/v1/contract through normal remote session admission including monitoring", async () => {
+    const fixture = await startFixture({ remote: true });
+    const expected = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), fixture.loopbackEndpoint))).json();
+    expect(expected).toMatchObject({
+      contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
+      capabilities: [],
+    });
+
+    await expect(remoteRequest(fixture, "GET", API_CONTRACT_PATH)).resolves.toMatchObject({ status: 401 });
+
+    const monitoring = await joinAs(fixture, "monitoring", "contract-monitor");
+    const monitorGet = await remoteRequest(fixture, "GET", API_CONTRACT_PATH, undefined, monitoring);
+    expect(monitorGet.status).toBe(200);
+    expect(JSON.parse(monitorGet.body)).toEqual(expected);
+    const monitorHead = await remoteRequest(fixture, "HEAD", API_CONTRACT_PATH, undefined, monitoring);
+    expect(monitorHead.status).toBe(200);
+    expect(monitorHead.body).toBe("");
+    expect((await remoteRequest(fixture, "POST", API_CONTRACT_PATH, "{}", monitoring)).status).toBe(401);
+
+    const full = await joinAs(fixture, "full", "contract-full");
+    const fullGet = await remoteRequest(fixture, "GET", API_CONTRACT_PATH, undefined, full);
+    expect(fullGet.status).toBe(200);
+    expect(JSON.parse(fullGet.body)).toEqual(expected);
+    const fullHead = await remoteRequest(fixture, "HEAD", API_CONTRACT_PATH, undefined, full);
+    expect(fullHead.status).toBe(200);
+    expect(fullHead.body).toBe("");
+    expect((await remoteRequest(fixture, "POST", API_CONTRACT_PATH, "{}", full)).status).toBe(405);
+
+    // 세션 없이 페어링 쿠키만으로는 입장하지 못하며, 기존 입장 판정의 종료 사유를 그대로 받는다.
+    const held = (await readRemoteStatus(fixture)).devices.find((device) => device.device === "contract-full")!;
+    expect(await revoke(fixture, `access-sessions/${held.sessionHandle}`)).toBe(204);
+    const pairedOnly = full.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+    const afterRevoke = await remoteRequest(fixture, "GET", API_CONTRACT_PATH, undefined, pairedOnly);
+    expect(afterRevoke.status).toBe(401);
+    expect(JSON.parse(afterRevoke.body)).toEqual({ error: "unauthorized", reason: "reclaimed" });
   });
 
   it("reads only the minimized roster with a live pairing without opening or changing a session", async () => {

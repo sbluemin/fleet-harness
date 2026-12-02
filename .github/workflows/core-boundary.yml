@@ -23,6 +23,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --ignore-scripts --frozen-lockfile
       - run: pnpm check:core-boundary
+      - run: pnpm check:package-boundary
+      - run: pnpm check:old-shell-node-floor
       - run: pnpm check:composer-attachments
       - run: pnpm check:windows-hidden-spawn
       - run: pnpm check:rules-of-hooks

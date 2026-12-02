@@ -7,7 +7,7 @@
  *
  * POST /api/v1/commodore/memory is read-only (only the Commodore writes). Entries are files
  * under <dir>/commodore/<id>/memory/<branch>/<topic>/<slug>.md in the shape parseEntryFile
- * accepts (runtime/fleet-console/features/commodore/host/memory.ts serializeEntry). This does
+ * accepts (runtime/fleet-core/features/commodore/host/memory.ts serializeEntry). This does
  * not write MEMORY.md. Description and intel use the product routes, which wake the commodore,
  * so the Console must be on the owned fake agent. No provider call.
  *

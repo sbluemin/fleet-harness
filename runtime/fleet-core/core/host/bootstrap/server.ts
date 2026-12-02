@@ -69,6 +69,7 @@ import { createOwnedProcessRegistry, pruneConsoleExitRecords, type OwnedProcessR
 import { createApprovalCore } from "@fleet-console/approval";
 import { APPROVAL_CHANNEL, APPROVAL_NOTICE_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { APPROVAL_ANSWER_PATH, APPROVAL_LIST_PATH, createApprovalRouter } from "./approval-routes.js";
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_LIFECYCLE_WIRE, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST_REVISION, OWNED_GROUP_TERM_GRACE_MS } from "@fleet-console/protocol/lifecycle";
 import { DesktopEngine } from "../../../features/browser/host/desktop-engine.js";
 import { createBrowserMcpHost, SESSION_BROWSER_OWNER_PREFIX } from "../../../features/browser/host/mcp.js";
@@ -119,6 +120,7 @@ import { createConsoleDataPaths } from "./paths.js";
 import { CONSOLE_FAILURE_LOG_FILE, createConsoleFailureLog } from "./failure-log.js";
 import { readFleetConsoleRelease, type FleetConsoleRelease } from "./release.js";
 import { retireConsoleData } from "./retired-data.js";
+import { ensureConsoleServerId } from "./server-id.js";
 import { createQuotaSettingsStore } from "../../../features/quota/host/storage.js";
 
 export interface ConsoleServerDeps {
@@ -230,6 +232,14 @@ const OBJECTIVE_RESTORED_EVENT_CHANNEL = "objective:restored";
 /** 브라우저 스트림의 제거 프레임 — 삭제 유예에 들어간 Objective 의 id 만 싣는다. */
 const OBJECTIVE_REMOVED_SSE_EVENT = "objective:removed";
 export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
+  {
+    method: "GET",
+    path: API_CONTRACT_PATH,
+    summary: "콘솔 API 계약 버전과 서버 식별 정보를 조회합니다.",
+    category: "Observer",
+    gate: "loopback",
+    transport: "http",
+  },
   {
     method: "GET",
     path: "/api/v1/status",
@@ -565,6 +575,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     ?? (process.env.FLEET_DATA_DIR === undefined ? consoleSlotOverride : undefined)
     ?? getFleetDataDir();
   const durablePaths = createConsoleDataPaths({ fleetDataDir: deps.dataDir });
+  let serverId: string | null = null;
   const updateApply = deps.updateApply ?? createConsoleUpdateApplyService({ fleetDataDir, failureLogName: CONSOLE_FAILURE_LOG_FILE });
   const recordFailure = createConsoleFailureLog(durablePaths.dir);
   // Every long-lived child this instance starts on purpose (agent CLIs, the Computer Use broker) leads a group registered here.
@@ -2078,6 +2089,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function handleCoreRequest(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): void {
+    if (pathname === API_CONTRACT_PATH) {
+      handleContract(req, res);
+      return;
+    }
     if (pathname === "/api/v1/status") {
       handleStatus(req, res);
       return;
@@ -2262,6 +2277,27 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function resolveTerminalSocketRole(req: http.IncomingMessage): "control" | "viewer" {
     if (!isLoopbackListener(req)) return "control";
     return access.hasSession("remote", "full") ? "viewer" : "control";
+  }
+
+  function handleContract(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.setHeader("Allow", "GET, HEAD");
+      writeJson(res, 405, { error: "method_not_allowed" });
+      return;
+    }
+    const id = serverId ?? (serverId = ensureConsoleServerId(durablePaths.dir));
+    const payload: ApiContractInfo = {
+      contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
+      server: { id, version },
+      capabilities: [],
+    };
+    const body = JSON.stringify(payload);
+    res.writeHead(200, withSecurityHeaders({
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "Content-Length": String(Buffer.byteLength(body)),
+    }));
+    res.end(req.method === "HEAD" ? undefined : body);
   }
 
   function handleStatus(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -3096,6 +3132,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       adoptLegacyWorkspaces(fleetDataDir, durablePaths.dir);
       reclaimLegacyTrees(fleetDataDir, durablePaths.dir);
       quotaMigrationReady = retireConsoleData(durablePaths.dir);
+      serverId = ensureConsoleServerId(durablePaths.dir);
       consoleSettingsStore.load();
       await rehydrateDurableState();
       // launch 프롬프트 파일은 이 lock 도메인의 자리에 둔다. 지난 프로세스가 남긴 것의 회수는 lock을 쓴 뒤에만 한다.

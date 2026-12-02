@@ -1,8 +1,10 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { UPDATE_FAILED_CONSOLE_RETURN_MS } from "@fleet-console/protocol/lifecycle/update";
 import type { ConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
 
+import type { AppUpdateState, UpdateSlot } from "../../../slots/index.js";
+import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { ConsoleUpdateApplyFailure, applyConsoleUpdate, fetchUpdateProgress } from "../../../core/client/src/integration/api.js";
 import { hasConsoleVersionDrifted } from "../../../core/client/src/integration/console-version.js";
 import type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateProgress } from "../../../core/client/src/integration/types.js";
@@ -91,6 +93,48 @@ let watchGeneration = 0;
  * 서버가 이 실행의 목표와 다른 버전을 말한다는 뜻이므로, 다시 불러와도 해결되지 않는다.
  */
 let reloadedAfterDisconnect = false;
+/**
+ * 런타임이 앱 업데이트 자리(`slots.updates`)를 제공하는지.
+ * `true`(Desktop 등 번들 앱)이면 서버 업데이트가 끝나도 문서를 `location.reload()`로 갈아엎지 않는다 —
+ * 앱 번들 갱신은 `UpdateSlot`이 별도로 소유하고, 서버 업데이트는 이 store가 연결 요청으로만 다룬다.
+ */
+let appUpdateSlotActive = false;
+let serverStorageOverride: KeyValueStore | null = null;
+let serverSessionStorageOverride: KeyValueStore | null = null;
+
+export function setAppUpdateSlotActive(active: boolean): void {
+  appUpdateSlotActive = active;
+}
+
+/**
+ * 서버별 저장소(`serverStore.storage` · `serverStore.sessionStorage`)를 연결한다.
+ * `null`로 되돌리면 부팅 전 호환 경로(`window.localStorage` · `window.sessionStorage`)를 사용한다.
+ */
+export function configureServerUpdateStorage(
+  storage: KeyValueStore | null,
+  sessionStorage: KeyValueStore | null,
+): void {
+  serverStorageOverride = storage;
+  serverSessionStorageOverride = sessionStorage;
+}
+
+/** 서버 버전 드리프트 시 문서 리로드 여부. `slots.updates === null`(일반 웹 탭)일 때만 허용한다. */
+export function shouldReloadOnServerVersionDrift(hasAppUpdateSlot: boolean): boolean {
+  return !hasAppUpdateSlot;
+}
+
+/** 앱 업데이트 자리(`slots.updates`)의 상태 구독. 서버 업데이트(`useUpdateProgress`)와 별개 축이다. */
+export function useAppUpdateState(updates: UpdateSlot | null): AppUpdateState | null {
+  const subscribe = useCallback(
+    (listener: () => void) => (updates === null ? () => undefined : updates.state.subscribe(listener)),
+    [updates],
+  );
+  const getSnapshot = useCallback(
+    (): AppUpdateState | null => (updates === null ? null : updates.state.get()),
+    [updates],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 function getUpdateProgressSnapshot(): UpdateProgressSnapshot {
   return store;
@@ -334,9 +378,14 @@ async function pollOnce(): Promise<void> {
     adoptRunningProgress(progress);
     return;
   }
-  if (progress.state === "completed" && !reloadedAfterDisconnect && hasConsoleVersionDrifted(progress.targetVersion ?? null)) {
-    // 콘솔은 새 버전으로 돌아왔지만 이 문서는 옛 번들이다. 커튼을 내린 채 새 문서를 받는다 —
-    // 지켜보기와 도달한 단계는 남겨 두어, 돌아온 문서가 재연결 단계에서 결과를 읽어 알린다.
+  if (
+    progress.state === "completed" &&
+    !reloadedAfterDisconnect &&
+    shouldReloadOnServerVersionDrift(appUpdateSlotActive) &&
+    hasConsoleVersionDrifted(progress.targetVersion ?? null)
+  ) {
+    // 콘솔은 새 버전으로 돌아왔지만 이 문서는 웹 탭이 들고 있는 옛 번들이다(`slots.updates === null`).
+    // 커튼을 내린 채 새 문서를 받는다 — 지켜보기와 도달한 단계는 남겨 두어, 돌아온 문서가 재연결 단계에서 결과를 읽어 알린다.
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
     location.reload();
@@ -409,6 +458,7 @@ export function hydrateUpdateProgress(): void {
 
 function readSessionValue(key: string): string | null {
   try {
+    if (serverSessionStorageOverride !== null) return serverSessionStorageOverride.get(key);
     return window.sessionStorage.getItem(key);
   } catch {
     return null;
@@ -417,6 +467,10 @@ function readSessionValue(key: string): string | null {
 
 function writeSessionValue(key: string, value: string): void {
   try {
+    if (serverSessionStorageOverride !== null) {
+      serverSessionStorageOverride.set(key, value);
+      return;
+    }
     window.sessionStorage.setItem(key, value);
   } catch {
     // 저장이 막힌 브라우저에서도 이 탭이 살아 있는 동안의 커튼은 메모리가 들고 있다.
@@ -425,6 +479,10 @@ function writeSessionValue(key: string, value: string): void {
 
 function removeSessionValue(key: string): void {
   try {
+    if (serverSessionStorageOverride !== null) {
+      serverSessionStorageOverride.set(key, null);
+      return;
+    }
     window.sessionStorage.removeItem(key);
   } catch {
     // 위와 같다.
@@ -433,6 +491,7 @@ function removeSessionValue(key: string): void {
 
 function readLocalValue(key: string): string | null {
   try {
+    if (serverStorageOverride !== null) return serverStorageOverride.get(key);
     return window.localStorage.getItem(key);
   } catch {
     return null;
@@ -441,6 +500,10 @@ function readLocalValue(key: string): string | null {
 
 function writeLocalValue(key: string, value: string): void {
   try {
+    if (serverStorageOverride !== null) {
+      serverStorageOverride.set(key, value);
+      return;
+    }
     window.localStorage.setItem(key, value);
   } catch {
     // 확인 기록이 남지 않으면 다음 방문에 한 번 더 알릴 뿐, 손실은 없다.
