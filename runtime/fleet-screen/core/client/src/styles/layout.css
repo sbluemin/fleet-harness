@@ -500,7 +500,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   padding-left: calc(var(--space-2) + var(--titlebar-leading-width, 0px));
   padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px));
   border-bottom: 1px solid var(--hairline);
-  background: var(--bg-deep);
+  background: var(--surface-chrome);
   overflow-x: auto;
   flex: none;
 }
@@ -510,8 +510,8 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   align-items: center;
   gap: var(--space-1);
   border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel);
   color: var(--text-primary);
   font-size: var(--t-xs);
 }
@@ -539,7 +539,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   width: 20px;
   height: 20px;
   border-radius: var(--radius-xs);
-  font-size: 11px;
+  font-size: var(--t-xs);
   font-weight: var(--weight-bold);
   background: var(--control-wash);
   color: var(--text-primary);
@@ -568,7 +568,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
 
 .screen-server-detail {
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: var(--t-2xs);
 }
 
 .screen-server-dot {
@@ -578,18 +578,18 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   background: var(--text-tertiary);
 }
 
-.screen-server-dot[data-status="open"] { background: var(--ok-ink, #3fb950); }
+.screen-server-dot[data-status="open"] { background: var(--positive); }
 .screen-server-dot[data-status="reconnecting"],
-.screen-server-dot[data-status="connecting"] { background: var(--warn-ink, #d29922); }
+.screen-server-dot[data-status="connecting"] { background: var(--warn); }
 .screen-server-dot[data-status="unauthorized"],
-.screen-server-dot[data-status="incompatible"] { background: var(--danger-fill, #d93829); }
+.screen-server-dot[data-status="incompatible"] { background: var(--coral); }
 
 .screen-server-reopen-btn,
 .screen-server-btn {
   padding: 4px 10px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-xs);
-  background: var(--surface);
+  background: var(--surface-panel);
   color: var(--text-primary);
   font-size: var(--t-xs);
   cursor: pointer;
@@ -597,8 +597,8 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
 
 .screen-server-btn.is-primary {
   border-color: transparent;
-  background: var(--brass-fill, var(--control-wash));
-  color: var(--text-on-brass, var(--text-primary));
+  background: var(--brass);
+  color: var(--text-on-brass);
 }
 
 .screen-status-shell {
@@ -607,7 +607,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: var(--bg);
+  background: var(--ink-abyss);
   color: var(--text-primary);
 }
 
@@ -621,7 +621,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   padding: var(--space-4);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-panel);
   text-align: center;
 }
 
@@ -642,7 +642,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   padding: 8px 10px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-xs);
-  background: var(--bg);
+  background: var(--ink-abyss);
   color: var(--text-primary);
 }
 
@@ -653,7 +653,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
 }
 
 .screen-server-error {
-  color: var(--danger-fill, #d93829);
+  color: var(--coral-ink);
   font-size: var(--t-xs);
 }
 
@@ -665,7 +665,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   gap: var(--space-2);
   padding: 4px var(--space-3);
   border-bottom: 1px solid var(--hairline);
-  background: var(--bg-deep);
+  background: var(--surface-chrome);
   color: var(--text-secondary);
   font-size: var(--t-xs);
   flex: none;

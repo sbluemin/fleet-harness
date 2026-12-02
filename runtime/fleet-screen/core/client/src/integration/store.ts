@@ -116,8 +116,21 @@ let state: ConsoleState = {
   fleetAtAGlanceOpen: false,
   featureCardsReplayOpen: false,
   objectiveRecordNotifications: {},
-  notificationPreferences: readStoredNotificationPreferences(),
+  notificationPreferences: DEFAULT_NOTIFICATION_PREFERENCES,
 };
+
+/** `mountScreen`이 저장소 창구를 묶은 직후 호출해 기기 알림 설정을 수화한다(모듈 평가 시점 읽기 금지). */
+export function hydrateStoreFromStorage(): void {
+  const prefs = readStoredNotificationPreferences();
+  if (
+    prefs.globalMute === state.notificationPreferences.globalMute
+    && prefs.dnd === state.notificationPreferences.dnd
+    && JSON.stringify(prefs.mutedTheaterIds) === JSON.stringify(state.notificationPreferences.mutedTheaterIds)
+  ) {
+    return;
+  }
+  setState({ notificationPreferences: prefs });
+}
 
 export function getState(): ConsoleState {
   return state;

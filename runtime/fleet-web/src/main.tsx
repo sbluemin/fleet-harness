@@ -1,3 +1,4 @@
+import "@fleet-console/screen/fonts";
 import { mountScreen } from "@fleet-console/screen";
 import { createWebSlots } from "./web-slots.js";
 

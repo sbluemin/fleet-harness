@@ -54,12 +54,22 @@ vi.mock("../core/client/src/integration/feature-registry.js", async (importOrigi
 import type { MountScreen, ServerManagement } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { ALL_SCREEN_ROUTE_PATHS } from "../core/client/src/app/app.js";
+import { BOOT_STATUS_REVEAL_DELAY_MS } from "../core/client/src/app/mount-screen.js";
+import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-store.js";
+import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
+import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
+import { isDesktopShell } from "../core/client/src/integration/desktop-shell.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
-import { setState } from "../core/client/src/integration/store.js";
+import {
+  getTransitionalServer,
+  getTransitionalStorage,
+  isTransitionalStorageNotBoundError,
+} from "../core/client/src/runtime/transitional/index.js";
+import { getState, setState } from "../core/client/src/integration/store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -71,9 +81,11 @@ async function flushUi(): Promise<void> {
 
 describe("mountScreen thin vertical slice", () => {
   let root: HTMLDivElement;
+  let activeHandle: ReturnType<MountScreen> | null = null;
 
   beforeEach(() => {
     appMock.renders = [];
+    activeHandle = null;
     window.history.replaceState(null, "", "/");
     root = document.createElement("div");
     document.body.appendChild(root);
@@ -84,11 +96,33 @@ describe("mountScreen thin vertical slice", () => {
   });
 
   afterEach(() => {
+    if (activeHandle) {
+      const closing = activeHandle;
+      activeHandle = null;
+      act(() => { closing.unmount(); });
+    }
     root.remove();
     window.history.replaceState(null, "", "/");
+    document.documentElement.removeAttribute("style");
+    delete document.documentElement.dataset.desktopShell;
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     setState({ bootstrapped: false, objectiveRecordsHydrated: false, controlReclaimed: null });
   });
+
+  function mount(slots: Parameters<MountScreen>[1]): ReturnType<MountScreen> {
+    let handle!: ReturnType<MountScreen>;
+    act(() => { handle = mountScreen(root, slots); });
+    activeHandle = handle;
+    return handle;
+  }
+
+  function unmountActive(): void {
+    if (!activeHandle) return;
+    const closing = activeHandle;
+    activeHandle = null;
+    act(() => { closing.unmount(); });
+  }
 
   it("keeps all screen route paths clear of relay (/s), API (/api) and bundle (/assets) prefixes", () => {
     const reservedPrefix = /^\/(?:s|api|assets)(?:\/|$)/i;
@@ -117,8 +151,7 @@ describe("mountScreen thin vertical slice", () => {
       storageInitial: { "fleet-console.locale": "ko" },
     });
 
-    let handle!: ReturnType<MountScreen>;
-    act(() => { handle = fn(root, bundle.slots); });
+    act(() => { activeHandle = fn(root, bundle.slots); });
     await flushUi();
 
     expect(bundle.shell.locales[0]).toBe("ko");
@@ -127,7 +160,200 @@ describe("mountScreen thin vertical slice", () => {
     expect(root.textContent).toContain("연결된 Fleet 서버가 없습니다");
     expect(document.documentElement.dataset.viewMode).toBe("mobile");
 
-    act(() => { handle.unmount(); });
+    unmountActive();
+  });
+
+  it("reads real theme CSS tokens for setAppearance on both mobile and wide layouts", async () => {
+    const docStyle = document.documentElement.style;
+
+    // 1) compact (mobile) reads --m-bg / --m-bg-deep / --m-surface / --m-scrim / --m-text
+    docStyle.setProperty("--m-bg", "#151515");
+    docStyle.setProperty("--m-bg-deep", "#111111");
+    docStyle.setProperty("--m-surface", "#1f1f1f");
+    docStyle.setProperty("--m-scrim", "rgb(0 0 0 / 69.7%)");
+    docStyle.setProperty("--m-text", "#f5f5f5");
+
+    const mobileBundle = createFakeScreenSlots({
+      connections: [],
+      layout: "compact",
+      routeBase: "/console",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    window.history.replaceState(null, "", "/console/");
+    mount(mobileBundle.slots);
+    await flushUi();
+
+    const mobileAppearance = mobileBundle.shell.appearances.at(-1);
+    expect(mobileAppearance).toEqual({
+      scheme: "dark",
+      background: "#151515",
+      foreground: "#f5f5f5",
+      surfaces: {
+        bg: "#151515",
+        bgDeep: "#111111",
+        surface: "#1f1f1f",
+        scrim: "rgb(0 0 0 / 69.7%)",
+      },
+    });
+    unmountActive();
+
+    // 2) wide (desktop) reads --ink-abyss / --canvas-abyss / --surface-panel / --dialog-scrim / --text-primary
+    docStyle.setProperty("--ink-abyss", "oklch(13% 0.014 245)");
+    docStyle.setProperty("--canvas-abyss", "oklch(11% 0.014 245)");
+    docStyle.setProperty("--surface-panel", "oklch(16.5% 0.016 245)");
+    docStyle.setProperty("--dialog-scrim", "oklch(6% 0 0 / 26%)");
+    docStyle.setProperty("--text-primary", "oklch(94% 0.008 90)");
+
+    const wideBundle = createFakeScreenSlots({
+      connections: [],
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    window.history.replaceState(null, "", "/");
+    mount(wideBundle.slots);
+    await flushUi();
+
+    const wideAppearance = wideBundle.shell.appearances.at(-1);
+    expect(wideAppearance).toEqual({
+      scheme: "dark",
+      background: "oklch(13% 0.014 245)",
+      foreground: "oklch(94% 0.008 90)",
+      surfaces: {
+        bg: "oklch(13% 0.014 245)",
+        bgDeep: "oklch(11% 0.014 245)",
+        surface: "oklch(16.5% 0.016 245)",
+        scrim: "oklch(6% 0 0 / 26%)",
+      },
+    });
+    unmountActive();
+  });
+
+  it("hydrates locale, sidebar widths, rail active panel, and notification preferences strictly from shell.storage with zero pre-mount or localStorage reads", async () => {
+    // Before mountScreen, unbound transitional storage throws rather than falling back to localStorage.
+    let thrown: unknown = null;
+    try { getTransitionalStorage(); } catch (error) { thrown = error; }
+    expect(isTransitionalStorageNotBoundError(thrown)).toBe(true);
+
+    const localGetSpy = vi.fn(() => { throw new Error("localStorage.getItem must not be called when shell.storage is bound"); });
+    const localSetSpy = vi.fn(() => { throw new Error("localStorage.setItem must not be called when shell.storage is bound"); });
+    vi.stubGlobal("localStorage", {
+      getItem: localGetSpy,
+      setItem: localSetSpy,
+      removeItem: vi.fn(),
+      clear: vi.fn(),
+      key: vi.fn(),
+      length: 0,
+    });
+
+    const conn = createFakeServerConnection({
+      id: "srv-storage",
+      kind: "home",
+      label: "Storage Server",
+      status: "open",
+      onRequest: (path) => {
+        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+    const bundle = createFakeScreenSlots({
+      connections: [conn],
+      layout: "wide",
+      routeBase: "",
+      withWindow: false,
+      storageInitial: {
+        "fleet-console.locale": "ko",
+        "fleet-console.rail.outerWidth": "412",
+        "fleet-console.pane.width.files": "360",
+        "c:srv-storage:fleet-console.rail.activePanelId": "git",
+        "fleet-console.notificationPreferences": JSON.stringify({
+          version: 1,
+          preferences: { globalMute: true, dnd: false, mutedTheaterIds: {} },
+        }),
+      },
+    });
+
+    // Zero reads on shell.storage before mountScreen
+    expect(bundle.storage.reads).toEqual([]);
+    // Also verify product path ignores stale data-desktop-shell attribute once slots are bound
+    document.documentElement.dataset.desktopShell = "true";
+
+    mount(bundle.slots);
+    await flushUi();
+
+    expect(bundle.shell.locales[0]).toBe("ko");
+    expect(readStoredOuterWidth(null)).toBe(412);
+    expect(getStoredPaneWidth("files")).toBe(360);
+    expect(getRailStoreSnapshot().activePanelId).toBe("git");
+    expect(getState().notificationPreferences.globalMute).toBe(true);
+    expect(isDesktopShell()).toBe(false);
+    expect(localGetSpy).not.toHaveBeenCalled();
+    expect(localSetSpy).not.toHaveBeenCalled();
+    expect(bundle.storage.reads.length).toBeGreaterThan(0);
+
+    unmountActive();
+  });
+
+  it("suppresses connecting/loading boot cards when boot finishes within 100ms, and reveals connecting card only after the grace delay", async () => {
+    vi.useFakeTimers();
+    const seenBootCards: string[] = [];
+    const observer = new MutationObserver(() => {
+      for (const state of ["connecting", "loading"]) {
+        if (root.querySelector(`[data-screen-state="${state}"]`)) seenBootCards.push(state);
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true, attributes: true });
+
+    const fastConn = createFakeServerConnection({
+      id: "srv-fast",
+      kind: "home",
+      label: "Fast Server",
+      status: "connecting",
+      onRequest: (path) => {
+        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+    const fastBundle = createFakeScreenSlots({
+      connections: [fastConn],
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    mount(fastBundle.slots);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    act(() => { fastConn.status.set("open"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+
+    expect(seenBootCards).toEqual([]);
+    expect(root.querySelector('[data-testid="real-app-mount"]')).not.toBeNull();
+    observer.disconnect();
+    unmountActive();
+
+    // Slow connecting (> BOOT_STATUS_REVEAL_DELAY_MS) DOES reveal the card
+    const slowConn = createFakeServerConnection({
+      id: "srv-slow",
+      kind: "remote",
+      label: "Slow Server",
+      status: "connecting",
+    });
+    const slowBundle = createFakeScreenSlots({
+      connections: [slowConn],
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    mount(slowBundle.slots);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(root.querySelector('[data-screen-state="connecting"]')).toBeNull();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(BOOT_STATUS_REVEAL_DELAY_MS); });
+    expect(root.querySelector('[data-screen-state="connecting"]')).not.toBeNull();
+    expect(root.textContent).toContain("Connecting to server");
+    unmountActive();
   });
 
   it("mounts BrowserRouter and history writes under both root routeBase (\"\") and \"/console\"", async () => {
@@ -151,8 +377,7 @@ describe("mountScreen thin vertical slice", () => {
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
-    let rootHandle!: ReturnType<MountScreen>;
-    act(() => { rootHandle = mountScreen(root, rootBundle.slots); });
+    mount(rootBundle.slots);
     await flushUi();
 
     expect(getConsoleRouteBase()).toBe("");
@@ -161,7 +386,7 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { navigateConsoleRoute("/settings", "?section=general"); });
     expect(window.location.pathname).toBe("/settings");
     expect(window.location.search).toBe("?section=general");
-    act(() => { rootHandle.unmount(); });
+    unmountActive();
 
     // 2) routeBase === "/console" (Web & Mobile)
     window.history.replaceState(null, "", "/console/objectives");
@@ -171,8 +396,7 @@ describe("mountScreen thin vertical slice", () => {
       routeBase: "/console",
       storageInitial: { "fleet-console.locale": "en" },
     });
-    let consoleHandle!: ReturnType<MountScreen>;
-    act(() => { consoleHandle = mountScreen(root, consoleBundle.slots); });
+    mount(consoleBundle.slots);
     await flushUi();
 
     expect(getConsoleRouteBase()).toBe("/console");
@@ -182,12 +406,14 @@ describe("mountScreen thin vertical slice", () => {
     expect(window.location.pathname).toBe("/console/settings");
     expect(window.location.search).toBe("?section=general");
 
-    act(() => { consoleHandle.unmount(); });
+    unmountActive();
     expect(getConsoleRouteBase()).toBe("");
   });
 
-  it("renders all six ConnectionStatus states without blank screens, enforces user-only reopen(), and mounts App on open/reconnecting", async () => {
+  it("renders all six ConnectionStatus states, supports Check again on incompatible, enforces user-only reopen(), shows mount-local readonly notice, and mounts App on open/reconnecting", async () => {
+    vi.useFakeTimers();
     window.history.replaceState(null, "", "/console/objectives");
+    let stayIncompatibleOnReopen = true;
     const conn = createFakeServerConnection({
       id: "srv-1",
       kind: "remote",
@@ -196,7 +422,17 @@ describe("mountScreen thin vertical slice", () => {
       status: "connecting",
       contract: null,
       autoOpenOnReopen: false,
+      onReopen: (fromStatus) => {
+        if (fromStatus === "incompatible" && stayIncompatibleOnReopen) return;
+        conn.status.set("connecting");
+      },
       onRequest: (path) => {
+        if (path === "/api/v1/write-test") {
+          return new Response(JSON.stringify({ error: "monitoring_read_only" }), {
+            status: 403,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
         if (path.startsWith("/api/v1/objectives/records/groups")) {
           return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         }
@@ -239,11 +475,12 @@ describe("mountScreen thin vertical slice", () => {
       trailing: { width: 138, height: 32 },
     });
 
-    let handle!: ReturnType<MountScreen>;
-    act(() => { handle = mountScreen(root, bundle.slots); });
-    await flushUi();
+    mount(bundle.slots);
+    // First flush featureRegistry load so ActiveServerAppHost mounts in `connecting`, then advance past grace delay.
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(BOOT_STATUS_REVEAL_DELAY_MS + 50); });
 
-    // 1) connecting
+    // 1) connecting (after grace delay)
     expect(root.querySelector('[data-screen-state="connecting"]')).not.toBeNull();
     expect(root.textContent).toContain("Connecting to server");
     expect(bundle.shell.titleBarBands).toContain(52);
@@ -251,11 +488,24 @@ describe("mountScreen thin vertical slice", () => {
     expect(document.documentElement.style.getPropertyValue("--titlebar-leading-width")).toBe("78px");
     expect(document.documentElement.style.getPropertyValue("--titlebar-trailing-width")).toBe("138px");
 
-    // 2) incompatible (null contract => update-server guidance, NOT a blank screen)
+    // 2) incompatible (null contract => update-server guidance + Check again button, NOT a blank screen)
     act(() => { conn.status.set("incompatible"); });
-    await flushUi();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.querySelector('[data-screen-state="incompatible"]')).not.toBeNull();
     expect(root.textContent).toContain("Update Fleet Console on this server");
+    const checkAgainBtn = root.querySelector<HTMLButtonElement>('button[data-action="check-again"]');
+    expect(checkAgainBtn).not.toBeNull();
+    expect(checkAgainBtn!.textContent).toBe("Check again");
+    expect(checkAgainBtn!.disabled).toBe(false);
+
+    // Click Check again while server stays incompatible => invokes reopen(), disables briefly against double-click, then re-enables
+    act(() => { checkAgainBtn!.click(); });
+    expect(conn.reopenCalls).toBe(1);
+    expect(checkAgainBtn!.disabled).toBe(true);
+    act(() => { checkAgainBtn!.click(); });
+    expect(conn.reopenCalls).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_050); });
+    expect(checkAgainBtn!.disabled).toBe(false);
 
     // incompatible with newer server major => update-screen guidance
     act(() => {
@@ -265,29 +515,30 @@ describe("mountScreen thin vertical slice", () => {
         capabilities: [],
       });
     });
-    await flushUi();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.textContent).toContain("Update this app");
 
     // 3) unauthorized => re-pair prompt
     act(() => { conn.status.set("unauthorized"); });
-    await flushUi();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.querySelector('[data-screen-state="unauthorized"]')).not.toBeNull();
     expect(root.textContent).toContain("Re-pairing is required");
 
     // 4) closed => user-only reopen()
+    stayIncompatibleOnReopen = false;
     act(() => { conn.status.set("closed"); });
-    await flushUi();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.querySelector('[data-screen-state="closed"]')).not.toBeNull();
-    expect(conn.reopenCalls).toBe(0);
+    expect(conn.reopenCalls).toBe(1);
     const reconnectBtn = root.querySelector<HTMLButtonElement>('[data-screen-state="closed"] button.screen-server-btn');
     expect(reconnectBtn).not.toBeNull();
     act(() => { reconnectBtn!.click(); });
-    expect(conn.reopenCalls).toBe(1);
+    expect(conn.reopenCalls).toBe(2);
     expect(conn.status.get()).toBe("connecting");
 
     // 5) open => mounts real App with managed + connectionId and opens SSE stream
     act(() => { conn.status.set("open"); });
-    await flushUi();
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     const mountedApp = root.querySelector('[data-testid="real-app-mount"]');
     expect(mountedApp).not.toBeNull();
     expect(mountedApp?.getAttribute("data-connection-id")).toBe("srv-1");
@@ -296,14 +547,27 @@ describe("mountScreen thin vertical slice", () => {
     expect(conn.openStreams.has("/api/v1/objectives/events")).toBe(true);
     expect(bundle.shell.appearances.length).toBeGreaterThanOrEqual(1);
 
+    // Mount-local monitoring_read_only notice (no window CustomEvent needed)
+    const dispatchSpy = vi.spyOn(window, "dispatchEvent");
+    await act(async () => {
+      await getTransitionalServer()!.request("/api/v1/write-test", { method: "POST" }).catch(() => undefined);
+    });
+    expect(root.querySelector(".screen-readonly-notice")?.textContent).toContain("read-only (monitoring)");
+    expect(dispatchSpy.mock.calls.some(([ev]) => ev.type === "fleet-screen:monitoring-readonly")).toBe(false);
+    act(() => {
+      root.querySelector<HTMLButtonElement>(".screen-readonly-notice button")?.click();
+    });
+    expect(root.querySelector(".screen-readonly-notice")).toBeNull();
+    dispatchSpy.mockRestore();
+
     // 6) reconnecting => keeps App mounted (never asks to re-pair)
     act(() => { conn.status.set("reconnecting"); });
-    await flushUi();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.querySelector('[data-testid="real-app-mount"]')).not.toBeNull();
     expect(root.querySelector('[data-screen-state="unauthorized"]')).toBeNull();
 
     // Unmount cleans up streams and DOM markers
-    act(() => { handle.unmount(); });
+    unmountActive();
     expect(conn.openStreams.size).toBe(0);
     expect(document.documentElement.dataset.windowDrag).toBeUndefined();
     expect(document.documentElement.style.getPropertyValue("--titlebar-leading-width")).toBe("");
@@ -332,8 +596,7 @@ describe("mountScreen thin vertical slice", () => {
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    let handle!: ReturnType<MountScreen>;
-    act(() => { handle = mountScreen(root, bundle.slots); });
+    mount(bundle.slots);
     await flushUi();
     expect(connA.openStreams.size).toBe(1);
     expect(connB.openStreams.size).toBe(0);
@@ -348,7 +611,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(connB.openStreams.size).toBe(1);
     expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-b");
 
-    act(() => { handle.unmount(); });
+    unmountActive();
     expect(connB.openStreams.size).toBe(0);
   });
 });

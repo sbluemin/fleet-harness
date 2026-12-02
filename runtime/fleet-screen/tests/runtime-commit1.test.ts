@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  bindTestStorage,
   createFakeDeviceStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -27,7 +28,9 @@ import {
   usesWindowsSelectionCopy,
 } from "../index.js";
 import {
+  TransitionalStorageNotBoundError,
   bindTransitionalServer,
+  getTransitionalStorage,
   serverEvents,
   serverRequest,
   serverSocket,
@@ -447,5 +450,41 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     wide.dispose();
     compact.dispose();
     auto.dispose();
+  });
+
+  it("allows user reopenByUser() from both closed and incompatible, and throws when transitional storage is accessed before binding", () => {
+    const conn = createFakeServerConnection({ id: "srv-incompat", status: "incompatible", autoOpenOnReopen: false });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+
+    store.reopenByUser();
+    expect(conn.reopenCalls).toBe(1);
+    expect(conn.status.get()).toBe("connecting");
+
+    // No-op in connecting, open, reconnecting, unauthorized
+    store.reopenByUser();
+    conn.status.set("open");
+    store.reopenByUser();
+    conn.status.set("reconnecting");
+    store.reopenByUser();
+    conn.status.set("unauthorized");
+    store.reopenByUser();
+    expect(conn.reopenCalls).toBe(1);
+
+    // Works again from closed
+    conn.status.set("closed");
+    store.reopenByUser();
+    expect(conn.reopenCalls).toBe(2);
+    expect(conn.status.get()).toBe("connecting");
+
+    // Transitional storage throws before bindTestStorage / mountScreen
+    expect(() => getTransitionalStorage()).toThrow(TransitionalStorageNotBoundError);
+    const bound = bindTestStorage({ initial: { "fleet-console.locale": "ko" } });
+    expect(getTransitionalStorage().device.get("fleet-console.locale")).toBe("ko");
+    bound.unbind();
+    expect(() => getTransitionalStorage()).toThrow(TransitionalStorageNotBoundError);
+
+    store.dispose();
+    storage.dispose();
   });
 });

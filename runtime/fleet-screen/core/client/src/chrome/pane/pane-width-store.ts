@@ -63,8 +63,13 @@ export function usePaneWidths(): Readonly<Record<string, number>> {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-/** 테스트 전용 — 모듈 스코프 상태를 초기화한다. */
-export function __resetPaneWidthsForTests(): void {
+/** `mountScreen` 마운트·언마운트 및 테스트에서 메모리 폭 캐시를 비워 새 저장소에서 다시 읽게 한다. */
+export function resetPaneWidthCache(): void {
   widths = Object.create(null) as Record<string, number>;
   loadedPaneIds.clear();
+}
+
+/** 테스트 전용 — 모듈 스코프 상태를 초기화한다. */
+export function __resetPaneWidthsForTests(): void {
+  resetPaneWidthCache();
 }

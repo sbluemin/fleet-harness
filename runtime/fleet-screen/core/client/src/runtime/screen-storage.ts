@@ -233,10 +233,17 @@ export function createScreenStorage(options: CreateScreenStorageOptions): Screen
     notifyKey(keyListeners, event.key);
   };
 
-  win?.addEventListener("pointerup", onPointerUp, true);
-  win?.addEventListener("pagehide", onPageHide);
-  if (usesBrowserLocalStorage) win?.addEventListener("storage", onStorage);
-  doc?.addEventListener("visibilitychange", onVisibilityChange);
+  const canListenWin = typeof win?.addEventListener === "function" && typeof win?.removeEventListener === "function";
+  const canListenDoc = typeof doc?.addEventListener === "function" && typeof doc?.removeEventListener === "function";
+
+  if (canListenWin) {
+    win.addEventListener("pointerup", onPointerUp, true);
+    win.addEventListener("pagehide", onPageHide);
+    if (usesBrowserLocalStorage) win.addEventListener("storage", onStorage);
+  }
+  if (canListenDoc) {
+    doc.addEventListener("visibilitychange", onVisibilityChange);
+  }
 
   const device: SubscribableKeyValueStore = {
     get: (key) => readRaw(key),
@@ -371,10 +378,14 @@ export function createScreenStorage(options: CreateScreenStorageOptions): Screen
       if (disposed) return;
       flushAll();
       disposed = true;
-      win?.removeEventListener("pointerup", onPointerUp, true);
-      win?.removeEventListener("pagehide", onPageHide);
-      if (usesBrowserLocalStorage) win?.removeEventListener("storage", onStorage);
-      doc?.removeEventListener("visibilitychange", onVisibilityChange);
+      if (canListenWin) {
+        win.removeEventListener("pointerup", onPointerUp, true);
+        win.removeEventListener("pagehide", onPageHide);
+        if (usesBrowserLocalStorage) win.removeEventListener("storage", onStorage);
+      }
+      if (canListenDoc) {
+        doc.removeEventListener("visibilitychange", onVisibilityChange);
+      }
       keyListeners.clear();
       sessionKeyListeners.clear();
     },

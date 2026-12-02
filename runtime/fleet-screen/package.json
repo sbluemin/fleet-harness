@@ -15,6 +15,11 @@
       "import": "./connection/index.ts",
       "default": "./connection/index.ts"
     },
+    "./fonts": {
+      "types": "./fonts.ts",
+      "import": "./fonts.ts",
+      "default": "./fonts.ts"
+    },
     "./slots": {
       "types": "./slots/index.ts",
       "import": "./slots/index.ts",

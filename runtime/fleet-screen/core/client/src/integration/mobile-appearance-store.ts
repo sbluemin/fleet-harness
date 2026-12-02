@@ -3,7 +3,7 @@ import type { ScreenSlots, ServerConnection } from "../../../../slots/index.js";
 import type { MobileScheme } from "../../../../features/settings/shared/mobile-scheme.js";
 import type { ScreenStorage } from "../runtime/screen-storage.js";
 import { resolveServerMark } from "../runtime/server-store.js";
-import { getTransitionalStorage } from "../runtime/transitional/index.js";
+import { getTransitionalStorage, hasTransitionalStorage } from "../runtime/transitional/index.js";
 import { createListenerSet } from "./listener-set.js";
 
 /*
@@ -145,7 +145,19 @@ function computeSnapshot(): MobileAppearanceSnapshot {
   };
 }
 
-let snapshot: MobileAppearanceSnapshot = computeSnapshot();
+const DEFAULT_MOBILE_APPEARANCE_SNAPSHOT: MobileAppearanceSnapshot = {
+  colorMode: "system",
+  fontScale: "default",
+  scheme: "dark",
+  nativeOwned: false,
+  console: null,
+  appVersion: null,
+  chromeScrim: false,
+  edge: false,
+  insets: null,
+};
+
+let snapshot: MobileAppearanceSnapshot = DEFAULT_MOBILE_APPEARANCE_SNAPSHOT;
 
 function applyToDocument(next: MobileAppearanceSnapshot): void {
   if (typeof document === "undefined") return;
@@ -242,12 +254,16 @@ export function bindMobileAppearanceSlots(
 export function installMobileAppearance(): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
-  applyToDocument(snapshot);
+  if (boundStorage !== null || boundSlots?.shell.preferences || hasTransitionalStorage()) {
+    syncFromSources();
+  } else {
+    applyToDocument(snapshot);
+  }
   if (typeof window.matchMedia === "function") {
     const query = window.matchMedia("(prefers-color-scheme: light)");
     query.addEventListener("change", () => {
       if (boundSlots?.shell.preferences || snapshot.colorMode !== "system") return;
-      syncFromSources();
+      if (boundStorage !== null || hasTransitionalStorage()) syncFromSources();
     });
   }
 }

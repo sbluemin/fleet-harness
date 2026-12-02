@@ -1,13 +1,4 @@
-import "@fontsource-variable/manrope";
-import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
-import "@fontsource/nanum-gothic-coding/korean-400.css";
-import "@fontsource/nanum-gothic-coding/korean-700.css";
-import "@fontsource-variable/jetbrains-mono";
-import "@fontsource-variable/cascadia-code";
-import "@fontsource-variable/fira-code";
-import "@fontsource-variable/source-code-pro";
-
-import { StrictMode, useCallback, useEffect, useMemo, useState } from "react";
+import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
@@ -27,8 +18,9 @@ import { bindConversationSurfaceLayout } from "../../../../features/workspace/cl
 import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
 
-import { getRailStoreSnapshot } from "../chrome/rail/rail-store.js";
-import { resolveDeviceLocale, setDeviceLocale, useConsoleLocale } from "../i18n/index.js";
+import { resetPaneWidthCache } from "../chrome/pane/pane-width-store.js";
+import { getRailStoreSnapshot, hydrateRailStoreFromStorage, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
+import { resolveDeviceLocale, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
 import { resetBootSnapshots, startBootSnapshots } from "../integration/boot-schedule.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { announceDesktopReady } from "../integration/desktop-ready.js";
@@ -41,6 +33,7 @@ import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { installObjectiveArchive } from "../integration/objective-archive.js";
 import { connectObjectiveRecordsSse, disconnectObjectiveRecordsSse, subscribeConsoleChannel } from "../integration/objective-records-sse.js";
 import {
+  hydrateStoreFromStorage,
   migrateStoredCommissioningSeen,
   readServerInjectedTheme,
   readStoredThemeHint,
@@ -76,6 +69,10 @@ import {
 import { App } from "./app.js";
 
 const DEFAULT_TITLE_BAR_BAND_PX = 52;
+/** 부팅 중 일시적인 연결·로딩 카드가 빠른 부팅에서 깜빡이지 않도록 기다리는 유예 시간(ms). */
+export const BOOT_STATUS_REVEAL_DELAY_MS = 600;
+const CHECK_AGAIN_COOLDOWN_MS = 1_000;
+const MONITORING_NOTICE_AUTO_DISMISS_MS = 5_000;
 const TITLEBAR_CSS_VARS = [
   "--titlebar-band-height",
   "--titlebar-leading-width",
@@ -83,6 +80,53 @@ const TITLEBAR_CSS_VARS = [
   "--titlebar-trailing-width",
   "--titlebar-trailing-height",
 ] as const;
+
+interface MonitoringNoticeStore {
+  get(): number | null;
+  notify(): void;
+  dismiss(): void;
+  subscribe(listener: () => void): () => void;
+}
+
+function createMonitoringNoticeStore(): MonitoringNoticeStore {
+  let activeNonce: number | null = null;
+  let seq = 0;
+  const listeners = new Set<() => void>();
+  const emit = (): void => {
+    for (const listener of listeners) listener();
+  };
+  return {
+    get: () => activeNonce,
+    notify(): void {
+      seq += 1;
+      activeNonce = seq;
+      emit();
+    },
+    dismiss(): void {
+      if (activeNonce === null) return;
+      activeNonce = null;
+      emit();
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+function useDelayedReveal(active: boolean, delayMs = BOOT_STATUS_REVEAL_DELAY_MS): boolean {
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setRevealed(false);
+      return;
+    }
+    setRevealed(false);
+    const timer = setTimeout(() => setRevealed(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [active, delayMs]);
+  return active && revealed;
+}
 
 function syncTitleBarToDocument(titleBar: TitleBar | null): () => void {
   if (typeof document === "undefined" || !titleBar) return () => undefined;
@@ -124,12 +168,11 @@ function syncTitleBarToDocument(titleBar: TitleBar | null): () => void {
   };
 }
 
-function readTokenColor(name: string, fallback: string): string {
+function readTokenColor(name: string): string {
   if (typeof window === "undefined" || typeof document === "undefined" || typeof window.getComputedStyle !== "function") {
-    return fallback;
+    return "";
   }
-  const value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
+  return window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
 function ScreenAppearanceBridge() {
@@ -156,20 +199,19 @@ function ScreenAppearanceBridge() {
   }, [globalSettings.state?.language, storage]);
 
   useEffect(() => {
+    const isMobile = viewMode.effective === "mobile";
     if (typeof document !== "undefined") {
       document.documentElement.dataset.viewMode = viewMode.effective;
     }
-    const scheme: "dark" | "light" = viewMode.effective === "mobile"
+    const scheme: "dark" | "light" = isMobile
       ? mobileAppearance.scheme
       : consoleState.activeTheme;
-    const isLight = scheme === "light";
-    const bgFallback = isLight ? "#f5f4f0" : "#111318";
-    const fgFallback = isLight ? "#181a1f" : "#f0efe9";
-    const bg = readTokenColor("--bg", bgFallback);
-    const bgDeep = readTokenColor("--bg-deep", bg);
-    const surface = readTokenColor("--surface", bg);
-    const scrim = readTokenColor("--scrim", isLight ? "rgba(0,0,0,0.32)" : "rgba(0,0,0,0.55)");
-    const foreground = readTokenColor("--text-primary", fgFallback);
+    // 모바일 배치는 --m-* 표면 토큰 넷을, 넓은 배치는 theme.css의 실제 바탕·패널·스크림 토큰을 읽는다.
+    const bg = readTokenColor(isMobile ? "--m-bg" : "--ink-abyss");
+    const bgDeep = readTokenColor(isMobile ? "--m-bg-deep" : "--canvas-abyss") || bg;
+    const surface = readTokenColor(isMobile ? "--m-surface" : "--surface-panel") || bg;
+    const scrim = readTokenColor(isMobile ? "--m-scrim" : "--dialog-scrim");
+    const foreground = readTokenColor(isMobile ? "--m-text" : "--text-primary") || readTokenColor("--text-primary");
     slots.shell.setAppearance({
       scheme,
       background: bg,
@@ -191,6 +233,7 @@ function AddServerForm({
   readonly placeholder: string;
 }) {
   const slots = useScreenSlots();
+  const t = useT();
   const manage = slots.connections.manage;
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
@@ -246,7 +289,7 @@ function AddServerForm({
         </button>
         {manage.scanAccessLink ? (
           <button type="button" className="screen-server-btn" disabled={busy} onClick={() => { void scan(); }}>
-            QR
+            {t("screen.servers.scanQr")}
           </button>
         ) : null}
       </div>
@@ -268,8 +311,7 @@ function ServerRowChip({
   const detail = useSlotValue(store.connection.detail);
   const status = useSlotValue(store.connection.status);
   const mark = resolveServerMark(store.connection);
-  const locale = useConsoleLocale();
-  const isKo = locale === "ko";
+  const t = useT();
 
   return (
     <div className={`screen-server-chip${active ? " is-active" : ""}`} data-status={status}>
@@ -292,7 +334,7 @@ function ServerRowChip({
           className="screen-server-reopen-btn"
           onClick={() => store.reopenByUser()}
         >
-          {isKo ? "다시 연결" : "Reconnect"}
+          {t("screen.servers.reconnect")}
         </button>
       ) : null}
     </div>
@@ -302,10 +344,11 @@ function ServerRowChip({
 function MinimalServerSwitcherBar({ stores, activeId }: { readonly stores: readonly ServerStore[]; readonly activeId: string | null }) {
   const registry = useServerRegistry();
   const slots = useScreenSlots();
+  const t = useT();
   if (stores.length <= 1 && slots.connections.manage === null) return null;
   if (stores.length === 0) return null;
   return (
-    <nav className="screen-server-bar" aria-label="Servers">
+    <nav className="screen-server-bar" aria-label={t("screen.servers.navLabel")}>
       {stores.map((store) => (
         <ServerRowChip
           key={store.id}
@@ -319,18 +362,17 @@ function MinimalServerSwitcherBar({ stores, activeId }: { readonly stores: reado
 }
 
 function ZeroConnectionsScreen() {
-  const locale = useConsoleLocale();
+  const t = useT();
   const registry = useServerRegistry();
-  const isKo = locale === "ko";
   return (
     <section className="screen-status-shell" role="main" data-screen-state="empty">
       <div className="screen-status-card">
         <span className="screen-brand-badge" data-fleet-brand-mark="true" aria-hidden="true">F</span>
-        <h1>{isKo ? "연결된 Fleet 서버가 없습니다" : "No Fleet servers connected"}</h1>
-        <p>{isKo ? "액세스 링크를 입력하거나 QR을 스캔해 서버를 추가하세요." : "Enter an access link or scan a QR code to connect a server."}</p>
+        <h1>{t("screen.empty.title")}</h1>
+        <p>{t("screen.empty.body")}</p>
         <AddServerForm
-          submitLabel={isKo ? "서버 추가" : "Add server"}
-          placeholder={isKo ? "액세스 링크 붙여넣기" : "Paste access link"}
+          submitLabel={t("screen.empty.addSubmit")}
+          placeholder={t("screen.empty.addPlaceholder")}
           onAdded={(id) => registry.select(id)}
         />
       </div>
@@ -341,14 +383,30 @@ function ZeroConnectionsScreen() {
 function StoppedConnectionScreen({ store }: { readonly store: ServerStore }) {
   const slots = useScreenSlots();
   const registry = useServerRegistry();
-  const locale = useConsoleLocale();
-  const isKo = locale === "ko";
+  const t = useT();
   const label = useSlotValue(store.connection.label);
   const detail = useSlotValue(store.connection.detail);
   const status = useSlotValue(store.connection.status);
   useSlotValue(store.connection.contract);
   const mark = resolveServerMark(store.connection);
   const compatibility = judgeConnectionCompatibility(store.connection);
+  const [checkingAgain, setCheckingAgain] = useState(false);
+
+  useEffect(() => {
+    if (status !== "incompatible") {
+      setCheckingAgain(false);
+      return;
+    }
+    if (!checkingAgain) return;
+    const timer = setTimeout(() => setCheckingAgain(false), CHECK_AGAIN_COOLDOWN_MS);
+    return () => clearTimeout(timer);
+  }, [checkingAgain, status]);
+
+  const handleCheckAgain = (): void => {
+    if (checkingAgain) return;
+    setCheckingAgain(true);
+    store.reopenByUser();
+  };
 
   return (
     <section className="screen-status-shell" role="main" data-screen-state={status}>
@@ -359,17 +417,17 @@ function StoppedConnectionScreen({ store }: { readonly store: ServerStore }) {
 
         {status === "closed" ? (
           <>
-            <p>{isKo ? "서버에서 연결을 끊었습니다. 다시 연결을 누르면 새로 붙습니다." : "Disconnected by the server. Click Reconnect to attach again."}</p>
+            <p>{t("screen.status.closedBody")}</p>
             <button type="button" className="screen-server-btn is-primary" onClick={() => store.reopenByUser()}>
-              {isKo ? "다시 연결" : "Reconnect"}
+              {t("screen.servers.reconnect")}
             </button>
           </>
         ) : status === "unauthorized" ? (
           <>
-            <p>{isKo ? "다시 페어링이 필요합니다. 새 액세스 링크로 연결하면 이 서버의 화면 상태가 유지됩니다." : "Re-pairing is required. Connect with a new access link to keep this server's screen state."}</p>
+            <p>{t("screen.status.unauthorizedBody")}</p>
             <AddServerForm
-              submitLabel={isKo ? "다시 페어링" : "Re-pair"}
-              placeholder={isKo ? "새 액세스 링크 붙여넣기" : "Paste new access link"}
+              submitLabel={t("screen.status.repairSubmit")}
+              placeholder={t("screen.status.repairPlaceholder")}
               onAdded={(id) => registry.select(id)}
             />
           </>
@@ -377,17 +435,28 @@ function StoppedConnectionScreen({ store }: { readonly store: ServerStore }) {
           <>
             <p>
               {compatibility === "update-screen"
-                ? (isKo ? "이 앱을 최신 버전으로 업데이트해야 이 서버와 연결할 수 있습니다." : "Update this app to connect to this server.")
-                : (isKo ? "서버의 Fleet Console을 최신 버전으로 업데이트해야 연결할 수 있습니다." : "Update Fleet Console on this server to connect.")}
+                ? t("screen.status.incompatibleUpdateScreen")
+                : t("screen.status.incompatibleUpdateServer")}
             </p>
-            {compatibility === "update-screen" && slots.updates ? (
-              <button type="button" className="screen-server-btn is-primary" onClick={() => { void slots.updates?.install(); }}>
-                {isKo ? "앱 업데이트" : "Update app"}
+            <div className="screen-server-add-actions">
+              {compatibility === "update-screen" && slots.updates ? (
+                <button type="button" className="screen-server-btn is-primary" onClick={() => { void slots.updates?.install(); }}>
+                  {t("screen.status.updateApp")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`screen-server-btn${compatibility === "update-screen" && slots.updates ? "" : " is-primary"}`}
+                data-action="check-again"
+                disabled={checkingAgain}
+                onClick={handleCheckAgain}
+              >
+                {t("screen.status.checkAgain")}
               </button>
-            ) : null}
+            </div>
           </>
         ) : (
-          <p>{isKo ? "서버에 연결하는 중..." : "Connecting to server..."}</p>
+          <p>{t("screen.status.connectingBody")}</p>
         )}
       </div>
     </section>
@@ -402,11 +471,11 @@ function ActiveServerAppHost({
   readonly registry: FeatureRegistry;
 }) {
   const slots = useScreenSlots();
+  const t = useT();
   const status = useSlotValue(store.connection.status);
   const access = useSlotValue(store.connection.access);
-  const locale = useConsoleLocale();
-  const isKo = locale === "ko";
   const [settingsBootedFor, setSettingsBootedFor] = useState<string | null>(null);
+  const showConnectingCard = useDelayedReveal(status === "connecting");
 
   useEffect(() => {
     if (status !== "open" && status !== "reconnecting") return;
@@ -446,7 +515,11 @@ function ActiveServerAppHost({
     return announceDesktopReady({ signalReady: slots.shell.signalReady });
   }, [slots.shell.signalReady, status, store.id, settingsBootedFor]);
 
-  if (status === "closed" || status === "unauthorized" || status === "incompatible" || status === "connecting") {
+  if (status === "connecting") {
+    return showConnectingCard ? <StoppedConnectionScreen store={store} /> : null;
+  }
+
+  if (status === "closed" || status === "unauthorized" || status === "incompatible") {
     return <StoppedConnectionScreen store={store} />;
   }
 
@@ -454,7 +527,7 @@ function ActiveServerAppHost({
     <>
       {access === "monitoring" ? (
         <div className="screen-monitoring-bar" role="status">
-          {isKo ? "읽기 전용(모니터링) 연결" : "Read-only (monitoring) connection"}
+          {t("screen.monitoring.banner")}
         </div>
       ) : null}
       <FeatureRegistryProvider value={registry}>
@@ -469,18 +542,19 @@ function ActiveServerAppHost({
 }
 
 function MountedScreenRoot({
-  monitoringNotice,
+  monitoringNoticeOpen,
   onDismissMonitoringNotice,
 }: {
-  readonly monitoringNotice: string | null;
+  readonly monitoringNoticeOpen: boolean;
   readonly onDismissMonitoringNotice: () => void;
 }) {
   const slots = useScreenSlots();
   const storage = useScreenStorage();
   const stores = useServerStores();
   const activeStore = useActiveServerStore();
-  const locale = useConsoleLocale();
+  const t = useT();
   const [featureRegistry, setFeatureRegistry] = useState<FeatureRegistry | null>(null);
+  const showLoadingCard = useDelayedReveal(activeStore !== null && featureRegistry === null);
 
   useEffect(() => {
     return bindMobileAppearanceSlots(slots, activeStore?.connection ?? null, storage);
@@ -516,26 +590,27 @@ function MountedScreenRoot({
   const content = useMemo(() => {
     if (activeStore === null) return <ZeroConnectionsScreen />;
     if (!featureRegistry) {
+      if (!showLoadingCard) return null;
       return (
         <section className="screen-status-shell" role="main" data-screen-state="loading">
           <div className="screen-status-card">
             <span className="screen-brand-badge" data-fleet-brand-mark="true" aria-hidden="true">F</span>
-            <p>{locale === "ko" ? "화면을 준비하는 중..." : "Loading Fleet Console..."}</p>
+            <p>{t("screen.loading.body")}</p>
           </div>
         </section>
       );
     }
     return <ActiveServerAppHost key={activeStore.id} store={activeStore} registry={featureRegistry} />;
-  }, [activeStore, featureRegistry, locale]);
+  }, [activeStore, featureRegistry, showLoadingCard, t]);
 
   const routerContent = (
     <div className="screen-root-frame">
       <ScreenAppearanceBridge />
       <MinimalServerSwitcherBar stores={stores} activeId={activeStore?.id ?? null} />
-      {monitoringNotice ? (
+      {monitoringNoticeOpen ? (
         <div className="screen-readonly-notice" role="status" aria-live="polite">
-          <span>{monitoringNotice}</span>
-          <button type="button" onClick={onDismissMonitoringNotice} aria-label="Dismiss">×</button>
+          <span>{t("screen.monitoring.readOnlyNotice")}</span>
+          <button type="button" onClick={onDismissMonitoringNotice} aria-label={t("common.dismiss")}>×</button>
         </div>
       ) : null}
       <div className="screen-root-body">{content}</div>
@@ -556,32 +631,26 @@ function MountedScreenShell({
   storage,
   layoutPolicy,
   registry,
+  monitoringNoticeStore,
 }: {
   readonly screenRoot: HTMLElement;
   readonly slots: ScreenSlots;
   readonly storage: ReturnType<typeof createScreenStorage>;
   readonly layoutPolicy: ReturnType<typeof createLayoutPolicyStore>;
   readonly registry: ReturnType<typeof createServerStoreRegistry>;
+  readonly monitoringNoticeStore: MonitoringNoticeStore;
 }) {
-  const [monitoringNotice, setMonitoringNotice] = useState<string | null>(null);
-  const dismissMonitoringNotice = useCallback(() => setMonitoringNotice(null), []);
+  const monitoringNoticeNonce = useSyncExternalStore(
+    monitoringNoticeStore.subscribe,
+    monitoringNoticeStore.get,
+    () => null,
+  );
 
   useEffect(() => {
-    if (!monitoringNotice) return;
-    const timer = setTimeout(() => setMonitoringNotice(null), 5_000);
+    if (monitoringNoticeNonce === null) return;
+    const timer = setTimeout(() => monitoringNoticeStore.dismiss(), MONITORING_NOTICE_AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
-  }, [monitoringNotice]);
-
-  // `onMonitoringReadOnly`는 mountScreen에서 등록한 콜백으로 전달되지만, 컴포넌트에서도 안내 상태를 구독한다.
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ readonly message?: string }>).detail;
-      setMonitoringNotice(detail?.message ?? "This connection is read-only (monitoring).");
-    };
-    if (typeof window === "undefined") return;
-    window.addEventListener("fleet-screen:monitoring-readonly", handler);
-    return () => window.removeEventListener("fleet-screen:monitoring-readonly", handler);
-  }, []);
+  }, [monitoringNoticeNonce, monitoringNoticeStore]);
 
   const runtimeValue = useMemo(
     () => ({ slots, storage, servers: registry, layout: layoutPolicy }),
@@ -592,8 +661,8 @@ function MountedScreenShell({
     <ScreenRuntimeProvider value={runtimeValue}>
       <ScreenPopupLayerProvider screenRoot={screenRoot}>
         <MountedScreenRoot
-          monitoringNotice={monitoringNotice}
-          onDismissMonitoringNotice={dismissMonitoringNotice}
+          monitoringNoticeOpen={monitoringNoticeNonce !== null}
+          onDismissMonitoringNotice={monitoringNoticeStore.dismiss}
         />
       </ScreenPopupLayerProvider>
     </ScreenRuntimeProvider>
@@ -609,18 +678,11 @@ function MountedScreenShell({
 export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots): ScreenHandle => {
   const storage = createScreenStorage({ backend: slots.shell.storage });
   const layoutPolicy = createLayoutPolicyStore(slots.shell.layout);
+  const monitoringNoticeStore = createMonitoringNoticeStore();
   const serverRegistry = createServerStoreRegistry({
     connections: slots.connections,
     screenStorage: storage,
-    onMonitoringReadOnly: () => {
-      if (typeof window !== "undefined") {
-        const locale = resolveDeviceLocale(null, storage);
-        const message = locale === "ko"
-          ? "읽기 전용(모니터링) 연결에서는 변경할 수 없습니다."
-          : "Changes are not allowed on a read-only (monitoring) connection.";
-        window.dispatchEvent(new CustomEvent("fleet-screen:monitoring-readonly", { detail: { message } }));
-      }
-    },
+    onMonitoringReadOnly: () => monitoringNoticeStore.notify(),
   });
 
   const cleanups: Array<() => void> = [];
@@ -630,6 +692,9 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   cleanups.push(bindViewModeLayoutPolicy(slots.shell.layout));
   cleanups.push(bindDesktopShellUpdateSlot());
   notifyDesktopShellSlotsChanged();
+
+  resetPaneWidthCache();
+  hydrateStoreFromStorage();
 
   const initialLocale = resolveDeviceLocale(null, storage);
   if (typeof document !== "undefined") document.documentElement.lang = initialLocale;
@@ -642,6 +707,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
 
   let boundActiveStore = serverRegistry.getActive();
   bindTransitionalServer(boundActiveStore);
+  hydrateRailStoreFromStorage();
   cleanups.push(serverRegistry.activeId.subscribe(() => {
     const next = serverRegistry.getActive();
     if (next === boundActiveStore) return;
@@ -652,6 +718,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     }
     boundActiveStore = next;
     bindTransitionalServer(next);
+    hydrateRailStoreFromStorage();
   }));
   cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
 
@@ -664,6 +731,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
         storage={storage}
         layoutPolicy={layoutPolicy}
         registry={serverRegistry}
+        monitoringNoticeStore={monitoringNoticeStore}
       />
     </StrictMode>,
   );
@@ -676,6 +744,8 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
       reactRoot.unmount();
       disconnectObjectiveRecordsSse();
       resetBootSnapshots();
+      resetPaneWidthCache();
+      resetRailStoreHydration();
       bindTransitionalServer(null)();
       for (let i = cleanups.length - 1; i >= 0; i -= 1) {
         try { cleanups[i]!(); } catch { /* ignore */ }

@@ -273,7 +273,7 @@ export interface ServerStore {
    */
   socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   mediaUrl(path: string): string;
-  /** 오직 사람이 "다시 연결" 버튼을 눌렀을 때만 부른다. */
+  /** 오직 사람이 "다시 연결"(`closed`) 또는 "다시 확인"(`incompatible`) 단추를 눌렀을 때만 부른다. */
   reopenByUser(): void;
   /**
    * `unauthorized` → `manage.add` 재페어링 → `open` 및 `closed` → `reopen` 동안 유지되는 서버별 상태 슬롯.
@@ -439,7 +439,9 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     },
 
     reopenByUser(): void {
-      if (disposed || connection.status.get() !== "closed") return;
+      if (disposed) return;
+      const current = connection.status.get();
+      if (current !== "closed" && current !== "incompatible") return;
       connection.reopen();
     },
 

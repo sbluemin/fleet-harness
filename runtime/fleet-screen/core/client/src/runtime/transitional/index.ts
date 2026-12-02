@@ -1,5 +1,5 @@
 import type { OpenedSocket, ScreenSlots, ServerEventStream, SocketLike } from "../../../../../slots/index.js";
-import { createScreenStorage, type ScreenStorage } from "../screen-storage.js";
+import type { ScreenStorage } from "../screen-storage.js";
 import { ConnectionSwitchedError, type ServerStore } from "../server-store.js";
 
 /**
@@ -21,10 +21,20 @@ export function isNoActiveConnectionError(error: unknown): error is NoActiveConn
   return error instanceof NoActiveConnectionError;
 }
 
+export class TransitionalStorageNotBoundError extends Error {
+  constructor() {
+    super("ScreenStorage accessed before mountScreen bound shell.storage");
+    this.name = "TransitionalStorageNotBoundError";
+  }
+}
+
+export function isTransitionalStorageNotBoundError(error: unknown): error is TransitionalStorageNotBoundError {
+  return error instanceof TransitionalStorageNotBoundError;
+}
+
 let activeStore: ServerStore | null = null;
 let activeSlots: ScreenSlots | null = null;
 let activeStorage: ScreenStorage | null = null;
-let fallbackStorage: ScreenStorage | null = null;
 let currentGeneration = 0;
 let generationAbort = new AbortController();
 const generationStreams = new Set<ServerEventStream>();
@@ -214,10 +224,16 @@ export function bindTransitionalStorage(storage: ScreenStorage | null): () => vo
   };
 }
 
+export function hasTransitionalStorage(): boolean {
+  return activeStorage !== null;
+}
+
+/**
+ * `mountScreen`이 묶은 `ScreenStorage`를 돌려준다.
+ * 묶이기 전에 호출되면 조용히 `localStorage`로 떨어지지 않고 `TransitionalStorageNotBoundError`를 던진다.
+ * `mountScreen` 없이 화면 모듈을 부르는 단위 시험은 `@fleet-console/screen/testing`의 `bindTestStorage()`로 명시적으로 묶는다.
+ */
 export function getTransitionalStorage(): ScreenStorage {
-  if (activeStorage) return activeStorage;
-  if (!fallbackStorage) {
-    fallbackStorage = createScreenStorage({ backend: null });
-  }
-  return fallbackStorage;
+  if (!activeStorage) throw new TransitionalStorageNotBoundError();
+  return activeStorage;
 }
