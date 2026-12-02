@@ -142,7 +142,12 @@ export interface ShellSlot {
   setLocale(locale: string): void;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
-  /** Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind the tokens `SystemBars` names. */
+  /**
+   * Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind
+   * the tokens `SystemBars` names. Every colour (`background`, `foreground`, each `surfaces.*`) is sRGB hex, `#rrggbb` or
+   * `#rrggbbaa`: the screen computes it and passes it in that form, and the test double refuses anything else. A runtime that
+   * still receives a value in another form keeps its last valid value for that colour and applies the rest of the call.
+   */
   setAppearance(appearance: {
     readonly scheme: "light" | "dark";
     readonly background: string;
