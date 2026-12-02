@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.16, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.17, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -487,6 +487,10 @@ export interface UpdateSlot {
 }
 ```
 
+### 6.7 Theme tokens for runtime-owned documents
+
+A runtime document that does not mount `fleet-screen` — the Desktop's detached browser window, for instance — takes the theme from one place: `@fleet-console/screen/theme.css`, declared in the screen package's `exports` by the screen-web lane. The document sets `data-theme` and `data-view-mode="desktop"` on `<html>`. What it may rely on from that stylesheet is CSS custom properties, `color-scheme` and `@font-face` declarations, and nothing else: no selector, layout or component style of the screen is contract.
+
 ## 7. Transport constants shared by lanes
 
 How a runtime reaches a server sits behind `ServerConnection` and belongs to that runtime's lane. These literals are fixed here because more than one lane must agree on them. They come from the Electron transport measurements of objective `deca1451` (macOS, Electron 43.1.0; Windows and Linux not measured then — the desktop lane measures them now).
@@ -684,3 +688,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.14 | 2026-12-02 | Section 7.1 (core lane): after a transport drops, the reason is read with one `GET /api/v1/contract`; it is not a polling endpoint. Sections 6.1 and 6.2 (desktop and mobile lanes): `shell.storage` may be capped and a `set` over the cap throws; per-server keys start with `c:<connectionId>:` and are removed on `manage.forget`. |
 | v0.15 | 2026-12-02 | Screen-web request 03 in the shape the desktop lane gave it. Section 6.4: `presentation`, `focusWindow`, `onHostRequest`, `onAttachment`; detaching is the runtime's act and the screen answers host requests; open and column-or-window state is per device, not server state. Section 6.2: `managed.openAddManaged`, `openDetails`, `captureWindow`. |
 | v0.16 | 2026-12-02 | Section 6.1: `ServerConnection.id` is at most 64 characters, so the longest per-server storage key fits a runtime's key cap. |
+| v0.17 | 2026-12-02 | Section 6.7: `@fleet-console/screen/theme.css` is the one path by which a runtime document that does not mount the screen takes theme tokens, and what it may rely on. |
