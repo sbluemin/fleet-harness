@@ -1,0 +1,64 @@
+import type { ChromeLang } from "../../bridge/chrome.js";
+
+/**
+ * Main-process localized copy used by chrome bridge action responses (error/info toasts)
+ * and `viewOnly.place` projection labels.
+ *
+ * Kept inside `src/browser-chrome-bridge/` so deleting legacy `src/chrome/messages.ts`
+ * does not break main-process chrome bridge handlers or snapshot projection.
+ */
+const en: Readonly<Record<string, string>> = {
+  "viewOnly.host": "Running on {host}",
+  "viewOnly.wsl": "Windows managing Desktop (WSL)",
+  "viewOnly.desktop": "Managing Desktop",
+  "viewOnly.unmanagedPlace": "No managing Desktop",
+  "viewOnly.disconnectedPlace": "Managing Desktop disconnected",
+  "viewOnly.disconnectedHost": "{host} · Disconnected",
+  "tabLimit.space": "This space already has {limit} tabs, the most it can hold. Close one to open another.",
+  "tabLimit.total": "The browser already has {limit} tabs across all spaces, the most it can hold. Close one to open another.",
+  "unavailable.desktop_required": "No Fleet Desktop window is showing this Console, so the browser can't open.",
+  "unavailable.shared": "Browser paused: this Console is also open in a browser tab or on a phone.",
+  "requestFailed": "The browser could not complete that request.",
+  "profile.switchedPersistent": "Now using my profile.",
+  "profile.switchedEphemeral": "Now using a temporary session.",
+  "profile.alsoDefault": "Start new Sessions this way too",
+  "profile.defaultPersistent": "New Sessions start in my profile — agents are signed in too.",
+  "profile.defaultEphemeral": "New Sessions start in a temporary session.",
+  "profile.cleared": "Cleared my profile.",
+  "import.done": "Imported {count} cookies and {history} history entries. Reload the page to use the cookies.",
+  "import.historyOnly": "Imported {history} history entries. Cookies could not be imported; your history is available in address suggestions.",
+  "import.cookiesOnly": "Imported {count} cookies, but history could not be read. Close Chrome and try again.",
+  "fileChooser.tooLarge": "Selected files exceed the upload limit (max 10 files, 25 MiB each, 50 MiB total).",
+};
+
+const ko: Readonly<Record<string, string>> = {
+  "viewOnly.host": "{host}에서 실행 중",
+  "viewOnly.wsl": "Windows 관리 Desktop (WSL)",
+  "viewOnly.desktop": "관리 Desktop",
+  "viewOnly.unmanagedPlace": "관리 Desktop 없음",
+  "viewOnly.disconnectedPlace": "관리 Desktop 연결 끊김",
+  "viewOnly.disconnectedHost": "{host} · 연결 끊김",
+  "tabLimit.space": "이 스페이스에는 탭을 {limit}개까지 열 수 있어요. 하나를 닫고 다시 열어 주세요.",
+  "tabLimit.total": "모든 스페이스를 합쳐 탭을 {limit}개까지 열 수 있어요. 하나를 닫고 다시 열어 주세요.",
+  "unavailable.desktop_required": "이 Console을 보고 있는 Fleet Desktop 창이 없어서 브라우저를 열 수 없어요.",
+  "unavailable.shared": "브라우저가 일시 중지됐어요. 이 Console이 브라우저 탭이나 휴대폰에서도 열려 있어요.",
+  "requestFailed": "브라우저가 요청을 처리하지 못했어요.",
+  "profile.switchedPersistent": "내 프로필을 쓰고 있어요.",
+  "profile.switchedEphemeral": "임시 세션을 쓰고 있어요.",
+  "profile.alsoDefault": "새 Session도 이렇게 열기",
+  "profile.defaultPersistent": "새 Session은 내 프로필로 시작해요. 에이전트도 로그인된 상태로 움직여요.",
+  "profile.defaultEphemeral": "새 Session은 임시 세션으로 시작해요.",
+  "profile.cleared": "내 프로필을 비웠어요.",
+  "import.done": "쿠키 {count}개와 방문 기록 {history}개를 가져왔어요. 새로고침하면 쿠키가 적용돼요.",
+  "import.historyOnly": "방문 기록 {history}개를 가져왔어요. 쿠키는 가져오지 못했지만 방문 기록은 주소창 제안에서 쓸 수 있어요.",
+  "import.cookiesOnly": "쿠키 {count}개를 가져왔지만 방문 기록은 읽지 못했어요. Chrome을 닫고 다시 시도해 주세요.",
+  "fileChooser.tooLarge": "파일 크기나 개수 한도를 넘겼어요(최대 10개, 파일당 25 MiB, 합계 50 MiB).",
+};
+
+export type ChromeBridgeTranslator = (key: string, values?: Readonly<Record<string, string>>) => string;
+
+export function createChromeBridgeTranslator(lang: ChromeLang): ChromeBridgeTranslator {
+  const table = lang === "ko" ? ko : en;
+  return (key, values) =>
+    (table[key] ?? en[key] ?? key).replace(/\{(\w+)\}/gu, (_match, name: string) => values?.[name] ?? "");
+}
