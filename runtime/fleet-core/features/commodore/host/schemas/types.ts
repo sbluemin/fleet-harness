@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
-import { commodorePluginsSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { commodorePluginsSchema } from "./plugins.js";
 import {
   MAX_DECISION_ANSWER,
   MAX_DECISION_DESCRIPTION,
