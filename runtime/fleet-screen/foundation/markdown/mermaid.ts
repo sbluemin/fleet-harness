@@ -1,6 +1,7 @@
 import DOMPurify from "dompurify";
 
 import { decodeMermaidSource } from "@fleet-console/markdown/core";
+import { getConsoleAreaPopupRoot, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 
 interface MermaidApi {
   initialize(config: Record<string, unknown>): void;
@@ -477,7 +478,10 @@ function openDiagramLightbox(trigger: HTMLElement): void {
   if (!sourceSvg) return;
   closeActiveLightbox(false);
 
-  const supportsNativeDialog = typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal === "function";
+  const consolePopupRoot = getConsoleAreaPopupRoot();
+  const supportsNativeDialog = consolePopupRoot === null
+    && typeof HTMLDialogElement !== "undefined"
+    && typeof HTMLDialogElement.prototype.showModal === "function";
   const dialog = document.createElement(supportsNativeDialog ? "dialog" : "div");
   const lightboxId = ++lightboxCounter;
   const titleId = `diagram-lightbox-title-${lightboxId}`;
@@ -487,6 +491,7 @@ function openDiagramLightbox(trigger: HTMLElement): void {
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
     dialog.tabIndex = -1;
+    if (consolePopupRoot) dialog.style.pointerEvents = "auto";
   }
 
   const frame = document.createElement("div");
@@ -528,14 +533,14 @@ function openDiagramLightbox(trigger: HTMLElement): void {
   header.append(title, controls, closeButton);
   frame.append(header, viewport);
   dialog.append(frame);
-  document.body.append(dialog);
+  (consolePopupRoot ?? document.body).append(dialog);
   const panZoom = new PanZoomController(viewport, clonedSvg, zoomReadout, inlineBaseSize);
   zoomOutButton.addEventListener("click", () => panZoom.zoomOut());
   zoomInButton.addEventListener("click", () => panZoom.zoomIn());
   fitButton.addEventListener("click", () => panZoom.fit());
   resetButton.addEventListener("click", () => panZoom.reset());
 
-  const inertStates = applyBackgroundInert(dialog);
+  const inertStates = applyBackgroundInert(dialog, consolePopupRoot);
   const onClick = (event: Event) => {
     if (event.target === dialog || event.target === closeButton) closeActiveLightbox(true);
   };
@@ -580,6 +585,7 @@ class PanZoomController {
   private dragStart: { x: number; y: number; scrollLeft: number; scrollTop: number; pointerId: number } | null = null;
   private pinchStart: { distance: number; zoomIndex: number } | null = null;
   private readonly pointers = new Map<number, PointerEvent>();
+  private readonly unsubscribeResize: () => void;
 
   constructor(
     private readonly viewport: HTMLElement,
@@ -595,7 +601,7 @@ class PanZoomController {
     viewport.addEventListener("pointercancel", this.onPointerEnd);
     viewport.addEventListener("wheel", this.onWheel, { passive: false });
     viewport.addEventListener("dblclick", this.onDoubleClick);
-    window.addEventListener("resize", this.onResize);
+    this.unsubscribeResize = subscribeConsoleAreaResize(this.onResize);
   }
 
   destroy(): void {
@@ -605,7 +611,7 @@ class PanZoomController {
     this.viewport.removeEventListener("pointercancel", this.onPointerEnd);
     this.viewport.removeEventListener("wheel", this.onWheel);
     this.viewport.removeEventListener("dblclick", this.onDoubleClick);
-    window.removeEventListener("resize", this.onResize);
+    this.unsubscribeResize();
     this.pointers.clear();
   }
 
@@ -822,10 +828,12 @@ function closeActiveLightbox(restoreFocus: boolean): void {
   if (restoreFocus && active.trigger.isConnected) active.trigger.focus();
 }
 
-function applyBackgroundInert(dialog: HTMLElement): InertState[] {
+function applyBackgroundInert(dialog: HTMLElement, consolePopupRoot: HTMLElement | null): InertState[] {
   const states: InertState[] = [];
-  for (const child of Array.from(document.body.children)) {
-    if (!(child instanceof HTMLElement) || child === dialog) continue;
+  const hostParent = consolePopupRoot?.parentElement ?? document.body;
+  const keepActive = consolePopupRoot ?? dialog;
+  for (const child of Array.from(hostParent.children)) {
+    if (!(child instanceof HTMLElement) || child === keepActive) continue;
     states.push({ element: child, ariaHidden: child.getAttribute("aria-hidden"), inert: child.inert });
     child.inert = true;
     child.setAttribute("aria-hidden", "true");

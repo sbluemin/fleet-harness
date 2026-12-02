@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePointerDrag, type SelectOption } from "@fleet-console/ui/react";
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
@@ -89,13 +90,15 @@ const DIRECTIONS: readonly Direction[] = ["n", "s", "e", "w", "ne", "nw", "se", 
 const GAP = 12, MIN_W = 360, MIN_H = 260;
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
 function fit(rect: Rect): Rect {
-  const maxW = Math.max(1, window.innerWidth - GAP * 2), maxH = Math.max(1, window.innerHeight - GAP * 2);
+  const area = getConsoleAreaRect();
+  const maxW = Math.max(1, area.width - GAP * 2), maxH = Math.max(1, area.height - GAP * 2);
   const w = clamp(rect.w, Math.min(MIN_W, maxW), maxW), h = clamp(rect.h, Math.min(MIN_H, maxH), maxH);
-  return { x: clamp(rect.x, GAP, window.innerWidth - GAP - w), y: clamp(rect.y, GAP, window.innerHeight - GAP - h), w, h };
+  return { x: clamp(rect.x, area.left + GAP, area.right - GAP - w), y: clamp(rect.y, area.top + GAP, area.bottom - GAP - h), w, h };
 }
 function defaultRect(): Rect {
-  const composerTop = visibleComposer()?.getBoundingClientRect().top ?? window.innerHeight - 76;
-  return fit({ x: window.innerWidth - 732, y: 72, w: 720, h: Math.min(560, composerTop - 84) });
+  const area = getConsoleAreaRect();
+  const composerTop = visibleComposer()?.getBoundingClientRect().top ?? area.bottom - 76;
+  return fit({ x: area.right - 732, y: area.top + 72, w: 720, h: Math.min(560, composerTop - 84) });
 }
 function initialRect(): Rect {
   try {
@@ -204,8 +207,7 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
   }, [opened.objectiveId, result?.id, attachment?.id, shared?.path]);
   useEffect(() => {
     const resize = () => setRect((current) => fit(current));
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    return subscribeConsoleAreaResize(resize);
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -257,10 +259,11 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
         let { x, y, w, h } = origin;
         if (!direction) { x += dx; y += dy; }
         else {
-          if (direction.includes("e")) w = clamp(origin.w + dx, MIN_W, window.innerWidth - GAP - origin.x);
-          if (direction.includes("s")) h = clamp(origin.h + dy, MIN_H, window.innerHeight - GAP - origin.y);
-          if (direction.includes("w")) { x = clamp(origin.x + dx, GAP, origin.x + origin.w - MIN_W); w = origin.x + origin.w - x; }
-          if (direction.includes("n")) { y = clamp(origin.y + dy, GAP, origin.y + origin.h - MIN_H); h = origin.y + origin.h - y; }
+          const area = getConsoleAreaRect();
+          if (direction.includes("e")) w = clamp(origin.w + dx, MIN_W, area.right - GAP - origin.x);
+          if (direction.includes("s")) h = clamp(origin.h + dy, MIN_H, area.bottom - GAP - origin.y);
+          if (direction.includes("w")) { x = clamp(origin.x + dx, area.left + GAP, origin.x + origin.w - MIN_W); w = origin.x + origin.w - x; }
+          if (direction.includes("n")) { y = clamp(origin.y + dy, area.top + GAP, origin.y + origin.h - MIN_H); h = origin.y + origin.h - y; }
         }
         latest = fit({ x, y, w, h });
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; setRect(latest); });

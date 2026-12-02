@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 
+import { getConsoleAreaRect, getFixedOrigin, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ConversationSurfaceContext, ConversationSurfaceDescriptor } from "../../shared/conversation-surfaces.js";
@@ -297,9 +298,11 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
     const menu = moreMenuRef.current;
     const anchor = moreRef.current;
     if (!menuOpen || !menu || !anchor) return;
+    const area = getConsoleAreaRect();
+    const origin = getFixedOrigin(menu);
     const rect = anchor.getBoundingClientRect();
-    menu.style.top = `${Math.round(rect.bottom)}px`;
-    menu.style.right = `${Math.round(document.documentElement.clientWidth - rect.right)}px`;
+    menu.style.top = `${Math.round(rect.bottom - origin.y)}px`;
+    menu.style.right = `${Math.round(area.right - rect.right)}px`;
   }, [menuOpen]);
   useViewportFit(moreMenuRef, menuOpen);
   // 탭은 한 줄이다 — 넘치는 탭은 줄에서 걷고 「더보기」 메뉴에 모은다. 탭 단추는 RailToolIcons 의 것 그대로이고(켜짐·순서·배지),
@@ -1673,15 +1676,9 @@ function noop(): void {}
 // ── Desktop 셸의 브라우저 ─────────────────────────────────────────────────────
 
 function useViewportSize(): { readonly width: number; readonly height: number } {
-  const read = () => (typeof window === "undefined" ? { width: 1440, height: 900 } : { width: window.innerWidth, height: window.innerHeight });
-  const [size, setSize] = useState(read);
-  useEffect(() => {
-    const onResize = () => setSize((current) => {
-      const next = read();
-      return current.width === next.width && current.height === next.height ? current : next;
-    });
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  return size;
+  const rect = useConsoleAreaRect();
+  return useMemo(
+    () => (rect.width > 0 && rect.height > 0 ? { width: rect.width, height: rect.height } : { width: 1440, height: 900 }),
+    [rect.width, rect.height],
+  );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { PopupPortal, getOwnerWindow } from "@fleet-console/ui/popup-layer";
 import { CommodoreDeleteFlow, type CommodoreDeleteAdapter } from "../../../commodore/client/commodore-delete-body.js";
 import { CommodoreDeleteDialog } from "../../../commodore/client/commodore-delete-modal.js";
@@ -183,7 +184,9 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
         avatar: <MongleAvatar role="commodore" base={member.look?.base ?? fallbackMongleBase(commodoreAvatarKey(member.id))} tone={member.look?.tone} state="idle" size={28} label="" decorative /> })),
       create: (input) => mutate("taskforceCreate", input),
     }} /> : null}
-    {dialog === "group" ? <SectionMenu anchor={new DOMRect((getOwnerWindow(header.current) ?? window).innerWidth / 2 - 140, 100, 280, 0)} focusFirst={false} opener={null} label={summary.name} onClose={() => setDialog(null)}>
+    {dialog === "group" ? (() => {
+      const area = getConsoleAreaRect(getOwnerWindow(header.current));
+      return <SectionMenu anchor={new DOMRect(area.left + area.width / 2 - 140, area.top + 100, 280, 0)} focusFirst={false} opener={null} label={summary.name} onClose={() => setDialog(null)}>
       <form onSubmit={(event) => { event.preventDefault();
         void mutate("groupCreate", { commodoreId: row.commodoreId, name: draft, color: "teal" }).then(async (result) => {
           if (menu?.kind === "objective") {
@@ -199,7 +202,8 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
         <input autoFocus value={draft} maxLength={80} onChange={(event) => setDraft(event.target.value)} /></label>
         <button type="submit" disabled={busy || !draft.trim()}>{t("chrome.consoles.save")}</button>
       </form>
-    </SectionMenu> : null}
+    </SectionMenu>;
+    })() : null}
     {archive ? <ConfirmDialog question={t("sidebar.groupMenu.archive")} cancelLabel={t("common.cancel")} confirmLabel={t("sidebar.groupMenu.archive")} danger busy={busy} error={error}
       onCancel={() => setArchive(null)} onConfirm={() => { void mutate("archive", { objectiveId: archive, restorable: true }).then(() => setArchive(null)).catch(() => undefined); }} /> : null}
   </>;

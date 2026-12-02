@@ -226,7 +226,7 @@
   top: calc(100% + 6px);
   z-index: 40;
   width: 288px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100 * var(--console-vw) - 32px);
   padding: 10px;
   border-radius: var(--popover-radius);
   background: var(--popover-face);
