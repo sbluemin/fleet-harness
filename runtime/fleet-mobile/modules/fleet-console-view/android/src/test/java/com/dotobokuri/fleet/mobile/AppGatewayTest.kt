@@ -269,6 +269,7 @@ class AppGatewayTest {
   private lateinit var cookieThread: HandlerThread
   private lateinit var cookieManager: HostKeyedCookieManager
   private lateinit var cookies: FleetCookieStore
+  private lateinit var cookieLedger: OriginCookieLedger
   private lateinit var targetStore: TargetStore
   private lateinit var storageFile: File
   private lateinit var deviceStorage: DeviceStorageStore
@@ -288,10 +289,11 @@ class AppGatewayTest {
     cookieThread = HandlerThread("cookie-test").apply { start() }
     cookieManager = HostKeyedCookieManager()
     cookies = FleetCookieStore(cookieManager, Handler(cookieThread.looper))
+    cookieLedger = OriginCookieLedger(cookies)
     targetStore = TargetStore(context)
     storageFile = File(Files.createTempDirectory("fleet-gw-test").toFile().apply { deleteOnExit() }, DeviceStorageStore.FILE_NAME)
     deviceStorage = DeviceStorageStore(storageFile)
-    remote = RemoteConnection(cookies)
+    remote = RemoteConnection(cookies, cookieLedger)
     logs.clear()
   }
 
@@ -316,6 +318,7 @@ class AppGatewayTest {
     relayQuota = quota,
     identityFactory = GatewayTestClient::macSafeLoopbackIdentity,
     logSink = { logs.add(it) },
+    cookieLedger = cookieLedger,
   )
 
   @Test
@@ -1025,6 +1028,593 @@ class AppGatewayTest {
       pool.shutdownNow()
       gw.close()
       srv.close()
+    }
+  }
+
+  private fun awaitCondition(timeoutMs: Long = 5_000L, predicate: () -> Boolean): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    while (System.nanoTime() < deadline) {
+      if (predicate()) return true
+      Thread.sleep(5)
+    }
+    return predicate()
+  }
+
+  // Spec §5.1 credential-ordering test (가): slow relay Set-Cookie (deletion or stale session)
+  // does not overwrite newer cookies committed by an intervening re-pairing join, while the HTTP
+  // response itself still returns untouched.
+  @Test
+  fun credentialOrderSlowRelayLateSetCookieDoesNotOverwriteNewerRepairingCookies() {
+    val slowDeleteEntered = CountDownLatch(1)
+    val slowStaleEntered = CountDownLatch(1)
+    val releaseSlowRelays = CountDownLatch(1)
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      when (req.target) {
+        "/api/v1/slow-delete" -> {
+          slowDeleteEntered.countDown()
+          releaseSlowRelays.await(5, TimeUnit.SECONDS)
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            """{"relay":"delete"}""",
+            extraHeaders = listOf(
+              Header("Set-Cookie", "fleet_console_session_$port=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              Header("Set-Cookie", "fleet_console_pairing_$port=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            ),
+          )
+        }
+        "/api/v1/slow-stale" -> {
+          slowStaleEntered.countDown()
+          releaseSlowRelays.await(5, TimeUnit.SECONDS)
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            """{"relay":"stale"}""",
+            extraHeaders = listOf(
+              Header("Set-Cookie", "fleet_console_session_$port=s_stale_old; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            ),
+          )
+        }
+        "/api/v1/join" -> {
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            """{"access":"full"}""",
+            extraHeaders = listOf(
+              Header("Set-Cookie", "fleet_console_session_$port=s_v2; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              Header("Set-Cookie", "fleet_console_pairing_$port=p_v2; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            ),
+          )
+        }
+        else -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 200 OK", """{"ok":true}""")
+      }
+    }
+
+    val target = requireNotNull(targetStore.upsertServer(srv.target("StaleRelay", id = "id-stale-relay")))
+    srv.seedCookies(cookies, session = "s_v1", pairing = "p_v1")
+
+    val gw = newGateway()
+    gw.start()
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      val fDelete = pool.submit(Callable { GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/slow-delete") })
+      val fStale = pool.submit(Callable { GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/slow-stale") })
+      assertTrue(slowDeleteEntered.await(5, TimeUnit.SECONDS))
+      assertTrue(slowStaleEntered.await(5, TimeUnit.SECONDS))
+
+      // Re-pair while both relays are still in flight -> advances cookie generation to +1.
+      val repair = GatewayTestClient.request(
+        gw,
+        "POST",
+        "/app/v1/servers",
+        body = JSONObject().put("accessLink", srv.accessLink("StaleRelay", token = "tok_repair_v2_123456")).toString(),
+      )
+      assertEquals(200, repair.code)
+      assertTrue(JSONObject(repair.body).getBoolean("ok"))
+      assertEquals(1L, cookieLedger.currentGeneration(srv.origin))
+
+      releaseSlowRelays.countDown()
+      val rDelete = fDelete.get(5, TimeUnit.SECONDS)
+      val rStale = fStale.get(5, TimeUnit.SECONDS)
+      // Responses themselves are still returned untouched.
+      assertEquals(200, rDelete.code)
+      assertEquals("""{"relay":"delete"}""", rDelete.body)
+      assertEquals(200, rStale.code)
+      assertEquals("""{"relay":"stale"}""", rStale.body)
+
+      val after = cookies.readRemote(srv.origin, srv.port).orEmpty()
+      assertTrue("Expected s_v2 preserved, got: $after", after.contains("fleet_console_session_${srv.port}=s_v2"))
+      assertTrue("Expected p_v2 preserved, got: $after", after.contains("fleet_console_pairing_${srv.port}=p_v2"))
+      assertFalse("Stale cookie must not overwrite s_v2, got: $after", after.contains("s_stale_old"))
+    } finally {
+      releaseSlowRelays.countDown()
+      pool.shutdownNow()
+      gw.close()
+      srv.close()
+    }
+  }
+
+  // Spec §5.1 credential-ordering test (나): failed add rollback cannot revert a concurrent
+  // successful add on the same origin (origin join queue + snapshot generation check).
+  @Test
+  fun credentialOrderFailedAddRollbackDoesNotRevertConcurrentSuccessfulAdd() {
+    val firstEntered = CountDownLatch(1)
+    val releaseFirst = CountDownLatch(1)
+    val joinInFlight = AtomicInteger(0)
+    val maxConcurrentJoins = AtomicInteger(0)
+    val joinCallIndex = AtomicInteger(0)
+
+    val srv = MockPinnedConsoleServer { req, input, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      val contentLen = req.headers.first("Content-Length")?.toIntOrNull() ?: 0
+      val rawBody = ByteArray(contentLen)
+      var read = 0
+      while (read < contentLen) {
+        val n = input.read(rawBody, read, contentLen - read)
+        if (n <= 0) break
+        read += n
+      }
+      val bodyStr = String(rawBody, 0, read, Charsets.UTF_8)
+      val cur = joinInFlight.incrementAndGet()
+      maxConcurrentJoins.accumulateAndGet(cur, Math::max)
+      try {
+        val idx = joinCallIndex.incrementAndGet()
+        if (idx == 1) {
+          firstEntered.countDown()
+          releaseFirst.await(5, TimeUnit.SECONDS)
+        }
+        when {
+          bodyStr.contains("tok_ok_v2") -> MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            """{"access":"full"}""",
+            extraHeaders = listOf(
+              Header("Set-Cookie", "fleet_console_session_$port=s_good_v2; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              Header("Set-Cookie", "fleet_console_pairing_$port=p_good_v2; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            ),
+          )
+          else -> MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 401 Unauthorized",
+            """{"error":"unauthorized"}""",
+            extraHeaders = listOf(
+              Header("Set-Cookie", "fleet_console_session_$port=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            ),
+          )
+        }
+      } finally {
+        joinInFlight.decrementAndGet()
+      }
+    }
+
+    val gw = newGateway()
+    gw.start()
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      // 1. Overlapping adds on the same origin: #1 succeeds slowly (holds lock), #2 waits and fails 401.
+      // Because #2 takes its cookie snapshot AFTER #1 commits, #2's rollback preserves #1's cookies.
+      val fOk = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("Serial", token = "tok_ok_v2_123456")).toString(),
+        )
+      })
+      assertTrue(firstEntered.await(5, TimeUnit.SECONDS))
+
+      val fFail = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("Serial", token = "tok_bad_12345678")).toString(),
+        )
+      })
+      assertTrue(awaitCondition { cookieLedger.joinQueueLength(srv.origin) >= 1 })
+
+      releaseFirst.countDown()
+      val rOk = fOk.get(5, TimeUnit.SECONDS)
+      val rFail = fFail.get(5, TimeUnit.SECONDS)
+      assertTrue(JSONObject(rOk.body).getBoolean("ok"))
+      assertFalse(JSONObject(rFail.body).getBoolean("ok"))
+      assertEquals("Same-origin joins must run strictly one at a time", 1, maxConcurrentJoins.get())
+
+      val afterPair = cookies.readRemote(srv.origin, srv.port).orEmpty()
+      assertTrue("Expected s_good_v2 preserved, got: $afterPair", afterPair.contains("fleet_console_session_${srv.port}=s_good_v2"))
+      assertTrue("Expected p_good_v2 preserved, got: $afterPair", afterPair.contains("fleet_console_pairing_${srv.port}=p_good_v2"))
+
+      // 2. Direct generation-guard check: restoring a stale pre-success snapshot returns false and leaves newer cookies intact.
+      val staleSnapshot = FleetCookieSnapshot(emptyMap())
+      assertFalse(cookieLedger.restoreIfGenerationMatches(srv.origin, srv.port, staleSnapshot, expectedGeneration = 0L))
+      val afterStaleRestore = cookies.readRemote(srv.origin, srv.port).orEmpty()
+      assertTrue(afterStaleRestore.contains("fleet_console_session_${srv.port}=s_good_v2"))
+      assertTrue(afterStaleRestore.contains("fleet_console_pairing_${srv.port}=p_good_v2"))
+    } finally {
+      releaseFirst.countDown()
+      pool.shutdownNow()
+      gw.close()
+      srv.close()
+    }
+  }
+
+  // Spec §5.1 credential-ordering tests (다) & (라):
+  // - While `attach` is in flight, a relayed 401 with `reason` closes the target.
+  // - `reopen` arriving mid-flight does NOT piggyback on `attach` (split flight keys `id:attach` / `id:reopen`).
+  // - The in-flight `attach` returns `closed` (라) even though its join returned 200.
+  // - `reopen` then runs its own join, succeeds, clears `closed`, and returns ok:true (다).
+  @Test
+  fun credentialOrderClosedMidAttachReturnsClosedAndReopenRunsOwnJoinToClearClosed() {
+    val attachEntered = CountDownLatch(1)
+    val releaseAttach = CountDownLatch(1)
+    val joinCalls = AtomicInteger(0)
+
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      when (req.target) {
+        "/api/v1/join" -> {
+          val n = joinCalls.incrementAndGet()
+          if (n == 1) {
+            attachEntered.countDown()
+            releaseAttach.await(5, TimeUnit.SECONDS)
+            MockPinnedConsoleServer.writeHttp(
+              out,
+              "HTTP/1.1 200 OK",
+              """{"access":"full"}""",
+              extraHeaders = listOf(
+                Header("Set-Cookie", "fleet_console_session_$port=s_from_attach; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              ),
+            )
+          } else {
+            MockPinnedConsoleServer.writeHttp(
+              out,
+              "HTTP/1.1 200 OK",
+              """{"access":"full"}""",
+              extraHeaders = listOf(
+                Header("Set-Cookie", "fleet_console_session_$port=s_from_reopen; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              ),
+            )
+          }
+        }
+        "/api/v1/reclaim" -> {
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 401 Unauthorized",
+            """{"error":"unauthorized","reason":"reclaimed"}""",
+          )
+        }
+        else -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 200 OK", """{"ok":true}""")
+      }
+    }
+
+    val target = requireNotNull(targetStore.upsertServer(srv.target("SplitFlight", id = "id-split-flight")))
+    srv.seedCookies(cookies, session = "s_initial", pairing = "p_initial")
+
+    val gw = newGateway()
+    gw.start()
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      // 1. Start attach; it holds the origin join lock at the mock server.
+      val fAttach = pool.submit(Callable { GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/attach") })
+      assertTrue(attachEntered.await(5, TimeUnit.SECONDS))
+
+      // 2. While attach is in flight, a relayed 401 {"reason":"reclaimed"} marks the target closed.
+      val reclaim = GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/reclaim")
+      assertEquals(401, reclaim.code)
+      assertEquals(true, TargetStore(context).findById(target.id)?.closed)
+
+      // 3. Reopen arrives while attach is STILL in flight: must NOT piggyback on attach, queues behind it on origin lock.
+      val fReopen = pool.submit(Callable { GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/reopen") })
+      assertTrue(awaitCondition { cookieLedger.joinQueueLength(srv.origin) >= 1 })
+      assertEquals("Reopen must wait for origin lock instead of firing concurrently", 1, joinCalls.get())
+
+      // 4. Release attach -> (라) attach sees closed=true and returns {ok:false, reason:"closed"};
+      //    (다) reopen then executes its own join (#2), clears closed, and returns {ok:true, access:"full"}.
+      releaseAttach.countDown()
+      val rAttach = fAttach.get(5, TimeUnit.SECONDS)
+      val rReopen = fReopen.get(5, TimeUnit.SECONDS)
+
+      assertEquals(200, rAttach.code)
+      val attachJson = JSONObject(rAttach.body)
+      assertFalse("Attach completing after closed must not succeed", attachJson.getBoolean("ok"))
+      assertEquals("closed", attachJson.getString("reason"))
+
+      assertEquals(200, rReopen.code)
+      val reopenJson = JSONObject(rReopen.body)
+      assertTrue("Reopen must execute its own join and succeed", reopenJson.getBoolean("ok"))
+      assertEquals("full", reopenJson.getString("access"))
+      assertEquals(2, joinCalls.get())
+      assertEquals(false, TargetStore(context).findById(target.id)?.closed)
+      assertTrue(cookies.readRemote(srv.origin, srv.port).orEmpty().contains("fleet_console_session_${srv.port}=s_from_reopen"))
+      assertEquals(200, GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/ping").code)
+    } finally {
+      releaseAttach.countDown()
+      pool.shutdownNow()
+      gw.close()
+      srv.close()
+    }
+  }
+
+  // Spec §5.1 credential-ordering test (마): if target is forgotten while attach or reopen is in flight,
+  // neither returns success (returns 404 unknown_server), neither writes/clears closed on a missing record,
+  // and forget completes cookie wipe atomically after the join exits.
+  @Test
+  fun credentialOrderForgetDuringInFlightAttachOrReopenReturnsUnknownServer() {
+    val joinEntered = java.util.concurrent.atomic.AtomicReference(CountDownLatch(1))
+    val releaseJoin = java.util.concurrent.atomic.AtomicReference(CountDownLatch(1))
+
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      joinEntered.get().countDown()
+      releaseJoin.get().await(5, TimeUnit.SECONDS)
+      MockPinnedConsoleServer.writeHttp(
+        out,
+        "HTTP/1.1 200 OK",
+        """{"access":"full"}""",
+        extraHeaders = listOf(
+          Header("Set-Cookie", "fleet_console_session_$port=s_zombie; HttpOnly; Secure; SameSite=Strict; Path=/"),
+        ),
+      )
+    }
+
+    val gw = newGateway()
+    gw.start()
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      // Case 1: attach in flight -> forget arrives -> attach returns 404 unknown_server, target & cookies gone.
+      val t1 = requireNotNull(targetStore.upsertServer(srv.target("ForgetAttach", id = "id-forget-attach")))
+      srv.seedCookies(cookies, session = "s_before", pairing = "p_before")
+
+      val fAttach = pool.submit(Callable { GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/attach") })
+      assertTrue(joinEntered.get().await(5, TimeUnit.SECONDS))
+
+      val fForget1 = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${t1.id}") })
+      assertTrue(awaitCondition { gw.isForgetPending(t1.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
+
+      releaseJoin.get().countDown()
+      val rAttach = fAttach.get(5, TimeUnit.SECONDS)
+      val rForget1 = fForget1.get(5, TimeUnit.SECONDS)
+      assertEquals(404, rAttach.code)
+      assertEquals("unknown_server", rAttach.headers.first("X-Fleet-Gateway-Error"))
+      assertEquals(204, rForget1.code)
+      assertNull(TargetStore(context).findById(t1.id))
+      assertNull(cookies.readRemote(srv.origin, srv.port))
+
+      // Case 2: reopen on a closed target in flight -> forget arrives -> reopen returns 404 unknown_server and does not resurrect/write closed.
+      joinEntered.set(CountDownLatch(1))
+      releaseJoin.set(CountDownLatch(1))
+      val t2 = requireNotNull(targetStore.upsertServer(srv.target("ForgetReopen", id = "id-forget-reopen")))
+      assertNotNull(targetStore.setClosed(t2.id, true))
+      srv.seedCookies(cookies, session = "s_before2", pairing = "p_before2")
+
+      val fReopen = pool.submit(Callable { GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t2.id}/reopen") })
+      assertTrue(joinEntered.get().await(5, TimeUnit.SECONDS))
+
+      val fForget2 = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${t2.id}") })
+      assertTrue(awaitCondition { gw.isForgetPending(t2.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
+
+      releaseJoin.get().countDown()
+      val rReopen = fReopen.get(5, TimeUnit.SECONDS)
+      val rForget2 = fForget2.get(5, TimeUnit.SECONDS)
+      assertEquals(404, rReopen.code)
+      assertEquals("unknown_server", rReopen.headers.first("X-Fleet-Gateway-Error"))
+      assertEquals(204, rForget2.code)
+      assertNull(TargetStore(context).findById(t2.id))
+      assertNull(cookies.readRemote(srv.origin, srv.port))
+    } finally {
+      releaseJoin.get().countDown()
+      pool.shutdownNow()
+      gw.close()
+      srv.close()
+    }
+  }
+
+  // Spec §5.1 credential-ordering test (바): forget and add overlapping on the same origin serialize
+  // on the origin join queue so forget's cookie wipe cannot erase the newly added record's cookies.
+  @Test
+  fun credentialOrderOverlappingForgetAndAddPreservesNewlyAddedCookies() {
+    val attachEntered = CountDownLatch(1)
+    val releaseAttach = CountDownLatch(1)
+    val joinIndex = AtomicInteger(0)
+
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      val idx = joinIndex.incrementAndGet()
+      if (idx == 1) {
+        // Hold initial attach so forget (#1 queued) and add (#2 queued) overlap concurrently on the same origin.
+        attachEntered.countDown()
+        releaseAttach.await(5, TimeUnit.SECONDS)
+        MockPinnedConsoleServer.writeHttp(
+          out,
+          "HTTP/1.1 200 OK",
+          """{"access":"full"}""",
+          extraHeaders = listOf(
+            Header("Set-Cookie", "fleet_console_session_$port=s_old_attach; HttpOnly; Secure; SameSite=Strict; Path=/"),
+          ),
+        )
+      } else {
+        MockPinnedConsoleServer.writeHttp(
+          out,
+          "HTTP/1.1 200 OK",
+          """{"access":"full"}""",
+          extraHeaders = listOf(
+            Header("Set-Cookie", "fleet_console_session_$port=s_fresh_add; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            Header("Set-Cookie", "fleet_console_pairing_$port=p_fresh_add; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+          ),
+        )
+      }
+    }
+
+    val oldTarget = requireNotNull(targetStore.upsertServer(srv.target("OldTarget", id = "id-old-before-forget")))
+    srv.seedCookies(cookies, session = "s_old", pairing = "p_old")
+
+    val gw = newGateway()
+    gw.start()
+    val pool = Executors.newFixedThreadPool(3)
+    try {
+      val fAttach = pool.submit(Callable { GatewayTestClient.request(gw, "POST", "/app/v1/servers/${oldTarget.id}/attach") })
+      assertTrue(attachEntered.await(5, TimeUnit.SECONDS))
+
+      // Queue forget first, then immediately queue add on the SAME origin while forget is waiting.
+      val fForget = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${oldTarget.id}") })
+      assertTrue(awaitCondition { gw.isForgetPending(oldTarget.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
+
+      val fAdd = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("FreshTarget", token = "tok_fresh_add_123456")).toString(),
+        )
+      })
+      assertTrue(awaitCondition { cookieLedger.joinQueueLength(srv.origin) >= 2 })
+
+      releaseAttach.countDown()
+      val rAttach = fAttach.get(5, TimeUnit.SECONDS)
+      val rForget = fForget.get(5, TimeUnit.SECONDS)
+      val rAdd = fAdd.get(5, TimeUnit.SECONDS)
+
+      assertEquals(404, rAttach.code)
+      assertEquals(204, rForget.code)
+      assertEquals(200, rAdd.code)
+      val addJson = JSONObject(rAdd.body)
+      assertTrue("Add after queued forget must succeed", addJson.getBoolean("ok"))
+      val newId = addJson.getString("id")
+      assertFalse("Fresh add after forget must create a new target id", newId == oldTarget.id)
+      assertNull(TargetStore(context).findById(oldTarget.id))
+      assertNotNull(TargetStore(context).findById(newId))
+
+      val finalCookies = cookies.readRemote(srv.origin, srv.port).orEmpty()
+      assertTrue("Newly added session cookie must survive overlapping forget, got: $finalCookies", finalCookies.contains("fleet_console_session_${srv.port}=s_fresh_add"))
+      assertTrue("Newly added pairing cookie must survive overlapping forget, got: $finalCookies", finalCookies.contains("fleet_console_pairing_${srv.port}=p_fresh_add"))
+    } finally {
+      releaseAttach.countDown()
+      pool.shutdownNow()
+      gw.close()
+      srv.close()
+    }
+  }
+
+  // Spec §5.1 credential-ordering test (사): if a 2xx add join's cookies are discarded due to a
+  // generation mismatch, no record is created and add returns failure.
+  @Test
+  fun credentialOrderAddWithDiscardedStaleCookiesCreatesNoRecordAndFails() {
+    val joinEntered = CountDownLatch(1)
+    val releaseJoin = CountDownLatch(1)
+
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      joinEntered.countDown()
+      releaseJoin.await(5, TimeUnit.SECONDS)
+      MockPinnedConsoleServer.writeHttp(
+        out,
+        "HTTP/1.1 200 OK",
+        """{"access":"full"}""",
+        extraHeaders = listOf(
+          Header("Set-Cookie", "fleet_console_session_$port=s_discarded; HttpOnly; Secure; SameSite=Strict; Path=/"),
+          Header("Set-Cookie", "fleet_console_pairing_$port=p_discarded; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+        ),
+      )
+    }
+
+    val gw = newGateway()
+    gw.start()
+    val pool = Executors.newSingleThreadExecutor()
+    try {
+      val fAdd = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("StaleAdd", token = "tok_stale_add_123456")).toString(),
+        )
+      })
+      assertTrue(joinEntered.await(5, TimeUnit.SECONDS))
+
+      // Advance generation mid-flight so the 2xx join's Set-Cookie is rejected as stale.
+      cookieLedger.clearAndAdvance(srv.origin, srv.port)
+      releaseJoin.countDown()
+
+      val rAdd = fAdd.get(5, TimeUnit.SECONDS)
+      assertEquals(200, rAdd.code)
+      val json = JSONObject(rAdd.body)
+      assertFalse("Add whose 2xx cookies were discarded must not succeed", json.getBoolean("ok"))
+      assertEquals("unreachable", json.getString("reason"))
+      assertNull("No credential-less record may be persisted", TargetStore(context).find(srv.origin))
+      assertNull("Discarded cookies must not be stored", cookies.readRemote(srv.origin, srv.port))
+    } finally {
+      releaseJoin.countDown()
+      pool.shutdownNow()
+      gw.close()
+      srv.close()
+    }
+  }
+
+  // Spec §5.1 item 1: different origins never wait behind each other's origin join lock.
+  @Test
+  fun credentialOrderDifferentOriginsDoNotBlockEachOther() {
+    val srvAEntered = CountDownLatch(1)
+    val releaseSrvA = CountDownLatch(1)
+    val srvA = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      srvAEntered.countDown()
+      releaseSrvA.await(5, TimeUnit.SECONDS)
+      MockPinnedConsoleServer.writeHttp(
+        out,
+        "HTTP/1.1 200 OK",
+        """{"access":"full"}""",
+        extraHeaders = listOf(
+          Header("Set-Cookie", "fleet_console_session_$port=s_a; HttpOnly; Secure; SameSite=Strict; Path=/"),
+        ),
+      )
+    }
+    val srvB = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      MockPinnedConsoleServer.writeHttp(
+        out,
+        "HTTP/1.1 200 OK",
+        """{"access":"full"}""",
+        extraHeaders = listOf(
+          Header("Set-Cookie", "fleet_console_session_$port=s_b; HttpOnly; Secure; SameSite=Strict; Path=/"),
+        ),
+      )
+    }
+
+    val gw = newGateway()
+    gw.start()
+    val pool = Executors.newSingleThreadExecutor()
+    try {
+      val fAddA = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srvA.accessLink("OriginA", token = "tok_origin_a_123456")).toString(),
+        )
+      })
+      assertTrue(srvAEntered.await(5, TimeUnit.SECONDS))
+
+      // While origin A holds its join lock, origin B must complete immediately without blocking.
+      val rAddB = GatewayTestClient.request(
+        gw,
+        "POST",
+        "/app/v1/servers",
+        body = JSONObject().put("accessLink", srvB.accessLink("OriginB", token = "tok_origin_b_123456")).toString(),
+      )
+      assertEquals(200, rAddB.code)
+      assertTrue(JSONObject(rAddB.body).getBoolean("ok"))
+
+      releaseSrvA.countDown()
+      val rAddA = fAddA.get(5, TimeUnit.SECONDS)
+      assertEquals(200, rAddA.code)
+      assertTrue(JSONObject(rAddA.body).getBoolean("ok"))
+    } finally {
+      releaseSrvA.countDown()
+      pool.shutdownNow()
+      gw.close()
+      srvA.close()
+      srvB.close()
     }
   }
 }

@@ -149,12 +149,14 @@ internal class AppGateway(
   private val keepaliveIntervalMs: Long = MultiplexedEventHub.KEEPALIVE_INTERVAL_MS,
   private val identityFactory: () -> LoopbackIdentity = { LoopbackIdentity.create() },
   private val logSink: (String) -> Unit = ::defaultLogSink,
+  private val cookieLedger: OriginCookieLedger = OriginCookieLedger(cookies),
 ) : AutoCloseable {
 
   private val running = AtomicBoolean(false)
   private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
   private val socketsByTarget = ConcurrentHashMap<String, MutableSet<Socket>>()
-  private val inFlightAttach = ConcurrentHashMap<String, CompletableFuture<JoinOutcome>>()
+  private val inFlightAttach = ConcurrentHashMap<String, CompletableFuture<AttachServerOutcome>>()
+  private val pendingForgetCounts = ConcurrentHashMap<String, AtomicInteger>()
   private val localInFlight = AtomicInteger(0)
   private val workers: ExecutorService = Executors.newCachedThreadPool { task ->
     Thread(task, "fleet-app-gateway").apply { isDaemon = true }
@@ -171,6 +173,7 @@ internal class AppGateway(
     onServerReclaimed = ::markServerClosed,
     keepaliveIntervalMs = keepaliveIntervalMs,
     logSink = logSink,
+    cookieLedger = cookieLedger,
   )
 
   private var server: ServerSocket? = null
@@ -242,8 +245,8 @@ internal class AppGateway(
   }
 
   /**
-   * Pair/add a server from an access link (spec §4.3 & §5).
-   * Used by both `POST /app/v1/servers` and OS deep links (`fleet://join?...`).
+   * Pair/add a server from an access link (spec §4.3, §5, §5.1 credential ordering).
+   * Serialized per remote origin alongside `attach` and `reopen` via [OriginCookieLedger.withOriginJoinLock].
    */
   fun addServerFromLink(rawLink: String): AddServerOutcome {
     val parsed = try {
@@ -251,61 +254,98 @@ internal class AppGateway(
     } catch (_: IllegalArgumentException) {
       return AddServerOutcome.Failure("pairing_target_invalid")
     }
-    val existing = targetStore.find(parsed.origin)
-    val candidate = parsed.withoutCredential(LoopbackIdentity.PLACEHOLDER).let {
-      if (existing != null) it.copy(id = existing.id) else it
-    }
-    try {
-      remote.preflight(candidate)
-    } catch (failure: ConnectionFailure) {
-      val mapped = when (failure.code) {
-        "remote_link_fingerprint_mismatch", "remote_link_unverified" -> "pin_mismatch"
-        "remote_link_host_mismatch" -> "host_mismatch"
-        else -> "unreachable"
+    return cookieLedger.withOriginJoinLock(parsed.origin) {
+      val existing = targetStore.find(parsed.origin)
+      val candidate = parsed.withoutCredential(LoopbackIdentity.PLACEHOLDER).let {
+        if (existing != null) it.copy(id = existing.id) else it
       }
-      return AddServerOutcome.Failure(mapped, failure.retryAfterSeconds)
-    } catch (_: Exception) {
-      return AddServerOutcome.Failure("unreachable")
-    }
-
-    val cookieSnapshot = try {
-      cookies.snapshot(candidate.origin, candidate.port)
-    } catch (_: Exception) {
-      return AddServerOutcome.Failure("remote_link_cookie_failed")
-    }
-
-    val outcome = remote.joinWithAccess(candidate, parsed.token, deviceNameProvider())
-    return when (outcome) {
-      is JoinOutcome.Success -> {
-        val stored = targetStore.upsertServer(candidate)
-        if (stored == null) {
-          try { cookies.restoreAndAwait(candidate.origin, candidate.port, cookieSnapshot) } catch (_: Exception) { }
-          AddServerOutcome.Failure("remote_target_persist_failed")
-        } else {
-          onServersChanged()
-          AddServerOutcome.Success(stored.id, outcome.access)
+      try {
+        remote.preflight(candidate)
+      } catch (failure: ConnectionFailure) {
+        val mapped = when (failure.code) {
+          "remote_link_fingerprint_mismatch", "remote_link_unverified" -> "pin_mismatch"
+          "remote_link_host_mismatch" -> "host_mismatch"
+          else -> "unreachable"
         }
+        return@withOriginJoinLock AddServerOutcome.Failure(mapped, failure.retryAfterSeconds)
+      } catch (_: Exception) {
+        return@withOriginJoinLock AddServerOutcome.Failure("unreachable")
       }
-      is JoinOutcome.Failure -> {
-        try { cookies.restoreAndAwait(candidate.origin, candidate.port, cookieSnapshot) } catch (_: Exception) { }
-        AddServerOutcome.Failure(outcome.reason, outcome.retryAfterSeconds)
+
+      val (cookieSnapshot, snapshotGeneration) = try {
+        cookieLedger.snapshotWithGeneration(candidate.origin, candidate.port)
+      } catch (_: Exception) {
+        return@withOriginJoinLock AddServerOutcome.Failure("remote_link_cookie_failed")
+      }
+
+      val outcome = remote.joinWithAccess(candidate, parsed.token, deviceNameProvider())
+      when (outcome) {
+        is JoinOutcome.Success -> {
+          val stored = targetStore.upsertServer(candidate)
+          if (stored == null) {
+            try {
+              cookieLedger.restoreIfGenerationMatches(
+                candidate.origin,
+                candidate.port,
+                cookieSnapshot,
+                cookieLedger.currentGeneration(candidate.origin),
+              )
+            } catch (_: Exception) {
+            }
+            AddServerOutcome.Failure("remote_target_persist_failed")
+          } else {
+            onServersChanged()
+            AddServerOutcome.Success(stored.id, outcome.access)
+          }
+        }
+        is JoinOutcome.Failure -> {
+          try {
+            cookieLedger.restoreIfGenerationMatches(
+              candidate.origin,
+              candidate.port,
+              cookieSnapshot,
+              snapshotGeneration,
+            )
+          } catch (_: Exception) {
+          }
+          AddServerOutcome.Failure(outcome.reason, outcome.retryAfterSeconds)
+        }
       }
     }
   }
 
-  /** Forget a server by id: removes metadata, closes ONLY its sockets & SSE channels, clears cookies & `c:<id>:` storage. */
+  /**
+   * Forget a server by id (spec §5.1 5-다): serialized on the origin's join queue so record removal,
+   * socket/channel teardown, cookie clear, and generation increment run as one atomic unit alongside
+   * `add`/`attach`/`reopen`. Marks [id] in [pendingForgetIds] immediately so an already in-flight
+   * `attach`/`reopen` cannot report success after forget was requested.
+   */
+  internal fun isForgetPending(id: String): Boolean =
+    (pendingForgetCounts[id]?.get() ?: 0) > 0
+
   fun forgetServer(id: String): Boolean {
-    val removed = targetStore.removeById(id) ?: return false
-    closeTargetSockets(id)
-    eventHub.closeTargetChannels(id)
-    relayQuota.dropTarget(id)
-    try {
-      cookies.restoreAndAwait(removed.origin, removed.port, FleetCookieSnapshot(emptyMap()))
-    } catch (_: Exception) {
+    val target = targetStore.findById(id) ?: return false
+    val counter = pendingForgetCounts.computeIfAbsent(id) { AtomicInteger(0) }
+    counter.incrementAndGet()
+    return try {
+      cookieLedger.withOriginJoinLock(target.origin) {
+        val removed = targetStore.removeById(id) ?: return@withOriginJoinLock false
+        closeTargetSockets(id)
+        eventHub.closeTargetChannels(id)
+        relayQuota.dropTarget(id)
+        try {
+          cookieLedger.clearAndAdvance(removed.origin, removed.port)
+        } catch (_: Exception) {
+        }
+        deviceStorage.removeByPrefix("c:$id:")
+        onServersChanged()
+        true
+      }
+    } finally {
+      if (counter.decrementAndGet() <= 0) {
+        pendingForgetCounts.remove(id, counter)
+      }
     }
-    deviceStorage.removeByPrefix("c:$id:")
-    onServersChanged()
-    return true
   }
 
   /** Persist `closed = true` synchronously and close ONLY that target's other sockets/channels. */
@@ -329,9 +369,13 @@ internal class AppGateway(
   /**
    * Single-flight token-less attach (`POST /app/v1/servers/<id>/attach` or `reopen`).
    *
-   * Spec §5.1 / Contract v0.35: while `closed` is set, ONLY `reopen` may contact the server;
-   * `closed` remains persisted during the join and is cleared synchronously ONLY after a 2xx
-   * join response, before returning success. Failed joins leave `closed` intact.
+   * Spec §5.1 / Contract v0.35 / credential ordering (4eb0f09f):
+   * - Single-flight keys are split between `id:attach` and `id:reopen` so `reopen` never piggybacks on
+   *   an in-flight `attach`.
+   * - Serialized per remote origin alongside `addServerFromLink` via [OriginCookieLedger.withOriginJoinLock].
+   * - While `closed` is set, ONLY `reopen` may contact the server; `closed` stays persisted during the join
+   *   and is cleared synchronously ONLY after a 2xx join response, before returning success.
+   * - A non-reopen `attach` whose join finishes 2xx after the target became `closed` returns `closed`.
    */
   fun attachServer(id: String, reopen: Boolean): AttachServerOutcome {
     val current = targetStore.findById(id) ?: return AttachServerOutcome.NotFound
@@ -339,46 +383,62 @@ internal class AppGateway(
       return AttachServerOutcome.Result(JoinOutcome.Failure("closed"))
     }
 
-    val created = CompletableFuture<JoinOutcome>()
-    val existing = inFlightAttach.putIfAbsent(current.id, created)
+    val flightKey = "${current.id}:${if (reopen) "reopen" else "attach"}"
+    val created = CompletableFuture<AttachServerOutcome>()
+    val existing = inFlightAttach.putIfAbsent(flightKey, created)
     if (existing != null) {
-      val joined = try { existing.get() } catch (_: Exception) { JoinOutcome.Failure("unreachable") }
-      return AttachServerOutcome.Result(joined)
+      return try {
+        existing.get()
+      } catch (_: Exception) {
+        AttachServerOutcome.Result(JoinOutcome.Failure("unreachable"))
+      }
     }
 
     return try {
-      val outcome = remote.joinWithAccess(current, token = null, deviceName = deviceNameProvider())
-      val finalOutcome = when (outcome) {
-        is JoinOutcome.Success -> {
-          if (reopen && targetStore.findById(id)?.closed == true) {
-            val cleared = targetStore.setClosed(id, false)
-            if (cleared == null) {
-              JoinOutcome.Failure("closed")
-            } else {
-              onServersChanged()
-              outcome
+      val result: AttachServerOutcome = cookieLedger.withOriginJoinLock(current.origin) {
+        if (isForgetPending(id)) return@withOriginJoinLock AttachServerOutcome.NotFound
+        val latest = targetStore.findById(id) ?: return@withOriginJoinLock AttachServerOutcome.NotFound
+        if (!reopen && latest.closed) {
+          return@withOriginJoinLock AttachServerOutcome.Result(JoinOutcome.Failure("closed"))
+        }
+        val outcome = remote.joinWithAccess(latest, token = null, deviceName = deviceNameProvider())
+        // Spec §5.1 5-가: if target was forgotten (or forget is queued) while join was in flight,
+        // never return success and never write/clear `closed` on a missing record.
+        if (isForgetPending(id)) return@withOriginJoinLock AttachServerOutcome.NotFound
+        val after = targetStore.findById(id) ?: return@withOriginJoinLock AttachServerOutcome.NotFound
+        val finalOutcome = when (outcome) {
+          is JoinOutcome.Success -> {
+            when {
+              !reopen && after.closed -> JoinOutcome.Failure("closed")
+              reopen && after.closed -> {
+                val cleared = targetStore.setClosed(id, false)
+                if (cleared == null) {
+                  return@withOriginJoinLock AttachServerOutcome.NotFound
+                } else {
+                  onServersChanged()
+                  outcome
+                }
+              }
+              else -> outcome
             }
-          } else {
+          }
+          is JoinOutcome.Failure -> {
+            if (outcome.reason == "unauthorized") {
+              onServersChanged()
+            }
             outcome
           }
         }
-        is JoinOutcome.Failure -> {
-          if (outcome.reason == "unauthorized") {
-            // Server's 401 Set-Cookie may have cleared the pairing cookie; notify document of updated state
-            // (if `closed` is still set, `ServersBridge.stateFor` keeps it `"closed"`).
-            onServersChanged()
-          }
-          outcome
-        }
+        AttachServerOutcome.Result(finalOutcome)
       }
-      created.complete(finalOutcome)
-      AttachServerOutcome.Result(finalOutcome)
+      created.complete(result)
+      result
     } catch (_: Exception) {
-      val fail = JoinOutcome.Failure("unreachable")
+      val fail = AttachServerOutcome.Result(JoinOutcome.Failure("unreachable"))
       created.complete(fail)
-      AttachServerOutcome.Result(fail)
+      fail
     } finally {
-      inFlightAttach.remove(current.id, created)
+      inFlightAttach.remove(flightKey, created)
     }
   }
 
@@ -532,7 +592,7 @@ internal class AppGateway(
       return
     }
 
-    val remoteCookie = cookies.readRemote(target.origin, target.port)
+    val (remoteCookie, requestGeneration) = cookieLedger.readRemoteWithGeneration(target.origin, target.port)
     if (remoteCookie == null) {
       writeGatewayError(output, 401, "Unauthorized", "unpaired")
       if (websocket) logWsOpen(target.id, 401) else logRelay(target.id, request.method, 401, startNs, "unpaired")
@@ -581,7 +641,7 @@ internal class AppGateway(
 
       try {
         relayRequest(request, upstreamTarget, target, remoteCookie, input, upstream, websocket)
-        val statusCode = relayResponse(client, input, upstream, output, target, targetId, request.method, websocket, websocketKey, startNs)
+        val statusCode = relayResponse(client, input, upstream, output, target, targetId, request.method, websocket, websocketKey, requestGeneration, startNs)
         if (statusCode != null) {
           if (websocket) logWsOpen(target.id, statusCode) else logRelay(target.id, request.method, statusCode, startNs)
         }
@@ -645,6 +705,7 @@ internal class AppGateway(
     requestMethod: String,
     websocket: Boolean,
     websocketKey: String?,
+    requestGeneration: Long,
     startNs: Long,
   ): Int? {
     val input = BufferedInputStream(upstream.inputStream)
@@ -661,16 +722,26 @@ internal class AppGateway(
       return null
     }
     val setCookies = response.headers.values("Set-Cookie")
-    if (setCookies.isNotEmpty()) cookies.applyRemoteAndAwait(target.origin, target.port, setCookies)
+    if (setCookies.isNotEmpty()) {
+      cookieLedger.applyIfGenerationMatches(
+        origin = target.origin,
+        port = target.port,
+        expectedGeneration = requestGeneration,
+        setCookies = setCookies,
+        advanceGeneration = false,
+      )
+    }
 
     // Spec v1 §5.1: inspect 401 response body (<= 4 KiB); any non-empty string `reason` persists closed synchronously.
     if (!websocket && response.code == 401) {
       ResponseSocketPolicy.prepare(upstream, response)
       val bodyBytes = MultiplexedEventHub.readBoundedBody(input, response.bodyKind, MultiplexedEventHub.MAX_401_INSPECT_BYTES)
       val sessionEnded = MultiplexedEventHub.parseReasonField(bodyBytes) != null
-      if (sessionEnded) {
+      val closedPersisted = if (sessionEnded) {
         // Persist closed BEFORE handing response back to document so an immediate retry is already blocked.
-        targetStore.setClosed(targetId, true)
+        targetStore.setClosed(targetId, true) != null
+      } else {
+        false
       }
       val rewritten = try {
         GatewayPolicy.rewriteResponseHeaders(response.headers, target.origin, origin, websocket = false)
@@ -688,7 +759,7 @@ internal class AppGateway(
       HttpCodec.writeHead(localOutput, response.statusLine, filtered)
       localOutput.write(bodyBytes)
       localOutput.flush()
-      if (sessionEnded) {
+      if (closedPersisted) {
         // Close all OTHER sockets/channels of this target and publish updated server state.
         socketsByTarget[targetId]?.remove(client)
         closeTargetSockets(targetId)

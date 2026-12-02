@@ -41,6 +41,7 @@ internal class MultiplexedEventHub(
   private val onServerReclaimed: (String) -> Unit,
   private val keepaliveIntervalMs: Long = KEEPALIVE_INTERVAL_MS,
   private val logSink: (String) -> Unit = {},
+  private val cookieLedger: OriginCookieLedger = OriginCookieLedger(cookies),
 ) : AutoCloseable {
 
   internal sealed interface OpenChannelResult {
@@ -224,7 +225,8 @@ internal class MultiplexedEventHub(
       return OpenChannelResult.Rejected(403, "closed")
     }
 
-    val remoteCookie = cookies.readRemote(target.origin, target.port) ?: run {
+    val (remoteCookie, requestGeneration) = cookieLedger.readRemoteWithGeneration(target.origin, target.port)
+    if (remoteCookie == null) {
       logChannelOpen(target.id, 401, "unpaired")
       return OpenChannelResult.Rejected(401, "unpaired")
     }
@@ -253,7 +255,7 @@ internal class MultiplexedEventHub(
     channelsByTarget.computeIfAbsent(target.id) { ConcurrentHashMap.newKeySet() }.add(channel)
 
     try {
-      workers.execute { runUpstreamChannel(channel, remoteCookie) }
+      workers.execute { runUpstreamChannel(channel, remoteCookie, requestGeneration) }
     } catch (_: Exception) {
       channel.closeQuietly(emitEnd = false)
       logChannelOpen(target.id, 503, "busy")
@@ -280,7 +282,7 @@ internal class MultiplexedEventHub(
 
   fun activeChannelCount(): Int = streams.values.sumOf { it.channels.size }
 
-  private fun runUpstreamChannel(channel: UpstreamChannel, remoteCookie: String) {
+  private fun runUpstreamChannel(channel: UpstreamChannel, remoteCookie: String, requestGeneration: Long) {
     channel.workerThread = Thread.currentThread()
     var endStatus = 0
     var endGw: String? = null
@@ -347,7 +349,13 @@ internal class MultiplexedEventHub(
       }
       val setCookies = response.headers.values("Set-Cookie")
       if (setCookies.isNotEmpty()) {
-        cookies.applyRemoteAndAwait(channel.target.origin, channel.target.port, setCookies)
+        cookieLedger.applyIfGenerationMatches(
+          origin = channel.target.origin,
+          port = channel.target.port,
+          expectedGeneration = requestGeneration,
+          setCookies = setCookies,
+          advanceGeneration = false,
+        )
       }
       if (response.code !in 200..299) {
         endStatus = response.code

@@ -81,7 +81,8 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private val targetStore = TargetStore(context)
   private val deviceStorage = DeviceStorageStore(context)
   private val cookies = FleetCookieStore()
-  private val connection = RemoteConnection(cookies)
+  private val cookieLedger = OriginCookieLedger(cookies)
+  private val connection = RemoteConnection(cookies, cookieLedger)
   private val embeddedAssets: ConsoleAssets? = ConsoleAssets.tryLoad(context.assets)
   private val embeddedMode: Boolean = embeddedAssets != null
   private val worker = Executors.newSingleThreadExecutor { task ->
@@ -566,6 +567,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         onServersChanged = { main.post(::publishEmbeddedServers) },
         onScanRequested = { requestId -> emitPayload(mapOf("type" to "scan-request", "request" to requestId)) },
         onScanReady = { requestId -> main.post { deliverEmbeddedCallReady(requestId) } },
+        cookieLedger = cookieLedger,
       )
       try {
         gateway.start()
