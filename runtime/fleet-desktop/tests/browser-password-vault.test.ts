@@ -126,7 +126,11 @@ describe("browser password vault", () => {
     const raw = fs.readFileSync(vaultFile(), "utf8");
     expect(raw).not.toContain(password);
     expect(raw).toContain("ciphertext");
-    expect(fs.statSync(vaultFile()).mode & 0o777).toBe(0o600);
+    // POSIX 권한 비트(0600)는 POSIX 플랫폼에서만 의미가 있다. Windows는 chmod로 이를 강제할 수 없어
+    // mode가 항상 0666으로 보고되며, 사용자 프로필 ACL과 safeStorage(DPAPI) 암호화가 보호를 대신한다.
+    if (typeof process.getuid === "function") {
+      expect(fs.statSync(vaultFile()).mode & 0o777).toBe(0o600);
+    }
 
     const state = await vault.command({ action: "state" }) as { entries: unknown[] };
     expect(state.entries).toHaveLength(1);
@@ -347,23 +351,56 @@ describe("browser password vault", () => {
   });
 
   it(`enforces the ${BROWSER_PASSWORD_MAX_ENTRIES}-entry limit`, async () => {
+    // 1000회 순차 원자적 재기록(O(N²) JSON·디스크 I/O)을 피하고 N-1 상태를 한 번 시드한 뒤
+    // 제품 load()가 시드 파일을 받아들여 N번째 저장 성공(개수 N) → N+1번째 거절로 이어지는 경계를 검증한다.
+    const seededCount = BROWSER_PASSWORD_MAX_ENTRIES - 1;
+    const ciphertext = fakes.safeStorage.encryptString("seeded-pw").toString("base64");
+    const seededEntries = Array.from({ length: seededCount }, (_, i) => ({
+      id: `seeded-${i}`,
+      origin: `https://site-${i}.example`,
+      username: "u",
+      ciphertext,
+      createdAt: 1_700_000_000_000 + i,
+      updatedAt: 1_700_000_000_000 + i,
+    }));
+    fs.writeFileSync(
+      vaultFile(),
+      JSON.stringify({ version: 1, offerToSave: true, neverSaveOrigins: [], entries: seededEntries }),
+      { mode: 0o600 },
+    );
+
     const vault = createVault();
-    for (let i = 0; i < BROWSER_PASSWORD_MAX_ENTRIES; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await vault.command({ action: "save", origin: `https://site-${i}.example/`, username: "u", password: `p-${i}` });
-    }
+    const lastAllowed = await vault.command({
+      action: "save",
+      origin: `https://site-${seededCount}.example/`,
+      username: "u",
+      password: "p-last",
+    }) as { created: boolean };
+    expect(lastAllowed.created).toBe(true);
+    expect((await vault.command({ action: "state" }) as { entries: unknown[] }).entries).toHaveLength(BROWSER_PASSWORD_MAX_ENTRIES);
     expect(await errorCodeOf(vault.command({ action: "save", origin: "https://overflow.example/", username: "u", password: "p" }))).toBe("vault_limit_reached");
     const state = await vault.command({ action: "state" }) as { entries: unknown[] };
     expect(state.entries).toHaveLength(BROWSER_PASSWORD_MAX_ENTRIES);
   });
 
   it(`enforces the ${BROWSER_PASSWORD_MAX_NEVER_ORIGINS}-origin never-save limit`, async () => {
+    const seededCount = BROWSER_PASSWORD_MAX_NEVER_ORIGINS - 1;
+    const seededOrigins = Array.from({ length: seededCount }, (_, i) => `https://never-${i}.example`);
+    fs.writeFileSync(
+      vaultFile(),
+      JSON.stringify({ version: 1, offerToSave: true, neverSaveOrigins: seededOrigins, entries: [] }),
+      { mode: 0o600 },
+    );
+
     const vault = createVault();
-    for (let i = 0; i < BROWSER_PASSWORD_MAX_NEVER_ORIGINS; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await vault.command({ action: "add-never-save", origin: `https://never-${i}.example/` });
-    }
+    const lastAllowed = await vault.command({
+      action: "add-never-save",
+      origin: `https://never-${seededCount}.example/`,
+    }) as { neverSaveOrigins: string[] };
+    expect(lastAllowed.neverSaveOrigins).toHaveLength(BROWSER_PASSWORD_MAX_NEVER_ORIGINS);
     expect(await errorCodeOf(vault.command({ action: "add-never-save", origin: "https://overflow.example/" }))).toBe("vault_limit_reached");
+    const state = await vault.command({ action: "state" }) as { neverSaveOrigins: string[] };
+    expect(state.neverSaveOrigins).toHaveLength(BROWSER_PASSWORD_MAX_NEVER_ORIGINS);
   });
 
   it("exposes decrypted origin credentials to main only and clears never-save on save", async () => {

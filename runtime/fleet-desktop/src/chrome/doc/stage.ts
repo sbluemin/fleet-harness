@@ -1,5 +1,5 @@
 import type { ChromeUiState } from "../contract.js";
-import type { RemoteBrowserInputEvent } from "@fleet-console/protocol/desktop";
+import type { RemoteBrowserInputEvent } from "@fleet-console/protocol/desktop/browser-remote";
 import {
   createRemoteInputSender,
   isComposingKey,
