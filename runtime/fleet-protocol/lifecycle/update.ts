@@ -1,5 +1,4 @@
 import { CONSOLE_START_TIMEOUT_MS, CONSOLE_STOP_DEADLINE_MS, EXTERNAL_ESCALATION_MS, HEALTH_PROBE_TIMEOUT_MS, KILL_CONFIRM_MS } from "./budgets.js";
-import type { ConsoleExitOutcome } from "./index.js";
 
 /**
  * What an accepted in-place update reports to the Console that comes back and to the screen that waited for it
@@ -116,6 +115,17 @@ export function parseConsoleUpdateFailureReason(value: unknown): ConsoleUpdateFa
   if (value === undefined || value === null) return null;
   return UPDATE_FAILURE_REASONS.includes(value as ConsoleUpdateFailureReason) ? value as ConsoleUpdateFailureReason : "unknown";
 }
+
+/**
+ * How one Console instance ended.
+ * - clean: the shutdown finished and the process exited on its own.
+ * - deadline: CONSOLE_STOP_DEADLINE_MS ran out; the Console killed its leftover children (`killed`) and exited 1.
+ * - crash: an uncaught exception ended the instance.
+ * - failed: the instance took the lock, then its start or its shutdown failed, and it ended with an error.
+ * - external: the process vanished without writing a record (SIGKILL or a frozen loop killed from outside).
+ * - forced-external: the actor that sent SIGKILL after EXTERNAL_ESCALATION_MS.
+ */
+export type ConsoleExitOutcome = "clean" | "deadline" | "crash" | "failed" | "external" | "forced-external";
 
 /**
  * How the old Console ended, as the update's progress record carries it (`oldConsoleOutcome`): its exit record's outcome,

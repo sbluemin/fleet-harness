@@ -425,3 +425,48 @@ it("keeps an active capture stream alive across provider re-renders on both lega
   expect(slotTrack.stop).toHaveBeenCalledTimes(1);
   expect(slotNode.querySelector(".computer-screen-share")).toBeNull();
 });
+
+it("maps ManagedConsoleControls captureWindow permission failures and routes both permission buttons through requestPermission", async () => {
+  const baseManaged = createFakeManagedConsoleControls(["srv-home"]);
+  const captureWindow = vi.fn(async () => ({ ok: false as const, reason: "screen-recording-permission" as const }));
+  const managed = { ...baseManaged, captureWindow };
+
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  mounted.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => {
+    root.render(createElement(ComputerScreenShareProvider, {
+      managed,
+      connectionId: "srv-home",
+      children: createElement(ComputerScreenShare, { commodoreId: "commodore-1" }),
+    }));
+  });
+
+  // 1. Screen-recording permission failure from captureWindow -> button invokes managed.requestPermission("srv-home", "screen-recording").
+  await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Denied" } }); });
+  await flush();
+  const screenPermButton = node.querySelector<HTMLButtonElement>(".computer-screen-share-retry");
+  expect(screenPermButton).not.toBeNull();
+  await act(async () => { screenPermButton!.click(); });
+  expect(baseManaged.permissionCalls).toEqual([{ target: "srv-home", kind: "screen-recording" }]);
+  expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/api/v1/desktop/window/command") || String(path).includes("/api/v1/desktop/screen-permission"))).toBe(false);
+
+  // 2. Accessibility permission unavailability -> button invokes managed.requestPermission("srv-home", "accessibility").
+  await act(async () => {
+    emit("computer-capture:state", {
+      target: null,
+      unavailableCommodoreId: "commodore-1",
+      unavailableReason: "accessibility_permission_required",
+    });
+  });
+  await flush();
+  const axPermButton = node.querySelector<HTMLButtonElement>(".computer-screen-share-retry");
+  expect(axPermButton).not.toBeNull();
+  await act(async () => { axPermButton!.click(); });
+  expect(baseManaged.permissionCalls).toEqual([
+    { target: "srv-home", kind: "screen-recording" },
+    { target: "srv-home", kind: "accessibility" },
+  ]);
+  expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/api/v1/desktop/window/command"))).toBe(false);
+});

@@ -767,3 +767,5 @@ export function bindTestStorage(options?: {
     },
   };
 }
+
+export * from "../../../../connection/testing.js";

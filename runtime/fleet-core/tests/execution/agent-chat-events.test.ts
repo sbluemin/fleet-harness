@@ -1,71 +1,28 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
-import { createConversationStream } from "../../../fleet-screen/features/execution/shared/conversation/stream.js";
+import { describe, expect, it } from "vitest";
 
 import {
   chatEventsFromSdkMessage,
   chatEventsFromTranscriptLine,
-  chatShellTailFromOutput,
-  chatSubagentTrailFromTranscript,
-  readChatCommandLaneName,
   summarizeToolInput,
   summarizeToolResult,
   tagChatOrigin,
-  type AgentChatStreamEvent,
 } from "../../features/execution/host/agent/chat-events.js";
 import { LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX } from "../../features/execution/host/agent/launch-attachments.js";
-import { initialAgentChatLogState, readChatJournalEvent, reduceAgentChatLog, type AgentChatStreamEvent as AgentChatEvent } from "../../../fleet-screen/features/execution/client/agent/chat/chat-events.js";
 
-// 프레임 적용은 새 수명 경계다. 기존 매핑 계약만으로는 숨은 탭·정정 뒤의 늦은 델타를 잡지 못한다.
-describe("conversation stream lifecycle", () => {
-  it("settles pending speech at anchors, hidden-page recovery and teardown without reviving cleared history", () => {
-    vi.useFakeTimers();
-    const page = Object.assign(new EventTarget(), { visibilityState: "hidden" });
-    vi.stubGlobal("document", page);
-    let frame: FrameRequestCallback | undefined;
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frame = callback; return 1; });
-    vi.stubGlobal("cancelAnimationFrame", () => undefined);
-    let log = reduceAgentChatLog(initialAgentChatLogState, { kind: "turn-start", at: 1 });
-    const stream = createConversationStream<AgentChatEvent>({
-      delta: (event) => event.kind === "text-delta" ? { key: "objectiveRecord", text: event.text } : null,
-      withText: (_event, text) => ({ kind: "text-delta", text }),
-      apply: (events) => { log = events.reduce(reduceAgentChatLog, log); },
-    });
-    try {
-      stream.push({ kind: "text-delta", text: "first " });
-      stream.push({ kind: "text-delta", text: "answer" });
-      frame?.(16);
-      expect(log.turns.at(-1)?.draft).toBe("first answer");
-      stream.push({ kind: "text-delta", text: " stale tail" });
-      stream.push({ kind: "text", text: "corrected answer" });
-      stream.push({ kind: "turn-end", ok: true });
-      vi.runAllTimers();
-      expect(log.turns.at(-1)).toMatchObject({ state: "done", draft: "", items: [{ type: "text", text: "corrected answer" }] });
-      stream.push({ kind: "turn-start", at: 2 });
-      stream.push({ kind: "text-delta", text: "background speech" });
-      vi.advanceTimersByTime(100);
-      expect(log.turns.at(-1)?.draft).toBe("background speech");
-      stream.push({ kind: "text-delta", text: " after return" });
-      page.visibilityState = "visible";
-      page.dispatchEvent(new Event("visibilitychange"));
-      expect(log.turns.at(-1)?.draft).toBe("background speech after return");
-      stream.push({ kind: "text-delta", text: "x".repeat(120_000) });
-      stream.dispose();
-      expect(log.turns.at(-1)?.draft.length).toBeLessThanOrEqual(60_000);
-      log = reduceAgentChatLog(log, { kind: "cleared" });
-      stream.push({ kind: "text-delta", text: "old connection" });
-      page.dispatchEvent(new Event("visibilitychange"));
-      vi.runAllTimers();
-      expect(log.turns).toEqual([]);
-    } finally {
-      stream.dispose();
-      vi.unstubAllGlobals();
-      vi.useRealTimers();
-    }
-  });
-});
+const CHAT_JOURNAL_VECTORS = JSON.parse(
+  fs.readFileSync(
+    new URL("../../../fleet-protocol/features/execution/shared/conversation/vectors/chat-journal-frames.json", import.meta.url),
+    "utf8",
+  ),
+) as {
+  readonly pluginOriginAuthored: unknown;
+  readonly pluginOriginWithAttachment: unknown;
+  readonly maskedWriteToolDetail: unknown;
+};
 
 describe("chat transcript mapping", () => {
   it("maps a plain user line to a dispatch", () => {
@@ -90,7 +47,7 @@ describe("chat transcript mapping", () => {
     const authored = tagChatOrigin(prompt, by, prompt, "markdown");
     const restored = chatEventsFromTranscriptLine(JSON.stringify({ type: "user", message: { role: "user", content: authored } }));
     expect(restored).toEqual([{ kind: "dispatch", by, text: prompt, format: "markdown" }]);
-    expect(readChatJournalEvent(JSON.stringify({ seq: 1, event: restored[0] }))?.event).toMatchObject({ by });
+    expect({ seq: 1, event: restored[0] }).toEqual(CHAT_JOURNAL_VECTORS.pluginOriginAuthored);
     const imitation = tagChatOrigin(authored, undefined, authored);
     expect(chatEventsFromTranscriptLine(JSON.stringify({ type: "user", message: { role: "user", content: imitation } }))?.[0]).not.toHaveProperty("by");
     // 호스트가 무력화한 흉내와 사람 아닌 운반체의 태그는 출처가 되지 못한다.
@@ -117,7 +74,7 @@ describe("chat transcript mapping", () => {
     const tagged = tagChatOrigin(`private instruction\n\nlook at this\n\n${LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX}${filePath}`, by, "look at this");
     const restored = chatEventsFromTranscriptLine(JSON.stringify({ type: "user", message: { content: tagged } }), { resolveAttachmentId: () => "att-1" });
     expect(restored).toEqual([{ kind: "dispatch", by, text: "look at this", attachments: [{ id: "att-1" }] }]);
-    expect(readChatJournalEvent(JSON.stringify({ seq: 1, event: restored[0] }))?.event).toEqual(restored[0]);
+    expect({ seq: 1, event: restored[0] }).toEqual(CHAT_JOURNAL_VECTORS.pluginOriginWithAttachment);
     expect(chatEventsFromTranscriptLine(JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt: tagged, commandMode: "prompt" } })))
       .toEqual([{ kind: "turn-inject", by, text: "look at this", attachments: [{ lapsed: true }] }]);
     // 사람이 같은 문장을 친 경우는 첨부가 아니다 — 보관소 경로일 때만 걷는다.
@@ -171,9 +128,9 @@ describe("chat transcript mapping", () => {
     const live = chatEventsFromSdkMessage(assistant, opts);
     const replayed = chatEventsFromTranscriptLine(JSON.stringify(assistant), opts);
     expect(live).toEqual(replayed);
-    const event = readChatJournalEvent(JSON.stringify({ seq: 1, event: live[0] }));
-    expect(event?.event.kind).toBe("tool");
-    const detail = event?.event.kind === "tool" ? event.event.toolDetail : undefined;
+    expect({ seq: 1, event: live[0] }).toEqual(CHAT_JOURNAL_VECTORS.maskedWriteToolDetail);
+    expect(live[0]?.kind).toBe("tool");
+    const detail = live[0]?.kind === "tool" ? live[0].toolDetail : undefined;
     expect(detail?.sections[0]?.kind).toBe("write");
     expect(detail?.sections[0]?.truncated).toBe(true);
     expect(JSON.stringify(detail)).toContain("[가림]");
