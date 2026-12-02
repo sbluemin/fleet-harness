@@ -1,3 +1,4 @@
+import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
 import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 export interface ModelAuthProviderState {
@@ -138,6 +139,10 @@ export async function loadModelAuth(signal?: AbortSignal): Promise<void> {
     if (generation !== requestGeneration) return;
     setSnapshot({ loading: false, state, error: null });
   } catch (error) {
+    if (isConnectionSwitchedError(error)) {
+      if (generation === requestGeneration) setSnapshot({ loading: false, error: null });
+      return;
+    }
     if (signal?.aborted || generation !== requestGeneration) return;
     setSnapshot({ loading: false, error: toErrorMessage(error) });
   }
@@ -153,6 +158,10 @@ export async function signInModel(provider: string, apiKey: string): Promise<boo
     await refreshLaunchMetadata();
     return true;
   } catch (error) {
+    if (isConnectionSwitchedError(error)) {
+      if (generation === requestGeneration) setSnapshot({ busyProvider: null, error: null });
+      return false;
+    }
     if (generation !== requestGeneration) return false;
     setSnapshot({ busyProvider: null, error: toErrorMessage(error) });
     return false;
@@ -169,6 +178,10 @@ export async function signOutModel(provider: string): Promise<boolean> {
     await refreshLaunchMetadata();
     return true;
   } catch (error) {
+    if (isConnectionSwitchedError(error)) {
+      if (generation === requestGeneration) setSnapshot({ busyProvider: null, error: null });
+      return false;
+    }
     if (generation !== requestGeneration) return false;
     setSnapshot({ busyProvider: null, error: toErrorMessage(error) });
     return false;

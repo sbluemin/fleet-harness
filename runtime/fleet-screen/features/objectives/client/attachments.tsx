@@ -5,6 +5,7 @@ import { AttachImageIcon } from "../../execution/client/composer-primitives/icon
 import type { Translate } from "@fleet-console/i18n";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
 import { getTransitionalServer, serverMediaUrl, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { openAttachmentWindow } from "./result-window.js";
@@ -51,7 +52,10 @@ export function useAttachmentUpload(objective: Objective, t: T) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
           setError(code === "attachment_type" ? t("objectives.att.errType", { name: file.name }) : code === "attachment_too_large" ? t("objectives.att.errSize", { name: file.name }) : code === "too_many_attachments" ? t("objectives.att.errCount") : t("objectives.att.errFailed", { name: file.name, code }));
         }
-      } catch { setError(t("objectives.att.errFailed", { name: file.name, code: "network" })); }
+      } catch (error) {
+        if (isConnectionSwitchedError(error)) break;
+        setError(t("objectives.att.errFailed", { name: file.name, code: "network" }));
+      }
       finally { setSending((value) => value - 1); }
     }
   }, [objective.attachments?.length, objective.id, t]);
