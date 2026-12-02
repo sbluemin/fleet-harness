@@ -37,6 +37,7 @@ export interface ShellSlotOptions {
   readonly getDisplayMedia?: (constraints: DisplayMediaStreamOptions) => Promise<MediaStream>;
   readonly onOpenAddManaged?: () => void;
   readonly onOpenManagedDetails?: (target: string) => void;
+  readonly onSetLocale?: (locale: string) => void;
 }
 
 function insetsEqual(a: BridgeInsets, b: BridgeInsets): boolean {
@@ -242,6 +243,7 @@ export function createShellSlot(
     routeBase: DESKTOP_ROUTE_BASE,
     signalReady,
     setLocale(locale) {
+      options.onSetLocale?.(locale);
       void bridge.shell.setLocale({ locale });
     },
     insets,

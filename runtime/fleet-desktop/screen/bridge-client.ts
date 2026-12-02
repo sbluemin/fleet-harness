@@ -152,6 +152,73 @@ export interface BridgeDeviceFont {
   readonly monospace: boolean;
 }
 
+/**
+ * Sanitized runtime-UI DTOs (`bridge-needs-screen.md` §6).
+ * Security invariant: ZERO server origin, host, port, address, fingerprint, or credential.
+ */
+export interface BridgeWslDistro {
+  readonly name: string;
+  readonly version: 1 | 2 | null;
+  readonly running: boolean;
+  readonly managed: boolean;
+}
+
+export interface BridgeWslInspection {
+  readonly distro: string;
+  readonly user: string;
+  readonly runtime: "ready" | "missing";
+  readonly missingTools: readonly string[];
+  readonly existing: "none" | "stale" | "cli" | "this-desktop" | "other-desktop" | "unknown";
+  readonly ownFleet: boolean;
+}
+
+export type BridgeManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";
+export type BridgeManagedRelation = "this-desktop" | "other-desktop" | "cli" | "unknown";
+export type BridgeManagedPath = "loopback" | "wsl";
+export type BridgeManagedFailure =
+  | "build-tools"
+  | "download"
+  | "install"
+  | "start"
+  | "other-owner"
+  | "stop";
+export type BridgeOsPermissionStatus =
+  | "granted"
+  | "denied"
+  | "not-determined"
+  | "restricted"
+  | "not-applicable";
+
+export interface BridgeManagedConsoleDetails {
+  readonly target: string;
+  readonly label: string;
+  readonly home: boolean;
+  readonly version: string | null;
+  readonly management: BridgeManagedRelation;
+  readonly path: BridgeManagedPath;
+  readonly lifecycle: BridgeManagedLifecycle | null;
+  readonly actions: readonly ("start" | "restart" | "stop")[];
+  readonly installing: boolean;
+  readonly updating: boolean;
+  readonly takeover: boolean;
+  readonly removable: boolean;
+  readonly failure: BridgeManagedFailure | null;
+  readonly unverified: boolean;
+  readonly update: {
+    readonly node: { readonly installed: string; readonly target: string };
+    readonly console: { readonly installed: string; readonly target: string };
+  } | null;
+  readonly permissions?: {
+    readonly screenRecording: BridgeOsPermissionStatus;
+    readonly accessibility: BridgeOsPermissionStatus;
+  };
+}
+
+export interface BridgeManagedDetailsChangedEvent {
+  readonly target: string;
+  readonly details: BridgeManagedConsoleDetails | null;
+}
+
 export interface DesktopBootstrapData extends Omit<PreloadDesktopBootstrapData, "connections" | "popupLayer"> {
   readonly connections: {
     readonly all: readonly BridgeConnectionRecord[];
@@ -208,6 +275,20 @@ export interface DesktopBridgeClient {
       | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
     >;
     managedClearCapture(): Promise<{ readonly ok: true }>;
+    managedWslList?(): Promise<{ readonly distros: readonly BridgeWslDistro[] }>;
+    managedWslInspect?(input: { readonly distro: string }): Promise<
+      | { readonly ok: true; readonly inspection: BridgeWslInspection }
+      | { readonly ok: false; readonly error: "unusable" | "failed" }
+    >;
+    managedWslAdd?(input: { readonly distro: string }): Promise<
+      | { readonly ok: true; readonly target: string }
+      | { readonly ok: false; readonly error: "unusable" | "failed" }
+    >;
+    managedGetDetails?(input: { readonly target: string }): Promise<{ readonly details: BridgeManagedConsoleDetails | null }>;
+    managedTakeOver?(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedUpdate?(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedRemove?(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedOpenLogsFolder?(input?: { readonly target?: string }): Promise<{ readonly ok: true }>;
   };
   readonly popups: {
     setState(input: { readonly holdCount: number; readonly showCount: number }): Promise<{ readonly ok: true }>;
@@ -244,6 +325,7 @@ export interface DesktopBridgeClient {
     windowStateChanged(listener: (payload: BridgeWindowState) => void): BridgeUnsubscribe;
     titleBarCutoutsChanged(listener: (payload: BridgeTitleBarCutouts) => void): BridgeUnsubscribe;
     managedTargetsChanged(listener: (payload: { readonly targets: readonly string[] }) => void): BridgeUnsubscribe;
+    managedDetailsChanged?(listener: (payload: BridgeManagedDetailsChangedEvent) => void): BridgeUnsubscribe;
     storagePrefixRemoved(listener: (payload: { readonly prefix: string }) => void): BridgeUnsubscribe;
     viewportChanged(listener: (payload: BridgePageViewport | null) => void): BridgeUnsubscribe;
     presentationChanged(listener: (payload: BridgePagePresentationEntry) => void): BridgeUnsubscribe;
@@ -339,6 +421,14 @@ const SHELL_METHODS: readonly (keyof DesktopBridgeClient["shell"])[] = [
   "managedRequestPermission",
   "managedPrepareCapture",
   "managedClearCapture",
+  "managedWslList",
+  "managedWslInspect",
+  "managedWslAdd",
+  "managedGetDetails",
+  "managedTakeOver",
+  "managedUpdate",
+  "managedRemove",
+  "managedOpenLogsFolder",
 ];
 
 interface OnTopicMapping {
@@ -357,6 +447,7 @@ const ON_TOPIC_MAPPINGS: readonly OnTopicMapping[] = [
   { clientMethod: "socketMessage", preloadMethods: ["connectionsSocketMessage", "socketMessage"] },
   { clientMethod: "socketClosed", preloadMethods: ["connectionsSocketClosed", "socketClosed"] },
   { clientMethod: "managedTargetsChanged", preloadMethods: ["shellManagedTargetsChanged", "managedTargetsChanged"] },
+  { clientMethod: "managedDetailsChanged", preloadMethods: ["shellManagedDetailsChanged", "managedDetailsChanged"] },
   { clientMethod: "viewportChanged", preloadMethods: ["pagesViewportChanged", "viewportChanged"] },
   { clientMethod: "presentationChanged", preloadMethods: ["pagesPresentationChanged", "presentationChanged"] },
   { clientMethod: "hostRequest", preloadMethods: ["pagesHostRequest", "hostRequest"] },
@@ -571,6 +662,12 @@ export interface MemoryDesktopBridgeController {
   emitInsets(insets: BridgeInsets): void;
   emitCutouts(cutouts: BridgeTitleBarCutouts): void;
   emitManagedTargets(targets: readonly string[]): void;
+  emitManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
+  setManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
+  setWslDistros(distros: readonly BridgeWslDistro[]): void;
+  setWslInspection(distro: string, result: { readonly ok: true; readonly inspection: BridgeWslInspection } | { readonly ok: false; readonly error: "unusable" | "failed" }): void;
+  setNextWslAddError(error: "unusable" | "failed" | null): void;
+  readonly openedLogsTargets: Array<string | null>;
   emitViewport(viewport: BridgePageViewport | null): void;
   emitPresentation(entry: BridgePagePresentationEntry): void;
   emitHostRequest(request: BridgeHostRequestEvent): void;
@@ -795,6 +892,43 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const closedSockets: Array<{ readonly socketId: string; readonly code?: number; readonly reason?: string }> = [];
   const forwardedShortcuts: string[][] = [];
   const attachmentReplies: Array<{ readonly requestId: string; readonly accepted: boolean }> = [];
+  const openedLogsTargets: Array<string | null> = [];
+  let managedTargetsList: string[] = [...bootstrap.managed.targets];
+  let wslDistros: BridgeWslDistro[] = bootstrap.managed.canAddManaged
+    ? [
+        { name: "Ubuntu-24.04", version: 2, running: true, managed: false },
+        { name: "Debian", version: 2, running: false, managed: false },
+      ]
+    : [];
+  const wslInspections = new Map<
+    string,
+    { readonly ok: true; readonly inspection: BridgeWslInspection } | { readonly ok: false; readonly error: "unusable" | "failed" }
+  >();
+  let nextWslAddError: "unusable" | "failed" | null = null;
+  const managedDetailsMap = new Map<string, BridgeManagedConsoleDetails>();
+  if (managedTargetsList.includes("home")) {
+    const homeConn = connectionsList.find((c) => c.id === "home");
+    managedDetailsMap.set("home", {
+      target: "home",
+      label: homeConn?.label ?? "This computer",
+      home: true,
+      version: homeConn?.contract?.server.version ?? bootstrap.appVersion,
+      management: "this-desktop",
+      path: "loopback",
+      lifecycle: "running",
+      actions: ["restart"],
+      installing: false,
+      updating: false,
+      takeover: false,
+      removable: false,
+      failure: null,
+      unverified: false,
+      update: null,
+      ...(bootstrap.managed.canRequestPermission
+        ? { permissions: { screenRecording: "not-determined", accessibility: "not-determined" } }
+        : {}),
+    });
+  }
 
   const rateLimitBurst = options.rateLimitBurst ?? 200;
   const burstCounts = new Map<string, number>();
@@ -816,6 +950,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const windowStateChanged = createTopicEmitter<BridgeWindowState>();
   const titleBarCutoutsChanged = createTopicEmitter<BridgeTitleBarCutouts>();
   const managedTargetsChanged = createTopicEmitter<{ readonly targets: readonly string[] }>();
+  const managedDetailsChanged = createTopicEmitter<BridgeManagedDetailsChangedEvent>();
   const storagePrefixRemoved = createTopicEmitter<{ readonly prefix: string }>();
   const viewportChanged = createTopicEmitter<BridgePageViewport | null>();
   const presentationChanged = createTopicEmitter<BridgePagePresentationEntry>();
@@ -1116,8 +1251,22 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         ) {
           throw createBridgeRejectionError("invalid_args");
         }
-        if (!bootstrap.managed.targets.includes(input.target)) {
+        if (!managedTargetsList.includes(input.target)) {
           return { ok: false, reason: "unmanaged_target" };
+        }
+        const existing = managedDetailsMap.get(input.target);
+        if (existing) {
+          const next: BridgeManagedConsoleDetails = input.action === "stop"
+            ? { ...existing, lifecycle: "stopped", actions: ["start"], removable: !existing.home }
+            : {
+                ...existing,
+                lifecycle: "running",
+                actions: existing.home ? ["restart"] : ["restart", "stop"],
+                removable: false,
+                failure: null,
+              };
+          managedDetailsMap.set(input.target, next);
+          managedDetailsChanged.emit({ target: input.target, details: next });
         }
         return { ok: true };
       },
@@ -1129,7 +1278,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         ) {
           throw createBridgeRejectionError("invalid_args");
         }
-        return { ok: bootstrap.managed.targets.includes(input.target) };
+        return { ok: managedTargetsList.includes(input.target) };
       },
       async managedPrepareCapture(input) {
         record("shell.managedPrepareCapture", input);
@@ -1151,6 +1300,131 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       async managedClearCapture() {
         record("shell.managedClearCapture", {});
         capturePrepared = null;
+        return { ok: true };
+      },
+      async managedWslList() {
+        record("shell.managedWslList", {});
+        return { distros: [...wslDistros] };
+      },
+      async managedWslInspect(input) {
+        record("shell.managedWslInspect", input);
+        if (typeof input?.distro !== "string" || input.distro.length === 0 || input.distro.length > 128) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const preset = wslInspections.get(input.distro);
+        if (preset) return preset;
+        const found = wslDistros.find((d) => d.name === input.distro);
+        if (!found) return { ok: false, error: "failed" };
+        return {
+          ok: true,
+          inspection: {
+            distro: found.name,
+            user: "fleet",
+            runtime: "ready",
+            missingTools: [],
+            existing: "none",
+            ownFleet: false,
+          },
+        };
+      },
+      async managedWslAdd(input) {
+        record("shell.managedWslAdd", input);
+        if (typeof input?.distro !== "string" || input.distro.length === 0 || input.distro.length > 128) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        if (nextWslAddError) {
+          const error = nextWslAddError;
+          nextWslAddError = null;
+          return { ok: false, error };
+        }
+        const slug = input.distro.toLowerCase().replace(/[^a-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "") || "wsl";
+        const target = `wsl-${slug}`.slice(0, MAX_CONNECTION_ID_LENGTH);
+        wslDistros = wslDistros.map((d) => (d.name === input.distro ? { ...d, managed: true } : d));
+        if (!managedTargetsList.includes(target)) {
+          managedTargetsList = [...managedTargetsList, target];
+          managedTargetsChanged.emit({ targets: [...managedTargetsList] });
+        }
+        const details: BridgeManagedConsoleDetails = {
+          target,
+          label: input.distro,
+          home: false,
+          version: null,
+          management: "this-desktop",
+          path: "wsl",
+          lifecycle: "stopped",
+          actions: ["start"],
+          installing: false,
+          updating: false,
+          takeover: false,
+          removable: true,
+          failure: null,
+          unverified: false,
+          update: null,
+        };
+        managedDetailsMap.set(target, details);
+        managedDetailsChanged.emit({ target, details });
+        return { ok: true, target };
+      },
+      async managedGetDetails(input) {
+        record("shell.managedGetDetails", input);
+        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { details: managedDetailsMap.get(input.target) ?? null };
+      },
+      async managedTakeOver(input) {
+        record("shell.managedTakeOver", input);
+        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const existing = managedDetailsMap.get(input.target);
+        if (!existing || !existing.takeover) return { ok: false, reason: "not_allowed" };
+        const next: BridgeManagedConsoleDetails = {
+          ...existing,
+          management: "this-desktop",
+          lifecycle: "running",
+          actions: ["restart", "stop"],
+          takeover: false,
+          removable: false,
+        };
+        managedDetailsMap.set(input.target, next);
+        managedDetailsChanged.emit({ target: input.target, details: next });
+        return { ok: true };
+      },
+      async managedUpdate(input) {
+        record("shell.managedUpdate", input);
+        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const existing = managedDetailsMap.get(input.target);
+        if (!existing || !existing.update) return { ok: false, reason: "no_update" };
+        const next: BridgeManagedConsoleDetails = {
+          ...existing,
+          version: existing.update.console.target,
+          lifecycle: "running",
+          updating: false,
+          update: null,
+        };
+        managedDetailsMap.set(input.target, next);
+        managedDetailsChanged.emit({ target: input.target, details: next });
+        return { ok: true };
+      },
+      async managedRemove(input) {
+        record("shell.managedRemove", input);
+        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const existing = managedDetailsMap.get(input.target);
+        if (!existing || !existing.removable) return { ok: false, reason: "not_removable" };
+        managedDetailsMap.delete(input.target);
+        managedTargetsList = managedTargetsList.filter((t) => t !== input.target);
+        managedTargetsChanged.emit({ targets: [...managedTargetsList] });
+        managedDetailsChanged.emit({ target: input.target, details: null });
+        return { ok: true };
+      },
+      async managedOpenLogsFolder(input) {
+        record("shell.managedOpenLogsFolder", input ?? {});
+        openedLogsTargets.push(input?.target ?? null);
         return { ok: true };
       },
     },
@@ -1314,6 +1588,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       windowStateChanged: windowStateChanged.subscribe,
       titleBarCutoutsChanged: titleBarCutoutsChanged.subscribe,
       managedTargetsChanged: managedTargetsChanged.subscribe,
+      managedDetailsChanged: managedDetailsChanged.subscribe,
       storagePrefixRemoved: storagePrefixRemoved.subscribe,
       viewportChanged: viewportChanged.subscribe,
       presentationChanged: presentationChanged.subscribe,
@@ -1337,6 +1612,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     closedSockets,
     forwardedShortcuts,
     attachmentReplies,
+    openedLogsTargets,
     persistedClosed,
     get capturePrepared() {
       return capturePrepared;
@@ -1381,7 +1657,26 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       titleBarCutoutsChanged.emit(cutouts);
     },
     emitManagedTargets(targets) {
+      managedTargetsList = [...targets];
       managedTargetsChanged.emit({ targets });
+    },
+    emitManagedDetails(target, details) {
+      if (details) managedDetailsMap.set(target, details);
+      else managedDetailsMap.delete(target);
+      managedDetailsChanged.emit({ target, details });
+    },
+    setManagedDetails(target, details) {
+      if (details) managedDetailsMap.set(target, details);
+      else managedDetailsMap.delete(target);
+    },
+    setWslDistros(distros) {
+      wslDistros = [...distros];
+    },
+    setWslInspection(distro, result) {
+      wslInspections.set(distro, result);
+    },
+    setNextWslAddError(error) {
+      nextWslAddError = error;
     },
     emitViewport(viewport) {
       viewportChanged.emit(viewport);

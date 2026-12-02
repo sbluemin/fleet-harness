@@ -20,7 +20,7 @@ describe("Diagnostic screen", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const fake = createMemoryDesktopBridge({ rateLimitBurst: 5 });
     const slotsHandle = createDesktopScreenSlots(fake.bridge);
-    const mount = createDiagnosticMountScreen({ mode: "memory-fake", bridge: fake.bridge });
+    const mount = createDiagnosticMountScreen({ mode: "memory-fake", bridge: fake.bridge, fake });
 
     const rootEl = document.createElement("div");
     document.body.appendChild(rootEl);
@@ -48,6 +48,15 @@ describe("Diagnostic screen", () => {
       });
       const credResult = rootEl.querySelector("[data-result-for='check-credentials']");
       expect(credResult?.getAttribute("data-status")).toBe("ok");
+
+      // Device font list non-leakage check passes cleanly.
+      const fontLeakBtn = rootEl.querySelector("[data-testid='btn-check-font-non-leak']") as HTMLButtonElement;
+      await act(async () => {
+        fontLeakBtn.click();
+        await flushTimers();
+      });
+      const fontLeakResult = rootEl.querySelector("[data-result-for='check-font-non-leak']");
+      expect(fontLeakResult?.getAttribute("data-status")).toBe("ok");
 
       // Unlisted action, invalid args, and rate limit refusal buttons record rejected status.
       for (const [btnId, resultId] of [

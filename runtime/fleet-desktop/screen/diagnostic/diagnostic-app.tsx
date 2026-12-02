@@ -7,6 +7,7 @@ import {
   type BridgeDomainKey,
   type BridgeDomainSources,
   type DesktopBridgeClient,
+  type MemoryDesktopBridgeController,
 } from "../bridge-client.js";
 import type {
   MountScreen,
@@ -39,6 +40,7 @@ export interface DiagnosticRuntimeContext {
   readonly shellFakeMethods?: readonly string[];
   readonly onPreloadTopics?: readonly string[];
   readonly onFakeTopics?: readonly string[];
+  readonly fake?: MemoryDesktopBridgeController;
 }
 
 const FORBIDDEN_PATTERNS: readonly { readonly name: string; readonly re: RegExp }[] = [
@@ -831,6 +833,54 @@ function DiagnosticApp({
     });
   };
 
+  const runFontNonLeakCheck = async (): Promise<void> => {
+    const list = await slots.fonts.listDeviceFonts();
+    const families = (list ?? []).map((f) => f.family).filter((name) => name.length >= 4);
+    const leakedInOutbound: Array<{ readonly source: string; readonly matchedCount: number }> = [];
+
+    const checkPayload = (source: string, payload: unknown): void => {
+      if (families.length < 2) return;
+      let serialized = "";
+      try {
+        serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
+      } catch {
+        return;
+      }
+      if (!serialized) return;
+      let matched = 0;
+      for (const family of families) {
+        if (serialized.includes(family)) matched += 1;
+        if (matched >= 2) break;
+      }
+      if (matched >= 2) {
+        leakedInOutbound.push({ source, matchedCount: matched });
+      }
+    };
+
+    if (context.fake) {
+      for (const call of context.fake.calls) {
+        checkPayload(`bridge.${call.action}`, call.args);
+      }
+      for (const frame of context.fake.sentSocketFrames) {
+        if (typeof frame.data === "string") {
+          checkPayload(`socket.${frame.socketId}`, frame.data);
+        }
+      }
+      for (const [k, v] of context.fake.storageMap.entries()) {
+        checkPayload(`storage.${k}`, v);
+      }
+    }
+
+    const passed = leakedInOutbound.length === 0;
+    recordResult("check-font-non-leak", passed ? "ok" : "error", {
+      passed,
+      deviceFontCount: list?.length ?? 0,
+      checkedOutboundCalls: context.fake?.calls.length ?? 0,
+      checkedSocketFrames: context.fake?.sentSocketFrames.length ?? 0,
+      leakedInOutbound,
+    });
+  };
+
   const runUpdateAction = async (kind: "check" | "download" | "install"): Promise<void> => {
     if (!slots.updates) {
       recordResult(`updates-${kind}`, "rejected", { enabled: false });
@@ -1147,6 +1197,31 @@ function DiagnosticApp({
             >
               managed.requestPermission()
             </button>
+            <button
+              type="button"
+              className="diag-btn"
+              data-testid="btn-managed-open-details"
+              onClick={() => {
+                const target = managedTargets[0] ?? "home";
+                slots.shell.managed?.openDetails?.(target);
+                recordResult("shell-managed-open-details", "ok", { target });
+              }}
+            >
+              managed.openDetails()
+            </button>
+            {slots.shell.managed?.openAddManaged ? (
+              <button
+                type="button"
+                className="diag-btn"
+                data-testid="btn-managed-open-add"
+                onClick={() => {
+                  slots.shell.managed?.openAddManaged?.();
+                  recordResult("shell-managed-open-add", "ok", { opened: true });
+                }}
+              >
+                managed.openAddManaged()
+              </button>
+            ) : null}
           </div>
         </section>
 
@@ -1246,6 +1321,9 @@ function DiagnosticApp({
           <div className="diag-row">
             <button type="button" className="diag-btn" data-testid="btn-fonts-list" onClick={() => void runListDeviceFonts()}>
               fonts.listDeviceFonts()
+            </button>
+            <button type="button" className="diag-btn" data-testid="btn-check-font-non-leak" onClick={() => void runFontNonLeakCheck()}>
+              Check Font Non-Leak
             </button>
             <button type="button" className="diag-btn" data-testid="btn-updates-check" onClick={() => void runUpdateAction("check")}>
               updates.check()

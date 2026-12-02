@@ -1,6 +1,13 @@
 import type { BridgeDeviceFont, DesktopBridgeClient } from "../bridge-client.js";
-import type { FontSlot } from "./contract.js";
+import type { FontSlot, SlotValue } from "./contract.js";
 import { createSlotValue } from "./slot-value.js";
+
+/**
+ * Contract §6.5 upcoming `fonts.deviceFonts` status (Commodore Option A decision):
+ * window-level `"granted"` when device font enumeration is available (`window.queryLocalFonts`
+ * or `bridge.fonts.listDeviceFonts`), `"unavailable"` otherwise.
+ */
+export type DeviceFontsPermissionState = "granted" | "prompt" | "denied" | "unavailable";
 
 /** Font families bundled into the Desktop screen Vite bundle (`screen/main.tsx`). */
 export const DESKTOP_BUNDLED_FONTS: readonly string[] = Object.freeze([
@@ -93,13 +100,35 @@ export function createDefaultDeviceFontsProvider(
 
 export interface FontSlotOptions {
   readonly deviceFontsProvider?: DeviceFontsProvider;
+  readonly targetWindow?: LocalFontsWindow | undefined;
+}
+
+export function resolveDesktopDeviceFontsPermission(
+  bridge: DesktopBridgeClient,
+  options: FontSlotOptions = {},
+): DeviceFontsPermissionState {
+  if (options.deviceFontsProvider) return "granted";
+  const win = options.targetWindow !== undefined
+    ? options.targetWindow
+    : typeof window !== "undefined" ? (window as LocalFontsWindow) : undefined;
+  if (win && typeof win.queryLocalFonts === "function") return "granted";
+  if (typeof bridge.fonts?.listDeviceFonts === "function") return "granted";
+  return "unavailable";
 }
 
 export function createFontSlot(
   bridge: DesktopBridgeClient,
   options: FontSlotOptions = {},
-): { readonly slot: FontSlot; readonly dispose: () => void } {
-  const provider = options.deviceFontsProvider ?? createDefaultDeviceFontsProvider(bridge);
+): {
+  readonly slot: FontSlot;
+  /** Ready to attach directly onto `FontSlot.deviceFonts` when the contract type lands. */
+  readonly deviceFonts: SlotValue<DeviceFontsPermissionState>;
+  readonly dispose: () => void;
+} {
+  const provider = options.deviceFontsProvider ?? createDefaultDeviceFontsProvider(bridge, options.targetWindow);
+  const deviceFonts = createSlotValue<DeviceFontsPermissionState>(
+    resolveDesktopDeviceFontsPermission(bridge, options),
+  );
   const scale = createSlotValue<number>(bridge.bootstrap.fonts.scale);
   const unsubScale = bridge.on.fontsScaleChanged(({ scale: next }) => scale.set(next));
 
@@ -113,6 +142,7 @@ export function createFontSlot(
 
   return {
     slot,
+    deviceFonts,
     dispose() {
       unsubScale();
     },

@@ -1,0 +1,443 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  createMemoryDesktopBridge,
+  type BridgeManagedConsoleDetails,
+} from "../bridge-client.js";
+import { createFontSlot } from "../slots/fonts.js";
+import { createDesktopScreenSlots } from "../slots/index.js";
+import {
+  createChildWindowPopupBackend,
+  POPUP_LAYER_DOC_CLASS,
+  POPUP_LAYER_ROOT_ID,
+} from "../slots/popups.js";
+import { RuntimeUiHost } from "./RuntimeUiHost.js";
+
+function flushAsync(ms = 16): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function createPopupIframeFixture(): {
+  readonly popupDoc: Document;
+  readonly popupWin: Window;
+  readonly openWindow: () => Window;
+  readonly cleanup: () => void;
+} {
+  const iframe = document.createElement("iframe");
+  document.body.appendChild(iframe);
+  const popupWin = iframe.contentWindow!;
+  const popupDoc = iframe.contentDocument!;
+  popupDoc.open();
+  popupDoc.write(`<!doctype html>
+<html lang="en" class="${POPUP_LAYER_DOC_CLASS}" data-theme="dark" data-view-mode="desktop">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="fleet-popup-mirror-anchor" content="before" />
+    <title>Fleet Popup Layer</title>
+  </head>
+  <body class="fleet-popup-body">
+    <div id="${POPUP_LAYER_ROOT_ID}" class="fleet-popup-root" data-popup-layer-mode="child-window"></div>
+  </body>
+</html>`);
+  popupDoc.close();
+  return {
+    popupDoc,
+    popupWin,
+    openWindow: () => popupWin,
+    cleanup: () => {
+      iframe.remove();
+    },
+  };
+}
+
+const FORBIDDEN_ADDRESS_PATTERNS = [
+  /https?:\/\//iu,
+  /\b127\.0\.0\.1\b/u,
+  /\blocalhost\b/iu,
+  /\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{2,5}\b/u,
+  /sha256:/iu,
+];
+
+function assertNoAddressOrFingerprint(container: HTMLElement): void {
+  const text = container.textContent ?? "";
+  const html = container.innerHTML;
+  for (const pattern of FORBIDDEN_ADDRESS_PATTERNS) {
+    expect(text).not.toMatch(pattern);
+    expect(html).not.toMatch(pattern);
+  }
+}
+
+describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
+  it("exposes openAddManaged as null on macOS and runs the full WSL add flow in the popup layer on Windows", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+    // 1) macOS (canAddManaged: false) -> openAddManaged MUST be null.
+    const macFake = createMemoryDesktopBridge({
+      bootstrap: {
+        platform: "darwin",
+        managed: {
+          targets: ["home"],
+          canAddManaged: false,
+          canRequestPermission: true,
+          canCaptureWindow: true,
+        },
+      },
+    });
+    const macSlots = createDesktopScreenSlots(macFake.bridge, {
+      connections: { fetch: vi.fn(async () => new Response(null, { status: 503 })) },
+    });
+    expect(macSlots.slots.shell.managed?.openAddManaged).toBeNull();
+    macSlots.dispose();
+
+    // 2) Windows (canAddManaged: true) -> openAddManaged opens AddManagedDialog inside popup layer (hold).
+    const winFake = createMemoryDesktopBridge({
+      bootstrap: {
+        platform: "win32",
+        locale: "en",
+        managed: {
+          targets: ["home"],
+          canAddManaged: true,
+          canRequestPermission: false,
+          canCaptureWindow: true,
+        },
+      },
+    });
+    winFake.setWslDistros([
+      { name: "Ubuntu-24.04", version: 2, running: false, managed: false },
+      { name: "Debian", version: 2, running: true, managed: true },
+    ]);
+    winFake.setWslInspection("Ubuntu-24.04", {
+      ok: true,
+      inspection: {
+        distro: "Ubuntu-24.04",
+        user: "devuser",
+        runtime: "missing",
+        missingTools: ["make", "g++"],
+        existing: "cli",
+        ownFleet: true,
+      },
+    });
+
+    const slotsHandle = createDesktopScreenSlots(winFake.bridge, {
+      connections: { fetch: vi.fn(async () => new Response(null, { status: 503 })) },
+    });
+    const hostEl = document.createElement("div");
+    document.body.appendChild(hostEl);
+    const root: Root = createRoot(hostEl);
+    const addedTargets: string[] = [];
+
+    try {
+      await act(async () => {
+        root.render(
+          <RuntimeUiHost
+            bridge={winFake.bridge}
+            popups={slotsHandle.slots.popups}
+            controller={slotsHandle.runtimeUi}
+            screenRoot={hostEl}
+            onManagedAdded={(target) => addedTargets.push(target)}
+          />,
+        );
+      });
+
+      expect(slotsHandle.slots.shell.managed?.openAddManaged).not.toBeNull();
+
+      await act(async () => {
+        slotsHandle.slots.shell.managed!.openAddManaged!();
+        await flushAsync();
+      });
+
+      const popupRoot = slotsHandle.slots.popups.root.get()!;
+      const dialog = popupRoot.querySelector("[data-testid='rtui-add-managed-dialog']") as HTMLElement;
+      expect(dialog).not.toBeNull();
+      // Modal dialog holds the popup layer.
+      expect(winFake.calls.some(
+        (c) => c.action === "popups.setState" && (c.args as { holdCount: number }).holdCount === 1,
+      )).toBe(true);
+
+      // Managed distro is disabled; stopped distro is selectable without waking it on list.
+      const debianBtn = popupRoot.querySelector("[data-testid='rtui-wsl-distro-Debian']") as HTMLButtonElement;
+      const ubuntuBtn = popupRoot.querySelector("[data-testid='rtui-wsl-distro-Ubuntu-24.04']") as HTMLButtonElement;
+      expect(debianBtn.disabled).toBe(true);
+      expect(ubuntuBtn.disabled).toBe(false);
+      expect(winFake.calls.filter((c) => c.action === "shell.managedWslInspect")).toHaveLength(0);
+
+      // Select stopped distro -> wake warning + "Start and check".
+      await act(async () => {
+        ubuntuBtn.click();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-wake-note']")?.textContent).toContain("Checking starts this distribution");
+
+      // Inspect -> shows user, missing runtime/tools, existing cli note, and ownFleet note.
+      const inspectBtn = popupRoot.querySelector("[data-testid='rtui-wsl-inspect-btn']") as HTMLButtonElement;
+      await act(async () => {
+        inspectBtn.click();
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-user']")?.textContent).toBe("devuser");
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-missing-tools']")?.textContent).toContain("make, g++");
+      expect(dialog.textContent).toContain("terminal");
+      expect(dialog.textContent).toContain("fleet");
+      assertNoAddressOrFingerprint(dialog);
+
+      // Failed add shows alert and keeps dialog open; subsequent add succeeds and closes dialog.
+      winFake.setNextWslAddError("unusable");
+      const addBtn = popupRoot.querySelector("[data-testid='rtui-wsl-add-btn']") as HTMLButtonElement;
+      await act(async () => {
+        addBtn.click();
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-error']")?.textContent).toContain("cannot be used");
+
+      await act(async () => {
+        addBtn.click();
+        await flushAsync();
+      });
+      expect(addedTargets).toEqual(["wsl-ubuntu-24.04"]);
+      expect(popupRoot.querySelector("[data-testid='rtui-add-managed-dialog']")).toBeNull();
+      // Hold released back to 0 on close.
+      const lastPopupState = [...winFake.calls].reverse().find((c) => c.action === "popups.setState");
+      expect(lastPopupState?.args).toEqual({ holdCount: 0, showCount: 0 });
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      slotsHandle.dispose();
+      hostEl.remove();
+    }
+  });
+
+  it("renders ManagedDetailsDialog in a cross-document popup layer with live updates, nested ConfirmDialog Escape isolation, OS permissions, logs folder, bilingual locale, and zero addresses", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        platform: "darwin",
+        locale: "en",
+        managed: {
+          targets: ["home", "wsl-ubuntu"],
+          canAddManaged: true,
+          canRequestPermission: true,
+          canCaptureWindow: true,
+        },
+        popupLayer: {
+          mode: "child-window",
+          layerUrl: "fleet-desktop://app/popup.html",
+        },
+      },
+    });
+
+    const initialDetails: BridgeManagedConsoleDetails = {
+      target: "wsl-ubuntu",
+      label: "Ubuntu WSL",
+      home: false,
+      version: "1.320.0",
+      management: "cli",
+      path: "wsl",
+      lifecycle: "stopped",
+      actions: ["start", "restart", "stop"],
+      installing: false,
+      updating: false,
+      takeover: true,
+      removable: true,
+      failure: "build-tools",
+      unverified: false,
+      update: {
+        node: { installed: "22.14.0", target: "22.16.0" },
+        console: { installed: "1.320.0", target: "1.325.0" },
+      },
+      permissions: {
+        screenRecording: "denied",
+        accessibility: "not-determined",
+      },
+    };
+    fake.setManagedDetails("wsl-ubuntu", initialDetails);
+
+    const popupFixture = createPopupIframeFixture();
+    const { popupDoc, openWindow } = popupFixture;
+    const childBackend = createChildWindowPopupBackend(fake.bridge, {
+      screenDocument: document,
+      openWindow,
+    });
+    const slotsHandle = createDesktopScreenSlots(fake.bridge, {
+      connections: { fetch: vi.fn(async () => new Response(null, { status: 503 })) },
+      popups: { backend: childBackend },
+    });
+
+    const hostEl = document.createElement("div");
+    document.body.appendChild(hostEl);
+    const root: Root = createRoot(hostEl);
+
+    try {
+      await act(async () => {
+        root.render(
+          <RuntimeUiHost
+            bridge={fake.bridge}
+            popups={slotsHandle.slots.popups}
+            controller={slotsHandle.runtimeUi}
+            screenRoot={hostEl}
+          />,
+        );
+      });
+
+      await act(async () => {
+        slotsHandle.slots.shell.managed!.openDetails!("wsl-ubuntu");
+        await flushAsync();
+      });
+
+      // Dialog is mounted inside the separate popup Document (child-window backend).
+      const dialog = popupDoc.querySelector("[data-testid='rtui-managed-details-dialog']") as HTMLElement;
+      expect(dialog).not.toBeNull();
+      expect(document.querySelector("[data-testid='rtui-managed-details-dialog']")).toBeNull();
+      expect(dialog.ownerDocument).toBe(popupDoc);
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-version']")?.textContent).toBe("v1.320.0");
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-failure']")?.textContent).toContain("build tools");
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")?.textContent).toContain("22.16.0");
+      assertNoAddressOrFingerprint(dialog);
+
+      // Bilingual locale switch via shell.setLocale("ko") updates open dialog immediately.
+      await act(async () => {
+        slotsHandle.slots.shell.setLocale("ko");
+        await flushAsync();
+      });
+      expect(dialog.getAttribute("data-locale")).toBe("ko");
+      expect(popupDoc.querySelector("[data-testid='rtui-action-open-logs']")?.textContent).toBe("로그 폴더 열기");
+      expect(popupDoc.querySelector("[data-testid='rtui-action-update']")?.textContent).toBe("런타임 업데이트");
+
+      // Switch back to English and test OS permissions + logs folder.
+      await act(async () => {
+        slotsHandle.slots.shell.setLocale("en");
+        await flushAsync();
+      });
+      await act(async () => {
+        (popupDoc.querySelector("[data-testid='rtui-perm-screen-recording-btn']") as HTMLButtonElement).click();
+        (popupDoc.querySelector("[data-testid='rtui-perm-accessibility-btn']") as HTMLButtonElement).click();
+        (popupDoc.querySelector("[data-testid='rtui-action-open-logs']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(fake.calls.some(
+        (c) => c.action === "shell.managedRequestPermission"
+          && (c.args as { kind: string }).kind === "screen-recording",
+      )).toBe(true);
+      expect(fake.calls.some(
+        (c) => c.action === "shell.managedRequestPermission"
+          && (c.args as { kind: string }).kind === "accessibility",
+      )).toBe(true);
+      expect(fake.openedLogsTargets).toEqual(["wsl-ubuntu"]);
+
+      // Direct Start calls shell.managedRun without confirmation.
+      await act(async () => {
+        (popupDoc.querySelector("[data-testid='rtui-action-start']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(fake.calls.some(
+        (c) => c.action === "shell.managedRun"
+          && (c.args as { target: string; action: string }).target === "wsl-ubuntu"
+          && (c.args as { action: string }).action === "start",
+      )).toBe(true);
+
+      // Restore full action set via live managedDetailsChanged push and open nested ConfirmDialog.
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", {
+          ...initialDetails,
+          lifecycle: "running",
+          actions: ["restart", "stop"],
+          failure: null,
+        });
+        await flushAsync();
+      });
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-lifecycle']")?.textContent).toBe("running");
+
+      // Open Restart ConfirmDialog -> Escape closes ONLY ConfirmDialog, keeping ManagedDetailsDialog open!
+      await act(async () => {
+        (popupDoc.querySelector("[data-testid='rtui-action-restart']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(popupDoc.querySelector(".fc-confirm")).not.toBeNull();
+      await act(async () => {
+        popupDoc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        await flushAsync();
+      });
+      expect(popupDoc.querySelector(".fc-confirm")).toBeNull();
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-details-dialog']")).not.toBeNull();
+
+      // Confirm Update -> calls shell.managedUpdate and clears update card via live push.
+      await act(async () => {
+        (popupDoc.querySelector("[data-testid='rtui-action-update']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      const confirmBtn = popupDoc.querySelector(".fc-confirm__button--action") as HTMLButtonElement;
+      await act(async () => {
+        confirmBtn.click();
+        await flushAsync();
+      });
+      expect(fake.calls.some((c) => c.action === "shell.managedUpdate")).toBe(true);
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")).toBeNull();
+
+      // Confirm Takeover -> calls shell.managedTakeOver.
+      await act(async () => {
+        (popupDoc.querySelector("[data-testid='rtui-action-takeover']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      await act(async () => {
+        (popupDoc.querySelector(".fc-confirm__button--action") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(fake.calls.some((c) => c.action === "shell.managedTakeOver")).toBe(true);
+
+      // Confirm Stop -> calls shell.managedRun(stop) and enables Stop managing (unmanage).
+      await act(async () => {
+        (popupDoc.querySelector("[data-testid='rtui-action-stop']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      await act(async () => {
+        (popupDoc.querySelector(".fc-confirm__button--danger") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(fake.calls.some(
+        (c) => c.action === "shell.managedRun" && (c.args as { action: string }).action === "stop",
+      )).toBe(true);
+
+      // Confirm Stop managing -> calls shell.managedRemove and closes dialog cleanly.
+      await act(async () => {
+        (popupDoc.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      await act(async () => {
+        (popupDoc.querySelector(".fc-confirm__button--danger") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(fake.calls.some((c) => c.action === "shell.managedRemove")).toBe(true);
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-details-dialog']")).toBeNull();
+      const lastPopupState = [...fake.calls].reverse().find((c) => c.action === "popups.setState");
+      expect(lastPopupState?.args).toEqual({ holdCount: 0, showCount: 0 });
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      slotsHandle.dispose();
+      hostEl.remove();
+      popupFixture.cleanup();
+    }
+  });
+
+  it("prepares Option A window-level deviceFonts permission ('granted' when available, 'unavailable' when neither API exists)", () => {
+    const fakeWithBridge = createMemoryDesktopBridge();
+    const withBridge = createFontSlot(fakeWithBridge.bridge, { targetWindow: {} as Window });
+    expect(withBridge.deviceFonts.get()).toBe("granted");
+    withBridge.dispose();
+
+    const bridgeWithoutFonts = { ...fakeWithBridge.bridge, fonts: undefined };
+    const withoutAny = createFontSlot(bridgeWithoutFonts, { targetWindow: {} as Window });
+    expect(withoutAny.deviceFonts.get()).toBe("unavailable");
+    withoutAny.dispose();
+
+    const withQueryApi = createFontSlot(bridgeWithoutFonts, {
+      targetWindow: { queryLocalFonts: async () => [] } as unknown as Window,
+    });
+    expect(withQueryApi.deviceFonts.get()).toBe("granted");
+    withQueryApi.dispose();
+  });
+});
