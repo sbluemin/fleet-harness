@@ -1,9 +1,10 @@
 /**
  * Renderer-side `RemoteFrameSource` consuming main's app-scheme binary frame stream
- * (`fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>`).
+ * (`fleet-desktop://app/chrome-frames/<connectionId>/<surfaceId>?tabId=<tabId>&ticket=<ticket>`).
  *
  * Pure DOM/Fetch renderer code (Contract R4): imports ONLY `@fleet-console/protocol/desktop/browser-remote`,
  * `../../bridge/chrome.js`, and `./remote-input.js`. Never knows the remote server's origin/host/port.
+ * Requests a fresh single-use ticket via `openRemoteFrames` (`chrome.openRemoteFrames`) before every open.
  */
 
 import {
@@ -12,7 +13,7 @@ import {
   type RemoteBrowserDecodedFrame,
 } from "@fleet-console/protocol/desktop/browser-remote";
 
-import type { ChromeSurfaceRef } from "../../bridge/chrome.js";
+import type { ChromeRemoteFrameTicket, ChromeSurfaceRef } from "../../bridge/chrome.js";
 import type { RemoteFramePacket, RemoteFrameSource } from "./remote-input.js";
 
 export const CHROME_FRAME_STREAM_PATH_PREFIX = "/chrome-frames/";
@@ -20,12 +21,21 @@ const DEFAULT_MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const RETRY_BASE_MS = 250;
 const RETRY_MAX_MS = 4_000;
 
-export function buildChromeFrameStreamPath(surface: ChromeSurfaceRef, tabId: string): string {
-  return `${CHROME_FRAME_STREAM_PATH_PREFIX}${encodeURIComponent(surface.connectionId)}/${encodeURIComponent(surface.surfaceId)}?tabId=${encodeURIComponent(tabId)}`;
+export function buildChromeFrameStreamPath(
+  surface: ChromeSurfaceRef,
+  tabId: string,
+  ticket: string,
+): string {
+  return `${CHROME_FRAME_STREAM_PATH_PREFIX}${encodeURIComponent(surface.connectionId)}/${encodeURIComponent(surface.surfaceId)}?tabId=${encodeURIComponent(tabId)}&ticket=${encodeURIComponent(ticket)}`;
 }
 
 export interface AppSchemeRemoteFrameSourceOptions {
   readonly surface: ChromeSurfaceRef;
+  /** Bridge action (`chrome.openRemoteFrames`) minting a single-use local ticket per open. */
+  readonly openRemoteFrames: (input: {
+    readonly surface: ChromeSurfaceRef;
+    readonly tabId: string;
+  }) => Promise<ChromeRemoteFrameTicket | null>;
   /** Optional base URL prepended to the path (defaults to `""` for same-origin `fleet-desktop://app`). */
   readonly baseUrl?: string;
   readonly fetch?: typeof globalThis.fetch;
@@ -147,9 +157,23 @@ export function createAppSchemeRemoteFrameSource(
     const alive = (): boolean => !disposed && activeController === controller && !controller.signal.aborted;
     let lastSeq = 0;
     let retry = 0;
-    const url = `${baseUrl}${buildChromeFrameStreamPath(options.surface, tabId)}`;
 
     while (alive()) {
+      let issued: ChromeRemoteFrameTicket | null;
+      try {
+        issued = await options.openRemoteFrames({ surface: options.surface, tabId });
+      } catch {
+        if (!alive()) return;
+        retry += 1;
+        await pause(Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(4, retry)), controller.signal);
+        continue;
+      }
+      if (!alive()) return;
+      if (!issued || !issued.ticket) {
+        return;
+      }
+
+      const url = `${baseUrl}${buildChromeFrameStreamPath(options.surface, tabId, issued.ticket)}`;
       try {
         const response = await fetchImpl(url, {
           method: "GET",

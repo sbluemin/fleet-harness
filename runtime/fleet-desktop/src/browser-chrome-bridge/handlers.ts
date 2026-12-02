@@ -12,6 +12,7 @@ import {
   type ChromeImportResult,
   type ChromeImportSources,
   type ChromeLang,
+  type ChromeRemoteFrameTicket,
   type ChromeSuggestResult,
   type ChromeSuggestion,
   type ChromeSurfaceRef,
@@ -44,6 +45,12 @@ export interface ChromeBridgeHandlersDeps {
   readonly pageEvents: ChromeBridgePageEvents;
   readonly lang: () => ChromeLang;
   readonly attachmentBroker?: ChromeAttachmentBroker;
+  /** Optional hub ticket issuer used by `chrome.openRemoteFrames` when not overridden on the surface. */
+  readonly issueRemoteFrameTicket?: (input: {
+    readonly surface: ChromeSurfaceRef;
+    readonly tabId: string;
+    readonly windowId: string;
+  }) => ChromeRemoteFrameTicket | null;
   readonly translate?: (lang: ChromeLang) => ChromeBridgeTranslator;
   /** Optional sanitizer applied to error strings before notifying the chrome document. */
   readonly sanitizeNotice?: (text: string) => string;
@@ -823,6 +830,20 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       // Plaintext password reveal exists ONLY for local managed surfaces on the managing machine.
       if (surface.kind !== "managed") return;
       surface.setPasswordReveal?.(args.promptId, args.rect);
+    },
+
+    openRemoteFrames(args, caller): ChromeRemoteFrameTicket | null {
+      const surface = authorize("openRemoteFrames", args.surface, caller);
+      // Managed local surfaces use native page views, not remote frame streaming.
+      if (surface.kind === "managed") return null;
+      if (surface.issueRemoteFrameTicket) {
+        return surface.issueRemoteFrameTicket({ tabId: args.tabId, windowId: caller.windowId });
+      }
+      return deps.issueRemoteFrameTicket?.({
+        surface: surface.ref,
+        tabId: args.tabId,
+        windowId: caller.windowId,
+      }) ?? null;
     },
   };
 

@@ -77,6 +77,7 @@ function createMockActions(deliverResult: { readonly delivered: boolean } = { de
     pickPassword: make(),
     answerPasswordPrompt: make(),
     setPasswordRevealRect: make(),
+    openRemoteFrames: make(),
   } as unknown as ChromeBridgeClient;
 }
 

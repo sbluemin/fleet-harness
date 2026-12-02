@@ -114,6 +114,16 @@ export interface ChromeCaptureResult {
   readonly height: number;
 }
 
+/**
+ * Single-use, short-lived local channel key bound to (caller window, surface, tabId)
+ * for opening the app-scheme remote frame stream (`fleet-desktop://app/chrome-frames/...`).
+ * Never a server credential, origin, or cookie.
+ */
+export interface ChromeRemoteFrameTicket {
+  readonly ticket: string;
+  readonly expiresInMs: number;
+}
+
 export interface ChromeControlPointer {
   readonly x: number;
   readonly y: number;
@@ -807,6 +817,26 @@ export const CHROME_BRIDGE_ACTIONS = {
       const rect = validateCssRect(raw.rect);
       if (!rect) return null;
       return { surface, promptId: raw.promptId, rect };
+    },
+  }),
+
+  /**
+   * Issues a single-use, short-lived ticket bound to (caller window, surface, tabId) so the
+   * authorized document can open the local app-scheme remote frame stream.
+   */
+  openRemoteFrames: defineAction<
+    "chrome.openRemoteFrames",
+    { readonly surface: ChromeSurfaceRef; readonly tabId: string },
+    ChromeRemoteFrameTicket | null
+  >({
+    name: "chrome.openRemoteFrames",
+    budget: { capacity: 15, refillPerSecond: 5 },
+    detachedAllowed: true,
+    validate: (raw) => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.tabId)) return null;
+      return { surface, tabId: raw.tabId };
     },
   }),
 } as const;

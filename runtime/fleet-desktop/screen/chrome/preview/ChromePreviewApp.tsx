@@ -408,6 +408,7 @@ export function ChromePreviewApp(): ReactElement {
       pickPassword: mockCall("pickPassword"),
       answerPasswordPrompt: mockCall("answerPasswordPrompt"),
       setPasswordRevealRect: mockCall("setPasswordRevealRect"),
+      openRemoteFrames: mockCall("openRemoteFrames"),
     } as unknown as ChromeBridgeClient;
   }, []);
 

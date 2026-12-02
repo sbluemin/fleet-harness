@@ -78,6 +78,7 @@ function createMockActions(overrides?: Partial<Record<keyof ChromeBridgeClient, 
     pickPassword: make(),
     answerPasswordPrompt: make(),
     setPasswordRevealRect: make(),
+    openRemoteFrames: make(),
     ...overrides,
   } as unknown as ChromeBridgeClient;
   return actions;
