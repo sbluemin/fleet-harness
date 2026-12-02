@@ -2,7 +2,7 @@
    지휘관 Inner Loop Flow(commander-flow.css)와 같은 토큰·표면 문법을 공유한다:
    - 색·활자·굵기·반경은 theme.css 토큰만 소비한다.
    - 왼쪽 띠(border-left)는 쓰지 않고 균일한 1px 전체 둘레와 정숙한 면 틴트로 상태를 구분한다.
-   - 오류와 재시도 사유는 모바일을 포함해 절대 잘리지 않도록 줄바꿈을 허용한다. */
+   - 실행 알림과 전달 오류 문구는 모바일을 포함해 절대 잘리지 않도록 줄바꿈을 허용한다. */
 
 @keyframes dispatch-flow-enter {
   from {
@@ -250,11 +250,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.dispatch-flow-ribbon-retry {
-  color: var(--warn-ink);
-  font-weight: var(--weight-medium);
-}
-
 .dispatch-flow-ribbon-chev {
   flex: none;
   width: 12px;
@@ -283,10 +278,6 @@
   border-color: color-mix(in oklab, var(--positive) 38%, var(--hairline));
 }
 
-.dispatch-flow-compact.has-error {
-  border-color: color-mix(in oklab, var(--coral) 55%, var(--hairline));
-}
-
 .dispatch-flow-compact-body {
   display: flex;
   flex-direction: column;
@@ -312,10 +303,6 @@
 
 .dispatch-flow-canvas.is-live {
   border-color: color-mix(in oklab, var(--aurora) 48%, var(--hairline));
-}
-
-.dispatch-flow-canvas.has-error {
-  border-color: color-mix(in oklab, var(--coral) 55%, var(--hairline));
 }
 
 .dispatch-flow-head {
@@ -490,11 +477,6 @@
   border: 1px solid var(--hairline);
   background: var(--surface-capsule);
   min-width: 0;
-}
-
-.dispatch-flow-node.is-fail {
-  border-color: color-mix(in oklab, var(--coral) 55%, var(--hairline));
-  background: color-mix(in oklab, var(--coral-glow) 30%, var(--surface-capsule));
 }
 
 .dispatch-flow-node.is-live {
@@ -768,12 +750,6 @@ button.dispatch-flow-step:focus-visible {
   border-color: color-mix(in oklab, var(--warn) 38%, var(--hairline));
 }
 
-.dispatch-flow-step.is-fail {
-  color: var(--coral-ink);
-  background: var(--coral-glow);
-  border-color: color-mix(in oklab, var(--coral) 45%, transparent);
-}
-
 .dispatch-flow-step.is-selected {
   background: var(--wash-selected);
   border-color: var(--hairline-strong);
@@ -800,13 +776,6 @@ button.dispatch-flow-step:focus-visible {
   background: var(--warn-glow);
   border-color: var(--warn);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 40%, transparent);
-}
-
-.dispatch-flow-step.is-fail.is-selected {
-  color: var(--coral-ink);
-  background: var(--coral-glow);
-  border-color: var(--coral);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--coral) 45%, transparent);
 }
 
 .dispatch-flow-step-status {
@@ -855,7 +824,7 @@ button.dispatch-flow-step:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 비절단 오류 / 재시도 / 경고 알림 카드 (왼쪽 띠 없음) ──────────────── */
+/* ── 비절단 실행 알림 / 전달 오류 카드 (왼쪽 띠 없음) ────────────────── */
 
 .dispatch-alert {
   align-self: flex-start;
@@ -869,11 +838,6 @@ button.dispatch-flow-step:focus-visible {
   border: 1px solid color-mix(in oklab, var(--coral) 48%, var(--hairline));
   background: var(--coral-glow);
   font-size: var(--t-xs);
-}
-
-.dispatch-flow-compact .dispatch-alert,
-.dispatch-flow-canvas .dispatch-alert {
-  max-width: 100%;
 }
 
 :root[data-view-mode="mobile"] .dispatch-alert {

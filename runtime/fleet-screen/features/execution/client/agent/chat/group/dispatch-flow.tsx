@@ -9,7 +9,6 @@ import type { RelayOpener } from "./group-relay.js";
 import { SpeakerMark, SpeakerName } from "./speaker-mark.js";
 import type {
   BoardActionEntry,
-  DispatchErrorRecord,
   DispatchExchange,
   DispatchFlowGroup,
   DispatchObjectiveNode,
@@ -49,9 +48,9 @@ function conciseExcerpt(text: string, max = 220): string {
 }
 
 function wireToneClass(target: DispatchObjectiveNode, isLive: boolean): string {
-  if (target.hasUnrecoveredFailure) return "is-fail";
   if (isLive) return "is-live";
-  if (target.hasFailure || target.finalTone === "warn") return "is-warn";
+  if (target.finalTone === "fail") return "is-fail";
+  if (target.finalTone === "warn") return "is-warn";
   if (target.finalTone === "done") return "is-done";
   if (target.finalTone === "active") return "is-active";
   return "";
@@ -194,8 +193,6 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
     return () => observer.disconnect();
   }, [expanded, isMultiTarget, group.targets.length, targetKeysSig, selectedStepId, expandedStepTargets]);
 
-  const allErrors: readonly DispatchErrorRecord[] = [...group.unrecoveredErrors, ...group.recoveredErrors];
-
   if (!expanded) {
     const visibleTargets = group.targets.slice(0, 2);
     const hiddenCount = group.targets.length - visibleTargets.length;
@@ -263,7 +260,6 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
             </span>
           </span>
           <span className="dispatch-flow-ribbon-meta">
-            {group.recoveredErrors.length > 0 ? <span className="dispatch-flow-ribbon-retry">⚠ {t("group.dispatch.retried")}</span> : null}
             {singleTarget?.liveStatus ? (
               <span className={`dispatch-flow-live-status is-${singleTarget.liveStatus.tone}`}>
                 <span className="dispatch-flow-live-status-dot" aria-hidden="true" />
@@ -283,9 +279,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   const renderTargetBody = (target: DispatchObjectiveNode) => {
     const mark = target.targetId && references?.mark ? references.mark(target.targetId) : null;
     const openTarget = openEntry(onOpenRecord, target.openableEntry);
-    const liveStatus = target.hasUnrecoveredFailure
-      ? null
-      : target.liveStatus;
+    const liveStatus = target.liveStatus;
     const isExpandedSteps = Boolean(expandedStepTargets[target.key]);
     const hiddenLeadCount = !isExpandedSteps && target.steps.length > COMPRESS_STEP_THRESHOLD
       ? target.steps.length - COMPRESS_VISIBLE_TAIL
@@ -340,7 +334,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
             const hasReason = step.reason.length > 0;
             const isSelected = selectedStepId === step.id;
             const cls = `dispatch-flow-step is-${step.tone}${step.isEarlier ? " is-earlier" : ""}${isSelected ? " is-selected" : ""}`;
-            const prefix = step.failed ? "✕ " : hasReason ? "◆ " : "";
+            const prefix = hasReason ? "◆ " : "";
             const stepTime = formatTime(step.at, language);
             return (
               <React.Fragment key={step.id}>
@@ -372,87 +366,48 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
     );
   };
 
-  const renderDetailsAndErrors = () => (
-    <>
-      {selectedStep ? (
-        <div className="dispatch-flow-reason" role="region" aria-label={t("group.dispatch.reasonHeading", { action: selectedStep.step.action })}>
-          <div className="dispatch-flow-reason-head">
-            <span className="dispatch-flow-reason-title">
-              ◆ {isMultiTarget ? `${selectedStep.target.title} · ` : ""}{t("group.dispatch.reasonHeading", { action: selectedStep.step.action })}
-            </span>
-            <span className="dispatch-flow-reason-meta">
-              {formatTime(selectedStep.step.at, language) ? (
-                <span className="dispatch-flow-reason-time">{formatTime(selectedStep.step.at, language)}</span>
-              ) : null}
-              <button
-                type="button"
-                className="dispatch-flow-collapse"
-                onClick={() => setSelectedStepId(null)}
-              >
-                {t("group.dispatch.reasonClose")}
-              </button>
-            </span>
-          </div>
-          <StreamedMarkdown text={selectedStep.step.reason} streaming={false} className="group-chat-md markdown-body" language={language} />
+  const renderStepDetails = () => (
+    selectedStep ? (
+      <div className="dispatch-flow-reason" role="region" aria-label={t("group.dispatch.reasonHeading", { action: selectedStep.step.action })}>
+        <div className="dispatch-flow-reason-head">
+          <span className="dispatch-flow-reason-title">
+            ◆ {isMultiTarget ? `${selectedStep.target.title} · ` : ""}{t("group.dispatch.reasonHeading", { action: selectedStep.step.action })}
+          </span>
+          <span className="dispatch-flow-reason-meta">
+            {formatTime(selectedStep.step.at, language) ? (
+              <span className="dispatch-flow-reason-time">{formatTime(selectedStep.step.at, language)}</span>
+            ) : null}
+            <button
+              type="button"
+              className="dispatch-flow-collapse"
+              onClick={() => setSelectedStepId(null)}
+            >
+              {t("group.dispatch.reasonClose")}
+            </button>
+          </span>
         </div>
-      ) : null}
-
-      {allErrors.map((err) => {
-        const openErrTarget = openEntry(onOpenRecord, err.openableEntry);
-        const sec = err.recoveredAfterMs !== null ? Math.max(1, Math.round(err.recoveredAfterMs / 1000)) : null;
-        const time = formatTime(err.at, language);
-        return (
-          <div
-            key={err.id}
-            className={`dispatch-alert${err.recovered ? " is-warn" : ""}`}
-            role={err.recovered ? "status" : "alert"}
-          >
-            <div className="dispatch-alert-head">
-              <span className="dispatch-alert-title">
-                {err.recovered
-                  ? `⚠ ${t("group.dispatch.retryRecovered", { action: err.action })}`
-                  : `✕ ${t("group.dispatch.failed", { action: err.action })} · ${err.targetTitle}`}
-              </span>
-              <span className="dispatch-alert-meta">
-                {err.recovered && sec !== null ? t("group.dispatch.retryAfterSec", { sec }) : time}
-              </span>
-              {!err.recovered && openErrTarget ? (
-                <button type="button" className="dispatch-flow-open" onClick={openErrTarget}>
-                  <span>{t("group.dispatch.openTarget")}</span>
-                  <span aria-hidden="true">↗</span>
-                </button>
-              ) : null}
-            </div>
-            <div className="dispatch-alert-body">{err.message}</div>
-          </div>
-        );
-      })}
-    </>
+        <StreamedMarkdown text={selectedStep.step.reason} streaming={false} className="group-chat-md markdown-body" language={language} />
+      </div>
+    ) : null
   );
 
   // 단일 목표(1개): 허브·와이어·도트 그리드 없이 컴팩트 카드로 표시한다.
   if (!isMultiTarget) {
     const target = group.targets[0]!;
-    const isDoneCard = !group.isLive && !target.hasUnrecoveredFailure && target.liveStatus?.tone === "done";
+    const isDoneCard = !group.isLive && target.liveStatus?.tone === "done";
     return (
       <div
         className="dispatch-flow"
         data-entry-ids={group.entryIds.join(" ")}
       >
         <section
-          className={`dispatch-flow-compact${group.isLive ? " is-live" : ""}${isDoneCard ? " is-done" : ""}${group.unrecoveredErrors.length > 0 ? " has-error" : ""}`}
+          className={`dispatch-flow-compact${group.isLive ? " is-live" : ""}${isDoneCard ? " is-done" : ""}`}
           aria-label={t("group.dispatch.aria")}
         >
           <div className="dispatch-flow-head">
             <span className="dispatch-flow-head-left">
               {group.isLive ? <span className="dispatch-flow-live-dot" aria-hidden="true" /> : null}
-              <span>
-                {group.isLive
-                  ? t("group.dispatch.liveCompact")
-                  : group.unrecoveredErrors.length > 0
-                    ? t("group.dispatch.blocked")
-                    : t("group.dispatch.flowTitle")}
-              </span>
+              <span>{group.isLive ? t("group.dispatch.liveCompact") : t("group.dispatch.flowTitle")}</span>
               {timeRange ? (
                 <>
                   <span className="dispatch-flow-sep" aria-hidden="true">·</span>
@@ -483,7 +438,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
             {renderTargetBody(target)}
           </div>
 
-          {renderDetailsAndErrors()}
+          {renderStepDetails()}
         </section>
       </div>
     );
@@ -501,19 +456,13 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
       data-entry-ids={group.entryIds.join(" ")}
     >
       <section
-        className={`dispatch-flow-canvas${group.isLive ? " is-live" : ""}${group.unrecoveredErrors.length > 0 ? " has-error" : ""}`}
+        className={`dispatch-flow-canvas${group.isLive ? " is-live" : ""}`}
         aria-label={t("group.dispatch.aria")}
       >
         <div className="dispatch-flow-head">
           <span className="dispatch-flow-head-left">
             {group.isLive ? <span className="dispatch-flow-live-dot" aria-hidden="true" /> : null}
-            <span>
-              {group.isLive
-                ? t("group.dispatch.live")
-                : group.unrecoveredErrors.length > 0
-                  ? t("group.dispatch.blocked")
-                  : t("group.dispatch.title")}
-            </span>
+            <span>{group.isLive ? t("group.dispatch.live") : t("group.dispatch.title")}</span>
             {timeRange ? (
               <>
                 <span className="dispatch-flow-sep" aria-hidden="true">·</span>
@@ -569,7 +518,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
               <div
                 key={target.key}
                 ref={(el) => { nodeRefs.current[index] = el; }}
-                className={`dispatch-flow-node${target.hasUnrecoveredFailure ? " is-fail" : ""}${group.isLive ? " is-live" : ""}`}
+                className={`dispatch-flow-node${group.isLive ? " is-live" : ""}`}
               >
                 {renderTargetBody(target)}
               </div>
@@ -577,7 +526,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
           </div>
         </div>
 
-        {renderDetailsAndErrors()}
+        {renderStepDetails()}
       </section>
     </div>
   );
