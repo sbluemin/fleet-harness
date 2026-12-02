@@ -1,0 +1,66 @@
+{
+  "pluginOriginAuthored": {
+    "seq": 1,
+    "event": {
+      "kind": "dispatch",
+      "by": {
+        "kind": "plugin",
+        "pluginId": "objectives",
+        "humanInput": {
+          "id": "10d824d9-7c30-4c0b-a15f-47f122e95b29",
+          "targetObjectiveId": "member",
+          "copy": true,
+          "act": "start",
+          "author": "commodore"
+        }
+      },
+      "text": "Commence the missions.\n\n> Keep the light theme readable.",
+      "format": "markdown"
+    }
+  },
+  "pluginOriginWithAttachment": {
+    "seq": 1,
+    "event": {
+      "kind": "dispatch",
+      "by": {
+        "kind": "plugin",
+        "pluginId": "objectives",
+        "humanInput": {
+          "id": "10d824d9-7c30-4c0b-a15f-47f122e95b29"
+        }
+      },
+      "text": "look at this",
+      "attachments": [
+        {
+          "id": "att-1"
+        }
+      ]
+    }
+  },
+  "maskedWriteToolDetail": {
+    "seq": 1,
+    "event": {
+      "kind": "tool",
+      "name": "Write",
+      "detail": "src/example.ts",
+      "toolDetail": {
+        "sections": [
+          {
+            "kind": "write",
+            "text": "const token = \"[가림]\";\nconst api_key = \"[가림]\";\nconst password = \"[가림]\";\nconst private_key = `[가림]\n\n`;\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline",
+            "masked": true,
+            "truncated": true,
+            "totalLines": 247
+          }
+        ]
+      },
+      "id": "call-1",
+      "change": {
+        "file": "src/example.ts",
+        "added": 0,
+        "removed": 0,
+        "written": 246
+      }
+    }
+  }
+}
