@@ -6,6 +6,7 @@ import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePo
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
+import { getTransitionalServer, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { getT } from "./i18n/index.js";
@@ -15,6 +16,10 @@ import { LinkText } from "./link-text.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 import { attachmentFileUrl, resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import "./result-window.css";
+
+function resolveObjectiveMediaUrl(path: string): string {
+  return getTransitionalServer() ? serverMediaUrl(path) : path;
+}
 
 // 레일·탭의 수명 밖에 둔다. 선택한 목표가 아니라 창을 연 목표의 현재 보드를 계속 읽는다.
 // `shared` 가 있으면 증거 대신 그 목표 공유 폴더 목록을 같은 창에 읽기 전용으로 보인다.
@@ -289,21 +294,21 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
         <div className={`objectives-rw-stage${hasSteps ? " has-steps" : ""}`}>
           {attachmentMode
             ? attachment
-              ? <img className="objectives-rw-image" key={attachment.id} src={attachmentFileUrl(opened.objectiveId, attachment.id)} alt={attachmentLabel} draggable={false} />
+              ? <img className="objectives-rw-image" key={attachment.id} src={resolveObjectiveMediaUrl(attachmentFileUrl(opened.objectiveId, attachment.id))} alt={attachmentLabel} draggable={false} />
               : <p className="objectives-result-textstate" role="status">{t("objectives.results.window.empty")}</p>
             : sharedMode && sharedFolder.failed
               ? <p className="objectives-result-textstate" role="status">{t("objectives.shared.failed")}</p>
             : sharedMode && !shared
               ? <p className="objectives-result-textstate" role="status">{t("objectives.shared.empty")}</p>
             : shared ? !sharedFolderPreviewable(shared)
-              ? <div className="objectives-rw-link-card"><div className="objectives-rw-artifact"><b>{sharedName}</b><span>{t("objectives.shared.noPreview")} · {bytesLabel(shared.bytes)}</span><a href={sharedFileUrl(opened.objectiveId, shared.path, true)} download>{t("objectives.shared.download")}</a></div></div>
+              ? <div className="objectives-rw-link-card"><div className="objectives-rw-artifact"><b>{sharedName}</b><span>{t("objectives.shared.noPreview")} · {bytesLabel(shared.bytes)}</span><a href={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path, true))} download>{t("objectives.shared.download")}</a></div></div>
               : shared.kind === "image"
-                ? <img className="objectives-rw-image" key={shared.path} src={sharedFileUrl(opened.objectiveId, shared.path)} alt={sharedName} draggable={false} />
+                ? <img className="objectives-rw-image" key={shared.path} src={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path))} alt={sharedName} draggable={false} />
                 : <EvidenceTextContent key={shared.path} t={t} plain={!/\.md$/i.test(sharedName)} src={sharedFileUrl(opened.objectiveId, shared.path)} name={sharedName} />
             : !result || !objective ? <p className="objectives-result-textstate" role="status">{t(!sharedMode && sharedFolder.failed && (objective?.results.length ?? 0) === 0 ? "objectives.shared.failed" : "objectives.results.window.empty")}</p>
             : result.kind === "evidence" ? result.mediaType === "text/plain"
               ? <EvidenceTextContent key={`${result.id}:${result.evidenceId}`} t={t} src={resultFileUrl(objective.id, result)} name={result.name} />
-              : <img className="objectives-rw-image" key={`${result.id}:${result.evidenceId}`} src={resultFileUrl(objective.id, result)} alt={title} draggable={false} />
+              : <img className="objectives-rw-image" key={`${result.id}:${result.evidenceId}`} src={resolveObjectiveMediaUrl(resultFileUrl(objective.id, result))} alt={title} draggable={false} />
             : <div className="objectives-rw-link-card">{result.kind === "pr" ? <PrRow result={result} t={t} language={language} now={now} missionTag="" /> : <div className="objectives-rw-artifact"><b>{title}</b><span>claude.ai</span>{result.note ? <p>{result.note}</p> : null}<p>{t("objectives.results.artifact.notice")}</p><a href={result.url} target="_blank" rel="noopener noreferrer">{t("objectives.results.artifact.newTab")} ↗</a></div>}</div>}
           {attachmentMode
             ? attachments.length > 1 && attachment ? <>
@@ -321,16 +326,16 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
         <div ref={footRef} className="objectives-rw-foot">
         {attachmentMode
           ? attachment ? <div className="objectives-rw-caption" aria-live="polite"><b>{attachmentLabel}</b><span>{t("objectives.att.position", { n: shownAttachmentAt + 1, count: attachments.length })}{` · ${attachment.name}`}{attachment.width && attachment.height ? ` · ${attachment.width}×${attachment.height}` : ""}</span></div> : null
-          : shared ? <div className="objectives-rw-caption" aria-live="polite"><b>{sharedName}</b>{shared.path !== sharedName ? <span className="is-mono">{shared.path}</span> : null}<span>{t("objectives.att.position", { n: sharedIndex + 1, count: sharedOrdered.length })} · {bytesLabel(shared.bytes)} · {absolute(shared.modifiedAt, language)}{sharedFolder.list?.truncated ? ` · ${t("objectives.shared.truncated")}` : ""}</span><a className="objectives-rw-download" href={sharedFileUrl(opened.objectiveId, shared.path, true)} download>{t("objectives.shared.download")}</a></div>
+          : shared ? <div className="objectives-rw-caption" aria-live="polite"><b>{sharedName}</b>{shared.path !== sharedName ? <span className="is-mono">{shared.path}</span> : null}<span>{t("objectives.att.position", { n: sharedIndex + 1, count: sharedOrdered.length })} · {bytesLabel(shared.bytes)} · {absolute(shared.modifiedAt, language)}{sharedFolder.list?.truncated ? ` · ${t("objectives.shared.truncated")}` : ""}</span><a className="objectives-rw-download" href={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path, true))} download>{t("objectives.shared.download")}</a></div>
         : result ? <div className="objectives-rw-caption" aria-live="polite"><b>{title}</b>{result.note && result.kind === "evidence" ? <span><LinkText text={result.note} /></span> : null}<span>{t("objectives.att.position", { n: index + 1, count: ordered.length })}{result.kind === "evidence" ? ` · ${result.name} · ${bytesLabel(result.bytes)}${result.width && result.height ? ` · ${result.width}×${result.height}` : ""} · ${absolute(result.capturedAt, language)}` : ""}</span></div> : null}
         {attachmentMode
           ? attachments.length > 0 ? <nav className="objectives-rw-strip" aria-label={heading}>
-          <div className="objectives-rw-strip-group">{attachments.map((entry) => <button key={entry.id} type="button" aria-current={entry.id === attachment?.id} aria-label={t("objectives.att.open", { label: t("objectives.att.label", { n: entry.n }), name: entry.name })} title={`${t("objectives.att.label", { n: entry.n })} · ${entry.name}`} onClick={() => chooseAttachment(entry.id)}><img src={attachmentFileUrl(opened.objectiveId, entry.id)} alt="" loading="lazy" draggable={false} /></button>)}</div>
+          <div className="objectives-rw-strip-group">{attachments.map((entry) => <button key={entry.id} type="button" aria-current={entry.id === attachment?.id} aria-label={t("objectives.att.open", { label: t("objectives.att.label", { n: entry.n }), name: entry.name })} title={`${t("objectives.att.label", { n: entry.n })} · ${entry.name}`} onClick={() => chooseAttachment(entry.id)}><img src={resolveObjectiveMediaUrl(attachmentFileUrl(opened.objectiveId, entry.id))} alt="" loading="lazy" draggable={false} /></button>)}</div>
         </nav> : null
           : sharedMode ? <nav className="objectives-rw-strip" aria-label={t("objectives.shared.title")}>
-          {sharedGroups.map((item) => <div key={item.id} className="objectives-rw-strip-group"><span className="objectives-rw-strip-n">{t(`objectives.shared.group.${item.id}`)}</span>{item.entries.map((entry) => <button key={entry.path} type="button" aria-current={entry.path === shared?.path} aria-label={t("objectives.shared.openAria", { name: entry.path })} title={entry.path} onClick={() => chooseShared(entry.path)}>{entry.kind === "image" && sharedFolderPreviewable(entry) ? <img src={sharedFileUrl(opened.objectiveId, entry.path)} alt="" loading="lazy" draggable={false} /> : <span>{entry.path.split("/").at(-1)?.match(/\.([^.]+)$/)?.[1]?.toUpperCase().slice(0, 5) ?? t("objectives.shared.kind.file")}</span>}</button>)}</div>)}
+          {sharedGroups.map((item) => <div key={item.id} className="objectives-rw-strip-group"><span className="objectives-rw-strip-n">{t(`objectives.shared.group.${item.id}`)}</span>{item.entries.map((entry) => <button key={entry.path} type="button" aria-current={entry.path === shared?.path} aria-label={t("objectives.shared.openAria", { name: entry.path })} title={entry.path} onClick={() => chooseShared(entry.path)}>{entry.kind === "image" && sharedFolderPreviewable(entry) ? <img src={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, entry.path))} alt="" loading="lazy" draggable={false} /> : <span>{entry.path.split("/").at(-1)?.match(/\.([^.]+)$/)?.[1]?.toUpperCase().slice(0, 5) ?? t("objectives.shared.kind.file")}</span>}</button>)}</div>)}
         </nav> : <nav className="objectives-rw-strip" aria-label={t("objectives.results.title")}>
-          {groups.map((item) => <div key={item.id} className="objectives-rw-strip-group"><span className="objectives-rw-strip-n" title={label(item)}>{item.n || "—"}</span>{item.results.map((entry) => <button key={entry.id} type="button" aria-current={entry.id === result?.id} aria-label={`${label(item)} · ${resultLabel(entry, t("objectives.results.artifact.untitled"))}`} title={resultLabel(entry, t("objectives.results.artifact.untitled"))} onClick={() => choose(entry.id)}>{entry.kind === "evidence" && entry.mediaType !== "text/plain" ? <img src={resultFileUrl(opened.objectiveId, entry)} alt="" loading="lazy" draggable={false} /> : <span>{entry.kind === "evidence" ? entry.name.split(".").at(-1)?.toUpperCase().slice(0, 5) ?? "TXT" : entry.kind === "pr" ? "PR" : "↗"}</span>}</button>)}</div>)}
+          {groups.map((item) => <div key={item.id} className="objectives-rw-strip-group"><span className="objectives-rw-strip-n" title={label(item)}>{item.n || "—"}</span>{item.results.map((entry) => <button key={entry.id} type="button" aria-current={entry.id === result?.id} aria-label={`${label(item)} · ${resultLabel(entry, t("objectives.results.artifact.untitled"))}`} title={resultLabel(entry, t("objectives.results.artifact.untitled"))} onClick={() => choose(entry.id)}>{entry.kind === "evidence" && entry.mediaType !== "text/plain" ? <img src={resolveObjectiveMediaUrl(resultFileUrl(opened.objectiveId, entry))} alt="" loading="lazy" draggable={false} /> : <span>{entry.kind === "evidence" ? entry.name.split(".").at(-1)?.toUpperCase().slice(0, 5) ?? "TXT" : entry.kind === "pr" ? "PR" : "↗"}</span>}</button>)}</div>)}
         </nav>}
         </div>
       </div>
