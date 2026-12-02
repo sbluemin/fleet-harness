@@ -13,6 +13,7 @@ import type {
   PageSurface,
   PopupLayerSlot,
   ScreenSlots,
+  ServerAddResult,
   ServerConnection,
   ServerEventStream,
   ServerManagement,
@@ -549,12 +550,86 @@ export function createFakeManagedConsoleControls(
   };
 }
 
+export interface FakeServerManagementOptions {
+  readonly onAdd?: (accessLink: string) => ServerAddResult | Promise<ServerAddResult>;
+  readonly onForget?: (id: string) => void | Promise<void>;
+  readonly onRename?: (id: string, label: string) => void | Promise<void>;
+  readonly scanAccessLink?: (() => Promise<string | null>) | null;
+  /** false이면 `onExternalAdd`를 `null`로 둔다(기본값 true). */
+  readonly supportExternalAdd?: boolean;
+}
+
+export interface FakeServerManagement extends ServerManagement {
+  readonly addCalls: string[];
+  readonly forgetCalls: string[];
+  readonly renameCalls: Array<{ readonly id: string; readonly label: string }>;
+  readonly listenerCount: number;
+  /**
+   * 런타임이 OS 링크 등으로 스스로 시작한 서버 추가 결과를 발행한다(계약 v0.45 `ServerManagement.onExternalAdd`).
+   * - 리스너가 있으면 즉시 전달한다(같은 실패를 두 번 발행하면 두 번 전달).
+   * - 리스너가 없으면 마지막 결과 하나만 보관했다가 다음 리스너가 붙는 순간 전달하고 비운다.
+   */
+  emitExternalAdd(result: ServerAddResult): void;
+}
+
+export function createFakeServerManagement(options: FakeServerManagementOptions = {}): FakeServerManagement {
+  const addCalls: string[] = [];
+  const forgetCalls: string[] = [];
+  const renameCalls: Array<{ readonly id: string; readonly label: string }> = [];
+  const listeners = new Set<(result: ServerAddResult) => void>();
+  let pendingExternalAdd: ServerAddResult | null = null;
+  const supportExternalAdd = options.supportExternalAdd !== false;
+
+  return {
+    addCalls,
+    forgetCalls,
+    renameCalls,
+    get listenerCount() { return listeners.size; },
+    async add(accessLink: string): Promise<ServerAddResult> {
+      addCalls.push(accessLink);
+      if (options.onAdd) return await options.onAdd(accessLink);
+      return { ok: true, id: `srv-added-${addCalls.length}` };
+    },
+    onExternalAdd: supportExternalAdd
+      ? (listener: (result: ServerAddResult) => void): (() => void) => {
+          listeners.add(listener);
+          if (pendingExternalAdd !== null) {
+            const buffered = pendingExternalAdd;
+            pendingExternalAdd = null;
+            listener(buffered);
+          }
+          return () => { listeners.delete(listener); };
+        }
+      : null,
+    async forget(id: string): Promise<void> {
+      forgetCalls.push(id);
+      await options.onForget?.(id);
+    },
+    async rename(id: string, label: string): Promise<void> {
+      renameCalls.push({ id, label });
+      await options.onRename?.(id, label);
+    },
+    scanAccessLink: options.scanAccessLink !== undefined ? options.scanAccessLink : null,
+    emitExternalAdd(result: ServerAddResult): void {
+      if (!supportExternalAdd) return;
+      if (listeners.size === 0) {
+        pendingExternalAdd = result;
+        return;
+      }
+      for (const listener of [...listeners]) {
+        listener(result);
+      }
+    },
+  };
+}
+
 export interface FakeScreenSlotsBundle {
   readonly slots: ScreenSlots;
   readonly connections: {
     readonly all: FakeSlotValue<readonly ServerConnection[]>;
     readonly primary: FakeServerConnection | null;
   };
+  readonly manage: FakeServerManagement | null;
   readonly storage: FakeDeviceStorage;
   readonly popups: {
     readonly root: FakeSlotValue<HTMLElement | null>;
@@ -581,6 +656,8 @@ export interface CreateFakeScreenSlotsOptions {
   readonly home?: FakeServerConnection | null;
   readonly preferred?: string | null;
   readonly manage?: ServerManagement | null;
+  /** true이면 `createFakeServerManagement()`를 생성해 `slots.connections.manage`와 `bundle.manage`에 꽂는다. */
+  readonly withManage?: boolean | FakeServerManagementOptions;
   readonly layout?: ShellSlot["layout"];
   readonly appVersion?: string | null;
   /** 기본값 `""`(앱 출처 뿌리). 웹·모바일을 흉내 낼 때는 `"/console"`. */
@@ -713,10 +790,14 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
       }
     : null;
 
+  const fakeManage = options.manage === undefined && options.withManage
+    ? createFakeServerManagement(typeof options.withManage === "object" ? options.withManage : undefined)
+    : null;
+
   const connectionSlot: ConnectionSlot = {
     all: allConnections,
     home,
-    manage: options.manage !== undefined ? options.manage : null,
+    manage: options.manage !== undefined ? options.manage : fakeManage,
     preferred: options.preferred ?? null,
   };
 
@@ -743,6 +824,7 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
   return {
     slots: { connections: connectionSlot, shell, popups, pages, fonts, updates },
     connections: { all: allConnections, primary: initialConnections[0] ?? null },
+    manage: fakeManage,
     storage,
     popups: { root: popupRoot, getHoldCount: () => holdCount, getShowCount: () => showCount },
     shell: {

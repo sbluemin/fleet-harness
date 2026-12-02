@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
@@ -10,7 +10,7 @@ import "../styles/components.css";
 import "../../../../features/settings/client/settings-pane.css";
 import "../../../../features/remote-access/client/console-section.css";
 
-import type { MountScreen, ScreenHandle, ScreenSlots, TitleBar } from "../../../../slots/index.js";
+import type { MountScreen, ScreenHandle, ScreenSlots, ServerAddResult, TitleBar } from "../../../../slots/index.js";
 import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
 import { failGlobalSettingsLoad, hydrateGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
@@ -45,6 +45,7 @@ import { useConsoleState } from "../hooks/use-store.js";
 import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
 import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
 import { readTokenColorHex } from "../runtime/appearance-color.js";
+import { describeServerAddResult } from "../runtime/server-add-result.js";
 import {
   ScreenRuntimeProvider,
   useActiveServerStore,
@@ -75,6 +76,7 @@ const DEFAULT_TITLE_BAR_BAND_PX = 52;
 export const BOOT_STATUS_REVEAL_DELAY_MS = 600;
 const CHECK_AGAIN_COOLDOWN_MS = 1_000;
 const MONITORING_NOTICE_AUTO_DISMISS_MS = 5_000;
+const ADD_NOTICE_AUTO_DISMISS_MS = 8_000;
 const TITLEBAR_CSS_VARS = [
   "--titlebar-band-height",
   "--titlebar-leading-width",
@@ -221,12 +223,16 @@ function ScreenAppearanceBridge() {
   return null;
 }
 
+type ServerAddFailure = Extract<ServerAddResult, { readonly ok: false }>;
+
 function AddServerForm({
   onAdded,
+  onAddNotice,
   submitLabel,
   placeholder,
 }: {
   readonly onAdded?: (id: string) => void;
+  readonly onAddNotice?: (result: ServerAddFailure) => void;
   readonly submitLabel: string;
   readonly placeholder: string;
 }) {
@@ -235,7 +241,14 @@ function AddServerForm({
   const manage = slots.connections.manage;
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<ServerAddFailure | "generic" | null>(null);
+
+  const errorMessage = useMemo(() => {
+    if (errorState === null) return null;
+    if (errorState === "generic") return t("screen.addError.generic");
+    const outcome = describeServerAddResult(errorState, t);
+    return outcome.kind === "error" || outcome.kind === "self" ? outcome.message : null;
+  }, [errorState, t]);
 
   if (!manage) return null;
 
@@ -243,17 +256,30 @@ function AddServerForm({
     const trimmed = raw.trim();
     if (!trimmed || busy) return;
     setBusy(true);
-    setError(null);
+    setErrorState(null);
     try {
       const result = await manage.add(trimmed);
-      if (result.ok) {
+      const outcome = describeServerAddResult(result, t);
+      if (outcome.kind === "added") {
         setLink("");
-        onAdded?.(result.id);
+        onAdded?.(outcome.id);
+      } else if (outcome.kind === "canceled") {
+        // 사람이 런타임 확인을 스스로 취소 — 실패 알림을 띄우지 않고 입력을 그대로 둔다.
+        setErrorState(null);
+      } else if (outcome.kind === "self") {
+        if (slots.connections.home) {
+          onAddNotice?.(result as ServerAddFailure);
+          onAdded?.(slots.connections.home.id);
+        } else {
+          setErrorState(result as ServerAddFailure);
+        }
       } else {
-        setError(result.reason);
+        setErrorState(result as ServerAddFailure);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      // 예외 원문은 사람에게 절대 보이지 않고 일반 문장과 콘솔 기록으로만 다룬다.
+      console.error("[fleet-screen] ServerManagement.add failed", err);
+      setErrorState("generic");
     } finally {
       setBusy(false);
     }
@@ -291,7 +317,7 @@ function AddServerForm({
           </button>
         ) : null}
       </div>
-      {error ? <p className="screen-server-error" role="alert">{error}</p> : null}
+      {errorMessage ? <p className="screen-server-error" role="alert">{errorMessage}</p> : null}
     </form>
   );
 }
@@ -359,7 +385,11 @@ function MinimalServerSwitcherBar({ stores, activeId }: { readonly stores: reado
   );
 }
 
-function ZeroConnectionsScreen() {
+function ZeroConnectionsScreen({
+  onAddNotice,
+}: {
+  readonly onAddNotice: (result: ServerAddFailure) => void;
+}) {
   const t = useT();
   const registry = useServerRegistry();
   return (
@@ -372,13 +402,20 @@ function ZeroConnectionsScreen() {
           submitLabel={t("screen.empty.addSubmit")}
           placeholder={t("screen.empty.addPlaceholder")}
           onAdded={(id) => registry.select(id)}
+          onAddNotice={onAddNotice}
         />
       </div>
     </section>
   );
 }
 
-function StoppedConnectionScreen({ store }: { readonly store: ServerStore }) {
+function StoppedConnectionScreen({
+  store,
+  onAddNotice,
+}: {
+  readonly store: ServerStore;
+  readonly onAddNotice: (result: ServerAddFailure) => void;
+}) {
   const slots = useScreenSlots();
   const registry = useServerRegistry();
   const t = useT();
@@ -427,6 +464,7 @@ function StoppedConnectionScreen({ store }: { readonly store: ServerStore }) {
               submitLabel={t("screen.status.repairSubmit")}
               placeholder={t("screen.status.repairPlaceholder")}
               onAdded={(id) => registry.select(id)}
+              onAddNotice={onAddNotice}
             />
           </>
         ) : status === "incompatible" ? (
@@ -464,9 +502,11 @@ function StoppedConnectionScreen({ store }: { readonly store: ServerStore }) {
 function ActiveServerAppHost({
   store,
   registry,
+  onAddNotice,
 }: {
   readonly store: ServerStore;
   readonly registry: FeatureRegistry;
+  readonly onAddNotice: (result: ServerAddFailure) => void;
 }) {
   const slots = useScreenSlots();
   const t = useT();
@@ -522,11 +562,11 @@ function ActiveServerAppHost({
   }, [slots.shell.signalReady, status, store.id, bootingSettings, showConnectingCard]);
 
   if (status === "connecting" || bootingSettings) {
-    return showConnectingCard ? <StoppedConnectionScreen store={store} /> : null;
+    return showConnectingCard ? <StoppedConnectionScreen store={store} onAddNotice={onAddNotice} /> : null;
   }
 
   if (status === "closed" || status === "unauthorized" || status === "incompatible") {
-    return <StoppedConnectionScreen store={store} />;
+    return <StoppedConnectionScreen store={store} onAddNotice={onAddNotice} />;
   }
 
   return (
@@ -556,11 +596,53 @@ function MountedScreenRoot({
 }) {
   const slots = useScreenSlots();
   const storage = useScreenStorage();
+  const registry = useServerRegistry();
   const stores = useServerStores();
   const activeStore = useActiveServerStore();
   const t = useT();
   const [featureRegistry, setFeatureRegistry] = useState<FeatureRegistry | null>(null);
+  const [externalAddNotice, setExternalAddNotice] = useState<{ readonly result: ServerAddFailure; readonly nonce: number } | null>(null);
+  const externalAddNoticeSeqRef = useRef(0);
   const showLoadingCard = useDelayedReveal(activeStore !== null && featureRegistry === null);
+
+  const showAddNotice = useCallback((result: ServerAddFailure) => {
+    externalAddNoticeSeqRef.current += 1;
+    setExternalAddNotice({ result, nonce: externalAddNoticeSeqRef.current });
+  }, []);
+
+  // 계약 v0.45: OS 링크 등으로 런타임이 스스로 시작한 서버 추가 결과를 구독한다.
+  const onExternalAdd = slots.connections.manage?.onExternalAdd ?? null;
+  useEffect(() => {
+    if (!onExternalAdd) return undefined;
+    return onExternalAdd((result) => {
+      if (result.ok) {
+        setExternalAddNotice(null);
+        registry.select(result.id);
+        return;
+      }
+      if (result.reason === "approval_canceled") {
+        return;
+      }
+      if (result.reason === "remote_host_is_self") {
+        if (slots.connections.home) registry.select(slots.connections.home.id);
+        showAddNotice(result);
+        return;
+      }
+      showAddNotice(result);
+    });
+  }, [onExternalAdd, registry, showAddNotice, slots.connections.home]);
+
+  useEffect(() => {
+    if (externalAddNotice === null) return undefined;
+    const timer = setTimeout(() => setExternalAddNotice(null), ADD_NOTICE_AUTO_DISMISS_MS);
+    return () => clearTimeout(timer);
+  }, [externalAddNotice]);
+
+  const externalAddNoticeMessage = useMemo(() => {
+    if (externalAddNotice === null) return null;
+    const outcome = describeServerAddResult(externalAddNotice.result, t);
+    return outcome.kind === "error" || outcome.kind === "self" ? outcome.message : null;
+  }, [externalAddNotice, t]);
 
   useEffect(() => {
     return bindMobileAppearanceSlots(slots, activeStore?.connection ?? null, storage);
@@ -593,7 +675,7 @@ function MountedScreenRoot({
   }, [activeStore, slots.shell.signalReady]);
 
   const content = useMemo(() => {
-    if (activeStore === null) return <ZeroConnectionsScreen />;
+    if (activeStore === null) return <ZeroConnectionsScreen onAddNotice={showAddNotice} />;
     if (!featureRegistry) {
       if (!showLoadingCard) return null;
       return (
@@ -605,13 +687,24 @@ function MountedScreenRoot({
         </section>
       );
     }
-    return <ActiveServerAppHost key={activeStore.id} store={activeStore} registry={featureRegistry} />;
-  }, [activeStore, featureRegistry, showLoadingCard, t]);
+    return <ActiveServerAppHost key={activeStore.id} store={activeStore} registry={featureRegistry} onAddNotice={showAddNotice} />;
+  }, [activeStore, featureRegistry, showAddNotice, showLoadingCard, t]);
 
   const routerContent = (
     <div className="screen-root-frame">
       <ScreenAppearanceBridge />
       <MinimalServerSwitcherBar stores={stores} activeId={activeStore?.id ?? null} />
+      {externalAddNotice !== null && externalAddNoticeMessage !== null ? (
+        <div
+          className="screen-add-notice"
+          role="alert"
+          aria-live="assertive"
+          data-notice-nonce={externalAddNotice.nonce}
+        >
+          <span>{externalAddNoticeMessage}</span>
+          <button type="button" onClick={() => setExternalAddNotice(null)} aria-label={t("common.dismiss")}>×</button>
+        </div>
+      ) : null}
       {monitoringNoticeOpen ? (
         <div className="screen-readonly-notice" role="status" aria-live="polite">
           <span>{t("screen.monitoring.readOnlyNotice")}</span>
