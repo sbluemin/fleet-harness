@@ -44,6 +44,7 @@ import {
 import { useConsoleState } from "../hooks/use-store.js";
 import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
 import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
+import { readTokenColorHex } from "../runtime/appearance-color.js";
 import {
   ScreenRuntimeProvider,
   useActiveServerStore,
@@ -169,13 +170,6 @@ function syncTitleBarToDocument(titleBar: TitleBar | null): () => void {
   };
 }
 
-function readTokenColor(name: string): string {
-  if (typeof window === "undefined" || typeof document === "undefined" || typeof window.getComputedStyle !== "function") {
-    return "";
-  }
-  return window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-}
-
 function ScreenAppearanceBridge() {
   const slots = useScreenSlots();
   const storage = useScreenStorage();
@@ -207,17 +201,20 @@ function ScreenAppearanceBridge() {
     const scheme: "dark" | "light" = isMobile
       ? mobileAppearance.scheme
       : consoleState.activeTheme;
-    // 모바일 배치는 --m-* 표면 토큰 넷을, 넓은 배치는 theme.css의 실제 바탕·패널·스크림 토큰을 읽는다.
-    const bg = readTokenColor(isMobile ? "--m-bg" : "--ink-abyss");
-    const bgDeep = readTokenColor(isMobile ? "--m-bg-deep" : "--canvas-abyss") || bg;
-    const surface = readTokenColor(isMobile ? "--m-surface" : "--surface-panel") || bg;
-    const scrim = readTokenColor(isMobile ? "--m-scrim" : "--dialog-scrim");
-    const foreground = readTokenColor(isMobile ? "--m-text" : "--text-primary") || readTokenColor("--text-primary");
+    // 모바일 배치는 --m-* 표면 토큰 넷을, 넓은 배치는 theme.css의 실제 바탕·패널·스크림 토큰을 읽어 sRGB 16진수로 넘긴다(계약 6.2).
+    // 필수 토큰(background·foreground)이 비어 있거나 해석되지 않으면 setAppearance를 부르지 않고 런타임의 마지막 유효 색을 유지한다.
+    const bg = readTokenColorHex(isMobile ? "--m-bg" : "--ink-abyss");
+    const foreground = readTokenColorHex(isMobile ? "--m-text" : "--text-primary") ?? readTokenColorHex("--text-primary");
+    if (bg === null || foreground === null) return;
+    const bgDeep = readTokenColorHex(isMobile ? "--m-bg-deep" : "--canvas-abyss") ?? bg;
+    const surface = readTokenColorHex(isMobile ? "--m-surface" : "--surface-panel") ?? bg;
+    const scrim = readTokenColorHex(isMobile ? "--m-scrim" : "--dialog-scrim");
+    // surfaces는 선택 필드이며 4색 모두 유효한 sRGB 16진수일 때만 싣는다(scrim 미정의 시 생략).
     slots.shell.setAppearance({
       scheme,
       background: bg,
       foreground,
-      surfaces: { bg, bgDeep, surface, scrim },
+      ...(scrim !== null ? { surfaces: { bg, bgDeep, surface, scrim } } : {}),
     });
   }, [consoleState.activeTheme, mobileAppearance.scheme, slots, viewMode.effective]);
 
