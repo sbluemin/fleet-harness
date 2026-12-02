@@ -704,7 +704,8 @@ html[data-titlebar-trailing="true"] .update-outcome {
 }
 
 .screen-monitoring-bar,
-.screen-readonly-notice {
+.screen-readonly-notice,
+.screen-add-notice {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -715,4 +716,9 @@ html[data-titlebar-trailing="true"] .update-outcome {
   color: var(--text-secondary);
   font-size: var(--t-xs);
   flex: none;
+}
+
+.screen-add-notice {
+  background: var(--coral-glow);
+  color: var(--coral-ink);
 }

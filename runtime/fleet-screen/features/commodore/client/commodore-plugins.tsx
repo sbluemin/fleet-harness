@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
-import { createPortal } from "react-dom";
+import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
@@ -270,7 +270,10 @@ function closeGlobalPalette(): void {
   const trigger = globalTrigger;
   globalTrigger = null;
   for (const listener of globalPaletteListeners) listener();
-  trigger?.focus({ preventScroll: true });
+  if (trigger?.isConnected) {
+    getOwnerWindow(trigger)?.focus?.();
+    trigger.focus({ preventScroll: true });
+  }
 }
 
 /** 팔레트는 footer·사령관 설정의 수명과 독립적으로 한 번만 선다. */
@@ -312,7 +315,9 @@ export function GlobalPluginsEntry() {
       <svg className="commodore-global-pill-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
       {plugins.length ? <span className="commodore-global-pill-count" aria-hidden="true">{plugins.length}</span> : null}
     </button>
-    {tip && !open ? createPortal(<span className="commodore-global-pill-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span>, document.body) : null}
+    <PopupPortal open={Boolean(tip && !open)} mode="passive">
+      {tip ? <span className="commodore-global-pill-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
+    </PopupPortal>
   </>;
 }
 
@@ -322,16 +327,30 @@ function ReplacementHint({ t, replacement, id }: { readonly t: T; readonly repla
   useEffect(() => {
     const row = anchor.current?.parentElement;
     if (!row || !replacement) return;
+    const ownerWin = getOwnerWindow(row) ?? window;
+    const ownerDoc = getOwnerDocument(row) ?? document;
     const show = () => setRect(row.getBoundingClientRect());
     const hide = () => setRect(null);
     const reposition = () => setRect((current) => current ? row.getBoundingClientRect() : null);
     row.addEventListener("pointerenter", show); row.addEventListener("pointerleave", hide);
     row.addEventListener("focusin", show); row.addEventListener("focusout", hide);
-    window.addEventListener("scroll", reposition, true); window.addEventListener("resize", reposition);
-    return () => { row.removeEventListener("pointerenter", show); row.removeEventListener("pointerleave", hide); row.removeEventListener("focusin", show); row.removeEventListener("focusout", hide); window.removeEventListener("scroll", reposition, true); window.removeEventListener("resize", reposition); };
+    ownerDoc.addEventListener("scroll", reposition, true); ownerWin.addEventListener("resize", reposition);
+    return () => { row.removeEventListener("pointerenter", show); row.removeEventListener("pointerleave", hide); row.removeEventListener("focusin", show); row.removeEventListener("focusout", hide); ownerDoc.removeEventListener("scroll", reposition, true); ownerWin.removeEventListener("resize", reposition); };
   }, [replacement]);
   if (!replacement) return null;
-  return <><span ref={anchor} hidden />{createPortal(<span id={id} role="tooltip" className="commodore-plugins-replacement-tip" hidden={!rect} style={rect ? { left: Math.max(12, Math.min(rect.left, window.innerWidth - 272)), top: rect.top - 8 } : undefined}>{t(replacement.reason === "same-id" ? "commodore.plugins.global.sameId" : "commodore.plugins.global.sameName", { marketplace: splitPluginId(replacement.by).marketplace })}</span>, document.body)}</>;
+  const viewportW = getOwnerWindow(anchor.current)?.innerWidth ?? window.innerWidth;
+  return (
+    <>
+      <span ref={anchor} hidden />
+      <PopupPortal open={rect !== null} mode="passive">
+        {rect ? (
+          <span id={id} role="tooltip" className="commodore-plugins-replacement-tip" style={{ left: Math.max(12, Math.min(rect.left, viewportW - 272)), top: rect.top - 8 }}>
+            {t(replacement.reason === "same-id" ? "commodore.plugins.global.sameId" : "commodore.plugins.global.sameName", { marketplace: splitPluginId(replacement.by).marketplace })}
+          </span>
+        ) : null}
+      </PopupPortal>
+    </>
+  );
 }
 
 function GlobalPluginGroup({ t, plugins, entries, phone, auth, updateNode, reachOf, onOpenDetail, onOpenGlobal }: {
@@ -1138,6 +1157,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const layerId = usePopupLayerId();
   const scrollTop = useRef(0);
   const returnFocusId = useRef<string | null>(null);
   /** 상세의 제거 확인이 열려 있으면 Esc 가 그것만 닫게 한다. */
@@ -1148,11 +1168,10 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
   const holdFocus = () => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const active = document.activeElement;
+    const active = getOwnerDocument(dialog)?.activeElement ?? document.activeElement;
     if (active instanceof Node && dialog.contains(active)) return;
     dialog.focus();
   };
-  useEffect(() => { dialogRef.current?.focus(); }, []);
   useEffect(() => { holdFocus(); });
   useEffect(() => {
     if (!openedId) return;
@@ -1238,22 +1257,34 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
     setRow({ pluginId, phase: "saving" });
     void mutate(pluginId, false).then(() => { setArmed(null); setRow(null); }, (reason) => setRow({ pluginId, phase: "failed", code: codeOf(reason) }));
   };
-  useEffect(() => {
-    // 포커스가 BODY 로 빠져도 Esc 규칙은 유지된다. 다이얼로그의 onKeyDown 은 그때 이벤트를 받지 못한다.
-    const onEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (dismissConfirm.current()) return;
-      if (activeAuth.form) { activeAuth.setForm(null); return; }
-      if (pluginUpdates.trust) { pluginUpdates.setTrust(null); return; }
-      if (row?.phase === "trust") { setRow(null); return; }
-      if (openedId) { backToList(); return; }
-      onClose();
-    };
-    document.addEventListener("keydown", onEscape, true);
-    return () => document.removeEventListener("keydown", onEscape, true);
-  }, [onClose, openedId, row, pluginUpdates.trust, pluginUpdates.setTrust, activeAuth.form, activeAuth.setForm]);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: dialogRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      if (reason === "outside") {
+        onClose();
+        return;
+      }
+      if (reason === "escape") {
+        if (dismissConfirm.current()) return;
+        if (activeAuth.form) { activeAuth.setForm(null); return; }
+        if (pluginUpdates.trust) { pluginUpdates.setTrust(null); return; }
+        if (row?.phase === "trust") { setRow(null); return; }
+        if (openedId) { backToList(); return; }
+        onClose();
+      }
+    },
+  });
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: dialogRef,
+    initialFocusRef: dialogRef,
+    trapTab: true,
+    restoreFocus: false,
+  });
   const opened = openedId ? view?.plugins.find((entry) => entry.id === openedId) ?? (effectiveSet.has(openedId) ? { id: openedId, name: splitPluginId(openedId).plugin, marketplace: splitPluginId(openedId).marketplace } : null) : null;
   const openedDetail = openedId ? detailCache.get(openedId) : undefined;
   const renderUpdate = (entry: PluginCatalogEntry, visible: boolean): ReactNode => {
@@ -1384,16 +1415,17 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
     </div>
   );
 
-  return createPortal(
-    <div className={`commodore-palette-scrim${phone ? " is-phone" : " settings-modal-scrim"}`} role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div
-        ref={dialogRef}
-        className={`commodore-palette${phone ? " is-phone" : " settings-modal"}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={opened ? detailTitleId : titleId}
-        tabIndex={-1}
-      >
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className={`commodore-palette-scrim${phone ? " is-phone" : " settings-modal-scrim"}`} role="presentation">
+        <div
+          ref={dialogRef}
+          className={`commodore-palette${phone ? " is-phone" : " settings-modal"}`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={opened ? detailTitleId : titleId}
+          tabIndex={-1}
+        >
         {commodores.map((row) => <CommodoreReachWatch key={row.commodoreId} id={row.commodoreId} onChange={reportReach} />)}
         {opened ? (
           <PluginDetailView
@@ -1539,9 +1571,9 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
             </section>
           </>
         )}
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

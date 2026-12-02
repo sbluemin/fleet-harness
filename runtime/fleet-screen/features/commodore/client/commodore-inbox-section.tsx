@@ -2,6 +2,7 @@ import { useConversationDockHeight } from "../../workspace/client/conversation/c
 import { ContextRailInlineChip } from "../../workspace/client/conversation/context-rail/inline.js";
 import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
+import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 
@@ -817,23 +818,33 @@ function CommodoreComposerBody({ t, theaterId, active, running = false, phone, t
       ...(current.textRevision === sentRevision ? { text: "", references: [] } : {}),
     });
   };
+  const plusAnchorRefs = useMemo(() => [plusRootRef] as const, []);
+  usePopupDismiss({
+    open: menuOpen,
+    surfaceRef: menuRef,
+    anchorRefs: plusAnchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      setMenuOpen(false);
+      if (reason === "escape") plusRef.current?.focus();
+    },
+  });
   useEffect(() => {
     if (!menuOpen) return;
     menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const pointer = (event: PointerEvent) => { if (!plusRootRef.current?.contains(event.target as Node)) setMenuOpen(false); };
+    const doc = getOwnerDocument(menuRef.current) ?? document;
     const key = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); setMenuOpen(false); plusRef.current?.focus(); }
-      else if (event.key === "Tab") setMenuOpen(false);
+      if (event.key === "Tab") setMenuOpen(false);
       else if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
         event.preventDefault();
         const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
-        const at = items.indexOf(document.activeElement as HTMLButtonElement);
+        const at = items.indexOf(doc.activeElement as HTMLButtonElement);
         const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : at < 0 ? 0 : (at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
         items[next]?.focus();
       }
     };
-    document.addEventListener("pointerdown", pointer); document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("pointerdown", pointer); document.removeEventListener("keydown", key); };
+    doc.addEventListener("keydown", key);
+    return () => { doc.removeEventListener("keydown", key); };
   }, [menuOpen]);
   useEffect(() => { if (!usable) setMenuOpen(false); }, [usable]);
   const addFiles = (files: readonly File[]) => {
