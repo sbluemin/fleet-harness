@@ -13,7 +13,8 @@ import type { ConsoleTurnFailure } from "@fleet-console/protocol/features/execut
 
 import { ATTACHMENT_TYPES, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, attachmentName, imageInfo, type BriefAttachmentInput } from "./attachments.js";
 import { FOLLOWUPS_AT_REVIEW_HINT, followupsJudgeable, heldItemStands, type HoldSubject } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { checkedResultInput, completionResultsSchema, patchedResultInput, prTarget, artifactTarget, resultIdentity, ResultValidationError, RESULT_LIMITS, storedResultsSchema, evidenceMetadataSchema, type CompletionResultInput, type EvidenceMetadata, type ObjectiveResult, type ResultInput, type ResultPatch, type PrObservation, prObservationSchema, storedEvidenceSchema } from "@fleet-console/protocol/features/objectives/shared/results";
+import { RESULT_LIMITS, type CompletionResultInput, type EvidenceMetadata, type ObjectiveResult, type PrObservation, type ResultInput, type ResultPatch } from "@fleet-console/protocol/features/objectives/shared/results";
+import { artifactTarget, checkedResultInput, completionResultsSchema, evidenceMetadataSchema, patchedResultInput, prObservationSchema, prTarget, resultIdentity, ResultValidationError, storedEvidenceSchema, storedResultsSchema } from "./schemas/results.js";
 import { EVIDENCE_EXTENSIONS, type EvidenceBytes } from "./evidence.js";
 import { deriveFailedOutcome } from "./views.js";
 import {

@@ -67,12 +67,6 @@
   },
   {
     "rule": "R1",
-    "from": "runtime/fleet-protocol/features/objectives/shared/results.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-protocol/features/objectives/shared/types.ts",
     "to": "zod",
     "owner": "core"
