@@ -48,9 +48,10 @@ export { RemoteFrameStage, type RemoteFrameStageProps } from "./RemoteFrameStage
 export { TabStrip, type TabStripProps } from "./TabStrip.js";
 export type {
   BrowserChromeHandle,
-  BrowserChromePopupHost,
+  ChromeLocalModalRequest,
   ChromePopoverRequest,
   MountBrowserChromeDeps,
+  PopupLayerSlot,
   RemoteFrameMeta,
   RemoteFramePacket,
   RemoteFrameSource,

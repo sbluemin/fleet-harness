@@ -17,15 +17,24 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactElement,
+  type RefObject,
 } from "react";
 
-import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js";
+import { isDomElement } from "@fleet-console/ui/popup-layer";
+
+import type { ChromeBridgeClient, ChromeSnapshot, ChromeSuggestion } from "../../bridge/chrome.js";
 import { HomeGlyph, MoreGlyph, ReloadGlyph } from "./icons.js";
 import type { ChromeTranslator } from "./messages.js";
 import { deriveAddressBarModel, splitDisplayUrl } from "./model.js";
+import { SUGGESTIONS_LISTBOX_ID, suggestionOptionId } from "./popups/SuggestionsPopover.js";
 import type { ChromePopoverRequest } from "./types.js";
 
 const SUGGEST_DELAY_MS = 200;
+
+export interface AddressBarSubmitHandle {
+  readonly submitValue: (rawValue: string) => void;
+  readonly focusInput: () => void;
+}
 
 export interface AddressBarProps {
   readonly state: ChromeSnapshot;
@@ -33,6 +42,14 @@ export interface AddressBarProps {
   readonly actions: ChromeBridgeClient;
   readonly activePopover: ChromePopoverRequest | null;
   readonly onPopoverChange: (next: ChromePopoverRequest | null) => void;
+  readonly stripRef?: RefObject<HTMLDivElement | null>;
+  readonly urlBoxRef?: RefObject<HTMLDivElement | null>;
+  readonly spacesButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly moreButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly suggestions?: readonly ChromeSuggestion[];
+  readonly selectedSuggestionIndex?: number;
+  readonly onSelectedSuggestionChange?: (index: number) => void;
+  readonly submitApiRef?: RefObject<AddressBarSubmitHandle | null>;
 }
 
 interface SpaceFaceSnapshot {
@@ -48,6 +65,14 @@ export function AddressBar({
   actions,
   activePopover,
   onPopoverChange,
+  stripRef,
+  urlBoxRef,
+  spacesButtonRef,
+  moreButtonRef,
+  suggestions = [],
+  selectedSuggestionIndex = -1,
+  onSelectedSuggestionChange,
+  submitApiRef,
 }: AddressBarProps): ReactElement {
   const spacesOpen = activePopover?.kind === "spaces";
   const menuOpen = activePopover?.kind === "menu";
@@ -58,6 +83,7 @@ export function AddressBar({
   const selectOnMouseUpRef = useRef(false);
   const downPosRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
   const composingRef = useRef(false);
+  const suggestionsRequestedRef = useRef(false);
   const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevTabCountRef = useRef<number>(state.chrome?.tabs.length ?? 0);
 
@@ -145,17 +171,20 @@ export function AddressBar({
 
   const closeSuggestions = (): void => {
     clearSuggestTimer();
-    if (activePopover?.kind === "suggestions") onPopoverChange(null);
+    const wasRequested = suggestionsRequestedRef.current;
+    suggestionsRequestedRef.current = false;
+    if (wasRequested || activePopover?.kind === "suggestions") onPopoverChange(null);
   };
 
   const scheduleSuggestions = (value: string, immediate = false): void => {
     clearSuggestTimer();
     if (!value.trim() || value.length > 2048 || composingRef.current || model.viewLocked || model.agentLocked) {
-      if (activePopover?.kind === "suggestions") onPopoverChange(null);
+      closeSuggestions();
       return;
     }
     const trigger = (): void => {
       suggestTimerRef.current = null;
+      suggestionsRequestedRef.current = true;
       onPopoverChange({ kind: "suggestions", query: value });
     };
     if (immediate) trigger();
@@ -181,15 +210,36 @@ export function AddressBar({
     if (target) void actions.navigate({ surface: state.surface, url: target });
   };
 
+  if (submitApiRef) {
+    submitApiRef.current = {
+      submitValue: (rawValue: string) => {
+        if (composingRef.current || model.viewLocked || model.agentLocked) return;
+        submitUrl(rawValue);
+      },
+      focusInput: () => {
+        inputRef.current?.focus({ preventScroll: true });
+      },
+    };
+  }
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     if (composingRef.current || model.viewLocked || model.agentLocked) return;
+    if (
+      activePopover?.kind === "suggestions"
+      && selectedSuggestionIndex >= 0
+      && suggestions[selectedSuggestionIndex]
+    ) {
+      submitUrl(suggestions[selectedSuggestionIndex]!.value);
+      return;
+    }
     submitUrl(shownInputValue);
   };
 
   const handleFormBlur = (event: React.FocusEvent<HTMLFormElement>): void => {
     const next = event.relatedTarget as Node | null;
     if (next && formRef.current?.contains(next)) return;
+    if (isDomElement(next) && next.closest('[data-fc-popup="suggestions"]')) return;
     setEditing(false);
     selectOnMouseUpRef.current = false;
     downPosRef.current = null;
@@ -258,6 +308,19 @@ export function AddressBar({
       closeSuggestions();
       void actions.setDraft({ surface: state.surface, value: null });
       inputRef.current?.blur();
+      return;
+    }
+    const listVisible = activePopover?.kind === "suggestions" && suggestions.length > 0;
+    if (listVisible && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const next =
+        event.key === "ArrowDown"
+          ? (selectedSuggestionIndex + 1) % suggestions.length
+          : (selectedSuggestionIndex <= 0 ? suggestions.length : selectedSuggestionIndex) - 1;
+      onSelectedSuggestionChange?.(next);
+    } else if (event.key === "Enter" && listVisible && selectedSuggestionIndex >= 0 && suggestions[selectedSuggestionIndex]) {
+      event.preventDefault();
+      submitUrl(suggestions[selectedSuggestionIndex]!.value);
     }
   };
 
@@ -274,7 +337,7 @@ export function AddressBar({
   };
 
   return (
-    <div className="fc-strip">
+    <div ref={stripRef} className="fc-strip">
       <span className="fc-pad" style={{ width: `${model.leadingPx}px` }} aria-hidden="true" />
 
       {!model.viewLocked && (
@@ -331,7 +394,7 @@ export function AddressBar({
         onSubmit={handleSubmit}
         onBlur={handleFormBlur}
       >
-        <div className="fc-url-box">
+        <div ref={urlBoxRef} className="fc-url-box">
           <div className="fc-url-row">
             <span className="fc-url-display" aria-hidden="true">
               {displayParts && (
@@ -351,6 +414,12 @@ export function AddressBar({
               role="combobox"
               aria-autocomplete="list"
               aria-expanded={activePopover?.kind === "suggestions"}
+              aria-controls={activePopover?.kind === "suggestions" && suggestions.length > 0 ? SUGGESTIONS_LISTBOX_ID : undefined}
+              aria-activedescendant={
+                activePopover?.kind === "suggestions" && selectedSuggestionIndex >= 0 && selectedSuggestionIndex < suggestions.length
+                  ? suggestionOptionId(selectedSuggestionIndex)
+                  : undefined
+              }
               aria-label={t("pageUrl")}
               placeholder={t("urlPlaceholder")}
               title={model.navLockTitle ?? undefined}
@@ -388,6 +457,7 @@ export function AddressBar({
       </button>
 
       <button
+        ref={spacesButtonRef}
         className={`fc-icon fc-spaces-button${spacesOpen ? " is-open" : ""}${model.elsewhere ? " is-elsewhere" : ""}${model.needsYou ? " is-attention" : ""}${model.working ? " is-working" : ""}`}
         type="button"
         disabled={model.spaceDisabled}
@@ -432,6 +502,7 @@ export function AddressBar({
       </button>
 
       <button
+        ref={moreButtonRef}
         className={`fc-icon fc-more-button${menuOpen ? " is-open" : ""}`}
         type="button"
         title={menuOpen ? "" : t("moreTools")}

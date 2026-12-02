@@ -16,6 +16,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   type ReactElement,
+  type RefObject,
 } from "react";
 
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js";
@@ -33,6 +34,9 @@ export interface TabStripProps {
   readonly actions: ChromeBridgeClient;
   readonly activePopover: ChromePopoverRequest | null;
   readonly onPopoverChange: (next: ChromePopoverRequest | null) => void;
+  readonly railRef?: RefObject<HTMLDivElement | null>;
+  readonly onFlyoutPointerEnter?: (event: PointerEvent<HTMLDivElement>) => void;
+  readonly onFlyoutPointerLeave?: (event: PointerEvent<HTMLDivElement>) => void;
 }
 
 function TabFavicon({ src }: { readonly src: string | null }): ReactElement {
@@ -55,6 +59,9 @@ export function TabStrip({
   actions,
   activePopover,
   onPopoverChange,
+  railRef,
+  onFlyoutPointerEnter,
+  onFlyoutPointerLeave,
 }: TabStripProps): ReactElement {
   const model = useMemo(() => deriveTabStripModel(state, t), [state, t]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -157,6 +164,10 @@ export function TabStrip({
   }, [model.horizontal, model.tabs, state.chrome?.activeTabId, state.spaceId]);
 
   const handlePointerEnter = (event: PointerEvent<HTMLDivElement>): void => {
+    if (onFlyoutPointerEnter) {
+      onFlyoutPointerEnter(event);
+      return;
+    }
     if (event.pointerType === "touch" || model.horizontal || model.pinned || !state.autoExpand) return;
     if (hoverLeaveRef.current !== null) {
       clearTimeout(hoverLeaveRef.current);
@@ -168,6 +179,10 @@ export function TabStrip({
   };
 
   const handlePointerLeave = (event: PointerEvent<HTMLDivElement>): void => {
+    if (onFlyoutPointerLeave) {
+      onFlyoutPointerLeave(event);
+      return;
+    }
     if (event.pointerType === "touch" || model.horizontal || model.pinned) return;
     if (hoverLeaveRef.current !== null) clearTimeout(hoverLeaveRef.current);
     hoverLeaveRef.current = setTimeout(() => {
@@ -218,6 +233,7 @@ export function TabStrip({
 
   return (
     <div
+      ref={railRef}
       className={`fc-rail${model.horizontal ? " is-horizontal" : ""}${model.pinned ? " is-pinned is-open" : ""}${model.viewLocked ? " is-viewing" : ""}${menuOpen ? " is-menu-open" : ""}`}
       role="group"
       aria-label={model.groupLabel}
