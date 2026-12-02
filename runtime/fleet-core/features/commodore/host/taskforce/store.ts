@@ -10,9 +10,6 @@ import {
   MAX_TASKFORCE_IMAGES,
   DEFAULT_TASKFORCE_CHAIN_LIMIT,
   TASKFORCE_ID,
-  taskforceLedgerEntrySchema,
-  taskforceJudgingSnapshotSchema,
-  taskforceStateSchema,
   type TaskforceAction,
   type TaskforceChainLimit,
   type TaskforceEvent,
@@ -25,6 +22,11 @@ import {
   type TaskforceSummary,
   type TaskforceSystemCode,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import {
+  taskforceJudgingSnapshotSchema,
+  taskforceLedgerEntrySchema,
+  taskforceStateSchema,
+} from "../schemas/taskforce.js";
 import { TaskforceStoreError } from "../errors.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 

@@ -2,7 +2,7 @@ import type { AgentOptionsService } from "@fleet-console/infra";
 import http from "node:http";
 import net from "node:net";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, promises as fs, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, promises as fs, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -13,7 +13,6 @@ import type { ConsoleRuntimeContext } from "../../features/execution/host/contex
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { chatOriginLabel, readChatJournalEvent, type AgentChatOrigin } from "../../../fleet-screen/features/execution/client/agent/chat/chat-events.js";
 import { registerAgentRoutes } from "../../features/execution/host/agent/routes.js";
 import { attachAgentChatSocket } from "../../features/execution/host/agent/chat-ws.js";
 import { createConsoleControl } from "../../features/execution/host/console-control.js";
@@ -21,6 +20,51 @@ import { resolveAgentCliBinary } from "../../features/execution/host/agent/agent
 import { LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX, resolveLaunchAttachmentNamespaceRoot } from "../../features/execution/host/agent/launch-attachments.js";
 import type { TerminalRuntime, TerminalSocket } from "../../features/execution/host/terminal/index.js";
 import { createPluginTerminalTicketRegistry } from "../../features/execution/host/terminal/tickets.js";
+
+const CHAT_MODE_VECTORS = JSON.parse(
+  readFileSync(
+    new URL("../../../fleet-protocol/features/execution/shared/conversation/vectors/chat-mode-frames.json", import.meta.url),
+    "utf8",
+  ),
+) as {
+  readonly sendMessageRejected: unknown;
+  readonly sendMessageUnknownTarget: unknown;
+  readonly sendMessageResolvedRecipient: unknown;
+  readonly sendMessageAddressResolved: unknown;
+  readonly pluginOriginDispatch: unknown;
+  readonly attachmentOnlyDispatch: unknown;
+  readonly legacyReplaySendWithRecipient: unknown;
+  readonly legacyReplaySendAddress: unknown;
+};
+
+const FIXED_VECTOR_CLOCK = 1_800_000_000_000;
+
+function normalizeChatModeFrame(
+  raw: string,
+  windowStart: number,
+  windowEnd: number,
+  ids: Readonly<Record<string, string>> = {},
+  attachmentId?: string,
+): unknown {
+  const parsed = JSON.parse(raw) as { seq: number; at?: number; event: Record<string, unknown> };
+  const pin = (ms: number | undefined): number | undefined =>
+    ms !== undefined && ms >= windowStart && ms <= windowEnd ? FIXED_VECTOR_CLOCK : ms;
+  const event: Record<string, unknown> = { ...parsed.event };
+  if (typeof event.at === "number") event.at = pin(event.at);
+  if (typeof event.recipientObjectiveId === "string" && event.recipientObjectiveId in ids) {
+    event.recipientObjectiveId = ids[event.recipientObjectiveId];
+  }
+  if (attachmentId && Array.isArray(event.attachments)) {
+    event.attachments = event.attachments.map((att: Record<string, unknown>) =>
+      att.id === attachmentId ? { ...att, id: "att-1" } : att,
+    );
+  }
+  return {
+    seq: 1,
+    ...(parsed.at !== undefined ? { at: pin(parsed.at) } : {}),
+    event,
+  };
+}
 
 function createTestChatSocket(onSend: (raw: string) => void): TerminalSocket {
   const closeListeners = new Set<() => void>();
@@ -53,6 +97,7 @@ afterEach(async () => {
 
 describe("agent chat mode routes", () => {
   it("routes an opted-in Console message through the existing Chat session and records its result", async () => {
+    const windowStart = Date.now();
     let autoMemoryEnabled = false;
     const harness = await createHarness({ basePromptEnabled: false, autoMemoryEnabled: () => autoMemoryEnabled });
     const sessionId = await harness.createSession();
@@ -96,8 +141,9 @@ describe("agent chat mode routes", () => {
     // 트랜스크립트도 읽지 않으며, 성공한 호출만이 받는 쪽 원장에 줄 하나를 세운다.
     const frames = await harness.openChatSocket(commander);
     const sentFrames = await harness.openChatSocket(member);
-    const sentResult = (id: string) => sentFrames.map(({ raw }) => readChatJournalEvent(raw)?.event)
-      .find((event) => event?.kind === "tool-result" && event.id === id);
+    const sentFrame = (id: string) => sentFrames.find(({ event }) => event.kind === "tool-result" && (event as { readonly id?: string }).id === id);
+    const sentResult = (id: string) => sentFrame(id)?.event;
+    const vectorIds = { [commander]: "obj-commander", [dormantRecipient]: "obj-dormant" };
     const sent = (id: string, to: string, text: string, extra: Record<string, unknown> = {}) => ({
       type: "assistant",
       message: { content: [{ type: "tool_use", id, name: "SendMessage", input: { to, message: text } }] },
@@ -144,6 +190,10 @@ describe("agent chat mode routes", () => {
     await vi.waitFor(() => expect(sentResult("call-5")).toMatchObject({ recipientObjectiveId: commander }));
     expect(sentResult("call-2")).toMatchObject({ recipientObjectiveId: dormantRecipient });
     expect(sentResult("call-4")).not.toHaveProperty("recipientObjectiveId");
+    const sendWindowEnd = Date.now();
+    expect(normalizeChatModeFrame(sentFrame("call-2")!.raw, windowStart, sendWindowEnd, vectorIds)).toEqual(CHAT_MODE_VECTORS.sendMessageRejected);
+    expect(normalizeChatModeFrame(sentFrame("call-4")!.raw, windowStart, sendWindowEnd, vectorIds)).toEqual(CHAT_MODE_VECTORS.sendMessageUnknownTarget);
+    expect(normalizeChatModeFrame(sentFrame("call-5")!.raw, windowStart, sendWindowEnd, vectorIds)).toEqual(CHAT_MODE_VECTORS.sendMessageResolvedRecipient);
     // 그 턴이 닫히면 관측은 결과까지 성공한 최상위 발신의 받는 이름과 최종 응답 원문을 싣는다 — 거절·서브에이전트 발신은 없다.
     // 자식이 스스로 연 턴이라 사람의 턴이 아니다. 플러그인은 이 값으로 "실패 없이 닫혔지만 아무 말도 남기지 못한 턴"을 가른다.
     // 원장의 답은 표시 상한(60,000자)을 지나지만, 턴 보고에는 SDK result 원문 전체가 그대로 실린다.
@@ -173,6 +223,7 @@ describe("agent chat mode routes", () => {
       };
       await sendToAddress("address-live");
       expect(sentResult("address-live")).toMatchObject({ recipientObjectiveId: commander });
+      expect(normalizeChatModeFrame(sentFrame("address-live")!.raw, windowStart, Date.now(), vectorIds)).toEqual(CHAT_MODE_VECTORS.sendMessageAddressResolved);
       expect(received().at(-1)).toMatchObject({ id: `${member}:address-live`, senderObjectiveId: member });
       // 죽은/재사용된 PID 등록은 주소가 같아도 해석하지 않는다.
       await fs.writeFile(file, JSON.stringify({ ...registration, procStart: "not-this-process" }));
@@ -209,10 +260,8 @@ describe("agent chat mode routes", () => {
       expect(frame).toBeDefined();
       return frame!;
     });
-    const journalEvent = readChatJournalEvent(pluginFrame.raw)?.event;
-    expect(journalEvent).toMatchObject({ kind: "dispatch", by: { kind: "plugin", pluginId: "fleet-todo" } });
-    const origin = (journalEvent as { readonly by?: AgentChatOrigin } | undefined)?.by;
-    expect(origin && chatOriginLabel(origin)).toBe("fleet-todo");
+    expect(pluginFrame.event).toMatchObject({ kind: "dispatch", by: { kind: "plugin", pluginId: "fleet-todo" } });
+    expect(normalizeChatModeFrame(pluginFrame.raw, windowStart, Date.now(), vectorIds)).toEqual(CHAT_MODE_VECTORS.pluginOriginDispatch);
     // 자식에게 가는 문면에는 호스트만 출처 태그를 붙인다 — 세션을 다시 열었을 때 같은 출처 줄을 세우는 근거다.
     await vi.waitFor(() => expect(harness.sends.at(-1)).toBe('<fleet-origin plugin="fleet-todo" shown="0-19"/>\nTake the next step.'));
     await expect(harness.consoleControl.request(caller, { kind: "send", objectiveId: commander, text: "Forged human", humanInput: { id: "10d824d9-7c30-4c0b-a15f-47f122e95b29" } })).rejects.toThrow("invalid_human_origin");
@@ -277,6 +326,7 @@ describe("agent chat mode routes", () => {
     expect(harness.consoleControl.observe(owned)?.output).not.toHaveProperty("failure");
   });
   it("delivers an attachment-only message as instruction lines while the ledger shows only the attachment", async () => {
+    const windowStart = Date.now();
     const harness = await createHarness();
     const sessionId = await harness.createSession();
     harness.attachProviderSession(sessionId);
@@ -298,7 +348,8 @@ describe("agent chat mode routes", () => {
       expect(frame).toBeDefined();
       return frame!;
     });
-    expect(readChatJournalEvent(dispatch.raw)?.event).toMatchObject({ kind: "dispatch", text: "", attachments: [{ id }] });
+    expect(dispatch.event).toMatchObject({ kind: "dispatch", text: "", attachments: [{ id }] });
+    expect(normalizeChatModeFrame(dispatch.raw, windowStart, Date.now(), {}, id)).toEqual(CHAT_MODE_VECTORS.attachmentOnlyDispatch);
     expect(frames.map(({ raw }) => raw).join("\n")).not.toContain(hostPath);
   });
 
@@ -347,6 +398,7 @@ describe("agent chat mode routes", () => {
   });
 
   it("restores a legacy chat live, reads its saved conversation without a child and continues it on send", async () => {
+    const windowStart = Date.now();
     // 이전 durable 채팅도 조회만으로 SDK를 열지 않으며, 첫 메시지가 같은 대화를 이어 간다.
     const harness = await createHarness();
     const sessionId = await harness.createSession();
@@ -403,9 +455,14 @@ describe("agent chat mode routes", () => {
 
     // 소켓도 저장 대화만 재생하고 SDK 자식이나 과거 발신의 도착 보고를 만들지 않는다.
     const replay = await harness.openChatSocket(sessionId);
-    const replayed = replay.map(({ raw }) => readChatJournalEvent(raw)?.event);
-    expect(replayed.find((event) => event?.kind === "tool-result" && event.id === "send-1")).toMatchObject({ recipientObjectiveId: verifier });
-    expect(replayed.find((event) => event?.kind === "tool-result" && event.id === "send-address")).not.toHaveProperty("recipientObjectiveId");
+    const send1Frame = replay.find(({ event }) => event.kind === "tool-result" && (event as { readonly id?: string }).id === "send-1");
+    const sendAddressFrame = replay.find(({ event }) => event.kind === "tool-result" && (event as { readonly id?: string }).id === "send-address");
+    expect(send1Frame?.event).toMatchObject({ recipientObjectiveId: verifier });
+    expect(sendAddressFrame?.event).not.toHaveProperty("recipientObjectiveId");
+    const replayWindowEnd = Date.now();
+    const replayVectorIds = { [verifier]: "obj-verifier" };
+    expect(normalizeChatModeFrame(send1Frame!.raw, windowStart, replayWindowEnd, replayVectorIds)).toEqual(CHAT_MODE_VECTORS.legacyReplaySendWithRecipient);
+    expect(normalizeChatModeFrame(sendAddressFrame!.raw, windowStart, replayWindowEnd, replayVectorIds)).toEqual(CHAT_MODE_VECTORS.legacyReplaySendAddress);
     expect(harness.openSession.mock.calls).toHaveLength(sessionsBefore);
     const providerId = (harness.objectiveRecord(sessionId)!.session as { id: string }).id;
     await harness.post(sessionId, "message", { text: "Continue the same plan" });
