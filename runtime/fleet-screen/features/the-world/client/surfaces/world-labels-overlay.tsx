@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import {
   forwardRef,
   memo,
@@ -268,9 +269,10 @@ export const WorldLabelsOverlay = memo(
     const lastZoneIdRef = useRef<string>("");
 
     const labelsRootRef = useRef<HTMLDivElement | null>(null);
+    const initialArea = getConsoleAreaRect();
     const viewportSizeRef = useRef<{ width: number; height: number }>({
-      width: typeof window !== "undefined" ? window.innerWidth : 1280,
-      height: typeof window !== "undefined" ? window.innerHeight : 800,
+      width: initialArea.width || 1280,
+      height: initialArea.height || 800,
     });
     const totalUrgentCountRef = useRef(totalUrgentCount);
     totalUrgentCountRef.current = totalUrgentCount;
@@ -308,8 +310,7 @@ export const WorldLabelsOverlay = memo(
       };
       sync();
       if (typeof ResizeObserver === "undefined") {
-        window.addEventListener("resize", sync, { passive: true });
-        return () => window.removeEventListener("resize", sync);
+        return subscribeConsoleAreaResize(sync);
       }
       const ro = new ResizeObserver(sync);
       ro.observe(el);
