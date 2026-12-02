@@ -141,9 +141,9 @@ async function assertMacSignature(application, platform) {
 }
 
 /** macOS 패키지에 Computer Use 헬퍼 실행 파일이 빠지면 기능이 꺼진 설치본이 조용히 나간다. */
-export async function assertMacComputerUseHelper(appBundle) {
+export async function assertMacComputerUseHelper(appBundle, { statFile = stat } = {}) {
   const helper = join(appBundle, ...MAC_COMPUTER_USE_HELPER_APP, "Contents", "MacOS", "fleet-computer-use");
-  const info = await stat(helper).catch(() => null);
+  const info = await statFile(helper).catch(() => null);
   if (!info?.isFile() || (info.mode & 0o111) === 0) throw new Error(`Computer Use helper is missing or not executable: ${helper}`);
   const marker = join(appBundle, ...MAC_COMPUTER_USE_HELPER_APP, "Contents", "Resources", "computer-use-platform-version");
   if (await readFile(marker, "utf8").catch(() => null) !== "1\n") throw new Error(`Computer Use helper platform ABI marker is missing or incompatible: ${marker}`);

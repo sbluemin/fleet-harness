@@ -50,10 +50,11 @@ describe("remote mac package contract", () => {
   });
 
   it("keeps the transferred app inside this worktree release directory", () => {
-    const release = "/worktree/runtime/fleet-desktop/release";
-    expect(assertPackagedAppPath(`${release}/mac-arm64/Fleet Console.app`, release)).toBe(`${release}/mac-arm64/Fleet Console.app`);
-    expect(() => assertPackagedAppPath("/worktree/runtime/fleet-desktop/.stage/dev-app/Fleet Console Dev.app", release)).toThrow(/outside|development/);
-    expect(() => assertPackagedAppPath(`${release}/mac-arm64/Fleet Console Dev.app`, release)).toThrow(/renamed or development/);
+    const release = path.resolve("/worktree/runtime/fleet-desktop/release");
+    const packagedApp = path.join(release, "mac-arm64", "Fleet Console.app");
+    expect(assertPackagedAppPath(packagedApp, release)).toBe(packagedApp);
+    expect(() => assertPackagedAppPath(path.resolve("/worktree/runtime/fleet-desktop/.stage/dev-app/Fleet Console Dev.app"), release)).toThrow(/outside|development/);
+    expect(() => assertPackagedAppPath(path.join(release, "mac-arm64", "Fleet Console Dev.app"), release)).toThrow(/renamed or development/);
   });
 
   it("publishes one zip plus the running app and console identity paths", () => {

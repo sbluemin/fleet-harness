@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,14 +33,22 @@ describe("release package verification", () => {
       await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("Computer Use helper is missing or not executable");
       await mkdir(macos, { recursive: true });
       await writeFile(helper, "#!/bin/sh\n");
+      // Windows NTFS does not persist POSIX execute bits via chmod(0o755), so
+      // keep the real chmod/stat check on POSIX and overlay only the mode bit on win32.
+      const statWithMode = (mode: number) => async (target: string) => {
+        const info = await stat(target);
+        return { isFile: () => info.isFile(), mode };
+      };
       await chmod(helper, 0o644);
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("Computer Use helper is missing or not executable");
+      const nonExecOptions = process.platform === "win32" ? { statFile: statWithMode(0o100644) } : undefined;
+      await expect(verifier.assertMacComputerUseHelper(appBundle, nonExecOptions)).rejects.toThrow("Computer Use helper is missing or not executable");
       await chmod(helper, 0o755);
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("platform ABI marker is missing or incompatible");
+      const execOptions = process.platform === "win32" ? { statFile: statWithMode(0o100755) } : undefined;
+      await expect(verifier.assertMacComputerUseHelper(appBundle, execOptions)).rejects.toThrow("platform ABI marker is missing or incompatible");
       const resources = path.resolve(macos, "../Resources");
       await mkdir(resources);
       await writeFile(path.join(resources, "computer-use-platform-version"), "1\n");
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).resolves.toBeUndefined();
+      await expect(verifier.assertMacComputerUseHelper(appBundle, execOptions)).resolves.toBeUndefined();
       expect(verifier.macSigningTeam("Authority=Developer ID Application: Fleet (ABCDE12345)\nTeamIdentifier=ABCDE12345\n")).toBe("ABCDE12345");
       expect(verifier.macSigningTeam("Signature=adhoc\nTeamIdentifier=not set\n")).toBeNull();
       const source = await readFile(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs"), "utf8");
