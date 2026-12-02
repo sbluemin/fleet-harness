@@ -11,8 +11,12 @@ import "@fontsource/nanum-gothic-coding/korean-700.css";
 import "@fleet-console/screen/theme.css";
 import "./base.css";
 
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+
 import { resolveDesktopBridge } from "./bridge-client.js";
 import { createDiagnosticMountScreen } from "./diagnostic/diagnostic-app.js";
+import { RuntimeUiHost } from "./runtime-ui/index.js";
 import type { MountScreen } from "./slots/contract.js";
 import { createDesktopScreenSlots } from "./slots/index.js";
 
@@ -26,6 +30,21 @@ function bootDesktopScreen(): void {
   const slotsHandle = createDesktopScreenSlots(resolved.bridge);
   slotsHandle.retireLegacyStorageKeys();
 
+  // Mount Desktop's runtime-owned management dialogs (`openAddManaged`, `openDetails`)
+  // in their own sibling React root rendering into `slots.popups` (`hold()`).
+  const runtimeUiMount = document.createElement("div");
+  runtimeUiMount.dataset.fleetRuntimeUiHost = "true";
+  document.body.appendChild(runtimeUiMount);
+  const runtimeUiRoot = createRoot(runtimeUiMount);
+  runtimeUiRoot.render(
+    createElement(RuntimeUiHost, {
+      bridge: resolved.bridge,
+      popups: slotsHandle.slots.popups,
+      controller: slotsHandle.runtimeUi,
+      screenRoot: rootEl,
+    }),
+  );
+
   // Single-line swap point: replace with `mountScreen` imported from `@fleet-console/screen`
   // once the shared screen package is available in the buildable baseline.
   const mountActiveScreen: MountScreen = createDiagnosticMountScreen(resolved);
@@ -36,6 +55,8 @@ function bootDesktopScreen(): void {
     if (tornDown) return;
     tornDown = true;
     screenHandle.unmount();
+    runtimeUiRoot.unmount();
+    runtimeUiMount.remove();
     slotsHandle.dispose();
   };
 
