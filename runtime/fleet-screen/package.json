@@ -25,6 +25,11 @@
       "import": "./slots/index.ts",
       "default": "./slots/index.ts"
     },
+    "./storage": {
+      "types": "./core/client/src/runtime/screen-storage.ts",
+      "import": "./core/client/src/runtime/screen-storage.ts",
+      "default": "./core/client/src/runtime/screen-storage.ts"
+    },
     "./testing": {
       "types": "./core/client/src/runtime/fake-slots.ts",
       "import": "./core/client/src/runtime/fake-slots.ts",
