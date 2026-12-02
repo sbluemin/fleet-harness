@@ -416,7 +416,7 @@ html[data-titlebar-trailing="true"] .update-outcome {
   font: var(--weight-medium) var(--t-xs) var(--font-ui);
   /* 이름은 한 줄이고, 닫힌 문의 까닭처럼 긴 문장만 접힌다. */
   width: max-content;
-  max-width: min(48ch, calc(100vw - 16px));
+  max-width: min(48ch, calc(100 * var(--console-vw) - 16px));
   white-space: normal;
   word-break: keep-all;
   opacity: 0;

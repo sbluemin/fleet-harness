@@ -44,8 +44,8 @@
   --right-rail-panel-width: inherit;
   position: relative;
   width: 0;
-  /* 요청 시점 클램프(rail-store) 이후 뷰포트가 줄어도 슬롯이 뷰포트를 넘지 않도록 렌더 시점 상한 — 드래그 클램프(148px 여유)와 동일 시맨틱 */
-  max-width: calc(100vw - 148px);
+  /* 요청 시점 클램프(rail-store) 이후 Console 영역이 줄어도 슬롯이 영역을 넘지 않도록 렌더 시점 상한 — 드래그 클램프(148px 여유)와 동일 시맨틱 */
+  max-width: calc(100 * var(--console-vw) - 148px);
   overflow: hidden;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
@@ -495,7 +495,7 @@ html[data-viewport-resizing="true"] .right-rail-panel-slot {
   position: absolute;
   inset-block: 0;
   inset-inline-end: calc(100% + var(--space-2));
-  width: min(var(--pane-overlay-width, 420px), calc(100vw - 280px));
+  width: min(var(--pane-overlay-width, 420px), calc(100 * var(--console-vw) - 280px));
   z-index: 2;
   overflow: hidden;
   border: 1px solid var(--surface-rim);
