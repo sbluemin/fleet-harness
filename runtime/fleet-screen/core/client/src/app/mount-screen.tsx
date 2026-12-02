@@ -367,10 +367,9 @@ function ServerRowChip({
 
 function MinimalServerSwitcherBar({ stores, activeId }: { readonly stores: readonly ServerStore[]; readonly activeId: string | null }) {
   const registry = useServerRegistry();
-  const slots = useScreenSlots();
   const t = useT();
-  if (stores.length <= 1 && slots.connections.manage === null) return null;
-  if (stores.length === 0) return null;
+  // 서버가 1대 이하일 때는 전환 대상이 없으므로 상단 막대를 그리지 않는다(모바일·데스크톱 1대 화면을 canary와 동일하게 유지).
+  if (stores.length <= 1) return null;
   return (
     <nav className="screen-server-bar" aria-label={t("screen.servers.navLabel")}>
       {stores.map((store) => (
@@ -690,8 +689,9 @@ function MountedScreenRoot({
     return <ActiveServerAppHost key={activeStore.id} store={activeStore} registry={featureRegistry} onAddNotice={showAddNotice} />;
   }, [activeStore, featureRegistry, showAddNotice, showLoadingCard, t]);
 
+  const hasServerBar = stores.length > 1;
   const routerContent = (
-    <div className="screen-root-frame">
+    <div className="screen-root-frame" data-has-server-bar={hasServerBar ? "true" : undefined}>
       <ScreenAppearanceBridge />
       <MinimalServerSwitcherBar stores={stores} activeId={activeStore?.id ?? null} />
       {externalAddNotice !== null && externalAddNoticeMessage !== null ? (
