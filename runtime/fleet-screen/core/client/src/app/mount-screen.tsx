@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
@@ -28,8 +28,9 @@ import { ComposerTopEntriesProvider } from "../../../../features/execution/clien
 
 import { notifyExpandedSurfacesActiveServerChanged } from "../chrome/expanded-surface/store.js";
 import { closeMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
-import { notifyMobileStoreActiveServerChanged, resetMobileStoreSession } from "../chrome/mobile/mobile-store.js";
+import { closeMobileSheets, notifyMobileStoreActiveServerChanged, resetMobileStoreSession } from "../chrome/mobile/mobile-store.js";
 import { clearMobileSubScreens } from "../chrome/mobile/mobile-subscreen-store.js";
+import { clearMobileToast } from "../chrome/mobile/mobile-toast.js";
 import { notifyPaneStoreActiveServerChanged } from "../chrome/pane/pane-store.js";
 import { resetPaneWidthCache } from "../chrome/pane/pane-width-store.js";
 import { getRailStoreSnapshot, hydrateRailStoreFromStorage, notifyRailStoreActiveServerChanged, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
@@ -42,17 +43,24 @@ import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js"
 import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.js";
 import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } from "../integration/feature-registry.js";
 import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance } from "../integration/mobile-appearance-store.js";
-import { installModalOpenMarker } from "../integration/modal-open-marker.js";
+import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
-import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
+import { closeArchiveSheet, ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
 import { ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
 import {
+  closeFeatureCardsReplay,
+  closeFleetAtAGlance,
+  closeKeyboardShortcuts,
+  closeObjectiveSearch,
+  closeWhatsNew,
   hydrateStoreFromStorage,
   migrateStoredCommissioningSeen,
   notifyConsoleStoreActiveServerChanged,
   readServerInjectedTheme,
   readStoredThemeHint,
+  resetServerConsoleDtoCache,
   setActiveTheme,
+  setState,
 } from "../integration/store.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
@@ -63,6 +71,7 @@ import {
   isServerBootAuthorized,
   markServerSettingsBooted,
   registerServerBootHook,
+  resetServerBootState,
   runServerBootHooks,
   useServerBootState,
 } from "../runtime/server-boot.js";
@@ -430,12 +439,14 @@ function ZeroConnectionsScreen({
   );
 }
 
-function StoppedConnectionScreen({
+function StoppedConnectionCard({
   store,
   onAddNotice,
+  overlay = false,
 }: {
   readonly store: ServerStore;
   readonly onAddNotice: (result: ServerAddFailure) => void;
+  readonly overlay?: boolean;
 }) {
   const slots = useScreenSlots();
   const registry = useServerRegistry();
@@ -465,57 +476,106 @@ function StoppedConnectionScreen({
   };
 
   return (
-    <section className="screen-status-shell" role="main" data-screen-state={status}>
-      <div className="screen-status-card">
-        <span className="screen-server-mark is-large" data-tone={mark.tone} data-fleet-brand-mark="true" aria-hidden="true">{mark.letters}</span>
-        <h1>{label}</h1>
-        {detail !== null ? <p className="screen-status-detail">{detail}</p> : null}
+    <div className="screen-status-card">
+      <span className="screen-server-mark is-large" data-tone={mark.tone} data-fleet-brand-mark="true" aria-hidden="true">{mark.letters}</span>
+      <h1>{label}</h1>
+      {detail !== null ? <p className="screen-status-detail">{detail}</p> : null}
 
-        {status === "closed" ? (
-          <>
-            <p>{t("screen.status.closedBody")}</p>
-            <button type="button" className="screen-server-btn is-primary" onClick={() => store.reopenByUser()}>
-              {t("screen.servers.reconnect")}
-            </button>
-          </>
-        ) : status === "unauthorized" ? (
-          <>
-            <p>{t("screen.status.unauthorizedBody")}</p>
-            <AddServerForm
-              submitLabel={t("screen.status.repairSubmit")}
-              placeholder={t("screen.status.repairPlaceholder")}
-              onAdded={(id) => registry.select(id)}
-              onAddNotice={onAddNotice}
-            />
-          </>
-        ) : status === "incompatible" ? (
-          <>
-            <p>
-              {compatibility === "update-screen"
-                ? t("screen.status.incompatibleUpdateScreen")
-                : t("screen.status.incompatibleUpdateServer")}
-            </p>
-            <div className="screen-server-add-actions">
-              {compatibility === "update-screen" && slots.updates ? (
-                <button type="button" className="screen-server-btn is-primary" onClick={() => { void slots.updates?.install(); }}>
-                  {t("screen.status.updateApp")}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className={`screen-server-btn${compatibility === "update-screen" && slots.updates ? "" : " is-primary"}`}
-                data-action="check-again"
-                disabled={checkingAgain}
-                onClick={handleCheckAgain}
-              >
-                {t("screen.status.checkAgain")}
+      {status === "closed" ? (
+        <>
+          <p>{t("screen.status.closedBody")}</p>
+          <button type="button" className="screen-server-btn is-primary" onClick={() => store.reopenByUser()}>
+            {t("screen.servers.reconnect")}
+          </button>
+        </>
+      ) : status === "unauthorized" ? (
+        <>
+          <p>{t("screen.status.unauthorizedBody")}</p>
+          <AddServerForm
+            submitLabel={t("screen.status.repairSubmit")}
+            placeholder={t("screen.status.repairPlaceholder")}
+            onAdded={(id) => registry.select(id)}
+            onAddNotice={onAddNotice}
+          />
+        </>
+      ) : status === "incompatible" ? (
+        <>
+          <p>
+            {compatibility === "update-screen"
+              ? t("screen.status.incompatibleUpdateScreen")
+              : t("screen.status.incompatibleUpdateServer")}
+          </p>
+          <div className="screen-server-add-actions">
+            {compatibility === "update-screen" && slots.updates ? (
+              <button type="button" className="screen-server-btn is-primary" onClick={() => { void slots.updates?.install(); }}>
+                {t("screen.status.updateApp")}
               </button>
-            </div>
-          </>
-        ) : (
+            ) : null}
+            <button
+              type="button"
+              className={`screen-server-btn${compatibility === "update-screen" && slots.updates ? "" : " is-primary"}`}
+              data-action="check-again"
+              disabled={checkingAgain}
+              onClick={handleCheckAgain}
+            >
+              {t("screen.status.checkAgain")}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
           <p>{t("screen.status.connectingBody")}</p>
-        )}
-      </div>
+          {overlay ? (
+            <button type="button" className="screen-server-btn is-primary" disabled>
+              {t("screen.status.connectingBody")}
+            </button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function StoppedConnectionScreen({
+  store,
+  onAddNotice,
+}: {
+  readonly store: ServerStore;
+  readonly onAddNotice: (result: ServerAddFailure) => void;
+}) {
+  const status = useSlotValue(store.connection.status);
+  return (
+    <section className="screen-status-shell" role="main" data-screen-state={status}>
+      <StoppedConnectionCard store={store} onAddNotice={onAddNotice} />
+    </section>
+  );
+}
+
+/**
+ * 작업 영역(`.screen-workspace-body`) 안 멈춤 오버레이(`design.md` 2.2·2.3절).
+ * 팝업 층(`slots.popups`)을 점유하지 않아 서버 스위처·모바일 전환 알약이 언제든 클릭된다.
+ * `unauthorized` 및 미개봉 서버에서는 `opaque` 불투명 스크림으로 배경 화면 노출을 차단한다.
+ */
+function StoppedConnectionOverlay({
+  store,
+  opaque,
+  onAddNotice,
+}: {
+  readonly store: ServerStore;
+  readonly opaque: boolean;
+  readonly onAddNotice: (result: ServerAddFailure) => void;
+}) {
+  const label = useSlotValue(store.connection.label);
+  const status = useSlotValue(store.connection.status);
+  return (
+    <section
+      className="screen-stop-overlay"
+      role="region"
+      aria-label={label}
+      data-screen-state={status}
+      data-opaque={opaque ? "true" : undefined}
+    >
+      <StoppedConnectionCard store={store} onAddNotice={onAddNotice} overlay />
     </section>
   );
 }
@@ -530,6 +590,30 @@ function resetBuiltinUnmigratedFeatureStores(): void {
   closeApprovalList();
   closeStandaloneCliPalette();
   closeSettingsModal();
+}
+
+/**
+ * 멈춤 오버레이 진입 시 열려 있던 모달·팔레트·시트·메뉴·토스트를 일괄 정리한다(`design.md` 2.3절).
+ * `onboardingOpen`은 서버 설정(`seenFeatureTours`)을 건드리지 않고 UI 열림 플래그만 닫는다.
+ */
+function dismissAllForStopOverlay(): void {
+  closeObjectiveSearch();
+  closeWhatsNew();
+  closeKeyboardShortcuts();
+  closeFleetAtAGlance();
+  closeFeatureCardsReplay();
+  setState({ onboardingOpen: false });
+  closeArchiveSheet();
+  closeMobileSheets();
+  closeMobileChoice();
+  clearMobileSubScreens();
+  clearMobileToast();
+  closeSettingsModal();
+  closeApprovalList();
+  closeStandaloneCliPalette();
+  closeCommanderRowMenu();
+  closeTheaterInbox();
+  dismissPopupsForStopOverlay();
 }
 
 function ActiveServerAppHost({
@@ -549,8 +633,44 @@ function ActiveServerAppHost({
   const access = useSlotValue(store.connection.access);
   const bootState = useServerBootState(store);
   const activeOnline = status === "open" || status === "reconnecting";
+  const isIncompatible = status === "incompatible";
   const bootingSettings = activeOnline && !bootState.settingsBooted;
-  const showConnectingCard = useDelayedReveal(status === "connecting" || bootingSettings);
+  const [hasMountedApp, setHasMountedApp] = useState(() => activeOnline && bootState.settingsBooted);
+  const appLayerRef = useRef<HTMLDivElement | null>(null);
+  const shouldMountApp = !isIncompatible && (hasMountedApp || (activeOnline && bootState.settingsBooted));
+  const showStopOverlay = shouldMountApp && (status === "closed" || status === "unauthorized" || status === "connecting");
+  const opaqueOverlay = status === "unauthorized" || !bootState.everOpened;
+  const showConnectingCard = useDelayedReveal(!shouldMountApp && (status === "connecting" || bootingSettings));
+
+  useEffect(() => {
+    if (activeOnline && bootState.settingsBooted && !hasMountedApp) {
+      setHasMountedApp(true);
+    }
+  }, [activeOnline, bootState.settingsBooted, hasMountedApp]);
+
+  // 계약 불일치(`incompatible`): 서버 API 계약이 바뀌었으므로 `<App />`을 언마운트하고
+  // 서버 DTO 캐시·부팅 상태만 초기화한다. 사람 초안(`ServerStore.retain`)은 보존한다.
+  useEffect(() => {
+    if (!isIncompatible) return;
+    setHasMountedApp(false);
+    resetServerBootState(store);
+    resetServerConsoleDtoCache(store);
+    if (lastHydratedSettingsServerIdRef.current === store.id) {
+      lastHydratedSettingsServerIdRef.current = null;
+    }
+  }, [isIncompatible, lastHydratedSettingsServerIdRef, store]);
+
+  useLayoutEffect(() => {
+    const appLayer = appLayerRef.current;
+    if (appLayer) {
+      (appLayer as HTMLElement & { inert: boolean }).inert = showStopOverlay;
+      if (showStopOverlay) appLayer.setAttribute("inert", "");
+      else appLayer.removeAttribute("inert");
+    }
+    if (showStopOverlay) {
+      dismissAllForStopOverlay();
+    }
+  }, [showStopOverlay, store.id]);
 
   useEffect(() => {
     if (!isServerBootAuthorized(store)) return undefined;
@@ -589,7 +709,7 @@ function ActiveServerAppHost({
 
   // 첫 의미 있는 프레임 완료 시 signalReady를 1회 호출한다.
   useEffect(() => {
-    if (status === "closed" || status === "unauthorized" || status === "incompatible") {
+    if (status === "closed" || status === "unauthorized" || status === "incompatible" || showStopOverlay) {
       return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
     }
     if (status === "connecting" || bootingSettings) {
@@ -597,31 +717,39 @@ function ActiveServerAppHost({
       return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
     }
     return announceDesktopReady({ signalReady: slots.shell.signalReady });
-  }, [slots.shell.signalReady, status, store.id, bootingSettings, showConnectingCard]);
+  }, [slots.shell.signalReady, status, store.id, bootingSettings, showConnectingCard, showStopOverlay]);
 
-  if (status === "connecting" || bootingSettings) {
-    return showConnectingCard ? <StoppedConnectionScreen store={store} onAddNotice={onAddNotice} /> : null;
-  }
-
-  if (status === "closed" || status === "unauthorized" || status === "incompatible") {
+  if (!shouldMountApp) {
+    if (status === "connecting" || bootingSettings) {
+      return showConnectingCard ? <StoppedConnectionScreen store={store} onAddNotice={onAddNotice} /> : null;
+    }
     return <StoppedConnectionScreen store={store} onAddNotice={onAddNotice} />;
   }
 
   return (
-    <>
-      {access === "monitoring" ? (
-        <div className="screen-monitoring-bar" role="status">
-          {t("screen.monitoring.banner")}
-        </div>
+    <div className="screen-workspace-body" data-stop-overlay-open={showStopOverlay ? "true" : undefined}>
+      <div
+        ref={appLayerRef}
+        className="screen-workspace-app"
+        aria-hidden={showStopOverlay ? "true" : undefined}
+      >
+        {access === "monitoring" ? (
+          <div className="screen-monitoring-bar" role="status">
+            {t("screen.monitoring.banner")}
+          </div>
+        ) : null}
+        <FeatureRegistryProvider value={registry}>
+          <ComposerTopEntriesProvider value={registry.composerTopEntries}>
+            <GroupClusterProvider value={registry.objectiveRecordClusters}>
+              <App managed={slots.shell.managed} connectionId={store.id} stopOverlayOpen={showStopOverlay} />
+            </GroupClusterProvider>
+          </ComposerTopEntriesProvider>
+        </FeatureRegistryProvider>
+      </div>
+      {showStopOverlay ? (
+        <StoppedConnectionOverlay store={store} opaque={opaqueOverlay} onAddNotice={onAddNotice} />
       ) : null}
-      <FeatureRegistryProvider value={registry}>
-        <ComposerTopEntriesProvider value={registry.composerTopEntries}>
-          <GroupClusterProvider value={registry.objectiveRecordClusters}>
-            <App key={store.id} managed={slots.shell.managed} connectionId={store.id} />
-          </GroupClusterProvider>
-        </ComposerTopEntriesProvider>
-      </FeatureRegistryProvider>
-    </>
+    </div>
   );
 }
 
@@ -728,7 +856,6 @@ function MountedScreenRoot({
     }
     return (
       <ActiveServerAppHost
-        key={activeStore.id}
         store={activeStore}
         registry={featureRegistry}
         onAddNotice={showAddNotice}
@@ -869,6 +996,8 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     if (hadPrevious) {
       closeMobileChoice();
       clearMobileSubScreens();
+      clearMobileToast();
+      dismissPopupsForStopOverlay();
       resetBuiltinUnmigratedFeatureStores();
       resetUnmigratedStoresForConnectionSwitch();
     }

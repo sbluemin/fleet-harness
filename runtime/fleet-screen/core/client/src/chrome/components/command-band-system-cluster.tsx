@@ -6,7 +6,7 @@ import type { Translate } from "@fleet-console/i18n";
 import { refreshConsole, useConsoleUpdateAction, useVersionRefresh } from "./console-update-action.js";
 import { fetchPublicGithubStars, isGithubStarCacheFresh, isPublicReadDisabledForLayout, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
 import { getTransitionalServer, getTransitionalSlots } from "../../runtime/transitional/index.js";
-import { isDesktopShell, PICKER_ANCHOR_PARAM, PICKER_AT_PARAM, PICKER_PLACE_PARAM, PICKER_PLACE_SIDE, PICKER_SURFACE_OPEN, PICKER_SURFACE_PARAM, useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
+import { PICKER_ANCHOR_PARAM, PICKER_AT_PARAM, PICKER_PLACE_PARAM, PICKER_PLACE_SIDE, PICKER_SURFACE_OPEN, PICKER_SURFACE_PARAM, useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useUpdateSignals } from "./update-notice-bubble.js";
 import { useConsoleState } from "../../hooks/use-store.js";
@@ -168,7 +168,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, lates
       {menuItem ? <><span className="conversation-dock-label">{t("chrome.system.help")}</span><ChevronGlyph direction="right" className="conversation-dock-next" /></> : null}
       {updateReady ? <span className="command-band-update-dot" aria-hidden="true" /> : null}
     </button>
-    {open ? <div data-covers-native-view="" ref={menuRef} className="command-band-system-menu" role="menu" aria-label={t("chrome.system.help")} onPointerEnter={side.onPanelPointerEnter} onPointerLeave={side.onPanelPointerLeave}>
+    {open ? <div ref={menuRef} className="command-band-system-menu" role="menu" aria-label={t("chrome.system.help")} onPointerEnter={side.onPanelPointerEnter} onPointerLeave={side.onPanelPointerLeave}>
       <button type="button" role="menuitem" disabled={releaseDisabled} onClick={() => { setOpen(false); openWhatsNew(); }}><WhatsNewGlyph /><span>{t("chrome.system.whatsNew")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); setShortcutsOpen(true); }}><KeyboardGlyph /><span>{t("chrome.system.keyboardShortcuts")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); openFleetAtAGlance(); }}><FleetGlanceGlyph /><span>{t("chrome.system.fleetAtAGlance")}</span></button>

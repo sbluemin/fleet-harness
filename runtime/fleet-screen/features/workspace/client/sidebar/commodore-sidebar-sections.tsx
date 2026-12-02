@@ -190,7 +190,7 @@ export function SectionMenu({ anchor, opener, focusFirst, label, children, onClo
   });
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div className="group-context-menu-overlay workspace-commodore-section-menu-overlay" data-native-browser-transparent role="presentation" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
+      <div className="group-context-menu-overlay workspace-commodore-section-menu-overlay" role="presentation" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
         <div ref={menu} data-section-menu={id} role="menu" aria-label={label} className="theater-menu workspace-commodore-section-menu" style={{ position: "fixed", ...position }} onPointerDown={(event) => event.stopPropagation()}>{children}</div>
       </div>
     </PopupPortal>

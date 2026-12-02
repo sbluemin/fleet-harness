@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
-import { createPortal } from "react-dom";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePointerDrag, type SelectOption } from "@fleet-console/ui/react";
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
@@ -125,7 +124,11 @@ export function ResultWindowHost({ language = "en", mobile = false }: { readonly
     };
   }, [mobile, open]);
   // 목표가 지워져도 명시적 닫기 전까지 창 틀은 남고, 오래된 증거를 다시 보여 주지는 않는다.
-  return opened ? createPortal(<ResultWindow opened={opened} objective={objective} language={language} mobile={mobile} />, document.body) : null;
+  return (
+    <PopupPortal open={opened !== null} mode={mobile ? "modal" : "passive"} blocking={mobile} interactive={!mobile}>
+      {opened ? <ResultWindow opened={opened} objective={objective} language={language} mobile={mobile} /> : null}
+    </PopupPortal>
+  );
 }
 
 function ResultWindow({ opened, objective, language, mobile }: { readonly opened: Selection; readonly objective: Objective | null; readonly language: ConsoleLocale; readonly mobile: boolean }) {
@@ -278,7 +281,8 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
   const label = (item: typeof groups[number]) => `${item.n || "—"} · ${item.title}`;
   const narrow = !mobile && rect.w < 520;
   const hasSteps = !attachmentMode && (sharedMode ? sharedOrdered.length > 1 : result !== null && ordered.length > 1);
-  return <div ref={rootRef} className={`objectives-result-window${sharedMode ? " is-shared" : ""}${attachmentMode ? " is-attachment" : ""}${mobile ? " is-mobile" : ""}${narrow ? " is-narrow" : ""}${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal={mobile} aria-label={`${heading} · ${objective?.title ?? ""}`} tabIndex={-1} onPointerDownCapture={() => focusFloatingWindow(RESULT_WINDOW_ID)} style={mobile ? undefined : { left: rect.x, top: rect.y, width: rect.w, height: rect.h, zIndex }}>
+  const fixedOrigin = getFixedOrigin(rootRef.current ?? getConsoleAreaPopupRoot());
+  return <div ref={rootRef} className={`objectives-result-window${sharedMode ? " is-shared" : ""}${attachmentMode ? " is-attachment" : ""}${mobile ? " is-mobile" : ""}${narrow ? " is-narrow" : ""}${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal={mobile} aria-label={`${heading} · ${objective?.title ?? ""}`} tabIndex={-1} onPointerDownCapture={() => focusFloatingWindow(RESULT_WINDOW_ID)} style={mobile ? undefined : { left: rect.x - fixedOrigin.x, top: rect.y - fixedOrigin.y, width: rect.w, height: rect.h, zIndex }}>
     <header className="objectives-rw-head" onPointerDown={(event) => start(event)}>
       <span className="objectives-rw-titles"><span className="objectives-rw-heading">{heading}</span>
       <span className="objectives-rw-objective" title={objective?.title}>{objective?.title}</span></span>

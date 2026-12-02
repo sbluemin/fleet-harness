@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const appMock = vi.hoisted(() => ({
   useRealApp: false,
   renders: [] as Array<{ readonly connectionId?: string | null; readonly hasManaged: boolean }>,
+  mounts: 0,
+  unmounts: 0,
 }));
 
 vi.mock("../features/workspace/client/objective-records.js", async (importOriginal) => {
@@ -29,14 +31,19 @@ vi.mock("../features/workspace/client/objective-records.js", async (importOrigin
 
 vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
+  const { useEffect } = await import("react");
   const { useConsoleState } = await import("../core/client/src/hooks/use-store.js");
   const { useScreenViewMode } = await import("../core/client/src/runtime/screen-context.js");
   return {
     ...actual,
-    App: (props: { readonly managed?: unknown; readonly connectionId?: string | null }) => {
+    App: (props: { readonly managed?: unknown; readonly connectionId?: string | null; readonly stopOverlayOpen?: boolean }) => {
       appMock.renders.push({ connectionId: props.connectionId, hasManaged: Boolean(props.managed) });
+      useEffect(() => {
+        appMock.mounts += 1;
+        return () => { appMock.unmounts += 1; };
+      }, []);
       if (appMock.useRealApp) {
-        return <actual.App managed={props.managed as never} connectionId={props.connectionId} />;
+        return <actual.App managed={props.managed as never} connectionId={props.connectionId} stopOverlayOpen={props.stopOverlayOpen} />;
       }
       const location = useLocation();
       const consoleState = useConsoleState();
@@ -118,7 +125,6 @@ import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-st
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
-import { isDesktopShell } from "../core/client/src/integration/desktop-shell.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -146,6 +152,8 @@ describe("mountScreen thin vertical slice", () => {
   beforeEach(() => {
     appMock.useRealApp = false;
     appMock.renders = [];
+    appMock.mounts = 0;
+    appMock.unmounts = 0;
     activeHandle = null;
     warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     window.history.replaceState(null, "", "/");
@@ -172,7 +180,6 @@ describe("mountScreen thin vertical slice", () => {
     root.remove();
     window.history.replaceState(null, "", "/");
     document.documentElement.removeAttribute("style");
-    delete document.documentElement.dataset.desktopShell;
     vi.useRealTimers();
     vi.unstubAllGlobals();
     setState({
@@ -387,8 +394,6 @@ describe("mountScreen thin vertical slice", () => {
 
     // Zero reads on shell.storage before mountScreen
     expect(bundle.storage.reads).toEqual([]);
-    // Also verify product path ignores stale data-desktop-shell attribute once slots are bound
-    document.documentElement.dataset.desktopShell = "true";
 
     mount(bundle.slots);
     await flushUi();
@@ -398,7 +403,6 @@ describe("mountScreen thin vertical slice", () => {
     expect(getStoredPaneWidth("files")).toBe(360);
     expect(getRailStoreSnapshot().activePanelId).toBe("git");
     expect(getState().notificationPreferences.globalMute).toBe(true);
-    expect(isDesktopShell()).toBe(false);
     expect(localGetSpy).not.toHaveBeenCalled();
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(bundle.storage.reads.length).toBeGreaterThan(0);
@@ -1316,5 +1320,155 @@ describe("mountScreen thin vertical slice", () => {
     } finally {
       styleEl.remove();
     }
+  });
+
+  it("keeps App mounted (0 remounts) across A <-> B switch, closed/connecting/open, and unauthorized/open, and unmounts App on incompatible while preserving retained human drafts (M1-다)", async () => {
+    let alphaVersion = 1;
+    const connA = createFakeServerConnection({
+      id: "srv-m1c-a",
+      kind: "home",
+      label: "Alpha",
+      status: "open",
+      autoOpenOnReopen: false,
+      onRequest: (reqPath) => {
+        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        if (reqPath.startsWith("/api/v1/objectives/records")) {
+          return new Response(JSON.stringify({
+            objectiveRecords: [{
+              id: `dto-v${alphaVersion}`,
+              commodoreId: "c1",
+              theaterId: "t1",
+              title: `Version ${alphaVersion}`,
+              ts: { createdAt: alphaVersion, updatedAt: alphaVersion },
+            }],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      },
+    });
+    const connB = createFakeServerConnection({
+      id: "srv-m1c-b",
+      kind: "remote",
+      label: "Beta",
+      status: "open",
+      onRequest: (reqPath) => {
+        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        if (reqPath.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 200 });
+      },
+    });
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    mount(bundle.slots);
+    await flushUi();
+
+    // Note: React StrictMode runs mount->unmount->mount once on initial commit, so capture baseline mount/unmount count after boot.
+    const baselineMounts = appMock.mounts;
+    const baselineUnmounts = appMock.unmounts;
+    expect(baselineMounts - baselineUnmounts).toBe(1);
+    const storeA = getTransitionalServer()!;
+    expect(storeA.id).toBe("srv-m1c-a");
+
+    // Retain a human-authored draft on Server A (text + attachments + quotes)
+    const draftSlot = storeA.retain("execution:view-state", () => ({
+      draftText: "Unsent prompt with attachments",
+      attachments: ["att-1"],
+      quotes: ["q-1"],
+    }));
+
+    // 1) Seamless A -> B -> A switch: ZERO additional App mounts or unmounts!
+    const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
+      .find((btn) => btn.textContent?.includes("Beta"));
+    const alphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
+      .find((btn) => btn.textContent?.includes("Alpha"));
+    act(() => { betaBtn!.click(); });
+    await flushUi();
+    expect(appMock.mounts).toBe(baselineMounts);
+    expect(appMock.unmounts).toBe(baselineUnmounts);
+    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-m1c-b");
+
+    act(() => { alphaBtn!.click(); });
+    await flushUi();
+    expect(appMock.mounts).toBe(baselineMounts);
+    expect(appMock.unmounts).toBe(baselineUnmounts);
+    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-m1c-a");
+
+    // 2) open -> closed -> reopenByUser() (connecting) -> open: ZERO App unmounts, overlay covers workspace!
+    act(() => { connA.status.set("closed"); });
+    await flushUi();
+    expect(appMock.unmounts).toBe(baselineUnmounts);
+    expect(root.querySelector('.screen-stop-overlay[data-screen-state="closed"]')).not.toBeNull();
+    expect(root.querySelector(".screen-workspace-app")?.hasAttribute("inert")).toBe(true);
+
+    act(() => { storeA.reopenByUser(); });
+    await flushUi();
+    expect(connA.status.get()).toBe("connecting");
+    expect(appMock.unmounts).toBe(baselineUnmounts);
+    expect(root.querySelector('.screen-stop-overlay[data-screen-state="connecting"]')).not.toBeNull();
+
+    act(() => { connA.status.set("open"); });
+    await flushUi();
+    expect(appMock.mounts).toBe(baselineMounts);
+    expect(appMock.unmounts).toBe(baselineUnmounts);
+    expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+
+    // 3) open -> unauthorized (opaque overlay) -> open: ZERO App unmounts!
+    act(() => { connA.status.set("unauthorized"); });
+    await flushUi();
+    expect(appMock.unmounts).toBe(baselineUnmounts);
+    expect(root.querySelector('.screen-stop-overlay[data-screen-state="unauthorized"][data-opaque="true"]')).not.toBeNull();
+
+    act(() => { connA.status.set("open"); });
+    await flushUi();
+    expect(appMock.mounts).toBe(baselineMounts);
+    expect(appMock.unmounts).toBe(baselineUnmounts);
+    expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+
+    // 4) open -> incompatible: UNMOUNTS App and resets server DTO cache, while PRESERVING retained human drafts!
+    act(() => {
+      setState({
+        objectiveRecords: [{
+          id: "dto-v1",
+          commodoreId: "c1",
+          theaterId: "t1",
+          title: "Old DTO",
+          ts: { createdAt: 1, updatedAt: 1 },
+        } as never],
+        bootstrapped: true,
+      });
+    });
+    expect(getState().objectiveRecords).toHaveLength(1);
+
+    act(() => { connA.status.set("incompatible"); });
+    await flushUi();
+    expect(appMock.unmounts).toBeGreaterThan(baselineUnmounts);
+    expect(root.querySelector('[data-testid="real-app-mount"]')).toBeNull();
+    expect(root.querySelector('.screen-status-shell[data-screen-state="incompatible"]')).not.toBeNull();
+    // Server DTO cache cleared, human draft slot preserved untouched
+    expect(getState().objectiveRecords).toEqual([]);
+    expect(getState().bootstrapped).toBe(false);
+    expect(storeA.getRetained("execution:view-state")).toBe(draftSlot);
+
+    // 5) incompatible -> reopenByUser() -> open: mounts fresh App while human draft is STILL intact!
+    alphaVersion = 2;
+    const mountsBeforeReopen = appMock.mounts;
+    act(() => { storeA.reopenByUser(); });
+    act(() => { connA.status.set("open"); });
+    await flushUi();
+    expect(appMock.mounts).toBeGreaterThan(mountsBeforeReopen);
+    expect(root.querySelector('[data-testid="real-app-mount"]')).not.toBeNull();
+    expect(storeA.getRetained("execution:view-state")).toEqual({
+      draftText: "Unsent prompt with attachments",
+      attachments: ["att-1"],
+      quotes: ["q-1"],
+    });
+
+    unmountActive();
   });
 });
