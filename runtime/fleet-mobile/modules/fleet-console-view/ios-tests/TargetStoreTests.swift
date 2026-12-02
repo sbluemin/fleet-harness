@@ -275,6 +275,54 @@ final class TargetStoreTests: XCTestCase {
     XCTAssertEqual(reopened.list().map(\.origin), ["https://two.example:1002"])
   }
 
+  /// 규격 6절 끝(추가 6): 통째로 파싱되지 않는 targets-v3 / targets-v4는 지우지 않고 보존하며
+  /// 기기 로그에 내용 없이 한 줄(`gw store legacy_unreadable` / `gw store v4_unreadable`)을 남기고 빈 목록으로 동작한다.
+  func testUnreadableLegacyV3AndV4ArePreservedWithGatewayLog() throws {
+    var logs: [String] = []
+    let logLock = NSLock()
+    FleetLog.setGatewaySink { line in
+      logLock.lock(); logs.append(line); logLock.unlock()
+    }
+    defer { FleetLog.setGatewaySink(nil) }
+
+    // 1. 깨진 targets-v3: 키가 남고, 빈 목록으로 뜨며, 이후 쓰기·재시작 뒤에도 깨진 옛 키가 지워지지 않는다.
+    let kvLegacy = InMemoryKeyValueStore()
+    let corruptV3 = "{not-valid-v3-json"
+    kvLegacy.set(corruptV3, forKey: TargetStore.legacyV3Key)
+    let legacyStore = TargetStore(store: kvLegacy)
+    XCTAssertEqual(legacyStore.records(), [])
+    XCTAssertEqual(kvLegacy.string(forKey: TargetStore.legacyV3Key), corruptV3, "읽지 못한 targets-v3 키는 지우지 않는다")
+    XCTAssertNotNil(kvLegacy.string(forKey: TargetStore.v4Key), "빈 목록 targets-v4가 기록된다")
+    XCTAssertTrue(legacyStore.setAppPort(43210))
+    XCTAssertEqual(TargetStore(store: kvLegacy).records(), [])
+    XCTAssertEqual(kvLegacy.string(forKey: TargetStore.legacyV3Key), corruptV3, "후속 쓰기·재시작 뒤에도 읽지 못한 targets-v3는 남는다")
+    logLock.lock()
+    let legacyLogs = logs
+    logs.removeAll()
+    logLock.unlock()
+    XCTAssertEqual(legacyLogs, ["gw store legacy_unreadable"])
+    XCTAssertFalse(legacyLogs.joined().contains("not-valid-v3-json"))
+
+    // 2. 깨진 targets-v4: 키를 지우지 않고 빈 목록으로 동작하다 다음 쓰기에서 덮어쓴다.
+    let kvV4 = InMemoryKeyValueStore()
+    let corruptV4 = "{not-valid-v4-json"
+    kvV4.set(corruptV4, forKey: TargetStore.v4Key)
+    let v4Store = TargetStore(store: kvV4)
+    XCTAssertEqual(v4Store.records(), [])
+    XCTAssertEqual(kvV4.string(forKey: TargetStore.v4Key), corruptV4, "읽지 못한 targets-v4는 읽기 시점에 지우지 않는다")
+    // 반복 읽기는 빈 상태로 동작하고 로그를 중복 남기지 않는다.
+    XCTAssertEqual(v4Store.records(), [])
+    logLock.lock()
+    let v4Logs = logs
+    logLock.unlock()
+    XCTAssertEqual(v4Logs, ["gw store v4_unreadable"])
+    XCTAssertFalse(v4Logs.joined().contains("not-valid-v4-json"))
+
+    // 다음 쓰기에서 정상 v4 JSON으로 덮어쓴다.
+    let added = try XCTUnwrap(v4Store.upsertRecord(target("https://one.example:1001", "one.example", 1001, label: "One")))
+    XCTAssertEqual(TargetStore(store: kvV4).records().map(\.id), [added.id])
+  }
+
   func testResumeIdentityReusesSavedIdentityUnlessTheLiveGatewayHoldsIt() {
     let kv = InMemoryKeyValueStore()
     let deck = TargetStore(store: kv)

@@ -95,6 +95,10 @@ enum FleetLog {
     emitGateway("gw ch \(id) end \(status)")
   }
 
+  static func gwStore(_ event: String) {
+    emitGateway("gw store \(event)")
+  }
+
   private static func emitGateway(_ line: String) {
     gatewayLogger.notice("\(line, privacy: .public)")
     sinkLock.lock()

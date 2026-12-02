@@ -278,19 +278,28 @@ public final class RemoteConnection {
       let bodyData = try Self.readBody(socket, response)
       // Set-Cookie 반영 실패는 연결 실패다(fail-closed). 세대가 같을 때만 반영하고, 2xx join이면 세대를 올린다.
       let setCookies = response.headers.values("Set-Cookie")
+      let shouldAdvance = advanceCookieGenerationOnSuccess && (200...299).contains(response.code)
       if !setCookies.isEmpty {
-        let shouldAdvance = advanceCookieGenerationOnSuccess && (200...299).contains(response.code)
         do {
-          _ = try cookieStore.applyIfCurrent(
+          let applied = try cookieStore.applyIfCurrent(
             target.origin,
             target.port,
             setCookies,
             expectedGeneration: departureGeneration,
             advanceGeneration: shouldAdvance
           )
+          // 규격 5.1절 "자격의 순서" 2번: join이 2xx로 끝났는데 세대가 달라 쿠키를 버렸다면 성공으로 돌려주지 않는다(unreachable).
+          if shouldAdvance && !applied {
+            throw ConnectionFailure("remote_link_unreachable")
+          }
+        } catch let failure as ConnectionFailure {
+          throw failure
         } catch {
           throw ConnectionFailure("remote_link_cookie_failed")
         }
+      } else if shouldAdvance && cookieStore.generation(for: target.origin) != departureGeneration {
+        // 2xx join이 Set-Cookie 없이 돌아왔더라도 비행 중 세대가 바뀌었으면 성공으로 돌려주지 않는다.
+        throw ConnectionFailure("remote_link_unreachable")
       }
       return HttpResult(code: response.code, headers: response.headers, body: bodyData)
     } catch let failure as ConnectionFailure {

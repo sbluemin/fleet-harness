@@ -72,6 +72,8 @@ public final class TargetStore {
   private let store: KeyValueStore
   private let newId: () -> String
   private let lock = NSLock()
+  private var loggedUnreadableV4: String?
+  private var loggedUnreadableV3: String?
 
   public init(store: KeyValueStore, newId: @escaping () -> String = { UUID().uuidString }) {
     self.store = store
@@ -272,9 +274,10 @@ public final class TargetStore {
   }
 
   private func stateLocked() -> State {
-    // 1. targets-v4가 이미 있으면 그대로 읽는다(멱등). 중단으로 남은 targets-v3가 있으면 그 키만 정리한다.
+    // 1. targets-v4가 이미 있으면 그대로 읽는다(멱등).
     if let rawV4 = store.string(forKey: Self.v4Key) {
       if let parsed = Self.readV4State(rawV4) {
+        loggedUnreadableV4 = nil
         let materialized = materializeIds(parsed.entries, preferredOrigin: nil, preferredId: parsed.preferred)
         let result = State(
           appHost: parsed.appHost,
@@ -285,19 +288,25 @@ public final class TargetStore {
         if materialized.changed {
           _ = writeLocked(result)
         }
-        // 이전 실행이 v4 저장 직후 v3 삭제 전에 죽었다면 여기서 안전하게 v3 키만 정리한다.
-        if store.string(forKey: Self.legacyV3Key) != nil {
+        // 이전 실행이 v4 저장 직후 v3 삭제 전에 죽었다면, 읽을 수 있었던 v3 키만 정리한다.
+        // 통째로 읽지 못해 남겨 둔 옛 키는 건드리지 않는다(규격 6절).
+        if let rawV3 = store.string(forKey: Self.legacyV3Key), Self.readV3State(rawV3) != nil {
           store.set(nil, forKey: Self.legacyV3Key)
         }
         return result
       }
-      // v4 자체가 JSON으로 아예 파싱 불가할 때만 빈 상태로 회복(쿠키 키는 건드리지 않는다).
-      store.set(nil, forKey: Self.v4Key)
+      // 규격 6절: targets-v4 자체가 읽히지 않을 때도 지우지 않고 빈 상태로 동작하다 다음 쓰기에서 덮어쓴다.
+      if loggedUnreadableV4 != rawV4 {
+        loggedUnreadableV4 = rawV4
+        FleetLog.gwStore("v4_unreadable")
+      }
+      return State(appHost: Self.appHost, appPort: 0, preferred: nil, records: [])
     }
 
     // 2. targets-v4가 없고 targets-v3가 있으면 한 번 이행한다.
     if let rawV3 = store.string(forKey: Self.legacyV3Key) {
       if let parsed = Self.readV3State(rawV3) {
+        loggedUnreadableV3 = nil
         let materialized = materializeIds(parsed.entries, preferredOrigin: parsed.activeOrigin, preferredId: nil)
         let migrated = State(
           appHost: Self.appHost,
@@ -311,8 +320,15 @@ public final class TargetStore {
         }
         return migrated
       }
-      // 완전히 깨진 v3 JSON은 빈 v4로 올릴 수 없으므로 v3 키만 제거하고 쿠키는 보존한다.
-      store.set(nil, forKey: Self.legacyV3Key)
+      // 규격 6절: 통째로 파싱되지 않는 옛 키는 지우지 않고 그대로 둔다.
+      // targets-v4는 빈 목록으로 써 두고, 쿠키와 옛 키는 보존한다.
+      if loggedUnreadableV3 != rawV3 {
+        loggedUnreadableV3 = rawV3
+        FleetLog.gwStore("legacy_unreadable")
+      }
+      let empty = State(appHost: Self.appHost, appPort: 0, preferred: nil, records: [])
+      _ = writeLocked(empty)
+      return empty
     }
 
     return State(appHost: Self.appHost, appPort: 0, preferred: nil, records: [])
@@ -406,6 +422,7 @@ public final class TargetStore {
 
     // v3의 대상별 localHost/localPort는 버린다(규격 6절).
     let entries = parseTargetArray(array, appHost: Self.appHost, appPort: 0, readClosed: false)
+    if !array.isEmpty && entries.isEmpty { return nil }
     let activeOrigin = object["active"] as? String
     return ParsedV3(activeOrigin: activeOrigin, entries: entries)
   }
@@ -473,7 +490,9 @@ public final class TargetStore {
     else { return false }
     store.set(json, forKey: Self.v4Key)
     // 쓰기가 실제로 저장소에 반영되었는지 확인한다(v3 삭제 전 보장).
-    return store.string(forKey: Self.v4Key) == json
+    let ok = store.string(forKey: Self.v4Key) == json
+    if ok { loggedUnreadableV4 = nil }
+    return ok
   }
 
   private static func withAppLoopback(_ target: PersistedTarget, host: String, port: Int) -> PersistedTarget {

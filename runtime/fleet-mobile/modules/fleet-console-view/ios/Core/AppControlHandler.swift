@@ -23,10 +23,35 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
   private let attachLock = NSLock()
   private var inFlightAttach: [String: [(Data, Int) -> Void]] = [:]
 
-  /// 같은 원격 출처(origin)로 가는 모든 join(add·attach·reopen)을 FIFO 한 줄로 직렬화한다.
+  /// 같은 원격 출처(origin)로 가는 모든 join(add·attach·reopen)과 잊기(delete)를 FIFO 한 줄로 직렬화한다.
   /// 다른 출처끼리는 서로 다른 직렬 큐를 쓰므로 서로 기다리지 않는다.
   private let originQueueLock = NSLock()
   private var originJoinQueues: [String: DispatchQueue] = [:]
+
+  /// 출처 줄에 대기 중이거나 실행 중인 잊기 대상 ID. 비행 중인 attach/reopen이 join 뒤 성공으로 답하지 않게 막는다.
+  private let deletingLock = NSLock()
+  private var deletingCounts: [String: Int] = [:]
+
+  private func beginDeleting(_ id: String) {
+    deletingLock.lock()
+    deletingCounts[id, default: 0] += 1
+    deletingLock.unlock()
+  }
+
+  private func endDeleting(_ id: String) {
+    deletingLock.lock()
+    if let count = deletingCounts[id], count > 1 {
+      deletingCounts[id] = count - 1
+    } else {
+      deletingCounts.removeValue(forKey: id)
+    }
+    deletingLock.unlock()
+  }
+
+  private func isDeleting(_ id: String) -> Bool {
+    deletingLock.lock(); defer { deletingLock.unlock() }
+    return (deletingCounts[id] ?? 0) > 0
+  }
 
   private func originJoinQueue(for origin: String) -> DispatchQueue {
     originQueueLock.lock(); defer { originQueueLock.unlock() }
@@ -154,15 +179,34 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
       completion(HttpWire.emptyResponse(status: 204, reason: "No Content"), 204)
       return
     }
-    let removed = gateway.targetStore.remove(id: id)
-    // 규격 3절·4.2절·5절: 등록부에서 뺀 뒤 그 대상의 소켓·채널만 닫고 쿠키와 c:<id>: 저장 키를 지운다.
-    gateway.closeTargetConnections(id: id)
-    if let removed {
-      gateway.cookieStore.clearAndAdvance(removed.target.origin)
+    guard let record = gateway.targetStore.find(id: id) else {
+      // 이미 없는 대상이라도 잔여 소켓·채널·기기 저장소 접두를 정리한다.
+      gateway.closeTargetConnections(id: id)
+      deviceStorage.removePrefix("c:\(id):")
+      gateway.onServersChanged?()
+      completion(HttpWire.emptyResponse(status: 204, reason: "No Content"), 204)
+      return
     }
-    deviceStorage.removePrefix("c:\(id):")
-    gateway.onServersChanged?()
-    completion(HttpWire.emptyResponse(status: 204, reason: "No Content"), 204)
+
+    let origin = record.target.origin
+    // 비행 중인 attach/reopen이 join을 마쳤을 때 대상이 이미 잊히는 중임을 알 수 있도록 줄에 서기 전에 표시한다.
+    beginDeleting(id)
+    originJoinQueue(for: origin).async { [weak self, weak gateway] in
+      defer { self?.endDeleting(id) }
+      guard let self, let gateway else {
+        completion(HttpWire.emptyResponse(status: 204, reason: "No Content"), 204)
+        return
+      }
+      // 규격 5.1절 5번 (다): 기록 삭제, 소켓·채널 닫기, 쿠키 비우기와 세대 올리기를 출처 줄 안에서 한 덩어리로 실행한다.
+      let removed = gateway.targetStore.remove(id: id)
+      gateway.closeTargetConnections(id: id)
+      if let removed {
+        gateway.cookieStore.clearAndAdvance(removed.target.origin)
+      }
+      self.deviceStorage.removePrefix("c:\(id):")
+      gateway.onServersChanged?()
+      completion(HttpWire.emptyResponse(status: 204, reason: "No Content"), 204)
+    }
   }
 
   func handleRenameServer(id: String, body: Data, completion: @escaping (Data, Int) -> Void) {
@@ -216,7 +260,7 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
       completion(HttpWire.plainResponse(status: 503, reason: "Service Unavailable", text: "Unavailable\n"), 503)
       return
     }
-    guard let record = gateway.targetStore.find(id: id) else {
+    guard let record = gateway.targetStore.find(id: id), !isDeleting(id) else {
       completion(HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
       return
     }
@@ -238,11 +282,11 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
     inFlightAttach[flightKey] = [completion]
     attachLock.unlock()
 
-    // 같은 원격 출처로 가는 join(add·attach·reopen)을 직렬 큐에서 한 번에 하나씩 실행한다.
+    // 같은 원격 출처로 가는 join(add·attach·reopen)과 잊기(delete)를 직렬 큐에서 한 번에 하나씩 실행한다.
     let origin = record.target.origin
     var notifyChanged = false
     let (responseData, status): (Data, Int) = originJoinQueue(for: origin).sync {
-      guard let currentRecord = gateway.targetStore.find(id: id) else {
+      guard let currentRecord = gateway.targetStore.find(id: id), !isDeleting(id) else {
         return (HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
       }
       if !allowClosed && currentRecord.closed {
@@ -253,9 +297,14 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
       let payload: [String: Any]
       switch outcome {
       case .ok(let access):
+        // 규격 5.1절 5번 (가): join이 끝났을 때 대상이 이미 잊혀 있으면 성공으로 답하지 않고(404 unknown_server)
+        // 없는 기록에 closed를 쓰거나 지우지 않는다.
+        guard let latestRecord = gateway.targetStore.find(id: id), !isDeleting(id) else {
+          return (HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+        }
         // 규격 5.1절: reopen은 join이 2xx로 성공했을 때만 closed 표시를 지우는 저장을 끝낸 뒤 성공을 돌려준다.
         if allowClosed {
-          let wasClosed = gateway.targetStore.find(id: id)?.closed ?? currentRecord.closed
+          let wasClosed = latestRecord.closed
           gateway.targetStore.setClosed(id: id, false)
           gateway.clearUnpaired(id: id)
           if wasClosed { notifyChanged = true }
@@ -263,7 +312,7 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
         } else {
           // 규격 5.1절 "닫힌 채 성공한 붙기는 성공이 아니다":
           // attach의 join이 2xx로 끝났는데 그 시점에 대상이 closed면 {"ok":false,"reason":"closed"}를 돌려준다.
-          if gateway.targetStore.find(id: id)?.closed == true {
+          if latestRecord.closed {
             payload = ["ok": false, "reason": "closed"]
           } else {
             gateway.clearUnpaired(id: id)
@@ -271,6 +320,10 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
           }
         }
       case .failed(let reason, let retryAfter, let unpaired, let serverReason):
+        // 대상이 이미 잊혀 있으면 없는 기록에 closed/unpaired를 쓰지 않고 404 unknown_server로 답한다.
+        guard gateway.targetStore.find(id: id) != nil, !isDeleting(id) else {
+          return (HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+        }
         // join이 실패하면 reopen이라도 closed 표시는 지우지 않고 그대로 둔다.
         if serverReason != nil {
           gateway.markClosedFromServerReason(id: id)

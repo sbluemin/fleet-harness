@@ -1967,6 +1967,235 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(try client.http(method: "GET", path: "/s/\(rec.id)/api/v1/ping").status, 200)
   }
 
+  /// 규격 5.1절 "자격의 순서" 5번 및 시험 (마)·(바)·(사):
+  /// - (마) 붙기·다시 열기가 도는 중에 잊으면 성공이 아니라 404 unknown_server이며 없는 기록을 건드리지 않는다.
+  /// - (바) 잊기가 출처 줄 안에서 한 덩어리로 돌아 같은 출처의 추가와 겹쳐도 새 기록의 쿠키가 남는다.
+  /// - (사) 쿠키가 버려진 2xx 추가는 기록을 만들지 않고 실패한다.
+  func testForgottenTargetDeleteQueueAndCookielessAddCoverSpecScenariosMaBaSa() throws {
+    func makeLink(port: Int, fp: String, token: String, label: String) throws -> String {
+      let payload: [String: Any] = [
+        "v": 1,
+        "endpoint": "https://127.0.0.1:\(port)",
+        "token": token,
+        "fingerprint": fp,
+        "label": label,
+      ]
+      let code = try JSONSerialization.data(withJSONObject: payload).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+      return "fleet://join?code=\(code)"
+    }
+
+    let lock = NSLock()
+    var holdEntered: DispatchSemaphore?
+    var holdRelease: DispatchSemaphore?
+    var nextJoinPair = "pair-ok"
+
+    let server = try ScriptableTlsServer { req, conn in
+      if req.target == "/api/v1/join" {
+        lock.lock()
+        let entered = holdEntered
+        let release = holdRelease
+        let pairVal = nextJoinPair
+        lock.unlock()
+        DispatchQueue.global().async {
+          if let entered, let release {
+            entered.signal()
+            _ = release.wait(timeout: .now() + .seconds(5))
+          }
+          ScriptableTlsServer.sendSimple(
+            conn, status: 200, contentType: "application/json",
+            body: Data(#"{"access":"full"}"#.utf8),
+            extraHeaders: [
+              "Set-Cookie: fleet_console_pairing_\(req.serverPort)=\(pairVal); Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+              "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-\(pairVal); HttpOnly; Secure; SameSite=Strict; Path=/",
+            ]
+          )
+        }
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+    }
+    defer { server.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let client = TestTlsClient(gateway: gw)
+    let origin = "https://127.0.0.1:\(server.port)"
+
+    // --- (마-1) attach 도중 DELETE -> attach는 404 unknown_server, 기록·쿠키 모두 정리 ---
+    let recAttach = try registerServer(server, in: store, jar: jar, label: "MaAttach")
+    let ma1Entered = DispatchSemaphore(value: 0)
+    let ma1Release = DispatchSemaphore(value: 0)
+    lock.lock()
+    holdEntered = ma1Entered
+    holdRelease = ma1Release
+    nextJoinPair = "pair-attach-forgotten"
+    lock.unlock()
+
+    let gMa1 = DispatchGroup()
+    var attachResp: ClientHttpResponse?
+    var deleteResp1: ClientHttpResponse?
+    gMa1.enter()
+    DispatchQueue.global().async {
+      attachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recAttach.id)/attach")
+      gMa1.leave()
+    }
+    XCTAssertEqual(ma1Entered.wait(timeout: .now() + .seconds(3)), .success)
+
+    gMa1.enter()
+    DispatchQueue.global().async {
+      deleteResp1 = try? client.http(method: "DELETE", path: "/app/v1/servers/\(recAttach.id)")
+      gMa1.leave()
+    }
+    Thread.sleep(forTimeInterval: 0.08)
+    ma1Release.signal()
+    XCTAssertEqual(gMa1.wait(timeout: .now() + .seconds(5)), .success)
+
+    XCTAssertEqual(attachResp?.status, 404, "attach 도중 잊힌 대상은 성공이 아니라 404 unknown_server여야 한다")
+    XCTAssertEqual(attachResp?.headers.first("X-Fleet-Gateway-Error"), "unknown_server")
+    XCTAssertEqual(deleteResp1?.status, 204)
+    XCTAssertNil(store.find(id: recAttach.id))
+    XCTAssertNil(try jar.readRemote(origin, server.port))
+
+    // --- (마-2) closed 대상 reopen 도중 DELETE -> reopen은 404 unknown_server, 없는 기록 건드리지 않음 ---
+    let recReopen = try registerServer(server, in: store, jar: jar, label: "MaReopen")
+    XCTAssertTrue(store.setClosed(id: recReopen.id, true))
+    let ma2Entered = DispatchSemaphore(value: 0)
+    let ma2Release = DispatchSemaphore(value: 0)
+    lock.lock()
+    holdEntered = ma2Entered
+    holdRelease = ma2Release
+    nextJoinPair = "pair-reopen-forgotten"
+    lock.unlock()
+
+    let gMa2 = DispatchGroup()
+    var reopenResp: ClientHttpResponse?
+    var deleteResp2: ClientHttpResponse?
+    gMa2.enter()
+    DispatchQueue.global().async {
+      reopenResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recReopen.id)/reopen")
+      gMa2.leave()
+    }
+    XCTAssertEqual(ma2Entered.wait(timeout: .now() + .seconds(3)), .success)
+
+    gMa2.enter()
+    DispatchQueue.global().async {
+      deleteResp2 = try? client.http(method: "DELETE", path: "/app/v1/servers/\(recReopen.id)")
+      gMa2.leave()
+    }
+    Thread.sleep(forTimeInterval: 0.08)
+    ma2Release.signal()
+    XCTAssertEqual(gMa2.wait(timeout: .now() + .seconds(5)), .success)
+
+    XCTAssertEqual(reopenResp?.status, 404, "reopen 도중 잊힌 대상은 성공이 아니라 404 unknown_server여야 한다")
+    XCTAssertEqual(reopenResp?.headers.first("X-Fleet-Gateway-Error"), "unknown_server")
+    XCTAssertEqual(deleteResp2?.status, 204)
+    XCTAssertNil(store.find(id: recReopen.id))
+    XCTAssertNil(try jar.readRemote(origin, server.port))
+
+    // --- (바) 잊기와 같은 출처의 추가가 겹쳐도 출처 줄 안에서 순서대로 돌아 새 기록의 쿠키가 남는다 ---
+    // attach가 줄을 점유한 상태에서 DELETE → ADD(같은 출처) 순으로 겹쳐 대기시킨다.
+    let recBa = try registerServer(server, in: store, jar: jar, label: "BaOld")
+    let baEntered = DispatchSemaphore(value: 0)
+    let baRelease = DispatchSemaphore(value: 0)
+    lock.lock()
+    holdEntered = baEntered
+    holdRelease = baRelease
+    nextJoinPair = "pair-ba-fresh"
+    lock.unlock()
+
+    let freshLink = try makeLink(
+      port: server.port, fp: server.fingerprint,
+      token: "tok_ba_fresh_111111111111111111111111111111", label: "BaFresh"
+    )
+    let addBody = try JSONSerialization.data(withJSONObject: ["accessLink": freshLink])
+
+    let gBa = DispatchGroup()
+    var baAttachResp: ClientHttpResponse?
+    var baDeleteResp: ClientHttpResponse?
+    var baAddResp: ClientHttpResponse?
+    gBa.enter()
+    DispatchQueue.global().async {
+      baAttachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recBa.id)/attach")
+      gBa.leave()
+    }
+    XCTAssertEqual(baEntered.wait(timeout: .now() + .seconds(3)), .success)
+
+    // DELETE가 출처 줄에 먼저 들어가고, 이어서 같은 출처의 ADD가 줄에 선다.
+    gBa.enter()
+    DispatchQueue.global().async {
+      baDeleteResp = try? client.http(method: "DELETE", path: "/app/v1/servers/\(recBa.id)")
+      gBa.leave()
+    }
+    Thread.sleep(forTimeInterval: 0.06)
+    // 이제 다음 join(ADD의 join)은 대기 없이 바로 200 pair-ba-fresh를 돌려주도록 푼다.
+    lock.lock()
+    holdEntered = nil
+    holdRelease = nil
+    lock.unlock()
+    gBa.enter()
+    DispatchQueue.global().async {
+      baAddResp = try? client.http(method: "POST", path: "/app/v1/servers", body: addBody)
+      gBa.leave()
+    }
+    Thread.sleep(forTimeInterval: 0.06)
+    baRelease.signal()
+    XCTAssertEqual(gBa.wait(timeout: .now() + .seconds(5)), .success)
+
+    XCTAssertEqual(baAttachResp?.status, 404)
+    XCTAssertEqual(baDeleteResp?.status, 204)
+    XCTAssertEqual(baAddResp?.status, 200)
+    let baAddJson = try XCTUnwrap(
+      baAddResp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+    )
+    XCTAssertEqual(baAddJson["ok"] as? Bool, true)
+    let newId = try XCTUnwrap(baAddJson["id"] as? String)
+    XCTAssertNotEqual(newId, recBa.id, "DELETE 뒤 ADD는 새 id 기록을 만들어야 한다")
+    XCTAssertNotNil(store.find(id: newId))
+    XCTAssertEqual(
+      try jar.readPairing(origin, server.port),
+      "fleet_console_pairing_\(server.port)=pair-ba-fresh",
+      "잊기와 같은 출처의 추가가 겹쳐도 새로 추가된 기록의 쿠키가 지워지지 않고 남아야 한다"
+    )
+
+    // --- (사) 쿠키가 버려진 2xx 추가는 기록을 만들지 않는다 ---
+    XCTAssertEqual(try client.http(method: "DELETE", path: "/app/v1/servers/\(newId)").status, 204)
+    XCTAssertNil(store.find(origin))
+
+    let saEntered = DispatchSemaphore(value: 0)
+    let saRelease = DispatchSemaphore(value: 0)
+    lock.lock()
+    holdEntered = saEntered
+    holdRelease = saRelease
+    nextJoinPair = "pair-sa-dropped"
+    lock.unlock()
+
+    let saLink = try makeLink(
+      port: server.port, fp: server.fingerprint,
+      token: "tok_sa_drop_2222222222222222222222222222222", label: "SaDropped"
+    )
+    let saBody = try JSONSerialization.data(withJSONObject: ["accessLink": saLink])
+    let gSa = DispatchGroup()
+    var saResp: ClientHttpResponse?
+    gSa.enter()
+    DispatchQueue.global().async {
+      saResp = try? client.http(method: "POST", path: "/app/v1/servers", body: saBody)
+      gSa.leave()
+    }
+    XCTAssertEqual(saEntered.wait(timeout: .now() + .seconds(3)), .success)
+    // join 비행 중 세대를 올려 2xx 응답의 Set-Cookie가 버려지게 만든다.
+    gw.cookieStore.clearAndAdvance(origin)
+    saRelease.signal()
+    XCTAssertEqual(gSa.wait(timeout: .now() + .seconds(5)), .success)
+
+    XCTAssertEqual(saResp?.status, 200)
+    XCTAssertEqual(saResp?.bodyString, #"{"ok":false,"reason":"unreachable"}"#)
+    XCTAssertNil(store.find(origin), "쿠키가 버려진 2xx 추가는 대상 기록을 만들면 안 된다")
+    XCTAssertNil(try jar.readRemote(origin, server.port), "버려진 쿠키가 저장되면 안 된다")
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {

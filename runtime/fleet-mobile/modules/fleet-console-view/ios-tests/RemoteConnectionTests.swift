@@ -336,6 +336,61 @@ final class PinnedSocketRefusalTests: XCTestCase {
     XCTAssertEqual(badRes, .failed(reason: "pin_mismatch", retryAfterSeconds: nil, unpaired: false))
     XCTAssertLessThan(ms, 2_000)
   }
+
+  /// 규격 5.1절 "자격의 순서" 2번: join이 2xx로 끝났는데 비행 중 세대가 달라져 Set-Cookie를 버렸다면
+  /// 성공으로 돌려주지 않고 unreachable로 실패한다.
+  func testJoinForGatewayReturnsUnreachableWhenGenerationChangedMidFlight() throws {
+    let requestArrived = DispatchSemaphore(value: 0)
+    let releaseResponse = DispatchSemaphore(value: 0)
+    var serverPort = 0
+
+    let server = try MiniTlsServer { _, conn in
+      DispatchQueue.global().async {
+        requestArrived.signal()
+        _ = releaseResponse.wait(timeout: .now() + .seconds(5))
+        let body = #"{"access":"full"}"#
+        let head = "HTTP/1.1 200 OK\r\n"
+          + "Content-Type: application/json\r\n"
+          + "Content-Length: \(body.utf8.count)\r\n"
+          + "Set-Cookie: fleet_console_pairing_\(serverPort)=stale_pair; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/\r\n"
+          + "Set-Cookie: fleet_console_session_\(serverPort)=stale_sess; HttpOnly; Secure; SameSite=Strict; Path=/\r\n"
+          + "Connection: close\r\n\r\n"
+        conn.send(content: Data(head.utf8) + Data(body.utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+      }
+    }
+    defer { server.stop() }
+    serverPort = server.port
+
+    let kv = InMemoryKeyValueStore()
+    let jar = FleetCookieJar(store: kv)
+    let cookieStore = GenerationalCookieStore(jar: jar)
+    let conn = RemoteConnection(cookies: jar, cookieStore: cookieStore)
+    let target = PersistedTarget(
+      origin: "https://127.0.0.1:\(server.port)", hostname: "127.0.0.1", port: server.port, label: "S",
+      fingerprint: server.fingerprint, loopback: LoopbackIdentity(host: "127.0.0.1", port: 40001))
+
+    let exp = expectation(description: "join finishes")
+    var joinResult: RemoteConnection.GatewayJoinOutcome?
+    DispatchQueue.global().async {
+      joinResult = conn.joinForGateway(target, token: "tok", deviceName: "iPhone")
+      exp.fulfill()
+    }
+
+    // join 요청이 서버에 도착해 대기하는 사이에 대상을 잊어 쿠키 세대를 올린다.
+    XCTAssertEqual(requestArrived.wait(timeout: .now() + .seconds(5)), .success)
+    cookieStore.clearAndAdvance(target.origin)
+    let generationAfterClear = cookieStore.generation(for: target.origin)
+    releaseResponse.signal()
+
+    wait(for: [exp], timeout: 5.0)
+    XCTAssertEqual(
+      joinResult,
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: nil),
+      "세대 불일치로 2xx join의 쿠키를 버렸다면 성공이 아니라 unreachable이어야 한다"
+    )
+    XCTAssertNil(try jar.readRemote(target.origin, target.port), "버려진 join 쿠키가 저장소에 들어가면 안 된다")
+    XCTAssertEqual(cookieStore.generation(for: target.origin), generationAfterClear)
+  }
 }
 
 private final class MiniTlsServer {
