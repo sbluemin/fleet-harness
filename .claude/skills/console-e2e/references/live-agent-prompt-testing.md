@@ -45,12 +45,12 @@ OUT=$(grep -cF -- '<string the change adds>' runtime/fleet-console/dist/cli.mjs)
 printf '%s\nrc=%s\n' "$OUT" "$rc"
 ```
 
-`rc=0` means the bundle has it. `rc=1` (count 0) or `rc=2` (no bundle) means it does not. On failure, run `pnpm --filter @dotobokuri/fleet-console build` in that worktree and check again; if it still fails, stop before the paid call. Restart the owned server after the build and [confirm its absolute process path](#absolute-paths-or-you-test-the-wrong-build): checking the file does not update a running host. This check covers code included in `cli.mjs`, not a client asset or a separately emitted plugin bundle; check the artifact that actually contains the change instead.
+`rc=0` means the bundle has it. `rc=1` (count 0) or `rc=2` (no bundle) means it does not. On failure, run `pnpm --filter @dotobokuri/fleet-console... build` in that worktree and check again; if it still fails, stop before the paid call. Restart the owned server after the build and [confirm its absolute process path](#absolute-paths-or-you-test-the-wrong-build): checking the file does not update a running host. This check covers code included in `cli.mjs`, not a client asset or a separately emitted plugin bundle; check the artifact that actually contains the change instead.
 
 ## Serve with the capture and model levers already set
 
 Both env vars are read by the **Console server process**, because the AI Gateway runs
-in-process there (`runtime/fleet-console/features/ai-gateway/host/start.ts`), not in a
+in-process there (`runtime/fleet-core/features/ai-gateway/host/start.ts`), not in a
 sidecar. Setting them on the spawned agent CLI is too late.
 
 ```bash
@@ -83,7 +83,7 @@ credential rules, and launch it by [the real-login route](setup.md#when-the-clai
   whenever the Console has a stored value: on writes to
   `<e2e-dir>/ai-gateway/wire-log.jsonl` (the Console slot) and ignores the variable, off
   writes nothing at all, and only an *unset* toggle falls through to the path you named
-  (`applyWireLog` in `runtime/fleet-console/features/ai-gateway/host/start.ts`). The toggle
+  (`applyWireLog` in `runtime/fleet-core/features/ai-gateway/host/start.ts`). The toggle
   path rotates at 16 MB and keeps a single `.1` backup, so copy the lines you need right after
   each run. Anthropic passthrough tool inputs also land, one assembled record per block keyed by
   `sessionId`, `requestId`, and `messageId`, in the sibling `wire-tool-inputs.jsonl` (32 MB, one
@@ -91,7 +91,7 @@ credential rules, and launch it by [the real-login route](setup.md#when-the-clai
   works there — until someone touches the toggle. The file appears on the first gateway call,
   not at boot.
 - `FLEET_AI_GATEWAY_MODEL` — pins every request to one model whatever the client asked for
-  (`runtime/fleet-console/features/ai-gateway/runtime/src/router/router.ts`). Use the roster id verbatim,
+  (`runtime/fleet-core/features/ai-gateway/runtime/src/router/router.ts`). Use the roster id verbatim,
   quoted so the shell leaves `[1m]` alone. Reach for it when you want one model forced for
   the whole run — not as a substitute for the picker, which works once a model is exposed.
 
@@ -148,7 +148,7 @@ rc=$?; printf 'rc=%s\n' "$rc"
 ```
 
 The exposure gate is `isModelExposed` and the non-Claude 403 check in
-`runtime/fleet-console/features/ai-gateway/runtime/src/router/router.ts`:
+`runtime/fleet-core/features/ai-gateway/runtime/src/router/router.ts`:
 it compares the catalog id against `resolveAiGatewaySelection(settings).models` in
 `src/settings/index.ts` under that runtime. Adding a model to `models` enables it;
 there is no separate model `enabled` flag. `hostOnly` excludes delegation, not direct
@@ -257,13 +257,13 @@ not on Console UI. The shell `fleet` no longer runs Claude Code: `fleet.mjs -p` 
 Boot the owned Console as in [Serve with the capture and model levers](#serve-with-the-capture-and-model-levers-already-set),
 setting any `FLEET_GATEWAY_WIRE_LOG` or `FLEET_AI_GATEWAY_MODEL` on that `serve`, and take
 `<port>` with the [fixed lock read](setup.md#read-the-lock-without-the-token). The listener port
-is ephemeral (`DEFAULT_PORT = 0` in `runtime/fleet-console/core/host/bootstrap/server.ts`), so
+is ephemeral (`DEFAULT_PORT = 0` in `runtime/fleet-core/core/host/bootstrap/server.ts`), so
 write `gateway-settings.json` below only after the read, and rewrite it after every restart. For paid runs,
 the change under test must be in that host: apply the [serve bundle check](#serve-bundle-freshness).
 
 Match the headless client's base-system-prompt choice to the production launch/profile under
-test (`runtime/fleet-console/features/execution/host/agent/launch.ts`,
-`runtime/fleet-console/foundation/agent-runtime/src/fleet/agent-cli/builders/claude.ts`).
+test (`runtime/fleet-core/features/execution/host/agent/launch.ts`,
+`runtime/fleet-core/foundation/agent-runtime/src/fleet/agent-cli/builders/claude.ts`).
 
 The wrapper refuses `--set ANTHROPIC_BASE_URL`, so point Claude Code at the gateway with a
 settings file in the run directory, and start it through the wrapper from a clean environment,
@@ -284,7 +284,7 @@ slot does not expose, such as `claude-gateway--nope--nope`: the turn's text must
 unset — restart the owned `serve` without the pin if you set one above, then re-take `<port>`
 and rewrite `gateway-settings.json` — because a pin
 replaces the requested model before the alias check (`requested = modelOverride ?? body.model`
-in `runtime/fleet-console/features/ai-gateway/runtime/src/router/router.ts`), so the probe
+in `runtime/fleet-core/features/ai-gateway/runtime/src/router/router.ts`), so the probe
 would dispatch a real request to the pinned provider instead of returning 400. When the paid
 scenario relies on the pin, restart the owned `serve` with `FLEET_AI_GATEWAY_MODEL` set again
 after the probe succeeds, and re-take `<port>` with the fixed lock read, rewriting
