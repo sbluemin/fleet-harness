@@ -2,18 +2,81 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { TaskforceLedgerEntry, TaskforceState, TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 
+const worldRuntimeTracker = vi.hoisted(() => ({
+  created: 0,
+  disposed: 0,
+  live: 0,
+  peakLive: 0,
+  detachedOnDispose: 0,
+  connectedOnDispose: 0,
+  reset() {
+    this.created = 0;
+    this.disposed = 0;
+    this.live = 0;
+    this.peakLive = 0;
+    this.detachedOnDispose = 0;
+    this.connectedOnDispose = 0;
+  },
+}));
+
+vi.mock("../features/the-world/client/engine/world-runtime.js", () => ({
+  createWorldRuntime(config: { readonly canvas: HTMLCanvasElement }) {
+    worldRuntimeTracker.created += 1;
+    worldRuntimeTracker.live += 1;
+    worldRuntimeTracker.peakLive = Math.max(worldRuntimeTracker.peakLive, worldRuntimeTracker.live);
+    let disposed = false;
+    const handle = new Proxy(
+      {
+        dispose() {
+          if (disposed) return;
+          disposed = true;
+          worldRuntimeTracker.disposed += 1;
+          worldRuntimeTracker.live -= 1;
+          if (!config.canvas.isConnected) {
+            worldRuntimeTracker.detachedOnDispose += 1;
+            config.canvas.width = 0;
+            config.canvas.height = 0;
+          } else {
+            worldRuntimeTracker.connectedOnDispose += 1;
+          }
+        },
+        getRenderStats: () => ({ fps: 60, draws: 0, triangles: 0 }),
+        getPlayerPosition: () => ({ x: 0, z: 0 }),
+        captureSnapshot: () => null,
+        getDistrictScreenPosition: () => null,
+        pickDistrictAt: () => null,
+      },
+      {
+        get(target, prop) {
+          if (prop in target) return target[prop as keyof typeof target];
+          return () => undefined;
+        },
+      },
+    );
+    return handle;
+  },
+}));
+
+import { getShortcutOverrides } from "../core/client/src/integration/shortcut-bindings.js";
+import { getState as getConsoleState, notifyConsoleStoreActiveServerChanged } from "../core/client/src/integration/store.js";
 import {
   bindTestStorage,
+  createFakeScreenSlots,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
-import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
+import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
+import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
+import { createServerStore, createServerStoreRegistry, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
-import { bindTransitionalServer, serverRequest } from "../core/client/src/runtime/transitional/index.js";
+import { bindTransitionalServer, bindTransitionalSlots, serverRequest } from "../core/client/src/runtime/transitional/index.js";
 import {
   getBrowserEngineSnapshot,
   publishBrowserPluginAttach,
@@ -30,6 +93,19 @@ import {
   CommodoreComposer,
   fillCommodoreComposerDraft,
 } from "../features/commodore/client/commodore-inbox-section.js";
+import {
+  commodoreListLoaded,
+  readCommodoreList,
+  readMobileCommodoreId,
+  readZoneCommodore,
+  replaceCommodoreList,
+  replaceSidebarOrder,
+  selectMobileCommodore,
+  setZoneCommodore,
+  useCommodoreList,
+  useMobileCommodoreSelection,
+  useSidebarOrder,
+} from "../features/commodore/client/commodore-list.js";
 import { getT as getCommodoreT } from "../features/commodore/client/i18n/index.js";
 import {
   readCommodoreMapMode,
@@ -48,9 +124,57 @@ import {
   setGlobalPlugin,
   useGlobalPlugins,
 } from "../features/commodore/client/global-plugins.js";
+import {
+  installTaskforces,
+  loadTaskforce,
+  mutateTaskforce,
+  readTaskforce,
+  readTaskforces,
+  useTaskforce,
+  useTaskforces,
+} from "../features/commodore/client/taskforce/state.js";
 import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
 import { rememberSeen } from "../features/onboarding/client/seen-store.js";
-import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
+import {
+  getGlobalSettingsStoreState,
+  hydrateGlobalSettings,
+  isSavingGlobalSettingsField,
+  setGlobalSettingsField,
+  useGlobalSettingsStore,
+} from "../features/settings/client/global-settings-store.js";
+import { createTheWorldClient } from "../features/the-world/client/index.js";
+import type { TheWorldBootstrapDeps } from "../features/the-world/client/deps.js";
+import type { WorldActorConversationState } from "../features/the-world/shared/world-types.js";
+import {
+  enterTheWorld,
+  exitTheWorld,
+  getWorldStoreSnapshot,
+  markMailboxRead,
+  recordFishCatch,
+  recordFocusSessionComplete,
+  resetWorldProgressData,
+  setAdmiralStyle,
+  setAmbientChatCollapsed,
+  setAuroraEnabled,
+  setBgmEnabled,
+  setCommodoreGift,
+  setDistrictNote,
+  setDistrictStyleVariant,
+  setGraphicsQuality,
+  setMinimapCollapsed,
+  setOperationFlag,
+  setSoundMuted,
+  setVillageBiome,
+  setVillageEmblem,
+  setVillageLandmark,
+  setWeatherMode,
+  togglePinnedDestination,
+  unlockStamp,
+  useAmbientChatCollapsed,
+  useOperationFlag,
+  useVillageBiomes,
+  useWorldStore,
+} from "../features/the-world/client/world-store.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -149,6 +273,7 @@ describe("feature-b (다) store multi-server isolation", () => {
   function switchTo(store: ServerStore): void {
     bindTransitionalServer(store);
     resetUnmigratedStoresForConnectionSwitch();
+    notifyConsoleStoreActiveServerChanged();
   }
 
   it("resets browser-engine state and pluginAttach on A -> B switch, drops late A responses, and reloads cleanly on B -> A", async () => {
@@ -378,6 +503,8 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     bindTransitionalServer(storeA);
     hydrateGlobalSettings(makeGlobalSettings({ seenFeatureTours: [] }));
+    testStorage!.storage.flush();
+    expect(vi.getTimerCount()).toBe(0);
 
     // Start rememberSeen on A while PUT fails -> enters 500ms retry sleep
     rememberSeen(["alpha-tour"]);
@@ -510,4 +637,662 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(host.innerHTML).toContain("alpha.png");
     expect(host.innerHTML).not.toContain("beta.png");
   });
+
+  it("retains settings:global per server, immediately re-applies document fonts/shortcuts/theme on switch, and isolates in-flight saves", async () => {
+    const deferredPutA = createDeferred<Response>();
+    const settingsA = makeGlobalSettings({
+      theme: "light",
+      language: "ko",
+      fonts: {
+        ...DEFAULT_FONTS,
+        ui: { ...DEFAULT_FONTS.ui, size: 18 },
+      },
+      shortcuts: { "commandPalette": ["Mod+Shift+K"] },
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, theWorld: true },
+    });
+    const settingsB = makeGlobalSettings({
+      theme: "dark",
+      language: "en",
+      fonts: {
+        ...DEFAULT_FONTS,
+        ui: { ...DEFAULT_FONTS.ui, size: 15 },
+      },
+      shortcuts: { "commandPalette": ["Mod+P"] },
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: false, theWorld: false },
+    });
+
+    const storeA = makeServer("srv-a", (path, init) => {
+      if (path === "/api/v1/settings/global" && init?.method === "PUT") return deferredPutA.promise;
+      if (path === "/api/v1/settings/global") return Response.json(settingsA);
+      return new Response(null, { status: 404 });
+    });
+    const storeB = makeServer("srv-b", (path) => {
+      if (path === "/api/v1/settings/global") return Response.json(settingsB);
+      return new Response(null, { status: 404 });
+    });
+
+    const probe = mountProbe(() => useGlobalSettingsStore());
+
+    // Hydrate Server A and verify document fonts, shortcuts, and theme apply immediately
+    act(() => {
+      bindTransitionalServer(storeA);
+      hydrateGlobalSettings(settingsA);
+    });
+    expect(probe.current().loadStatus).toBe("ready");
+    expect(probe.current().state?.experiments.theWorld).toBe(true);
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("18px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+Shift+K"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(getConsoleState().activeTheme).toBe("light");
+
+    // Start an in-flight save on Server A (optimistically sets language: "en")
+    let savePromiseA!: Promise<boolean>;
+    act(() => {
+      savePromiseA = setGlobalSettingsField("language", "en");
+    });
+    expect(isSavingGlobalSettingsField("language")).toBe(true);
+    expect(probe.current().savingFields.has("language")).toBe(true);
+
+    // Switch A -> B: B is clean pending with no A savingFields; document resets off A's custom fonts/shortcuts
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(probe.current().loadStatus).toBe("pending");
+    expect(probe.current().state).toBeNull();
+    expect(probe.current().savingFields.size).toBe(0);
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe(`${DEFAULT_FONTS.ui.size}px`);
+    expect(getShortcutOverrides()).toEqual({});
+
+    // Hydrate Server B with distinct theme, fonts, and shortcuts
+    act(() => {
+      hydrateGlobalSettings(settingsB);
+    });
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("15px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+P"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(getConsoleState().activeTheme).toBe("dark");
+
+    // A's in-flight save settles while B is active: B's state, savingFields, error, and document are completely untouched
+    deferredPutA.resolve(Response.json({ state: { ...settingsA, language: "en" } }));
+    await act(async () => { await savePromiseA; });
+    expect(probe.current().state?.language).toBe("en");
+    expect(probe.current().state?.experiments.theWorld).toBe(false);
+    expect(probe.current().error).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("15px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+P"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+
+    // Switch B -> A: A's retained settings AND document fonts/shortcuts/theme restore immediately without fetching
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(probe.current().loadStatus).toBe("ready");
+    expect(probe.current().state?.experiments.theWorld).toBe(true);
+    expect(probe.current().savingFields.size).toBe(0);
+    expect(probe.current().error).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("18px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+Shift+K"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(getConsoleState().activeTheme).toBe("light");
+
+    // Switch A -> B again: B's document fonts/shortcuts/theme re-apply immediately
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(document.documentElement.style.getPropertyValue("--font-ui-size")).toBe("15px");
+    expect(getShortcutOverrides()).toEqual({ "commandPalette": ["Mod+P"] });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(getConsoleState().activeTheme).toBe("dark");
+    expect(getGlobalSettingsStoreState(storeA).state?.experiments.theWorld).toBe(true);
+  });
+
+  it("retains commodore:list per server and stores fleet.mobile.commodore in per-server storage across A -> B -> A", () => {
+    const storeA = makeServer("srv-a", () => new Response(null, { status: 404 }));
+    const storeB = makeServer("srv-b", () => new Response(null, { status: 404 }));
+
+    const makeCommodore = (id: string, label: string): ConsoleCommodoreSummary => ({
+      commodoreId: id,
+      label,
+      theaters: [],
+    } as unknown as ConsoleCommodoreSummary);
+
+    const probe = mountProbe(() => ({
+      list: useCommodoreList(),
+      order: useSidebarOrder(),
+      mobile: useMobileCommodoreSelection(),
+    }));
+
+    // Populate Server A
+    act(() => {
+      bindTransitionalServer(storeA);
+      replaceCommodoreList([makeCommodore("comm-a1", "Alpha One"), makeCommodore("comm-a2", "Alpha Two")]);
+      replaceSidebarOrder(["comm-a2", "comm-a1"]);
+      setZoneCommodore("comm-a2");
+      selectMobileCommodore("comm-a2");
+    });
+    expect(probe.current().list.map((c) => c.commodoreId)).toEqual(["comm-a1", "comm-a2"]);
+    expect(probe.current().order).toEqual(["comm-a2", "comm-a1"]);
+    expect(probe.current().mobile).toBe("comm-a2");
+    expect(storeA.storage.get("fleet.mobile.commodore")).toBe("comm-a2");
+
+    // Switch A -> B: B starts empty and never sees A's commodores, order, zone, or mobile selection
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(commodoreListLoaded()).toBe(false);
+    expect(readCommodoreList()).toEqual([]);
+    expect(readZoneCommodore()).toBeNull();
+    expect(readMobileCommodoreId()).toBeNull();
+    expect(probe.current()).toEqual({ list: [], order: [], mobile: null });
+
+    // Populate Server B with its own list: B's forgetMissingMobileCommodore must NOT erase A's saved mobile selection
+    act(() => {
+      replaceCommodoreList([makeCommodore("comm-b1", "Beta One")]);
+      replaceSidebarOrder(["comm-b1"]);
+      setZoneCommodore("comm-b1");
+      selectMobileCommodore("comm-b1");
+    });
+    expect(storeB.storage.get("fleet.mobile.commodore")).toBe("comm-b1");
+    expect(storeA.storage.get("fleet.mobile.commodore")).toBe("comm-a2");
+
+    // Switch B -> A: A's list, sidebar order, zone, and mobile selection return immediately
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(commodoreListLoaded()).toBe(true);
+    expect(probe.current().list.map((c) => c.commodoreId)).toEqual(["comm-a1", "comm-a2"]);
+    expect(probe.current().order).toEqual(["comm-a2", "comm-a1"]);
+    expect(readZoneCommodore()).toBe("comm-a2");
+    expect(probe.current().mobile).toBe("comm-a2");
+
+    // Cold reload of Server A on the same ScreenStorage restores fleet.mobile.commodore from A's server storage
+    storeA.dispose();
+    const storeAReloaded = makeServer("srv-a", () => new Response(null, { status: 404 }));
+    act(() => {
+      switchTo(storeAReloaded);
+      replaceCommodoreList([makeCommodore("comm-a1", "Alpha One"), makeCommodore("comm-a2", "Alpha Two")]);
+    });
+    expect(readMobileCommodoreId()).toBe("comm-a2");
+  });
+
+  it("retains commodore:taskforces summaries and ledgers per server across A -> B -> A and blocks late A mutations", async () => {
+    const deferredMutateA = createDeferred<Response>();
+
+    const makeTfState = (id: string, title: string): TaskforceState => ({
+      id,
+      title,
+      topic: title,
+      members: [],
+      createdAt: 100,
+      lastSeq: 1,
+    } as unknown as TaskforceState);
+    const makeTfSummary = (id: string, title: string): TaskforceSummary => ({
+      ...makeTfState(id, title),
+      judging: [],
+    } as unknown as TaskforceSummary);
+    const makeEntry = (seq: number, text: string): TaskforceLedgerEntry => ({
+      seq,
+      at: 100 + seq,
+      text,
+      speaker: { kind: "person" },
+    } as unknown as TaskforceLedgerEntry);
+
+    const storeA = makeServer("srv-a", (path) => {
+      if (path.endsWith("/taskforce/list")) return Response.json({ taskforces: [makeTfSummary("tf-alpha", "Alpha TF")] });
+      if (path.endsWith("/taskforce/read")) {
+        return Response.json({
+          taskforce: makeTfState("tf-alpha", "Alpha TF"),
+          entries: [makeEntry(1, "Alpha ledger line")],
+          hasMore: false,
+          judging: { taskforceId: "tf-alpha", judging: [], at: 1 },
+        });
+      }
+      if (path.endsWith("/taskforce/post")) return deferredMutateA.promise;
+      return new Response(null, { status: 404 });
+    });
+    const storeB = makeServer("srv-b", (path) => {
+      if (path.endsWith("/taskforce/list")) return Response.json({ taskforces: [makeTfSummary("tf-beta", "Beta TF")] });
+      if (path.endsWith("/taskforce/read")) {
+        return Response.json({
+          taskforce: makeTfState("tf-beta", "Beta TF"),
+          entries: [makeEntry(1, "Beta ledger line")],
+          hasMore: false,
+          judging: { taskforceId: "tf-beta", judging: [], at: 1 },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const makeDeps = (): CommodoreClientDeps => ({
+      api: {
+        fetch: (path: string, init?: RequestInit) => serverRequest(path.startsWith("/api/v1") ? path : `/api/v1/${path.replace(/^\/+/, "")}`, init),
+        subscribe: () => () => undefined,
+        resync: () => undefined,
+      },
+      consoleEvents: { subscribe: () => () => undefined },
+      experiments: { read: () => ({ commodore: true, taskforce: true }), subscribe: () => () => undefined },
+      consoleState: { getViewedCommodoreId: () => null, subscribe: () => () => undefined },
+      rail: { open: () => undefined, close: () => undefined, subscribe: () => () => undefined },
+      navigate: { openObjective: () => undefined },
+      objectiveRecords: { list: () => [], subscribe: () => () => undefined },
+      models: { read: () => null, subscribe: () => () => undefined },
+      chat: {} as CommodoreClientDeps["chat"],
+      composer: {} as CommodoreClientDeps["composer"],
+    } as unknown as CommodoreClientDeps);
+
+    const probe = mountProbe(() => ({
+      list: useTaskforces(),
+      alpha: useTaskforce("tf-alpha"),
+      beta: useTaskforce("tf-beta"),
+    }));
+
+    // Mount & load Server A's taskforce list and ledger
+    bindTransitionalServer(storeA);
+    let uninstallA = installTaskforces(makeDeps());
+    await vi.waitFor(() => expect(probe.current().list.map((row) => row.id)).toEqual(["tf-alpha"]));
+    await act(async () => { await loadTaskforce("tf-alpha"); });
+    expect(probe.current().alpha.loaded).toBe(true);
+    expect(probe.current().alpha.entries[0]?.text).toBe("Alpha ledger line");
+
+    // Start in-flight mutation on A before switching away
+    const mutatePromiseA = mutateTaskforce("post", { taskforceId: "tf-alpha", text: "Late A" }).catch(() => undefined);
+    await Promise.resolve();
+
+    // Unmount A's install (as App key={store.id} does on switch) and switch A -> B
+    act(() => {
+      uninstallA();
+      switchTo(storeB);
+    });
+    expect(readTaskforces()).toEqual([]);
+    expect(readTaskforce("tf-alpha").loaded).toBe(false);
+    expect(probe.current().list).toEqual([]);
+
+    // Install & load on Server B, then resolve A's late mutation: must NOT touch B
+    const uninstallB = installTaskforces(makeDeps());
+    await vi.waitFor(() => expect(probe.current().list.map((row) => row.id)).toEqual(["tf-beta"]));
+    deferredMutateA.resolve(Response.json({
+      taskforce: makeTfState("tf-alpha", "Mutated Late Alpha"),
+      entry: makeEntry(2, "Late A"),
+    }));
+    await act(async () => { await mutatePromiseA; });
+    expect(probe.current().list.map((row) => row.id)).toEqual(["tf-beta"]);
+    expect(readTaskforce("tf-alpha").loaded).toBe(false);
+
+    // Switch B -> A (even before re-installing/refetching on A): A's retained list & ledger are immediately present!
+    act(() => {
+      uninstallB();
+      switchTo(storeA);
+    });
+    expect(probe.current().list.map((row) => row.id)).toEqual(["tf-alpha"]);
+    expect(probe.current().alpha.loaded).toBe(true);
+    expect(probe.current().alpha.entries[0]?.text).toBe("Alpha ledger line");
+    expect(probe.current().beta.loaded).toBe(false);
+
+    uninstallA = installTaskforces(makeDeps());
+    cleanups.push(() => uninstallA());
+  });
+
+  it("retains the-world:state 13 server keys per server, shares 8 device prefs across servers, and isolates timers and reset", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const storeA = makeServer("srv-a", () => new Response(null, { status: 404 }));
+    const storeB = makeServer("srv-b", () => new Response(null, { status: 404 }));
+
+    const probe = mountProbe(() => ({
+      snap: useWorldStore(),
+      biomes: useVillageBiomes(),
+      flag: useOperationFlag(),
+      chatCollapsed: useAmbientChatCollapsed(),
+    }));
+
+    // Populate ALL 13 server keys + ALL 8 device keys on Server A and start diving transition
+    act(() => {
+      bindTransitionalServer(storeA);
+      setVillageBiome("comm-a", "sakura");
+      setVillageLandmark("comm-a", "fountain");
+      setVillageEmblem("comm-a", "crown");
+      setDistrictStyleVariant("dist-a", 2);
+      setCommodoreGift("comm-a", "crown");
+      setDistrictNote("dist-a", "Alpha harbor note");
+      unlockStamp("first_dive");
+      recordFishCatch("golden_koi", { senderName: "Alpha" });
+      markMailboxRead(["mail-a-1"]);
+      recordFocusSessionComplete();
+      togglePinnedDestination("village:comm-a");
+      setOperationFlag({
+        id: "flag-a",
+        createdAt: 100,
+        villageId: "village:comm-a",
+        commodoreId: "comm-a",
+        commodoreName: "Alpha",
+        label: "Op Alpha",
+        directive: "Hold harbor",
+        x: 3,
+        z: 4,
+      });
+
+      setSoundMuted(true);
+      setBgmEnabled(true);
+      setWeatherMode("rain");
+      setAdmiralStyle({ hat: "crown", cape: "aurora" });
+      setAuroraEnabled(false);
+      setAmbientChatCollapsed(true);
+      setMinimapCollapsed(true);
+      setGraphicsQuality("high");
+
+      enterTheWorld({ reducedMotion: true });
+    });
+
+    expect(probe.current().snap.lifecycle).toBe("diving");
+    expect(probe.current().biomes["comm-a"]).toBe("sakura");
+    expect(probe.current().flag?.label).toBe("Op Alpha");
+    expect(probe.current().chatCollapsed).toBe(true);
+    expect(storeA.storage.get("fleet.theWorld.villageBiomes.v1")).toContain("sakura");
+    expect(storeA.storage.get("fleet.theWorld.operationFlag.v1")).toContain("Op Alpha");
+    expect(testStorage!.storage.device.get("fleet.theWorld.graphicsQuality.v1")).toBe("high");
+    expect(testStorage!.storage.device.get("fleet.theWorld.soundMuted.v1")).toBe("1");
+
+    // Switch A -> B while A's dive timer is still pending
+    act(() => {
+      switchTo(storeB);
+    });
+    // B sees ZERO of A's 13 server keys and starts closed
+    expect(probe.current().snap.lifecycle).toBe("closed");
+    expect(probe.current().snap.villageBiomes).toEqual({});
+    expect(probe.current().snap.villageLandmarks).toEqual({});
+    expect(probe.current().snap.villageEmblems).toEqual({});
+    expect(probe.current().snap.districtStyles).toEqual({});
+    expect(probe.current().snap.commodoreGifts).toEqual({});
+    expect(probe.current().snap.districtNotes).toEqual({});
+    expect(probe.current().snap.unlockedStamps).toEqual([]);
+    expect(probe.current().snap.caughtFishCounts).toEqual({});
+    expect(probe.current().snap.releasedFishIds).toEqual([]);
+    expect(probe.current().snap.mailboxReadKeys).toEqual([]);
+    expect(probe.current().snap.focusTodaySessions).toBe(0);
+    expect(probe.current().snap.pinnedDestinations).toEqual([]);
+    expect(probe.current().snap.operationFlag).toBeNull();
+    // B DOES inherit ALL 8 device preferences
+    expect(probe.current().snap.soundMuted).toBe(true);
+    expect(probe.current().snap.bgmEnabled).toBe(true);
+    expect(probe.current().snap.weatherMode).toBe("rain");
+    expect(probe.current().snap.admiralStyle.hat).toBe("crown");
+    expect(probe.current().snap.auroraEnabled).toBe(false);
+    expect(probe.current().snap.ambientChatCollapsed).toBe(true);
+    expect(probe.current().snap.minimapCollapsed).toBe(true);
+    expect(probe.current().snap.graphicsQuality).toBe("high");
+
+    // A's pending dive timer settles while B is active: updates ONLY A's bucket, never opens B
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(probe.current().snap.lifecycle).toBe("closed");
+    expect(getWorldStoreSnapshot(storeA).lifecycle).toBe("open");
+
+    // Write distinct progress on B + update device prefs on B, then reset B's progress
+    act(() => {
+      setVillageBiome("comm-b", "snow");
+      setDistrictNote("dist-b", "Beta note");
+      setGraphicsQuality("eco");
+      setAmbientChatCollapsed(false);
+    });
+    expect(probe.current().biomes["comm-b"]).toBe("snow");
+    act(() => {
+      resetWorldProgressData();
+    });
+    expect(probe.current().biomes).toEqual({});
+    expect(probe.current().snap.districtNotes).toEqual({});
+
+    // Switch B -> A: A's retained progress (all 13 keys!) is untouched by B's reset, and updated device prefs sync in
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(probe.current().snap.lifecycle).toBe("open");
+    expect(probe.current().snap.villageBiomes).toEqual({ "comm-a": "sakura" });
+    expect(probe.current().snap.villageLandmarks).toEqual({ "comm-a": "fountain" });
+    expect(probe.current().snap.villageEmblems).toEqual({ "comm-a": "crown" });
+    expect(probe.current().snap.districtStyles).toEqual({ "dist-a": 2 });
+    expect(probe.current().snap.commodoreGifts).toEqual({ "comm-a": "crown" });
+    expect(probe.current().snap.districtNotes).toEqual({ "dist-a": "Alpha harbor note" });
+    expect(probe.current().snap.unlockedStamps).toEqual(["first_dive"]);
+    expect(probe.current().snap.caughtFishCounts).toEqual({ golden_koi: 1 });
+    expect(probe.current().snap.releasedFishIds).toEqual(["golden_koi"]);
+    expect(probe.current().snap.mailboxReadKeys).toEqual(["mail-a-1"]);
+    expect(probe.current().snap.focusTodaySessions).toBe(1);
+    expect(probe.current().snap.pinnedDestinations).toEqual(["village:comm-a"]);
+    expect(probe.current().snap.operationFlag?.label).toBe("Op Alpha");
+    expect(probe.current().snap.graphicsQuality).toBe("eco");
+    expect(probe.current().chatCollapsed).toBe(false);
+
+    // Cold reload of Server A on the same ScreenStorage restores all 13 server keys + cancels pending exit timer on dispose
+    act(() => {
+      exitTheWorld({ reducedMotion: true });
+    });
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    storeA.dispose();
+    testStorage!.storage.flush();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const storeAReloaded = makeServer("srv-a", () => new Response(null, { status: 404 }));
+    act(() => {
+      switchTo(storeAReloaded);
+    });
+    expect(probe.current().snap.lifecycle).toBe("closed");
+    expect(probe.current().snap.villageBiomes).toEqual({ "comm-a": "sakura" });
+    expect(probe.current().snap.villageLandmarks).toEqual({ "comm-a": "fountain" });
+    expect(probe.current().snap.villageEmblems).toEqual({ "comm-a": "crown" });
+    expect(probe.current().snap.districtStyles).toEqual({ "dist-a": 2 });
+    expect(probe.current().snap.commodoreGifts).toEqual({ "comm-a": "crown" });
+    expect(probe.current().snap.districtNotes).toEqual({ "dist-a": "Alpha harbor note" });
+    expect(probe.current().snap.unlockedStamps).toEqual(["first_dive"]);
+    expect(probe.current().snap.caughtFishCounts).toEqual({ golden_koi: 1 });
+    expect(probe.current().snap.releasedFishIds).toEqual(["golden_koi"]);
+    expect(probe.current().snap.mailboxReadKeys).toEqual(["mail-a-1"]);
+    expect(probe.current().snap.focusTodaySessions).toBe(1);
+    expect(probe.current().snap.pinnedDestinations).toEqual(["village:comm-a"]);
+    expect(probe.current().snap.operationFlag?.label).toBe("Op Alpha");
+    expect(probe.current().snap.graphicsQuality).toBe("eco");
+  });
+
+  it("disposes The World 3D runtime and detaches canvas on every switch across 20 A <-> B switches while retaining server progress", async () => {
+    worldRuntimeTracker.reset();
+    const prevResizeObserver = globalThis.ResizeObserver;
+    class StubResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = StubResizeObserver as unknown as typeof ResizeObserver;
+    cleanups.push(() => {
+      globalThis.ResizeObserver = prevResizeObserver;
+    });
+
+    const connA = createFakeServerConnection({ id: "srv-a", kind: "home", status: "open", onRequest: () => new Response(null, { status: 404 }) });
+    const connB = createFakeServerConnection({ id: "srv-b", kind: "remote", status: "open", onRequest: () => new Response(null, { status: 404 }) });
+    const fake = createFakeScreenSlots({ connections: [connA, connB] });
+    cleanups.push(bindTransitionalSlots(fake.slots));
+
+    const popupHost = document.createElement("div");
+    document.body.append(popupHost);
+    fake.popups.root.set(popupHost);
+
+    const servers = createServerStoreRegistry({
+      connections: fake.slots.connections,
+      screenStorage: testStorage!.storage,
+    });
+    cleanups.push(() => servers.disposeAll());
+    const layout = createLayoutPolicyStore(fake.slots.shell.layout, null);
+    cleanups.push(() => layout.dispose());
+
+    const selectServer = (id: "srv-a" | "srv-b") => {
+      servers.select(id);
+      const active = servers.getActive();
+      bindTransitionalServer(active);
+      resetUnmigratedStoresForConnectionSwitch();
+      notifyConsoleStoreActiveServerChanged();
+    };
+    selectServer("srv-a");
+
+    const emptyCommodores: readonly ConsoleCommodoreSummary[] = [];
+    const emptyClusters: readonly never[] = [];
+    const emptyRecords: readonly never[] = [];
+    const emptyMetrics = {};
+    const emptyChatFeed: readonly never[] = [];
+    const emptyQuestBoard = {
+      asks: [],
+      pendingApprovalsCount: 0,
+      pendingApprovals: [],
+      reviewMissions: [],
+      activeMissions: [],
+      completedMissions: [],
+      totalUrgentCount: 0,
+    };
+    const emptyConversation = {
+      status: "idle" as const,
+      entries: [],
+      live: [],
+      sending: false,
+      error: null,
+    } as unknown as WorldActorConversationState;
+
+    const deps: TheWorldBootstrapDeps = {
+      isEnabled: () => true,
+      subscribeEnabled: () => () => undefined,
+      commodore: {
+        language: () => "en",
+        read: () => ({ view: null, entries: [], hasMore: false, transcriptLoaded: true, transcriptError: null, clearedThrough: 0, clearedAt: null, live: [] }),
+        subscribe: () => () => undefined,
+        readEnabled: () => true,
+        readBoard: () => ({ active: false, stalled: [], enabled: true, peek: false }),
+        openAsks: () => [],
+        ownerAlias: () => null,
+      } as unknown as TheWorldBootstrapDeps["commodore"],
+      readCommodores: () => emptyCommodores,
+      subscribeCommodores: () => () => undefined,
+      clusters: { get: () => emptyClusters, subscribe: () => () => undefined } as unknown as TheWorldBootstrapDeps["clusters"],
+      readObjectiveRecords: () => emptyRecords,
+      subscribeObjectiveRecords: () => () => undefined,
+      getViewedCommodoreId: () => null,
+      getActiveObjectiveId: () => null,
+      isMobileLayout: () => false,
+      isReducedMotion: () => true,
+      isLowerUnfocusedFrameRate: () => true,
+      getAvatarFuzz: () => 1,
+      openCommodoreInConsole: () => undefined,
+      openObjectiveInConsole: () => undefined,
+      sendMessageToCommodore: async () => ({ ok: true }),
+      sendMessageToObjective: async () => ({ ok: true }),
+      loadBridge: async () => ({
+        ensureCommodoreTranscript: () => undefined,
+        ensureObjectiveTimeline: () => undefined,
+        readTheaterMetrics: () => emptyMetrics,
+        subscribeTheaterMetrics: () => () => undefined,
+        isTheaterMetricsLoading: () => false,
+        ensureTheaterMetrics: async () => undefined,
+        useWorldChatFeed: () => emptyChatFeed,
+        useWorldQuestBoard: () => emptyQuestBoard,
+        useActorConversation: () => emptyConversation,
+        openCreateCommodore: () => undefined,
+        openApprovals: () => undefined,
+        renderActorConversation: () => null,
+        renderCommodorePanel: () => null,
+        renderCommodoreAsks: () => null,
+        renderObjectivePanel: () => null,
+      }),
+    };
+
+    const worldClient = createTheWorldClient(deps);
+
+    // Seed Server A & Server B with distinct world progress and open The World on BOTH servers
+    act(() => {
+      setVillageBiome("comm-a", "sakura");
+      setDistrictNote("dist-a", "Alpha preserved across 20 switches");
+      enterTheWorld({ reducedMotion: true });
+    });
+    act(() => {
+      selectServer("srv-b");
+      setVillageBiome("comm-b", "snow");
+      setDistrictNote("dist-b", "Beta preserved across 20 switches");
+      enterTheWorld({ reducedMotion: true });
+    });
+    act(() => {
+      selectServer("srv-a");
+    });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+      popupHost.remove();
+    });
+
+    const WorldLayer = worldClient.Layer;
+    act(() => {
+      root.render(
+        <ScreenRuntimeProvider value={{ slots: fake.slots, storage: testStorage!.storage, servers, layout }}>
+          <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
+            <WorldLayer />
+          </PopupLayerProvider>
+        </ScreenRuntimeProvider>,
+      );
+    });
+
+    // Wait for lazy WorldStage import + first runtime creation on Server A
+    await vi.waitFor(() => {
+      expect(worldRuntimeTracker.created).toBe(1);
+      expect(host.querySelectorAll("canvas").length).toBe(1);
+    }, { timeout: 10_000 });
+
+    // Perform 20 A <-> B switches while The World is open on both servers:
+    // every switch must unmount WorldStage, detach the previous <canvas>, and dispose the 3D runtime
+    for (let i = 0; i < 20; i += 1) {
+      const nextServer: "srv-a" | "srv-b" = i % 2 === 0 ? "srv-b" : "srv-a";
+      act(() => {
+        selectServer(nextServer);
+      });
+      expect(worldRuntimeTracker.created).toBe(i + 2);
+      expect(worldRuntimeTracker.disposed).toBe(i + 1);
+      expect(worldRuntimeTracker.live).toBe(1);
+      expect(worldRuntimeTracker.peakLive).toBe(1);
+      expect(host.querySelectorAll("canvas").length).toBe(1);
+    }
+
+    // Every single disposal saw !canvas.isConnected so world-runtime forceContextLoss + 0x0 resize runs on every switch
+    expect(worldRuntimeTracker.detachedOnDispose).toBe(20);
+    expect(worldRuntimeTracker.connectedOnDispose).toBe(0);
+
+    // Switching from open Server A to closed Server B drops live runtimes & DOM canvases to 0, while returning to A remounts cleanly
+    act(() => {
+      selectServer("srv-b");
+      exitTheWorld({ reducedMotion: true });
+    });
+    await vi.waitFor(
+      () => expect(getWorldStoreSnapshot(servers.get("srv-b")).lifecycle).toBe("closed"),
+      { timeout: 5_000 },
+    );
+    expect(worldRuntimeTracker.live).toBe(0);
+    expect(host.querySelectorAll("canvas").length).toBe(0);
+
+    act(() => {
+      selectServer("srv-a");
+    });
+    expect(worldRuntimeTracker.live).toBe(1);
+    expect(host.querySelectorAll("canvas").length).toBe(1);
+
+    // Server A and Server B progress remained completely intact after 20+ switches
+    expect(getWorldStoreSnapshot(servers.get("srv-a")).villageBiomes).toEqual({ "comm-a": "sakura" });
+    expect(getWorldStoreSnapshot(servers.get("srv-a")).districtNotes).toEqual({ "dist-a": "Alpha preserved across 20 switches" });
+    expect(getWorldStoreSnapshot(servers.get("srv-b")).villageBiomes).toEqual({ "comm-b": "snow" });
+    expect(getWorldStoreSnapshot(servers.get("srv-b")).districtNotes).toEqual({ "dist-b": "Beta preserved across 20 switches" });
+
+    // Unmounting Layer tears down the final runtime & canvas cleanly
+    act(() => {
+      root.unmount();
+    });
+    expect(worldRuntimeTracker.live).toBe(0);
+    expect(worldRuntimeTracker.disposed).toBe(worldRuntimeTracker.created);
+    expect(worldRuntimeTracker.detachedOnDispose).toBe(worldRuntimeTracker.created);
+    expect(worldRuntimeTracker.connectedOnDispose).toBe(0);
+    expect(host.querySelectorAll("canvas").length).toBe(0);
+  }, 15_000);
 });

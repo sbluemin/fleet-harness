@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { CONSOLE_SIDEBAR_CAPABILITY } from "@fleet-console/protocol/desktop/console-section";
 import { useDesktopHomeOrigin } from "../../../../core/client/src/integration/desktop-shell.js";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import { sidebarJson } from "../../../remote-access/client/sidebar-transport.js";
 import type { ConsoleSections } from "../../../remote-access/client/console-sections.js";
 import { mongleStateOf } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -13,6 +14,15 @@ const listeners = new Set<() => void>();
 const workers = new Map<string, { users: number; stop: () => void }>();
 let revision = 0;
 const emit = () => { revision++; for (const listener of listeners) listener(); };
+
+registerConnectionSwitchReset("workspace:remote-sidebar", () => {
+  for (const worker of workers.values()) worker.stop();
+  workers.clear();
+  const hadData = pages.size > 0 || errors.size > 0;
+  pages.clear();
+  errors.clear();
+  if (hadData) emit();
+});
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const keyOf = (console: string, owner?: string) => `${console}\n${owner ?? ""}`;
 

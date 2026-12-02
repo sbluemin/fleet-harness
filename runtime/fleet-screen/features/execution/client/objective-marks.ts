@@ -4,6 +4,7 @@
 // subscribe seam rather than sharing one store.
 
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import type { ObjectiveActivityVisual } from "./objective-activity.js";
 
 // ─── departure ─────────────────────────────────────────────────────────────────
@@ -221,3 +222,25 @@ function emitStatusDetail(): void {
   revision += 1;
   for (const listener of statusDetailListeners) listener();
 }
+
+registerConnectionSwitchReset("execution:marks", () => {
+  if (expiryTimer !== null) clearTimeout(expiryTimer);
+  expiryTimer = null;
+  const departureChanged = departureMarkedAt.size > 0 || lastDepartureAt.size > 0;
+  departureMarkedAt = new Map();
+  lastDepartureAt = new Map();
+  if (departureChanged) emitDeparture();
+
+  const idleChanged = idleArrivalIds.size > 0 || acknowledgementSuspended;
+  idleArrivalIds = new Set();
+  acknowledgementSuspended = false;
+  if (idleChanged) {
+    for (const listener of idleArrivalListeners) listener();
+  }
+
+  const detailChanged = details.size > 0 || activities.size > 0 || activityChangedAt.size > 0;
+  details.clear();
+  activities.clear();
+  activityChangedAt.clear();
+  if (detailChanged) emitStatusDetail();
+});

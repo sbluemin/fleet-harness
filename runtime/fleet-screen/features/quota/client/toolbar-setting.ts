@@ -1,4 +1,5 @@
 import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 import {
   PROVIDER_ORDER_DEFAULT,
@@ -47,16 +48,28 @@ const listeners = new Set<() => void>();
 let writeChain: Promise<unknown> = Promise.resolve();
 /** 아직 끝나지 않은 쓰기 수 — 첫 읽기가 늦게 와도 사용자가 방금 고른 값을 덮지 않게. */
 let pendingWrites = 0;
+let switchGeneration = 0;
 
 function emit(): void {
   for (const listener of listeners) listener();
 }
 
+registerConnectionSwitchReset("quota:toolbar-setting", () => {
+  switchGeneration += 1;
+  setting = DEFAULT_SETTING;
+  persisted = DEFAULT_SETTING;
+  document_ = {};
+  pendingWrites = 0;
+  writeChain = Promise.resolve();
+  emit();
+});
+
 export function connectQuotaToolbarSetting(next: ClientSettingsCapability): () => void {
   capability = next;
+  const capturedGeneration = switchGeneration;
   // 첫 읽기를 쓰기 줄의 맨 앞에 세운다 — 쓰기가 읽어 온 문서 위에 얹히고, 늦은 읽기가 새 값을 덮지 않는다.
   writeChain = next.read().then((value) => {
-    if (capability !== next) return;
+    if (capability !== next || capturedGeneration !== switchGeneration) return;
     document_ = value ?? {};
     persisted = {
       toolbarProviders: storedToolbarProviders(value?.toolbarProviders),
@@ -68,7 +81,7 @@ export function connectQuotaToolbarSetting(next: ClientSettingsCapability): () =
     emit();
   }).catch(() => {
     // 읽지 못해도 요약은 선다 — 기본(전부)으로 그리고, 다음 쓰기가 문서를 만든다.
-    if (capability !== next || setting.loaded) return;
+    if (capability !== next || capturedGeneration !== switchGeneration || setting.loaded) return;
     persisted = { ...persisted, loaded: true };
     if (pendingWrites > 0) return;
     setting = persisted;
@@ -127,18 +140,23 @@ function commitQuotaSetting(
     toolbarProviders: [...next.toolbarProviders],
     providerOrder: [...next.providerOrder],
   };
+  const capturedGeneration = switchGeneration;
   const run = writeChain.then(async () => {
+    if (capturedGeneration !== switchGeneration) return;
     const nextDocument = { ...document_, ...storedPatch };
     try {
       await capability?.write(nextDocument);
+      if (capturedGeneration !== switchGeneration) return;
       document_ = nextDocument;
       persisted = next;
     } catch (error) {
-      setting = persisted;
-      emit();
+      if (capturedGeneration === switchGeneration) {
+        setting = persisted;
+        emit();
+      }
       throw error;
     } finally {
-      pendingWrites -= 1;
+      if (capturedGeneration === switchGeneration) pendingWrites -= 1;
     }
   });
   writeChain = run.catch(() => undefined);

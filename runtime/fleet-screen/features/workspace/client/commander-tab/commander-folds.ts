@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 import { createServerSyncedValue } from "./commander-server-sync.js";
 
@@ -52,6 +53,10 @@ const syncedFolds = createServerSyncedValue({
   parseServerValue: parseFolds,
   equal: equalFolds,
   isDefault: (value) => equalFolds(value, OPEN),
+});
+
+registerConnectionSwitchReset("workspace:commander-folds", () => {
+  syncedFolds.reset();
 });
 
 /** 동기 읽기 — 서버 값을 받기 전·실패 시에는 같은 origin 캐시(기본 펼침)를 돌려준다. */

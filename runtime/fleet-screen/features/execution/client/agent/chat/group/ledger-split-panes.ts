@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../../../../core/client/src/runtime/store-classification.js";
 
 import type { ConversationSpeaker } from "../../../../shared/conversation/types.js";
 
@@ -15,6 +16,12 @@ const listeners = new Set<() => void>();
 function notify(): void {
   for (const listener of listeners) listener();
 }
+
+registerConnectionSwitchReset("execution:ledger-split-panes", () => {
+  if (marks.size === 0) return;
+  marks.clear();
+  notify();
+});
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
