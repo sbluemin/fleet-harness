@@ -1,0 +1,446 @@
+# Architecture Transition Contract
+
+Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
+
+- **Status:** draft v0, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
+- **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
+- **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
+
+Until the pull request merges, the `AGENTS.md` files on `canary` stay the rules for released code. Where this contract replaces one of those rules, the replacement is listed under [Rules this transition rewrites](#rules-this-transition-rewrites).
+
+## 1. Goal and non-goals
+
+An existing user — one who runs Fleet Desktop, or one who runs `fleet console` on its own — updates the usual way and lands on the new structure without doing anything else. `fleet-console` becomes a screenless core plus a shared screen package that each runtime imports and draws as its own screen.
+
+In scope, all in one pull request: the package split; Desktop and Mobile shipping their own screen inside the app; several servers attached at once with seamless switching; replacement of the remote-access rules; removal of the coordinate workarounds between the screen and the Desktop shell; the Desktop window as one React document plus native page views plus a popup layer; the 1.7 GB screen document; CI.
+
+Out of scope: native UI for any runtime; renaming the published package.
+
+## 2. Packages
+
+All under `runtime/`.
+
+| Directory | Workspace name | Holds | Must not hold |
+|---|---|---|---|
+| `fleet-protocol` | `@fleet-console/protocol` (unchanged) | Versioned API contract; shell, lifecycle and release conventions; contracts shared by server and screen | Any import from outside the package |
+| `fleet-core` | `@fleet-console/core` | Harness, API server, CLI | Screen code |
+| `fleet-screen` | `@fleet-console/screen` | Feature screens, screen state, slot definitions, the assembly function | Entry points, platform detection, platform code |
+| `fleet-web` | `@fleet-console/web` | Browser entry, web slot implementations, compatibility folders for old Desktop and old Mobile apps | Feature screens |
+| `fleet-desktop` | `@dotobokuri/fleet-desktop` (unchanged) | Electron main process, the Desktop entry and slot implementations, Fleet Browser chrome in React, the bundled screen | Core implementation |
+| `fleet-mobile` | `@dotobokuri/fleet-mobile` (unchanged) | App shell and native modules, the Mobile entry and slot implementations, the bundled screen | Core implementation |
+| `fleet-console` | `@dotobokuri/fleet-console` (unchanged) | No source. Packs the core build and the web build under the existing published name | Source files |
+
+Layout rules for the move:
+
+- **Path below the package root is preserved.** `runtime/fleet-console/<path>` becomes `runtime/<package>/<path>`: `core/host/**`, `features/<f>/host/**` and `cli/**` go to `fleet-core`; `core/client/src/**` and `features/<f>/client/**` go to `fleet-screen`; the browser entry files under `core/client/` (`index.html`, `vite.config.ts`, `public/`, the entry module) go to `fleet-web`. Relative imports inside one side keep working without edits.
+- **Shared contracts** (`features/<f>/shared/**`) go to `fleet-protocol/features/<f>/**`. A feature still owns its contract; nothing that belongs to no feature is newly collected there.
+- **Today's `foundation/*` workspace packages keep their names** and nest under the package of the side that uses them (`fleet-core/foundation/<name>`, `fleet-screen/foundation/<name>`). A nested package follows the import rules of the top-level package that contains it.
+- **OPEN (settled before the rename commit, mission "move map"):** the home of each foundation package used by both sides (`i18n`, `link`, `approval`, and any other the measurement finds), of files under `features/<f>/shared` that import outside the future protocol package, and of tests that cross sides. The move map in the integration evidence directory is the file-level authority once fixed; this section is updated to match.
+- Files move in **rename-only commits**, never mixed with a content change.
+
+## 3. Import rules
+
+Five rules. A check script (`scripts/check-package-boundary.mjs`, integration-owned) enforces them; existing violations start on an allow-list that may only shrink and must be empty in the final commit. Each lane burns down the entries in its own paths.
+
+| # | Rule |
+|---|---|
+| R1 | `fleet-protocol` imports nothing outside itself: no workspace package, no npm package, no Node built-in, no DOM global. It runs unchanged in Node and in a browser. |
+| R2 | `fleet-core` never imports `fleet-screen`, `fleet-web`, `fleet-desktop` or `fleet-mobile`. |
+| R3 | `fleet-screen` never imports `fleet-core`, `fleet-web`, `fleet-desktop`, `fleet-mobile` or `fleet-console`. |
+| R4 | An entry point (all of `fleet-web`; the renderer side of `fleet-desktop`; the web side of `fleet-mobile`) imports workspace code only from `fleet-screen`, `fleet-protocol` and its own package. |
+| R5 | The Desktop main process imports workspace code only from `fleet-protocol` and its own package. |
+
+Third-party npm packages are not restricted by R2–R5. Packages are consumed through declared `exports` only; no source deep imports.
+
+## 4. Ownership
+
+A lane edits only the paths it owns. Needing a change elsewhere, or a change to this contract, goes to the Commodore as a consultation. Objectives do not message each other.
+
+| Owner | Paths |
+|---|---|
+| core | `runtime/fleet-core/**`; `runtime/fleet-protocol/**` except `desktop/**` and `api/**`; after the buildable baseline is announced, also `runtime/fleet-console/**` (the packaging package) and the pack scripts `scripts/pack-fleet-console-*.mjs`, `scripts/check-dist-*.mjs` |
+| screen-web | `runtime/fleet-screen/**`, `runtime/fleet-web/**` |
+| desktop | `runtime/fleet-desktop/**`, `runtime/fleet-protocol/desktop/**` |
+| mobile | `runtime/fleet-mobile/**` |
+| integration | this document; `runtime/fleet-protocol/api/**` and the protocol package's `package.json`/`tsconfig.json`; `pnpm-workspace.yaml`, root `package.json`, `pnpm-lock.yaml`, root lint and TypeScript configuration; `scripts/**` not listed above; `.github/**` (all CI workflows); root `AGENTS.md`, `docs/**`, `.claude/skills/**`, `.changelog.d/**` |
+
+Clarifications:
+
+- **Slot shapes are contract.** The files under `runtime/fleet-screen/slots/**` are created by integration in the buildable baseline, verbatim from [section 6](#6-slots), and belong to screen-web afterwards. The exported shapes change only through a contract revision, because desktop and mobile implement them.
+- **Frozen surfaces inside owned paths.** Whatever is reachable through the published `./desktop-protocol` and `./access-protocol` exports is frozen for old shells ([section 9](#9-old-app-compatibility)). Their owner may add, not remove or change meaning.
+- **Lockfile.** A lane changes `package.json` only in its own packages and commits the `pnpm-lock.yaml` that `pnpm install` produces. Integration resolves lockfile conflicts at intake by regenerating it; a lane never hand-edits it.
+- **Package-level `AGENTS.md` and `README.md`** belong to the package's lane. Integration does the final sweep for stale paths.
+- **Message catalogs** are edited by the lane that owns the screen the text appears on.
+- **Tests** belong to the lane that owns the code under test.
+
+## 5. API contract version
+
+- The version is `major.minor`. The `1` in `/api/v1` is the major. v0 of this contract sets the first versioned API contract to **1.0**.
+- Within a major the contract only grows. Removing a path or field, or changing its meaning, raises the major.
+- `GET /api/v1/contract` answers:
+
+  ```ts
+  interface ApiContractInfo {
+    readonly contract: { readonly major: number; readonly minor: number };
+    readonly server: { readonly id: string; readonly version: string };
+    readonly capabilities: readonly string[];
+  }
+  ```
+
+  It is admitted like any other read. `server.id` is stable across restarts and port changes and is the id used in relay paths ([section 7](#7-transport-constants-shared-by-lanes)).
+- The constants (`API_CONTRACT_MAJOR`, `API_CONTRACT_MINOR`) and `ApiContractInfo` live in `runtime/fleet-protocol/api/contract.ts`. The core lane raises the minor through a contract revision whenever it adds something a screen may depend on.
+- A screen declares the minimum minor it needs. When a connection opens it reads the answer; a different major, or too small a minor, puts **that one connection** in `incompatible` and says which side to update. It never blocks the whole screen and never reloads the document.
+- A server that predates this endpoint answers 404. The connection treats that as `incompatible` with "update the server".
+
+## 6. Slots
+
+A slot is what the shared screen asks its runtime to provide. The screen never detects its platform from the user agent, a global, or a URL. Each entry builds the slots and passes them to the one assembly function:
+
+```ts
+// runtime/fleet-screen/slots/index.ts
+export interface ScreenSlots {
+  readonly connections: ConnectionSlot;
+  readonly shell: ShellSlot;
+  readonly popups: PopupLayerSlot;
+  readonly pages: PageSlot | null;
+  readonly fonts: FontSlot;
+  readonly updates: UpdateSlot | null;
+}
+
+export interface ScreenHandle { unmount(): void }
+export function mountScreen(root: HTMLElement, slots: ScreenSlots): ScreenHandle;
+
+/** A value the runtime owns and the screen reads. */
+export interface SlotValue<T> {
+  get(): T;
+  subscribe(listener: () => void): () => void;
+}
+```
+
+Conventions that hold for every slot:
+
+- **Absent capability is `null`, never a platform name.** The screen branches on `slot.x === null`, not on what runtime it is in.
+- **State is a `SlotValue`**; `get()` returns a stable reference until the value changes, so it can back `useSyncExternalStore`.
+- **Additive, optional members** may be added by notice (see [Changing this contract](#changing-this-contract)). Anything else is a revision.
+- Desktop-only and mobile-only code is imported only from the desktop and mobile entries. The web build contains none of it.
+
+### 6.1 Server connection
+
+The screen's only path to a server. Screen code never calls `fetch` with a server path, never constructs `EventSource` or `WebSocket` for a server, and never derives a server address from `window.location`.
+
+```ts
+export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
+
+export interface ServerConnection {
+  /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. */
+  readonly id: string;
+  readonly kind: "home" | "remote";
+  readonly label: SlotValue<string>;
+  readonly status: SlotValue<ConnectionStatus>;
+  /** Null until the contract answer has been read. */
+  readonly contract: SlotValue<ApiContractInfo | null>;
+  /** `path` is a contract path, "/api/v1/...". */
+  request(path: string, init?: RequestInit): Promise<Response>;
+  /** Server-sent events. Reconnection belongs to the connection. */
+  events(path: string): ServerEventStream;
+  /** A socket for the given purpose. Ticket issue and credentials belong to the connection. */
+  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<SocketLike>;
+  /** An address the document may open directly: <img>, downloads. */
+  mediaUrl(path: string): string;
+}
+
+export interface ServerEventStream {
+  on(event: string, listener: (data: string) => void): () => void;
+  readonly state: SlotValue<"connecting" | "open" | "closed">;
+  close(): void;
+}
+
+export interface SocketLike {
+  send(data: string | ArrayBufferLike | ArrayBufferView): void;
+  close(code?: number, reason?: string): void;
+  onmessage: ((event: { readonly data: string | ArrayBuffer }) => void) | null;
+  onclose: ((event: { readonly code: number; readonly reason: string }) => void) | null;
+  onerror: (() => void) | null;
+  readonly readyState: 0 | 1 | 2 | 3;
+}
+
+export interface ConnectionSlot {
+  /** Every server this runtime is attached to. The list changes; a connection object for one server does not. */
+  readonly all: SlotValue<readonly ServerConnection[]>;
+  /** The server on this device, or the one the browser got its document from. Null when there is none (Mobile). */
+  readonly home: ServerConnection | null;
+  /** Adding, pairing and forgetting servers. Null where the runtime has one fixed server (web). */
+  readonly manage: ServerManagement | null;
+}
+
+export interface ServerManagement {
+  /** Starts pairing from an access link or QR payload. Fingerprint confirmation is the runtime's own UI. */
+  add(accessLink: string): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string }>;
+  forget(id: string): Promise<void>;
+}
+```
+
+- The runtime creates connections. The screen never learns addresses, certificates or credentials.
+- **Several connections stay alive at once.** Switching servers changes which one the screen shows; the document is not reloaded and the streams of the server that was left stay open.
+- How the screen keeps per-server state (stores keyed by connection id) is internal to `fleet-screen`.
+- Device preferences stay global. Browser storage keys tied to a server's data take the connection id as a prefix.
+
+### 6.2 Window and shell
+
+What the screen asks of the window it lives in.
+
+```ts
+export interface ShellSlot {
+  /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
+  readonly appVersion: string | null;
+  /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
+  readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
+  /** Tell the shell which colours the screen is showing, so native surfaces can match. */
+  setAppearance(appearance: { readonly scheme: "light" | "dark"; readonly background: string; readonly foreground: string }): void;
+  /** Open a link outside the screen. */
+  openExternal(url: string): void;
+  /** Window commands. Null where there is no window to command. */
+  readonly window: WindowControls | null;
+  /** Hardware or gesture "back". Null where the platform has none. */
+  readonly back: BackNavigation | null;
+  /** Start, restart and stop of a Console this runtime manages. Null elsewhere. */
+  readonly managed: ManagedConsoleControls | null;
+}
+
+export interface WindowControls {
+  readonly state: SlotValue<{ readonly fullscreen: boolean; readonly maximized: boolean; readonly focused: boolean }>;
+  minimize(): void;
+  toggleMaximize(): void;
+  close(): void;
+}
+
+export interface BackNavigation {
+  /** The handler returns true when it consumed the event. Later registrations run first. */
+  register(handler: () => boolean): () => void;
+}
+
+export interface ManagedConsoleControls {
+  /** Connection ids this runtime manages (home, registered WSL). */
+  readonly targets: SlotValue<readonly string[]>;
+  run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+}
+```
+
+- Lifecycle commands are judged by the runtime against **its own proof that it manages the target**, never against the document's origin. Commands from the document are parsed against the fixed action list above and a rate budget.
+- **OPEN (screen-web, by its first `-ready`):** the screen-web lane inventories today's shell call sites (`core/client/src/integration/desktop-*.ts`, `mobile-*.ts`, `client-capabilities.ts`) and requests any missing member as a revision. Members follow the conventions above.
+
+### 6.3 Popup layer
+
+Where menus, popovers, dialogs, toasts and tooltips are drawn. On Desktop a native page view is drawn above the screen document, so a popup inside the document would be hidden behind a page. The popup layer is a surface the shell stacks **above** page views.
+
+```ts
+export interface PopupLayerSlot {
+  /** Portal target for popups. Null until the layer is ready; the screen renders no popup while it is null. */
+  readonly root: SlotValue<HTMLElement | null>;
+  /** Keep the layer shown and receiving input. Counted; call the returned function to release. */
+  hold(): () => void;
+}
+```
+
+Rules:
+
+1. **Every popup portals into `popups.root`.** No popup is positioned inside the screen document's own stacking context.
+2. **Congruent viewports.** The layer's viewport has the same size, origin and zoom as the screen document's viewport. A rectangle measured in the screen document is valid in the layer without conversion. Keeping this true is the runtime's duty; no coordinate crosses the slot.
+3. **`hold()` brackets a popup's life.** While the count is above zero the layer is visible and takes input over its whole area; a press outside every popup reaches the screen's own dismiss handling in the layer. At zero the layer takes no input and what is below it does.
+4. **The layer may be another document.** Popup code uses `element.ownerDocument` and its `defaultView`, never the global `document` or `window`, for listeners, focus and measurement. The runtime guarantees the layer document carries the same stylesheets and the same origin as the screen document.
+5. **The cover marker is gone.** `data-covers-native-view`, `NATIVE_VIEW_COVER_SELECTOR` and the observer in `foundation/ui/native-view.ts` are removed from `fleet-screen`. Nothing in the shared screen makes a native view step aside.
+
+Implementations: web and mobile return an element in the same document and a no-op `hold`. Desktop returns the root of its popup-layer surface. The legacy web implementation for old Desktop shells is described in [section 9](#9-old-app-compatibility).
+
+### 6.4 Page slot
+
+The one place where a native web page view (Fleet Browser) meets the screen, and the **only coordinate seam** between the shared screen and the Desktop body.
+
+```ts
+export interface PageSlot {
+  /**
+   * Put the page identified by `pageId` where `host` is. The screen lays `host` out with ordinary CSS and
+   * keeps it mounted while the page should show. Returns detach.
+   */
+  attach(pageId: string, host: HTMLElement): () => void;
+  /** The page viewport size the runtime applied, in CSS pixels. Null while nothing is attached. */
+  readonly viewport: SlotValue<{ readonly width: number; readonly height: number } | null>;
+}
+```
+
+Rules:
+
+1. **The runtime owns the size.** The screen never measures a page host, never sends a rectangle, and never tells a page how large to be. It gives `host` a place in the layout; the runtime observes that element and applies the bounds. When the screen needs the size (to scale a remote view, for instance) it reads `viewport`.
+2. **One page per host, one host per page.** Attaching a page that is attached elsewhere moves it.
+3. **Hidden means detached.** The screen detaches when the page should not show; it does not move the host off-screen or zero its size to hide a page.
+4. **Popups never negotiate with pages.** Anything that must appear above a page goes to the popup layer.
+5. `pages` is `null` where the runtime has no native page views. The screen then shows the feature's non-native presentation (remote viewer or nothing), decided by server capabilities.
+
+The measuring of `host` and the bounds message to the main process live entirely inside `fleet-desktop`.
+
+### 6.5 Fonts
+
+```ts
+export interface FontSlot {
+  /** Font families installed on this device. Resolves null when the runtime cannot list them or the person declined. May ask for permission. */
+  listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>;
+  /** Families the entry bundles and has already made loadable. */
+  readonly bundled: readonly string[];
+  /** Font scale the device asks for, 1 = default. */
+  readonly scale: SlotValue<number>;
+}
+```
+
+The screen never asks a server for the fonts of the device it is drawn on. A server's own font list stays an API of that server for settings that concern the server.
+
+### 6.6 Updates
+
+Updates of **the app carrying the screen**. Updating a server is an API of that server's connection, not this slot. `updates` is `null` in a browser tab.
+
+```ts
+export type AppUpdateState =
+  | { readonly phase: "idle" }
+  | { readonly phase: "available"; readonly version: string }
+  | { readonly phase: "downloading"; readonly version: string; readonly progress: number | null }
+  | { readonly phase: "ready"; readonly version: string }
+  | { readonly phase: "failed"; readonly reason: string };
+
+export interface UpdateSlot {
+  readonly state: SlotValue<AppUpdateState>;
+  check(): Promise<void>;
+  /** Null where the store or OS downloads by itself. */
+  readonly download: (() => Promise<void>) | null;
+  /** Install the downloaded update, or open the store page. */
+  install(): Promise<void>;
+}
+```
+
+## 7. Transport constants shared by lanes
+
+How a runtime reaches a server sits behind `ServerConnection` and belongs to that runtime's lane. These literals are fixed here because more than one lane must agree on them. They come from the Electron transport measurements of objective `deca1451` (macOS, Electron 43.1.0; Windows and Linux not measured then — the desktop lane measures them now).
+
+| Item | Value |
+|---|---|
+| Web | Same origin as its server. One connection, `kind: "home"`. Browser cookies as today. |
+| Desktop document origin | `fleet-desktop://app` |
+| Desktop HTTP and SSE | Same-origin `/s/<serverId>/api/v1/…`, relayed in the main process over a fingerprint-checked connection. Credentials live only in the main process. |
+| Desktop terminal socket | Opened by the document directly to the server; the shell attaches the session credential. The server's terminal-socket Origin gate additionally accepts exactly `fleet-desktop://app`. |
+| Mobile | One app-owned local origin; `/s/<serverId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
+| `<serverId>` | `server.id` from `GET /api/v1/contract` |
+
+Rules for relays (Desktop main process, Mobile gateway):
+
+1. No request leaves for a server before the runtime has confirmed and pinned that server's certificate fingerprint.
+2. The document reaches only the app origin and, on Desktop, the terminal socket of approved servers.
+3. A relay accepts only registered server ids and contract paths. It never relays to an arbitrary address and never falls back to a default server.
+4. The home server is reached through the same relay; the main process authenticates with its management proof.
+
+A lane that needs a different value requests a revision; the server-side half of any admission change belongs to the core lane.
+
+## 8. Concurrent access rules
+
+Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The core lane owns the server side, screen-web the screens.
+
+- Different devices attach at the same time. One device holds one session; its new session silently replaces its old one.
+- Each terminal has **one input right**. Pressing a key or "take input" on another screen moves it there; the rest watch. The terminal grid follows the screen holding the input right; watchers render that grid scaled or letterboxed and show where the input right is.
+- Chat sends stay open to every `full` session. The local screen is never curtained. `monitoring` stays read-only.
+- Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. The Settings "disconnect" action stays.
+- Removed: the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason; confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.
+- Kept: pairing by single-use access link; certificate fingerprint confirmation; the join failure budget; sensitive-data boundaries (provider session identities, raw transcripts and real paths stay out of screen DTOs).
+- Fleet Browser and Computer Use person/agent control is unchanged.
+
+## 9. Old app compatibility
+
+A packaged Desktop installs a newer Console release on every boot, while the shell itself updates only when the person presses the button. So **every Desktop user runs "old shell + new core" for a while**, and an old Mobile app meets a new server the same way.
+
+### Kept exactly
+
+| Surface | Owner |
+|---|---|
+| Published name `@dotobokuri/fleet-console`; release assets `fleet-console.tgz`, `fleet-console-release.json` | core (packaging), integration (release scripts in CI) |
+| Bins `fleet`, `fleet-console`; `dist/cli.mjs serve` | core |
+| Exports `./desktop-protocol`, `./access-protocol`, `./cli`, with the exact export sets `verify-desktop-protocol-compatibility.mjs` pins | core |
+| `/console/` address serving a working document | core serves, screen-web builds |
+| Data directory `~/.fleet/console`, readable by the new core without a manual step | core |
+
+### Old shell meets new core
+
+The document a new core serves at `/console/` is the `fleet-web` build. When that document finds itself inside an old Desktop shell or an old Mobile app, it uses a **legacy slot implementation** from `fleet-web/compat/`:
+
+- `fleet-web/compat/desktop-legacy/`: slot implementations that speak the old shell's seams — the `desktop-surface` navigation signals, shell state published through the server, and a popup layer whose `hold()` raises the old cover marker (`data-covers-native-view`) on its root so the old shell's native views step aside as they do today.
+- `fleet-web/compat/mobile-legacy/`: the same for the old Mobile app's gateway and staged switch.
+- Detecting the old shell happens in the `fleet-web` entry (an entry may detect; the shared screen may not).
+
+What must work for a person on an old shell with a new core:
+
+1. Boot to the main screen of the home server, chat, terminal, objectives, settings.
+2. Fleet Browser with popups above pages behaving as they did before the transition (native view steps aside).
+3. **The shell-update prompt and install**, so the person can leave the old shell.
+4. Remote Console: attaching through the old shell's existing flow keeps working, or fails with a message that says to update the app. It never fails silently.
+
+What may be missing on an old shell: popups crossing page views, several servers at once and seamless switching, anything that needs the new slots.
+
+The core keeps the server endpoints an old shell calls until the compatibility folders are retired. **OPEN (core and desktop lanes, by their first `-ready`):** the inventory of those endpoints and events, measured from the released shell; it is added here as a revision. Retiring the compatibility folders is a later objective.
+
+A new shell that meets an old core (a remote server not yet updated) sees 404 on the contract endpoint and reports that one connection as `incompatible` ([section 5](#5-api-contract-version)).
+
+## 10. Branches and hand-over
+
+- **Integration branch:** `feat/arch-transition`, worktree `.fleet/worktrees/arch-transition`. Only the integration Commander commits to it. It is the pull request's head.
+- **Lane branches:** `arch/core`, `arch/screen-web`, `arch/desktop`, `arch/mobile`, each branched from the integration branch. They are local branches of the one shared repository.
+- **Handing over:** a lane brings its branch up to the integration head (merge or rebase, its choice), runs its own checks, and moves `arch/<lane>-ready` to that commit. It may do so as often as it likes; small and frequent is preferred.
+- **Intake:** integration merges `arch/<lane>-ready` into the integration branch with a merge commit as soon as it moves. There is no queue and no turn: a `-ready` that was current when it was moved is taken even if another lane landed in between. A lane is never asked to redo a hand-over because someone else got in first.
+- **What intake checks:** the changed paths against [section 4](#4-ownership), and this contract's rules. A change outside the lane's paths is not merged; integration reports it through the Commodore. Whole-workspace build, typecheck, tests and the boundary check run on the merged commit afterwards and do not hold the merge; a break is fixed forward by whoever owns the broken path. Integration reverts a merge only when it blocks other lanes and cannot be fixed quickly.
+- **Never rewritten:** integration does not rebase or force-move the integration branch. Lane commits keep their hashes once merged.
+
+### Bringing in `canary`
+
+`canary` keeps moving while the lanes work. Integration brings it in by **merging `origin/canary` into the integration branch**, not by rebasing.
+
+1. Integration merges `origin/canary`. Edits `canary` made to files at their old paths follow the renames. Files `canary` added under an old path are moved to their new place in the same merge, per the move map.
+2. Conflicts in integration-owned paths are resolved by integration. A conflict in a lane's path is resolved by integration when it is mechanical; otherwise integration keeps the lane's side, lists the `canary` change that was not carried, and sends it to that lane through the Commodore.
+3. The verifier runs the point check on the merged commit.
+4. Integration announces the new head through the Commodore.
+5. **Each lane follows at its next convenient point and at the latest before its next `-ready`:** `git merge feat/arch-transition` (or `git rebase feat/arch-transition`; commits already merged into the integration branch are ancestors and are not replayed). A lane resolves conflicts in its own paths; a conflict in a path it does not own means it edited outside its paths.
+6. A lane working from a measurement or reproduction on an older integration head is not interrupted; step 5 binds only at hand-over.
+
+Integration does this at least once mid-way and once after the last lane's final hand-over. The repository allows only squash merges, so the pull request lands on `canary` as one commit.
+
+## 11. Verification environments
+
+| Lane | Environment it owns |
+|---|---|
+| core | Ubuntu VM |
+| desktop | The GUI of this macOS host and of the Windows VM |
+| mobile | Android emulator and iOS simulator |
+| screen-web | Browsers on this host |
+| integration | Whole-workspace build, typecheck, tests, boundary check and packaging in worktrees on this host; CI |
+
+The real Fleet Desktop and Console on this Mac and their data, and the Fleet Console installed in a VM that the person uses remotely, are never touched. Credential files and their contents never enter a commit, evidence file or record.
+
+After the final commit is announced, each lane runs its real-app measurement on that commit in its own environment and returns the result through the Commodore.
+
+## Changing this contract
+
+- **Request:** a consultation to the Commodore naming the section, the proposed text or TypeScript, the reason, and which lanes it touches.
+- **Answer:** a commit on the integration branch that edits this document and adds a line to the revision log; the Commodore relays the commit hash.
+- **By notice only:** adding an optional member to a slot, a new capability string, or a new API path within the current major. The lane lands it and reports it at hand-over; integration records it here.
+- **Needs a revision first:** removing or changing a member, changing a rule in sections 3, 4, 6.3, 6.4 or 9, or changing a literal in section 7.
+
+## Rules this transition rewrites
+
+| Rule on `canary` today | Becomes |
+|---|---|
+| Console serves its own web build and is the sole published host of the web product | The web build belongs to `fleet-web`; Desktop and Mobile carry their own bundle of the shared screen. `@dotobokuri/fleet-console` stays the only published package and packs core and web. |
+| Dependencies flow Console composition → features → foundation inside one package | The five import rules of section 3 across packages; the feature and foundation layering still holds inside each package. |
+| Desktop is a shell over the Console public protocol and hands its window to `/console/` | Desktop loads its own bundled screen from the app origin; it still reaches core only through the protocol. |
+| Desktop adds no HTTP server | Unchanged, with one stated exception: the app-scheme relay, limited to registered server ids and contract paths. |
+| Do not add a catch-all contract package | Shared contracts live in `fleet-protocol` under per-feature directories; nothing feature-less is collected there. |
+| The remote listener holds one session at a time | Section 8. |
+
+## Revision log
+
+| Rev | Date | Change |
+|---|---|---|
+| v0 | 2026-12-02 | First draft. |
