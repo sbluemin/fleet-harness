@@ -1010,6 +1010,13 @@
 
 .fc-rail-flyout {
   box-shadow: 0 18px 38px -22px oklch(0% 0 0 / 30%);
+  transition: width 160ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity 140ms ease;
+}
+
+.fc-rail-flyout.is-closing {
+  width: 54px;
+  opacity: 0;
+  pointer-events: none !important;
 }
 
 .fc-menu {
@@ -1737,6 +1744,13 @@
   color: var(--aurora);
   line-height: 1.5;
   translate: -50% 0;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.fc-toast.is-closing {
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none !important;
 }
 
 .fc-toast.is-error {

@@ -38,6 +38,7 @@ import type { ChromeTranslator } from "../messages.js";
 import { activeTabOf, isChromeViewLocked, shownSpaceOf } from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import { clampToViewport, type ViewportRect } from "./geometry.js";
+import { useChromePopupPool } from "./pool-context.js";
 
 const PERSISTENT_PROFILE = "default" as const;
 
@@ -69,6 +70,7 @@ export function MoreMenu({
   onOpenClearProfile,
 }: MoreMenuProps): ReactElement {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const poolCtx = useChromePopupPool();
   const [pos, setPos] = useState<{ readonly left: number; readonly top: number } | null>(null);
 
   const chrome = state.chrome;
@@ -82,7 +84,8 @@ export function MoreMenu({
   useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
-    const win = el.ownerDocument.defaultView;
+    // Measure viewport size from the host screen window (not the content-sized slot view).
+    const win = poolCtx?.hostDocument?.defaultView ?? el.ownerDocument.defaultView;
     const box = el.getBoundingClientRect();
     const vw = win?.innerWidth ?? 0;
     const vh = win?.innerHeight ?? 0;
@@ -97,7 +100,7 @@ export function MoreMenu({
     } else {
       setPos({ left: Math.max(8, rawLeft), top: anchorTop });
     }
-  }, [stripRect, viewLocked, state.viewOnly, hasCapture]);
+  }, [poolCtx, stripRect, viewLocked, state.viewOnly, hasCapture]);
 
   const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const el = menuRef.current;

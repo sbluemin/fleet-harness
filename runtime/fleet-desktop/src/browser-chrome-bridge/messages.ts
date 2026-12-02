@@ -4,8 +4,8 @@ import type { ChromeLang } from "../../bridge/chrome.js";
  * Main-process localized copy used by chrome bridge action responses (error/info toasts)
  * and `viewOnly.place` projection labels.
  *
- * Kept inside `src/browser-chrome-bridge/` so deleting legacy `src/chrome/messages.ts`
- * does not break main-process chrome bridge handlers or snapshot projection.
+ * Kept self-contained inside `src/browser-chrome-bridge/` so main-process chrome bridge
+ * handlers and snapshot projection depend on no legacy chrome document assets.
  */
 const en: Readonly<Record<string, string>> = {
   "viewOnly.host": "Running on {host}",

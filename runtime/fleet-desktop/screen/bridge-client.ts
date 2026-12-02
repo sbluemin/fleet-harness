@@ -17,6 +17,7 @@ import {
   MAX_STORAGE_KEY_LENGTH,
   normalizeServerAddReason,
   sanitizeServerAddResult,
+  POPUPS_BRIDGE_ACTIONS,
   SERVER_ADD_FAILURE_REASONS,
   utf8ByteLength,
   type BridgeAddConnectionResult,
@@ -44,6 +45,8 @@ import {
   type BridgePageViewport,
   type BridgePopupRect,
   type BridgePopupSetSlotsInput,
+  type BridgePopupSlotInputMode,
+  type BridgePopupSlotRect,
   type BridgeRejectionReason,
   type BridgeSocketClosedEvent,
   type BridgeSocketMessageEvent,
@@ -59,6 +62,7 @@ import {
   type BridgeWslInspection,
   type DesktopBootstrapData as PreloadDesktopBootstrapData,
   type DesktopPreloadApi,
+  type PopupLayerSlotId,
   type SanitizedServerAddResult,
   type ServerAddFailureReason,
 } from "../bridge/index.js";
@@ -97,6 +101,8 @@ export {
   type BridgePageViewport,
   type BridgePopupRect,
   type BridgePopupSetSlotsInput,
+  type BridgePopupSlotInputMode,
+  type BridgePopupSlotRect,
   type BridgeRejectionReason,
   type BridgeSocketClosedEvent,
   type BridgeSocketMessageEvent,
@@ -111,6 +117,7 @@ export {
   type BridgeWslDistro,
   type BridgeWslInspection,
   type DesktopPreloadApi,
+  type PopupLayerSlotId,
   type SanitizedServerAddResult,
   type ServerAddFailureReason,
 };
@@ -1481,7 +1488,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async setSlots(input) {
         record("popups.setSlots", input);
-        if (!Array.isArray(input?.slots) || input.slots.length > 4) {
+        if (POPUPS_BRIDGE_ACTIONS.setSlots.validate(input) === null) {
           throw createBridgeRejectionError("invalid_args");
         }
         return { ok: true };

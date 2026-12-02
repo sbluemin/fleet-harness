@@ -20,6 +20,7 @@ import { PopupLayerProvider, usePopupLayer } from "@fleet-console/ui/popup-layer
 
 import type {
   ChromeBridgeClient,
+  ChromeInfoNotice,
   ChromeSnapshot,
   ChromeSuggestion,
   ChromeSuggestSettings,
@@ -39,6 +40,7 @@ import { useViewportRect } from "./popups/geometry.js";
 import { MoreMenu } from "./popups/MoreMenu.js";
 import { PageDialogCard, type PageDialogView } from "./popups/PageDialogCard.js";
 import { PasswordPickerPopover, PasswordSaveCard } from "./popups/PasswordCards.js";
+import { ChromePopupPoolProvider } from "./popups/pool-context.js";
 import { ChromeImportDialog, ClearProfileDialog, ProfileSwitchDialog } from "./popups/ProfileDialogs.js";
 import { RemoteFileChooserCard, RemotePermissionCard, RemoteSelectCard } from "./popups/RemoteCards.js";
 import { SpacesPopover } from "./popups/SpacesPopover.js";
@@ -46,6 +48,7 @@ import { SuggestionsPopover } from "./popups/SuggestionsPopover.js";
 import { TabRailFlyout } from "./popups/TabRailFlyout.js";
 import { TabsContextMenu } from "./popups/TabsContextMenu.js";
 import { TabStrip } from "./TabStrip.js";
+import type { ChromePopupPool } from "../slots/popups.js";
 import type {
   ChromeLocalModalRequest,
   ChromePopoverRequest,
@@ -66,6 +69,8 @@ export interface BrowserChromeProps {
   readonly state: ChromeSnapshot;
   readonly actions: ChromeBridgeClient;
   readonly popups: PopupLayerSlot | null;
+  /** Optional 4-slot `E-chrome-split` (`view-pool`) pool for pane-bounded Chrome overlays. */
+  readonly chromePool?: ChromePopupPool | null;
   readonly onPageAreaElement: (element: HTMLElement | null) => void;
   readonly remoteFrames?: RemoteFrameSource | null;
   readonly onPopoverChange?: (popover: ChromePopoverRequest | null) => void;
@@ -79,12 +84,14 @@ export interface BrowserChromeProps {
 }
 
 interface BrowserChromeInnerProps extends BrowserChromeProps {
+  readonly chromeRootEl: HTMLDivElement | null;
   readonly onChromeRootElement: (element: HTMLDivElement | null) => void;
 }
 
 function BrowserChromeInner({
   state,
   actions,
+  chromePool = null,
   onPageAreaElement,
   remoteFrames,
   onPopoverChange,
@@ -95,6 +102,7 @@ function BrowserChromeInner({
   previewPromptDialog = null,
   initialAnnotateMarks,
   initialAnnotateHover = null,
+  chromeRootEl,
   onChromeRootElement,
 }: BrowserChromeInnerProps): ReactElement {
   const t = useMemo(() => createChromeTranslator(state.lang), [state.lang]);
@@ -105,6 +113,16 @@ function BrowserChromeInner({
   const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(-1);
   const [suggestSettingsOverride, setSuggestSettingsOverride] = useState<ChromeSuggestSettings | null>(null);
   const [localToast, setLocalToast] = useState<LocalToastState | null>(null);
+  const [flyoutClosing, setFlyoutClosing] = useState(false);
+  const [prevFlyoutOpen, setPrevFlyoutOpen] = useState(false);
+  const [closingToast, setClosingToast] = useState<{
+    readonly noticeText: string | null;
+    readonly info: ChromeInfoNotice | null;
+  } | null>(null);
+  const [lastVisibleToast, setLastVisibleToast] = useState<{
+    readonly noticeText: string | null;
+    readonly info: ChromeInfoNotice | null;
+  } | null>(null);
 
   const chromeRootRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -419,6 +437,66 @@ function BrowserChromeInner({
   const effectiveNotice = state.notice ?? (localToast?.kind === "error" ? localToast.text : null);
   const effectiveInfo = state.info ?? (localToast?.kind === "info" ? { text: localToast.text } : null);
 
+  // In view-pool mode, transition `rail` and `toast` synchronously into `.is-closing` without
+  // unmounting for an intermediate render, keeping their slot views expanded until `transitionend`.
+  const flyoutOpen = activePopover?.kind === "rail-flyout" && !horizontal && !state.pinned;
+  if (prevFlyoutOpen !== flyoutOpen) {
+    setPrevFlyoutOpen(flyoutOpen);
+    if (chromePool) {
+      if (flyoutOpen) {
+        if (flyoutClosing) setFlyoutClosing(false);
+      } else if (!horizontal && !state.pinned) {
+        if (!flyoutClosing) setFlyoutClosing(true);
+      } else if (flyoutClosing) {
+        setFlyoutClosing(false);
+      }
+    } else if (flyoutClosing) {
+      setFlyoutClosing(false);
+    }
+  } else if (flyoutClosing && (!chromePool || horizontal || state.pinned)) {
+    setFlyoutClosing(false);
+  }
+
+  const toastVisible = effectiveNotice !== null || effectiveInfo !== null;
+  const currentToastPayload = toastVisible
+    ? { noticeText: effectiveNotice, info: effectiveInfo }
+    : null;
+  if (
+    currentToastPayload?.noticeText !== lastVisibleToast?.noticeText
+    || currentToastPayload?.info !== lastVisibleToast?.info
+  ) {
+    if (currentToastPayload !== null) {
+      setLastVisibleToast(currentToastPayload);
+      if (closingToast !== null) setClosingToast(null);
+    } else {
+      const exiting = lastVisibleToast;
+      setLastVisibleToast(null);
+      if (chromePool && exiting !== null) {
+        setClosingToast(exiting);
+      } else if (closingToast !== null) {
+        setClosingToast(null);
+      }
+    }
+  } else if (!chromePool && closingToast !== null) {
+    setClosingToast(null);
+  }
+
+  const flyoutRendered = flyoutOpen || (chromePool !== null && flyoutClosing && !horizontal && !state.pinned);
+  const toastRendered = toastVisible || (chromePool !== null && closingToast !== null);
+
+  const hasAnyPoolOverlay =
+    activePopover !== null
+    || activeModal !== null
+    || activePasswordSave !== null
+    || activePasswordPicker !== null
+    || activePageDialog !== null
+    || remoteSelectPopup !== null
+    || remoteFileChooser !== null
+    || remotePermissionPrompt !== null
+    || toastRendered
+    || flyoutRendered
+    || state.control !== null;
+
   const needsPageRect =
     activeModal !== null
     || activePageDialog !== null
@@ -427,14 +505,35 @@ function BrowserChromeInner({
     || remoteFileChooser !== null
     || remotePermissionPrompt !== null
     || state.control !== null
-    || effectiveNotice !== null
-    || effectiveInfo !== null;
+    || toastRendered;
 
-  const layoutRevision = `${state.orientation}:${state.pinned}:${state.mode}:${activePopover?.kind ?? ""}:${activeModal?.kind ?? ""}`;
-  const surfaceRect = useViewportRect(chromeRootRef, activePopover?.kind === "spaces", layoutRevision);
+  const layoutRevision = [
+    state.orientation,
+    state.pinned,
+    state.mode,
+    activePopover?.kind ?? "",
+    activeModal?.kind ?? "",
+    activePasswordSave?.id ?? "",
+    activePasswordPicker ? "pw-pick" : "",
+    activePageDialog ? "dlg" : "",
+    remoteSelectPopup ? "rsel" : "",
+    remoteFileChooser ? "rfile" : "",
+    remotePermissionPrompt ? "rperm" : "",
+    state.control?.holder ?? "",
+    toastRendered ? "toast" : "",
+    flyoutRendered ? "flyout" : "",
+  ].join(":");
+
+  const surfaceRect = useViewportRect(
+    chromeRootRef,
+    activePopover?.kind === "spaces" || (chromePool !== null && hasAnyPoolOverlay),
+    layoutRevision,
+  );
   const stripRect = useViewportRect(
     stripRef,
-    activePopover?.kind === "menu" || activePopover?.kind === "spaces",
+    activePopover?.kind === "menu"
+      || activePopover?.kind === "spaces"
+      || (chromePool !== null && hasAnyPoolOverlay),
     layoutRevision,
   );
   const urlBoxRect = useViewportRect(
@@ -442,13 +541,22 @@ function BrowserChromeInner({
     activePopover?.kind === "suggestions" || activePasswordPicker !== null,
     layoutRevision,
   );
-  const railRect = useViewportRect(railRef, activePopover?.kind === "rail-flyout", layoutRevision);
+  const railRect = useViewportRect(railRef, flyoutRendered, layoutRevision);
   const pageRect = useViewportRect(pageAreaRef, needsPageRect, layoutRevision);
 
   const effectiveSuggestSettings = suggestSettingsOverride ?? state.suggest;
-  const hostDocument = chromeRootRef.current?.ownerDocument ?? null;
+  const hostDocument = (chromeRootEl ?? chromeRootRef.current)?.ownerDocument ?? null;
 
   return (
+    <ChromePopupPoolProvider
+      pool={chromePool}
+      hostDocument={hostDocument}
+      screenRoot={chromeRootEl ?? chromeRootRef.current}
+      hostRect={surfaceRect}
+      stripRect={stripRect}
+      pageRect={pageRect}
+      railRect={railRect}
+    >
     <div
       ref={handleChromeRootRef}
       className="fc-chrome"
@@ -537,16 +645,19 @@ function BrowserChromeInner({
 
       {/* ---- Popup layer overlays (Menus & Popovers) ---- */}
 
-      {activePopover?.kind === "rail-flyout" && (
+      {flyoutRendered && (
         <TabRailFlyout
           state={state}
           t={t}
           actions={actions}
           railRect={railRect}
+          closing={!flyoutOpen && flyoutClosing}
+          onCollapseComplete={() => setFlyoutClosing(false)}
           onPointerEnter={handleFlyoutPointerEnter}
           onPointerLeave={handleFlyoutPointerLeave}
           onContextMenu={(x, y) => {
             clearFlyoutLeaveTimer();
+            setFlyoutClosing(false);
             handlePopoverChange({ kind: "tabs-menu", x, y });
           }}
           onClose={closePopover}
@@ -726,13 +837,15 @@ function BrowserChromeInner({
 
       {/* ---- Popup layer overlays (Toast & Control Guard) ---- */}
 
-      {(effectiveNotice !== null || effectiveInfo !== null) && (
+      {toastRendered && (
         <ChromeToast
           state={state}
           actions={actions}
-          noticeText={effectiveNotice}
-          info={effectiveInfo}
+          noticeText={toastVisible ? effectiveNotice : (closingToast?.noticeText ?? null)}
+          info={toastVisible ? effectiveInfo : (closingToast?.info ?? null)}
           pageRect={pageRect}
+          closing={!toastVisible && closingToast !== null}
+          onCollapseComplete={() => setClosingToast(null)}
           onDismissLocal={clearLocalToast}
         />
       )}
@@ -747,6 +860,7 @@ function BrowserChromeInner({
         />
       )}
     </div>
+    </ChromePopupPoolProvider>
   );
 }
 
@@ -755,12 +869,22 @@ export function BrowserChrome(props: BrowserChromeProps): ReactElement {
   const [chromeRootEl, setChromeRootEl] = useState<HTMLDivElement | null>(null);
 
   if (props.popups !== null && existingLayer?.slot === props.popups) {
-    return <BrowserChromeInner {...props} onChromeRootElement={setChromeRootEl} />;
+    return (
+      <BrowserChromeInner
+        {...props}
+        chromeRootEl={chromeRootEl}
+        onChromeRootElement={setChromeRootEl}
+      />
+    );
   }
 
   return (
     <PopupLayerProvider slot={props.popups} screenRoot={chromeRootEl}>
-      <BrowserChromeInner {...props} onChromeRootElement={setChromeRootEl} />
+      <BrowserChromeInner
+        {...props}
+        chromeRootEl={chromeRootEl}
+        onChromeRootElement={setChromeRootEl}
+      />
     </PopupLayerProvider>
   );
 }
