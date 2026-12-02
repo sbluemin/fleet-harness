@@ -87,7 +87,7 @@ describe("update installer process invocation", () => {
   it("does not install when the release check confirms Fleet is current", async () => {
     const io = createIo();
     mockedResolvePathBinary.mockReturnValue({ bin: "npm", prefixArgs: [] });
-    mockedExecFileSync.mockReturnValue(`${process.cwd()}\n`);
+    mockedExecFileSync.mockReturnValue(`${fs.realpathSync(new URL("../../../fleet-console", import.meta.url))}\n`);
     mockedCheckUpdateStatus.mockResolvedValue({ status: "current", latest: "1.2.0" });
 
     await expect(runFleetUpdate(io)).resolves.toBe(0);
@@ -103,7 +103,7 @@ describe("update installer process invocation", () => {
       throw new Error("not writable");
     });
     mockedResolvePathBinary.mockReturnValue({ bin: "npm", prefixArgs: [] });
-    mockedExecFileSync.mockReturnValue(`${process.cwd()}\n`);
+    mockedExecFileSync.mockReturnValue(`${fs.realpathSync(new URL("../../../fleet-console", import.meta.url))}\n`);
     mockedCheckUpdateStatus.mockResolvedValue({ status: "update", latest: "1.3.0", release: RELEASE_1_3_0 });
 
     try {

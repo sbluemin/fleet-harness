@@ -22,7 +22,7 @@ import { createConsolePaths } from "../core/host/bootstrap/paths.js";
 
 const FIXTURE_PATH = fileURLToPath(new URL("./fixtures/controlled-console-child.mjs", import.meta.url));
 const CLAIMANT_FIXTURE_PATH = fileURLToPath(new URL("./fixtures/lock-reclaim-claimant.ts", import.meta.url));
-const REAPER_SOURCE = fileURLToPath(new URL("../foundation/lifecycle/reaper-main.ts", import.meta.url));
+const REAPER_SOURCE = fileURLToPath(new URL("../../fleet-protocol/foundation/lifecycle/reaper-main.ts", import.meta.url));
 const TSX_LOADER_URL = pathToFileURL(path.join(path.dirname(createRequire(import.meta.url).resolve("tsx/package.json")), "dist/loader.mjs")).href;
 const TEMP_DIRS: string[] = [];
 const CHILD_PIDS = new Set<number>();

@@ -15,7 +15,7 @@ import { resolveSiblingConsoleCliPath } from "../../cli/update/stop-console.js";
 import { createConsoleDaemonLifecycle, resolveDefaultServerModulePath } from "../../core/host/bootstrap/console-lifecycle.js";
 import { CONSOLE_FAILURE_LOG_FILE } from "../../core/host/bootstrap/failure-log.js";
 
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..", "fleet-console");
 const fleetDist = path.join(packageRoot, "dist", "fleet.mjs");
 const cliDist = path.join(packageRoot, "dist", "cli.mjs");
 const desktopProtocolDist = path.join(packageRoot, "dist", "desktop-protocol.mjs");

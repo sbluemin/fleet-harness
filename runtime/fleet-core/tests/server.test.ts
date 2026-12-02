@@ -118,7 +118,7 @@ function lifecycleCheck(caseId: string, holds: boolean, invariant: string): void
 const tempDirs: string[] = [];
 const servers: ConsoleServer[] = [];
 let previousStaticIndex: string | null | undefined;
-const CONSOLE_PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const CONSOLE_PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../fleet-console");
 
 afterEach(async () => {
   fleetAdmiralMock.startupGate = null;
@@ -1489,7 +1489,7 @@ async function readObserverChunk(fixture: ServerFixture, pathname = "observer/ev
 }
 
 function ensureStaticIndex(content = "<!doctype html><title>console-test-index</title>"): string {
-  const indexPath = path.resolve("dist/client/index.html");
+  const indexPath = path.join(CONSOLE_PACKAGE_ROOT, "dist/client/index.html");
   if (previousStaticIndex === undefined) {
     previousStaticIndex = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, "utf8") : null;
   }
@@ -1500,7 +1500,7 @@ function ensureStaticIndex(content = "<!doctype html><title>console-test-index</
 
 function restoreStaticIndex(): void {
   if (previousStaticIndex === undefined) return;
-  const indexPath = path.resolve("dist/client/index.html");
+  const indexPath = path.join(CONSOLE_PACKAGE_ROOT, "dist/client/index.html");
   if (previousStaticIndex === null) {
     fs.rmSync(indexPath, { force: true });
   } else {

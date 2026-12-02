@@ -30,7 +30,7 @@ type PackageManagerInstall = GlobalPackageManagerInstall;
 
 const PACKAGE_NAMES = ["@dotobokuri/fleet-console"] as const;
 const FLEET_CONSOLE_PACKAGE_NAME = "@dotobokuri/fleet-console";
-const PACKAGE_JSON_CANDIDATES = ["../package.json", "../../package.json"] as const;
+const PACKAGE_JSON_CANDIDATES = ["../package.json", "../../../fleet-console/package.json", "../../package.json"] as const;
 
 export const __installerTestHooks = {
   installFleetPackages,
