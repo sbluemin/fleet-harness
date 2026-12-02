@@ -20,11 +20,11 @@ import {
   type WebWakeWindow,
 } from "./web-wake.js";
 
-interface LocalFontEntry {
+export interface LocalFontEntry {
   readonly family?: unknown;
 }
 
-interface WebFontsWindow extends WebWakeWindow {
+export interface WebFontsWindow extends WebWakeWindow {
   readonly queryLocalFonts?: () => Promise<readonly LocalFontEntry[]>;
   readonly open?: (url?: string | URL, target?: string, features?: string) => unknown;
 }
@@ -47,6 +47,12 @@ export interface WebSlotsHandle {
   dispose(): void;
 }
 
+export interface InDocumentPopupLayer {
+  readonly slot: PopupLayerSlot;
+  getCounts(): { readonly hold: number; readonly show: number };
+  dispose(): void;
+}
+
 const MONOSPACE_PROBE_NARROW = "iiiiiiiiii";
 const MONOSPACE_PROBE_WIDE = "WWWWWWWWWW";
 const MONOSPACE_THRESHOLD_PX = 1;
@@ -62,13 +68,96 @@ function measureMonospace(context: CanvasRenderingContext2D, family: string): bo
   return Math.abs(narrow - wide) < MONOSPACE_THRESHOLD_PX;
 }
 
-function isSafeExternalUrl(url: string): boolean {
+export function isSafeExternalUrl(url: string): boolean {
   try {
     const parsed = new URL(url, "https://example.invalid");
     return parsed.protocol === "http:" || parsed.protocol === "https:";
   } catch {
     return false;
   }
+}
+
+export function openSafeExternalUrl(win: Pick<WebFontsWindow, "open"> | null, url: string): void {
+  if (!isSafeExternalUrl(url)) return;
+  win?.open?.(url, "_blank", "noopener,noreferrer");
+}
+
+export async function queryWindowLocalFonts(
+  win: Pick<WebFontsWindow, "queryLocalFonts"> | null,
+  doc: Document | null,
+): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null> {
+  if (typeof win?.queryLocalFonts !== "function") return null;
+  try {
+    const entries = await win.queryLocalFonts();
+    const canvas = doc?.createElement("canvas");
+    const context = canvas?.getContext?.("2d") ?? null;
+    const byFamily = new Map<string, boolean>();
+    for (const entry of entries) {
+      if (typeof entry?.family !== "string") continue;
+      const family = entry.family.trim();
+      if (family.length === 0 || byFamily.has(family)) continue;
+      byFamily.set(family, context ? measureMonospace(context, family) : false);
+    }
+    return Array.from(byFamily.entries(), ([family, monospace]) => ({ family, monospace }));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 웹과 두 옛 셸 호환 구현이 공유하는 동일 문서 팝업 층(계약 6.3·9절, v0.21).
+ * `data-covers-native-view` 표식은 어떤 구현에서도 올리지 않는다.
+ */
+export function createInDocumentPopupLayer(
+  doc: Document | null,
+  injectedContainer?: HTMLElement | null,
+): InDocumentPopupLayer {
+  let ownedPopupContainer: HTMLElement | null = null;
+  let popupElement: HTMLElement | null = injectedContainer ?? null;
+  if (popupElement === null && doc !== null && doc.body) {
+    ownedPopupContainer = doc.createElement("div");
+    ownedPopupContainer.setAttribute("data-fleet-popup-root", "");
+    doc.body.appendChild(ownedPopupContainer);
+    popupElement = ownedPopupContainer;
+  }
+
+  const popupRoot = createSlotValue<HTMLElement | null>(popupElement);
+  let holdCount = 0;
+  let showCount = 0;
+
+  const slot: PopupLayerSlot = {
+    root: popupRoot,
+    hold(): () => void {
+      holdCount += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        holdCount = Math.max(0, holdCount - 1);
+      };
+    },
+    show(): () => void {
+      showCount += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        showCount = Math.max(0, showCount - 1);
+      };
+    },
+  };
+
+  return {
+    slot,
+    getCounts: () => ({ hold: holdCount, show: showCount }),
+    dispose(): void {
+      popupRoot.set(null);
+      if (ownedPopupContainer !== null) {
+        ownedPopupContainer.remove();
+        ownedPopupContainer = null;
+      }
+    },
+  };
 }
 
 /**
@@ -102,41 +191,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     preferred: null,
   };
 
-  let ownedPopupContainer: HTMLElement | null = null;
-  let popupElement: HTMLElement | null = options.popupContainer ?? null;
-  if (popupElement === null && doc !== null && doc.body) {
-    ownedPopupContainer = doc.createElement("div");
-    ownedPopupContainer.setAttribute("data-fleet-popup-root", "");
-    doc.body.appendChild(ownedPopupContainer);
-    popupElement = ownedPopupContainer;
-  }
-
-  const popupRoot = createSlotValue<HTMLElement | null>(popupElement);
-  let holdCount = 0;
-  let showCount = 0;
-
-  const popups: PopupLayerSlot = {
-    root: popupRoot,
-    hold(): () => void {
-      holdCount += 1;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        holdCount = Math.max(0, holdCount - 1);
-      };
-    },
-    show(): () => void {
-      showCount += 1;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        showCount = Math.max(0, showCount - 1);
-      };
-    },
-  };
-
+  const popupLayer = createInDocumentPopupLayer(doc, options.popupContainer);
   const insets = createSlotValue({ top: 0, right: 0, bottom: 0, left: 0 });
   let readySignaled = false;
 
@@ -160,8 +215,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     preferences: null,
     storage: null,
     openExternal(url: string): void {
-      if (!isSafeExternalUrl(url)) return;
-      win?.open?.(url, "_blank", "noopener,noreferrer");
+      openSafeExternalUrl(win, url);
     },
     window: null,
     back: null,
@@ -172,30 +226,13 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
   const fonts: FontSlot = {
     bundled: SCREEN_BUNDLED_FONTS,
     scale: fontScale,
-    async listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null> {
-      if (typeof win?.queryLocalFonts !== "function") return null;
-      try {
-        const entries = await win.queryLocalFonts();
-        const canvas = doc?.createElement("canvas");
-        const context = canvas?.getContext?.("2d") ?? null;
-        const byFamily = new Map<string, boolean>();
-        for (const entry of entries) {
-          if (typeof entry?.family !== "string") continue;
-          const family = entry.family.trim();
-          if (family.length === 0 || byFamily.has(family)) continue;
-          byFamily.set(family, context ? measureMonospace(context, family) : false);
-        }
-        return Array.from(byFamily.entries(), ([family, monospace]) => ({ family, monospace }));
-      } catch {
-        return null;
-      }
-    },
+    listDeviceFonts: () => queryWindowLocalFonts(win, doc),
   };
 
   const slots: ScreenSlots = {
     connections,
     shell,
-    popups,
+    popups: popupLayer.slot,
     pages: null,
     fonts,
     updates: null,
@@ -204,15 +241,11 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
   return {
     slots,
     connection,
-    getPopupCounts: () => ({ hold: holdCount, show: showCount }),
+    getPopupCounts: popupLayer.getCounts,
     dispose(): void {
       disposeWake();
       connection.dispose();
-      popupRoot.set(null);
-      if (ownedPopupContainer !== null) {
-        ownedPopupContainer.remove();
-        ownedPopupContainer = null;
-      }
+      popupLayer.dispose();
     },
   };
 }

@@ -6,6 +6,7 @@
  */
 
 export type WebShellKind = "web" | "desktop-legacy" | "mobile-legacy";
+export type DesktopPlatform = "darwin" | "win32" | "linux";
 
 const MOBILE_LEGACY_UA = /(?:^|\s)FleetMobile\/\d/u;
 const DESKTOP_LEGACY_UA = /\bElectron\//u;
@@ -14,4 +15,10 @@ export function detectWebShell(userAgent: string): WebShellKind {
   if (MOBILE_LEGACY_UA.test(userAgent)) return "mobile-legacy";
   if (DESKTOP_LEGACY_UA.test(userAgent)) return "desktop-legacy";
   return "web";
+}
+
+export function detectDesktopPlatform(userAgent: string): DesktopPlatform {
+  if (userAgent.includes("Windows")) return "win32";
+  if (userAgent.includes("Mac OS X")) return "darwin";
+  return "linux";
 }
