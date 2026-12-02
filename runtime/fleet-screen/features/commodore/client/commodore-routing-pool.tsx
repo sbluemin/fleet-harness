@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { ProviderDto, QuotaWindow } from "@fleet-console/ai-gateway";
+import type { ProviderDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { AI_GATEWAY_OPT_IN_EFFORTS as OPT_IN, aiGatewayModelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type AiGatewayRoleThresholds } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { useStoreSnapshot } from "@fleet-console/ui/store";

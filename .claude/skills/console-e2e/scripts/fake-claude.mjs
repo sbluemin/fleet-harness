@@ -72,10 +72,10 @@
 //   this is an owned slot, not a sandbox: a symlinked directory or state/log/mode file is refused (exit 2), nothing more is claimed.
 //   Without FAKE_CLAUDE_AUTH_MODE, none of the auth state, guard or modes above exist.
 //   Reuse scope: the argv, code shape, URL line and exit-code semantics mirror the unit-test fake
-//   runtime/fleet-console/features/ai-gateway/runtime/tests/fixtures/fake-claude-cli.mjs, which stays unchanged and
+//   runtime/fleet-core/features/ai-gateway/runtime/tests/fixtures/fake-claude-cli.mjs, which stays unchanged and
 //   keeps owning product unit tests. This branch only adds directory-owned state, modes and the argv guard.
 //   Safe check (runs the product adapter against this file with a guarded executor, no real CLI/Keychain/browser/network):
-//     pnpm --filter @dotobokuri/fleet-console exec vitest run tests/execution/claude-auth-fixture.test.ts
+//     pnpm --filter @fleet-console/core exec vitest run tests/execution/claude-auth-fixture.test.ts
 //   Not executed or verified here, so never claim them from this fixture: the deployed host's executable fallback to the
 //   bundled CLI when no CLI is found (start.ts), its post-sign-in Quota refresh (any provider, outside this fixture), the
 //   real credential store/Keychain, the host browser opener, external URLs, and any model or account call. With CLAUDE_BIN

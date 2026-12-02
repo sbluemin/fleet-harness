@@ -8,6 +8,8 @@ const protocolRoot = path.join(repoRoot, "runtime/fleet-protocol");
 const foundations = [
   path.join(repoRoot, "runtime/fleet-core/foundation"),
   path.join(repoRoot, "runtime/fleet-screen/foundation"),
+  // The slot contract is the type-only layer below the screen foundation; it may import fleet-protocol only.
+  path.join(repoRoot, "runtime/fleet-screen/slots"),
   path.join(protocolRoot, "foundation"),
 ];
 const substrate = path.join(repoRoot, "runtime/fleet-core/foundation/agent-runtime/src");
@@ -34,7 +36,9 @@ function checkSpecifier(file, specifier) {
   } else if (specifier.startsWith("@fleet-") || specifier.startsWith("@dotobokuri/")) {
     const name = specifier.split("/").slice(0, 2).join("/");
     if (!permitted.has(name)) report(file, `foundation imports ${specifier}`);
-    else if (/\/(src|internal)\//.test(specifier)) report(file, `private source import: ${specifier}`);
+    // fleet-protocol is consumed as source through declared path exports (./foundation/*, ./features/*), so a
+    // "/src/" segment there is a public path. check-package-boundary.mjs rejects undeclared protocol subpaths.
+    else if (name !== "@fleet-console/protocol" && /\/(src|internal)\//.test(specifier)) report(file, `private source import: ${specifier}`);
   }
 }
 for (const foundation of foundations) {

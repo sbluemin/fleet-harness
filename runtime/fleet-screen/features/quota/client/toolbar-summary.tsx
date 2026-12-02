@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { createPortal } from "react-dom";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
+import {
+  PopupPortal,
+  getOwnerWindow,
+  usePopupDismiss,
+  usePopupLayerId,
+} from "@fleet-console/ui/popup-layer";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { openSettingsSurface, closeSettingsModal } from "../../settings/client/settings-door.js";
 import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
@@ -10,7 +15,7 @@ import { QUOTA_PLUGIN_ID, QUOTA_USAGE_SECTION_ID } from "./section-id.js";
 import type { ComposerTopEntryContext } from "../../workspace/shared/surface-contracts.js";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
-import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/ai-gateway";
+import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
 import type { LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
@@ -646,15 +651,16 @@ function UnsupportedQuotaTip({ id, anchor, providerId, name, note }: {
 
   useLayoutEffect(() => {
     const element = cardRef.current;
-    if (element === null || !anchor.isConnected) return;
+    const win = getOwnerWindow(element) ?? getOwnerWindow(anchor);
+    if (element === null || !win || !anchor.isConnected) return;
     const rect = anchor.getBoundingClientRect();
     const width = element.offsetWidth;
     const height = element.offsetHeight;
     const center = rect.left + rect.width / 2;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(center - width / 2, window.innerWidth - width - VIEWPORT_MARGIN));
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(center - width / 2, win.innerWidth - width - VIEWPORT_MARGIN));
     const aboveTop = rect.top - HOVER_GAP - height;
     const below = aboveTop < VIEWPORT_MARGIN;
-    const top = below ? Math.min(rect.bottom + HOVER_GAP, window.innerHeight - height - VIEWPORT_MARGIN) : aboveTop;
+    const top = below ? Math.min(rect.bottom + HOVER_GAP, win.innerHeight - height - VIEWPORT_MARGIN) : aboveTop;
     const arrowX = Math.max(HOVER_ARROW_INSET, Math.min(center - left, width - HOVER_ARROW_INSET));
     element.style.setProperty("--quota-hover-x", `${Math.round(left)}px`);
     element.style.setProperty("--quota-hover-y", `${Math.round(top)}px`);
@@ -664,28 +670,31 @@ function UnsupportedQuotaTip({ id, anchor, providerId, name, note }: {
 
   // 첫 등장은 (0,0)에서 날아오지 않도록 위치를 잡은 다음 프레임에 떠오른다.
   useEffect(() => {
-    const frame = window.requestAnimationFrame(() => setEntered(true));
-    return () => window.cancelAnimationFrame(frame);
-  }, []);
+    const win = getOwnerWindow(anchor);
+    if (!win) { setEntered(true); return undefined; }
+    const frame = win.requestAnimationFrame(() => setEntered(true));
+    return () => win.cancelAnimationFrame(frame);
+  }, [anchor]);
 
-  return createPortal(
-    <div
-      {...(entered ? { "data-covers-native-view": "" } : {})}
-      ref={cardRef}
-      id={id}
-      role="tooltip"
-      data-placement={placement}
-      className={`quota-hover-card${entered ? " is-visible" : ""}`}
-    >
-      <div className="quota-hover-card__head">
-        <span className={`quota-hover-card__mark quota-provider__mark quota-provider__mark--${providerId}`}>
-          {providerGlyph(providerId)}
-        </span>
-        <strong className="quota-hover-card__name">{name}</strong>
+  return (
+    <PopupPortal open mode="passive">
+      <div
+        {...(entered ? { "data-covers-native-view": "" } : {})}
+        ref={cardRef}
+        id={id}
+        role="tooltip"
+        data-placement={placement}
+        className={`quota-hover-card${entered ? " is-visible" : ""}`}
+      >
+        <div className="quota-hover-card__head">
+          <span className={`quota-hover-card__mark quota-provider__mark quota-provider__mark--${providerId}`}>
+            {providerGlyph(providerId)}
+          </span>
+          <strong className="quota-hover-card__name">{name}</strong>
+        </div>
+        <p className="quota-hover-card__status">{note}</p>
       </div>
-      <p className="quota-hover-card__status">{note}</p>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 
@@ -724,16 +733,17 @@ function QuotaHoverCard({
 
   useLayoutEffect(() => {
     const element = cardRef.current;
-    if (element === null || !anchor.isConnected) return;
+    const win = getOwnerWindow(element) ?? getOwnerWindow(anchor);
+    if (element === null || !win || !anchor.isConnected) return;
     const rect = anchor.getBoundingClientRect();
     const width = element.offsetWidth;
     const height = element.offsetHeight;
     const center = rect.left + rect.width / 2;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(center - width / 2, window.innerWidth - width - VIEWPORT_MARGIN));
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(center - width / 2, win.innerWidth - width - VIEWPORT_MARGIN));
     const aboveTop = rect.top - HOVER_GAP - height;
     const below = aboveTop < VIEWPORT_MARGIN;
     const top = below
-      ? Math.min(rect.bottom + HOVER_GAP, window.innerHeight - height - VIEWPORT_MARGIN)
+      ? Math.min(rect.bottom + HOVER_GAP, win.innerHeight - height - VIEWPORT_MARGIN)
       : aboveTop;
     const arrowX = Math.max(HOVER_ARROW_INSET, Math.min(center - left, width - HOVER_ARROW_INSET));
     element.style.setProperty("--quota-hover-x", `${Math.round(left)}px`);
@@ -748,9 +758,11 @@ function QuotaHoverCard({
       setEntered(false);
       return;
     }
-    const frame = window.requestAnimationFrame(() => setEntered(true));
-    return () => window.cancelAnimationFrame(frame);
-  }, [visible]);
+    const win = getOwnerWindow(anchor);
+    if (!win) { setEntered(true); return undefined; }
+    const frame = win.requestAnimationFrame(() => setEntered(true));
+    return () => win.cancelAnimationFrame(frame);
+  }, [anchor, visible]);
 
   const statusNote = (): string => {
     if (ring.loading) return t("quota.hover.loading");
@@ -781,16 +793,17 @@ function QuotaHoverCard({
 
   const isShown = visible && entered;
 
-  return createPortal(
-    <div
-      {...(isShown ? { "data-covers-native-view": "" } : {})}
-      ref={cardRef}
-      id={id}
-      role="tooltip"
-      data-placement={placement}
-      aria-hidden={!isShown || undefined}
-      className={`quota-hover-card${isShown ? " is-visible" : ""}${gliding ? " is-gliding" : ""}`}
-    >
+  return (
+    <PopupPortal open mode="passive">
+      <div
+        {...(isShown ? { "data-covers-native-view": "" } : {})}
+        ref={cardRef}
+        id={id}
+        role="tooltip"
+        data-placement={placement}
+        aria-hidden={!isShown || undefined}
+        className={`quota-hover-card${isShown ? " is-visible" : ""}${gliding ? " is-gliding" : ""}`}
+      >
       <div className="quota-hover-card__head">
         <span className={`quota-hover-card__mark quota-provider__mark quota-provider__mark--${reading.id}${ring.disconnected || ring.loading ? " is-muted" : ""}`}>
           {providerGlyph(reading.id)}
@@ -881,8 +894,8 @@ function QuotaHoverCard({
         <span className="quota-hover-card__enter" aria-hidden="true">↵</span>
       </div>
       <span className="quota-hover-card__arrow" aria-hidden="true" />
-    </div>,
-    document.body,
+      </div>
+    </PopupPortal>
   );
 }
 
@@ -945,11 +958,15 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
   readonly onClose: (restoreFocus: boolean) => void;
 }) {
   const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
+  const layerId = usePopupLayerId();
   const popoverRef = useRef<HTMLDivElement | null>(null);
   // 첫 렌더부터 자리를 갖고 선다 — 숨은 채로 한 번 그리면 열자마자 주는 포커스가 그 상자에 앉지 못한다.
   const [placement, setPlacement] = useState<PopoverPlacement | null>(() => {
     const anchor = placementAnchorRef.current ?? anchorRef.current;
-    return anchor === null ? null : placePopover(measurePopoverAnchor(anchor, inCapsule), { width: window.innerWidth, height: window.innerHeight }, "end");
+    const win = getOwnerWindow(anchor);
+    return anchor === null || win === null
+      ? null
+      : placePopover(measurePopoverAnchor(anchor, inCapsule), { width: win.innerWidth, height: win.innerHeight }, "end");
   });
   const labelId = `${id}-title`;
   const closeRef = useRef(onClose);
@@ -957,22 +974,23 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
 
   useLayoutEffect(() => {
     const anchor = placementAnchorRef.current ?? anchorRef.current;
-    if (!anchor) return;
+    const win = getOwnerWindow(anchor);
+    if (!anchor || !win) return;
     // 요약은 크기가 그대로인 채 자리만 옮겨 갈 수 있다. 창 크기·요약 크기 신호로는 그 이동을 듣지 못하므로,
     // 열려 있는 동안만 프레임마다 닻 상자와 뷰포트를 비교해 달라졌을 때만 다시 잡는다.
     let last = "";
     let frame = 0;
     const track = () => {
       const rect = measurePopoverAnchor(anchor, inCapsule);
-      const key = `${rect.left},${rect.top},${rect.width},${rect.height},${window.innerWidth},${window.innerHeight}`;
+      const key = `${rect.left},${rect.top},${rect.width},${rect.height},${win.innerWidth},${win.innerHeight}`;
       if (key !== last) {
         last = key;
-        setPlacement(placePopover(rect, { width: window.innerWidth, height: window.innerHeight }, "end"));
+        setPlacement(placePopover(rect, { width: win.innerWidth, height: win.innerHeight }, "end"));
       }
-      frame = window.requestAnimationFrame(track);
+      frame = win.requestAnimationFrame(track);
     };
     track();
-    return () => window.cancelAnimationFrame(frame);
+    return () => win.cancelAnimationFrame(frame);
   }, [anchorRef, placementAnchorRef, inCapsule]);
 
   const placed = placement !== null;
@@ -980,48 +998,37 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
     if (placed) popoverRef.current?.focus({ preventScroll: true });
   }, [placed]);
 
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (popoverRef.current?.contains(target) === true || anchorRef.current?.contains(target) === true) return;
-      closeRef.current(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      // 범례 말풍선이 먼저 받은 Escape(defaultPrevented)는 말풍선만 닫는다.
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      closeRef.current(true);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [anchorRef]);
+  usePopupDismiss({
+    open: api !== null,
+    layerId,
+    surfaceRef: popoverRef,
+    anchorRefs: [anchorRef],
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => closeRef.current(reason === "escape"),
+  });
 
   if (api === null) return null;
-  return createPortal(
-    <div data-covers-native-view=""
-      ref={popoverRef}
-      id={id}
-      className={`quota-popover${placement?.bottom !== undefined ? " quota-popover--above" : ""}`}
-      role="dialog"
-      aria-labelledby={labelId}
-      tabIndex={-1}
-      style={placement === null
-        ? { visibility: "hidden" }
-        : {
-          left: placement.left,
-          width: placement.width,
-          maxHeight: placement.maxHeight,
-          ...(placement.top !== undefined ? { top: placement.top } : { bottom: placement.bottom }),
-        }}
-    >
-      <QuotaPanel api={api} locale={locale} labelId={labelId} mobile={mobile} spotlightProvider={spotlightProvider} />
-    </div>,
-    document.body,
+  return (
+    <PopupPortal open layerId={layerId} mode="modal">
+      <div data-covers-native-view=""
+        ref={popoverRef}
+        id={id}
+        className={`quota-popover${placement?.bottom !== undefined ? " quota-popover--above" : ""}`}
+        role="dialog"
+        aria-labelledby={labelId}
+        tabIndex={-1}
+        style={placement === null
+          ? { visibility: "hidden" }
+          : {
+            left: placement.left,
+            width: placement.width,
+            maxHeight: placement.maxHeight,
+            ...(placement.top !== undefined ? { top: placement.top } : { bottom: placement.bottom }),
+          }}
+      >
+        <QuotaPanel api={api} locale={locale} labelId={labelId} mobile={mobile} spotlightProvider={spotlightProvider} />
+      </div>
+    </PopupPortal>
   );
 }
 

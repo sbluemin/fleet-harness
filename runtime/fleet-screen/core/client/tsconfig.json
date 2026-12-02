@@ -47,6 +47,8 @@
   "include": [
     "src",
     "../../slots/**/*",
+    "../../connection/**/*",
+    "../../index.ts",
     "../../features/*/client/**/*",
     "../../features/*/shared/**/*",
     "../../features/*/tests/**/*",

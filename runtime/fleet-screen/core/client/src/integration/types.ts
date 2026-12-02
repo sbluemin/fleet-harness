@@ -4,6 +4,7 @@ import type { ConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wai
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
+import type { ApiCatalogEntry as SdkApiCatalogEntry } from "@fleet-console/protocol/foundation/infra/src/http/catalog";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
@@ -222,14 +223,7 @@ export interface GlobalSettingsMutationResult {
   readonly state: GlobalSettingsState;
 }
 
-export interface ApiCatalogEntry {
-  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "*";
-  readonly path: string;
-  readonly summary: string;
-  readonly category: string;
-  readonly gate: "loopback" | "origin-write" | "origin-strict" | "lock-token" | "anthropic-credential" | "one-use-ticket";
-  readonly transport: "http" | "sse" | "websocket" | "proxy";
-}
+export type ApiCatalogEntry = SdkApiCatalogEntry;
 
 export type ConnectionState = "connecting" | "live" | "offline";
 
