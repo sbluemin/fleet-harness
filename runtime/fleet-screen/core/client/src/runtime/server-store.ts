@@ -261,9 +261,9 @@ export interface ServerStore {
   request(path: string, init?: RequestInit): Promise<Response>;
   /**
    * 연결 객체에 묶인 SSE 스트림.
-   * - `closed`/`unauthorized`/`incompatible` 상태에서는 서버에 닿지 않고 닫힌 스트림을 돌려준다.
-   * - 해당 상태로 전이되면 열려 있는 스트림을 즉시 `close()`한다.
-   * - 연결당 동시 스트림은 `MAX_EVENT_STREAMS_PER_CONNECTION`(2)까지 허용한다(계약 7절 규칙 5).
+   * - 멈춤 상태(`closed`/`unauthorized`/`incompatible`)를 넘어 살아남으며 `open` 복귀 시 연결 구현이 스스로 다시 연다.
+   * - `dispose()`(서버 목록 이탈·언마운트)와 호출자 `close()`(서버 전환 등)에서만 닫힌다.
+   * - 연결당 동시 스트림은 `MAX_EVENT_STREAMS_PER_CONNECTION`(2)까지 허용한다(살아남는 스트림도 한도에 포함).
    */
   events(path: string): ServerEventStream;
   /**
@@ -308,13 +308,17 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
   const haltTransports = (reason: unknown): void => {
     if (!epochAbort.signal.aborted) epochAbort.abort(reason);
     epochAbort = new AbortController();
-    for (const stream of [...activeStreams]) {
-      activeStreams.delete(stream);
-      try { stream.close(); } catch { /* ignore */ }
-    }
+    // 이벤트 스트림은 멈춤 상태를 넘어 살아남는다(connection-lifetime.md). 소켓과 진행 중 요청만 정리한다.
     for (const sock of [...activeSockets]) {
       activeSockets.delete(sock);
       try { sock.close(); } catch { /* ignore */ }
+    }
+  };
+
+  const closeAllStreams = (): void => {
+    for (const stream of [...activeStreams]) {
+      activeStreams.delete(stream);
+      try { stream.close(); } catch { /* ignore */ }
     }
   };
 
@@ -373,7 +377,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     },
 
     events(path: string): ServerEventStream {
-      if (disposed || isStoppedStatus(connection.status.get())) {
+      if (disposed) {
         return createClosedEventStream();
       }
       if (activeStreams.size >= MAX_EVENT_STREAMS_PER_CONNECTION) {
@@ -471,6 +475,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       disposed = true;
       unsubscribeConnectionStatus();
       haltTransports(new ConnectionClosedError(connection.id));
+      closeAllStreams();
       for (const entry of retained.values()) {
         try { entry.dispose?.(entry.value); } catch { /* ignore */ }
       }

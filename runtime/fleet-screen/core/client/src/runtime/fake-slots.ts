@@ -254,6 +254,20 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
   const openStreams = new Map<string, FakeServerEventStream>();
   let reopenCalls = 0;
 
+  // 결정(connection-lifetime.md): 이벤트 스트림은 멈춤 상태를 넘어 살아남고(connecting), open 복귀 시 스스로 다시 연다.
+  status.subscribe(() => {
+    const current = status.get();
+    if (current === "closed" || current === "unauthorized" || current === "incompatible") {
+      for (const stream of openStreams.values()) {
+        if (stream.state.get() !== "closed") stream.state.set("connecting");
+      }
+    } else if (current === "open") {
+      for (const stream of openStreams.values()) {
+        if (stream.state.get() !== "closed") stream.state.set("open");
+      }
+    }
+  });
+
   return {
     id,
     kind,
@@ -281,10 +295,8 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
     },
 
     events(path: string): ServerEventStream {
-      if (status.get() === "closed") {
-        return createFakeServerEventStream(path, "closed");
-      }
-      const stream = createFakeServerEventStream(path, "open");
+      const initialState = status.get() === "open" ? "open" : "connecting";
+      const stream = createFakeServerEventStream(path, initialState);
       openStreams.set(path, stream);
       const originalClose = stream.close.bind(stream);
       return {
