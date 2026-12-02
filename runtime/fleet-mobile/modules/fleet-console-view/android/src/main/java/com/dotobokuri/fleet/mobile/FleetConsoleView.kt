@@ -53,6 +53,8 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -101,10 +103,33 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private val worker = Executors.newSingleThreadExecutor { task ->
     Thread(task, "fleet-mobile-connection").apply { isDaemon = true }
   }
-  private val storageWorker = Executors.newSingleThreadExecutor { task ->
+  private val storageWorker = ScheduledThreadPoolExecutor(1) { task ->
     Thread(task, "fleet-mobile-storage").apply { isDaemon = true }
+  }.apply {
+    executeExistingDelayedTasksAfterShutdownPolicy = false
+    removeOnCancelPolicy = true
   }
   private val main = Handler(Looper.getMainLooper())
+  private val storageScriptSync = StorageStartScriptSync(
+    store = deviceStorage,
+    schedule = { delayMs, task ->
+      val future = try {
+        storageWorker.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+      } catch (_: Exception) {
+        null
+      }
+      { future?.cancel(false); Unit }
+    },
+    onScriptReady = { origin, storageScript ->
+      main.post {
+        val view = consoleWebView ?: return@post
+        val gateway = appGateway ?: return@post
+        if (!detached && gateway.origin == origin) {
+          installStartScripts(view, gateway, storageScript = storageScript)
+        }
+      }
+    },
+  )
   private val linkReceiver: (String) -> Unit = ::receiveLink
 
   @Volatile private var appGateway: AppGateway? = null
@@ -385,6 +410,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     consoleWebView = null
     (activeGateway ?: appGateway)?.close()
     appGateway = null
+    storageScriptSync.close()
     storageWorker.shutdown()
     worker.shutdownNow()
     super.onDetachedFromWindow()
@@ -434,6 +460,8 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         appGateway = null
         return@execute
       }
+      // Pre-serialize device storage off the main thread before mounting the initial WebView.
+      storageScriptSync.scriptForReload(gateway.origin)
       main.post {
         if (!detached && appGateway === gateway) {
           registerNetworkCallback()
@@ -525,7 +553,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       emit("error", code = "remote_host_readiness_unsupported")
       return
     }
-    installStartScripts(webView, gateway)
+    installStartScripts(webView, gateway, storageScript = storageScriptSync.scriptForReload(gateway.origin))
     webView.setDownloadListener { _, _, _, _, _ -> }
     webView.webChromeClient = object : WebChromeClient() {
       override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean = false
@@ -575,7 +603,10 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       override fun onPageCommitVisible(view: WebView?, url: String?) {
         super.onPageCommitVisible(view, url)
         if (!documentStartSupported && view != null && url != null && isAllowedAppMainFrame(Uri.parse(url), gateway)) {
-          view.evaluateJavascript(documentStartScript(gateway), null)
+          view.evaluateJavascript(
+            documentStartScript(gateway, storageScriptSync.scriptForReload(gateway.origin)),
+            null,
+          )
         }
       }
 
@@ -674,16 +705,22 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     systemFontScale = systemFontScale,
   )
 
-  private fun documentStartScript(gateway: AppGateway): String =
-    appearanceScript() + deviceStorage.script(gateway.origin) + serversScript(gateway)
+  private fun documentStartScript(
+    gateway: AppGateway,
+    storageScript: String = storageScriptSync.cachedOrBuild(gateway.origin),
+  ): String = appearanceScript() + storageScript + serversScript(gateway)
 
-  private fun installStartScripts(webView: WebView, gateway: AppGateway) {
+  private fun installStartScripts(
+    webView: WebView,
+    gateway: AppGateway,
+    storageScript: String = storageScriptSync.cachedOrBuild(gateway.origin),
+  ) {
     if (!documentStartSupported) return
     try {
       startScripts.remove(webView)?.remove()
       startScripts[webView] = WebViewCompat.addDocumentStartJavaScript(
         webView,
-        documentStartScript(gateway),
+        documentStartScript(gateway, storageScript),
         setOf(gateway.origin),
       )
     } catch (_: Exception) {
@@ -760,12 +797,11 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         emitPayload(payload)
       }
       is AppearanceMessage.Store -> {
+        val origin = appGateway?.origin
         storageWorker.execute {
-          deviceStorage.set(message.key, message.value)
-          main.post {
-            val view = consoleWebView ?: return@post
-            val gateway = appGateway ?: return@post
-            if (!detached) installStartScripts(view, gateway)
+          val beforeVersion = deviceStorage.version()
+          if (deviceStorage.set(message.key, message.value) && origin != null && deviceStorage.version() != beforeVersion) {
+            storageScriptSync.markDirty(origin)
           }
         }
       }

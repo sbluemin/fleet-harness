@@ -11,6 +11,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 class DeviceStorageStoreTest {
@@ -206,5 +210,137 @@ class DeviceStorageStoreTest {
       rejected = true
     }
     assertTrue(rejected)
+  }
+
+  @Test
+  fun coalescesRepeatedStorageWritesIntoAtMostOneInstallAndReloadSeesLastValue() {
+    val origin = "https://127.20.30.40:44443"
+    val store = DeviceStorageStore(tempFile())
+
+    data class ScheduledTask(val delayMs: Long, val task: Runnable, var cancelled: Boolean = false)
+    val scheduled = mutableListOf<ScheduledTask>()
+    val installedScripts = mutableListOf<String>()
+
+    val sync = StorageStartScriptSync(
+      store = store,
+      schedule = { delayMs, task ->
+        val entry = ScheduledTask(delayMs, task)
+        scheduled.add(entry)
+        val cancel: () -> Unit = { entry.cancelled = true }
+        cancel
+      },
+      onScriptReady = { readyOrigin, script ->
+        assertEquals(origin, readyOrigin)
+        installedScripts.add(script)
+      },
+    )
+
+    fun extractValues(script: String): JSONObject {
+      val marker = "JSON.parse("
+      val start = script.indexOf(marker) + marker.length
+      val end = script.indexOf("); Object.freeze", start)
+      assertTrue("storage script should contain JSON.parse literal", start > marker.length && end > start)
+      val unwrapped = JSONObject("""{"s":${script.substring(start, end)}}""").getString("s")
+      return JSONObject(unwrapped).getJSONObject("values")
+    }
+
+    // Initial boot warm-up sees empty store.
+    val initialScript = sync.scriptForReload(origin)
+    assertEquals(0, extractValues(initialScript).length())
+
+    // Burst 1: N = 25 consecutive writes -> 0 immediate installs, coalesced >= 250ms into exactly 1 install with final value.
+    for (i in 0 until 25) {
+      assertTrue(store.set("c:srv-1:draft", "draft-$i"))
+      sync.markDirty(origin)
+    }
+    assertEquals(0, installedScripts.size)
+    assertTrue(scheduled.all { it.delayMs >= StorageStartScriptSync.MIN_COALESCE_MS })
+    assertEquals(24, scheduled.count { it.cancelled })
+    assertEquals(1, scheduled.count { !it.cancelled })
+
+    // Run every scheduled runnable (simulating timer expiry; cancelled ones must not fire).
+    scheduled.filter { !it.cancelled }.forEach { it.task.run() }
+    assertEquals(1, installedScripts.size)
+    assertEquals("draft-24", extractValues(installedScripts.last()).getString("c:srv-1:draft"))
+
+    // No-op write (identical value) does not advance version or schedule an install.
+    val versionBeforeNoop = store.version()
+    assertTrue(store.set("c:srv-1:draft", "draft-24"))
+    assertEquals(versionBeforeNoop, store.version())
+
+    // Burst 2: N = 12 writes followed immediately by a document reload BEFORE debounce expires.
+    scheduled.clear()
+    installedScripts.clear()
+    for (i in 0 until 12) {
+      assertTrue(store.set("c:srv-1:draft", "reload-$i"))
+      sync.markDirty(origin)
+    }
+    assertEquals(0, installedScripts.size)
+
+    // Reload pulls the latest value immediately and cancels the pending coalesced install.
+    val reloadedScript = sync.scriptForReload(origin)
+    assertEquals("reload-11", extractValues(reloadedScript).getString("c:srv-1:draft"))
+    assertTrue(scheduled.all { it.cancelled })
+
+    // Even if a stale timer callback races and runs after reload, it must NOT trigger a redundant install.
+    scheduled.forEach { it.task.run() }
+    assertEquals(0, installedScripts.size)
+
+    sync.close()
+  }
+
+  @Test
+  fun gracefulStorageWorkerShutdownFlushesQueuedWritesAfterSyncClose() {
+    val origin = "https://127.20.30.40:44443"
+    val file = tempFile()
+    val store = DeviceStorageStore(file)
+    val storageWorker = ScheduledThreadPoolExecutor(1) { task ->
+      Thread(task, "fleet-mobile-storage-test").apply { isDaemon = true }
+    }.apply {
+      executeExistingDelayedTasksAfterShutdownPolicy = false
+      removeOnCancelPolicy = true
+    }
+    val installs = AtomicInteger(0)
+    val sync = StorageStartScriptSync(
+      store = store,
+      schedule = { delayMs, task ->
+        val future = try {
+          storageWorker.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+          null
+        }
+        val cancel: () -> Unit = { future?.cancel(false) }
+        cancel
+      },
+      onScriptReady = { _, _ -> installs.incrementAndGet() },
+    )
+
+    val firstWriteStarted = CountDownLatch(1)
+    val allowFirstWriteFinish = CountDownLatch(1)
+    storageWorker.execute {
+      firstWriteStarted.countDown()
+      allowFirstWriteFinish.await(5, TimeUnit.SECONDS)
+      if (store.set("c:srv-1:pref", "initial")) sync.markDirty(origin)
+    }
+    assertTrue(firstWriteStarted.await(5, TimeUnit.SECONDS))
+
+    // Queue multiple writes behind the in-flight write, then detach immediately (close + shutdown).
+    for (i in 0 until 5) {
+      val value = "queued-$i"
+      storageWorker.execute {
+        val before = store.version()
+        if (store.set("c:srv-1:pref", value) && store.version() != before) {
+          sync.markDirty(origin)
+        }
+      }
+    }
+
+    sync.close()
+    storageWorker.shutdown()
+    allowFirstWriteFinish.countDown()
+
+    assertTrue("storageWorker must drain queued writes and terminate", storageWorker.awaitTermination(5, TimeUnit.SECONDS))
+    assertEquals("queued-4", DeviceStorageStore(file).get("c:srv-1:pref"))
+    assertEquals(0, installs.get())
   }
 }

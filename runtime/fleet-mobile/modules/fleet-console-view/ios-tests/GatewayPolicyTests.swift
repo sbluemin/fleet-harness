@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import FleetConsoleCore
 
-// LoopbackGatewayTest.kt의 GatewayPolicy 관련 케이스 이식.
+// GatewayPolicyTest.kt의 GatewayPolicy 관련 케이스와 대응.
 final class GatewayPolicyTests: XCTestCase {
   func testRewritesHostOriginRefererAndRemoteCookie() {
     let rewritten = GatewayPolicy.rewriteRequestHeaders(

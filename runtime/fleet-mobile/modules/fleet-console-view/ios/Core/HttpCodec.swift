@@ -1,8 +1,8 @@
 import Foundation
 
-// LoopbackGateway.kt의 HttpCodec/HTTP 타입/GatewayErrorResponse 이식. 헤더/시작줄은 원본과
-// 동일하게 ISO-8859-1(latin1, 바이트↔스칼라 1:1)로 다룬다. 프레이밍 한계(64KiB/8KiB),
-// CL+TE 동시 거부, 폴디드 헤더 거부 등 요청 스머글링 방어를 그대로 보존한다.
+// GatewaySupport.kt의 HttpCodec/HTTP 타입과 로컬 오류 응답(GatewayErrorResponse). 헤더/시작줄은
+// ISO-8859-1(latin1, 바이트↔스칼라 1:1)로 다룬다. 프레이밍 한계(64KiB/8KiB),
+// CL+TE 동시 거부, 폴디드 헤더 거부 등 요청 스머글링 방어를 유지한다.
 
 public struct HttpCodecError: Error, Equatable {
   public let reason: String
@@ -296,7 +296,7 @@ public enum HttpCodec {
   }
 }
 
-// LoopbackGateway.kt GatewayErrorResponse의 이식 — 닫힌 소켓에 써도 예외가 워커를 탈출해
+// 로컬 게이트웨이 오류 응답 — 닫힌 소켓에 써도 예외가 워커를 탈출해
 // 프로세스를 죽이지 않게 최선 노력(best-effort)으로 삼킨다.
 public enum GatewayErrorResponse {
   public static func write(_ output: ByteOutput, code: Int, reason: String) {
