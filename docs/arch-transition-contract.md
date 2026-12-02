@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.11, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.16, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -154,7 +154,7 @@ The screen's only path to a server. Screen code never calls `fetch` with a serve
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
 
 export interface ServerConnection {
-  /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. */
+  /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. At most 64 characters: it prefixes storage keys. */
   readonly id: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
@@ -163,6 +163,11 @@ export interface ServerConnection {
    * certificate fingerprint in it. The screen never parses it, sends it, or uses it in a storage key. Null when there is none.
    */
   readonly detail: SlotValue<string | null>;
+  /**
+   * The mark the runtime already draws for this server: one or two letters on one of the eight identity tones. Display only.
+   * Null where the runtime has none; the screen then makes a mark from `label` and `id`.
+   */
+  readonly mark: SlotValue<{ readonly letters: string; readonly tone: "crimson" | "amber" | "moss" | "teal" | "cerulean" | "indigo" | "plum" | "rose" } | null>;
   readonly status: SlotValue<ConnectionStatus>;
   /** Null until the contract answer has been read. */
   readonly contract: SlotValue<ApiContractInfo | null>;
@@ -236,7 +241,7 @@ Who draws what:
 - **`closed` is left only by `reopen()`.** A connection the server's owner ended (`reclaimed`, [section 7.1](#71-remote-attach-credentials-flow-and-signals)) stays `closed`: `request`, `events` and `socket` on a closed connection fail without contacting the server, so a background fetch can never undo "disconnect". The screen draws "reconnect" on the row of a closed server and calls `reopen()` when the person presses it. The runtime remembers `closed` across app restarts and mounts the screen with the connection still closed.
 - **Several connections stay alive at once.** Switching servers changes which one the screen shows; the document is not reloaded and the streams of the server that was left stay open.
 - How the screen keeps per-server state (stores keyed by connection id) is internal to `fleet-screen`.
-- Device preferences stay global. Browser storage keys tied to a server's data take the connection id as a prefix.
+- Device preferences stay global. Storage keys tied to a server's data start with `c:<connectionId>:`, in browser storage and in `shell.storage` alike. On `manage.forget` the runtime removes that connection's `c:<connectionId>:` keys from `shell.storage`. The cap on `shell.storage` may differ between runtimes.
 
 ### 6.2 Window and shell
 
@@ -321,7 +326,10 @@ export interface DevicePreferences {
 export interface DeviceStorage {
   /** Synchronous: the runtime has loaded the stored values before it mounts the screen. */
   get(key: string): string | null;
-  /** Null removes the key. Written through to the device; the next `get` sees it at once. */
+  /**
+   * Null removes the key. Written through to the device; the next `get` sees it at once. A runtime may cap the store;
+   * a `set` over the cap throws, as `localStorage` does on quota, and is never dropped silently.
+   */
   set(key: string, value: string | null): void;
 }
 
@@ -336,6 +344,14 @@ export interface ManagedConsoleControls {
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
   readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
+  /** Open the runtime's own flow for adding a managed server. Null where there is none. */
+  readonly openAddManaged: (() => void) | null;
+  /** Open the runtime's own details view of a managed server. Null where there is none. */
+  readonly openDetails: ((target: string) => void) | null;
+  /** Capture one window of this device for a managed server. `windowId` is the window's name as that server's API gives it. Null where the runtime cannot capture. */
+  readonly captureWindow:
+    | ((target: string, windowId: string) => Promise<{ readonly ok: true; readonly stream: MediaStream } | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }>)
+    | null;
 }
 ```
 
@@ -392,6 +408,20 @@ export interface PageSlot {
    * and so does the next open of a closed column. `spaceId` is the space's identifier as that server's API names it.
    */
   selectSpace(surface: PageSurface, spaceId: string): void;
+  /** Where the surface is shown now: in a host the screen attached, in a detached window the runtime owns, or nowhere. */
+  presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
+  /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
+  focusWindow(surface: PageSurface): void;
+  /**
+   * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
+   * calling the detach function. Returns unsubscribe.
+   */
+  onHostRequest(listener: (request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void): () => void;
+  /**
+   * An image made in the runtime's chrome (a screenshot, an annotation) for the screen to attach to what the person is
+   * writing. PNG. It goes only to the screen on this device. The listener returns true when the screen took it. Returns unsubscribe.
+   */
+  onAttachment(listener: (attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean): () => void;
   /**
    * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
    * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.
@@ -414,7 +444,9 @@ Rules:
 2. **One surface per host, one host per surface.** Attaching a surface that is attached elsewhere moves it.
 3. **Hidden means detached.** The screen detaches when the surface should not show; it does not move the host off-screen or zero its size to hide it.
 4. **Popups never negotiate with pages.** Anything that must appear above a page goes to the popup layer.
-5. `pages` is `null` where the runtime has no native page views. The screen then shows the feature's non-native presentation (remote viewer or nothing), decided by server capabilities.
+5. **Detaching is the runtime's act; the column is the screen's.** "Detach into a window" in the chrome runs at once in the runtime. When `presentation` stops being `attached` the screen collapses the host. Closing the detached window makes the runtime set `none` and then send a `show` request. Attaching a surface that is detached brings it back into the column. Remote surfaces behave the same way.
+6. **Whether a surface is open, and whether it sits in a column or a window, is state of this device.** The new screen and the runtimes do not use the server's surface state, its window commands or `browser:attach` for it; those stay served only under [section 9](#9-old-app-compatibility).
+7. `pages` is `null` where the runtime has no native page views. The screen then shows the feature's non-native presentation (remote viewer or nothing), decided by server capabilities.
 
 The measuring of `host` and the bounds message to the main process live entirely inside `fleet-desktop`.
 
@@ -464,14 +496,14 @@ How a runtime reaches a server sits behind `ServerConnection` and belongs to tha
 | Web | Same origin as its server. One connection, `kind: "home"`. Browser cookies as today. |
 | Desktop document origin | `fleet-desktop://app` |
 | Desktop HTTP and SSE | Same-origin `/s/<connectionId>/api/v1/…`, relayed in the main process over a fingerprint-checked connection. Credentials live only in the main process. |
-| Desktop terminal and chat sockets | Opened by the document directly to the server; the shell attaches the session credential. The server's Origin gate for the terminal and chat sockets additionally accepts an Origin that equals `fleet-desktop://app` exactly — no prefix or pattern match. |
+| Desktop terminal and chat sockets | Relayed by the main process, like HTTP and SSE. The document reaches only the app origin: a socket the document opened to a server itself would tell it that server's host and port. `SocketLike` is unchanged; how the relay carries frames to the document is internal to the desktop lane. |
 | Mobile | One app-owned local origin; `/s/<connectionId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
 | `<connectionId>` | `ServerConnection.id`, issued by the runtime when the server is registered. A server never chooses its own routing key: the contract answer itself travels through the relay, a server that predates the contract endpoint has no `server.id` at all, and a self-declared key would let one server claim another's path. |
 
 Rules for relays (Desktop main process, Mobile gateway):
 
 1. No request leaves for a server before the runtime has confirmed and pinned that server's certificate fingerprint.
-2. The document reaches only the app origin and, on Desktop, the terminal socket of approved servers.
+2. The document reaches only the app origin.
 3. A relay accepts only connection ids the runtime issued and contract paths. It never relays to an arbitrary address and never falls back to a default server.
 4. The home server is reached through the same relay; the main process authenticates with its management proof.
 
@@ -497,9 +529,11 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
   |---|---|---|
   | 401 | `{"error":"unauthorized"}` | The credential is not accepted. When the request carried no `token`, a `Set-Cookie` that clears the pairing cookie comes with it. |
   | 403 | `{"error":"forbidden"}` | `Origin` is not this listener's. |
+  | 403 | `{"error":"host_mismatch"}` | The request's `Host` is not this listener's: the address the server publishes has changed, and a new link carries the new one. |
   | 409 | `{"error":"paired_device_limit"}` | The server remembers as many devices as it can. |
   | 429 | `{"error":"too_many_attempts"}` with `Retry-After` | Attempt budget. |
   | 503 | `{"error":"busy"}` with `Retry-After` | Not now. |
+  | 503 | `{"error":"console_starting"}` or `{"error":"archive_recovery_required"}`, no `Retry-After` | The server is not ready. |
 
 - A device that joins with a new `token` while holding a valid pairing cookie has its old pairing and that pairing's session replaced by the new one. The device list never shows one device twice. This is the server half of "pairing again" in [section 6.1](#61-server-connection).
 
@@ -515,12 +549,17 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 | 401, `"reason":"reclaimed"` | The server's owner ended this session with "disconnect" in Settings | Does not attach again by itself, not even after an app restart. Joins again when the screen calls `reopen()`. | `closed` |
 | 401 to a join without `token` | The pairing was revoked, or the server does not know this device | **Pairing is needed again.** The way out is `manage.add` ([section 6.1](#61-server-connection)). | `unauthorized` |
 | A certificate that does not match the pinned fingerprint | The server's certificate was replaced | **Pairing is needed again.** No request is sent. | `unauthorized` |
-| 429 or 503 to a join | Temporary refusal | Tries again after `Retry-After`. This is not a re-pairing case. | `reconnecting` |
+| 403 to a join (`forbidden`, `host_mismatch`) | The address this pairing was made for is no longer the server's | **Pairing is needed again.** | `unauthorized` |
+| 429 or 503 to a join | Temporary refusal | Tries again after `Retry-After`, or at the relay's own interval when there is none. This is not a re-pairing case. | `reconnecting` |
+| 403 `{"error":"monitoring_read_only"}` to a write | A live `monitoring` session tried to write | Passes the answer on. Does not join again. | Unchanged |
 
 - Idle expiry closes that session's open transports and nothing more. While the pairing is alive the relay attaches again by itself, as in the first row.
+- **Only HTTP answers decide connection status.** A relay and the new screen do not change a connection's status on the SSE event `control:reclaimed`. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can. The event stays for old apps ([section 9](#9-old-app-compatibility)).
+- **How a socket ends.** When a session ends the server drops its terminal and chat sockets without a close frame; the client sees code 1006. After a drop the relay or the screen learns the reason from an HTTP request, by the table above.
+- **The reason check is one request.** After a transport (SSE or socket) drops, the request that learns the reason is a single `GET /api/v1/contract`: `200` means reopen only the transport that dropped, `401` is read by the table above, `404` makes the connection `incompatible`. It is not used for periodic polling — every request that carries a session pushes that session's idle clock.
 - A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
 
-**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
+**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Terminal and chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
 
 ## 8. Concurrent access rules
 
@@ -640,3 +679,8 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.9 | 2026-12-02 | Section 6.2 OPEN answered (screen-web lane): `shell.layout`, `shell.signalReady`, `window.titleBar` (`cutouts`, `setBackdropTransparent`), `preferences.systemScheme`, `managed.requestPermission`. Section 6.4: `setForwardedShortcuts` and `setCurrentSurface` (which surface a detached window and a reopened column follow). Section 6.1: `ServerConnection.detail`, display only. |
 | v0.10 | 2026-12-02 | Desktop lane's two objections to v0.9. `TitleBar.setBand(height)`: the strip height is the screen's design value and flows screen to runtime; `cutouts.bandHeight` is what the runtime applied. `PageSlot.selectSpace(surface, spaceId)` replaces `setCurrentSurface`: a surface holds a server's spaces and `surfaceId` does not name one. |
 | v0.11 | 2026-12-02 | Section 6.1: `ServerConnection.detail` never carries origin, host, port, address or fingerprint; the screen learns no address even as display text and distinguishes servers without `detail`. Follows the person's decision of 2026-11-28 recorded in `runtime/fleet-mobile/TRANSPORT_BLOCKERS.md`. |
+| v0.12 | 2026-12-02 | Section 7: Desktop terminal and chat sockets are relayed by the main process and the document reaches only the app origin, so it never learns a server's host and port (desktop lane; the person's decision of 2026-11-28). The server's socket Origin gate is no longer widened. Section 6.1: optional `ServerConnection.mark` (mobile lane). |
+| v0.13 | 2026-12-02 | Section 7.1 (core lane, four supplements): `403 monitoring_read_only` for a monitoring session's write, status unchanged; only HTTP answers decide connection status, not the SSE `control:reclaimed` event; join failures `403 host_mismatch` (403 means pair again) and `503` without `Retry-After`; sockets end without a close frame (1006) and the reason is read over HTTP. |
+| v0.14 | 2026-12-02 | Section 7.1 (core lane): after a transport drops, the reason is read with one `GET /api/v1/contract`; it is not a polling endpoint. Sections 6.1 and 6.2 (desktop and mobile lanes): `shell.storage` may be capped and a `set` over the cap throws; per-server keys start with `c:<connectionId>:` and are removed on `manage.forget`. |
+| v0.15 | 2026-12-02 | Screen-web request 03 in the shape the desktop lane gave it. Section 6.4: `presentation`, `focusWindow`, `onHostRequest`, `onAttachment`; detaching is the runtime's act and the screen answers host requests; open and column-or-window state is per device, not server state. Section 6.2: `managed.openAddManaged`, `openDetails`, `captureWindow`. |
+| v0.16 | 2026-12-02 | Section 6.1: `ServerConnection.id` is at most 64 characters, so the longest per-server storage key fits a runtime's key cap. |
