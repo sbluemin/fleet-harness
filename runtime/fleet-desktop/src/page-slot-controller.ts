@@ -100,7 +100,7 @@ const ownScreenPageHosts = new WeakMap<DesktopShellWindow, PageHost>();
 
 /**
  * `--own-screen` 창(주 창 또는 떼어낸 브라우저 창)을 `browser-views.ts`의 `PageHost`로 감싼다.
- * `src/browser-surface.ts`에 의존하지 않고 `DesktopShellWindow.stack`만 사용한다.
+ * 옛 크롬 표면 코드에 의존하지 않고 `DesktopShellWindow.stack`만 사용한다.
  */
 export function createOwnScreenPageHost(
   shell: DesktopShellWindow,

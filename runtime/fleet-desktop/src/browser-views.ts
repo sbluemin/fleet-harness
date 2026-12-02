@@ -34,7 +34,7 @@ import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-l
 import { createDesktopEventStream, type DesktopEventStream } from "./desktop-event-stream.js";
 import { installRequestGuard, setRequestGuardExtra } from "./request-guard.js";
 import { defaultParkViewport, parkedNativeBounds, type ParkViewport } from "./shell-window.js";
-import type { ChromeViewOnly } from "./chrome/contract.js";
+import type { ChromeViewOnly } from "../bridge/chrome.js";
 import { isPasswordConsoleDebuggerParams, PASSWORD_CONSOLE_PREFIX, PASSWORD_PAGE_WORLD_ID, type BrowserPasswordPageHooks } from "./browser-password-page.js";
 
 /**

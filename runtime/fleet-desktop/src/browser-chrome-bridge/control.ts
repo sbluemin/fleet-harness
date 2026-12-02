@@ -1,6 +1,6 @@
 import type { DesktopBrowserChrome } from "@fleet-console/protocol/desktop/browser-chrome";
 
-import type { ChromeControl, ChromeViewOnly } from "../chrome/contract.js";
+import type { ChromeControl, ChromeViewOnly } from "../../bridge/chrome.js";
 
 /**
  * 지금 화면의 제어권. 사람이 쥔 스페이스를 보고 있으면 어느 탭에서든 `user` 다.
