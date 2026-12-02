@@ -9,7 +9,7 @@ import {
   type RawSocket,
   type TransportEventStream,
 } from "@fleet-console/screen/connection";
-import type { OpenedSocket, ServerManagement } from "@fleet-console/screen/slots";
+import type { OpenedSocket, ServerAddResult, ServerManagement } from "@fleet-console/screen/slots";
 import { type MobileBridgeWindow, readEventDetail } from "./bridge.js";
 import type { MultiplexedEventClient } from "./multiplexed-events.js";
 
@@ -324,11 +324,27 @@ export function createMobileServerTransport(
   };
 }
 
+const RETRY_AFTER_ADD_REASONS = new Set<string>(["too_many_attempts", "busy"]);
+
+/**
+ * Convert native `retryAfterSeconds` to contract `retryAfterMs` only for rate-limit / busy
+ * server-add failures (`too_many_attempts`, `busy`; contract v0.45 §6 `ServerAddResult`).
+ */
+export function extractAddRetryAfterMs(reason: string, retryAfterSeconds: unknown): number | undefined {
+  if (!RETRY_AFTER_ADD_REASONS.has(reason)) return undefined;
+  if (typeof retryAfterSeconds !== "number" || !Number.isFinite(retryAfterSeconds) || retryAfterSeconds < 0) {
+    return undefined;
+  }
+  return Math.round(retryAfterSeconds * 1_000);
+}
+
 export interface CreateMobileServerManagementOptions {
   readonly win?: MobileBridgeWindow;
   readonly fetch?: typeof globalThis.fetch;
   readonly onServerAdded?: (id: string) => void;
   readonly onServerForgotten?: (id: string) => void;
+  /** External server-add subscription (`fleet-mobile-link-result` → `ServerAddResult`, contract v0.45). */
+  readonly onExternalAdd?: ((listener: (result: ServerAddResult) => void) => () => void) | null;
 }
 
 export interface MobileServerManagementBundle {
@@ -404,7 +420,7 @@ export function createMobileServerManagement(
   win?.addEventListener("fleet-mobile-call", onMobileCall);
 
   const manage: ServerManagement = {
-    async add(accessLink: string) {
+    async add(accessLink: string): Promise<ServerAddResult> {
       let res: Response;
       try {
         res = await fetchFn("/app/v1/servers", {
@@ -413,21 +429,24 @@ export function createMobileServerManagement(
           body: JSON.stringify({ accessLink }),
         });
       } catch {
-        return { ok: false, reason: "unreachable" } as const;
+        return { ok: false, reason: "unreachable" };
       }
 
       const raw: unknown = await res.json().catch(() => null);
       const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
       if (res.status === 200 && body?.ok === true && typeof body.id === "string" && body.id.length > 0) {
         options.onServerAdded?.(body.id);
-        return { ok: true, id: body.id } as const;
+        return { ok: true, id: body.id };
       }
       const reason =
         typeof body?.reason === "string" && body.reason.length > 0
           ? body.reason
           : "unreachable";
-      return { ok: false, reason } as const;
+      const retryAfterMs = extractAddRetryAfterMs(reason, body?.retryAfterSeconds);
+      return retryAfterMs !== undefined ? { ok: false, reason, retryAfterMs } : { ok: false, reason };
     },
+
+    onExternalAdd: options.onExternalAdd ?? null,
 
     async forget(id: string): Promise<void> {
       const res = await fetchFn(`/app/v1/servers/${encodeURIComponent(id)}`, {
