@@ -4,6 +4,7 @@ import net from "node:net";
 import { Readable, type Duplex } from "node:stream";
 import tls from "node:tls";
 
+import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
 import { normalizeFingerprint } from "@fleet-console/protocol/remote";
 
 import { validateRelayContractPath, type DesktopRelayHandler, type ParsedRelayPath } from "./app-scheme.js";
@@ -70,8 +71,11 @@ export interface PinnedHttpResponse {
 
 export interface ConnectionRelayDeps {
   readonly registry: ConnectionRegistry;
-  /** 증명된 관리 서버(집·WSL)의 현재 락 토큰 조회(원격에는 절대 호출·전달하지 않는다). */
-  readonly getManagedAuth?: (connection: RegisteredConnection) => Promise<ManagedServerAuth | null> | ManagedServerAuth | null;
+  /**
+   * 메인이 직접 지정하는 상류 `User-Agent`(Electron 환경에서는 기본값 `FleetDesktop Electron/<ver>`).
+   * 문서가 보낸 `User-Agent`는 절대 전달하지 않으며, 메인 전용 보고 에이전트 문자열도 거부한다.
+   */
+  readonly userAgent?: string;
   readonly requestTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
@@ -101,25 +105,27 @@ const MAX_401_INSPECT_BYTES = 64 * 1024;
 const MAX_RELAY_ID_LENGTH = 128;
 const RELAY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 
-const HOP_BY_HOP_REQUEST_HEADERS = new Set([
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-  "host",
-  "origin",
-  "referer",
-  "cookie",
-  "authorization",
-  "sec-fetch-site",
-  "sec-fetch-mode",
-  "sec-fetch-dest",
-  "sec-fetch-user",
-  RELAY_REQUEST_ID_HEADER.toLowerCase(),
+/**
+ * 문서발 중계 요청에서 상류로 넘길 허용 헤더 목록(blocklist 대신 allowlist).
+ *
+ * 근거(`runtime/fleet-screen/**`, `runtime/fleet-desktop/screen/**` 전수 확인):
+ * - 화면은 `Content-Type`, `Accept`와 표준 HTTP 프레이밍·조건부 캐시·범위·SSE 재접속 헤더만 보낸다.
+ * - 커스텀 `X-` 요청 헤더는 `X-Fleet-Relay-Request-Id` 하나뿐이며 이는 메인 중계 취소 추적에 쓰고
+ *   상류로 전달하지 않는다(`X-Fleet-Preview-Seq`/`X-Fleet-Preview-Age-Ms`는 서버 응답 헤더).
+ * - 따라서 문서가 `Authorization`, `X-Fleet-Desktop-Owner`, `X-Fleet-Desktop-View`, `Cookie`,
+ *   `Origin`, `Host`, `Referer`, `User-Agent`, `Sec-Fetch-*` 또는 임의의 `X-` 헤더를 넣어도
+ *   상류에는 단 하나도 전달되지 않는다.
+ */
+export const ALLOWED_RELAY_REQUEST_HEADERS = new Set([
+  "content-type",
+  "content-length",
+  "accept",
+  "accept-language",
+  "last-event-id",
+  "if-none-match",
+  "if-modified-since",
+  "range",
+  "cache-control",
 ]);
 
 const STRIPPED_RESPONSE_HEADERS = new Set([
@@ -573,6 +579,15 @@ interface ActiveRelayEntry {
 
 export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRelay {
   const { registry } = deps;
+  const rawUserAgent = typeof deps.userAgent === "string" && deps.userAgent.trim().length > 0 && !/[\r\n]/u.test(deps.userAgent)
+    ? deps.userAgent.trim()
+    : typeof process.versions.electron === "string" && process.versions.electron.length > 0
+      ? `FleetDesktop Electron/${process.versions.electron}`
+      : null;
+  // 메인 전용 셸 보고 에이전트 문자열은 문서 중계에 절대 쓰지 않는다(`server.ts` `isShellReport`).
+  const resolvedUserAgent = rawUserAgent !== null && rawUserAgent !== DESKTOP_SCREEN_PERMISSION_REPORT_AGENT
+    ? rawUserAgent
+    : null;
   const activeById = new Map<string, ActiveRelayEntry>();
   const activeAll = new Set<ActiveRelayEntry>();
   /** `(connectionId, origin, fingerprint)`별 전용 keep-alive agent. 다른 포트·지문과 절대 섞이지 않는다. */
@@ -743,21 +758,31 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         return createRelayErrorResponse("unknown-connection");
       }
 
+      // 허용 목록(allowlist)에 든 표준 요청 헤더만 문서에서 상류로 넘긴다.
+      // 관리 증명(락 토큰 `Authorization`), 소유자 헤더(`X-Fleet-Desktop-Owner`), 뷰 헤더,
+      // 임의 `X-` 헤더, 문서 `User-Agent`, `Cookie`, `Origin`, `Host`, `Referer`는 절대 전달하지 않는다.
+      // 집·관리 루프백 서버의 문서 호출은 상류 `Origin`(리스너 출처)으로 인가되며(구 셸의 루프백 직접 호출과 동일),
+      // 수명 stop 및 `managerGate` 보호 경로(브라우저·컴퓨터 유즈 Desktop 전용 경로)는 중계가 아닌
+      // 메인 프로세스의 별도 관리 호출에서만 락 토큰·소유자 헤더를 붙인다.
       const outgoingHeaders: Record<string, string> = {};
       request.headers.forEach((value, key) => {
-        if (HOP_BY_HOP_REQUEST_HEADERS.has(key.toLowerCase())) return;
+        if (!ALLOWED_RELAY_REQUEST_HEADERS.has(key.toLowerCase())) return;
         outgoingHeaders[key] = value;
       });
+      // `Sec-Fetch-Site` 처리(core `runtime/fleet-core/core/host/bootstrap/server.ts` 확인 근거):
+      // - `managerGate(req)`(2817행): `req.headers["sec-fetch-site"] !== undefined`이면 `"forbidden"` 거절.
+      // - `isShellReport(req)`(1541행): `req.headers["sec-fetch-site"] === undefined`를 요구.
+      // - `isSameOriginConsoleRead(req)`(2354행): `Origin` 부재 시 `sec-fetch-site === "same-origin"` 허용.
+      // 즉 서버는 `Sec-Fetch-Site`의 존재 자체를 "메인 관리 호출이 아니라 브라우저/문서발 요청"이라는
+      // 심층 방어 신호로 사용한다. 따라서 중계는 `Sec-Fetch-Site`를 지우지 않고(문서가 누락·위조해도)
+      // 모든 문서발 중계 요청에 `Sec-Fetch-Site: same-origin`을 고정 부착한다.
+      outgoingHeaders["Sec-Fetch-Site"] = "same-origin";
+
+      if (resolvedUserAgent !== null) {
+        outgoingHeaders["User-Agent"] = resolvedUserAgent;
+      }
       if (isRemote && creds.cookieHeader) {
         outgoingHeaders.Cookie = creds.cookieHeader;
-      }
-
-      // 집·관리 루프백 서버는 관리 증명(락 토큰)으로 인증한다. 원격 서버에는 절대 붙이지 않는다.
-      if (!isRemote && connection.managedKey !== null && deps.getManagedAuth) {
-        const auth = await deps.getManagedAuth(connection);
-        if (auth && auth.token.length > 0) {
-          outgoingHeaders.Authorization = `Bearer ${auth.token}`;
-        }
       }
 
       const method = request.method.toUpperCase();
