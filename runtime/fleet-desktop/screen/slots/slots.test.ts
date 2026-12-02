@@ -1,0 +1,713 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  createMemoryDesktopBridge,
+  type BridgeConnectionRecord,
+  type BridgePageBounds,
+} from "../bridge-client.js";
+import themeBootSource from "../public/theme-boot.js?raw";
+import {
+  createConnectionSlot,
+  DesktopSocketOpenError,
+  RELAY_REQUEST_ID_HEADER,
+} from "./connections.js";
+import { createDesktopScreenSlots } from "./index.js";
+import { createPageSlot, type MountBrowserChrome } from "./pages.js";
+import { createPopupLayerSlot } from "./popups.js";
+import { createShellSlot } from "./shell.js";
+import { createFontSlot } from "./fonts.js";
+import { createUpdateSlot } from "./updates.js";
+
+function flushMicrotasks(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function makeStreamingSseResponse(chunks: readonly string[], options: { readonly holdOpen?: boolean } = {}): {
+  readonly response: Response;
+  push(chunk: string): void;
+  close(): void;
+} {
+  const encoder = new TextEncoder();
+  let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controllerRef = controller;
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      if (!options.holdOpen) {
+        closed = true;
+        controller.close();
+      }
+    },
+    cancel() {
+      closed = true;
+    },
+  });
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    }),
+    push(chunk) {
+      if (!closed && controllerRef) controllerRef.enqueue(encoder.encode(chunk));
+    },
+    close() {
+      if (!closed && controllerRef) {
+        closed = true;
+        controllerRef.close();
+      }
+    },
+  };
+}
+
+describe("ConnectionSlot", () => {
+  it("preserves ServerConnection identity across updates, keeps detail/mark null, and wires manage", async () => {
+    const fake = createMemoryDesktopBridge();
+    const { slot, dispose } = createConnectionSlot(fake.bridge);
+    try {
+      const initialAll = slot.all.get();
+      expect(initialAll).toHaveLength(1);
+      const home = slot.home!;
+      expect(home).toBe(initialAll[0]);
+      expect(home.detail.get()).toBeNull();
+      expect(home.mark.get()).toBeNull();
+      expect(slot.preferred).toBe("home");
+      expect(slot.manage?.scanAccessLink).toBeNull();
+
+      let labelChanges = 0;
+      const offLabel = home.label.subscribe(() => {
+        labelChanges += 1;
+      });
+      await slot.manage!.rename("home", "My Home");
+      expect(slot.all.get()[0]).toBe(home);
+      expect(home.label.get()).toBe("My Home");
+      expect(labelChanges).toBe(1);
+      offLabel();
+
+      const added = await slot.manage!.add("fleet://join?code=abc");
+      expect(added.ok).toBe(true);
+      if (!added.ok) return;
+      expect(slot.all.get()).toHaveLength(2);
+      expect(slot.all.get()[0]).toBe(home);
+
+      await slot.manage!.forget(added.id);
+      expect(slot.all.get()).toHaveLength(1);
+      expect(slot.all.get()[0]).toBe(home);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("blocks closed connection request, events, and socket without upstream contact and supports reopen()", async () => {
+    const closedRecord: BridgeConnectionRecord = {
+      id: "remote-closed",
+      kind: "remote",
+      label: "Closed Remote",
+      status: "closed",
+      contract: null,
+      access: null,
+    };
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [closedRecord],
+          homeId: null,
+          preferredId: "remote-closed",
+        },
+      },
+    });
+    const fetchMock = vi.fn(async () => Response.error());
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
+    try {
+      const conn = slot.all.get()[0]!;
+
+      // request() propagates main's Response.error() failure.
+      const resp = await conn.request("/api/v1/contract");
+      expect(resp.type).toBe("error");
+      expect(resp.ok).toBe(false);
+
+      // events() goes straight to closed without opening a relay stream.
+      const fetchCountBeforeEvents = fetchMock.mock.calls.length;
+      const stream = conn.events("/api/v1/events");
+      expect(stream.state.get()).toBe("closed");
+      expect(fetchMock.mock.calls.length).toBe(fetchCountBeforeEvents);
+
+      // socket() rejects with SocketOpenError(unavailable, "closed").
+      await expect(conn.socket("chat", {})).rejects.toSatisfy((err: unknown) => {
+        return err instanceof DesktopSocketOpenError && err.kind === "unavailable" && err.code === "closed";
+      });
+
+      // reopen() transitions through connecting -> open and is a no-op once open.
+      const observedStatuses: string[] = [];
+      conn.status.subscribe(() => observedStatuses.push(conn.status.get()));
+      conn.reopen();
+      await flushMicrotasks();
+      expect(observedStatuses).toEqual(["connecting", "open"]);
+
+      const callsBeforeNoop = fake.calls.length;
+      conn.reopen();
+      expect(fake.calls.length).toBe(callsBeforeNoop);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("sends explicit cancelRelay on every stream, request-abort, terminal-status, forget, dispose, and pagehide path", async () => {
+    const remote: BridgeConnectionRecord = {
+      id: "remote-1",
+      kind: "remote",
+      label: "Remote 1",
+      status: "open",
+      contract: null,
+      access: "full",
+    };
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [
+            {
+              id: "home",
+              kind: "home",
+              label: "This device",
+              status: "open",
+              contract: null,
+              access: "full",
+            },
+            remote,
+          ],
+          homeId: "home",
+          preferredId: "home",
+        },
+      },
+    });
+
+    const relayIdsSeen: string[] = [];
+    const pendingFetches: Array<{ readonly relayId: string; readonly reject: (reason?: unknown) => void }> = [];
+    const openStreams: Array<ReturnType<typeof makeStreamingSseResponse>> = [];
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const headers = new Headers(init?.headers);
+      const relayId = headers.get(RELAY_REQUEST_ID_HEADER) ?? "";
+      relayIdsSeen.push(relayId);
+      const url = String(input);
+
+      if (url.includes("/api/v1/events/open")) {
+        const sse = makeStreamingSseResponse(["event: ping\ndata: hello\n\n"], { holdOpen: true });
+        openStreams.push(sse);
+        return Promise.resolve(sse.response);
+      }
+      if (url.includes("/api/v1/events/eof")) {
+        const sse = makeStreamingSseResponse(["data: once\n\n"], { holdOpen: false });
+        return Promise.resolve(sse.response);
+      }
+      // Hang pending request / connecting SSE until aborted.
+      return new Promise<Response>((_resolve, reject) => {
+        pendingFetches.push({ relayId, reject });
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      });
+    });
+
+    const targetWin = new EventTarget() as unknown as Pick<Window, "addEventListener" | "removeEventListener"> & EventTarget;
+    const { slot, dispose } = createConnectionSlot(fake.bridge, {
+      fetch: fetchMock,
+      reconnectBaseMs: 5_000,
+      targetWindow: targetWin,
+    });
+
+    const homeConn = slot.all.get()[0]!;
+    const remoteConn = slot.all.get()[1]!;
+
+    // 1) Pre-aborted request signal never touches fetch or cancelRelay.
+    const preAborted = new AbortController();
+    preAborted.abort(new DOMException("Pre-aborted", "AbortError"));
+    await expect(homeConn.request("/api/v1/pre", { signal: preAborted.signal })).rejects.toThrow("Pre-aborted");
+    expect(relayIdsSeen).toHaveLength(0);
+
+    // 2) Mid-flight request abort triggers cancelRelay with exact relayId.
+    const reqAbort = new AbortController();
+    const reqPromise = homeConn.request("/api/v1/slow", { signal: reqAbort.signal });
+    const reqRelayId = relayIdsSeen[0]!;
+    reqAbort.abort();
+    await expect(reqPromise).rejects.toThrow();
+    expect(fake.canceledRelayIds).toContain(reqRelayId);
+
+    // 3) ServerEventStream.close() while connecting cancels relayId.
+    const connectingStream = homeConn.events("/api/v1/events/connecting");
+    const connectingRelayId = relayIdsSeen[1]!;
+    expect(connectingStream.state.get()).toBe("connecting");
+    connectingStream.close();
+    expect(connectingStream.state.get()).toBe("closed");
+    expect(fake.canceledRelayIds).toContain(connectingRelayId);
+
+    // 4) ServerEventStream.close() while open receives event then cancels relayId.
+    const received: string[] = [];
+    const openStream = homeConn.events("/api/v1/events/open");
+    openStream.on("ping", (data) => received.push(data));
+    const openRelayId = relayIdsSeen[2]!;
+    await flushMicrotasks();
+    expect(openStream.state.get()).toBe("open");
+    expect(received).toEqual(["hello"]);
+    openStream.close();
+    expect(openStream.state.get()).toBe("closed");
+    expect(fake.canceledRelayIds).toContain(openRelayId);
+
+    // 5) Stream EOF cancels abandoned relayId before reconnect, and close() during backoff stops retry.
+    const eofStream = homeConn.events("/api/v1/events/eof");
+    const eofRelayId = relayIdsSeen[3]!;
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(fake.canceledRelayIds).toContain(eofRelayId);
+    eofStream.close();
+
+    // 6) Connection entering terminal status ("closed") cancels its active stream.
+    const terminalStream = remoteConn.events("/api/v1/events/open");
+    const terminalRelayId = relayIdsSeen[4]!;
+    await flushMicrotasks();
+    fake.setConnections([
+      { id: "home", kind: "home", label: "This device", status: "open", contract: null, access: "full" },
+      { ...remote, status: "closed" },
+    ], "home");
+    expect(terminalStream.state.get()).toBe("closed");
+    expect(fake.canceledRelayIds).toContain(terminalRelayId);
+
+    // 7) Connection removed via forget cancels both active stream and in-flight request.
+    fake.setConnections([
+      { id: "home", kind: "home", label: "This device", status: "open", contract: null, access: "full" },
+      { ...remote, status: "open" },
+    ], "home");
+    const forgetStream = remoteConn.events("/api/v1/events/open");
+    const forgetStreamRelayId = relayIdsSeen[5]!;
+    const forgetReqPromise = remoteConn.request("/api/v1/inflight");
+    const forgetReqRelayId = relayIdsSeen[6]!;
+    await flushMicrotasks();
+    await slot.manage!.forget("remote-1");
+    await expect(forgetReqPromise).rejects.toThrow();
+    expect(forgetStream.state.get()).toBe("closed");
+    expect(fake.canceledRelayIds).toContain(forgetStreamRelayId);
+    expect(fake.canceledRelayIds).toContain(forgetReqRelayId);
+
+    // 8) pagehide cancels all active streams and in-flight requests.
+    const pageHideStream = homeConn.events("/api/v1/events/open");
+    const pageHideStreamRelayId = relayIdsSeen[7]!;
+    const pageHideReqPromise = homeConn.request("/api/v1/pagehide");
+    const pageHideReqRelayId = relayIdsSeen[8]!;
+    await flushMicrotasks();
+    targetWin.dispatchEvent(new Event("pagehide"));
+    await expect(pageHideReqPromise).rejects.toThrow();
+    expect(pageHideStream.state.get()).toBe("closed");
+    expect(fake.canceledRelayIds).toContain(pageHideStreamRelayId);
+    expect(fake.canceledRelayIds).toContain(pageHideReqRelayId);
+
+    // 9) dispose() cancels any remaining active streams.
+    const disposeStream = homeConn.events("/api/v1/events/open");
+    const disposeRelayId = relayIdsSeen[9]!;
+    await flushMicrotasks();
+    dispose();
+    expect(disposeStream.state.get()).toBe("closed");
+    expect(fake.canceledRelayIds).toContain(disposeRelayId);
+  });
+
+  it("buffers early socket frames (incl. pre-resolve IPC race) and close in FIFO order before handlers attach, and surfaces SocketOpenError", async () => {
+    const fake = createMemoryDesktopBridge();
+    const { slot, dispose } = createConnectionSlot(fake.bridge);
+    try {
+      const home = slot.home!;
+
+      // Inject a frame emitted BEFORE socketOpen resolves (simulates main IPC race)
+      // plus another binary frame and close arriving after resolve but before handlers attach.
+      const origSocketOpen = fake.bridge.connections.socketOpen;
+      fake.bridge.connections.socketOpen = async (input) => {
+        const res = await origSocketOpen(input);
+        if (res.ok) {
+          // Emitted synchronously right before socketOpen Promise returns to caller.
+          fake.emitSocketMessage(res.socketId, "early-text-1");
+        }
+        return res;
+      };
+
+      const opened = await home.socket("terminal", { cli: "claude", role: "control" });
+      expect(opened.grant).toEqual({ role: "control", cli: "claude", generation: 1 });
+      expect("ticket" in opened.grant).toBe(false);
+      expect("ttlMs" in opened.grant).toBe(false);
+
+      // Push binary frame + close while onmessage/onclose are still null.
+      fake.emitSocketMessage("sock-1", new Uint8Array([1, 2, 3, 4]));
+      fake.emitSocketClosed("sock-1", 1000, "eof");
+
+      // Credit ack must be held back while frames are still buffered.
+      expect(fake.ackedSocketBytes).toHaveLength(0);
+
+      const timeline: string[] = [];
+      // Attach onclose FIRST — must NOT fire until buffered messages drain!
+      opened.socket.onclose = (ev) => {
+        timeline.push(`close:${ev.code}:${ev.reason}`);
+      };
+      expect(timeline).toEqual([]);
+
+      opened.socket.onmessage = (ev) => {
+        if (typeof ev.data === "string") {
+          timeline.push(`text:${ev.data}`);
+        } else {
+          expect(ev.data).toBeInstanceOf(ArrayBuffer);
+          timeline.push(`bin:${Array.from(new Uint8Array(ev.data)).join(",")}`);
+        }
+      };
+
+      expect(timeline).toEqual(["text:early-text-1", "bin:1,2,3,4", "close:1000:eof"]);
+      expect(fake.ackedSocketBytes).toEqual([{ socketId: "sock-1", bytes: 16 }]);
+
+      // Monitoring connection refuses socket with SocketOpenError("refused", "monitoring_read_only").
+      fake.setConnections([
+        {
+          id: "home",
+          kind: "home",
+          label: "Home",
+          status: "open",
+          contract: null,
+          access: "monitoring",
+        },
+      ], "home");
+      await expect(home.socket("chat", {})).rejects.toSatisfy((err: unknown) => {
+        return err instanceof DesktopSocketOpenError && err.kind === "refused" && err.code === "monitoring_read_only";
+      });
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe("ShellSlot, DeviceStorage, and theme-boot.js", () => {
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).fleetDesktop;
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-view-mode");
+    document.documentElement.removeAttribute("lang");
+  });
+
+  it("supports sync storage get/set, throws QuotaExceededError over cap, clears c:<id>: prefix on forget, and retires legacy keys", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [
+            { id: "home", kind: "home", label: "Home", status: "open", contract: null, access: "full" },
+            { id: "remote-1", kind: "remote", label: "Remote 1", status: "open", contract: null, access: "full" },
+          ],
+          homeId: "home",
+          preferredId: "home",
+        },
+        storage: {
+          maxBytes: 128,
+          entries: {
+            "fleet-console.theme-hint": "dark",
+            "fleet-console.glass-hint": "true",
+            "c:remote-1:draft": "hello",
+          },
+        },
+      },
+    });
+    const { slot, retireLegacyKeys, dispose } = createShellSlot(fake.bridge);
+    try {
+      expect(slot.storage!.get("fleet-console.theme-hint")).toBe("dark");
+      slot.storage!.set("fleet-console.browser.columnWidth", "560");
+      expect(slot.storage!.get("fleet-console.browser.columnWidth")).toBe("560");
+
+      const callsBeforeQuota = fake.calls.length;
+      expect(() => slot.storage!.set("fleet-console.huge", "x".repeat(200))).toThrow(/quota/iu);
+      expect(slot.storage!.get("fleet-console.huge")).toBeNull();
+      expect(fake.calls.length).toBe(callsBeforeQuota);
+
+      retireLegacyKeys();
+      expect(slot.storage!.get("fleet-console.glass-hint")).toBeNull();
+      expect(slot.storage!.get("fleet-console.theme-hint")).toBe("dark");
+
+      await fake.bridge.connections.forget({ id: "remote-1" });
+      expect(slot.storage!.get("c:remote-1:draft")).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("applies theme-boot.js synchronously from window.fleetDesktop.bootstrap.storage.entries", () => {
+    (window as unknown as Record<string, unknown>).fleetDesktop = {
+      bootstrap: {
+        locale: "ko",
+        storage: {
+          maxBytes: 1024,
+          entries: {
+            "fleet-console.theme-hint": "whites",
+          },
+        },
+      },
+    };
+    const runBoot = new Function(themeBootSource);
+    runBoot();
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset.viewMode).toBe("desktop");
+    expect(document.documentElement.lang).toBe("ko");
+
+    // Legacy "instrument" resolves to dark.
+    (window as unknown as Record<string, unknown>).fleetDesktop = {
+      bootstrap: {
+        locale: "en",
+        storage: {
+          maxBytes: 1024,
+          entries: {
+            "fleet-console.theme-hint": "instrument",
+          },
+        },
+      },
+    };
+    runBoot();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.lang).toBe("en");
+  });
+
+  it("tracks window state / cutouts reactively and clears captureWindow reservation on failure", async () => {
+    const fake = createMemoryDesktopBridge();
+    const getDisplayMedia = vi.fn(async () => {
+      throw new DOMException("Denied", "NotAllowedError");
+    });
+    const { slot, dispose } = createShellSlot(fake.bridge, { getDisplayMedia });
+    try {
+      let stateCount = 0;
+      slot.window!.state.subscribe(() => { stateCount += 1; });
+      fake.emitWindowState({ fullscreen: true, maximized: false, focused: true });
+      expect(stateCount).toBe(1);
+      expect(slot.window!.state.get().fullscreen).toBe(true);
+
+      const res = await slot.managed!.captureWindow!("home", "win-1");
+      expect(res).toEqual({ ok: false, reason: "screen-recording-permission" });
+      expect(fake.calls.some((c) => c.action === "shell.managedPrepareCapture")).toBe(true);
+      expect(fake.calls.some((c) => c.action === "shell.managedClearCapture")).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
+  it("counts hold() and show() independently with idempotent release", () => {
+    const fake = createMemoryDesktopBridge();
+    const { slot, getCounts, dispose } = createPopupLayerSlot(fake.bridge);
+    try {
+      expect(slot.root.get()).not.toBeNull();
+      const releaseHold = slot.hold();
+      const releaseShow = slot.show();
+      expect(getCounts()).toEqual({ holdCount: 1, showCount: 1 });
+
+      releaseHold();
+      releaseHold(); // idempotent
+      expect(getCounts()).toEqual({ holdCount: 0, showCount: 1 });
+
+      releaseShow();
+      expect(getCounts()).toEqual({ holdCount: 0, showCount: 0 });
+      const setStateCalls = fake.calls.filter((c) => c.action === "popups.setState");
+      expect(setStateCalls.map((c) => c.args)).toEqual([
+        { holdCount: 1, showCount: 0 },
+        { holdCount: 1, showCount: 1 },
+        { holdCount: 0, showCount: 1 },
+        { holdCount: 0, showCount: 0 },
+      ]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("observes pageArea size and position changes, emits coalesced pages.setBounds, enforces 1-surface-per-host, and relays attachments", () => {
+    const fake = createMemoryDesktopBridge();
+    const resizeCallbacks: Array<() => void> = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      private cb: () => void;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = () => cb([], this as unknown as ResizeObserver);
+        resizeCallbacks.push(this.cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+    const rafQueue: FrameRequestCallback[] = [];
+    const flushRaf = (): void => {
+      const pending = rafQueue.splice(0, rafQueue.length);
+      for (const cb of pending) cb(16);
+    };
+
+    let currentRect: BridgePageBounds = { x: 10, y: 20, width: 400, height: 300 };
+    const mountChrome: MountBrowserChrome = (host) => {
+      const area = host.ownerDocument.createElement("div");
+      area.getBoundingClientRect = () => ({
+        left: currentRect.x,
+        top: currentRect.y,
+        width: currentRect.width,
+        height: currentRect.height,
+        right: currentRect.x + currentRect.width,
+        bottom: currentRect.y + currentRect.height,
+        x: currentRect.x,
+        y: currentRect.y,
+        toJSON: () => ({}),
+      });
+      host.appendChild(area);
+      return { pageArea: area, unmount: () => area.remove() };
+    };
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    const { slot, dispose } = createPageSlot(fake.bridge, {
+      mountBrowserChrome: mountChrome,
+      requestAnimationFrame: (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      },
+      cancelAnimationFrame: () => {},
+    });
+
+    try {
+      const surfaceA = { connectionId: "home", surfaceId: "s1" };
+      const detachA = slot.attach(surfaceA, host);
+
+      const attachCall = fake.calls.find((c) => c.action === "pages.attach");
+      expect(attachCall?.args).toEqual({
+        connectionId: "home",
+        surfaceId: "s1",
+        bounds: { x: 10, y: 20, width: 400, height: 300 },
+      });
+
+      // Trigger size + position shift inside one frame -> coalesced into one setBounds.
+      currentRect = { x: 48, y: 64, width: 520, height: 360 };
+      for (const cb of resizeCallbacks) cb();
+      window.dispatchEvent(new Event("resize"));
+      flushRaf();
+
+      const boundsCalls = fake.calls.filter((c) => c.action === "pages.setBounds");
+      expect(boundsCalls).toHaveLength(1);
+      expect(boundsCalls[0]?.args).toEqual({
+        connectionId: "home",
+        surfaceId: "s1",
+        bounds: { x: 48, y: 64, width: 520, height: 360 },
+      });
+
+      // Attaching surfaceB onto the same host detaches surfaceA first.
+      const surfaceB = { connectionId: "home", surfaceId: "s2" };
+      const detachB = slot.attach(surfaceB, host);
+      expect(fake.calls.some((c) => c.action === "pages.detach" && (c.args as { surfaceId: string }).surfaceId === "s1")).toBe(true);
+
+      // Attachment delivery converts PNG bytes to Blob and sends acceptance back.
+      let receivedBlob: Blob | null = null;
+      slot.onAttachment((att) => {
+        receivedBlob = att.image;
+        return true;
+      });
+      fake.emitAttachment({
+        requestId: "att-1",
+        connectionId: "home",
+        surfaceId: "s2",
+        kind: "screenshot",
+        pngBytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      });
+      expect(receivedBlob).toBeInstanceOf(Blob);
+      expect((receivedBlob as unknown as Blob).type).toBe("image/png");
+      expect(fake.attachmentReplies).toEqual([{ requestId: "att-1", accepted: true }]);
+
+      // Host request, presentation, selectSpace, forwarded shortcuts.
+      const hostReqs: string[] = [];
+      slot.onHostRequest((req) => hostReqs.push(`${req.action}:${req.surface.surfaceId}`));
+      fake.emitHostRequest({ connectionId: "home", surfaceId: "s2", action: "hide" });
+      expect(hostReqs).toEqual(["hide:s2"]);
+
+      fake.emitPresentation({ connectionId: "home", surfaceId: "s2", presentation: "detached" });
+      expect(slot.presentation(surfaceB).get()).toBe("detached");
+
+      slot.selectSpace(surfaceB, "space-9");
+      slot.setForwardedShortcuts(["Mod+K"]);
+      expect(fake.forwardedShortcuts).toEqual([["Mod+K"]]);
+
+      detachA(); // already detached -> no-op
+      detachB();
+    } finally {
+      dispose();
+      host.remove();
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
+
+  it("prefers window.queryLocalFonts() before falling back to bridge.fonts.listDeviceFonts(), and wires updates", async () => {
+    const fake = createMemoryDesktopBridge();
+    const mockWin = {
+      document,
+      queryLocalFonts: vi.fn(async () => [
+        { family: "Zed Mono" },
+        { family: ".HiddenSystem" },
+        { family: "Inter" },
+        { family: "Inter" },
+      ]),
+    };
+
+    const withLocal = createFontSlot(fake.bridge, {
+      deviceFontsProvider: undefined,
+    });
+    withLocal.dispose();
+
+    // Inject queryLocalFonts onto window.
+    (window as unknown as { queryLocalFonts?: typeof mockWin.queryLocalFonts }).queryLocalFonts = mockWin.queryLocalFonts;
+    const fontSlot1 = createFontSlot(fake.bridge);
+    try {
+      const list = await fontSlot1.slot.listDeviceFonts();
+      expect(list?.map((f) => f.family)).toEqual(["Inter", "Zed Mono"]);
+      expect(fake.calls.some((c) => c.action === "fonts.listDeviceFonts")).toBe(false);
+    } finally {
+      fontSlot1.dispose();
+      delete (window as unknown as { queryLocalFonts?: unknown }).queryLocalFonts;
+    }
+
+    // Without queryLocalFonts, falls back to bridge.fonts.listDeviceFonts().
+    const fontSlot2 = createFontSlot(fake.bridge);
+    try {
+      const list = await fontSlot2.slot.listDeviceFonts();
+      expect(list).toEqual([
+        { family: "Menlo", monospace: true },
+        { family: "SF Pro", monospace: false },
+      ]);
+      expect(fake.calls.some((c) => c.action === "fonts.listDeviceFonts")).toBe(true);
+    } finally {
+      fontSlot2.dispose();
+    }
+
+    // UpdateSlot disabled -> null; enabled -> reactive state.
+    const disabledFake = createMemoryDesktopBridge({
+      bootstrap: { updates: { enabled: false, state: { phase: "idle" } } },
+    });
+    const disabledUpdates = createUpdateSlot(disabledFake.bridge);
+    expect(disabledUpdates.slot).toBeNull();
+    disabledUpdates.dispose();
+
+    const enabledUpdates = createUpdateSlot(fake.bridge);
+    try {
+      expect(enabledUpdates.slot).not.toBeNull();
+      await enabledUpdates.slot!.check();
+      expect(fake.calls.some((c) => c.action === "updates.check")).toBe(true);
+      fake.emitUpdateState({ phase: "available", version: "0.50.0" });
+      expect(enabledUpdates.slot!.state.get()).toEqual({ phase: "available", version: "0.50.0" });
+      await enabledUpdates.slot!.download!();
+      expect(enabledUpdates.slot!.state.get()).toEqual({ phase: "ready", version: "0.50.0" });
+      await enabledUpdates.slot!.install();
+      expect(fake.calls.some((c) => c.action === "updates.install")).toBe(true);
+    } finally {
+      enabledUpdates.dispose();
+    }
+
+    // Composite assembly check.
+    const assembled = createDesktopScreenSlots(fake.bridge);
+    expect(assembled.slots.shell.layout).toBe("wide");
+    expect(assembled.slots.connections.home?.id).toBe("home");
+    assembled.dispose();
+  });
+});

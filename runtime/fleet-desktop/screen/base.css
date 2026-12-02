@@ -1,0 +1,96 @@
+/* Base first-paint styles for Desktop-owned renderer documents (strict CSP: no inline styles). */
+:root {
+  --fleet-bg: #121212;
+  --fleet-bg-elevated: #1b1b1f;
+  --fleet-fg: #e5e5e7;
+  --fleet-fg-muted: #9b9ba4;
+  --fleet-border: #2e2e36;
+  --fleet-accent: #5b8def;
+  --fleet-ok: #3fb950;
+  --fleet-warn: #d29922;
+  --fleet-err: #f85149;
+  --fleet-font-sans: "Manrope Variable", "Pretendard Variable", system-ui, -apple-system, sans-serif;
+  --fleet-font-mono: "JetBrains Mono Variable", "Cascadia Code Variable", "Fira Code Variable", "Source Code Pro Variable", "Nanum Gothic Coding", ui-monospace, monospace;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --fleet-bg: #121212;
+  --fleet-bg-elevated: #1b1b1f;
+  --fleet-fg: #e5e5e7;
+  --fleet-fg-muted: #9b9ba4;
+  --fleet-border: #2e2e36;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --fleet-bg: #f7f7f5;
+  --fleet-bg-elevated: #ffffff;
+  --fleet-fg: #161618;
+  --fleet-fg-muted: #5c5c66;
+  --fleet-border: #dcdce2;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  background: var(--fleet-bg);
+  color: var(--fleet-fg);
+  font-family: var(--fleet-font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.fleet-popup-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px;
+}
+
+.fleet-popup-layer.is-holding {
+  pointer-events: auto;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.fleet-page-placeholder {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border: 1px dashed var(--fleet-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--fleet-bg);
+}
+
+.fleet-page-placeholder-bar {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-family: var(--fleet-font-mono);
+  color: var(--fleet-fg-muted);
+  border-bottom: 1px solid var(--fleet-border);
+  background: var(--fleet-bg-elevated);
+}
+
+.fleet-page-placeholder-area {
+  flex: 1 1 auto;
+  min-height: 96px;
+}
