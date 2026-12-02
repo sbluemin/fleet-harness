@@ -8,6 +8,8 @@ const protocolRoot = path.join(repoRoot, "runtime/fleet-protocol");
 const foundations = [
   path.join(repoRoot, "runtime/fleet-core/foundation"),
   path.join(repoRoot, "runtime/fleet-screen/foundation"),
+  // The slot contract is the type-only layer below the screen foundation; it may import fleet-protocol only.
+  path.join(repoRoot, "runtime/fleet-screen/slots"),
   path.join(protocolRoot, "foundation"),
 ];
 const substrate = path.join(repoRoot, "runtime/fleet-core/foundation/agent-runtime/src");
