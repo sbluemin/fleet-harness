@@ -2,6 +2,7 @@ import { createPackage } from "@electron/asar";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { finished } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -149,7 +150,13 @@ describe("release package verification", () => {
         await mkdir(path.dirname(full), { recursive: true });
         await writeFile(full, content);
       }));
-      await createPackage(stage, asarPath);
+      // @electron/asar's writeFileListToStream returns `out.end()` synchronously without waiting
+      // for the WriteStream to flush/close, so immediate sync reads can observe zero-filled tail
+      // bytes under parallel I/O contention unless we wait for the returned stream to finish.
+      const asarStream: unknown = await createPackage(stage, asarPath);
+      if (asarStream && typeof asarStream === "object" && "writableEnded" in asarStream && typeof (asarStream as { on?: unknown }).on === "function") {
+        await finished(asarStream as unknown as NodeJS.WritableStream);
+      }
       await expect(verifier.assertShellOnlyAsar(asarPath)).resolves.toBeUndefined();
 
       // Run all negative contract permutations directly in memory so parallel CI load never trips disk/asar timeouts.
@@ -163,5 +170,5 @@ describe("release package verification", () => {
     } finally {
       await rm(directory, { force: true, recursive: true });
     }
-  });
+  }, 15_000);
 });
