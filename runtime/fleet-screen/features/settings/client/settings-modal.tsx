@@ -5,7 +5,6 @@ import { SettingsHelp } from "../../../core/client/src/chrome/components/setting
 import { getPaneStoreSnapshot } from "../../../core/client/src/chrome/pane/pane-store.js";
 import { closeRailPanel, openRailPanel, useRailActivePanelId } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
-import { isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { loadGlobalSettings, useGlobalSettingsStore } from "./global-settings-store.js";
@@ -16,6 +15,7 @@ import {
   renderSettingsSection,
   resolveSettingsSectionId,
   SearchIcon,
+  useNativeBrowserSettingsCapability,
   type SettingsSectionId,
 } from "./sections.js";
 import { closeSettingsModal, openSettingsModal, setSettingsModalSection, useSettingsModal } from "./settings-door.js";
@@ -102,7 +102,8 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   }, []);
 
   const engine = useBrowserEngine();
-  const coreSections = buildCoreSettingsSections(t, state, browserSettingsSectionVisible({ desktopShell: isDesktopShell(), state, engine }));
+  const nativeBrowser = useNativeBrowserSettingsCapability();
+  const coreSections = buildCoreSettingsSections(t, state, browserSettingsSectionVisible({ ...nativeBrowser, state, engine }));
   const pluginSections = collectPluginSettingsSections(registry.providers, locale, t);
   const chips = useMemo(() => buildChips(coreSections, pluginSections), [coreSections, pluginSections]);
   const available = useMemo(() => new Set<string>(chips.map((chip) => chip.id)), [chips]);

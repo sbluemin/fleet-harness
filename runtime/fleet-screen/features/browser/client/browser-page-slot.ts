@@ -50,21 +50,6 @@ export function usePagePresentation(
   return useSyncExternalStore(subscribe, getSnapshot, () => "none");
 }
 
-/** `pages.viewport` 구독 훅. `pages === null`이면 항상 `null`. */
-export function usePageViewport(
-  pages: PageSlot | null,
-): { readonly width: number; readonly height: number } | null {
-  const subscribe = useCallback(
-    (listener: () => void) => (pages === null ? NOOP_UNSUBSCRIBE : pages.viewport.subscribe(listener)),
-    [pages],
-  );
-  const getSnapshot = useCallback(
-    () => (pages === null ? null : pages.viewport.get()),
-    [pages],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, () => null);
-}
-
 /**
  * 네이티브 페이지 뷰가 포커스를 가졌을 때 화면으로 되돌려 받을 전역 단축키 목록을 `pages.setForwardedShortcuts`에 동기화한다.
  * 이전 `POST /api/v1/browser/shortcuts` 경로를 대체한다.

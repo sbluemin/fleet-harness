@@ -1,22 +1,20 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import * as React from "react";
-import { createPortal } from "react-dom";
 
 import { Toast } from "../../../core/client/src/chrome/components/toast.js";
-import { isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { getState, subscribe } from "../../../core/client/src/integration/store.js";
 import { publishBrowserEngine, readBrowserEngineBody, useBrowserPluginAttach, watchBrowserEngine, type BrowserExecutionHost } from "./browser-engine.js";
+import { usePageAttachmentReceiver } from "./browser-page-slot.js";
 import { useBrowserShortcutsSync } from "./browser-shortcuts-sync.js";
+import { resolveActiveBrowserPageSurface } from "./browser-surface.js";
 import { getT } from "./i18n.js";
 
 export interface BrowserClientServices {
   readonly pushComposerInbox: (objectiveId: string, entry: { readonly files: readonly File[] }) => void;
 }
-
-/** Desktop 이 그린 크롬이 만든 이미지(스크린샷·주석 결과)가 서버를 거쳐 오는 채널 — Console 이 크롬에서 받는 유일한 것. */
-const BROWSER_ATTACH_EVENT = "browser:attach";
-interface AttachPayload { readonly kind: "screenshot" | "annotation"; readonly mime: "image/png"; readonly data: string }
 
 /** 지금 보는 대화(활성 Objective) — 첨부가 향하는 곳. 모든 Objective 은 채팅이다. */
 function useActiveAttachTarget(): { readonly objectiveId: string } | null {
@@ -27,47 +25,57 @@ function useActiveAttachTarget(): { readonly objectiveId: string } | null {
   return React.useMemo(() => key === "" ? null : { objectiveId: key }, [key]);
 }
 
-function pngFile(payload: AttachPayload): File {
-  const bytes = Uint8Array.from(atob(payload.data), (char) => char.charCodeAt(0));
-  return new File([bytes], `browser-${payload.kind}-${Date.now()}.png`, { type: "image/png" });
-}
-
 /**
- * Session 브라우저가 쓰는 Console 전역 호스트. 표면과 크롬은 Desktop 이 그리므로 여기에는 그릴 것이 없다.
- * - 네이티브 뷰가 포커스를 가져도 단축키가 따라가게 한다.
+ * Session 브라우저가 쓰는 Console 전역 호스트(계약 6.4).
+ * - 네이티브 뷰가 포커스를 가져도 단축키가 따라가게 `pages.setForwardedShortcuts`에 동기화한다.
  * - 엔진 가용성을 지구본에 알린다.
- * - Desktop 이 넘긴 이미지를 지금 보는 대화의 입력창으로 올린다.
+ * - 런타임 크롬이 `pages.onAttachment`로 넘긴 스크린샷·주석 이미지를 지금 보는 대화의 입력창으로 올린다.
  */
 export function BrowserSessionHost({ language, services }: {
   readonly language: ConsoleLocale | undefined;
   readonly services: BrowserClientServices;
 }) {
-  useBrowserShortcutsSync(isDesktopShell());
+  const pages = getTransitionalSlots()?.pages ?? null;
+  const surface = resolveActiveBrowserPageSurface();
+  useBrowserShortcutsSync(pages !== null);
   useBrowserAvailabilityWatch();
   const t = getT(language);
-  const toastHost = typeof document === "undefined" ? null : document.querySelector(".app-toast-host");
   const attach = useActiveAttachTarget();
   const pluginAttach = useBrowserPluginAttach();
   const { pushComposerInbox } = services;
   const [notice, setNotice] = React.useState<string | null>(null);
-  const deliver = React.useRef<(payload: AttachPayload) => void>(() => undefined);
-  deliver.current = (payload) => {
+
+  usePageAttachmentReceiver(pages, surface, (file) => {
     // 컴포저에 칩이 서는 것이 곧 결과다 — 안내 문구를 따로 띄우지 않는다.
-    if (attach) { pushComposerInbox(attach.objectiveId, { files: [pngFile(payload)] }); return; }
-    if (pluginAttach) { pluginAttach([pngFile(payload)]); return; }
+    if (attach) {
+      pushComposerInbox(attach.objectiveId, { files: [file] });
+      return true;
+    }
+    if (pluginAttach) {
+      pluginAttach([file]);
+      return true;
+    }
     setNotice(t("terminal.browser.requestFailed"));
-  };
+    return false;
+  });
+
   React.useEffect(() => {
-    if (!isDesktopShell()) return;
-    return subscribeConsoleChannel(BROWSER_ATTACH_EVENT, (payload) => {
-      const body = payload as Partial<AttachPayload> | null;
-      if (!body || (body.kind !== "screenshot" && body.kind !== "annotation") || body.mime !== "image/png" || typeof body.data !== "string") return;
-      deliver.current(body as AttachPayload);
-    });
-  }, []);
-  React.useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(null), 4000); return () => clearTimeout(timer); }, [notice]);
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   return (
-    notice && toastHost ? createPortal(<Toast open tone="info" title={notice} onDismiss={() => setNotice(null)} />, toastHost) : null
+    <PopupPortal
+      open={notice !== null}
+      mode="passive"
+      interactive
+      onPassiveEscape={() => setNotice(null)}
+    >
+      <div className="app-toast-host">
+        <Toast open={notice !== null} tone="info" title={notice ?? ""} onDismiss={() => setNotice(null)} />
+      </div>
+    </PopupPortal>
   );
 }
 
