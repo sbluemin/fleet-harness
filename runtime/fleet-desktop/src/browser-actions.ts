@@ -26,7 +26,7 @@ const PERSISTENT_PROFILE = "default";
 const SUGGEST_LIMIT = 5;
 
 /** 입력이 주소·로컬 호스트처럼 읽히면 외부 제안으로 보내지 않는다(Console 의 같은 규칙 — 검색어만 나간다). */
-function addressLike(input: string): boolean {
+export function addressLike(input: string): boolean {
   const query = input.trim();
   if (query.length < 2 || query.length > 256 || /[\u0000-\u001f\u007f]/u.test(query)) return true;
   const normalized = query.normalize("NFKC");
