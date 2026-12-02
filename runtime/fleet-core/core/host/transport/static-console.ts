@@ -16,7 +16,17 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".woff2": "font/woff2",
 } as const;
 
+export const SCREEN_NOT_INSTALLED_ERROR = "screen_not_installed";
+
 export type StaticConsoleHandler = (req: http.IncomingMessage, res: http.ServerResponse, pathname: string) => boolean;
+
+export function hasStaticConsoleAssets(packageRoot: string): boolean {
+  try {
+    return fs.statSync(path.join(packageRoot, "dist", "client", "index.html")).isFile();
+  } catch {
+    return false;
+  }
+}
 
 export function createStaticConsoleHandler(
   packageRoot: string,
@@ -26,8 +36,18 @@ export function createStaticConsoleHandler(
   return (req, res, pathname) => tryServeStaticConsole(req, res, pathname, consoleRoot, deps?.getActiveTheme);
 }
 
-function sendJsonError(res: http.ServerResponse, status: number, error: string, headers: Record<string, string> = {}): void {
+function sendJsonError(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  status: number,
+  error: string,
+  headers: Record<string, string> = {},
+): void {
   res.writeHead(status, withSecurityHeaders({ ...headers, "Content-Type": "application/json" }));
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
   res.end(JSON.stringify({ error }));
 }
 
@@ -40,17 +60,17 @@ function tryServeStaticConsole(
 ): boolean {
   if (pathname !== "/console" && !pathname.startsWith("/console/")) return false;
   if (req.method !== "GET" && req.method !== "HEAD") {
-    sendJsonError(res, 405, "Method not allowed", { Allow: "GET, HEAD" });
+    sendJsonError(req, res, 405, "Method not allowed", { Allow: "GET, HEAD" });
     return true;
   }
   const relativePath = resolveConsolePath(pathname);
   if (!relativePath) {
-    sendJsonError(res, 404, "Not found");
+    sendJsonError(req, res, 404, "Not found");
     return true;
   }
   const absolutePath = path.resolve(consoleRoot, relativePath);
   if (!absolutePath.startsWith(consoleRoot)) {
-    sendJsonError(res, 404, "Not found");
+    sendJsonError(req, res, 404, "Not found");
     return true;
   }
   try {
@@ -68,7 +88,7 @@ function tryServeStaticConsole(
     if (pathname.startsWith("/console/")) {
       return serveFallbackIndex(req, res, consoleRoot, getActiveTheme);
     }
-    sendJsonError(res, 404, "Not found");
+    sendJsonError(req, res, 404, SCREEN_NOT_INSTALLED_ERROR);
     return true;
   }
 }
@@ -90,7 +110,7 @@ function serveFallbackIndex(
     return true;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    sendJsonError(res, 404, "Not found");
+    sendJsonError(req, res, 404, SCREEN_NOT_INSTALLED_ERROR);
     return true;
   }
 }
