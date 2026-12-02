@@ -126,7 +126,7 @@
   animation: the-world-wormhole-fade-in 220ms var(--ease-soft) both;
 }
 
-html[data-desktop-shell="true"] .the-world-wormhole-splash {
+html[data-window-drag="true"] .the-world-wormhole-splash {
   -webkit-app-region: no-drag;
 }
 
@@ -422,7 +422,7 @@ html[data-desktop-shell="true"] .the-world-wormhole-splash {
   pointer-events: auto;
 }
 
-html[data-desktop-shell="true"] .the-world-fallback-veil {
+html[data-window-drag="true"] .the-world-fallback-veil {
   -webkit-app-region: no-drag;
 }
 
