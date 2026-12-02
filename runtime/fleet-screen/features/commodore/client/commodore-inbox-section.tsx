@@ -75,6 +75,9 @@ import {
 } from "./commodore-state.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer, getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
 type T = Translate<CommodoreMessageKey>;
@@ -624,8 +627,8 @@ interface CommodoreComposerDraft {
   readonly budgetNotice: string | null;
 }
 
-/** 플러그인 내부 페이지 메모리 — Inbox 시트와 대화 화면은 Theater별 사령관 초안 하나를 읽는다. */
-const commodoreDrafts = new Map<string, ReturnType<typeof createCommodoreDraft>>();
+export const COMMODORE_DRAFTS_RETAIN_KEY = "commodore:drafts";
+
 function createCommodoreDraft(port?: ComposerAttachmentPort, limits?: ComposerAttachmentLimits) {
   const attachments = createComposerAttachments({
     upload: (file) => (port ? port.upload(file) : uploadCommodoreAttachment(file)),
@@ -645,47 +648,101 @@ function createCommodoreDraft(port?: ComposerAttachmentPort, limits?: ComposerAt
     },
   };
 }
-function commodoreDraft(theaterId: string, port?: ComposerAttachmentPort, limits?: ComposerAttachmentLimits) {
-  let draft = commodoreDrafts.get(theaterId);
-  if (!draft) { draft = createCommodoreDraft(port, limits); commodoreDrafts.set(theaterId, draft); }
+
+type CommodoreDraftStore = ReturnType<typeof createCommodoreDraft>;
+
+interface CommodoreDraftsBucket {
+  readonly drafts: Map<string, CommodoreDraftStore>;
+  readonly focusListeners: Map<string, Set<() => void>>;
+  readonly inbox: Map<string, File[]>;
+  readonly inboxListeners: Map<string, Set<() => void>>;
+}
+
+function createCommodoreDraftsBucket(): CommodoreDraftsBucket {
+  return {
+    drafts: new Map(),
+    focusListeners: new Map(),
+    inbox: new Map(),
+    inboxListeners: new Map(),
+  };
+}
+
+function disposeCommodoreDraftsBucket(bucket: CommodoreDraftsBucket): void {
+  bucket.drafts.clear();
+  bucket.focusListeners.clear();
+  bucket.inbox.clear();
+  bucket.inboxListeners.clear();
+}
+
+const unboundDraftsBucket = createCommodoreDraftsBucket();
+
+/** 서버별 사령관 입력 초안·수신함 저장소(`ServerStore.retain("commodore:drafts")`). 서버 전환 뒤 돌아와도 작성 중 글·첨부가 유지된다. */
+function resolveDraftsBucket(target?: ServerStore | null): CommodoreDraftsBucket {
+  const server = target === undefined ? getTransitionalServer() : target;
+  if (!server) return unboundDraftsBucket;
+  return server.retain(COMMODORE_DRAFTS_RETAIN_KEY, createCommodoreDraftsBucket, disposeCommodoreDraftsBucket);
+}
+
+function commodoreDraft(
+  theaterId: string,
+  port?: ComposerAttachmentPort,
+  limits?: ComposerAttachmentLimits,
+  server?: ServerStore | null,
+): CommodoreDraftStore {
+  const bucket = resolveDraftsBucket(server);
+  let draft = bucket.drafts.get(theaterId);
+  if (!draft) { draft = createCommodoreDraft(port, limits); bucket.drafts.set(theaterId, draft); }
   return draft;
 }
-const commodoreDraftFocusListeners = new Map<string, Set<() => void>>();
-function subscribeCommodoreDraftFocus(theaterId: string, listener: () => void): () => void {
-  const set = commodoreDraftFocusListeners.get(theaterId) ?? new Set<() => void>();
+
+function subscribeCommodoreDraftFocus(
+  theaterId: string,
+  listener: () => void,
+  server?: ServerStore | null,
+): () => void {
+  const bucket = resolveDraftsBucket(server);
+  const set = bucket.focusListeners.get(theaterId) ?? new Set<() => void>();
   set.add(listener);
-  commodoreDraftFocusListeners.set(theaterId, set);
-  return () => { set.delete(listener); if (set.size === 0) commodoreDraftFocusListeners.delete(theaterId); };
+  bucket.focusListeners.set(theaterId, set);
+  return () => { set.delete(listener); if (set.size === 0) bucket.focusListeners.delete(theaterId); };
 }
+
 /** OpenUI 초안 단추가 사령관 입력창에 텍스트를 채우고(전송하지 않음) 데스크톱 입력창에 초점을 옮긴다. */
 export function fillCommodoreComposerDraft(theaterId: string, text: string): void {
-  const draft = commodoreDraft(theaterId);
+  const bucket = resolveDraftsBucket();
+  let draft = bucket.drafts.get(theaterId);
+  if (!draft) { draft = createCommodoreDraft(); bucket.drafts.set(theaterId, draft); }
   const current = draft.read();
   draft.update({ text, references: [], textRevision: current.textRevision + 1, budgetNotice: null });
-  for (const listener of commodoreDraftFocusListeners.get(theaterId) ?? []) listener();
+  for (const listener of bucket.focusListeners.get(theaterId) ?? []) listener();
 }
 
 /**
  * 사령관 입력창 수신함 — 대화 옆 칸의 플릿 브라우저가 맡긴 주석·스크린샷. 입력창이 서 있고 받을 수 있으면 곧장 붙여넣기와 같은 길
  * (업로드 → 칩)로 세우고, 아니면 받을 수 있게 될 때 꺼낸다. 보내지는 않는다 — 발사는 언제나 사람의 Enter 다.
  */
-const commodoreInbox = new Map<string, File[]>();
-const commodoreInboxListeners = new Map<string, Set<() => void>>();
 export function attachToCommodoreComposer(theaterId: string, files: readonly File[]): void {
   if (files.length === 0) return;
-  commodoreInbox.set(theaterId, [...(commodoreInbox.get(theaterId) ?? []), ...files]);
-  for (const listener of commodoreInboxListeners.get(theaterId) ?? []) listener();
+  const bucket = resolveDraftsBucket();
+  bucket.inbox.set(theaterId, [...(bucket.inbox.get(theaterId) ?? []), ...files]);
+  for (const listener of bucket.inboxListeners.get(theaterId) ?? []) listener();
 }
-function drainCommodoreInbox(theaterId: string): File[] {
-  const files = commodoreInbox.get(theaterId) ?? [];
-  commodoreInbox.delete(theaterId);
+function drainCommodoreInbox(theaterId: string, server?: ServerStore | null): File[] {
+  const bucket = resolveDraftsBucket(server);
+  const files = bucket.inbox.get(theaterId) ?? [];
+  bucket.inbox.delete(theaterId);
   return files;
 }
-function subscribeCommodoreInbox(theaterId: string, listener: () => void): () => void {
-  const set = commodoreInboxListeners.get(theaterId) ?? new Set<() => void>();
+function subscribeCommodoreInbox(
+  theaterId: string,
+  listener: () => void,
+  server?: ServerStore | null,
+): () => void {
+  const bucket = resolveDraftsBucket(server);
+  const set = bucket.inboxListeners.get(theaterId) ?? new Set<() => void>();
   set.add(listener);
-  commodoreInboxListeners.set(theaterId, set);
-  return () => { set.delete(listener); if (set.size === 0) commodoreInboxListeners.delete(theaterId); };
+  bucket.inboxListeners.set(theaterId, set);
+  return () => { set.delete(listener); if (set.size === 0) bucket.inboxListeners.delete(theaterId); };
 }
 
 /** 폰 사령관 화면의 「보내는 중…」 말풍선 — 확정 줄이 오기 전까지 기록 맨 아래에 선다. 이미지는 보낸 썸네일 그대로다. */
@@ -746,8 +803,9 @@ interface CommodoreComposerProps {
 const touchFirst = () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
 
 export function CommodoreComposer(props: CommodoreComposerProps) {
-  // Theater가 바뀌면 /clear 확인·메뉴·조합 상태도 새 대화의 것이 된다. 초안만 외부 메모리에서 복원한다.
-  return <CommodoreComposerBody key={props.theaterId} {...props} />;
+  const activeServer = useOptionalActiveServerStore() ?? getTransitionalServer();
+  // Theater·활성 서버가 바뀌면 /clear 확인·메뉴·조합 상태도 새 대화의 것이 된다. 초안만 서버별 외부 메모리에서 복원한다.
+  return <CommodoreComposerBody key={`${activeServer?.id ?? ""}:${props.theaterId}`} server={activeServer} {...props} />;
 }
 
 /**
@@ -755,10 +813,10 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ t, theaterId, active, running = false, phone, topEntries, decisionDock, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, trailing, cliGate = false, cliFailure = null }: CommodoreComposerProps) {
+function CommodoreComposerBody({ server, t, theaterId, active, running = false, phone, topEntries, decisionDock, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, trailing, cliGate = false, cliFailure = null }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
   const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
   const ct = composerT(commodoreLanguage());
-  const draft = commodoreDraft(theaterId, attachmentPort, attachmentLimits);
+  const draft = commodoreDraft(theaterId, attachmentPort, attachmentLimits, server);
   const { text, references, sending, budgetNotice } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   // CLI 문은 사령관 1:1 대화만 세운다 — TaskForce·Inbox의 같은 캡슐은 이번 범위 밖이다.
   const cli = useCommodoreCliStatus(theaterId, cliGate, cliFailure);
@@ -856,16 +914,16 @@ function CommodoreComposerBody({ t, theaterId, active, running = false, phone, t
   const takeInbox = useRef<() => void>(() => undefined);
   takeInbox.current = () => {
     if (!usable || draft.read().sending || clear.busy) return;
-    const files = drainCommodoreInbox(theaterId);
+    const files = drainCommodoreInbox(theaterId, server);
     if (files.length === 0) return;
     addFiles(files);
     if (!phone) inputRef.current?.focus();
   };
-  useEffect(() => subscribeCommodoreInbox(theaterId, () => takeInbox.current()), [theaterId]);
+  useEffect(() => subscribeCommodoreInbox(theaterId, () => takeInbox.current(), server), [theaterId, server]);
   useEffect(() => subscribeCommodoreDraftFocus(theaterId, () => {
     if (phone) return;
     window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-  }), [theaterId, phone]);
+  }, server), [theaterId, phone, server]);
   // 다른 표면이 인용을 붙이면 커서가 이 입력창으로 온다(폰은 화면 키보드를 올리지 않는다). 처음 서는 순간의 기존 칩은 초점을 가져가지 않는다.
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
@@ -1002,7 +1060,7 @@ const DESCRIPTION_BOX_HEIGHT_KEY = "fleet-console.commodore.directiveBoxHeight";
 
 function readDescriptionBoxHeight(): number | null {
   try {
-    const raw = localStorage.getItem(DESCRIPTION_BOX_HEIGHT_KEY);
+    const raw = hasTransitionalStorage() ? getTransitionalStorage().device.get(DESCRIPTION_BOX_HEIGHT_KEY) : null;
     if (raw === null) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (typeof parsed !== "number" || !Number.isFinite(parsed)) return null;
@@ -1015,7 +1073,11 @@ function readDescriptionBoxHeight(): number | null {
 function saveDescriptionBoxHeight(height: number): void {
   if (!Number.isFinite(height)) return;
   const rounded = Math.min(DESCRIPTION_BOX_MAX_HEIGHT, Math.max(DESCRIPTION_BOX_MIN_HEIGHT, Math.round(height)));
-  try { localStorage.setItem(DESCRIPTION_BOX_HEIGHT_KEY, JSON.stringify(rounded)); } catch { /* ignore */ }
+  try {
+    if (hasTransitionalStorage()) {
+      getTransitionalStorage().device.set(DESCRIPTION_BOX_HEIGHT_KEY, JSON.stringify(rounded));
+    }
+  } catch { /* ignore */ }
 }
 
 /**

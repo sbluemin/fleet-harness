@@ -2,6 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 
 import {
@@ -23,6 +25,22 @@ import {
   saveSuggestionSettings,
   useSuggestionSettings,
 } from "../features/browser/client/suggestion-settings.js";
+import {
+  attachToCommodoreComposer,
+  CommodoreComposer,
+  fillCommodoreComposerDraft,
+} from "../features/commodore/client/commodore-inbox-section.js";
+import { getT as getCommodoreT } from "../features/commodore/client/i18n/index.js";
+import {
+  readCommodoreMapMode,
+  readCommodoreMapSelection,
+  requestCommodoreMapEdit,
+  setCommodoreMapMode,
+  setCommodoreMapSelection,
+  useCommodoreMapEditRequest,
+  useCommodoreMapMode,
+  useCommodoreMapSelection,
+} from "../features/commodore/client/commodore-map/map-mode.js";
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
 import {
   installGlobalPlugins,
@@ -31,6 +49,9 @@ import {
   useGlobalPlugins,
 } from "../features/commodore/client/global-plugins.js";
 import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
+import { rememberSeen } from "../features/onboarding/client/seen-store.js";
+import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
+import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,6 +63,33 @@ function createDeferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function makeGlobalSettings(overrides: Partial<GlobalSettingsState> = {}): GlobalSettingsState {
+  return {
+    consolePortMode: "dynamic",
+    consoleStaticPort: null,
+    seenFeatureTours: [],
+    theme: "dark",
+    sideBarDoubleClickOpen: false,
+    lightMotion: false,
+    avatarFuzz: 1.05,
+    commodoreComposerChipsExpanded: false,
+    commanderSort: null,
+    commanderFolds: null,
+    commanderKeepExpanded: null,
+    commanderShowSettled: null,
+    conversationView: null,
+    lowerUnfocusedFrameRate: true,
+    taskforceBubbleColor: false,
+    shortcuts: {},
+    fonts: DEFAULT_FONTS,
+    uiFont: { source: "builtin", id: "manrope", size: 14 },
+    language: "auto",
+    experiments: DEFAULT_EXPERIMENT_SETTINGS,
+    archiveRetentionDays: null,
+    ...overrides,
+  };
 }
 
 describe("feature-b (다) store multi-server isolation", () => {
@@ -60,6 +108,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       bindTransitionalServer(null)();
       resetUnmigratedStoresForConnectionSwitch();
     });
+    vi.useRealTimers();
     testStorage?.unbind();
     testStorage = null;
     document.body.replaceChildren();
@@ -301,5 +350,164 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current()).toEqual({ view: null, error: null });
     await act(async () => { await loadGlobalPlugins(); });
     expect(probe.current().view?.plugins).toEqual(["alpha@market"]);
+  });
+
+  it("cancels pending seen-store retry loops on A -> B switch so A never writes into B", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let failAlpha = true;
+    const alphaPuts: unknown[] = [];
+    const betaPuts: unknown[] = [];
+
+    const storeA = makeServer("srv-a", async (path, init) => {
+      if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { seenFeatureTours?: string[] };
+        alphaPuts.push(body);
+        if (failAlpha) return new Response(JSON.stringify({ error: "busy" }), { status: 503 });
+        return Response.json({ state: makeGlobalSettings({ seenFeatureTours: body.seenFeatureTours ?? [] }) });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const storeB = makeServer("srv-b", async (path, init) => {
+      if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { seenFeatureTours?: string[] };
+        betaPuts.push(body);
+        return Response.json({ state: makeGlobalSettings({ seenFeatureTours: body.seenFeatureTours ?? [] }) });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    bindTransitionalServer(storeA);
+    hydrateGlobalSettings(makeGlobalSettings({ seenFeatureTours: [] }));
+
+    // Start rememberSeen on A while PUT fails -> enters 500ms retry sleep
+    rememberSeen(["alpha-tour"]);
+    await vi.waitFor(() => {
+      expect(alphaPuts).toHaveLength(1);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+    });
+
+    // Switch A -> B: pending retry timer is cancelled immediately, B receives 0 writes from A
+    switchTo(storeB);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(betaPuts).toHaveLength(0);
+
+    // Return B -> A with A healthy: new rememberSeen writes cleanly to A
+    failAlpha = false;
+    switchTo(storeA);
+    hydrateGlobalSettings(makeGlobalSettings({ seenFeatureTours: [] }));
+    rememberSeen(["alpha-tour"]);
+    await vi.waitFor(() => expect(alphaPuts).toHaveLength(2));
+    expect(betaPuts).toHaveLength(0);
+  });
+
+  it("resets commodore map-mode, selection, and editRequest on A -> B and B -> A switches", () => {
+    const storeA = makeServer("srv-a", () => new Response(null, { status: 404 }));
+    const storeB = makeServer("srv-b", () => new Response(null, { status: 404 }));
+    const probe = mountProbe(() => ({
+      mode: useCommodoreMapMode("comm-shared"),
+      selected: useCommodoreMapSelection("comm-shared"),
+      edit: useCommodoreMapEditRequest("comm-shared"),
+    }));
+
+    bindTransitionalServer(storeA);
+    act(() => {
+      setCommodoreMapMode("comm-shared", "map");
+      setCommodoreMapSelection("comm-shared", "intel");
+      requestCommodoreMapEdit("comm-shared", "desc");
+    });
+    expect(probe.current().mode).toBe("map");
+    expect(probe.current().selected).toBe("desc");
+    expect(probe.current().edit?.target).toBe("desc");
+
+    // Switch A -> B: synchronously clears map state so B never sees A's mode/selection
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(readCommodoreMapMode("comm-shared")).toBe("chat");
+    expect(readCommodoreMapSelection("comm-shared")).toBeNull();
+    expect(probe.current()).toEqual({ mode: "chat", selected: null, edit: null });
+
+    // Set distinct map state on B, then switch B -> A: clears B cleanly
+    act(() => {
+      setCommodoreMapMode("comm-shared", "map");
+      setCommodoreMapSelection("comm-shared", "intel");
+    });
+    expect(probe.current().mode).toBe("map");
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(probe.current()).toEqual({ mode: "chat", selected: null, edit: null });
+  });
+
+  it("retains commodore:drafts text and attachments per server across A -> B -> A without cross-leaking", async () => {
+    const storeA = makeServer("srv-a", () => new Response(null, { status: 404 }));
+    const storeB = makeServer("srv-b", () => new Response(null, { status: 404 }));
+    let uploadSeq = 0;
+    const attachmentPort = {
+      upload: vi.fn(async (file: File) => ({
+        id: `att-${++uploadSeq}`,
+        name: file.name,
+        mimeType: file.type || "image/png",
+        size: file.size,
+      })),
+      discard: vi.fn(async () => undefined),
+    };
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+
+    const renderComposer = () => {
+      act(() => {
+        root.render(createElement(CommodoreComposer, {
+          t: getCommodoreT("en"),
+          theaterId: "theater-shared",
+          active: true,
+          attachmentPort,
+          onFail: vi.fn(),
+          onClear: vi.fn(),
+        }));
+      });
+    };
+
+    // Populate draft text + inbox attachment on Server A
+    bindTransitionalServer(storeA);
+    renderComposer();
+    await act(async () => {
+      fillCommodoreComposerDraft("theater-shared", "Alpha unsent draft");
+      attachToCommodoreComposer("theater-shared", [new File(["aaa"], "alpha.png", { type: "image/png" })]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector<HTMLElement>('[role="textbox"]')?.textContent).toBe("Alpha unsent draft");
+    expect(host.innerHTML).toContain("alpha.png");
+
+    // Switch A -> B: B sees clean empty draft and zero A attachments
+    bindTransitionalServer(storeB);
+    renderComposer();
+    expect(host.querySelector<HTMLElement>('[role="textbox"]')?.textContent).toBe("");
+    expect(host.innerHTML).not.toContain("alpha.png");
+
+    // Populate distinct draft + attachment on Server B
+    await act(async () => {
+      fillCommodoreComposerDraft("theater-shared", "Beta unsent draft");
+      attachToCommodoreComposer("theater-shared", [new File(["bbb"], "beta.png", { type: "image/png" })]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector<HTMLElement>('[role="textbox"]')?.textContent).toBe("Beta unsent draft");
+    expect(host.innerHTML).toContain("beta.png");
+
+    // Switch B -> A: Server A's original draft and attachment are preserved verbatim
+    bindTransitionalServer(storeA);
+    renderComposer();
+    expect(host.querySelector<HTMLElement>('[role="textbox"]')?.textContent).toBe("Alpha unsent draft");
+    expect(host.innerHTML).toContain("alpha.png");
+    expect(host.innerHTML).not.toContain("beta.png");
   });
 });

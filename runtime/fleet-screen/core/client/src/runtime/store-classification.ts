@@ -56,6 +56,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
 
   // ── (가) 기능 서버 범위 — 이미 ServerStore.retain 분리 완료 ───────────────────────────
   { path: "features/browser/client/browser-surface.ts", category: "per-server", owner: "feature-b", retainKey: "browser-surface" },
+  { path: "features/commodore/client/commodore-inbox-section.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:drafts" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
@@ -117,13 +118,12 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
   { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:suggestion-settings') 등록" },
-  { path: "features/commodore/client/commodore-inbox-section.tsx", category: "reset-on-switch", owner: "feature-b", note: "모듈 전역 commodoreDrafts(M3에서 commodore:drafts로 분리)" },
   { path: "features/commodore/client/commodore-list.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b" },
+  { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:map-mode') 등록" },
   { path: "features/commodore/client/commodore-state.ts", category: "reset-on-switch", owner: "feature-b" },
   { path: "features/commodore/client/global-plugins.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:global-plugins') 등록" },
   { path: "features/commodore/client/taskforce/state.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/onboarding/client/seen-store.ts", category: "reset-on-switch", owner: "feature-b" },
+  { path: "features/onboarding/client/seen-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('onboarding:seen') 등록(재시도 취소)" },
   { path: "features/settings/client/global-settings-store.ts", category: "reset-on-switch", owner: "feature-b" },
   { path: "features/the-world/client/world-store.ts", category: "reset-on-switch", owner: "feature-b" },
 ];
