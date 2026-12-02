@@ -26,7 +26,6 @@ final class AppearanceBridgeTests: XCTestCase {
       ##"{"v":1,"type":"chrome","top":"#000000","bottom":"bg"}"##,
       #"{"v":1,"type":"edge","on":true,"extra":1}"#,
       #"{"v":1,"type":"edge"}"#,
-      #"{"v":1,"type":"edge","on":false}"#,
       #"{"v":1,"type":"edge","on":1}"#,
       #"{"v":1,"type":"edge","on":"true"}"#,
       #"{"v":1,"type":"consoles","origin":"https://other.example"}"#,
@@ -40,8 +39,134 @@ final class AppearanceBridgeTests: XCTestCase {
       XCTAssertNil(AppearanceBridge.accept(fromCommittedView: true, isMainFrame: true, fromGatewayOrigin: true, body: body), "\(String(describing: body))")
     }
     XCTAssertEqual(AppearanceBridge.accept(fromCommittedView: true, isMainFrame: true, fromGatewayOrigin: true, body: #"{"v":1,"type":"consoles"}"#), .consoles)
-    XCTAssertEqual(AppearanceBridge.accept(fromCommittedView: true, isMainFrame: true, fromGatewayOrigin: true, body: #"{"v":1,"type":"edge","on":true}"#), .edge)
+    XCTAssertEqual(AppearanceBridge.accept(fromCommittedView: true, isMainFrame: true, fromGatewayOrigin: true, body: #"{"v":1,"type":"edge","on":true}"#), .edge(on: true))
+    XCTAssertEqual(AppearanceBridge.accept(fromCommittedView: true, isMainFrame: true, fromGatewayOrigin: true, body: #"{"v":1,"type":"edge","on":false}"#), .edge(on: false))
     XCTAssertNil(AppearanceBridge.accept(fromCommittedView: false, isMainFrame: true, fromGatewayOrigin: true, body: #"{"v":1,"type":"edge","on":true}"#))
+  }
+
+  func testAcceptsV11ShellBridgeMessagesAndRejectsMalformedPayloads() throws {
+    let accept = { (body: String) in
+      AppearanceBridge.accept(fromCommittedView: true, isMainFrame: true, fromGatewayOrigin: true, body: body)
+    }
+    // colors
+    let colorsBody = ##"{"v":1,"type":"colors","scheme":"dark","background":"#111111","foreground":"#ffffff","bg":"#101010","bgDeep":"#080808","surface":"#202020","scrim":"#00000080"}"##
+    XCTAssertEqual(accept(colorsBody), .colors(ShellColors(
+      scheme: "dark", background: "#111111", foreground: "#ffffff",
+      bg: "#101010", bgDeep: "#080808", surface: "#202020", scrim: "#00000080"
+    )))
+    XCTAssertNil(accept(##"{"v":1,"type":"colors","scheme":"sepia","background":"#111111","foreground":"#ffffff","bg":"#101010","bgDeep":"#080808","surface":"#202020","scrim":"#000000"}"##))
+    XCTAssertNil(accept(##"{"v":1,"type":"colors","scheme":"dark","background":"red","foreground":"#ffffff","bg":"#101010","bgDeep":"#080808","surface":"#202020","scrim":"#000000"}"##))
+
+    // store
+    XCTAssertEqual(accept(#"{"v":1,"type":"store","key":"fleet.k","value":"val"}"#), .store(key: "fleet.k", value: "val"))
+    XCTAssertEqual(accept(#"{"v":1,"type":"store","key":"fleet.k","value":null}"#), .store(key: "fleet.k", value: nil))
+    XCTAssertNil(accept(#"{"v":1,"type":"store","key":"","value":"x"}"#))
+    XCTAssertNil(accept(#"{"v":1,"type":"store","key":"bad\nkey","value":"x"}"#))
+    XCTAssertNil(accept(#"{"v":1,"type":"store","key":"fleet.k","value":123}"#))
+
+    // store over 512 KiB drops and logs key name only
+    var dropped: [String] = []
+    FleetLog.setStorageDropSink { dropped.append($0) }
+    defer { FleetLog.setStorageDropSink(nil) }
+    let bigVal = String(repeating: "a", count: DeviceStorage.maxValueBytes + 1)
+    XCTAssertNil(accept(#"{"v":1,"type":"store","key":"big.key","value":"\#(bigVal)"}"#))
+    XCTAssertEqual(dropped, ["big.key"])
+
+    // open
+    XCTAssertEqual(accept(#"{"v":1,"type":"open","url":"https://example.com/docs"}"#), .open(url: URL(string: "https://example.com/docs")!))
+    XCTAssertNil(accept(#"{"v":1,"type":"open","url":"javascript:alert(1)"}"#))
+    XCTAssertNil(accept(#"{"v":1,"type":"open","url":"https://user:pass@example.com/"}"#))
+
+    // locale
+    XCTAssertEqual(accept(#"{"v":1,"type":"locale","locale":"ko-KR"}"#), .locale("ko-KR"))
+    XCTAssertEqual(accept(#"{"v":1,"type":"locale","locale":"en"}"#), .locale("en"))
+    XCTAssertNil(accept(#"{"v":1,"type":"locale","locale":"ko_KR"}"#))
+    XCTAssertNil(accept(#"{"v":1,"type":"locale","locale":"\#(String(repeating: "a", count: 36))"}"#))
+
+    // ready
+    XCTAssertEqual(accept(#"{"v":1,"type":"ready"}"#), .ready)
+    XCTAssertNil(accept(#"{"v":1,"type":"ready","extra":1}"#))
+
+    // AppearanceStore locale persistence
+    let kv = InMemoryKeyValueStore()
+    let store = AppearanceStore(store: kv)
+    XCTAssertNil(store.loadLocale())
+    store.saveLocale("ko-KR")
+    XCTAssertEqual(store.loadLocale(), "ko-KR")
+  }
+
+  func testAppScriptIncludesSystemFontScaleAndOmitsLegacyConsoleAndConsoles() throws {
+    let script = AppearanceBridge.appScript(
+      .standard, systemDark: true, systemFontScale: 1.25, appVersion: "1.2.3",
+      insets: AppearanceInsets(top: 59, right: 0, bottom: 34, left: 0),
+      gatewayOrigin: "https://127.0.0.1:41234"
+    )
+    let start = try XCTUnwrap(script.range(of: "JSON.parse("))
+    let end = try XCTUnwrap(script.range(of: "); if (v.app)"))
+    let literal = String(script[start.upperBound..<end.lowerBound])
+    let json = try JSONDecoder().decode(String.self, from: Data(literal.utf8))
+    let value = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    XCTAssertEqual(Set(value.keys), ["v", "colorMode", "systemScheme", "fontScale", "systemFontScale", "app", "chrome", "insets"])
+    XCTAssertEqual((value["systemFontScale"] as? NSNumber)?.doubleValue, 1.25)
+    XCTAssertNil(value["console"])
+    XCTAssertNil(value["consoles"])
+  }
+
+  func testServersBridgeExportsOnlySafeFieldsToneNamesAndEnforcesSizeCap() throws {
+    let kv = InMemoryKeyValueStore()
+    let store = TargetStore(store: kv)
+    let r1 = try XCTUnwrap(store.upsertRecord(PersistedTarget(
+      origin: "https://secret-host-a.example:7443", hostname: "secret-host-a.example", port: 7443,
+      label: "Alpha Mac", fingerprint: String(repeating: "A", count: 64),
+      loopback: LoopbackIdentity(host: "127.0.0.1", port: 0)
+    )))
+    let r2 = try XCTUnwrap(store.upsertRecord(PersistedTarget(
+      origin: "https://secret-host-b.example:8443", hostname: "secret-host-b.example", port: 8443,
+      label: "베타", fingerprint: String(repeating: "B", count: 64),
+      loopback: LoopbackIdentity(host: "127.0.0.1", port: 0)
+    )))
+    let item1 = ServerPresentationItem.from(record: r1, state: .ready)
+    let item2 = ServerPresentationItem.from(record: r2, state: .closed)
+    XCTAssertEqual(item1.letters, "A")
+    XCTAssertEqual(item2.letters, "베")
+    let allowedTones: Set<String> = ["crimson", "amber", "moss", "teal", "cerulean", "indigo", "plum", "rose"]
+    XCTAssertTrue(allowedTones.contains(item1.tone))
+    XCTAssertTrue(allowedTones.contains(item2.tone))
+    // ConsolePresentation.of와 같은 색·글자 계산 보장
+    let legacy = try XCTUnwrap(ConsolePresentation.of(label: "Alpha Mac", origin: "https://secret-host-a.example:7443", hostname: "secret-host-a.example", port: 7443))
+    XCTAssertEqual(item1.tone, legacy.tone)
+    XCTAssertEqual(item1.letters, legacy.monogram)
+
+    let snap = MobileServersSnapshot(preferred: r1.id, servers: [item1, item2])
+    let encoded = snap.encoded()
+    let text = String(decoding: encoded, as: UTF8.self)
+    for forbidden in ["secret-host-a", "secret-host-b", "7443", "8443", "AAAAAAAA", "BBBBBBBB", "127.0.0.1"] {
+      XCTAssertFalse(text.contains(forbidden), "leaked \(forbidden)")
+    }
+    let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    XCTAssertEqual(parsed["v"] as? Int, 1)
+    XCTAssertEqual(parsed["preferred"] as? String, r1.id)
+    let servers = try XCTUnwrap(parsed["servers"] as? [[String: Any]])
+    XCTAssertEqual(servers.count, 2)
+    XCTAssertEqual(Set(servers[0].keys), ["id", "label", "letters", "tone", "state"])
+    XCTAssertEqual(servers[0]["state"] as? String, "ready")
+    XCTAssertEqual(servers[1]["state"] as? String, "closed")
+
+    // callEventScript는 request id만 싣고 링크를 싣지 않는다.
+    let callScript = try XCTUnwrap(ServersBridge.callEventScript(requestId: "req-123", gatewayOrigin: "https://127.0.0.1:41234"))
+    XCTAssertTrue(callScript.contains("fleet-mobile-call"))
+    XCTAssertTrue(callScript.contains("req-123"))
+
+    // lifecycleEventScript는 resume/online만 허용하고 정확한 앱 출처와 주 프레임으로 제한한다(규격 5.1절).
+    let resumeScript = try XCTUnwrap(ServersBridge.lifecycleEventScript(type: "resume", gatewayOrigin: "https://127.0.0.1:41234"))
+    XCTAssertTrue(resumeScript.contains("fleet-mobile-lifecycle"))
+    XCTAssertTrue(resumeScript.contains("https://127.0.0.1:41234"))
+    XCTAssertTrue(resumeScript.contains("\\\"type\\\":\\\"resume\\\""))
+    let onlineScript = try XCTUnwrap(ServersBridge.lifecycleEventScript(type: "online", gatewayOrigin: "https://127.0.0.1:41234"))
+    XCTAssertTrue(onlineScript.contains("fleet-mobile-lifecycle"))
+    XCTAssertTrue(onlineScript.contains("\\\"type\\\":\\\"online\\\""))
+    XCTAssertNil(ServersBridge.lifecycleEventScript(type: "other", gatewayOrigin: "https://127.0.0.1:41234"))
+    XCTAssertNil(ServersBridge.lifecycleEventScript(type: "", gatewayOrigin: "https://127.0.0.1:41234"))
   }
 
   func testAcceptsTheSeamlessShapesKeyForKey() {

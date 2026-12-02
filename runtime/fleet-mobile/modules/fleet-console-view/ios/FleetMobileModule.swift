@@ -20,8 +20,14 @@ public final class FleetMobileModule: Module {
         view.renameTarget(origin, label) { promise.resolve($0) }
       }
       AsyncFunction("listTargets") { (view: FleetConsoleView) -> [[String: Any]] in view.listTargets() }
-      AsyncFunction("navigateBack") { (view: FleetConsoleView) -> Bool in view.navigateBack() }
+      AsyncFunction("navigateBack") { (view: FleetConsoleView, promise: Promise) in
+        view.navigateBack { promise.resolve($0) }
+      }
+      AsyncFunction("completeScan") { (view: FleetConsoleView, requestId: String, accessLink: String?) in
+        view.completeScan(requestId, accessLink)
+      }
       AsyncFunction("getAppearance") { (view: FleetConsoleView) -> [String: Any] in view.getAppearance() }
+      AsyncFunction("getLocale") { (view: FleetConsoleView) -> String? in view.getLocale() }
       AsyncFunction("setNavigationBarStyle") { (view: FleetConsoleView, dark: Bool) in view.setNavigationBarStyle(dark) }
     }
   }
