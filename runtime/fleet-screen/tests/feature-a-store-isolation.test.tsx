@@ -42,7 +42,7 @@ import { ConversationCommodoreContext } from "../features/execution/client/agent
 import { markLedgerSplitPane } from "../features/execution/client/agent/chat/group/ledger-split-panes.js";
 import { getObjectiveReveal, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
 import { getAgentState, getSessionStep, hydrateSessions, selectSession } from "../features/execution/client/agent/store.js";
-import { approvalOpen, openApprovalList } from "../features/execution/client/approval/store.js";
+import { approvalItems, approvalOpen, installApprovals, openApprovalList } from "../features/execution/client/approval/store.js";
 import {
   getDepartureIds,
   getIdleArrivalIds,
@@ -59,6 +59,7 @@ import {
 } from "../features/execution/client/objective-view-state.js";
 import {
   getStandaloneCliState,
+  selectStandaloneCli,
   toggleStandaloneCli,
 } from "../features/execution/client/standalone-cli/store.js";
 import {
@@ -126,14 +127,10 @@ import { openTheaterInbox, readTheaterInbox } from "../features/workspace/client
 
 const EXPECTED_FEATURE_A_RESET_KEYS = [
   "ai-gateway:model-roster",
-  "execution:approvals",
-  "execution:commander-ledger",
   "execution:conversation-view",
   "execution:group-timeline",
   "execution:ledger-split-panes",
-  "execution:marks",
   "execution:objective-reveals",
-  "execution:standalone-cli",
   "objectives:followups",
   "objectives:result-window",
   "objectives:shared-folder-count",
@@ -159,8 +156,12 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
 
 const PROMOTED_RETAINED_KEYS = [
   "execution:agent",
+  "execution:approvals",
+  "execution:commander-ledger",
   "execution:composer-inbox",
   "execution:group-drafts",
+  "execution:marks",
+  "execution:standalone-cli",
   "execution:view-state",
   "workspace:conversation-surface",
 ] as const;
@@ -821,5 +822,85 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("beta-repo");
     expect(getAgentState().activeTerminalSessionId).toBe("sess-beta-term");
     expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "write_file" });
+  });
+
+  it("retains Batch 3b stores (approvals, objective-marks, standalone-cli, commander-ledger) per server across A -> B -> A while closing transient chrome", async () => {
+    const serverA = createMockServer("srv-a", (path) => {
+      if (path === "/api/v1/approvals/list") {
+        return new Response(JSON.stringify({
+          requests: [{ id: "appr-a1", type: "tool", status: "pending", createdAt: 100, payload: {} }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (path === "/api/v1/standalone-cli/state") {
+        return new Response(JSON.stringify({
+          slots: { claude: { live: true, installed: true, commodoreId: "c-a", theaterId: "t-a" } },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    const serverB = createMockServer("srv-b", (path) => {
+      if (path === "/api/v1/approvals/list") {
+        return new Response(JSON.stringify({
+          requests: [{ id: "appr-b1", type: "tool", status: "pending", createdAt: 200, payload: {} }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (path === "/api/v1/standalone-cli/state") {
+        return new Response(JSON.stringify({
+          slots: { claude: { live: false, installed: true, commodoreId: null, theaterId: null } },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    unbindServer = bindTransitionalServer(serverA);
+    const disposeApprovals = installApprovals();
+    cleanups.push(disposeApprovals);
+    await vi.waitFor(() => expect(approvalItems().map((item) => item.id)).toEqual(["appr-a1"]));
+    openApprovalList();
+    expect(approvalOpen()).toBe(true);
+
+    markDeparture("obj-shared");
+    markIdleArrival("obj-shared");
+    setObjectiveStatusDetail("obj-shared", "Alpha running");
+
+    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" });
+    expect(getStandaloneCliState().paletteOpen).toBe(true);
+    await selectStandaloneCli("claude");
+    expect(getStandaloneCliState().slots.claude.placement).toEqual({ commodoreId: "c-a", theaterId: "t-a" });
+    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" }); // hide terminal
+    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" }); // open palette transiently
+    expect(getStandaloneCliState().paletteOpen).toBe(true);
+
+    setCommanderLedger("obj-shared", true);
+    const unframeA = frameCommanderLedger("obj-shared");
+    cleanups.push(unframeA);
+
+    // ── Switch A -> B: zero Server A leak; Server B hydrates its own approvals ──
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverB);
+    resetUnmigratedStoresForConnectionSwitch();
+
+    expect(approvalOpen()).toBe(false);
+    await vi.waitFor(() => expect(approvalItems().map((item) => item.id)).toEqual(["appr-b1"]));
+    expect(getDepartureIds().size).toBe(0);
+    expect(getIdleArrivalIds().size).toBe(0);
+    expect(getObjectiveStatusDetailSnapshot("obj-shared")).toEqual({ detail: null, activityChangedAt: null });
+    expect(getStandaloneCliState().paletteOpen).toBe(false);
+    expect(getStandaloneCliState().slots.claude.placement).toBeNull();
+    expect(isCommanderLedgerChosen("obj-shared")).toBe(false);
+
+    // ── Switch B -> A: Server A state preserved intact, transient popovers closed ──
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverA);
+    resetUnmigratedStoresForConnectionSwitch();
+
+    expect(approvalItems().map((item) => item.id)).toEqual(["appr-a1"]);
+    expect(approvalOpen()).toBe(false);
+    expect(getDepartureIds().has("obj-shared")).toBe(true);
+    expect(getIdleArrivalIds().has("obj-shared")).toBe(true);
+    expect(getObjectiveStatusDetailSnapshot("obj-shared").detail).toBe("Alpha running");
+    expect(getStandaloneCliState().paletteOpen).toBe(false);
+    expect(getStandaloneCliState().slots.claude.placement).toEqual({ commodoreId: "c-a", theaterId: "t-a" });
+    expect(isCommanderLedgerChosen("obj-shared")).toBe(true);
   });
 });

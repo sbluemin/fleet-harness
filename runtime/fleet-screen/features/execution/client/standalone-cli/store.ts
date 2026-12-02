@@ -1,7 +1,7 @@
-import { useSyncExternalStore } from "react";
-import { isConnectionSwitchedError } from "../../../../core/client/src/runtime/server-store.js";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
-import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
+import { useCallback, useSyncExternalStore } from "react";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { isConnectionSwitchedError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer, serverRequest, subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 독립 CLI(Claude Code) 패널과 선택 팔레트의 화면 상태. Console 하나에 1슬롯이다.
@@ -9,7 +9,10 @@ import { serverRequest } from "../../../../core/client/src/runtime/transitional/
  * 패널을 닫는 것은 숨기는 것이다 — 표면(터미널)은 마운트된 채 남아 PTY와 화면·스크롤·입력 줄을 그대로 쥐고,
  * 다시 열면 같은 화면이 선다. PTY가 끝났을 때(`/exit` 또는 팔레트 종료)만 그 CLI의 표면을 걷고,
  * 다음 열기가 그때 보는 Theater에서 새로 띄운다.
+ * 서버별 `ServerStore.retain("execution:standalone-cli")`로 분리되어 전환 시 팔레트(`paletteOpen`)만 닫고
+ * 각 서버의 슬롯 상태는 복귀 시 즉시 복원된다.
  */
+export const STANDALONE_CLI_RETAIN_KEY = "execution:standalone-cli";
 export const STANDALONE_CLI_KINDS = ["claude"] as const;
 export type StandaloneCliKind = (typeof STANDALONE_CLI_KINDS)[number];
 
@@ -56,53 +59,8 @@ function emptySlot(): StandaloneCliSlotViewState {
   return { placement: null, installed: true, live: false, serverPlacement: null, generation: 0, failed: false };
 }
 
-let state: StandaloneCliViewState = {
-  activeCli: null,
-  lastCli: null,
-  paletteOpen: false,
-  viewed: { commodoreId: null, theaterId: null },
-  needsTheater: false,
-  focusRequest: 0,
-  slots: {
-    claude: emptySlot(),
-  },
-};
-
-const listeners = new Set<() => void>();
-let refreshSeq = 0;
-
-/**
- * 열기 직전에 포커스가 있던 곳(보던 대화의 입력창 등). 닫으면 그리로 돌려준다.
- */
-let returnFocus: HTMLElement | null = null;
-
-function rememberReturnFocus(): void {
-  if (typeof document === "undefined") return;
-  const active = document.activeElement;
-  returnFocus = active instanceof HTMLElement
-    && active !== document.body
-    && active.closest(".standalone-cli-layer") === null
-    && active.closest(".standalone-cli-palette-overlay") === null
-    ? active
-    : null;
-}
-
-/** 닫힌 패널·팔레트가 포커스를 돌려줄 곳을 한 번 꺼낸다. */
-export function takeStandaloneCliReturnFocus(): HTMLElement | null {
-  const target = returnFocus;
-  returnFocus = null;
-  return target;
-}
-
-function write(next: StandaloneCliViewState): void {
-  state = next;
-  for (const listener of listeners) listener();
-}
-
-registerConnectionSwitchReset("execution:standalone-cli", () => {
-  refreshSeq += 1;
-  returnFocus = null;
-  write({
+function createInitialState(): StandaloneCliViewState {
+  return {
     activeCli: null,
     lastCli: null,
     paletteOpen: false,
@@ -112,15 +70,89 @@ registerConnectionSwitchReset("execution:standalone-cli", () => {
     slots: {
       claude: emptySlot(),
     },
-  });
-});
-
-export function getStandaloneCliState(): StandaloneCliViewState {
-  return state;
+  };
 }
 
-export function isStandaloneCliLayerOpen(): boolean {
-  return state.activeCli !== null || state.needsTheater;
+interface StandaloneCliBucket {
+  state: StandaloneCliViewState;
+  refreshSeq: number;
+  returnFocus: HTMLElement | null;
+}
+
+function createBucket(): StandaloneCliBucket {
+  return {
+    state: createInitialState(),
+    refreshSeq: 0,
+    returnFocus: null,
+  };
+}
+
+function disposeBucket(bucket: StandaloneCliBucket): void {
+  bucket.refreshSeq += 1;
+  bucket.returnFocus = null;
+  bucket.state = createInitialState();
+}
+
+const unboundBucket: StandaloneCliBucket = createBucket();
+
+function getBucket(targetStore?: ServerStore | null): StandaloneCliBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundBucket;
+  return store.retain<StandaloneCliBucket>(STANDALONE_CLI_RETAIN_KEY, createBucket, disposeBucket);
+}
+
+const listeners = new Set<() => void>();
+let lastActiveStore: ServerStore | null = getTransitionalServer();
+
+function emit(): void {
+  for (const listener of [...listeners]) listener();
+}
+
+function write(bucket: StandaloneCliBucket, next: StandaloneCliViewState): void {
+  bucket.state = next;
+  emit();
+}
+
+subscribeTransitionalServer((nextStore) => {
+  if (lastActiveStore !== nextStore) {
+    if (lastActiveStore !== null) {
+      const prevBucket = getBucket(lastActiveStore);
+      prevBucket.returnFocus = null;
+      if (prevBucket.state.paletteOpen) {
+        prevBucket.state = { ...prevBucket.state, paletteOpen: false };
+      }
+    }
+    lastActiveStore = nextStore;
+  }
+  emit();
+});
+
+function rememberReturnFocus(bucket: StandaloneCliBucket): void {
+  if (typeof document === "undefined") return;
+  const active = document.activeElement;
+  bucket.returnFocus = active instanceof HTMLElement
+    && active !== document.body
+    && active.closest(".standalone-cli-layer") === null
+    && active.closest(".standalone-cli-palette-overlay") === null
+    ? active
+    : null;
+}
+
+/** 닫힌 패널·팔레트가 포커스를 돌려줄 곳을 한 번 꺼낸다. */
+export function takeStandaloneCliReturnFocus(targetStore?: ServerStore | null): HTMLElement | null {
+  const bucket = getBucket(targetStore);
+  const target = bucket.returnFocus;
+  bucket.returnFocus = null;
+  return target;
+}
+
+export function getStandaloneCliState(targetStore?: ServerStore | null): StandaloneCliViewState {
+  return getBucket(targetStore).state;
+}
+
+export function isStandaloneCliLayerOpen(targetStore?: ServerStore | null): boolean {
+  const current = getBucket(targetStore).state;
+  return current.activeCli !== null || current.needsTheater;
 }
 
 export function subscribeStandaloneCli(listener: () => void): () => void {
@@ -129,7 +161,12 @@ export function subscribeStandaloneCli(listener: () => void): () => void {
 }
 
 export function useStandaloneCliState(): StandaloneCliViewState {
-  return useSyncExternalStore(subscribeStandaloneCli, getStandaloneCliState, getStandaloneCliState);
+  const activeServer = useOptionalActiveServerStore();
+  const getSnapshot = useCallback(
+    () => getBucket(activeServer ?? undefined).state,
+    [activeServer],
+  );
+  return useSyncExternalStore(subscribeStandaloneCli, getSnapshot, getSnapshot);
 }
 
 interface ServerSlotPayload {
@@ -152,9 +189,9 @@ function parseServerSlot(raw: unknown): { readonly live: boolean; readonly insta
   };
 }
 
-async function fetchServerSlots(): Promise<{ readonly live: boolean; readonly installed: boolean; readonly placement: StandaloneCliPlacement | null } | null> {
+async function fetchServerSlots(targetStore: ServerStore | null): Promise<{ readonly live: boolean; readonly installed: boolean; readonly placement: StandaloneCliPlacement | null } | null> {
   try {
-    const response = await serverRequest(STATE_PATH);
+    const response = targetStore ? await targetStore.request(STATE_PATH) : await serverRequest(STATE_PATH);
     if (!response.ok) return null;
     const payload = await response.json() as { readonly slots?: Readonly<Record<string, unknown>> };
     if (!payload.slots || typeof payload.slots !== "object") return null;
@@ -165,18 +202,20 @@ async function fetchServerSlots(): Promise<{ readonly live: boolean; readonly in
 }
 
 /** 서버의 자리 상태를 다시 읽는다. 팔레트와 전역 플러그인 화면이 열릴 때 부른다. */
-export async function refreshStandaloneCliState(): Promise<void> {
-  await refreshServerState();
+export async function refreshStandaloneCliState(targetStore?: ServerStore | null): Promise<void> {
+  await refreshServerState(targetStore);
 }
 
-async function refreshServerState(): Promise<void> {
-  const seq = ++refreshSeq;
-  const remote = await fetchServerSlots();
-  if (!remote || seq !== refreshSeq) return;
-  const prev = state.slots["claude"];
+async function refreshServerState(targetStore?: ServerStore | null): Promise<void> {
+  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
+  const bucket = getBucket(resolvedStore);
+  const seq = ++bucket.refreshSeq;
+  const remote = await fetchServerSlots(resolvedStore);
+  if (!remote || seq !== bucket.refreshSeq) return;
+  const prev = bucket.state.slots["claude"];
   const mountedLive = prev.placement !== null && !prev.failed;
-  write({
-    ...state,
+  write(bucket, {
+    ...bucket.state,
     slots: {
       claude: {
         ...prev,
@@ -194,39 +233,50 @@ async function refreshServerState(): Promise<void> {
  * - 터미널이 열려 있으면 1키로 즉시 숨긴다(PTY·스크롤백 유지).
  * - 둘 다 닫혀 있으면 미니멀 CLI 선택 팔레트를 연다.
  */
-export async function toggleStandaloneCli(viewed: { readonly commodoreId: string | null; readonly theaterId: string | null }): Promise<void> {
-  if (state.paletteOpen) {
-    closeStandaloneCliPalette();
+export async function toggleStandaloneCli(
+  viewed: { readonly commodoreId: string | null; readonly theaterId: string | null },
+  targetStore?: ServerStore | null,
+): Promise<void> {
+  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
+  const bucket = getBucket(resolvedStore);
+  if (bucket.state.paletteOpen) {
+    closeStandaloneCliPalette(resolvedStore);
     return;
   }
-  if (state.activeCli !== null || state.needsTheater) {
-    write({ ...state, activeCli: null, needsTheater: false });
+  if (bucket.state.activeCli !== null || bucket.state.needsTheater) {
+    write(bucket, { ...bucket.state, activeCli: null, needsTheater: false });
     return;
   }
-  rememberReturnFocus();
-  write({ ...state, paletteOpen: true, viewed, needsTheater: false });
-  await refreshServerState();
+  rememberReturnFocus(bucket);
+  write(bucket, { ...bucket.state, paletteOpen: true, viewed, needsTheater: false });
+  await refreshServerState(resolvedStore);
 }
 
 /**
  * Ctrl+Shift+`. 터미널이 열려 있는 상태에서도 바로 CLI 선택 팔레트를 여닫는다.
  */
-export async function switchStandaloneCli(viewed: { readonly commodoreId: string | null; readonly theaterId: string | null }): Promise<void> {
-  if (state.paletteOpen) {
-    closeStandaloneCliPalette();
+export async function switchStandaloneCli(
+  viewed: { readonly commodoreId: string | null; readonly theaterId: string | null },
+  targetStore?: ServerStore | null,
+): Promise<void> {
+  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
+  const bucket = getBucket(resolvedStore);
+  if (bucket.state.paletteOpen) {
+    closeStandaloneCliPalette(resolvedStore);
     return;
   }
-  if (state.activeCli === null) rememberReturnFocus();
-  write({ ...state, paletteOpen: true, viewed, needsTheater: false });
-  await refreshServerState();
+  if (bucket.state.activeCli === null) rememberReturnFocus(bucket);
+  write(bucket, { ...bucket.state, paletteOpen: true, viewed, needsTheater: false });
+  await refreshServerState(resolvedStore);
 }
 
-export function closeStandaloneCliPalette(): void {
-  if (!state.paletteOpen) return;
-  write({
-    ...state,
+export function closeStandaloneCliPalette(targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (!bucket.state.paletteOpen) return;
+  write(bucket, {
+    ...bucket.state,
     paletteOpen: false,
-    ...(state.activeCli !== null ? { focusRequest: state.focusRequest + 1 } : {}),
+    ...(bucket.state.activeCli !== null ? { focusRequest: bucket.state.focusRequest + 1 } : {}),
   });
 }
 
@@ -236,25 +286,27 @@ export function closeStandaloneCliPalette(): void {
 export async function selectStandaloneCli(
   cli: StandaloneCliKind,
   fallbackPlacement?: StandaloneCliPlacement | null,
+  targetStore?: ServerStore | null,
 ): Promise<void> {
-  const slot = state.slots[cli];
+  const bucket = getBucket(targetStore);
+  const slot = bucket.state.slots[cli];
   if (!slot.installed) return;
 
   // 이미 마운트되어 살아 있는 CLI는 숨겼던 그대로 다시 보인다.
   if (slot.placement !== null && !slot.failed) {
-    write({
-      ...state,
+    write(bucket, {
+      ...bucket.state,
       activeCli: cli,
       lastCli: cli,
       paletteOpen: false,
       needsTheater: false,
-      focusRequest: state.focusRequest + 1,
+      focusRequest: bucket.state.focusRequest + 1,
     });
     return;
   }
 
-  const viewedPlacement = state.viewed.commodoreId !== null && state.viewed.theaterId !== null
-    ? { commodoreId: state.viewed.commodoreId, theaterId: state.viewed.theaterId }
+  const viewedPlacement = bucket.state.viewed.commodoreId !== null && bucket.state.viewed.theaterId !== null
+    ? { commodoreId: bucket.state.viewed.commodoreId, theaterId: bucket.state.viewed.theaterId }
     : null;
   const placement = (slot.live ? slot.serverPlacement : null)
     ?? viewedPlacement
@@ -263,8 +315,8 @@ export async function selectStandaloneCli(
     ?? (slot.failed ? slot.placement : null);
 
   if (placement === null) {
-    write({
-      ...state,
+    write(bucket, {
+      ...bucket.state,
       activeCli: null,
       paletteOpen: false,
       needsTheater: true,
@@ -272,15 +324,15 @@ export async function selectStandaloneCli(
     return;
   }
 
-  write({
-    ...state,
+  write(bucket, {
+    ...bucket.state,
     activeCli: cli,
     lastCli: cli,
     paletteOpen: false,
     needsTheater: false,
-    focusRequest: state.focusRequest + 1,
+    focusRequest: bucket.state.focusRequest + 1,
     slots: {
-      ...state.slots,
+      ...bucket.state.slots,
       [cli]: {
         ...slot,
         placement,
@@ -293,31 +345,39 @@ export async function selectStandaloneCli(
 }
 
 /** 팔레트에서 살아 있는 CLI 세션을 종료한다. 서버가 종료를 확인한 경우에만 슬롯과 터미널을 걷는다. */
-export async function stopStandaloneCli(cli: StandaloneCliKind): Promise<void> {
+export async function stopStandaloneCli(cli: StandaloneCliKind, targetStore?: ServerStore | null): Promise<void> {
+  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
+  const bucket = getBucket(resolvedStore);
   try {
-    const response = await serverRequest(STOP_PATH, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cli }),
-    });
+    const response = resolvedStore
+      ? await resolvedStore.request(STOP_PATH, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cli }),
+        })
+      : await serverRequest(STOP_PATH, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cli }),
+        });
     if (!response.ok) {
-      await refreshServerState();
+      await refreshServerState(resolvedStore);
       return;
     }
   } catch (error) {
     if (isConnectionSwitchedError(error)) return;
-    await refreshServerState();
+    await refreshServerState(resolvedStore);
     return;
   }
-  const slot = state.slots[cli];
-  const nextActive = state.activeCli === cli ? null : state.activeCli;
-  const nextLast = state.lastCli === cli ? null : state.lastCli;
-  write({
-    ...state,
+  const slot = bucket.state.slots[cli];
+  const nextActive = bucket.state.activeCli === cli ? null : bucket.state.activeCli;
+  const nextLast = bucket.state.lastCli === cli ? null : bucket.state.lastCli;
+  write(bucket, {
+    ...bucket.state,
     activeCli: nextActive,
     lastCli: nextLast,
     slots: {
-      ...state.slots,
+      ...bucket.state.slots,
       [cli]: {
         ...slot,
         placement: null,
@@ -330,31 +390,33 @@ export async function stopStandaloneCli(cli: StandaloneCliKind): Promise<void> {
 }
 
 /** 이 세대의 CLI를 띄우지 못했다. 실패 화면은 그대로 두고, 다음 선택이 새 세대로 다시 띄우게 표시만 한다. */
-export function failStandaloneCli(cli: StandaloneCliKind, generation: number): void {
-  const slot = state.slots[cli];
+export function failStandaloneCli(cli: StandaloneCliKind, generation: number, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  const slot = bucket.state.slots[cli];
   if (slot.generation !== generation || slot.placement === null || slot.failed) return;
-  write({
-    ...state,
+  write(bucket, {
+    ...bucket.state,
     slots: {
-      ...state.slots,
+      ...bucket.state.slots,
       [cli]: { ...slot, live: false, failed: true },
     },
   });
 }
 
 /** PTY가 끝났다. 표면을 걷고 해당 CLI가 열려 있었다면 닫는다. */
-export function endStandaloneCli(cli: StandaloneCliKind, generation: number): void {
-  const slot = state.slots[cli];
+export function endStandaloneCli(cli: StandaloneCliKind, generation: number, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  const slot = bucket.state.slots[cli];
   if (slot.generation !== generation || slot.placement === null) return;
-  const nextActive = state.activeCli === cli ? null : state.activeCli;
-  const nextLast = state.lastCli === cli ? null : state.lastCli;
-  write({
-    ...state,
+  const nextActive = bucket.state.activeCli === cli ? null : bucket.state.activeCli;
+  const nextLast = bucket.state.lastCli === cli ? null : bucket.state.lastCli;
+  write(bucket, {
+    ...bucket.state,
     activeCli: nextActive,
     lastCli: nextLast,
     needsTheater: false,
     slots: {
-      ...state.slots,
+      ...bucket.state.slots,
       [cli]: {
         ...slot,
         placement: null,
