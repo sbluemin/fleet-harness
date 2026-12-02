@@ -155,6 +155,19 @@ export function createDesktopLegacyPageSlot(
     onPaneStateChange(paneOpen);
   }
 
+  function emitHostHide(): void {
+    if (disposed) return;
+    for (const listener of [...hostRequestListeners]) {
+      listener({ surface: defaultSurface, action: "hide" });
+    }
+  }
+
+  function scheduleHostHide(): void {
+    queueMicrotask(() => {
+      emitHostHide();
+    });
+  }
+
   function applyHomeSurface(next: LegacyBrowserSurface | null, fromExternalStream: boolean): void {
     if (disposed) return;
     const previous = rawSurface;
@@ -163,9 +176,7 @@ export function createDesktopLegacyPageSlot(
     syncDomPaneMarker(next?.mode === "pane");
     presentation.set(next === null ? "none" : "detached");
     if (fromExternalStream && previous !== null && next === null) {
-      for (const listener of [...hostRequestListeners]) {
-        listener({ surface: defaultSurface, action: "hide" });
-      }
+      emitHostHide();
     }
   }
 
@@ -184,8 +195,8 @@ export function createDesktopLegacyPageSlot(
     action: "open" | "close" | "focus" | "mode",
     id?: string,
     mode?: "pane" | "window",
-  ): Promise<void> {
-    if (disposed) return;
+  ): Promise<boolean> {
+    if (disposed) return false;
     try {
       const response = await fetchImpl(BROWSER_GLOBAL_SURFACE_PATH, {
         method: "POST",
@@ -193,13 +204,17 @@ export function createDesktopLegacyPageSlot(
         body: JSON.stringify({ action, id, mode }),
         signal: abortController.signal,
       });
-      if (!response.ok || disposed) return;
+      if (!response.ok || disposed) return false;
       const body: unknown = await response.json();
       if (isRecord(body) && "surface" in body) {
-        applyHomeSurface(parseLegacySurface(body.surface), false);
+        const parsed = parseLegacySurface(body.surface);
+        applyHomeSurface(parsed, false);
+        return parsed !== null;
       }
+      return false;
     } catch {
       // 옛 셸 통신 실패는 조용히 무시하고 다음 SSE/사용자 동작으로 복구한다.
+      return false;
     }
   }
 
@@ -303,9 +318,15 @@ export function createDesktopLegacyPageSlot(
       if (disposed || !isTargetSurface(surface)) return () => undefined;
       if (isLoopback) {
         if (rawSurface === null) {
-          if (canOpenHomeSurface()) {
-            void postSurfaceAction("open", undefined, "pane");
+          if (!canOpenHomeSurface()) {
+            scheduleHostHide();
+            return () => undefined;
           }
+          void postSurfaceAction("open", undefined, "pane").then((opened) => {
+            if (!opened && !disposed && rawSurface === null) {
+              emitHostHide();
+            }
+          });
         } else if (rawSurface.mode === "window") {
           void postSurfaceAction("mode", rawSurface.id, "pane");
         }
@@ -315,14 +336,23 @@ export function createDesktopLegacyPageSlot(
 
       // 원격 Desktop: toggle-browser-viewer는 비멱등 토글이므로 viewerOpen === false일 때만 보낸다.
       if (!hasRemoteBrowserViewerCapability(getCapabilities())) {
+        scheduleHostHide();
         return () => undefined;
       }
       void queryRemoteViewerOpen().then((open) => {
-        if (disposed || open !== false) return;
+        if (disposed) return;
+        if (open === null) {
+          emitHostHide();
+          return;
+        }
+        if (open === true) return;
         void postWindowCommand({ command: "toggle-browser-viewer" }).then((ok) => {
-          if (ok && !disposed) {
+          if (disposed) return;
+          if (ok) {
             remoteViewerOpen = true;
             syncRemotePresentation();
+          } else {
+            emitHostHide();
           }
         });
       });
@@ -345,12 +375,9 @@ export function createDesktopLegacyPageSlot(
     focusWindow(surface: PageSurface): void {
       if (disposed || !isTargetSurface(surface)) return;
       if (isLoopback) {
-        if (rawSurface === null) return;
-        if (rawSurface.mode === "pane") {
-          void postSurfaceAction("close", rawSurface.id);
-        } else {
-          void postSurfaceAction("focus", rawSurface.id);
-        }
+        // 옛 `pane`은 이미 같은 창에 떠 있는 칸이므로 "앞으로 가져오기"는 no-op(열린 칸을 닫지 않는다).
+        if (rawSurface === null || rawSurface.mode !== "window") return;
+        void postSurfaceAction("focus", rawSurface.id);
         return;
       }
 
