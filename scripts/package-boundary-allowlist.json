@@ -169,12 +169,6 @@
   },
   {
     "rule": "R2",
-    "from": "runtime/fleet-core/tests/design-contract.test.ts",
-    "to": "runtime/fleet-screen/core/client/src/chrome/rail/pane-width.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
     "from": "runtime/fleet-core/tests/execution/agent-chat-cli-status.test.ts",
     "to": "runtime/fleet-screen/features/execution/client/agent/chat/chat-events.ts",
     "owner": "core"

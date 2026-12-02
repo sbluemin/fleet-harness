@@ -1,4 +1,4 @@
-import type { ObjectiveActivity, ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
+import type { ObjectiveActivity, ObjectiveRuntimeState } from "../../../execution/shared/runtime-state.js";
 
 export interface AgentActivitySource {
   readonly status: string;
