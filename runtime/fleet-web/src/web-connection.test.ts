@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createWebConnection,
-  WEB_API_CONTRACT_PATH,
-  WebConnectionClosedError,
+  createWebTransport,
   type BrowserWebSocketLike,
   type ClosedFlagStore,
   type EventSourceLike,
@@ -18,7 +17,7 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
 
 const VALID_CONTRACT = {
   contract: { major: 1, minor: 0 },
-  server: { id: "srv-home-1", version: "1.324.0" },
+  server: { id: "srv-web-1", version: "1.324.0" },
   capabilities: ["browser"],
 };
 
@@ -103,10 +102,6 @@ class FakeWebSocket implements BrowserWebSocketLike {
     this.readyState = 3;
     this.onclose?.({ code, reason });
   }
-
-  emitError(): void {
-    this.onerror?.({});
-  }
 }
 
 function createMemoryClosedStore(): ClosedFlagStore & { readonly map: Map<string, string> } {
@@ -119,345 +114,129 @@ function createMemoryClosedStore(): ClosedFlagStore & { readonly map: Map<string
   };
 }
 
-describe("createWebConnection", () => {
-  it("transitions connecting → open on contract 200 and connecting → incompatible on 404/mismatch without opening streams or sockets", async () => {
-    const conn = createWebConnection({
-      autoStart: false,
+async function flushTurns(): Promise<void> {
+  for (let i = 0; i < 32; i += 1) await Promise.resolve();
+}
+
+describe("createWebTransport and createWebConnection (web adapter)", () => {
+  it("sets join to null on loopback, translates remote POST /api/v1/join outcomes, and keeps mediaUrl relative", async () => {
+    const loopbackTransport = createWebTransport({
       isLoopback: true,
-      fetch: async (input) => {
-        if (String(input) === WEB_API_CONTRACT_PATH) return jsonResponse(VALID_CONTRACT);
-        if (String(input) === "/api/v1/status") return jsonResponse({ name: "Studio Mac", version: "1.324.0" });
-        return new Response(null, { status: 404 });
-      },
+      fetch: async () => jsonResponse({ ok: true }),
     });
-    expect(conn.id).toBe("home");
-    expect(conn.kind).toBe("home");
-    expect(conn.status.get()).toBe("connecting");
-    expect(conn.access.get()).toBe("full");
-    expect(conn.detail.get()).toBeNull();
-    expect(conn.mediaUrl("/api/v1/avatars/a.png")).toBe("/api/v1/avatars/a.png");
+    expect(loopbackTransport.join).toBeNull();
+    expect(loopbackTransport.closedFlag.get()).toBe(false);
 
-    await conn.start();
-    expect(conn.status.get()).toBe("open");
-    expect(conn.contract.get()).toEqual(VALID_CONTRACT);
+    // mediaUrl must stay a same-origin relative path (never absolute http(s) or protocol-relative //).
+    const media = loopbackTransport.mediaUrl("/api/v1/avatars/u1.png");
+    expect(media).toBe("/api/v1/avatars/u1.png");
+    expect(media.startsWith("//")).toBe(false);
+    expect(/^https?:/iu.test(media)).toBe(false);
 
-    const statusRes = await conn.request("/api/v1/status");
-    expect(statusRes.status).toBe(200);
-    expect(conn.label.get()).toBe("Studio Mac");
-    conn.dispose();
+    const joinReplies: Array<() => Response | Promise<Response>> = [
+      () => jsonResponse({ access: "full" }, 200),
+      () => jsonResponse({ access: "monitoring" }, 200),
+      () => new Response(null, { status: 204 }),
+      () => jsonResponse({ access: "unknown_value" }, 200),
+      () => jsonResponse({ error: "unauthorized" }, 401),
+      () => jsonResponse({ error: "forbidden" }, 403),
+      () => jsonResponse({ error: "host_mismatch" }, 403),
+      () => jsonResponse({ error: "unauthorized", reason: "reclaimed" }, 401),
+      () => jsonResponse({ error: "too_many_attempts" }, 429, { "retry-after": "12" }),
+      () => jsonResponse({ error: "console_starting" }, 503),
+      () => Promise.reject(new TypeError("Failed to fetch")),
+    ];
 
-    const incompatSources: FakeEventSource[] = [];
-    const incompatSockets: FakeWebSocket[] = [];
-    let fetchCallsAfter404 = 0;
-    let contractDone = false;
-    const oldServer = createWebConnection({
-      autoStart: false,
-      isLoopback: true,
-      createEventSource: (url) => {
-        const es = new FakeEventSource(url);
-        incompatSources.push(es);
-        return es;
-      },
-      createWebSocket: (url) => {
-        const ws = new FakeWebSocket(url);
-        incompatSockets.push(ws);
-        return ws;
-      },
-      fetch: async () => {
-        if (contractDone) fetchCallsAfter404 += 1;
-        return new Response(null, { status: 404 });
-      },
-    });
-    await oldServer.start();
-    contractDone = true;
-    expect(oldServer.status.get()).toBe("incompatible");
-    expect(oldServer.contract.get()).toBeNull();
-
-    const blockedStream = oldServer.events("/api/v1/objectives/events");
-    expect(blockedStream.state.get()).toBe("closed");
-    expect(incompatSources).toHaveLength(0);
-    await expect(oldServer.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
-      name: "SocketOpenError",
-      kind: "unavailable",
-      code: "incompatible",
-    });
-    expect(incompatSockets).toHaveLength(0);
-    expect(fetchCallsAfter404).toBe(0);
-    oldServer.dispose();
-
-    const futureMajor = createWebConnection({
-      autoStart: false,
-      isLoopback: true,
-      fetch: async () => jsonResponse({ ...VALID_CONTRACT, contract: { major: 2, minor: 0 } }),
-    });
-    await futureMajor.start();
-    expect(futureMajor.status.get()).toBe("incompatible");
-    futureMajor.dispose();
-  });
-
-  it("coalesces concurrent 401s into one silent POST /api/v1/join, replays once, and preserves open status on 403 monitoring_read_only", async () => {
-    let joinCalls = 0;
-    let sessionAlive = false;
-    const observedStatuses: string[] = [];
-
-    const conn = createWebConnection({
-      autoStart: false,
+    const joinBodies: Array<{ readonly method?: string; readonly body?: unknown }> = [];
+    const remoteTransport = createWebTransport({
       isLoopback: false,
       closedStorage: null,
-      fetch: async (input, init) => {
-        const path = String(input);
-        if (path === WEB_API_CONTRACT_PATH) return jsonResponse(VALID_CONTRACT);
-        if (path === "/api/v1/join") {
-          joinCalls += 1;
-          expect(init?.method).toBe("POST");
-          expect(init?.body).toBe("{}");
-          sessionAlive = true;
-          return jsonResponse({ access: "monitoring" }, 200);
-        }
-        if (path === "/api/v1/objectives/records") {
-          if (!sessionAlive) return jsonResponse({ error: "unauthorized" }, 401);
-          return jsonResponse({ objectiveRecords: [] }, 200);
-        }
-        if (path === "/api/v1/settings") {
-          return jsonResponse({ error: "monitoring_read_only" }, 403);
-        }
-        return new Response(null, { status: 404 });
+      fetch: async (_input, init) => {
+        joinBodies.push({ method: init?.method, body: init?.body });
+        return await joinReplies.shift()!();
       },
     });
+    expect(remoteTransport.join).not.toBeNull();
 
-    await conn.start();
-    expect(conn.status.get()).toBe("open");
-    expect(conn.access.get()).toBeNull();
-    conn.status.subscribe(() => observedStatuses.push(conn.status.get()));
-
-    const [resA, resB] = await Promise.all([
-      conn.request("/api/v1/objectives/records"),
-      conn.request("/api/v1/objectives/records"),
-    ]);
-    expect(joinCalls).toBe(1);
-    expect(resA.status).toBe(200);
-    expect(resB.status).toBe(200);
-    expect(conn.status.get()).toBe("open");
-    expect(observedStatuses).toEqual([]);
-    expect(conn.access.get()).toBe("monitoring");
-
-    const forbidden = await conn.request("/api/v1/settings", { method: "PUT", body: "{}" });
-    expect(forbidden.status).toBe(403);
-    expect(joinCalls).toBe(1);
-    expect(conn.status.get()).toBe("open");
-    conn.dispose();
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "joined", access: "full" });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "joined", access: "monitoring" });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "joined", access: null });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "joined", access: null });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "pairing-needed" });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "pairing-needed" });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "pairing-needed" });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "ended", reason: "reclaimed" });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "unreachable", retryAfterMs: 12_000 });
+    expect(await remoteTransport.join!("session-lost")).toEqual({ kind: "unreachable", retryAfterMs: null });
+    expect(await remoteTransport.join!("reopen")).toEqual({ kind: "unreachable", retryAfterMs: null });
+    expect(joinBodies[0]).toEqual({ method: "POST", body: "{}" });
   });
 
-  it("transitions to unauthorized on join 401/403 and reconnecting on join 429/503", async () => {
-    const unauthorizedConn = createWebConnection({
-      autoStart: false,
-      isLoopback: false,
-      closedStorage: null,
-      fetch: async () => jsonResponse({ error: "unauthorized" }, 401),
-    });
-    await unauthorizedConn.start();
-    expect(unauthorizedConn.status.get()).toBe("unauthorized");
-    unauthorizedConn.dispose();
-
-    const reconnectingConn = createWebConnection({
-      autoStart: false,
-      isLoopback: false,
-      closedStorage: null,
-      reconnectBaseMs: 60_000,
-      fetch: async (input) => {
-        if (String(input) === "/api/v1/join") {
-          return jsonResponse({ error: "too_many_attempts" }, 429, { "retry-after": "30" });
-        }
-        return jsonResponse({ error: "unauthorized" }, 401);
-      },
-    });
-    await reconnectingConn.start();
-    expect(reconnectingConn.status.get()).toBe("reconnecting");
-    reconnectingConn.dispose();
-  });
-
-  it("moves any 401 carrying a reason (such as pre-1.0 superseded) directly to closed without auto-rejoining", async () => {
-    let joinCalls = 0;
-    const conn = createWebConnection({
-      autoStart: false,
-      isLoopback: false,
-      closedStorage: null,
-      fetch: async (input) => {
-        const path = String(input);
-        if (path === WEB_API_CONTRACT_PATH) return jsonResponse(VALID_CONTRACT);
-        if (path === "/api/v1/join") {
-          joinCalls += 1;
-          return jsonResponse({ access: "full" }, 200);
-        }
-        if (path === "/api/v1/objectives/records") {
-          return jsonResponse({ error: "unauthorized", reason: "superseded" }, 401);
-        }
-        return new Response(null, { status: 404 });
-      },
-    });
-
-    await conn.start();
-    expect(conn.status.get()).toBe("open");
-
-    const res = await conn.request("/api/v1/objectives/records");
-    expect(res.status).toBe(401);
-    expect(joinCalls).toBe(0);
-    expect(conn.status.get()).toBe("closed");
-    conn.dispose();
-  });
-
-  it("halts closed connections on 401 reason=reclaimed without touching the server and recovers only on reopen()", async () => {
+  it("wraps EventSource as a non-reconnecting TransportEventStream that closes immediately on error", () => {
     const sources: FakeEventSource[] = [];
-    const closedStore = createMemoryClosedStore();
-    let allowServer = true;
-    let fetchCountWhileClosed = 0;
-
-    const conn = createWebConnection({
-      autoStart: false,
-      isLoopback: false,
-      closedStorage: closedStore,
+    const transport = createWebTransport({
+      isLoopback: true,
       createEventSource: (url) => {
         const es = new FakeEventSource(url);
         sources.push(es);
         return es;
       },
-      fetch: async (input) => {
-        const path = String(input);
-        if (!allowServer) {
-          fetchCountWhileClosed += 1;
-          return jsonResponse({ error: "unexpected" }, 500);
-        }
-        if (path === WEB_API_CONTRACT_PATH) return jsonResponse(VALID_CONTRACT);
-        if (path === "/api/v1/join") return jsonResponse({ access: "full" }, 200);
-        if (path === "/api/v1/objectives/records") {
-          return jsonResponse({ error: "unauthorized", reason: "reclaimed" }, 401);
-        }
-        return new Response(null, { status: 404 });
-      },
+      fetch: async () => jsonResponse({ ok: true }),
     });
 
-    await conn.start();
-    expect(conn.status.get()).toBe("open");
-    conn.reopen();
-    expect(conn.status.get()).toBe("open");
-
-    const stream = conn.events("/api/v1/objectives/events");
-    sources[0]?.emitOpen();
-    expect(stream.state.get()).toBe("open");
-
-    const res = await conn.request("/api/v1/objectives/records");
-    expect(res.status).toBe(401);
-    expect(conn.status.get()).toBe("closed");
-    expect(sources[0]?.closeCalls).toBe(1);
-    expect(stream.state.get()).toBe("closed");
-    expect(closedStore.map.size).toBe(1);
-
-    allowServer = false;
-    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(WebConnectionClosedError);
-    const closedStream = conn.events("/api/v1/agent/events");
-    expect(closedStream.state.get()).toBe("closed");
+    const stream = transport.openEvents("/api/v1/objectives/events");
     expect(sources).toHaveLength(1);
-    await expect(conn.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({
-      name: "SocketOpenError",
-      kind: "unavailable",
-      code: "closed",
-    });
-    expect(fetchCountWhileClosed).toBe(0);
+    expect(sources[0]?.url).toBe("/api/v1/objectives/events");
 
-    allowServer = true;
-    const transitions: string[] = [];
-    conn.status.subscribe(() => transitions.push(conn.status.get()));
-    conn.reopen();
-    expect(conn.status.get()).toBe("connecting");
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(conn.status.get()).toBe("open");
-    expect(transitions).toEqual(["connecting", "open"]);
-    expect(conn.access.get()).toBe("full");
-    expect(closedStore.map.size).toBe(0);
-    conn.dispose();
-  });
-
-  it("closes EventSource reliably on stream.close(), ignores SSE control:reclaimed for status, and probes /api/v1/contract once on drop", async () => {
-    const sources: FakeEventSource[] = [];
-    let contractHits = 0;
-
-    const conn = createWebConnection({
-      autoStart: false,
-      isLoopback: true,
-      reconnectBaseMs: 5,
-      reconnectMaxMs: 20,
-      createEventSource: (url) => {
-        const es = new FakeEventSource(url);
-        sources.push(es);
-        return es;
-      },
-      fetch: async (input) => {
-        if (String(input) === WEB_API_CONTRACT_PATH) {
-          contractHits += 1;
-          return jsonResponse(VALID_CONTRACT);
-        }
-        return new Response(null, { status: 404 });
-      },
-    });
-
-    await conn.start();
-    expect(contractHits).toBe(1);
-
-    const stream1 = conn.events("/api/v1/objectives/events");
-    const stream2 = conn.events("/api/v1/agent/events");
-    expect(sources).toHaveLength(2);
-
-    const received: string[] = [];
-    const unsub = stream1.on("objective:changed", (data) => received.push(data));
+    // Pre-setter open is delivered once `onopen` is assigned.
     sources[0]?.emitOpen();
-    sources[1]?.emitOpen();
-    expect(stream1.state.get()).toBe("open");
-    expect(stream2.state.get()).toBe("open");
+    let opens = 0;
+    stream.onopen = () => { opens += 1; };
+    expect(opens).toBe(1);
 
-    sources[0]?.emitEvent("objective:changed", "{\"id\":\"o1\"}");
-    expect(received).toEqual(["{\"id\":\"o1\"}"]);
+    const events: string[] = [];
+    stream.on("objective:changed", (data) => events.push(data));
+    sources[0]?.emitEvent("objective:changed", "{\"id\":\"1\"}");
+    expect(events).toEqual(["{\"id\":\"1\"}"]);
 
-    sources[0]?.emitEvent("control:reclaimed", "{\"reason\":\"reclaimed\"}");
-    expect(conn.status.get()).toBe("open");
-
-    stream2.close();
-    stream2.close();
-    expect(sources[1]?.closeCalls).toBe(1);
-    expect(stream2.state.get()).toBe("closed");
-
+    // On error, closes EventSource immediately and reports error at most once.
+    let errors = 0;
+    stream.onerror = () => { errors += 1; };
+    sources[0]?.emitError();
     sources[0]?.emitError();
     expect(sources[0]?.closeCalls).toBe(1);
-    expect(stream1.state.get()).toBe("connecting");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(contractHits).toBe(2);
-    expect(sources).toHaveLength(3);
-    sources[2]?.emitOpen();
-    expect(stream1.state.get()).toBe("open");
-    sources[2]?.emitEvent("objective:changed", "{\"id\":\"o2\"}");
-    expect(received).toEqual(["{\"id\":\"o1\"}", "{\"id\":\"o2\"}"]);
+    expect(errors).toBe(1);
 
-    unsub();
-    stream1.close();
-    expect(sources[2]?.closeCalls).toBe(1);
-    expect(stream1.state.get()).toBe("closed");
-    conn.dispose();
+    // After close(), no callbacks ever fire.
+    stream.close();
+    stream.close();
+    sources[0]?.emitEvent("objective:changed", "{\"id\":\"2\"}");
+    expect(events).toEqual(["{\"id\":\"1\"}"]);
+
+    // Pre-setter error (failed before `onerror` is assigned) is delivered once on assignment.
+    const stream2 = transport.openEvents("/api/v1/agent/events");
+    sources[1]?.emitError();
+    expect(sources[1]?.closeCalls).toBe(1);
+    let lateErrors = 0;
+    stream2.onerror = () => { lateErrors += 1; };
+    expect(lateErrors).toBe(1);
+    stream2.close();
   });
 
-  it("opens terminal/chat sockets with grant, buffers pre-handler frames and close in order, and classifies SocketOpenError kinds", async () => {
+  it("issues tickets, upgrades WebSocket with buffered pre-handler frames/close, and maps ticket refusals to SocketOpenError", async () => {
     const sockets: FakeWebSocket[] = [];
-    const ticketBodies: Array<{ readonly path: string; readonly body: unknown }> = [];
-    let nextTicketResponse: () => Response = () => jsonResponse({
+    const ticketCalls: Array<{ readonly path: string; readonly body: unknown }> = [];
+    let nextTicket: () => Response = () => jsonResponse({
       ticket: "tk-term-1",
       ttlMs: 10_000,
       role: "control",
-      generation: 1700000000001,
+      generation: 42,
       cli: "claude",
       commodoreId: "cmd-1",
       theaterId: "th-1",
     });
 
-    const conn = createWebConnection({
-      autoStart: false,
+    const transport = createWebTransport({
       isLoopback: true,
       location: { protocol: "https:", host: "console.local:443", hostname: "console.local" },
       createWebSocket: (url) => {
@@ -466,34 +245,27 @@ describe("createWebConnection", () => {
         return ws;
       },
       fetch: async (input, init) => {
-        const path = String(input);
-        if (path === WEB_API_CONTRACT_PATH) return jsonResponse(VALID_CONTRACT);
-        if (path === "/api/v1/standalone-cli/ticket" || path === "/api/v1/agent/ticket") {
-          ticketBodies.push({ path, body: JSON.parse(String(init?.body ?? "{}")) });
-          return nextTicketResponse();
-        }
-        return new Response(null, { status: 404 });
+        ticketCalls.push({ path: String(input), body: JSON.parse(String(init?.body ?? "{}")) });
+        return nextTicket();
       },
     });
 
-    await conn.start();
-
-    const termPromise = conn.socket("terminal", { cli: "claude", commodoreId: "cmd-1", theaterId: "th-1" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const termPromise = transport.openSocket("terminal", { cli: "claude", commodoreId: "cmd-1", theaterId: "th-1" });
+    await flushTurns();
     expect(sockets).toHaveLength(1);
     expect(sockets[0]?.url).toBe("wss://console.local:443/api/v1/terminal/ws?ticket=tk-term-1");
     expect(sockets[0]?.binaryType).toBe("arraybuffer");
     sockets[0]?.emitOpen();
 
-    const replayBytes = new Uint8Array([1, 2, 3]).buffer;
-    sockets[0]?.emitMessage(replayBytes);
+    // Frames and close arriving before the screen assigns handlers are buffered in order.
+    sockets[0]?.emitMessage(new Uint8Array([9, 8, 7]).buffer);
     sockets[0]?.emitMessage("{\"type\":\"replay_end\"}");
     sockets[0]?.emitClose(4001, "terminal_closed");
 
     const opened = await termPromise;
     expect(opened.grant).toEqual({
       role: "control",
-      generation: 1700000000001,
+      generation: 42,
       cli: "claude",
       commodoreId: "cmd-1",
       theaterId: "th-1",
@@ -501,86 +273,95 @@ describe("createWebConnection", () => {
     expect("ticket" in opened.grant).toBe(false);
     expect("ttlMs" in opened.grant).toBe(false);
 
-    const deliveryOrder: string[] = [];
-    opened.socket.onclose = (ev) => deliveryOrder.push(`close:${ev.code}:${ev.reason}`);
+    const delivered: string[] = [];
+    opened.socket.onclose = (ev) => delivered.push(`close:${ev.code}:${ev.reason}`);
     opened.socket.onmessage = (ev) => {
-      deliveryOrder.push(typeof ev.data === "string" ? `text:${ev.data}` : `bin:${ev.data.byteLength}`);
+      delivered.push(typeof ev.data === "string" ? `text:${ev.data}` : `bin:${ev.data.byteLength}`);
     };
-    expect(deliveryOrder).toEqual([
-      "bin:3",
-      "text:{\"type\":\"replay_end\"}",
-      "close:4001:terminal_closed",
-    ]);
+    expect(delivered).toEqual(["bin:3", "text:{\"type\":\"replay_end\"}", "close:4001:terminal_closed"]);
 
-    nextTicketResponse = () => jsonResponse({ ticket: "tk-chat-1", ttlMs: 10_000, role: "control" });
-    const chatPromise = conn.socket("chat", { objectiveId: "obj-9" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    nextTicket = () => jsonResponse({ ticket: "tk-chat", ttlMs: 10_000, role: "control" });
+    const chatPromise = transport.openSocket("chat", { objectiveId: "obj-7" });
+    await flushTurns();
     sockets[1]?.emitOpen();
-    const chatOpened = await chatPromise;
-    expect(ticketBodies[1]).toEqual({ path: "/api/v1/agent/ticket", body: { objectiveId: "obj-9", channel: "chat" } });
-    expect(chatOpened.grant).toEqual({ role: "control" });
+    const chat = await chatPromise;
+    expect(ticketCalls[1]).toEqual({ path: "/api/v1/agent/ticket", body: { objectiveId: "obj-7", channel: "chat" } });
+    expect(chat.grant).toEqual({ role: "control" });
 
-    nextTicketResponse = () => jsonResponse({ error: "chat_not_active" }, 409);
-    await expect(conn.socket("chat", { objectiveId: "obj-9" })).rejects.toMatchObject({
+    // Ticket 401 maps to unreachable + "unauthorized" for createConnection's single retry.
+    nextTicket = () => jsonResponse({ error: "unauthorized" }, 401);
+    await expect(transport.openSocket("chat", { objectiveId: "obj-7" })).rejects.toMatchObject({
       name: "SocketOpenError",
-      kind: "refused",
-      code: "chat_not_active",
+      kind: "unreachable",
+      code: "unauthorized",
     });
 
-    nextTicketResponse = () => jsonResponse({ error: "console_starting" }, 503);
-    await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
-      name: "SocketOpenError",
+    nextTicket = () => jsonResponse({ error: "monitoring_read_only" }, 403);
+    await expect(transport.openSocket("terminal", { cli: "claude" })).rejects.toMatchObject({
+      kind: "refused",
+      code: "monitoring_read_only",
+    });
+
+    nextTicket = () => jsonResponse({ error: "console_starting" }, 503);
+    await expect(transport.openSocket("terminal", { cli: "claude" })).rejects.toMatchObject({
       kind: "unreachable",
       code: "console_starting",
     });
 
-    let rejoinDone = false;
-    let ticket401Once = true;
-    const conn401 = createWebConnection({
-      autoStart: false,
+    nextTicket = () => jsonResponse({ ticket: "tk-drop", ttlMs: 10_000, role: "control" });
+    const dropPromise = transport.openSocket("chat", { objectiveId: "obj-7" });
+    await flushTurns();
+    sockets[sockets.length - 1]?.emitClose(1006, "");
+    await expect(dropPromise).rejects.toMatchObject({ kind: "unreachable", code: null });
+  });
+
+  it("persists the closed flag in localStorage and updates label from GET /api/v1/status via createWebConnection", async () => {
+    const store = createMemoryClosedStore();
+    const conn = createWebConnection({
+      id: "remote",
+      kind: "remote",
       isLoopback: false,
-      closedStorage: null,
-      createWebSocket: (url) => {
-        const ws = new FakeWebSocket(url);
-        sockets.push(ws);
-        return ws;
-      },
+      closedStorage: store,
       fetch: async (input) => {
         const path = String(input);
-        if (path === WEB_API_CONTRACT_PATH) return jsonResponse(VALID_CONTRACT);
-        if (path === "/api/v1/join") {
-          rejoinDone = true;
-          return jsonResponse({ access: "full" }, 200);
-        }
-        if (path === "/api/v1/agent/ticket") {
-          if (ticket401Once) {
-            ticket401Once = false;
-            return jsonResponse({ error: "unauthorized" }, 401);
-          }
-          return jsonResponse({ ticket: "tk-after-rejoin", ttlMs: 10_000, role: "control" });
+        if (path === "/api/v1/join") return jsonResponse({ access: "full" }, 200);
+        if (path === "/api/v1/contract") return jsonResponse(VALID_CONTRACT, 200);
+        if (path === "/api/v1/status") return jsonResponse({ name: "Studio Mac", version: "1.324.0" }, 200);
+        if (path === "/api/v1/objectives/records") {
+          return jsonResponse({ error: "unauthorized", reason: "reclaimed" }, 401);
         }
         return new Response(null, { status: 404 });
       },
     });
-    await conn401.start();
-    const afterRejoinPromise = conn401.socket("chat", { objectiveId: "obj-10" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    sockets[sockets.length - 1]?.emitOpen();
-    const afterRejoin = await afterRejoinPromise;
-    expect(rejoinDone).toBe(true);
-    expect(afterRejoin.grant).toEqual({ role: "control" });
-    conn401.dispose();
 
-    nextTicketResponse = () => jsonResponse({ ticket: "tk-drop", ttlMs: 10_000, role: "control" });
-    const dropPromise = conn.socket("chat", { objectiveId: "obj-9" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    sockets[sockets.length - 1]?.emitClose(1006, "");
-    await expect(dropPromise).rejects.toMatchObject({
-      name: "SocketOpenError",
-      kind: "unreachable",
-      code: null,
+    await flushTurns();
+    expect(conn.status.get()).toBe("open");
+    expect(conn.access.get()).toBe("full");
+
+    await conn.request("/api/v1/status");
+    expect(conn.label.get()).toBe("Studio Mac");
+
+    await conn.request("/api/v1/objectives/records");
+    expect(conn.status.get()).toBe("closed");
+    expect(store.map.size).toBe(1);
+
+    // Reloading with persisted closed flag starts immediately closed without contacting the server.
+    let hitsWhileClosed = 0;
+    const reloaded = createWebConnection({
+      id: "remote",
+      kind: "remote",
+      isLoopback: false,
+      closedStorage: store,
+      fetch: async () => {
+        hitsWhileClosed += 1;
+        return jsonResponse({ ok: true });
+      },
     });
+    await flushTurns();
+    expect(reloaded.status.get()).toBe("closed");
+    expect(hitsWhileClosed).toBe(0);
 
     conn.dispose();
+    reloaded.dispose();
   });
 });
