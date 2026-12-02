@@ -1,9 +1,9 @@
 import Foundation
 import CryptoKit
 
-// LoopbackGateway.kt GatewayPolicy의 이식. 로컬 프록시가 원격 콘솔에 자기 오리진을 보게
+// GatewaySupport.kt GatewayPolicy와 같은 규칙. 로컬 프록시가 원격 콘솔에 자기 오리진을 보게
 // 하려고 Host/Origin/Referer/Cookie를 재작성하고, 응답의 Set-Cookie 제거·Location 로컬 한정·
-// CSP를 로컬 오리진으로 좁힌다. 규칙은 원본에서 리터럴로 복사했다.
+// CSP를 로컬 오리진으로 좁힌다.
 public enum GatewayPolicy {
   public struct PolicyError: Error, Equatable { public let reason: String; public init(_ r: String) { reason = r } }
 
