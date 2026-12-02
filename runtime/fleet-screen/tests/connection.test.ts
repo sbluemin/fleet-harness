@@ -1,0 +1,792 @@
+import { API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
+import { describe, expect, it } from "vitest";
+
+import {
+  ConnectionClosedError,
+  createConnection,
+  createSocketOpenError,
+  createTransportError,
+} from "../connection/index.js";
+import {
+  createFakeConnectionTimers,
+  createFakeConnectionTransport,
+  createFakeTransportSocket,
+  createJsonResponse,
+  DEFAULT_CONNECTION_TEST_CONTRACT,
+  flushMicrotasks,
+} from "../connection/testing.js";
+import type { SlotValue } from "../slots/index.js";
+
+function staticSlot<T>(value: T): SlotValue<T> {
+  return { get: () => value, subscribe: () => () => undefined };
+}
+
+function defaultOptions(
+  timers: ReturnType<typeof createFakeConnectionTimers>,
+  overrides: Partial<Parameters<typeof createConnection>[1]> = {},
+): Parameters<typeof createConnection>[1] {
+  return {
+    id: "srv-remote",
+    kind: "remote",
+    label: staticSlot("Remote Box"),
+    detail: staticSlot(null),
+    mark: staticSlot({ letters: "RB", tone: "teal" }),
+    reconnect: { baseMs: 1_000, maxMs: 5_000 },
+    timers: timers.timers,
+    ...overrides,
+  };
+}
+
+describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
+  it("opens remote connections with join('open') then GET /api/v1/contract, preserves display slots, and delegates mediaUrl verbatim", async () => {
+    const timers = createFakeConnectionTimers();
+    const order: string[] = [];
+    const transport = createFakeConnectionTransport({
+      onJoin: (cause) => {
+        order.push(`join:${cause}`);
+        return { kind: "joined", access: "monitoring" };
+      },
+      onRequest: (path) => {
+        order.push(`request:${path}`);
+        if (path === API_CONTRACT_PATH) return createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT);
+        if (path === "/api/v1/status") return createJsonResponse({ name: "Renamed On Server", version: "1.324.0" });
+        return createJsonResponse({ ok: true });
+      },
+      mediaUrl: (path) => `/s/srv-remote${path}`,
+    });
+
+    const conn = createConnection(transport, defaultOptions(timers));
+    expect(conn.status.get()).toBe("connecting");
+    expect(conn.access.get()).toBeNull();
+    expect(conn.label.get()).toBe("Remote Box");
+    expect(conn.detail.get()).toBeNull();
+    expect(conn.mark.get()).toEqual({ letters: "RB", tone: "teal" });
+
+    await flushMicrotasks();
+    expect(order).toEqual(["join:open", `request:${API_CONTRACT_PATH}`]);
+    expect(conn.status.get()).toBe("open");
+    expect(conn.access.get()).toBe("monitoring");
+    expect(conn.contract.get()).toEqual(DEFAULT_CONNECTION_TEST_CONTRACT);
+
+    // Reading /api/v1/status never mutates the runtime-owned label slot in shared code.
+    const statusRes = await conn.request("/api/v1/status");
+    expect(statusRes.status).toBe(200);
+    expect(conn.label.get()).toBe("Remote Box");
+
+    expect(conn.mediaUrl("/api/v1/avatars/a.png")).toBe("/s/srv-remote/api/v1/avatars/a.png");
+    expect(transport.mediaUrlCalls).toEqual(["/api/v1/avatars/a.png"]);
+    expect(() => conn.mediaUrl("https://other.example/api/v1/a")).toThrow();
+    expect(() => conn.mediaUrl("/not-contract")).toThrow();
+    conn.dispose();
+  });
+
+  it("opens home connections (join === null) directly with access='full' and never joins on 401", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport({ home: true });
+
+    const conn = createConnection(transport, defaultOptions(timers, { id: "home", kind: "home" }));
+    expect(conn.access.get()).toBe("full");
+
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+    expect(transport.requests.map((r) => r.path)).toEqual([API_CONTRACT_PATH]);
+
+    transport.enqueueRequestFor("/api/v1/objectives/records", createJsonResponse({ error: "unauthorized" }, 401));
+    const res = await conn.request("/api/v1/objectives/records");
+    expect(res.status).toBe(401);
+    expect(transport.joins).toHaveLength(0);
+    expect(conn.status.get()).toBe("open");
+    conn.dispose();
+  });
+
+  it("keeps access null when join returns access=null and marks 404 contract as incompatible with zero streams or sockets afterwards", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport({
+      onJoin: () => ({ kind: "joined", access: null }),
+      onRequest: (path) => {
+        if (path === API_CONTRACT_PATH) return new Response(null, { status: 404 });
+        return createJsonResponse({ ok: true });
+      },
+    });
+
+    const conn = createConnection(transport, defaultOptions(timers));
+    // Stream requested during connecting must not open before contract succeeds.
+    const earlyStream = conn.events("/api/v1/objectives/events");
+    expect(transport.eventStreams).toHaveLength(0);
+
+    await flushMicrotasks();
+    expect(conn.access.get()).toBeNull();
+    expect(conn.status.get()).toBe("incompatible");
+    expect(conn.contract.get()).toBeNull();
+    expect(earlyStream.state.get()).toBe("closed");
+    expect(transport.eventStreams).toHaveLength(0);
+
+    const requestCountAtIncompat = transport.requests.length;
+    const blockedStream = conn.events("/api/v1/agent/events");
+    expect(blockedStream.state.get()).toBe("closed");
+    expect(transport.eventStreams).toHaveLength(0);
+
+    await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+      name: "SocketOpenError",
+      kind: "unavailable",
+      code: "incompatible",
+    });
+    expect(transport.socketCalls).toHaveLength(0);
+
+    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionClosedError);
+    expect(transport.requests.length).toBe(requestCountAtIncompat);
+    conn.dispose();
+  });
+
+  it("marks major or requiredMinor mismatch as incompatible", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport({
+      home: true,
+      onRequest: () => createJsonResponse({
+        ...DEFAULT_CONNECTION_TEST_CONTRACT,
+        contract: { major: 1, minor: 1 },
+      }),
+    });
+
+    const conn = createConnection(transport, defaultOptions(timers, { id: "home", kind: "home", requiredMinor: 2 }));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("incompatible");
+    expect(conn.contract.get()?.contract).toEqual({ major: 1, minor: 1 });
+    conn.dispose();
+
+    const futureTransport = createFakeConnectionTransport({
+      home: true,
+      onRequest: () => createJsonResponse({
+        ...DEFAULT_CONNECTION_TEST_CONTRACT,
+        contract: { major: 2, minor: 0 },
+      }),
+    });
+    const futureConn = createConnection(futureTransport, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    expect(futureConn.status.get()).toBe("incompatible");
+    futureConn.dispose();
+  });
+
+  it("coalesces concurrent unreasoned 401s into one silent join('session-lost') without changing open status", async () => {
+    const timers = createFakeConnectionTimers();
+    let sessionAlive = true;
+    const transport = createFakeConnectionTransport({
+      onJoin: () => {
+        sessionAlive = true;
+        return { kind: "joined", access: "full" };
+      },
+      onRequest: (path) => {
+        if (path === API_CONTRACT_PATH) return createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT);
+        if (!sessionAlive) return createJsonResponse({ error: "unauthorized" }, 401);
+        return createJsonResponse({ path });
+      },
+    });
+
+    const conn = createConnection(transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+    expect(transport.joins).toEqual([{ cause: "open" }]);
+
+    const transitions: string[] = [];
+    conn.status.subscribe(() => transitions.push(conn.status.get()));
+
+    sessionAlive = false;
+    const [a, b, c] = await Promise.all([
+      conn.request("/api/v1/objectives/records"),
+      conn.request("/api/v1/theaters"),
+      conn.request("/api/v1/settings"),
+    ]);
+
+    expect([a.status, b.status, c.status]).toEqual([200, 200, 200]);
+    expect(transport.joins).toEqual([{ cause: "open" }, { cause: "session-lost" }]);
+    expect(transitions).toEqual([]);
+    expect(conn.status.get()).toBe("open");
+    conn.dispose();
+  });
+
+  it("does not join a second time when a 401 immediately follows a join, moving to reconnecting instead", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport();
+    const conn = createConnection(transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+
+    // First attempt gets unreasoned 401 → 1 join → replay STILL gets unreasoned 401 → no 2nd join, reconnecting.
+    transport.enqueueRequestFor("/api/v1/objectives/records", createJsonResponse({ error: "unauthorized" }, 401));
+    transport.enqueueRequestFor("/api/v1/objectives/records", createJsonResponse({ error: "unauthorized" }, 401));
+
+    const res = await conn.request("/api/v1/objectives/records");
+    expect(res.status).toBe(401);
+    expect(transport.joins).toEqual([{ cause: "open" }, { cause: "session-lost" }]);
+    expect(conn.status.get()).toBe("reconnecting");
+    expect(timers.pendingCount()).toBe(1);
+    conn.dispose();
+
+    // Also on initial open: join('open') succeeds → immediate contract 401 without reason → no 2nd join, reconnecting.
+    const transport2 = createFakeConnectionTransport();
+    transport2.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse({ error: "unauthorized" }, 401));
+    const conn2 = createConnection(transport2, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(transport2.joins).toEqual([{ cause: "open" }]);
+    expect(conn2.status.get()).toBe("reconnecting");
+    conn2.dispose();
+  });
+
+  it("closes on any 401 carrying a reason, sets closedFlag(true), and halts all streams and sockets without joining", async () => {
+    const timers = createFakeConnectionTimers();
+    for (const reason of ["reclaimed", "superseded", "custom_future_reason"]) {
+      const transport = createFakeConnectionTransport();
+      const conn = createConnection(transport, defaultOptions(timers));
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("open");
+
+      const stream = conn.events("/api/v1/objectives/events");
+      transport.eventStreams[0]?.emitOpen();
+      const openedSocket = await conn.socket("chat", { objectiveId: "obj-1" });
+      expect(openedSocket.socket.readyState).toBe(1);
+
+      const joinsBefore = transport.joins.length;
+      transport.enqueueRequestFor("/api/v1/objectives/records", createJsonResponse({ error: "unauthorized", reason }, 401));
+      const res = await conn.request("/api/v1/objectives/records");
+
+      expect(res.status).toBe(401);
+      expect(conn.status.get()).toBe("closed");
+      expect(transport.joins.length).toBe(joinsBefore);
+      expect(transport.closedFlag.value).toBe(true);
+      expect(transport.closedFlag.writes).toEqual([true]);
+      expect(stream.state.get()).toBe("closed");
+      expect(transport.openEventStreams()).toHaveLength(0);
+      expect(openedSocket.socket.readyState).toBe(3);
+      conn.dispose();
+    }
+  });
+
+  it("starts immediately closed with zero requests and zero joins when closedFlag is true, and recovers only via reopen() with join('reopen')", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport({ initialClosed: true });
+
+    const conn = createConnection(transport, defaultOptions(timers));
+    await flushMicrotasks();
+
+    expect(conn.status.get()).toBe("closed");
+    expect(transport.closedFlag.getCalls).toBe(1);
+    expect(transport.requests).toHaveLength(0);
+    expect(transport.joins).toHaveLength(0);
+
+    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionClosedError);
+    expect(conn.events("/api/v1/objectives/events").state.get()).toBe("closed");
+    await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+      kind: "unavailable",
+      code: "closed",
+    });
+    expect(transport.requests).toHaveLength(0);
+    expect(transport.joins).toHaveLength(0);
+    expect(transport.eventStreams).toHaveLength(0);
+    expect(transport.socketCalls).toHaveLength(0);
+
+    // Failed reopen join must NOT call closedFlag.set(false), and retry must still use cause="reopen".
+    transport.enqueueJoin({ kind: "unreachable", retryAfterMs: 2_000 });
+    transport.enqueueJoin({ kind: "joined", access: "full" });
+
+    const transitions: string[] = [];
+    conn.status.subscribe(() => transitions.push(conn.status.get()));
+
+    conn.reopen();
+    expect(conn.status.get()).toBe("connecting");
+    await flushMicrotasks();
+
+    expect(conn.status.get()).toBe("reconnecting");
+    expect(transport.joins).toEqual([{ cause: "reopen" }]);
+    expect(transport.closedFlag.writes).toEqual([]);
+    expect(timers.pendingDelays()).toEqual([2_000]);
+
+    await timers.advanceBy(2_000);
+    expect(transport.joins).toEqual([{ cause: "reopen" }, { cause: "reopen" }]);
+    expect(transport.closedFlag.writes).toEqual([false]);
+    expect(transport.closedFlag.value).toBe(false);
+    expect(conn.status.get()).toBe("open");
+    expect(conn.access.get()).toBe("full");
+    expect(transitions).toEqual(["connecting", "reconnecting", "open"]);
+
+    // Subsequent automatic rejoin uses "session-lost", not "reopen".
+    transport.enqueueRequestFor("/api/v1/objectives/records", createJsonResponse({ error: "unauthorized" }, 401));
+    transport.enqueueRequestFor("/api/v1/objectives/records", createJsonResponse({ ok: true }, 200));
+    const afterReopen = await conn.request("/api/v1/objectives/records");
+    expect(afterReopen.status).toBe(200);
+    expect(transport.joins).toEqual([{ cause: "reopen" }, { cause: "reopen" }, { cause: "session-lost" }]);
+
+    // reopen() is a no-op when not closed.
+    conn.reopen();
+    expect(conn.status.get()).toBe("open");
+    conn.dispose();
+  });
+
+  it("handles join returning ended as closed with closedFlag.set(true)", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport({
+      onJoin: () => ({ kind: "ended", reason: "reclaimed" }),
+    });
+
+    const conn = createConnection(transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("closed");
+    expect(transport.closedFlag.writes).toEqual([true]);
+    conn.dispose();
+  });
+
+  it("transitions to unauthorized on all three pairing-needed paths and ignores caller-aborted requests", async () => {
+    const timers = createFakeConnectionTimers();
+
+    // Path 1: join returns { kind: "pairing-needed" } (401/403 on join or cert mismatch on join).
+    const t1 = createFakeConnectionTransport({
+      onJoin: () => ({ kind: "pairing-needed" }),
+    });
+    const c1 = createConnection(t1, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(c1.status.get()).toBe("unauthorized");
+    expect(t1.closedFlag.writes).toEqual([]);
+    c1.dispose();
+
+    // Path 2: GET /api/v1/contract rejects with TransportError("pairing-needed").
+    const t2 = createFakeConnectionTransport({
+      onRequest: () => {
+        throw createTransportError("pairing-needed", "fingerprint mismatch");
+      },
+    });
+    const c2 = createConnection(t2, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(c2.status.get()).toBe("unauthorized");
+    c2.dispose();
+
+    // Path 3: normal conn.request rejects with TransportError("pairing-needed") (cert mismatch or missing credential).
+    const t3 = createFakeConnectionTransport();
+    const c3 = createConnection(t3, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(c3.status.get()).toBe("open");
+
+    const stream = c3.events("/api/v1/objectives/events");
+    t3.eventStreams[0]?.emitOpen();
+
+    // Caller-aborted fetch must not mark the connection as reconnecting or schedule any retry timer.
+    const ac = new AbortController();
+    ac.abort();
+    t3.enqueueRequestFor("/api/v1/objectives/records", () => {
+      throw new DOMException("Aborted", "AbortError");
+    });
+    await expect(c3.request("/api/v1/objectives/records", { signal: ac.signal })).rejects.toThrow();
+    expect(c3.status.get()).toBe("open");
+    expect(timers.pendingCount()).toBe(0);
+
+    t3.enqueueRequestFor("/api/v1/objectives/records", () => {
+      throw createTransportError("pairing-needed", "no credential");
+    });
+    await expect(c3.request("/api/v1/objectives/records")).rejects.toMatchObject({ transport: "pairing-needed" });
+    expect(c3.status.get()).toBe("unauthorized");
+    expect(stream.state.get()).toBe("closed");
+
+    // paired() recovers from unauthorized through connecting → join('open') → contract → open, and is a no-op elsewhere.
+    const pairedTransitions: string[] = [];
+    c3.status.subscribe(() => pairedTransitions.push(c3.status.get()));
+    c3.paired();
+    expect(c3.status.get()).toBe("connecting");
+    await flushMicrotasks();
+    expect(c3.status.get()).toBe("open");
+    expect(pairedTransitions).toEqual(["connecting", "open"]);
+    expect(t3.joins).toEqual([{ cause: "open" }, { cause: "open" }]);
+
+    // paired() is a no-op when already open (and also when closed).
+    c3.paired();
+    await flushMicrotasks();
+    expect(t3.joins).toEqual([{ cause: "open" }, { cause: "open" }]);
+    c3.dispose();
+
+    const tClosedPaired = createFakeConnectionTransport({ initialClosed: true });
+    const cClosedPaired = createConnection(tClosedPaired, defaultOptions(timers));
+    cClosedPaired.paired();
+    await flushMicrotasks();
+    expect(cClosedPaired.status.get()).toBe("closed");
+    expect(tClosedPaired.joins).toHaveLength(0);
+    cClosedPaired.dispose();
+  });
+
+  it("respects Retry-After from 429/503 on both join and contract probes, overriding reconnect bounds", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport();
+    // retryAfterMs (7_500) exceeds maxMs (5_000) and must win over both bounds.
+    transport.enqueueJoin({ kind: "unreachable", retryAfterMs: 7_500 });
+    transport.enqueueJoin({ kind: "joined", access: "full" });
+    transport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse({ error: "busy" }, 503, { "retry-after": "4" }));
+    transport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+
+    const conn = createConnection(transport, defaultOptions(timers, { reconnect: { baseMs: 1_000, maxMs: 5_000 } }));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("reconnecting");
+    expect(timers.pendingDelays()).toEqual([7_500]);
+
+    await timers.advanceBy(7_499);
+    expect(transport.joins).toHaveLength(1);
+    expect(conn.status.get()).toBe("reconnecting");
+
+    await timers.advanceBy(1);
+    // Join succeeded, then contract returned 503 with Retry-After: 4 → 4_000ms timer.
+    expect(transport.joins).toHaveLength(2);
+    expect(conn.status.get()).toBe("reconnecting");
+    expect(timers.pendingDelays()).toEqual([4_000]);
+
+    await timers.advanceBy(4_000);
+    expect(conn.status.get()).toBe("open");
+    expect(timers.pendingCount()).toBe(0);
+    conn.dispose();
+
+    // Also test non-TransportError rejection → unreachable + exponential backoff capped at maxMs.
+    const tBackoff = createFakeConnectionTransport({
+      home: true,
+      onRequest: () => {
+        throw new Error("socket hang up");
+      },
+    });
+    const cBackoff = createConnection(
+      tBackoff,
+      defaultOptions(timers, { id: "home", kind: "home", reconnect: { baseMs: 1_000, maxMs: 3_000 } }),
+    );
+    await flushMicrotasks();
+    expect(cBackoff.status.get()).toBe("reconnecting");
+    expect(timers.pendingDelays()).toEqual([1_000]);
+
+    await timers.advanceBy(1_000);
+    expect(timers.pendingDelays()).toEqual([2_000]);
+
+    await timers.advanceBy(2_000);
+    expect(timers.pendingDelays()).toEqual([3_000]);
+
+    await timers.advanceBy(3_000);
+    expect(timers.pendingDelays()).toEqual([3_000]);
+    cBackoff.dispose();
+  });
+
+  it("passes 403 monitoring_read_only through unchanged without joining or changing status", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport({
+      onJoin: () => ({ kind: "joined", access: "monitoring" }),
+    });
+    const conn = createConnection(transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+    expect(conn.access.get()).toBe("monitoring");
+
+    transport.enqueueRequestFor("/api/v1/settings", createJsonResponse({ error: "monitoring_read_only" }, 403));
+    const res = await conn.request("/api/v1/settings", { method: "PUT", body: "{}" });
+    expect(res.status).toBe(403);
+    expect(conn.status.get()).toBe("open");
+    expect(transport.joins).toHaveLength(1);
+
+    transport.enqueueSocket(() => {
+      throw createSocketOpenError("refused", "monitoring_read_only");
+    });
+    await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+      kind: "refused",
+      code: "monitoring_read_only",
+    });
+    expect(conn.status.get()).toBe("open");
+    expect(transport.socketCalls).toHaveLength(1);
+    expect(transport.joins).toHaveLength(1);
+    conn.dispose();
+  });
+
+  it("coalesces simultaneous drops of two event streams into one GET /api/v1/contract probe, ignores SSE control:reclaimed, and delivers pre-setter onopen", async () => {
+    const timers = createFakeConnectionTimers();
+    let contractProbes = 0;
+    const transport = createFakeConnectionTransport({
+      home: true,
+      onRequest: (path) => {
+        if (path === API_CONTRACT_PATH) {
+          contractProbes += 1;
+          return createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT);
+        }
+        return createJsonResponse({ ok: true });
+      },
+    });
+
+    const conn = createConnection(transport, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    expect(contractProbes).toBe(1);
+
+    const stream1 = conn.events("/api/v1/objectives/events");
+    const stream2 = conn.events("/api/v1/agent/events");
+    expect(transport.eventStreams).toHaveLength(2);
+
+    const received: string[] = [];
+    stream1.on("objective:changed", (data) => received.push(data));
+    transport.eventStreams[0]?.emitOpen();
+    transport.eventStreams[1]?.emitOpen();
+    expect(stream1.state.get()).toBe("open");
+    expect(stream2.state.get()).toBe("open");
+
+    // SSE control:reclaimed must never change connection status (section 7.1).
+    transport.eventStreams[0]?.emitEvent("control:reclaimed", "{\"reason\":\"reclaimed\"}");
+    expect(conn.status.get()).toBe("open");
+
+    // Both streams drop at the same time → both close upstream immediately and share ONE contract probe.
+    transport.eventStreams[0]?.emitError();
+    transport.eventStreams[1]?.emitError();
+    expect(transport.eventStreams[0]?.closed).toBe(true);
+    expect(transport.eventStreams[1]?.closed).toBe(true);
+    expect(stream1.state.get()).toBe("connecting");
+    expect(stream2.state.get()).toBe("connecting");
+
+    await flushMicrotasks();
+    expect(contractProbes).toBe(2);
+
+    await timers.advanceBy(1_000);
+    expect(transport.eventStreams).toHaveLength(4);
+    transport.eventStreams[2]?.emitOpen();
+    transport.eventStreams[3]?.emitOpen();
+    expect(stream1.state.get()).toBe("open");
+    expect(stream2.state.get()).toBe("open");
+
+    transport.eventStreams[2]?.emitEvent("objective:changed", "{\"id\":\"obj-2\"}");
+    expect(received).toEqual(["{\"id\":\"obj-2\"}"]);
+
+    stream1.close();
+    stream1.close();
+    expect(transport.eventStreams[2]?.closed).toBe(true);
+    expect(stream1.state.get()).toBe("closed");
+    conn.dispose();
+
+    // Remote drop probe receiving unreasoned 401 on GET /api/v1/contract → join('session-lost') → 200 → reopens.
+    // Also verify pre-setter onopen delivery and stream registered during `connecting`.
+    const remoteTransport = createFakeConnectionTransport();
+    const rawOpenEvents = remoteTransport.openEvents.bind(remoteTransport);
+    remoteTransport.openEvents = (path: string) => {
+      const s = rawOpenEvents(path);
+      // Fire open synchronously before createConnection assigns `onopen`.
+      (s as unknown as { emitOpen(): void }).emitOpen();
+      return s;
+    };
+    const remoteConn = createConnection(remoteTransport, defaultOptions(timers));
+    const deferredStream = remoteConn.events("/api/v1/objectives/events");
+    expect(remoteTransport.eventStreams).toHaveLength(0);
+
+    await flushMicrotasks();
+    expect(remoteConn.status.get()).toBe("open");
+    expect(remoteTransport.eventStreams).toHaveLength(1);
+    expect(deferredStream.state.get()).toBe("open");
+
+    remoteTransport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse({ error: "unauthorized" }, 401));
+    remoteTransport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+    remoteTransport.eventStreams[0]?.emitError();
+    await flushMicrotasks();
+    expect(remoteTransport.joins).toEqual([{ cause: "open" }, { cause: "session-lost" }]);
+    expect(remoteConn.status.get()).toBe("open");
+
+    await timers.advanceBy(1_000);
+    expect(remoteTransport.eventStreams).toHaveLength(2);
+    expect(deferredStream.state.get()).toBe("open");
+    remoteConn.dispose();
+
+    // Pre-setter onerror (failure before `onerror` is assigned) must still fire once when assigned.
+    const preErrTransport = createFakeConnectionTransport({ home: true });
+    const baseOpen = preErrTransport.openEvents.bind(preErrTransport);
+    let failFirst = true;
+    preErrTransport.openEvents = (path: string) => {
+      const s = baseOpen(path);
+      if (failFirst) {
+        failFirst = false;
+        (s as unknown as { emitError(): void }).emitError();
+      }
+      return s;
+    };
+    const preErrConn = createConnection(preErrTransport, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    const preErrStream = preErrConn.events("/api/v1/objectives/events");
+    expect(preErrTransport.eventStreams[0]?.closed).toBe(true);
+    expect(preErrStream.state.get()).toBe("connecting");
+    await flushMicrotasks();
+    await timers.advanceBy(1_000);
+    expect(preErrTransport.eventStreams).toHaveLength(2);
+    preErrConn.dispose();
+  });
+
+  it("retries socket open once after ticket 401 (contract + join('session-lost')), passes persistent failure through, and never wraps the socket", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport();
+    const conn = createConnection(transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+
+    // Case 1: Ticket 401 → contract 401 → join('session-lost') → contract 200 → single retry succeeds.
+    const expectedSocket = createFakeTransportSocket();
+    transport.enqueueSocket(() => {
+      throw createSocketOpenError("unreachable", "unauthorized");
+    });
+    transport.enqueueSocket(() => ({
+      socket: expectedSocket,
+      grant: { role: "control", cli: "claude", commodoreId: "c1", theaterId: "t1" },
+    }));
+    transport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse({ error: "unauthorized" }, 401));
+    transport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+
+    const opened = await conn.socket("terminal", { cli: "claude" });
+    // Shared layer does not wrap the transport's socket object.
+    expect(opened.socket).toBe(expectedSocket);
+    expect(opened.grant).toEqual({ role: "control", cli: "claude", commodoreId: "c1", theaterId: "t1" });
+    expect(transport.socketCalls).toHaveLength(2);
+    expect(transport.joins).toEqual([{ cause: "open" }, { cause: "session-lost" }]);
+
+    // Case 2: Retry STILL gets ticket 401 → no 3rd attempt; error passes to screen.
+    transport.enqueueSocket(() => {
+      throw createSocketOpenError("unreachable", "unauthorized");
+    });
+    transport.enqueueSocket(() => {
+      throw createSocketOpenError("unreachable", "unauthorized");
+    });
+    await expect(conn.socket("chat", { objectiveId: "obj-2" })).rejects.toMatchObject({
+      kind: "unreachable",
+      code: "unauthorized",
+    });
+    expect(transport.socketCalls).toHaveLength(4);
+
+    // Case 3: Ticket not sent (cert mismatch / missing credential) reported as unreachable+unauthorized,
+    // followed by contract TransportError("pairing-needed") → unauthorized, unavailable, NO retry.
+    const tUnsent = createFakeConnectionTransport();
+    const cUnsent = createConnection(tUnsent, defaultOptions(timers));
+    await flushMicrotasks();
+    tUnsent.enqueueSocket(() => {
+      throw createSocketOpenError("unreachable", "unauthorized");
+    });
+    tUnsent.enqueueRequestFor(API_CONTRACT_PATH, () => {
+      throw createTransportError("pairing-needed", "fingerprint mismatch");
+    });
+    await expect(cUnsent.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+      kind: "unavailable",
+      code: "unauthorized",
+    });
+    expect(cUnsent.status.get()).toBe("unauthorized");
+    expect(tUnsent.socketCalls).toHaveLength(1);
+    cUnsent.dispose();
+
+    // Case 4: Ticket 401 followed by contract 401 reason=reclaimed → closed, unavailable, NO retry.
+    transport.enqueueSocket(() => {
+      throw createSocketOpenError("unreachable", "unauthorized");
+    });
+    transport.enqueueRequestFor(
+      API_CONTRACT_PATH,
+      createJsonResponse({ error: "unauthorized", reason: "reclaimed" }, 401),
+    );
+    await expect(conn.socket("chat", { objectiveId: "obj-3" })).rejects.toMatchObject({
+      kind: "unavailable",
+      code: "closed",
+    });
+    expect(conn.status.get()).toBe("closed");
+    expect(transport.socketCalls).toHaveLength(5);
+    expect(expectedSocket.readyState).toBe(3);
+    conn.dispose();
+  });
+
+  it("handles wake() in reconnecting, open, and all three halted states", async () => {
+    const timers = createFakeConnectionTimers();
+
+    // 1. reconnecting: wake cancels backoff timer and retries immediately.
+    const tRecon = createFakeConnectionTransport();
+    tRecon.enqueueJoin({ kind: "unreachable", retryAfterMs: 30_000 });
+    tRecon.enqueueJoin({ kind: "joined", access: "full" });
+    const cRecon = createConnection(tRecon, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(cRecon.status.get()).toBe("reconnecting");
+    expect(timers.pendingDelays()).toEqual([30_000]);
+
+    cRecon.wake("online");
+    await flushMicrotasks();
+    expect(cRecon.status.get()).toBe("open");
+    expect(timers.pendingCount()).toBe(0);
+
+    // 2. open: wake probes contract once and recycles open streams (back-to-back resume + online coalesce).
+    const stream = cRecon.events("/api/v1/objectives/events");
+    tRecon.eventStreams[0]?.emitOpen();
+    expect(stream.state.get()).toBe("open");
+    const contractBefore = tRecon.requests.filter((r) => r.path === API_CONTRACT_PATH).length;
+
+    cRecon.wake("resume");
+    cRecon.wake("online");
+    expect(tRecon.eventStreams[0]?.closed).toBe(true);
+    await flushMicrotasks();
+    const contractAfter = tRecon.requests.filter((r) => r.path === API_CONTRACT_PATH).length;
+    expect(contractAfter).toBe(contractBefore + 1);
+    expect(tRecon.eventStreams).toHaveLength(2);
+    tRecon.eventStreams[1]?.emitOpen();
+    expect(stream.state.get()).toBe("open");
+    cRecon.dispose();
+
+    // 3. halted states (closed, unauthorized, incompatible): wake is a strict no-op.
+    const tClosed = createFakeConnectionTransport({ initialClosed: true });
+    const cClosed = createConnection(tClosed, defaultOptions(timers));
+    cClosed.wake("online");
+    cClosed.wake("resume");
+    await flushMicrotasks();
+    expect(tClosed.requests).toHaveLength(0);
+    expect(tClosed.joins).toHaveLength(0);
+    cClosed.dispose();
+
+    const tUnauth = createFakeConnectionTransport({ onJoin: () => ({ kind: "pairing-needed" }) });
+    const cUnauth = createConnection(tUnauth, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(cUnauth.status.get()).toBe("unauthorized");
+    cUnauth.wake("online");
+    await flushMicrotasks();
+    expect(tUnauth.joins).toHaveLength(1);
+    expect(tUnauth.requests).toHaveLength(0);
+    cUnauth.dispose();
+
+    const tIncompat = createFakeConnectionTransport({
+      home: true,
+      onRequest: () => new Response(null, { status: 404 }),
+    });
+    const cIncompat = createConnection(tIncompat, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    expect(cIncompat.status.get()).toBe("incompatible");
+    cIncompat.wake("resume");
+    await flushMicrotasks();
+    expect(tIncompat.requests).toHaveLength(1);
+    cIncompat.dispose();
+  });
+
+  it("leaves zero timers, zero open streams, and zero open sockets after dispose()", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport();
+    const conn = createConnection(transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+
+    const stream1 = conn.events("/api/v1/objectives/events");
+    const stream2 = conn.events("/api/v1/agent/events");
+    transport.eventStreams[0]?.emitOpen();
+    transport.eventStreams[1]?.emitOpen();
+    const sock = await conn.socket("terminal", { cli: "claude" });
+
+    // Trigger a pending retry timer on stream1 and a pending reconnect timer.
+    transport.eventStreams[0]?.emitError();
+    await flushMicrotasks();
+    expect(timers.pendingCount()).toBe(1);
+
+    conn.dispose();
+    expect(timers.pendingCount()).toBe(0);
+    expect(transport.openEventStreams()).toHaveLength(0);
+    expect(stream1.state.get()).toBe("closed");
+    expect(stream2.state.get()).toBe("closed");
+    expect(sock.socket.readyState).toBe(3);
+
+    // Post-dispose calls never touch the transport.
+    const reqsAfter = transport.requests.length;
+    const joinsAfter = transport.joins.length;
+    conn.wake("online");
+    conn.reopen();
+    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionClosedError);
+    expect(conn.events("/api/v1/objectives/events").state.get()).toBe("closed");
+    await expect(conn.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({
+      kind: "unavailable",
+      code: "closed",
+    });
+    expect(transport.requests.length).toBe(reqsAfter);
+    expect(transport.joins.length).toBe(joinsAfter);
+  });
+});
