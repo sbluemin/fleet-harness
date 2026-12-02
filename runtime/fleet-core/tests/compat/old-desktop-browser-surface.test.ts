@@ -59,17 +59,30 @@ const OLD_SHELL = {
   browserOwnerHeader: "x-fleet-browser-owner",
   browserViewHeader: "x-fleet-browser-view",
 
-  // Browser status, surface, attach, and SSE events (0.25.0~0.49.2; surface/attach 0.33.0+)
-  // desktop-v0.49.2:runtime/fleet-desktop/src/browser-actions.ts:88-95,162,171,
-  // features/browser/client/browser-engine.ts:82-145, browser-surface.ts:16,59-82, browser-session-host.tsx:18,83-84
+  // Browser status, surface, attach, shortcuts, Chrome REST, and SSE events (0.17.0~0.49.2; surface/attach 0.33.0+)
+  // desktop-v0.49.2:runtime/fleet-desktop/src/browser-actions.ts:67-374, browser-viewer.ts:129,145,317,
+  // features/browser/client/browser-engine.ts:82-145, browser-surface.ts:16,59-82,
+  // browser-session-host.tsx:18,83-84, browser-shortcuts-sync.ts:21,44
   browserStatusPath: "/api/v1/browser",
   browserAttachPath: "/api/v1/browser/attach",
+  browserShortcutsPath: "/api/v1/browser/shortcuts",
+  browserDefaultProfilePath: "/api/v1/browser/default-profile",
+  browserSuggestPath: "/api/v1/browser/suggest",
+  browserSuggestionSettingsPath: "/api/v1/browser/suggestion-settings",
+  browserImportSourcesPath: "/api/v1/browser/import-sources",
+  browserGlobalPrefix: "/api/v1/browser/objectives/global",
   browserGlobalStatePath: "/api/v1/browser/objectives/global/state",
   browserGlobalSurfacePath: "/api/v1/browser/objectives/global/surface",
   browserGlobalTabsPath: "/api/v1/browser/objectives/global/tabs",
   browserStateEvent: "browser:state",
   browserAvailabilityEvent: "browser:availability",
   browserAttachEvent: "browser:attach",
+
+  // Screen permission & computer capture (computer-capture 0.8.0+; screen-permission 0.26.0+)
+  // desktop-v0.49.2:runtime/fleet-console/protocol/desktop/index.ts:17,592,597, computer-capture.ts:46-55,113-166
+  screenPermissionPath: "/api/v1/desktop/screen-permission",
+  screenPermissionReportAgent: "FleetShell-ScreenPermission",
+  computerCapturePath: "/api/v1/desktop/computer-capture",
 } as const;
 
 const FLEET_CONSOLE_PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "fleet-console");
@@ -683,5 +696,237 @@ describe("old Desktop browser surface compatibility (0.33.0~0.49.2)", () => {
     await spoofedSse.waitFor(OLD_SHELL.browserAttachEvent, (data) => data.kind === "annotation");
 
     stopAutoRespond();
+  });
+
+  // D-25: desktop-v0.49.2:runtime/fleet-console/features/browser/client/browser-shortcuts-sync.ts:21,44,
+  // runtime/fleet-desktop/src/browser-views.ts:978-981,1308-1310
+  it("propagates POST /api/v1/browser/shortcuts including empty arrays onto desktop:browser SSE (D-25)", async () => {
+    const fixture = await startManagedDesktopServer();
+    await proveManagingShell(fixture);
+    const { stream: desktopBrowserSse } = await connectManagingBrowser(fixture);
+
+    // Cross-origin or missing-Origin write from a non-managing caller is refused.
+    const badOrigin = await fetch(`${fixture.origin}${OLD_SHELL.browserShortcutsPath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:1", "User-Agent": ELECTRON_UA },
+      body: JSON.stringify({ shortcuts: ["CommandOrControl+K"] }),
+    });
+    expect(badOrigin.status).toBe(403);
+
+    const bindings = ["CommandOrControl+K", "CommandOrControl+Shift+B"];
+    const markSet = desktopBrowserSse.mark();
+    const setRes = await fetch(`${fixture.origin}${OLD_SHELL.browserShortcutsPath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...fixture.desktopRendererHeaders },
+      body: JSON.stringify({ shortcuts: bindings }),
+    });
+    expect(setRes.status).toBe(200);
+    expect(await setRes.json()).toMatchObject({ ok: true, shortcuts: bindings });
+    expect(await desktopBrowserSse.waitFor(
+      OLD_SHELL.desktopBrowserEvent,
+      (data) => Array.isArray(data.shortcuts) && data.shortcuts.length === bindings.length,
+      { fromIndex: markSet },
+    )).toMatchObject({ shortcuts: bindings });
+
+    // Clearing shortcuts must keep the explicit empty array [] on desktop:browser SSE so the shell unregisters old bindings.
+    const markClear = desktopBrowserSse.mark();
+    const clearRes = await fetch(`${fixture.origin}${OLD_SHELL.browserShortcutsPath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...fixture.desktopRendererHeaders },
+      body: JSON.stringify({ shortcuts: [] }),
+    });
+    expect(clearRes.status).toBe(200);
+    expect(await clearRes.json()).toMatchObject({ ok: true, shortcuts: [] });
+    const clearedFrame = await desktopBrowserSse.waitFor(
+      OLD_SHELL.desktopBrowserEvent,
+      (data) => Array.isArray(data.shortcuts) && data.shortcuts.length === 0,
+      { fromIndex: markClear },
+    );
+    expect(clearedFrame.shortcuts).toEqual([]);
+  });
+
+  // D-26: desktop-v0.49.2:runtime/fleet-desktop/src/browser-actions.ts:67-374, browser-viewer.ts:129,145,317
+  it("routes all legacy global and objective Chrome REST actions without unregistered 404s (D-26)", async () => {
+    const fixture = await startManagedDesktopServer();
+    await proveManagingShell(fixture);
+
+    // Control baseline: an unknown action under /api/v1/browser/objectives/global returns 404 { error: "not_found" }.
+    const unknownAction = await fetch(`${fixture.origin}${OLD_SHELL.browserGlobalPrefix}/not-a-legacy-action`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...fixture.desktopRendererHeaders },
+      body: JSON.stringify({}),
+    });
+    expect(unknownAction.status).toBe(404);
+    expect(await unknownAction.json()).toMatchObject({ error: "not_found" });
+
+    // Global Chrome routes (before engine connect: import-sources reaches handler -> 409 browser_unavailable, not 404).
+    const defaultProfileSet = await fetch(`${fixture.origin}${OLD_SHELL.browserDefaultProfilePath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...fixture.desktopRendererHeaders },
+      body: JSON.stringify({ profile: "default" }),
+    });
+    expect(defaultProfileSet.status).toBe(200);
+    expect(await defaultProfileSet.json()).toMatchObject({ defaultProfile: "default" });
+
+    const defaultProfileClear = await fetch(`${fixture.origin}${OLD_SHELL.browserDefaultProfilePath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...fixture.desktopRendererHeaders },
+      body: JSON.stringify({ profile: null }),
+    });
+    expect(defaultProfileClear.status).toBe(200);
+    expect(await defaultProfileClear.json()).toMatchObject({ defaultProfile: null });
+
+    const getSuggestSettings = await fetch(`${fixture.origin}${OLD_SHELL.browserSuggestionSettingsPath}`, {
+      headers: fixture.desktopRendererHeaders,
+    });
+    expect(getSuggestSettings.status).toBe(200);
+    expect(await getSuggestSettings.json()).toMatchObject({ enabled: false, prompted: false });
+
+    const postSuggestSettings = await fetch(`${fixture.origin}${OLD_SHELL.browserSuggestionSettingsPath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...fixture.desktopRendererHeaders },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(postSuggestSettings.status).toBe(200);
+    expect(await postSuggestSettings.json()).toMatchObject({ enabled: false, prompted: true });
+
+    // With suggestions disabled, /api/v1/browser/suggest answers 200 { suggestions: [] } with zero network egress.
+    const suggest = await fetch(`${fixture.origin}${OLD_SHELL.browserSuggestPath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...fixture.desktopRendererHeaders },
+      body: JSON.stringify({ query: "fleet" }),
+    });
+    expect(suggest.status).toBe(200);
+    expect(await suggest.json()).toMatchObject({ suggestions: [] });
+
+    const importSourcesUnavailable = await fetch(`${fixture.origin}${OLD_SHELL.browserImportSourcesPath}`, {
+      headers: fixture.desktopRendererHeaders,
+    });
+    expect(importSourcesUnavailable.status).toBe(409);
+    expect(await importSourcesUnavailable.json()).toMatchObject({ error: "browser_unavailable" });
+
+    // Favicon route while engine is disconnected returns 409 browser_unavailable (proving registration, unlike 404).
+    const faviconUnavailable = await fetch(`${fixture.origin}${OLD_SHELL.browserGlobalPrefix}/favicon?tabId=missing`, {
+      headers: fixture.desktopRendererHeaders,
+    });
+    expect(faviconUnavailable.status).toBe(409);
+    expect(await faviconUnavailable.json()).toMatchObject({ error: "browser_unavailable" });
+
+    // Connect managing Desktop so every objective action enters its concrete handler branch (past the 409 gate).
+    await connectManagingBrowser(fixture);
+
+    // 14 POST objective Chrome REST subpaths (desktop-v0.49.2:browser-actions.ts:67-374, browser-viewer.ts:129,145,317).
+    const postObjectiveActions = [
+      "navigate",
+      "control",
+      "tabs",
+      "viewport",
+      "inspect",
+      "history",
+      "import",
+      "profile",
+      "clear-profile",
+      "select-popup",
+      "permission",
+      "password-action",
+      "file-chooser",
+      "input",
+    ] as const;
+
+    for (const action of postObjectiveActions) {
+      const response = await fetch(`${fixture.origin}${OLD_SHELL.browserGlobalPrefix}/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...fixture.desktopRendererHeaders },
+        body: JSON.stringify({}),
+      });
+      // Every action reaches its dedicated handler branch (200 for valid empty viewport, 400 validation/policy for others — never unregistered 404).
+      expect(response.status, `POST /objectives/global/${action}`).not.toBe(404);
+      expect([200, 400], `POST /objectives/global/${action}`).toContain(response.status);
+    }
+
+    // GET screenshot reaches its handler (with no active tab: 400 policy error, never unregistered 404).
+    const screenshot = await fetch(`${fixture.origin}${OLD_SHELL.browserGlobalPrefix}/screenshot`, {
+      headers: fixture.desktopRendererHeaders,
+    });
+    expect(screenshot.status).not.toBe(404);
+    expect(screenshot.status).toBe(400);
+  });
+
+  // D-29: desktop-v0.49.2:runtime/fleet-desktop/src/computer-capture.ts:46-55,113-166,
+  // features/computer-use/client/computer-screen-share.tsx:48,360
+  it("round-trips loopback screen-permission reports and serves computer-capture target snapshot (D-29)", async () => {
+    const fixture = await startManagedDesktopServer();
+
+    // Initial GET via Origin and via Chromium same-origin Sec-Fetch-Site both return { reason: null }.
+    const initialByOrigin = await fetch(`${fixture.origin}${OLD_SHELL.screenPermissionPath}`, {
+      headers: { Origin: fixture.origin },
+    });
+    expect(initialByOrigin.status).toBe(200);
+    expect(await initialByOrigin.json()).toMatchObject({ reason: null });
+
+    const initialByFetchSite = await fetch(`${fixture.origin}${OLD_SHELL.screenPermissionPath}`, {
+      headers: { "Sec-Fetch-Site": "same-origin" },
+    });
+    expect(initialByFetchSite.status).toBe(200);
+    expect(await initialByFetchSite.json()).toMatchObject({ reason: null });
+
+    // Renderer-originated PUT (wrong User-Agent or carrying Sec-Fetch-Site) is rejected.
+    const wrongAgent = await fetch(`${fixture.origin}${OLD_SHELL.screenPermissionPath}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Origin: fixture.origin, "User-Agent": ELECTRON_UA },
+      body: JSON.stringify({ reason: "screen_recording_permission_required" }),
+    });
+    expect(wrongAgent.status).toBe(401);
+
+    const withFetchSite = await fetch(`${fixture.origin}${OLD_SHELL.screenPermissionPath}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: fixture.origin,
+        "User-Agent": OLD_SHELL.screenPermissionReportAgent,
+        "Sec-Fetch-Site": "same-origin",
+      },
+      body: JSON.stringify({ reason: "screen_recording_permission_required" }),
+    });
+    expect(withFetchSite.status).toBe(401);
+
+    // Shell main report with exact Origin, User-Agent: FleetShell-ScreenPermission, and no Sec-Fetch-Site succeeds.
+    const reportBlocked = await fetch(`${fixture.origin}${OLD_SHELL.screenPermissionPath}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: fixture.origin,
+        "User-Agent": OLD_SHELL.screenPermissionReportAgent,
+      },
+      body: JSON.stringify({ reason: "screen_recording_permission_required" }),
+    });
+    expect(reportBlocked.status).toBe(204);
+
+    const afterBlocked = await fetch(`${fixture.origin}${OLD_SHELL.screenPermissionPath}`, {
+      headers: { "Sec-Fetch-Site": "same-origin" },
+    });
+    expect(afterBlocked.status).toBe(200);
+    expect(await afterBlocked.json()).toMatchObject({ reason: "screen_recording_permission_required" });
+
+    // Clearing back to null.
+    const reportCleared = await fetch(`${fixture.origin}${OLD_SHELL.screenPermissionPath}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: fixture.origin,
+        "User-Agent": OLD_SHELL.screenPermissionReportAgent,
+      },
+      body: JSON.stringify({ reason: null }),
+    });
+    expect(reportCleared.status).toBe(204);
+    expect(await (await fetch(`${fixture.origin}${OLD_SHELL.screenPermissionPath}`, { headers: { Origin: fixture.origin } })).json()).toMatchObject({
+      reason: null,
+    });
+
+    // Desktop main reads GET /api/v1/desktop/computer-capture on loopback without an Origin header.
+    const captureRes = await fetch(`${fixture.origin}${OLD_SHELL.computerCapturePath}`);
+    expect(captureRes.status).toBe(200);
+    const captureBody = await captureRes.json() as Record<string, unknown>;
+    expect(captureBody.target).toBeNull();
   });
 });
