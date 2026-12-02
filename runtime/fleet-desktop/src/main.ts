@@ -50,16 +50,13 @@ import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupRe
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
 import { createConsoleRelaunchController, createDisabledNativeUpdateActions, createNoopConsoleRelaunchController, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdateCommandSynchronizer, createShellUpdatePublisher, createShellUpdater, type ShellUpdater } from "./shell-update.js";
-import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher, type DesktopTitleBarOverlay } from "./title-bar-overlay-refresh.js";
+import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher } from "./title-bar-overlay-refresh.js";
 import { installComputerCapture, openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "./computer-use-host.js";
-import { createBrowserSurface, createMainPageHost, type SurfaceControl } from "./browser-surface.js";
 import { createBrowserPasswordPageAgent, type PasswordPrompt } from "./browser-password-page.js";
-import { createBrowserActions } from "./browser-actions.js";
 import { createDesktopBrowserViews, type BrowserSurfaceHost } from "./browser-views.js";
 import { createManagedBrowserHost } from "./browser-host.js";
 import { createBrowserRemoteShell } from "./browser-remote-shell.js";
-import { createRemoteBrowserViewer } from "./browser-viewer.js";
 import { browserJsonHeaders, managedBrowserHeaders, shellPublishHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
 import { chromeImportSources, readChromeCookies, toElectronCookie } from "./chrome-cookies.js";
 import { createBrowserHistoryStorage, readChromeHistory } from "./browser-history.js";
@@ -67,7 +64,7 @@ import { createBrowserPasswordVault } from "./browser-password-vault.js";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 import { type DesktopShellWindow } from "./shell-window.js";
-import { applyOwnScreenWindowPolicy, applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
+import { applyOwnScreenWindowPolicy, applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
 import {
   createDesktopAppProtocolHandler,
   createDetachedWindowAppProtocolHandler,
@@ -116,9 +113,9 @@ import {
   type PopupLayerPool,
 } from "./popup-layer-pool.js";
 import { createScreenBridge, type BridgeTopicPolicy, type BridgeWebContents, type ScreenBridge } from "./screen-bridge.js";
-import { keepWindowEnabled, withOwnModal } from "./native-modal-guard.js";
+import { withOwnModal } from "./native-modal-guard.js";
 import { createSwitchHold } from "./switch-hold.js";
-import { createThemeMemory, opaqueTitleBarOverlay } from "./theme-memory.js";
+import { createThemeMemory } from "./theme-memory.js";
 import { createDesktopState, zoomFactorForLevel } from "./desktop-state.js";
 import { resolveInitialWindow, trackWindowState } from "./window-state.js";
 
@@ -406,29 +403,14 @@ async function boot(): Promise<void> {
    */
   const themeMemory = createThemeMemory(path.join(app.getPath("userData"), "desktop-theme.json"));
   const rememberedTheme = themeMemory.load();
-  let companionOverlay: DesktopTitleBarOverlay = rememberedTheme?.titleBarOverlay ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY;
-  let companionOverlayRefresher: TitleBarOverlayRefresher | null = null;
   chromeBand = rememberedTheme?.chrome?.band;
   let entryPalette: EntryPalette | undefined = rememberedTheme?.entry;
-  /** 브라우저 표면이 서면 채운다 — 테마가 바뀌면 열려 있는 크롬 문서를 새 색으로 다시 칠한다. */
-  let browserRetheme: (() => void) | null = null;
   let themeOrigin: string | null = null;
   const themeSynchronizer = createDesktopThemeSynchronizer({
     fetch: consoleFetch,
     applyTheme: (snapshot) => {
       // 이 필드를 싣지 않는 Console이면 무엇을 칠할지 모른다 — 창과 종료 인사 모두 기본 판으로 돌아간다.
-      const prevEntry = entryPalette;
       entryPalette = snapshot.entry;
-      if (JSON.stringify(prevEntry) !== JSON.stringify(entryPalette)) browserRetheme?.();
-      const nextCompanionOverlay = opaqueTitleBarOverlay(snapshot);
-      if (
-        companionOverlay.color !== nextCompanionOverlay.color
-        || companionOverlay.symbolColor !== nextCompanionOverlay.symbolColor
-        || companionOverlay.height !== nextCompanionOverlay.height
-      ) {
-        companionOverlay = nextCompanionOverlay;
-        companionOverlayRefresher?.applyOverlay(companionOverlay);
-      }
       if (snapshot.entry && themeOrigin !== null && themeOrigin === localConsoleOrigin) themeMemory.save(snapshot);
       if (!window || window.isDestroyed()) return;
       const canvas = snapshot.entry?.canvas ?? CANVAS_FAR_BACKGROUND_COLOR;
@@ -496,11 +478,9 @@ async function boot(): Promise<void> {
    * 콘솔에서 듣는다. 전체화면 진입·이탈은 OS가 이미 사용자에게 내준 조작이라 별도 확인을 두지 않는다.
    */
   let consoleFullscreen: FullscreenController | null = null;
-  let browserViewer: ReturnType<typeof createRemoteBrowserViewer> | null = null;
-  let selectBrowserSpace: ((spaceId: string) => void) | null = null;
   const windowCommands = createDesktopWindowCommandSynchronizer({
     fetch: consoleFetch,
-    perform: (command, spaceId) => {
+    perform: (command) => {
       if (command === "request-accessibility-permission") {
         // 관리 중인 홈·WSL 콘솔에서 온 활성 창 명령만 이 기기의 권한을 요청할 수 있다.
         if (windowCommandOrigin !== null && managedCaptureOrigin() === windowCommandOrigin) requestAccessibilityPermission((message) => logger.info(message));
@@ -518,12 +498,7 @@ async function boot(): Promise<void> {
         if (windowCommandOrigin !== null) switchHold.ready(windowCommandOrigin);
         return;
       }
-      // 이 Desktop 이 관리하지 않는 Console 화면에서 사람이 브라우저 단추를 눌렀다 — 보기 전용 셸을 열거나 닫는다. 관리 Console 을 보는 동안에는 아무 일도 없다.
-      if (command === "toggle-browser-viewer") { if (!ownScreenMode) browserViewer?.toggle(); return; }
-      if (command === "select-browser-space") {
-        if (spaceId) selectBrowserSpace?.(spaceId);
-        return;
-      }
+      if (command === "toggle-browser-viewer" || command === "select-browser-space") return;
       consoleFullscreen?.perform(command);
     },
   });
@@ -602,30 +577,6 @@ async function boot(): Promise<void> {
       },
     },
   });
-  // 비밀번호 자동완성·저장 제안 — 크롬 카드 동작을 받으면 금고로만 잇고 Console 으로는 보내지 않는다.
-  // 카드 표시는 act 가 돌려주는 최신 SurfaceControl 로 붙인다(스냅샷 경로가 아니라 동작 경로에서만 손에 닿는다).
-  // act 가 돌려주는 최신 SurfaceControl 로 카드 표시를 붙인다. onPrompt 가 act 보다 먼저 오면
-  // 다음 act 에서 붙인다 — surfaceControl 이 null 인 동안 카드를 버리지 않는다.
-  const applyPasswordPrompt = (control: SurfaceControl, prompt: PasswordPrompt | null): void => {
-    if (prompt === null) {
-      const overlay = control.ui().overlay;
-      if (overlay && (overlay.kind === "password-prompt" || overlay.kind === "password-picker")) control.patch({ overlay: null, suggestions: [] });
-      return;
-    }
-    if (prompt.kind === "save-prompt") {
-      control.patch({ overlay: { kind: "password-prompt", origin: prompt.origin, username: prompt.username, password: prompt.password, mode: prompt.mode }, suggestions: [] });
-    } else {
-      control.patch({ overlay: { kind: "password-picker", origin: prompt.origin, usernames: [...prompt.usernames], origins: [...prompt.origins] }, suggestions: [] });
-    }
-  };
-  const showPendingPasswordPrompt = (control: SurfaceControl): void => {
-    const pending = browserPasswordAgent.prompt();
-    if (!pending) return;
-    const overlay = control.ui().overlay;
-    if (overlay && (overlay.kind === "password-prompt" || overlay.kind === "password-picker")) return;
-    applyPasswordPrompt(control, pending);
-  };
-  let surfaceControl: SurfaceControl | null = null;
   const remoteShell = createBrowserRemoteShell();
   const watchedPermissionSessions = new WeakSet<Session>();
   const watchPermissions = (target: Session): void => {
@@ -652,94 +603,11 @@ async function boot(): Promise<void> {
       // 평문 없이 원격 시청자에게도 릴레이한다. 이 기계의 카드는 관리 표면에서만 띄운다.
       remoteShell.notePassword(prompt);
       ownScreenPasswordPromptHook?.(prompt);
-      const control = surfaceControl;
-      if (!control || browserSurface.viewing()) return;
-      applyPasswordPrompt(control, prompt);
     },
     log: (message) => logger.info(message),
   });
-  /**
-   * 브라우저 표면(칸·독립 창)과 그 크롬. 크롬 문서는 셸의 정적 자산이고 Console 의 문서·렌더러를 거치지 않는다 — 사람의 동작은 Console 의 기존 REST 로 돌아가고,
-   * 상태는 스냅샷으로 온다. 문서는 sandbox·Node 없음이고 사전 로드 스크립트도 없다 — 주입 프로그램만 main 이 넣는다.
-   */
-  // 줌·창·브라우저 탭 표시줄 모양이 한 파일에 남는다. 브라우저 표면이 첫 모양을 여기서 읽으므로 표면보다 먼저 연다.
+  // 줌·창·브라우저 탭 표시줄 모양이 한 파일에 남는다.
   const desktopState = createDesktopState(path.join(app.getPath("userData"), "desktop-state.json"));
-  const chromeViewPreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, webviewTag: false, allowRunningInsecureContent: false } as const;
-  let chromeProgram: string | null = null;
-  // 분리 창의 캡션 띠와 표면의 주소줄이 같은 줌을 보게 한다 — 주소줄 띠는 이 줌에 비례한다.
-  const consoleZoomFactor = (): number => window && !window.isDestroyed() ? window.consoleContents.getZoomFactor() : 1;
-  const browserActions = createBrowserActions({
-    fetch: consoleFetch,
-    origin: () => browserHost.shownOrigin(),
-    headers: () => {
-      const shown = browserHost.shownConnection();
-      return shown ? managedBrowserHeaders(shown) : {};
-    },
-    lang: entryLanguage,
-    openExternal: (url) => { void shell.openExternal(url); },
-    log: (message) => logger.info(message),
-  });
-  const browserSurface = createBrowserSurface({
-    main: () => window,
-    // 크롬은 로컬 파일, 칸막이는 data: 문서만 싣고 둘 다 항해를 막는다. 콘솔로 요청하지 않으므로 쿠키 가드를 달지 않는다.
-    createChromeView: () => new WebContentsView({ webPreferences: { ...chromeViewPreferences, partition: "fleet-browser-chrome" } }),
-    createDividerView: () => new WebContentsView({ webPreferences: { ...chromeViewPreferences, partition: "fleet-browser-divider" } }),
-    createWindow: () => {
-      const base = new BaseWindow({
-        ...consoleWindowChrome({ platform: process.platform, titleBarOverlay: companionOverlay, chromeBand: CONVERSATION_TOP_ROW }),
-        show: false, width: 1000, height: 760, minWidth: 460, minHeight: 360, title: "Fleet Browser", frame: true, alwaysOnTop: false,
-        movable: true, resizable: true, minimizable: true, maximizable: true, fullscreenable: true,
-        ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
-      });
-      // 분리 창도 페이지 뷰를 담으므로 메인 셸과 같이 네이티브 모달이 창을 잠그지 못하게 한다.
-      keepWindowEnabled(base);
-      const refresher = process.platform === "win32" ? createTitleBarOverlayRefresher(base, { screen, initialOverlay: companionOverlay, getZoomFactor: consoleZoomFactor, inset: () => browserSurface.captionInset("window") }) : null;
-      companionOverlayRefresher = refresher;
-      const refreshChrome = () => {
-        if (base.isDestroyed()) return;
-        if (process.platform === "darwin") base.setWindowButtonPosition(trafficLightPosition(1, CONVERSATION_TOP_ROW));
-        refresher?.refresh();
-      };
-      base.once("closed", () => { refresher?.stop(); if (companionOverlayRefresher === refresher) companionOverlayRefresher = null; });
-      base.on("move", refreshChrome);
-      base.on("resize", refreshChrome);
-      refreshChrome();
-      return base;
-    },
-    chromeDir: desktopResources.browserChromeDir,
-    // 패키지된 앱은 한 번 읽어 두고, 개발 실행은 표면을 열 때마다 새로 읽는다(문서 프로그램을 바꾸고 다시 열어 확인할 수 있게).
-    program: () => (isPackaged ? (chromeProgram ??= fs.readFileSync(path.join(desktopResources.browserChromeDir, "chrome.js"), "utf8")) : fs.readFileSync(path.join(desktopResources.browserChromeDir, "chrome.js"), "utf8")),
-    colors: () => entryPalette ? { scheme: entryPalette.scheme, tokens: { ...(entryPalette.browser ?? {}) }, ...(entryPalette.fonts ? { fonts: { ...entryPalette.fonts } } : {}) } : null,
-    lang: entryLanguage,
-    platform: process.platform,
-    zoom: consoleZoomFactor,
-    stripPrefs: desktopState.browserStrip,
-    scaleFactor: (base) => { try { return screen.getDisplayMatching(base.getBounds()).scaleFactor; } catch { return 1; } },
-    // 동작의 주인은 지금 서 있는 표면의 주인이다. 보기 전용 셸의 표면이면 그 셸로 가고(Console 로 쓰기 요청을 보내는 관리 표면의 처리기를 타지 않는다),
-    // 관리 세션의 표면이면 관리 처리기로 간다 — 보기 셸이 아직 닫히는 중이어도 관리 표면의 동작이 그쪽으로 새지 않는다.
-    // 비밀번호 카드 동작은 Console 이 아니라 이 기계의 금고·채움기로만 간다(보기 전용 셸에는 페이지 뷰가 없어 버린다).
-    act: (control, role, action) => {
-      surfaceControl = control;
-      if (action.action === "password-pick" || action.action === "password-save" || action.action === "password-dismiss" || action.action === "password-never") {
-        if (browserSurface.viewing()) browserViewer?.act(control, role, action);
-        else void browserPasswordAgent.chromeAction(action.action, action.action === "password-pick" ? action.username : undefined, action.action === "password-pick" ? action.origin : undefined);
-        return;
-      }
-      if (!browserSurface.viewing() && !control.ui().busy && (action.action === "dialog-close" || (action.action === "overlay" && action.kind === null))) {
-        if (browserPasswordAgent.cancelPrompt()) return;
-      }
-      // control 이 늦게 생겨 못 보여 준 카드가 있으면 붙인다.
-      if (!browserSurface.viewing()) showPendingPasswordPrompt(control);
-      if (browserSurface.viewing()) browserViewer?.act(control, role, action); else browserActions(control, role, action);
-    },
-    relay: (surface) => { if (browserSurface.viewing()) { if (surface.status === "closed") browserViewer?.closed(); } else browserHost.relaySurface(surface); },
-    // 표면의 자리·모양이 바뀌면 캡션 띠의 높이도 다시 본다(Windows 만 — 다른 OS 에서는 리프레셔가 없다). 높이가 그대로면 아무 일도 하지 않는다.
-    changed: () => { browserHost.places(); overlayRefresher?.refresh(); companionOverlayRefresher?.refresh(); },
-    reducedMotion: () => systemPreferences.getAnimationSettings().prefersReducedMotion,
-    log: (message) => logger.info(message),
-  });
-  selectBrowserSpace = (spaceId) => browserSurface.selectSpace(spaceId);
-  browserRetheme = () => browserSurface.retheme();
   const pickRemoteUploadFiles = async ({ multiple }: { readonly multiple: boolean }): Promise<{
     readonly cancelled: boolean;
     readonly files?: readonly RemoteBrowserUploadFile[];
@@ -764,16 +632,6 @@ async function boot(): Promise<void> {
     }
     return { cancelled: false, files };
   };
-  browserViewer = createRemoteBrowserViewer({
-    display: browserSurface,
-    fetch: consoleFetch,
-    lang: entryLanguage,
-    localAct: browserActions,
-    viewerQuality: desktopState.browserViewer,
-    openExternal: (url) => { void shell.openExternal(url); },
-    pickFiles: pickRemoteUploadFiles,
-    log: (message) => logger.info(message),
-  });
   /**
    * 시청 프레임 한 장. 그림은 **페이지의 레이아웃 뷰포트**다 — 뷰 bounds 가 아니다. 화질 프로필은 이 시청 캡처
    * 한 곳에만 쓴다(로컬 표시·에이전트 스크린샷과 무관).
@@ -874,7 +732,15 @@ async function boot(): Promise<void> {
         if (active) ownScreenManagedSurfaceConcealHook?.(active);
       },
     }
-    : browserSurface;
+    : {
+      apply: () => {},
+      target: () => null,
+      lastPage: () => null,
+      inputLocked: () => false,
+      refresh: () => {},
+      dispose: () => {},
+      conceal: () => {},
+    };
   const browserHost = createManagedBrowserHost({
     display: activeBrowserDisplay,
     log: (message) => logger.error(message),
@@ -882,7 +748,7 @@ async function boot(): Promise<void> {
     shell: () => {
       if (!window || window.isDestroyed()) return null;
       const scale = (base: BaseWindow) => { try { return screen.getDisplayMatching(base.getBounds()).scaleFactor; } catch { return 1; } };
-      return ownScreenMode ? createOwnScreenPageHost(window, scale) : createMainPageHost(window, scale);
+      return createOwnScreenPageHost(window, scale);
     },
     consoleContents: () => window && !window.isDestroyed() ? window.consoleContents : null,
     surface,
@@ -1027,12 +893,7 @@ async function boot(): Promise<void> {
     }
     computerUseHost?.sync(next);
     if (!open()) return;
-    // 표면의 주인은 하나다. 창이 관리 Console(또는 아무 Console 도 아닌 곳)로 가면 보기 전용 셸을 먼저 닫고 나서 관리 세션이 표면을 세운다.
-    const unmanaged = shownOrigin !== null && !next.some((connection) => connection.origin === shownOrigin) ? shownOrigin : null;
-    if (!ownScreenMode && unmanaged === null) browserViewer?.follow(null);
     await browserHost.sync(next, shownOrigin, open);
-    // 창이 이 Desktop 이 관리하지 않는 Console 을 보고 있으면 그 Console 의 브라우저는 보기 전용 셸로만 열린다.
-    if (!ownScreenMode && open()) browserViewer?.follow(browserHost.shownOrigin() === null ? unmanaged : null);
   };
   const managedConnectionFor = async (origin: string): Promise<ManagedBrowserConnection | null> => {
     if (isRemoteConsoleOrigin(origin)) return null;
@@ -2134,7 +1995,7 @@ async function boot(): Promise<void> {
             screen,
             initialOverlay: rememberedTheme?.titleBarOverlay ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
             getZoomFactor: () => createdWindow.consoleContents.getZoomFactor(),
-            inset: () => (ownScreenMode ? 0 : browserSurface.captionInset("pane")),
+            inset: () => 0,
           })
           : null;
         createdWindow.base.once("closed", () => {
@@ -2157,7 +2018,6 @@ async function boot(): Promise<void> {
           cancelComputerCapture = null;
           themeSynchronizer.stop();
           supervisedConsoleUpdates.stop();
-          browserViewer?.stop();
           browserHost.stopAll();
           consoleFullscreen?.stop();
           consoleFullscreen = null;
@@ -2364,7 +2224,6 @@ async function boot(): Promise<void> {
     if (browserSyncTimer) clearInterval(browserSyncTimer);
     browserSyncTimer = null;
     cancelComputerCapture?.();
-    browserViewer?.stop();
     browserHost.stopAll();
     remoteShell.cleanupAll();
     bridge.dispose();

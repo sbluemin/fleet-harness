@@ -63,13 +63,11 @@ export const PROTOCOL_NODE_ONLY_FILES = new Set([
 
 /**
  * R4/R5 folder split for runtime/fleet-desktop/.
- * screen/ is the renderer side (R4 entry point), and so are the chrome documents under src/chrome/doc/ until the
- * desktop lane deletes them. bridge/ holds the Node-free types both sides share. Everything else in
- * runtime/fleet-desktop/ (src/, preload/, tests, scripts) is the Electron main process side (R5).
+ * screen/ is the renderer side (R4 entry point). bridge/ holds the Node-free types both sides share.
+ * Everything else in runtime/fleet-desktop/ (src/, preload/, tests, scripts) is the Electron main process side (R5).
  */
 export const DESKTOP_RENDERER_PREFIXES = [
   "runtime/fleet-desktop/screen/",
-  "runtime/fleet-desktop/src/chrome/doc/",
 ];
 
 /** Types the Desktop main process and its renderer both import: fleet-protocol (never a Node-only part) and nothing else. */

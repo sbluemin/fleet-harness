@@ -15,12 +15,6 @@ export interface DesktopViewStack {
   /** Console 이 전체 콘텐츠 영역을 불투명하게 덮도록 bounds 를 맞춘다. */
   layoutConsole(): Rectangle;
   /**
-   * 브라우저 칸의 크롬 뷰들(레일·주소줄)과 경계 손잡이를 Console 옆에 세우고 Console 폭을 정한다. 뷰의 자리(setBounds)는 호출자가 같은 틱에 정한다.
-   * 겹침 순서는 페이지 < 가드 < 레일 < 주소줄이고 손잡이는 맨 위다 — 호버 펼침과 메뉴가 페이지를 덮고, 가드(제어 알약·입력 차단)는 페이지만 덮는다.
-   * `guardOnTop` 이면 가드가 주소줄 위로 올라간다 — 주소줄 문서가 페이지 자리에 그린 대화상자 카드에 제어 알약이 깔리지 않게.
-   */
-  setBrowserPane(pane: { readonly stage: WebContentsView; readonly guard: WebContentsView; readonly rail: WebContentsView; readonly bar: WebContentsView; readonly divider: WebContentsView; readonly consoleWidth: number; readonly guardOnTop?: boolean } | null): void;
-  /**
    * `--own-screen` 팝업 층 뷰 풀(고정 4칸)의 주차·활성 뷰 목록을 스택에 반영한다.
    * - `parked`: 불투명한 `consoleView` 뒤에 두어 컴포지터를 따뜻하게 유지한다(0ms 빈 프레임 방지).
    * - `active`: 표시 중인 네이티브 페이지 뷰 위, `hold`(전환 판)·`picker`·`veil` 아래에 정렬된 순서로 둔다
@@ -82,7 +76,6 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
   let holdRaised = false;
   let picker: WebContentsView | null = null;
   let veil: WebContentsView | null = null;
-  let pane: { stage: WebContentsView; guard: WebContentsView; rail: WebContentsView; bar: WebContentsView; divider: WebContentsView; consoleWidth: number; guardOnTop?: boolean } | null = null;
   let popupPool: { parked: readonly WebContentsView[]; active: readonly WebContentsView[] } | null = null;
 
   /** 이미 붙은 뷰는 remove 없이 addChildView(index) 로만 재정렬한다 — CDP 스냅샷마다 renderer churn 을 막는다. */
@@ -94,10 +87,8 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
       ...parked,
       ...(popupPool ? popupPool.parked : []),
       consoleView,
-      ...(pane ? [pane.stage] : []),
       ...presented,
       ...(popupPool ? popupPool.active : []),
-      ...(pane ? (pane.guardOnTop ? [pane.rail, pane.bar, pane.guard, pane.divider] : [pane.guard, pane.rail, pane.bar, pane.divider]) : []),
     ];
     if (hold && holdRaised) ordered.push(hold);
     if (picker) ordered.push(picker);
@@ -108,7 +99,7 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
   const layoutConsole = (): Rectangle => {
     const { width, height } = base.getContentBounds();
     const bounds = { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
-    consoleView.setBounds({ ...bounds, width: pane ? Math.min(bounds.width, pane.consoleWidth) : bounds.width });
+    consoleView.setBounds(bounds);
     return bounds;
   };
 
@@ -180,17 +171,6 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
   return {
     consoleView,
     layoutConsole,
-    setBrowserPane(next) {
-      const previous = pane;
-      pane = next;
-      layoutConsole();
-      const same = previous !== null && next !== null && previous.stage === next.stage && previous.guard === next.guard && previous.rail === next.rail && previous.bar === next.bar && previous.divider === next.divider && (previous.guardOnTop === true) === (next.guardOnTop === true);
-      if (previous && !same) {
-        for (const view of [previous.stage, previous.guard, previous.rail, previous.bar, previous.divider]) if (!next || ![next.stage, next.guard, next.rail, next.bar, next.divider].includes(view)) { try { base.contentView.removeChildView(view); } catch { /* 이미 떨어졌다. */ } }
-      }
-      // 같은 뷰들의 폭만 바뀌는 끌기·창 크기 조절 틱에서는 z-order 를 다시 쓰지 않는다.
-      if (!same) relayout();
-    },
     setPopupPool(next) {
       const previous = popupPool;
       const nextViews = new Set<WebContentsView>();

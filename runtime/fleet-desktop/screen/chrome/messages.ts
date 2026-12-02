@@ -1,6 +1,5 @@
 /**
  * Fleet Browser React chrome message catalog (`ko` and `en`).
- * Kept independent of `src/chrome/messages.ts` until the legacy chrome deletion mission.
  */
 
 import type { ChromeLang } from "../../bridge/chrome.js";
