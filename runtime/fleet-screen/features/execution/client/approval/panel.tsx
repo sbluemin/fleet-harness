@@ -6,6 +6,14 @@ import { loadCommodore, useCommodore } from "../../../commodore/client/commodore
 import { readCommodoreList, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
 
 import { NATIVE_VIEW_COVER_ATTRIBUTE } from "@fleet-console/ui/native-view";
+import {
+  PopupPortal,
+  getOwnerWindow,
+  usePopupDismiss,
+  usePopupFocus,
+  usePopupLayer,
+  usePopupLayerId,
+} from "@fleet-console/ui/popup-layer";
 
 import "./approval.css";
 import { ApprovalActions, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, IntelGlyph, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
@@ -135,12 +143,6 @@ export function ApprovalHost() {
   const toasts = useSyncExternalStore(subscribeApprovals, approvalToasts, approvalToasts);
   const announce = useSyncExternalStore(subscribeApprovals, approvalAnnounce, approvalAnnounce);
   useEffect(() => installApprovals(), []);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") closeApprovalList(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
   const live = announce.startsWith("notice:") ? "" : announce ? announceText(t, announce) : "";
   const toastLive = toasts.map((toast) => toastText(t, toast)).join(" ");
   return (
@@ -148,7 +150,9 @@ export function ApprovalHost() {
       <div className="approval-live" aria-live="polite">{live || toastLive}</div>
       {open ? <ApprovalList /> : null}
       <ApprovalPeekChip />
-      {toasts.length > 0 ? <div className="approval-toasts" role="status">{toasts.map((toast) => <p key={toast.key}>{toastText(t, toast)}</p>)}</div> : null}
+      <PopupPortal open={toasts.length > 0} mode="passive">
+        <div className="approval-toasts" role="status">{toasts.map((toast) => <p key={toast.key}>{toastText(t, toast)}</p>)}</div>
+      </PopupPortal>
     </>
   );
 }
@@ -160,12 +164,13 @@ export function ApprovalHost() {
 function ApprovalPeekChip() {
   const t = useT();
   const state = useConsoleState();
+  const popupLayer = usePopupLayer();
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
   const arrival = useSyncExternalStore(subscribeApprovals, approvalArrival, approvalArrival);
   const seenArrival = useRef<number | null>(null);
   const seenUrgentIds = useRef<ReadonlySet<string>>(new Set());
-  const timer = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [peekId, setPeekId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -178,23 +183,26 @@ function ApprovalPeekChip() {
     if (arrival !== seenArrival.current) {
       seenArrival.current = arrival;
       const freshUrgent = items.find((item) => item.type === "computer.use" && item.expiresAt !== undefined && !seenUrgentIds.current.has(item.id));
-      if (freshUrgent && !open && !window.matchMedia(MOBILE_LAYOUT).matches && visibleApprovalEntry() !== null) {
+      const screenDoc = popupLayer?.screenDocument ?? (typeof document !== "undefined" ? document : null);
+      const screenWin = screenDoc?.defaultView ?? null;
+      const isMobile = screenWin?.matchMedia?.(MOBILE_LAYOUT).matches ?? false;
+      if (freshUrgent && !open && !isMobile && visibleApprovalEntry(screenDoc) !== null) {
         setPeekId(freshUrgent.id);
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setPeekId(null), PEEK_DURATION_MS);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => setPeekId(null), PEEK_DURATION_MS);
       }
     }
     seenUrgentIds.current = urgentIds;
-  }, [arrival, items, open]);
+  }, [arrival, items, open, popupLayer]);
 
   useEffect(() => {
     if (open) {
-      window.clearTimeout(timer.current);
+      clearTimeout(timer.current);
       setPeekId(null);
     }
   }, [open]);
 
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   const peekItem = peekId ? items.find((item) => item.id === peekId && item.expiresAt !== undefined) ?? null : null;
   const clock = useClock(peekItem !== null);
@@ -206,41 +214,44 @@ function ApprovalPeekChip() {
   const objectiveTitle = objectiveId ? state.objectiveRecords.find((record) => record.id === objectiveId)?.title : undefined;
 
   return (
-    <div className={`approval-peek${low ? " is-low" : ""}`} role="status" {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }}>
-      <span className="approval-peek-dot" aria-hidden="true" />
-      <span className="approval-peek-copy">
-        <strong>{t("approval.peekUrgent")}</strong>
-        {objectiveTitle ? <span className="approval-peek-title"> · {objectiveTitle}</span> : null}
-      </span>
-      <span className="approval-peek-time num">{formatApprovalTime(left)}</span>
-      <button
-        type="button"
-        className="approval-peek-open"
-        onClick={() => {
-          window.clearTimeout(timer.current);
-          setPeekId(null);
-          openApprovalList();
-        }}
-      >
-        {t("approval.peekOpen")}
-      </button>
-      <button
-        type="button"
-        className="approval-peek-close"
-        aria-label={t("approval.peekDismiss")}
-        onClick={() => {
-          window.clearTimeout(timer.current);
-          setPeekId(null);
-        }}
-      >
-        ✕
-      </button>
-    </div>
+    <PopupPortal open mode="passive" interactive>
+      <div className={`approval-peek${low ? " is-low" : ""}`} role="status" {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }}>
+        <span className="approval-peek-dot" aria-hidden="true" />
+        <span className="approval-peek-copy">
+          <strong>{t("approval.peekUrgent")}</strong>
+          {objectiveTitle ? <span className="approval-peek-title"> · {objectiveTitle}</span> : null}
+        </span>
+        <span className="approval-peek-time num">{formatApprovalTime(left)}</span>
+        <button
+          type="button"
+          className="approval-peek-open"
+          onClick={() => {
+            clearTimeout(timer.current);
+            setPeekId(null);
+            openApprovalList();
+          }}
+        >
+          {t("approval.peekOpen")}
+        </button>
+        <button
+          type="button"
+          className="approval-peek-close"
+          aria-label={t("approval.peekDismiss")}
+          onClick={() => {
+            clearTimeout(timer.current);
+            setPeekId(null);
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    </PopupPortal>
   );
 }
 
 function ApprovalList() {
   const t = useT();
+  const layerId = usePopupLayerId();
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
   const now = useClock(items.some((item) => item.expiresAt !== undefined));
   const urgent = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!);
@@ -248,30 +259,48 @@ function ApprovalList() {
   const panelRef = useRef<HTMLDivElement>(null);
   const nibRef = useRef<HTMLSpanElement>(null);
   useAnchoredApprovalSurface(panelRef, nibRef);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: panelRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: () => closeApprovalList(),
+  });
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: panelRef,
+    autoFocus: true,
+    trapTab: false,
+    restoreFocus: true,
+  });
   return (
-    <div ref={panelRef} className="approval-surface" role="dialog" aria-modal="false" {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }} aria-labelledby="approval-surface-title">
-      <span ref={nibRef} className="approval-nib" aria-hidden="true" />
-      <header className="approval-surface-head">
-        <h2 id="approval-surface-title">{t("approval.title")}</h2>
-        {items.length > 0 ? <p className="approval-surface-sub">{t("approval.headCount", { count: String(items.length) })}</p> : null}
-        <button type="button" className="approval-close" aria-label={t("approval.close")} onClick={() => closeApprovalList()}>✕</button>
-      </header>
-      <div className="approval-surface-scroll">
-        {urgent.length === 0 && waiting.length === 0 ? <div className="approval-empty"><strong>{t("approval.empty")}</strong><p>{t("approval.emptyMore")}</p></div> : null}
-        {urgent.length > 0 ? (
-          <section>
-            <h3 className="approval-group">{t("approval.now")}<span>{t("approval.nowNote")}</span></h3>
-            <div className="approval-stack">{urgent.map((item) => <ComputerRow key={item.id} item={item} now={now} />)}</div>
-          </section>
-        ) : null}
-        {waiting.length > 0 ? (
-          <section>
-            <h3 className="approval-group">{t("approval.waiting")}<span>{t("approval.waitingNote")}</span></h3>
-            <div className="approval-stack">{waiting.map((item) => item.type === "commodore.intel" ? <IntelRow key={item.id} item={item} /> : <DescriptionRow key={item.id} item={item} />)}</div>
-          </section>
-        ) : null}
+    <PopupPortal open layerId={layerId} mode="modal">
+      <div ref={panelRef} className="approval-surface" role="dialog" aria-modal="false" tabIndex={-1} {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }} aria-labelledby="approval-surface-title">
+        <span ref={nibRef} className="approval-nib" aria-hidden="true" />
+        <header className="approval-surface-head">
+          <h2 id="approval-surface-title">{t("approval.title")}</h2>
+          {items.length > 0 ? <p className="approval-surface-sub">{t("approval.headCount", { count: String(items.length) })}</p> : null}
+          <button type="button" className="approval-close" aria-label={t("approval.close")} onClick={() => closeApprovalList()}>✕</button>
+        </header>
+        <div className="approval-surface-scroll">
+          {urgent.length === 0 && waiting.length === 0 ? <div className="approval-empty"><strong>{t("approval.empty")}</strong><p>{t("approval.emptyMore")}</p></div> : null}
+          {urgent.length > 0 ? (
+            <section>
+              <h3 className="approval-group">{t("approval.now")}<span>{t("approval.nowNote")}</span></h3>
+              <div className="approval-stack">{urgent.map((item) => <ComputerRow key={item.id} item={item} now={now} />)}</div>
+            </section>
+          ) : null}
+          {waiting.length > 0 ? (
+            <section>
+              <h3 className="approval-group">{t("approval.waiting")}<span>{t("approval.waitingNote")}</span></h3>
+              <div className="approval-stack">{waiting.map((item) => item.type === "commodore.intel" ? <IntelRow key={item.id} item={item} /> : <DescriptionRow key={item.id} item={item} />)}</div>
+            </section>
+          ) : null}
+        </div>
       </div>
-    </div>
+    </PopupPortal>
   );
 }
 
@@ -370,15 +399,19 @@ const MOBILE_LAYOUT = "(max-width: 420px)";
  * 보이는 `.approval-entry` 중 뷰포트와 가장 많이 겹치는 버튼.
  * 마운트된 버튼이 없으면 null — 패널은 스타일시트의 fixed 위치로 남는다.
  */
-function visibleApprovalEntry(): HTMLElement | null {
-  const nodes = document.querySelectorAll<HTMLElement>(".approval-entry");
+function visibleApprovalEntry(screenDoc: Document | null = typeof document !== "undefined" ? document : null): HTMLElement | null {
+  if (!screenDoc) return null;
+  const win = screenDoc.defaultView;
+  const viewportWidth = win?.innerWidth ?? 0;
+  const viewportHeight = win?.innerHeight ?? 0;
+  const nodes = screenDoc.querySelectorAll<HTMLElement>(".approval-entry");
   let best: HTMLElement | null = null;
   let bestArea = 0;
   for (const node of nodes) {
     if (node.closest("[inert]")) continue;
     const box = node.getBoundingClientRect();
-    const width = Math.min(box.right, window.innerWidth) - Math.max(box.left, 0);
-    const height = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);
+    const width = Math.min(box.right, viewportWidth) - Math.max(box.left, 0);
+    const height = Math.min(box.bottom, viewportHeight) - Math.max(box.top, 0);
     const area = Math.max(0, width) * Math.max(0, height);
     if (area > bestArea) {
       best = node;
@@ -403,15 +436,19 @@ function clearAnchor(panel: HTMLElement, nib: HTMLElement): void {
  * 420px 이하(모바일 레이아웃)는 손대지 않는다.
  */
 function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, nibRef: RefObject<HTMLSpanElement | null>): void {
+  const popupLayer = usePopupLayer();
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const nib = nibRef.current;
     if (!panel || !nib) return;
-    const mobile = window.matchMedia(MOBILE_LAYOUT);
+    const screenDoc = popupLayer?.screenDocument ?? panel.ownerDocument;
+    const win = getOwnerWindow(panel) ?? screenDoc.defaultView;
+    if (!win) return;
+    const mobile = win.matchMedia(MOBILE_LAYOUT);
     let frame = 0;
     const place = (): void => {
-      frame = requestAnimationFrame(place);
-      const anchor = mobile.matches ? null : visibleApprovalEntry();
+      frame = win.requestAnimationFrame(place);
+      const anchor = mobile.matches ? null : visibleApprovalEntry(screenDoc);
       if (!anchor) {
         if (panel.classList.contains("is-anchored") || panel.style.top !== "" || panel.style.left !== "") clearAnchor(panel, nib);
         return;
@@ -421,9 +458,9 @@ function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, 
       const sideRight = sideBar ? sideBar.getBoundingClientRect().right : box.right;
       const width = panel.offsetWidth;
       const height = panel.offsetHeight;
-      const maxLeft = Math.max(ANCHOR_EDGE, window.innerWidth - width - ANCHOR_EDGE);
+      const maxLeft = Math.max(ANCHOR_EDGE, win.innerWidth - width - ANCHOR_EDGE);
       const left = Math.min(Math.max(ANCHOR_EDGE, sideRight + SIDE_ANCHOR_GAP), maxLeft);
-      const maxTop = Math.max(ANCHOR_EDGE, window.innerHeight - height - ANCHOR_EDGE);
+      const maxTop = Math.max(ANCHOR_EDGE, win.innerHeight - height - ANCHOR_EDGE);
       const top = Math.min(Math.max(ANCHOR_EDGE, box.top - 4), maxTop);
       const sideAttached = left >= box.right - 2;
       const nibMax = Math.max(NIB_MIN_INSET, height - NIB_MIN_INSET - NIB);
@@ -440,9 +477,9 @@ function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, 
     };
     place();
     return () => {
-      cancelAnimationFrame(frame);
+      win.cancelAnimationFrame(frame);
     };
-  }, [panelRef, nibRef]);
+  }, [nibRef, panelRef, popupLayer]);
 }
 
 /**

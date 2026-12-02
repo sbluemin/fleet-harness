@@ -31,6 +31,8 @@ import { saveSuggestionSettings, useSuggestionSettings } from "../../browser/cli
 import { setActiveTheme } from "../../../core/client/src/integration/store.js";
 import { type GlobalSettingsState, type ThemeId } from "../../../core/client/src/integration/types.js";
 import { loadDeviceFonts, requestDesktopDeviceFonts, useDeviceFonts, useDeviceFontsPermission, usePageVisible } from "./device-fonts.js";
+import { persistDisplayLanguage } from "./appearance-preferences.js";
+import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { ExperimentsSection } from "./experiments-section.js";
 import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField } from "./global-settings-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
@@ -155,15 +157,21 @@ function buildLanguages(t: T): readonly LanguageOption[] {
  */
 /**
  * 설정 '브라우저'를 목록·검색에 올릴지.
- * 엔진을 아직 모르면 셸과 원격 접속 유무만 본다 — 관리 Desktop 이 엔진 답을 기다리다 항목이 깜빡이지 않게.
+ * 엔진을 아직 모르면 자리(`pages !== null`·관리 대상)와 원격 접속 유무만 본다 — 관리 Desktop 이 엔진 답을 기다리다 항목이 깜빡이지 않게.
  * 웹·원격·비관리 창은 숨긴다.
  */
 export function browserSettingsSectionVisible(input: {
-  readonly desktopShell: boolean;
+  readonly desktopShell?: boolean;
+  readonly hasNativePages?: boolean;
+  readonly managedTarget?: boolean;
   readonly state: GlobalSettingsState | null;
   readonly engine: BrowserEngineState;
 }): boolean {
-  if (!input.desktopShell) return false;
+  const nativeCapable =
+    input.hasNativePages !== undefined
+      ? input.hasNativePages && input.managedTarget !== false
+      : input.desktopShell === true;
+  if (!nativeCapable) return false;
   if (input.engine === null) return input.state?.remoteAccess !== undefined;
   if (input.state !== null && input.state.remoteAccess === undefined) return false;
   return input.engine.surfaceMode === "native" && input.engine.executionHost.status !== "unmanaged";
@@ -716,9 +724,13 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
 export function LanguageCard({
   state,
   saving,
+  deviceStorage = null,
+  setShellLocale = null,
 }: {
   readonly state: GlobalSettingsState;
   readonly saving: boolean;
+  readonly deviceStorage?: KeyValueStore | null;
+  readonly setShellLocale?: ((locale: string) => void) | null;
 }) {
   const t = useT();
   const languages = buildLanguages(t);
@@ -743,7 +755,11 @@ export function LanguageCard({
                 aria-pressed={isActive}
                 className={`segmented-option ${isActive ? "is-active" : ""}`}
                 disabled={saving}
-                onClick={() => void setGlobalSettingsField("language", language.id)}
+                onClick={() => void persistDisplayLanguage(language.id, {
+                  deviceStorage,
+                  setShellLocale,
+                  saveServerLanguage: (next) => setGlobalSettingsField("language", next),
+                })}
               >
                 {language.label}
               </button>

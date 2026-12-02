@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.26, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.29, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -650,11 +650,13 @@ Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The
   |---|---|---|
   | server → screen | `{"type":"input","held":boolean}` | Whether this socket holds the input right. Sent once after `replay_end` on every attach, then on every change. Always `false` on a `viewer` socket. |
   | server → screen | `{"type":"grid","cols":number,"rows":number}` | The PTY grid now. Sent once after `replay_end`, then on every change. |
-  | screen → server | `{"type":"take_input"}` | "Take input". `control` sockets only. |
-  | screen → server | input bytes (binary frames, as today) | From a `control` socket that does not hold the input right: the right moves to that socket and the input is delivered. |
-  | screen → server | `{"type":"resize","cols":…,"rows":…}` (as today) | Applied to the PTY only from the socket holding the input right. A screen sends its size when it receives `held: true`. |
+  | screen → server | `{"type":"take_input"}` | The only thing that moves the input right. `control` sockets only. |
+  | screen → server | input bytes (binary frames, as today) | Delivered to the PTY only from the socket holding the input right. From any other socket the server drops them; they never move the right. |
+  | screen → server | `{"type":"resize","cols":…,"rows":…}`, `flow`, `ack` (as today) | Honoured only from the socket holding the input right; dropped from any other. A screen sends its size when it receives `held: true`. |
 
-  Attaching does not take the input right; a `control` socket that attaches while nobody holds it does. When the holder's socket drops the right is free until a `control` socket types or sends `take_input`. The existing frames (`replay_state`, `replay_end`, `flow`, `ack`) are unchanged.
+  Input bytes cannot move the right because a terminal emulator sends the person's keystrokes and its own answers (cursor-position and device-attribute replies, focus and mouse reports) down the same channel: a watching screen would take the right merely by answering a TUI's query. So the screen does the telling apart. When the person really presses a key or pastes, the screen sends `take_input` first and then that input. While it does not hold the right it sends none of the terminal's own answers. "Pressing a key on another screen moves it there" stays true for the person.
+
+  Attaching does not take the input right; a `control` socket that attaches while nobody holds it does. When the holder's socket drops, the right is free until a `control` socket sends `take_input`. The server-to-screen frames `replay_state` and `replay_end` are unchanged.
 - A 1.0 server no longer sends `4002 terminal_control_changed` or `4000 terminal_replaced`, and no longer demotes the local screen's terminal while a remote `full` session exists.
 - Chat sends stay open to every `full` session. The local screen is never curtained. `monitoring` stays read-only.
 - Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. Idle expiry only closes them: while the pairing is alive the relay attaches again by itself ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The Settings "disconnect" action stays.
@@ -675,6 +677,7 @@ A packaged Desktop installs a newer Console release on every boot, while the she
 | Exports `./desktop-protocol`, `./access-protocol`, `./cli`, with the exact export sets `verify-desktop-protocol-compatibility.mjs` pins | core |
 | `/console/` address serving a working document | core serves, screen-web builds |
 | Data directory `~/.fleet/console`, readable by the new core without a manual step | core |
+| A bundle the old shells' own Node can run: every Desktop from 0.1.0 to 0.49.2 embeds Node 22.23.1 on every platform, so the published `engines.node` stays satisfiable by 22.23.1 (today `>=20.19.0`, build target `node20`); raising it past 22.23.1 makes old shells reject the bundle. A check pins this. | core (packaging), integration (the check) |
 
 ### Old shell meets new core
 
@@ -684,7 +687,7 @@ The document a new core serves at `/console/` is the `fleet-web` build. When tha
 - `fleet-web/compat/mobile-legacy/`: the same for the old Mobile app's gateway and staged switch.
 - Detecting the old shell happens in the `fleet-web` entry (an entry may detect; the shared screen may not).
 
-**Who the four points below are for:** Desktop 0.33.0 through 0.49.2 and the Mobile generations that match them. For anything older (shells back to 0.16.0 may still be in the field) the target is only booting to the main screen and the shell or app update prompt.
+**Who the four points below are for:** Desktop 0.33.0 through 0.49.2 and the Mobile generations that match them. For anything older (shells back to 0.16.0 may still be in the field) the target is only booting to the main screen and the shell or app update prompt. Old Mobile apps 0.2.0 through 0.10.0 have no in-app update prompt of their own and send the fixed User-Agent `FleetMobile/0.1.0`, so for a Mobile app older than the floor the update prompt is a static banner drawn by the `compat/mobile-legacy` document. The app's version global exists from 0.4.0 on; when it is absent the document treats the app as the generation before that.
 
 What must work for a person on an old shell with a new core:
 
@@ -695,7 +698,7 @@ What must work for a person on an old shell with a new core:
 
 What may be missing on an old shell: popups crossing page views, several servers at once and seamless switching, anything that needs the new slots.
 
-The core keeps the server endpoints an old shell calls until the compatibility folders are retired. The inventory was measured by the desktop lane from the released shell (`v1.324.0`, Desktop 0.49.2) and is kept in that lane's evidence as `surveys/old-shell-signals.md`; the whole list matches Desktop 0.40.0 through 0.49.2, and the boot path and the shell-update way out are the same back to 0.13.0. What it comes down to:
+The core keeps the server endpoints an old shell calls until the compatibility folders are retired. The inventory was measured by the desktop lane from the released shell (`v1.324.0`, Desktop 0.49.2) and is kept in that lane's evidence as `surveys/old-shell-signals.md`; the whole list matches Desktop 0.42.0 through 0.49.2 (the eight calls only earlier shells made are already gone from `canary` and are not brought back), and the boot path and the shell-update way out are the same back to 0.13.0. What it comes down to:
 
 - **Boot:** the lock file an old shell reads (`console.lock` with `owner.kind: "desktop"` and protocol version 1), `GET /api/v1/health` (fallback `GET /health`) with the lock token, and `GET /console/` returning a document that finishes loading.
 - **Entry cover:** the document sets `data-fleet-console-ready` on `<html>` and shows a `[data-fleet-brand-mark]` element once fonts have loaded; without them the old shell waits two seconds before lifting its cover. This is the legacy web implementation's use of `shell.signalReady`.
@@ -709,6 +712,8 @@ The core keeps the server endpoints an old shell calls until the compatibility f
 - **Status:** `GET /api/v1/status` with `name`, `version`, `updateAvailable`, `latestVersion` and `shellUpdateRequired`; `GET /api/v1/desktop/theme` with its events and `PUT /api/v1/desktop/theme/overlay`.
 
 The path-by-path list — who calls each, which fields the shell reads, and what the person loses without it — is section 7 of the core lane's `measure/old-shell-requirements.md`.
+
+**When this goes away.** The sidebar relays and the roster read exist only for compatibility. They are removed when the compatibility folders are retired, which is the same decision as no longer accepting Desktop 0.49.2 and earlier and Mobile 0.10.0 and earlier.
 
 A new shell that meets an old core (a remote server not yet updated) sees 404 on the contract endpoint and reports that one connection as `incompatible` ([section 5](#5-api-contract-version)).
 
@@ -798,3 +803,6 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.24 | 2026-12-02 | Section 6.1 (screen-web request 04 A, with the answers of core, desktop and mobile): `socket()` resolves an `OpenedSocket { socket, grant }` and rejects with `SocketOpenError { kind, code }`; early frames are buffered; binary frames are `ArrayBuffer`. |
 | v0.25 | 2026-12-02 | Section 9 inventory completed from the core lane's cross-check: Stop and restart, Fleet Browser, Remote attach and roster, and Status are added to the six groups; the five pre-load `desktop/*` snapshots stay supported instead of answering 404. |
 | v0.26 | 2026-12-02 | Section 7 rule 5: where the connection limit sits on Desktop (upstream of the main process, six per server), from the desktop lane's measurement. Status line names the buildable baseline. |
+| v0.27 | 2026-12-02 | Section 9: how an old Mobile app below the floor gets its update prompt (a static banner from `compat/mobile-legacy`), from the screen-web lane's measurement of Mobile 0.2.0 to 0.10.0. |
+| v0.28 | 2026-12-02 | Section 9 (core lane's measurements): the bundle must stay runnable by the old shells' embedded Node 22.23.1, pinned by a check; the inventory matches Desktop 0.42.0 to 0.49.2, not 0.40.0; the condition for removing the sidebar relays and the roster read. |
+| v0.29 | 2026-12-02 | Section 8 corrected (core lane): only `take_input` moves the input right; input bytes, `resize`, `flow` and `ack` from a socket without the right are dropped; the screen sends `take_input` before real keystrokes and withholds the terminal's own answers while it does not hold the right. |

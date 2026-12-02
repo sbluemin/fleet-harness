@@ -3,7 +3,7 @@
  * Canary default-screen check: serve the BUILT Console in an owned temp slot with the credential-free fake agent,
  * seed it (`seed.mjs --profile basic`), load the default screen in headless Chrome over CDP, and fail on a broken one.
  *
- *   node scripts/check-canary-screen.mjs [--chrome <path>] [--probe]     (build first: pnpm --filter @dotobokuri/fleet-console build)
+ *   node scripts/check-canary-screen.mjs [--chrome <path>] [--probe]     (build first: pnpm --filter @dotobokuri/fleet-console... build)
  *
  * Fails when: the API does not answer, the page throws, logs console.error or gets a 5xx, the app root stays empty, or a landmark is missing.
  * Landmarks are structural (a rendered app root, interactive controls, the seeded commodore's data in the API), never copy,

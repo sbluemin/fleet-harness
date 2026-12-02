@@ -72,7 +72,13 @@ function main(options) {
   }
   mkdirSync(outDir, { recursive: true });
 
-  if (!options.skipBuild) execFileSync("pnpm", ["build"], { cwd: PKG_DIR, stdio: "inherit" });
+  if (!options.skipBuild) {
+    execFileSync("pnpm", ["--filter", `${CONSOLE_PACKAGE_NAME}...`, "build"], {
+      cwd: REPO_ROOT,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+  }
 
   const packDir = mkdtempSync(path.join(os.tmpdir(), "fleet-console-pack-"));
   let packed;

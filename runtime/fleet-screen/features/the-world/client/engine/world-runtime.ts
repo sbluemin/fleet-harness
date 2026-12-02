@@ -3082,7 +3082,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       );
       skyLighting.setStreetlampAnchors(meadow.streetlampAnchors);
       director.syncActors(snapshot.actors);
-      director.syncVillagePatrols(snapshot.villages);
+      director.syncVillagePatrols(snapshot.villages, snapshot.zones);
 
       // 실시간 작업 중 사령관 마을 상공 홀로그램 설계도 + 공방 불꽃 FX 동기화
       const workingVillages: WorkingVillageFxInput[] = [];

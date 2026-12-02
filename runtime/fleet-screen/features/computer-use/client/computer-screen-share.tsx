@@ -1,4 +1,5 @@
-import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { ManagedConsoleControls } from "../../../slots/index.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
@@ -47,6 +48,53 @@ const DESKTOP_WINDOW_COMMAND_PATH = "/api/v1/desktop/window/command";
 /** Desktop이 읽어 둔 화면 기록 사유. 프로토콜의 DESKTOP_SCREEN_PERMISSION_PATH 와 같다. 브라우저 번들은 node 프로토콜을 가져오지 않는다. */
 const DESKTOP_SCREEN_PERMISSION_PATH = "/api/v1/desktop/screen-permission";
 const SCREEN_RECORDING_PERMISSION_REASON = "screen_recording_permission_required" as const;
+
+export type ComputerCaptureResult =
+  | { readonly ok: true; readonly stream: MediaStream }
+  | { readonly ok: false; readonly failure?: CaptureFailure };
+
+/** `shell.managed`가 이 연결의 창을 캡처할 수 있는가(계약 6.2). */
+export function canCaptureManagedTarget(
+  managed: ManagedConsoleControls | null,
+  connectionId: string | null,
+  targets: readonly string[] = managed?.targets.get() ?? [],
+): boolean {
+  if (managed === null || managed.captureWindow === null || connectionId === null) return false;
+  return targets.includes(connectionId);
+}
+
+/** `shell.managed.captureWindow(target, windowId)`를 호출해 실패 사유를 화면 코드로 변환한다. */
+export async function captureManagedWindow(
+  managed: ManagedConsoleControls,
+  target: string,
+  windowId: string,
+): Promise<ComputerCaptureResult> {
+  if (managed.captureWindow === null) return { ok: false };
+  try {
+    const result = await managed.captureWindow(target, windowId);
+    if (result.ok) return { ok: true, stream: result.stream };
+    return result.reason === "screen-recording-permission"
+      ? { ok: false, failure: SCREEN_RECORDING_PERMISSION_REASON }
+      : { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** `shell.managed.requestPermission(target, kind)`로 OS 권한 요청·설정 열기를 위임한다. */
+export async function requestManagedPermission(
+  managed: ManagedConsoleControls | null,
+  target: string | null,
+  kind: "screen-recording" | "accessibility",
+): Promise<void> {
+  if (managed === null || managed.requestPermission === null || target === null) return;
+  await managed.requestPermission(target, kind);
+}
+
+const EMPTY_MANAGED_TARGETS: readonly string[] = [];
+const NOOP_UNSUBSCRIBE = () => undefined;
+type PermissionKind = "screen-recording" | "accessibility";
+const PermissionRequesterContext = createContext<(kind: PermissionKind) => void>(() => undefined);
 
 /** 캡처가 거절된 뒤에만 묻는다. 고정 코드가 아니면 사유 없음으로 보아 일반 재시도를 유지한다. */
 async function readScreenRecordingFailure(): Promise<typeof SCREEN_RECORDING_PERMISSION_REASON | undefined> {
@@ -191,7 +239,42 @@ function readActivity(value: unknown): ObjectiveUseActivity {
 }
 
 /** 영상 수명은 Console가, 표시 위치는 해당 Objective이 소유한다. */
-export function ComputerScreenShareProvider({ children }: { children: ReactNode }) {
+export function ComputerScreenShareProvider({
+  children,
+  managed,
+  connectionId = null,
+}: {
+  readonly children: ReactNode;
+  /** `slots.shell.managed`. 생략(undefined) 시 얇은 경로 전의 기존 셸 호환 경로를 따른다. */
+  readonly managed?: ManagedConsoleControls | null;
+  /** 지금 보이는 서버 연결 id(`ServerConnection.id`). `managed`와 함께 넘긴다. */
+  readonly connectionId?: string | null;
+}) {
+  const managedTargets = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => (managed ? managed.targets.subscribe(listener) : NOOP_UNSUBSCRIBE),
+      [managed],
+    ),
+    useCallback(() => (managed ? managed.targets.get() : EMPTY_MANAGED_TARGETS), [managed]),
+    () => EMPTY_MANAGED_TARGETS,
+  );
+  const usingSlot = managed !== undefined;
+  const localCaptureEnabled = usingSlot
+    ? canCaptureManagedTarget(managed ?? null, connectionId, managedTargets)
+    : isDesktopShell();
+  const requestPermission = useCallback((kind: PermissionKind) => {
+    if (usingSlot) {
+      void requestManagedPermission(managed ?? null, connectionId, kind).catch(() => undefined);
+      return;
+    }
+    const command = kind === "screen-recording" ? "open-screen-recording-settings" : "request-accessibility-permission";
+    void fetch(DESKTOP_WINDOW_COMMAND_PATH, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command }),
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => undefined);
+  }, [usingSlot, managed, connectionId]);
   const [capture, setCapture] = useState<Capture | null>(null);
   const [visibleStillCards, setVisibleStillCards] = useState<ReadonlyMap<string, number>>(() => new Map());
   const reportStillCardVisibility = useCallback((id: string, visible: boolean) => {
@@ -233,7 +316,7 @@ export function ComputerScreenShareProvider({ children }: { children: ReactNode 
     return () => { disposed = true; unsubscribe(); setObjectiveUseRequestIds([]); };
   }, []);
   useEffect(() => {
-    if (!isDesktopShell()) return;
+    if (!localCaptureEnabled) return;
     let disposed = false;
     let currentId: string | null = null;
     let stream: MediaStream | null = null;
@@ -279,8 +362,28 @@ export function ComputerScreenShareProvider({ children }: { children: ReactNode 
       const generation = captureGeneration;
       acquiring = true;
       try {
-        const next = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 10, max: 15 } }, audio: false });
-        if (disposed || generation !== captureGeneration || currentId !== target.id) { next.getTracks().forEach((track) => track.stop()); return; }
+        let acquired: ComputerCaptureResult;
+        if (usingSlot && managed && connectionId !== null) {
+          acquired = await captureManagedWindow(managed, connectionId, target.id);
+        } else {
+          try {
+            const next = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 10, max: 15 } }, audio: false });
+            acquired = { ok: true, stream: next };
+          } catch (error) {
+            console.warn("Computer capture unavailable", error instanceof Error ? error.name : "unknown");
+            const failure = await readScreenRecordingFailure();
+            acquired = failure ? { ok: false, failure } : { ok: false };
+          }
+        }
+        if (disposed || generation !== captureGeneration || currentId !== target.id) {
+          if (acquired.ok) acquired.stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        if (!acquired.ok) {
+          setCapture({ target, stream: null, failed: true, retry, ...(acquired.failure ? { failure: acquired.failure } : {}) });
+          return;
+        }
+        const next = acquired.stream;
         stream = next;
         syncSender();
         next.getVideoTracks()[0]?.addEventListener("ended", () => {
@@ -289,14 +392,6 @@ export function ComputerScreenShareProvider({ children }: { children: ReactNode 
           if (!disposed) setCapture({ target, stream: null, failed: true, retry });
         }, { once: true });
         setCapture({ target, stream: next, failed: false });
-      } catch (error) {
-        if (!disposed && generation === captureGeneration && currentId === target.id) {
-          console.warn("Computer capture unavailable", error instanceof Error ? error.name : "unknown");
-          const failure = await readScreenRecordingFailure();
-          if (!disposed && generation === captureGeneration && currentId === target.id) {
-            setCapture({ target, stream: null, failed: true, retry, ...(failure ? { failure } : {}) });
-          }
-        }
       } finally { acquiring = false; startCapture(); }
     };
     const apply = (value: unknown) => {
@@ -364,8 +459,8 @@ export function ComputerScreenShareProvider({ children }: { children: ReactNode 
         if (!streamed) apply(body);
       })
       .catch(() => undefined);
-    return () => { disposed = true; controller.abort(); unsubscribe(); unsubscribeViewers(); unsubscribeConnection(); stop(); setRemoteViewers(0); };
-  }, []);
+    return () => { disposed = true; controller.abort(); unsubscribe(); unsubscribeViewers(); unsubscribeConnection(); stop(); setCapture(null); setRemoteViewers(0); };
+  }, [localCaptureEnabled, usingSlot, managed, connectionId]);
   const stillId = capture?.target.offscreen ? capture.target.id : null;
   const visibleStill = stillId !== null && visibleStillCards.has(stillId);
   const hasRemoteViewers = remoteViewers > 0;
@@ -505,7 +600,7 @@ export function ComputerScreenShareProvider({ children }: { children: ReactNode 
   const visibleCapture = stillId !== null && capture
     ? { ...capture, localStillUrl: visibleStill && localStill?.id === stillId ? localStill.url : null }
     : capture ?? remoteCapture;
-  return <ObjectiveUseContext.Provider value={activity}><RemoteViewersContext.Provider value={remoteViewers}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCapture}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></RemoteViewersContext.Provider></ObjectiveUseContext.Provider>;
+  return <ObjectiveUseContext.Provider value={activity}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCapture}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></ObjectiveUseContext.Provider>;
 }
 
 /** 이 Objective(공유 컨텍스트면 루트)의 화면을 지금 공유하는 중인가 — 영상 수명은 Desktop 셸만 가진다. */
@@ -530,6 +625,7 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
   const t = useT();
   const capture = useContext(CaptureContext);
   const remoteViewers = useContext(RemoteViewersContext);
+  const requestPermission = useContext(PermissionRequesterContext);
   const reportStillCardVisibility = useContext(VisibleStillCardContext);
   const video = useRef<HTMLVideoElement | null>(null);
   const own = capture && targetOwnedBy(capture.target, { ...(objectiveId !== undefined ? { objectiveId } : {}), ...(commodoreId !== undefined ? { commodoreId } : {}) }) ? capture : null;
@@ -721,7 +817,7 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
         {screenSettingsOpened === own.target.id ? <p>{t("settings.computerUse.shareScreenRecordingOpened")}</p>
           : <button type="button" className="computer-screen-share-retry" onClick={() => {
             setScreenSettingsOpened(own.target.id);
-            void fetch(DESKTOP_WINDOW_COMMAND_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: "open-screen-recording-settings" }), signal: AbortSignal.timeout(3000) }).catch(() => undefined);
+            requestPermission("screen-recording");
           }}>{t("settings.computerUse.shareScreenRecordingOpen")}</button>}
         {own.retry ? <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button> : null}
       </> : own.retry ? <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button>
@@ -730,7 +826,7 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
         {accessibilityRequested === own.target.id ? <p>{t("settings.computerUse.shareAccessibilityRequested")}</p>
           : <button type="button" className="computer-screen-share-retry" onClick={() => {
             setAccessibilityRequested(own.target.id);
-            void fetch(DESKTOP_WINDOW_COMMAND_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: "request-accessibility-permission" }), signal: AbortSignal.timeout(3000) }).catch(() => undefined);
+            requestPermission("accessibility");
           }}>{t("settings.computerUse.shareAccessibilityRequest")}</button>}
       </> : <p>{t("settings.computerUse.sharePermission")}</p>}</>}
   </aside>;
