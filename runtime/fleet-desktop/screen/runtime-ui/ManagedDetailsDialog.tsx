@@ -228,6 +228,8 @@ export function ManagedDetailsDialog({
     setBusyAction(`perm:${kind}`);
     try {
       await bridge.shell.managedRequestPermission({ target: details.target, kind });
+    } catch {
+      setActionError(t("managed.actionFailed"));
     } finally {
       setBusyAction(null);
     }
@@ -235,7 +237,11 @@ export function ManagedDetailsDialog({
 
   const handleOpenLogsFolder = async (): Promise<void> => {
     if (!bridge.shell.managedOpenLogsFolder) return;
-    await bridge.shell.managedOpenLogsFolder({ target });
+    try {
+      await bridge.shell.managedOpenLogsFolder({ target });
+    } catch {
+      setActionError(t("managed.actionFailed"));
+    }
   };
 
   const badge = details ? lifecycleBadge(details) : null;
@@ -482,19 +488,17 @@ export function ManagedDetailsDialog({
             </>
           )}
 
-          {bridge.shell.managedOpenLogsFolder ? (
-            <div className="rtui-footer">
-              <button
-                type="button"
-                className="rtui-btn"
-                disabled={busyAction !== null}
-                onClick={() => { void handleOpenLogsFolder(); }}
-                data-testid="rtui-action-open-logs"
-              >
-                {t("managed.openLogs")}
-              </button>
-            </div>
-          ) : null}
+          <div className="rtui-footer">
+            <button
+              type="button"
+              className="rtui-btn"
+              disabled={busyAction !== null}
+              onClick={() => { void handleOpenLogsFolder(); }}
+              data-testid="rtui-action-open-logs"
+            >
+              {t("managed.openLogs")}
+            </button>
+          </div>
         </div>
       </div>
 

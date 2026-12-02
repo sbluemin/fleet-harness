@@ -189,7 +189,7 @@ export function AddManagedDialog({
           {loading ? (
             <p className="rtui-note" data-testid="rtui-wsl-loading">{t("common.loading")}</p>
           ) : distros.length === 0 ? (
-            <p className="rtui-note" data-testid="rtui-wsl-empty">{t("wsl.empty")}</p>
+            error ? null : <p className="rtui-note" data-testid="rtui-wsl-empty">{t("wsl.empty")}</p>
           ) : (
             <ul className="rtui-wsl-list" data-testid="rtui-wsl-list">
               {distros.map((item) => {

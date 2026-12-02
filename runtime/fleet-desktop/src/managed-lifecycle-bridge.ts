@@ -15,7 +15,13 @@ import type {
   BridgeWslInspection,
 } from "../bridge/index.js";
 import { HOME_CONNECTION_ID, type ConnectionRegistry } from "./connection-registry.js";
-import type { ConsoleManagedDetail } from "./wsl-console-manager.js";
+import {
+  wslConsoleDetail,
+  type ConsoleManagedDetail,
+  type WslConsoleRecord,
+  type WslConsoleView,
+  type WslInspection,
+} from "./wsl-console-manager.js";
 
 /**
  * Desktop 메인 프로세스 관리 수명 명령 판정, 관리 상세·WSL·권한 IPC 처리기 및 `connections.wake` 발화기 (`src/managed-lifecycle-bridge.ts`).
@@ -64,12 +70,69 @@ export interface ManagedWslTargetSnapshot {
 export interface ManagedWslPort {
   readonly list: () => Promise<readonly ManagedWslTargetSnapshot[]>;
   readonly run: (key: string, action: ConsoleLifecycleAction) => Promise<string | null>;
-  readonly distros?: () => Promise<readonly BridgeWslDistro[]>;
-  readonly inspect?: (distro: string) => Promise<BridgeWslInspection>;
-  readonly add?: (distro: string) => Promise<string | void> | string | void;
-  readonly takeOver?: (key: string) => Promise<unknown>;
-  readonly update?: (key: string) => Promise<unknown>;
-  readonly remove?: (key: string) => Promise<boolean>;
+  readonly distros: () => Promise<readonly BridgeWslDistro[]>;
+  readonly inspect: (distro: string) => Promise<BridgeWslInspection>;
+  readonly add: (distro: string) => Promise<string | void> | string | void;
+  readonly takeOver: (key: string) => Promise<unknown>;
+  readonly update: (key: string) => Promise<unknown>;
+  readonly remove: (key: string) => Promise<boolean>;
+}
+
+/** Minimal `WslConsoleManager` surface wired into `createManagedLifecycleBridge` by `src/main.ts`. */
+export interface WslConsoleManagerLike {
+  list(): Promise<readonly WslConsoleView[]>;
+  distros(): Promise<readonly BridgeWslDistro[]>;
+  inspect(distro: string): Promise<WslInspection>;
+  add(distro: string): Pick<WslConsoleRecord, "id">;
+  start(key: string): Promise<string>;
+  restart(key: string): Promise<string>;
+  stop(key: string): Promise<void>;
+  takeOver(key: string): Promise<string>;
+  update(key: string): Promise<string>;
+  remove(key: string): Promise<boolean>;
+}
+
+/**
+ * Adapts `WslConsoleManager` into a complete `ManagedWslPort` for own-screen IPC handlers.
+ * Listing (`distros`) is strictly read-only and starts or modifies no distribution.
+ */
+export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): ManagedWslPort {
+  return {
+    list: async () => (await wslConsoles.list()).map((view) => ({
+      key: view.key,
+      label: view.distro,
+      origin: view.origin,
+      version: view.version,
+      state: {
+        management: view.management,
+        lifecycle: view.lifecycle,
+        identityProven: view.identityProven,
+      },
+      detail: wslConsoleDetail(view),
+    })),
+    run: (key, action) =>
+      action === "start"
+        ? wslConsoles.start(key)
+        : action === "restart"
+          ? wslConsoles.restart(key)
+          : wslConsoles.stop(key).then(() => null),
+    distros: () => wslConsoles.distros(),
+    inspect: async (distro) => {
+      const seen = await wslConsoles.inspect(distro);
+      return {
+        distro: seen.distro,
+        user: seen.user,
+        runtime: seen.runtime,
+        missingTools: seen.missingTools,
+        existing: seen.existing,
+        ownFleet: seen.ownFleet,
+      };
+    },
+    add: (distro) => wslConsoles.add(distro).id,
+    takeOver: (key) => wslConsoles.takeOver(key),
+    update: (key) => wslConsoles.update(key),
+    remove: (key) => wslConsoles.remove(key),
+  };
 }
 
 export interface ManagedWakeEvent {
