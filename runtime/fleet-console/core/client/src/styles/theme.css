@@ -554,6 +554,9 @@
   /* 변경 수 칩(저장소) — 수는 값이라 중립 워시 위 2티어 글자. */
   --quiet-count-fill: var(--control-wash);
   --quiet-count-ink: var(--text-secondary);
+  /* 사령관 소속 섹션 칩(대화창 #2419·⌘K 팔레트)의 아바타 톤 혼합비와 배경 틴트 농도. */
+  --identity-section-chip-ink-mix: 25%;
+  --identity-section-chip-tint: 16%;
 }
 
 
@@ -797,6 +800,8 @@
   --scrollbar-thumb: oklch(44% 0 0 / 35%);
   --scrollbar-thumb-hover: oklch(37% 0 0 / 55%);
   --scrollbar-thumb-classic: oklch(44% 0 0 / 45%);
+  --identity-section-chip-ink-mix: 100%;
+  --identity-section-chip-tint: 12%;
 }
 
 /* 대화 다크 — 대화 중심 화면(기본)인 데스크톱에서 다크 테마는 이 한 벌로 선다(라이트는 그대로). 저장된 테마는 바꾸지
@@ -1332,6 +1337,8 @@
   --m-map-stage-core: oklch(19.5% 0.012 245);
   --m-map-stage-edge: oklch(12.5% 0.008 245);
   --m-map-stage-grid: oklch(78% 0.016 245 / 6.5%);
+  --identity-section-chip-ink-mix: 25%;
+  --identity-section-chip-tint: 16%;
 }
 
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] {
@@ -1407,6 +1414,8 @@
   --m-map-stage-core: oklch(99.2% 0.003 90);
   --m-map-stage-edge: oklch(94.2% 0.007 240);
   --m-map-stage-grid: oklch(32% 0.02 245 / 7%);
+  --identity-section-chip-ink-mix: 100%;
+  --identity-section-chip-tint: 12%;
 }
 
 /* 글자 배율 세 단(브리지 계약 fontScale) — 기본은 위 블록의 1. */
