@@ -1,5 +1,14 @@
 import * as React from "react";
-import { createPortal } from "react-dom";
+import {
+  PopupPortal,
+  getOwnerDocument,
+  getOwnerWindow,
+  isDomNode,
+  usePopupDismiss,
+  usePopupFocus,
+  usePopupLayerId,
+  usePopupViewportFit,
+} from "./popup-layer.js";
 export interface FeatureErrorBoundaryProps {
   readonly children: React.ReactNode;
   readonly fallback?: React.ReactNode;
@@ -118,10 +127,15 @@ function enabledIndices(options: readonly SelectOption[]): readonly number[] {
 }
 
 
-function computePopupStyle(trigger: DOMRect, placement: "up" | "down", compact: boolean): React.CSSProperties {
+function computePopupStyle(
+  trigger: DOMRect,
+  placement: "up" | "down",
+  compact: boolean,
+  viewport: { readonly width: number; readonly height: number },
+): React.CSSProperties {
   const margin = Math.max(0, VIEWPORT_MARGIN_PX);
-  const viewportWidth = Math.max(0, window.innerWidth);
-  const viewportHeight = Math.max(0, window.innerHeight);
+  const viewportWidth = Math.max(0, viewport.width);
+  const viewportHeight = Math.max(0, viewport.height);
   const maxWidth = Math.max(0, viewportWidth - 2 * margin);
   const triggerWidth = Math.max(0, trigger.width);
   const width = compact
@@ -145,8 +159,8 @@ function computePopupStyle(trigger: DOMRect, placement: "up" | "down", compact: 
 }
 
 
-function resolvePlacement(trigger: DOMRect): "up" | "down" {
-  const spaceBelow = window.innerHeight - trigger.bottom - POPUP_OFFSET_PX;
+function resolvePlacement(trigger: DOMRect, viewportHeight: number): "up" | "down" {
+  const spaceBelow = viewportHeight - trigger.bottom - POPUP_OFFSET_PX;
   const spaceAbove = trigger.top - POPUP_OFFSET_PX;
   return spaceBelow < POPUP_MAX_HEIGHT_PX && spaceAbove > spaceBelow ? "up" : "down";
 }
@@ -211,11 +225,12 @@ export function useSelect({
 
   const updatePopupPosition = React.useCallback(() => {
     const trigger = triggerRef.current;
-    if (!trigger) return;
+    const win = getOwnerWindow(trigger);
+    if (!trigger || !win) return;
     const rect = trigger.getBoundingClientRect();
-    const nextPlacement = resolvePlacement(rect);
+    const nextPlacement = resolvePlacement(rect, win.innerHeight);
     setPlacement(nextPlacement);
-    setPopupStyle(computePopupStyle(rect, nextPlacement, compact));
+    setPopupStyle(computePopupStyle(rect, nextPlacement, compact, { width: win.innerWidth, height: win.innerHeight }));
   }, [compact]);
 
   const open = React.useCallback(
@@ -246,29 +261,41 @@ export function useSelect({
   React.useLayoutEffect(() => {
     if (!isOpen) return;
     updatePopupPosition();
-    window.addEventListener("resize", updatePopupPosition);
-    window.addEventListener("scroll", updatePopupPosition, true);
+    const win = getOwnerWindow(triggerRef.current);
+    const doc = getOwnerDocument(triggerRef.current);
+    if (!win || !doc) return;
+    win.addEventListener("resize", updatePopupPosition);
+    doc.addEventListener("scroll", updatePopupPosition, true);
     return () => {
-      window.removeEventListener("resize", updatePopupPosition);
-      window.removeEventListener("scroll", updatePopupPosition, true);
+      win.removeEventListener("resize", updatePopupPosition);
+      doc.removeEventListener("scroll", updatePopupPosition, true);
     };
   }, [isOpen, updatePopupPosition]);
 
   React.useEffect(() => {
     if (!isOpen) return;
+    const triggerDoc = getOwnerDocument(triggerRef.current);
+    const popupDoc = getOwnerDocument(popupRef.current);
+    const docs: Document[] = [];
+    if (popupDoc) docs.push(popupDoc);
+    if (triggerDoc && triggerDoc !== popupDoc) docs.push(triggerDoc);
+    if (docs.length === 0) return;
 
     const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (rootRef.current?.contains(target)) return;
-      if (popupRef.current?.contains(target)) return;
+      if (!isDomNode(event.target)) return;
+      if (rootRef.current?.contains(event.target)) return;
+      if (popupRef.current?.contains(event.target)) return;
       close();
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         event.stopPropagation();
         close();
-        triggerRef.current?.focus();
+        const trigger = triggerRef.current;
+        getOwnerWindow(trigger)?.focus?.();
+        trigger?.focus();
         return;
       }
       if (event.key === "Tab") {
@@ -328,11 +355,15 @@ export function useSelect({
       }
     };
 
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
+    for (const doc of docs) {
+      doc.addEventListener("pointerdown", onPointerDown, true);
+      doc.addEventListener("keydown", onKeyDown, true);
+    }
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
+      for (const doc of docs) {
+        doc.removeEventListener("pointerdown", onPointerDown, true);
+        doc.removeEventListener("keydown", onKeyDown, true);
+      }
     };
   }, [activeIndex, close, commit, enabled, isOpen, move, options]);
 
@@ -342,7 +373,8 @@ export function useSelect({
     if (!isOpen || activeIndex < 0) return;
     const optionId = optionIds[activeIndex];
     if (!optionId) return;
-    const element = document.getElementById(optionId);
+    const popupDoc = getOwnerDocument(popupRef.current) ?? getOwnerDocument(triggerRef.current);
+    const element = popupDoc?.getElementById(optionId);
     element?.scrollIntoView?.({ block: "nearest" });
   }, [activeIndex, isOpen, optionIds]);
 
@@ -594,29 +626,7 @@ const VIEWPORT_FIT_MARGIN = 8;
  * 판이 창보다 크면 왼쪽·위쪽 끝을 지킨다(글머리가 잘리지 않게). 열려 있는 동안 창 크기가 바뀌면 다시 잰다.
  */
 export function useViewportFit(target: React.RefObject<HTMLElement | null>, open: boolean): void {
-  React.useLayoutEffect(() => {
-    const node = target.current;
-    if (!open || !node) return;
-    const fit = () => {
-      node.style.translate = "";
-      const rect = node.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) return;
-      const shift = (start: number, end: number, limit: number) => {
-        if (end > limit - VIEWPORT_FIT_MARGIN) return Math.max(VIEWPORT_FIT_MARGIN - start, limit - VIEWPORT_FIT_MARGIN - end);
-        if (start < VIEWPORT_FIT_MARGIN) return VIEWPORT_FIT_MARGIN - start;
-        return 0;
-      };
-      const dx = shift(rect.left, rect.right, window.innerWidth);
-      const dy = shift(rect.top, rect.bottom, window.innerHeight);
-      if (dx !== 0 || dy !== 0) node.style.translate = `${Math.round(dx)}px ${Math.round(dy)}px`;
-    };
-    fit();
-    window.addEventListener("resize", fit);
-    return () => {
-      window.removeEventListener("resize", fit);
-      node.style.translate = "";
-    };
-  }, [target, open]);
+  usePopupViewportFit(target, open, VIEWPORT_FIT_MARGIN);
 }
 
 
@@ -741,46 +751,53 @@ export interface ConfirmDialogProps {
  */
 export function ConfirmDialog({ question, cancelLabel, confirmLabel, danger = false, busy = false, error, onCancel, onConfirm }: ConfirmDialogProps): React.ReactElement {
   const questionId = React.useId();
+  const layerId = usePopupLayerId();
   const cardRef = React.useRef<HTMLDivElement>(null);
   const cancelRef = React.useRef<HTMLButtonElement>(null);
-  const live = React.useRef({ onCancel, busy });
-  live.current = { onCancel, busy };
-  React.useEffect(() => {
-    const previous = document.activeElement;
-    cancelRef.current?.focus();
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!live.current.busy) live.current.onCancel(); return; }
-      if (event.key !== "Tab") return;
-      const root = cardRef.current;
-      if (!root) return;
-      const nodes = [...root.querySelectorAll<HTMLElement>("button:not(:disabled)")];
-      const first = nodes[0]; const last = nodes.at(-1);
-      if (!first || !last) { event.preventDefault(); return; }
-      if (event.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && (document.activeElement === last || !root.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
-    };
-    document.addEventListener("keydown", keydown, true);
-    return () => { document.removeEventListener("keydown", keydown, true); if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
-  }, []);
+
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: cardRef,
+    outsidePolicy: "topmost",
+    enabled: !busy,
+    onDismiss: () => onCancel(),
+  });
+
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: cardRef,
+    initialFocusRef: cancelRef,
+    trapTab: true,
+    restoreFocus: true,
+  });
+
   // 진행 중에는 카드 안 단추가 전부 비활성화다 — 포커스가 어디에 있든 카드로 둔다.
   // 비활성화 직후에는 브라우저가 아직 blur 전이라 카드 안에 있어도 카드로 옮긴다.
   React.useEffect(() => {
     const root = cardRef.current;
     if (!root) return;
-    if (busy) { if (document.activeElement !== root) root.focus(); }
-    else cancelRef.current?.focus();
+    const doc = getOwnerDocument(root);
+    if (busy) {
+      if (doc?.activeElement !== root) root.focus();
+    } else if (doc && !root.contains(doc.activeElement)) {
+      cancelRef.current?.focus();
+    }
   }, [busy]);
-  return createPortal(
-    <div className="fc-confirm-scrim" role="presentation" onPointerDown={() => { if (!busy) onCancel(); }}>
-      <div ref={cardRef} className="fc-confirm" role={danger ? "alertdialog" : "dialog"} aria-modal="true" aria-labelledby={questionId} tabIndex={-1} onPointerDown={(event) => event.stopPropagation()}>
-        <p id={questionId} className="fc-confirm__question">{question}</p>
-        {error ? <p className="fc-confirm__error" role="alert">{error}</p> : null}
-        <div className="fc-confirm__actions">
-          <button ref={cancelRef} type="button" className="fc-confirm__button fc-confirm__button--cancel" disabled={busy} onClick={onCancel}>{cancelLabel}</button>
-          <button type="button" className={`fc-confirm__button ${danger ? "fc-confirm__button--danger" : "fc-confirm__button--action"}`} disabled={busy} onClick={onConfirm}>{confirmLabel}</button>
+
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="fc-confirm-scrim" role="presentation">
+        <div ref={cardRef} className="fc-confirm" role={danger ? "alertdialog" : "dialog"} aria-modal="true" aria-labelledby={questionId} tabIndex={-1}>
+          <p id={questionId} className="fc-confirm__question">{question}</p>
+          {error ? <p className="fc-confirm__error" role="alert">{error}</p> : null}
+          <div className="fc-confirm__actions">
+            <button ref={cancelRef} type="button" className="fc-confirm__button fc-confirm__button--cancel" disabled={busy} onClick={onCancel}>{cancelLabel}</button>
+            <button type="button" className={`fc-confirm__button ${danger ? "fc-confirm__button--danger" : "fc-confirm__button--action"}`} disabled={busy} onClick={onConfirm}>{confirmLabel}</button>
+          </div>
         </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
