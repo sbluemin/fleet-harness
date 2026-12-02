@@ -20,6 +20,14 @@ import {
   type FlowNode,
 } from "./commander-flow-model.js";
 import { FlowPacket } from "./commander-flow-packet.js";
+import {
+  buildRibbonPlateText,
+  computeAnchorScrollAdjustment,
+  computeSelectionLoopRange,
+  estimateLoopHeight,
+  resolveLoopModes,
+  stripMarkdownToPlainText,
+} from "./commander-flow-virtual.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { SpeakerMark, SpeakerName, speakerKey, speakerNameStyle, speakerTone } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
@@ -58,6 +66,41 @@ interface InspectedItem {
 }
 
 const USER_SCROLL_MS = 250;
+const PLATE_ROOT_MARGIN = "480px 0px";
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function loopIdOfDomNode(log: HTMLElement, node: Node | null): string | null {
+  const el = node instanceof Element ? node : node?.parentElement ?? null;
+  if (!el || !log.contains(el)) return null;
+  return el.closest("[data-flow-loop]")?.getAttribute("data-flow-loop") ?? null;
+}
+
+function readSelectionLoopIds(log: HTMLElement | null, loops: readonly FlowLoop[]): ReadonlySet<string> {
+  if (!log || loops.length === 0 || typeof window === "undefined" || typeof window.getSelection !== "function") {
+    return EMPTY_STRING_SET;
+  }
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return EMPTY_STRING_SET;
+  const range = sel.getRangeAt(0);
+  const startId = loopIdOfDomNode(log, range.startContainer);
+  const endId = loopIdOfDomNode(log, range.endContainer);
+  if (startId && endId) return computeSelectionLoopRange(loops, startId, endId);
+  if (startId) return computeSelectionLoopRange(loops, startId, loops[loops.length - 1]!.id);
+  if (endId) return computeSelectionLoopRange(loops, loops[0]!.id, endId);
+  return EMPTY_STRING_SET;
+}
+
+function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) if (!b.has(item)) return false;
+  return true;
+}
+
+function modesEqual(a: ReadonlyMap<string, boolean>, b: ReadonlyMap<string, boolean>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) if (b.get(k) !== v) return false;
+  return true;
+}
 
 export function CommanderFlowConversation({
   snapshot,
@@ -87,21 +130,24 @@ export function CommanderFlowConversation({
 
   // 바닥 자동 따라가기 — 사용자가 위로 스크롤하면 따라가기를 풀고 바닥 60px 안으로 돌아오면 다시 켠다.
   const nearBottomRef = React.useRef(true);
+  const lastScrollTopRef = React.useRef(0);
   const userScrollAt = React.useRef(-Infinity);
   const markUserScroll = React.useCallback(() => { userScrollAt.current = performance.now(); }, []);
 
-  React.useEffect(() => {
-    const log = logRef.current;
-    const column = log?.firstElementChild;
-    if (!log || !column || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (log.closest("[inert]") || log.clientHeight === 0) return;
-      if (nearBottomRef.current) log.scrollTop = log.scrollHeight;
-    });
-    observer.observe(column);
-    observer.observe(log);
-    return () => observer.disconnect();
-  }, []);
+  // 화면 밖 접힌 리본 글자판 가상화 상태: 스크롤러별 교차 관찰자 + 요소 ResizeObserver(결정 dfd43182) + 실측 높이 캐시 + 선택 대칭 동결.
+  const [containerWidth, setContainerWidth] = React.useState(860);
+  const containerWidthRef = React.useRef(860);
+  const [focusedLoopId, setFocusedLoopId] = React.useState<string | null>(null);
+  const [, setVirtualTick] = React.useState(0);
+  const ioVisibleRef = React.useRef<Set<string>>(new Set());
+  const ioReadyRef = React.useRef(false);
+  const observerRef = React.useRef<IntersectionObserver | null>(null);
+  const loopElementsRef = React.useRef<Map<string, HTMLElement>>(new Map());
+  const elementLoopIdRef = React.useRef<WeakMap<Element, string>>(new WeakMap());
+  const measuredHeightsRef = React.useRef<Map<string, number>>(new Map());
+  const prevModesRef = React.useRef<ReadonlyMap<string, boolean>>(new Map());
+  const lastSelectionRef = React.useRef<ReadonlySet<string>>(EMPTY_STRING_SET);
+  const pendingAnchorRef = React.useRef<{ readonly loopId: string; readonly offsetTop: number } | null>(null);
 
   // 실시간 작업 중인 참여자들의 활동 문구("파일 읽는 중", "명령 실행 중" 등)를 구독한다.
   const objectiveParticipantIds = React.useMemo(
@@ -126,15 +172,218 @@ export function CommanderFlowConversation({
   const [toggledLoops, setToggledLoops] = React.useState<Readonly<Record<string, boolean>>>({});
   const [inspected, setInspected] = React.useState<InspectedItem | null>(null);
 
-  // 다른 Objective 로 전환하면 펼침·검사 상태를 비운다.
+  // 다른 Objective 로 전환하면 펼침·검사·가상화 상태를 비운다.
   React.useEffect(() => {
     setToggledLoops({});
     setInspected(null);
+    setFocusedLoopId(null);
+    nearBottomRef.current = true;
+    lastScrollTopRef.current = 0;
+    ioVisibleRef.current.clear();
+    ioReadyRef.current = false;
+    measuredHeightsRef.current.clear();
+    prevModesRef.current = new Map();
+    lastSelectionRef.current = EMPTY_STRING_SET;
+    pendingAnchorRef.current = null;
   }, [snapshot.rootObjectiveId]);
 
   const toggleLoop = React.useCallback((loopId: string, currentlyOpen: boolean) => {
     setToggledLoops((current) => ({ ...current, [loopId]: !currentlyOpen }));
   }, []);
+
+  const closeInspector = React.useCallback(() => {
+    setInspected(null);
+  }, []);
+
+  const alwaysRealIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (let i = 0; i < model.loops.length; i += 1) {
+      const loop = model.loops[i]!;
+      const isLast = i === model.loops.length - 1;
+      const forcedOpen = loop.status === "live" || loop.hasErrors || loop.status === "await";
+      const isOpen = forcedOpen ? true : (toggledLoops[loop.id] ?? isLast);
+      if (isOpen || isLast || inspected?.loopId === loop.id || focusedLoopId === loop.id) {
+        ids.add(loop.id);
+      }
+    }
+    return ids;
+  }, [model.loops, toggledLoops, inspected, focusedLoopId]);
+
+  const loopsRef = React.useRef(model.loops);
+  loopsRef.current = model.loops;
+  const alwaysRealRef = React.useRef(alwaysRealIds);
+  alwaysRealRef.current = alwaysRealIds;
+
+  const captureViewportAnchor = React.useCallback(() => {
+    const log = logRef.current;
+    if (!log || nearBottomRef.current) return;
+    const logRect = log.getBoundingClientRect();
+    let bestId: string | null = null;
+    let bestTop = Infinity;
+    const candidates = ioVisibleRef.current.size > 0 ? ioVisibleRef.current : loopElementsRef.current.keys();
+    for (const id of candidates) {
+      const el = loopElementsRef.current.get(id);
+      if (!el || !el.isConnected) continue;
+      const r = el.getBoundingClientRect();
+      if (r.bottom > logRect.top + 1 && r.top < logRect.bottom && r.top < bestTop) {
+        bestTop = r.top;
+        bestId = id;
+      }
+    }
+    if (bestId !== null) {
+      pendingAnchorRef.current = { loopId: bestId, offsetTop: bestTop - logRect.top };
+    }
+  }, []);
+
+  const reconcileModes = React.useCallback(() => {
+    const loops = loopsRef.current;
+    const selectionLockedIds = readSelectionLoopIds(logRef.current, loops);
+    lastSelectionRef.current = selectionLockedIds;
+    const nextModes = resolveLoopModes({
+      loops,
+      ioVisibleIds: ioVisibleRef.current,
+      alwaysRealIds: alwaysRealRef.current,
+      selectionLockedIds,
+      prevModes: prevModesRef.current,
+      ioReady: ioReadyRef.current,
+    });
+    if (modesEqual(prevModesRef.current, nextModes)) return;
+    // 실물→글자판으로 내려가는 루프의 직전 실측 높이를 캐시해 전환 시 0px 높이를 유지한다.
+    for (const [id, wasReal] of prevModesRef.current) {
+      if (wasReal && nextModes.get(id) === false) {
+        const el = loopElementsRef.current.get(id);
+        if (el?.isConnected) {
+          const h = el.getBoundingClientRect().height;
+          if (h > 0) measuredHeightsRef.current.set(id, h);
+        }
+      }
+    }
+    captureViewportAnchor();
+    setVirtualTick((v) => v + 1);
+  }, [captureViewportAnchor]);
+
+  React.useEffect(() => {
+    const log = logRef.current;
+    const column = log?.firstElementChild;
+    if (!log || !column || typeof ResizeObserver === "undefined") return;
+    const initialW = Math.round(log.clientWidth);
+    if (initialW > 0) {
+      containerWidthRef.current = initialW;
+      setContainerWidth(initialW);
+    }
+    const observer = new ResizeObserver(() => {
+      if (log.closest("[inert]") || log.clientHeight === 0) return;
+      const nextW = Math.round(log.clientWidth);
+      if (nextW > 0 && Math.abs(nextW - containerWidthRef.current) >= 2) {
+        containerWidthRef.current = nextW;
+        measuredHeightsRef.current.clear();
+        captureViewportAnchor();
+        setContainerWidth(nextW);
+      }
+      if (nearBottomRef.current) {
+        log.scrollTop = log.scrollHeight;
+        lastScrollTopRef.current = log.scrollTop;
+      }
+    });
+    observer.observe(column);
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, [captureViewportAnchor]);
+
+  React.useEffect(() => {
+    const log = logRef.current;
+    if (!log || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        let changed = !ioReadyRef.current;
+        ioReadyRef.current = true;
+        for (const entry of entries) {
+          const id = elementLoopIdRef.current.get(entry.target);
+          if (!id) continue;
+          const had = ioVisibleRef.current.has(id);
+          if (entry.isIntersecting && !had) {
+            ioVisibleRef.current.add(id);
+            changed = true;
+          } else if (!entry.isIntersecting && had) {
+            ioVisibleRef.current.delete(id);
+            changed = true;
+          }
+        }
+        if (changed) reconcileModes();
+      },
+      { root: log, rootMargin: PLATE_ROOT_MARGIN },
+    );
+    observerRef.current = io;
+    for (const el of loopElementsRef.current.values()) io.observe(el);
+    return () => {
+      io.disconnect();
+      if (observerRef.current === io) observerRef.current = null;
+    };
+  }, [reconcileModes]);
+
+  React.useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onSelectionChange = () => {
+      const nextSel = readSelectionLoopIds(logRef.current, loopsRef.current);
+      if (setsEqual(lastSelectionRef.current, nextSel)) return;
+      lastSelectionRef.current = nextSel;
+      reconcileModes();
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, [reconcileModes]);
+
+  const registerLoopElement = React.useCallback((loopId: string, el: HTMLElement | null) => {
+    const prev = loopElementsRef.current.get(loopId);
+    if (prev === el) return;
+    if (prev) {
+      observerRef.current?.unobserve(prev);
+      loopElementsRef.current.delete(loopId);
+      ioVisibleRef.current.delete(loopId);
+    }
+    if (el) {
+      loopElementsRef.current.set(loopId, el);
+      elementLoopIdRef.current.set(el, loopId);
+      observerRef.current?.observe(el);
+    }
+  }, []);
+
+  const currentSelectionLocked = readSelectionLoopIds(logRef.current, model.loops);
+  const loopModes = resolveLoopModes({
+    loops: model.loops,
+    ioVisibleIds: ioVisibleRef.current,
+    alwaysRealIds,
+    selectionLockedIds: currentSelectionLocked,
+    prevModes: prevModesRef.current,
+    ioReady: ioReadyRef.current,
+  });
+
+  React.useLayoutEffect(() => {
+    prevModesRef.current = loopModes;
+    const log = logRef.current;
+    if (!log) return;
+    for (const [id, isReal] of loopModes) {
+      if (!isReal) continue;
+      const el = loopElementsRef.current.get(id);
+      if (el?.isConnected) {
+        const h = el.getBoundingClientRect().height;
+        if (h > 0) measuredHeightsRef.current.set(id, h);
+      }
+    }
+    const anchor = pendingAnchorRef.current;
+    pendingAnchorRef.current = null;
+    if (anchor && !nearBottomRef.current) {
+      const anchorEl = loopElementsRef.current.get(anchor.loopId);
+      if (anchorEl?.isConnected) {
+        const afterOffset = anchorEl.getBoundingClientRect().top - log.getBoundingClientRect().top;
+        const delta = computeAnchorScrollAdjustment(anchor.offsetTop, afterOffset);
+        if (delta !== 0) {
+          log.scrollTop += delta;
+          lastScrollTopRef.current = log.scrollTop;
+        }
+      }
+    }
+  });
 
   const unavailableNames = snapshot.unavailableObjectiveIds
     .map((id) => snapshot.participants.find((p) => p.speaker.objectiveId === id)?.speaker.name)
@@ -200,12 +449,28 @@ export function CommanderFlowConversation({
         onWheel={markUserScroll}
         onTouchMove={markUserScroll}
         onPointerDown={markUserScroll}
+        onFocusCapture={(event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          const id = target?.closest("[data-flow-loop]")?.getAttribute("data-flow-loop") ?? null;
+          setFocusedLoopId((cur) => (cur === id ? cur : id));
+        }}
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+          const id = next && logRef.current?.contains(next)
+            ? (next.closest("[data-flow-loop]")?.getAttribute("data-flow-loop") ?? null)
+            : null;
+          setFocusedLoopId((cur) => (cur === id ? cur : id));
+        }}
         onScroll={(event) => {
           const log = event.currentTarget;
           if (log.closest("[inert]") || log.clientHeight === 0) return;
-          const byUser = performance.now() - userScrollAt.current < USER_SCROLL_MS;
+          const top = log.scrollTop;
+          // ⌘F·Home/PageUp·스크롤바 드래그·scrollIntoView 등 휠 이벤트 없이 위로 이동한 경우에도 바닥 고정을 해제한다.
+          const scrolledUp = top < lastScrollTopRef.current - 2;
+          lastScrollTopRef.current = top;
+          const byUser = scrolledUp || performance.now() - userScrollAt.current < USER_SCROLL_MS;
           if (!byUser && nearBottomRef.current) return;
-          nearBottomRef.current = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+          nearBottomRef.current = log.scrollHeight - top - log.clientHeight < 60;
         }}
       >
         <div className="group-chat-column commander-flow-column">
@@ -224,21 +489,28 @@ export function CommanderFlowConversation({
             const defaultOpen = forcedOpen || isLast;
             const isOpen = forcedOpen ? true : (toggledLoops[loop.id] ?? defaultOpen);
             const activeInspector = inspected?.loopId === loop.id ? inspected : null;
+            const isReal = loopModes.get(loop.id) ?? true;
+            const plateHeight = isReal
+              ? null
+              : (measuredHeightsRef.current.get(loop.id) ?? estimateLoopHeight(loop, variant, containerWidth));
 
             return (
               <FlowLoopSection
                 key={loop.id}
                 loop={loop}
                 variant={variant}
+                isReal={isReal}
+                plateHeight={plateHeight}
                 isOpen={isOpen}
                 canCollapse={!forcedOpen}
                 showOutcomeMark={showOutcomeMark}
                 language={language}
                 inspector={activeInspector}
-                onToggle={() => toggleLoop(loop.id, isOpen)}
-                onNodeClick={(node) => handleNodeClick(loop.id, node)}
-                onEdgeClick={(edge) => handleEdgeClick(loop.id, edge)}
-                onCloseInspector={() => setInspected(null)}
+                onRegisterElement={registerLoopElement}
+                onToggle={toggleLoop}
+                onNodeClick={handleNodeClick}
+                onEdgeClick={handleEdgeClick}
+                onCloseInspector={closeInspector}
                 onOpenLedger={onOpenLedger}
                 onOpenUISend={onOpenUISend}
                 onOpenUIDraft={onOpenUIDraft}
@@ -272,14 +544,17 @@ export function CommanderFlowConversation({
   );
 }
 
-function FlowLoopSection({
+const FlowLoopSection = React.memo(function FlowLoopSection({
   loop,
   variant,
+  isReal,
+  plateHeight,
   isOpen,
   canCollapse,
   showOutcomeMark,
   language,
   inspector,
+  onRegisterElement,
   onToggle,
   onNodeClick,
   onEdgeClick,
@@ -290,23 +565,56 @@ function FlowLoopSection({
 }: {
   readonly loop: FlowLoop;
   readonly variant: "canvas" | "thread";
+  readonly isReal: boolean;
+  readonly plateHeight: number | null;
   readonly isOpen: boolean;
   readonly canCollapse: boolean;
   readonly showOutcomeMark: boolean;
   readonly language: ConsoleLocale | undefined;
   readonly inspector: InspectedItem | null;
-  readonly onToggle: () => void;
-  readonly onNodeClick: (node: FlowNode) => void;
-  readonly onEdgeClick: (edge: FlowEdge) => void;
+  readonly onRegisterElement: (loopId: string, el: HTMLElement | null) => void;
+  readonly onToggle: (loopId: string, currentlyOpen: boolean) => void;
+  readonly onNodeClick: (loopId: string, node: FlowNode) => void;
+  readonly onEdgeClick: (loopId: string, edge: FlowEdge) => void;
   readonly onCloseInspector: () => void;
   readonly onOpenLedger?: (objectiveId: string) => void;
   readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
 }) {
   const t = getGroupT(language);
+  const bindArticleRef = React.useCallback(
+    (el: HTMLElement | null) => onRegisterElement(loop.id, el),
+    [loop.id, onRegisterElement],
+  );
+  const handleToggle = React.useCallback(() => onToggle(loop.id, isOpen), [loop.id, isOpen, onToggle]);
+  const handleNode = React.useCallback((node: FlowNode) => onNodeClick(loop.id, node), [loop.id, onNodeClick]);
+  const handleEdge = React.useCallback((edge: FlowEdge) => onEdgeClick(loop.id, edge), [loop.id, onEdgeClick]);
+
+  if (!isReal) {
+    const ribbonText = buildRibbonPlateText(loop, t("group.flow.expand"));
+    const outcomeText = loop.outcome ? `${loop.outcome.speaker.name}\n${stripMarkdownToPlainText(loop.outcome.text)}` : null;
+    return (
+      <article
+        ref={bindArticleRef}
+        className="commander-flow-loop is-plate"
+        data-flow-loop={loop.id}
+        data-flow-status={loop.status}
+        style={plateHeight !== null ? { height: `${plateHeight}px` } : undefined}
+      >
+        <div className="commander-flow-plate-ribbon" onClick={handleToggle}>
+          {ribbonText}
+        </div>
+        {loop.outcome && outcomeText !== null ? (
+          <div className="commander-flow-plate-outcome" data-entry-id={loop.outcome.id}>
+            {outcomeText}
+          </div>
+        ) : null}
+      </article>
+    );
+  }
 
   return (
-    <article className="commander-flow-loop" data-flow-loop={loop.id} data-flow-status={loop.status}>
+    <article ref={bindArticleRef} className="commander-flow-loop" data-flow-loop={loop.id} data-flow-status={loop.status}>
       {variant === "canvas" ? (
         isOpen ? (
           <div className="commander-flow-shell">
@@ -320,7 +628,7 @@ function FlowLoopSection({
                   <span className={`commander-flow-head-dur is-${loop.status}`}>{loop.durationLabel}</span>
                 ) : null}
                 {canCollapse ? (
-                  <button type="button" className="commander-flow-collapse-btn" onClick={onToggle}>
+                  <button type="button" className="commander-flow-collapse-btn" onClick={handleToggle}>
                     <span>{t("group.flow.collapse")}</span>
                     <ChevronGlyph direction="up" />
                   </button>
@@ -331,8 +639,8 @@ function FlowLoopSection({
             <N8nFlowBoard
               loop={loop}
               language={language}
-              onNodeClick={onNodeClick}
-              onEdgeClick={onEdgeClick}
+              onNodeClick={handleNode}
+              onEdgeClick={handleEdge}
             />
 
             {inspector ? (
@@ -368,7 +676,7 @@ function FlowLoopSection({
             type="button"
             className="commander-flow-ribbon"
             aria-expanded={false}
-            onClick={onToggle}
+            onClick={handleToggle}
           >
             <span className="commander-flow-ribbon-check" aria-hidden="true">✓</span>
             <span className="commander-flow-ribbon-prompt">{loop.prompt}</span>
@@ -395,7 +703,7 @@ function FlowLoopSection({
           loop={loop}
           isOpen={isOpen}
           language={language}
-          onToggle={onToggle}
+          onToggle={handleToggle}
           onOpenLedger={onOpenLedger}
         />
       )}
@@ -426,7 +734,7 @@ function FlowLoopSection({
       ) : null}
     </article>
   );
-}
+});
 
 function N8nFlowBoard({
   loop,
