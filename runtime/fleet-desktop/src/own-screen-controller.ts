@@ -180,6 +180,8 @@ export interface OwnScreenControllerDeps {
   readonly onBandChanged?: (bandHeight: number) => void;
   readonly onAppearanceChanged?: (appearance: BridgeAppearanceInput, backdropTransparent: boolean) => void;
   readonly onLocaleChanged?: (locale: string) => void;
+  /** 집 Console이 기동·채택될 때 관리 셸 증명을 게시한다(`PUT /api/v1/desktop/shell`). */
+  readonly publishShellHome?: (origin: string) => void | Promise<unknown>;
   readonly onHomeServerRegistered?: (home: HomeServerConnectionSeam) => void;
   readonly updatesEnabled?: boolean;
   readonly log?: (message: string) => void;
@@ -692,6 +694,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     registerHomeServerConnection(home: HomeServerConnectionSeam): void {
       homeConnection = home;
+      if (deps.publishShellHome) {
+        void Promise.resolve(deps.publishShellHome(home.origin)).catch((error: unknown) => {
+          deps.log?.(`own-screen publishShellHome failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
       deps.onHomeServerRegistered?.(home);
     },
 
