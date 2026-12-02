@@ -3,6 +3,7 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { getTransitionalStorage, hasTransitionalStorage } from "../../../../core/client/src/runtime/transitional/index.js";
 import type {
   WorldCameraMode,
   WorldDistrictSpec,
@@ -83,18 +84,18 @@ function pinnedDistrictKey(district: WorldDistrictSpec): string {
 }
 
 function readOnboardingHintDismissed(): boolean {
-  if (typeof window === "undefined") return false;
   try {
-    return window.localStorage.getItem(ONBOARDING_HINT_DISMISSED_KEY) === "1";
+    return (hasTransitionalStorage() ? getTransitionalStorage().device.get(ONBOARDING_HINT_DISMISSED_KEY) : null) === "1";
   } catch {
     return false;
   }
 }
 
 function persistOnboardingHintDismissed(): void {
-  if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(ONBOARDING_HINT_DISMISSED_KEY, "1");
+    if (hasTransitionalStorage()) {
+      getTransitionalStorage().device.set(ONBOARDING_HINT_DISMISSED_KEY, "1");
+    }
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }

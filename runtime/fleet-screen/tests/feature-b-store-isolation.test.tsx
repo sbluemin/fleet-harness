@@ -83,6 +83,7 @@ import {
   publishBrowserPluginAttach,
   refreshBrowserEngine,
   useBrowserPluginAttach,
+  watchBrowserEngine,
 } from "../features/browser/client/browser-engine.js";
 import {
   loadSuggestionSettings,
@@ -1631,5 +1632,74 @@ describe("feature-b (다) store multi-server isolation", () => {
       expect(latest.alpha.computer).toBe(true);
       expect(latest.beta.browser).toBe(false);
     });
+  });
+
+  it("refreshes watchBrowserEngine immediately on transitional server switch and closed -> open reopen without polling wait", async () => {
+    let alphaHits = 0;
+    let betaHits = 0;
+    const connA = createFakeServerConnection({
+      id: "srv-a",
+      kind: "home",
+      status: "open",
+      onRequest: (path) => {
+        if (path === "/api/v1/browser") {
+          alphaHits += 1;
+          return Response.json({
+            available: true,
+            surfaceMode: "native",
+            executionHost: { managed: true, connected: true, status: "connected", hostLabel: "AlphaWatch", platform: "darwin", accessPath: "loopback" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const connB = createFakeServerConnection({
+      id: "srv-b",
+      kind: "remote",
+      status: "closed",
+      onRequest: (path) => {
+        if (path === "/api/v1/browser") {
+          betaHits += 1;
+          return Response.json({
+            available: false,
+            surfaceMode: "viewer",
+            executionHost: { managed: false, connected: false, status: "unmanaged", hostLabel: "BetaWatch", platform: null, accessPath: null },
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const storeA = createServerStore({ connection: connA, screenStorage: testStorage!.storage });
+    const storeB = createServerStore({ connection: connB, screenStorage: testStorage!.storage });
+    cleanups.push(() => { storeA.dispose(); storeB.dispose(); });
+
+    bindTransitionalServer(storeA);
+    const stopWatch = watchBrowserEngine();
+    cleanups.push(stopWatch);
+
+    await vi.waitFor(() => expect(getBrowserEngineSnapshot()?.executionHost.hostLabel).toBe("AlphaWatch"));
+    expect(alphaHits).toBe(1);
+
+    // Switch A -> closed B: immediately clears A snapshot and sends 0 requests to closed B
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(getBrowserEngineSnapshot()).toBeNull();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(betaHits).toBe(0);
+
+    // Reopen B (closed -> open): subscribeTransitionalServer("reopened") triggers immediate 1-shot refresh
+    act(() => {
+      connB.status.set("open");
+    });
+    await vi.waitFor(() => expect(getBrowserEngineSnapshot()?.executionHost.hostLabel).toBe("BetaWatch"));
+    expect(betaHits).toBe(1);
+
+    // Switch B -> A: subscribeTransitionalServer("switch") triggers immediate 1-shot refresh without waiting 30s
+    act(() => {
+      switchTo(storeA);
+    });
+    await vi.waitFor(() => expect(getBrowserEngineSnapshot()?.executionHost.hostLabel).toBe("AlphaWatch"));
+    expect(alphaHits).toBe(2);
   });
 });
