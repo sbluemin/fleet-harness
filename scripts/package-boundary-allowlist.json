@@ -97,30 +97,6 @@
   },
   {
     "rule": "R2",
-    "from": "runtime/fleet-core/tests/commodore-contract.test.ts",
-    "to": "runtime/fleet-screen/features/commodore/client/commodore-chat.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/commodore-contract.test.ts",
-    "to": "runtime/fleet-screen/features/commodore/client/i18n/index.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/commodore-contract.test.ts",
-    "to": "runtime/fleet-screen/features/commodore/client/plugin-readme.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/commodore-contract.test.ts",
-    "to": "runtime/fleet-screen/features/execution/client/agent/chat/group/dispatch-flow-model.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
     "from": "runtime/fleet-core/tests/update-progress.test.ts",
     "to": "runtime/fleet-screen/features/updates/client/update-progress-store.ts",
     "owner": "core"
