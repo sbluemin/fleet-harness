@@ -27,6 +27,7 @@ import { FloatingWidgetLayer } from "../integration/floating-widget-layer.js";
 import { PersistentPluginComponents } from "../integration/persistent-components.js";
 import { ComputerScreenShareProvider } from "../../../../features/computer-use/client/computer-screen-share.js";
 import { BrowserColumnHost } from "../../../../features/browser/client/browser-column.js";
+import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { getStandaloneCliState, switchStandaloneCli, toggleStandaloneCli } from "../../../../features/execution/client/standalone-cli/store.js";
@@ -580,10 +581,22 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
     </div>
   );
 
+  const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
+  const bindConsoleAreaRef = useCallback((node: HTMLDivElement | null) => {
+    consoleAreaReleaseRef.current?.();
+    consoleAreaReleaseRef.current = node ? bindConsoleAreaElement(node) : null;
+  }, []);
+
+  const consoleAreaPopupRootReleaseRef = useRef<(() => void) | null>(null);
+  const bindConsoleAreaPopupRootRef = useCallback((node: HTMLDivElement | null) => {
+    consoleAreaPopupRootReleaseRef.current?.();
+    consoleAreaPopupRootReleaseRef.current = node ? bindConsoleAreaPopupRoot(node) : null;
+  }, []);
+
   return (
     <ComputerScreenShareProvider managed={managed} connectionId={connectionId}>
       <div className="console-layout-frame">
-        <div className="console-area">
+        <div className="console-area" ref={bindConsoleAreaRef}>
           <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
             {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
             <PersistentPluginComponents />
@@ -637,6 +650,7 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
               {mobileLayout ? deletionToast : null}
             </ToastHost>
           </div>
+          <div className="console-area-popup-root" ref={bindConsoleAreaPopupRootRef} />
         </div>
         <BrowserColumnHost />
       </div>

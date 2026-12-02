@@ -437,13 +437,12 @@ describe("compat/desktop-legacy", () => {
     expect(requests.filter((r) => r.url === "/api/v1/browser/objectives/global/surface").length).toBe(surfacePostsBeforeDetach);
     expect(slots.pages!.presentation(surface).get()).toBe("detached");
 
-    // focusWindow() on legacy pane sends action: "close"; on window sends action: "focus".
+    // focusWindow() on legacy pane is a no-op (never closes an open pane); on detached window sends action: "focus".
+    const surfacePostsBeforePaneFocus = requests.filter((r) => r.url === "/api/v1/browser/objectives/global/surface").length;
     slots.pages!.focusWindow(surface);
     await flushMicrotasks();
-    expect(requests.filter((r) => r.url === "/api/v1/browser/objectives/global/surface").at(-1)?.body).toEqual({
-      action: "close",
-      id: "surf-1",
-    });
+    expect(requests.filter((r) => r.url === "/api/v1/browser/objectives/global/surface").length).toBe(surfacePostsBeforePaneFocus);
+    expect(slots.pages!.presentation(surface).get()).toBe("detached");
 
     sources[0]?.emit("browser:state", { browserId: "global", surface: { id: "surf-2", mode: "window" } });
     expect(slots.pages!.presentation(surface).get()).toBe("detached");
@@ -461,6 +460,47 @@ describe("compat/desktop-legacy", () => {
     sources[0]?.emit("browser:state", { browserId: "global", surface: null });
     expect(slots.pages!.presentation(surface).get()).toBe("none");
     expect(hostRequests).toEqual([{ action: "hide" }]);
+
+    // Failed attach (unsupported capability or failed open POST) emits onHostRequest("hide") so BrowserColumn collapses.
+    const failedDom = createFakeDesktopDom();
+    const failedHideRequests: Array<{ readonly action: "show" | "hide" }> = [];
+    const failedHandle = createDesktopLegacySlots({
+      platform: "darwin",
+      document: failedDom.doc as unknown as Document,
+      window: failedDom.win,
+      autoFetch: false,
+      initialCapabilities: ["browser-surface-spaces"],
+      connection: {
+        isLoopback: true,
+        fetch: async (input) => {
+          if (String(input) === "/api/v1/browser/objectives/global/surface") {
+            return jsonResponse({ error: "browser_unavailable" }, 409);
+          }
+          return jsonResponse({}, 404);
+        },
+      },
+    });
+    failedHandle.slots.pages!.onHostRequest((req) => failedHideRequests.push({ action: req.action }));
+    failedHandle.slots.pages!.attach(surface, createFakeEl("div") as unknown as HTMLElement);
+    await flushMicrotasks();
+    expect(failedHideRequests).toEqual([{ action: "hide" }]);
+    failedHandle.dispose();
+
+    const incapableDom = createFakeDesktopDom();
+    const incapableHideRequests: Array<{ readonly action: "show" | "hide" }> = [];
+    const incapableHandle = createDesktopLegacySlots({
+      platform: "darwin",
+      document: incapableDom.doc as unknown as Document,
+      window: incapableDom.win,
+      autoFetch: false,
+      initialCapabilities: [],
+      connection: { isLoopback: true, fetch: async () => jsonResponse({}, 404) },
+    });
+    incapableHandle.slots.pages!.onHostRequest((req) => incapableHideRequests.push({ action: req.action }));
+    incapableHandle.slots.pages!.attach(surface, createFakeEl("div") as unknown as HTMLElement);
+    await flushMicrotasks();
+    expect(incapableHideRequests).toEqual([{ action: "hide" }]);
+    incapableHandle.dispose();
 
     // browser:attach decodes base64 PNG to Blob and stops at the first listener returning true.
     const attachments: Array<{ readonly kind: string; readonly mime: string; readonly size: number }> = [];
@@ -554,6 +594,12 @@ describe("compat/desktop-legacy", () => {
     // When viewerOpen is false, attach() DOES send toggle-browser-viewer once.
     viewerOpen = false;
     handle.slots.pages!.attach(surface, createFakeEl("div") as unknown as HTMLElement);
+    await flushMicrotasks();
+    expect(windowCommands).toEqual([{ command: "toggle-browser-viewer" }]);
+    expect(handle.slots.pages!.presentation(surface).get()).toBe("detached");
+
+    // focusWindow() on remote viewer is a no-op (never sends toggle-browser-viewer to close an open viewer).
+    handle.slots.pages!.focusWindow(surface);
     await flushMicrotasks();
     expect(windowCommands).toEqual([{ command: "toggle-browser-viewer" }]);
     expect(handle.slots.pages!.presentation(surface).get()).toBe("detached");
