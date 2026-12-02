@@ -435,7 +435,7 @@ function BarLegend({ t }: { readonly t: T }) {
     open: pinned,
     surfaceRef: rootRef,
     outsidePolicy: "topmost",
-    onDismiss: () => setPinned(false),
+    onDismiss: () => { setPinned(false); },
   });
 
   return (
