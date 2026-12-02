@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import {
   PopupPortal,
@@ -159,7 +160,11 @@ export function SortMenu({ preference, nameOnly = false, glyph = false, onOpenCh
     if (glyph && !open) {
       const box = (buttonRef.current?.closest(".commodore-dock") ?? buttonRef.current)?.getBoundingClientRect();
       const win = getOwnerWindow(buttonRef.current) ?? window;
-      if (box) setAnchor({ position: "fixed", top: box.bottom + 4, right: win.innerWidth - box.right, left: "auto", zIndex: 40 });
+      if (box) {
+        const area = getConsoleAreaRect(win);
+        const origin = getFixedOrigin(getConsoleAreaPopupRoot());
+        setAnchor({ position: "fixed", top: box.bottom + 4 - origin.y, right: area.right - box.right, left: "auto", zIndex: 40 });
+      }
     }
     setOpen((value) => !value);
   };
