@@ -250,7 +250,6 @@ describe("global settings routes", () => {
         validateHost: () => true,
         isTerminalAuthorized: () => true,
         isLockAuthorized: () => true,
-        resolveTerminalSocketRole: () => "control",
         isWriteAdmitted: () => true,
         expectedOrigin: () => "http://127.0.0.1",
       },

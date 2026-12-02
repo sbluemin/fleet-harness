@@ -5,6 +5,7 @@ import { launchProviderFromGroupId } from "./components/launch-provider-glyphs.j
 import type { ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 모델 로스터의 브라우저 캐시 — 호스트 번들 안에 하나다. 플러그인은 `ctx.models`로, 코어 화면은 이 모듈로 읽는다.
@@ -33,7 +34,7 @@ function load(target: ModelRosterTarget): Promise<ModelRoster> {
     stale.add(target);
     return running;
   }
-  const request = fetch(`${MODEL_ROSTER_PATH}?target=${target}`)
+  const request = serverRequest(`${MODEL_ROSTER_PATH}?target=${target}`)
     .then(async (response) => {
       if (!response.ok) throw new Error(`Model roster request failed: ${response.status}`);
       const body = await response.json() as { readonly roster?: unknown };

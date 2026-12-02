@@ -171,7 +171,6 @@ function createRouteHarness(options: HarnessOptions = {}) {
         validateHost: () => true,
         isTerminalAuthorized: () => options.terminalAuthorized ?? true,
         isLockAuthorized: () => true,
-        resolveTerminalSocketRole: () => "control" as const,
         isWriteAdmitted: () => true,
         expectedOrigin: () => "http://127.0.0.1:1",
       },

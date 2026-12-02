@@ -197,12 +197,14 @@ describe("terminal session manager", () => {
     expect(ptys.get("session-a")?.killed()).toBe(false);
     expect(exits).toEqual([]);
 
-    // 재연결하면 같은 세션에 다시 붙어 scrollback을 그대로 재생한다.
+    // 재연결하면 같은 세션에 다시 붙어 scrollback을 그대로 재생하고 입력권·격자를 알린다.
     await manager.attach(second, { sessionId: "session-a", cwd: "/a" });
     expect(second.sent.map((chunk) => chunk.toString("utf8"))).toEqual([
       JSON.stringify({ type: "replay_state", alternateScreenActive: false, mouseProtocol: "none", mouseEncoding: "default" }),
       "before-detach",
       JSON.stringify({ type: "replay_end", alternateScreenActive: false, mouseProtocol: "none", mouseEncoding: "default" }),
+      JSON.stringify({ type: "input", held: true }),
+      JSON.stringify({ type: "grid", cols: 80, rows: 24 }),
     ]);
     expect(ptys.get("session-a")?.killed()).toBe(false);
   });

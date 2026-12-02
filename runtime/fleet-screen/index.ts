@@ -1,6 +1,6 @@
-// @fleet-console/screen public entry point (Commit 1: contracts & runtime skeleton).
-// `mountScreen` implementation is exported from `./core/client/src/app/mount-screen.js` in Commit 3 (Mission #9).
+// @fleet-console/screen public entry point.
 export type * from "./slots/index.js";
+export { mountScreen } from "./core/client/src/app/mount-screen.js";
 
 export {
   ACTIVE_CONNECTION_STORAGE_KEY,
@@ -14,6 +14,7 @@ export {
   type CreateScreenStorageOptions,
   type KeyValueStore,
   type ScreenStorage,
+  type SubscribableKeyValueStore,
 } from "./core/client/src/runtime/screen-storage.js";
 
 export {
@@ -30,6 +31,7 @@ export {
 export {
   ConnectionClosedError,
   ConnectionSwitchedError,
+  ConnectionUnavailableError,
   EventStreamLimitError,
   MAX_EVENT_STREAMS_PER_CONNECTION,
   MonitoringReadOnlyError,
@@ -40,7 +42,9 @@ export {
   deriveMonogramFromLabel,
   deriveToneFromConnectionId,
   isConnectionClosedError,
+  isConnectionStoppedError,
   isConnectionSwitchedError,
+  isConnectionUnavailableError,
   isEventStreamLimitError,
   isMonitoringReadOnlyError,
   isSocketOpenError,

@@ -1,8 +1,5 @@
 import { startAiGateway } from "../../../features/ai-gateway/host/start.js";
 
-/** Console이 제어 보유자 변화를 알리는 채널. 이름은 core/host/access-control-contract.ts와 한 벌이다. */
-const CONTROL_HOLDER_EVENT_CHANNEL = "control:holder";
-
 import type { ConsoleRuntimeContext } from "../../../features/execution/host/context.js";
 import { registerWsHandler } from "../../../features/execution/host/context.js";
 
@@ -92,13 +89,6 @@ export async function startConsoleExecution(
     ctx.host.useRequests?.settle(payload.objectiveId);
   });
   ctx.host.lifecycle.registerCleanup(unsubscribeDelete);
-  /**
-   * 제어 보유자가 바뀌면 이미 붙어 있는 터미널 소켓도 등급을 다시 받아야 한다. 티켓 발급
-   * 시점의 판정만으로는 그때 이미 열려 있던 터미널이 옛 등급 그대로 남아, 회수한 뒤에도
-   * 읽기 전용에 갇히거나 넘긴 뒤에도 계속 입력이 간다.
-   */
-  const unsubscribeControl = ctx.host.events.subscribe(CONTROL_HOLDER_EVENT_CHANNEL, () => { runtime.renegotiateSockets(); });
-  ctx.host.lifecycle.registerCleanup(unsubscribeControl);
   registerExperimentRoutes(ctx);
   const aiGatewayRoutePath = `${ctx.basePath}/${AI_GATEWAY_ROUTE_SEGMENT}`;
   // 사령관·지휘관과 무관한 독립 CLI(Ctrl+₩). Gateway 주소와 사람이 전역으로 설치한 플러그인만 받고, Fleet MCP·사령관별 플러그인·훅

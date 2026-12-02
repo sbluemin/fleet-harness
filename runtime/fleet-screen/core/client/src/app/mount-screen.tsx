@@ -1,0 +1,766 @@
+import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { BrowserRouter } from "react-router-dom";
+import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
+
+import "../styles/theme.css";
+import "../styles/mobile-press.css";
+import "../styles/layout.css";
+import "../styles/components.css";
+import "../../../../features/settings/client/settings-pane.css";
+import "../../../../features/remote-access/client/console-section.css";
+
+import type { MountScreen, ScreenHandle, ScreenSlots, TitleBar } from "../../../../slots/index.js";
+import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
+import { failGlobalSettingsLoad, hydrateGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
+import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
+import { bindConversationSurfaceLayout } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
+import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
+
+import { resetPaneWidthCache } from "../chrome/pane/pane-width-store.js";
+import { getRailStoreSnapshot, hydrateRailStoreFromStorage, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
+import { resolveDeviceLocale, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
+import { resetBootSnapshots, startBootSnapshots } from "../integration/boot-schedule.js";
+import { bindConsoleRouteBase } from "../integration/console-location.js";
+import { announceDesktopReady } from "../integration/desktop-ready.js";
+import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js";
+import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.js";
+import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } from "../integration/feature-registry.js";
+import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance } from "../integration/mobile-appearance-store.js";
+import { installModalOpenMarker } from "../integration/modal-open-marker.js";
+import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
+import { installObjectiveArchive } from "../integration/objective-archive.js";
+import { connectObjectiveRecordsSse, disconnectObjectiveRecordsSse, subscribeConsoleChannel } from "../integration/objective-records-sse.js";
+import {
+  hydrateStoreFromStorage,
+  migrateStoredCommissioningSeen,
+  readServerInjectedTheme,
+  readStoredThemeHint,
+  resetConsoleStoreForConnectionSwitch,
+  setActiveTheme,
+} from "../integration/store.js";
+import { useConsoleState } from "../hooks/use-store.js";
+import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
+import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
+import { readTokenColorHex } from "../runtime/appearance-color.js";
+import {
+  ScreenRuntimeProvider,
+  useActiveServerStore,
+  useScreenSlots,
+  useScreenStorage,
+  useScreenViewMode,
+  useServerRegistry,
+  useServerStores,
+  useSlotValue,
+} from "../runtime/screen-context.js";
+import { createScreenStorage, LOCALE_STORAGE_KEY } from "../runtime/screen-storage.js";
+import {
+  createServerStoreRegistry,
+  isConnectionStoppedError,
+  judgeConnectionCompatibility,
+  resolveServerMark,
+  type ServerStore,
+} from "../runtime/server-store.js";
+import {
+  bindTransitionalServer,
+  bindTransitionalSlots,
+  bindTransitionalStorage,
+} from "../runtime/transitional/index.js";
+import { App } from "./app.js";
+
+const DEFAULT_TITLE_BAR_BAND_PX = 52;
+/** 부팅 중 일시적인 연결·로딩 카드가 빠른 부팅에서 깜빡이지 않도록 기다리는 유예 시간(ms). */
+export const BOOT_STATUS_REVEAL_DELAY_MS = 600;
+const CHECK_AGAIN_COOLDOWN_MS = 1_000;
+const MONITORING_NOTICE_AUTO_DISMISS_MS = 5_000;
+const TITLEBAR_CSS_VARS = [
+  "--titlebar-band-height",
+  "--titlebar-leading-width",
+  "--titlebar-leading-height",
+  "--titlebar-trailing-width",
+  "--titlebar-trailing-height",
+] as const;
+
+interface MonitoringNoticeStore {
+  get(): number | null;
+  notify(): void;
+  dismiss(): void;
+  subscribe(listener: () => void): () => void;
+}
+
+function createMonitoringNoticeStore(): MonitoringNoticeStore {
+  let activeNonce: number | null = null;
+  let seq = 0;
+  const listeners = new Set<() => void>();
+  const emit = (): void => {
+    for (const listener of listeners) listener();
+  };
+  return {
+    get: () => activeNonce,
+    notify(): void {
+      seq += 1;
+      activeNonce = seq;
+      emit();
+    },
+    dismiss(): void {
+      if (activeNonce === null) return;
+      activeNonce = null;
+      emit();
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+function useDelayedReveal(active: boolean, delayMs = BOOT_STATUS_REVEAL_DELAY_MS): boolean {
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setRevealed(false);
+      return;
+    }
+    setRevealed(false);
+    const timer = setTimeout(() => setRevealed(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [active, delayMs]);
+  return active && revealed;
+}
+
+function syncTitleBarToDocument(titleBar: TitleBar | null): () => void {
+  if (typeof document === "undefined" || !titleBar) return () => undefined;
+  const root = document.documentElement;
+  root.dataset.windowDrag = "true";
+  titleBar.setBand(DEFAULT_TITLE_BAR_BAND_PX);
+
+  const apply = (): void => {
+    const cutouts = titleBar.cutouts.get();
+    root.style.setProperty("--titlebar-band-height", `${cutouts.bandHeight}px`);
+    if (cutouts.leading !== null) {
+      root.dataset.titlebarLeading = "true";
+      root.style.setProperty("--titlebar-leading-width", `${cutouts.leading.width}px`);
+      root.style.setProperty("--titlebar-leading-height", `${cutouts.leading.height}px`);
+    } else {
+      delete root.dataset.titlebarLeading;
+      root.style.removeProperty("--titlebar-leading-width");
+      root.style.removeProperty("--titlebar-leading-height");
+    }
+    if (cutouts.trailing !== null) {
+      root.dataset.titlebarTrailing = "true";
+      root.style.setProperty("--titlebar-trailing-width", `${cutouts.trailing.width}px`);
+      root.style.setProperty("--titlebar-trailing-height", `${cutouts.trailing.height}px`);
+    } else {
+      delete root.dataset.titlebarTrailing;
+      root.style.removeProperty("--titlebar-trailing-width");
+      root.style.removeProperty("--titlebar-trailing-height");
+    }
+  };
+
+  apply();
+  const unsubscribe = titleBar.cutouts.subscribe(apply);
+  return () => {
+    unsubscribe();
+    delete root.dataset.windowDrag;
+    delete root.dataset.titlebarLeading;
+    delete root.dataset.titlebarTrailing;
+    for (const prop of TITLEBAR_CSS_VARS) root.style.removeProperty(prop);
+  };
+}
+
+function ScreenAppearanceBridge() {
+  const slots = useScreenSlots();
+  const storage = useScreenStorage();
+  const consoleState = useConsoleState();
+  const viewMode = useScreenViewMode();
+  const mobileAppearance = useMobileAppearance();
+  const locale = useConsoleLocale();
+  const globalSettings = useGlobalSettingsStore();
+
+  useEffect(() => {
+    const effectiveLocale = locale;
+    if (typeof document !== "undefined") document.documentElement.lang = effectiveLocale;
+    slots.shell.setLocale(effectiveLocale);
+  }, [locale, slots]);
+
+  // 처음 붙은 서버의 언어 설정이 있고 기기 키가 아직 없으면 한 번 채워 둔다(지휘관 결정).
+  useEffect(() => {
+    const lang = globalSettings.state?.language;
+    if ((lang === "en" || lang === "ko") && storage.device.get(LOCALE_STORAGE_KEY) === null) {
+      setDeviceLocale(lang, storage);
+    }
+  }, [globalSettings.state?.language, storage]);
+
+  useEffect(() => {
+    const isMobile = viewMode.effective === "mobile";
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.viewMode = viewMode.effective;
+    }
+    const scheme: "dark" | "light" = isMobile
+      ? mobileAppearance.scheme
+      : consoleState.activeTheme;
+    // 모바일 배치는 --m-* 표면 토큰 넷을, 넓은 배치는 theme.css의 실제 바탕·패널·스크림 토큰을 읽어 sRGB 16진수로 넘긴다(계약 6.2).
+    // 필수 토큰(background·foreground)이 비어 있거나 해석되지 않으면 setAppearance를 부르지 않고 런타임의 마지막 유효 색을 유지한다.
+    const bg = readTokenColorHex(isMobile ? "--m-bg" : "--ink-abyss");
+    const foreground = readTokenColorHex(isMobile ? "--m-text" : "--text-primary") ?? readTokenColorHex("--text-primary");
+    if (bg === null || foreground === null) return;
+    const bgDeep = readTokenColorHex(isMobile ? "--m-bg-deep" : "--canvas-abyss") ?? bg;
+    const surface = readTokenColorHex(isMobile ? "--m-surface" : "--surface-panel") ?? bg;
+    const scrim = readTokenColorHex(isMobile ? "--m-scrim" : "--dialog-scrim");
+    // surfaces는 선택 필드이며 4색 모두 유효한 sRGB 16진수일 때만 싣는다(scrim 미정의 시 생략).
+    slots.shell.setAppearance({
+      scheme,
+      background: bg,
+      foreground,
+      ...(scrim !== null ? { surfaces: { bg, bgDeep, surface, scrim } } : {}),
+    });
+  }, [consoleState.activeTheme, mobileAppearance.scheme, slots, viewMode.effective]);
+
+  return null;
+}
+
+function AddServerForm({
+  onAdded,
+  submitLabel,
+  placeholder,
+}: {
+  readonly onAdded?: (id: string) => void;
+  readonly submitLabel: string;
+  readonly placeholder: string;
+}) {
+  const slots = useScreenSlots();
+  const t = useT();
+  const manage = slots.connections.manage;
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!manage) return null;
+
+  const submit = async (raw: string): Promise<void> => {
+    const trimmed = raw.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await manage.add(trimmed);
+      if (result.ok) {
+        setLink("");
+        onAdded?.(result.id);
+      } else {
+        setError(result.reason);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const scan = async (): Promise<void> => {
+    if (!manage.scanAccessLink || busy) return;
+    const scanned = await manage.scanAccessLink();
+    if (scanned) await submit(scanned);
+  };
+
+  return (
+    <form
+      className="screen-server-add-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit(link);
+      }}
+    >
+      <input
+        type="text"
+        className="screen-server-add-input"
+        value={link}
+        onChange={(event) => setLink(event.target.value)}
+        placeholder={placeholder}
+        disabled={busy}
+      />
+      <div className="screen-server-add-actions">
+        <button type="submit" className="screen-server-btn is-primary" disabled={busy || link.trim().length === 0}>
+          {submitLabel}
+        </button>
+        {manage.scanAccessLink ? (
+          <button type="button" className="screen-server-btn" disabled={busy} onClick={() => { void scan(); }}>
+            {t("screen.servers.scanQr")}
+          </button>
+        ) : null}
+      </div>
+      {error ? <p className="screen-server-error" role="alert">{error}</p> : null}
+    </form>
+  );
+}
+
+function ServerRowChip({
+  store,
+  active,
+  onSelect,
+}: {
+  readonly store: ServerStore;
+  readonly active: boolean;
+  readonly onSelect: (id: string) => void;
+}) {
+  const label = useSlotValue(store.connection.label);
+  const detail = useSlotValue(store.connection.detail);
+  const status = useSlotValue(store.connection.status);
+  const mark = resolveServerMark(store.connection);
+  const t = useT();
+
+  return (
+    <div className={`screen-server-chip${active ? " is-active" : ""}`} data-status={status}>
+      <button
+        type="button"
+        className="screen-server-chip-main"
+        aria-current={active ? "true" : undefined}
+        onClick={() => onSelect(store.id)}
+      >
+        <span className="screen-server-mark" data-tone={mark.tone} aria-hidden="true">{mark.letters}</span>
+        <span className="screen-server-copy">
+          <span className="screen-server-label">{label}</span>
+          {detail !== null ? <span className="screen-server-detail">{detail}</span> : null}
+        </span>
+        <span className="screen-server-dot" data-status={status} aria-hidden="true" />
+      </button>
+      {status === "closed" ? (
+        <button
+          type="button"
+          className="screen-server-reopen-btn"
+          onClick={() => store.reopenByUser()}
+        >
+          {t("screen.servers.reconnect")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function MinimalServerSwitcherBar({ stores, activeId }: { readonly stores: readonly ServerStore[]; readonly activeId: string | null }) {
+  const registry = useServerRegistry();
+  const slots = useScreenSlots();
+  const t = useT();
+  if (stores.length <= 1 && slots.connections.manage === null) return null;
+  if (stores.length === 0) return null;
+  return (
+    <nav className="screen-server-bar" aria-label={t("screen.servers.navLabel")}>
+      {stores.map((store) => (
+        <ServerRowChip
+          key={store.id}
+          store={store}
+          active={store.id === activeId}
+          onSelect={(id) => registry.select(id)}
+        />
+      ))}
+    </nav>
+  );
+}
+
+function ZeroConnectionsScreen() {
+  const t = useT();
+  const registry = useServerRegistry();
+  return (
+    <section className="screen-status-shell" role="main" data-screen-state="empty">
+      <div className="screen-status-card">
+        <span className="screen-brand-badge" data-fleet-brand-mark="true" aria-hidden="true">F</span>
+        <h1>{t("screen.empty.title")}</h1>
+        <p>{t("screen.empty.body")}</p>
+        <AddServerForm
+          submitLabel={t("screen.empty.addSubmit")}
+          placeholder={t("screen.empty.addPlaceholder")}
+          onAdded={(id) => registry.select(id)}
+        />
+      </div>
+    </section>
+  );
+}
+
+function StoppedConnectionScreen({ store }: { readonly store: ServerStore }) {
+  const slots = useScreenSlots();
+  const registry = useServerRegistry();
+  const t = useT();
+  const label = useSlotValue(store.connection.label);
+  const detail = useSlotValue(store.connection.detail);
+  const status = useSlotValue(store.connection.status);
+  useSlotValue(store.connection.contract);
+  const mark = resolveServerMark(store.connection);
+  const compatibility = judgeConnectionCompatibility(store.connection);
+  const [checkingAgain, setCheckingAgain] = useState(false);
+
+  useEffect(() => {
+    if (status !== "incompatible") {
+      setCheckingAgain(false);
+      return;
+    }
+    if (!checkingAgain) return;
+    const timer = setTimeout(() => setCheckingAgain(false), CHECK_AGAIN_COOLDOWN_MS);
+    return () => clearTimeout(timer);
+  }, [checkingAgain, status]);
+
+  const handleCheckAgain = (): void => {
+    if (checkingAgain) return;
+    setCheckingAgain(true);
+    store.reopenByUser();
+  };
+
+  return (
+    <section className="screen-status-shell" role="main" data-screen-state={status}>
+      <div className="screen-status-card">
+        <span className="screen-server-mark is-large" data-tone={mark.tone} data-fleet-brand-mark="true" aria-hidden="true">{mark.letters}</span>
+        <h1>{label}</h1>
+        {detail !== null ? <p className="screen-status-detail">{detail}</p> : null}
+
+        {status === "closed" ? (
+          <>
+            <p>{t("screen.status.closedBody")}</p>
+            <button type="button" className="screen-server-btn is-primary" onClick={() => store.reopenByUser()}>
+              {t("screen.servers.reconnect")}
+            </button>
+          </>
+        ) : status === "unauthorized" ? (
+          <>
+            <p>{t("screen.status.unauthorizedBody")}</p>
+            <AddServerForm
+              submitLabel={t("screen.status.repairSubmit")}
+              placeholder={t("screen.status.repairPlaceholder")}
+              onAdded={(id) => registry.select(id)}
+            />
+          </>
+        ) : status === "incompatible" ? (
+          <>
+            <p>
+              {compatibility === "update-screen"
+                ? t("screen.status.incompatibleUpdateScreen")
+                : t("screen.status.incompatibleUpdateServer")}
+            </p>
+            <div className="screen-server-add-actions">
+              {compatibility === "update-screen" && slots.updates ? (
+                <button type="button" className="screen-server-btn is-primary" onClick={() => { void slots.updates?.install(); }}>
+                  {t("screen.status.updateApp")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`screen-server-btn${compatibility === "update-screen" && slots.updates ? "" : " is-primary"}`}
+                data-action="check-again"
+                disabled={checkingAgain}
+                onClick={handleCheckAgain}
+              >
+                {t("screen.status.checkAgain")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <p>{t("screen.status.connectingBody")}</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ActiveServerAppHost({
+  store,
+  registry,
+}: {
+  readonly store: ServerStore;
+  readonly registry: FeatureRegistry;
+}) {
+  const slots = useScreenSlots();
+  const t = useT();
+  const status = useSlotValue(store.connection.status);
+  const access = useSlotValue(store.connection.access);
+  const [settingsBootedFor, setSettingsBootedFor] = useState<string | null>(null);
+  const activeOnline = status === "open" || status === "reconnecting";
+  const bootingSettings = activeOnline && settingsBootedFor !== store.id;
+  const showConnectingCard = useDelayedReveal(status === "connecting" || bootingSettings);
+
+  useEffect(() => {
+    if (!activeOnline) return;
+    let cancelled = false;
+    const controller = new AbortController();
+
+    startBootSnapshots();
+    const disposeArchive = installObjectiveArchive(subscribeConsoleChannel);
+    connectObjectiveRecordsSse();
+
+    void fetchGlobalSettingsState(controller.signal)
+      .then(async (settings) => {
+        if (cancelled) return;
+        setActiveTheme(settings.theme);
+        hydrateGlobalSettings(settings);
+        await migrateStoredCommissioningSeen().catch(() => false);
+      })
+      .catch((error: unknown) => {
+        if (cancelled || isConnectionStoppedError(error)) return;
+        failGlobalSettingsLoad(error);
+      })
+      .finally(() => {
+        if (!cancelled) setSettingsBootedFor(store.id);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      disposeArchive();
+      disconnectObjectiveRecordsSse();
+    };
+  }, [store.id, activeOnline]);
+
+  // 첫 의미 있는 프레임 완료 시 signalReady를 1회 호출한다.
+  useEffect(() => {
+    if (status === "closed" || status === "unauthorized" || status === "incompatible") {
+      return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
+    }
+    if (status === "connecting" || bootingSettings) {
+      if (!showConnectingCard) return undefined;
+      return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
+    }
+    return announceDesktopReady({ signalReady: slots.shell.signalReady });
+  }, [slots.shell.signalReady, status, store.id, bootingSettings, showConnectingCard]);
+
+  if (status === "connecting" || bootingSettings) {
+    return showConnectingCard ? <StoppedConnectionScreen store={store} /> : null;
+  }
+
+  if (status === "closed" || status === "unauthorized" || status === "incompatible") {
+    return <StoppedConnectionScreen store={store} />;
+  }
+
+  return (
+    <>
+      {access === "monitoring" ? (
+        <div className="screen-monitoring-bar" role="status">
+          {t("screen.monitoring.banner")}
+        </div>
+      ) : null}
+      <FeatureRegistryProvider value={registry}>
+        <ComposerTopEntriesProvider value={registry.composerTopEntries}>
+          <GroupClusterProvider value={registry.objectiveRecordClusters}>
+            <App key={store.id} managed={slots.shell.managed} connectionId={store.id} />
+          </GroupClusterProvider>
+        </ComposerTopEntriesProvider>
+      </FeatureRegistryProvider>
+    </>
+  );
+}
+
+function MountedScreenRoot({
+  monitoringNoticeOpen,
+  onDismissMonitoringNotice,
+}: {
+  readonly monitoringNoticeOpen: boolean;
+  readonly onDismissMonitoringNotice: () => void;
+}) {
+  const slots = useScreenSlots();
+  const storage = useScreenStorage();
+  const stores = useServerStores();
+  const activeStore = useActiveServerStore();
+  const t = useT();
+  const [featureRegistry, setFeatureRegistry] = useState<FeatureRegistry | null>(null);
+  const showLoadingCard = useDelayedReveal(activeStore !== null && featureRegistry === null);
+
+  useEffect(() => {
+    return bindMobileAppearanceSlots(slots, activeStore?.connection ?? null, storage);
+  }, [activeStore, slots, storage]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadFeatureRegistry().then((registry) => {
+      if (cancelled) return;
+      bindConversationSurfaceLayout({
+        onLeaveDesktop: (surface) => {
+          const descriptor = registry.conversationSurfaces.find((candidate) => candidate.id === surface.surfaceId);
+          if (!descriptor?.onLeaveDesktop) return;
+          const tabId = getRailStoreSnapshot().activePanelId;
+          if (readTheaterInboxState()?.theaterId === surface.params.theaterId) closeTheaterInbox();
+          descriptor.onLeaveDesktop({ params: surface.params, tabId });
+        },
+      });
+      bindGroupClusterSource(registry.objectiveRecordClusters);
+      installModelRosterSync();
+      setFeatureRegistry(registry);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // 연결 0개 첫 화면에서도 signalReady를 1회 호출해 런타임 스플래시를 걷는다.
+  useEffect(() => {
+    if (activeStore !== null) return;
+    return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
+  }, [activeStore, slots.shell.signalReady]);
+
+  const content = useMemo(() => {
+    if (activeStore === null) return <ZeroConnectionsScreen />;
+    if (!featureRegistry) {
+      if (!showLoadingCard) return null;
+      return (
+        <section className="screen-status-shell" role="main" data-screen-state="loading">
+          <div className="screen-status-card">
+            <span className="screen-brand-badge" data-fleet-brand-mark="true" aria-hidden="true">F</span>
+            <p>{t("screen.loading.body")}</p>
+          </div>
+        </section>
+      );
+    }
+    return <ActiveServerAppHost key={activeStore.id} store={activeStore} registry={featureRegistry} />;
+  }, [activeStore, featureRegistry, showLoadingCard, t]);
+
+  const routerContent = (
+    <div className="screen-root-frame">
+      <ScreenAppearanceBridge />
+      <MinimalServerSwitcherBar stores={stores} activeId={activeStore?.id ?? null} />
+      {monitoringNoticeOpen ? (
+        <div className="screen-readonly-notice" role="status" aria-live="polite">
+          <span>{t("screen.monitoring.readOnlyNotice")}</span>
+          <button type="button" onClick={onDismissMonitoringNotice} aria-label={t("common.dismiss")}>×</button>
+        </div>
+      ) : null}
+      <div className="screen-root-body">{content}</div>
+    </div>
+  );
+
+  // 라우터 basename은 런타임이 넘긴 `slots.shell.routeBase`만 쓴다(계약 6.2절).
+  return (
+    <BrowserRouter basename={slots.shell.routeBase || undefined}>
+      {routerContent}
+    </BrowserRouter>
+  );
+}
+
+function MountedScreenShell({
+  screenRoot,
+  slots,
+  storage,
+  layoutPolicy,
+  registry,
+  monitoringNoticeStore,
+}: {
+  readonly screenRoot: HTMLElement;
+  readonly slots: ScreenSlots;
+  readonly storage: ReturnType<typeof createScreenStorage>;
+  readonly layoutPolicy: ReturnType<typeof createLayoutPolicyStore>;
+  readonly registry: ReturnType<typeof createServerStoreRegistry>;
+  readonly monitoringNoticeStore: MonitoringNoticeStore;
+}) {
+  const monitoringNoticeNonce = useSyncExternalStore(
+    monitoringNoticeStore.subscribe,
+    monitoringNoticeStore.get,
+    () => null,
+  );
+
+  useEffect(() => {
+    if (monitoringNoticeNonce === null) return;
+    const timer = setTimeout(() => monitoringNoticeStore.dismiss(), MONITORING_NOTICE_AUTO_DISMISS_MS);
+    return () => clearTimeout(timer);
+  }, [monitoringNoticeNonce, monitoringNoticeStore]);
+
+  const runtimeValue = useMemo(
+    () => ({ slots, storage, servers: registry, layout: layoutPolicy }),
+    [slots, storage, layoutPolicy, registry],
+  );
+
+  return (
+    <ScreenRuntimeProvider value={runtimeValue}>
+      <ScreenPopupLayerProvider screenRoot={screenRoot}>
+        <MountedScreenRoot
+          monitoringNoticeOpen={monitoringNoticeNonce !== null}
+          onDismissMonitoringNotice={monitoringNoticeStore.dismiss}
+        />
+      </ScreenPopupLayerProvider>
+    </ScreenRuntimeProvider>
+  );
+}
+
+/**
+ * 공용 화면 조립 진입점(계약 6절 `MountScreen`).
+ *
+ * 웹·Desktop·Mobile 진입점이 각자의 6자리(`slots`)를 넘기면, 이 함수가 저장소 창구·배치 정책·
+ * 서버별 상태 등록부·타이틀바 컷아웃·언어 알림·진짜 `App` 트리를 마운트하고 `unmount()`를 돌려준다.
+ */
+export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots): ScreenHandle => {
+  const storage = createScreenStorage({ backend: slots.shell.storage });
+  const layoutPolicy = createLayoutPolicyStore(slots.shell.layout);
+  const monitoringNoticeStore = createMonitoringNoticeStore();
+  const serverRegistry = createServerStoreRegistry({
+    connections: slots.connections,
+    screenStorage: storage,
+    onMonitoringReadOnly: () => monitoringNoticeStore.notify(),
+  });
+
+  const cleanups: Array<() => void> = [];
+  setPopupLayerFallbackWarning(true);
+  cleanups.push(() => setPopupLayerFallbackWarning(false));
+  cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
+  cleanups.push(bindTransitionalSlots(slots));
+  cleanups.push(bindTransitionalStorage(storage));
+  cleanups.push(bindViewModeLayoutPolicy(slots.shell.layout));
+  cleanups.push(bindDesktopShellUpdateSlot());
+  notifyDesktopShellSlotsChanged();
+
+  resetPaneWidthCache();
+  hydrateStoreFromStorage();
+
+  const initialLocale = resolveDeviceLocale(null, storage);
+  if (typeof document !== "undefined") document.documentElement.lang = initialLocale;
+  slots.shell.setLocale(initialLocale);
+
+  setActiveTheme(readServerInjectedTheme() ?? readStoredThemeHint() ?? "dark");
+  installMobileAppearance();
+  installModalOpenMarker();
+  cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
+
+  let boundActiveStore = serverRegistry.getActive();
+  bindTransitionalServer(boundActiveStore);
+  hydrateRailStoreFromStorage();
+  cleanups.push(serverRegistry.activeId.subscribe(() => {
+    const next = serverRegistry.getActive();
+    if (next === boundActiveStore) return;
+    if (boundActiveStore !== null) {
+      disconnectObjectiveRecordsSse();
+      resetBootSnapshots();
+      resetConsoleStoreForConnectionSwitch();
+    }
+    boundActiveStore = next;
+    bindTransitionalServer(next);
+    hydrateRailStoreFromStorage();
+  }));
+  cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
+
+  const reactRoot: Root = createRoot(root);
+  reactRoot.render(
+    <StrictMode>
+      <MountedScreenShell
+        screenRoot={root}
+        slots={slots}
+        storage={storage}
+        layoutPolicy={layoutPolicy}
+        registry={serverRegistry}
+        monitoringNoticeStore={monitoringNoticeStore}
+      />
+    </StrictMode>,
+  );
+
+  let unmounted = false;
+  return {
+    unmount(): void {
+      if (unmounted) return;
+      unmounted = true;
+      reactRoot.unmount();
+      disconnectObjectiveRecordsSse();
+      resetBootSnapshots();
+      resetPaneWidthCache();
+      resetRailStoreHydration();
+      bindTransitionalServer(null)();
+      for (let i = cleanups.length - 1; i >= 0; i -= 1) {
+        try { cleanups[i]!(); } catch { /* ignore */ }
+      }
+      serverRegistry.disposeAll();
+      layoutPolicy.dispose();
+      storage.dispose();
+      notifyDesktopShellSlotsChanged();
+    },
+  };
+};
