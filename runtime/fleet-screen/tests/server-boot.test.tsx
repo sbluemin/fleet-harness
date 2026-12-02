@@ -497,82 +497,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     }
   });
 
-  it("leaves zero active abort listeners on epochAbort, generationSignal, or caller signals after 100 successful requests without AbortSignal.any", async () => {
-    const prevAnyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
-    const origAdd = AbortSignal.prototype.addEventListener;
-    const origRemove = AbortSignal.prototype.removeEventListener;
-    const activeListeners = new Map<AbortSignal, Set<EventListenerOrEventListenerObject>>();
-    const liveLeakedCount = (): number => {
-      let total = 0;
-      for (const [sig, set] of activeListeners.entries()) {
-        if (!sig.aborted) total += set.size;
-      }
-      return total;
-    };
-
-    Object.defineProperty(AbortSignal, "any", { configurable: true, writable: true, value: undefined });
-    AbortSignal.prototype.addEventListener = function patchedAdd(
-      this: AbortSignal,
-      type: string,
-      listener: EventListenerOrEventListenerObject,
-      options?: boolean | AddEventListenerOptions,
-    ) {
-      if (type === "abort") {
-        let set = activeListeners.get(this);
-        if (!set) {
-          set = new Set();
-          activeListeners.set(this, set);
-        }
-        set.add(listener);
-      }
-      return origAdd.call(this, type, listener, options);
-    } as typeof AbortSignal.prototype.addEventListener;
-    AbortSignal.prototype.removeEventListener = function patchedRemove(
-      this: AbortSignal,
-      type: string,
-      listener: EventListenerOrEventListenerObject,
-      options?: boolean | EventListenerOptions,
-    ) {
-      if (type === "abort") {
-        activeListeners.get(this)?.delete(listener);
-      }
-      return origRemove.call(this, type, listener, options);
-    } as typeof AbortSignal.prototype.removeEventListener;
-
-    const conn = createFakeServerConnection({
-      id: "srv-100-req",
-      kind: "home",
-      label: "No Leak Server",
-      status: "open",
-      onRequest: () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    });
-    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
-    const store = createServerStore({ connection: conn, screenStorage: storage });
-    const unbind = bindTransitionalServer(store);
-    const longLivedCaller = new AbortController();
-
-    try {
-      for (let i = 0; i < 50; i += 1) {
-        const res = await serverRequest(`/api/v1/ping?n=${i}`, { signal: longLivedCaller.signal });
-        // Half read body, half inspect status and discard body — neither may leak abort listeners
-        if (i % 2 === 0) await res.json();
-      }
-      for (let i = 0; i < 50; i += 1) {
-        const res = await store.request(`/api/v1/direct-ping?n=${i}`, { signal: longLivedCaller.signal });
-        if (i % 2 === 0) await res.json();
-      }
-      expect(liveLeakedCount()).toBe(0);
-    } finally {
-      AbortSignal.prototype.addEventListener = origAdd;
-      AbortSignal.prototype.removeEventListener = origRemove;
-      if (prevAnyDescriptor) Object.defineProperty(AbortSignal, "any", prevAnyDescriptor);
-      else delete (AbortSignal as unknown as { any?: unknown }).any;
-      unbind();
-      store.dispose();
-      storage.dispose();
-    }
-  });
-
   it("dismisses open modals/menus/toasts, applies inert/aria-hidden, suppresses global shortcuts, and keeps server switcher clickable when StoppedConnectionOverlay rises", async () => {
     vi.useFakeTimers();
 
@@ -720,6 +644,82 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
       else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
       Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
+  });
+
+  it("leaves zero active abort listeners on epochAbort, generationSignal, or caller signals after 100 successful requests without AbortSignal.any", async () => {
+    const prevAnyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    const origAdd = AbortSignal.prototype.addEventListener;
+    const origRemove = AbortSignal.prototype.removeEventListener;
+    const activeListeners = new Map<AbortSignal, Set<EventListenerOrEventListenerObject>>();
+    const liveLeakedCount = (): number => {
+      let total = 0;
+      for (const [sig, set] of activeListeners.entries()) {
+        if (!sig.aborted) total += set.size;
+      }
+      return total;
+    };
+
+    Object.defineProperty(AbortSignal, "any", { configurable: true, writable: true, value: undefined });
+    AbortSignal.prototype.addEventListener = function patchedAdd(
+      this: AbortSignal,
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      if (type === "abort") {
+        let set = activeListeners.get(this);
+        if (!set) {
+          set = new Set();
+          activeListeners.set(this, set);
+        }
+        set.add(listener);
+      }
+      return origAdd.call(this, type, listener, options);
+    } as typeof AbortSignal.prototype.addEventListener;
+    AbortSignal.prototype.removeEventListener = function patchedRemove(
+      this: AbortSignal,
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | EventListenerOptions,
+    ) {
+      if (type === "abort") {
+        activeListeners.get(this)?.delete(listener);
+      }
+      return origRemove.call(this, type, listener, options);
+    } as typeof AbortSignal.prototype.removeEventListener;
+
+    const conn = createFakeServerConnection({
+      id: "srv-100-req",
+      kind: "home",
+      label: "No Leak Server",
+      status: "open",
+      onRequest: () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+    const unbind = bindTransitionalServer(store);
+    const longLivedCaller = new AbortController();
+
+    try {
+      for (let i = 0; i < 50; i += 1) {
+        const res = await serverRequest(`/api/v1/ping?n=${i}`, { signal: longLivedCaller.signal });
+        // Half read body, half inspect status and discard body — neither may leak abort listeners
+        if (i % 2 === 0) await res.json();
+      }
+      for (let i = 0; i < 50; i += 1) {
+        const res = await store.request(`/api/v1/direct-ping?n=${i}`, { signal: longLivedCaller.signal });
+        if (i % 2 === 0) await res.json();
+      }
+      expect(liveLeakedCount()).toBe(0);
+    } finally {
+      AbortSignal.prototype.addEventListener = origAdd;
+      AbortSignal.prototype.removeEventListener = origRemove;
+      if (prevAnyDescriptor) Object.defineProperty(AbortSignal, "any", prevAnyDescriptor);
+      else delete (AbortSignal as unknown as { any?: unknown }).any;
+      unbind();
+      store.dispose();
+      storage.dispose();
     }
   });
 });

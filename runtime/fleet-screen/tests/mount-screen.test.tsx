@@ -125,7 +125,6 @@ import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-st
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
-import { isDesktopShell } from "../core/client/src/integration/desktop-shell.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -181,7 +180,6 @@ describe("mountScreen thin vertical slice", () => {
     root.remove();
     window.history.replaceState(null, "", "/");
     document.documentElement.removeAttribute("style");
-    delete document.documentElement.dataset.desktopShell;
     vi.useRealTimers();
     vi.unstubAllGlobals();
     setState({
@@ -396,8 +394,6 @@ describe("mountScreen thin vertical slice", () => {
 
     // Zero reads on shell.storage before mountScreen
     expect(bundle.storage.reads).toEqual([]);
-    // Also verify product path ignores stale data-desktop-shell attribute once slots are bound
-    document.documentElement.dataset.desktopShell = "true";
 
     mount(bundle.slots);
     await flushUi();
@@ -407,7 +403,6 @@ describe("mountScreen thin vertical slice", () => {
     expect(getStoredPaneWidth("files")).toBe(360);
     expect(getRailStoreSnapshot().activePanelId).toBe("git");
     expect(getState().notificationPreferences.globalMute).toBe(true);
-    expect(isDesktopShell()).toBe(false);
     expect(localGetSpy).not.toHaveBeenCalled();
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(bundle.storage.reads.length).toBeGreaterThan(0);

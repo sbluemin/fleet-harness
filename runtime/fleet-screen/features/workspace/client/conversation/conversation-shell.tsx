@@ -42,7 +42,8 @@ import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../browse
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
 import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
-import { desktopPickerAnchor, desktopPickerUrl, isDesktopShell, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
+import { desktopPickerAnchor, desktopPickerUrl, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
 import { setChatReadingWidthDefault } from "../../../execution/client/terminal/shared/terminal-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
@@ -218,7 +219,8 @@ function SideBarBrowserButton() {
   const surface = useBrowserSurface();
   const driving = useBrowserDriving();
   // 원격 조작 Desktop 도 네이티브 칸이 아니라 이 창의 셸을 연다.
-  const viewer = engine?.surfaceMode === "viewer" || (engine === null && !isDesktopShell());
+  const hasPageSlot = (getTransitionalSlots()?.pages ?? null) !== null;
+  const viewer = engine?.surfaceMode === "viewer" || (engine === null && !hasPageSlot);
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const viewerShell = useBrowserViewerShell();
   const engineMissing = !streamedShell && engine !== null && !engine.available;
@@ -227,7 +229,7 @@ function SideBarBrowserButton() {
   const base = viewer || remoteOffline
     ? t(!viewerShell ? "terminal.browser.desktopOnly" : engine?.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine?.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : "terminal.browser.viewerOpen")
     : engineMissing
-    ? t(isDesktopShell() ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
+    ? t(hasPageSlot ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
     : t(detached ? "terminal.browser.focus" : driving ? "terminal.browser.agentUsing" : surface !== null ? "terminal.browser.exit" : "terminal.browser.open");
   const disabled = engineMissing || (streamedShell && !viewerShell);
   return (

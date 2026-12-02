@@ -38,17 +38,8 @@ const PERMANENT_PLATFORM_ALLOW = new Set<string>([
   "core/client/src/runtime/keyboard-convention.ts",
 ]);
 
-/** 전환 진행 중인 플랫폼 판별·옛 셸 플래그 파일 — 비워질 때까지 줄기만 한다. */
-const REMAINING_PLATFORM_FILES = new Set<string>([
-  // 옛 `desktop-shell.ts` 호환 심(임무 #22에서 삭제 예정)과 잔여 `isDesktopShell` 호출처.
-  "core/client/src/chrome/components/command-band-system-cluster.tsx",
-  "core/client/src/integration/desktop-shell.ts",
-  "features/execution/client/agent/link-open.tsx",
-  "features/remote-access/client/console-sections.tsx",
-  "features/remote-access/client/control-handover.tsx",
-  "features/remote-access/client/settings-section.tsx",
-  "features/workspace/client/conversation/conversation-shell.tsx",
-]);
+/** 전환 진행 중인 플랫폼 판별·옛 셸 플래그 파일 — `isDesktopShell` 삭제 완료로 0건 도달, 빈 목록 유지. */
+const REMAINING_PLATFORM_FILES = new Set<string>([]);
 
 const PERMANENT_DOCUMENT_API_URL_ALLOW = new Set<string>();
 
