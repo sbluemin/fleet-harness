@@ -246,6 +246,7 @@ function createPoolFixture(options: {
     url: string,
     opts: {
       readonly openerFrame?: unknown;
+      readonly omitOpener?: boolean;
       readonly detailsFrame?: unknown;
       readonly incomingWebPreferences?: Record<string, unknown>;
     } = {},
@@ -254,10 +255,12 @@ function createPoolFixture(options: {
     if (response.action !== "allow" || !response.createWindow) {
       return { response, guest: null };
     }
-    const guest = new FakeSlotWebContents(
-      url,
-      opts.openerFrame !== undefined ? opts.openerFrame : opener.mainFrame,
-    );
+    const guestOpener = opts.omitOpener
+      ? undefined
+      : opts.openerFrame !== undefined
+        ? opts.openerFrame
+        : opener.mainFrame;
+    const guest = new FakeSlotWebContents(url, guestOpener);
     response.createWindow({
       webContents: guest as never,
       webPreferences: (opts.incomingWebPreferences ?? { preload: "/leaked/preload.cjs", nodeIntegration: true }) as never,
@@ -319,6 +322,13 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
     expect(fx.createdViews).toHaveLength(0);
     expect(fx.pool.slotCount()).toBe(0);
     expect(subResult.guest?.closeCalls).toBe(1);
+
+    // Fail-closed: missing (undefined) guest.opener is ALSO rejected and closed without creating a view
+    const missingOpenerResult = fx.openSlot(buildPopupSlotUrl(DESKTOP_APP_ORIGIN, "primary"), { omitOpener: true });
+    await Promise.resolve();
+    expect(fx.createdViews).toHaveLength(0);
+    expect(fx.pool.slotCount()).toBe(0);
+    expect(missingOpenerResult.guest?.closeCalls).toBe(1);
 
     // Non-app opener mainFrame rejected
     fx.opener.mainFrame = { url: "https://evil.example/" };
