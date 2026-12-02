@@ -56,6 +56,7 @@ function createFakePreferences(): {
 describe("settings slot contracts (B2)", () => {
   it("enumerates, denies, and handles failures through FontSlot.listDeviceFonts", async () => {
     const grantedSlot: FontSlot = {
+      deviceFonts: createFakeSlotValue<"granted" | "prompt" | "denied" | "unavailable">("granted"),
       bundled: ["Inter"],
       scale: createFakeSlotValue(1),
       listDeviceFonts: async () => [
@@ -75,6 +76,7 @@ describe("settings slot contracts (B2)", () => {
 
     resetDeviceFontsState();
     const deniedSlot: FontSlot = {
+      deviceFonts: createFakeSlotValue<"granted" | "prompt" | "denied" | "unavailable">("prompt"),
       bundled: [],
       scale: createFakeSlotValue(1),
       listDeviceFonts: async () => null,
@@ -83,6 +85,7 @@ describe("settings slot contracts (B2)", () => {
 
     resetDeviceFontsState();
     const failingSlot: FontSlot = {
+      deviceFonts: createFakeSlotValue<"granted" | "prompt" | "denied" | "unavailable">("granted"),
       bundled: [],
       scale: createFakeSlotValue(1),
       listDeviceFonts: async () => { throw new Error("font enumeration failed"); },

@@ -223,7 +223,12 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
   };
 
   const fontScale = createSlotValue(1);
+  // Interim: the browser's `local-fonts` permission is not watched yet, so a browser that has the API reports `prompt`.
+  const deviceFonts = createSlotValue<"granted" | "prompt" | "denied" | "unavailable">(
+    typeof win?.queryLocalFonts === "function" ? "prompt" : "unavailable",
+  );
   const fonts: FontSlot = {
+    deviceFonts,
     bundled: SCREEN_BUNDLED_FONTS,
     scale: fontScale,
     listDeviceFonts: () => queryWindowLocalFonts(win, doc),

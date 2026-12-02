@@ -13,7 +13,6 @@ import {
 import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { bindTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import {
-  configureServerUpdateStorage,
   dismissUpdateWatch,
   hydrateUpdateProgress,
   requestConsoleUpdate,
@@ -80,13 +79,11 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
     vi.stubGlobal("window", { sessionStorage: session, localStorage: local });
     vi.stubGlobal("location", { reload() {} });
     testStorage = bindTestStorage();
-    configureServerUpdateStorage(null, null);
     dismissUpdateWatch();
   });
 
   afterEach(() => {
     dismissUpdateWatch();
-    configureServerUpdateStorage(null, null);
     unbindServer?.();
     unbindServer = null;
     boundStore?.dispose();
@@ -149,6 +146,7 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
     hydrateUpdateProgress();
     await vi.advanceTimersByTimeAsync(0);
     // 옛 hydrate는 이 키에 stopping을 써서 정지 커튼을 연다. 준비 중에는 그 키가 없어야 한다.
+    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBeNull();
     expect(session.getItem("fleet-console.update.stage")).toBeNull();
     expect(readProgress().preparing).toBe("update-preflight");
     expect(readProgress().watching).toBe(false);
@@ -159,6 +157,7 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
     expect(accepted.watching).toBe(true);
     expect(accepted.stage).toBe("stopping");
     expect(accepted.preparing).toBeNull();
+    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBe("stopping");
 
     dismissUpdateWatch();
     session.clear();
@@ -174,6 +173,7 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
     expect(timedOut.outcome).toBe("failed");
     expect(timedOut.progress?.reason).toBe("preflight-timeout");
     expect(timedOut.watching).toBe(false);
+    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBeNull();
     expect(session.getItem("fleet-console.update.stage")).toBeNull();
   });
 });
