@@ -7,6 +7,7 @@ import { FailureNotice } from "../../../../../features/execution/client/componen
 import { ApiError, listTheaterFolders, type TheaterFolderListResponse } from "../../integration/api.js";
 import { describeTheaterFolderFailure } from "../../integration/failure-notices.js";
 import { useT } from "../../i18n/index.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 
 interface DirectoryBrowserModalProps {
   readonly open: boolean;
@@ -26,6 +27,10 @@ const LIST_ID = "directory-browser-sectors";
 
 export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders = listTheaterFolders }: DirectoryBrowserModalProps) {
   const t = useT();
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const activeServerKeyRef = useRef(activeServerKey);
+  activeServerKeyRef.current = activeServerKey;
+  const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [listing, setListing] = useState<TheaterFolderListResponse | null>(null);
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
   // 서버가 보낸 거절 코드를 그대로 담는다. 화면에 나가기 전에 문장으로 옮겨지므로, 여기에
@@ -34,37 +39,49 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
   const [query, setQuery] = useState("");
   const [jumpPath, setJumpPath] = useState("");
   const [highlight, setHighlight] = useState(0);
+  if (trackedKey !== activeServerKey) {
+    setTrackedKey(activeServerKey);
+    setListing(null);
+    setLoadingPath(null);
+    setFailureCode(null);
+    setQuery("");
+    setJumpPath("");
+    setHighlight(0);
+  }
   const filterRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   // 디렉터리 한 레벨을 정찰해 목록으로 받는다. 진입/상위이동/breadcrumb 점프가 모두 이 경로를 탄다.
   const loadPath = async (path: string | null, signal?: AbortSignal) => {
+    const originKey = activeServerKeyRef.current;
     setLoadingPath(path);
     setFailureCode(null);
     setQuery("");
     setHighlight(0);
     try {
       const next = await listFolders(path, signal);
+      if (activeServerKeyRef.current !== originKey) return;
       setListing(next);
     } catch (loadError) {
       if (loadError instanceof DOMException && loadError.name === "AbortError") return;
+      if (activeServerKeyRef.current !== originKey) return;
       // ApiError.message는 서버가 실어 보낸 거절 코드다. 코드가 아닌 예외는 이 매핑이
       // 아는 어휘가 아니므로 일반 문장으로 떨어뜨린다.
       setFailureCode(loadError instanceof ApiError ? loadError.message : "");
     } finally {
-      setLoadingPath(null);
+      if (activeServerKeyRef.current === originKey) setLoadingPath(null);
     }
   };
 
-  // 모달이 열리는 순간 홈 디렉터리부터 정찰을 시작한다. 닫히면 abort.
+  // 모달이 열리는 순간(또는 서버 전환 시) 홈 디렉터리부터 정찰을 시작한다. 닫히면 abort.
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
     void loadPath(null, controller.signal);
     return () => controller.abort();
-    // loadPath는 매 렌더 새로 만들어지지만 open 전이에서만 트리거하면 충분하다.
+    // loadPath는 매 렌더 새로 만들어지지만 open/서버 전이에서만 트리거하면 충분하다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, activeServerKey]);
 
   // 진입할 때마다 필터 입력에 포커스를 둬 곧바로 타이핑 검색이 가능하게 한다.
   useEffect(() => {

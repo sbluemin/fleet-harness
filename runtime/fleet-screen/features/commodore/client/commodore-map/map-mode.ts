@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 /**
  * 사령관 대화의 채팅·지도 전환과 지도 선택 — 사령관(UUID)마다 하나, 기본은 채팅이다.
@@ -28,6 +29,14 @@ let nextEditNonce = 0;
 function notify(): void {
   for (const listener of [...listeners]) listener();
 }
+
+function resetCommodoreMapModeForSwitch(): void {
+  if (ui.size === 0) return;
+  ui.clear();
+  notify();
+}
+
+registerConnectionSwitchReset("commodore:map-mode", resetCommodoreMapModeForSwitch);
 
 function read(commodoreId: string | null | undefined): CommodoreMapUi {
   if (!commodoreId) return DEFAULT_UI;

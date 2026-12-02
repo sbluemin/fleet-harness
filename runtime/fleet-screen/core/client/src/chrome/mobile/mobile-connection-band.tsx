@@ -29,8 +29,13 @@ export function useHeldFor(since: number | null, holdMs: number): boolean {
  * 있어 누르면 아무 일도 일어나지 않는다 — 조용히 기다리는 것은 읽는 동안뿐이고, 무언가 하려는 순간에는
  * 기다리지 않고 이유를 말해야 한다. 잠긴 컨트롤에는 click이 오지 않으므로 포인터를 직접 듣는다.
  */
-export function useTappedSince(since: number | null): boolean {
+export function useTappedSince(since: number | null, resetKey?: string): boolean {
   const [tappedFor, setTappedFor] = useState<number | null>(null);
+  const [trackedKey, setTrackedKey] = useState(resetKey);
+  if (trackedKey !== resetKey) {
+    setTrackedKey(resetKey);
+    setTappedFor(null);
+  }
   useEffect(() => {
     if (since === null) return;
     let start: { readonly x: number; readonly y: number } | null = null;
@@ -45,13 +50,18 @@ export function useTappedSince(since: number | null): boolean {
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("pointerup", up, true);
     };
-  }, [since]);
-  return since !== null && tappedFor === since;
+  }, [since, resetKey]);
+  return since !== null && trackedKey === resetKey && tappedFor === since;
 }
 
 /** `active`가 마지막으로 참이 된 시각. 거짓이 되면 null로 돌아간다. */
-export function useActiveSince(active: boolean): number | null {
+export function useActiveSince(active: boolean, resetKey?: string): number | null {
   const since = useRef<number | null>(null);
+  const prevKey = useRef(resetKey);
+  if (prevKey.current !== resetKey) {
+    prevKey.current = resetKey;
+    since.current = null;
+  }
   if (!active) since.current = null;
   else if (since.current === null) since.current = Date.now();
   return since.current;

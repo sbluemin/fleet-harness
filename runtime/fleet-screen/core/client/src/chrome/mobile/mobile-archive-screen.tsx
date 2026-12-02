@@ -7,8 +7,9 @@ import { ObjectiveStatusIcon } from "../../../../../features/execution/client/co
 import { formatRelativeTime, useConsoleLocale, useT } from "../../i18n/index.js";
 import { fetchObjectiveRecords } from "../../integration/api.js";
 import { refreshObjectiveArchive, useObjectiveArchive } from "../../integration/objective-archive.js";
-import { hydrateObjectiveRecords, getState } from "../../integration/store.js";
+import { getServerConsoleState, getState, hydrateObjectiveRecords, hydrateServerObjectiveRecords } from "../../integration/store.js";
 import type { ConsoleState } from "../../integration/types.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { setMobileDestination } from "./mobile-store.js";
@@ -22,6 +23,9 @@ import { showMobileToast } from "./mobile-toast.js";
 /** 복원 동작과 진행 상태 — 보관함 화면과 보관함 안 검색이 같은 길을 쓴다. */
 export function useArchiveRestore() {
   const t = useT();
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerRef = useRef(activeServer);
+  activeServerRef.current = activeServer;
   const [busy, setBusy] = useState<string | null>(null);
   const [restored, setRestored] = useState<ReadonlySet<string>>(new Set());
   const busyRef = useRef(false);
@@ -29,16 +33,37 @@ export function useArchiveRestore() {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(id);
+    const originServer = activeServerRef.current;
     try {
       const result = await restoreObjectiveCluster(id);
-      hydrateObjectiveRecords([...getState().objectiveRecords.filter((node) => node.id !== id), ...result.objectiveRecords]);
-      setRestored((previous) => new Set(previous).add(id));
-      showMobileToast(t("mobile.toast.restored"));
-      await fetchObjectiveRecords(null).then(hydrateObjectiveRecords).catch(() => undefined);
-      await refreshObjectiveArchive();
+      if (originServer) {
+        hydrateServerObjectiveRecords(originServer, [...getServerConsoleState(originServer).objectiveRecords.filter((node) => node.id !== id), ...result.objectiveRecords]);
+      } else {
+        hydrateObjectiveRecords([...getState().objectiveRecords.filter((node) => node.id !== id), ...result.objectiveRecords]);
+      }
+      if (!originServer || activeServerRef.current === originServer) {
+        setRestored((previous) => new Set(previous).add(id));
+        showMobileToast(t("mobile.toast.restored"));
+      }
+      await fetchObjectiveRecords(null, undefined, originServer)
+        .then((records) => {
+          if (originServer) hydrateServerObjectiveRecords(originServer, records);
+          else hydrateObjectiveRecords(records);
+        })
+        .catch(() => undefined);
+      if (!originServer || activeServerRef.current === originServer) {
+        await refreshObjectiveArchive();
+      }
     } catch {
-      showMobileToast(t("mobile.archive.restoreFailed"));
-    } finally { busyRef.current = false; setBusy(null); }
+      if (!originServer || activeServerRef.current === originServer) {
+        showMobileToast(t("mobile.archive.restoreFailed"));
+      }
+    } finally {
+      if (!originServer || activeServerRef.current === originServer) {
+        busyRef.current = false;
+        setBusy(null);
+      }
+    }
   };
   return { busy, restored, restore };
 }

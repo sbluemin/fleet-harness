@@ -492,7 +492,7 @@ export function setActiveTheme(theme: ThemeId): void {
 
 function applyObserverStatusInBucket(bucket: ServerConsoleBucket, status: ObserverStatus): void {
   // 서버가 이 문서와 다른 버전이 됐다면 화면은 옛 번들이다 — 상태를 옛 화면에 그리는 대신 새로 받는다.
-  if (bucket.server === getTransitionalServer() && observeConsoleVersion(status.version)) return;
+  if (bucket.server === getTransitionalServer() && observeConsoleVersion(status.version, undefined, bucket.server)) return;
   applyPatchToBucket(bucket, {
     consoleName: status.name,
     channel: status.channel,

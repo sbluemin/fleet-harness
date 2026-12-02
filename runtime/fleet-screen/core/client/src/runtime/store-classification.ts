@@ -56,9 +56,17 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/integration/palette-recent.ts", category: "per-server", owner: "skeleton", retainKey: "core:palette-recent" },
   { path: "core/client/src/runtime/scroll-memory.ts", category: "per-server", owner: "skeleton", retainKey: "core:scroll-memory" },
   { path: "core/client/src/runtime/server-attention.ts", category: "per-server", owner: "skeleton", retainKey: "core:attention" },
+  { path: "core/client/src/runtime/server-route.ts", category: "per-server", owner: "skeleton", retainKey: "core:route" },
+  { path: "core/client/src/integration/console-version.ts", category: "per-server", owner: "skeleton", retainKey: "core:served-version" },
+  { path: "core/client/src/integration/world-bridge.tsx", category: "per-server", owner: "skeleton", retainKey: "core:world-metrics" },
 
   // ── (가) 기능 서버 범위 — 이미 ServerStore.retain 분리 완료 ───────────────────────────
   { path: "features/browser/client/browser-surface.ts", category: "per-server", owner: "feature-b", retainKey: "browser-surface" },
+  { path: "features/commodore/client/commodore-inbox-section.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:drafts" },
+  { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:list" },
+  { path: "features/commodore/client/taskforce/state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforces" },
+  { path: "features/settings/client/global-settings-store.ts", category: "per-server", owner: "feature-b", retainKey: "settings:global" },
+  { path: "features/the-world/client/world-store.ts", category: "per-server", owner: "feature-b", retainKey: "the-world:state" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
@@ -120,17 +128,12 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workspace/client/theater-inbox/store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:theater-inbox') 등록(임시 비움, 배치 4c retain 예정)" },
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
-  { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/commodore/client/commodore-inbox-section.tsx", category: "reset-on-switch", owner: "feature-b", note: "모듈 전역 commodoreDrafts(M3에서 commodore:drafts로 분리)" },
-  { path: "features/commodore/client/commodore-list.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b" },
+  { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
+  { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:suggestion-settings') 등록" },
+  { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:map-mode') 등록" },
   { path: "features/commodore/client/commodore-state.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/commodore/client/global-plugins.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/commodore/client/taskforce/state.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/onboarding/client/seen-store.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/settings/client/global-settings-store.ts", category: "reset-on-switch", owner: "feature-b" },
-  { path: "features/the-world/client/world-store.ts", category: "reset-on-switch", owner: "feature-b" },
+  { path: "features/commodore/client/global-plugins.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:global-plugins') 등록" },
+  { path: "features/onboarding/client/seen-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('onboarding:seen') 등록(재시도 취소)" },
 ];
 
 export type ConnectionSwitchResetFn = () => void;

@@ -27,8 +27,9 @@ function dismiss(id: number): void {
   emit();
 }
 
-/** 멈춤 오버레이 진입·서버 전환 시 떠 있던 모바일 토스트를 즉시 걷는다. */
+/** 멈춤 오버레이 진입·서버 전환 시 떠 있던 모바일 토스트와 보관 제목 캐시를 즉시 걷는다. */
 export function clearMobileToast(): void {
+  archivedTitles.clear();
   if (current === null) return;
   current = null;
   emit();

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-import { getTransitionalServer, getTransitionalStorage } from "../../runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { getTransitionalStorage } from "../../runtime/transitional/index.js";
 import { ApiError } from "../../integration/api.js";
 import { requestDesktopShellUpdate, useDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
@@ -61,7 +62,7 @@ export function useUpdateSignals(input: {
    * 창이 남의 기계의 콘솔을 보고 있으면 접지 않는다. 그때 두 행은 서로 다른 기계를 가리키고 있어,
    * 접는 순간 남의 호스트 재시작이 내 앱 재시작에 숨는다.
    */
-  const onHomeConsole = getTransitionalServer()?.kind === "home";
+  const onHomeConsole = useOptionalActiveServerStore()?.kind === "home";
   return {
     shell,
     shellUpdate,
@@ -168,19 +169,31 @@ export function UpdateNoticeBubble({ kind, shellUpdate, latestVersion, consoleFo
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [onEscape]);
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const activeServerKeyRef = useRef(activeServerKey);
+  activeServerKeyRef.current = activeServerKey;
+  const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [consoleState, setConsoleState] = useState<"idle" | "armed">("idle");
+  if (trackedKey !== activeServerKey) {
+    setTrackedKey(activeServerKey);
+    if (consoleState !== "idle") setConsoleState("idle");
+  }
+  const effectiveConsoleState = trackedKey === activeServerKey ? consoleState : "idle";
   const preparing = useUpdateProgress().preparing !== null;
   const shell = kind === "shell";
   const stage = shellUpdate.stage;
 
   const applyConsole = async (): Promise<void> => {
     if (latestVersion === null || preparing) return;
-    const acknowledgeHostRestart = consoleState === "armed";
+    const originKey = activeServerKeyRef.current;
+    const acknowledgeHostRestart = effectiveConsoleState === "armed";
     try {
       const result = await requestConsoleUpdate(latestVersion, acknowledgeHostRestart ? { acknowledgeHostRestart: true } : {});
+      if (activeServerKeyRef.current !== originKey) return;
       if (result === "busy") return;
       setConsoleState("idle");
     } catch (error) {
+      if (activeServerKeyRef.current !== originKey) return;
       const code = error instanceof ApiError ? error.message : "network_error";
       // 남의 기계를 재시작하는 일은 한 번 더 누르게 한다 — 버전 행과 같은 문법이다.
       setConsoleState(code === "host_restart_confirmation_required" ? "armed" : "idle");
@@ -193,10 +206,10 @@ export function UpdateNoticeBubble({ kind, shellUpdate, latestVersion, consoleFo
     : t("chrome.updateNotice.consoleAvailable", { version: latestVersion ?? "" });
   const detail = shell
     ? shellDetail(stage, consoleFolds ? latestVersion : null, t)
-    : consoleDetail(consoleState, hasShell, onHomeConsole, t);
+    : consoleDetail(effectiveConsoleState, hasShell, onHomeConsole, t);
   const actionLabel = shell
     ? stage === "ready" ? t("chrome.updateNotice.restart") : stage === "error" ? t("common.retry") : t("chrome.updateNotice.update")
-    : consoleState === "armed" ? t("chrome.system.update.confirmHostRestartConfirm")
+    : effectiveConsoleState === "armed" ? t("chrome.system.update.confirmHostRestartConfirm")
       : preparing ? t("chrome.system.update.requesting") : t("chrome.updateNotice.update");
   // Console은 worker가 준비될 때까지 답을 미룬다. 그동안은 커튼이 아니라 누른 자리에서 요청 중임을 말한다.
   const actionBusy = !shell && preparing;
