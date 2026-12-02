@@ -5,7 +5,8 @@ import {
   isConsoleRosterState, isConsoleSectionState,
   type ConsoleRosterEntry, type ConsoleRosterState, type ConsoleSectionCommand, type ConsoleSectionEntry, type ConsoleSectionState,
 } from "@fleet-console/protocol/desktop/console-section";
-import { isDesktopShell, useDesktopHomeOrigin } from "../../../core/client/src/integration/desktop-shell.js";
+import { useDesktopHomeOrigin } from "../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { ConsoleGlyph } from "./console-section.js";
@@ -71,7 +72,7 @@ export function useConsoleSections(options?: { readonly refresh?: boolean }): Co
   const refresh = options?.refresh !== false;
   const shell = useDesktopHomeOrigin();
   const { consoleName } = useConsoleState();
-  const desktop = isDesktopShell();
+  const desktop = (getTransitionalSlots()?.shell.window ?? null) !== null;
   const state = useSyncExternalStore(subscribeState, () => sectionState, () => null);
   const rosters = useSyncExternalStore(subscribeState, () => rosterState, () => null);
   const capable = desktop && (state !== null || shell.capabilities.includes(CONSOLE_DIRECTORY_CAPABILITY));

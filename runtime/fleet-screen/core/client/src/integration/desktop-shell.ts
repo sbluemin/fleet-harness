@@ -98,14 +98,6 @@ export function applyDesktopShellSnapshot(_value: unknown): void {
   // no-op: 화면은 slots.shell.appVersion과 connections.home으로 판단한다.
 }
 
-/** 창 제어 자리가 있는 데스크톱 앱 실행 여부(`slots.shell.window !== null`). */
-export function isDesktopShell(): boolean {
-  const slots = getTransitionalSlots();
-  if (slots !== null) return slots.shell.window !== null;
-  // 마운트 전 미전환 기능 단위 시험(browser-session-host, computer-use-remote-preview-card) 호환.
-  return typeof document !== "undefined" && document.documentElement.dataset.desktopShell === "true";
-}
-
 let transparentOverlayDesired = false;
 
 /** 재연결 뒤에도 투명 타이틀바 오버레이 희망 상태를 자리에 다시 맞춘다. */
