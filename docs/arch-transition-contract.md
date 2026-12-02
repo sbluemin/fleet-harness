@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.38, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.39, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -81,7 +81,7 @@ Six rules. A check script (`scripts/check-package-boundary.mjs`, integration-own
 
 The check tells the sides of `fleet-desktop` apart by folder: `screen/**` is the renderer (R4), as are the chrome documents under `src/chrome/doc/**` until they are deleted; `bridge/**` holds the Node-free types both sides load and imports only `fleet-protocol` (never a Node-only part) and its own package; everything else (`src/**`, `preload/**`) is the main process (R5). In `fleet-mobile`, `web/**` and `src/web/**` are the web side (R4).
 
-A test that reads a fixed data file with `fs`, by a path relative to `import.meta.url`, is not importing: the rules above do not apply to that read, and the check does not look at it. Fixed data that tests on more than one side compare against lives in the protocol at `runtime/fleet-protocol/features/<feature>/shared/vectors/<topic>.json` (the older `remote/vectors.json` stays where it is); it holds values only, is not in the package's `exports`, and product code never reads it.
+A test that reads a fixed data file with `fs`, by a path relative to `import.meta.url`, is not importing: the rules above do not apply to that read, and the check does not look at it. Fixed data that tests on more than one side compare against lives in the protocol in a `vectors/` directory under `runtime/fleet-protocol/features/<feature>/shared/`, beside the contract it exercises (`shared/vectors/<topic>.json`, or `shared/<area>/vectors/<topic>.json`; the older `remote/vectors.json` stays where it is); it holds values only, is not in the package's `exports`, and product code never reads it.
 
 Third-party npm packages are not restricted by R2–R5. `fleet-openui` is the only package both sides share outside the protocol; another shared leaf needs a contract revision, and a directory that collects unrelated shared code is not allowed. Packages are consumed through declared `exports` only; no source deep imports.
 
@@ -829,3 +829,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.36 | 2026-12-03 | Section 7.1 (screen-web lane's transport type): a third join cause `"open"` for opening a connection, at creation and after pairing again, with the opening order unchanged; after pairing again the connection keeps its `id` and returns to `connecting`. |
 | v0.37 | 2026-12-03 | Section 3 (screen-web lane): a test reading a fixed data JSON with `fs` is not an import; shared fixed data lives at `fleet-protocol/features/<feature>/shared/vectors/<topic>.json`, values only, never read by product code. |
 | v0.38 | 2026-12-03 | Leaving `incompatible` (Commodore decision, screen-web proposal): section 5 lets an incompatible connection check once more on the runtime's `wake()` or the person's `reopen()` and open from the start when the answer changed, without polling; section 6.1 `reopen()` serves `closed` (attach again) and `incompatible` (check again), only from a person's action. `unauthorized` is still left only by pairing again. |
+| v0.39 | 2026-12-03 | Section 3: a `vectors/` directory may sit beside the contract it exercises, one level below `shared/` (core lane's `execution/shared/conversation/vectors/`). |
