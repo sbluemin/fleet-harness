@@ -132,23 +132,23 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const local = (route: string, method: string, body: unknown) => fetch(`${origin}/api/v1/${route}`, {
       method, headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    const { experiments } = await (await fetch(`${origin}/api/v1/settings/global`)).json();
+    const { experiments } = await (await fetch(`${origin}/api/v1/settings/global`)).json() as { experiments: Record<string, unknown> };
     expect((await local("settings/global", "PUT", { experiments: { ...experiments, computerUse: true } })).status).toBe(200);
-    const { commodoreId } = await (await local("commodore/create", "POST", { alias: "Computer Use fixture" })).json();
-    const { folderGrantId } = await (await local("theaters/folder-grants", "POST", { path: fixture.dir })).json();
+    const { commodoreId } = await (await local("commodore/create", "POST", { alias: "Computer Use fixture" })).json() as { commodoreId: string };
+    const { folderGrantId } = await (await local("theaters/folder-grants", "POST", { path: fixture.dir })).json() as { folderGrantId: string };
     const added = await local("commodore/theaters/add", "POST", { commodoreId, folderGrantId });
     expect(added.status).toBe(200);
-    const { theaterId } = await added.json();
+    const { theaterId } = await added.json() as { theaterId: string };
     const record = await local("objectives/records", "POST", { commodoreId, theaterId, title: "Computer Use fixture" });
     expect(record.status).toBe(201);
-    const { objectiveRecord } = await record.json();
+    const { objectiveRecord } = await record.json() as { objectiveRecord: { id: string } };
     const connection = mcpFactory.mock.results[0]!.value.connect();
     const { servers: endpoints } = await connection.getEndpoint();
     const [{ token }] = connection.issueSessionToken({ label: objectiveRecord.id, cwd: fixture.dir });
     const call = (name = "computer_apps", args: Record<string, unknown> = {}) => fetch(endpoints[0]!.url, {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-    }).then(async (res) => (await res.json()).result);
+    }).then(async (res) => ((await res.json()) as { result?: unknown }).result);
     const monitor = await joinAs(fixture, "monitoring", "Read-only device");
     const initial = call();
     const monitorEvents = await openRemoteEvents(fixture, monitor);
@@ -231,7 +231,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       for (const { onscreen, minimized } of [{ onscreen: false, minimized: false }, { onscreen: false, minimized: true }, { onscreen: true, minimized: true }]) {
         const previewEvents = viewerEvents.seen(REMOTE_PREVIEW_STATE_EVENT);
         windowState = { identity: "matches", onscreen, ...(minimized ? { minimized } : {}) };
-        const reading = await (await fetch(`${origin}/api/v1/desktop/computer-capture`)).json();
+        const reading = await (await fetch(`${origin}/api/v1/desktop/computer-capture`)).json() as { target: { id: string; offscreen: boolean; minimized?: boolean } };
         expect(reading.target).toMatchObject({ id, offscreen: !onscreen });
         const expected = !onscreen && minimized;
         expect(reading.target.minimized === true).toBe(expected);
@@ -257,7 +257,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect(viewerEvents.last(REMOTE_PREVIEW_STATE_EVENT).target.minimized).toBe(true);
       const beforeUnknown = viewerEvents.seen(REMOTE_PREVIEW_STATE_EVENT);
       windowState = { identity: "unknown", onscreen: false };
-      const held = await (await fetch(`${origin}/api/v1/desktop/computer-capture`)).json();
+      const held = await (await fetch(`${origin}/api/v1/desktop/computer-capture`)).json() as { target: { id: string; offscreen: boolean; minimized?: boolean } };
       expect(held.target).toMatchObject({ id, offscreen: true, minimized: true });
       expect(viewerEvents.seen(REMOTE_PREVIEW_STATE_EVENT)).toBe(beforeUnknown);
     } finally {
@@ -712,17 +712,17 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
 
       // 유휴 만료는 그 세션의 모든 장수명 채널을 함께 닫는다 — Objective 스트림만이 아니라 다른 SSE도.
       // 루프백 구독은 그대로 남고, 페어링된 기기는 말없이 다시 붙는다.
-      const writeLocal = async (route: string, method: string, body: unknown) => {
+      const writeLocal = async <T = unknown>(route: string, method: string, body: unknown): Promise<T> => {
         const response = await fetch(`${restarted.loopbackEndpoint}api/v1/${route}`, {
           method, headers: { Origin: restarted.loopbackEndpoint.replace(/\/$/u, ""), "Content-Type": "application/json" }, body: JSON.stringify(body),
         });
         expect(response.ok).toBe(true);
-        return response.json();
+        return response.json() as Promise<T>;
       };
-      const grant = await writeLocal("theaters/folder-grants", "POST", { path: restarted.dir });
-      const { commodoreId } = await writeLocal("commodore/create", "POST", { alias: "Remote seat fixture" });
-      const { theaterId } = await writeLocal("commodore/theaters/add", "POST", { commodoreId, folderGrantId: grant.folderGrantId });
-      const { objectiveRecord } = await writeLocal("objectives/records", "POST", { commodoreId, theaterId, type: "agent", pluginId: null, title: "before-idle", payload: {} });
+      const grant = await writeLocal<{ folderGrantId: string }>("theaters/folder-grants", "POST", { path: restarted.dir });
+      const { commodoreId } = await writeLocal<{ commodoreId: string }>("commodore/create", "POST", { alias: "Remote seat fixture" });
+      const { theaterId } = await writeLocal<{ theaterId: string }>("commodore/theaters/add", "POST", { commodoreId, folderGrantId: grant.folderGrantId });
+      const { objectiveRecord } = await writeLocal<{ objectiveRecord: { id: string } }>("objectives/records", "POST", { commodoreId, theaterId, type: "agent", pluginId: null, title: "before-idle", payload: {} });
       const idleStream = await openRemoteEvents(restarted, reopenedCookie);
       const secondIdleStream = await openRemoteEvents(restarted, reopenedCookie);
       const localStream = await openLoopbackEvents(restarted);

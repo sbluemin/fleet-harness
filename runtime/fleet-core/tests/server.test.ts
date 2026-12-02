@@ -147,7 +147,7 @@ describe("console terminal observability", () => {
     const firstResponse = await fetch(new URL(API_CONTRACT_PATH.slice(1), fixture.endpoint));
     expect(firstResponse.status).toBe(200);
     expect(firstResponse.headers.get("cache-control")).toBe("no-store");
-    const first = await firstResponse.json();
+    const first = await firstResponse.json() as { server: { id: string; version: string } };
     expect(first).toEqual({
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
       server: { id: expect.stringMatching(uuidPattern), version: statusBody.version },
@@ -192,7 +192,7 @@ describe("console terminal observability", () => {
 
     // 다른 데이터 폴더는 서로 다른 server.id를 갖는다.
     const other = await startFixture();
-    const otherContract = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), other.endpoint))).json();
+    const otherContract = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), other.endpoint))).json() as { server: { id: string } };
     expect(otherContract.server.id).toMatch(uuidPattern);
     expect(otherContract.server.id).not.toBe(first.server.id);
 
@@ -204,7 +204,7 @@ describe("console terminal observability", () => {
         fs.writeFileSync(path.join(consoleDir, CONSOLE_SERVER_ID_FILE), "", { mode: 0o600 });
       },
     });
-    const recoveredContract = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), recovered.endpoint))).json();
+    const recoveredContract = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), recovered.endpoint))).json() as { server: { id: string } };
     expect(recoveredContract.server.id).toMatch(uuidPattern);
     const recoveredFile = path.join(recovered.fleetDataDir, "console", CONSOLE_SERVER_ID_FILE);
     expect(fs.readFileSync(recoveredFile, "utf8").trim()).toBe(recoveredContract.server.id);
@@ -288,26 +288,26 @@ describe("console terminal observability", () => {
         storage.board.save(ownerId, { id: "11111111-1111-4111-8111-111111111111", cwd, commodoreId: ownerId, theaterId: workspaceHash(cwd), pending: true, title: "Owned objective", rank: 0, note: "", enlisted: true, missions: [], groupId: null, session: { sessionName: "owned-1-cmdr" }, ts: { createdAt: 1, updatedAt: 1 } });
       },
     });
-    const post = async (pathname: string, body: unknown) => {
+    const post = async <T = unknown>(pathname: string, body: unknown): Promise<T> => {
       const response = await fetch(new URL(`api/v1/${pathname}`, fixture.endpoint), {
         method: "POST", headers: { Origin: new URL(fixture.endpoint).origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       const value = await response.json();
       expect(response.status, JSON.stringify(value)).toBe(200);
-      return value;
+      return value as T;
     };
     const ownerRoot = path.join(fixture.fleetDataDir, "console", "commodore");
     const commodoreId = fs.readdirSync(ownerRoot).find((id) => /^[a-f0-9-]{36}$/.test(id))!;
     const objective = { id: "11111111-1111-4111-8111-111111111111" };
     await post("objectives/plan/request", { objectiveId: objective.id });
-    const added = await post("objectives/member/add", { objectiveId: objective.id, member: { role: "Verifier", launch: { mode: "model", model: "opus[1m]", effort: "high" } } });
+    const added = await post<{ objective: { members: { id: string }[] } }>("objectives/member/add", { objectiveId: objective.id, member: { role: "Verifier", launch: { mode: "model", model: "opus[1m]", effort: "high" } } });
     // 개시는 임무를 맡은 구성원만 세운다.
-    await post("objectives/mission/add", { objectiveId: objective.id, mission: { text: "Verify", member: added.objective.members[0].id } });
+    await post("objectives/mission/add", { objectiveId: objective.id, mission: { text: "Verify", member: added.objective.members[0]!.id } });
     await post("objectives/commander/start", { objectiveId: objective.id });
-    const { objectiveRecords } = await (await fetch(new URL("api/v1/objectives/records", fixture.endpoint))).json();
-    const commander = objectiveRecords.find((record: { id: string }) => record.id === objective.id);
+    const { objectiveRecords } = await (await fetch(new URL("api/v1/objectives/records", fixture.endpoint))).json() as { objectiveRecords: { id: string; sessions?: unknown[] }[] };
+    const commander = objectiveRecords.find((record) => record.id === objective.id);
     expect(commander).toMatchObject({ commodoreId });
-    expect(commander.sessions).toHaveLength(1);
+    expect(commander?.sessions).toHaveLength(1);
     const saved = JSON.parse(fs.readFileSync(path.join(fixture.fleetDataDir, "console", "commodore", commodoreId, "objectives", objective.id, "objective.json"), "utf8"));
     expect(saved.cwd).toBe(path.join(fs.realpathSync.native(fixture.fleetDataDir), "console", "commodore", commodoreId, "objectives"));
     expect(saved.sessions[0].cwd).toBe(saved.cwd);
@@ -348,9 +348,9 @@ describe("console terminal observability", () => {
       } });
       const directory = path.join(fixture.fleetDataDir, "console");
       const ownerDirectory = path.join(fs.realpathSync.native(directory), "commodore", owner);
-      const post = async (route: string, body: unknown, expected = 200) => {
+      const post = async <T = unknown>(route: string, body: unknown, expected = 200): Promise<T> => {
         const response = await fetch(new URL(`api/v1/${route}`, fixture.endpoint), { method: "POST", headers: { Origin: new URL(fixture.endpoint).origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-        const value = await response.json(); expect(response.status, JSON.stringify(value)).toBe(expected); return value;
+        const value = await response.json(); expect(response.status, JSON.stringify(value)).toBe(expected); return value as T;
       };
       // 목표 생성 HTTP는 제거됐다 — 삭제 집계용 추가 목표는 레코드 공개 경로로 둔다.
       const pendingRecord = await fetch(new URL("api/v1/objectives/records", fixture.endpoint), { method: "POST", headers: { Origin: new URL(fixture.endpoint).origin, "Content-Type": "application/json" }, body: JSON.stringify({ commodoreId: owner, theaterId: workspaceHash(theater), title: "Pending" }) });
@@ -359,7 +359,7 @@ describe("console terminal observability", () => {
       await post("commodore/delete", { commodoreId: owner, alias: "Delete exactly", language: "ko" }, 400);
       await post("commodore/delete", { commodoreId: owner, confirm: true, alias: "Delete exactly ", language: "ko" }, 409);
       expect(fs.readFileSync(path.join(ownerDirectory, "state.json"), "utf8")).toBe(before);
-      const preview = await post("commodore/delete-preview", { commodoreId: owner });
+      const preview = await post<{ confirmationAlias: string; diskBytes: number }>("commodore/delete-preview", { commodoreId: owner });
       expect(preview).toMatchObject({ confirmationAlias: "Delete exactly", objectives: { total: 4, archived: 1 }, activeTurn: false });
       expect(preview.diskBytes).toBeGreaterThan(0);
       const keptFile = path.join(directory, "commodore", keptOwner, "objectives", keptId, "objective.json");
@@ -377,7 +377,7 @@ describe("console terminal observability", () => {
       expect(Object.keys(JSON.parse(fs.readFileSync(path.join(directory, "conversation-workbench.json"), "utf8")).layouts)).toEqual([`session:commodore:commodore:${keptOwner}`]);
       const put = (route: string, body: unknown) => fetch(new URL(`api/v1/${route}`, fixture.endpoint), { method: "PUT", headers: { Origin: new URL(fixture.endpoint).origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const lateAvatar = await put("avatars", { mode: "claim", entries: [{ key: `theater:commodore:${owner}`, base: 1 }, { key: `objective:${activeId}`, base: 1 }] });
-      expect((await lateAvatar.json()).avatars).toEqual(avatars);
+      expect((await lateAvatar.json() as { avatars: unknown }).avatars).toEqual(avatars);
       expect((await put("conversation-workbench", { key: `session:commodore:commodore:${owner}`, layout })).status).toBe(404);
       const projects = fs.readdirSync(path.join(claudeHome, "projects"));
       expect(projects.some((name) => name.includes(owner))).toBe(false);
@@ -385,7 +385,7 @@ describe("console terminal observability", () => {
       await post("commodore/delete-preview", { commodoreId: owner }, 404);
       expect(await post("commodore/delete", { commodoreId: owner, confirm: true, alias: "Delete exactly" }, 404)).toEqual({ error: "unknown_commodore" });
       expect(fs.existsSync(ownerDirectory)).toBe(false);
-      expect((await post("commodore/list", {})).commodores.map((row: { commodoreId: string }) => row.commodoreId)).toEqual([keptOwner]);
+      expect((await post<{ commodores: { commodoreId: string }[] }>("commodore/list", {})).commodores.map((row) => row.commodoreId)).toEqual([keptOwner]);
       await fixture.server.stop();
       write(path.join(directory, "commodore", `.removing-${owner}`, "interrupted"), "leftover");
       const restarted = createConsoleServer({ port: 0, dataDir: fixture.fleetDataDir, version: "test" }); servers.push(restarted);
@@ -1150,40 +1150,40 @@ describe("console static and terminal ticket boundary", () => {
     expect(JSON.parse(fs.readFileSync(path.join(ownerRoot, ownerId, "objectives/commander-1/objective.json"), "utf8"))).toEqual(saved);
 
     // 사령관 생성·그룹·다중 작업 범위는 같은 서버 writer를 지나며 기존 목표 위치와 파일을 건드리지 않는다.
-    const post = async (route: string, body: unknown) => {
+    const post = async <T = unknown>(route: string, body: unknown): Promise<T> => {
       const response = await fetch(`${origin}/api/v1/${route}`, { method: "POST", headers: { "Content-Type": "application/json", origin }, body: JSON.stringify(body) });
       expect(response.ok).toBe(true);
-      return await response.json();
+      return await response.json() as T;
     };
-    const fresh = await post("commodore/create", { alias: "Fresh" });
+    const fresh = await post<{ commodoreId: string; commodore: { theaters: unknown[] } }>("commodore/create", { alias: "Fresh" });
     expect(fresh.commodore.theaters).toEqual([]);
-    const freshId = fresh.commodoreId as string;
-    const group = await post("objectives/records/groups", { commodoreId: freshId, name: "Independent", color: "blue" });
+    const freshId = fresh.commodoreId;
+    const group = await post<{ group: { commodoreId: string } }>("objectives/records/groups", { commodoreId: freshId, name: "Independent", color: "blue" });
     expect(group.group.commodoreId).toBe(freshId);
     const groups = await getJson(`${origin}/api/v1/objectives/records/groups?commodoreId=${freshId}`) as { groups: unknown[] };
     expect(groups.groups).toEqual([group.group]);
     const addFolder = async (cwd: string) => {
-      const { folderGrantId } = await post("theaters/folder-grants", { path: cwd });
-      return post("commodore/theaters/add", { commodoreId: freshId, folderGrantId });
+      const { folderGrantId } = await post<{ folderGrantId: string }>("theaters/folder-grants", { path: cwd });
+      return post<{ commodore: { theaters: unknown[] } }>("commodore/theaters/add", { commodoreId: freshId, folderGrantId });
     };
     await addFolder(realpath);
     const two = await addFolder(registered);
     expect(two.commodore.theaters).toHaveLength(2);
     await addFolder(realpath);
     // 같은 폴더를 두 사령관이 특수 처리 없이 함께 쓴다 — 각자 자기 목록에 그 Theater 를 둔다.
-    const sharing = ((await post("commodore/list", {})).commodores as readonly { commodoreId: string; theaters: readonly { theaterId: string }[] }[])
+    const sharing = (await post<{ commodores: readonly { commodoreId: string; theaters: readonly { theaterId: string }[] }[] }>("commodore/list", {})).commodores
       .filter((row) => row.theaters.some((theater) => theater.theaterId === theaterId)).map((row) => row.commodoreId).sort();
     expect(sharing).toEqual([ownerId, freshId].sort());
-    const record = await post("objectives/records", { commodoreId: freshId, theaterId: workspaceHash(registered), title: "General session" });
+    const record = await post<{ objectiveRecord: { id: string } }>("objectives/records", { commodoreId: freshId, theaterId: workspaceHash(registered), title: "General session" });
     const recordFile = path.join(ownerRoot, freshId, "objectives", record.objectiveRecord.id, "objective.json");
     const recordBefore = fs.readFileSync(recordFile, "utf8");
     expect(JSON.parse(recordBefore).cwd).toBe(registered);
     await post("commodore/theaters/remove", { commodoreId: freshId, theaterId });
-    const removed = await post("commodore/theaters/remove", { commodoreId: freshId, theaterId: workspaceHash(registered) });
+    const removed = await post<{ commodore: { theaters: unknown[] } }>("commodore/theaters/remove", { commodoreId: freshId, theaterId: workspaceHash(registered) });
     expect(removed.commodore.theaters).toEqual([]);
     expect(fs.readFileSync(recordFile, "utf8")).toBe(recordBefore);
     expect(fs.existsSync(registered)).toBe(true);
-    const listing = await post("commodore/list", {});
+    const listing = await post<{ commodores: unknown[] }>("commodore/list", {});
     expect(listing.commodores).toEqual(expect.arrayContaining([expect.objectContaining({ commodoreId: freshId, theaters: [] })]));
     expect(JSON.stringify(listing)).not.toContain(realpath);
     expect(JSON.parse(fs.readFileSync(path.join(fixture.fleetDataDir, "console", "state.json"), "utf8"))).not.toHaveProperty("objectiveRecords");
@@ -1207,18 +1207,18 @@ describe("console static and terminal ticket boundary", () => {
       expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ custom: "keep", projects: { elsewhere: { hasTrustDialogAccepted: true } } });
       const origin = new URL(fixture.endpoint).origin;
       const post = (route: string, body: unknown) => fetch(`${fixture.endpoint}api/v1/${route}`, { method: "POST", headers: { "Content-Type": "application/json", origin }, body: JSON.stringify(body) });
-      const { commodoreId } = await (await post("commodore/create", { alias: "Folder owner" })).json();
+      const { commodoreId } = await (await post("commodore/create", { alias: "Folder owner" })).json() as { commodoreId: string };
       const grant = await issueTheaterFolderGrant(fixture, second);
       expect((await post("commodore/theaters/add", { commodoreId, path: second })).status).toBe(400);
       const response = await post("commodore/theaters/add", { commodoreId, folderGrantId: grant.folderGrantId, claudeTrustConsent: true });
       expect(response.status).toBe(200);
-      const { theaterId } = await response.json();
+      const { theaterId } = await response.json() as { theaterId: string };
       expect((await post("commodore/theaters/add", { commodoreId, folderGrantId: grant.folderGrantId })).status).toBe(400);
-      const owner = (await (await post("commodore/list", {})).json()).commodores.find((row: { commodoreId: string }) => row.commodoreId === commodoreId);
-      expect(owner.theaters).toEqual([{ theaterId, label: "second", status: "available" }]);
+      const owner = (await (await post("commodore/list", {})).json() as { commodores: { commodoreId: string; theaters: unknown[] }[] }).commodores.find((row) => row.commodoreId === commodoreId);
+      expect(owner?.theaters).toEqual([{ theaterId, label: "second", status: "available" }]);
       const created = await post("objectives/records", { commodoreId, theaterId, title: "Unregistered folder" });
       expect(created.status).toBe(201);
-      const record = (await created.json()).objectiveRecord;
+      const record = (await created.json() as { objectiveRecord: { id: string } }).objectiveRecord;
       const saved = JSON.parse(fs.readFileSync(path.join(fixture.fleetDataDir, "console", "commodore", commodoreId, "objectives", record.id, "objective.json"), "utf8"));
       expect(saved.cwd).toBe(fs.realpathSync(second));
       await post("commodore/theaters/remove", { commodoreId, theaterId });
@@ -1564,12 +1564,12 @@ async function createTheater(fixture: ServerFixture, cwd: string): Promise<{ rea
   const grant = await issueTheaterFolderGrant(fixture, cwd);
   const created = await fetch(`${fixture.endpoint}api/v1/commodore/create`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ alias: "Fixture" }) });
   expect(created.status).toBe(200);
-  const { commodoreId } = await created.json();
+  const { commodoreId } = await created.json() as { commodoreId: string };
   const response = await fetch(`${fixture.endpoint}api/v1/commodore/theaters/add`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ commodoreId, folderGrantId: grant.folderGrantId }),
   });
   expect(response.status).toBe(200);
-  return { id: (await response.json()).theaterId, commodoreId };
+  return { id: (await response.json() as { theaterId: string }).theaterId, commodoreId };
 }
 
 async function fetchWithBlockedPortRetry(request: (fixture: ServerFixture) => Promise<Response>): Promise<Response> {
