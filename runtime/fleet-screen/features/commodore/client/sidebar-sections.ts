@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { CommodoreSidebarCommand, CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { refreshCommodoreList, replaceCommodoreList, replaceCommodoreSidebarLayout, replaceSidebarOrder, useCommodoreSidebarLayout } from "./commodore-list.js";
 import { updateCommodoreSidebar } from "./theaters-api.js";

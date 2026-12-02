@@ -21,9 +21,6 @@ import {
 } from "./store.js";
 import "./standalone-cli.css";
 
-const STANDALONE_CLI_TICKET_PATH = "/api/v1/standalone-cli/ticket";
-const TERMINAL_WS_PATH = "/api/v1/terminal/ws";
-
 function standaloneCliSessionId(cli: StandaloneCliKind): string {
   return `standalone-cli:${cli}`;
 }
@@ -65,9 +62,7 @@ function StandaloneCliTerminalPane({
               <TerminalSurface
                 key={generation}
                 objectiveId={standaloneCliSessionId(cli)}
-                ticketPath={STANDALONE_CLI_TICKET_PATH}
                 ticketFields={ticketFields}
-                wsPath={TERMINAL_WS_PATH}
                 active={open}
                 visible={open}
                 keyboardFocusRequestId={focusRequest}

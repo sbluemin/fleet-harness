@@ -1,3 +1,15 @@
+import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
+import {
+  isConnectionSwitchedError,
+  isSocketOpenError,
+  type ServerStore,
+} from "../../../../../core/client/src/runtime/server-store.js";
+import {
+  getTransitionalServer,
+  isNoActiveConnectionError,
+  serverSocket,
+} from "../../../../../core/client/src/runtime/transitional/index.js";
+
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay, waitForReconnectDelay } from "../../reconnect-delay.js";
 
 /**
@@ -7,6 +19,11 @@ import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay, waitForReconnectDelay }
  */
 export type TerminalSocketRole = "control" | "viewer";
 
+export type TerminalSocketOpener = (
+  kind: "terminal",
+  fields: Readonly<Record<string, string>>,
+) => Promise<OpenedSocket>;
+
 export interface TerminalLike {
   readonly onData: (listener: (data: string) => void) => { readonly dispose: () => void };
   readonly onBinary?: (listener: (data: string) => void) => { readonly dispose: () => void };
@@ -15,15 +32,12 @@ export interface TerminalLike {
 }
 
 export interface TerminalConnectionOptions {
-  readonly objectiveId: string;
   readonly terminal: TerminalLike;
-  readonly ticketPath: string;
   /**
-   * 표면별 티켓 식별자와 위치. 생략하면 Agent의 { objectiveId }를 쓴다.
-   * Shell은 { shell, cwd? }를 보내므로 표면 id를 Objective 위치 selector로 섞지 않는다.
+   * 계약 7.2 터미널 소켓 열기 필드(`cli?`, `commodoreId?`, `theaterId?`).
+   * 티켓 발급·자격·소켓 주소는 연결 객체(`serverSocket`)가 소유한다.
    */
-  readonly ticketFields?: Readonly<Record<string, unknown>>;
-  readonly wsPath: string;
+  readonly ticketFields?: Readonly<Record<string, string>>;
   /** 콘솔 테마 극성 — ticket 요청에 실려 spawn env COLORFGBG 힌트가 된다(최초 spawn 시점 고정). */
   readonly colorScheme?: "light" | "dark";
   readonly onStatus?: (status: TerminalConnectionStatus, message?: string) => void;
@@ -57,13 +71,13 @@ export interface TerminalConnectionOptions {
   readonly onReplayState?: (state: TerminalReplayState) => void;
   readonly onExit?: () => void;
   /**
-   * 소켓을 열기 직전마다 불린다(첫 연결 포함). 표면은 여기서 앞 연결이 남긴 화면을 정리한다 — 같은 PTY의
+   * 소켓을 붙이기 직전마다 불린다(첫 연결 포함). 표면은 여기서 앞 연결이 남긴 화면을 정리한다 — 같은 PTY의
    * 재생은 그 화면을 다시 그리고, 다른 PTY(세대가 바뀜)는 앞 화면 뒤에 이어진다. 돌려준 Promise가 끝나야
-   * 소켓을 연다 — 재생 바이트가 그 정리보다 먼저 쓰이면 안 된다.
+   * 소켓 핸들러를 꽂는다 — `OpenedSocket`이 핸들러 등록 전 프레임을 버퍼링하므로 재생 바이트가 정리보다 먼저 쓰이지 않는다.
    */
   readonly onAttach?: (info: TerminalAttachInfo) => void | Promise<void>;
-  readonly location?: Pick<Location, "host" | "protocol">;
-  readonly webSocketFactory?: (url: string) => WebSocketLike;
+  /** 선택적 소켓 열기 주입(기본: 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
+  readonly openSocket?: TerminalSocketOpener;
 }
 
 export interface TerminalReplayState {
@@ -118,17 +132,6 @@ export interface TerminalConnection {
 /** 관전 중인 화면이 되찾기를 제안해도 되는지. 서버가 등급을 잠갔으면 제안할 수 없다. */
 export type TerminalControlLock = "open" | "locked";
 
-export interface WebSocketLike {
-  binaryType: BinaryType;
-  readonly readyState: number;
-  readonly send: (data: string | Uint8Array) => void;
-  readonly close: () => void;
-  onopen: (() => void) | null;
-  onmessage: ((event: MessageEvent<ArrayBuffer | string>) => void) | null;
-  onclose: ((event: TerminalCloseInfo) => void) | null;
-  onerror: (() => void) | null;
-}
-
 /**
  * `viewer`는 붙어 있고 출력도 흐르지만 입력이 가지 않는 상태다. `live`와 갈라 두는 이유는
  * 화면이 그 차이를 말해야 하기 때문이다 — 반응 없는 키보드를 연결 문제로 읽게 두면 안 된다.
@@ -139,23 +142,13 @@ export interface WebSocketLike {
  */
 export type TerminalConnectionStatus = "connecting" | "live" | "viewer" | "closed" | "failed";
 
-/**
- * 서버가 거절 이유를 body에 실어 보내면 그 코드를 그대로 나른다. 상태 코드만 들고 오면
- * 화면에 숫자만 남고, 사용자가 무엇을 해야 하는지는 어디에도 없다.
- */
-export class TerminalTicketError extends Error {
-  constructor(readonly code: string, readonly status: number) {
-    super(code);
-    this.name = "TerminalTicketError";
-  }
-}
-
 const TERMINAL_SOCKET_ERROR = "Terminal WebSocket error";
-/** fetch나 소켓이 서버에 닿지 못했다. 서버가 거절한 코드와 섞이지 않게 따로 이름을 붙인다. */
+/** 연결 객체가 서버에 닿지 못했다. 서버가 거절한 코드와 섞이지 않게 따로 이름을 붙인다. */
 const CONSOLE_UNREACHABLE = "console_unreachable";
 /** 이 횟수만큼 연달아 실패해야 화면이 실패를 말한다 — 한 번의 끊김은 재연결이 조용히 삼킨다. */
 const FAILURE_REPORT_THRESHOLD = 2;
 const OPEN_READY_STATE = 1;
+const CLOSED_READY_STATE = 3;
 const TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE = 1008;
 const TERMINAL_UNAVAILABLE_CLOSE_CODE = 1013;
 const TERMINAL_REPLACED_CLOSE_CODE = 4000;
@@ -170,11 +163,31 @@ class TerminalPreAttachCloseError extends Error {
   }
 }
 
+function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || server.isOpen()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      unsub();
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const unsub = server.subscribeStatus((status) => {
+      if (status === "open") finish();
+    });
+    signal.addEventListener("abort", finish, { once: true });
+    if (server.isOpen()) finish();
+  });
+}
+
 export function createTerminalConnection(options: TerminalConnectionOptions): TerminalConnection {
   const abort = new AbortController();
   const encoder = new TextEncoder();
+  const openSocket: TerminalSocketOpener = options.openSocket ?? serverSocket;
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-  let socket: WebSocketLike | null = null;
+  let socket: SocketLike | null = null;
   let inputSubscriptions: Array<{ readonly dispose: () => void }> = [];
   let pendingSize: { readonly cols: number; readonly rows: number } | null = null;
   // 실제로 이 소켓으로 나간 마지막 격자·흐름 제어. 연결마다 비워 (재)연결이 항상 한 번은 협상하게 한다 —
@@ -216,14 +229,14 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
     options.onInputHeldChange?.(next);
   };
 
-  const sendTakeInput = (ws: WebSocketLike) => {
+  const sendTakeInput = (ws: SocketLike) => {
     if (role === "viewer" || ws.readyState !== OPEN_READY_STATE) return;
     if (inputHeld === true || takeInputPending) return;
     takeInputPending = true;
     ws.send(JSON.stringify({ type: "take_input" }));
   };
 
-  const forwardInputBytes = (ws: WebSocketLike, bytes: Uint8Array) => {
+  const forwardInputBytes = (ws: SocketLike, bytes: Uint8Array) => {
     if (ws.readyState !== OPEN_READY_STATE) return;
     if (inputHeld === false) {
       // 계약 8절: ① 이미 `take_input`이 나간(pending) 상태면 후속 바이트(느린 RTT 중 연속 타이핑·
@@ -249,7 +262,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
     socket.send(JSON.stringify(frame));
   };
 
-  const flushPendingResize = (ws: WebSocketLike) => {
+  const flushPendingResize = (ws: SocketLike) => {
     if (!pendingSize || role === "viewer" || inputHeld === false) return;
     if (ws.readyState !== OPEN_READY_STATE) return;
     // 같은 격자를 다시 보내지 않는다. 서버는 프레임을 그대로 pty.resize로 넘기고, 그 SIGWINCH는
@@ -260,7 +273,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
     ws.send(JSON.stringify({ type: "resize", cols: pendingSize.cols, rows: pendingSize.rows }));
   };
 
-  const flushPendingFlow = (ws: WebSocketLike) => {
+  const flushPendingFlow = (ws: SocketLike) => {
     if (role === "viewer" || inputHeld === false) return;
     if (ws.readyState !== OPEN_READY_STATE) return;
     if (lastSentFlowControl === flowControl) return;
@@ -284,61 +297,176 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   const connectLoop = async (): Promise<void> => {
     while (!abort.signal.aborted) {
       if (consecutiveFailures === 0) options.onStatus?.("connecting");
+      let waitedForReopen = false;
       try {
         const requested = role;
-        const { ticket, role: granted, generation } = await requestTerminalTicket(options.ticketPath, options.objectiveId, abort.signal, options.colorScheme, requested, options.ticketFields);
-        if (abort.signal.aborted) return;
-        await options.onAttach?.({ attempt: attachAttempts, ...(generation === undefined ? {} : { generation }) });
+        const fields: Record<string, string> = {
+          ...(options.ticketFields ?? {}),
+          ...(options.colorScheme ? { colorScheme: options.colorScheme } : {}),
+          // control은 서버 기본값이라 싣지 않는다 — 옛 서버에 붙어도 같은 요청이 된다.
+          ...(requested === "viewer" ? { role: requested } : {}),
+        };
+        const opened = await openSocket("terminal", fields);
+        if (abort.signal.aborted) {
+          try { opened.socket.close(); } catch { /* ignore */ }
+          return;
+        }
+        // 옛 서버는 등급을 싣지 않는다. 그때는 요청한 대로 받은 것으로 본다.
+        const granted: TerminalSocketRole = opened.grant.role === "viewer" ? "viewer" : requested;
+        const rawGeneration = opened.grant.generation;
+        const generation = typeof rawGeneration === "number" && Number.isFinite(rawGeneration) ? rawGeneration : undefined;
+        try {
+          await options.onAttach?.({ attempt: attachAttempts, ...(generation === undefined ? {} : { generation }) });
+        } catch (attachErr) {
+          try { opened.socket.close(); } catch { /* ignore */ }
+          throw attachErr;
+        }
         attachAttempts += 1;
-        if (abort.signal.aborted) return;
+        if (abort.signal.aborted) {
+          try { opened.socket.close(); } catch { /* ignore */ }
+          return;
+        }
         // 요청한 등급과 받은 등급이 갈리면 서버가 내려보낸 것이다 — 그 상태에서는 되찾기를 제안하지 않는다.
         role = granted;
         options.onControlLockChange?.(requested === "control" && granted === "viewer" ? "locked" : "open");
-        await attachSocket(buildTerminalWsUrl(ticket, options.location, options.wsPath), options);
+        await attachSocket(opened.socket, options);
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
       } catch (err) {
         if (abort.signal.aborted) return;
-        consecutiveFailures += 1;
-        // 첫 실패는 곧 이어지는 재연결이 삼키는 흔한 경우라 화면을 바꾸지 않는다. 두 번째부터는
-        // 기다리면 풀릴 일이 아닐 수 있으므로 이유를 내보낸다 — 거절이 영구적인 경우가 이 경로다.
-        // 서버가 거절한 것(티켓 오류)과 서버에 닿지 않은 것(fetch·소켓 실패)을 가른다 — 닿지 않는데
-        // "거절했다"고 말하면 사용자는 재시작을 기다리는 대신 무언가를 고치려 든다(S-04).
-        const code = err instanceof TerminalTicketError
-          ? err.code
-          : err instanceof TerminalPreAttachCloseError
+        if (isConnectionSwitchedError(err) || isNoActiveConnectionError(err)) {
+          return;
+        }
+        if (isSocketOpenError(err)) {
+          if (err.kind === "refused" && err.code === "monitoring_read_only") {
+            // `ServerStore.socket`이 이미 읽기 전용 안내를 알렸다. 반복 거절을 막기 위해 재연결을 멈춘다.
+            options.onStatus?.("failed", err.code);
+            return;
+          }
+          if (err.kind === "unavailable") {
+            const code = err.code === "unauthorized" ? "unauthorized" : CONSOLE_UNREACHABLE;
+            const bound = options.openSocket ? null : getTransitionalServer();
+            if (bound && !bound.isOpen()) {
+              options.onStatus?.("failed", code);
+              await waitForServerReopen(bound, abort.signal);
+              if (abort.signal.aborted) return;
+              consecutiveFailures = 0;
+              reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+              waitedForReopen = true;
+            } else {
+              consecutiveFailures += 1;
+              if (consecutiveFailures >= FAILURE_REPORT_THRESHOLD) options.onStatus?.("failed", code);
+            }
+          } else {
+            consecutiveFailures += 1;
+            // 서버가 거절한 코드(`refused`)나 구체적 도달 실패 코드(`unauthorized`, `console_starting` 등)는
+            // 그대로 `describeTerminalFailure`로 보내고, 코드가 없는 도달 실패는 `console_unreachable`로 묶는다(S-04).
+            const code = err.code ?? CONSOLE_UNREACHABLE;
+            if (consecutiveFailures >= FAILURE_REPORT_THRESHOLD) options.onStatus?.("failed", code);
+          }
+        } else {
+          consecutiveFailures += 1;
+          const code = err instanceof TerminalPreAttachCloseError
             ? (err.code === TERMINAL_SOCKET_ERROR ? CONSOLE_UNREACHABLE : err.code)
             : err instanceof TypeError || (err instanceof Error && err.message === TERMINAL_SOCKET_ERROR)
               ? CONSOLE_UNREACHABLE
               : err instanceof Error ? err.message : String(err);
-        if (consecutiveFailures >= FAILURE_REPORT_THRESHOLD) options.onStatus?.("failed", code);
+          if (consecutiveFailures >= FAILURE_REPORT_THRESHOLD) options.onStatus?.("failed", code);
+        }
       }
+      if (abort.signal.aborted) return;
+      if (waitedForReopen) continue;
       await waitForReconnectDelay(reconnectDelay, abort.signal);
       reconnectDelay = nextReconnectDelay(reconnectDelay);
     }
   };
 
-  const attachSocket = async (url: string, connectionOptions: TerminalConnectionOptions): Promise<void> => {
-    // 새 소켓은 직전 소켓의 부착·입력권·격자 상태를 물려받지 않는다.
+  const attachSocket = async (ws: SocketLike, connectionOptions: TerminalConnectionOptions): Promise<void> => {
+    // 새 소켓은 직전 소켓의 부착·입력권·격자·협상 이력을 물려받지 않는다.
     attached = false;
     localCloseRequested = false;
     takeInputPending = false;
+    lastSentSize = null;
+    lastSentFlowControl = false;
     setInputHeld(null);
     connectionOptions.onGridChange?.(null);
     // 모든 (재)연결은 서버 attach에서 scrollback 재생으로 시작한다 — 재생 종료는 replay_end가 알린다.
     connectionOptions.onReplayStateChange?.(true);
     await new Promise<void>((resolve, reject) => {
-      const ws = (connectionOptions.webSocketFactory ?? defaultWebSocketFactory)(url);
-      socket = ws;
-      ws.binaryType = "arraybuffer";
-      ws.onopen = () => {
-        // 새 소켓은 크기·흐름 제어 이력을 물려받지 않는다 — 비워야 첫 협상이 dedupe에 걸리지 않는다.
+      let settled = false;
+      const settleResolve = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const settleReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      const handleClose = (event?: TerminalCloseInfo) => {
+        const wasAttached = attached;
+        const wasLocalClose = localCloseRequested;
+        attached = false;
+        localCloseRequested = false;
         lastSentSize = null;
         lastSentFlowControl = false;
-        // 관전자는 PTY 크기를 협상하지 않는다 — 보는 사람의 창이 모는 사람의 터미널을 흔들면 안 된다.
-        // 첫 크기·흐름 제어는 서버가 attach 직후 반영할 수 있게 여기서 최대 1회씩만 보내고,
-        // `replay_end` 전의 후속 변경은 합쳐 두었다가 `replay_end` 수신 시 한 번만 보낸다.
-        flushPendingResize(ws);
-        flushPendingFlow(ws);
+        disposeInput();
+        takeInputPending = false;
+        setInputHeld(null);
+        connectionOptions.onGridChange?.(null);
+        if (socket === ws) socket = null;
+        if (disposed) {
+          settleResolve();
+          return;
+        }
+        const code = event?.code;
+        if (code === TERMINAL_REPLACED_CLOSE_CODE) {
+          /**
+           * 밀려났다고 해서 볼 자격까지 잃는 것은 아니다. 예전에는 여기서 재접속을 영구 포기해
+           * 화면에 `closed: terminal_replaced`만 남았는데, 그것은 터미널이 죽은 것인지 사람이
+           * 가져간 것인지 구분해 주지 않는 문자열이었다.
+           *
+           * 역할만 내려놓고 루프는 계속 돈다 — 곧바로 관전자로 다시 붙어 같은 출력을 본다.
+           */
+          role = "viewer";
+          connectionOptions.onStatus?.("connecting");
+        } else if (code === TERMINAL_CONTROL_CHANGED_CLOSE_CODE) {
+          /**
+           * 보유자가 바뀌었다. 지금 들고 있던 등급은 옛 사실에 대한 답이므로 버리고 control로
+           * 되물어본다 — 승격이든 강등이든 판정은 서버가 하고, 이 자리에서 방향을 알 필요가 없다.
+           */
+          role = "control";
+          connectionOptions.onStatus?.("connecting");
+        } else if (code === TERMINAL_CLOSED_CLOSE_CODE) {
+          abort.abort();
+          connectionOptions.onStatus?.("closed", "terminal_closed");
+          connectionOptions.onExit?.();
+        } else if (code === TERMINAL_UNAVAILABLE_CLOSE_CODE) {
+          abort.abort();
+          connectionOptions.onStatus?.("closed", "terminal_unavailable");
+        } else if (code === TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE || (!wasAttached && !wasLocalClose)) {
+          // `replay_end` 전에 닫힌 소켓(예: 1008 terminal_buffer_overflow)은 성공으로 세지 않고
+          // 실패로 넘겨 지수 백오프와 `FAILURE_REPORT_THRESHOLD` 실패 안내 경로를 탄다.
+          const reason = typeof event?.reason === "string" && event.reason.length > 0 ? event.reason : undefined;
+          const failureCode = code === TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE
+            ? (reason ?? "terminal_buffer_overflow")
+            : (reason ?? TERMINAL_SOCKET_ERROR);
+          settleReject(new TerminalPreAttachCloseError(failureCode));
+          return;
+        }
+        settleResolve();
+      };
+
+      socket = ws;
+      // 계약 6.1 / 7.2: 연결 객체가 돌려준 소켓은 이미 열려 있고(readyState === 1), 핸들러를 꽂기 전까지
+      // 도착한 프레임·닫힘을 버퍼링한다. 관전자는 PTY 크기를 협상하지 않으며, 첫 크기·흐름 제어는 서버가
+      // attach 직후 반영할 수 있게 여기서 최대 1회씩만 보내고 `replay_end` 전의 후속 변경은 합쳐 두었다가
+      // `replay_end` 수신 시 한 번만 보낸다.
+      flushPendingResize(ws);
+      flushPendingFlow(ws);
+
+      ws.onerror = () => {
+        settleReject(new Error(TERMINAL_SOCKET_ERROR));
       };
       ws.onmessage = (event) => {
         if (socket !== ws) return;
@@ -410,62 +538,12 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
           }
         });
       };
-      ws.onerror = () => {
-        reject(new Error(TERMINAL_SOCKET_ERROR));
-      };
       ws.onclose = (event) => {
-        const wasAttached = attached;
-        const wasLocalClose = localCloseRequested;
-        attached = false;
-        localCloseRequested = false;
-        lastSentSize = null;
-        lastSentFlowControl = false;
-        disposeInput();
-        takeInputPending = false;
-        setInputHeld(null);
-        connectionOptions.onGridChange?.(null);
-        if (socket === ws) socket = null;
-        if (disposed) {
-          resolve();
-          return;
-        }
-        const code = event?.code;
-        if (code === TERMINAL_REPLACED_CLOSE_CODE) {
-          /**
-           * 밀려났다고 해서 볼 자격까지 잃는 것은 아니다. 예전에는 여기서 재접속을 영구 포기해
-           * 화면에 `closed: terminal_replaced`만 남았는데, 그것은 터미널이 죽은 것인지 사람이
-           * 가져간 것인지 구분해 주지 않는 문자열이었다.
-           *
-           * 역할만 내려놓고 루프는 계속 돈다 — 곧바로 관전자로 다시 붙어 같은 출력을 본다.
-           */
-          role = "viewer";
-          connectionOptions.onStatus?.("connecting");
-        } else if (code === TERMINAL_CONTROL_CHANGED_CLOSE_CODE) {
-          /**
-           * 보유자가 바뀌었다. 지금 들고 있던 등급은 옛 사실에 대한 답이므로 버리고 control로
-           * 되물어본다 — 승격이든 강등이든 판정은 서버가 하고, 이 자리에서 방향을 알 필요가 없다.
-           */
-          role = "control";
-          connectionOptions.onStatus?.("connecting");
-        } else if (code === TERMINAL_CLOSED_CLOSE_CODE) {
-          abort.abort();
-          connectionOptions.onStatus?.("closed", "terminal_closed");
-          connectionOptions.onExit?.();
-        } else if (code === TERMINAL_UNAVAILABLE_CLOSE_CODE) {
-          abort.abort();
-          connectionOptions.onStatus?.("closed", "terminal_unavailable");
-        } else if (code === TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE || (!wasAttached && !wasLocalClose)) {
-          // `replay_end` 전에 닫힌 소켓(예: 1008 terminal_buffer_overflow)은 성공으로 세지 않고
-          // 실패로 넘겨 지수 백오프와 `FAILURE_REPORT_THRESHOLD` 실패 안내 경로를 탄다.
-          const reason = typeof event?.reason === "string" && event.reason.length > 0 ? event.reason : undefined;
-          const failureCode = code === TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE
-            ? (reason ?? "terminal_buffer_overflow")
-            : (reason ?? TERMINAL_SOCKET_ERROR);
-          reject(new TerminalPreAttachCloseError(failureCode));
-          return;
-        }
-        resolve();
+        handleClose(event);
       };
+      if (!settled && ws.readyState === CLOSED_READY_STATE) {
+        handleClose();
+      }
     });
   };
 
@@ -512,48 +590,6 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       socket = null;
     },
   };
-}
-
-export function buildTerminalWsUrl(ticket: string, targetLocation: Pick<Location, "host" | "protocol"> = window.location, pathname: string): string {
-  const protocol = targetLocation.protocol === "https:" ? "wss" : "ws";
-  return `${protocol}://${targetLocation.host}${pathname}?ticket=${encodeURIComponent(ticket)}`;
-}
-
-async function requestTerminalTicket(ticketPath: string, objectiveId: string, signal: AbortSignal, colorScheme?: "light" | "dark", role?: TerminalSocketRole, ticketFields?: Readonly<Record<string, unknown>>): Promise<{ readonly ticket: string; readonly ttlMs: number; readonly role: TerminalSocketRole; readonly generation?: number }> {
-  const response = await fetch(ticketPath, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    // control은 서버 기본값이라 싣지 않는다 — 옛 서버에 붙어도 같은 요청이 된다.
-    body: JSON.stringify({ ...(ticketFields ?? { objectiveId }), ...(colorScheme ? { colorScheme } : {}), ...(role === "viewer" ? { role } : {}) }),
-    signal,
-  });
-  if (!response.ok) throw new TerminalTicketError(await readTicketErrorCode(response), response.status);
-  const payload = await response.json() as { readonly ticket?: unknown; readonly ttlMs?: unknown; readonly role?: unknown; readonly generation?: unknown };
-  if (typeof payload.ticket !== "string" || typeof payload.ttlMs !== "number") {
-    throw new Error("Invalid terminal ticket response");
-  }
-  // 옛 서버는 등급을 싣지 않는다. 그때는 요청한 대로 받은 것으로 본다.
-  return {
-    ticket: payload.ticket,
-    ttlMs: payload.ttlMs,
-    role: payload.role === "viewer" ? "viewer" : (role ?? "control"),
-    ...(typeof payload.generation === "number" && Number.isFinite(payload.generation) ? { generation: payload.generation } : {}),
-  };
-}
-
-async function readTicketErrorCode(response: Response): Promise<string> {
-  try {
-    const payload = await response.json() as { readonly error?: unknown };
-    if (typeof payload.error === "string" && payload.error) return payload.error;
-  } catch {
-    // body가 JSON이 아니면 상태 코드만 남는다 — 그래도 숫자를 코드 자리에 넣어 두어야
-    // 아래 매핑이 "모르는 이유"로 떨어질 수 있다.
-  }
-  return `http_${response.status}`;
-}
-
-function defaultWebSocketFactory(url: string): WebSocketLike {
-  return new WebSocket(url) as unknown as WebSocketLike;
 }
 
 interface InputHeldFrame {

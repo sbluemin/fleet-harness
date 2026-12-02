@@ -1,9 +1,9 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 
-import type { MobileConfirmSpec } from "@fleet-console/protocol/features/workspace/shared/mobile";
-import type { MobileBarAction, MobileBarMenuItem } from "@fleet-console/protocol/features/workspace/shared/pane";
+import type { MobileConfirmSpec } from "../../../../../features/workspace/shared/mobile.js";
+import type { MobileBarAction, MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
 
-import type { ConversationPillTakeover } from "@fleet-console/protocol/features/workspace/shared/conversation-pill";
+import type { ConversationPillTakeover } from "../../../../../features/workspace/shared/conversation-pill.js";
 import { getViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { createListenerSet } from "../../integration/listener-set.js";
 

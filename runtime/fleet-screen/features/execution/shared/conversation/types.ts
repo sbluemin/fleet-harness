@@ -1,10 +1,10 @@
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
-import type { ComposerQuote } from "../../client/composer-primitives/quotes.js";
+import type { ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { ReactNode } from "react";
 
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { ConversationReference } from "./references.js";
-import type { GroupWriteResult } from "./write-result.js";
+import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
 
 export type { GroupWriteResult };
 

@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
-import type { ConversationSpeaker, GroupTimelineEntry } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../shared/conversation/types.js";
 import { deliveryFailure } from "./group-relay.js";
 import { speakerKey } from "./speaker-mark.js";
 
