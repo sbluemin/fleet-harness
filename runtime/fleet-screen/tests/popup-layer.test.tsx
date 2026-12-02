@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, useRef, useState } from "react";
+import { act, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,7 @@ import {
   setPopupLayerFallbackWarning,
   usePopupDismiss,
   usePopupFocus,
+  usePopupLayer,
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
 import { ConfirmDialog, useSelect } from "@fleet-console/ui/react";
@@ -1375,9 +1377,30 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
 
       function SidebarMenuHarness() {
         const [open, setOpen] = useState(false);
+        const [activeSelection, setActiveSelection] = useState<string | null>("obj-1");
+        const [, setRenderTick] = useState(0);
         const openerRef = useRef<HTMLButtonElement | null>(null);
+        const popup = usePopupLayer();
+        // Reproduces objective-records.tsx's earlier capture pointerdown listener clearing the active
+        // objective and triggering synchronous parent re-renders while the pointerdown event is still
+        // dispatching to later document capture listeners.
+        useEffect(() => {
+          const docs = new Set<Document>([document]);
+          const popupDocForHarness = popup?.getPopupDocument();
+          if (popupDocForHarness) docs.add(popupDocForHarness);
+          const onDocPointerDown = (event: PointerEvent) => {
+            const target = event.target as { closest?: (selector: string) => Element | null } | null;
+            if (target?.closest?.(".workspace-commodore-section-menu")) return;
+            flushSync(() => { setRenderTick((n) => n + 1); });
+            flushSync(() => { setActiveSelection(null); });
+          };
+          for (const doc of docs) doc.addEventListener("pointerdown", onDocPointerDown, true);
+          return () => {
+            for (const doc of docs) doc.removeEventListener("pointerdown", onDocPointerDown, true);
+          };
+        }, [popup]);
         return (
-          <>
+          <div data-active-selection={activeSelection ?? ""}>
             <button ref={openerRef} type="button" data-testid="section-menu-opener" onClick={() => setOpen(true)}>열기</button>
             {open ? (
               <SectionMenu anchor={anchor} focusFirst={false} opener={openerRef.current} label="섹션" onClose={() => setOpen(false)}>
@@ -1400,7 +1423,7 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
                 />
               </SectionMenu>
             ) : null}
-          </>
+          </div>
         );
       }
 
@@ -1414,10 +1437,30 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       const moveTrigger = popupRoot.querySelector<HTMLButtonElement>(".workspace-commodore-section-move > button")!;
       act(() => { moveTrigger.click(); });
       expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
+
+      // Clicking inside submenu keeps both submenu and parent SectionMenu open.
+      const submenuItem = popupRoot.querySelector<HTMLElement>(".workspace-commodore-section-submenu button")!;
+      firePointerDown(submenuItem);
+      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+
       fireKey(popupDoc, "Escape");
       expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).toBeNull();
       expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
       expect(popupDoc.activeElement).toBe(moveTrigger);
+
+      // Reopen submenu and click outside (overlay backdrop) -> closes BOTH submenu and parent SectionMenu.
+      act(() => { moveTrigger.click(); });
+      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
+      const overlay = popupRoot.querySelector<HTMLElement>(".group-context-menu-overlay")!;
+      firePointerDown(overlay);
+      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).toBeNull();
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).toBeNull();
+
+      // Reopen SectionMenu for nested DatePicker assertions.
+      opener.focus();
+      act(() => { opener.click(); });
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
 
       // Open nested DatePicker portal inside SectionMenu -> no data-covers-native-view, focuses card container.
       const dueTrigger = popupRoot.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
