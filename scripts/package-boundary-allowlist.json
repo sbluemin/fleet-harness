@@ -67,12 +67,6 @@
   },
   {
     "rule": "R1",
-    "from": "runtime/fleet-protocol/features/objectives/shared/types.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-protocol/features/workspace/shared/conversation-pill.ts",
     "to": "react",
     "owner": "core"

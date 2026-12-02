@@ -15,7 +15,8 @@ import { EvidenceError, readSharedEvidence } from "./evidence.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
-import { criterionProposalSchema, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_MISSION_TITLE, missionTextSchema, missionTitleSchema, MAX_SHORT_INPUT, followupBodySchema, followupReviseSchema, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, retrospectiveSchema, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
+import { MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_MISSION_TITLE, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
+import { criterionProposalSchema, followupBodySchema, followupReviseSchema, missionTextSchema, missionTitleSchema, retrospectiveSchema } from "./schemas/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 
 /**

@@ -17,9 +17,20 @@ import { RESULT_LIMITS, type CompletionResultInput, type EvidenceMetadata, type 
 import { artifactTarget, checkedResultInput, completionResultsSchema, evidenceMetadataSchema, patchedResultInput, prObservationSchema, prTarget, resultIdentity, ResultValidationError, storedEvidenceSchema, storedResultsSchema } from "./schemas/results.js";
 import { EVIDENCE_EXTENSIONS, type EvidenceBytes } from "./evidence.js";
 import { deriveFailedOutcome } from "./views.js";
+import { storedDecisionHeader } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import {
+  objectiveActionSchema,
+  objectiveActorSchema,
+  objectiveMemberHistorySchema,
+  objectiveRequestSourceSchema,
+  storedConsultationsSchema,
+  storedDecisionFieldsSchema,
+  storedExtensionsSchema,
+  storedPersonHoldSchema,
+} from "./schemas/types.js";
 import {
   MAX_CRITERIA,
-  MAX_OBJECTIVE_ACTIONS, objectiveActorSchema, objectiveActionSchema, objectiveMemberHistorySchema, objectiveRequestSourceSchema,
+  MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,
   MAX_CRITERION_TEXT,
   MAX_FOLLOWUPS,
@@ -83,17 +94,12 @@ import {
   MAX_COMMODORE_WHY,
   MAX_DECISION_ANSWER,
   MAX_DECISION_QUESTION,
-  storedDecisionHeader,
-  storedDecisionFieldsSchema,
-  storedConsultationsSchema,
   MAX_CONSULTATION_TEXT,
   type StoredConsultation,
-  storedPersonHoldSchema,
   MAX_PERSON_HOLD_REASON,
   type ObjectivePersonHold,
   type PersonHoldTarget,
   type StoredPersonHold,
-  storedExtensionsSchema,
   MAX_CONTEXT,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 
