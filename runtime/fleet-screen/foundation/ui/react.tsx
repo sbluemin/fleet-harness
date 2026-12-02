@@ -9,6 +9,7 @@ import {
   usePopupLayerId,
   usePopupViewportFit,
 } from "./popup-layer.js";
+import { getConsoleAreaElement, getConsoleAreaRect, subscribeConsoleAreaResize } from "./console-area.js";
 export interface FeatureErrorBoundaryProps {
   readonly children: React.ReactNode;
   readonly fallback?: React.ReactNode;
@@ -128,7 +129,7 @@ function enabledIndices(options: readonly SelectOption[]): readonly number[] {
 
 
 function computePopupStyle(
-  trigger: DOMRect,
+  trigger: Pick<DOMRect, "left" | "right" | "top" | "bottom" | "width">,
   placement: "up" | "down",
   compact: boolean,
   viewport: { readonly width: number; readonly height: number },
@@ -159,7 +160,7 @@ function computePopupStyle(
 }
 
 
-function resolvePlacement(trigger: DOMRect, viewportHeight: number): "up" | "down" {
+function resolvePlacement(trigger: Pick<DOMRect, "top" | "bottom">, viewportHeight: number): "up" | "down" {
   const spaceBelow = viewportHeight - trigger.bottom - POPUP_OFFSET_PX;
   const spaceAbove = trigger.top - POPUP_OFFSET_PX;
   return spaceBelow < POPUP_MAX_HEIGHT_PX && spaceAbove > spaceBelow ? "up" : "down";
@@ -228,9 +229,24 @@ export function useSelect({
     const win = getOwnerWindow(trigger);
     if (!trigger || !win) return;
     const rect = trigger.getBoundingClientRect();
-    const nextPlacement = resolvePlacement(rect, win.innerHeight);
+    const areaEl = getConsoleAreaElement();
+    const useArea = !areaEl || areaEl.ownerDocument === trigger.ownerDocument;
+    const area = useArea
+      ? getConsoleAreaRect(win)
+      : { left: 0, top: 0, width: win.innerWidth, height: win.innerHeight };
+    // `.console-area`가 fixed 기준 상자이므로 기준 상자의 원점(대부분 0,0)만큼 보정한다.
+    const originX = areaEl && useArea ? area.left : 0;
+    const originY = areaEl && useArea ? area.top : 0;
+    const localTrigger = {
+      left: rect.left - originX,
+      right: rect.right - originX,
+      top: rect.top - originY,
+      bottom: rect.bottom - originY,
+      width: rect.width,
+    };
+    const nextPlacement = resolvePlacement(localTrigger, area.height);
     setPlacement(nextPlacement);
-    setPopupStyle(computePopupStyle(rect, nextPlacement, compact, { width: win.innerWidth, height: win.innerHeight }));
+    setPopupStyle(computePopupStyle(localTrigger, nextPlacement, compact, { width: area.width, height: area.height }));
   }, [compact]);
 
   const open = React.useCallback(
@@ -261,13 +277,12 @@ export function useSelect({
   React.useLayoutEffect(() => {
     if (!isOpen) return;
     updatePopupPosition();
-    const win = getOwnerWindow(triggerRef.current);
     const doc = getOwnerDocument(triggerRef.current);
-    if (!win || !doc) return;
-    win.addEventListener("resize", updatePopupPosition);
+    if (!doc) return;
+    const unsubResize = subscribeConsoleAreaResize(updatePopupPosition);
     doc.addEventListener("scroll", updatePopupPosition, true);
     return () => {
-      win.removeEventListener("resize", updatePopupPosition);
+      unsubResize();
       doc.removeEventListener("scroll", updatePopupPosition, true);
     };
   }, [isOpen, updatePopupPosition]);

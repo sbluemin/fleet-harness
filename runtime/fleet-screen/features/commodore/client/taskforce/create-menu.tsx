@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { requestCommodoreCreate } from "../commodore-create-modal.js";
@@ -19,27 +20,68 @@ export function TaskforceCreateMenu({ children, taskforce = true, extra, extraCo
   const language = useConsoleLocale(); const t = taskforceT(language);
   useShortcutOverrides();
   const shortcut = shortcutCommandLabel("console.new-taskforce");
+  const layerId = usePopupLayerId();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const button = useRef<HTMLButtonElement>(null); const menu = useRef<HTMLDivElement>(null);
-  const close = () => { setAnchor(null); button.current?.focus(); };
-  useEffect(() => {
-    if (!anchor) return;
-    menu.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const dismiss = () => setAnchor(null);
-    window.addEventListener("resize", dismiss); window.addEventListener("blur", dismiss);
-    return () => { window.removeEventListener("resize", dismiss); window.removeEventListener("blur", dismiss); };
-  }, [anchor]);
+  const close = () => {
+    setAnchor(null);
+    getOwnerWindow(button.current)?.focus?.();
+    button.current?.focus();
+  };
+  const anchorRefs = useMemo(() => [button] as const, []);
+  usePopupDismiss({
+    open: anchor !== null,
+    layerId,
+    surfaceRef: menu,
+    anchorRefs,
+    outsidePolicy: "topmost",
+    dismissOnBlur: true,
+    dismissOnResize: true,
+    onDismiss: (reason) => {
+      if (reason === "escape") close();
+      else setAnchor(null);
+    },
+  });
+  usePopupFocus({
+    open: anchor !== null,
+    layerId,
+    containerRef: menu,
+    autoFocus: true,
+    trapTab: false,
+    restoreFocus: false,
+  });
   const trailing = extra ? Math.max(1, extraCount) : 0;
   const rows = 1 + (taskforce ? 1 : 0) + trailing;
   const reserve = 48 + rows * 36 + (trailing > 0 ? 12 : 0);
-  return <><button ref={button} type="button" className="conversation-round" aria-label={t("taskforce.createMenu")} title={t("taskforce.createMenu")} aria-haspopup="menu" aria-expanded={anchor !== null} data-create-menu="sidebar" onClick={() => setAnchor(anchor ? null : button.current?.getBoundingClientRect() ?? null)}>{children}</button>
-    {anchor ? createPortal(<div className="group-context-menu-overlay" data-native-browser-transparent role="presentation" onPointerDown={() => setAnchor(null)}><div ref={menu} className="theater-menu taskforce-create-menu" role="menu" aria-label={t("taskforce.createMenu")} style={{ position: "fixed", left: Math.max(8, Math.min(anchor.right - 220, window.innerWidth - 228)), top: Math.min(anchor.bottom + 6, window.innerHeight - reserve), minWidth: 220 }} onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
-      const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])]; const index = items.indexOf(document.activeElement as HTMLButtonElement);
-      if (event.key === "Escape" || event.key === "Tab") { if (event.key === "Escape") event.preventDefault(); close(); }
-      else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) { event.preventDefault(); const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; items[next]?.focus(); }
-    }}>
-      <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); requestCommodoreCreate(); }}><span className="theater-menu-check" aria-hidden="true"><CommodoreIcon /></span><span className="theater-menu-label">{t("taskforce.newCommodore")}</span></button>
-      {taskforce ? <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); requestTaskforceCreate(); }}><span className="theater-menu-check" aria-hidden="true"><TaskforceIcon /></span><span className="theater-menu-label">{t("taskforce.new")}</span>{shortcut ? <kbd className="taskforce-menu-shortcut">{shortcut}</kbd> : null}</button> : null}
-      {extra ? <><div className="theater-menu-divider" role="separator" />{extra(close, () => button.current)}</> : null}
-    </div></div>, document.body) : null}</>;
+  const area = getConsoleAreaRect(getOwnerWindow(button.current));
+  const origin = getFixedOrigin(menu.current ?? button.current);
+  return <>
+    <button ref={button} type="button" className="conversation-round" aria-label={t("taskforce.createMenu")} title={t("taskforce.createMenu")} aria-haspopup="menu" aria-expanded={anchor !== null} data-create-menu="sidebar" onClick={() => setAnchor(anchor ? null : button.current?.getBoundingClientRect() ?? null)}>{children}</button>
+    <PopupPortal open={anchor !== null} layerId={layerId} mode="modal">
+      <div className="group-context-menu-overlay" role="presentation">
+        <div
+          ref={menu}
+          className="theater-menu taskforce-create-menu"
+          role="menu"
+          aria-label={t("taskforce.createMenu")}
+          style={anchor ? { position: "fixed", left: Math.max(8, Math.min((anchor.right - origin.x) - 220, area.width - 228)), top: Math.min((anchor.bottom - origin.y) + 6, area.height - reserve), minWidth: 220 } : undefined}
+          onKeyDown={(event) => {
+            const doc = getOwnerDocument(menu.current);
+            const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+            const index = items.indexOf(doc?.activeElement as HTMLButtonElement);
+            if (event.key === "Tab") { close(); }
+            else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+              event.preventDefault();
+              const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+              items[next]?.focus();
+            }
+          }}
+        >
+          <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); requestCommodoreCreate(); }}><span className="theater-menu-check" aria-hidden="true"><CommodoreIcon /></span><span className="theater-menu-label">{t("taskforce.newCommodore")}</span></button>
+          {taskforce ? <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); requestTaskforceCreate(); }}><span className="theater-menu-check" aria-hidden="true"><TaskforceIcon /></span><span className="theater-menu-label">{t("taskforce.new")}</span>{shortcut ? <kbd className="taskforce-menu-shortcut">{shortcut}</kbd> : null}</button> : null}
+          {extra ? <><div className="theater-menu-divider" role="separator" />{extra(close, () => button.current)}</> : null}
+        </div>
+      </div>
+    </PopupPortal>
+  </>;
 }

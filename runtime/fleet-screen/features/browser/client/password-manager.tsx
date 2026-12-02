@@ -1,6 +1,6 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { useDesktopShellHome } from "../../../core/client/src/integration/desktop-shell.js";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
+import { getTransitionalServer, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { SettingsGroup, SettingsItem, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { getT } from "./i18n.js";
@@ -29,7 +29,7 @@ const MASK = "••••••••";
  */
 export function PasswordManagerCard() {
   const t = getT(useConsoleLocale());
-  const home = useDesktopShellHome();
+  const serverId = getTransitionalServer()?.id ?? null;
   const [vault, setVault] = useState<PasswordVaultView | null>(null);
   const [query, setQuery] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -41,6 +41,7 @@ export function PasswordManagerCard() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (serverId === null) return;
     let current = true;
     const refresh = () => {
       void loadPasswordVault().then((next) => {
@@ -48,7 +49,7 @@ export function PasswordManagerCard() {
         setVault(next);
         setLoadError(null);
       }).catch((error: unknown) => {
-        if (!current || home.pending) return;
+        if (!current) return;
         setLoadError(messageFor(t, error));
       });
     };
@@ -59,7 +60,7 @@ export function PasswordManagerCard() {
       window.removeEventListener("focus", refresh);
       setRevealed(new Map());
     };
-  }, [home.origin, home.pending, t]);
+  }, [serverId, t]);
 
   const forget = () => { setRevealed(new Map()); setCopiedId(null); };
   const closeDetail = () => { setDetailOrigin(null); forget(); setActionError(null); };
@@ -73,7 +74,7 @@ export function PasswordManagerCard() {
   const reload = async () => setVault(await loadPasswordVault());
   const sites = vault ? sitesForQuery(vault.entries, query) : [];
   const accounts = detailOrigin ? (vault?.entries.filter((entry) => entry.origin === detailOrigin) ?? []) : [];
-  const alert = actionError ?? (home.pending ? null : loadError);
+  const alert = actionError ?? loadError;
 
   return (
     <>
@@ -294,24 +295,31 @@ function AddForm({ busy, onCancel, onSubmit }: {
 
 function PasswordDialog({ title, onClose, children }: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) {
   const titleId = useId();
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return createPortal(
-    <div className="settings-password-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="settings-password-dialog">
-        <h2 id={titleId} className="settings-password-hidden">{title}</h2>
-        {children}
+  const layerId = usePopupLayerId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: dialogRef,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: dialogRef,
+    trapTab: true,
+    restoreFocus: true,
+  });
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="settings-password-scrim">
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="settings-password-dialog">
+          <h2 id={titleId} className="settings-password-hidden">{title}</h2>
+          {children}
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 
@@ -319,12 +327,14 @@ function SiteIcon({ origin, size }: { readonly origin: string; readonly size: nu
   const [phase, setPhase] = useState<"pending" | "ok" | "bad">("pending");
   const label = passwordSiteLabel(origin).replace(/^www\./, "");
   const initial = label.charAt(0).toUpperCase() || "•";
+  const faviconPath = `/api/v1/browser/passwords/favicon?origin=${encodeURIComponent(origin)}`;
+  const faviconSrc = getTransitionalServer() ? serverMediaUrl(faviconPath) : faviconPath;
   return (
     <span className="settings-password-icon" style={{ width: size, height: size }}>
       {phase === "ok" ? null : <span className="settings-password-badge" aria-hidden="true">{initial}</span>}
       {phase === "bad" ? null : (
         <img
-          src={`/api/v1/browser/passwords/favicon?origin=${encodeURIComponent(origin)}`}
+          src={faviconSrc}
           alt=""
           width={size}
           height={size}

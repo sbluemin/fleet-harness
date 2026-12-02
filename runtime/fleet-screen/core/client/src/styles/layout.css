@@ -1,9 +1,55 @@
+/* 콘솔 본문(Console 영역)과 오른쪽 Fleet Browser 칸의 최상위 수평 분할 틀(계약 6.4·v0.42 6.3 규칙 1).
+   웹·모바일(`pages === null`)에서는 `.browser-column-split`이 그려지지 않아 `.console-area`·`.console-shell`이 100% 폭을 그대로 차지한다. */
+.console-layout-frame {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Console 영역(계약 v0.42 6.3 규칙 1): 브라우저 칸을 뺀 나머지 영역.
+   - `container-type: inline-size; container-name: console-area;`로 폭 컨테이너 질의 기준을 세우고
+     `contain: layout;`으로 모든 `position: fixed` 팝업·스크림의 기준 상자를 이 영역에 고정한다.
+   - 영역 자기 크기는 `--console-vw`에 기대지 않는다(`flex: 1 1 0%`).
+   - 화면 문서 팝업 뿌리(`.console-area-popup-root`)는 이 요소의 직계 자손이자 `.console-shell`의 형제로 두어
+     모달의 `.console-shell.inert = true`가 팝업 자체를 잠그지 않으면서도 기준 상자·`--console-vw`·`@container console-area`를 상속한다. */
+.console-layout-frame > .console-area {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+  container-name: console-area;
+  contain: layout;
+}
+
+.console-area-popup-root {
+  display: contents;
+}
+
+/* 브라우저 칸이 열려 있을 때 콘솔 최소 폭 600px를 지키고(창이 좁아지면 칸부터 줄어듦),
+   우상단 네이티브 캡션 버튼 예약은 브라우저 칸 위로 넘어가므로 콘솔 영역에서는 0으로 접는다. */
+.console-layout-frame:has(> .browser-column-split) > .console-area {
+  min-width: 600px;
+  --titlebar-trailing-width: 0px;
+  --titlebar-trailing-height: 0px;
+}
+
 .console-shell {
   --z-floating: 60;
   position: relative;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
+  width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -247,8 +293,8 @@
 .update-outcome-dismiss:hover { color: var(--text-primary); }
 
 /* 창 오른쪽 위 네이티브 캡션 버튼 예약 폭(`titleBar.cutouts.trailing`).
-   플릿 브라우저 칸이 붙어 있으면 캡션 버튼이 그 칸 위에 서므로 비우지 않는다. */
-html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outcome {
+   플릿 브라우저 칸이 붙어 있으면 `.console-area`에서 `--titlebar-trailing-width: 0px`로 덮어 자동으로 접힌다. */
+html[data-titlebar-trailing="true"] .update-outcome {
   padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px));
 }
 
@@ -370,7 +416,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   font: var(--weight-medium) var(--t-xs) var(--font-ui);
   /* 이름은 한 줄이고, 닫힌 문의 까닭처럼 긴 문장만 접힌다. */
   width: max-content;
-  max-width: min(48ch, calc(100vw - 16px));
+  max-width: min(48ch, calc(100 * var(--console-vw) - 16px));
   white-space: normal;
   word-break: keep-all;
   opacity: 0;
@@ -496,13 +542,32 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  padding-left: calc(var(--space-2) + var(--titlebar-leading-width, 0px));
-  padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px));
+  padding-top: calc(var(--space-1) + var(--m-safe-top, var(--fleet-shell-inset-top, env(safe-area-inset-top, 0px))));
+  padding-bottom: var(--space-1);
+  padding-left: calc(var(--space-2) + var(--titlebar-leading-width, 0px) + var(--m-safe-left, var(--fleet-shell-inset-left, env(safe-area-inset-left, 0px))));
+  padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px) + var(--m-safe-right, var(--fleet-shell-inset-right, env(safe-area-inset-right, 0px))));
   border-bottom: 1px solid var(--hairline);
   background: var(--surface-chrome);
   overflow-x: auto;
   flex: none;
+}
+
+/* 서버 전환 바가 맨 위에서 상단 안전 영역을 이미 소비했으므로,
+   그 아래 본문(`.mobile-frame-head`·모바일 메뉴·배너·전체 시트)이 `--m-safe-top`을 두 번 띄우지 않게 0으로 접는다.
+   M2에서 서버 전환이 모바일 프레임 머리로 통합되면 이 보정은 함께 걷는다. */
+.screen-root-frame[data-has-server-bar="true"] > .screen-root-body {
+  --m-safe-top: 0px;
+}
+
+:root[data-view-mode="mobile"] .screen-root-frame[data-has-server-bar="true"] > .screen-root-body {
+  --m-fade-top: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--m-bg) 90%, transparent) 0,
+    color-mix(in srgb, var(--m-bg) 80%, transparent) 0px,
+    color-mix(in srgb, var(--m-bg) 52%, transparent) 30px,
+    color-mix(in srgb, var(--m-bg) 20%, transparent) 58px,
+    transparent 84px
+  );
 }
 
 .screen-server-chip {
@@ -658,7 +723,8 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
 }
 
 .screen-monitoring-bar,
-.screen-readonly-notice {
+.screen-readonly-notice,
+.screen-add-notice {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -669,4 +735,9 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
   color: var(--text-secondary);
   font-size: var(--t-xs);
   flex: none;
+}
+
+.screen-add-notice {
+  background: var(--coral-glow);
+  color: var(--coral-ink);
 }

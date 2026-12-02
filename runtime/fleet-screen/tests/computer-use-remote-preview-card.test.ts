@@ -2,7 +2,15 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import {
+  bindTestStorage,
+  createFakeManagedConsoleControls,
+  createFakeServerConnection,
+  type BoundTestStorage,
+} from "../core/client/src/runtime/fake-slots.js";
+import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
+import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
+import type { ManagedConsoleControls } from "../slots/index.js";
 
 /** 콘솔 SSE 채널을 손으로 흘린다 — 서버가 어느 화면에 무엇을 보내는지는 서버 테스트가 고정한다. */
 const channels = new Map<string, Set<(payload: unknown) => void>>();
@@ -17,7 +25,6 @@ vi.mock("../core/client/src/integration/objective-records-sse.js", () => ({
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
 
 const { ComputerScreenShare, ComputerScreenShareProvider } = await import("../features/computer-use/client/computer-screen-share.js");
-const { createFakeManagedConsoleControls } = await import("../core/client/src/runtime/fake-slots.js");
 const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
 
 const target = { id: "target-1", ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
@@ -29,6 +36,8 @@ let objectUrls = 0;
 let initialState: (() => Promise<Response>) | null = null;
 const mounted: (() => void)[] = [];
 let testStorage: BoundTestStorage | null = null;
+let boundServer: ServerStore | null = null;
+let unbindServer: (() => void) | null = null;
 
 beforeEach(() => {
   testStorage = bindTestStorage();
@@ -50,29 +59,48 @@ beforeEach(() => {
     if (path.startsWith(REMOTE_PREVIEW_STATE_PATH) && initialState) return initialState();
     return new Response(JSON.stringify({}), { status: 404 });
   });
-  vi.stubGlobal("fetch", fetchMock);
+  const conn = createFakeServerConnection({
+    id: "srv-home",
+    kind: "home",
+    status: "open",
+    onRequest: (path, init) => fetchMock(path, init),
+  });
+  boundServer = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+  unbindServer = bindTransitionalServer(boundServer);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:frame-${++objectUrls}`, revokeObjectURL: () => undefined }));
 });
 afterEach(() => {
   for (const cleanup of mounted.splice(0)) cleanup();
+  unbindServer?.();
+  unbindServer = null;
+  boundServer?.dispose();
+  boundServer = null;
   testStorage?.unbind();
   testStorage = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  delete document.documentElement.dataset.desktopShell;
 });
 
 const frame = (bytes = [0xff, 0xd8, 0xff, 0xd9]): Responder => async () => new Response(new Uint8Array(bytes), { status: 200, headers: { "content-type": "image/jpeg", "x-fleet-preview-seq": "1", "x-fleet-preview-age-ms": "0" } });
 const refused = (status: number): Responder => async () => new Response(JSON.stringify({ error: "x" }), { status });
 const offline: Responder = async () => { throw new TypeError("network"); };
 
-async function mount() {
+async function mount(options?: { readonly managed?: ManagedConsoleControls | null; readonly connectionId?: string | null }) {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
   mounted.push(() => { act(() => root.unmount()); node.remove(); });
-  await act(async () => { root.render(createElement(ComputerScreenShareProvider, null, createElement(ComputerScreenShare, { commodoreId: "commodore-1" }))); });
+  await act(async () => {
+    root.render(createElement(
+      ComputerScreenShareProvider,
+      {
+        ...(options?.managed !== undefined ? { managed: options.managed } : {}),
+        ...(options?.connectionId !== undefined ? { connectionId: options.connectionId } : {}),
+        children: createElement(ComputerScreenShare, { commodoreId: "commodore-1" }),
+      },
+    ));
+  });
   return node;
 }
 const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
@@ -148,11 +176,10 @@ it("says the host turned previews off only from the server state, and removes th
 });
 
 it("on the host Desktop, shares the existing window track only while a remote device watches and says so on the card", async () => {
-  document.documentElement.dataset.desktopShell = "true";
   const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 1440, height: 900 }) };
-  const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
-  const getDisplayMedia = vi.fn(async () => stream);
-  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getDisplayMedia } });
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  const captureWindow = vi.fn(async () => ({ ok: true as const, stream }));
+  const managed = { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow };
   vi.stubGlobal("ImageCapture", class { grabFrame() { return Promise.resolve({ width: 1440, height: 900, close: () => undefined }); } });
   const drawn: number[][] = [];
   vi.stubGlobal("OffscreenCanvas", class {
@@ -161,10 +188,10 @@ it("on the host Desktop, shares the existing window track only while a remote de
     convertToBlob() { return Promise.resolve(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: "image/jpeg" })); }
   });
   HTMLMediaElement.prototype.play = () => Promise.resolve();
-  const node = await mount();
+  const node = await mount({ managed, connectionId: "srv-home" });
   await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture" } }); });
   await flush();
-  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+  expect(captureWindow).toHaveBeenCalledTimes(1);
   const card = node.querySelector(".computer-screen-share")!;
   expect(card.getAttribute("aria-label")).toBe("Live screen preview");
   expect(card.querySelector(".computer-screen-share-remote")).toBeNull();
@@ -179,7 +206,7 @@ it("on the host Desktop, shares the existing window track only while a remote de
   expect(String(uploads()[0]![0])).toBe(`${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=target-1`);
   expect(drawn[0]).toEqual([480, 300]);
   // 새 캡처를 열지 않는다 — 이미 받은 창 트랙만 쓴다.
-  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+  expect(captureWindow).toHaveBeenCalledTimes(1);
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
   const stopped = uploads().length;
@@ -189,10 +216,10 @@ it("on the host Desktop, shares the existing window track only while a remote de
 });
 
 it("uses a still instead of a stream only while the host card is visible or a remote viewer is watching", async () => {
-  document.documentElement.dataset.desktopShell = "true";
   const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 480, height: 300 }) };
-  const getDisplayMedia = vi.fn(async () => ({ getTracks: () => [track], getVideoTracks: () => [track] }));
-  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getDisplayMedia } });
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  const captureWindow = vi.fn(async () => ({ ok: true as const, stream }));
+  const managed = { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow };
   HTMLMediaElement.prototype.play = () => Promise.resolve();
   let setInView: (visible: boolean) => void = () => undefined;
   vi.stubGlobal("IntersectionObserver", class {
@@ -210,20 +237,20 @@ it("uses a still instead of a stream only while the host card is visible or a re
   const requests = (prefix: string) => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(prefix));
   const stills = () => requests(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH);
   const uploads = () => requests(DESKTOP_REMOTE_PREVIEW_FRAME_PATH);
-  const node = await mount();
+  const node = await mount({ managed, connectionId: "srv-home" });
   Object.defineProperties(node, { clientWidth: { value: 1200 }, clientHeight: { value: 800 } });
   const setOffscreen = (offscreen: boolean) => act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture", offscreen } }); });
   await setOffscreen(true);
   await flush(2000);
   expect(stills()).toHaveLength(0);
-  expect(getDisplayMedia).not.toHaveBeenCalled();
+  expect(captureWindow).not.toHaveBeenCalled();
 
   await act(async () => { setInView(true); });
   await flush();
   expect(node.querySelector(".computer-screen-share img")?.getAttribute("src")).toBe("blob:frame-1");
   expect(stills()[0]).toEqual([`${DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH}?target=target-1`, expect.objectContaining({ method: "POST" })]);
   expect(uploads()).toHaveLength(0);
-  expect(getDisplayMedia).not.toHaveBeenCalled();
+  expect(captureWindow).not.toHaveBeenCalled();
 
   frameAvailable = false;
   await flush(1000);
@@ -241,12 +268,12 @@ it("uses a still instead of a stream only while the host card is visible or a re
   await flush(1000);
   expect(stills().length).toBeGreaterThan(stopped);
   expect(uploads()[0]).toEqual([`${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=target-1`, expect.objectContaining({ method: "POST", body: expect.anything() })]);
-  expect(getDisplayMedia).not.toHaveBeenCalled();
+  expect(captureWindow).not.toHaveBeenCalled();
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
   await setOffscreen(false);
   await flush();
-  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+  expect(captureWindow).toHaveBeenCalledTimes(1);
   const restored = node.querySelector<HTMLVideoElement>(".computer-screen-share video")!;
   const card = node.querySelector<HTMLElement>(".computer-screen-share")!;
   expect(card.style.height).toBe("160px");
@@ -258,7 +285,7 @@ it("uses a still instead of a stream only while the host card is visible or a re
   await setOffscreen(true);
   expect(track.stop).toHaveBeenCalledTimes(1);
   expect(node.querySelector(".computer-screen-share video")).toBeNull();
-  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+  expect(captureWindow).toHaveBeenCalledTimes(1);
 });
 
 it("recovers a preview that was already running when the screen subscribed after the stream's first state frame", async () => {
@@ -281,10 +308,10 @@ it("does not let a late initial read undo a newer state that the stream already 
 });
 
 it("says the window is minimized instead of leaving the offscreen card blank, only while the host reports it minimized", async () => {
-  document.documentElement.dataset.desktopShell = "true";
   const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 480, height: 300 }) };
-  const getDisplayMedia = vi.fn(async () => ({ getTracks: () => [track], getVideoTracks: () => [track] }));
-  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getDisplayMedia } });
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  const captureWindow = vi.fn(async () => ({ ok: true as const, stream }));
+  const managed = { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow };
   HTMLMediaElement.prototype.play = () => Promise.resolve();
   vi.stubGlobal("IntersectionObserver", class {
     constructor(callback: IntersectionObserverCallback) { queueMicrotask(() => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)); }
@@ -294,7 +321,7 @@ it("says the window is minimized instead of leaving the offscreen card blank, on
   const original = fetchMock.getMockImplementation()!;
   // 최소화된 창은 정지 화면이 없다 — 서버는 204로 답한다.
   fetchMock.mockImplementation(async (path: string, init?: RequestInit) => path.startsWith(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH) ? new Response(null, { status: 204 }) : original(path, init));
-  const node = await mount();
+  const node = await mount({ managed, connectionId: "srv-home" });
   const setState = (state: { offscreen: boolean; minimized?: boolean }) => act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture", ...state } }); });
   const note = () => node.querySelector(".computer-screen-share-still.is-minimized");
 
@@ -314,7 +341,7 @@ it("says the window is minimized instead of leaving the offscreen card blank, on
   await flush();
   expect(note()).toBeNull();
   expect(node.querySelector(".computer-screen-share video")).not.toBeNull();
-  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+  expect(captureWindow).toHaveBeenCalledTimes(1);
 });
 
 it("tells a remote full viewer the host window is minimized instead of counting the delay, and resumes the still after restore", async () => {
@@ -353,40 +380,10 @@ it("does not show the minimized note while the host turned remote previews off",
   expect(node.querySelector(".computer-screen-share")!.textContent).toBe("Remote preview is off in the host settings.");
 });
 
-it("keeps an active capture stream alive across provider re-renders on both legacy and ManagedConsoleControls paths", async () => {
+it("keeps an active capture stream alive across provider re-renders on the ManagedConsoleControls path", async () => {
   HTMLMediaElement.prototype.play = () => Promise.resolve();
 
-  // 1. Legacy path (managed omitted): re-rendering provider must not tear down or re-acquire the active track.
-  document.documentElement.dataset.desktopShell = "true";
-  const legacyTrack = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 800, height: 600 }) };
-  const getDisplayMedia = vi.fn(async () => ({ getTracks: () => [legacyTrack], getVideoTracks: () => [legacyTrack] }));
-  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getDisplayMedia } });
-
-  const legacyNode = document.createElement("div");
-  document.body.append(legacyNode);
-  const legacyRoot = createRoot(legacyNode);
-  mounted.push(() => { act(() => legacyRoot.unmount()); legacyNode.remove(); });
-  const renderLegacy = (tick: number) => act(async () => {
-    legacyRoot.render(createElement(ComputerScreenShareProvider, { key: "same", children: createElement("div", { "data-tick": tick }, createElement(ComputerScreenShare, { commodoreId: "commodore-1" })) }));
-  });
-  await renderLegacy(1);
-  await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Legacy" } }); });
-  await flush();
-  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-  expect(legacyNode.querySelector(".computer-screen-share video")).not.toBeNull();
-
-  await renderLegacy(2);
-  await renderLegacy(3);
-  await flush();
-  expect(legacyTrack.stop).not.toHaveBeenCalled();
-  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
-  expect(legacyNode.querySelector(".computer-screen-share video")).not.toBeNull();
-
-  // Unmount legacy before testing slot path cleanly.
-  mounted.pop()!();
-  delete document.documentElement.dataset.desktopShell;
-
-  // 2. ManagedConsoleControls slot path: captures via captureWindow, survives target-list updates still containing connectionId, and stops when target leaves.
+  // ManagedConsoleControls slot path: captures via captureWindow, survives target-list updates still containing connectionId, and stops when target leaves.
   const slotTrack = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 1024, height: 768 }) };
   const slotStream = { getTracks: () => [slotTrack], getVideoTracks: () => [slotTrack] } as unknown as MediaStream;
   const baseManaged = createFakeManagedConsoleControls(["srv-home"]);
@@ -409,7 +406,6 @@ it("keeps an active capture stream alive across provider re-renders on both lega
   await flush();
   expect(captureWindow).toHaveBeenCalledTimes(1);
   expect(captureWindow).toHaveBeenCalledWith("srv-home", "target-1");
-  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
   expect(slotNode.querySelector(".computer-screen-share video")).not.toBeNull();
 
   // Target list updates with another server while srv-home remains managed + provider re-renders -> stream stays live.

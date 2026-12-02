@@ -1,12 +1,17 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
-import { isFleetMobileShell, openInDefaultOsBrowser } from "@fleet-console/link/core";
-import { createPortal } from "react-dom";
+import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import {
+  getTransitionalServer,
+  getTransitionalSlots,
+  serverMediaUrl,
+} from "../../../core/client/src/runtime/transitional/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -219,6 +224,19 @@ function initialsOf(name: string): string {
   return (words.length === 1 ? first(words[0]!) : first(words[0]!) + first(words[1]!)).toUpperCase();
 }
 
+function resolvePluginMediaUrl(path: string): string {
+  return getTransitionalServer() ? serverMediaUrl(path) : path;
+}
+
+function openExternalAuthUrl(url: string): void {
+  const openExternal = getTransitionalSlots()?.shell.openExternal;
+  if (openExternal) {
+    openExternal(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 /**
  * 마켓플레이스·플러그인 머리 타일 — 아이콘이 없으면(대부분이다) 무채색 이니셜, 플러그인이 낸 아이콘이 있으면 같은 자리·같은 모서리의
  * 그림이다. 그림을 읽지 못하면 이니셜로 돌아간다. 이름은 옆 글자가 말하므로 타일은 장식이다.
@@ -228,7 +246,7 @@ function PluginTile({ name, iconId, size }: { readonly name: string; readonly ic
   if (iconId && broken !== iconId) {
     return (
       <span className={`commodore-tile is-${size} has-icon`} aria-hidden="true">
-        <img src={pluginIconPath(iconId)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(iconId)} />
+        <img src={resolvePluginMediaUrl(pluginIconPath(iconId))} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(iconId)} />
       </span>
     );
   }
@@ -253,7 +271,10 @@ function closeGlobalPalette(): void {
   const trigger = globalTrigger;
   globalTrigger = null;
   for (const listener of globalPaletteListeners) listener();
-  trigger?.focus({ preventScroll: true });
+  if (trigger?.isConnected) {
+    getOwnerWindow(trigger)?.focus?.();
+    trigger.focus({ preventScroll: true });
+  }
 }
 
 /** 팔레트는 footer·사령관 설정의 수명과 독립적으로 한 번만 선다. */
@@ -295,7 +316,9 @@ export function GlobalPluginsEntry() {
       <svg className="commodore-global-pill-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
       {plugins.length ? <span className="commodore-global-pill-count" aria-hidden="true">{plugins.length}</span> : null}
     </button>
-    {tip && !open ? createPortal(<span className="commodore-global-pill-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span>, document.body) : null}
+    <PopupPortal open={Boolean(tip && !open)} mode="passive">
+      {tip ? <span className="commodore-global-pill-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
+    </PopupPortal>
   </>;
 }
 
@@ -305,16 +328,31 @@ function ReplacementHint({ t, replacement, id }: { readonly t: T; readonly repla
   useEffect(() => {
     const row = anchor.current?.parentElement;
     if (!row || !replacement) return;
+    const ownerDoc = getOwnerDocument(row) ?? document;
     const show = () => setRect(row.getBoundingClientRect());
     const hide = () => setRect(null);
     const reposition = () => setRect((current) => current ? row.getBoundingClientRect() : null);
     row.addEventListener("pointerenter", show); row.addEventListener("pointerleave", hide);
     row.addEventListener("focusin", show); row.addEventListener("focusout", hide);
-    window.addEventListener("scroll", reposition, true); window.addEventListener("resize", reposition);
-    return () => { row.removeEventListener("pointerenter", show); row.removeEventListener("pointerleave", hide); row.removeEventListener("focusin", show); row.removeEventListener("focusout", hide); window.removeEventListener("scroll", reposition, true); window.removeEventListener("resize", reposition); };
+    ownerDoc.addEventListener("scroll", reposition, true);
+    const unsubAreaResize = subscribeConsoleAreaResize(reposition);
+    return () => { row.removeEventListener("pointerenter", show); row.removeEventListener("pointerleave", hide); row.removeEventListener("focusin", show); row.removeEventListener("focusout", hide); ownerDoc.removeEventListener("scroll", reposition, true); unsubAreaResize(); };
   }, [replacement]);
   if (!replacement) return null;
-  return <><span ref={anchor} hidden />{createPortal(<span id={id} role="tooltip" className="commodore-plugins-replacement-tip" hidden={!rect} style={rect ? { left: Math.max(12, Math.min(rect.left, window.innerWidth - 272)), top: rect.top - 8 } : undefined}>{t(replacement.reason === "same-id" ? "commodore.plugins.global.sameId" : "commodore.plugins.global.sameName", { marketplace: splitPluginId(replacement.by).marketplace })}</span>, document.body)}</>;
+  const area = getConsoleAreaRect(getOwnerWindow(anchor.current));
+  const origin = getFixedOrigin(anchor.current);
+  return (
+    <>
+      <span ref={anchor} hidden />
+      <PopupPortal open={rect !== null} mode="passive">
+        {rect ? (
+          <span id={id} role="tooltip" className="commodore-plugins-replacement-tip" style={{ left: Math.max(12, Math.min(rect.left - origin.x, area.width - 272)), top: rect.top - origin.y - 8 }}>
+            {t(replacement.reason === "same-id" ? "commodore.plugins.global.sameId" : "commodore.plugins.global.sameName", { marketplace: splitPluginId(replacement.by).marketplace })}
+          </span>
+        ) : null}
+      </PopupPortal>
+    </>
+  );
 }
 
 function GlobalPluginGroup({ t, plugins, entries, phone, auth, updateNode, reachOf, onOpenDetail, onOpenGlobal }: {
@@ -364,7 +402,7 @@ function MarketplaceTile({ marketplace, size }: { readonly marketplace: Marketpl
   return (
     <span className={`commodore-tile is-${size} commodore-market-tile${showIcon ? " has-icon" : ""}${marketplace.enabled ? "" : " is-off"}`} aria-hidden="true">
       {showIcon
-        ? <img src={marketplaceIconPath(marketplace.name)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(marketplace.name)} />
+        ? <img src={resolvePluginMediaUrl(marketplaceIconPath(marketplace.name))} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(marketplace.name)} />
         : initialsOf(marketplace.name)}
     </span>
   );
@@ -645,12 +683,18 @@ function prepareExternalWindow(): (url: string | null) => void {
     if (placeholder && !placeholder.closed) {
       try { placeholder.opener = null; placeholder.location.href = url; return; } catch { placeholder.close(); }
     }
-    openInDefaultOsBrowser(url);
+    openExternalAuthUrl(url);
   };
 }
 
-/** Console 을 이 컴퓨터의 loopback 으로 열었는가 — 아니면 인증 콜백이 브라우저 쪽 기기로 돌아오지 못한다. */
-const onConsoleComputer = (): boolean => ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
+/** Console 을 이 컴퓨터의 loopback(또는 네이티브 앱의 home 서버)으로 열었는가 — 아니면 인증 콜백이 브라우저 쪽 기기로 돌아오지 못한다. */
+const onConsoleComputer = (): boolean => {
+  const server = getTransitionalServer();
+  if (server?.kind === "remote") return false;
+  const slots = getTransitionalSlots();
+  if (slots?.shell.appVersion !== null && slots !== null && server?.kind === "home") return true;
+  return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
+};
 
 /** 전역·사령관·상세가 함께 쓰는 인라인 MCP OAuth·API 키 제어기. */
 function usePluginAuthController(t: T, scope: string | null, installedKey: string) {
@@ -673,8 +717,15 @@ function usePluginAuthController(t: T, scope: string | null, installedKey: strin
   };
   const startAuth = (pluginId: string, server: string) => {
     if (busyPlugin) return;
-    const shell = isFleetMobileShell();
-    const open = shell ? null : prepareExternalWindow();
+    const shellSlot = getTransitionalSlots()?.shell ?? null;
+    // 네이티브 모바일 앱(compact + appVersion)에서는 빈 탭 선점 없이 단추를 세우고,
+    // 네이티브 데스크톱(wide + appVersion)은 `shell.openExternal`로, 웹 탭은 팝업 차단 회피용 선점 창으로 연다.
+    const compactNative = shellSlot !== null && shellSlot.appVersion !== null && shellSlot.layout === "compact";
+    const open = compactNative
+      ? null
+      : shellSlot !== null && shellSlot.appVersion !== null
+        ? (url: string | null) => { if (url) shellSlot.openExternal(url); }
+        : prepareExternalWindow();
     setBusyPlugin(pluginId); setFailure(null); setReady(null);
     const apply = auth.track();
     void postCommodorePlugins<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { ...scopeBody, pluginId, server, action: "start" })
@@ -727,9 +778,9 @@ function usePluginAuthController(t: T, scope: string | null, installedKey: strin
               <Fragment key={server.server}>
                 <span className="commodore-plugins-state is-syncing" role="status"><span className="commodore-market-spin" aria-hidden="true" />{t("commodore.plugins.auth.pending")}</span>
                 {readyHit?.server === server.server ? (
-                  <button type="button" className="commodore-plugins-text is-go" onClick={() => { openInDefaultOsBrowser(readyHit.url); setReady(null); }}>{t("commodore.plugins.auth.openBrowser")}</button>
+                  <button type="button" className="commodore-plugins-text is-go" onClick={() => { openExternalAuthUrl(readyHit.url); setReady(null); }}>{t("commodore.plugins.auth.openBrowser")}</button>
                 ) : server.authUrl ? (
-                  <button type="button" className="commodore-plugins-text" onClick={() => { openInDefaultOsBrowser(server.authUrl!); }}>{t("commodore.plugins.auth.reopen")}</button>
+                  <button type="button" className="commodore-plugins-text" onClick={() => { openExternalAuthUrl(server.authUrl!); }}>{t("commodore.plugins.auth.reopen")}</button>
                 ) : null}
                 {server.local && !onConsoleComputer() ? (
                   <button type="button" className="commodore-plugins-text" onClick={() => setForm({ pluginId, kind: "callback", server: server.server })}>{t("commodore.plugins.auth.paste")}</button>
@@ -1108,6 +1159,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const layerId = usePopupLayerId();
   const scrollTop = useRef(0);
   const returnFocusId = useRef<string | null>(null);
   /** 상세의 제거 확인이 열려 있으면 Esc 가 그것만 닫게 한다. */
@@ -1118,11 +1170,10 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
   const holdFocus = () => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const active = document.activeElement;
+    const active = getOwnerDocument(dialog)?.activeElement ?? document.activeElement;
     if (active instanceof Node && dialog.contains(active)) return;
     dialog.focus();
   };
-  useEffect(() => { dialogRef.current?.focus(); }, []);
   useEffect(() => { holdFocus(); });
   useEffect(() => {
     if (!openedId) return;
@@ -1208,22 +1259,34 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
     setRow({ pluginId, phase: "saving" });
     void mutate(pluginId, false).then(() => { setArmed(null); setRow(null); }, (reason) => setRow({ pluginId, phase: "failed", code: codeOf(reason) }));
   };
-  useEffect(() => {
-    // 포커스가 BODY 로 빠져도 Esc 규칙은 유지된다. 다이얼로그의 onKeyDown 은 그때 이벤트를 받지 못한다.
-    const onEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (dismissConfirm.current()) return;
-      if (activeAuth.form) { activeAuth.setForm(null); return; }
-      if (pluginUpdates.trust) { pluginUpdates.setTrust(null); return; }
-      if (row?.phase === "trust") { setRow(null); return; }
-      if (openedId) { backToList(); return; }
-      onClose();
-    };
-    document.addEventListener("keydown", onEscape, true);
-    return () => document.removeEventListener("keydown", onEscape, true);
-  }, [onClose, openedId, row, pluginUpdates.trust, pluginUpdates.setTrust, activeAuth.form, activeAuth.setForm]);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: dialogRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      if (reason === "outside") {
+        onClose();
+        return;
+      }
+      if (reason === "escape") {
+        if (dismissConfirm.current()) return;
+        if (activeAuth.form) { activeAuth.setForm(null); return; }
+        if (pluginUpdates.trust) { pluginUpdates.setTrust(null); return; }
+        if (row?.phase === "trust") { setRow(null); return; }
+        if (openedId) { backToList(); return; }
+        onClose();
+      }
+    },
+  });
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: dialogRef,
+    initialFocusRef: dialogRef,
+    trapTab: true,
+    restoreFocus: false,
+  });
   const opened = openedId ? view?.plugins.find((entry) => entry.id === openedId) ?? (effectiveSet.has(openedId) ? { id: openedId, name: splitPluginId(openedId).plugin, marketplace: splitPluginId(openedId).marketplace } : null) : null;
   const openedDetail = openedId ? detailCache.get(openedId) : undefined;
   const renderUpdate = (entry: PluginCatalogEntry, visible: boolean): ReactNode => {
@@ -1354,16 +1417,17 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
     </div>
   );
 
-  return createPortal(
-    <div className={`commodore-palette-scrim${phone ? " is-phone" : " settings-modal-scrim"}`} role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div
-        ref={dialogRef}
-        className={`commodore-palette${phone ? " is-phone" : " settings-modal"}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={opened ? detailTitleId : titleId}
-        tabIndex={-1}
-      >
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className={`commodore-palette-scrim${phone ? " is-phone" : " settings-modal-scrim"}`} role="presentation">
+        <div
+          ref={dialogRef}
+          className={`commodore-palette${phone ? " is-phone" : " settings-modal"}`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={opened ? detailTitleId : titleId}
+          tabIndex={-1}
+        >
         {commodores.map((row) => <CommodoreReachWatch key={row.commodoreId} id={row.commodoreId} onChange={reportReach} />)}
         {opened ? (
           <PluginDetailView
@@ -1509,9 +1573,9 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
             </section>
           </>
         )}
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

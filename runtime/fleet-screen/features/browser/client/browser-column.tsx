@@ -3,6 +3,12 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Poin
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import {
+  getTransitionalSlots,
+  getTransitionalStorage,
+  hasTransitionalStorage,
+} from "../../../core/client/src/runtime/transitional/index.js";
+import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import {
   BROWSER_COLUMN_MIN_WIDTH_PX,
   canResizeBrowserColumn,
   clampBrowserColumnWidth,
@@ -12,6 +18,12 @@ import {
   writeBrowserColumnWidth,
 } from "./browser-pane-width.js";
 import { samePageSurface, usePagePresentation } from "./browser-page-slot.js";
+import {
+  resolveActiveBrowserPageSurface,
+  setBrowserColumnOpen,
+  useBrowserColumnOpen,
+} from "./browser-surface.js";
+import { getT as getBrowserT } from "./i18n.js";
 import "./browser-column.css";
 
 export interface BrowserColumnProps {
@@ -239,5 +251,46 @@ export function BrowserColumn({
         style={{ width: `${effectiveWidth}px` }}
       />
     </div>
+  );
+}
+
+/**
+ * `App` 최상위 수평 분할에서 콘솔 본문 오른쪽에 프롭 없이 한 줄로 꽂는 호스트 컴포넌트(계약 6.4).
+ * - `slots.pages === null`이거나 활성 서버가 없으면 아무것도 그리지 않고 어떤 리스너도 걸지 않는다(웹·모바일 0px).
+ * - 표면 식별(`PageSurface`)은 `resolveActiveBrowserPageSurface()` 한 곳에서 활성 서버의 `connectionId`로 정한다.
+ */
+export function BrowserColumnHost(): ReactElement | null {
+  const pages = getTransitionalSlots()?.pages ?? null;
+  const surface = resolveActiveBrowserPageSurface();
+  if (pages === null || surface === null) return null;
+  return <MountedBrowserColumnHost pages={pages} surface={surface} />;
+}
+
+function MountedBrowserColumnHost({
+  pages,
+  surface,
+}: {
+  readonly pages: PageSlot;
+  readonly surface: PageSurface;
+}): ReactElement | null {
+  const open = useBrowserColumnOpen(surface);
+  const widthStorage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  const dividerLabel = getBrowserT(useConsoleLocale())("terminal.browser.resizeColumn");
+  const { connectionId, surfaceId } = surface;
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      setBrowserColumnOpen({ connectionId, surfaceId }, next);
+    },
+    [connectionId, surfaceId],
+  );
+  return (
+    <BrowserColumn
+      pages={pages}
+      surface={surface}
+      open={open}
+      onOpenChange={handleOpenChange}
+      widthStorage={widthStorage}
+      dividerLabel={dividerLabel}
+    />
   );
 }

@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { SettingsRow, SettingsToggle } from "./preferences-context.js";
 
 import { useT } from "../../../core/client/src/i18n/index.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import "./commodore-session-settings.css";
 
 export interface CommodoreBasePromptState { readonly commodoreId: string; readonly basePromptEnabled: boolean }
 
 async function requestCommodoreSetting<T>(route: string, commodoreId: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/v1/agent/${route}?commodoreId=${encodeURIComponent(commodoreId)}`, {
+  const response = await serverRequest(`/api/v1/agent/${route}?commodoreId=${encodeURIComponent(commodoreId)}`, {
     ...(body === undefined ? {} : { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), signal,
   });
   const result = await response.json();

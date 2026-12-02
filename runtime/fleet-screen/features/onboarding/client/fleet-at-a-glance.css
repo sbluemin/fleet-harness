@@ -320,7 +320,7 @@
   color: var(--text-tertiary);
 }
 
-@media (max-width: 640px) {
+@container console-area (max-width: 640px) {
   .glance-stage {
     height: 230px;
   }

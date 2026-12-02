@@ -3,6 +3,7 @@ import { theaterLabelOf } from "../../../../../features/commodore/client/theater
 import { usePaneOverlay } from "../pane/use-pane-overlay.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
 import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
@@ -106,7 +107,7 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
   // 빈 대화에서는 Theater 도구의 본문을 내린다. 선택한 도구 id는 보존해 다음 대화에서 같은 도구가 다시 선다.
   // 사령관 대화는 등록 때 opensWithoutTheater 를 표시한다. Theater가 0개여도 그 패널은 연다.
   const hasPanel = activeBinding !== null && (theaterId !== null || standsWithoutTheater(activeBinding.entry));
-  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [viewportWidth, setViewportWidth] = useState(() => getConsoleAreaWidth());
   // 부유 사이드바 카드의 점유 폭 — 두 카드는 같은 층(z --z-rail)의 절대 배치라 그리드가
   // 겹침을 막아 주지 않는다. 레일 폭 상한이 이 점유를 빼지 않으면 드래그·End 키 한 번에
   // 레일 카드가 사이드바 카드를 덮는다(Codex 리뷰 확정). 아레나 좌측 인셋과 같은 산식이다.
@@ -163,12 +164,14 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
   soloPaneRef.current = soloWidth === null ? null : primaryPaneOf(activeBinding);
 
   useLayoutEffect(() => {
-    const onResize = () => {
-      const next = window.innerWidth;
+    const syncWidth = () => {
+      const next = getConsoleAreaWidth();
       setViewportWidth((current) => current === next ? current : next);
     };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    syncWidth();
+    return subscribeConsoleAreaResize((rect) => {
+      setViewportWidth((current) => current === rect.width ? current : rect.width);
+    });
   }, []);
 
   // 뷰포트 클램프 — 좁아지면 즉시 줄이고, 다시 넓어지면 기억한 외곽 폭으로 복귀한다.
@@ -204,8 +207,8 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
     const observer = new ResizeObserver(publish);
     observer.observe(root);
     for (const pane of overlays) observer.observe(pane);
-    window.addEventListener("resize", publish);
-    return () => { observer.disconnect(); window.removeEventListener("resize", publish); };
+    const unsubAreaResize = subscribeConsoleAreaResize(publish);
+    return () => { observer.disconnect(); unsubAreaResize(); };
   }, [activePanelId, overlayDetails, overlayAtRailEnd, overlayInRail, requestedExtraWidth, slotWidth]);
   useLayoutEffect(() => () => reportDetailOverlayLeft(null), []);
 

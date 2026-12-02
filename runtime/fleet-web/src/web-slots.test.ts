@@ -102,9 +102,11 @@ describe("createWebSlots and detectWebShell", () => {
     expect(slots.updates).toBeNull();
     expect(slots.fonts.bundled).toEqual(SCREEN_BUNDLED_FONTS);
     expect(slots.fonts.scale.get()).toBe(1);
+    expect(slots.fonts.deviceFonts.get()).toBe("prompt");
 
+    // Screen owns <html lang>; web setLocale is a no-op on documentElement.lang.
     slots.shell.setLocale("ko");
-    expect(docElement.lang).toBe("ko");
+    expect(docElement.lang).toBe("en");
     expect(docElement.getAttribute("data-fleet-console-ready")).toBeNull();
     slots.shell.signalReady?.();
     expect(docElement.getAttribute("data-fleet-console-ready")).toBe("");
@@ -135,6 +137,162 @@ describe("createWebSlots and detectWebShell", () => {
     handle.dispose();
     expect(slots.popups.root.get()).toBeNull();
     expect(children[0]?.removed).toBe(true);
+  });
+
+  it("tracks FontSlot.deviceFonts via Permissions API change, focus/visibility, and post-listDeviceFonts recheck", async () => {
+    const winListeners = new Map<string, Set<() => void>>();
+    const docListeners = new Map<string, Set<() => void>>();
+    const statusListeners = new Set<() => void>();
+    let visibilityState = "visible";
+    let permState: "prompt" | "granted" | "denied" = "prompt";
+    let queryCount = 0;
+
+    const permStatus = {
+      get state() {
+        return permState;
+      },
+      addEventListener(_type: "change", listener: () => void) {
+        statusListeners.add(listener);
+      },
+      removeEventListener(_type: "change", listener: () => void) {
+        statusListeners.delete(listener);
+      },
+    };
+
+    let shouldThrowOnList = false;
+    const initialQueryDeferred: { resolve: ((status: typeof permStatus) => void) | null } = { resolve: null };
+    const handle = createWebSlots({
+      document: {
+        get visibilityState() {
+          return visibilityState;
+        },
+        documentElement: { lang: "en", setAttribute() {} },
+        addEventListener(type: string, listener: () => void) {
+          let set = docListeners.get(type);
+          if (!set) {
+            set = new Set();
+            docListeners.set(type, set);
+          }
+          set.add(listener);
+        },
+        removeEventListener(type: string, listener: () => void) {
+          docListeners.get(type)?.delete(listener);
+        },
+      } as unknown as Document,
+      window: {
+        addEventListener(type: string, listener: () => void) {
+          let set = winListeners.get(type);
+          if (!set) {
+            set = new Set();
+            winListeners.set(type, set);
+          }
+          set.add(listener);
+        },
+        removeEventListener(type: string, listener: () => void) {
+          winListeners.get(type)?.delete(listener);
+        },
+        async queryLocalFonts() {
+          if (shouldThrowOnList) {
+            permState = "denied";
+            throw new Error("NotAllowedError");
+          }
+          permState = "granted";
+          return [{ family: "Inter" }];
+        },
+      },
+      permissions: {
+        query() {
+          queryCount += 1;
+          if (queryCount === 1) {
+            return new Promise((resolve) => {
+              initialQueryDeferred.resolve = resolve;
+            });
+          }
+          return Promise.resolve(permStatus);
+        },
+      },
+      connection: { isLoopback: true, fetch: async () => new Response(null, { status: 404 }) },
+    });
+
+    // Before the first permissions.query resolves, deviceFonts stays "unavailable" to avoid flashing a button.
+    expect(handle.slots.fonts.deviceFonts.get()).toBe("unavailable");
+    expect(queryCount).toBe(1);
+    initialQueryDeferred.resolve?.(permStatus);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(handle.slots.fonts.deviceFonts.get()).toBe("prompt");
+    expect(queryCount).toBe(1);
+
+    // PermissionStatus.change updates deviceFonts reactively.
+    const transitions: string[] = [];
+    handle.slots.fonts.deviceFonts.subscribe(() => transitions.push(handle.slots.fonts.deviceFonts.get()));
+    permState = "granted";
+    for (const cb of [...statusListeners]) cb();
+    expect(handle.slots.fonts.deviceFonts.get()).toBe("granted");
+    expect(transitions).toEqual(["granted"]);
+
+    // Focus re-queries permissions even when browser omits `change`.
+    permState = "prompt";
+    for (const cb of [...(winListeners.get("focus") ?? [])]) cb();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(handle.slots.fonts.deviceFonts.get()).toBe("prompt");
+
+    // Visibility return re-queries permissions too.
+    permState = "granted";
+    visibilityState = "visible";
+    for (const cb of [...(docListeners.get("visibilitychange") ?? [])]) cb();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(handle.slots.fonts.deviceFonts.get()).toBe("granted");
+
+    // listDeviceFonts() rechecks permissions on completion even without a `change` event.
+    shouldThrowOnList = true;
+    const deniedList = await handle.slots.fonts.listDeviceFonts();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(deniedList).toBeNull();
+    expect(handle.slots.fonts.deviceFonts.get()).toBe("denied");
+
+    // Unknown permission name (query throws) stays "unavailable" before rejection, then falls back to "prompt".
+    const unknownPermDeferred: { reject: ((reason?: unknown) => void) | null } = { reject: null };
+    const unknownPerm = createWebSlots({
+      document: null,
+      window: {
+        async queryLocalFonts() {
+          return [{ family: "Inter" }];
+        },
+      },
+      permissions: {
+        query() {
+          return new Promise((_resolve, reject) => {
+            unknownPermDeferred.reject = reject;
+          });
+        },
+      },
+      connection: { isLoopback: true, fetch: async () => new Response(null, { status: 404 }) },
+    });
+    expect(unknownPerm.slots.fonts.deviceFonts.get()).toBe("unavailable");
+    unknownPermDeferred.reject?.(new TypeError("Unknown permission name"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(unknownPerm.slots.fonts.deviceFonts.get()).toBe("prompt");
+    unknownPerm.dispose();
+
+    // Missing queryLocalFonts reports "unavailable".
+    const unsupported = createWebSlots({
+      document: null,
+      window: {},
+      permissions: null,
+      connection: { isLoopback: true, fetch: async () => new Response(null, { status: 404 }) },
+    });
+    expect(unsupported.slots.fonts.deviceFonts.get()).toBe("unavailable");
+    unsupported.dispose();
+
+    handle.dispose();
+    expect(statusListeners.size).toBe(0);
+    expect(winListeners.get("focus")?.size ?? 0).toBe(0);
+    expect(docListeners.get("visibilitychange")?.size ?? 0).toBe(0);
   });
 
   it("returns null from listDeviceFonts when unsupported or denied and classifies legacy shells by User-Agent", async () => {

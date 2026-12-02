@@ -13,8 +13,14 @@ type SideBarFace =
 const EMPTY_TASKFORCE_SUMMARIES: readonly TaskforceSummary[] = [];
 export { theaterInitials } from "./theater-initials.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
+import {
+  PopupPortal,
+  getOwnerWindow,
+  usePopupDismiss,
+  usePopupLayer,
+  usePopupLayerId,
+} from "@fleet-console/ui/popup-layer";
 
 import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
@@ -49,7 +55,7 @@ import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-
 import { useUnifiedSidebar } from "./unified-sidebar.js";
 import { closeRailPanel, getRailStoreSnapshot, openRailPanel } from "../../../../core/client/src/chrome/rail/rail-store.js";
 import { ConsoleRosterSection } from "./console-roster.js";
-import { useContextMenuKeyboard } from "./context-menu-keyboard.js";
+import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
 import { useAvatarClaims } from "../avatars.js";
 import { useLongPress } from "../long-press.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
@@ -599,11 +605,12 @@ export function ObjectiveRecordsSideBar({
     });
   };
 
+  const popup = usePopupLayer();
   const closeActiveContextMenu = useCallback(() => {
     const returnFocus = activeContextMenu?.returnFocus ?? null;
     setActiveContextMenu(null);
-    if (document.hasFocus()) returnFocus?.focus();
-  }, [activeContextMenu]);
+    restoreContextMenuFocus(returnFocus, popup?.getPopupDocument() ?? null, popup?.screenDocument ?? document);
+  }, [activeContextMenu, popup]);
   contextMenuReturnFocusRef.current = activeContextMenu?.returnFocus ?? null;
   useContextMenuKeyboard({
     open: activeContextMenu !== null,
@@ -1374,96 +1381,97 @@ function TheaterActionsMenu({ sections, theater, anchor, atCursor = false, onDel
   const t = useT();
   const tf = taskforceT(useConsoleLocale());
   const { enabled: taskforceEnabled } = useTaskforceExperiment();
+  const layerId = usePopupLayerId();
+  const popup = usePopupLayer();
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const anchorElementRef = useRef<Element | null>(null);
   // 사이드바 하단 행에서 anchor.bottom+6 고정 배치가 뷰포트 아래로 밀리면 스크롤로 닫혀
   // Forget/New group에 도달할 수 없다(Codex P2) — 실측 크기로 상단을 클램프한다. 커서 자리 메뉴는 아래가 모자라면
   // 커서 위로 뒤집고, 좁은 창의 오른쪽 끝 우클릭이 메뉴를 창 밖으로 밀지 않게 왼쪽도 클램프한다.
   const [menuPosition, setMenuPosition] = useState(() => ({ left: anchor.left, top: atCursor ? anchor.top : anchor.bottom + 6 }));
 
   useLayoutEffect(() => {
-    const rect = menuRef.current?.getBoundingClientRect();
+    const menu = menuRef.current;
+    const win = getOwnerWindow(menu) ?? window;
+    const rect = menu?.getBoundingClientRect();
     const height = rect?.height ?? 0;
     const width = rect?.width ?? 0;
-    const maxTop = window.innerHeight - height - 8;
+    const maxTop = win.innerHeight - height - 8;
     const below = atCursor ? anchor.top : anchor.bottom + 6;
     const top = atCursor && below > maxTop ? anchor.top - height : below;
     setMenuPosition({
-      left: Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8)),
+      left: Math.max(8, Math.min(anchor.left, win.innerWidth - width - 8)),
       top: Math.max(8, Math.min(top, maxTop)),
     });
   }, [anchor, atCursor]);
 
   useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onClose();
-    };
     // 앵커 자리의 주인은 열린 뒤 한 번만 짚는다 — 오버레이가 덮은 뒤라 오버레이는 건너뛴다.
-    const anchorElement = anchorElementAt(anchor, menuRef.current?.parentElement);
-    const onScroll = (event: Event) => {
-      if (scrollMovesAnchor(event, anchor, anchorElement)) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("resize", onClose);
-    window.addEventListener("blur", onClose);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", onClose);
-      window.removeEventListener("blur", onClose);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [anchor, onClose]);
+    anchorElementRef.current = anchorElementAt(anchor, menuRef.current?.parentElement, popup?.screenDocument ?? document);
+  }, [anchor, popup]);
 
-  return createPortal(
-    <div className="group-context-menu-overlay" data-native-browser-transparent role="presentation" onPointerDown={onClose}>
-      <div
-        ref={menuRef}
-        className="theater-menu side-bar-theater-menu"
-        role="menu"
-        aria-label={t("sidebar.theater.actionsMenuAria", { theater: theater.commodore?.alias ?? theater.label })}
-        style={{
-          position: "fixed",
-          left: menuPosition.left,
-          top: menuPosition.top,
-        }}
-        onPointerDown={(event) => event.stopPropagation()}
-      >
-        <CommodoreSectionMoveMenu rowId={theater.id} controller={sections} onClose={onClose} />
-        <div className="theater-menu-divider" aria-hidden="true" />
-        {/* 사령관 설정 — 행의 아바타 자리에 아바타 편집기를 연다. 이름은 F2·이름 더블클릭으로 바꾼다. */}
-        <button type="button" role="menuitem" className="theater-menu-item theater-menu-settings" onClick={onEditSettings}>
-          <span className="theater-menu-check" aria-hidden="true"><PencilIcon /></span>
-          <span className="theater-menu-label">{t("sidebar.commodore.settings")}</span>
-        </button>
-        <div className="theater-menu-divider" aria-hidden="true" />
-        {taskforceEnabled ? <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); requestTaskforceCreate(theater.id); }}>
-          <span className="theater-menu-check" aria-hidden="true"><TaskforceIcon /></span>
-          <span className="theater-menu-label">{tf("taskforce.fromCommodore")}</span>
-        </button> : null}
-        <button type="button" role="menuitem" className="theater-menu-item" onClick={onAddTheater}>
-          <span className="theater-menu-check" aria-hidden="true"><FolderIcon /></span>
-          <span className="theater-menu-label">{t("sidebar.commodore.addTheater")}</span>
-        </button>
-        <TheaterContributionMenuItems theater={theater} onClose={onClose} />
-        {onDeleteCommodore ? (
-          <>
-            <div className="theater-menu-divider" aria-hidden="true" />
-            <button
-              type="button"
-              role="menuitem"
-              className="theater-menu-item theater-menu-forget"
-              onClick={onDeleteCommodore}
-            >
-              <span className="theater-menu-check" aria-hidden="true"><TrashIcon /></span>
-              <span className="theater-menu-label">{t("sidebar.commodore.delete")}</span>
-            </button>
-          </>
-        ) : null}
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: menuRef,
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    dismissOnBlur: true,
+    dismissOnResize: true,
+    dismissOnScroll: (event) => scrollMovesAnchor(event, anchor, anchorElementRef.current, menuRef.current),
+    outsidePolicy: "cascade",
+    onDismiss: () => onClose(),
+  });
+
+  return (
+    <PopupPortal open layerId={layerId} mode="modal">
+      <div className="group-context-menu-overlay" data-native-browser-transparent role="presentation" onPointerDown={(event) => event.stopPropagation()}>
+        <div
+          ref={menuRef}
+          className="theater-menu side-bar-theater-menu"
+          role="menu"
+          aria-label={t("sidebar.theater.actionsMenuAria", { theater: theater.commodore?.alias ?? theater.label })}
+          style={{
+            position: "fixed",
+            left: menuPosition.left,
+            top: menuPosition.top,
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <CommodoreSectionMoveMenu rowId={theater.id} controller={sections} onClose={onClose} />
+          <div className="theater-menu-divider" aria-hidden="true" />
+          {/* 사령관 설정 — 행의 아바타 자리에 아바타 편집기를 연다. 이름은 F2·이름 더블클릭으로 바꾼다. */}
+          <button type="button" role="menuitem" className="theater-menu-item theater-menu-settings" onClick={onEditSettings}>
+            <span className="theater-menu-check" aria-hidden="true"><PencilIcon /></span>
+            <span className="theater-menu-label">{t("sidebar.commodore.settings")}</span>
+          </button>
+          <div className="theater-menu-divider" aria-hidden="true" />
+          {taskforceEnabled ? <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); requestTaskforceCreate(theater.id); }}>
+            <span className="theater-menu-check" aria-hidden="true"><TaskforceIcon /></span>
+            <span className="theater-menu-label">{tf("taskforce.fromCommodore")}</span>
+          </button> : null}
+          <button type="button" role="menuitem" className="theater-menu-item" onClick={onAddTheater}>
+            <span className="theater-menu-check" aria-hidden="true"><FolderIcon /></span>
+            <span className="theater-menu-label">{t("sidebar.commodore.addTheater")}</span>
+          </button>
+          <TheaterContributionMenuItems theater={theater} onClose={onClose} />
+          {onDeleteCommodore ? (
+            <>
+              <div className="theater-menu-divider" aria-hidden="true" />
+              <button
+                type="button"
+                role="menuitem"
+                className="theater-menu-item theater-menu-forget"
+                onClick={onDeleteCommodore}
+              >
+                <span className="theater-menu-check" aria-hidden="true"><TrashIcon /></span>
+                <span className="theater-menu-label">{t("sidebar.commodore.delete")}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

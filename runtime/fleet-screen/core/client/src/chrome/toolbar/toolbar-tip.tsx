@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { getConsoleAreaElement, getConsoleAreaPopupRoot, getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 
 /**
  * 도구 말풍선 — 도구 줄(대화 중심 화면의 패널 머리 도구 탭 등)의 모든 칸이 쓰는 한 장. 칸마다 말풍선을 들지 않고
@@ -220,7 +221,7 @@ export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLE
     root.addEventListener("keydown", onKeyDown);
     window.addEventListener("pointerover", onWindowPointerOver, true);
     window.addEventListener("blur", onViewportChange);
-    window.addEventListener("resize", onViewportChange);
+    const unsubAreaResize = subscribeConsoleAreaResize(onViewportChange);
     window.addEventListener("scroll", onViewportChange, true);
     return () => {
       titleObserver.disconnect();
@@ -234,7 +235,7 @@ export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLE
       root.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointerover", onWindowPointerOver, true);
       window.removeEventListener("blur", onViewportChange);
-      window.removeEventListener("resize", onViewportChange);
+      unsubAreaResize();
       window.removeEventListener("scroll", onViewportChange, true);
     };
   }, [rootRef, tipId]);
@@ -244,11 +245,17 @@ export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLE
     const element = tipRef.current;
     if (element === null || tip === null || !visible) return;
     const rect = tip.target.getBoundingClientRect();
+    const area = getConsoleAreaRect();
+    const inConsoleArea = getConsoleAreaElement()?.contains(element) === true;
+    const originX = inConsoleArea ? area.left : 0;
+    const originY = inConsoleArea ? area.top : 0;
+    const minLeft = inConsoleArea ? VIEWPORT_MARGIN : area.left + VIEWPORT_MARGIN;
+    const maxRight = inConsoleArea ? area.width - VIEWPORT_MARGIN : area.right - VIEWPORT_MARGIN;
     const width = element.offsetWidth;
     const height = element.offsetHeight;
-    const center = rect.left + rect.width / 2;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(center - width / 2, window.innerWidth - width - VIEWPORT_MARGIN));
-    const top = tip.placement === "below" ? rect.bottom + TIP_GAP : rect.top - TIP_GAP - height;
+    const center = (rect.left - originX) + rect.width / 2;
+    const left = Math.max(minLeft, Math.min(center - width / 2, maxRight - width));
+    const top = tip.placement === "below" ? (rect.bottom - originY) + TIP_GAP : (rect.top - originY) - TIP_GAP - height;
     const arrow = Math.max(ARROW_INSET, Math.min(center - left, width - ARROW_INSET));
     element.style.left = `${Math.round(left)}px`;
     element.style.top = `${Math.round(top)}px`;
@@ -267,6 +274,6 @@ export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLE
     >
       {tip?.text}
     </span>,
-    document.body,
+    getConsoleAreaPopupRoot() ?? document.body,
   );
 }

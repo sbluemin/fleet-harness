@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, useRef, useState } from "react";
+import { act, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,7 @@ import {
   setPopupLayerFallbackWarning,
   usePopupDismiss,
   usePopupFocus,
+  usePopupLayer,
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
 import { ConfirmDialog, useSelect } from "@fleet-console/ui/react";
@@ -27,10 +29,14 @@ import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-polic
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
+import { bindTransitionalStorage } from "../core/client/src/runtime/transitional/index.js";
 import { connectQuotaSummaryApi } from "../features/quota/client/summary-store.js";
 import { connectQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
 import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
 import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
+import { SortMenu } from "../features/workspace/client/commander-tab/commander-list.js";
+import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workspace/client/sidebar/commodore-sidebar-sections.js";
+import { GroupContextMenu, ObjectiveScheduleMenu } from "../features/workspace/client/sidebar/group-context-menu.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -121,7 +127,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
 
     mountIntoBody(
       <ScreenRuntimeProvider value={runtime}>
-        <ScreenPopupLayerProvider screenRoot={document.body}>
+        <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
           <PopupPortal open mode="modal">
             <div data-testid="modal-box">menu</div>
           </PopupPortal>
@@ -166,7 +172,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
 
     mountIntoBody(
       <ScreenRuntimeProvider value={runtime}>
-        <ScreenPopupLayerProvider screenRoot={document.body}>
+        <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
           <PopupPortal open mode="passive">
             <span data-testid="tooltip">tip</span>
           </PopupPortal>
@@ -205,7 +211,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
       const [undone, setUndone] = useState(false);
       return (
         <ScreenRuntimeProvider value={runtime}>
-          <ScreenPopupLayerProvider screenRoot={document.body}>
+          <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
             <button type="button" data-testid="screen-btn">목록 항목</button>
             {undone ? <span data-testid="undone-marker">복원됨</span> : null}
             <PopupPortal open={toastOpen} mode="passive" interactive>
@@ -424,7 +430,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     function NestedDialogWithSelect() {
       return (
         <ScreenRuntimeProvider value={runtime}>
-          <ScreenPopupLayerProvider screenRoot={document.body}>
+          <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
             <NestedDialogWithSelectInner />
           </ScreenPopupLayerProvider>
         </ScreenRuntimeProvider>
@@ -522,7 +528,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     function ConfirmHarness({ open, busy }: { readonly open: boolean; readonly busy: boolean }) {
       return (
         <ScreenRuntimeProvider value={runtime}>
-          <ScreenPopupLayerProvider screenRoot={document.body}>
+          <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
             <button type="button" data-testid="delete-trigger">삭제</button>
             {open ? (
               <ConfirmDialog
@@ -607,7 +613,7 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
 
     mountIntoBody(
       <ScreenRuntimeProvider value={runtime}>
-        <ScreenPopupLayerProvider screenRoot={document.body}>
+        <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
           <ParentWithBusyConfirm />
         </ScreenPopupLayerProvider>
       </ScreenRuntimeProvider>,
@@ -824,7 +830,7 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
         const { runtime } = createScreenRuntime(popupRoot);
         const harness = mountIntoBody(
           <ScreenRuntimeProvider value={runtime}>
-            <ScreenPopupLayerProvider screenRoot={document.body}>
+            <ScreenPopupLayerProvider target="layer" screenRoot={document.body}>
               {renderChild()}
             </ScreenPopupLayerProvider>
           </ScreenRuntimeProvider>,
@@ -1341,6 +1347,220 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       firePointerDown(harness.screenContainer.querySelector<HTMLElement>("[data-testid='menu-outside']")!);
       expect(popupRoot.querySelector("[data-testid='menu-panel']")).toBeNull();
       expect(popupRoot.querySelector("[data-testid='submenu-panel']")).toBeNull();
+    });
+
+    function ensureSidebarTestEnv(): void {
+      if (typeof globalThis.DOMRect === "undefined") {
+        (globalThis as { DOMRect?: typeof DOMRect }).DOMRect = class {
+          readonly left: number; readonly top: number; readonly width: number; readonly height: number;
+          readonly right: number; readonly bottom: number; readonly x: number; readonly y: number;
+          constructor(x = 0, y = 0, width = 0, height = 0) {
+            this.x = x; this.y = y; this.left = x; this.top = y;
+            this.width = width; this.height = height; this.right = x + width; this.bottom = y + height;
+          }
+          toJSON() { return this; }
+        } as unknown as typeof DOMRect;
+      }
+      if (typeof globalThis.CSS === "undefined" || typeof globalThis.CSS.escape !== "function") {
+        (globalThis as { CSS?: { escape: (value: string) => string } }).CSS = {
+          escape: (value: string) => value.replace(/([^\w-])/g, "\\$1"),
+        };
+      }
+      const fake = createFakeScreenSlots();
+      cleanups.push(bindTransitionalStorage(createScreenStorage({ backend: fake.storage })));
+    }
+
+    it("enforces LIFO Escape, containment, and focus restore for real SectionMenu -> CommodoreSectionMoveMenu & DatePicker", () => {
+      ensureSidebarTestEnv();
+      const anchor = new DOMRect(40, 40, 120, 28);
+      const patched: Array<Record<string, unknown>> = [];
+
+      function SidebarMenuHarness() {
+        const [open, setOpen] = useState(false);
+        const [activeSelection, setActiveSelection] = useState<string | null>("obj-1");
+        const [, setRenderTick] = useState(0);
+        const openerRef = useRef<HTMLButtonElement | null>(null);
+        const popup = usePopupLayer();
+        // Reproduces objective-records.tsx's earlier capture pointerdown listener clearing the active
+        // objective and triggering synchronous parent re-renders while the pointerdown event is still
+        // dispatching to later document capture listeners.
+        useEffect(() => {
+          const docs = new Set<Document>([document]);
+          const popupDocForHarness = popup?.getPopupDocument();
+          if (popupDocForHarness) docs.add(popupDocForHarness);
+          const onDocPointerDown = (event: PointerEvent) => {
+            const target = event.target as { closest?: (selector: string) => Element | null } | null;
+            if (target?.closest?.(".workspace-commodore-section-menu")) return;
+            flushSync(() => { setRenderTick((n) => n + 1); });
+            flushSync(() => { setActiveSelection(null); });
+          };
+          for (const doc of docs) doc.addEventListener("pointerdown", onDocPointerDown, true);
+          return () => {
+            for (const doc of docs) doc.removeEventListener("pointerdown", onDocPointerDown, true);
+          };
+        }, [popup]);
+        return (
+          <div data-active-selection={activeSelection ?? ""}>
+            <button ref={openerRef} type="button" data-testid="section-menu-opener" onClick={() => setOpen(true)}>열기</button>
+            {open ? (
+              <SectionMenu anchor={anchor} focusFirst={false} opener={openerRef.current} label="섹션" onClose={() => setOpen(false)}>
+                <CommodoreSectionMoveMenu
+                  rowId="row-1"
+                  onClose={() => setOpen(false)}
+                  controller={{
+                    layout: { sections: [{ id: "sec-1", name: "일감" }], membership: {} },
+                    busy: false,
+                    run: () => undefined,
+                    create: () => undefined,
+                  }}
+                />
+                <ObjectiveScheduleMenu
+                  objective={{ today: false, dueDate: null }}
+                  locked={false}
+                  language="ko"
+                  patch={(next) => patched.push(next)}
+                  onClose={() => setOpen(false)}
+                />
+              </SectionMenu>
+            ) : null}
+          </div>
+        );
+      }
+
+      const { harness, popupDoc, popupRoot } = mountWithMode(() => <SidebarMenuHarness />);
+      const opener = harness.screenContainer.querySelector<HTMLButtonElement>("[data-testid='section-menu-opener']")!;
+      opener.focus();
+      act(() => { opener.click(); });
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+
+      // Open portal-less CommodoreSectionMoveMenu -> 1st Escape closes submenu only, returning focus to trigger.
+      const moveTrigger = popupRoot.querySelector<HTMLButtonElement>(".workspace-commodore-section-move > button")!;
+      act(() => { moveTrigger.click(); });
+      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
+
+      // Clicking inside submenu keeps both submenu and parent SectionMenu open.
+      const submenuItem = popupRoot.querySelector<HTMLElement>(".workspace-commodore-section-submenu button")!;
+      firePointerDown(submenuItem);
+      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).toBeNull();
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+      expect(popupDoc.activeElement).toBe(moveTrigger);
+
+      // Reopen submenu and click outside (overlay backdrop) -> closes BOTH submenu and parent SectionMenu.
+      act(() => { moveTrigger.click(); });
+      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
+      const overlay = popupRoot.querySelector<HTMLElement>(".group-context-menu-overlay")!;
+      firePointerDown(overlay);
+      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).toBeNull();
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).toBeNull();
+
+      // Reopen SectionMenu for nested DatePicker assertions.
+      opener.focus();
+      act(() => { opener.click(); });
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+
+      // Open nested DatePicker portal inside SectionMenu -> no data-covers-native-view, focuses card container.
+      const dueTrigger = popupRoot.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+      act(() => { dueTrigger.click(); });
+      const calendar = popupRoot.querySelector<HTMLElement>(".objectives-cal");
+      expect(calendar).not.toBeNull();
+      expect(calendar?.hasAttribute("data-covers-native-view")).toBe(false);
+      expect(popupDoc.activeElement).toBe(calendar);
+
+      // Clicking inside DatePicker keeps both DatePicker and SectionMenu open.
+      firePointerDown(calendar!.querySelector<HTMLElement>(".objectives-cal-month")!);
+      expect(popupRoot.querySelector(".objectives-cal")).not.toBeNull();
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+
+      // 1st Escape closes DatePicker only (restoring focus to dueTrigger); 2nd Escape closes SectionMenu (restoring opener).
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector(".objectives-cal")).toBeNull();
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+      expect(popupDoc.activeElement).toBe(dueTrigger);
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).toBeNull();
+      expect(document.activeElement).toBe(opener);
+      expect(patched).toHaveLength(0);
+    });
+
+    it("cancels GroupContextMenu inline input on 1st Escape and routes SortMenu glyph keyboard across documents", () => {
+      ensureSidebarTestEnv();
+      const anchor = new DOMRect(40, 40, 120, 28);
+
+      function GroupAndSortHarness() {
+        const [menuOpen, setMenuOpen] = useState(true);
+        return (
+          <>
+            {menuOpen ? (
+              <GroupContextMenu
+                kind="chip"
+                anchor={anchor}
+                objectiveRecord={{
+                  id: "obj-1",
+                  title: "목표",
+                  theaterId: "th-1",
+                  commodoreId: "cmd-1",
+                  groupId: null,
+                  createdAt: "",
+                  updatedAt: "",
+                  status: "open",
+                  kind: "agent-chat",
+                } as never}
+                groups={[]}
+                actions={{
+                  onSetGroupId: () => undefined,
+                  onCreateGroup: () => undefined,
+                  onCloseObjective: () => undefined,
+                }}
+                onClose={() => setMenuOpen(false)}
+              />
+            ) : null}
+            <SortMenu
+              glyph
+              preference={{ key: "activity", direction: "desc", answerFirst: false, grouped: false }}
+              onChange={() => undefined}
+            />
+          </>
+        );
+      }
+
+      const { harness, popupDoc, popupRoot } = mountWithMode(() => <GroupAndSortHarness />);
+      expect(popupRoot.querySelector(".group-context-menu-card")).not.toBeNull();
+
+      // Open inline "New group" input -> 1st Escape cancels input only, 2nd Escape closes menu.
+      const newGroupBtn = popupRoot.querySelector<HTMLButtonElement>(".group-context-menu-item--new")!;
+      act(() => { newGroupBtn.click(); });
+      expect(popupRoot.querySelector(".group-context-menu-new-input")).not.toBeNull();
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector(".group-context-menu-new-input")).toBeNull();
+      expect(popupRoot.querySelector(".group-context-menu-card")).not.toBeNull();
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector(".group-context-menu-card")).toBeNull();
+
+      // Open SortMenu glyph -> mounts in popupRoot, focuses checked item, Escape closes & restores focus to sort button.
+      const sortBtn = harness.screenContainer.querySelector<HTMLButtonElement>(".commodore-dock-button")!;
+      sortBtn.focus();
+      act(() => { sortBtn.click(); });
+      const sortMenu = popupRoot.querySelector<HTMLElement>(".commander-tab-menu");
+      expect(sortMenu).not.toBeNull();
+      const firstChecked = sortMenu!.querySelector<HTMLElement>('[aria-checked="true"]');
+      expect(firstChecked).not.toBeNull();
+      expect(popupDoc.activeElement).toBe(firstChecked);
+
+      // ArrowDown navigates rows using popupDoc.activeElement (cross-document safe).
+      fireKey(firstChecked!, "ArrowDown");
+      expect(popupDoc.activeElement).not.toBe(firstChecked);
+      expect(sortMenu!.contains(popupDoc.activeElement)).toBe(true);
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector(".commander-tab-menu")).toBeNull();
+      expect(document.activeElement).toBe(sortBtn);
     });
   },
 );

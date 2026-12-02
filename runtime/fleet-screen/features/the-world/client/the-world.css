@@ -185,29 +185,29 @@
   user-select: none;
 }
 
-/* Electron Desktop 상단 52px 창 드래그 띠(목표 보드와 동일 규격) — 웹 브라우저에서는 비활성. */
+/* 프레임 없는 창(`titleBar !== null`) 상단 끌기 띠 — 웹·모바일에서는 비활성. */
 .the-world-desktop-drag-strip {
   display: none;
 }
 
-html[data-desktop-shell="true"] .the-world-desktop-drag-strip {
+html[data-window-drag="true"] .the-world-desktop-drag-strip {
   display: block;
   position: absolute;
   top: 0;
-  left: 0;
-  right: var(--conversation-caption-reserve, 0px);
-  height: var(--conversation-top-row, 52px);
+  left: var(--titlebar-leading-width);
+  right: var(--titlebar-trailing-width);
+  height: var(--titlebar-band-height);
   z-index: 4;
   pointer-events: none;
   -webkit-app-region: drag;
 }
 
-html[data-desktop-shell="true"] .the-world-root.is-modal-open .the-world-desktop-drag-strip {
+html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-drag-strip {
   -webkit-app-region: no-drag;
 }
 
-/* 상단 52px 드래그 띠 위에 놓이는 모든 HUD 버튼·배지·배너·팝오버·드로어·오버레이는 창 끌기에서 제외한다. */
-html[data-desktop-shell="true"] .the-world-root :is(
+/* 상단 끌기 띠 위에 놓이는 모든 HUD 버튼·배지·배너·팝오버·드로어·오버레이는 창 끌기에서 제외한다. */
+html[data-window-drag="true"] .the-world-root :is(
   button,
   a,
   input,
@@ -511,8 +511,8 @@ html[data-desktop-shell="true"] .the-world-root :is(
 
 .the-world-warp-vortex {
   position: absolute;
-  width: min(128vmax, 1280px);
-  height: min(128vmax, 1280px);
+  width: min(max(calc(128 * var(--console-vw)), 128vh), 1280px);
+  height: min(max(calc(128 * var(--console-vw)), 128vh), 1280px);
   border-radius: 50%;
   mask-image: radial-gradient(circle at center, transparent 5%, oklch(0% 0 0 / 96%) 24%, oklch(0% 0 0 / 56%) 56%, transparent 74%);
   -webkit-mask-image: radial-gradient(circle at center, transparent 5%, oklch(0% 0 0 / 96%) 24%, oklch(0% 0 0 / 56%) 56%, transparent 74%);
@@ -531,8 +531,8 @@ html[data-desktop-shell="true"] .the-world-root :is(
 }
 
 .the-world-warp-vortex.is-inner {
-  width: min(90vmax, 880px);
-  height: min(90vmax, 880px);
+  width: min(max(calc(90 * var(--console-vw)), 90vh), 880px);
+  height: min(max(calc(90 * var(--console-vw)), 90vh), 880px);
   background: repeating-conic-gradient(
     from 24deg,
     color-mix(in oklch, var(--mongle-teal) 58%, transparent) 0deg 10deg,
@@ -556,8 +556,8 @@ html[data-desktop-shell="true"] .the-world-root :is(
 
 .the-world-warp-streaks {
   position: absolute;
-  width: min(104vmax, 960px);
-  height: min(104vmax, 960px);
+  width: min(max(calc(104 * var(--console-vw)), 104vh), 960px);
+  height: min(max(calc(104 * var(--console-vw)), 104vh), 960px);
   will-change: transform, opacity;
   opacity: 0;
 }
@@ -583,8 +583,8 @@ html[data-desktop-shell="true"] .the-world-root :is(
 
 .the-world-warp-ring {
   position: absolute;
-  width: min(58vmin, 440px);
-  height: min(58vmin, 440px);
+  width: min(calc(58 * var(--console-vw)), 58vh, 440px);
+  height: min(calc(58 * var(--console-vw)), 58vh, 440px);
   border-radius: 50%;
   border: 2.5px solid color-mix(in oklch, var(--mongle-cerulean) 80%, oklch(98% 0.006 255));
   box-shadow:
@@ -629,8 +629,8 @@ html[data-desktop-shell="true"] .the-world-root :is(
 
 .the-world-warp-flash {
   position: absolute;
-  width: min(68vmin, 540px);
-  height: min(68vmin, 540px);
+  width: min(calc(68 * var(--console-vw)), 68vh, 540px);
+  height: min(calc(68 * var(--console-vw)), 68vh, 540px);
   border-radius: 50%;
   background: radial-gradient(
     circle at center,
@@ -1090,7 +1090,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 .the-world-hud-top {
   position: absolute;
   top: var(--space-3);
-  right: calc(var(--space-3) + var(--conversation-caption-reserve, 0px));
+  right: calc(var(--space-3) + var(--titlebar-trailing-width));
   left: auto;
   z-index: 9;
   display: flex;
@@ -1149,14 +1149,14 @@ html[data-desktop-shell="true"] .the-world-root :is(
   color: oklch(99% 0 0);
 }
 
-@media (max-width: 1200px) {
+@container console-area (max-width: 1200px) {
   .the-world-quick-btn {
     padding: 0 6px;
     gap: 4px;
   }
 }
 
-@media (max-width: 960px) {
+@container console-area (max-width: 960px) {
   .the-world-quick-btn > span {
     display: none;
   }
@@ -1286,7 +1286,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 
 /* 통합 디버그 · 환경 도구 팝오버 */
 .the-world-debug-popover {
-  width: min(332px, calc(100vw - 24px));
+  width: min(332px, calc(100 * var(--console-vw) - 24px));
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
@@ -1384,7 +1384,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 }
 
 .the-world-env-popover {
-  width: min(304px, calc(100vw - 24px));
+  width: min(304px, calc(100 * var(--console-vw) - 24px));
 }
 
 .the-world-actor-anchor.is-distant {
@@ -2072,7 +2072,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   font-weight: var(--weight-medium);
 }
 
-@media (max-width: 640px) {
+@container console-area (max-width: 640px) {
   .the-world-dialogue-asks .group-card-question {
     grid-template-columns: 1fr;
   }
@@ -3392,7 +3392,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   --wash-hover: oklch(100% 0 0 / 10%);
   --wash-selected: color-mix(in oklch, var(--mongle-amber) 20%, oklch(24% 0.022 258 / 92%));
   --commodore-settings-line: oklch(100% 0 0 / 14%);
-  width: min(820px, calc(100vw - 32px));
+  width: min(820px, calc(100 * var(--console-vw) - 32px));
   max-height: min(676px, calc(100vh - 114px));
   display: flex;
   flex-direction: column;
@@ -4337,7 +4337,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   top: 56px;
   right: var(--space-3);
   z-index: 6;
-  width: min(344px, calc(100vw - 24px));
+  width: min(344px, calc(100 * var(--console-vw) - 24px));
   max-height: min(680px, calc(100vh - 88px));
   display: flex;
   flex-direction: column;
@@ -4966,7 +4966,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   --hairline-strong: oklch(100% 0 0 / 25%);
   --control-wash: oklch(25% 0.022 258 / 86%);
   --control-wash-hover: oklch(31% 0.024 258 / 94%);
-  width: min(720px, calc(100vw - 32px));
+  width: min(720px, calc(100 * var(--console-vw) - 32px));
 }
 
 .the-world-qb-emblem {
@@ -5323,7 +5323,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   bottom: 72px;
   transform: translateX(-50%);
   z-index: 6;
-  width: min(500px, calc(100vw - 32px));
+  width: min(500px, calc(100 * var(--console-vw) - 32px));
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -5379,7 +5379,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
+@container console-area (max-width: 640px) {
   .the-world-empty-welcome {
     flex-direction: column;
     align-items: flex-start;
@@ -5443,7 +5443,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 /* ── Sprint 6: 함대 상황실 · 제독 꾸미기 · 구역 메모 · 불멍 · 합동 드래그 ─────── */
 
 .the-world-war-room {
-  width: min(680px, calc(100vw - 32px));
+  width: min(680px, calc(100 * var(--console-vw) - 32px));
 }
 
 .the-world-wr-body {
@@ -5811,7 +5811,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   top: 64px;
   right: 16px;
   z-index: 8;
-  width: min(344px, calc(100vw - 24px));
+  width: min(344px, calc(100 * var(--console-vw) - 24px));
   max-height: calc(100vh - 88px);
   display: flex;
   flex-direction: column;
@@ -6153,7 +6153,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 /* ── Sprint 8/10: 조작 가이드 모달 (? / H — 2열 컴팩트 그리드) ────────────────── */
 
 .the-world-guide-modal {
-  width: min(760px, calc(100vw - 32px));
+  width: min(760px, calc(100 * var(--console-vw) - 32px));
   max-height: min(676px, calc(100vh - 114px));
 }
 
@@ -6230,7 +6230,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   gap: 5px 9px;
 }
 
-@media (max-width: 680px) {
+@container console-area (max-width: 680px) {
   .the-world-guide-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -6365,7 +6365,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   bottom: var(--space-4);
   transform: translateX(-50%);
   z-index: 10;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100 * var(--console-vw) - 32px);
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -6548,7 +6548,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 
 /* 「오늘의 초원 일보 (Fleet Daily Gazette)」 프로스트 글래스 신문형 모달 */
 .the-world-gazette-modal {
-  width: min(820px, calc(100vw - 32px));
+  width: min(820px, calc(100 * var(--console-vw) - 32px));
   max-height: min(640px, calc(100vh - 48px));
 }
 
@@ -7121,7 +7121,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   box-shadow: var(--focus-face);
 }
 
-@media (max-width: 720px) {
+@container console-area (max-width: 720px) {
   .the-world-gazette-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -7205,7 +7205,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100 * var(--console-vw) - 24px);
   pointer-events: none;
   animation: the-world-s17-pill-in var(--duration-base) var(--ease-spring) both;
 }
@@ -7214,7 +7214,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: min(540px, calc(100vw - 28px));
+  max-width: min(540px, calc(100 * var(--console-vw) - 28px));
   padding: 4px 6px 4px 6px;
   border-radius: var(--radius-pill);
   background: oklch(16% 0.022 258 / 93%);
@@ -7317,7 +7317,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   --text-primary: oklch(97% 0.006 85);
   --text-secondary: oklch(88% 0.012 255);
   --text-tertiary: oklch(82% 0.012 255);
-  width: min(352px, calc(100vw - 28px));
+  width: min(352px, calc(100 * var(--console-vw) - 28px));
   max-height: min(420px, calc(100vh - 140px));
   display: flex;
   flex-direction: column;
@@ -7656,7 +7656,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   --text-tertiary: oklch(82% 0.012 255);
   position: fixed;
   z-index: 16;
-  width: min(320px, calc(100vw - 24px));
+  width: min(320px, calc(100 * var(--console-vw) - 24px));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -8122,7 +8122,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 /* ── Sprint 21: 별빛 항해 수첩 · 스탬프 보상 배지 · 마을 정문 원클릭 결재 칩 ─── */
 
 .the-world-stamp-book {
-  width: min(760px, calc(100vw - 32px));
+  width: min(760px, calc(100 * var(--console-vw) - 32px));
 }
 
 .the-world-stamp-body {
@@ -8441,7 +8441,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   left: var(--space-3);
   bottom: 56px;
   z-index: 9;
-  max-width: min(244px, calc(50vw - 268px));
+  max-width: min(244px, calc(50 * var(--console-vw) - 268px));
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -8479,10 +8479,10 @@ html[data-desktop-shell="true"] .the-world-root :is(
   white-space: nowrap;
 }
 
-@media (max-width: 900px) {
+@container console-area (max-width: 900px) {
   .the-world-proximity-dock {
     bottom: 224px;
-    max-width: calc(100vw - 24px);
+    max-width: calc(100 * var(--console-vw) - 24px);
   }
 }
 
@@ -8508,7 +8508,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   box-shadow: var(--focus-face);
 }
 
-@media (max-width: 760px) {
+@container console-area (max-width: 760px) {
   .the-world-stamp-rewards-grid {
     grid-template-columns: 1fr;
   }
@@ -8786,7 +8786,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   bottom: 230px;
   transform: translateX(-50%);
   z-index: 14;
-  width: min(340px, calc(100vw - 28px));
+  width: min(340px, calc(100 * var(--console-vw) - 28px));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -8849,7 +8849,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 }
 
 .the-world-tools-popover {
-  width: min(336px, calc(100vw - 24px));
+  width: min(336px, calc(100 * var(--console-vw) - 24px));
 }
 
 .the-world-tools-grid {
@@ -8990,7 +8990,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 
 /* 함대 우체통 모달 (WorldMailbox) */
 .the-world-mailbox-modal {
-  width: min(640px, calc(100vw - 32px));
+  width: min(640px, calc(100 * var(--console-vw) - 32px));
   max-height: min(76vh, 680px);
 }
 
@@ -9389,7 +9389,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 }
 
 .the-world-fast-travel-popover {
-  width: min(378px, calc(100vw - 24px));
+  width: min(378px, calc(100 * var(--console-vw) - 24px));
 }
 
 .the-world-fast-travel-count {
@@ -10055,7 +10055,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   align-items: center;
   gap: 7px;
   height: 36px;
-  max-width: min(260px, 34vw);
+  max-width: min(260px, calc(34 * var(--console-vw)));
   padding: 0 10px 0 11px;
   border-radius: var(--radius-md);
   border: 1px solid oklch(100% 0 0 / 16%);
@@ -10099,7 +10099,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: min(460px, calc(100vw - 24px));
+  max-width: min(460px, calc(100 * var(--console-vw) - 24px));
   padding: 6px 8px 6px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklch, var(--mongle-amber) 40%, oklch(100% 0 0 / 16%));
@@ -10281,7 +10281,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   bottom: calc(var(--space-3) + 46px);
   transform: translateX(-50%);
   z-index: 12;
-  width: min(420px, calc(100vw - 28px));
+  width: min(420px, calc(100 * var(--console-vw) - 28px));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -10359,7 +10359,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   color: oklch(98% 0.006 85);
 }
 
-@media (max-width: 760px) {
+@container console-area (max-width: 760px) {
   .the-world-fish-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -11073,7 +11073,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
 
 /* ── 합동 작전 원탁 (Taskforce Roundtable) 팝오버 ── */
 .the-world-roundtable-modal {
-  width: min(500px, calc(100vw - 32px));
+  width: min(500px, calc(100 * var(--console-vw) - 32px));
   max-height: min(76vh, 620px);
 }
 
@@ -11285,7 +11285,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  max-width: min(320px, calc(100vw - 36px));
+  max-width: min(320px, calc(100 * var(--console-vw) - 36px));
   padding: 3px 4px 3px 3px;
   border-radius: var(--radius-pill);
   background: oklch(14% 0.018 255 / 92%);
@@ -11368,7 +11368,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   top: 72px;
   right: 18px;
   z-index: 6;
-  width: min(292px, calc(100vw - 36px));
+  width: min(292px, calc(100 * var(--console-vw) - 36px));
   padding: 10px 11px;
   border-radius: var(--radius-md);
   background: oklch(14% 0.018 255 / 90%);
@@ -12142,7 +12142,7 @@ html[data-desktop-shell="true"] .the-world-root :is(
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: min(360px, calc(100vw - 24px));
+  max-width: min(360px, calc(100 * var(--console-vw) - 24px));
   height: 32px;
   padding: 0 5px 0 3px;
   border-radius: var(--radius-pill);

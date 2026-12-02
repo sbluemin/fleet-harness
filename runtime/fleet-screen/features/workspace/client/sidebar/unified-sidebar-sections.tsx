@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   consoleSectionManageable,
   consoleSwitchBlocked,
@@ -633,6 +634,7 @@ function UnifiedMachineCard({ anchor, opener, row, entry, consoles, onClose }: {
   const remote = entry !== null && entry.kind === "remote";
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(entry?.label ?? row.machineLabel);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
   return <SectionMenu anchor={anchor} focusFirst={false} opener={opener} label={row.machineLabel} onClose={onClose}>
     <div className="unified-machine-card" role="presentation">
       <b>{row.machineLabel}</b>
@@ -642,15 +644,35 @@ function UnifiedMachineCard({ anchor, opener, row, entry, consoles, onClose }: {
       {remote && entry && !editing ? <button type="button" className="side-console-cert unified-machine-rename"
         aria-label={`${entry.label}: ${t("settings.remote.hosts.rename")}`} title={t("settings.remote.hosts.rename")}
         onClick={() => { setName(entry.label); setEditing(true); }}>{t("settings.remote.hosts.rename")}</button> : null}
-      {remote && entry && editing ? <form className="side-console-form unified-machine-rename-form" onSubmit={(event) => { event.preventDefault(); const next = name.trim(); if (!next) return; consoles.command({ rename: { id: entry.id, label: next } }); setEditing(false); }}>
-        <input autoFocus aria-label={t("settings.remote.hosts.rename")} value={name} maxLength={120} onChange={(event) => setName(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); setEditing(false); } }} />
-        <div><button type="submit" disabled={!name.trim()}>{t("chrome.consoles.save")}</button><button type="button" onClick={() => setEditing(false)}>{t("common.cancel")}</button>
-          {/* 빼기 전의 확인은 셸이 자기 대화상자로 묻는다 — 여기서 한 번 더 묻지 않는다. */}
-          {!entry.active ? <button type="button" className="is-danger unified-machine-forget" aria-label={`${entry.label}: ${t("settings.remote.hosts.forget")}`} title={t("settings.remote.hosts.forget")} onClick={() => { onClose(); consoles.command({ forget: entry.id }); setEditing(false); }}>{t("settings.remote.hosts.forget")}</button> : null}</div>
-      </form> : null}
+      {remote && entry && editing ? <UnifiedMachineRenameForm inputRef={renameInputRef} entry={entry} name={name} onChange={setName} onCancel={() => setEditing(false)} onSubmit={() => { const next = name.trim(); if (!next) return; consoles.command({ rename: { id: entry.id, label: next } }); setEditing(false); }} onForget={() => { onClose(); consoles.command({ forget: entry.id }); setEditing(false); }} /> : null}
     </div>
   </SectionMenu>;
+}
+
+function UnifiedMachineRenameForm({ inputRef, entry, name, onChange, onCancel, onSubmit, onForget }: {
+  readonly inputRef: RefObject<HTMLInputElement | null>;
+  readonly entry: ConsoleSectionEntry;
+  readonly name: string;
+  readonly onChange: (value: string) => void;
+  readonly onCancel: () => void;
+  readonly onSubmit: () => void;
+  readonly onForget: () => void;
+}) {
+  const t = useT();
+  usePopupDismiss({
+    open: true,
+    surfaceRef: inputRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: () => onCancel(),
+  });
+  return <form className="side-console-form unified-machine-rename-form" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+    <input ref={inputRef} autoFocus aria-label={t("settings.remote.hosts.rename")} value={name} maxLength={120} onChange={(event) => onChange(event.target.value)}
+      onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); onCancel(); } }} />
+    <div><button type="submit" disabled={!name.trim()}>{t("chrome.consoles.save")}</button><button type="button" onClick={onCancel}>{t("common.cancel")}</button>
+      {/* 빼기 전의 확인은 셸이 자기 대화상자로 묻는다 — 여기서 한 번 더 묻지 않는다. */}
+      {!entry.active ? <button type="button" className="is-danger unified-machine-forget" aria-label={`${entry.label}: ${t("settings.remote.hosts.forget")}`} title={t("settings.remote.hosts.forget")} onClick={onForget}>{t("settings.remote.hosts.forget")}</button> : null}</div>
+  </form>;
 }
 
 /** 행의 ⋯·우클릭 메뉴 — 어느 머신 행이든 임의 섹션에 넣는다. 셸 명령으로만 기록한다. */

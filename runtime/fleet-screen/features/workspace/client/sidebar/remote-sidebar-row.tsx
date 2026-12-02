@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { PopupPortal, getOwnerWindow } from "@fleet-console/ui/popup-layer";
 import { CommodoreDeleteFlow, type CommodoreDeleteAdapter } from "../../../commodore/client/commodore-delete-body.js";
 import { CommodoreDeleteDialog } from "../../../commodore/client/commodore-delete-modal.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
@@ -183,7 +183,7 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
         avatar: <MongleAvatar role="commodore" base={member.look?.base ?? fallbackMongleBase(commodoreAvatarKey(member.id))} tone={member.look?.tone} state="idle" size={28} label="" decorative /> })),
       create: (input) => mutate("taskforceCreate", input),
     }} /> : null}
-    {dialog === "group" ? <SectionMenu anchor={new DOMRect(window.innerWidth / 2 - 140, 100, 280, 0)} focusFirst={false} opener={null} label={summary.name} onClose={() => setDialog(null)}>
+    {dialog === "group" ? <SectionMenu anchor={new DOMRect((getOwnerWindow(header.current) ?? window).innerWidth / 2 - 140, 100, 280, 0)} focusFirst={false} opener={null} label={summary.name} onClose={() => setDialog(null)}>
       <form onSubmit={(event) => { event.preventDefault();
         void mutate("groupCreate", { commodoreId: row.commodoreId, name: draft, color: "teal" }).then(async (result) => {
           if (menu?.kind === "objective") {
@@ -213,6 +213,10 @@ function RemoteDeleteCommodore({ console, summary, language, onClose }: {
     remove: (input) => sidebarJson(console, "deleteCommodore", input),
     avatar: <MongleAvatar role="commodore" base={summary.look?.base ?? fallbackMongleBase(commodoreAvatarKey(summary.id))} tone={summary.look?.tone} state="idle" size={40} label={summary.name} decorative />,
   }), [console, summary.id, summary.name, summary.look?.base, summary.look?.tone]);
-  return createPortal(<CommodoreDeleteFlow commodoreId={summary.id} language={language} adapter={adapter} onClose={onClose}
-    onComplete={() => { refreshRemoteSidebar(console); onClose(); }} renderFrame={(frame) => <CommodoreDeleteDialog frame={frame} />} />, document.body);
+  return (
+    <PopupPortal open mode="modal" blocking>
+      <CommodoreDeleteFlow commodoreId={summary.id} language={language} adapter={adapter} onClose={onClose}
+        onComplete={() => { refreshRemoteSidebar(console); onClose(); }} renderFrame={(frame) => <CommodoreDeleteDialog frame={frame} />} />
+    </PopupPortal>
+  );
 }

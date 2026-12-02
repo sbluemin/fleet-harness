@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type Dispatch, type SetStateAction } from "react";
+import { getConsoleAreaElement, getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 
 import { ENABLED_MENU_ITEM_SELECTOR } from "./use-menu-button-keyboard.js";
 
@@ -319,7 +320,18 @@ export function useSideSubmenu({ enabled, open, setOpen, rootRef, triggerRef, pa
     if (panel === null || trigger === null) return;
     panel.classList.add("is-side-submenu");
     const place = () => {
-      const placement = placeSubmenu(trigger.getBoundingClientRect(), panel.offsetWidth, submenuContentHeight(panel), window.innerWidth, window.innerHeight);
+      const area = getConsoleAreaRect();
+      const triggerRect = trigger.getBoundingClientRect();
+      const inConsoleArea = getConsoleAreaElement()?.contains(panel) === true;
+      const originX = inConsoleArea ? area.left : 0;
+      const originY = inConsoleArea ? area.top : 0;
+      const localTrigger = new DOMRect(
+        triggerRect.left - originX,
+        triggerRect.top - originY,
+        triggerRect.width,
+        triggerRect.height,
+      );
+      const placement = placeSubmenu(localTrigger, panel.offsetWidth, submenuContentHeight(panel), area.width, area.height);
       panel.style.position = "fixed";
       panel.style.zIndex = "91";
       panel.style.right = "auto";
@@ -332,10 +344,10 @@ export function useSideSubmenu({ enabled, open, setOpen, rootRef, triggerRef, pa
     place();
     const observer = new ResizeObserver(place);
     observer.observe(panel);
-    window.addEventListener("resize", place);
+    const unsubAreaResize = subscribeConsoleAreaResize(place);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", place);
+      unsubAreaResize();
       panel.classList.remove("is-side-submenu");
     };
   }, [enabled, open, panelRef, triggerRef]);

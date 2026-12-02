@@ -197,7 +197,8 @@ export function FontPicker(props: FontPickerProps): React.ReactElement {
 
   React.useEffect(() => {
     if (props.presentation !== "choices") return;
-    const row = document.getElementById(optionId(listboxId, activeIndex));
+    const ownerDoc = listbox.current?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+    const row = ownerDoc?.getElementById(optionId(listboxId, activeIndex)) ?? null;
     if (row && listbox.current?.contains(row)) row.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [props.presentation, listboxId, activeIndex, query]);
 

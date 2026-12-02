@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import { sharedListUrl } from "./file-urls.js";
 
 /**
@@ -25,15 +27,19 @@ function load(objective: Objective, fresh = false): void {
   const id = objective.id;
   if ((!fresh && cache.get(id)?.objective === objective) || pending.get(id) === objective) return;
   pending.set(id, objective);
-  fetch(sharedListUrl(id))
+  serverRequest(sharedListUrl(id))
     .then(async (response) => {
       if (!response.ok) throw new Error(`http_${response.status}`);
       return (await response.json()) as SharedFolderList;
     })
-    .then((list) => ({ objective, count: list.entries.length }) as Entry, () => ({ objective, count: null }) as Entry)
+    .then(
+      (list) => ({ objective, count: list.entries.length }) as Entry | null,
+      (error: unknown) => (isConnectionSwitchedError(error) ? null : ({ objective, count: null }) as Entry),
+    )
     .then((entry) => {
       if (pending.get(id) !== objective) return;
       pending.delete(id);
+      if (entry === null) return;
       cache.set(id, entry);
       publish();
     });
@@ -65,13 +71,13 @@ export function useSharedFolder(objective: Objective | null, open: boolean): { r
     if (!open || !objective) return;
     const controller = new AbortController();
     const objectiveId = objective.id;
-    fetch(sharedListUrl(objectiveId), { signal: controller.signal })
+    serverRequest(sharedListUrl(objectiveId), { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`http_${response.status}`);
         return (await response.json()) as SharedFolderList;
       })
       .then((list) => setLoad({ objectiveId, list, failed: false }))
-      .catch(() => { if (!controller.signal.aborted) setLoad({ objectiveId, list: null, failed: true }); });
+      .catch((error: unknown) => { if (!controller.signal.aborted && !isConnectionSwitchedError(error)) setLoad({ objectiveId, list: null, failed: true }); });
     return () => controller.abort();
   }, [open, objective]);
   return objective && load?.objectiveId === objective.id ? load : { list: null, failed: false };

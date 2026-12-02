@@ -4,10 +4,24 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider, PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { PopupLayerSlot } from "../../../slots/index.js";
-import { createFakeSlotValue } from "../../../core/client/src/runtime/fake-slots.js";
+import {
+  bindTestStorage,
+  createFakeScreenSlots,
+  createFakeServerConnection,
+  createFakeSlotValue,
+} from "../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
+import {
+  bindTransitionalServer,
+  bindTransitionalSlots,
+} from "../../../core/client/src/runtime/transitional/index.js";
+import { hydrateGlobalSettings } from "./global-settings-store.js";
+import { closeSettingsModal, openSettingsModal } from "./settings-door.js";
+import { SettingsModalHost } from "./settings-modal.js";
+import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,6 +31,7 @@ let root: Root | null = null;
 let mountNode: HTMLDivElement | null = null;
 let popupHost: HTMLDivElement | null = null;
 let styleEl: HTMLStyleElement | null = null;
+const cleanups: Array<() => void> = [];
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -27,6 +42,9 @@ afterEach(() => {
   mountNode = null;
   popupHost = null;
   styleEl = null;
+  closeSettingsModal();
+  while (cleanups.length > 0) cleanups.pop()?.();
+  vi.restoreAllMocks();
 });
 
 describe("settings modal Select popup stacking inside PopupLayerProvider", () => {
@@ -85,4 +103,133 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
       expect(getComputedStyle(popup!).zIndex).toMatch(/var\(--z-overlay\)|100/);
     }
   });
+
+  for (const withProvider of [false, true]) {
+    it(`closes nested FontMenu, shortcuts recording, and search in LIFO order (${withProvider ? "with PopupLayerProvider" : "unprovided fallback"})`, async () => {
+      vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+      const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
+      HTMLElement.prototype.scrollIntoView = vi.fn();
+      cleanups.push(() => {
+        HTMLElement.prototype.scrollIntoView = prevScrollIntoView;
+        vi.unstubAllGlobals();
+      });
+
+      const testStorage = bindTestStorage();
+      cleanups.push(() => testStorage.unbind());
+
+      const baseSettings = {
+        consolePortMode: "dynamic",
+        consoleStaticPort: null,
+        seenFeatureTours: [],
+        theme: "dark",
+        language: "en",
+        sideBarDoubleClickOpen: false,
+        lightMotion: false,
+        avatarFuzz: 0.5,
+        commodoreComposerChipsExpanded: false,
+        commanderSort: null,
+        commanderFolds: null,
+        commanderKeepExpanded: null,
+        commanderShowSettled: null,
+        conversationView: null,
+        lowerUnfocusedFrameRate: true,
+        taskforceBubbleColor: false,
+        uiFont: null,
+      } as unknown as GlobalSettingsState;
+      hydrateGlobalSettings(baseSettings);
+
+      const conn = createFakeServerConnection({
+        id: "srv-p1",
+        kind: "home",
+        status: "open",
+        onRequest: (path) => {
+          if (path === "/api/v1/settings/global") return Response.json(baseSettings);
+          if (path === "/api/v1/settings/fonts") return Response.json({ fonts: [] });
+          return Response.json({});
+        },
+      });
+      const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+      cleanups.push(() => server.dispose());
+      cleanups.push(bindTransitionalServer(server));
+
+      const fake = createFakeScreenSlots();
+      cleanups.push(bindTransitionalSlots(fake.slots));
+
+      popupHost = document.createElement("div");
+      document.body.append(popupHost);
+      fake.popups.root.set(popupHost);
+
+      mountNode = document.createElement("div");
+      document.body.append(mountNode);
+      root = createRoot(mountNode);
+
+      const tree = withProvider ? (
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
+          <SettingsModalHost visible mobile={false} />
+        </PopupLayerProvider>
+      ) : (
+        <SettingsModalHost visible mobile={false} />
+      );
+
+      act(() => { openSettingsModal("appearance"); });
+      await act(async () => {
+        root!.render(tree);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const hostContainer = withProvider ? popupHost : document.body;
+      const modal = hostContainer.querySelector<HTMLElement>(".settings-modal");
+      expect(modal).not.toBeNull();
+      if (withProvider) {
+        expect(popupHost.contains(modal!)).toBe(true);
+        expect(fake.popups.getHoldCount()).toBe(1);
+      }
+
+      // 1. Nested FontMenu inside SettingsModal: Esc #1 closes only FontMenu, keeping SettingsModal open.
+      const fontTrigger = modal!.querySelector<HTMLButtonElement>('[data-font-axis="ui"] .settings-font-trigger');
+      expect(fontTrigger).not.toBeNull();
+      await act(async () => { fontTrigger!.click(); });
+      const fontPopover = hostContainer.querySelector<HTMLElement>(".settings-font-popover");
+      expect(fontPopover).not.toBeNull();
+      if (withProvider) {
+        expect(popupHost.contains(fontPopover!)).toBe(true);
+        expect(fake.popups.getHoldCount()).toBe(2);
+      }
+
+      // Clicking scrim while FontMenu is open closes only FontMenu (topmost policy).
+      const scrim = hostContainer.querySelector<HTMLElement>(".settings-modal-scrim")!;
+      act(() => { scrim.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+      expect(hostContainer.querySelector(".settings-font-popover")).toBeNull();
+      expect(hostContainer.querySelector(".settings-modal")).not.toBeNull();
+
+      // Reopen FontMenu and press Escape -> closes only FontMenu and returns focus to trigger.
+      await act(async () => { fontTrigger!.click(); });
+      expect(hostContainer.querySelector(".settings-font-popover")).not.toBeNull();
+      act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+      expect(hostContainer.querySelector(".settings-font-popover")).toBeNull();
+      expect(hostContainer.querySelector(".settings-modal")).not.toBeNull();
+      expect(document.activeElement).toBe(fontTrigger);
+
+      // 2. Switch to Shortcuts section, start recording, press Escape -> stops recording without closing modal.
+      const shortcutsTab = [...modal!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) => el.id.endsWith("-tab-shortcuts"));
+      expect(shortcutsTab).toBeDefined();
+      await act(async () => { shortcutsTab!.click(); });
+      const slotBtn = modal!.querySelector<HTMLButtonElement>("[data-shortcut-slot]");
+      expect(slotBtn).not.toBeNull();
+      await act(async () => { slotBtn!.click(); });
+      expect(slotBtn!.classList.contains("is-recording")).toBe(true);
+
+      act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })); });
+      expect(slotBtn!.classList.contains("is-recording")).toBe(false);
+      expect(hostContainer.querySelector(".settings-modal")).not.toBeNull();
+
+      // 3. Final Escape closes SettingsModal and releases all holds.
+      act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+      expect(hostContainer.querySelector(".settings-modal")).toBeNull();
+      if (withProvider) {
+        expect(fake.popups.getHoldCount()).toBe(0);
+      }
+    });
+  }
 });

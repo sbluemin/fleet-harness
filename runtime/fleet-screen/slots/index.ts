@@ -45,7 +45,7 @@ export interface ServerConnection {
   readonly access: SlotValue<"full" | "monitoring" | null>;
   /** `path` is a contract path, "/api/v1/...". */
   request(path: string, init?: RequestInit): Promise<Response>;
-  /** Server-sent events. Reconnection belongs to the connection. */
+  /** Server-sent events. Reconnection belongs to the connection, across `closed`, `unauthorized` and `incompatible` as well. */
   events(path: string): ServerEventStream;
   /**
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
@@ -55,8 +55,8 @@ export interface ServerConnection {
   /** An address the document may open directly: <img>, downloads. */
   mediaUrl(path: string): string;
   /**
-   * Attach again after the connection went to `closed`. Called only from a person's action; a no-op in any
-   * other status. `status` goes through `connecting`. Every runtime implements it.
+   * From `closed`: attach again. From `incompatible`: check the contract once more (section 5). Called only from a
+   * person's action; a no-op in any other status. `status` goes through `connecting`. Every runtime implements it.
    */
   reopen(): void;
 }
@@ -111,9 +111,39 @@ export interface ConnectionSlot {
   readonly preferred: string | null;
 }
 
+/** What an addition of a server came to: one started with `ServerManagement.add`, or one the runtime started itself. */
+export type ServerAddResult =
+  /** The server is in `connections.all` under `id` (an existing `id` when the link was for a server already there). */
+  | { readonly ok: true; readonly id: string }
+  | {
+      readonly ok: false;
+      /**
+       * One of: `pairing_target_invalid` (the link cannot be read), `pin_mismatch` (the certificate does not match the link's
+       * fingerprint; nothing was sent), `unreachable` (not reached, or an answer outside the contract), `remote_link_rejected`
+       * (join 401: the link expired or was used), `host_mismatch` (join 403), `paired_device_limit` (join 409),
+       * `too_many_attempts` (join 429), `busy` (join 503), `remote_link_cookie_failed` (the server's cookie breaks the policy),
+       * `remote_target_persist_failed` (the device could not store the server), `remote_host_is_self` (the link is for the
+       * server this device already holds as its home), `approval_canceled` (the person cancelled the runtime's own confirmation,
+       * such as the fingerprint check; the screen shows no failure for it). A runtime may also pass a code the server
+       * gave. The screen treats the value as a code only: it shows its own sentence for the codes above and a general one for any
+       * other value, and never shows the value itself.
+       */
+      readonly reason: string;
+      /** The server's `Retry-After` in milliseconds, when it sent one (`too_many_attempts`, `busy`). */
+      readonly retryAfterMs?: number;
+    };
+
 export interface ServerManagement {
   /** Starts pairing from an access link or QR payload. Fingerprint confirmation is the runtime's own UI. */
-  add(accessLink: string): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string }>;
+  add(accessLink: string): Promise<ServerAddResult>;
+  /**
+   * Results of additions the runtime started itself, outside the screen: an access link the operating system handed to the app
+   * (`fleet://join…`). The listener is called once per result, in the order they ended, so the same failure twice is reported
+   * twice. A success is reported after `connections.all` holds its `id`. A result that ended before any listener was attached is
+   * kept, the latest one only, and delivered to the next listener attached. Carries no link, token, origin or fingerprint.
+   * Returns unsubscribe. Null where the runtime never starts an addition itself.
+   */
+  readonly onExternalAdd: ((listener: (result: ServerAddResult) => void) => () => void) | null;
   forget(id: string): Promise<void>;
   /** Change the label the person sees. The connection's `label` value follows. */
   rename(id: string, label: string): Promise<void>;
@@ -281,6 +311,8 @@ export interface PageSlot {
   presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
   /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
   focusWindow(surface: PageSurface): void;
+  /** Close the surface's detached window, with the same result as the person pressing that window's own close button. Does nothing unless the surface is detached. */
+  closeWindow(surface: PageSurface): void;
   /**
    * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
    * calling the detach function. Returns unsubscribe.
@@ -300,10 +332,11 @@ export interface PageSlot {
 
 export interface FontSlot {
   /**
-   * Whether `listDeviceFonts` can answer now. `granted`: it lists without asking, so the screen may call it by itself.
-   * `prompt`: calling it asks the person, so the screen calls it only from a click. `denied`: the person declined; the
-   * screen shows how to allow it and no button. `unavailable`: this runtime cannot list device fonts; the screen shows
-   * nothing. The value follows the permission as it changes.
+   * Whether `listDeviceFonts()` can be called, known before calling it.
+   * "granted": it answers without asking, so the screen calls it by itself.
+   * "prompt": calling it asks the person, so the screen calls it only from a click.
+   * "denied": the person declined; the screen shows how to undo that and draws no button.
+   * "unavailable": this runtime cannot list fonts; the screen shows nothing.
    */
   readonly deviceFonts: SlotValue<"granted" | "prompt" | "denied" | "unavailable">;
   /** Font families installed on this device. Resolves null when the runtime cannot list them or the person declined. May ask for permission. */
