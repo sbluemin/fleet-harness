@@ -97,7 +97,7 @@ internal class MultiplexedEventHub(
       keepaliveFuture?.cancel(false)
       keepaliveFuture = null
       streams.remove(id)
-      channels.values.toList().forEach { it.closeQuietly(emitEnd = false) }
+      ArrayList(channels.values).forEach { it.closeQuietly(emitEnd = false) }
       channels.clear()
       try { client.close() } catch (_: Exception) { }
     }
@@ -275,7 +275,7 @@ internal class MultiplexedEventHub(
   /** Close ONLY channels belonging to [targetId] (used on forget and reclaimed->closed). */
   fun closeTargetChannels(targetId: String): Int {
     val set = channelsByTarget.remove(targetId) ?: return 0
-    val list = set.toList()
+    val list = ArrayList(set)
     list.forEach { it.closeQuietly(emitEnd = true) }
     return list.size
   }
@@ -434,7 +434,7 @@ internal class MultiplexedEventHub(
 
   override fun close() {
     if (!closed.compareAndSet(false, true)) return
-    streams.values.toList().forEach { it.closeAll() }
+    ArrayList(streams.values).forEach { it.closeAll() }
     streams.clear()
     channelsByTarget.clear()
     keepalives.shutdownNow()

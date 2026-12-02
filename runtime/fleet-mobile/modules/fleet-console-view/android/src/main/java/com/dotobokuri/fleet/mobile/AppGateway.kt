@@ -361,7 +361,7 @@ internal class AppGateway(
   /** Close ONLY active relay sockets belonging to [targetId]. */
   fun closeTargetSockets(targetId: String): Int {
     val set = socketsByTarget.remove(targetId) ?: return 0
-    val list = set.toList()
+    val list = ArrayList(set)
     list.forEach { closeSocket(it, targetId) }
     return list.size
   }
@@ -1109,7 +1109,7 @@ internal class AppGateway(
     eventHub.close()
     try { server?.close() } catch (_: Exception) { }
     acceptThread?.interrupt()
-    activeSockets.toList().forEach { closeSocket(it, null) }
+    ArrayList(activeSockets).forEach { closeSocket(it, null) }
     socketsByTarget.clear()
     workers.shutdownNow()
   }
