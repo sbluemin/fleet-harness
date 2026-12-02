@@ -39,6 +39,17 @@ import {
   useCommanderKeepExpanded,
 } from "../features/workspace/client/sidebar/commander-expansion.js";
 import {
+  forgetTheaterGroupCollapse,
+  getTheaterGroupCollapse,
+} from "../features/workspace/client/sidebar/group-collapse-store.js";
+import {
+  getSideBarState,
+  setSideBarManualCompact,
+  setSideBarWidth,
+  trackObjectiveActivityTransitions,
+} from "../features/workspace/client/sidebar/objective-records-side-bar-store.js";
+import { getDepartureIds, getIdleArrivalIds } from "../features/execution/client/objective-marks.js";
+import {
   getContextRailState,
   setContextFlyout,
   setContextRailEnabled,
@@ -488,5 +499,126 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     });
     expect(keepProbe.current()).toBe(true);
     expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
+  });
+
+  it("splits objective-records-side-bar-store into device width/manualCompact (storage.device) and per-server workspace:sidebar-activity baselines across A -> B -> A", () => {
+    const storeA = makeServer("srv-a");
+    const storeB = makeServer("srv-b");
+
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+
+    // Device layer writes exact legacy keys into storage.device and stays invariant across servers
+    setSideBarWidth(360);
+    setSideBarManualCompact(true);
+    expect(getSideBarState().width).toBe(360);
+    expect(getSideBarState().manualCompact).toBe(true);
+    expect(testStorage!.storage.device.get("fleet-console.objectiveRecords.side-width")).toBe("360");
+    expect(testStorage!.storage.device.get("fleet-console.objectiveRecords.side-compact")).toBe("1");
+
+    const sharedRecord = {
+      id: "obj-shared",
+      ts: { createdAt: 1, updatedAt: 1 },
+    } as never;
+
+    // Server A baselines "obj-shared" as live running (first live observation -> no false departure dot)
+    const movedA1 = trackObjectiveActivityTransitions({
+      objectiveRecords: [sharedRecord],
+      objectiveRecordRuntime: { "obj-shared": { lifecycle: "live", activity: "running" } },
+      activeObjectiveId: null,
+      activeObjectiveAcknowledged: false,
+    });
+    expect(movedA1).toEqual([]);
+    expect(getDepartureIds(storeA).size).toBe(0);
+
+    // Switch A -> B: device width/manualCompact survive; B has an independent baseline for the same objective id
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(getSideBarState().width).toBe(360);
+    expect(getSideBarState().manualCompact).toBe(true);
+
+    // Server B sees "obj-shared" as live idle first -> must NOT compare against A's "running" baseline!
+    const movedB1 = trackObjectiveActivityTransitions({
+      objectiveRecords: [sharedRecord],
+      objectiveRecordRuntime: { "obj-shared": { lifecycle: "live", activity: "idle" } },
+      activeObjectiveId: null,
+      activeObjectiveAcknowledged: false,
+    });
+    expect(movedB1).toEqual([]);
+    expect(getIdleArrivalIds(storeB).size).toBe(0);
+
+    // Server B transitions idle -> running -> triggers departure mark ONLY on B
+    const movedB2 = trackObjectiveActivityTransitions({
+      objectiveRecords: [sharedRecord],
+      objectiveRecordRuntime: { "obj-shared": { lifecycle: "live", activity: "running" } },
+      activeObjectiveId: null,
+      activeObjectiveAcknowledged: false,
+    });
+    expect(movedB2).toEqual(["obj-shared"]);
+    expect(getDepartureIds(storeB).has("obj-shared")).toBe(true);
+    expect(getDepartureIds(storeA).has("obj-shared")).toBe(false);
+
+    // Switch B -> A: A's retained baseline is still "running", so re-receiving "running" produces 0 false marks,
+    // while transitioning to "idle" accurately records idle arrival on A!
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(trackObjectiveActivityTransitions({
+      objectiveRecords: [sharedRecord],
+      objectiveRecordRuntime: { "obj-shared": { lifecycle: "live", activity: "running" } },
+      activeObjectiveId: null,
+      activeObjectiveAcknowledged: false,
+    })).toEqual([]);
+    expect(trackObjectiveActivityTransitions({
+      objectiveRecords: [sharedRecord],
+      objectiveRecordRuntime: { "obj-shared": { lifecycle: "live", activity: "idle" } },
+      activeObjectiveId: null,
+      activeObjectiveAcknowledged: false,
+    })).toEqual(["obj-shared"]);
+    expect(getIdleArrivalIds(storeA).has("obj-shared")).toBe(true);
+    expect(getIdleArrivalIds(storeB).has("obj-shared")).toBe(false);
+  });
+
+  it("isolates workspace:group-collapse per server in server.storage, lazily ignores legacy minimized field, and scopes forgetTheaterGroupCollapse to the target server", () => {
+    const storeA = makeServer("srv-a");
+    const storeB = makeServer("srv-b");
+
+    storeA.storage.set(
+      "fleet-console.canvas.theater-shared",
+      JSON.stringify({ collapsedGroups: ["grp-alpha-1", "grp-alpha-2"], minimized: true }),
+    );
+    storeB.storage.set(
+      "fleet-console.canvas.theater-shared",
+      JSON.stringify({ collapsedGroups: ["grp-beta-1"], minimized: ["legacy"] }),
+    );
+
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+    expect(getTheaterGroupCollapse("theater-shared")).toEqual({
+      collapsedGroups: ["grp-alpha-1", "grp-alpha-2"],
+    });
+
+    // Switch A -> B: same theaterId returns only B's collapsedGroups
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(getTheaterGroupCollapse("theater-shared")).toEqual({
+      collapsedGroups: ["grp-beta-1"],
+    });
+
+    // Forgetting on B clears only B's key and leaves A untouched
+    forgetTheaterGroupCollapse("theater-shared");
+    expect(getTheaterGroupCollapse("theater-shared")).toEqual({ collapsedGroups: [] });
+
+    // Switch B -> A: A's collapsedGroups remain intact
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(getTheaterGroupCollapse("theater-shared")).toEqual({
+      collapsedGroups: ["grp-alpha-1", "grp-alpha-2"],
+    });
   });
 });

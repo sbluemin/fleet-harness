@@ -1,4 +1,3 @@
-import type { ObjectiveActivityVisual } from "../../../execution/client/objective-activity.js";
 import { useSyncExternalStore } from "react";
 
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
@@ -7,8 +6,14 @@ import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/
 import { clearDeparture, clearIdleArrival, isIdleArrivalAcknowledgementSuspended, markDeparture, markIdleArrival } from "../../../execution/client/objective-marks.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { getState, subscribe } from "../../../../core/client/src/integration/store.js";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
+import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import {
+  getTransitionalStorage,
+  hasTransitionalStorage,
+  subscribeTransitionalServer,
+} from "../../../../core/client/src/runtime/transitional/index.js";
 
 interface SideBarState {
   readonly width: number;
@@ -24,6 +29,7 @@ interface SideBarState {
   readonly manualCompact: boolean;
 }
 
+export const SIDEBAR_ACTIVITY_RETAIN_KEY = "workspace:sidebar-activity";
 const STORAGE_KEY_WIDTH = "fleet-console.objectiveRecords.side-width";
 const STORAGE_KEY_MANUAL_COMPACT = "fleet-console.objectiveRecords.side-compact";
 export const MIN_EXPANDED_PX = 280;
@@ -54,15 +60,34 @@ const DEFAULT_WIDTH = MIN_EXPANDED_PX;
 
 const sideBarListeners = new Set<() => void>();
 let conversationCompact = false;
+let loadedFromDevice: SubscribableKeyValueStore | null = null;
 
-const initialManualCompact = readInitialManualCompact();
+function readDeviceStorage(): SubscribableKeyValueStore | null {
+  return hasTransitionalStorage() ? getTransitionalStorage().device : null;
+}
+
+const initialDevice = readDeviceStorage();
+loadedFromDevice = initialDevice;
+const initialManualCompact = readManualCompactFromStorage(initialDevice);
 let sideBarState: SideBarState = {
-  width: readInitialWidth(),
+  width: readWidthFromStorage(initialDevice),
   compactWidth: readCompactWidth(),
   compact: readCompact() || initialManualCompact,
   viewportCompact: readCompact(),
   manualCompact: initialManualCompact,
 };
+
+function hydrateDevicePrefsIfNeeded(): void {
+  const device = readDeviceStorage();
+  if (!device || device === loadedFromDevice) return;
+  loadedFromDevice = device;
+  const width = readWidthFromStorage(device);
+  const manualCompact = readManualCompactFromStorage(device);
+  const compact = sideBarState.viewportCompact || conversationCompact || manualCompact;
+  if (sideBarState.width !== width || sideBarState.manualCompact !== manualCompact || sideBarState.compact !== compact) {
+    sideBarState = { ...sideBarState, width, manualCompact, compact };
+  }
+}
 if (typeof window !== "undefined") {
   let lastResizeWidth = getConsoleAreaWidth();
   let resizeFrameA = 0;
@@ -100,13 +125,41 @@ if (typeof window !== "undefined") {
   });
 }
 // 활동 전이 추적 — 직전 활동과 처음 관측한 라이브 Objective. 출발·도착 표식은 전이 순간에만 붙는다.
-let previousActivityById = new Map<string, SideBarStatus>();
-let baselinedLiveActivityIds = new Set<string>();
+// 기기 범위 폭·수동 접힘(`sideBarState`)은 `storage.device`에 두고, 활동 전이 기준선은 서버별 `ServerStore.retain`에 보관한다.
+interface SidebarActivityBucket {
+  previousActivityById: Map<string, SideBarStatus>;
+  baselinedLiveActivityIds: Set<string>;
+}
 
-// 기기 범위 폭·수동 접힘(`sideBarState`)은 유지하고, 서버별 활동 전이 기준선만 전환 시 비운다.
-registerConnectionSwitchReset("workspace:sidebar-activity", () => {
-  previousActivityById = new Map();
-  baselinedLiveActivityIds = new Set();
+function createActivityBucket(): SidebarActivityBucket {
+  return {
+    previousActivityById: new Map(),
+    baselinedLiveActivityIds: new Set(),
+  };
+}
+
+function disposeActivityBucket(bucket: SidebarActivityBucket): void {
+  bucket.previousActivityById.clear();
+  bucket.baselinedLiveActivityIds.clear();
+}
+
+const unboundActivityBucket = createActivityBucket();
+let activeServer: ServerStore | null = null;
+
+function resolveActivityBucket(target?: ServerStore | null): {
+  readonly server: ServerStore | null;
+  readonly bucket: SidebarActivityBucket;
+} {
+  const server = target === undefined ? activeServer : target;
+  if (!server) return { server: null, bucket: unboundActivityBucket };
+  return {
+    server,
+    bucket: server.retain(SIDEBAR_ACTIVITY_RETAIN_KEY, createActivityBucket, disposeActivityBucket),
+  };
+}
+
+subscribeTransitionalServer((nextStore) => {
+  activeServer = nextStore;
 });
 
 // Objective의 활동 상태 — 전이 추적이 이 값끼리 비교한다.
@@ -117,17 +170,19 @@ export function useSideBarState(): SideBarState {
 }
 
 export function setSideBarWidth(width: number): void {
+  hydrateDevicePrefsIfNeeded();
   const clamped = Math.max(MIN_EXPANDED_PX, Math.min(getMaxPx(), width));
   if (sideBarState.width === clamped) return;
   sideBarState = { ...sideBarState, width: clamped };
   try {
-    if (typeof window !== "undefined") localStorage.setItem(STORAGE_KEY_WIDTH, String(clamped));
+    readDeviceStorage()?.set(STORAGE_KEY_WIDTH, String(clamped));
   } catch { /* ignore */ }
   notifyListeners();
 }
 
 /** 펼친 채팅 목록의 자리 요청. 사람이 정한 폭은 저장소·메모리 어느 쪽에서도 바꾸지 않는다. */
 export function setSideBarConversationCompact(compact: boolean): void {
+  hydrateDevicePrefsIfNeeded();
   conversationCompact = compact;
   const next = sideBarState.viewportCompact || sideBarState.manualCompact || compact;
   if (sideBarState.compact === next) return;
@@ -137,10 +192,11 @@ export function setSideBarConversationCompact(compact: boolean): void {
 
 /** 끌기로 좁은 열에 들어가거나 나온다. 사람의 선택이라 저장하고, 사람이 정한 폭은 건드리지 않는다. */
 export function setSideBarManualCompact(manualCompact: boolean): void {
+  hydrateDevicePrefsIfNeeded();
   if (sideBarState.manualCompact === manualCompact) return;
   sideBarState = { ...sideBarState, manualCompact, compact: sideBarState.viewportCompact || conversationCompact || manualCompact };
   try {
-    if (typeof window !== "undefined") localStorage.setItem(STORAGE_KEY_MANUAL_COMPACT, manualCompact ? "1" : "0");
+    readDeviceStorage()?.set(STORAGE_KEY_MANUAL_COMPACT, manualCompact ? "1" : "0");
   } catch { /* ignore */ }
   notifyListeners();
 }
@@ -156,12 +212,16 @@ export function sideBarOccupiedWidth(state: SideBarState): number {
   return state.width;
 }
 
-export function trackObjectiveActivityTransitions(input: {
-  readonly objectiveRecords: readonly ObjectiveRecord[];
-  readonly objectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>>;
-  readonly activeObjectiveId: string | null;
-  readonly activeObjectiveAcknowledged: boolean;
-}): readonly string[] {
+export function trackObjectiveActivityTransitions(
+  input: {
+    readonly objectiveRecords: readonly ObjectiveRecord[];
+    readonly objectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>>;
+    readonly activeObjectiveId: string | null;
+    readonly activeObjectiveAcknowledged: boolean;
+  },
+  targetServer?: ServerStore | null,
+): readonly string[] {
+  const { server, bucket } = resolveActivityBucket(targetServer);
   const nextStatuses = new Map<string, SideBarStatus>(
     input.objectiveRecords.map((objectiveRecord) => [
       objectiveRecord.id,
@@ -170,16 +230,16 @@ export function trackObjectiveActivityTransitions(input: {
   );
   const firstLiveIds = input.objectiveRecords
     .filter((objectiveRecord) => {
-      if (input.objectiveRecordRuntime[objectiveRecord.id] === undefined || baselinedLiveActivityIds.has(objectiveRecord.id)) {
+      if (input.objectiveRecordRuntime[objectiveRecord.id] === undefined || bucket.baselinedLiveActivityIds.has(objectiveRecord.id)) {
         return false;
       }
-      baselinedLiveActivityIds.add(objectiveRecord.id);
+      bucket.baselinedLiveActivityIds.add(objectiveRecord.id);
       return true;
     })
     .map((objectiveRecord) => objectiveRecord.id);
   const movedIds = input.objectiveRecords
     .filter((objectiveRecord) => {
-      const previous = previousActivityById.get(objectiveRecord.id);
+      const previous = bucket.previousActivityById.get(objectiveRecord.id);
       return previous !== undefined
         && previous !== nextStatuses.get(objectiveRecord.id)
         && !firstLiveIds.includes(objectiveRecord.id);
@@ -193,19 +253,19 @@ export function trackObjectiveActivityTransitions(input: {
     // activeObjectiveAcknowledged 자체는 두어야 한다 — 그 값을 내리면 종료 복구(setActiveObjective)가
     // 전부터 있던 도착 마크까지 확인 처리해 지운다.
     const watched = objectiveRecord.id === input.activeObjectiveId && input.activeObjectiveAcknowledged === true;
-    const focusedAndAcknowledged = watched && !isIdleArrivalAcknowledgementSuspended();
+    const focusedAndAcknowledged = watched && !isIdleArrivalAcknowledgementSuspended(server);
     if (nextStatuses.get(objectiveRecord.id) === "running") {
-      if (!focusedAndAcknowledged) markDeparture(objectiveRecord.id);
+      if (!focusedAndAcknowledged) markDeparture(objectiveRecord.id, server);
     } else {
-      clearDeparture(objectiveRecord.id);
+      clearDeparture(objectiveRecord.id, server);
     }
     if (nextStatuses.get(objectiveRecord.id) === "idle") {
-      if (!focusedAndAcknowledged) markIdleArrival(objectiveRecord.id);
+      if (!focusedAndAcknowledged) markIdleArrival(objectiveRecord.id, server);
     } else {
-      clearIdleArrival(objectiveRecord.id);
+      clearIdleArrival(objectiveRecord.id, server);
     }
   }
-  previousActivityById = nextStatuses;
+  bucket.previousActivityById = nextStatuses;
   return movedIds;
 }
 
@@ -226,16 +286,15 @@ function getMaxPx(): number {
   return areaWidth > 0 ? Math.max(MIN_EXPANDED_PX, areaWidth - 480) : 800;
 }
 
-function readInitialManualCompact(): boolean {
+function readManualCompactFromStorage(device: KeyValueStore | null): boolean {
   try {
-    return typeof window !== "undefined" && localStorage.getItem(STORAGE_KEY_MANUAL_COMPACT) === "1";
+    return (device?.get(STORAGE_KEY_MANUAL_COMPACT) ?? null) === "1";
   } catch { return false; }
 }
 
-function readInitialWidth(): number {
+function readWidthFromStorage(device: KeyValueStore | null): number {
   try {
-    if (typeof window === "undefined") return DEFAULT_WIDTH;
-    const value = localStorage.getItem(STORAGE_KEY_WIDTH);
+    const value = device?.get(STORAGE_KEY_WIDTH) ?? null;
     if (value !== null) {
       const parsed = parseInt(value, 10);
       if (!Number.isNaN(parsed)) return Math.max(MIN_EXPANDED_PX, Math.min(getMaxPx(), parsed));
@@ -249,6 +308,7 @@ function notifyListeners(): void {
 }
 
 export function getSideBarState(): SideBarState {
+  hydrateDevicePrefsIfNeeded();
   // 모듈을 읽은 뒤 `mountScreen`이 제목 줄 컷아웃·Console 영역을 붙일 수 있다. 첫 소비도 실제 값을 읽되 같으면 스냅숏 참조를 유지한다.
   const compactWidth = readCompactWidth();
   const viewportCompact = readCompact();
