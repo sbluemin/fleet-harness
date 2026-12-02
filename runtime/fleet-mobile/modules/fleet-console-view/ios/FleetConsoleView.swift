@@ -9,7 +9,7 @@ import UIKit
 // - 문서 시작 스크립트 3종(__fleetMobileAppearance, __fleetMobileStorage, __fleetMobileServers)을 이중 JSON 인용으로 주입.
 // - fleetAppearance 메시지(set, chrome, edge on:true|false, colors, store, open, locale, ready)를 엄격한 출처·주프레임 문 뒤에서 처리.
 // - ready 신호 또는 2.5초 상한 중 먼저 온 쪽에 웹뷰를 드러낸다.
-// - QR 촬영은 POST /app/v1/scan(202) -> RN 스캐너 -> resolveScan -> fleet-mobile-call({request}) -> GET /app/v1/scan/<request>.
+// - QR 촬영은 POST /app/v1/scan(202) -> RN 스캐너(scan-request) -> completeScan -> fleet-mobile-call({request}) -> GET /app/v1/scan/<request>.
 
 public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
   private static let userAgentProduct = "FleetMobile/0.1.0"
@@ -33,6 +33,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private var detached = false
 
   private lazy var appearance: Appearance = appearanceStore.load()
+  private lazy var localeTag: String? = appearanceStore.loadLocale()
   private var shellColors: ShellColors?
   private var currentChromeTop = "bg"
   private var currentChromeBottom = "bg"
@@ -147,7 +148,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
           self?.main { self?.republishServers() }
         }
         gw.control?.onScanRequested = { [weak self] requestId in
-          self?.emitPayload(["type": "scan", "request": requestId])
+          self?.emitPayload(["type": "scan-request", "request": requestId])
         }
         gw.control?.onScanCompleted = { [weak self] requestId in
           self?.main { self?.dispatchScanCallEvent(requestId: requestId) }
@@ -425,6 +426,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       }
 
     case .locale(let tag):
+      localeTag = tag
       appearanceStore.saveLocale(tag)
       emitPayload(["type": "locale", "locale": tag])
 
@@ -542,10 +544,14 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     }
   }
 
-  // MARK: - Expo module surface (신규 resolveScan + 레거시 호환 유지)
+  // MARK: - Expo module surface
 
-  public func resolveScan(_ requestId: String, _ accessLink: String?) {
+  public func completeScan(_ requestId: String, _ accessLink: String?) {
     gateway?.control?.completeScan(requestId: requestId, accessLink: accessLink)
+  }
+
+  public func getLocale() -> String? {
+    localeTag
   }
 
   public func retry() {
