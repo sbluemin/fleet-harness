@@ -213,6 +213,87 @@ describe("connection registry persistence, legacy known-hosts compatibility, and
       expect(serialized).not.toContain(secret);
     }
   });
+
+  it("binds persisted cookies to their server fingerprint (schemaVersion 2), discards mismatched cookies after a crash between state and cookie writes, and stays backward-compatible with v1 cookie files", async () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "state.json");
+    const cookiesPath = path.join(dir, "cookies.json");
+
+    // 1. Create two remotes with FP_A and FP_B, persist v2 cookies for both.
+    const reg1 = createConnectionRegistry({ statePath, cookiesPath });
+    const c1 = reg1.upsertRemote({
+      origin: "https://127.0.0.1:44101",
+      hostname: "127.0.0.1",
+      port: 44101,
+      fingerprint: FP_A,
+      label: "Rotated Remote",
+      approved: true,
+    }).connection;
+    const c2 = reg1.upsertRemote({
+      origin: "https://127.0.0.1:44102",
+      hostname: "127.0.0.1",
+      port: 44102,
+      fingerprint: FP_B,
+      label: "Unchanged Remote",
+      approved: true,
+    }).connection;
+    await reg1.commitJoinCookies(c1.id, [
+      "fleet_console_pairing_44101=OLD_IDENTITY_PAIRING_SECRET; HttpOnly; Secure",
+      "fleet_console_session_44101=OLD_IDENTITY_SESSION_SECRET; HttpOnly; Secure",
+    ]);
+    await reg1.commitJoinCookies(c2.id, [
+      "fleet_console_pairing_44102=GOOD_MATCHING_PAIRING; HttpOnly; Secure",
+    ]);
+
+    const rawCookiesV2 = JSON.parse(fs.readFileSync(cookiesPath, "utf8")) as {
+      schemaVersion: number;
+      encrypted: boolean;
+      data: Record<string, { fingerprint: string | null; cookies: unknown[] }>;
+    };
+    expect(rawCookiesV2.schemaVersion).toBe(2);
+    expect(rawCookiesV2.data[c1.id]?.fingerprint).toBe(FP_A);
+    expect(rawCookiesV2.data[c2.id]?.fingerprint).toBe(FP_B);
+
+    // 2. Simulate crash RIGHT AFTER state file updated c1's fingerprint from FP_A -> FP_B,
+    //    while cookies.json still holds v2 cookies written under FP_A!
+    const stateJson = JSON.parse(fs.readFileSync(statePath, "utf8")) as {
+      connections: Array<{ id: string; fingerprint: string | null }>;
+    };
+    for (const item of stateJson.connections) {
+      if (item.id === c1.id) item.fingerprint = FP_B;
+    }
+    fs.writeFileSync(statePath, JSON.stringify(stateJson, null, 2), "utf8");
+
+    // Restart registry -> c1's mismatched cookies MUST be discarded (0 cookies), while c2's matching cookies stay intact!
+    const regAfterCrash = createConnectionRegistry({ statePath, cookiesPath });
+    expect(regAfterCrash.get(c1.id)?.fingerprint).toBe(FP_B);
+    expect(regAfterCrash.snapshotRequestCredentials(c1.id)?.cookieHeader).toBeNull();
+    expect(regAfterCrash.snapshotRequestCredentials(c2.id)?.cookieHeader).toContain("GOOD_MATCHING_PAIRING");
+
+    // 3. Legacy schemaVersion 1 cookie file (without fingerprint) still loads cleanly for backward compatibility.
+    const legacyCookiesPath = path.join(dir, "cookies-v1.json");
+    fs.writeFileSync(
+      legacyCookiesPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        encrypted: false,
+        data: {
+          [c1.id]: [
+            {
+              name: "fleet_console_pairing_44101",
+              value: "LEGACY_V1_COOKIE",
+              expiresAtMs: null,
+              secure: true,
+              httpOnly: true,
+            },
+          ],
+        },
+      }),
+      "utf8",
+    );
+    const regV1 = createConnectionRegistry({ statePath, cookiesPath: legacyCookiesPath });
+    expect(regV1.snapshotRequestCredentials(c1.id)?.cookieHeader).toContain("LEGACY_V1_COOKIE");
+  });
 });
 
 describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming cancellation, and cookie generations", () => {

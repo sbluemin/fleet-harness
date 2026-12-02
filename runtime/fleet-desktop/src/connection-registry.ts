@@ -258,12 +258,27 @@ interface PersistedRegistryFile {
   readonly connections: readonly PersistedConnectionMeta[];
 }
 
-interface PersistedCookiesFile {
+interface PersistedCookieBucketV2 {
+  /** 이 쿠키들을 받은 서버의 정규화된 SHA-256 지문(상태 파일과 어긋나면 기동 시 폐기). */
+  readonly fingerprint: string | null;
+  readonly cookies: readonly StoredConnectionCookie[];
+}
+
+interface PersistedCookiesFileV1 {
   readonly schemaVersion: 1;
   readonly encrypted: boolean;
   /** encrypted=true이면 cipher.encrypt(JSON), false이면 평문 JSON record. */
   readonly data: string | Readonly<Record<string, readonly StoredConnectionCookie[]>>;
 }
+
+interface PersistedCookiesFileV2 {
+  readonly schemaVersion: 2;
+  readonly encrypted: boolean;
+  /** encrypted=true이면 cipher.encrypt(JSON), false이면 평문 JSON record. */
+  readonly data: string | Readonly<Record<string, PersistedCookieBucketV2>>;
+}
+
+type PersistedCookiesFile = PersistedCookiesFileV1 | PersistedCookiesFileV2;
 
 interface InternalEntry {
   id: string;
@@ -479,7 +494,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
 
   const persistCookiesStrict = (): void => {
     if (!options.cookiesPath) return;
-    const byId: Record<string, StoredConnectionCookie[]> = {};
+    const byId: Record<string, PersistedCookieBucketV2> = {};
     const currentMs = now();
     for (const entry of entries.values()) {
       const live: StoredConnectionCookie[] = [];
@@ -488,12 +503,15 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         live.push(cookie);
       }
       if (live.length > 0) {
-        byId[entry.id] = live;
+        byId[entry.id] = {
+          fingerprint: entry.fingerprint,
+          cookies: live,
+        };
       }
     }
-    const payload: PersistedCookiesFile = options.cookieCipher
-      ? { schemaVersion: 1, encrypted: true, data: options.cookieCipher.encrypt(JSON.stringify(byId)) }
-      : { schemaVersion: 1, encrypted: false, data: byId };
+    const payload: PersistedCookiesFileV2 = options.cookieCipher
+      ? { schemaVersion: 2, encrypted: true, data: options.cookieCipher.encrypt(JSON.stringify(byId)) }
+      : { schemaVersion: 2, encrypted: false, data: byId };
     writeAtomicJson(fileSystem, options.cookiesPath, payload);
   };
 
@@ -635,11 +653,11 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       }
     }
 
-    // 쿠키 저장소 복원
+    // 쿠키 저장소 복원 (schemaVersion 2는 id별 지문 대조, 구 1판은 지문 없이 하위 호환 읽기)
     if (options.cookiesPath && fileSystem.existsSync(options.cookiesPath)) {
       try {
         const parsed = JSON.parse(fileSystem.readFileSync(options.cookiesPath, "utf8")) as Partial<PersistedCookiesFile>;
-        if (parsed && parsed.schemaVersion === 1) {
+        if (parsed && (parsed.schemaVersion === 1 || parsed.schemaVersion === 2)) {
           let decoded: unknown = null;
           if (parsed.encrypted === true && typeof parsed.data === "string" && options.cookieCipher) {
             decoded = JSON.parse(options.cookieCipher.decrypt(parsed.data));
@@ -648,9 +666,37 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           }
           if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
             const currentMs = now();
-            for (const [id, list] of Object.entries(decoded as Record<string, unknown>)) {
+            for (const [id, rawValue] of Object.entries(decoded as Record<string, unknown>)) {
               const entry = entries.get(id);
-              if (!entry || !Array.isArray(list)) continue;
+              if (!entry) continue;
+
+              let list: unknown;
+              if (parsed.schemaVersion === 2) {
+                if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) continue;
+                const bucket = rawValue as { readonly fingerprint?: unknown; readonly cookies?: unknown };
+                let bucketFp: string | null = null;
+                if (typeof bucket.fingerprint === "string") {
+                  try {
+                    bucketFp = normalizeFingerprint(bucket.fingerprint);
+                  } catch {
+                    continue;
+                  }
+                } else if (bucket.fingerprint !== null) {
+                  continue;
+                }
+                const entryFp = entry.fingerprint !== null ? normalizeFingerprint(entry.fingerprint) : null;
+                // 상태 파일과 쿠키 파일 쓰기 사이의 강제 종료로 새 지문 항목에 옛 신원 쿠키가
+                // 남는 것을 막기 위해 지문이 다르면(또는 원격인데 지문이 없으면) 그 id의 쿠키를 버린다.
+                if (entryFp !== bucketFp || (entry.requiresJoin && bucketFp === null)) {
+                  options.log?.(`connection-registry discarded mismatched-fingerprint cookies on load id=${id}`);
+                  continue;
+                }
+                list = bucket.cookies;
+              } else {
+                list = rawValue;
+              }
+
+              if (!Array.isArray(list)) continue;
               for (const rawCookie of list) {
                 if (!rawCookie || typeof rawCookie !== "object") continue;
                 const c = rawCookie as Partial<StoredConnectionCookie>;
@@ -1100,6 +1146,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
             if (stateWritten) {
               try { persistStateStrict(); } catch { /* best-effort rollback */ }
             }
+            // syncPinForEntry는 메모리 장부(createPinLedger)라 실제로 예외를 던지지 않는다.
             try { syncPinForEntry(existing); } catch { /* best-effort rollback */ }
             return { ok: false, reason: "remote_target_persist_failed" };
           }
@@ -1146,6 +1193,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           if (stateWritten) {
             try { persistStateStrict(); } catch { /* best-effort rollback */ }
           }
+          // pins.unpin은 메모리 장부(createPinLedger)라 실제로 예외를 던지지 않는다.
           try { options.pins?.unpin(input.origin); } catch { /* best-effort rollback */ }
           return { ok: false, reason: "remote_target_persist_failed" };
         }
