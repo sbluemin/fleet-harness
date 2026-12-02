@@ -18,7 +18,8 @@ import type { PrStatusService } from "./pr-status.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { SHARED_FOLDER_LIMITS, type SharedFolderEntry, type SharedFolderKind, type SharedFolderList, type SharedFileChunk } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { ObjectiveArchiveError } from "../../workspace/host/objective-archive-storage.js";
-import { followupSelectionSchema, criterionAddSchema, criterionPatchSchema, MAX_CONTEXT, memberAddSchema, memberPatchSchema, patchObjectiveSchema, missionAddSchema, missionPatchSchema, PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { MAX_CONTEXT, PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { criterionAddSchema, criterionPatchSchema, followupSelectionSchema, memberAddSchema, memberPatchSchema, missionAddSchema, missionPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
 
 /**
  * 브라우저가 부르는 라우트. 전부 POST + JSON, 같은 origin 의 Console 만 지난다(`isTerminalAuthorized`).

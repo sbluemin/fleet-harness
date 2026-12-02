@@ -1,0 +1,712 @@
+import crypto from "node:crypto";
+import http from "node:http";
+import https from "node:https";
+import type { Duplex } from "node:stream";
+import tls from "node:tls";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createConnectionRegistry } from "../src/connection-registry.js";
+import {
+  createConnectionSocketRelay,
+  type SocketClosedPush,
+  type SocketMessagePush,
+} from "../src/connection-socket-relay.js";
+
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+const FP_A = "4E65DB042A0B820A0833F016ADAD49B03D7DB5BC43100696AD023A77B647E325";
+const CERT_A = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIBezCCASKgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDDBJmbGVldC1j",
+  "b25zb2xlLXRlc3QwHhcNMjYwODA3MTEzMTE4WhcNMzYwODA0MTEzMTE4WjAdMRsw",
+  "GQYDVQQDDBJmbGVldC1jb25zb2xlLXRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMB",
+  "BwNCAATIGn5NFTF1E2zSev1fJbQh1d7vQX7x2NhChPgNEidaSXCtbbiR5WcOhv9m",
+  "tpQCzNOq7NTfL+7X9aKUYd3CG8Afo1MwUTAdBgNVHQ4EFgQUPIXykl6ADdwOykfp",
+  "5di45jwyE3gwHwYDVR0jBBgwFoAUPIXykl6ADdwOykfp5di45jwyE3gwDwYDVR0T",
+  "AQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiAcerFTzrB6EGtD6SQUbsvvAyTq",
+  "YVJb5bEcgcrn6qUm5QIgB2vujyeKrfiyuxsANZse3zlHOstj3TFdaoxovsexxXM=",
+  "-----END CERTIFICATE-----",
+  "",
+].join("\n");
+const KEY_A = [
+  "-----BEGIN PRIVATE KEY-----",
+  "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgfN7fRhySfa0C/HaT",
+  "fqgMoLJI4HcIrdRtEqR3r/SlwLWhRANCAATIGn5NFTF1E2zSev1fJbQh1d7vQX7x",
+  "2NhChPgNEidaSXCtbbiR5WcOhv9mtpQCzNOq7NTfL+7X9aKUYd3CG8Af",
+  "-----END PRIVATE KEY-----",
+  "",
+].join("\n");
+
+const FP_B = "18F783180F757FA2C0EBACD7F03147759BD9CE87C5E731E3E4586A2AB5D07A9D";
+const CERT_B = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIBcjCCARigAwIBAgIUcELYuuVSf7bV4DrCuVyDmcXxAl4wCgYIKoZIzj0EAwIw",
+  "HzEdMBsGA1UEAwwUZmxlZXQtY29uc29sZS10ZXN0LTIwHhcNMjYxMjAyMTYzMTU4",
+  "WhcNMzYxMTI5MTYzMTU4WjAfMR0wGwYDVQQDDBRmbGVldC1jb25zb2xlLXRlc3Qt",
+  "MjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABHjddMC3ixkwqn57Mb4hdeBzLof8",
+  "HVI7pxClrFdYmD7pBINqzInnPoVl+V9188Pk+e8cVCkc048hcnbjqWvssxCjMjAw",
+  "MB0GA1UdDgQWBBSAXKk0B184JorYgrF0JWxT7DWn9DAPBgNVHRMBAf8EBTADAQH/",
+  "MAoGCCqGSM49BAMCA0gAMEUCIC6Ba7FhQPN9mEzKz669SB2xkeLJSlKg1W5wyM3H",
+  "nawUAiEA5MxoJfaf77nvFPyNjjyhA3pkI1IJRDkH8pdL1XCbKmk=",
+  "-----END CERTIFICATE-----",
+  "",
+].join("\n");
+const KEY_B = [
+  "-----BEGIN PRIVATE KEY-----",
+  "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNK6l/qVmN0tWczIx",
+  "0zKzis6YevvRO4/FGSAOc0bo6CWhRANCAAR43XTAt4sZMKp+ezG+IXXgcy6H/B1S",
+  "O6cQpaxXWJg+6QSDasyJ5z6FZflfdfPD5PnvHFQpHNOPIXJ246lr7LMQ",
+  "-----END PRIVATE KEY-----",
+  "",
+].join("\n");
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()!;
+    await fn();
+  }
+});
+
+/** Pure-Node RFC 6455 server-side frame encoder (unmasked). */
+function encodeServerFrame(opcode: number, payload: Buffer): Buffer {
+  const len = payload.byteLength;
+  let headerLen = 2;
+  if (len >= 126 && len <= 0xffff) headerLen += 2;
+  else if (len > 0xffff) headerLen += 8;
+  const frame = Buffer.allocUnsafe(headerLen + len);
+  frame[0] = 0x80 | (opcode & 0x0f);
+  let offset = 2;
+  if (len < 126) {
+    frame[1] = len;
+  } else if (len <= 0xffff) {
+    frame[1] = 126;
+    frame.writeUInt16BE(len, 2);
+    offset = 4;
+  } else {
+    frame[1] = 127;
+    frame.writeBigUInt64BE(BigInt(len), 2);
+    offset = 10;
+  }
+  payload.copy(frame, offset);
+  return frame;
+}
+
+interface MiniServerSocket {
+  readonly req: http.IncomingMessage;
+  readonly raw: Duplex;
+  sendText(text: string): boolean;
+  sendBinary(bytes: Uint8Array): boolean;
+  sendClose(code: number, reason?: string): void;
+  destroyAbruptly(): void;
+  onMessage(listener: (kind: "text" | "binary", payload: string | Uint8Array) => void): void;
+  onClose(listener: () => void): void;
+}
+
+function acceptWebSocketUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): MiniServerSocket {
+  const key = req.headers["sec-websocket-key"] ?? "";
+  const accept = crypto.createHash("sha1").update(`${key}${WS_GUID}`).digest("base64");
+  socket.write(
+    [
+      "HTTP/1.1 101 Switching Protocols",
+      "Upgrade: websocket",
+      "Connection: Upgrade",
+      `Sec-WebSocket-Accept: ${accept}`,
+      "",
+      "",
+    ].join("\r\n"),
+  );
+
+  let buf: Buffer = head.byteLength > 0 ? Buffer.from(head) : Buffer.alloc(0);
+  const msgListeners: Array<(kind: "text" | "binary", payload: string | Uint8Array) => void> = [];
+  const closeListeners: Array<() => void> = [];
+
+  const parse = (): void => {
+    for (;;) {
+      if (buf.byteLength < 2) return;
+      const opcode = buf[0]! & 0x0f;
+      const masked = (buf[1]! & 0x80) !== 0;
+      let len = buf[1]! & 0x7f;
+      let offset = 2;
+      if (len === 126) {
+        if (buf.byteLength < offset + 2) return;
+        len = buf.readUInt16BE(offset);
+        offset += 2;
+      } else if (len === 127) {
+        if (buf.byteLength < offset + 8) return;
+        len = Number(buf.readBigUInt64BE(offset));
+        offset += 8;
+      }
+      const maskLen = masked ? 4 : 0;
+      if (buf.byteLength < offset + maskLen + len) return;
+      let payload: Buffer;
+      if (masked) {
+        const mask = buf.subarray(offset, offset + 4);
+        offset += 4;
+        payload = Buffer.allocUnsafe(len);
+        for (let i = 0; i < len; i += 1) payload[i] = buf[offset + i]! ^ mask[i & 3]!;
+      } else {
+        payload = Buffer.from(buf.subarray(offset, offset + len));
+      }
+      buf = buf.subarray(offset + len);
+
+      if (opcode === 0x1) {
+        const text = payload.toString("utf8");
+        for (const l of msgListeners) l("text", text);
+      } else if (opcode === 0x2) {
+        const bytes = new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);
+        for (const l of msgListeners) l("binary", bytes);
+      } else if (opcode === 0x8) {
+        socket.end();
+      }
+    }
+  };
+
+  socket.on("data", (chunk: Buffer) => {
+    buf = buf.byteLength === 0 ? chunk : Buffer.concat([buf, chunk]);
+    parse();
+  });
+  socket.once("close", () => {
+    for (const l of closeListeners) l();
+  });
+  if (buf.byteLength > 0) parse();
+
+  return {
+    req,
+    raw: socket,
+    sendText: (text) => socket.write(encodeServerFrame(0x1, Buffer.from(text, "utf8"))),
+    sendBinary: (bytes) => socket.write(encodeServerFrame(0x2, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))),
+    sendClose: (code, reason = "") => {
+      const rBuf = Buffer.from(reason, "utf8");
+      const p = Buffer.allocUnsafe(2 + rBuf.byteLength);
+      p.writeUInt16BE(code, 0);
+      rBuf.copy(p, 2);
+      socket.write(encodeServerFrame(0x8, p));
+      socket.end();
+    },
+    destroyAbruptly: () => socket.destroy(),
+    onMessage: (listener) => msgListeners.push(listener),
+    onClose: (listener) => closeListeners.push(listener),
+  };
+}
+
+async function startWsHttpsServer(options: {
+  readonly onTicket: (req: http.IncomingMessage, body: Record<string, unknown>, res: http.ServerResponse) => void;
+  readonly onUpgrade: (ws: MiniServerSocket) => void;
+  readonly cert?: string;
+  readonly key?: string;
+}) {
+  const openSockets = new Set<Duplex>();
+  const server = https.createServer({ cert: options.cert ?? CERT_A, key: options.key ?? KEY_A }, (req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      let body: Record<string, unknown> = {};
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown>;
+      } catch {
+        // ignore
+      }
+      options.onTicket(req, body, res);
+    });
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    openSockets.add(socket);
+    socket.once("close", () => openSockets.delete(socket));
+    const ws = acceptWebSocketUpgrade(req, socket, head);
+    options.onUpgrade(ws);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("no_addr");
+  const close = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      for (const s of openSockets) s.destroy();
+      server.close(() => resolve());
+    });
+  cleanups.push(close);
+  return { origin: `https://127.0.0.1:${addr.port}`, port: addr.port, close };
+}
+
+describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 401/pin-mismatch, and ownership", () => {
+  it("preserves exact FIFO order across 400 concurrent interleaved text and binary frames in BOTH directions and strips ticket/ttlMs from grant", async () => {
+    const FRAME_COUNT = 400;
+    const serverReceived: Array<{ readonly kind: "text" | "binary"; readonly seq: number }> = [];
+    const seenTicketBodies: Array<{ readonly url: string; readonly body: Record<string, unknown>; readonly origin: string | undefined }> = [];
+    const seenUpgradeOrigins: Array<string | undefined> = [];
+
+    const SECRET_TICKET = "ONE_TIME_SOCKET_TICKET_SECRET_987654321";
+
+    const server = await startWsHttpsServer({
+      onTicket(req, body, res) {
+        seenTicketBodies.push({ url: req.url ?? "", body, origin: req.headers.origin });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          ticket: SECRET_TICKET,
+          ttlMs: 10_000,
+          role: "control",
+          generation: 1_700_000_000_001,
+          cli: "claude",
+          commodoreId: "comm-1",
+          theaterId: "th-1",
+        }));
+      },
+      onUpgrade(ws) {
+        seenUpgradeOrigins.push(ws.req.headers.origin);
+        ws.onMessage((kind, payload) => {
+          if (kind === "text") {
+            const parsed = JSON.parse(payload as string) as { seq: number };
+            serverReceived.push({ kind: "text", seq: parsed.seq });
+          } else {
+            const bytes = payload as Uint8Array;
+            const seq = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, false);
+            serverReceived.push({ kind: "binary", seq });
+          }
+        });
+
+        // Simultaneously push 400 interleaved text + binary frames from server -> client!
+        for (let i = 0; i < FRAME_COUNT; i += 1) {
+          if (i % 2 === 0) {
+            ws.sendText(JSON.stringify({ kind: "srv-text", seq: i }));
+          } else {
+            const bin = new Uint8Array(12);
+            new DataView(bin.buffer).setUint32(0, i, false);
+            bin.fill(i & 0xff, 4);
+            ws.sendBinary(bin);
+          }
+        }
+      },
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Term Server",
+      approved: true,
+    }).connection;
+
+    const ownerA = { id: "sender-a" };
+    const ownerB = { id: "sender-b" };
+    const clientReceived: Array<{ readonly kind: "text" | "binary"; readonly seq: number }> = [];
+    const closedEvents: SocketClosedPush[] = [];
+
+    const socketRelay = createConnectionSocketRelay({
+      registry,
+      emitMessage(_sender, ev) {
+        if (typeof ev.data === "string") {
+          const parsed = JSON.parse(ev.data) as { seq: number };
+          clientReceived.push({ kind: "text", seq: parsed.seq });
+        } else {
+          const seq = new DataView(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength).getUint32(0, false);
+          clientReceived.push({ kind: "binary", seq });
+        }
+        socketRelay.socketAck(ev.socketId, ev.byteLength, ownerA);
+      },
+      emitClosed(_sender, ev) {
+        closedEvents.push(ev);
+      },
+    });
+    cleanups.push(() => socketRelay.dispose());
+
+    const opened = await socketRelay.socketOpen(
+      {
+        id: remote.id,
+        kind: "terminal",
+        fields: {
+          cli: "claude",
+          commodoreId: "comm-1",
+          theaterId: "th-1",
+          // Unlisted field must be stripped by contract §7.2 allowlist!
+          injectedField: "must-be-dropped",
+        },
+      },
+      ownerA,
+    );
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) throw new Error("expected ok");
+
+    // ticket & ttlMs MUST NOT leak in grant; no server origin/port/fingerprint either.
+    const serializedOpen = JSON.stringify(opened);
+    expect(serializedOpen).not.toContain(SECRET_TICKET);
+    expect(serializedOpen).not.toContain("ttlMs");
+    expect(serializedOpen).not.toContain(server.origin);
+    expect(serializedOpen).not.toContain(FP_A);
+    expect(opened.grant).toEqual({
+      role: "control",
+      generation: 1_700_000_000_001,
+      cli: "claude",
+      commodoreId: "comm-1",
+      theaterId: "th-1",
+    });
+
+    // Ticket body filtered strictly by allowlist, and both ticket + WS upgrade carry server Origin.
+    expect(seenTicketBodies[0]).toEqual({
+      url: "/api/v1/standalone-cli/ticket",
+      body: { cli: "claude", commodoreId: "comm-1", theaterId: "th-1" },
+      origin: server.origin,
+    });
+    expect(seenUpgradeOrigins).toEqual([server.origin]);
+
+    // Concurrently send 400 interleaved text (`take_input` style) + binary frames from client -> server!
+    for (let i = 0; i < FRAME_COUNT; i += 1) {
+      if (i % 2 === 0) {
+        expect(socketRelay.socketSend(opened.socketId, JSON.stringify({ type: "take_input", seq: i }), ownerA)).toEqual({ ok: true });
+      } else {
+        const bin = new Uint8Array(12);
+        new DataView(bin.buffer).setUint32(0, i, false);
+        expect(socketRelay.socketSend(opened.socketId, bin, ownerA)).toEqual({ ok: true });
+      }
+    }
+
+    // Another document (ownerB) MUST NOT be able to send to or close ownerA's socket!
+    expect(socketRelay.socketSend(opened.socketId, "hijack", ownerB)).toEqual({ ok: false });
+
+    await vi.waitFor(() => {
+      expect(clientReceived).toHaveLength(FRAME_COUNT);
+      expect(serverReceived).toHaveLength(FRAME_COUNT);
+    }, { timeout: 5_000 });
+
+    // Verify exact 1:1 FIFO order & type preservation in BOTH directions!
+    for (let i = 0; i < FRAME_COUNT; i += 1) {
+      const expectedKind = i % 2 === 0 ? "text" : "binary";
+      expect(clientReceived[i]).toEqual({ kind: expectedKind, seq: i });
+      expect(serverReceived[i]).toEqual({ kind: expectedKind, seq: i });
+    }
+
+    socketRelay.socketClose(opened.socketId, 1000, "done", ownerA);
+    expect(closedEvents[0]).toMatchObject({ socketId: opened.socketId, code: 1000, reason: "done" });
+  });
+
+  it("enforces credit-window flow control ceiling and resumes delivery in order as socketAck replenishes credit", async () => {
+    const TOTAL_FRAMES = 40;
+    const FRAME_BYTES = 1024;
+    const INITIAL_CREDIT = 4 * FRAME_BYTES; // 4 KiB ceiling
+
+    const server = await startWsHttpsServer({
+      onTicket(_req, _body, res) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "flow-ticket-1", ttlMs: 10_000, role: "control" }));
+      },
+      onUpgrade(ws) {
+        // Burst 40 KiB (10x the 4 KiB credit window)
+        for (let i = 0; i < TOTAL_FRAMES; i += 1) {
+          const payload = new Uint8Array(FRAME_BYTES);
+          new DataView(payload.buffer).setUint32(0, i, false);
+          ws.sendBinary(payload);
+        }
+      },
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Flow Server",
+      approved: true,
+    }).connection;
+
+    const owner = { id: "flow-owner" };
+    const delivered: SocketMessagePush[] = [];
+    const socketRelay = createConnectionSocketRelay({
+      registry,
+      initialCreditBytes: INITIAL_CREDIT,
+      emitMessage(_sender, ev) {
+        delivered.push(ev);
+      },
+      emitClosed() {},
+    });
+    cleanups.push(() => socketRelay.dispose());
+
+    const opened = await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: "obj-1" } }, owner);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) throw new Error("expected ok");
+
+    // Wait until initial window fills — delivery MUST stop at 4 frames (4 KiB), NOT deliver all 40!
+    await vi.waitFor(() => {
+      expect(delivered.length).toBe(4);
+    }, { timeout: 2_000 });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(delivered.length).toBe(4);
+
+    // Acknowledge in 4 KiB steps until all 40 frames arrive in exact FIFO order.
+    let ackedIndex = 0;
+    while (delivered.length < TOTAL_FRAMES) {
+      let toAck = 0;
+      while (ackedIndex < delivered.length) {
+        toAck += delivered[ackedIndex]!.byteLength;
+        ackedIndex += 1;
+      }
+      socketRelay.socketAck(opened.socketId, toAck, owner);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    expect(delivered).toHaveLength(TOTAL_FRAMES);
+    for (let i = 0; i < TOTAL_FRAMES; i += 1) {
+      const bin = delivered[i]!.data as Uint8Array;
+      const seq = new DataView(bin.buffer, bin.byteOffset, bin.byteLength).getUint32(0, false);
+      expect(seq).toBe(i);
+    }
+  });
+
+  it("propagates server close codes verbatim (including 4000 second-control displacement, 1013, 4001, 4003, and abrupt 1006)", async () => {
+    let activeControlWs: MiniServerSocket | null = null;
+    let ticketSeq = 0;
+
+    const server = await startWsHttpsServer({
+      onTicket(_req, body, res) {
+        ticketSeq += 1;
+        const mode = String(body.theaterId ?? "control");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: `${mode}-${ticketSeq}`, ttlMs: 10_000, role: "control" }));
+      },
+      onUpgrade(ws) {
+        const ticket = new URL(ws.req.url ?? "/", "https://localhost").searchParams.get("ticket") ?? "";
+        if (ticket.startsWith("control-")) {
+          // Core current behavior: a second control socket closes the first with code 4000!
+          if (activeControlWs) {
+            activeControlWs.sendClose(4000, "control_superseded");
+          }
+          activeControlWs = ws;
+        } else if (ticket.startsWith("close1013-")) {
+          ws.sendClose(1013, "terminal_unavailable");
+        } else if (ticket.startsWith("close4001-")) {
+          ws.sendClose(4001, "session_expired");
+        } else if (ticket.startsWith("close4003-")) {
+          ws.sendClose(4003, "forbidden");
+        } else if (ticket.startsWith("drop1006-")) {
+          ws.destroyAbruptly();
+        }
+      },
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Close Server",
+      approved: true,
+    }).connection;
+
+    const owner = { id: "close-owner" };
+    const closedBySocket = new Map<string, SocketClosedPush>();
+    const socketRelay = createConnectionSocketRelay({
+      registry,
+      emitMessage() {},
+      emitClosed(_sender, ev) {
+        closedBySocket.set(ev.socketId, ev);
+      },
+    });
+    cleanups.push(() => socketRelay.dispose());
+
+    // 1. Second control socket closes first socket with 4000 ("control_superseded")
+    const first = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "control" } }, owner);
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("expected ok");
+    const second = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "control" } }, owner);
+    expect(second.ok).toBe(true);
+    await vi.waitFor(() => {
+      expect(closedBySocket.get(first.socketId)).toMatchObject({ code: 4000, reason: "control_superseded" });
+    }, { timeout: 2_000 });
+
+    // 2. 1013, 4001, 4003, and abrupt 1006
+    const cases: Array<{ readonly mode: string; readonly expectedCode: number; readonly expectedReason: string }> = [
+      { mode: "close1013", expectedCode: 1013, expectedReason: "terminal_unavailable" },
+      { mode: "close4001", expectedCode: 4001, expectedReason: "session_expired" },
+      { mode: "close4003", expectedCode: 4003, expectedReason: "forbidden" },
+      { mode: "drop1006", expectedCode: 1006, expectedReason: "" },
+    ];
+    for (const tc of cases) {
+      const res = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: tc.mode } }, owner);
+      expect(res.ok).toBe(true);
+      if (!res.ok) throw new Error("expected ok");
+      await vi.waitFor(() => {
+        expect(closedBySocket.get(res.socketId)).toMatchObject({
+          code: tc.expectedCode,
+          reason: tc.expectedReason,
+        });
+      }, { timeout: 2_000 });
+    }
+  });
+
+  it("maps ticket 401 and TLS pin mismatch (with 0 bytes sent) to unreachable/unauthorized, 403 to refused, and blocks closed/unapproved connections", async () => {
+    let ticketStatus = 401;
+    let ticketBody: Record<string, unknown> = { error: "unauthorized" };
+    let ticketHits = 0;
+
+    const server = await startWsHttpsServer({
+      onTicket(_req, body, res) {
+        ticketHits += 1;
+        // Chat tickets automatically include channel: "chat"
+        if (body.objectiveId === "verify-chat") {
+          expect(body).toEqual({ objectiveId: "verify-chat", channel: "chat" });
+        }
+        res.writeHead(ticketStatus, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(ticketBody));
+      },
+      onUpgrade() {},
+    });
+
+    // Separate raw TLS server with wrong cert to verify ZERO application bytes leave on pin mismatch
+    let mismatchAppBytes = 0;
+    const wrongTls = tls.createServer({ cert: CERT_B, key: KEY_B }, (socket) => {
+      socket.on("data", (chunk: Buffer) => {
+        mismatchAppBytes += chunk.byteLength;
+      });
+    });
+    await new Promise<void>((resolve) => wrongTls.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => wrongTls.close(() => resolve())));
+    const wrongAddr = wrongTls.address();
+    if (!wrongAddr || typeof wrongAddr === "string") throw new Error("no_addr");
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Ticket Status Server",
+      approved: true,
+    }).connection;
+    const mismatchConn = registry.upsertRemote({
+      origin: `https://127.0.0.1:${wrongAddr.port}`,
+      hostname: "127.0.0.1",
+      port: wrongAddr.port,
+      fingerprint: FP_A, // mismatch against CERT_B!
+      label: "Mismatch Server",
+      approved: true,
+    }).connection;
+    const unapprovedConn = registry.upsertRemote({
+      origin: "https://127.0.0.1:65432",
+      hostname: "127.0.0.1",
+      port: 65432,
+      fingerprint: FP_A,
+      label: "Unapproved",
+      approved: false,
+    }).connection;
+
+    const socketRelay = createConnectionSocketRelay({
+      registry,
+      emitMessage() {},
+      emitClosed() {},
+    });
+    cleanups.push(() => socketRelay.dispose());
+    const owner = { id: "status-owner" };
+
+    // 1. Ticket 401 -> unreachable / unauthorized
+    expect(await socketRelay.socketOpen({ id: remote.id, kind: "chat", fields: { objectiveId: "verify-chat" } }, owner))
+      .toEqual({ ok: false, kind: "unreachable", code: "unauthorized" });
+
+    // 2. Ticket 403 monitoring_read_only -> refused
+    ticketStatus = 403;
+    ticketBody = { error: "monitoring_read_only" };
+    expect(await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: {} }, owner))
+      .toEqual({ ok: false, kind: "refused", code: "monitoring_read_only" });
+
+    // 3. Ticket 503 -> unreachable
+    ticketStatus = 503;
+    ticketBody = { error: "terminal_unavailable" };
+    expect(await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: {} }, owner))
+      .toEqual({ ok: false, kind: "unreachable", code: "terminal_unavailable" });
+
+    // 4. Pin mismatch -> unreachable / unauthorized AND ZERO application bytes sent to server!
+    expect(await socketRelay.socketOpen({ id: mismatchConn.id, kind: "terminal", fields: {} }, owner))
+      .toEqual({ ok: false, kind: "unreachable", code: "unauthorized" });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(mismatchAppBytes).toBe(0);
+
+    // 5. Unapproved and closed -> rejected with 0 server hits
+    const hitsBefore = ticketHits;
+    expect(await socketRelay.socketOpen({ id: unapprovedConn.id, kind: "terminal", fields: {} }, owner))
+      .toEqual({ ok: false, kind: "unreachable", code: "unauthorized" });
+    registry.markClosed(remote.id);
+    expect(await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: {} }, owner))
+      .toEqual({ ok: false, kind: "unreachable", code: "closed" });
+    expect(ticketHits).toBe(hitsBefore);
+  });
+
+  it("closes with 1009 when reassembled fragmented message exceeds ceiling, and closes with 1002 on masked server frame", async () => {
+    let ticketSeq = 0;
+    const server = await startWsHttpsServer({
+      onTicket(_req, body, res) {
+        ticketSeq += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: `${String(body.theaterId ?? "x")}-${ticketSeq}`, ttlMs: 10_000, role: "control" }));
+      },
+      onUpgrade(ws) {
+        const ticket = new URL(ws.req.url ?? "/", "https://localhost").searchParams.get("ticket") ?? "";
+        if (ticket.startsWith("frag-overflow-")) {
+          // Two 600-byte fragments (each under 1000-byte limit, total 1200 > 1000 ceiling!)
+          const frag1 = Buffer.alloc(600, 0x41);
+          const frag2 = Buffer.alloc(600, 0x42);
+          const header1 = Buffer.alloc(4);
+          header1[0] = 0x02; // FIN=0, binary
+          header1[1] = 126;
+          header1.writeUInt16BE(600, 2);
+          const header2 = Buffer.alloc(4);
+          header2[0] = 0x80; // FIN=1, continuation
+          header2[1] = 126;
+          header2.writeUInt16BE(600, 2);
+          ws.raw.write(Buffer.concat([header1, frag1, header2, frag2]));
+        } else if (ticket.startsWith("masked-server-")) {
+          // RFC 6455 violation: server sends a masked frame (MASK bit 0x80 set).
+          const mask = Buffer.from([1, 2, 3, 4]);
+          const body = Buffer.from("bad!");
+          for (let i = 0; i < body.length; i += 1) body[i] = body[i]! ^ mask[i & 3]!;
+          ws.raw.write(Buffer.concat([Buffer.from([0x81, 0x80 | body.length]), mask, body]));
+        }
+      },
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "RFC Violation Server",
+      approved: true,
+    }).connection;
+
+    const owner = { id: "rfc-owner" };
+    const closedBySocket = new Map<string, SocketClosedPush>();
+    const receivedMessages: SocketMessagePush[] = [];
+    const socketRelay = createConnectionSocketRelay({
+      registry,
+      maxIncomingMessageBytes: 1_000,
+      emitMessage(_sender, ev) {
+        receivedMessages.push(ev);
+      },
+      emitClosed(_sender, ev) {
+        closedBySocket.set(ev.socketId, ev);
+      },
+    });
+    cleanups.push(() => socketRelay.dispose());
+
+    const fragRes = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "frag-overflow" } }, owner);
+    expect(fragRes.ok).toBe(true);
+    if (!fragRes.ok) throw new Error("expected ok");
+    await vi.waitFor(() => {
+      expect(closedBySocket.get(fragRes.socketId)).toMatchObject({ code: 1009, reason: "message_too_big", hadError: true });
+    }, { timeout: 2_000 });
+
+    const maskedRes = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "masked-server" } }, owner);
+    expect(maskedRes.ok).toBe(true);
+    if (!maskedRes.ok) throw new Error("expected ok");
+    await vi.waitFor(() => {
+      expect(closedBySocket.get(maskedRes.socketId)).toMatchObject({ code: 1002, reason: "protocol_error", hadError: true });
+    }, { timeout: 2_000 });
+
+    expect(receivedMessages).toEqual([]);
+  });
+});

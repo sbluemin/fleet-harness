@@ -1,7 +1,5 @@
-import { z } from "zod";
-
 /**
- * TaskForce(TF) 공유 계약 — 브라우저 번들도 읽으므로 타입·zod 외의 의존성을 두지 않는다.
+ * TaskForce(TF) 공유 계약 — 브라우저 번들도 읽으므로 순수 타입·상수만 둔다.
  *
  * 호스트 저장소는 Console 데이터의 `taskforce/<TF UUID>/`에 산다: `state.json` 한 건과
  * 덧붙이기만 하는 `ledger.jsonl`, 이미지 사본 `images/<seq>/`. 사령관 1:1 기록
@@ -9,7 +7,6 @@ import { z } from "zod";
  */
 
 export const TASKFORCE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export const taskforceIdSchema = z.string().regex(TASKFORCE_ID, "invalid_taskforce");
 
 /**
  * 논의 턴 상한 — 마지막 사람 발언 이후의 사령관 발언이 이 수에 닿으면 체인이 멈춘다.
@@ -18,12 +15,6 @@ export const taskforceIdSchema = z.string().regex(TASKFORCE_ID, "invalid_taskfor
 export const TASKFORCE_CHAIN_LIMITS = [15, 25, null] as const;
 export type TaskforceChainLimit = (typeof TASKFORCE_CHAIN_LIMITS)[number];
 export const DEFAULT_TASKFORCE_CHAIN_LIMIT: TaskforceChainLimit = 15;
-export const taskforceChainLimitSchema = z.union([z.literal(15), z.literal(25), z.null()]);
-/** 저장된 상한 — 고를 수 없는 옛 값(고정 12 시절)이나 빠진 값은 기본값으로 읽는다. */
-const storedChainLimitSchema = z.preprocess(
-  (value) => (TASKFORCE_CHAIN_LIMITS as readonly unknown[]).includes(value) ? value : DEFAULT_TASKFORCE_CHAIN_LIMIT,
-  taskforceChainLimitSchema,
-);
 
 export const MAX_TASKFORCE_NAME = 40;
 export const MAX_TASKFORCE_TOPIC = 4000;
@@ -39,9 +30,6 @@ export const MAX_TASKFORCE_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_TASKFORCE_LEDGER_PAGE = 500;
 export const DEFAULT_TASKFORCE_LEDGER_PAGE = 200;
 
-const ids = z.string().min(1).max(128);
-const memberId = z.string().regex(TASKFORCE_ID, "invalid_commodore");
-
 /** 원장 system 항목 코드 — 최소 집합. 체인·참가·종료 전이를 가리킨다. */
 export const TASKFORCE_SYSTEM_CODES = [
   "created",
@@ -54,56 +42,48 @@ export const TASKFORCE_SYSTEM_CODES = [
   "reopened",
   "close-proposed",
 ] as const;
-export const taskforceSystemCodeSchema = z.enum(TASKFORCE_SYSTEM_CODES);
-export type TaskforceSystemCode = z.output<typeof taskforceSystemCodeSchema>;
+export type TaskforceSystemCode = (typeof TASKFORCE_SYSTEM_CODES)[number];
 
-export const taskforceSpeakerSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("person") }).strict(),
-  z.object({ kind: z.literal("commodore"), commodoreId: memberId }).strict(),
-  z.object({ kind: z.literal("system"), code: taskforceSystemCodeSchema }).strict(),
-]);
-export type TaskforceSpeaker = z.output<typeof taskforceSpeakerSchema>;
+export type TaskforceSpeaker =
+  | { kind: "person" }
+  | { kind: "commodore"; commodoreId: string }
+  | { kind: "system"; code: TaskforceSystemCode };
 
-const taskforceImageMimeSchema = z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-export type TaskforceImageMime = z.output<typeof taskforceImageMimeSchema>;
+export type TaskforceImageMime = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
-export const taskforceLedgerImageSchema = z.object({
-  id: ids,
-  mime: taskforceImageMimeSchema,
-  name: z.string().min(1).max(128),
-  size: z.number().int().nonnegative(),
-}).strict();
-export type TaskforceLedgerImage = z.output<typeof taskforceLedgerImageSchema>;
+export type TaskforceLedgerImage = {
+  id: string;
+  mime: TaskforceImageMime;
+  name: string;
+  size: number;
+};
 
-export const taskforceActionSchema = z.object({
-  kind: z.string().min(1).max(64),
-  objectiveId: ids,
-  title: z.string().max(200),
-  missionId: ids.optional(),
-}).strict();
-export type TaskforceAction = z.output<typeof taskforceActionSchema>;
+export type TaskforceAction = {
+  kind: string;
+  objectiveId: string;
+  title: string;
+  missionId?: string;
+};
 
-export const taskforceLedgerEntrySchema = z.object({
-  seq: z.number().int().nonnegative(),
-  at: z.number().int().nonnegative(),
-  speaker: taskforceSpeakerSchema,
-  text: z.string().max(MAX_TASKFORCE_TEXT),
-  mentions: z.array(memberId).max(MAX_TASKFORCE_MEMBERS).default([]),
-  replyTo: z.number().int().nonnegative().optional(),
-  actions: z.array(taskforceActionSchema).max(MAX_TASKFORCE_ACTIONS).optional(),
-  images: z.array(taskforceLedgerImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
-}).strict();
-export type TaskforceLedgerEntry = z.output<typeof taskforceLedgerEntrySchema>;
+export type TaskforceLedgerEntry = {
+  seq: number;
+  at: number;
+  speaker: TaskforceSpeaker;
+  text: string;
+  mentions: string[];
+  replyTo?: number;
+  actions?: TaskforceAction[];
+  images?: TaskforceLedgerImage[];
+};
 
 /** 쌓을 때 넘기는 모양 — seq·at 는 저장소가 찍는다. */
 export type TaskforceLedgerInput = Omit<TaskforceLedgerEntry, "seq" | "at">;
 
 /** 말 수 — 사람이 `person`, 사령관이 `commodore`. system 항목은 세지 않는다. */
-export const taskforceCountsSchema = z.object({
-  person: z.number().int().nonnegative(),
-  commodore: z.number().int().nonnegative(),
-}).strict();
-export type TaskforceCounts = z.output<typeof taskforceCountsSchema>;
+export type TaskforceCounts = {
+  person: number;
+  commodore: number;
+};
 
 /**
  * 판단 스냅샷 — 지금 판단 중인 성원(`judging`)과 성원별 마지막 결과(`outcomes`).
@@ -111,32 +91,30 @@ export type TaskforceCounts = z.output<typeof taskforceCountsSchema>;
  * `silent`, 턴이 오류·취소로 끝나 항목이 다시 줄을 섰으면 `failed`. 휘발성이라
  * 재시작하면 비어 있을 수 있다.
  */
-export const taskforceJudgingSnapshotSchema = z.object({
-  judging: z.array(memberId).max(MAX_TASKFORCE_MEMBERS),
-  outcomes: z.record(z.string(), z.object({ outcome: z.enum(["spoke", "silent", "failed"]), at: z.number().int().nonnegative() }).strict()).default({}),
-  at: z.number().int().nonnegative(),
-}).strict();
-export type TaskforceJudgingSnapshot = z.output<typeof taskforceJudgingSnapshotSchema>;
+export type TaskforceJudgingSnapshot = {
+  judging: string[];
+  outcomes: Record<string, { outcome: "spoke" | "silent" | "failed"; at: number }>;
+  at: number;
+};
 
-export const taskforceStateSchema = z.object({
-  id: taskforceIdSchema,
-  name: z.string().trim().min(1).max(MAX_TASKFORCE_NAME),
-  topic: z.string().trim().min(1).max(MAX_TASKFORCE_TOPIC),
-  members: z.array(memberId).max(MAX_TASKFORCE_MEMBERS),
-  createdAt: z.number().int().nonnegative(),
-  readSeq: z.record(z.string(), z.number().int().nonnegative()),
-  chain: z.object({
-    count: z.number().int().nonnegative(),
-    limit: storedChainLimitSchema,
-    paused: z.boolean(),
-  }).strict(),
-  lastSeq: z.number().int().nonnegative(),
+export type TaskforceState = {
+  id: string;
+  name: string;
+  topic: string;
+  members: string[];
+  createdAt: number;
+  readSeq: Record<string, number>;
+  chain: {
+    count: number;
+    limit: TaskforceChainLimit;
+    paused: boolean;
+  };
+  lastSeq: number;
   /** 말 수 — 없는 옛 state.json은 읽을 때 0으로 둔다(그 전 말은 세지 않는다). */
-  counts: taskforceCountsSchema.default({ person: 0, commodore: 0 }),
+  counts: TaskforceCounts;
   /** 판단 스냅샷 — 런타임이 남긴 마지막 모습. 읽을 때만 쓰고 판단은 사건으로 따라간다. */
-  judging: taskforceJudgingSnapshotSchema.optional(),
-}).strict();
-export type TaskforceState = z.output<typeof taskforceStateSchema>;
+  judging?: TaskforceJudgingSnapshot;
+};
 
 export type TaskforceStateChange =
   | "created"
@@ -218,58 +196,27 @@ export const TASKFORCE_ROUTES = {
   image: "/api/v1/taskforce/image",
 } as const;
 
-const uniqueMembers = (members: readonly string[]): boolean => new Set(members).size === members.length;
+export type TaskforceCreateInput = {
+  name: string;
+  topic: string;
+  members: string[];
+};
 
-export const taskforceCreateSchema = z.object({
-  name: z.string().trim().min(1).max(MAX_TASKFORCE_NAME),
-  topic: z.string().trim().min(1).max(MAX_TASKFORCE_TOPIC),
-  members: z.array(memberId).min(2).max(MAX_TASKFORCE_MEMBERS).refine(uniqueMembers, "duplicate_members"),
-}).strict();
-export type TaskforceCreateInput = z.output<typeof taskforceCreateSchema>;
+export type TaskforcePostInput = {
+  taskforceId: string;
+  text: string;
+  mentions?: string[];
+  replyTo?: number;
+  images?: {
+    name: string;
+    mime: TaskforceImageMime;
+    dataBase64: string;
+  }[];
+};
 
-export const taskforceReadSchema = z.object({
-  taskforceId: taskforceIdSchema,
-  limit: z.number().int().min(1).max(MAX_TASKFORCE_LEDGER_PAGE).optional(),
-  before: z.number().int().nonnegative().optional(),
-}).strict();
-
-const taskforcePostImageSchema = z.object({
-  name: z.string().trim().min(1).max(128),
-  mime: taskforceImageMimeSchema,
-  dataBase64: z.string().min(1).max(16 * 1024 * 1024),
-}).strict();
-
-export const taskforcePostSchema = z.object({
-  taskforceId: taskforceIdSchema,
-  text: z.string().trim().min(1).max(MAX_TASKFORCE_TEXT),
-  mentions: z.array(memberId).max(MAX_TASKFORCE_MEMBERS).optional(),
-  replyTo: z.number().int().nonnegative().optional(),
-  images: z.array(taskforcePostImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
-}).strict();
-export type TaskforcePostInput = z.output<typeof taskforcePostSchema>;
-
-export const taskforceUpdateSchema = z.object({
-  taskforceId: taskforceIdSchema,
-  name: z.string().trim().min(1).max(MAX_TASKFORCE_NAME).optional(),
-  topic: z.string().trim().min(1).max(MAX_TASKFORCE_TOPIC).optional(),
-  chainLimit: taskforceChainLimitSchema.optional(),
-}).strict().refine((value) => value.name !== undefined || value.topic !== undefined || value.chainLimit !== undefined, "empty_update");
-export type TaskforceUpdateInput = z.output<typeof taskforceUpdateSchema>;
-
-export const taskforceMembersAddSchema = z.object({
-  taskforceId: taskforceIdSchema,
-  commodoreIds: z.array(memberId).min(1).max(MAX_TASKFORCE_MEMBERS).refine(uniqueMembers, "duplicate_members"),
-}).strict();
-
-export const taskforceMembersRemoveSchema = z.object({
-  taskforceId: taskforceIdSchema,
-  commodoreId: memberId,
-}).strict();
-
-export const taskforceIdOnlySchema = z.object({ taskforceId: taskforceIdSchema }).strict();
-
-export const taskforceImageQuerySchema = z.object({
-  taskforceId: taskforceIdSchema,
-  seq: z.coerce.number().int().nonnegative(),
-  imageId: ids,
-}).strict();
+export type TaskforceUpdateInput = {
+  taskforceId: string;
+  name?: string;
+  topic?: string;
+  chainLimit?: TaskforceChainLimit;
+};

@@ -2,10 +2,10 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DevicePreferences, FontSlot } from "../../../slots/index.js";
-import { createFakeDeviceStorage, createFakeSlotValue } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindTestStorage, createFakeDeviceStorage, createFakeSlotValue, type BoundTestStorage } from "../../../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, LOCALE_STORAGE_KEY } from "../../../core/client/src/runtime/screen-storage.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import type { BrowserEngineState } from "../../browser/client/browser-engine.js";
@@ -17,12 +17,19 @@ import { browserSettingsSectionVisible, LanguageCard } from "./sections.js";
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+let testStorage: BoundTestStorage | null = null;
+
+beforeEach(() => {
+  testStorage = bindTestStorage();
+});
 
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
   root = null;
   container = null;
+  testStorage?.unbind();
+  testStorage = null;
   resetDeviceFontsState();
   vi.restoreAllMocks();
 });
@@ -49,6 +56,7 @@ function createFakePreferences(): {
 describe("settings slot contracts (B2)", () => {
   it("enumerates, denies, and handles failures through FontSlot.listDeviceFonts", async () => {
     const grantedSlot: FontSlot = {
+      deviceFonts: createFakeSlotValue<"granted" | "prompt" | "denied" | "unavailable">("granted"),
       bundled: ["Inter"],
       scale: createFakeSlotValue(1),
       listDeviceFonts: async () => [
@@ -68,6 +76,7 @@ describe("settings slot contracts (B2)", () => {
 
     resetDeviceFontsState();
     const deniedSlot: FontSlot = {
+      deviceFonts: createFakeSlotValue<"granted" | "prompt" | "denied" | "unavailable">("prompt"),
       bundled: [],
       scale: createFakeSlotValue(1),
       listDeviceFonts: async () => null,
@@ -76,6 +85,7 @@ describe("settings slot contracts (B2)", () => {
 
     resetDeviceFontsState();
     const failingSlot: FontSlot = {
+      deviceFonts: createFakeSlotValue<"granted" | "prompt" | "denied" | "unavailable">("granted"),
       bundled: [],
       scale: createFakeSlotValue(1),
       listDeviceFonts: async () => { throw new Error("font enumeration failed"); },

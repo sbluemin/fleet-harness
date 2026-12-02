@@ -796,6 +796,50 @@ describe("console static and terminal ticket boundary", () => {
     expect(await document.text()).toContain("console-test-index");
   });
 
+  it("returns 404 screen_not_installed under /console when screen assets are absent while serving the API", async () => {
+    const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-no-screen-"));
+    tempDirs.push(emptyRoot);
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const fixture = await startFixture({ release: { channel: "local", version: "test", packageRoot: emptyRoot } });
+      expect(infoSpy).toHaveBeenCalledWith("[fleet-console] Screen assets not found; serving API only.");
+
+      const contract = await fetch(`${fixture.endpoint}api/v1/contract`);
+      expect(contract.status).toBe(200);
+      expect(await contract.json()).toMatchObject({ contract: { major: 1, minor: 0 } });
+
+      for (const method of ["GET", "HEAD"] as const) {
+        const root = await fetch(fixture.endpoint, { method, redirect: "manual" });
+        expect(root.status).toBe(302);
+        expect(root.headers.get("location")).toBe("/console/");
+      }
+
+      for (const pathname of ["/console", "/console/", "/console/index.html", "/console/assets/x.js"]) {
+        const res = await fetch(new URL(pathname, fixture.endpoint));
+        expect(res.status, pathname).toBe(404);
+        expect(res.headers.get("content-type")).toBe("application/json");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(await res.json()).toEqual({ error: "screen_not_installed" });
+      }
+
+      const head = await fetch(new URL("/console/", fixture.endpoint), { method: "HEAD" });
+      expect(head.status).toBe(404);
+      expect(head.headers.get("content-type")).toBe("application/json");
+      expect(head.headers.get("cache-control")).toBe("no-store");
+      expect(await head.text()).toBe("");
+
+      const postConsole = await fetch(new URL("/console/", fixture.endpoint), { method: "POST" });
+      expect(postConsole.status).toBe(405);
+      expect(await postConsole.json()).toEqual({ error: "Method not allowed" });
+
+      const unknownApi = await fetch(new URL("/api/v1/does-not-exist", fixture.endpoint));
+      expect(unknownApi.status).toBe(404);
+      expect(await unknownApi.text()).not.toContain("screen_not_installed");
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
   it.skip("keeps MCP bearer tokens out of terminal tickets, observer snapshots, SSE frames, static HTML, and launch errors", async () => {
     const fakeToken = "mcp-token-seeded-secret";
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-token-boundary-"));
@@ -1253,7 +1297,7 @@ describe("console static and terminal ticket boundary", () => {
     let destroyed = 0;
     const handler = createPluginTerminalUpgradeHandler({
       tickets: { consume: () => null },
-      sessions: { canAttach: () => true, createSession: async () => undefined, attach: async () => undefined, attachViewer: () => false, renegotiateSockets: () => {}, getSessionMessagePolicy: () => undefined, getSessionRenameCommand: () => undefined, getSessionLastActivityAt: () => null, hasSession: () => false, getShellLineState: () => null, getForegroundProcess: () => null, resolveSessionIdentity: async () => null, terminate: () => false, terminateAndWait: async () => true, awaitWriterExit: async () => true, stop: async () => undefined, writeToSession: () => false },
+      sessions: { canAttach: () => true, createSession: async () => undefined, attach: async () => undefined, attachViewer: () => false, getSessionMessagePolicy: () => undefined, getSessionRenameCommand: () => undefined, getSessionLastActivityAt: () => null, hasSession: () => false, getSessionGeneration: () => null, getShellLineState: () => null, getForegroundProcess: () => null, resolveSessionIdentity: async () => null, terminate: () => false, terminateAndWait: async () => true, awaitWriterExit: async () => true, stop: async () => undefined, writeToSession: () => false },
       isAuthorized: () => true,
     });
 

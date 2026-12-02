@@ -12,7 +12,24 @@ type Navigate = (to: { readonly search: string; readonly pathname?: string }, op
 type Listener = () => void;
 
 let navigate: Navigate | null = null;
+let routeBase = "";
 const listeners = new Set<Listener>();
+
+/**
+ * 런타임이 화면 문서를 싣는 경로 접두(`slots.shell.routeBase`)를 마운트 시 한 번 묶는다.
+ * 값은 `""` 또는 `/`로 시작하고 `/`로 끝나지 않는 문자열이다(계약 6.2절).
+ */
+export function bindConsoleRouteBase(next: string): () => void {
+  const normalized = next.length > 1 && next.endsWith("/") ? next.slice(0, -1) : next;
+  routeBase = normalized;
+  return () => {
+    if (routeBase === normalized) routeBase = "";
+  };
+}
+
+export function getConsoleRouteBase(): string {
+  return routeBase;
+}
 
 /** 앱 루트가 부팅 시 라우터의 navigate를 맡긴다. 반환값으로 해제한다. */
 export function bindConsoleNavigate(next: Navigate): () => void {
@@ -63,8 +80,8 @@ export function applySearchParams(
 
   const query = params.toString();
   const search = query ? `?${query}` : "";
-  // 라우터에는 **쿼리만** 건넨다. `location.pathname`은 basename(`/console`)을 이미 품고
-  // 있어서, 그대로 넘기면 라우터가 basename을 한 번 더 붙여 `/console/console/...`이 된다 —
+  // 라우터에는 **쿼리만** 건넨다. `location.pathname`은 basename(`routeBase`)을 이미 품고
+  // 있어서, 그대로 넘기면 라우터가 basename을 한 번 더 붙여 경로가 중복된다 —
   // 콘솔은 없는 경로로 떨어지고 화면이 빈 껍데기가 된다.
   // 라우터가 아직 안 붙은 부팅 구간에서만 절대 경로로 직접 맞춘다(그때는 basename을
   // 붙일 라우터가 없으므로 pathname이 정확하다).
@@ -79,8 +96,9 @@ export function navigateConsoleRoute(pathname: string, search = window.location.
   if (navigate) navigate({ pathname, search }, { replace });
   else {
     // 라우터가 아직 안 붙은 구간도 같은 규칙이다 — 모바일 루트 이동은 항목을 쌓지 않는다.
-    if (replace) window.history.replaceState(window.history.state, "", `/console${pathname}${search}`);
-    else window.history.pushState(null, "", `/console${pathname}${search}`);
+    const nextUrl = `${routeBase}${pathname}${search}`;
+    if (replace) window.history.replaceState(window.history.state, "", nextUrl);
+    else window.history.pushState(null, "", nextUrl);
     window.dispatchEvent(new PopStateEvent("popstate"));
   }
 }

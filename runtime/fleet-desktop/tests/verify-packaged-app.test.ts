@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createPackage } from "@electron/asar";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,14 +34,22 @@ describe("release package verification", () => {
       await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("Computer Use helper is missing or not executable");
       await mkdir(macos, { recursive: true });
       await writeFile(helper, "#!/bin/sh\n");
+      // Windows NTFS does not persist POSIX execute bits via chmod(0o755), so
+      // keep the real chmod/stat check on POSIX and overlay only the mode bit on win32.
+      const statWithMode = (mode: number) => async (target: string) => {
+        const info = await stat(target);
+        return { isFile: () => info.isFile(), mode };
+      };
       await chmod(helper, 0o644);
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("Computer Use helper is missing or not executable");
+      const nonExecOptions = process.platform === "win32" ? { statFile: statWithMode(0o100644) } : undefined;
+      await expect(verifier.assertMacComputerUseHelper(appBundle, nonExecOptions)).rejects.toThrow("Computer Use helper is missing or not executable");
       await chmod(helper, 0o755);
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("platform ABI marker is missing or incompatible");
+      const execOptions = process.platform === "win32" ? { statFile: statWithMode(0o100755) } : undefined;
+      await expect(verifier.assertMacComputerUseHelper(appBundle, execOptions)).rejects.toThrow("platform ABI marker is missing or incompatible");
       const resources = path.resolve(macos, "../Resources");
       await mkdir(resources);
       await writeFile(path.join(resources, "computer-use-platform-version"), "1\n");
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).resolves.toBeUndefined();
+      await expect(verifier.assertMacComputerUseHelper(appBundle, execOptions)).resolves.toBeUndefined();
       expect(verifier.macSigningTeam("Authority=Developer ID Application: Fleet (ABCDE12345)\nTeamIdentifier=ABCDE12345\n")).toBe("ABCDE12345");
       expect(verifier.macSigningTeam("Signature=adhoc\nTeamIdentifier=not set\n")).toBeNull();
       const source = await readFile(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs"), "utf8");
@@ -90,6 +99,58 @@ describe("release package verification", () => {
       expect(fallbackExpectedArchitecture).toBe("x64");
       await expect(verifier.assertElectronArchitecture(binary, "win32", fallbackExpectedArchitecture)).resolves.toBeUndefined();
       expect(() => verifier.expectedArchitectureForApplication(path.join(directory, "win-unpacked", "resources"), "win32", {}, null)).toThrow("Unable to determine expected Electron architecture");
+    } finally {
+      await rm(directory, { force: true, recursive: true });
+    }
+  });
+
+  it("verifies screen bundle entry documents, preload, referenced assets, and zero inline scripts in app.asar", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "fleet-shell-asar-"));
+    const buildAsar = async (overrides: Record<string, string | null> = {}): Promise<string> => {
+      const stage = await mkdtemp(path.join(directory, "stage-"));
+      const asarPath = path.join(directory, `app-${path.basename(stage)}.asar`);
+      const files: Record<string, string> = {
+        "dist/assets/entry/index.html": `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"></head><body></body></html>`,
+        "dist/assets/entry/entry.css": "",
+        "dist/assets/entry/switch.html": "<!doctype html><html></html>",
+        "dist/assets/entry/switch.css": "",
+        "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2": "font",
+        "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2": "font",
+        "dist/build/node-runtime.json": "{}",
+        "dist/build/tray.png": "png",
+        "dist/build/tray@2x.png": "png",
+        "dist/preload/screen.cjs": "module.exports = {};\n",
+        "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script><script type="module" src="/assets/index.js"></script><link rel="stylesheet" href="/assets/index.css"></head><body></body></html>',
+        "dist/screen/popup.html": '<!doctype html><html><head><link rel="stylesheet" href="/popup.css"></head><body></body></html>',
+        "dist/screen/browser-window.html": '<!doctype html><html><head><script src="/theme-boot.js"></script><script type="module" src="/assets/browserWindow.js"></script></head><body></body></html>',
+        "dist/screen/theme-boot.js": "// boot\n",
+        "dist/screen/popup.css": "",
+        "dist/screen/assets/index.js": "// main\n",
+        "dist/screen/assets/index.css": "",
+        "dist/screen/assets/browserWindow.js": "// detached\n",
+      };
+      for (const [key, value] of Object.entries(overrides)) {
+        if (value === null) delete files[key];
+        else files[key] = value;
+      }
+      for (const [relativePath, content] of Object.entries(files)) {
+        const full = path.join(stage, relativePath);
+        await mkdir(path.dirname(full), { recursive: true });
+        await writeFile(full, content);
+      }
+      await createPackage(stage, asarPath);
+      return asarPath;
+    };
+
+    try {
+      const verifier = await import(pathToFileURL(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs")).href);
+      await expect(verifier.assertShellOnlyAsar(await buildAsar())).resolves.toBeUndefined();
+      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/browser-window.html": null }))).rejects.toThrow("Shell ASAR is missing dist/screen/browser-window.html");
+      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/preload/screen.cjs": null }))).rejects.toThrow("Shell ASAR is missing dist/preload/screen.cjs");
+      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/index.html": "<!doctype html><html><head><script>alert(1)</script></head></html>" }))).rejects.toThrow("contains an inline <script> or <style>");
+      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/popup.html": '<!doctype html><html><head><link rel="stylesheet" href="popup.css"></head></html>' }))).rejects.toThrow("non-absolute asset URL");
+      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/assets/index.js": null }))).rejects.toThrow("references missing ASAR asset: dist/screen/assets/index.js");
+      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script></head></html>' }))).rejects.toThrow("missing a bundled /assets/*.js script");
     } finally {
       await rm(directory, { force: true, recursive: true });
     }

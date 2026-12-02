@@ -14,8 +14,6 @@ export interface TerminalRuntime {
   readonly handleUpgrade: UpgradeHandler;
   issueTicket(context: TerminalTicketContext): TerminalTicket;
   invalidateTicketsForSession(sessionId: string): void;
-  /** 제어 보유자가 바뀌었을 때 붙어 있는 소켓들이 등급을 다시 받게 한다. */
-  renegotiateSockets(): void;
   canAttach(objectiveId: string): boolean;
   attach(context: TerminalTicketContext): Promise<void>;
   write(objectiveId: string, data: string): boolean;
@@ -32,6 +30,8 @@ export interface TerminalRuntime {
   getSessionLastActivityAt(objectiveId: string): number | null;
   /** 이 세션의 PTY가 지금 살아 있는가. */
   isLive(sessionId: string): boolean;
+  /** 살아 있는 PTY의 단조 증가 세대 번호. PTY가 아직 없거나 끝났으면 null. */
+  getSessionGeneration(sessionId: string): number | null;
   /** PTY 전경 프로세스 이름. 모르면 null. */
   getForegroundProcess(sessionId: string): string | null;
   /** 프롬프트 표식으로 본 셸 줄 상태(세션 매니저 `getShellLineState`). 표식을 읽지 않는 세션이면 null. */
@@ -105,7 +105,6 @@ export function createTerminalRuntime(ctx: ConsoleRuntimeContext): TerminalRunti
   return {
     handleUpgrade: upgrade.handleUpgrade,
     issueTicket: (context) => tickets.issue(context),
-    renegotiateSockets: () => sessions.renegotiateSockets(),
     invalidateTicketsForSession: (sessionId) => tickets.invalidateForSession(sessionId),
     canAttach: (objectiveId) => sessions.canAttach(objectiveId),
     attach: async (context) => {
@@ -119,6 +118,7 @@ export function createTerminalRuntime(ctx: ConsoleRuntimeContext): TerminalRunti
     getRenameCommand: (objectiveId) => sessions.getSessionRenameCommand(objectiveId),
     getSessionLastActivityAt: (objectiveId) => sessions.getSessionLastActivityAt(objectiveId),
     isLive: (sessionId) => sessions.hasSession(sessionId),
+    getSessionGeneration: (sessionId) => sessions.getSessionGeneration(sessionId),
     getForegroundProcess: (sessionId) => sessions.getForegroundProcess(sessionId),
     getShellLineState: (sessionId) => sessions.getShellLineState(sessionId),
     onCwd: (sessionId, callback) => {

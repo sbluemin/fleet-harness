@@ -33,6 +33,7 @@ on:
       - 'runtime/fleet-core/features/computer-use/runtime/**'
       - 'runtime/fleet-desktop/src/sidecar-supervisor.ts'
       - 'runtime/fleet-core/tests/built/fleet-built-smoke.test.ts'
+      - 'runtime/fleet-core/tests/built/fleet-core-headless.test.ts'
       - 'runtime/fleet-core/tests/server.test.ts'
       - 'runtime/fleet-core/tests/console-lifecycle.integration.test.ts'
       - 'runtime/fleet-core/tests/update-apply.test.ts'
@@ -66,6 +67,7 @@ on:
       - 'runtime/fleet-core/features/computer-use/runtime/**'
       - 'runtime/fleet-desktop/src/sidecar-supervisor.ts'
       - 'runtime/fleet-core/tests/built/fleet-built-smoke.test.ts'
+      - 'runtime/fleet-core/tests/built/fleet-core-headless.test.ts'
       - 'runtime/fleet-core/tests/server.test.ts'
       - 'runtime/fleet-core/tests/console-lifecycle.integration.test.ts'
       - 'runtime/fleet-core/tests/update-apply.test.ts'
@@ -97,7 +99,7 @@ jobs:
       - name: Console lifecycle invariants
         env:
           FLEET_BUILT_SMOKE: "1"
-        run: pnpm --filter @fleet-console/core exec vitest run tests/built/fleet-built-smoke.test.ts tests/server.test.ts tests/console-lifecycle.integration.test.ts tests/update-apply.test.ts
+        run: pnpm --filter @fleet-console/core exec vitest run tests/built/fleet-built-smoke.test.ts tests/built/fleet-core-headless.test.ts tests/server.test.ts tests/console-lifecycle.integration.test.ts tests/update-apply.test.ts
       # The Desktop half runs even when the Console half failed, so one run reports both.
       - name: Desktop supervisor over a built Console
         if: ${{ !cancelled() }}

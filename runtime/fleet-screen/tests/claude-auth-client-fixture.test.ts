@@ -12,6 +12,10 @@ import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gatewa
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
+import { createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
+import { createServerStore } from "../core/client/src/runtime/server-store.js";
+import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
 import { installCommodoreState, readCommodoreCliStatus } from "../features/commodore/client/commodore-state.js";
 import {
   beginClaudeLogin, cancelLogin, disposeLogins, getLoginStates, openExternal, submitLoginCode,
@@ -56,10 +60,24 @@ const roots: string[] = [];
 function make(state: string): Fixture {
   return mod.createClaudeAuthFixture({ state, origin: ORIGIN, nativeFetch: sentinel });
 }
+let unbindServer: (() => void) | null = null;
 function installOnPage(fixture: Fixture): void {
   fixture.install(window);
   globals.fetch = fixture.fetch;
   globals.open = window.open;
+  unbindServer?.();
+  const conn = createFakeServerConnection({
+    id: "srv-claude-fixture",
+    onRequest: (route, init) => fixture.fetch(`${ORIGIN}${route}`, init),
+  });
+  const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+  const store = createServerStore({ connection: conn, screenStorage: storage });
+  const unbind = bindTransitionalServer(store);
+  unbindServer = () => {
+    unbind();
+    store.dispose();
+    storage.dispose();
+  };
 }
 async function call(fixture: Fixture, method: string, route: string, body?: unknown): Promise<{ status: number; json: unknown }> {
   const response = await fixture.fetch(`${ORIGIN}${route}`, {
@@ -73,6 +91,8 @@ const loginState = () => getLoginStates().claude;
 
 beforeEach(() => { sentinel.mockClear(); disposeLogins(); });
 afterEach(() => {
+  unbindServer?.();
+  unbindServer = null;
   globals.fetch = originals.fetch;
   globals.open = originals.open;
   disposeLogins();

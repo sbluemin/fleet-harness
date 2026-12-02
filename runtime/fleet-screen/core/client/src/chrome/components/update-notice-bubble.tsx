@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { getTransitionalServer, getTransitionalStorage } from "../../runtime/transitional/index.js";
 import { ApiError } from "../../integration/api.js";
 import { requestDesktopShellUpdate, useDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
@@ -60,7 +61,7 @@ export function useUpdateSignals(input: {
    * 창이 남의 기계의 콘솔을 보고 있으면 접지 않는다. 그때 두 행은 서로 다른 기계를 가리키고 있어,
    * 접는 순간 남의 호스트 재시작이 내 앱 재시작에 숨는다.
    */
-  const onHomeConsole = shell.origin !== null && shell.origin === window.location.origin;
+  const onHomeConsole = getTransitionalServer()?.kind === "home";
   return {
     shell,
     shellUpdate,
@@ -260,7 +261,7 @@ function consoleDetail(state: string, hasShell: boolean, onHomeConsole: boolean,
 
 function readDismissed(): readonly string[] {
   try {
-    const raw = window.localStorage.getItem(DISMISSED_KEY);
+    const raw = getTransitionalStorage().device.get(DISMISSED_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : [];
   } catch {
@@ -269,9 +270,5 @@ function readDismissed(): readonly string[] {
 }
 
 function writeDismissed(tokens: readonly string[]): void {
-  try {
-    window.localStorage.setItem(DISMISSED_KEY, JSON.stringify(tokens));
-  } catch {
-    // 닫았다는 기억은 편의일 뿐이다 — 저장이 막혀도 알림 자체는 제 일을 한다.
-  }
+  getTransitionalStorage().device.set(DISMISSED_KEY, JSON.stringify(tokens));
 }

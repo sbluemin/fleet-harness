@@ -1,7 +1,8 @@
+import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import { describe, expect, it } from "vitest";
 
 import { detectWebShell } from "./detect-shell.js";
-import { createWebSlots, WEB_BUNDLED_FONTS } from "./web-slots.js";
+import { createWebSlots } from "./web-slots.js";
 
 function createMinimalDocument() {
   const attrs = new Map<string, string>();
@@ -99,7 +100,7 @@ describe("createWebSlots and detectWebShell", () => {
 
     expect(slots.pages).toBeNull();
     expect(slots.updates).toBeNull();
-    expect(slots.fonts.bundled).toEqual(WEB_BUNDLED_FONTS);
+    expect(slots.fonts.bundled).toEqual(SCREEN_BUNDLED_FONTS);
     expect(slots.fonts.scale.get()).toBe(1);
 
     slots.shell.setLocale("ko");
