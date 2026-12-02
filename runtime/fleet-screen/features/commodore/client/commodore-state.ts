@@ -77,12 +77,33 @@ function appendLive(live: readonly CommodoreLiveEvent[], event: CommodoreLiveEve
 const TRANSCRIPT_PAGE = 200;
 /** 기록은 화면에 보이는 만큼만 붙들고 있다 — 오래 켜 둔 서랍이 끝없이 자라지 않게. */
 const MAX_HELD_ENTRIES = 2_000;
+/** 기록 본문(`entries`·`live`)을 동시에 메모리에 유지할 사령관 LRU 상한 — 초과 시 `view`(사이드바 배지·알림·질문)는 남기고 기록 본문만 비운다. */
+const MAX_CACHED_TRANSCRIPTS = 8;
 
 let installed: CommodoreClientDeps | null = null;
 /** 소유 UUID → 그 사령관의 화면 상태. */
 const theaters = new Map<string, TheaterCommodore>();
 const loading = new Map<string, Promise<void>>();
+const loadedTranscriptLru: string[] = [];
 const listeners = new Set<() => void>();
+
+function removeFromTranscriptLru(commodoreId: string): void {
+  const index = loadedTranscriptLru.indexOf(commodoreId);
+  if (index >= 0) loadedTranscriptLru.splice(index, 1);
+}
+
+function touchCommodoreTranscript(commodoreId: string): void {
+  removeFromTranscriptLru(commodoreId);
+  loadedTranscriptLru.push(commodoreId);
+  while (loadedTranscriptLru.length > MAX_CACHED_TRANSCRIPTS) {
+    const oldest = loadedTranscriptLru.shift();
+    if (!oldest || oldest === commodoreId) continue;
+    const current = theaters.get(oldest);
+    if (!current || (!current.transcriptLoaded && current.entries.length === 0 && current.live.length === 0)) continue;
+    // 사이드바 배지·알림·질문이 읽는 `view`·`clearedThrough`·`clearedAt`는 그대로 두고 무거운 기록 본문만 회수한다.
+    theaters.set(oldest, { ...current, entries: [], live: [], hasMore: false, transcriptLoaded: false, transcriptError: null });
+  }
+}
 let enabledSnapshot = false;
 /** 전역 설정을 한 번이라도 읽었는가 — 읽기 전에는 실험 기능 켜짐을 모른다. */
 let experimentsKnown = false;
@@ -300,15 +321,28 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
     offReconnect?.();
     offExperiments();
     if (installed === ctx) installed = null;
-    theaters.clear();
-    loading.clear();
-    memories.clear();
-    notify();
+    resetCommodoreState();
   };
 }
 
+/**
+ * 활성 서버 전환 시 `(다)` 미분리 사령관 스토어를 동기적으로 비운다.
+ * 모듈 전역 Map·LRU 캐시·미리보기 포커스 상태를 한 번에 초기화한다.
+ */
+export function resetCommodoreState(): void {
+  theaters.clear();
+  loading.clear();
+  memories.clear();
+  memoryRequests.clear();
+  openAskMemo.clear();
+  loadedTranscriptLru.length = 0;
+  peekCommodore = null;
+  notify();
+}
+
 export function forgetCommodoreClient(commodoreId: string, theaterIds: readonly string[] = []): void {
-  theaters.delete(commodoreId); loading.delete(commodoreId); memories.delete(commodoreId); memoryRequests.delete(commodoreId);
+  theaters.delete(commodoreId); loading.delete(commodoreId); memories.delete(commodoreId); memoryRequests.delete(commodoreId); openAskMemo.delete(commodoreId);
+  removeFromTranscriptLru(commodoreId);
   if (peekCommodore === commodoreId) peekCommodore = null;
   if (!wasCommodoreRemoved(commodoreId)) publishCommodoreLifecycle({ op: "removed", commodoreId, theaterIds });
   notify();
@@ -350,10 +384,12 @@ export async function loadTranscript(commodoreId: string, options: { readonly ol
   const latest = theaters.get(commodoreId) ?? EMPTY;
   if (options.older && !options.reset) {
     const known = new Set(latest.entries.map((entry) => entry.seq));
+    touchCommodoreTranscript(commodoreId);
     setTheater(commodoreId, { entries: [...page.entries.filter((entry) => !known.has(entry.seq)), ...latest.entries], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null });
     return;
   }
   const tail = latest.transcriptLoaded ? latest.entries.filter((entry) => entry.seq > (page.entries.at(-1)?.seq ?? -1)) : [];
+  touchCommodoreTranscript(commodoreId);
   setTheater(commodoreId, { entries: [...page.entries, ...tail], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null, ...(options.reset ? { live: [] } : {}) });
 }
 
