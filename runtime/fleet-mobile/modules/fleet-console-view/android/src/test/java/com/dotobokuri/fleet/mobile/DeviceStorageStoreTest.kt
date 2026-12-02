@@ -11,6 +11,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 class DeviceStorageStoreTest {
@@ -283,5 +287,60 @@ class DeviceStorageStoreTest {
     assertEquals(0, installedScripts.size)
 
     sync.close()
+  }
+
+  @Test
+  fun gracefulStorageWorkerShutdownFlushesQueuedWritesAfterSyncClose() {
+    val origin = "https://127.20.30.40:44443"
+    val file = tempFile()
+    val store = DeviceStorageStore(file)
+    val storageWorker = ScheduledThreadPoolExecutor(1) { task ->
+      Thread(task, "fleet-mobile-storage-test").apply { isDaemon = true }
+    }.apply {
+      executeExistingDelayedTasksAfterShutdownPolicy = false
+      removeOnCancelPolicy = true
+    }
+    val installs = AtomicInteger(0)
+    val sync = StorageStartScriptSync(
+      store = store,
+      schedule = { delayMs, task ->
+        val future = try {
+          storageWorker.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+          null
+        }
+        val cancel: () -> Unit = { future?.cancel(false) }
+        cancel
+      },
+      onScriptReady = { _, _ -> installs.incrementAndGet() },
+    )
+
+    val firstWriteStarted = CountDownLatch(1)
+    val allowFirstWriteFinish = CountDownLatch(1)
+    storageWorker.execute {
+      firstWriteStarted.countDown()
+      allowFirstWriteFinish.await(5, TimeUnit.SECONDS)
+      if (store.set("c:srv-1:pref", "initial")) sync.markDirty(origin)
+    }
+    assertTrue(firstWriteStarted.await(5, TimeUnit.SECONDS))
+
+    // Queue multiple writes behind the in-flight write, then detach immediately (close + shutdown).
+    for (i in 0 until 5) {
+      val value = "queued-$i"
+      storageWorker.execute {
+        val before = store.version()
+        if (store.set("c:srv-1:pref", value) && store.version() != before) {
+          sync.markDirty(origin)
+        }
+      }
+    }
+
+    sync.close()
+    storageWorker.shutdown()
+    allowFirstWriteFinish.countDown()
+
+    assertTrue("storageWorker must drain queued writes and terminate", storageWorker.awaitTermination(5, TimeUnit.SECONDS))
+    assertEquals("queued-4", DeviceStorageStore(file).get("c:srv-1:pref"))
+    assertEquals(0, installs.get())
   }
 }

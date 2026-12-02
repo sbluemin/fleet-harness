@@ -53,6 +53,7 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -102,8 +103,11 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private val worker = Executors.newSingleThreadExecutor { task ->
     Thread(task, "fleet-mobile-connection").apply { isDaemon = true }
   }
-  private val storageWorker = Executors.newSingleThreadScheduledExecutor { task ->
+  private val storageWorker = ScheduledThreadPoolExecutor(1) { task ->
     Thread(task, "fleet-mobile-storage").apply { isDaemon = true }
+  }.apply {
+    executeExistingDelayedTasksAfterShutdownPolicy = false
+    removeOnCancelPolicy = true
   }
   private val main = Handler(Looper.getMainLooper())
   private val storageScriptSync = StorageStartScriptSync(
@@ -407,7 +411,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     (activeGateway ?: appGateway)?.close()
     appGateway = null
     storageScriptSync.close()
-    storageWorker.shutdownNow()
+    storageWorker.shutdown()
     worker.shutdownNow()
     super.onDetachedFromWindow()
   }
