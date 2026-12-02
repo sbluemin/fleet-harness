@@ -1301,15 +1301,63 @@ export interface MongleActorRig {
   dispose(): void;
 }
 
-const sharedCubeGeo = new BoxGeometry(2, 2, 2);
-sharedCubeGeo.computeBoundingSphere();
-const sharedShadowSphereGeo = new SphereGeometry(0.55, 10, 8);
-const sharedContactGeo = new CircleGeometry(0.86, 28);
-sharedContactGeo.rotateX(-Math.PI * 0.5);
-const sharedTargetRingGeo = new RingGeometry(0.66, 0.80, 28);
-sharedTargetRingGeo.rotateX(-Math.PI * 0.5);
-const sharedCrateGeo = new BoxGeometry(0.38, 0.38, 0.38);
-const sharedBeaconGemGeo = new OctahedronGeometry(0.18, 0);
+interface SharedMongleRigResources {
+  readonly cubeGeo: BoxGeometry;
+  readonly shadowSphereGeo: SphereGeometry;
+  readonly contactGeo: CircleGeometry;
+  readonly targetRingGeo: RingGeometry;
+  readonly crateGeo: BoxGeometry;
+  readonly beaconGemGeo: OctahedronGeometry;
+  readonly shadowMat: MeshBasicMaterial;
+  readonly crateMat: MeshStandardMaterial;
+  readonly beaconMat: MeshStandardMaterial;
+}
+
+let sharedRigResources: SharedMongleRigResources | null = null;
+
+function getSharedMongleRigResources(): SharedMongleRigResources {
+  if (sharedRigResources) return sharedRigResources;
+  const cubeGeo = new BoxGeometry(2, 2, 2);
+  cubeGeo.computeBoundingSphere();
+  const shadowSphereGeo = new SphereGeometry(0.55, 10, 8);
+  const contactGeo = new CircleGeometry(0.86, 28);
+  contactGeo.rotateX(-Math.PI * 0.5);
+  const targetRingGeo = new RingGeometry(0.66, 0.80, 28);
+  targetRingGeo.rotateX(-Math.PI * 0.5);
+  const crateGeo = new BoxGeometry(0.38, 0.38, 0.38);
+  const beaconGemGeo = new OctahedronGeometry(0.18, 0);
+  const shadowMat = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  const crateMat = new MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.55, roughness: 0.35 });
+  const beaconMat = new MeshStandardMaterial({ color: 0xfde047, emissive: 0xfacc15, emissiveIntensity: 1.45, roughness: 0.22 });
+  sharedRigResources = {
+    cubeGeo,
+    shadowSphereGeo,
+    contactGeo,
+    targetRingGeo,
+    crateGeo,
+    beaconGemGeo,
+    shadowMat,
+    crateMat,
+    beaconMat,
+  };
+  return sharedRigResources;
+}
+
+/** 더 월드 종료 시 공용 액터 지오메트리·머티리얼을 dispose하여 이전 WebGLRenderer 참조를 끊는다. */
+export function disposeSharedMongleRigResources(): void {
+  if (!sharedRigResources) return;
+  const res = sharedRigResources;
+  sharedRigResources = null;
+  res.cubeGeo.dispose();
+  res.shadowSphereGeo.dispose();
+  res.contactGeo.dispose();
+  res.targetRingGeo.dispose();
+  res.crateGeo.dispose();
+  res.beaconGemGeo.dispose();
+  res.shadowMat.dispose();
+  res.crateMat.dispose();
+  res.beaconMat.dispose();
+}
 
 const CONTACT_AO_VERTEX = /* glsl */ `
 out vec2 vUv;
@@ -1336,10 +1384,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
-// 모든 액터가 완전히 동일하게 사용하는 보조 머티리얼은 모듈 스코프에서 1회 공유한다.
-const sharedShadowMat = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-const sharedCrateMat = new MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.55, roughness: 0.35 });
-const sharedBeaconMat = new MeshStandardMaterial({ color: 0xfde047, emissive: 0xfacc15, emissiveIntensity: 1.45, roughness: 0.22 });
+// 보조 머티리얼은 getSharedMongleRigResources() 가 월드 수명 동안 1회 지연 생성한다.
 
 const ADMIRAL_HAT_CODE: Readonly<Record<string, number>> = {
   admiral: 0,
@@ -2103,15 +2148,17 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   });
   mat.customProgramCacheKey = () => `mongle-actor-${actorKind}`;
 
+  const shared = getSharedMongleRigResources();
+
   // 실제 바운딩 큐브 크기(boundRad * scale)와 일치시켜 카메라 프러스텀 컬링을 정확히 활성화한다.
-  const volumeMesh = new Mesh(sharedCubeGeo, mat);
+  const volumeMesh = new Mesh(shared.cubeGeo, mat);
   volumeMesh.scale.setScalar(boundRad * params.scale);
   volumeMesh.frustumCulled = true;
   volumeMesh.renderOrder = 10;
   group.add(volumeMesh);
 
   // 보이지 않는 그림자 캐스터 코어
-  const shadowCaster = new Mesh(sharedShadowSphereGeo, sharedShadowMat);
+  const shadowCaster = new Mesh(shared.shadowSphereGeo, shared.shadowMat);
   shadowCaster.castShadow = true;
   shadowCaster.scale.setScalar(params.scale);
   group.add(shadowCaster);
@@ -2130,7 +2177,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     vertexShader: CONTACT_AO_VERTEX,
     fragmentShader: CONTACT_AO_FRAGMENT,
   });
-  const contactDisc = new Mesh(sharedContactGeo, contactMat);
+  const contactDisc = new Mesh(shared.contactGeo, contactMat);
   contactDisc.scale.setScalar(params.scale);
   contactDisc.renderOrder = 4;
   group.add(contactDisc);
@@ -2143,17 +2190,17 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     side: DoubleSide,
     depthWrite: false,
   });
-  const targetRing = new Mesh(sharedTargetRingGeo, ringMat);
+  const targetRing = new Mesh(shared.targetRingGeo, ringMat);
   targetRing.visible = false;
   targetRing.renderOrder = 3;
   group.add(targetRing);
 
   // 결과 운반용 3D 선물 상자 & 승인 대기 다이아몬드 비콘
-  const crateMesh = new Mesh(sharedCrateGeo, sharedCrateMat);
+  const crateMesh = new Mesh(shared.crateGeo, shared.crateMat);
   crateMesh.visible = false;
   group.add(crateMesh);
 
-  const beaconMesh = new Mesh(sharedBeaconGemGeo, sharedBeaconMat);
+  const beaconMesh = new Mesh(shared.beaconGemGeo, shared.beaconMat);
   beaconMesh.visible = false;
   group.add(beaconMesh);
 
