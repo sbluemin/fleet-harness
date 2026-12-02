@@ -1,4 +1,4 @@
-import { ipcMain as electronIpcMain } from "electron";
+import { createRequire } from "node:module";
 
 import {
   BRIDGE_BOOTSTRAP_CHANNEL,
@@ -123,10 +123,19 @@ function assertHandlerParity(
   }
 }
 
+function resolveElectronIpcMain(): BridgeIpcMainLike {
+  const req = createRequire(import.meta.url);
+  const electronModule = req("electron") as { readonly ipcMain?: BridgeIpcMainLike };
+  if (!electronModule.ipcMain) {
+    throw new Error("screen_bridge_ipc_main_unavailable");
+  }
+  return electronModule.ipcMain;
+}
+
 export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): ScreenBridgeDispatcher {
   assertHandlerParity(deps.actions, deps.handlers);
 
-  const ipc = deps.ipcMain ?? (electronIpcMain as unknown as BridgeIpcMainLike);
+  const ipc = deps.ipcMain ?? resolveElectronIpcMain();
   const now = deps.now ?? (() => Date.now());
   const attached = new Map<BridgeWebContents, ScreenBridgeRole>();
   const bucketsBySender = new WeakMap<BridgeWebContents, Map<string, TokenBucketState>>();

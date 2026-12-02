@@ -109,14 +109,19 @@ export function registerDesktopAppScheme(registrar: PrivilegedSchemeRegistrar): 
   ]);
 }
 
-/** 정확히 `fleet-desktop://app` 출처인지 검사한다. */
+/**
+ * 정확히 `fleet-desktop://app` 출처인지 검사한다.
+ * Node.js의 WHATWG URL 파서는 사용자 지정 스킴의 `parsed.origin`을 `"null"`로 돌려주므로
+ * 프로토콜·호스트·포트·사용자 정보를 직접 대조한다.
+ */
 export function isDesktopAppOrigin(value: string): boolean {
   try {
     const parsed = new URL(value);
     return parsed.protocol === `${DESKTOP_APP_SCHEME}:`
       && parsed.hostname === DESKTOP_APP_HOST
       && parsed.port === ""
-      && parsed.origin === DESKTOP_APP_ORIGIN;
+      && parsed.username === ""
+      && parsed.password === "";
   } catch {
     return false;
   }
@@ -379,7 +384,7 @@ export function createDesktopAppProtocolHandler(
 
     let decodedPath: string;
     try {
-      decodedPath = decodeURIComponent(parsed.pathname);
+      decodedPath = decodeURIComponent(rawPathname ?? parsed.pathname);
     } catch {
       return textResponse(400, "Bad Request");
     }

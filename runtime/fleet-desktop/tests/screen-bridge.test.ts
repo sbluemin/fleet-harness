@@ -1,0 +1,474 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { CHROME_BRIDGE_ACTIONS, CHROME_BRIDGE_TOPICS, validateSurfaceRef } from "../bridge/chrome.js";
+import {
+  BRIDGE_BOOTSTRAP_CHANNEL,
+  BRIDGE_CALL_CHANNEL,
+  BRIDGE_EVENT_CHANNEL,
+  DESKTOP_BRIDGE_ACTIONS_BY_NAME,
+  DESKTOP_BRIDGE_EVENTS,
+  SHELL_BRIDGE_ACTIONS,
+  createBridgeActionRegistry,
+  isValidConnectionId,
+  utf8ByteLength,
+  type DesktopBootstrapData,
+  type DesktopBridgeHandlers,
+} from "../bridge/index.js";
+import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
+import { DESKTOP_APP_ORIGIN, DESKTOP_SCREEN_ENTRY_URL } from "../src/app-scheme.js";
+import { createDesktopState } from "../src/desktop-state.js";
+import { createDeviceStorage } from "../src/device-storage.js";
+import { createLaunchController } from "../src/launch-controller.js";
+import { createOwnScreenController, type OwnScreenWindowLike } from "../src/own-screen-controller.js";
+import {
+  createScreenBridge,
+  createScreenBridgeDispatcher,
+  type BridgeIpcMainEvent,
+  type BridgeIpcMainInvokeEvent,
+  type BridgeIpcMainLike,
+  type BridgeSenderFrame,
+  type BridgeWebContents,
+} from "../src/screen-bridge.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-desktop-bridge-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function createFakeIpcMain() {
+  let bootstrapListener: ((event: BridgeIpcMainEvent) => void) | null = null;
+  let callListener: ((event: BridgeIpcMainInvokeEvent, action: unknown, args: unknown) => Promise<unknown>) | null = null;
+
+  const ipcMain: BridgeIpcMainLike = {
+    on(channel, listener) {
+      if (channel === BRIDGE_BOOTSTRAP_CHANNEL) bootstrapListener = listener;
+    },
+    removeListener(channel, listener) {
+      if (channel === BRIDGE_BOOTSTRAP_CHANNEL && bootstrapListener === listener) bootstrapListener = null;
+    },
+    handle(channel, listener) {
+      if (channel === BRIDGE_CALL_CHANNEL) callListener = listener;
+    },
+    removeHandler(channel) {
+      if (channel === BRIDGE_CALL_CHANNEL) callListener = null;
+    },
+  };
+
+  return {
+    ipcMain,
+    sendSyncBootstrap(sender: BridgeWebContents, senderFrame: BridgeSenderFrame | null): unknown {
+      const event: BridgeIpcMainEvent = { sender, senderFrame, returnValue: undefined };
+      bootstrapListener?.(event);
+      return event.returnValue;
+    },
+    invokeCall(sender: BridgeWebContents, senderFrame: BridgeSenderFrame | null, action: unknown, args: unknown): Promise<unknown> {
+      if (!callListener) throw new Error("no_call_handler");
+      return callListener({ sender, senderFrame }, action, args);
+    },
+  };
+}
+
+function createFakeWebContents(url: string, origin = DESKTOP_APP_ORIGIN) {
+  const sent: Array<{ channel: string; payload: unknown }> = [];
+  let destroyed = false;
+  const mainFrame: BridgeSenderFrame = {
+    url,
+    origin,
+    send(channel, ...args) {
+      sent.push({ channel, payload: args[0] });
+    },
+  };
+  const contents: BridgeWebContents = {
+    get mainFrame() {
+      return destroyed ? null : mainFrame;
+    },
+    isDestroyed: () => destroyed,
+  };
+  return {
+    contents,
+    mainFrame,
+    sent,
+    destroy: () => {
+      destroyed = true;
+    },
+  };
+}
+
+function makeStubBootstrap(): DesktopBootstrapData {
+  return {
+    schemaVersion: 1,
+    platform: "darwin",
+    appVersion: "0.49.2",
+    locale: "en",
+    storage: { entries: { "fleet-console.theme-hint": "dark" }, maxBytes: 1024 },
+    connections: { all: [], homeId: null, preferredId: null },
+    window: {
+      state: { fullscreen: false, maximized: false, focused: true },
+      insets: { top: 0, right: 0, bottom: 0, left: 0 },
+      titleBar: { supported: true, supportsBackdropTransparent: false, cutouts: { bandHeight: 52, leading: { width: 88, height: 52 }, trailing: null } },
+    },
+    managed: { targets: [], canAddManaged: false, canRequestPermission: true, canCaptureWindow: true },
+    pages: { viewport: null, presentations: [] },
+    fonts: { scale: 1 },
+    updates: { enabled: false, state: { phase: "idle" } },
+    popupLayer: { mode: "same-document" },
+  };
+}
+
+function makeStubHandlers(): DesktopBridgeHandlers {
+  return {
+    "shell.signalReady": () => ({ ok: true }),
+    "shell.setLocale": () => ({ ok: true }),
+    "shell.setAppearance": () => ({ ok: true }),
+    "shell.storageSet": () => ({ ok: true }),
+    "shell.openExternal": () => ({ ok: true }),
+    "shell.windowMinimize": () => ({ ok: true }),
+    "shell.windowToggleMaximize": () => ({ ok: true }),
+    "shell.windowClose": () => ({ ok: true }),
+    "shell.titleBarSetBand": () => ({ ok: true }),
+    "shell.titleBarSetBackdropTransparent": () => ({ ok: true }),
+  };
+}
+
+describe("connection id rule shared across bridge and chrome", () => {
+  it("forbids colons and dot segments consistently in bridge/index.ts and bridge/chrome.ts", () => {
+    expect(isValidConnectionId("conn-1")).toBe(true);
+    expect(isValidConnectionId("conn:1")).toBe(false);
+    expect(isValidConnectionId(".")).toBe(false);
+    expect(isValidConnectionId("..")).toBe(false);
+    expect(validateSurfaceRef({ connectionId: "conn:1", surfaceId: "s-1" })).toBeNull();
+    expect(validateSurfaceRef({ connectionId: "..", surfaceId: "s-1" })).toBeNull();
+    expect(validateSurfaceRef({ connectionId: "conn-1", surfaceId: "s-1" })).toEqual({
+      connectionId: "conn-1",
+      surfaceId: "s-1",
+    });
+  });
+});
+
+describe("screen bridge 5-step validator and chrome catalog compatibility", () => {
+  it("enforces 1:1 parity between declared actions and main handlers", () => {
+    const ipc = createFakeIpcMain();
+    const incomplete = { ...makeStubHandlers() } as Record<string, (args: unknown) => unknown>;
+    delete incomplete["shell.signalReady"];
+    expect(() =>
+      createScreenBridgeDispatcher({
+        ipcMain: ipc.ipcMain,
+        actions: DESKTOP_BRIDGE_ACTIONS_BY_NAME,
+        handlers: incomplete,
+        allowedTopics: new Set(Object.keys(DESKTOP_BRIDGE_EVENTS)),
+        getBootstrap: makeStubBootstrap,
+      }),
+    ).toThrow(/screen_bridge_missing_handler:shell\.signalReady/u);
+
+    expect(() =>
+      createScreenBridgeDispatcher({
+        ipcMain: ipc.ipcMain,
+        actions: DESKTOP_BRIDGE_ACTIONS_BY_NAME,
+        handlers: {
+          ...(makeStubHandlers() as unknown as Record<string, (args: unknown) => unknown>),
+          "shell.unlisted": () => ({ ok: true }),
+        },
+        allowedTopics: new Set(Object.keys(DESKTOP_BRIDGE_EVENTS)),
+        getBootstrap: makeStubBootstrap,
+      }),
+    ).toThrow(/screen_bridge_unlisted_handler:shell\.unlisted/u);
+  });
+
+  it("rejects unauthorized frames, wrong origins, unknown actions, invalid args (without logging values), and rate-limit bursts", async () => {
+    const ipc = createFakeIpcMain();
+    const logs: string[] = [];
+    let clockMs = 10_000;
+    const bridge = createScreenBridge({
+      ipcMain: ipc.ipcMain,
+      getBootstrap: makeStubBootstrap,
+      handlers: makeStubHandlers(),
+      now: () => clockMs,
+      log: (msg) => logs.push(msg),
+    });
+
+    // SPA routes on registered mainFrame are authorized by frame identity, not pathname allowlist.
+    const appDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/objectives`);
+    const otherDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
+    const wrongOriginDoc = createFakeWebContents("https://evil.example/index.html", "https://evil.example");
+    const subframe: BridgeSenderFrame = { url: `${DESKTOP_APP_ORIGIN}/index.html`, origin: DESKTOP_APP_ORIGIN, send: vi.fn() };
+
+    bridge.attach(appDoc.contents, { role: "main" });
+    bridge.attach(wrongOriginDoc.contents, { role: "main" });
+
+    // Valid SPA route succeeds
+    expect(ipc.sendSyncBootstrap(appDoc.contents, appDoc.mainFrame)).toEqual(makeStubBootstrap());
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.signalReady", {})).resolves.toEqual({ ok: true });
+
+    // 1. Unregistered contents & subframe rejected
+    expect(ipc.sendSyncBootstrap(otherDoc.contents, otherDoc.mainFrame)).toBeNull();
+    await expect(ipc.invokeCall(otherDoc.contents, otherDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(appDoc.contents, subframe, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+
+    // 2. Non-app origin rejected
+    await expect(ipc.invokeCall(wrongOriginDoc.contents, wrongOriginDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+
+    // 3. Unknown & unimplemented actions rejected
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "connections.add", { accessLink: "fleet://join" })).rejects.toThrow("bridge_rejected:unknown_action");
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "chrome.navigate", {})).rejects.toThrow("bridge_rejected:unknown_action");
+
+    // 4. Invalid args rejected and raw argument values never logged
+    const secretMarker = "SUPER_SECRET_ARG_VALUE_98765";
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: `file:///${secretMarker}` })).rejects.toThrow("bridge_rejected:invalid_args");
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.setLocale", { locale: secretMarker })).rejects.toThrow("bridge_rejected:invalid_args");
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.titleBarSetBand", { height: 999 })).rejects.toThrow("bridge_rejected:invalid_args");
+    expect(logs.join("\n")).not.toContain(secretMarker);
+
+    // 5. Rate-limit bucket enforces capacity and refills over time
+    const cap = SHELL_BRIDGE_ACTIONS.openExternal.budget.capacity;
+    for (let i = 0; i < cap; i += 1) {
+      await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "https://example.com" })).resolves.toEqual({ ok: true });
+    }
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "https://example.com" })).rejects.toThrow("bridge_rejected:rate_limited");
+    clockMs += 1000;
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "https://example.com" })).resolves.toEqual({ ok: true });
+
+    // Push events only reach live mainFrame with exact fleet-desktop://app origin
+    bridge.emit("shell.windowStateChanged", { fullscreen: true, maximized: false, focused: true });
+    expect(appDoc.sent).toEqual([
+      { channel: BRIDGE_EVENT_CHANNEL, payload: { topic: "shell.windowStateChanged", payload: { fullscreen: true, maximized: false, focused: true } } },
+    ]);
+    expect(wrongOriginDoc.sent).toEqual([]);
+
+    bridge.dispose();
+  });
+
+  it("accepts CHROME_BRIDGE_ACTIONS verbatim and enforces detachedAllowed by webContents role", async () => {
+    const ipc = createFakeIpcMain();
+    const combinedRegistry = createBridgeActionRegistry([SHELL_BRIDGE_ACTIONS, CHROME_BRIDGE_ACTIONS]);
+    const handlers: Record<string, (args: unknown) => unknown> = {};
+    for (const actionName of combinedRegistry.keys()) {
+      handlers[actionName] = () => ({ ok: true, action: actionName });
+    }
+
+    const dispatcher = createScreenBridgeDispatcher({
+      ipcMain: ipc.ipcMain,
+      actions: combinedRegistry,
+      handlers,
+      allowedTopics: new Set([...Object.keys(DESKTOP_BRIDGE_EVENTS), CHROME_BRIDGE_TOPICS.snapshot]),
+      getBootstrap: makeStubBootstrap,
+    });
+
+    const mainDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
+    const detachedDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
+    dispatcher.attach(mainDoc.contents, { role: "main" });
+    dispatcher.attach(detachedDoc.contents, { role: "detached" });
+
+    const surface = { connectionId: "conn-1", surfaceId: "surface-1" };
+    // detachedAllowed: true passes from detached window
+    await expect(
+      ipc.invokeCall(detachedDoc.contents, detachedDoc.mainFrame, "chrome.navigate", { surface, url: "https://example.test" }),
+    ).resolves.toEqual({ ok: true, action: "chrome.navigate" });
+
+    // detachedAllowed: false rejected from detached window, allowed from main window
+    await expect(
+      ipc.invokeCall(detachedDoc.contents, detachedDoc.mainFrame, "chrome.detach", { surface }),
+    ).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(
+      ipc.invokeCall(detachedDoc.contents, detachedDoc.mainFrame, "shell.storageSet", { entries: [{ key: "a", value: "1" }] }),
+    ).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(
+      ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "chrome.detach", { surface }),
+    ).resolves.toEqual({ ok: true, action: "chrome.detach" });
+
+    dispatcher.dispose();
+  });
+});
+
+describe("sandboxed preload API surface", () => {
+  it("exposes only frozen bootstrap, fixed domain methods, and fixed event subscribers with zero raw IPC leaks", async () => {
+    const registeredListeners: Array<(_event: unknown, envelope: unknown) => void> = [];
+    const invokeSpy = vi.fn(async (_channel: string, action: string, args: unknown) => ({ action, args }));
+    const ipc: PreloadIpcClient = {
+      sendSync: vi.fn(() => makeStubBootstrap()),
+      invoke: invokeSpy,
+      on(channel, listener) {
+        if (channel === BRIDGE_EVENT_CHANNEL) registeredListeners.push(listener);
+      },
+    };
+
+    const api = createScreenPreloadApi(ipc);
+
+    // Top-level and nested objects are frozen and leak no ipcRenderer / generic invoke / send / on
+    expect(Object.isFrozen(api)).toBe(true);
+    expect(Object.isFrozen(api.bootstrap)).toBe(true);
+    expect(Object.isFrozen(api.bootstrap.storage.entries)).toBe(true);
+    expect(Object.keys(api).sort()).toEqual(["bootstrap", "on", "shell"]);
+    expect("ipcRenderer" in api).toBe(false);
+    expect("invoke" in api).toBe(false);
+    expect("send" in api).toBe(false);
+    expect("invoke" in api.shell).toBe(false);
+
+    // Fixed methods match SHELL_BRIDGE_ACTIONS 1:1
+    expect(Object.keys(api.shell).sort()).toEqual(Object.keys(SHELL_BRIDGE_ACTIONS).sort());
+    await api.shell.setLocale({ locale: "ko" });
+    expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
+
+    // Event subscribers route only their fixed topic and isolate listener errors
+    const received: unknown[] = [];
+    const unsub1 = api.on.shellWindowStateChanged(() => {
+      throw new Error("bad_listener");
+    });
+    const unsub2 = api.on.shellWindowStateChanged((payload) => received.push(payload));
+
+    const emitToPreload = (envelope: unknown) => {
+      for (const listener of registeredListeners) listener({}, envelope);
+    };
+    emitToPreload({ topic: "shell.windowStateChanged", payload: { fullscreen: false, maximized: true, focused: true } });
+    emitToPreload({ topic: "unknown.topic", payload: { nope: true } });
+    expect(received).toEqual([{ fullscreen: false, maximized: true, focused: true }]);
+
+    unsub1();
+    unsub2();
+    emitToPreload({ topic: "shell.windowStateChanged", payload: { fullscreen: false, maximized: false, focused: false } });
+    expect(received).toHaveLength(1);
+  });
+});
+
+describe("device storage persistence and UTF-8 quota", () => {
+  it("matches Buffer.byteLength, persists atomically, enforces quota without partial mutation, and removes prefixes", () => {
+    for (const sample of ["ascii", "한글 테스트", "emoji 🚀✨", "mix-a-한-🎉"]) {
+      expect(utf8ByteLength(sample)).toBe(Buffer.byteLength(sample, "utf8"));
+    }
+
+    const dir = makeTempDir();
+    const storagePath = path.join(dir, "desktop-device-storage.json");
+    const storage = createDeviceStorage(storagePath, { maxBytes: 48, flushDelayMs: 5 });
+
+    expect(storage.applyEntries([{ key: "c:conn-1:a", value: "한글" }])).toEqual({ ok: true });
+    // Exceeding quota must reject and leave existing entries untouched
+    expect(storage.applyEntries([{ key: "k", value: "x".repeat(60) }])).toEqual({ ok: false, reason: "quota_exceeded" });
+    expect(storage.get("c:conn-1:a")).toBe("한글");
+    expect(storage.get("k")).toBeNull();
+
+    storage.flush();
+    expect(fs.existsSync(storagePath)).toBe(true);
+    expect(fs.existsSync(`${storagePath}.tmp`)).toBe(false);
+
+    // Reload from disk preserves saved entries
+    const reloaded = createDeviceStorage(storagePath, { maxBytes: 48 });
+    expect(reloaded.get("c:conn-1:a")).toBe("한글");
+
+    // Prefix removal clears matching connection keys and frees byte budget
+    expect(reloaded.removePrefix("c:conn-1:")).toBe(1);
+    expect(reloaded.get("c:conn-1:a")).toBeNull();
+    expect(reloaded.applyEntries([{ key: "k", value: "x".repeat(40) }])).toEqual({ ok: true });
+    reloaded.flush();
+  });
+});
+
+describe("--own-screen boot sequence and home-server seam", () => {
+  it("keeps home server origin out of bootstrap, loads fleet-desktop://app/index.html, waits for signalReady, and dismisses entry veil", async () => {
+    const dir = makeTempDir();
+    const desktopState = createDesktopState(path.join(dir, "desktop-state.json"));
+    const deviceStorage = createDeviceStorage(path.join(dir, "device-storage.json"));
+    const openedUrls: string[] = [];
+    const order: string[] = [];
+
+    const fakeWin: OwnScreenWindowLike = {
+      base: {
+        isDestroyed: () => false,
+        isFullScreen: () => false,
+        isMaximized: () => false,
+        isFocused: () => true,
+        minimize: vi.fn(),
+        maximize: vi.fn(),
+        unmaximize: vi.fn(),
+        close: vi.fn(),
+        setBackgroundColor: vi.fn(),
+        on: vi.fn(),
+        removeListener: vi.fn(),
+      },
+      consoleView: { setBackgroundColor: vi.fn() },
+      consoleContents: { isDestroyed: () => false, getZoomFactor: () => 1 },
+    };
+
+    const controller = createOwnScreenController({
+      platform: "darwin",
+      appVersion: "0.49.2",
+      initialLocale: "en",
+      deviceStorage,
+      desktopState,
+      openExternal: async (url) => {
+        openedUrls.push(url);
+      },
+      getWindow: () => fakeWin,
+    });
+
+    const entryContents = {
+      executeJavaScript: vi.fn(async () => true),
+      navigationHistory: { clear: vi.fn() },
+    };
+    const screenContents = {
+      executeJavaScript: vi.fn(async () => true),
+      navigationHistory: { clear: vi.fn() },
+    };
+
+    const loadedUrls: string[] = [];
+    const launch = createLaunchController({
+      createWindow: async () => ({
+        loadURL: async (url: string) => {
+          loadedUrls.push(url);
+          order.push(`load:${url}`);
+          // Simulate screen document calling shell.signalReady() shortly after load
+          queueMicrotask(() => {
+            order.push("signalReady");
+            void controller.handlers["shell.signalReady"]({});
+          });
+        },
+        show: () => order.push("show"),
+        webContents: screenContents,
+      }),
+      entryContents: () => entryContents,
+      screenUrl: DESKTOP_SCREEN_ENTRY_URL,
+      waitForScreenReady: async () => {
+        const ok = await controller.waitForSignalReady(1000);
+        order.push(`waitReady:${ok}`);
+      },
+      handoffOrigin: (origin) => {
+        order.push("handoffOrigin");
+        controller.registerHomeServerConnection({ origin });
+      },
+      dismissEntry: () => order.push("dismissEntry"),
+      pushEntry: async () => undefined,
+      settleHandoff: async () => undefined,
+      startOrAdopt: async () => "http://127.0.0.1:4173/console/",
+    });
+
+    await launch.start();
+
+    expect(loadedUrls).toEqual([DESKTOP_SCREEN_ENTRY_URL]);
+    expect(controller.homeServerConnection()).toEqual({ origin: "http://127.0.0.1:4173" });
+    // Home origin MUST NOT leak into renderer bootstrap data
+    expect(JSON.stringify(controller.getBootstrapData())).not.toContain("127.0.0.1");
+    expect(JSON.stringify(controller.getBootstrapData())).not.toContain("4173");
+    expect(order.indexOf("signalReady")).toBeGreaterThan(-1);
+    expect(order.indexOf("waitReady:true")).toBeGreaterThan(order.indexOf("signalReady"));
+    expect(order.indexOf("dismissEntry")).toBeGreaterThan(order.indexOf("waitReady:true"));
+
+    // Locale persists and openExternal forwards https
+    await controller.handlers["shell.setLocale"]({ locale: "ko" });
+    expect(desktopState.locale.load()).toBe("ko");
+    await controller.handlers["shell.openExternal"]({ url: "https://example.com" });
+    expect(openedUrls).toEqual(["https://example.com"]);
+    controller.dispose();
+  });
+});
