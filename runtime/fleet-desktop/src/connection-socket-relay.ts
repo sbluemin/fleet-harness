@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
-import net from "node:net";
-import type { Duplex } from "node:stream";
+import type http from "node:http";
+import type tls from "node:tls";
+
+import WebSocket, { type RawData } from "ws";
 
 import {
   RelayPinMismatchError,
@@ -14,18 +16,17 @@ import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.
 /**
  * Desktop 메인 프로세스 터미널·채팅 WebSocket 중계 (`src/connection-socket-relay.ts`).
  *
- * - 문서(렌더러)는 서버 출처·소켓 URL·1회용 티켓을 절대 받지 못한다.
- * - `socketOpen({ id, kind, fields })`:
- *   1. 승인·closed·연결 상태를 검사하고 계약 7.2절 허용 필드만 추려 티켓을 요청한다.
- *   2. 티켓 응답에서 `ticket`과 `ttlMs`를 제거한 `grant`만 문서에 돌려준다.
- *   3. 원격 HTTPS는 `connectPinnedTlsSocket`으로 지문을 직접 대조한 소켓 위에서,
- *      루프백 HTTP는 `net.connect` 위에서 RFC 6455 업그레이드(`GET /api/v1/terminal/ws?ticket=…`)를
- *      대상 리스너의 `Origin`으로 연다.
- * - 양방향 텍스트(`0x1`)·바이너리(`0x2`) 프레임은 도착 순서 그대로(FIFO) 전달한다(계약 8절).
- * - 송신 크레딧 창(`initialCreditBytes`, 기본 256 KiB)이 다 차면 상류 소켓에 `pause()`를 걸어
- *   TCP 역압을 걸고, 문서의 `socketAck({ socketId, bytes })`로 보충되면 `resume()`한다.
- * - 소켓마다 소유 문서(`ownerSender`)를 기록해 다른 문서가 send/ack/close할 수 없게 막고,
- *   문서 재적재·종료·연결 closed/forget 시 상류 소켓을 즉시 정리한다.
+ * WebSocket 라이브러리 선정(`ws`):
+ * - `fleet-core`와 같은 `ws` 라이브러리를 사용해 터미널 입력 경로에서 수제 RFC 6455 구현이
+ *   떠안아야 할 규약 모서리(마스킹, 125바이트 초과 제어 프레임, RSV1~3 비트, 조각 사이 제어 프레임,
+ *   UTF-8 검증, 조각 합계 `maxPayload` 상한, 닫힘 핸드셰이크)를 검증된 구현에 맡긴다.
+ * - 원격 HTTPS는 `connectPinnedTlsSocket`으로 TLS 핸드셰이크 직후 SHA-256 지문을 직접 대조해
+ *   검증이 끝난 소켓만 `ws`의 `createConnection`에 넘긴다. 지문이 어긋나면 `new WebSocket`을
+ *   열기 전에 소켓을 파괴하므로 상류 서버로 HTTP/WS 바이트가 단 1바이트도 전송되지 않는다.
+ * - 흐름 제어는 송신 크레딧 창(`initialCreditBytes`, 기본 256 KiB)이 바닥나면 `ws.pause()`로
+ *   소켓 읽기를 멈추고 문서의 `socketAck({ socketId, bytes })`로 보충되면 `ws.resume()`한다.
+ * - 문서(렌더러)는 서버 출처·소켓 URL·1회용 티켓을 절대 받지 못하며, 티켓 응답의 `ticket`·`ttlMs`를
+ *   제거한 `grant`만 받는다.
  */
 
 export type SocketRelayKind = "terminal" | "chat";
@@ -70,7 +71,7 @@ export interface ConnectionSocketRelayDeps {
   readonly initialCreditBytes?: number;
   /** 단일 발신 프레임 최대 바이트(기본값 256 KiB). */
   readonly maxOutgoingFrameBytes?: number;
-  /** 단일 수신 메시지 최대 바이트(기본값 4 MiB). */
+  /** 단일 수신 메시지(조각 합계 포함) 최대 바이트(기본값 4 MiB). */
   readonly maxIncomingMessageBytes?: number;
   /** 전체 동시 개방 소켓 상한(기본값 64). */
   readonly maxOpenSockets?: number;
@@ -93,7 +94,6 @@ export interface ConnectionSocketRelay {
 const TERMINAL_TICKET_PATH = "/api/v1/standalone-cli/ticket";
 const CHAT_TICKET_PATH = "/api/v1/agent/ticket";
 const TERMINAL_WS_PATH = "/api/v1/terminal/ws";
-const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /** 계약 7.2절 허용 티켓 요청 필드 목록. */
 const TERMINAL_TICKET_ALLOWED_FIELDS = new Set([
@@ -112,7 +112,7 @@ const DEFAULT_MAX_OPEN_SOCKETS = 64;
 const DEFAULT_TICKET_TIMEOUT_MS = 10_000;
 const DEFAULT_UPGRADE_TIMEOUT_MS = 10_000;
 const MAX_TICKET_RESPONSE_BYTES = 64 * 1024;
-const MAX_UPGRADE_HEADER_BYTES = 16 * 1024;
+const WS_CLOSE_HANDSHAKE_TIMEOUT_MS = 1_000;
 
 function filterTicketFields(
   kind: SocketRelayKind,
@@ -149,202 +149,34 @@ function parseJsonRecord(buffer: Buffer): Record<string, unknown> | null {
   }
 }
 
-function encodeClientFrame(opcode: number, payload: Buffer): Buffer {
-  const len = payload.byteLength;
-  let headerLen = 2 + 4; // FIN+opcode, MASK+len, 4-byte mask
-  if (len >= 126 && len <= 0xffff) headerLen += 2;
-  else if (len > 0xffff) headerLen += 8;
-
-  const frame = Buffer.allocUnsafe(headerLen + len);
-  frame[0] = 0x80 | (opcode & 0x0f);
-  let offset = 2;
-  if (len < 126) {
-    frame[1] = 0x80 | len;
-  } else if (len <= 0xffff) {
-    frame[1] = 0x80 | 126;
-    frame.writeUInt16BE(len, 2);
-    offset = 4;
-  } else {
-    frame[1] = 0x80 | 127;
-    frame.writeBigUInt64BE(BigInt(len), 2);
-    offset = 10;
-  }
-
-  const mask = crypto.randomBytes(4);
-  mask.copy(frame, offset);
-  offset += 4;
-
-  for (let i = 0; i < len; i += 1) {
-    frame[offset + i] = payload[i]! ^ mask[i & 3]!;
-  }
-  return frame;
+function rawDataToBuffer(data: RawData): Buffer {
+  if (Buffer.isBuffer(data)) return data;
+  if (Array.isArray(data)) return Buffer.concat(data);
+  return Buffer.from(data);
 }
 
-function encodeClosePayload(code?: number, reason?: string): Buffer {
-  if (code === undefined) return Buffer.alloc(0);
-  const safeCode = code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
-  const reasonBuf = reason ? Buffer.from(reason, "utf8").subarray(0, 123) : Buffer.alloc(0);
-  const buf = Buffer.allocUnsafe(2 + reasonBuf.byteLength);
-  buf.writeUInt16BE(safeCode, 0);
-  reasonBuf.copy(buf, 2);
-  return buf;
+function sanitizeClientCloseCode(code: number | undefined): number {
+  if (code === undefined) return 1000;
+  return code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
 }
 
-interface ParsedCloseFrame {
-  readonly code: number;
-  readonly reason: string;
-}
-
-function parseClosePayload(payload: Buffer): ParsedCloseFrame {
-  if (payload.byteLength < 2) {
-    return { code: 1005, reason: "" };
+function mapWsErrorToClose(err: unknown): { readonly code: number; readonly reason: string } {
+  const errCode = typeof (err as { readonly code?: unknown })?.code === "string"
+    ? (err as { readonly code: string }).code
+    : "";
+  if (errCode === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH" || errCode === "WS_ERR_UNSUPPORTED_DATA_PAYLOAD_LENGTH") {
+    return { code: 1009, reason: "message_too_big" };
   }
-  const code = payload.readUInt16BE(0);
-  const reason = payload.byteLength > 2 ? payload.subarray(2).toString("utf8") : "";
-  return { code, reason };
-}
-
-interface UpgradedWebSocket {
-  readonly socket: Duplex;
-  readonly head: Buffer;
-}
-
-async function openPinnedWebSocketUpgrade(params: {
-  readonly origin: string;
-  readonly expectedFingerprint: string | null;
-  readonly pathWithQuery: string;
-  readonly cookieHeader: string | null;
-  readonly timeoutMs: number;
-}): Promise<UpgradedWebSocket> {
-  const parsed = new URL(params.origin);
-  const isHttps = parsed.protocol === "https:";
-  const hostname = parsed.hostname.startsWith("[") && parsed.hostname.endsWith("]")
-    ? parsed.hostname.slice(1, -1)
-    : parsed.hostname;
-  const port = parsed.port === "" ? (isHttps ? 443 : 80) : Number(parsed.port);
-
-  const socket: Duplex = isHttps
-    ? await connectPinnedTlsSocket(hostname, port, params.expectedFingerprint!, { timeoutMs: params.timeoutMs })
-    : await new Promise<net.Socket>((resolve, reject) => {
-      let settled = false;
-      const tcp = net.connect({ host: hostname, port });
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        tcp.destroy();
-        reject(new Error("ws_connect_timeout"));
-      }, params.timeoutMs);
-      tcp.once("connect", () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(tcp);
-      });
-      tcp.once("error", (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        tcp.destroy();
-        reject(err);
-      });
-    });
-
-  // TCP_NODELAY로 소형 터미널 키 입력·제어 프레임의 Nagle 지연을 없앤다.
-  if ("setNoDelay" in socket && typeof (socket as net.Socket).setNoDelay === "function") {
-    (socket as net.Socket).setNoDelay(true);
+  if (errCode === "WS_ERR_INVALID_UTF8") {
+    return { code: 1007, reason: "invalid_utf8" };
   }
-
-  const wsKey = crypto.randomBytes(16).toString("base64");
-  const expectedAccept = crypto.createHash("sha1").update(`${wsKey}${WS_GUID}`).digest("base64");
-
-  const headerLines = [
-    `GET ${params.pathWithQuery} HTTP/1.1`,
-    `Host: ${parsed.host}`,
-    `Origin: ${parsed.origin}`,
-    "Upgrade: websocket",
-    "Connection: Upgrade",
-    `Sec-WebSocket-Key: ${wsKey}`,
-    "Sec-WebSocket-Version: 13",
-  ];
-  if (params.cookieHeader) {
-    headerLines.push(`Cookie: ${params.cookieHeader}`);
+  if (errCode === "WS_ERR_TOO_MANY_BUFFERED_PARTS") {
+    return { code: 1008, reason: "policy_violation" };
   }
-  headerLines.push("", "");
-
-  return new Promise<UpgradedWebSocket>((resolve, reject) => {
-    let settled = false;
-    let rawHeader: Buffer = Buffer.alloc(0);
-
-    const fail = (err: Error): void => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      socket.destroy();
-      reject(err);
-    };
-
-    const timer = setTimeout(() => fail(new Error("ws_upgrade_timeout")), params.timeoutMs);
-
-    const onData = (chunk: Buffer | string): void => {
-      const buf = typeof chunk === "string" ? Buffer.from(chunk, "latin1") : chunk;
-      rawHeader = rawHeader.byteLength === 0 ? buf : Buffer.concat([rawHeader, buf]);
-      const headerEnd = rawHeader.indexOf("\r\n\r\n");
-      if (headerEnd === -1) {
-        if (rawHeader.byteLength > MAX_UPGRADE_HEADER_BYTES) {
-          fail(new Error("ws_upgrade_headers_too_large"));
-        }
-        return;
-      }
-
-      const headerBlock = rawHeader.subarray(0, headerEnd).toString("latin1");
-      const head = rawHeader.subarray(headerEnd + 4);
-      const lines = headerBlock.split("\r\n");
-      const statusLine = lines[0] ?? "";
-      const statusMatch = /^HTTP\/1\.[01]\s+(\d{3})\b/u.exec(statusLine);
-      const statusCode = statusMatch ? Number(statusMatch[1]) : 0;
-      if (statusCode !== 101) {
-        fail(new Error(statusCode === 401 ? "unauthorized" : `ws_upgrade_status_${statusCode}`));
-        return;
-      }
-
-      const respHeaders = new Map<string, string>();
-      for (let i = 1; i < lines.length; i += 1) {
-        const colon = lines[i]!.indexOf(":");
-        if (colon <= 0) continue;
-        const name = lines[i]!.slice(0, colon).trim().toLowerCase();
-        const value = lines[i]!.slice(colon + 1).trim();
-        respHeaders.set(name, value);
-      }
-
-      const upgradeVal = (respHeaders.get("upgrade") ?? "").toLowerCase();
-      const acceptVal = respHeaders.get("sec-websocket-accept") ?? "";
-      if (upgradeVal !== "websocket" || acceptVal !== expectedAccept) {
-        fail(new Error("ws_upgrade_invalid_handshake"));
-        return;
-      }
-
-      settled = true;
-      cleanup();
-      // socketOpen 응답이 돌아갈 때까지 잠깐 멈춰 초기 프레임이 순서대로 흐르게 한다.
-      socket.pause();
-      resolve({ socket, head });
-    };
-
-    const onError = (err: Error): void => fail(err);
-    const onClose = (): void => fail(new Error("ws_upgrade_closed"));
-
-    const cleanup = (): void => {
-      clearTimeout(timer);
-      socket.removeListener("data", onData);
-      socket.removeListener("error", onError);
-      socket.removeListener("close", onClose);
-    };
-
-    socket.on("data", onData);
-    socket.once("error", onError);
-    socket.once("close", onClose);
-    socket.write(headerLines.join("\r\n"));
-  });
+  if (errCode.startsWith("WS_ERR_")) {
+    return { code: 1002, reason: "protocol_error" };
+  }
+  return { code: 1006, reason: "" };
 }
 
 interface PendingIncomingMessage {
@@ -352,15 +184,174 @@ interface PendingIncomingMessage {
   readonly byteLength: number;
 }
 
+interface OpenedWebSocket {
+  readonly ws: WebSocket;
+  readonly earlyMessages: PendingIncomingMessage[];
+  readonly earlyClose: { readonly code: number; readonly reason: string; readonly hadError: boolean } | null;
+}
+
+/**
+ * `ws` 클라이언트로 상류 WebSocket을 연다.
+ * - 원격 HTTPS는 먼저 `connectPinnedTlsSocket`으로 인증서 SHA-256 지문을 검증한 뒤에만
+ *   그 소켓을 `ws`의 `createConnection`으로 넘긴다(지문 불일치 시 HTTP/WS 바이트 0바이트 전송).
+ * - `perMessageDeflate: false`로 RSV1~3 비트를 엄격히 차단하고, `maxPayload`로 조각 합계 크기를 제한한다.
+ * - `"open"` 직후 즉시 `ws.pause()`를 걸어 `socketOpen` 응답이 문서로 돌아가기 전 도착한 초기 프레임을
+ *   순서대로 보관한다.
+ */
+async function openPinnedWebSocket(params: {
+  readonly origin: string;
+  readonly expectedFingerprint: string | null;
+  readonly pathWithQuery: string;
+  readonly cookieHeader: string | null;
+  readonly maxIncomingMessageBytes: number;
+  readonly timeoutMs: number;
+}): Promise<OpenedWebSocket> {
+  const parsed = new URL(params.origin);
+  const isHttps = parsed.protocol === "https:";
+  const hostname = parsed.hostname.startsWith("[") && parsed.hostname.endsWith("]")
+    ? parsed.hostname.slice(1, -1)
+    : parsed.hostname;
+  const port = parsed.port === "" ? (isHttps ? 443 : 80) : Number(parsed.port);
+
+  // 원격 HTTPS는 반드시 `ws` 인스턴스 생성 전에 지문 고정 TLS 핸드셰이크를 끝낸다.
+  let preVerifiedTlsSocket: tls.TLSSocket | null = null;
+  if (isHttps) {
+    if (!params.expectedFingerprint) {
+      throw new RelayPinMismatchError();
+    }
+    preVerifiedTlsSocket = await connectPinnedTlsSocket(hostname, port, params.expectedFingerprint, {
+      timeoutMs: params.timeoutMs,
+    });
+    preVerifiedTlsSocket.setNoDelay(true);
+  }
+
+  const wsUrl = `${isHttps ? "wss:" : "ws:"}//${parsed.host}${params.pathWithQuery}`;
+  const headers: Record<string, string> = {
+    "Sec-Fetch-Site": "same-origin",
+  };
+  if (params.cookieHeader) {
+    headers.Cookie = params.cookieHeader;
+  }
+
+  return new Promise<OpenedWebSocket>((resolve, reject) => {
+    let settled = false;
+    let opened = false;
+    const earlyMessages: PendingIncomingMessage[] = [];
+    let earlyClose: { readonly code: number; readonly reason: string; readonly hadError: boolean } | null = null;
+
+    const ws = new WebSocket(wsUrl, {
+      origin: parsed.origin,
+      headers,
+      maxPayload: params.maxIncomingMessageBytes,
+      perMessageDeflate: false,
+      followRedirects: false,
+      handshakeTimeout: params.timeoutMs,
+      ...(preVerifiedTlsSocket
+        ? {
+          // 이미 지문 대조가 끝난 TLS 소켓을 ws에 넘긴다.
+          createConnection: () => preVerifiedTlsSocket!,
+        }
+        : {}),
+    });
+
+    const failBeforeOpen = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanupPreOpen();
+      try {
+        ws.terminate();
+      } catch {
+        // ignore
+      }
+      if (preVerifiedTlsSocket && !preVerifiedTlsSocket.destroyed) {
+        preVerifiedTlsSocket.destroy();
+      }
+      reject(err);
+    };
+
+    const onUnexpectedResponse = (_req: http.ClientRequest, res: http.IncomingMessage): void => {
+      const statusCode = res.statusCode ?? 0;
+      res.resume();
+      failBeforeOpen(new Error(statusCode === 401 ? "unauthorized" : `ws_upgrade_status_${statusCode}`));
+    };
+
+    const onEarlyMessage = (raw: RawData, isBinary: boolean): void => {
+      const buf = rawDataToBuffer(raw);
+      if (isBinary) {
+        const copy = new Uint8Array(buf.byteLength);
+        copy.set(buf);
+        earlyMessages.push({ data: copy, byteLength: copy.byteLength });
+      } else {
+        const text = buf.toString("utf8");
+        earlyMessages.push({ data: text, byteLength: Buffer.byteLength(text, "utf8") });
+      }
+    };
+
+    const onError = (err: Error): void => {
+      if (!opened) {
+        failBeforeOpen(err);
+        return;
+      }
+      if (earlyClose === null) {
+        const mapped = mapWsErrorToClose(err);
+        earlyClose = { code: mapped.code, reason: mapped.reason, hadError: true };
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const onClose = (code: number, reasonBuf: Buffer): void => {
+      if (!opened) {
+        failBeforeOpen(new Error("ws_upgrade_closed"));
+        return;
+      }
+      if (earlyClose === null) {
+        earlyClose = { code, reason: reasonBuf.toString("utf8"), hadError: false };
+      }
+    };
+
+    const onOpen = (): void => {
+      opened = true;
+      // socketOpen 응답이 먼저 문서로 돌아가도록 열리자마자 상류 소켓 읽기를 잠깐 멈춘다.
+      ws.pause();
+      if (settled) return;
+      settled = true;
+      ws.removeListener("unexpected-response", onUnexpectedResponse);
+      ws.removeListener("open", onOpen);
+      // early 리스너는 RelayedWebSocketSession 생성자에서 인계될 때까지 그대로 둔다(동일 틱 내).
+      ws.removeListener("message", onEarlyMessage);
+      ws.removeListener("error", onError);
+      ws.removeListener("close", onClose);
+      resolve({ ws, earlyMessages, earlyClose });
+    };
+
+    const cleanupPreOpen = (): void => {
+      ws.removeListener("open", onOpen);
+      ws.removeListener("unexpected-response", onUnexpectedResponse);
+      ws.removeListener("message", onEarlyMessage);
+      ws.removeListener("error", onError);
+      ws.removeListener("close", onClose);
+    };
+
+    ws.once("open", onOpen);
+    ws.once("unexpected-response", onUnexpectedResponse);
+    ws.on("message", onEarlyMessage);
+    ws.on("error", onError);
+    ws.on("close", onClose);
+  });
+}
+
 class RelayedWebSocketSession {
   readonly socketId: string;
   readonly connectionId: string;
   readonly ownerSender: unknown;
 
-  private readonly socket: Duplex;
+  private readonly ws: WebSocket;
   private readonly maxCreditBytes: number;
   private readonly maxOutgoingFrameBytes: number;
-  private readonly maxIncomingMessageBytes: number;
   private readonly emitMessage: (event: SocketMessagePush) => void;
   private readonly emitClosed: (event: SocketClosedPush) => void;
   private readonly onFinalized: () => void;
@@ -368,11 +359,7 @@ class RelayedWebSocketSession {
   private availableCreditBytes: number;
   private readonly pendingDelivery: PendingIncomingMessage[] = [];
   private pendingClose: { readonly code: number; readonly reason: string; readonly hadError: boolean } | null = null;
-  private recvBuffer: Buffer = Buffer.alloc(0);
-  private fragOpcode: number | null = null;
-  private fragChunks: Buffer[] = [];
-  private fragBytes = 0;
-
+  private started = false;
   private closeSent = false;
   private closedEmitted = false;
   private disposed = false;
@@ -381,10 +368,9 @@ class RelayedWebSocketSession {
     readonly socketId: string;
     readonly connectionId: string;
     readonly ownerSender: unknown;
-    readonly socket: Duplex;
+    readonly opened: OpenedWebSocket;
     readonly initialCreditBytes: number;
     readonly maxOutgoingFrameBytes: number;
-    readonly maxIncomingMessageBytes: number;
     readonly emitMessage: (event: SocketMessagePush) => void;
     readonly emitClosed: (event: SocketClosedPush) => void;
     readonly onFinalized: () => void;
@@ -392,52 +378,71 @@ class RelayedWebSocketSession {
     this.socketId = params.socketId;
     this.connectionId = params.connectionId;
     this.ownerSender = params.ownerSender;
-    this.socket = params.socket;
+    this.ws = params.opened.ws;
     this.maxCreditBytes = Math.max(1, params.initialCreditBytes);
     this.availableCreditBytes = this.maxCreditBytes;
     this.maxOutgoingFrameBytes = params.maxOutgoingFrameBytes;
-    this.maxIncomingMessageBytes = params.maxIncomingMessageBytes;
     this.emitMessage = params.emitMessage;
     this.emitClosed = params.emitClosed;
     this.onFinalized = params.onFinalized;
 
-    this.socket.on("data", (chunk: Buffer | string) => {
+    if (params.opened.earlyMessages.length > 0) {
+      this.pendingDelivery.push(...params.opened.earlyMessages);
+    }
+    if (params.opened.earlyClose !== null) {
+      this.pendingClose = params.opened.earlyClose;
+    }
+
+    this.ws.on("message", (raw: RawData, isBinary: boolean) => {
       if (this.disposed) return;
-      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-      this.ingestBytes(buf);
+      const buf = rawDataToBuffer(raw);
+      if (isBinary) {
+        const copy = new Uint8Array(buf.byteLength);
+        copy.set(buf);
+        this.enqueueMessage(copy, copy.byteLength);
+      } else {
+        const text = buf.toString("utf8");
+        this.enqueueMessage(text, Buffer.byteLength(text, "utf8"));
+      }
     });
 
-    this.socket.once("error", () => {
+    this.ws.on("error", (err: Error) => {
       if (this.disposed) return;
-      this.scheduleClose(1006, "", true);
+      const mapped = mapWsErrorToClose(err);
+      // ws가 이미 1002/1007/1008/1009 닫힘 프레임을 써 보낸 직후이므로,
+      // 규약 위반 서버의 응답을 기다리며 매달리지 않도록 즉시 소켓을 종료한다.
+      try {
+        this.ws.terminate();
+      } catch {
+        // ignore
+      }
+      this.scheduleClose(mapped.code, mapped.reason, true);
     });
 
-    this.socket.once("close", () => {
+    this.ws.on("close", (code: number, reasonBuf: Buffer) => {
       if (this.disposed) return;
-      this.scheduleClose(1006, "", false);
+      this.scheduleClose(code, reasonBuf.toString("utf8"), false);
     });
   }
 
-  start(head: Buffer): void {
-    if (this.disposed) return;
-    if (head.byteLength > 0) {
-      this.ingestBytes(head);
-    }
-    if (!this.disposed && this.availableCreditBytes > 0 && this.pendingDelivery.length === 0) {
-      this.socket.resume();
+  start(): void {
+    if (this.disposed || this.started) return;
+    this.started = true;
+    this.drainPendingDelivery();
+    if (!this.disposed && !this.pendingClose && this.pendingDelivery.length === 0 && this.availableCreditBytes > 0) {
+      this.ws.resume();
     }
   }
 
   send(data: string | Uint8Array): boolean {
-    if (this.disposed || this.closeSent || this.socket.destroyed) return false;
+    if (this.disposed || this.closeSent || this.ws.readyState !== WebSocket.OPEN) return false;
     const isText = typeof data === "string";
-    const payload = isText ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-    if (payload.byteLength > this.maxOutgoingFrameBytes) {
+    const byteLength = isText ? Buffer.byteLength(data, "utf8") : data.byteLength;
+    if (byteLength > this.maxOutgoingFrameBytes) {
       return false;
     }
     try {
-      const frame = encodeClientFrame(isText ? 0x1 : 0x2, payload);
-      this.socket.write(frame);
+      this.ws.send(data, { binary: !isText });
       return true;
     } catch {
       return false;
@@ -447,29 +452,43 @@ class RelayedWebSocketSession {
   ack(bytes: number): void {
     if (this.disposed || !Number.isSafeInteger(bytes) || bytes <= 0) return;
     this.availableCreditBytes = Math.min(this.maxCreditBytes, this.availableCreditBytes + bytes);
+    if (!this.started) return;
     this.drainPendingDelivery();
     if (!this.disposed && !this.pendingClose && this.pendingDelivery.length === 0 && this.availableCreditBytes > 0) {
-      this.socket.resume();
+      this.ws.resume();
     }
   }
 
   close(code?: number, reason?: string): void {
     if (this.disposed) return;
-    if (!this.closeSent && !this.socket.destroyed) {
+    const finalCode = sanitizeClientCloseCode(code);
+    const finalReason = reason ?? "";
+    if (!this.closeSent && this.ws.readyState === WebSocket.OPEN) {
       this.closeSent = true;
       try {
-        this.socket.write(encodeClientFrame(0x8, encodeClosePayload(code, reason)));
+        if (code === undefined && reason === undefined) {
+          this.ws.close();
+        } else {
+          this.ws.close(finalCode, finalReason.slice(0, 123));
+        }
       } catch {
-        // ignore write failure during close
+        try {
+          this.ws.terminate();
+        } catch {
+          // ignore
+        }
       }
-      this.socket.end();
-      const closeTimer = setTimeout(() => {
-        if (!this.socket.destroyed) this.socket.destroy();
-      }, 1_000);
-      closeTimer.unref?.();
+      const timer = setTimeout(() => {
+        if (this.ws.readyState !== WebSocket.CLOSED) {
+          try {
+            this.ws.terminate();
+          } catch {
+            // ignore
+          }
+        }
+      }, WS_CLOSE_HANDSHAKE_TIMEOUT_MS);
+      timer.unref?.();
     }
-    const finalCode = code ?? 1000;
-    const finalReason = reason ?? "";
     // 명시적 닫기는 남은 대기 프레임을 버리고 즉시 정리한다.
     this.pendingDelivery.length = 0;
     this.finishClosed(finalCode, finalReason, false);
@@ -478,186 +497,69 @@ class RelayedWebSocketSession {
   forceDestroy(code = 1001, reason = "connection_closed"): void {
     if (this.disposed) return;
     this.pendingDelivery.length = 0;
-    if (!this.socket.destroyed) {
-      if (!this.closeSent) {
-        this.closeSent = true;
-        try {
-          this.socket.write(encodeClientFrame(0x8, encodeClosePayload(code, reason)));
-        } catch {
-          // ignore
-        }
+    if (!this.closeSent && this.ws.readyState === WebSocket.OPEN) {
+      this.closeSent = true;
+      try {
+        this.ws.close(sanitizeClientCloseCode(code), reason.slice(0, 123));
+      } catch {
+        // ignore
       }
-      this.socket.destroy();
+    }
+    try {
+      this.ws.terminate();
+    } catch {
+      // ignore
     }
     this.finishClosed(code, reason, false);
   }
 
-  private ingestBytes(chunk: Buffer): void {
-    this.recvBuffer = this.recvBuffer.byteLength === 0 ? chunk : Buffer.concat([this.recvBuffer, chunk]);
-    for (;;) {
-      if (this.disposed) return;
-      const frame = this.tryParseNextFrame();
-      if (!frame) break;
-      this.handleFrame(frame.fin, frame.opcode, frame.payload);
-    }
-  }
-
-  private tryParseNextFrame(): { readonly fin: boolean; readonly opcode: number; readonly payload: Buffer } | null {
-    const buf = this.recvBuffer;
-    if (buf.byteLength < 2) return null;
-    const b0 = buf[0]!;
-    const b1 = buf[1]!;
-    const fin = (b0 & 0x80) !== 0;
-    const opcode = b0 & 0x0f;
-    const masked = (b1 & 0x80) !== 0;
-    if (masked) {
-      // RFC 6455 §5.1: 서버가 클라이언트에게 마스크된 프레임을 보내면 규약 위반(1002)으로 닫는다.
-      if (!this.closeSent && !this.socket.destroyed) {
-        this.closeSent = true;
-        try {
-          this.socket.write(encodeClientFrame(0x8, encodeClosePayload(1002, "protocol_error")));
-        } catch {
-          // ignore
-        }
-      }
-      this.socket.destroy();
-      this.scheduleClose(1002, "protocol_error", true);
-      return null;
-    }
-    let payloadLen = b1 & 0x7f;
-    let offset = 2;
-
-    if (payloadLen === 126) {
-      if (buf.byteLength < offset + 2) return null;
-      payloadLen = buf.readUInt16BE(offset);
-      offset += 2;
-    } else if (payloadLen === 127) {
-      if (buf.byteLength < offset + 8) return null;
-      const bigLen = buf.readBigUInt64BE(offset);
-      if (bigLen > BigInt(this.maxIncomingMessageBytes)) {
-        this.socket.destroy();
-        this.scheduleClose(1009, "message_too_big", true);
-        return null;
-      }
-      payloadLen = Number(bigLen);
-      offset += 8;
-    }
-
-    if (payloadLen > this.maxIncomingMessageBytes) {
-      this.socket.destroy();
-      this.scheduleClose(1009, "message_too_big", true);
-      return null;
-    }
-
-    if (buf.byteLength < offset + payloadLen) return null;
-
-    // 독립 사본을 만들어 후속 recvBuffer 재배치와 겹치지 않게 한다.
-    const payload = Buffer.from(buf.subarray(offset, offset + payloadLen));
-    this.recvBuffer = buf.subarray(offset + payloadLen);
-    return { fin, opcode, payload };
-  }
-
-  private handleFrame(fin: boolean, opcode: number, payload: Buffer): void {
-    // 제어 프레임(Close 0x8, Ping 0x9, Pong 0xA)은 조각난 데이터 프레임 사이에도 끼어들 수 있다.
-    if (opcode === 0x9) {
-      // Ping -> 즉시 Pong 회신
-      if (!this.socket.destroyed && !this.closeSent) {
-        try {
-          this.socket.write(encodeClientFrame(0xA, payload));
-        } catch {
-          // ignore
-        }
-      }
-      return;
-    }
-    if (opcode === 0xA) {
-      // Pong 무시
-      return;
-    }
-    if (opcode === 0x8) {
-      const { code, reason } = parseClosePayload(payload);
-      if (!this.closeSent && !this.socket.destroyed) {
-        this.closeSent = true;
-        try {
-          this.socket.write(encodeClientFrame(0x8, encodeClosePayload(code, reason)));
-        } catch {
-          // ignore
-        }
-        this.socket.end();
-      }
-      this.scheduleClose(code, reason, false);
-      return;
-    }
-
-    // 데이터 프레임(0x1 텍스트, 0x2 바이너리, 0x0 연속)
-    if (opcode === 0x1 || opcode === 0x2) {
-      if (fin) {
-        this.enqueueMessage(opcode, payload);
-        return;
-      }
-      this.fragOpcode = opcode;
-      this.fragChunks = [payload];
-      this.fragBytes = payload.byteLength;
-      return;
-    }
-    if (opcode === 0x0 && this.fragOpcode !== null) {
-      this.fragBytes += payload.byteLength;
-      if (this.fragBytes > this.maxIncomingMessageBytes) {
-        this.socket.destroy();
-        this.scheduleClose(1009, "message_too_big", true);
-        return;
-      }
-      this.fragChunks.push(payload);
-      if (fin) {
-        const merged = Buffer.concat(this.fragChunks);
-        const messageOpcode = this.fragOpcode;
-        this.fragOpcode = null;
-        this.fragChunks = [];
-        this.fragBytes = 0;
-        this.enqueueMessage(messageOpcode, merged);
-      }
-    }
-  }
-
-  private enqueueMessage(opcode: number, payload: Buffer): void {
-    const byteLength = payload.byteLength;
-    const data: string | Uint8Array = opcode === 0x1
-      ? payload.toString("utf8")
-      : new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);
+  private enqueueMessage(data: string | Uint8Array, byteLength: number): void {
+    if (this.disposed) return;
     this.pendingDelivery.push({ data, byteLength });
+    if (!this.started) {
+      this.ws.pause();
+      return;
+    }
     this.drainPendingDelivery();
   }
 
   private drainPendingDelivery(): void {
-    while (!this.disposed && this.pendingDelivery.length > 0 && this.availableCreditBytes > 0) {
-      const next = this.pendingDelivery.shift()!;
-      const charge = Math.max(1, next.byteLength);
-      this.availableCreditBytes -= charge;
+    while (!this.disposed && this.pendingDelivery.length > 0) {
+      const next = this.pendingDelivery[0]!;
+      const cost = Math.max(1, next.byteLength);
+      if (this.availableCreditBytes <= 0) {
+        this.ws.pause();
+        return;
+      }
+      this.pendingDelivery.shift();
+      this.availableCreditBytes -= cost;
       this.emitMessage({
         socketId: this.socketId,
         data: next.data,
         byteLength: next.byteLength,
       });
-    }
-    if (!this.disposed && (this.availableCreditBytes <= 0 || this.pendingDelivery.length > 0)) {
-      // 크레딧 상한에 닿으면 상류 TCP 소켓 읽기를 즉시 멈춘다(역압).
-      this.socket.pause();
+      if (this.availableCreditBytes <= 0) {
+        this.ws.pause();
+        return;
+      }
     }
     if (!this.disposed && this.pendingDelivery.length === 0 && this.pendingClose !== null) {
-      const ev = this.pendingClose;
+      const closeInfo = this.pendingClose;
       this.pendingClose = null;
-      this.finishClosed(ev.code, ev.reason, ev.hadError);
+      this.finishClosed(closeInfo.code, closeInfo.reason, closeInfo.hadError);
     }
   }
 
   private scheduleClose(code: number, reason: string, hadError: boolean): void {
-    if (this.closedEmitted || this.pendingClose !== null) return;
-    if (this.pendingDelivery.length === 0) {
-      this.finishClosed(code, reason, hadError);
-      return;
+    if (this.disposed || this.closedEmitted) return;
+    if (this.pendingClose === null) {
+      this.pendingClose = { code, reason, hadError };
     }
-    // 아직 크레딧 대기 중인 프레임이 있으면 프레임들을 먼저 순서대로 전달한 뒤 닫힘을 알린다.
-    this.pendingClose = { code, reason, hadError };
+    if (this.started && this.pendingDelivery.length === 0) {
+      const closeInfo = this.pendingClose;
+      this.pendingClose = null;
+      this.finishClosed(closeInfo.code, closeInfo.reason, closeInfo.hadError);
+    }
   }
 
   private finishClosed(code: number, reason: string, hadError: boolean): void {
@@ -691,9 +593,6 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     if (disposed) {
       return { ok: false, kind: "unreachable", code: "disposed" };
     }
-    if (input.kind !== "terminal" && input.kind !== "chat") {
-      return { ok: false, kind: "refused", code: "invalid_socket_kind" };
-    }
     if (sessions.size >= maxOpenSockets) {
       return { ok: false, kind: "unreachable", code: "busy" };
     }
@@ -703,7 +602,6 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       return { ok: false, kind: "unreachable", code: "unknown_connection" };
     }
     if (!connection.approved) {
-      // 계약 7.2·사령관 판단: 지문 불일치/미승인은 unauthorized로 내려 1회 계약 조회 → pairing-needed를 유도한다.
       return { ok: false, kind: "unreachable", code: "unauthorized" };
     }
     if (connection.closed) {
@@ -815,13 +713,14 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     }
     const freshCreds = registry.snapshotRequestCredentials(connection.id);
 
-    let upgraded: UpgradedWebSocket;
+    let openedWs: OpenedWebSocket;
     try {
-      upgraded = await openPinnedWebSocketUpgrade({
+      openedWs = await openPinnedWebSocket({
         origin: freshConn.origin,
         expectedFingerprint: isRemote ? freshConn.fingerprint : null,
         pathWithQuery: `${TERMINAL_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
         cookieHeader: isRemote ? (freshCreds?.cookieHeader ?? null) : null,
+        maxIncomingMessageBytes,
         timeoutMs: upgradeTimeoutMs,
       });
     } catch (error: unknown) {
@@ -837,7 +736,11 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     }
 
     if (disposed || sessions.size >= maxOpenSockets) {
-      upgraded.socket.destroy();
+      try {
+        openedWs.ws.terminate();
+      } catch {
+        // ignore
+      }
       return { ok: false, kind: "unreachable", code: "busy" };
     }
 
@@ -846,10 +749,9 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       socketId,
       connectionId: connection.id,
       ownerSender,
-      socket: upgraded.socket,
+      opened: openedWs,
       initialCreditBytes,
       maxOutgoingFrameBytes,
-      maxIncomingMessageBytes,
       emitMessage: (ev) => deps.emitMessage(ownerSender, ev),
       emitClosed: (ev) => deps.emitClosed(ownerSender, ev),
       onFinalized: () => {
@@ -860,9 +762,9 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     });
     sessions.set(socketId, session);
 
-    // socketOpen 응답이 먼저 나간 직후 상류 읽기(및 101 패킷의 head 프레임)를 시작한다.
+    // socketOpen 응답이 먼저 나간 직후 상류 읽기(및 101 직후 도착한 초기 프레임)를 시작한다.
     queueMicrotask(() => {
-      session.start(upgraded.head);
+      session.start();
     });
 
     return { ok: true, socketId, grant };

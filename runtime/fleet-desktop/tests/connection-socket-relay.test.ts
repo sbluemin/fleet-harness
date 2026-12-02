@@ -635,7 +635,7 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     expect(ticketHits).toBe(hitsBefore);
   });
 
-  it("closes with 1009 when reassembled fragmented message exceeds ceiling, and closes with 1002 on masked server frame", async () => {
+  it("disconnects cleanly on RFC 6455 violations: RSV bits set, control frame > 125 bytes, masked server frame, and fragmented message exceeding 4 MiB ceiling", async () => {
     let ticketSeq = 0;
     const server = await startWsHttpsServer({
       onTicket(_req, body, res) {
@@ -645,21 +645,36 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
       },
       onUpgrade(ws) {
         const ticket = new URL(ws.req.url ?? "/", "https://localhost").searchParams.get("ticket") ?? "";
-        if (ticket.startsWith("frag-overflow-")) {
-          // Two 600-byte fragments (each under 1000-byte limit, total 1200 > 1000 ceiling!)
-          const frag1 = Buffer.alloc(600, 0x41);
-          const frag2 = Buffer.alloc(600, 0x42);
-          const header1 = Buffer.alloc(4);
-          header1[0] = 0x02; // FIN=0, binary
-          header1[1] = 126;
-          header1.writeUInt16BE(600, 2);
-          const header2 = Buffer.alloc(4);
-          header2[0] = 0x80; // FIN=1, continuation
-          header2[1] = 126;
-          header2.writeUInt16BE(600, 2);
-          ws.raw.write(Buffer.concat([header1, frag1, header2, frag2]));
+        if (ticket.startsWith("frag-4mib-")) {
+          // Five 1 MiB binary fragments = 5 MiB > default 4 MiB maxIncomingMessageBytes ceiling.
+          const oneMiB = Buffer.alloc(1024 * 1024, 0x41);
+          for (let i = 0; i < 5; i += 1) {
+            const header = Buffer.alloc(10);
+            const isFirst = i === 0;
+            const isLast = i === 4;
+            header[0] = (isLast ? 0x80 : 0x00) | (isFirst ? 0x02 : 0x00);
+            header[1] = 127;
+            header.writeBigUInt64BE(BigInt(oneMiB.byteLength), 2);
+            if (!ws.raw.destroyed) ws.raw.write(Buffer.concat([header, oneMiB]));
+          }
+        } else if (ticket.startsWith("rsv1-set-")) {
+          // RFC 6455 §5.2 violation: RSV1 bit (0x40) set when no extension (perMessageDeflate: false) is negotiated.
+          const body = Buffer.from("rsv1");
+          ws.raw.write(Buffer.concat([Buffer.from([0x81 | 0x40, body.length]), body]));
+        } else if (ticket.startsWith("rsv2-set-")) {
+          // RFC 6455 §5.2 violation: RSV2 bit (0x20) set.
+          const body = Buffer.from("rsv2");
+          ws.raw.write(Buffer.concat([Buffer.from([0x81 | 0x20, body.length]), body]));
+        } else if (ticket.startsWith("ctrl-over-125-")) {
+          // RFC 6455 §5.5 violation: control frame (Ping 0x89) with payload length 126 (> 125 bytes).
+          const payload = Buffer.alloc(126, 0x70);
+          const header = Buffer.alloc(4);
+          header[0] = 0x89; // FIN=1, Ping
+          header[1] = 126; // extended 16-bit length
+          header.writeUInt16BE(126, 2);
+          ws.raw.write(Buffer.concat([header, payload]));
         } else if (ticket.startsWith("masked-server-")) {
-          // RFC 6455 violation: server sends a masked frame (MASK bit 0x80 set).
+          // RFC 6455 §5.1 violation: server sends a masked frame (MASK bit 0x80 set).
           const mask = Buffer.from([1, 2, 3, 4]);
           const body = Buffer.from("bad!");
           for (let i = 0; i < body.length; i += 1) body[i] = body[i]! ^ mask[i & 3]!;
@@ -681,9 +696,9 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     const owner = { id: "rfc-owner" };
     const closedBySocket = new Map<string, SocketClosedPush>();
     const receivedMessages: SocketMessagePush[] = [];
+    // Use default maxIncomingMessageBytes (4 MiB) to verify the exact default fragmented ceiling!
     const socketRelay = createConnectionSocketRelay({
       registry,
-      maxIncomingMessageBytes: 1_000,
       emitMessage(_sender, ev) {
         receivedMessages.push(ev);
       },
@@ -693,21 +708,29 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     });
     cleanups.push(() => socketRelay.dispose());
 
-    const fragRes = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "frag-overflow" } }, owner);
-    expect(fragRes.ok).toBe(true);
-    if (!fragRes.ok) throw new Error("expected ok");
-    await vi.waitFor(() => {
-      expect(closedBySocket.get(fragRes.socketId)).toMatchObject({ code: 1009, reason: "message_too_big", hadError: true });
-    }, { timeout: 2_000 });
+    const cases: ReadonlyArray<{ readonly tag: string; readonly code: number; readonly reason: string }> = [
+      { tag: "frag-4mib", code: 1009, reason: "message_too_big" },
+      { tag: "rsv1-set", code: 1002, reason: "protocol_error" },
+      { tag: "rsv2-set", code: 1002, reason: "protocol_error" },
+      { tag: "ctrl-over-125", code: 1002, reason: "protocol_error" },
+      { tag: "masked-server", code: 1002, reason: "protocol_error" },
+    ];
 
-    const maskedRes = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: "masked-server" } }, owner);
-    expect(maskedRes.ok).toBe(true);
-    if (!maskedRes.ok) throw new Error("expected ok");
-    await vi.waitFor(() => {
-      expect(closedBySocket.get(maskedRes.socketId)).toMatchObject({ code: 1002, reason: "protocol_error", hadError: true });
-    }, { timeout: 2_000 });
+    for (const c of cases) {
+      const opened = await socketRelay.socketOpen({ id: remote.id, kind: "terminal", fields: { theaterId: c.tag } }, owner);
+      expect(opened.ok).toBe(true);
+      if (!opened.ok) throw new Error(`expected ok for ${c.tag}`);
+      await vi.waitFor(() => {
+        expect(closedBySocket.get(opened.socketId)).toMatchObject({
+          code: c.code,
+          reason: c.reason,
+          hadError: true,
+        });
+      }, { timeout: 3_000 });
+    }
 
     expect(receivedMessages).toEqual([]);
+    expect(socketRelay.activeSocketCount()).toBe(0);
   });
 
   it("omits management lock token on home loopback ticket requests and stamps Origin + Sec-Fetch-Site: same-origin", async () => {
