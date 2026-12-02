@@ -1,0 +1,446 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  createMultiServerSlots,
+  createMultiServerTransport,
+  relayPrefixForServer,
+} from "./multi-slots.js";
+import {
+  createMultiRelayServer,
+  parseLoopbackAccessLink,
+  parseLoopbackServerSpec,
+} from "./relay.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_ROOT = path.resolve(__dirname, "..");
+const WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+function walkFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkFiles(abs));
+    } else if (entry.isFile()) {
+      results.push(abs);
+    }
+  }
+  return results;
+}
+
+interface StubUpstream {
+  readonly port: number;
+  readonly origin: string;
+  readonly authority: string;
+  readonly received: Array<{
+    readonly kind: "http" | "ws";
+    readonly method: string;
+    readonly url: string;
+    readonly host: string | undefined;
+    readonly origin: string | undefined;
+    readonly cookie: string | undefined;
+  }>;
+  readonly sseClosed: Promise<void>;
+  close(): Promise<void>;
+}
+
+async function startStubUpstream(name: string): Promise<StubUpstream> {
+  const received: StubUpstream["received"] = [];
+  let resolveSseClosed!: () => void;
+  const sseClosed = new Promise<void>((resolve) => {
+    resolveSseClosed = resolve;
+  });
+  const openSockets = new Set<import("node:net").Socket>();
+
+  const server = http.createServer((req, res) => {
+    const url = req.url ?? "/";
+    received.push({
+      kind: "http",
+      method: req.method ?? "GET",
+      url,
+      host: req.headers.host,
+      origin: req.headers.origin,
+      cookie: req.headers.cookie,
+    });
+    if (url === "/api/v1/contract") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ major: 1, minor: 0 }));
+      return;
+    }
+    if (url === "/api/v1/status") {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${name}=secret-cookie-${name}; HttpOnly; Path=/`,
+      });
+      res.end(JSON.stringify({ name }));
+      return;
+    }
+    if (url === "/api/v1/objectives/events") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+      });
+      res.write(`event: heartbeat\ndata: {"server":"${name}"}\n\n`);
+      res.on("close", () => resolveSseClosed());
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ server: name, path: url }));
+  });
+
+  server.on("connection", (socket) => {
+    openSockets.add(socket);
+    socket.on("close", () => openSockets.delete(socket));
+  });
+
+  server.on("upgrade", (req, socket) => {
+    received.push({
+      kind: "ws",
+      method: "GET",
+      url: req.url ?? "/",
+      host: req.headers.host,
+      origin: req.headers.origin,
+      cookie: req.headers.cookie,
+    });
+    const key = req.headers["sec-websocket-key"];
+    if (typeof key !== "string") {
+      socket.destroy();
+      return;
+    }
+    const accept = createHash("sha1").update(`${key}${WS_MAGIC_GUID}`).digest("base64");
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSet-Cookie: ws_secret=dropme; HttpOnly\r\n\r\n`,
+    );
+    socket.on("data", (chunk) => {
+      socket.write(chunk);
+    });
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const addr = server.address();
+  const port = typeof addr === "object" && addr !== null ? addr.port : 0;
+  const authority = `127.0.0.1:${port}`;
+  return {
+    port,
+    authority,
+    origin: `http://${authority}`,
+    received,
+    sseClosed,
+    close() {
+      for (const s of openSockets) s.destroy();
+      openSockets.clear();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop();
+    if (fn) await fn();
+  }
+});
+
+describe("dev-multi production bundle isolation", () => {
+  it("keeps production src/**, index.html, vite.config.ts, and built dist/ free of dev-multi and /_multi/", () => {
+    const prodFiles = [
+      path.join(WEB_ROOT, "index.html"),
+      path.join(WEB_ROOT, "vite.config.ts"),
+      ...walkFiles(path.join(WEB_ROOT, "src")),
+    ];
+
+    for (const file of prodFiles) {
+      const text = readFileSync(file, "utf8");
+      expect(text, `production file ${path.relative(WEB_ROOT, file)} must not import dev-multi`).not.toMatch(
+        /dev-multi|\/_multi\//u,
+      );
+    }
+
+    const harnessConfig = readFileSync(path.join(WEB_ROOT, "vite.dev-multi.config.ts"), "utf8");
+    expect(harnessConfig).toContain("dist-dev-multi");
+    expect(readFileSync(path.join(WEB_ROOT, ".gitignore"), "utf8")).toContain("dist-dev-multi/");
+
+    const prodDist = path.join(WEB_ROOT, "dist");
+    if (existsSync(prodDist)) {
+      const distAssets = walkFiles(prodDist).filter((file) => /\.(?:html|js|mjs|css)$/iu.test(file));
+      expect(distAssets.length).toBeGreaterThan(0);
+      for (const file of distAssets) {
+        const text = readFileSync(file, "utf8");
+        expect(text, `built prod asset ${path.relative(WEB_ROOT, file)} leaked harness token`).not.toMatch(
+          /\/_multi\/|dev-multi/u,
+        );
+      }
+    }
+  });
+});
+
+describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector", () => {
+  it("routes /s/<id>/ with rewritten Host/Origin, keeps cookies in memory only, detects root /api/v1/* 404 bypasses, and proxies SSE & WS", async () => {
+    const serverA = await startStubUpstream("Alpha");
+    cleanups.push(() => serverA.close());
+    const serverB = await startStubUpstream("Beta");
+    cleanups.push(() => serverB.close());
+
+    const tempDist = mkdtempSync(path.join(os.tmpdir(), "fleet-dev-multi-dist-"));
+    cleanups.push(() => rmSync(tempDist, { recursive: true, force: true }));
+    mkdirSync(path.join(tempDist, "assets"), { recursive: true });
+    writeFileSync(path.join(tempDist, "index.html"), "<!doctype html><div id='app'></div>");
+
+    const relay = createMultiRelayServer({
+      distDir: tempDist,
+      quiet: true,
+      servers: [
+        parseLoopbackServerSpec(`home=Alpha=${serverA.origin}`, 0),
+        parseLoopbackServerSpec(`srv-b=Beta=${serverB.origin}`, 1),
+      ],
+    });
+    cleanups.push(() => relay.close());
+    await relay.start();
+
+    // 1. Static document enforces strict self-only CSP
+    const docRes = await fetch(`${relay.origin}/console/`);
+    expect(docRes.status).toBe(200);
+    expect(docRes.headers.get("content-security-policy")).toContain("connect-src 'self'");
+    expect(docRes.headers.get("content-security-policy")).toContain("img-src 'self'");
+
+    // 2. /_multi/servers never exposes upstream host/port/origin
+    const serversRes = await fetch(`${relay.origin}/_multi/servers`);
+    const serversText = await serversRes.text();
+    expect(serversText).not.toContain(String(serverA.port));
+    expect(serversText).not.toContain(String(serverB.port));
+    expect(serversText).not.toContain("127.0.0.1");
+
+    // 3. Per-server routing, Host/Origin rewrite, and memory-only cookie jar
+    const statusA = await fetch(`${relay.origin}/s/home/api/v1/status`);
+    expect(statusA.status).toBe(200);
+    expect(statusA.headers.get("set-cookie")).toBeNull();
+    expect(await statusA.json()).toEqual({ name: "Alpha" });
+
+    // Second request to A carries in-memory cookie back to A, while B never sees A's cookie
+    await fetch(`${relay.origin}/s/home/api/v1/echo`);
+    await fetch(`${relay.origin}/s/srv-b/api/v1/echo`);
+
+    expect(serverA.received[0]?.host).toBe(serverA.authority);
+    expect(serverA.received[0]?.origin).toBe(serverA.origin);
+    expect(serverA.received[1]?.cookie).toContain("fleet_console_session_Alpha=secret-cookie-Alpha");
+    expect(serverB.received).toHaveLength(1);
+    expect(serverB.received[0]?.host).toBe(serverB.authority);
+    expect(serverB.received[0]?.origin).toBe(serverB.origin);
+    expect(serverB.received[0]?.cookie).toBeUndefined();
+
+    // 4. Root /api/v1/* bypass detection (HTTP + WS, query strings stripped)
+    const bypassHttp = await fetch(`${relay.origin}/api/v1/status?secret=leaked-tok`);
+    expect(bypassHttp.status).toBe(404);
+
+    const bypassWsStatus = await new Promise<number>((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1",
+        port: relay.port,
+        path: "/api/v1/terminal/ws?ticket=secret-ws-ticket",
+        headers: {
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": Buffer.from("0123456789abcdef").toString("base64"),
+        },
+      });
+      req.on("response", (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    expect(bypassWsStatus).toBe(404);
+
+    // 5. SSE stream pipes live chunks and closes upstream when client aborts
+    const sseAbort = new AbortController();
+    const sseRes = await fetch(`${relay.origin}/s/srv-b/api/v1/objectives/events`, {
+      signal: sseAbort.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    const reader = sseRes.body!.getReader();
+    const firstChunk = await reader.read();
+    expect(new TextDecoder().decode(firstChunk.value)).toContain('"server":"Beta"');
+    sseAbort.abort();
+    await serverB.sseClosed;
+
+    // 6. WebSocket upgrade through /s/srv-b/ rewrites Origin, drops Set-Cookie, and tunnels frames
+    const wsEcho = await new Promise<string>((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1",
+        port: relay.port,
+        path: "/s/srv-b/api/v1/terminal/ws?ticket=live-ticket-xyz",
+        headers: {
+          Origin: relay.origin,
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": Buffer.from("fedcba9876543210").toString("base64"),
+        },
+      });
+      req.on("upgrade", (res, socket) => {
+        expect(res.headers["set-cookie"]).toBeUndefined();
+        socket.once("data", (buf) => {
+          socket.destroy();
+          resolve(buf.toString("utf8"));
+        });
+        socket.write("ping-frame");
+      });
+      req.on("response", (res) => reject(new Error(`unexpected status ${res.statusCode}`)));
+      req.on("error", reject);
+      req.end();
+    });
+    expect(wsEcho).toBe("ping-frame");
+    const wsHit = serverB.received.find((entry) => entry.kind === "ws");
+    expect(wsHit?.origin).toBe(serverB.origin);
+    expect(wsHit?.host).toBe(serverB.authority);
+
+    // 7. Diagnostics reports root bypasses & per-server counts without leaking tickets or cookies
+    const diagRes = await fetch(`${relay.origin}/_multi/diagnostics`);
+    const diagText = await diagRes.text();
+    expect(diagText).not.toContain("secret-cookie");
+    expect(diagText).not.toContain("secret-ws-ticket");
+    expect(diagText).not.toContain("live-ticket-xyz");
+    expect(diagText).not.toContain("leaked-tok");
+    const diag = JSON.parse(diagText) as {
+      rootBypass404Count: number;
+      rootBypass404s: Array<{ kind: string; pathname: string }>;
+      requestCountsByServer: Record<string, { http: number; sse: number; ws: number }>;
+    };
+    expect(diag.rootBypass404Count).toBe(2);
+    expect(diag.rootBypass404s.map((b) => `${b.kind}:${b.pathname}`)).toEqual([
+      "http:/api/v1/status",
+      "ws:/api/v1/terminal/ws",
+    ]);
+    expect(diag.requestCountsByServer.home?.http).toBe(2);
+    expect(diag.requestCountsByServer["srv-b"]?.sse).toBe(1);
+    expect(diag.requestCountsByServer["srv-b"]?.ws).toBe(1);
+
+    // 8. Stage 1 safety: non-loopback add and self-home add are rejected
+    expect(parseLoopbackAccessLink("https://192.168.1.50:9999")).toBeNull();
+    const invalidAdd = await fetch(`${relay.origin}/_multi/servers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessLink: "https://example.com:8443" }),
+    });
+    expect(await invalidAdd.json()).toEqual({ ok: false, reason: "pairing_target_invalid" });
+    const selfAdd = await fetch(`${relay.origin}/_multi/servers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessLink: serverA.origin }),
+    });
+    expect(await selfAdd.json()).toEqual({ ok: false, reason: "remote_host_is_self" });
+  });
+});
+
+describe("createMultiServerSlots & createMultiServerTransport", () => {
+  it("prefixes mediaUrl/request/socket with /s/<id> and cleans c:<id>: storage on manage.forget", async () => {
+    const requestedUrls: string[] = [];
+    const openedWsUrls: string[] = [];
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      requestedUrls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === "/_multi/servers" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            id: "srv-2",
+            server: { id: "srv-2", kind: "remote", label: "Gamma", labelFixed: true, detail: null, mark: null, closed: false },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === "/_multi/servers/srv-2" && init?.method === "PATCH") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url === "/_multi/servers/srv-2" && init?.method === "DELETE") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url === "/_multi/servers/srv-2/join") {
+        return new Response(JSON.stringify({ kind: "joined", access: "full" }), { status: 200 });
+      }
+      if (url === "/s/srv-2/api/v1/agent/ticket") {
+        return new Response(JSON.stringify({ ticket: "tk-1", ttlMs: 10000, role: "control" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ major: 1, minor: 0 }), { status: 200 });
+    };
+
+    const transport = createMultiServerTransport({
+      serverId: "srv-2",
+      kind: "remote",
+      location: { protocol: "http:", host: "127.0.0.1:41234", hostname: "127.0.0.1" },
+      fetch: mockFetch,
+      createWebSocket: (url) => {
+        openedWsUrls.push(url);
+        const ws = {
+          readyState: 1 as const,
+          binaryType: "arraybuffer",
+          onopen: null as (() => void) | null,
+          onmessage: null,
+          onclose: null,
+          onerror: null,
+          send: () => undefined,
+          close: () => undefined,
+        };
+        queueMicrotask(() => ws.onopen?.());
+        return ws;
+      },
+    });
+    expect(relayPrefixForServer("srv-2")).toBe("/s/srv-2");
+    expect(transport.mediaUrl("/api/v1/objectives/result/file?id=1")).toBe("/s/srv-2/api/v1/objectives/result/file?id=1");
+    await transport.openSocket("chat", { objectiveId: "obj-1" });
+    expect(openedWsUrls).toEqual(["ws://127.0.0.1:41234/s/srv-2/api/v1/terminal/ws?ticket=tk-1"]);
+
+    const storeMap = new Map<string, string>([
+      ["c:srv-2:fleet-console.rail.activePanelId", "wiki"],
+      ["c:home:fleet-console.rail.activePanelId", "notes"],
+    ]);
+    const fakeStorage = {
+      get length() {
+        return storeMap.size;
+      },
+      key(index: number) {
+        return Array.from(storeMap.keys())[index] ?? null;
+      },
+      removeItem(key: string) {
+        storeMap.delete(key);
+      },
+    };
+
+    const handle = createMultiServerSlots({
+      initialServers: [{ id: "home", kind: "home", label: "Alpha", labelFixed: true }],
+      document: null,
+      window: null,
+      fetch: mockFetch,
+      storage: fakeStorage,
+    });
+    cleanups.push(() => handle.dispose());
+
+    expect(handle.slots.connections.manage).not.toBeNull();
+    const added = await handle.slots.connections.manage!.add("http://127.0.0.1:65432");
+    expect(added).toEqual({ ok: true, id: "srv-2" });
+    expect(handle.slots.connections.all.get().map((c) => c.id)).toEqual(["home", "srv-2"]);
+
+    await handle.slots.connections.manage!.rename("srv-2", "Gamma Renamed");
+    expect(handle.connectionsById.get("srv-2")?.label.get()).toBe("Gamma Renamed");
+
+    await handle.slots.connections.manage!.forget("srv-2");
+    expect(handle.slots.connections.all.get().map((c) => c.id)).toEqual(["home"]);
+    expect(storeMap.has("c:srv-2:fleet-console.rail.activePanelId")).toBe(false);
+    expect(storeMap.has("c:home:fleet-console.rail.activePanelId")).toBe(true);
+    expect(requestedUrls).toContain("POST /_multi/servers");
+  });
+});
