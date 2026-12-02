@@ -127,13 +127,10 @@ export interface AccessRegistry {
   /** 이 audience의 미사용 링크를 전부 무효화한다. */
   revokeGrants(audience: AccessAudience): void;
   listSessions(audience: AccessAudience): readonly AccessSessionSummary[];
-  /**
-   * 이 audience에 해당 등급의 세션이 이미 열려 있는지. 제어를 쥔 원격은 한 번에 하나여야 하고,
-   * 그 판정을 조인 이전에 내려야 자격이 소모된 뒤 거절하는 일이 없다.
-   */
+  /** 이 audience에 해당 등급의 세션이 하나 이상 열려 있는지 조회한다. */
   hasSession(audience: AccessAudience, access: AccessClass): boolean;
   revokeSession(id: string): boolean;
-  /** 이미 열린 세션 하나를 끊는다. 회수·대체 사유는 그 페어링의 다음 성공한 join까지 남긴다. */
+  /** 이미 열린 세션 하나를 끊는다. 회수 사유는 그 페어링의 다음 성공한 join까지 남긴다. */
   revokeSessionByHandle(handle: string, reason?: ControlReclaimedReason | null): boolean;
   /** 한 페어링으로 열린 접속을 전부 끊는다. 페어링 회수가 접속을 남겨 두지 않게 한다. */
   revokeSessionsByPairing(pairingId: string, notice?: ControlReclaimedReason | null): boolean;
@@ -285,7 +282,7 @@ export function createAccessRegistry(deps: AccessRegistryDeps = {}): AccessRegis
     const handle = randomHandle();
     const current = now();
     const absoluteExpiresAt = current + sessionTtlMs;
-    // 새 세션을 연 페어링은 더 이상 "끝난" 상태가 아니다 — 회수·대체된 사유를 이 자리에서 걷는다.
+    // 새 세션을 연 페어링은 더 이상 "끝난" 상태가 아니다 — 회수된 사유를 이 자리에서 걷는다.
     if (pairingId !== null) clearSessionEnd(pairingId);
     sessions.set(id, { handle, device, audience, access, pairingId, openedAt: current, absoluteExpiresAt, idleExpiresAt: current + sessionIdleTtlMs, lastSeenAt: current });
     armExpiry();

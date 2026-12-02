@@ -1109,7 +1109,7 @@ describe("Console core design contract", () => {
     // 눈에 보이는 것과 접근성 트리가 서로를 부정한다.
     expect(css).not.toMatch(/\.quota-legend[^{}]*:focus-within/);
     expect(panel).toContain("aria-expanded={pinned}");
-    expect(panel).toContain('if (event.key !== "Escape") return;');
+    expect(panel).toContain("usePopupDismiss(");
     expect(panel).toContain("setPinned(false);");
   });
 

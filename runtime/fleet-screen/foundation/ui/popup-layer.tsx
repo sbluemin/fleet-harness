@@ -217,7 +217,17 @@ export function createPopupLayerController(
   const pushDismiss = (id: string): (() => void) => {
     const existing = dismissStack.indexOf(id);
     if (existing >= 0) dismissStack.splice(existing, 1);
-    dismissStack.push(id);
+    // React의 useLayoutEffect는 자식→부모 순으로 돌므로, 같은 커밋에 마운트된 자손이 이미
+    // 스택에 올라와 있으면 부모는 그 첫 자손 바로 아래에 끼워 LIFO(자식 우선) 불변식을 지킨다.
+    let insertAt = dismissStack.length;
+    for (let i = 0; i < dismissStack.length; i += 1) {
+      const candidate = dismissStack[i];
+      if (candidate !== undefined && isDescendant(id, candidate)) {
+        insertAt = i;
+        break;
+      }
+    }
+    dismissStack.splice(insertAt, 0, id);
     return () => {
       const idx = dismissStack.indexOf(id);
       if (idx >= 0) dismissStack.splice(idx, 1);
