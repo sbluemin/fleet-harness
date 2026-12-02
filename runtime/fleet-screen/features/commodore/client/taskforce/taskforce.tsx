@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
@@ -164,24 +164,30 @@ function Dialog({ title, onClose, children }: { readonly title: string; readonly
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
   const language = useConsoleLocale();
-  useEffect(() => {
-    const previous = document.activeElement;
-    const root = ref.current;
-    root?.querySelector<HTMLElement>("textarea, input, button")?.focus();
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close.current(); }
-      if (event.key !== "Tab" || !root) return;
-      const nodes = [...root.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]')];
-      const first = nodes[0]; const last = nodes.at(-1);
-      if (event.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && (document.activeElement === last || !root.contains(document.activeElement))) { event.preventDefault(); first?.focus(); }
-    };
-    root?.addEventListener("keydown", keydown);
-    return () => { root?.removeEventListener("keydown", keydown); if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
-  }, []);
-  return createPortal(<div className="taskforce-scrim" role="presentation" onPointerDown={onClose}><div ref={ref} className="taskforce-dialog" role="dialog" aria-modal="true" aria-label={title} onPointerDown={(event) => event.stopPropagation()}>
-    <header><h2>{title}</h2><button type="button" className="taskforce-close" onClick={onClose} aria-label={taskforceT(language)("taskforce.closeDialog")}>×</button></header>{children}
-  </div></div>, document.body);
+  const layerId = usePopupLayerId();
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: ref,
+    outsidePolicy: "topmost",
+    onDismiss: () => close.current(),
+  });
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: ref,
+    trapTab: true,
+    restoreFocus: true,
+  });
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="taskforce-scrim" role="presentation">
+        <div ref={ref} className="taskforce-dialog" role="dialog" aria-modal="true" aria-label={title}>
+          <header><h2>{title}</h2><button type="button" className="taskforce-close" onClick={onClose} aria-label={taskforceT(language)("taskforce.closeDialog")}>×</button></header>{children}
+        </div>
+      </div>
+    </PopupPortal>
+  );
 }
 
 export function TaskforceCreateDialog({ preselected, onClose, adapter }: { readonly preselected?: string; readonly onClose: () => void; readonly adapter?: {

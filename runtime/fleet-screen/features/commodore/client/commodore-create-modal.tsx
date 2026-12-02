@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect } from "@fleet-console/ui/react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -39,9 +39,12 @@ export function CommodoreCreateModal() {
   return <CommodoreCreateDialog onClose={() => { open = false; emit(); }} />;
 }
 
-function CommodoreCreateDialog({ onClose }: { readonly onClose: () => void }) {
+export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
+  const layerId = usePopupLayerId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const composingRef = useRef(false);
   const [base, setBase] = useState(() => pickMongleBase(new Set()));
@@ -162,18 +165,37 @@ function CommodoreCreateDialog({ onClose }: { readonly onClose: () => void }) {
   const tones = { cerulean: t("avatar.tone.cerulean"), teal: t("avatar.tone.teal"), amber: t("avatar.tone.amber"), plum: t("avatar.tone.plum"), rose: t("avatar.tone.rose"), moss: t("avatar.tone.moss"), indigo: t("avatar.tone.indigo"), crimson: t("avatar.tone.crimson") };
   const states = { running: t("avatar.state.running"), awaiting: t("avatar.state.awaiting"), unseen: t("avatar.state.unseen"), idle: t("avatar.state.idle"), ended: t("avatar.state.ended") };
 
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: dialogRef,
+    dismissOnOutsidePointer: !sheet,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
+
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: dialogRef,
+    initialFocusRef: sheet ? undefined : nameInputRef,
+    autoFocus: !sheet,
+    trapTab: true,
+    restoreFocus: true,
+  });
+
   // 머리(제목·머신 선택·닫기) · 본문(큰 미리보기와 상태 줄 · 이름 · 모양 · 색) · 발(취소·만들기)이 구분선으로 나뉜다. 큰 아바타가 고른 상태를 연기한다.
   // 폰 시트는 왼쪽 위 둥근 닫기와 제목(·머신 선택), 폭 전체 「만들기」 하나다 — 닫기가 취소를 겸한다.
   return (
-    <div className={sheet ? "commodore-create-scrim is-sheet" : "commodore-create-scrim"} role="presentation" onPointerDown={sheet ? undefined : onClose}>
-      <div
-        className="commodore-create"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="commodore-create-title"
-        onPointerDown={(event) => event.stopPropagation()}
-        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}
-      >
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className={sheet ? "commodore-create-scrim is-sheet" : "commodore-create-scrim"} role="presentation">
+        <div
+          ref={dialogRef}
+          className="commodore-create"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="commodore-create-title"
+        >
         <header className="commodore-create-head">
           <div className="commodore-create-head-start">
             <h2 id="commodore-create-title">{t("sidebar.commodore.createTitle")}</h2>
@@ -198,6 +220,7 @@ function CommodoreCreateDialog({ onClose }: { readonly onClose: () => void }) {
           <MonglePreviewStates previewState={preview} label={t("avatar.editor.preview")} states={states} onPreviewState={setPreview} showLabel={false} />
           <div className="commodore-create-name-group">
             <input
+              ref={nameInputRef}
               className="commodore-create-name"
               value={name}
               autoFocus={!sheet}
@@ -230,8 +253,9 @@ function CommodoreCreateDialog({ onClose }: { readonly onClose: () => void }) {
           {sheet ? null : <button type="button" className="fc-btn fc-btn--secondary commodore-create-button" onClick={onClose}>{t("sidebar.commodore.cancel")}</button>}
           <button type="button" className="fc-btn fc-btn--primary commodore-create-button" disabled={!alias || busy} onClick={() => { void submit(); }}>{t("sidebar.commodore.create")}</button>
         </footer>
+        </div>
       </div>
-    </div>
+    </PopupPortal>
   );
 }
 
@@ -267,7 +291,7 @@ function CommodoreCreateMachineSelect({ value, homeLabel, machines, label, block
         <span className="fc-select__value">{current?.label ?? homeLabel}</span>
         <ChevronGlyph direction="down" className="fc-select__caret" />
       </button>
-      {select.isOpen ? createPortal(
+      <PopupPortal open={select.isOpen} mode="modal">
         <ul {...select.listboxProps} className={`${select.listboxProps.className} commodore-create-machine-popup`} aria-label={label}>
           {options.map((option, index) => (
             <li key={option.value} {...select.getOptionProps(index)} title={option.note ?? option.address ?? undefined}>
@@ -278,9 +302,8 @@ function CommodoreCreateMachineSelect({ value, homeLabel, machines, label, block
               <MenuCheckGlyph className="fc-select__check" size={14} />
             </li>
           ))}
-        </ul>,
-        document.body,
-      ) : null}
+        </ul>
+      </PopupPortal>
     </div>
   );
 }
