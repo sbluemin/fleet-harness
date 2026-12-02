@@ -1,0 +1,212 @@
+/**
+ * Tab strip right-click context menu rendered on `@fleet-console/ui/popup-layer` in `modal` (`hold()`) mode.
+ *
+ * Clamps position inside the owner viewport, focuses the first enabled item on open,
+ * supports ArrowUp/ArrowDown/Home/End navigation, and dismisses on Escape or outside press.
+ */
+
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type RefObject,
+} from "react";
+
+import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
+import {
+  PinGlyph,
+  PlusGlyph,
+  PointerGlyph,
+  TabsCollapseGlyph,
+  TabsHorizontalGlyph,
+  TabsVerticalGlyph,
+} from "../icons.js";
+import type { ChromeTranslator } from "../messages.js";
+import { isChromeViewLocked } from "../model.js";
+import { ChromePopupPortal } from "./ChromePopupPortal.js";
+import { clampToViewport } from "./geometry.js";
+
+export interface TabsContextMenuProps {
+  readonly state: ChromeSnapshot;
+  readonly t: ChromeTranslator;
+  readonly actions: ChromeBridgeClient;
+  readonly at: { readonly x: number; readonly y: number };
+  readonly returnFocusTo?: RefObject<HTMLElement | null>;
+  readonly onClose: () => void;
+}
+
+export function TabsContextMenu({
+  state,
+  t,
+  actions,
+  at,
+  returnFocusTo,
+  onClose,
+}: TabsContextMenuProps): ReactElement {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ readonly left: number; readonly top: number }>({
+    left: at.x,
+    top: at.y,
+  });
+
+  const viewLocked = isChromeViewLocked(state.viewOnly);
+  const ready = state.chrome !== null && state.chrome.available && !state.busy;
+  const horizontal = state.orientation === "horizontal";
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const win = el.ownerDocument.defaultView;
+    const box = el.getBoundingClientRect();
+    const vw = win?.innerWidth ?? 0;
+    const vh = win?.innerHeight ?? 0;
+    if (vw > 0 && vh > 0 && box.width > 0 && box.height > 0) {
+      setPos(clampToViewport(at.x, at.y, box.width, box.height, vw, vh, 8));
+    } else {
+      setPos({ left: at.x, top: at.y });
+    }
+  }, [at.x, at.y, horizontal, state.pinned, state.autoExpand, viewLocked]);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const el = menuRef.current;
+    if (!el) return;
+    const items = Array.from(el.querySelectorAll<HTMLElement>(".fc-menu-item:not(:disabled)"));
+    if (items.length === 0) return;
+
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const active = el.ownerDocument.activeElement as HTMLElement | null;
+      const index = active ? items.indexOf(active) : -1;
+      const next = index < 0 ? (step > 0 ? 0 : items.length - 1) : (index + step + items.length) % items.length;
+      items[next]!.focus({ preventScroll: true });
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]!.focus({ preventScroll: true });
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]!.focus({ preventScroll: true });
+    }
+  };
+
+  return (
+    <ChromePopupPortal
+      name="tabs-menu"
+      tier="popover"
+      mode="modal"
+      backdrop="transparent"
+      lang={state.lang}
+      surfaceRef={menuRef}
+      returnFocusRef={returnFocusTo}
+      autoFocus
+      trapTab
+      dismissOnOutsidePointer
+      dismissOnEscape
+      onDismiss={onClose}
+    >
+      <div
+        ref={menuRef}
+        className="fc-menu fc-tabs-menu"
+        role="menu"
+        aria-label={t("tabsMenu")}
+        style={{
+          position: "fixed",
+          left: `${pos.left}px`,
+          top: `${pos.top}px`,
+          right: "auto",
+          pointerEvents: "auto",
+        }}
+        onKeyDown={handleKeyDown}
+      >
+        {!viewLocked && (
+          <>
+            <button
+              className="fc-menu-item"
+              type="button"
+              role="menuitem"
+              disabled={!ready}
+              onClick={() => {
+                void actions.newTab({ surface: state.surface });
+                onClose();
+              }}
+            >
+              <span className="fc-menu-glyph">
+                <PlusGlyph />
+              </span>
+              <span className="fc-menu-body">
+                <strong>{t("newTab")}</strong>
+              </span>
+            </button>
+            <div className="fc-menu-sep" role="separator" />
+          </>
+        )}
+
+        <button
+          className="fc-menu-item"
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            void actions.setStripPrefs({
+              surface: state.surface,
+              orientation: horizontal ? "vertical" : "horizontal",
+            });
+            onClose();
+          }}
+        >
+          <span className="fc-menu-glyph">
+            {horizontal ? <TabsVerticalGlyph /> : <TabsHorizontalGlyph />}
+          </span>
+          <span className="fc-menu-body">
+            <strong>{t(horizontal ? "tabsMenu.vertical" : "tabsMenu.horizontal")}</strong>
+          </span>
+        </button>
+
+        {!horizontal && (
+          <>
+            <button
+              className="fc-menu-item"
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void actions.setStripPrefs({
+                  surface: state.surface,
+                  pinned: !state.pinned,
+                });
+                onClose();
+              }}
+            >
+              <span className="fc-menu-glyph">
+                {state.pinned ? <TabsCollapseGlyph /> : <PinGlyph />}
+              </span>
+              <span className="fc-menu-body">
+                <strong>{t(state.pinned ? "tabsMenu.collapse" : "tabsMenu.expand")}</strong>
+              </span>
+            </button>
+
+            <button
+              className="fc-menu-item"
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void actions.setStripPrefs({
+                  surface: state.surface,
+                  autoExpand: !state.autoExpand,
+                });
+                onClose();
+              }}
+            >
+              <span className="fc-menu-glyph">
+                <PointerGlyph />
+              </span>
+              <span className="fc-menu-body">
+                <strong>{t(state.autoExpand ? "tabsMenu.autoExpandOff" : "tabsMenu.autoExpandOn")}</strong>
+              </span>
+            </button>
+          </>
+        )}
+      </div>
+    </ChromePopupPortal>
+  );
+}
