@@ -103,6 +103,8 @@ export interface TerminalConnection {
    * 현재 소켓의 입력권 보유 상태(`null` = `input` 프레임 미수신/옛 서버, `true` = 보유, `false` = 미보유).
    */
   readonly getInputHeld: () => boolean | null;
+  /** `take_input`을 보낸 뒤 서버의 `input` 응답을 기다리는 중인지. */
+  readonly isTakeInputPending: () => boolean;
   /**
    * 출력 흐름 제어를 켜고 끈다. 켜 두면 표면은 파싱을 마친 바이트를 `acknowledge`로 알려야 한다 —
    * 서버는 알리지 않은 양이 쌓이면 PTY 읽기를 멈춘다. 연결이 바뀌어도 이 선택은 새 소켓에 다시 실린다.
@@ -210,9 +212,21 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   const forwardInputBytes = (ws: WebSocketLike, bytes: Uint8Array) => {
     if (ws.readyState !== OPEN_READY_STATE) return;
     if (inputHeld === false) {
+      // 계약 8절: ① 이미 `take_input`이 나간(pending) 상태면 후속 바이트(느린 RTT 중 연속 타이핑·
+      // 분할 붙여넣기·TUI 드래그)를 출처 재판정 없이 순서대로 보낸다.
+      // ② pending이 아니면 사람 입력 출처일 때만 `take_input` 선행 후 송신, ③ 아니면 버린다.
+      if (takeInputPending) {
+        options.isHumanInput?.();
+        ws.send(bytes);
+        return;
+      }
       if (options.isHumanInput?.() !== true) return;
       sendTakeInput(ws);
+      ws.send(bytes);
+      return;
     }
+    // `held === true` 또는 구 서버(`null`): 일회성 표식이 남아 있으면 소모만 하고 바이트는 그대로 보낸다.
+    options.isHumanInput?.();
     ws.send(bytes);
   };
 
@@ -425,6 +439,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       sendTakeInput(socket);
     },
     getInputHeld: () => inputHeld,
+    isTakeInputPending: () => takeInputPending,
     dispose: () => {
       disposed = true;
       abort.abort();

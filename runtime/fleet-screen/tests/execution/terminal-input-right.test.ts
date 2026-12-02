@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createChatSocketSession, type ChatWebSocketLike } from "../../features/execution/client/agent/chat/chat-store.js";
+import { getT } from "../../features/execution/client/agent/i18n/index.js";
 import { createImeShiftEnterHandler } from "../../features/execution/client/terminal/shared/ime-shift-enter.js";
 import {
   createTerminalConnection,
@@ -8,12 +10,15 @@ import {
   type WebSocketLike,
 } from "../../features/execution/client/terminal/shared/terminal-connection.js";
 import {
-  TERMINAL_HUMAN_IME_FINALIZE_GRACE_MS,
   TERMINAL_HUMAN_KEY_GRACE_MS,
-  TERMINAL_HUMAN_PASTE_GRACE_MS,
+  TERMINAL_HUMAN_NEXT_INPUT_CAP_MS,
   bindTerminalHumanInputDomListeners,
   createTerminalHumanInputGate,
 } from "../../features/execution/client/terminal/shared/terminal-human-input.js";
+import {
+  computeRemoteGridCanvasLayout,
+  estimateLocalTerminalGrid,
+} from "../../features/execution/client/terminal/shared/terminal-surface.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -131,7 +136,7 @@ async function openAttachedSocket(options: {
     ticketPath: "/ticket",
     wsPath: "/ws",
     location: { host: "console.test", protocol: "http:" },
-    isHumanInput: () => gate.isHumanInputActive(),
+    isHumanInput: () => gate.consumeHumanInput(),
     ...(options.onInputHeldChange ? { onInputHeldChange: options.onInputHeldChange } : {}),
     ...(options.onGridChange ? { onGridChange: options.onGridChange } : {}),
     webSocketFactory: () => {
@@ -297,8 +302,8 @@ describe("terminal input right (contract section 8)", () => {
       { bytes: "\x1b[200~hello world\x1b[201~" },
     ]);
 
-    // Advance past paste grace window and drop held back to false to test TUI click + binary + wheel.
-    clock += TERMINAL_HUMAN_PASTE_GRACE_MS + 10;
+    // Advance past one-shot paste consumption and drop held back to false to test TUI click + binary + wheel.
+    clock += TERMINAL_HUMAN_KEY_GRACE_MS + 10;
     socket.receive(JSON.stringify({ type: "input", held: false }));
     socket.sent.length = 0;
 
@@ -416,7 +421,7 @@ describe("terminal input right (contract section 8)", () => {
     connection.takeInput();
     gate.onKeyEvent({ type: "keydown", key: "c" });
     terminal.emitData("c");
-    clock += TERMINAL_HUMAN_IME_FINALIZE_GRACE_MS + 10;
+    clock += TERMINAL_HUMAN_KEY_GRACE_MS + 10;
     terminal.emitData("\x1b[12;34R"); // terminal auto-reply is allowed while held === true
     expect(decodeFrames(socket.sent)).toEqual([
       { bytes: "c" },
@@ -517,5 +522,230 @@ describe("terminal input right (contract section 8)", () => {
     expect(gridChanges[gridChanges.length - 1]).toBeNull();
 
     connection.dispose();
+  });
+
+  it("passes follow-up bytes (slow RTT typing, chunked paste, TUI mouse drag) while takeInputPending without re-checking grace windows", async () => {
+    let clock = 10_000;
+    const { connection, gate, socket, terminal } = await openAttachedSocket({ now: () => clock });
+    socket.sent.length = 0;
+
+    socket.receive(JSON.stringify({ type: "input", held: false }));
+
+    // 1. Keystroke triggers take_input; 300ms later (well past 60ms key grace) before held: true arrives,
+    // follow-up onData MUST still be forwarded in order without another take_input.
+    gate.onKeyEvent({ type: "keydown", key: "a" });
+    terminal.emitData("a");
+    expect(connection.isTakeInputPending()).toBe(true);
+
+    clock += 300;
+    expect(gate.isHumanInputActive()).toBe(false);
+    terminal.emitData("continued-typing-or-paste-chunk");
+
+    expect(decodeFrames(socket.sent)).toEqual([
+      JSON.stringify({ type: "take_input" }),
+      { bytes: "a" },
+      { bytes: "continued-typing-or-paste-chunk" },
+    ]);
+
+    // 2. TUI mouse drag: pointerdown sends take_input + button down; 300ms later drag report still goes through while pending.
+    socket.receive(JSON.stringify({ type: "input", held: false }));
+    socket.sent.length = 0;
+    expect(connection.isTakeInputPending()).toBe(false);
+
+    gate.notePointerClick();
+    terminal.emitData("\x1b[<0;10;5M");
+    clock += 300;
+    terminal.emitData("\x1b[<32;18;5M");
+
+    expect(decodeFrames(socket.sent)).toEqual([
+      JSON.stringify({ type: "take_input" }),
+      { bytes: "\x1b[<0;10;5M" },
+      { bytes: "\x1b[<32;18;5M" },
+    ]);
+
+    gate.dispose();
+    connection.dispose();
+  });
+
+  it("opens IME commit and paste as a one-shot next-onData mark surviving 500ms stalls and blocking subsequent auto-replies", async () => {
+    vi.useFakeTimers();
+    let clock = 20_000;
+    const { connection, gate, socket, terminal } = await openAttachedSocket({ now: () => clock });
+    socket.sent.length = 0;
+
+    socket.receive(JSON.stringify({ type: "input", held: false }));
+
+    // Simulate a 500ms main-thread block between compositionend("한") and xterm's setTimeout(0) onData("한").
+    gate.onCompositionStart();
+    gate.onCompositionEnd("한");
+    clock += 500;
+    setTimeout(() => {
+      terminal.emitData("한");
+    }, 0);
+    vi.runAllTimers();
+
+    expect(decodeFrames(socket.sent)).toEqual([
+      JSON.stringify({ type: "take_input" }),
+      { bytes: "한" },
+    ]);
+
+    // Direct one-shot verification when not pending: the 1st onData consumes the mark,
+    // and an immediate 2nd auto-reply is rejected even before the 2s cap expires.
+    const standaloneGate = createTerminalHumanInputGate({ now: () => clock });
+    standaloneGate.onCompositionEnd("글");
+    expect(standaloneGate.consumeHumanInput()).toBe(true);
+    expect(standaloneGate.consumeHumanInput()).toBe(false);
+
+    standaloneGate.onPaste();
+    clock += 500;
+    expect(standaloneGate.consumeHumanInput()).toBe(true);
+    expect(standaloneGate.consumeHumanInput()).toBe(false);
+
+    // If no onData ever arrives, the mark expires after the 2s safety ceiling.
+    standaloneGate.onCompositionEnd("가");
+    clock += TERMINAL_HUMAN_NEXT_INPUT_CAP_MS + 10;
+    expect(standaloneGate.consumeHumanInput()).toBe(false);
+
+    // Also verify end-to-end on socket: after server denies/returns held: false, a second auto-reply is dropped.
+    socket.sent.length = 0;
+    socket.receive(JSON.stringify({ type: "input", held: false }));
+    terminal.emitData("\x1b[12;34R");
+    expect(socket.sent).toEqual([]);
+
+    standaloneGate.dispose();
+    gate.dispose();
+    connection.dispose();
+  });
+
+  it("computes scaled and letterboxed remote grid layouts and estimates local grid size accurately", () => {
+    // Larger remote grid -> uniform scale down to fit without clipping.
+    const scaled = computeRemoteGridCanvasLayout({
+      grid: { cols: 120, rows: 40 },
+      cell: { width: 10, height: 20 },
+      viewport: { width: 600, height: 400 },
+      appliedZoom: 1,
+    });
+    expect(scaled).toEqual({
+      width: 1200,
+      height: 800,
+      left: 0,
+      top: 0,
+      fitScale: 0.5,
+      effectiveScale: 0.5,
+      mode: "scaled",
+    });
+
+    // Smaller remote grid -> 1:1 native text centered with letterbox margins (never stretched up).
+    const letterboxed = computeRemoteGridCanvasLayout({
+      grid: { cols: 80, rows: 24 },
+      cell: { width: 10, height: 20 },
+      viewport: { width: 1200, height: 800 },
+      appliedZoom: 1,
+    });
+    expect(letterboxed).toEqual({
+      width: 800,
+      height: 480,
+      left: 200,
+      top: 160,
+      fitScale: 1,
+      effectiveScale: 1,
+      mode: "letterboxed",
+    });
+
+    // Zoomed canvas combines appliedZoom with fitScale.
+    const zoomed = computeRemoteGridCanvasLayout({
+      grid: { cols: 120, rows: 40 },
+      cell: { width: 20, height: 40 },
+      viewport: { width: 600, height: 400 },
+      appliedZoom: 2,
+    });
+    expect(zoomed).toEqual({
+      width: 2400,
+      height: 1600,
+      left: 0,
+      top: 0,
+      fitScale: 0.5,
+      effectiveScale: 0.25,
+      mode: "scaled",
+    });
+
+    // Exact match -> no shrink, no offset.
+    const exact = computeRemoteGridCanvasLayout({
+      grid: { cols: 80, rows: 24 },
+      cell: { width: 10, height: 20 },
+      viewport: { width: 800, height: 480 },
+      appliedZoom: 1,
+    });
+    expect(exact?.mode).toBe("exact");
+
+    // Local grid estimation keeps pendingSize accurate while watching.
+    expect(estimateLocalTerminalGrid({
+      cell: { width: 10, height: 20 },
+      viewport: { width: 950, height: 500 },
+      appliedZoom: 1,
+    })).toEqual({ cols: 95, rows: 25 });
+
+    // Input-right badge copy stays neutral (does not claim another device is definitely typing).
+    const ko = getT("ko");
+    const en = getT("en");
+    expect(ko("terminal.inputRight.takeInput")).toBe("입력 가져오기");
+    expect(ko("terminal.inputRight.watching")).toContain("입력 가져오기");
+    expect(en("terminal.inputRight.takeInput")).toBe("Take input");
+    expect(en("terminal.inputRight.watching")).toContain("take input");
+  });
+
+  it("automatically reconnects a chat socket after an unexpected server disconnect (canary parity)", async () => {
+    let ticketCalls = 0;
+    const fetchImpl = vi.fn(async () => {
+      ticketCalls += 1;
+      return new Response(JSON.stringify({ ticket: `chat-ticket-${ticketCalls}`, ttlMs: 10_000 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const states: string[] = [];
+    const sockets: Array<ChatWebSocketLike & { open(): void }> = [];
+
+    const session = createChatSocketSession({
+      objectiveId: "chat-obj-1",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      location: { host: "console.test", protocol: "http:" },
+      onConnection: (state) => states.push(state),
+      onEvent: () => undefined,
+      webSocketFactory: () => {
+        const ws: ChatWebSocketLike & { open(): void } = {
+          readyState: 0,
+          send: () => undefined,
+          close: () => {
+            (ws as { readyState: number }).readyState = 3;
+            ws.onclose?.();
+          },
+          onopen: null,
+          onmessage: null,
+          onclose: null,
+          onerror: null,
+          open: () => {
+            (ws as { readyState: number }).readyState = 1;
+            ws.onopen?.();
+          },
+        };
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    session.start();
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0]!.open();
+    expect(states).toEqual(["connecting", "open"]);
+
+    // Server restarts / drops socket -> loop re-requests ticket and opens socket #2 automatically.
+    sockets[0]!.close();
+    await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 2_000 });
+    sockets[1]!.open();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(states[states.length - 1]).toBe("open");
+
+    session.dispose();
   });
 });

@@ -12,8 +12,11 @@
  */
 
 export const TERMINAL_HUMAN_KEY_GRACE_MS = 60;
-export const TERMINAL_HUMAN_IME_FINALIZE_GRACE_MS = 120;
-export const TERMINAL_HUMAN_PASTE_GRACE_MS = 120;
+/**
+ * `compositionend`(확정)와 `paste`는 시간이 아니라 "다음 `onData` 하나"를 사람 입력으로 열되,
+ * 메인 스레드가 수백 ms 막혀도 첫 음절이 사라지지 않도록 넉넉한 상한(2초)만 둔다.
+ */
+export const TERMINAL_HUMAN_NEXT_INPUT_CAP_MS = 2_000;
 export const TERMINAL_HUMAN_POINTER_GRACE_MS = 60;
 export const TERMINAL_HUMAN_WHEEL_GRACE_MS = 60;
 
@@ -43,22 +46,27 @@ export interface TerminalHumanInputGate {
   onCompositionUpdate(): void;
   /**
    * IME 조합 종료.
-   * - `data === ""`(취소): 유예 창을 열지 않고 조합 상태만 내린다.
-   * - 그 외(확정): `TERMINAL_HUMAN_IME_FINALIZE_GRACE_MS` 유예 창을 연다.
+   * - `data === ""`(취소): 일회성 표식을 세우지 않고 조합 상태만 내린다.
+   * - 그 외(확정): "다음 `onData` 하나"를 사람 입력으로 여는 일회성 표식(상한 `TERMINAL_HUMAN_NEXT_INPUT_CAP_MS`)을 세운다.
    */
   onCompositionEnd(data?: string): void;
-  /** `paste` 이벤트 — `TERMINAL_HUMAN_PASTE_GRACE_MS` 유예 창을 연다. */
+  /** `paste` 이벤트 — "다음 `onData` 하나"를 사람 입력으로 여는 일회성 표식을 세운다. */
   onPaste(): void;
   /** `mouseTrackingMode !== "none"`인 TUI 포인터 클릭/누름·뗌. */
   notePointerClick(): void;
   /** `mouseTrackingMode !== "none"` 또는 대체 화면(alternate screen)에서의 휠. */
   noteWheel(): void;
-  /** 포커스 이탈 시 남은 조합 표식만 정리한다(직전 `compositionend` 유예 창은 끊지 않는다). */
+  /** 포커스 이탈 시 남은 조합 표식만 정리한다(직전 `compositionend` 일회성 표식은 끊지 않는다). */
   onFocusOut(): void;
   /** 키 바·확인 줄·IME Shift+Enter 등 프로그래매틱 사람 입력을 동기 재진입으로 감싼다. */
   runAsHumanInput<T>(fn: () => T): T;
-  /** 지금 도착한 `onData` / `onBinary`가 사람 입력 출처인지 판정한다. */
+  /** 지금 도착한 `onData` / `onBinary`가 사람 입력 출처인지 비소모로 확인한다. */
   isHumanInputActive(): boolean;
+  /**
+   * 지금 도착한 `onData` / `onBinary`가 사람 입력 출처인지 판정하고,
+   * `compositionend`/`paste`가 세운 일회성 표식이 있으면 이번 호출에서 소모(해제)한다.
+   */
+  consumeHumanInput(): boolean;
   dispose(): void;
 }
 
@@ -107,6 +115,8 @@ export function createTerminalHumanInputGate(
   const now = options.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
   let composing = false;
   let graceUntilMs = -Infinity;
+  /** `compositionend`(확정)·`paste`가 세우는 "다음 입력 하나" 표식의 만료 시각. 첫 입력 도착 시 즉시 내려간다. */
+  let pendingNextInputUntilMs = -Infinity;
   let programmaticDepth = 0;
   let disposed = false;
 
@@ -114,6 +124,12 @@ export function createTerminalHumanInputGate(
     if (disposed) return;
     const target = now() + durationMs;
     if (target > graceUntilMs) graceUntilMs = target;
+  };
+
+  const armNextInput = () => {
+    if (disposed) return;
+    const target = now() + TERMINAL_HUMAN_NEXT_INPUT_CAP_MS;
+    if (target > pendingNextInputUntilMs) pendingNextInputUntilMs = target;
   };
 
   return {
@@ -129,7 +145,7 @@ export function createTerminalHumanInputGate(
     onCompositionStart() {
       if (disposed) return;
       // 연속 한글 입력("한" 확정 직후 곧바로 "글" compositionstart)에서
-      // 직전 compositionend가 연 유예 창을 지우지 않는다.
+      // 직전 compositionend가 세운 일회성 표식을 지우지 않는다.
       composing = true;
     },
     onCompositionUpdate() {
@@ -140,10 +156,10 @@ export function createTerminalHumanInputGate(
       if (disposed) return;
       composing = false;
       if (data === "") return;
-      openGrace(TERMINAL_HUMAN_IME_FINALIZE_GRACE_MS);
+      armNextInput();
     },
     onPaste() {
-      openGrace(TERMINAL_HUMAN_PASTE_GRACE_MS);
+      armNextInput();
     },
     notePointerClick() {
       openGrace(TERMINAL_HUMAN_POINTER_GRACE_MS);
@@ -166,12 +182,24 @@ export function createTerminalHumanInputGate(
     isHumanInputActive() {
       if (disposed) return false;
       if (programmaticDepth > 0) return true;
-      return now() <= graceUntilMs;
+      const current = now();
+      return current <= pendingNextInputUntilMs || current <= graceUntilMs;
+    },
+    consumeHumanInput() {
+      if (disposed) return false;
+      if (programmaticDepth > 0) return true;
+      const current = now();
+      if (current <= pendingNextInputUntilMs) {
+        pendingNextInputUntilMs = -Infinity;
+        return true;
+      }
+      return current <= graceUntilMs;
     },
     dispose() {
       disposed = true;
       composing = false;
       graceUntilMs = -Infinity;
+      pendingNextInputUntilMs = -Infinity;
       programmaticDepth = 0;
     },
   };

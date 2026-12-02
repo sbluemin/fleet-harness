@@ -6,13 +6,13 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal as XtermTerminal, type ITheme } from "@xterm/xterm";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { MobileTerminalKeyBar, NO_LATCHED_MODIFIERS, TerminalConfirmRow, TerminalKeyBar, type TerminalKeyBarModifiers } from "./terminal-key-bar.js";
 import { applyTerminalModifiers, terminalKeySequence, type TerminalKeyId } from "./terminal-key-sequences.js";
 import { createImeShiftEnterHandler } from "./ime-shift-enter.js";
 import { createTerminalAlternateScreenController } from "./terminal-alternate-screen.js";
-import { createTerminalConnection, type TerminalConnection, type TerminalConnectionStatus } from "./terminal-connection.js";
+import { createTerminalConnection, type TerminalConnection, type TerminalConnectionStatus, type TerminalGridSize } from "./terminal-connection.js";
 import { bindTerminalHumanInputDomListeners, createTerminalHumanInputGate, type TerminalHumanInputGate } from "./terminal-human-input.js";
 import { describeTerminalFailure } from "./terminal-failure.js";
 import { createTerminalCopyOnSelect } from "./terminal-copy-on-select.js";
@@ -302,6 +302,7 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const inactiveFlushMs = terminalInactiveFlushMs(terminalInactiveFlush);
   const t = getT(locale);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<XtermTerminal | null>(null);
   const connectionRef = useRef<TerminalConnection | null>(null);
@@ -330,9 +331,13 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
   // fit을 먼저 실행하면 전환 끝의 observer fit까지 두 번 PTY resize/full refresh가 나가므로,
   // refresh 필요 여부만 OR해 마지막 geometry 알림 뒤 한 번에 처리한다.
   const scheduleFitAndResizeRef = useRef<((refresh?: boolean) => void) | null>(null);
+  const fitAndResizeRef = useRef<((refresh?: boolean) => void) | null>(null);
+  const cellSizeRef = useRef<{ readonly width: number; readonly height: number } | null>(null);
   // 실제 보정에 반영된 줌(=settle된 zoom). zoom prop은 보간 중 매 프레임 바뀌므로 디바운스로 이 값에 수렴시킨다.
   // 초기값을 zoom으로 두어 이미 확대된 패널이 마운트될 때 첫 렌더부터 올바른 스타일을 갖게 한다.
   const [appliedZoom, setAppliedZoom] = useState(zoom);
+  const appliedZoomRef = useRef(appliedZoom);
+  appliedZoomRef.current = appliedZoom;
   // 터치도 사용자가 설정한 글꼴 크기에서 시작한다. 핀치 배율은 이 표면에만 적용하며
   // 서버 설정을 덮어쓰거나 다른 터미널의 크기를 바꾸지 않는다.
   const [touchFontScale, setTouchFontScale] = useState(1);
@@ -384,6 +389,13 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
   // 상태와 이유를 한 문자열로 이어 붙이면 화면이 그 문자열을 그대로 그리게 된다 — 그러면
   // 사용자는 기계 코드를 읽고, 이유를 사람 문장으로 옮길 자리가 사라진다. 둘은 갈라 둔다.
   const [status, setStatus] = useState<{ readonly kind: TerminalConnectionStatus; readonly code?: string }>({ kind: "connecting" });
+  const statusKindRef = useRef<TerminalConnectionStatus>("connecting");
+  // 계약 8절: `input`·`grid` 프레임 상태(`null` = 구 서버 또는 아직 미수신).
+  const [inputHeld, setInputHeld] = useState<boolean | null>(null);
+  const inputHeldRef = useRef<boolean | null>(null);
+  const [serverGrid, setServerGrid] = useState<TerminalGridSize | null>(null);
+  const serverGridRef = useRef<TerminalGridSize | null>(null);
+  const [remoteGridLayout, setRemoteGridLayout] = useState<TerminalRemoteGridLayout | null>(null);
   // 서버가 등급을 잠갔으면 되찾기를 제안하지 않는다 — 눌러도 다시 관전으로 돌아오는 버튼은 거짓이다.
   const [controlLocked, setControlLocked] = useState(false);
   const [copiedAt, setCopiedAt] = useState(0);
@@ -665,6 +677,9 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
       let alternateScreenController: ReturnType<typeof createTerminalAlternateScreenController> | null = null;
       let attachedGeneration: number | undefined;
       let restoreReplayPosition = true;
+      let syncRemoteGridImpl: (refresh?: boolean) => void = () => undefined;
+      const isFollowingRemoteGrid = () => (inputHeldRef.current === false || statusKindRef.current === "viewer")
+        && serverGridRef.current !== null;
       const connection = createTerminalConnection({
         objectiveId,
         ticketPath,
@@ -672,12 +687,13 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
         wsPath,
         // spawn env COLORFGBG 힌트 — 연결 생성 시점의 최신 극성으로 고정된다(PTY는 최초 spawn 시 env 확정).
         colorScheme: colorSchemeRef.current,
-        isHumanInput: () => humanInputGate.isHumanInputActive(),
+        isHumanInput: () => humanInputGate.consumeHumanInput(),
         terminal: {
           onData: (listener) => terminal.onData((data) => {
-            // 입력권이 없는(`held === false`) 동안 터미널 자동 응답이 스크롤 바닥 추적이나
-            // 모바일 수식키 걸쇠를 소비하지 않도록 사람 입력 출처가 아니면 여기서 바로 거른다.
-            if (connectionRef.current?.getInputHeld() === false && !humanInputGate.isHumanInputActive()) return;
+            // 입력권이 없고 `take_input`도 아직 안 보낸 동안 터미널 자동 응답이 스크롤 바닥 추적이나
+            // 모바일 수식키 걸쇠를 소비하지 않도록 비소모 확인으로 먼저 거른다.
+            const conn = connectionRef.current;
+            if (conn?.getInputHeld() === false && !conn.isTakeInputPending() && !humanInputGate.isHumanInputActive()) return;
             // xterm's normal scrollOnUserInput behavior resumes follow for every local input,
             // not only Enter. Keep the explicit follow state in lockstep with it.
             restoredPositionRef.current = undefined;
@@ -744,29 +760,98 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
           terminal.write(`${TERMINAL_FULL_RESET}${staleTranscript(terminal)}${sessionDivider(restarted ? "consoleRestarted" : "replaced", localeRef.current)}`);
         },
         onControlLockChange: (lock) => { setControlLocked(lock === "locked"); },
+        onInputHeldChange: (nextHeld) => {
+          const wasFollowing = isFollowingRemoteGrid();
+          inputHeldRef.current = nextHeld;
+          setInputHeld(nextHeld);
+          if (isFollowingRemoteGrid()) {
+            syncRemoteGridImpl(true);
+          } else if (wasFollowing) {
+            setRemoteGridLayout(null);
+          }
+        },
+        onGridChange: (nextGrid) => {
+          const wasFollowing = isFollowingRemoteGrid();
+          serverGridRef.current = nextGrid;
+          setServerGrid(nextGrid);
+          if (isFollowingRemoteGrid()) {
+            syncRemoteGridImpl(false);
+          } else if (wasFollowing) {
+            setRemoteGridLayout(null);
+          }
+        },
         onStatus: (nextStatus, message) => {
+          statusKindRef.current = nextStatus;
           if (nextStatus === "live") setHadLive(true);
           setStatus({ kind: nextStatus, code: message });
           if (nextStatus === "closed" && message === "terminal_unavailable") onUnavailableRef.current?.();
+          if (isFollowingRemoteGrid()) syncRemoteGridImpl(false);
         },
       });
       connectionRef.current = connection;
       acknowledgeOutput = (bytes) => connection.acknowledge(bytes);
+
+      const measureCellSize = () => {
+        const screen = container.querySelector<HTMLElement>(".xterm-screen");
+        if (screen && screen.clientWidth > 0 && screen.clientHeight > 0 && terminal.cols > 0 && terminal.rows > 0) {
+          const measured = { width: screen.clientWidth / terminal.cols, height: screen.clientHeight / terminal.rows };
+          cellSizeRef.current = measured;
+          onCellWidthRef.current?.(measured.width);
+          return measured;
+        }
+        return cellSizeRef.current;
+      };
+
+      const syncRemoteGrid = (refresh = false) => {
+        const grid = serverGridRef.current;
+        if (!grid || !isFollowingRemoteGrid()) return;
+        scrollFollow.preserveAfterGeometryChange(() => {
+          if (terminal.cols !== grid.cols || terminal.rows !== grid.rows) {
+            terminal.resize(grid.cols, grid.rows);
+          }
+          const cell = measureCellSize();
+          const box = viewportRef.current ?? container;
+          const viewportSize = { width: box.clientWidth, height: box.clientHeight };
+          if (cell && viewportSize.width > 0 && viewportSize.height > 0) {
+            const nextLayout = computeRemoteGridCanvasLayout({
+              grid,
+              cell,
+              viewport: viewportSize,
+              appliedZoom: appliedZoomRef.current,
+            });
+            setRemoteGridLayout((prev) => (sameRemoteGridLayout(prev, nextLayout) ? prev : nextLayout));
+            // 관찰 중 창 크기가 바뀌어도 pendingSize는 최신으로 유지해 held: true 도착 즉시 협상한다.
+            const localEstimate = estimateLocalTerminalGrid({
+              cell,
+              viewport: viewportSize,
+              appliedZoom: appliedZoomRef.current,
+            });
+            if (localEstimate) connection.resize(localEstimate.cols, localEstimate.rows);
+          }
+          if (refresh) terminal.refresh(0, terminal.rows - 1);
+          alternateScreenEdgeFill?.schedulePaint();
+        });
+      };
+      syncRemoteGridImpl = syncRemoteGrid;
 
       // 여기에 terminal.refresh(0, rows-1)를 두지 않는다. 격자가 바뀌었으면 xterm이 resize 경로에서
       // 이미 전체 refresh를 예약했고(RenderService가 bufferService.onResize와 handleResize 양쪽에서),
       // 바뀌지 않았으면 다시 그릴 내용이 없다. 어느 쪽이든 이 호출은 같은 rAF로 합쳐지는 낭비이고,
       // WebGL 경로에서는 커서 blink 애니메이션까지 되감는다. 스크롤 복원은 아래 wrapper가 소유한다.
       const fitAndResize = (refresh = false) => {
+        if (isFollowingRemoteGrid()) {
+          syncRemoteGrid(refresh);
+          return;
+        }
         scrollFollow.preserveAfterGeometryChange(() => {
           fitAddon.fit();
-          const screenWidth = container.querySelector<HTMLElement>(".xterm-screen")?.clientWidth ?? 0;
-          if (screenWidth > 0 && terminal.cols > 0) onCellWidthRef.current?.(screenWidth / terminal.cols);
+          measureCellSize();
           connection.resize(terminal.cols, terminal.rows);
           if (refresh) terminal.refresh(0, terminal.rows - 1);
           alternateScreenEdgeFill?.schedulePaint();
         });
       };
+      fitAndResizeRef.current = fitAndResize;
       const scheduleFitAndResize = (refresh = false) => {
         refreshAfterFit ||= refresh;
         if (resizeDebounce) clearTimeout(resizeDebounce);
@@ -781,7 +866,12 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
       scheduleFitAndResizeRef.current = scheduleFitAndResize;
       alternateScreenController = createTerminalAlternateScreenController({
         terminal,
-        fitAddon,
+        fitAddon: {
+          fit: () => {
+            if (isFollowingRemoteGrid()) return;
+            fitAddon.fit();
+          },
+        },
         resizePty: connection.resize,
         isReplaying: () => replayingScrollback,
         onAlternateScreenChange: alternateScreenEdgeFill?.setActive,
@@ -822,8 +912,9 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
         if (activeRef.current !== false && !keyPanelOpenRef.current) terminal.focus();
       };
 
+      // 원격 격자 축소/여백 중 .terminal-canvas 크기가 바뀌어도 재귀 관찰이 돌지 않도록 .terminal-viewport를 관찰한다.
       resizeObserver = new ResizeObserver(() => scheduleFitAndResize());
-      resizeObserver.observe(container);
+      resizeObserver.observe(viewportRef.current ?? container);
       void runInitialFit();
 
       cleanupMountedTerminal = () => {
@@ -863,6 +954,10 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
         scrollFollowRef.current = null;
         fitAddonRef.current = null;
         scheduleFitAndResizeRef.current = null;
+        fitAndResizeRef.current = null;
+        cellSizeRef.current = null;
+        inputHeldRef.current = null;
+        serverGridRef.current = null;
         // xterm WebglAddon(0.19.0)은 terminal.dispose() 시 AddonManager가 addon을 자동 정리하는
         // 경로에 내부 버그가 있어 TypeError(reading "_isDisposed")를 던질 수 있다. 이 예외가
         // useEffect cleanup 밖으로 전파되면 error boundary가 없는 React 트리가 통째로 언마운트되어
@@ -1077,6 +1172,22 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
    */
   const isViewing = status.kind === "viewer";
   /**
+   * 계약 8절: 1.0 서버의 control 소켓이 입력권을 쥐지 않은 상태(`held === false`).
+   * 읽기 전용(`viewer`)과 달리 키·한글·붙여넣기·TUI 클릭·휠 또는 [입력 가져오기]로 즉시 입력권을 가져올 수 있으므로
+   * stdin과 키 바는 열어 두고, 서버 격자(`grid`)를 축소·여백으로 표시한다.
+   */
+  const isWatchingWithoutInputRight = isLive && inputHeld === false;
+  const remoteGridActive = (isWatchingWithoutInputRight || isViewing) && serverGrid !== null;
+  const wasRemoteGridActiveRef = useRef(false);
+  useLayoutEffect(() => {
+    const wasActive = wasRemoteGridActiveRef.current;
+    wasRemoteGridActiveRef.current = remoteGridActive;
+    // 입력권을 되찾아 원격 격자 축소·여백을 푼 직후(.terminal-canvas가 inset:0으로 복귀한 뒤) 로컬 크기로 다시 맞춘다.
+    if (wasActive && !remoteGridActive) {
+      fitAndResizeRef.current?.(true);
+    }
+  }, [remoteGridActive]);
+  /**
    * 실패는 상태 줄이 아니라 알림으로 나간다. 한 줄짜리 상태는 "무슨 일"까지만 실을 수 있어
    * 왜와 할 일을 담을 자리가 없고, 그 자리를 기계 코드가 대신 차지해 왔다.
    */
@@ -1092,6 +1203,21 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
         transform: `scale(${1 / appliedZoom})`,
         transformOrigin: "0 0",
       };
+  const canvasStyle: CSSProperties | undefined = remoteGridActive && remoteGridLayout
+    ? {
+        inset: "auto",
+        left: remoteGridLayout.left,
+        top: remoteGridLayout.top,
+        width: remoteGridLayout.width,
+        height: remoteGridLayout.height,
+        ...(remoteGridLayout.effectiveScale === 1
+          ? {}
+          : {
+              transform: `scale(${remoteGridLayout.effectiveScale})`,
+              transformOrigin: "0 0",
+            }),
+      }
+    : zoomStyle;
 
   return (
     <section className="terminal-stage" aria-label={t("terminal.aria")}>
@@ -1116,9 +1242,34 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
               </button>
             )}
           </div>
+        ) : isWatchingWithoutInputRight ? (
+          <div
+            className="terminal-viewer-badge"
+            role="status"
+            data-input-right="watching"
+            data-grid={serverGrid ? `${serverGrid.cols}x${serverGrid.rows}` : undefined}
+          >
+            <span className="terminal-viewer-badge-dot" aria-hidden="true" />
+            <span className="terminal-viewer-badge-text">{t("terminal.inputRight.watching")}</span>
+            <button
+              type="button"
+              className="terminal-viewer-badge-action"
+              onClick={() => {
+                connectionRef.current?.takeInput();
+                terminalRef.current?.focus();
+              }}
+            >
+              {t("terminal.inputRight.takeInput")}
+            </button>
+          </div>
         ) : null}
-        <div className="terminal-viewport">
-          <div className="terminal-canvas" ref={containerRef} style={zoomStyle} />
+        <div
+          className="terminal-viewport"
+          ref={viewportRef}
+          data-remote-grid={remoteGridActive ? "true" : undefined}
+          data-remote-grid-mode={remoteGridActive && remoteGridLayout ? remoteGridLayout.mode : undefined}
+        >
+          <div className="terminal-canvas" ref={containerRef} style={canvasStyle} />
           {inputLocked ? (
             <div className="terminal-copy-notice" role="status">{t("terminal.connection.inputLocked")}</div>
           ) : copiedAt !== 0 && !isViewing ? (
@@ -1636,6 +1787,89 @@ export function isTerminalScrollPointer(event: PointerEvent, scrollHost: HTMLEle
 
 function isTerminalScrollbackKey(event: KeyboardEvent): boolean {
   return event.key === "PageUp" || event.key === "PageDown" || event.key === "Home" || event.key === "End";
+}
+
+export interface TerminalRemoteGridLayout {
+  readonly width: number;
+  readonly height: number;
+  readonly left: number;
+  readonly top: number;
+  readonly fitScale: number;
+  readonly effectiveScale: number;
+  readonly mode: "exact" | "letterboxed" | "scaled";
+}
+
+/**
+ * 입력권이 없는 화면이 서버 격자(`grid.cols × grid.rows`)를 자기 뷰포트에 맞춰
+ * 균등 축소(`scaled`) 또는 중앙 여백(`letterboxed`)으로 그릴 캔버스 배치 계산(계약 8절).
+ */
+export function computeRemoteGridCanvasLayout(params: {
+  readonly grid: TerminalGridSize;
+  readonly cell: { readonly width: number; readonly height: number };
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly appliedZoom: number;
+}): TerminalRemoteGridLayout | null {
+  const { grid, cell, viewport, appliedZoom } = params;
+  if (
+    grid.cols <= 0 || grid.rows <= 0
+    || cell.width <= 0 || cell.height <= 0
+    || viewport.width <= 0 || viewport.height <= 0
+    || appliedZoom <= 0
+  ) {
+    return null;
+  }
+  const naturalLayoutWidth = grid.cols * cell.width;
+  const naturalLayoutHeight = grid.rows * cell.height;
+  const visualNaturalWidth = naturalLayoutWidth / appliedZoom;
+  const visualNaturalHeight = naturalLayoutHeight / appliedZoom;
+  const fitScale = Math.min(1, viewport.width / visualNaturalWidth, viewport.height / visualNaturalHeight);
+  const renderedWidth = visualNaturalWidth * fitScale;
+  const renderedHeight = visualNaturalHeight * fitScale;
+  const left = Math.max(0, Math.floor((viewport.width - renderedWidth) / 2));
+  const top = Math.max(0, Math.floor((viewport.height - renderedHeight) / 2));
+  const effectiveScale = fitScale / appliedZoom;
+  const mode: TerminalRemoteGridLayout["mode"] = fitScale < 0.999
+    ? "scaled"
+    : left > 0 || top > 0
+      ? "letterboxed"
+      : "exact";
+  return {
+    width: Math.ceil(naturalLayoutWidth),
+    height: Math.ceil(naturalLayoutHeight),
+    left,
+    top,
+    fitScale,
+    effectiveScale,
+    mode,
+  };
+}
+
+export function estimateLocalTerminalGrid(params: {
+  readonly cell: { readonly width: number; readonly height: number };
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly appliedZoom: number;
+}): TerminalGridSize | null {
+  const { cell, viewport, appliedZoom } = params;
+  if (cell.width <= 0 || cell.height <= 0 || viewport.width <= 0 || viewport.height <= 0 || appliedZoom <= 0) {
+    return null;
+  }
+  const visualCellW = cell.width / appliedZoom;
+  const visualCellH = cell.height / appliedZoom;
+  const cols = Math.max(2, Math.floor(viewport.width / visualCellW));
+  const rows = Math.max(1, Math.floor(viewport.height / visualCellH));
+  return { cols, rows };
+}
+
+function sameRemoteGridLayout(a: TerminalRemoteGridLayout | null, b: TerminalRemoteGridLayout | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.width === b.width
+    && a.height === b.height
+    && a.left === b.left
+    && a.top === b.top
+    && a.fitScale === b.fitScale
+    && a.effectiveScale === b.effectiveScale
+    && a.mode === b.mode;
 }
 
 export function createTerminalOutputScheduler(
