@@ -3,7 +3,7 @@ import {
   PopupPortal,
   getOwnerDocument,
   getOwnerWindow,
-  isDomNode,
+  type PopupDismissReason,
   usePopupDismiss,
   usePopupFocus,
   usePopupLayerId,
@@ -272,6 +272,29 @@ export function useSelect({
     };
   }, [isOpen, updatePopupPosition]);
 
+  const anchorRefs = React.useMemo(() => [rootRef] as const, []);
+
+  const dismissSelect = React.useCallback(
+    (reason: PopupDismissReason) => {
+      close();
+      if (reason === "escape") {
+        const trigger = triggerRef.current;
+        getOwnerWindow(trigger)?.focus?.();
+        trigger?.focus();
+      }
+    },
+    [close],
+  );
+
+  // layerId를 생략해 감싸고 있는 대화상자·팝오버의 자식 층으로 등록한다(Escape·바깥 클릭 LIFO 보장).
+  usePopupDismiss({
+    open: isOpen,
+    surfaceRef: popupRef,
+    anchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: dismissSelect,
+  });
+
   React.useEffect(() => {
     if (!isOpen) return;
     const triggerDoc = getOwnerDocument(triggerRef.current);
@@ -281,23 +304,7 @@ export function useSelect({
     if (triggerDoc && triggerDoc !== popupDoc) docs.push(triggerDoc);
     if (docs.length === 0) return;
 
-    const onPointerDown = (event: PointerEvent) => {
-      if (!isDomNode(event.target)) return;
-      if (rootRef.current?.contains(event.target)) return;
-      if (popupRef.current?.contains(event.target)) return;
-      close();
-    };
-
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-        const trigger = triggerRef.current;
-        getOwnerWindow(trigger)?.focus?.();
-        trigger?.focus();
-        return;
-      }
       if (event.key === "Tab") {
         close();
         return;
@@ -356,12 +363,10 @@ export function useSelect({
     };
 
     for (const doc of docs) {
-      doc.addEventListener("pointerdown", onPointerDown, true);
       doc.addEventListener("keydown", onKeyDown, true);
     }
     return () => {
       for (const doc of docs) {
-        doc.removeEventListener("pointerdown", onPointerDown, true);
         doc.removeEventListener("keydown", onKeyDown, true);
       }
     };

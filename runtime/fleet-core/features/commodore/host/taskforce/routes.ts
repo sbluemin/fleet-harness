@@ -6,6 +6,10 @@ import { z } from "zod";
 
 import {
   TASKFORCE_ROUTE_NAMES,
+  type TaskforceJudgingStatus,
+  type TaskforceState,
+} from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import {
   taskforceCreateSchema,
   taskforceIdOnlySchema,
   taskforceImageQuerySchema,
@@ -14,9 +18,7 @@ import {
   taskforcePostSchema,
   taskforceReadSchema,
   taskforceUpdateSchema,
-  type TaskforceJudgingStatus,
-  type TaskforceState,
-} from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+} from "../schemas/taskforce.js";
 import { safeErrorCode, TaskforceStoreError } from "../errors.js";
 import type { TaskforceStore } from "./store.js";
 

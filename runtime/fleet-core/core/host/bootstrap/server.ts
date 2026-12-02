@@ -84,7 +84,7 @@ import { bindComputerUseApprovals } from "../../../features/computer-use/host/ap
 import { createUseContext } from "../../../features/execution/host/use-context.js";
 import type { ObjectiveRecord } from "../../../features/objectives/host/records/objective-records-domain.js";
 import { createObjectiveRecordsStore, createObjectiveRecordsRouter, createSanitizedOpDto } from "../../../features/objectives/host/records/objective-records-domain.js";
-import { CONTROL_CHANGED_EVENT, CONTROL_HOLDER_EVENT_CHANNEL, CONTROL_RECLAIMED_EVENT, controlChangedSnapshot, controlReclaimedSnapshot, type ControlHolderSnapshot, type ControlReclaimedReason } from "../../../features/remote-access/host/access-control-contract.js";
+import { CONTROL_RECLAIMED_EVENT, controlReclaimedSnapshot, type ControlReclaimedReason } from "../../../features/remote-access/host/access-control-contract.js";
 import { parseAccessLink, sanitizeAccessLabel } from "../../../features/remote-access/host/access-link.js";
 import { createAccessRegistry, createLoopbackListenerIdentity, listenerAuthority, listenerOrigin, readPairingCookie, readSessionCookie, resolveListenerIdentity, type AccessAudience, type AccessClass, type ListenerIdentity } from "../../../features/remote-access/host/auth.js";
 import { createPairedDeviceStore } from "../../../features/remote-access/host/paired-devices.js";
@@ -112,7 +112,7 @@ import type { ConsoleHealth, ConsoleObserverStatus } from "../transport/console-
 import { CONSOLE_SECURITY_HEADERS, encodeSseData, isLoopbackRemoteAddress, startSseKeepaliveLifecycle, withSecurityHeaders } from "../transport/http-infra.js";
 import { RouteRegistry, UpgradeRegistry } from "../transport/route-registry/registry.js";
 import { createRemoteSessionBindings } from "../transport/remote-session-bindings.js";
-import { createStaticConsoleHandler } from "../transport/static-console.js";
+import { createStaticConsoleHandler, hasStaticConsoleAssets } from "../transport/static-console.js";
 import type { DesktopShellUpdateCommandKind, DesktopShellUpdateCommandSnapshot, DesktopShellUpdateSnapshot } from "../shell/desktop-contract.js";
 import { listLocalConsoles } from "./local-consoles.js";
 import { createConsoleLock, type ConsoleLockHandle } from "./lock.js";
@@ -621,14 +621,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   // 리스너와 수명을 같이한다 — 영속되는 값이 아니라 지금 열려 있는 문에 대한 계량이다.
   const remoteJoinGuard = createRemoteJoinGuard();
   let boundPort: number | null = null;
-  /**
-   * 세션 종료는 보유자 변화일 수 있으므로 제어 신호를 낸다. 종료 신호는 다른 레지스트리 호출 안에서
-   * 도는 일이 많아(prune) 브로드캐스트를 그 자리에서 부르면 listSessions -> prune으로 되돌아온다.
-   * 다음 틱으로 미뤄 재진입을 끊고, 같은 틱의 여러 종료를 한 번으로 합친다.
-   */
-  let controlEndNotifyQueued = false;
-  /** 마지막으로 알린 보유자의 공개 이름. 바뀌지 않은 사실을 신호로 내보내지 않기 위한 기준이다. */
-  let lastPublishedControlHolder: string | null = null;
   /** 원격 세션마다 그 세션으로 입장한 응답·업그레이드 소켓. 세션이 끝나면 여기서 한꺼번에 닫는다. */
   // access는 아래에서 만든다. 묶기는 요청이 들어온 뒤에만 일어나므로 그때는 이미 있다.
   const remoteSessionBindings = createRemoteSessionBindings({ isLive: (handle) => access.isSessionLive(handle), onFailure: recordFailure });
@@ -647,17 +639,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         try { endSessionStreams(handle, notice); } catch (error) { recordFailure("session_stream_end_failed", error); }
         try { forgetShellOwner(handle); } catch (error) { recordFailure("session_shell_forget_failed", error); }
         try { remotePreview.forgetSession(handle); } catch (error) { recordFailure("remote_preview_forget_failed", error); }
+        // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤만 걷고 다른 원격 세션의 맞춤은 유지한다.
+        try { browserService.clearRemoteFitsForOwner(handle); } catch (error) { recordFailure("browser_remote_fit_clear_failed", error); }
         remoteSessionBindings.closeSession(handle);
       }
-      // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤도 그 자리에서 걷는다 — 리스 만료까지 실행 측 크기를 붙들지 않는다.
-      try { browserService.clearAllRemoteFits(); } catch (error) { recordFailure("browser_remote_fit_clear_failed", error); }
-      if (controlEndNotifyQueued) return;
-      controlEndNotifyQueued = true;
-      queueMicrotask(() => {
-        controlEndNotifyQueued = false;
-        // reconcile은 이 제어 갱신에서 한 번만 한다.
-        try { broadcastControlChanged(); } catch (error) { recordFailure("session_end_notification_failed", error); }
-      });
     },
   });
   const remoteIdentityStore = createRemoteIdentityStore(durablePaths.dir);
@@ -1337,7 +1322,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       validateHost: isRequestHostAllowed,
       isTerminalAuthorized,
       isLockAuthorized,
-      resolveTerminalSocketRole,
       isWriteAdmitted,
       expectedOrigin: expectedOriginFor,
     },
@@ -1518,8 +1502,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // homeOrigin이 비면 그 창은 더 이상 집을 주장하지 않는다 — 빈 스냅샷을 남기는 대신 지운다.
       if (snapshot.homeOrigin === null) desktopShellsByOwner.delete(owner);
       else desktopShellsByOwner.set(owner, snapshot);
-      // 이 게시에서 원격 조작 자격이 사라졌다면 시청 측이 선언한 맞춤도 즉시 걷는다.
-      if (hadRemoteControl && !shellHasRemoteControl(owner)) { try { browserService.clearAllRemoteFits(); } catch { /* 다음 상태가 정리한다. */ } }
+      // 이 게시에서 원격 조작 자격이 사라졌다면 그 세션이 선언한 시청 맞춤만 즉시 걷는다.
+      if (hadRemoteControl && !shellHasRemoteControl(owner)) { try { browserService.clearRemoteFitsForOwner(owner); } catch { /* 다음 상태가 정리한다. */ } }
       // 이 게시는 화면이 이미 물어본 뒤에 도착했을 수 있다(재기동·새로고침). 그 창에만 실어 보낸다.
       broadcastDesktopShellChanged(owner, snapshot);
       // 원격 조작 능력이 이 게시에 실리거나 빠지면, 이미 열린 투영의 remoteControl 도 다시 보낸다.
@@ -1634,11 +1618,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (publishedShell !== undefined) writeObjectiveSse(subscriber, encodeSseData(DESKTOP_SHELL_EVENT, publishedShell));
       const publishedShellUpdate = shellOwner === null ? undefined : desktopShellUpdatesByOwner.get(shellOwner);
       if (publishedShellUpdate !== undefined) writeObjectiveSse(subscriber, encodeSseData(DESKTOP_SHELL_UPDATE_EVENT, publishedShellUpdate));
-      // 루프백은 붙는 순간 현재 보유자를 받는다 — 커튼은 세션이 열린 뒤에 새로고침한 화면에서도
-      // 떠 있어야 하고, 이벤트만으로는 그 사이에 놓친 사실을 되찾을 수 없다.
-      if (audience === "local") {
-        writeObjectiveSse(subscriber, encodeSseData(CONTROL_CHANGED_EVENT, controlChangedSnapshot(currentControlHolder())));
-      }
       // 다른 화면이 붙어도 엔진 호스트와 탭은 그대로다. 가용성만 다시 알린다.
       if (!objectiveRecordSseSubscribers.has(subscriber)) return;
       browserService.reconcile();
@@ -1742,6 +1721,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     surfaceMode: (req) => surfaceModeOfRequest(req),
     isNativeBrowserWrite: (req) => isNativeBrowserWrite(req),
     isRemoteBrowserControl: (req) => isRemoteBrowserControl(req),
+    remoteFitOwner: (req) => remoteDesktopSession(req)?.handle ?? null,
     remoteViewerOpen: (req) => {
       const owner = remoteDesktopSession(req)?.handle;
       if (!owner) return false;
@@ -2274,11 +2254,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     return `${listener.secure ? "https" : "http"}://${listenerAuthority(listener.host, listener.port, listener.secure)}`;
   }
 
-  function resolveTerminalSocketRole(req: http.IncomingMessage): "control" | "viewer" {
-    if (!isLoopbackListener(req)) return "control";
-    return access.hasSession("remote", "full") ? "viewer" : "control";
-  }
-
   function handleContract(req: http.IncomingMessage, res: http.ServerResponse): void {
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.setHeader("Allow", "GET, HEAD");
@@ -2688,58 +2663,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   /**
-   * 제어를 쥔 원격. full 등급 세션만 보유자가 된다 — monitoring은 명령을 실행하지 못하므로
-   * 그 접속으로 화면을 덮으면 아무것도 못 하는 관전자 때문에 콘솔이 잠긴다.
-   *
-   * 상한이 1이므로 목록에서 가장 먼저 나오는 하나가 곧 보유자다.
-   */
-  function currentControlHolder(): ControlHolderSnapshot | null {
-    for (const session of access.listSessions("remote")) {
-      if (session.access !== "full") continue;
-      return { handle: session.handle, device: session.device, openedAt: session.openedAt };
-    }
-    return null;
-  }
-
-  /**
-   * 보유자 변화는 이 기계 앞에 앉은 사람에게만 간다. 원격은 다른 세션의 존재를 알 이유가 없다.
-   *
-   * `resend`는 사실이 그대로일 때도 프레임을 한 번 더 내보낸다. 유령 보유자를 향한 회수처럼
-   * 서버는 아무것도 바뀌지 않았는데 화면만 틀린 것을 그리고 있는 자리에만 쓴다.
-   */
-  function broadcastControlChanged(resend = false): void {
-    // 제어 보유자는 브라우저 엔진과 무관하다. 원격이 붙거나 떠나도 관리 Desktop 의 탭은 닫지 않는다.
-    /**
-     * 실제로 보유자가 바뀐 경우에만 알린다.
-     *
-     * 이 함수는 원격 세션이 오가는 모든 자리에서 불리는데, 그중에는 제어를 쥔 적 없는
-     * monitoring 세션의 조인·만료·회수도 있다. 그때까지 신호로 세면 터미널이 통째로 끊겼다
-     * 다시 붙으며 scrollback을 재생한다 — 아무것도 바뀌지 않았는데 화면이 깜빡인다.
-     *
-     * "없음"도 하나의 사실이므로 null끼리도 같은 것으로 본다. 옛 비교는 `undefined`와 `null`을
-     * 견주어 보유자가 없는 동안의 모든 호출을 프레임으로 만들었다 — 걸름이 가장 필요한 상태에서
-     * 걸러 내지 못한 셈이다.
-     */
-    const holder = currentControlHolder();
-    const handle = holder?.handle ?? null;
-    if (!resend && handle === lastPublishedControlHolder) return;
-    lastPublishedControlHolder = handle;
-    /**
-     * 플러그인 쪽이 먼저다. 이미 열려 있는 터미널 소켓은 티켓 발급 시점의 등급을 그대로
-     * 들고 있으므로, 화면이 새 사실을 그리기 전에 전송이 그 사실에 맞춰져야 한다.
-     *
-     * 구독자가 없어도 보낸다 — 이 신호의 수신자는 브라우저가 아니라 서버 안의 플러그인이다.
-     */
-    publishPluginEvent(CONTROL_HOLDER_EVENT_CHANNEL, { holder });
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    const data = encodeSseData(CONTROL_CHANGED_EVENT, controlChangedSnapshot(holder));
-    for (const subscriber of objectiveRecordSseSubscribers) {
-      if (subscriber.audience !== "local") continue;
-      writeObjectiveSse(subscriber, data);
-    }
-  }
-
-  /**
    * 이 세션으로 열려 있던 구독을 끝낸다. 세션이 죽어도 이미 열린 SSE는 스스로 끝나지 않으므로,
    * 남겨 두면 자격을 잃은 기기가 다음 브로드캐스트부터 Objective 갱신을 계속 받는다 — 이
    * 스트림에는 요청마다 걸리는 세션 게이트가 없다. 끊는 시점을 상대의 새로고침에 맡길 수 없다.
@@ -3097,9 +3020,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   const { handleObserverReleaseNotes, handleUpdateProgress, handleUpdateCheck, handleUpdateApply } = createUpdatesRoutes({ releaseNotes, updateCheck, updateApply, durablePaths, release, version, channel, isExactConsoleOrigin, isLoopbackListener, readJsonBody, writeJson, readUrl, currentRuntime: () => ({ lockHandle, activeEndpoint, activeLockFile }), publishDesktopUpdateRequest, stopAfterAcceptedUpdateApply });
 
-  const { handleAccessJoin } = createPairingRoutes({ access, pairedDeviceStore, remoteJoinGuard, listenerForRequest, readJsonBody, writeJson, withSecurityHeaders, broadcastControlChanged });
+  const { handleAccessJoin } = createPairingRoutes({ access, pairedDeviceStore, remoteJoinGuard, listenerForRequest, readJsonBody, writeJson, withSecurityHeaders });
 
-  const { handleRemoteAccessStatus, handleAccessLinkRevoke, handleAccessSessionRevoke, handlePairedDeviceRevoke, handleRemoteIdentityRotation, handleAccessLinkIssue } = createRemoteAdminRoutes({ access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState: () => ({ listeners, remoteFingerprint, remoteLastError }), isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, broadcastControlChanged, reconcileRemoteIdentity, consoleLabel });
+  const { handleRemoteAccessStatus, handleAccessLinkRevoke, handleAccessSessionRevoke, handlePairedDeviceRevoke, handleRemoteIdentityRotation, handleAccessLinkIssue } = createRemoteAdminRoutes({ access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState: () => ({ listeners, remoteFingerprint, remoteLastError }), isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, reconcileRemoteIdentity, consoleLabel });
 
   const { handleRemoteHosts, handleLocalConsoles, handleRemoteHostHandoff } = createRemoteHostsRoutes({ remoteHostStore, readListeners: () => listeners, listLocalConsoles, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent });
 
@@ -3430,6 +3353,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 인증서·페어링·공표 endpoint를 쓰는 원격 활성화는 lock 소유자만 한다.
       await startRemoteAccessGuarded(result.actualPort);
       lifecycle.activated();
+      if (!hasStaticConsoleAssets(release.packageRoot)) {
+        console.info("[fleet-console] Screen assets not found; serving API only.");
+      }
       // 실패 가능한 준비가 성공한 뒤에만 자동 정리를 시작한다. 그 전 실패의 cleanup은 이미 한 commit을 되돌리지 못한다.
       objectiveRecordArchive.startRetention();
     } catch (error) {
@@ -3616,9 +3542,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (owner === "local") continue;
       forgetShellOwner(owner);
     }
-    // 원격을 끄면 보유자도 사라진다. 알리지 않으면 커튼이 아무도 없는 콘솔 위에 남는다 —
-    // 신원 갱신도 리스너를 다시 여는 경로라 이 자리를 지난다.
-    broadcastControlChanged();
     await closeHttpServer(closing);
   }
 

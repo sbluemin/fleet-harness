@@ -3,12 +3,13 @@
  * 키는 예전 캔버스 저장(`fleet-console.canvas.<theaterId>`)의 `objectiveRecordOrder` 필드다.
  */
 
+import { getTransitionalStorage } from "../runtime/transitional/index.js";
+
 const STORAGE_KEY_PREFIX = "fleet-console.canvas.";
 
 export function readLegacyObjectiveOrder(theaterId: string): readonly string[] {
-  if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(storageKey(theaterId));
+    const raw = getTransitionalStorage().device.get(storageKey(theaterId));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     return isRecord(parsed) ? normalizeObjectiveOrder(parsed.objectiveRecordOrder) : [];
@@ -18,16 +19,16 @@ export function readLegacyObjectiveOrder(theaterId: string): readonly string[] {
 }
 
 export function clearLegacyObjectiveOrder(theaterId: string): void {
-  if (typeof window === "undefined") return;
   try {
-    const raw = window.localStorage.getItem(storageKey(theaterId));
+    const device = getTransitionalStorage().device;
+    const raw = device.get(storageKey(theaterId));
     if (!raw) return;
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || !("objectiveRecordOrder" in parsed)) return;
     delete parsed.objectiveRecordOrder;
-    window.localStorage.setItem(storageKey(theaterId), JSON.stringify(parsed));
+    device.set(storageKey(theaterId), JSON.stringify(parsed));
   } catch {
-    // 브라우저 저장소를 쓸 수 없으면 다음 수화에서 다시 시도한다.
+    // 저장소를 쓸 수 없으면 다음 수화에서 다시 시도한다.
   }
 }
 

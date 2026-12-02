@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 
 /** 콘솔 SSE 채널을 손으로 흘린다 — 서버가 어느 화면에 무엇을 보내는지는 서버 테스트가 고정한다. */
 const channels = new Map<string, Set<(payload: unknown) => void>>();
@@ -27,8 +28,10 @@ let objectUrls = 0;
 /** 1회 상태 읽기의 응답 — 없으면 로컬 화면처럼 404다. */
 let initialState: (() => Promise<Response>) | null = null;
 const mounted: (() => void)[] = [];
+let testStorage: BoundTestStorage | null = null;
 
 beforeEach(() => {
+  testStorage = bindTestStorage();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   channels.clear();
   frames = [];
@@ -53,6 +56,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const cleanup of mounted.splice(0)) cleanup();
+  testStorage?.unbind();
+  testStorage = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.desktopShell;

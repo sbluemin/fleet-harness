@@ -159,4 +159,4 @@ jobs:
       - name: Test POSIX Console signal lifecycle on built artifacts
         env:
           FLEET_BUILT_SMOKE: "1"
-        run: pnpm --filter @fleet-console/core exec vitest run tests/built/fleet-built-smoke.test.ts
+        run: pnpm --filter @fleet-console/core exec vitest run tests/built/fleet-built-smoke.test.ts tests/built/fleet-core-headless.test.ts
