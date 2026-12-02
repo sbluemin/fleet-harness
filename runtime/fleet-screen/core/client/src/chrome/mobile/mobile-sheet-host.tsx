@@ -397,7 +397,7 @@ function CreateSheet(_props: { readonly state: ConsoleState }) {
 function ConsoleSheet() {
   const t = useT();
   const appearance = useMobileAppearance();
-  const name = appearance.console?.label ?? window.location.hostname;
+  const name = appearance.console?.label ?? "Fleet Console";
   return (
     <MobileSheet title={t("mobile.sheet.console.title")} onClose={popMobileSheet}>
       <div className="mobile-sheet-row" aria-current="true">

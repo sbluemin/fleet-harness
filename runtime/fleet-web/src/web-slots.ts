@@ -1,3 +1,4 @@
+import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import type {
   ConnectionSlot,
   FontSlot,
@@ -13,23 +14,17 @@ import {
   type CreateWebConnectionOptions,
   type WebServerConnection,
 } from "./web-connection.js";
-
-/** `fleet-web` 진입점이 번들하는 7종 서체 가족명(계약 6.5절). */
-export const WEB_BUNDLED_FONTS = [
-  "Manrope",
-  "Pretendard Variable",
-  "Nanum Gothic Coding",
-  "JetBrains Mono",
-  "Cascadia Code",
-  "Fira Code",
-  "Source Code Pro",
-] as const;
+import {
+  installWebConnectionWake,
+  type InstallWebConnectionWakeOptions,
+  type WebWakeWindow,
+} from "./web-wake.js";
 
 interface LocalFontEntry {
   readonly family?: unknown;
 }
 
-interface WebFontsWindow {
+interface WebFontsWindow extends WebWakeWindow {
   readonly queryLocalFonts?: () => Promise<readonly LocalFontEntry[]>;
   readonly open?: (url?: string | URL, target?: string, features?: string) => unknown;
 }
@@ -40,6 +35,8 @@ export interface CreateWebSlotsOptions {
   readonly window?: WebFontsWindow | null;
   /** 이미 존재하는 포털 컨테이너를 주입할 때 사용(생략 시 `document.body` 끝에 전용 요소 생성). */
   readonly popupContainer?: HTMLElement | null;
+  /** 테스트용 `online`/`visibilitychange` 깨우기 빈도 제한 설정. */
+  readonly wake?: Omit<InstallWebConnectionWakeOptions, "window" | "document">;
 }
 
 export interface WebSlotsHandle {
@@ -89,6 +86,12 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     id: "home",
     kind: "home",
     ...options.connection,
+  });
+
+  const disposeWake = installWebConnectionWake(connection, {
+    window: win,
+    document: doc,
+    ...options.wake,
   });
 
   const allConnections = createSlotValue<readonly ServerConnection[]>([connection]);
@@ -166,8 +169,13 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
   };
 
   const fontScale = createSlotValue(1);
+  // Interim: the browser's `local-fonts` permission is not watched yet, so a browser that has the API reports `prompt`.
+  const deviceFonts = createSlotValue<"granted" | "prompt" | "denied" | "unavailable">(
+    typeof win?.queryLocalFonts === "function" ? "prompt" : "unavailable",
+  );
   const fonts: FontSlot = {
-    bundled: WEB_BUNDLED_FONTS,
+    deviceFonts,
+    bundled: SCREEN_BUNDLED_FONTS,
     scale: fontScale,
     async listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null> {
       if (typeof win?.queryLocalFonts !== "function") return null;
@@ -203,6 +211,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     connection,
     getPopupCounts: () => ({ hold: holdCount, show: showCount }),
     dispose(): void {
+      disposeWake();
       connection.dispose();
       popupRoot.set(null);
       if (ownedPopupContainer !== null) {

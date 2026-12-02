@@ -1,3 +1,11 @@
+/**
+ * 팝업 층 닫기·계층 규칙:
+ * 1. 층 주체: `<PopupPortal>`은 자기 층을 만들고, `usePopupDismiss`는 `layerId`를 넘기면 짝 포털 층에 붙고 생략하면 자기 자식 층을 새로 등록한다.
+ * 2. 부모 결정: 모든 층의 부모는 감싸고 있는 `PopupScopeContext`(바깥 `PopupPortal`)이며, 등록·push 순서와 무관하게 조상은 항상 자손 아래에 정렬된다.
+ * 3. Escape: 닫기 스택 최상단 층 하나만 받아 `preventDefault`/`stopPropagation`으로 삼키며, 먼저 열린 부모로 내려가지 않는다.
+ * 4. 바깥 클릭: 자기 표면·닻·자손 층 밖의 클릭만 바깥으로 보며, `outsidePolicy`가 `"topmost"`면 최상단만, `"cascade"`면 바깥 조상까지 함께 닫는다.
+ * 5. 공급자 없음: `PopupLayerProvider` 밖에서는 문서당 과도기 폴백 컨트롤러(`hold`/`show` no-op)로 동일 규칙을 지키고, 경고 스위치로 개발 중 드러낸다.
+ */
 import * as React from "react";
 import { createPortal } from "react-dom";
 
@@ -214,20 +222,40 @@ export function createPopupLayerController(
     return false;
   };
 
+  const repairDismissAncestry = (): void => {
+    // React의 useLayoutEffect는 자식→부모 순으로 돌고, registerLayer와 pushDismissLayer의
+    // 순서도 조합마다 달라질 수 있다. 어떤 순서로 등록·push되든 모든 조상-자손 쌍에서
+    // 조상이 자손보다 아래(앞쪽 인덱스)에 오도록 보정하며, 무관한 형제 간 push 순서는 유지한다.
+    let moved = true;
+    let guard = dismissStack.length * dismissStack.length + 1;
+    while (moved && guard-- > 0) {
+      moved = false;
+      for (let i = 0; i < dismissStack.length; i += 1) {
+        const id = dismissStack[i];
+        if (id === undefined) continue;
+        let earliestDescendant = -1;
+        for (let j = 0; j < i; j += 1) {
+          const earlier = dismissStack[j];
+          if (earlier !== undefined && isDescendant(id, earlier)) {
+            earliestDescendant = j;
+            break;
+          }
+        }
+        if (earliestDescendant >= 0) {
+          dismissStack.splice(i, 1);
+          dismissStack.splice(earliestDescendant, 0, id);
+          moved = true;
+          break;
+        }
+      }
+    }
+  };
+
   const pushDismiss = (id: string): (() => void) => {
     const existing = dismissStack.indexOf(id);
     if (existing >= 0) dismissStack.splice(existing, 1);
-    // React의 useLayoutEffect는 자식→부모 순으로 돌므로, 같은 커밋에 마운트된 자손이 이미
-    // 스택에 올라와 있으면 부모는 그 첫 자손 바로 아래에 끼워 LIFO(자식 우선) 불변식을 지킨다.
-    let insertAt = dismissStack.length;
-    for (let i = 0; i < dismissStack.length; i += 1) {
-      const candidate = dismissStack[i];
-      if (candidate !== undefined && isDescendant(id, candidate)) {
-        insertAt = i;
-        break;
-      }
-    }
-    dismissStack.splice(insertAt, 0, id);
+    dismissStack.push(id);
+    repairDismissAncestry();
     return () => {
       const idx = dismissStack.indexOf(id);
       if (idx >= 0) dismissStack.splice(idx, 1);
@@ -317,6 +345,7 @@ export function createPopupLayerController(
     screenDocument,
     registerLayer(record) {
       layers.set(record.id, record);
+      repairDismissAncestry();
       if (record.blocking) {
         blockingModals.add(record.id);
         syncModalAttribute();
@@ -483,6 +512,56 @@ type PopupLayerContextValue = PopupLayerController | null | typeof UNPROVIDED_PO
 const PopupLayerContext = React.createContext<PopupLayerContextValue>(UNPROVIDED_POPUP_LAYER);
 const PopupScopeContext = React.createContext<string | null>(null);
 
+/**
+ * [과도기 폴백 — 최종 정리 임무에서 제거 예정]
+ * 얇은 경로(`mountScreen`)가 `PopupLayerProvider`를 꽂기 전(구 부팅 경로)에도
+ * 문서당 하나의 기본 컨트롤러(`hold`/`show` no-op)로 LIFO 닫기·자손 포함 판정·
+ * `<html data-modal-open>` 동기화를 동일하게 유지한다.
+ * `<PopupLayerProvider slot={null}>`처럼 공급자가 명시적으로 `null` 슬롯을 준 경우에는
+ * 계약 6.3에 따라 이 폴백을 쓰지 않는다.
+ */
+const fallbackControllersByDoc = new WeakMap<Document, PopupLayerController>();
+let fallbackWarningEnabled = false;
+let warnedFallbackDocs = new WeakSet<Document>();
+
+const POPUP_LAYER_FALLBACK_WARNING =
+  "[popup-layer] PopupLayerProvider 없이 팝업이 열렸다. 얇은 경로(mountScreen) 아래에서는 ScreenPopupLayerProvider 안에서 열어야 한다.";
+
+/**
+ * `PopupLayerProvider` 없이 팝업이 열릴 때 개발 중 경고를 낼지 켜거나 끈다.
+ * - 얇은 경로(`mountScreen`) 도입 전에는 기본 `false`.
+ * - 도입 뒤 개발 빌드에서 `true`로 켜면 문서당 한 번 `console.warn`을 낸다.
+ */
+export function setPopupLayerFallbackWarning(enabled: boolean): void {
+  fallbackWarningEnabled = enabled;
+  warnedFallbackDocs = new WeakSet<Document>();
+}
+
+function getOrCreateFallbackController(doc: Document | null): PopupLayerController | null {
+  if (!doc) return null;
+  let controller = fallbackControllersByDoc.get(doc);
+  if (!controller) {
+    const slot: PopupLayerSlot = {
+      root: {
+        get: () => doc.body ?? null,
+        subscribe: () => () => undefined,
+      },
+      hold: () => () => undefined,
+      show: () => () => undefined,
+    };
+    controller = createPopupLayerController(slot, doc);
+    fallbackControllersByDoc.set(doc, controller);
+  }
+  return controller;
+}
+
+function warnIfUnprovidedFallback(doc: Document | null): void {
+  if (!fallbackWarningEnabled || !doc) return;
+  if (warnedFallbackDocs.has(doc)) return;
+  warnedFallbackDocs.add(doc);
+  console.warn(POPUP_LAYER_FALLBACK_WARNING);
+}
+
 const useIsoLayoutEffect = typeof window === "undefined" ? React.useEffect : React.useLayoutEffect;
 
 export interface PopupLayerProviderProps {
@@ -580,36 +659,33 @@ export function PopupLayerProvider({
   );
 }
 
-function unwrapController(ctx: PopupLayerContextValue): PopupLayerController | null {
-  return ctx === UNPROVIDED_POPUP_LAYER ? null : ctx;
+function resolveController(ctx: PopupLayerContextValue): PopupLayerController | null {
+  if (ctx === UNPROVIDED_POPUP_LAYER) {
+    return getOrCreateFallbackController(typeof document !== "undefined" ? document : null);
+  }
+  return ctx;
 }
 
 export function usePopupLayer(): PopupLayerController | null {
-  return unwrapController(React.useContext(PopupLayerContext));
+  return resolveController(React.useContext(PopupLayerContext));
 }
 
 export function usePopupRoot(): HTMLElement | null {
-  const ctx = React.useContext(PopupLayerContext);
-  const controller = unwrapController(ctx);
+  const controller = resolveController(React.useContext(PopupLayerContext));
   const subscribe = React.useCallback(
     (listener: () => void) => controller?.slot.root.subscribe(listener) ?? (() => undefined),
     [controller],
   );
   const getSnapshot = React.useCallback(
-    () => {
-      if (ctx === UNPROVIDED_POPUP_LAYER) {
-        return typeof document !== "undefined" ? document.body : null;
-      }
-      return controller?.slot.root.get() ?? null;
-    },
-    [controller, ctx],
+    () => controller?.slot.root.get() ?? null,
+    [controller],
   );
   return React.useSyncExternalStore(subscribe, getSnapshot, () => null);
 }
 
 /** 현재 차단형 모달(`blocking: true`)이 하나 이상 열려 있는지 구독한다. */
 export function usePopupModalOpen(): boolean {
-  const controller = unwrapController(React.useContext(PopupLayerContext));
+  const controller = resolveController(React.useContext(PopupLayerContext));
   const subscribe = React.useCallback(
     (listener: () => void) => controller?.subscribeModalCount(listener) ?? (() => undefined),
     [controller],
@@ -672,7 +748,8 @@ export function PopupPortal({
   children,
 }: PopupPortalProps): React.ReactElement | null {
   const ctx = React.useContext(PopupLayerContext);
-  const controller = unwrapController(ctx);
+  const isUnprovided = ctx === UNPROVIDED_POPUP_LAYER;
+  const controller = resolveController(ctx);
   const parentId = React.useContext(PopupScopeContext);
   const generatedId = React.useId();
   const layerId = explicitLayerId ?? generatedId;
@@ -682,11 +759,11 @@ export function PopupPortal({
   onPassiveEscapeRef.current = onPassiveEscape;
 
   const isInteractivePassive = mode === "passive" && interactive;
-  const isUnprovided = ctx === UNPROVIDED_POPUP_LAYER;
-  const active = open && root !== null && (isUnprovided || controller !== null);
+  const active = open && root !== null && controller !== null;
 
   useIsoLayoutEffect(() => {
     if (!active || !controller) return undefined;
+    if (isUnprovided) warnIfUnprovidedFallback(controller.screenDocument);
     const unregister = controller.registerLayer({
       id: layerId,
       parentId,
@@ -699,7 +776,7 @@ export function PopupPortal({
       release();
       unregister();
     };
-  }, [active, blocking, controller, isInteractivePassive, layerId, mode, parentId]);
+  }, [active, blocking, controller, isInteractivePassive, isUnprovided, layerId, mode, parentId]);
 
   // `mode="passive"` + `interactive`: 키보드 승격 중의 경계 Tab·Escape·포커스 이탈을 공용 층 한 곳에서 다룬다.
   React.useEffect(() => {
@@ -852,13 +929,17 @@ export interface UsePopupDismissOptions {
   readonly outsidePolicy?: "topmost" | "cascade";
   /** false이면 Esc·바깥 클릭 모두 무시(예: `ConfirmDialog`의 `busy` 상태). */
   readonly enabled?: boolean;
-  /** 같은 컴포넌트 안에서 `<PopupPortal layerId={id}>`와 함께 쓸 때 넘기는 층 식별자. */
+  /**
+   * 같은 컴포넌트 안에서 `<PopupPortal layerId={id}>`와 짝으로 쓸 때만 넘기는 층 식별자.
+   * 생략하면 `PopupScopeContext`를 부모로 하는 자기 자식 층을 새로 등록한다(포털 없는 펼침·인라인 선택 목록 등).
+   */
   readonly layerId?: string;
 }
 
 /**
  * 팝업 문서(`ownerDocument`·`defaultView`)와 메인 문서 모두에서 안전하게 동작하는 닫기 훅.
- * - `Escape`는 LIFO 스택의 최상단 층에만 전달된다(하위 메뉴 → 부모 메뉴, Select → 대화상자).
+ * - `layerId`를 넘기면 짝 `<PopupPortal layerId={id}>` 층을 공유하고, 생략하면 `scopeId`를 부모로 하는 자기 자식 층을 새로 등록한다.
+ * - `Escape`는 LIFO 스택의 최상단 층에만 전달된다(포털 없는 말풍선 → 팝오버, 하위 메뉴 → 부모 메뉴, Select → 대화상자).
  * - 바깥 클릭 판정은 `surfaceRef`와 `PopupScopeContext` 자손 층 전체를 "안쪽"으로 본다.
  */
 export function usePopupDismiss({
@@ -875,10 +956,13 @@ export function usePopupDismiss({
   enabled = true,
   layerId: explicitLayerId,
 }: UsePopupDismissOptions): void {
-  const controller = unwrapController(React.useContext(PopupLayerContext));
+  const ctx = React.useContext(PopupLayerContext);
+  const isUnprovided = ctx === UNPROVIDED_POPUP_LAYER;
+  const controller = resolveController(ctx);
+  const popupRoot = usePopupRoot();
   const scopeId = React.useContext(PopupScopeContext);
-  const fallbackId = React.useId();
-  const layerId = explicitLayerId ?? scopeId ?? fallbackId;
+  const ownLayerId = React.useId();
+  const layerId = explicitLayerId ?? ownLayerId;
 
   const live = React.useRef({
     onDismiss,
@@ -905,20 +989,41 @@ export function usePopupDismiss({
 
   useIsoLayoutEffect(() => {
     if (!open || !controller) return undefined;
-    return controller.pushDismissLayer(layerId);
-  }, [controller, layerId, open]);
+    if (isUnprovided) warnIfUnprovidedFallback(controller.screenDocument);
+    if (explicitLayerId !== undefined) {
+      return controller.pushDismissLayer(layerId);
+    }
+    // 포털 없이 남의 층 안에서 열리는 펼침은 `scopeId`를 부모로 하는 자기 자식 층으로 등록한다.
+    const unregister = controller.registerLayer({
+      id: layerId,
+      parentId: scopeId,
+      mode: "passive",
+      blocking: false,
+      interactive: false,
+    });
+    controller.setLayerElement(layerId, surfaceRef.current);
+    const popDismiss = controller.pushDismissLayer(layerId);
+    return () => {
+      popDismiss();
+      controller.setLayerElement(layerId, null);
+      unregister();
+    };
+  }, [controller, explicitLayerId, isUnprovided, layerId, open, popupRoot, scopeId, surfaceRef]);
 
   React.useEffect(() => {
-    if (!open) return undefined;
-    const popupDoc = getOwnerDocument(surfaceRef.current) ?? controller?.getPopupDocument() ?? null;
-    const screenDoc = controller?.screenDocument ?? null;
+    if (!open || !controller) return undefined;
+    const popupDoc = getOwnerDocument(surfaceRef.current)
+      ?? popupRoot?.ownerDocument
+      ?? controller.getPopupDocument()
+      ?? null;
+    const screenDoc = controller.screenDocument ?? null;
     const docs = uniqueDocuments(popupDoc, screenDoc);
     const wins = uniqueWindows(popupDoc?.defaultView ?? null, screenDoc?.defaultView ?? null);
     if (docs.length === 0) return undefined;
 
     const isInside = (target: Node): boolean => {
       if (surfaceRef.current?.contains(target)) return true;
-      if (controller && controller.isInsideDescendantLayer(layerId, target)) return true;
+      if (controller.isInsideDescendantLayer(layerId, target)) return true;
       const anchors = live.current.anchorRefs;
       if (anchors) {
         for (const ref of anchors) {
@@ -933,10 +1038,8 @@ export function usePopupDismiss({
       if (!cfg.enabled || !cfg.dismissOnOutsidePointer) return;
       if (!isDomNode(event.target)) return;
       if (isInside(event.target)) return;
-      if (controller) {
-        if (controller.hasForeignBlockingModalAbove(layerId)) return;
-        if (cfg.outsidePolicy === "topmost" && !controller.isTopmostDismissLayer(layerId)) return;
-      }
+      if (controller.hasForeignBlockingModalAbove(layerId)) return;
+      if (cfg.outsidePolicy === "topmost" && !controller.isTopmostDismissLayer(layerId)) return;
       cfg.onDismiss("outside", event);
     };
 
@@ -944,7 +1047,7 @@ export function usePopupDismiss({
       const cfg = live.current;
       if (!cfg.enabled || !cfg.dismissOnEscape) return;
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (controller && !controller.isTopmostDismissLayer(layerId)) return;
+      if (!controller.isTopmostDismissLayer(layerId)) return;
       event.preventDefault();
       event.stopPropagation();
       cfg.onDismiss("escape", event);
@@ -992,7 +1095,7 @@ export function usePopupDismiss({
         if (dismissOnResize) win.removeEventListener("resize", handleResize);
       }
     };
-  }, [controller, dismissOnBlur, dismissOnResize, dismissOnScroll, layerId, open, surfaceRef]);
+  }, [controller, dismissOnBlur, dismissOnResize, dismissOnScroll, layerId, open, popupRoot, surfaceRef]);
 }
 
 /* ── 포커스 진입 · 가두기(Tab) · 되돌리기 훅 (`mode="modal"` 전용) ─────────── */
@@ -1033,17 +1136,24 @@ export function usePopupFocus({
   preventScroll = true,
   layerId: explicitLayerId,
 }: UsePopupFocusOptions): void {
-  const controller = unwrapController(React.useContext(PopupLayerContext));
+  const ctx = React.useContext(PopupLayerContext);
+  const isUnprovided = ctx === UNPROVIDED_POPUP_LAYER;
+  const controller = resolveController(ctx);
+  const popupRoot = usePopupRoot();
   const scopeId = React.useContext(PopupScopeContext);
   const layerId = explicitLayerId ?? scopeId;
   const live = React.useRef({ returnFocusRef, restoreFocus, preventScroll });
   live.current = { returnFocusRef, restoreFocus, preventScroll };
 
   useIsoLayoutEffect(() => {
-    if (!open) return undefined;
+    if (!open || !controller) return undefined;
+    if (isUnprovided) warnIfUnprovidedFallback(controller.screenDocument);
     const container = containerRef.current;
-    const popupDoc = getOwnerDocument(container) ?? controller?.getPopupDocument() ?? null;
-    const screenDoc = controller?.screenDocument ?? null;
+    const popupDoc = getOwnerDocument(container)
+      ?? popupRoot?.ownerDocument
+      ?? controller.getPopupDocument()
+      ?? null;
+    const screenDoc = controller.screenDocument ?? null;
 
     // 중첩 팝업(예: 대화상자 위의 Select)은 popupDoc.activeElement가 열기 직전 트리거다.
     const capturedOpener = activeElementOf(popupDoc) ?? activeElementOf(screenDoc);
@@ -1060,7 +1170,7 @@ export function usePopupFocus({
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key !== "Tab" || event.defaultPrevented) return;
         // 자손 팝업(예: 대화상자 안 Select)이 위에 열려 있으면 부모 트랩은 물러난다.
-        if (controller && layerId !== null && !controller.isTopmostDismissLayer(layerId)) return;
+        if (layerId !== null && !controller.isTopmostDismissLayer(layerId)) return;
         const nodes = focusablesIn(container);
         const first = nodes[0];
         const last = nodes[nodes.length - 1];
@@ -1093,7 +1203,7 @@ export function usePopupFocus({
       const target = live.current.returnFocusRef?.current ?? capturedOpener;
       focusElementCrossDocument(target, popupDoc, live.current.preventScroll);
     };
-  }, [autoFocus, containerRef, controller, initialFocusRef, layerId, open, trapTab]);
+  }, [autoFocus, containerRef, controller, initialFocusRef, isUnprovided, layerId, open, popupRoot, trapTab]);
 }
 
 /* ── 뷰포트 맞춤 · 앵커 배치 훅 (계약 6.3 규칙 2: 합동 뷰포트) ─────────────── */

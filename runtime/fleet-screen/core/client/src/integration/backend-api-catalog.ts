@@ -2,6 +2,7 @@
 // surface subscribes to. The store was the fetch's only caller.
 
 import { useSyncExternalStore } from "react";
+import { serverRequest } from "../runtime/transitional/index.js";
 import type { ApiCatalogEntry } from "./types.js";
 import { ApiError } from "./api.js";
 import { createListenerSet } from "./listener-set.js";
@@ -14,7 +15,7 @@ interface ApiCatalogResponse {
 }
 
 export async function fetchApiCatalog(signal?: AbortSignal): Promise<readonly ApiCatalogEntry[]> {
-  const response = await fetch("/api/v1/settings/api-catalog", { signal });
+  const response = await serverRequest("/api/v1/settings/api-catalog", { signal });
   await assertOk(response);
   return assertApiCatalogResponse(await response.json(), response.status).routes;
 }

@@ -46,10 +46,12 @@ export function QuotaSignInHost(): React.ReactElement | null {
     onDismiss: () => setOpen(false),
   });
 
+  // canary와 같이 열 때 닫기(✕) 단추로 자동 포커스를 옮기지 않고, Tab 가두기와 닫힘 복원만 유지한다.
   usePopupFocus({
     open,
     layerId,
     containerRef: dialogRef,
+    autoFocus: false,
     trapTab: true,
     restoreFocus: true,
   });
