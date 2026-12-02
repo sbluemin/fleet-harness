@@ -67,7 +67,7 @@ export interface ConnectionSocketRelayDeps {
   readonly registry: ConnectionRegistry;
   readonly emitMessage: (ownerSender: unknown, event: SocketMessagePush) => void;
   readonly emitClosed: (ownerSender: unknown, event: SocketClosedPush) => void;
-  /** 소켓당 초기 수신 크레딧 창(기본값 256 KiB). */
+  /** 소켓당 초기 수신 크레딧 창(기본값 1 MiB). */
   readonly initialCreditBytes?: number;
   /** 단일 발신 프레임 최대 바이트(기본값 256 KiB). */
   readonly maxOutgoingFrameBytes?: number;
@@ -105,7 +105,7 @@ const TERMINAL_TICKET_ALLOWED_FIELDS = new Set([
 ]);
 const CHAT_TICKET_ALLOWED_FIELDS = new Set(["objectiveId"]);
 
-const DEFAULT_INITIAL_CREDIT_BYTES = 256 * 1024;
+const DEFAULT_INITIAL_CREDIT_BYTES = 1024 * 1024;
 const DEFAULT_MAX_OUTGOING_FRAME_BYTES = 256 * 1024;
 const DEFAULT_MAX_INCOMING_MESSAGE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_MAX_OPEN_SOCKETS = 64;
