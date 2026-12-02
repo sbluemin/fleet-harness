@@ -340,6 +340,7 @@ public final class AppGateway: @unchecked Sendable {
     self.quota = RelayQuota(maxTotal: maxTotalRelays, maxPerTarget: maxPerTargetRelays)
     self.localTls = try LocalTlsIdentity.create(TargetStore.appHost)
     self.secret = Self.randomSecret()
+    self.eventMultiplexer = EventStreamMultiplexer(gateway: self)
   }
 
   public var origin: String { "https://\(host):\(port)" }
