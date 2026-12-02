@@ -29,6 +29,7 @@ import {
   usePageShortcutsSync,
 } from "./browser-page-slot.js";
 import {
+  closeBrowserSurface,
   focusBrowserWindow,
   resetBrowserSurfaceStateForTests,
   selectBrowserSpaceForCommodore,
@@ -296,5 +297,49 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
       createBrowserPageSurface("srv-home"),
       createBrowserPageSurface("srv-home"),
     ]);
+    expect(desktopFake.pages!.closedWindows).toEqual([]);
+  });
+
+  it("closes a detached window via PageSlot.closeWindow and folds an attached pane without calling closeWindow", () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    const conn = createFakeServerConnection({ id: "srv-home", kind: "home", status: "open" });
+    const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+    cleanups.push(() => server.dispose());
+    cleanups.push(bindTransitionalServer(server));
+
+    const desktopFake = createFakeScreenSlots({ withPages: true });
+    cleanups.push(bindTransitionalSlots(desktopFake.slots));
+    const activeSurface = createBrowserPageSurface("srv-home");
+
+    let observedSurface: ReturnType<typeof useBrowserSurface> = null;
+    function Probe() {
+      observedSurface = useBrowserSurface();
+      return createElement(BrowserColumnHost);
+    }
+
+    const node = mount(createElement(Probe));
+
+    // Attached pane: closeBrowserSurface folds the column and never calls closeWindow.
+    act(() => { toggleBrowserPane(); });
+    expect(node.querySelector(".browser-column-host")).not.toBeNull();
+    expect(desktopFake.pages!.presentation(activeSurface).get()).toBe("attached");
+    expect(observedSurface).toEqual({ id: "global", browserId: "global", mode: "pane" });
+
+    act(() => { closeBrowserSurface(); });
+    expect(node.querySelector(".browser-column-host")).toBeNull();
+    expect(desktopFake.pages!.presentation(activeSurface).get()).toBe("none");
+    expect(desktopFake.pages!.closedWindows).toEqual([]);
+    expect(observedSurface).toBeNull();
+
+    // Detached window: closeBrowserSurface calls closeWindow once and presentation becomes none.
+    act(() => { desktopFake.pages!.setPresentation(activeSurface, "detached"); });
+    expect(observedSurface).toEqual({ id: "global", browserId: "global", mode: "window" });
+
+    act(() => { closeBrowserSurface(); });
+    expect(desktopFake.pages!.closedWindows).toEqual([activeSurface]);
+    expect(desktopFake.pages!.presentation(activeSurface).get()).toBe("none");
+    expect(observedSurface).toBeNull();
   });
 });

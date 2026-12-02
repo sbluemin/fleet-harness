@@ -317,6 +317,10 @@ export function closeBrowserSurface(): void {
   const pages = getTransitionalSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages === null || surface === null) return;
+  if (pages.presentation(surface).get() === "detached") {
+    pages.closeWindow(surface);
+    return;
+  }
   setBrowserColumnOpen(surface, false);
 }
 
