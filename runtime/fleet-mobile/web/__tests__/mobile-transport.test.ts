@@ -3,7 +3,7 @@ import type {
   RawSocket,
   TransportError,
 } from "@fleet-console/screen/connection";
-import type { ScreenSlots, SocketOpenError } from "@fleet-console/screen/slots";
+import type { ScreenSlots, ServerAddResult, SocketOpenError } from "@fleet-console/screen/slots";
 import { createFakeScreenSlots } from "@fleet-console/screen/testing";
 import { describe, expect, it } from "vitest";
 import { type MobileBridgeWindow, type NativeLinkResult } from "../bridge.js";
@@ -685,6 +685,137 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
     expect(seenResults.at(-1)).toEqual({ v: 1, ok: true, id: "srv-pin", seq: 4 });
 
     unsub();
+    runtime.dispose();
+  });
+
+  it("wires manage.onExternalAdd (ordering, duplicate failures, single pre-subscribe buffer, post-connections.all success, bounded defer) and manage.add retryAfterMs", async () => {
+    const { win, dispatch } = createFakeWindow({
+      v: 1,
+      preferred: "srv-existing",
+      servers: [
+        { id: "srv-existing", label: "Existing", letters: "E", tone: "teal", state: "ready" },
+      ],
+    });
+
+    let nextAddResponse: () => Response = () =>
+      new Response(JSON.stringify({ ok: false, reason: "too_many_attempts", retryAfterSeconds: 45 }), { status: 200 });
+
+    const fakeFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url === "/app/v1/servers" && init?.method === "POST") {
+        return nextAddResponse();
+      }
+      if (/^\/app\/v1\/servers\/[^/]+\/attach$/.test(url)) {
+        return new Response(JSON.stringify({ ok: false, reason: "unreachable" }), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    };
+
+    const runtime = createMobileServerRuntime({ win, fetch: fakeFetch });
+    const onExternalAdd = runtime.connectionSlot.manage?.onExternalAdd;
+    expect(typeof onExternalAdd).toBe("function");
+
+    // 1. manage.add() maps retryAfterSeconds -> retryAfterMs ONLY for too_many_attempts & busy.
+    expect(await runtime.manage.add("fleet://join?code=rate")).toEqual({
+      ok: false,
+      reason: "too_many_attempts",
+      retryAfterMs: 45_000,
+    });
+    nextAddResponse = () =>
+      new Response(JSON.stringify({ ok: false, reason: "busy", retryAfterSeconds: 12 }), { status: 200 });
+    expect(await runtime.manage.add("fleet://join?code=busy")).toEqual({
+      ok: false,
+      reason: "busy",
+      retryAfterMs: 12_000,
+    });
+    nextAddResponse = () =>
+      new Response(JSON.stringify({ ok: false, reason: "remote_link_rejected", retryAfterSeconds: 30 }), { status: 200 });
+    const rejectedRes = await runtime.manage.add("fleet://join?code=old");
+    expect(rejectedRes).toEqual({ ok: false, reason: "remote_link_rejected" });
+    expect("retryAfterMs" in rejectedRes).toBe(false);
+
+    // 2. Pre-subscribe buffer keeps ONLY the latest ready result and delivers it once to the next subscriber.
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "unreachable", seq: 1 });
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "too_many_attempts", retryAfterSeconds: 15, seq: 2 });
+
+    const firstSeen: ServerAddResult[] = [];
+    const unsub1 = onExternalAdd!((r) => firstSeen.push(r));
+    expect(firstSeen).toEqual([{ ok: false, reason: "too_many_attempts", retryAfterMs: 15_000 }]);
+    // Ensure seq/v/retryAfterSeconds never leak onto ServerAddResult.
+    expect(Object.keys(firstSeen[0]!).sort()).toEqual(["ok", "reason", "retryAfterMs"]);
+
+    // Second subscriber does NOT replay the already-consumed pre-subscribe buffer.
+    const secondSeen: ServerAddResult[] = [];
+    const unsub2 = onExternalAdd!((r) => secondSeen.push(r));
+    expect(secondSeen).toEqual([]);
+    unsub2();
+
+    // 3. Ordering + same failure twice consecutively both deliver; non-rate-limit omits retryAfterMs.
+    firstSeen.length = 0;
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "remote_link_rejected", seq: 3 });
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "remote_link_rejected", seq: 4 });
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "busy", retryAfterSeconds: 7, seq: 5 });
+    dispatch("fleet-mobile-link-result", { v: 1, ok: true, id: "srv-existing", seq: 6 });
+
+    expect(firstSeen).toEqual([
+      { ok: false, reason: "remote_link_rejected" },
+      { ok: false, reason: "remote_link_rejected" },
+      { ok: false, reason: "busy", retryAfterMs: 7_000 },
+      { ok: true, id: "srv-existing" },
+    ]);
+    expect(Object.keys(firstSeen[3]!).sort()).toEqual(["id", "ok"]);
+
+    // 4. Success arriving BEFORE connections.all holds id is deferred until fleet-mobile-servers includes it.
+    firstSeen.length = 0;
+    const seenIdsInAllAtDelivery: string[][] = [];
+    const unsubCheck = onExternalAdd!((r) => {
+      if (r.ok) {
+        seenIdsInAllAtDelivery.push(runtime.connectionSlot.all.get().map((c) => c.id));
+      }
+    });
+
+    dispatch("fleet-mobile-link-result", { v: 1, ok: true, id: "srv-late", seq: 7 });
+    // Not in connections.all yet -> must NOT have fired!
+    expect(firstSeen).toEqual([]);
+    expect(seenIdsInAllAtDelivery).toEqual([]);
+
+    // Now servers snapshot arrives with srv-late -> connections.all updates first, then deferred success fires.
+    dispatch("fleet-mobile-servers", {
+      v: 1,
+      preferred: "srv-existing",
+      servers: [
+        { id: "srv-existing", label: "Existing", letters: "E", tone: "teal", state: "ready" },
+        { id: "srv-late", label: "Late", letters: "L", tone: "plum", state: "ready" },
+      ],
+    });
+    expect(firstSeen).toEqual([{ ok: true, id: "srv-late" }]);
+    expect(seenIdsInAllAtDelivery).toEqual([["srv-existing", "srv-late"]]);
+
+    // 5. Bounded deferred queue evicts oldest when > MAX_DEFERRED_EXTERNAL_ADDS (8) unknown ids arrive.
+    firstSeen.length = 0;
+    for (let i = 0; i < 10; i += 1) {
+      dispatch("fleet-mobile-link-result", { v: 1, ok: true, id: `srv-cap-${i}`, seq: 100 + i });
+    }
+    expect(firstSeen).toEqual([]);
+    dispatch("fleet-mobile-servers", {
+      v: 1,
+      preferred: "srv-existing",
+      servers: [
+        { id: "srv-existing", label: "Existing", letters: "E", tone: "teal", state: "ready" },
+        ...Array.from({ length: 10 }, (_, i) => ({
+          id: `srv-cap-${i}`,
+          label: `Cap ${i}`,
+          letters: "C",
+          tone: "amber",
+          state: "ready",
+        })),
+      ],
+    });
+    // Oldest 2 (srv-cap-0, srv-cap-1) evicted; remaining 8 delivered in order.
+    expect(firstSeen).toEqual(Array.from({ length: 8 }, (_, i) => ({ ok: true, id: `srv-cap-${i + 2}` })));
+
+    unsubCheck();
+    unsub1();
     runtime.dispose();
   });
 });
