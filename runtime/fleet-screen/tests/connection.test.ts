@@ -1,5 +1,5 @@
 import { API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   ConnectionHaltedError,
@@ -1339,6 +1339,118 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     transport.eventStreams[3]?.emitOpen();
     expect(stream.state.get()).toBe("open");
     conn.dispose();
+  });
+
+  it("arms 75s freshness watch only after observing heartbeat, grants 1.5s grace on delayed timers, drops via onerror path, and coalesces with wake", async () => {
+    const timers = createFakeConnectionTimers();
+
+    // 1. Stream that never emits `heartbeat` (e.g. comment-only keepalive) is never armed or dropped.
+    const tNoHb = createFakeConnectionTransport({ home: true });
+    const cNoHb = createConnection(tNoHb, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    const sNoHb = cNoHb.events("/api/v1/agent/events");
+    tNoHb.eventStreams[0]?.emitOpen();
+    expect(timers.pendingCount()).toBe(0);
+    await timers.advanceBy(300_000);
+    expect(sNoHb.state.get()).toBe("open");
+    expect(tNoHb.eventStreams).toHaveLength(1);
+    expect(tNoHb.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(1);
+    cNoHb.dispose();
+
+    // 2. Heartbeating stream stays open with 0 extra contract probes; 75s of silence drops through the same onerror path.
+    const tHb = createFakeConnectionTransport({ home: true });
+    const cHb = createConnection(tHb, defaultOptions(timers, { id: "home", kind: "home", reconnect: { baseMs: 1_000, maxMs: 10_000 } }));
+    await flushMicrotasks();
+    const sHb = cHb.events("/api/v1/objectives/events");
+    sHb.on("objective:changed", () => undefined);
+    tHb.eventStreams[0]?.emitOpen();
+    expect(timers.pendingCount()).toBe(0);
+
+    // Periodic 30s heartbeats keep the stream open indefinitely with zero extra HTTP requests.
+    for (let i = 0; i < 4; i += 1) {
+      tHb.eventStreams[0]?.emitEvent("heartbeat", "{}");
+      await timers.advanceBy(30_000);
+      expect(sHb.state.get()).toBe("open");
+    }
+    expect(tHb.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(1);
+    expect(tHb.eventStreams).toHaveLength(1);
+
+    // Advance remaining 45s without any frame (75s total since last heartbeat) → drops via onerror path.
+    await timers.advanceBy(45_000);
+    expect(tHb.eventStreams[0]?.closed).toBe(true);
+    expect(sHb.state.get()).toBe("connecting");
+    expect(tHb.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(2);
+    // Reopens after baseMs (1s), matching the exact onerror path.
+    await timers.advanceBy(1_000);
+    expect(tHb.eventStreams).toHaveLength(2);
+    tHb.eventStreams[1]?.emitOpen();
+    expect(sHb.state.get()).toBe("open");
+
+    // 3. Delayed/throttled timer (wall clock jumps > 1.5s past due) gets a 1.5s grace window instead of immediate drop.
+    let fakeWall = 1_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeWall);
+    try {
+      tHb.eventStreams[1]?.emitEvent("heartbeat", "{}");
+      // Simulate laptop sleep: wall clock jumps 10 minutes ahead when the 75s timer fires.
+      fakeWall += 600_000;
+      await timers.advanceBy(75_000);
+      expect(tHb.eventStreams[1]?.closed).toBe(false);
+      expect(sHb.state.get()).toBe("open");
+      expect(timers.pendingDelays()).toEqual([1_500]);
+
+      // A buffered frame arriving during the 1.5s grace window keeps the stream alive!
+      fakeWall += 500;
+      tHb.eventStreams[1]?.emitEvent("objective:changed", "{\"id\":\"live\"}");
+      fakeWall += 1_000;
+      await timers.advanceBy(1_500);
+      expect(tHb.eventStreams[1]?.closed).toBe(false);
+      expect(sHb.state.get()).toBe("open");
+      expect(tHb.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(2);
+
+      // Conversely, if NO frame arrives during a delayed wakeup's 1.5s grace window, it drops after 1.5s.
+      tHb.eventStreams[1]?.emitEvent("heartbeat", "{}");
+      fakeWall += 600_000;
+      await timers.advanceBy(75_000);
+      expect(tHb.eventStreams[1]?.closed).toBe(false);
+      expect(timers.pendingDelays()).toEqual([1_500]);
+
+      fakeWall += 1_500;
+      await timers.advanceBy(1_500);
+      expect(tHb.eventStreams[1]?.closed).toBe(true);
+      expect(tHb.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(3);
+      await timers.advanceBy(1_000);
+      expect(tHb.eventStreams).toHaveLength(3);
+      tHb.eventStreams[2]?.emitOpen();
+
+      // 4. Overlap with wake("resume"): whether wake fires right before or during stale drop, only 1 contract check runs.
+      tHb.eventStreams[2]?.emitEvent("heartbeat", "{}");
+      let releaseContract!: (res: Response) => void;
+      tHb.enqueueRequestFor(
+        API_CONTRACT_PATH,
+        () => new Promise<Response>((resolve) => {
+          releaseContract = resolve;
+        }),
+      );
+      const contractsBeforeOverlap = tHb.requests.filter((r) => r.path === API_CONTRACT_PATH).length;
+      fakeWall += 75_000;
+      await timers.advanceBy(75_000);
+      expect(tHb.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(contractsBeforeOverlap + 1);
+
+      // wake("resume") arrives while the stale-drop contract probe is still in flight → coalesced into the SAME 1 probe.
+      cHb.wake("resume");
+      await flushMicrotasks();
+      expect(tHb.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(contractsBeforeOverlap + 1);
+
+      releaseContract(createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+      await flushMicrotasks();
+      expect(tHb.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(contractsBeforeOverlap + 1);
+      expect(tHb.openEventStreams()).toHaveLength(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    cHb.dispose();
+    expect(timers.pendingCount()).toBe(0);
   });
 
   it("leaves zero timers, zero open streams, and zero open sockets after dispose()", async () => {
