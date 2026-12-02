@@ -1050,6 +1050,14 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { glanceBtn!.click(); });
     await flushUi();
     expect(document.querySelector('.glance-dialog[role="dialog"]')).not.toBeNull();
+    // Contract v0.42 6.3 rule 1: .console-area mounts its sibling .console-area-popup-root and sets --console-vw before paint,
+    // and normal screen popups never hold/show the separate overlay PopupLayerSlot.
+    const consoleAreaEl = root.querySelector<HTMLElement>('.console-area');
+    expect(consoleAreaEl).not.toBeNull();
+    expect(consoleAreaEl?.querySelector(':scope > .console-area-popup-root')).not.toBeNull();
+    expect(consoleAreaEl?.style.getPropertyValue('--console-vw')).toMatch(/^\d+(?:\.\d+)?px$/);
+    expect(bundle.popups.getHoldCount()).toBe(0);
+    expect(bundle.popups.getShowCount()).toBe(0);
 
     unmountActive();
 
