@@ -2,9 +2,10 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useEffect, useRef, useState } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
+import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
 
 import { refreshConsole, useConsoleUpdateAction, useVersionRefresh } from "./console-update-action.js";
-import { getTransitionalServer, getTransitionalSlots } from "../../runtime/transitional/index.js";
+import { getTransitionalServer, getTransitionalSlots, getTransitionalStorage } from "../../runtime/transitional/index.js";
 import { isDesktopShell, PICKER_ANCHOR_PARAM, PICKER_AT_PARAM, PICKER_PLACE_PARAM, PICKER_PLACE_SIDE, PICKER_SURFACE_OPEN, PICKER_SURFACE_PARAM, useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useUpdateSignals } from "./update-notice-bubble.js";
@@ -17,8 +18,17 @@ import { useSideSubmenu, type SideSubmenuGroup } from "./use-side-submenu.js";
 
 export { placeSubmenu, submenuContentHeight, useSideSubmenuGroup, type SideSubmenuGroup, type SubmenuPlacement } from "./use-side-submenu.js";
 
+interface GithubStarsState {
+  readonly count: number | null;
+  readonly status: "idle" | "loading" | "ready" | "error";
+}
+
 const GITHUB_REPO_URL = "https://github.com/sbluemin/fleet-harness";
 const GITHUB_STARGAZERS_URL = "https://github.com/sbluemin/fleet-harness/stargazers";
+/** 계약 7절 규칙 2의 공개 읽기 주소 예외 — 단일 출처(`PUBLIC_READ_ADDRESSES`)에서만 읽는다. */
+const GITHUB_STARS_API_URL = PUBLIC_READ_ADDRESSES[0];
+const GITHUB_STARS_CACHE_KEY = "fleet-console.github-stars";
+const GITHUB_STARS_TTL_MS = 6 * 60 * 60 * 1000;
 const GITHUB_LATEST_RELEASE_URL = "https://github.com/sbluemin/fleet-harness/releases/latest";
 
 /** 창 좌표로 말이 되는 상한. 이보다 큰 값은 칩의 자리가 아니다. */
@@ -351,6 +361,8 @@ function VersionRefresh({ onRefresh }: { readonly onRefresh: () => Promise<boole
 
 function GithubLinks() {
   const t = useT();
+  const stars = useGithubStars();
+  const hasCount = stars.count !== null;
   const openLink = (url: string) => (event: React.MouseEvent<HTMLAnchorElement>) => {
     const openExternal = getTransitionalSlots()?.shell.openExternal;
     if (!openExternal) return;
@@ -362,11 +374,79 @@ function GithubLinks() {
       <a className="command-band-github-link" href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" role="menuitem" aria-label={t("chrome.system.openGithub")} title={t("chrome.system.githubRepo")} onClick={openLink(GITHUB_REPO_URL)}>
         <GithubMarkIcon />
       </a>
-      <a className="command-band-github-stars" href={GITHUB_STARGAZERS_URL} target="_blank" rel="noopener noreferrer" role="menuitem" aria-label={t("chrome.system.starOnGithub")} title={t("chrome.system.starOnGithub")} onClick={openLink(GITHUB_STARGAZERS_URL)}>
+      <a className="command-band-github-stars" href={GITHUB_STARGAZERS_URL} target="_blank" rel="noopener noreferrer" role="menuitem" aria-label={hasCount ? t("chrome.system.githubStars", { count: stars.count!.toLocaleString() }) : t("chrome.system.starOnGithub")} title={t("chrome.system.starOnGithub")} onClick={openLink(GITHUB_STARGAZERS_URL)}>
         <StarIcon />
+        {hasCount ? <span className="command-band-github-stars-count">{formatStarCount(stars.count!)}</span> : null}
       </a>
     </div>
   );
+}
+
+function useGithubStars(): GithubStarsState {
+  const [state, setState] = useState<GithubStarsState>(() => {
+    const cached = readCachedStars();
+    return cached === null ? { count: null, status: "idle" } : { count: cached, status: "ready" };
+  });
+
+  useEffect(() => {
+    if (isStarCacheFresh()) return;
+    let cancelled = false;
+    setState((previous) => (previous.status === "ready" ? previous : { ...previous, status: "loading" }));
+    fetch(GITHUB_STARS_API_URL, { headers: { Accept: "application/vnd.github+json" } })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`status ${response.status}`))))
+      .then((data: { readonly stargazers_count?: unknown }) => {
+        if (cancelled) return;
+        const count = typeof data.stargazers_count === "number" ? data.stargazers_count : null;
+        if (count === null) {
+          setState((previous) => ({ count: previous.count, status: previous.count === null ? "error" : "ready" }));
+          return;
+        }
+        writeCachedStars(count);
+        setState({ count, status: "ready" });
+      })
+      .catch(() => {
+        if (!cancelled) setState((previous) => ({ count: previous.count, status: previous.count === null ? "error" : "ready" }));
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  return state;
+}
+
+function readCachedStars(): number | null {
+  try {
+    const raw = getTransitionalStorage().device.get(GITHUB_STARS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { readonly count?: unknown };
+    return typeof parsed.count === "number" ? parsed.count : null;
+  } catch {
+    return null;
+  }
+}
+
+function isStarCacheFresh(): boolean {
+  try {
+    const raw = getTransitionalStorage().device.get(GITHUB_STARS_CACHE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { readonly at?: unknown };
+    return typeof parsed.at === "number" && Date.now() - parsed.at < GITHUB_STARS_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+function writeCachedStars(count: number): void {
+  try {
+    getTransitionalStorage().device.set(GITHUB_STARS_CACHE_KEY, JSON.stringify({ count, at: Date.now() }));
+  } catch {
+    // Public GitHub metadata remains optional when device storage is unavailable.
+  }
+}
+
+function formatStarCount(count: number): string {
+  if (count < 1000) return String(count);
+  const thousands = count / 1000;
+  return thousands < 10 ? `${thousands.toFixed(1)}k` : `${Math.round(thousands)}k`;
 }
 
 function HelpGlyph() {

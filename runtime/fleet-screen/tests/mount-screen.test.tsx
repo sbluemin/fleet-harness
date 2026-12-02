@@ -1,17 +1,35 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const appMock = vi.hoisted(() => ({
   renders: [] as Array<{ readonly connectionId?: string | null; readonly hasManaged: boolean }>,
 }));
 
-vi.mock("../core/client/src/app/app.js", () => ({
-  App: (props: { readonly managed?: unknown; readonly connectionId?: string | null }) => {
-    appMock.renders.push({ connectionId: props.connectionId, hasManaged: Boolean(props.managed) });
-    return <div data-testid="real-app-mount" data-connection-id={props.connectionId ?? ""} />;
-  },
-}));
+vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
+  return {
+    ...actual,
+    App: (props: { readonly managed?: unknown; readonly connectionId?: string | null }) => {
+      const location = useLocation();
+      appMock.renders.push({ connectionId: props.connectionId, hasManaged: Boolean(props.managed) });
+      return (
+        <div
+          data-testid="real-app-mount"
+          data-connection-id={props.connectionId ?? ""}
+          data-pathname={location.pathname}
+        >
+          <Routes>
+            <Route path={actual.SCREEN_ROUTE_PATHS.root} element={<span data-testid="matched-route">root</span>} />
+            <Route path={actual.SCREEN_ROUTE_PATHS.objectives} element={<span data-testid="matched-route">objectives</span>} />
+            <Route path={actual.SCREEN_ROUTE_PATHS.settings} element={<span data-testid="matched-route">settings</span>} />
+          </Routes>
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("../core/client/src/integration/feature-registry.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/integration/feature-registry.js")>();
@@ -35,6 +53,8 @@ vi.mock("../core/client/src/integration/feature-registry.js", async (importOrigi
 
 import type { MountScreen, ServerManagement } from "../slots/index.js";
 import { mountScreen } from "../index.js";
+import { ALL_SCREEN_ROUTE_PATHS } from "../core/client/src/app/app.js";
+import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -54,6 +74,7 @@ describe("mountScreen thin vertical slice", () => {
 
   beforeEach(() => {
     appMock.renders = [];
+    window.history.replaceState(null, "", "/");
     root = document.createElement("div");
     document.body.appendChild(root);
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
@@ -64,8 +85,18 @@ describe("mountScreen thin vertical slice", () => {
 
   afterEach(() => {
     root.remove();
+    window.history.replaceState(null, "", "/");
     vi.unstubAllGlobals();
     setState({ bootstrapped: false, objectiveRecordsHydrated: false, controlReclaimed: null });
+  });
+
+  it("keeps all screen route paths clear of relay (/s), API (/api) and bundle (/assets) prefixes", () => {
+    const reservedPrefix = /^\/(?:s|api|assets)(?:\/|$)/i;
+    expect(ALL_SCREEN_ROUTE_PATHS.length).toBeGreaterThan(0);
+    for (const routePath of ALL_SCREEN_ROUTE_PATHS) {
+      expect(routePath.startsWith("/")).toBe(true);
+      expect(reservedPrefix.test(routePath)).toBe(false);
+    }
   });
 
   it("matches MountScreen contract and boots 0-connection state with setLocale and signalReady", async () => {
@@ -82,6 +113,7 @@ describe("mountScreen thin vertical slice", () => {
       home: null,
       manage,
       layout: "compact",
+      routeBase: "",
       storageInitial: { "fleet-console.locale": "ko" },
     });
 
@@ -98,7 +130,64 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { handle.unmount(); });
   });
 
+  it("mounts BrowserRouter and history writes under both root routeBase (\"\") and \"/console\"", async () => {
+    const makeOpenConn = () => createFakeServerConnection({
+      id: "srv-route",
+      kind: "home",
+      label: "Route Server",
+      status: "open",
+      onRequest: (path) => {
+        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+
+    // 1) routeBase === "" (Desktop app origin root)
+    window.history.replaceState(null, "", "/");
+    const rootBundle = createFakeScreenSlots({
+      connections: [makeOpenConn()],
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    let rootHandle!: ReturnType<MountScreen>;
+    act(() => { rootHandle = mountScreen(root, rootBundle.slots); });
+    await flushUi();
+
+    expect(getConsoleRouteBase()).toBe("");
+    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-pathname")).toBe("/");
+    expect(root.querySelector('[data-testid="matched-route"]')?.textContent).toBe("root");
+    act(() => { navigateConsoleRoute("/settings", "?section=general"); });
+    expect(window.location.pathname).toBe("/settings");
+    expect(window.location.search).toBe("?section=general");
+    act(() => { rootHandle.unmount(); });
+
+    // 2) routeBase === "/console" (Web & Mobile)
+    window.history.replaceState(null, "", "/console/objectives");
+    const consoleBundle = createFakeScreenSlots({
+      connections: [makeOpenConn()],
+      layout: "wide",
+      routeBase: "/console",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    let consoleHandle!: ReturnType<MountScreen>;
+    act(() => { consoleHandle = mountScreen(root, consoleBundle.slots); });
+    await flushUi();
+
+    expect(getConsoleRouteBase()).toBe("/console");
+    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-pathname")).toBe("/objectives");
+    expect(root.querySelector('[data-testid="matched-route"]')?.textContent).toBe("objectives");
+    act(() => { navigateConsoleRoute("/settings", "?section=general"); });
+    expect(window.location.pathname).toBe("/console/settings");
+    expect(window.location.search).toBe("?section=general");
+
+    act(() => { consoleHandle.unmount(); });
+    expect(getConsoleRouteBase()).toBe("");
+  });
+
   it("renders all six ConnectionStatus states without blank screens, enforces user-only reopen(), and mounts App on open/reconnecting", async () => {
+    window.history.replaceState(null, "", "/console/objectives");
     const conn = createFakeServerConnection({
       id: "srv-1",
       kind: "remote",
@@ -138,6 +227,7 @@ describe("mountScreen thin vertical slice", () => {
       home: null,
       manage,
       layout: "wide",
+      routeBase: "/console",
       withWindow: true,
       withManaged: true,
       popupRoot,
@@ -201,6 +291,7 @@ describe("mountScreen thin vertical slice", () => {
     const mountedApp = root.querySelector('[data-testid="real-app-mount"]');
     expect(mountedApp).not.toBeNull();
     expect(mountedApp?.getAttribute("data-connection-id")).toBe("srv-1");
+    expect(mountedApp?.getAttribute("data-pathname")).toBe("/objectives");
     expect(appMock.renders.at(-1)).toEqual({ connectionId: "srv-1", hasManaged: true });
     expect(conn.openStreams.has("/api/v1/objectives/events")).toBe(true);
     expect(bundle.shell.appearances.length).toBeGreaterThanOrEqual(1);
@@ -237,6 +328,7 @@ describe("mountScreen thin vertical slice", () => {
       connections: [connA, connB],
       home: connA,
       layout: "wide",
+      routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
 

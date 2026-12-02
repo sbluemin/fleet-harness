@@ -475,7 +475,7 @@ html[data-titlebar-trailing="true"]:not([data-browser-pane="true"]) .update-outc
 }
 
 /* 공용 화면 루트 프레임·연결 상태 화면·최소 서버 전환 바 (`mountScreen`, 얇은 경로).
-   단일 서버 웹 탭에서는 서버 전환 바가 서지 않아 기존 `/console/` 배치와 높이가 1px도 어긋나지 않는다. */
+   단일 서버 웹 탭에서는 서버 전환 바가 서지 않아 기존 웹 배치와 높이가 1px도 어긋나지 않는다. */
 .screen-root-frame {
   display: flex;
   flex-direction: column;

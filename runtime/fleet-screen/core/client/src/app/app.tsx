@@ -75,6 +75,19 @@ const UPDATE_STATUS_RECHECK_DELAY_MS = 6_000;
 const UNDO_WINDOW_MS = 8_000;
 const UNDO_NOTICE_AUTO_DISMISS_MS = 8_000;
 
+/**
+ * 공용 화면이 `shell.routeBase` 아래에서 여는 모든 라우트 경로(계약 6절).
+ * 앱 출처의 릴레이(`/s`, `/s/...`)·API(`/api/...`)·번들(`/assets/...`) 접두와 겹치지 않음을
+ * 시험이 이 상수에서 직접 검사한다.
+ */
+export const SCREEN_ROUTE_PATHS = {
+  root: "/",
+  objectives: "/objectives",
+  settings: "/settings",
+} as const;
+
+export const ALL_SCREEN_ROUTE_PATHS: readonly string[] = Object.values(SCREEN_ROUTE_PATHS);
+
 
 export interface AppProps {
   readonly managed?: ManagedConsoleControls | null;
@@ -576,10 +589,10 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
           const routeContent = (
             <main className="console-route-content">
               <Routes>
-                <Route path="/" element={<Navigate to="/objectives" replace />} />
-                <Route path="/objectives" element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout ? null : deletionToast} />} />
-                <Route path="/settings" element={mobileLayout ? <MobileSettingsPage /> : <SettingsRouteAdapter />} />
-                <Route path="*" element={<Navigate to="/objectives" replace />} />
+                <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
+                <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout ? null : deletionToast} />} />
+                <Route path={SCREEN_ROUTE_PATHS.settings} element={mobileLayout ? <MobileSettingsPage /> : <SettingsRouteAdapter />} />
+                <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
               </Routes>
             </main>
           );

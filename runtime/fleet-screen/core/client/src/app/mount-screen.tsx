@@ -9,7 +9,7 @@ import "@fontsource-variable/source-code-pro";
 
 import { StrictMode, useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { BrowserRouter, MemoryRouter } from "react-router-dom";
+import { BrowserRouter } from "react-router-dom";
 
 import "../styles/theme.css";
 import "../styles/mobile-press.css";
@@ -30,6 +30,7 @@ import { ComposerTopEntriesProvider } from "../../../../features/execution/clien
 import { getRailStoreSnapshot } from "../chrome/rail/rail-store.js";
 import { resolveDeviceLocale, setDeviceLocale, useConsoleLocale } from "../i18n/index.js";
 import { resetBootSnapshots, startBootSnapshots } from "../integration/boot-schedule.js";
+import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { announceDesktopReady } from "../integration/desktop-ready.js";
 import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js";
 import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.js";
@@ -541,14 +542,12 @@ function MountedScreenRoot({
     </div>
   );
 
-  // 단일 서버 웹 탭(`manage === null`)이 `/console` 경로에서 열렸을 때만 브라우저 URL 라우팅을 유지한다.
-  // 다중 서버 런타임(`manage !== null`)이나 `/console` 밖 호스트(테스트·임베디드 셸)는 메모리 라우터를 쓴다.
-  const useConsoleBrowserRouter = slots.connections.manage === null
-    && typeof window !== "undefined"
-    && (window.location.pathname === "/console" || window.location.pathname.startsWith("/console/"));
-  return useConsoleBrowserRouter
-    ? <BrowserRouter basename="/console">{routerContent}</BrowserRouter>
-    : <MemoryRouter initialEntries={["/objectives"]}>{routerContent}</MemoryRouter>;
+  // 라우터 basename은 런타임이 넘긴 `slots.shell.routeBase`만 쓴다(계약 6.2절).
+  return (
+    <BrowserRouter basename={slots.shell.routeBase || undefined}>
+      {routerContent}
+    </BrowserRouter>
+  );
 }
 
 function MountedScreenShell({
@@ -625,6 +624,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   });
 
   const cleanups: Array<() => void> = [];
+  cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
   cleanups.push(bindTransitionalSlots(slots));
   cleanups.push(bindTransitionalStorage(storage));
   cleanups.push(bindViewModeLayoutPolicy(slots.shell.layout));
