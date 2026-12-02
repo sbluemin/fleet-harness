@@ -10,6 +10,11 @@
       "import": "./index.ts",
       "default": "./index.ts"
     },
+    "./connection": {
+      "types": "./connection/index.ts",
+      "import": "./connection/index.ts",
+      "default": "./connection/index.ts"
+    },
     "./entry": {
       "types": "./core/client/src/app/main.tsx",
       "import": "./core/client/src/app/main.tsx",
