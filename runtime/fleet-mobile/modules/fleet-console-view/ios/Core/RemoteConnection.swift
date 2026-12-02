@@ -114,9 +114,58 @@ public final class RemoteConnection {
     case failed(reason: String, retryAfterSeconds: Int?, unpaired: Bool, serverReason: String? = nil)
   }
 
+  /// 규격 5.1절 6번: 잊기 요청이 진행 중인 attach·reopen join 소켓을 즉시 끊을 때 쓰는 취소 토큰(add에는 쓰지 않는다).
+  public final class JoinCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var onCancel: (() -> Void)?
+
+    public init() {}
+
+    public var isCancelled: Bool {
+      lock.lock(); defer { lock.unlock() }
+      return cancelled
+    }
+
+    func attach(_ handler: @escaping () -> Void) {
+      var runNow = false
+      lock.lock()
+      if cancelled {
+        runNow = true
+      } else {
+        onCancel = handler
+      }
+      lock.unlock()
+      if runNow { handler() }
+    }
+
+    func detach() {
+      lock.lock()
+      onCancel = nil
+      lock.unlock()
+    }
+
+    public func cancel() {
+      var handler: (() -> Void)?
+      lock.lock()
+      if !cancelled {
+        cancelled = true
+        handler = onCancel
+        onCancel = nil
+      }
+      lock.unlock()
+      handler?()
+    }
+  }
+
   /// 규격 5.1절 join: 지문 확인 TLS -> POST /api/v1/join (200 {"access":"full"|"monitoring"} 또는 204 빈 본문).
   /// 응답의 Set-Cookie는 401 포함 비-3xx 전체에서 FleetCookiePolicy 검증 후 반영한다.
-  public func joinForGateway(_ target: PersistedTarget, token: String?, deviceName: String) -> GatewayJoinOutcome {
+  public func joinForGateway(
+    _ target: PersistedTarget,
+    token: String?,
+    deviceName: String,
+    cancellation: JoinCancellation? = nil
+  ) -> GatewayJoinOutcome {
     var body: [String: Any] = ["device": deviceName]
     if let token { body["token"] = token }
     guard let payload = try? JSONSerialization.data(withJSONObject: body) else {
@@ -129,7 +178,8 @@ public final class RemoteConnection {
         method: "POST",
         body: payload,
         failFastOnRefusal: true,
-        advanceCookieGenerationOnSuccess: true
+        advanceCookieGenerationOnSuccess: true,
+        cancellation: cancellation
       )
       switch response.code {
       case 200...299:
@@ -250,11 +300,16 @@ public final class RemoteConnection {
     method: String,
     body: Data?,
     failFastOnRefusal: Bool = false,
-    advanceCookieGenerationOnSuccess: Bool = false
+    advanceCookieGenerationOnSuccess: Bool = false,
+    cancellation: JoinCancellation? = nil
   ) throws -> HttpResult {
+    if cancellation?.isCancelled == true { throw ConnectionFailure("remote_link_unreachable") }
     try Self.requireExpectedAuthority(target, "\(target.origin)\(path)")
-    let socket = try openPinnedSocket(target, failFastOnRefusal: failFastOnRefusal)
-    defer { socket.close() }
+    let socket = try PinnedSocket.connect(target, failFastOnRefusal: failFastOnRefusal, cancellation: cancellation)
+    defer {
+      cancellation?.detach()
+      socket.close()
+    }
     do {
       var headers = Headers()
       headers.append(name: "Host", value: target.authority)
@@ -366,6 +421,8 @@ public final class RemoteConnection {
 public final class PinnedSocket: ByteInput, ByteOutput {
   private let connection: NWConnection
   private let queue = DispatchQueue(label: "fleet-mobile-pinned-socket")
+  private let lifecycleLock = NSLock()
+  private var isClosed = false
   private var readTimeoutMs: Int? = RemoteConnection.timeoutMs
   // 핸드셰이크 검증 블록이 기록하는 인증서 실패 — 연결 실패 시 매핑에 쓴다.
   private let verifyFailure: FailureBox
@@ -418,8 +475,17 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     return NWConnection(host: host, port: port, using: parameters)
   }
 
-  static func connect(_ target: PersistedTarget, failFastOnRefusal: Bool = false) throws -> PinnedSocket {
+  static func connect(
+    _ target: PersistedTarget,
+    failFastOnRefusal: Bool = false,
+    cancellation: RemoteConnection.JoinCancellation? = nil
+  ) throws -> PinnedSocket {
     let socket = PinnedSocket(target: target)
+    cancellation?.attach { [weak socket] in socket?.close() }
+    if cancellation?.isCancelled == true {
+      socket.close()
+      throw ConnectionFailure("remote_link_unreachable")
+    }
     try socket.start(target, failFastOnRefusal: failFastOnRefusal)
     return socket
   }
@@ -464,7 +530,14 @@ public final class PinnedSocket: ByteInput, ByteOutput {
         break
       }
     }
+    lifecycleLock.lock()
+    if isClosed {
+      lifecycleLock.unlock()
+      connection.cancel()
+      throw ConnectionFailure("remote_link_unreachable")
+    }
     connection.start(queue: queue)
+    lifecycleLock.unlock()
     if ready.wait(timeout: .now() + .milliseconds(RemoteConnection.timeoutMs)) == .timedOut {
       connection.cancel()
       FleetLog.failed("pinned-tls", "handshake timed out after (RemoteConnection.timeoutMs)ms")
@@ -485,6 +558,11 @@ public final class PinnedSocket: ByteInput, ByteOutput {
     if maxLength <= 0 { return [] }
     let done = DispatchSemaphore(value: 0)
     var result: Result<[UInt8], Error> = .success([])
+    lifecycleLock.lock()
+    if isClosed {
+      lifecycleLock.unlock()
+      throw ConnectionFailure("remote_link_unreachable")
+    }
     connection.receive(minimumIncompleteLength: 1, maximumLength: maxLength) { data, _, isComplete, error in
       if let error {
         result = .failure(ConnectionFailure("remote_link_unreachable"))
@@ -498,6 +576,7 @@ public final class PinnedSocket: ByteInput, ByteOutput {
       }
       done.signal()
     }
+    lifecycleLock.unlock()
     let timeout: DispatchTime = readTimeoutMs.map { .now() + .milliseconds($0) } ?? .distantFuture
     if done.wait(timeout: timeout) == .timedOut {
       connection.cancel()
@@ -513,10 +592,16 @@ public final class PinnedSocket: ByteInput, ByteOutput {
   public func write(_ bytes: [UInt8]) throws {
     let done = DispatchSemaphore(value: 0)
     var failure: Error?
+    lifecycleLock.lock()
+    if isClosed {
+      lifecycleLock.unlock()
+      throw ConnectionFailure("remote_link_unreachable")
+    }
     connection.send(content: Data(bytes), completion: .contentProcessed { error in
       failure = error
       done.signal()
     })
+    lifecycleLock.unlock()
     if done.wait(timeout: .now() + .milliseconds(RemoteConnection.timeoutMs)) == .timedOut {
       connection.cancel()
       throw ConnectionFailure("remote_link_unreachable")
@@ -529,7 +614,10 @@ public final class PinnedSocket: ByteInput, ByteOutput {
   }
 
   public func close() {
+    lifecycleLock.lock()
+    isClosed = true
     connection.cancel()
+    lifecycleLock.unlock()
   }
 }
 
