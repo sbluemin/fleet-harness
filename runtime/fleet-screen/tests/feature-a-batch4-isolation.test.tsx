@@ -17,6 +17,18 @@ import {
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
+import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
+import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
+import {
+  readFolds,
+  setFold,
+  useCommanderFolds,
+} from "../features/workspace/client/commander-tab/commander-folds.js";
+import {
+  readSort,
+  setSort,
+  useSortPreference,
+} from "../features/workspace/client/commander-tab/commander-sort.js";
 import {
   getContextRailState,
   setContextFlyout,
@@ -339,5 +351,71 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       await vi.advanceTimersByTimeAsync(500);
     });
     expect(alphaPuts).toHaveLength(1);
+  });
+
+  it("retains workspace:commander-folds and workspace:commander-sort per server in server.storage and syncs per-server global settings without cross-server leakage", () => {
+    const storeA = makeServer("srv-a");
+    const storeB = makeServer("srv-b");
+
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+    const foldsProbe = mountProbe(() => useCommanderFolds());
+    const sortProbe = mountProbe(() => useSortPreference());
+
+    const alphaSort = { key: "name" as const, direction: "asc" as const, answerFirst: false, grouped: true };
+    act(() => {
+      setFold("done", true);
+      setSort(alphaSort);
+    });
+
+    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
+    expect(sortProbe.current()).toEqual(alphaSort);
+    expect(storeA.storage.get("fleet-console.commanderTab.folds")).toContain("\"done\":true");
+    expect(storeA.storage.get("fleet-console.commanderTab.sort")).toContain("\"key\":\"name\"");
+    expect(testStorage!.storage.device.get("fleet-console.commanderTab.folds")).toBeNull();
+    expect(testStorage!.storage.device.get("fleet-console.commanderTab.sort")).toBeNull();
+
+    // Switch A -> B: B sees defaults and zero A leakage
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(foldsProbe.current()).toEqual({ fresh: false, done: false, settled: false });
+    expect(sortProbe.current()).toEqual({ key: "activity", direction: "desc", answerFirst: true, grouped: false });
+    expect(storeB.storage.get("fleet-console.commanderTab.folds")).toBeNull();
+    expect(storeB.storage.get("fleet-console.commanderTab.sort")).toBeNull();
+
+    // Hydrating Server B global settings updates only Server B's folds/sort and storage
+    const betaFolds = { fresh: true, done: false, settled: true };
+    const betaSort = { key: "due" as const, direction: "asc" as const, answerFirst: true, grouped: true };
+    act(() => {
+      hydrateGlobalSettings(
+        { commanderFolds: betaFolds, commanderSort: betaSort } as unknown as GlobalSettingsState,
+        storeB,
+      );
+    });
+    expect(foldsProbe.current()).toEqual(betaFolds);
+    expect(sortProbe.current()).toEqual(betaSort);
+    expect(storeB.storage.get("fleet-console.commanderTab.folds")).toContain("\"settled\":true");
+    expect(storeB.storage.get("fleet-console.commanderTab.sort")).toContain("\"key\":\"due\"");
+    expect(readFolds(storeA)).toEqual({ fresh: false, done: true, settled: false });
+    expect(readSort(storeA)).toEqual(alphaSort);
+
+    // Switch B -> A: A's retained folds & sort return immediately
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
+    expect(sortProbe.current()).toEqual(alphaSort);
+
+    // Cold reload of Server A on the same ScreenStorage restores A's folds & sort from server.storage
+    storeA.dispose();
+    testStorage!.storage.flush();
+    const storeAReloaded = makeServer("srv-a");
+    act(() => {
+      switchTo(storeAReloaded);
+    });
+    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
+    expect(sortProbe.current()).toEqual(alphaSort);
   });
 });
