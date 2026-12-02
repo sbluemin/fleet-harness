@@ -709,4 +709,71 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
 
     expect(receivedMessages).toEqual([]);
   });
+
+  it("omits management lock token on home loopback ticket requests and stamps Origin + Sec-Fetch-Site: same-origin", async () => {
+    const observedTickets: Array<{
+      readonly path: string;
+      readonly origin: string | undefined;
+      readonly auth: string | undefined;
+      readonly secFetchSite: string | string[] | undefined;
+    }> = [];
+    const sockets = new Set<Duplex>();
+    const homeServer = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c: Buffer) => { raw += c.toString("utf8"); });
+      req.on("end", () => {
+        observedTickets.push({
+          path: req.url ?? "",
+          origin: req.headers.origin,
+          auth: req.headers.authorization,
+          secFetchSite: req.headers["sec-fetch-site"],
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "home-ticket-1", ttlMs: 10_000, role: "control" }));
+      });
+    });
+    homeServer.on("upgrade", (req, socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+      const key = req.headers["sec-websocket-key"];
+      const accept = crypto.createHash("sha1").update(`${String(key)}${WS_GUID}`).digest("base64");
+      socket.write([
+        "HTTP/1.1 101 Switching Protocols",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        `Sec-WebSocket-Accept: ${accept}`,
+        "",
+        "",
+      ].join("\r\n"));
+    });
+    await new Promise<void>((resolve) => homeServer.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => {
+      for (const s of sockets) s.destroy();
+      homeServer.close(() => resolve());
+    }));
+    const addr = homeServer.address();
+    if (!addr || typeof addr === "string") throw new Error("no_addr");
+    const homeOrigin = `http://127.0.0.1:${addr.port}`;
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: homeOrigin, label: "Home" });
+
+    const socketRelay = createConnectionSocketRelay({
+      registry,
+      emitMessage() {},
+      emitClosed() {},
+    });
+    cleanups.push(() => socketRelay.dispose());
+
+    const owner = { id: "home-owner" };
+    const termRes = await socketRelay.socketOpen({ id: "home", kind: "terminal", fields: { cli: "claude" } }, owner);
+    expect(termRes.ok).toBe(true);
+    const chatRes = await socketRelay.socketOpen({ id: "home", kind: "chat", fields: { objectiveId: "obj-1" } }, owner);
+    expect(chatRes.ok).toBe(true);
+
+    expect(observedTickets).toEqual([
+      { path: "/api/v1/standalone-cli/ticket", origin: homeOrigin, auth: undefined, secFetchSite: "same-origin" },
+      { path: "/api/v1/agent/ticket", origin: homeOrigin, auth: undefined, secFetchSite: "same-origin" },
+    ]);
+  });
 });
