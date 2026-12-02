@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.30, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.31, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -152,6 +152,7 @@ Conventions that hold for every slot:
 - **State is a `SlotValue`**; `get()` returns a stable reference until the value changes, so it can back `useSyncExternalStore`.
 - **Additive, optional members** may be added by notice (see [Changing this contract](#changing-this-contract)). Anything else is a revision.
 - Desktop-only and mobile-only code is imported only from the desktop and mobile entries. The web build contains none of it.
+- **Screen routes stay clear of the relay.** Below `shell.routeBase`, no route of the screen starts with `/s/`, `/api/` or `/assets/`: at the root of an app origin those prefixes belong to the relay, the API and the bundle. A test in `fleet-screen` keeps this.
 
 ### 6.1 Server connection
 
@@ -284,6 +285,12 @@ export interface ShellSlot {
   readonly appVersion: string | null;
   /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
   readonly layout: "auto" | "compact" | "wide";
+  /**
+   * Path prefix under which this runtime serves the screen document: "/console" on the web, "" on Desktop and Mobile, where the
+   * document sits at the root of the app origin. Either "" or a string that starts with "/" and does not end with "/". Constant
+   * for one mount. The screen uses this value, and nothing else, as its router base and for every history write.
+   */
+  readonly routeBase: string;
   /** The screen calls this once, after its first meaningful frame has painted. Null when the runtime does not wait for it. */
   readonly signalReady: (() => void) | null;
   /**
@@ -807,3 +814,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.28 | 2026-12-02 | Section 9 (core lane's measurements): the bundle must stay runnable by the old shells' embedded Node 22.23.1, pinned by a check; the inventory matches Desktop 0.42.0 to 0.49.2, not 0.40.0; the condition for removing the sidebar relays and the roster read. |
 | v0.29 | 2026-12-02 | Section 8 corrected (core lane): only `take_input` moves the input right; input bytes, `resize`, `flow` and `ack` from a socket without the right are dropped; the screen sends `take_input` before real keystrokes and withholds the terminal's own answers while it does not hold the right. |
 | v0.30 | 2026-12-02 | Section 7 relay rule 2 gains the named exception for public read addresses (desktop measurement, Commodore decision): fixed list `PUBLIC_READ_ADDRESSES` in `runtime/fleet-protocol/api/public-addresses.ts`, exact-match `GET` without credentials, one entry. Section 8 states the server's ordering guarantee: frames of one socket are handled in arrival order, so input right after `take_input` reaches the PTY and the screen does not wait for `held: true`. Section 3 names the allow-list file of record (`scripts/package-boundary-allowlist.json`, 50 entries by lane) and the CI job that runs the check. |
+| v0.31 | 2026-12-02 | Section 6.2 gains the required `ShellSlot.routeBase` (screen-web proposal, from a desktop question): the path prefix the runtime serves the document under, `"/console"` on the web and `""` on Desktop and Mobile, the screen's only source for its router base and history writes. Section 6 conventions: screen routes below `routeBase` never start with `/s/`, `/api/` or `/assets/`. The slot file follows in the screen-web lane's next hand-over. |
