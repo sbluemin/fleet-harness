@@ -9,6 +9,13 @@ export function withTerminalCapabilities(env: NodeJS.ProcessEnv): NodeJS.Process
   };
 }
 
+/**
+ * Console이 띄우는 에이전트 자식(Claude·Antigravity 공통)에 런타임 포트가 명시 주입하는
+ * 비비밀 호출자 신원(Objective id 또는 `commodore:<id>`). 상속된 값은 아래 정리 함수에서
+ * 먼저 걷고, 실행 포트 경계에서만 현재 세션 자신의 좌표를 다시 싣는다.
+ */
+export const FLEET_CALLER_SESSION_ID_ENV = "FLEET_CONSOLE_WORKSPACE_SESSION_ID";
+
 const CONSOLE_INTERNAL_ENV_KEYS = [
   "FLEET_CONSOLE_OWNER_ID",
   "FLEET_CONSOLE_OWNER_KIND",
@@ -19,7 +26,7 @@ const CONSOLE_INTERNAL_ENV_KEYS = [
   "FLEET_COMPUTER_USE_HELPER",
   "FLEET_COMPUTER_USE_PLATFORM_VERSION",
   "FLEET_CONSOLE_PACKAGE_ROOT",
-  "FLEET_CONSOLE_WORKSPACE_SESSION_ID",
+  FLEET_CALLER_SESSION_ID_ENV,
   "FLEET_CONSOLE_AGENT_CALL_SESSION_ID",
   "FLEET_CONSOLE_WORKSPACE_RUN_ID",
   // 퇴역한 외부 훅의 자격. 상속된 값이 자식에게 따라가면 더는 쓰지 않는 비밀이 자식 env에 남는다.
@@ -37,6 +44,21 @@ const CONSOLE_INTERNAL_ENV_KEYS = [
 export function stripConsoleInternalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = { ...env };
   for (const key of CONSOLE_INTERNAL_ENV_KEYS) delete next[key];
+  return next;
+}
+
+/**
+ * 호스트가 정한 호출자 신원만 자식 환경에 싣는다. 플러그인 env 합병 뒤에 불러 덮어쓰기를 막고,
+ * 신원이 없는 세션(비상주 에이전트·이력 재생·인증 프로브 등)에서는 같은 키를 확실히 비운다.
+ */
+export function withCallerSessionId(
+  env: Readonly<Record<string, string | undefined>>,
+  callerSessionId: string | undefined,
+): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env };
+  const trimmed = callerSessionId?.trim();
+  if (trimmed) next[FLEET_CALLER_SESSION_ID_ENV] = trimmed;
+  else delete next[FLEET_CALLER_SESSION_ID_ENV];
   return next;
 }
 

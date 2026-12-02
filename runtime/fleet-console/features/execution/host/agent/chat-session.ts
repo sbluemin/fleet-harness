@@ -2579,6 +2579,7 @@ class AgentChatSession {
               ...(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}),
               onUnavailable: (code) => this.push({ kind: "error", code }),
             }, {
+              objectiveId: this.objectiveId,
               model: this.coordinates.model,
               ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
               ...(this.coordinates.contextWindow === undefined ? {} : { contextWindow: this.coordinates.contextWindow }),

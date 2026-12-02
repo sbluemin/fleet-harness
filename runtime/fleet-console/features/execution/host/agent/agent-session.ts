@@ -62,6 +62,8 @@ export interface InternalSessionOptions extends Omit<AgentSessionOptions, "tools
   readonly workspace?: AgentWorkspace;
   /** Console 내부 소유자가 명시하는 SDK 자동 메모리. 생략하면 기존 실행 정책을 유지한다. */
   readonly autoMemoryEnabled?: boolean;
+  /** Console 내부 상주 세션(사령관)의 런타임 중립 호출자 신원. `workspace` 정책 없는 호스트는 거절한다. */
+  readonly callerSessionId?: string;
 }
 /** 호스트가 스스로 싣는 MCP 서버 이름 — 호출자의 도구 묶음·외부 서버는 이 이름을 쓸 수 없다. */
 export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
@@ -311,6 +313,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         model: options.model,
         ...(options.effort ? { effort: options.effort } : {}),
         ...(options.sessionName === undefined ? {} : { sessionName: options.sessionName }),
+        ...(options.callerSessionId === undefined ? {} : { callerSessionId: options.callerSessionId }),
         instructions: options.systemPrompt,
         cwd, scratch, resident: resources.resident,
         continuation: options.continuation, settlement: options.settlement,
@@ -392,6 +395,7 @@ function validateOptions(options: InternalSessionOptions, policy: AgentSessionHo
   if (options.maxTurns !== undefined && !Number.isInteger(options.maxTurns)) throw new Error("agent_limit_invalid");
   if (options.compactAt !== undefined && (!Number.isSafeInteger(options.compactAt) || options.compactAt <= 0)) throw new Error("agent_limit_invalid");
   if (options.sessionName !== undefined && (typeof options.sessionName !== "string" || !options.sessionName.trim() || options.sessionName.length > 160 || /[\r\n]/.test(options.sessionName))) throw new Error("agent_session_name_invalid");
+  if (options.callerSessionId !== undefined && (!policy.workspace || typeof options.callerSessionId !== "string" || !options.callerSessionId.trim() || options.callerSessionId.length > 160 || /[\u0000-\u001f\u007f]/.test(options.callerSessionId))) throw new Error("agent_caller_session_invalid");
   const builtins = policy.workspace ? [...AGENT_BUILTINS, ...WORKSPACE_BUILTINS] : AGENT_BUILTINS;
   if (options.tools?.builtins?.some((tool) => !builtins.includes(tool))) throw new Error("agent_builtin_not_allowed");
   if (options.workspace) {

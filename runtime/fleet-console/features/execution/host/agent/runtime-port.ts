@@ -22,7 +22,7 @@ import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
 import { userClaudeHome, type ClaudeHomeLocation } from "../../../commodore/host/home-overlay.js";
-import { chatChildEnv, stripConsoleInternalEnv } from "../terminal/launch-env.js";
+import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "../terminal/launch-env.js";
 
 /**
  * 포트를 고르는 자리. 호출부(채팅·에이전트·상주 세션)는 여기에 **같은 정책 결과**를 넘기고 Canonical 세션만 돌려받는다.
@@ -103,6 +103,8 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
   readonly inputs: ClaudeSessionInputs;
   readonly label: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** 런타임 중립 호출자 신원. agy acp 자식 환경에만 싣고, 플러그인 변환·`${VAR}` 치환에는 넘기지 않는다. */
+  readonly callerSessionId?: string;
   readonly mainAgent?: string;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
@@ -110,14 +112,14 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
   if (!native) throw new RuntimeError("invalid-request", "Not an Antigravity model");
   await mkdir(host.geminiDir, { recursive: true, mode: 0o700 });
   const port = createAntigravityRuntime({ executable, spawnProcess: host.spawnProcess, geminiDir: host.geminiDir,
-    env: request.env, ...(request.mainAgent ? { mainAgent: request.mainAgent } : {}) });
+    env: withCallerSessionId(request.env, request.callerSessionId), ...(request.mainAgent ? { mainAgent: request.mainAgent } : {}) });
   const lifetime = new AbortController();
   const built = await buildAntigravityRuntimeInputs(request.inputs, {
     agy: { bin: executable.command, prefixArgs: executable.prefixArgs },
     transport: host.transport ?? unavailableTransport(),
     label: request.label, cwd: request.cwd,
     signal: request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal,
-    env: { ...request.env } as NodeJS.ProcessEnv,
+    env: withCallerSessionId(request.env, undefined),
   });
   const open = (origin: RuntimeSessionOrigin) => port.open({
     origin,
@@ -249,6 +251,8 @@ export interface AgentRuntimeRequest {
   readonly model: string;
   readonly effort?: string;
   readonly sessionName?: string;
+  /** Console 내부 상주 세션(사령관)의 런타임 중립 호출자 신원. 비상주 에이전트는 생략한다. */
+  readonly callerSessionId?: string;
   /** 이 세션의 지시 전부 — 런타임 기본 프롬프트를 대신한다. */
   readonly instructions: string;
   readonly cwd: string;
@@ -298,6 +302,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
         },
         label: `agent:${path.basename(request.scratch)}`,
         env,
+        ...(request.callerSessionId ? { callerSessionId: request.callerSessionId } : {}),
       });
       if (!profile) return session;
       return delegate(session, { async close() {
@@ -380,8 +385,9 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
     execution,
     ...(deps.createSdk ? { createSdk: deps.createSdk } : {}),
     sdkOptions: async (): Promise<ClaudeGatewaySdkOptions> => {
-      const env = { ...stripConsoleInternalEnv(process.env), ...inputs.env };
-      delete env.FLEET_CONSOLE_SESSION_ID;
+      const baseEnv = { ...stripConsoleInternalEnv(process.env), ...inputs.env };
+      delete baseEnv.FLEET_CONSOLE_SESSION_ID;
+      const env = withCallerSessionId(baseEnv, request.callerSessionId);
       const executablePath = await deps.resolveExecutablePath?.();
       if (request.resident && (typeof executablePath !== "string" || !executablePath.trim())) throw new Error("agent_cli_unavailable");
       const modelAutoCompactWindows = sessionModelAutoCompactWindows(request.model, request.compactAt, deps.compactCeiling?.() ?? null);
@@ -458,6 +464,8 @@ export function fallbackContextWindow(model: string): number {
 }
 
 export interface ChatRuntimeRequest {
+  /** 이 채팅 세션(지휘관·구성원·단독)의 안정 Objective id. 런타임 중립 호출자 신원으로 자식 환경에 싣는다. */
+  readonly objectiveId: string;
   readonly model: string;
   readonly effort?: string;
   /** 이 세션의 실제 문맥 창(카탈로그). 없으면 모델 id가 말하는 좌표다. */
@@ -527,13 +535,13 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
       // 조립하면 PTY 런치와 갈리고, 그 차이는 화면 어디에도 드러나지 않는다.
       ...request.policy.sdk?.options,
       ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-      env: {
+      env: withCallerSessionId({
         ...chatChildEnv(process.env),
         ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
         // 사령관 플러그인 MCP 의 `${VAR}` 키 — 자식이 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
         ...inputs.env,
         ...(host.modelSpeed ? modelSpeedLaunchEnv(process.env, host.modelSpeed) : {}),
-      },
+      }, request.objectiveId),
     },
     session: {
       ...(permissionMode ? { permissionMode } : {}),
@@ -592,6 +600,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
     },
     label: request.label,
     env: chatChildEnv(process.env),
+    callerSessionId: request.objectiveId,
     signal: request.signal,
   });
 }

@@ -47,7 +47,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { callerHash } from './isolated-env.mjs';
+import { callerHash, callerIdentity } from './isolated-env.mjs';
 import { WindowsRunError, withWindowsFiles } from './windows-run-files.mjs';
 
 const SCHEMA = 1;
@@ -980,8 +980,7 @@ function parseArgs(argv) {
 
 function commandInit(options) {
   requireIdentity();
-  const identity = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID;
-  if (!identity) throw new CliError('no_caller_identity', 'refusing to create a run without a Fleet or Claude Code session id');
+  if (!callerIdentity()) throw new CliError('no_caller_identity', 'refusing to create a run without a Fleet or Claude Code session id');
   const runDir = options.runDir;
   const layout = runLayout(runDir);
   const problem = ancestorProblem(layout);

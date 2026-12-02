@@ -31,13 +31,14 @@ describe("probeClaudeAuth", () => {
   it("runs in the chat child environment with an isolated config dir and the default keychain", async () => {
     const seen: NodeJS.ProcessEnv[] = [];
     const run = vi.fn(async (_bin: string, _args: readonly string[], env: NodeJS.ProcessEnv) => { seen.push(env); return { stdout: '{"loggedIn":true}' }; });
-    const inherited = { PATH: "/usr/bin", ANTHROPIC_API_KEY: "sk-test", FLEET_CONSOLE_SESSION_ID: "s-1", CLAUDE_CONFIG_DIR: "/real" };
+    const inherited = { PATH: "/usr/bin", ANTHROPIC_API_KEY: "sk-test", FLEET_CONSOLE_SESSION_ID: "s-1", FLEET_CONSOLE_WORKSPACE_SESSION_ID: "parent-obj", CLAUDE_CONFIG_DIR: "/real" };
     expect(await probeClaudeAuth("/bin/claude", deps(run, inherited))).toBe("ready");
     const env = seen[0]!;
     expect(env.CLAUDE_CONFIG_DIR).toBe("/virtual/claude-config");
     expect(env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBe("");
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.FLEET_CONSOLE_SESSION_ID).toBeUndefined();
+    expect(env.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBeUndefined();
     expect(env.PATH).toBe("/usr/bin");
   });
 

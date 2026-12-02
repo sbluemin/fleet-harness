@@ -148,6 +148,9 @@ describe('init', () => {
     const noId = cli(['init', '--objective', 'o', '--run-dir', path.join(fleet, 'e2e-noid'), '--receipt', path.join(receipts, 'noid.json')], { CLAUDE_CODE_SESSION_ID: '' });
     assert.equal(noId.status, 2);
     assert.equal(noId.document.error.code, 'no_caller_identity');
+    const blankId = cli(['init', '--objective', 'o', '--run-dir', path.join(fleet, 'e2e-blank'), '--receipt', path.join(receipts, 'blank.json')], { FLEET_CONSOLE_WORKSPACE_SESSION_ID: '   ', CLAUDE_CODE_SESSION_ID: '\t' });
+    assert.equal(blankId.status, 2);
+    assert.equal(blankId.document.error.code, 'no_caller_identity');
     const open = path.join(base, 'open');
     mkdirSync(open, { mode: 0o700 });
     chmodSync(open, 0o770);
@@ -169,6 +172,36 @@ describe('wrapper --fresh with a freshly initialised run directory', () => {
     const again = spawnSync(process.execPath, freshArgs(run, '--check'), { encoding: 'utf8', env: wrapperEnv });
     assert.equal(again.status, 1);
     assert.match(again.stderr, /--fresh/);
+  });
+
+  test('accepts Fleet session id alone across runtime switch and blocks forwarding caller ids via --set or child env', () => {
+    const fleetOnlyEnv = { ...process.env, FLEET_CONSOLE_WORKSPACE_SESSION_ID: 'objective-shared-1', CLAUDE_CODE_SESSION_ID: '' };
+    const run = newRun('obj-fleet', fleetOnlyEnv);
+    const check = spawnSync(process.execPath, freshArgs(run, '--check'), { encoding: 'utf8', env: fleetOnlyEnv });
+    assert.equal(check.status, 0, check.stderr);
+    // Same Fleet id with a Claude session id (runtime switch) keeps the exact same caller hash.
+    const withClaudeEnv = { ...fleetOnlyEnv, CLAUDE_CODE_SESSION_ID: 'claude-sess-switched' };
+    const switched = spawnSync(process.execPath, freshArgs(run, '--check'), { encoding: 'utf8', env: withClaudeEnv });
+    assert.equal(switched.status, 0, switched.stderr);
+    // Child launched through isolated-env does not inherit caller session ids.
+    const probe = spawnSync(
+      process.execPath,
+      freshArgs(run, '--', process.execPath, '-e', 'process.stdout.write(JSON.stringify({f:process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID??null,c:process.env.CLAUDE_CODE_SESSION_ID??null}))'),
+      { encoding: 'utf8', env: withClaudeEnv },
+    );
+    assert.equal(probe.status, 0, probe.stderr);
+    assert.deepEqual(JSON.parse(probe.stdout), { f: null, c: null });
+    // --set must refuse forwarding caller session identity variables.
+    for (const pair of ['FLEET_CONSOLE_WORKSPACE_SESSION_ID=obj', 'FLEET_CONSOLE_SESSION_ID=s', 'CLAUDE_CODE_SESSION_ID=c']) {
+      const refused = spawnSync(process.execPath, [wrapper, '--run-dir', run.runDir, '--set', pair, '--check'], { encoding: 'utf8', env: fleetOnlyEnv });
+      assert.equal(refused.status, 1, pair);
+      assert.match(refused.stderr, /session handle/i);
+    }
+    const listed = cli(args(run, 'list'), fleetOnlyEnv);
+    assert.equal(listed.status, 1, listed.stdout + listed.stderr);
+    const digest = resource(listed).inventory.stateDigest;
+    const reclaimed = cli(args(run, 'reclaim', '--apply', '--evidence', evidenceFile, '--accept-state', digest, '--accept-ref', 'test-fixture'), fleetOnlyEnv);
+    assert.equal(reclaimed.status, 0, reclaimed.stdout + reclaimed.stderr);
   });
 
   test('accepts an empty serve.log redirect but not output, other files, another caller, or a malformed marker', () => {

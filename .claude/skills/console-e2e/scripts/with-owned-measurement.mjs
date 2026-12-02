@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { readOwnedRunReceipt } from './e2e-resources.mjs';
-import { callerHash } from './isolated-env.mjs';
+import { callerHash, callerIdentity } from './isolated-env.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const nativeSource = fileURLToPath(new URL('./owned-measurement-lock.c', import.meta.url));
@@ -169,7 +169,7 @@ async function measure(opts, creator) {
 }
 
 async function launch(opts, argv) {
-  if (!process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID && !process.env.CLAUDE_CODE_SESSION_ID) {
+  if (!callerIdentity()) {
     refuse('no_caller_identity', 'an owned run caller identity is required');
   }
   const creator = callerHash();

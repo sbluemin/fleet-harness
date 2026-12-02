@@ -19,7 +19,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { callerHash } from './isolated-env.mjs';
+import { callerHash, callerIdentity } from './isolated-env.mjs';
 import { isolatedLaunch } from './launch-owned-desktop.mjs';
 
 const SENTINEL_EVAL = 'setInterval(()=>{},1e9)';
@@ -110,7 +110,7 @@ function assertEmptyLock(opts) {
     throw new Error('owner or console.lock has no birth time');
   }
   const owner = regularOwned(opts.ownerPath, 'owner');
-  if (readFileSync(opts.ownerPath, 'utf8').trim() !== callerHash()) {
+  if (!callerIdentity() || readFileSync(opts.ownerPath, 'utf8').trim() !== callerHash()) {
     throw new Error('this --run-dir owner is not the current caller');
   }
   // isolated-env claims only while the lock is absent or a dead pid. A 0-byte lock is unreadable,

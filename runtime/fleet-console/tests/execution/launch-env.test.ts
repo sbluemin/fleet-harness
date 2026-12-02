@@ -9,7 +9,7 @@ import { createStandaloneCliLaunchResolver } from "../../features/execution/host
 import { registerStandaloneCliRoutes } from "../../features/execution/host/standalone-cli/routes.js";
 import type { ConsoleRuntimeContext } from "../../features/execution/host/context.js";
 import type { TerminalRuntime, TerminalTicketContext } from "../../features/execution/host/terminal/index.js";
-import { chatChildEnv, stripConsoleInternalEnv } from "../../features/execution/host/terminal/launch-env.js";
+import { chatChildEnv, FLEET_CALLER_SESSION_ID_ENV, stripConsoleInternalEnv, withCallerSessionId } from "../../features/execution/host/terminal/launch-env.js";
 
 describe("stripConsoleInternalEnv", () => {
   it("removes desktop protocol markers and internal hints while keeping hook-required keys", () => {
@@ -77,6 +77,16 @@ describe("chatChildEnv", () => {
   });
 });
 
+describe("withCallerSessionId", () => {
+  it("sets host caller identity over plugin values and strips it when omitted or blank", () => {
+    const base: NodeJS.ProcessEnv = { PATH: "/usr/bin", [FLEET_CALLER_SESSION_ID_ENV]: "spoofed" };
+    expect(withCallerSessionId(base, "objective-1")[FLEET_CALLER_SESSION_ID_ENV]).toBe("objective-1");
+    expect(withCallerSessionId(base, undefined)[FLEET_CALLER_SESSION_ID_ENV]).toBeUndefined();
+    expect(withCallerSessionId(base, "   ")[FLEET_CALLER_SESSION_ID_ENV]).toBeUndefined();
+    expect(base[FLEET_CALLER_SESSION_ID_ENV]).toBe("spoofed");
+  });
+});
+
 describe("standalone Claude Code CLI launch", () => {
   it("launches plain claude toward the Gateway without Fleet MCP, plugins, prompts, or inherited session credentials", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-standalone-cli-"));
@@ -97,6 +107,7 @@ describe("standalone Claude Code CLI launch", () => {
           CLAUDE_CODE_MESSAGING_SOCKET: "/tmp/parent.sock",
           CLAUDE_CODE_MESSAGING_TOKEN: "parent-token",
           FLEET_CONSOLE_SESSION_ID: "objective-1",
+          FLEET_CONSOLE_WORKSPACE_SESSION_ID: "parent-objective",
           FLEET_MOD_TOKEN: "mod-token",
           FLEET_COMPACT_HOOK_TOKEN: "compact-token",
           FLEET_CONSOLE_OWNER_KIND: "desktop",
@@ -120,7 +131,7 @@ describe("standalone Claude Code CLI launch", () => {
       expect(spec.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:4100/api/v1/ai-gateway");
       expect(spec.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
       expect(spec.env.HOME).toBe(home);
-      for (const key of ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "FLEET_CONSOLE_SESSION_ID", "FLEET_MOD_TOKEN", "FLEET_MOD_BASE_URL", "FLEET_COMPACT_HOOK_TOKEN", "FLEET_COMPACT_BASE_URL", "FLEET_CONSOLE_OWNER_KIND", "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS"]) {
+      for (const key of ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "FLEET_CONSOLE_SESSION_ID", "FLEET_CONSOLE_WORKSPACE_SESSION_ID", "FLEET_MOD_TOKEN", "FLEET_MOD_BASE_URL", "FLEET_COMPACT_HOOK_TOKEN", "FLEET_COMPACT_BASE_URL", "FLEET_CONSOLE_OWNER_KIND", "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS"]) {
         expect(spec.env[key], key).toBeUndefined();
       }
     } finally {
@@ -161,7 +172,7 @@ describe("standalone Claude Code CLI launch", () => {
             "plugin:alpha:remote": { type: "http", url: "https://mcp.example/mcp", headers: { Authorization: "Bearer ${ALPHA_KEY}" } },
             "plugin:alpha:docs": { type: "http", url: "https://mcp.example/docs" },
           },
-          env: { ALPHA_KEY: "alpha-secret" },
+          env: { ALPHA_KEY: "alpha-secret", FLEET_CONSOLE_WORKSPACE_SESSION_ID: "plugin-spoof" },
         },
         { id: "beta@market", name: "beta", path: betaDir, mcpServers: {}, env: {} },
       ];
@@ -194,6 +205,7 @@ describe("standalone Claude Code CLI launch", () => {
       // 전역 플러그인은 설치본 그대로 `--plugin-dir`로, MCP 키는 자식 환경으로만 간다.
       expect(claudeSpec.args.flatMap((arg, index) => (arg === "--plugin-dir" ? [claudeSpec.args[index + 1]] : []))).toEqual([alphaDir, betaDir]);
       expect(claudeSpec.env.ALPHA_KEY).toBe("alpha-secret");
+      expect(claudeSpec.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBeUndefined();
       expect(claudeSpec.args.join(" ")).not.toContain("alpha-secret");
       const mcpIdx = claudeSpec.args.indexOf("--mcp-config");
       expect(mcpIdx).toBeGreaterThanOrEqual(0);

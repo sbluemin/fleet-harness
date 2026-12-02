@@ -42,6 +42,7 @@ import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSy
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { callerIdentity } from './isolated-env.mjs';
 import { mainCheckoutOf } from './stop-owned-desktop.mjs';
 
 const scripts = fileURLToPath(new URL('.', import.meta.url));
@@ -219,7 +220,7 @@ function main() {
   if (process.platform === 'win32') refuse('local Windows Desktop preparation is unsupported');
   const opts = parse(process.argv.slice(2));
   const worktree = checkWorktree(opts.rawWorktree);
-  if (!opts.dryRun && !process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID && !process.env.CLAUDE_CODE_SESSION_ID) {
+  if (!opts.dryRun && !callerIdentity()) {
     refuse('refusing to claim a run without a session id (Fleet Objective or Claude Code session); isolation ownership needs it');
   }
   const plan = checkPlan(opts);

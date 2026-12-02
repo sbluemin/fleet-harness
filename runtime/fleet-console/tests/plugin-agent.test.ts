@@ -17,7 +17,9 @@ const options = { model: "sonnet", systemPrompt: "test", continuation: "conversa
 
 describe("Console-owned plugin Agent", () => {
   it("owns isolated execution, tool scope, continuation, redaction and cleanup", async () => {
-    let root!: string; let executable: string | undefined; let autoCompactWindow: number | undefined; const events: AgentEvent[] = []; const turns: ClaudeGatewayTurn[] = [];
+    const previousCaller = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+    process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "inherited-parent-objective";
+    let root!: string; let executable: string | undefined; let autoCompactWindow: number | undefined; let childEnv: Readonly<Record<string, string | undefined>> | undefined; const events: AgentEvent[] = []; const turns: ClaudeGatewayTurn[] = [];
     const engine = sdk(async turn => { turns.push(turn); return run([
       { type: "system", subtype: "init", session_id: "private-child" },
       { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: `Read ${turn.cwd}/file` } } },
@@ -27,9 +29,12 @@ describe("Console-owned plugin Agent", () => {
       { type: "assistant", message: { content: [], usage: { input_tokens: 4_000 } } },
       { type: "result", is_error: false, usage: { input_tokens: 94_010, output_tokens: 5 } },
     ]); });
-    const host = createPluginAgentHost({ baseUrl: () => "http://127.0.0.1:1/api/v1/ai-gateway", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { root = sdkOptions.tempRoot!; executable = sdkOptions.executablePath; autoCompactWindow = sdkOptions.modelAutoCompactWindows?.["sonnet[1m]"]; roots.push(root); return engine; } });
+    const host = createPluginAgentHost({ baseUrl: () => "http://127.0.0.1:1/api/v1/ai-gateway", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { root = sdkOptions.tempRoot!; executable = sdkOptions.executablePath; autoCompactWindow = sdkOptions.modelAutoCompactWindows?.["sonnet[1m]"]; childEnv = sdkOptions.env; roots.push(root); return engine; } });
+    try {
+    await expect(host.createSession({ ...options, callerSessionId: "commodore:forbidden" } as never)).rejects.toThrow("agent_caller_session_invalid");
     const session = await host.createSession({ ...options, compactAt: 150_000, tools: { builtins: ["WebFetch"], custom: [{ name: "draft", tools: [{ name: "read", description: "Read only this draft", inputSchema: { type: "object", properties: {}, additionalProperties: false }, execute: async () => ({ content: [{ type: "text", text: "draft" }] }) }] }] }, onEvent: event => events.push(event) });
     await session.send("one");
+    expect(childEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBeUndefined();
     const imageInput = [{ type: "text" as const, text: "two" }, { type: "image" as const, source: { type: "base64" as const, media_type: "image/png" as const, data: "iVBORw0KGgo=" } }];
     await session.send(imageInput);
     expect(turns[1]!.prompt).toEqual(imageInput);
@@ -71,6 +76,10 @@ describe("Console-owned plugin Agent", () => {
     await host.dispose(); await session.dispose();
     await expect(fs.stat(root)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(host.createSession(options)).rejects.toThrow("agent_host_disposed");
+    } finally {
+      if (previousCaller === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+      else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previousCaller;
+    }
   });
 
   it("cancels a live turn without completing it, then allows another turn", async () => {
@@ -87,13 +96,17 @@ describe("Console-owned plugin Agent", () => {
   });
 
   it("launches a resident agy with an owned native tool profile and removes it on close", async () => {
+    const previousCaller = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+    process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "inherited-parent-objective";
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-resident-agy-")); roots.push(root);
     const geminiDir = path.join(root, "agy");
     const agentDir = path.join(geminiDir, "config", "agents");
     let profilePath: string | undefined;
+    let spawnedEnv: Readonly<Record<string, string | undefined>> | undefined;
     const host = createConsoleResidentAgentHost({
       baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => { throw new Error("wrong backend"); },
-      runtimes: { antigravity: { geminiDir, executableOverride: () => process.execPath, spawnProcess: ({ args }) => {
+      runtimes: { antigravity: { geminiDir, executableOverride: () => process.execPath, spawnProcess: ({ args, env }) => {
+        spawnedEnv = env;
         const name = args[args.indexOf("--agent") + 1];
         expect(name).toMatch(/^fleet-resident-/);
         expect(args).toContain("--process-per-session");
@@ -111,11 +124,16 @@ describe("Console-owned plugin Agent", () => {
       } } },
     });
     try {
-      const session = await host.createSession({ ...options, model: "antigravity--gemini-4-neon", effort: "medium", cwd: root, tools: { builtins: ["Read", "Bash"] } });
+      const session = await host.createSession({ ...options, model: "antigravity--gemini-4-neon", effort: "medium", cwd: root, callerSessionId: "commodore:comm-agy", workspace: { additionalDirectories: [], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, tools: { builtins: ["Read", "Bash"] } });
+      expect(spawnedEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("commodore:comm-agy");
       expect(await fs.readdir(agentDir)).toEqual([path.basename(profilePath!)]);
       await session.dispose();
       expect(await fs.readdir(agentDir)).toEqual([]);
-    } finally { await host.dispose(); }
+    } finally {
+      if (previousCaller === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+      else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previousCaller;
+      await host.dispose();
+    }
   });
 
   it("owns a nonpersistent resident conversation: steers, resumes only a live instance and removes scratch without deleting cwd", async () => {
@@ -139,14 +157,16 @@ describe("Console-owned plugin Agent", () => {
       return { send: (input: unknown, options?: { messageId?: string }) => reply(typeof input === "string" ? input : JSON.stringify(input), options?.messageId), close: () => closeChild(),
         async *[Symbol.asyncIterator]() { for (;;) { while (queue.length) yield queue.shift()!; if (done) return; await new Promise<void>((r) => { wake = r; }); wake = null; } } };
     }) } as unknown as ClaudeGatewaySdk; };
-    const hostFor = () => createConsoleResidentAgentHost({ baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { expect(sdkOptions.executablePath).toBe("/installed/claude"); expect(sdkOptions.disableBundledSkills).toBe(true); expect(sdkOptions.skillOverrides).toEqual({ "plugin-authoring": "off" }); homes.push(sdkOptions.home); settingSources.push(sdkOptions.settingSources); return engine((sdkOptions.home as { configDir: string }).configDir); } });
+    let residentEnv: Readonly<Record<string, string | undefined>> | undefined;
+    const hostFor = () => createConsoleResidentAgentHost({ baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { expect(sdkOptions.executablePath).toBe("/installed/claude"); expect(sdkOptions.disableBundledSkills).toBe(true); expect(sdkOptions.skillOverrides).toEqual({ "plugin-authoring": "off" }); homes.push(sdkOptions.home); settingSources.push(sdkOptions.settingSources); residentEnv = sdkOptions.env; return engine((sdkOptions.home as { configDir: string }).configDir); } });
     const cwd = dataRoot;
     const events: AgentEvent[] = [];
     const host = hostFor();
     const theater = path.join(dataRoot, "Theater A"); await fs.mkdir(path.join(theater, ".claude", "skills"), { recursive: true });
     const selected = path.join(dataRoot, "selected-plugin"); await fs.mkdir(selected, { recursive: true });
-    const session = await host.createSession({ ...options, cwd, workspace: { additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }] }, onEvent: (event) => events.push(event) });
+    const session = await host.createSession({ ...options, cwd, callerSessionId: "commodore:comm-claude", workspace: { additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, onEvent: (event) => events.push(event) });
     expect(homes[0]).toMatchObject({ kind: "persistent", configDir: expect.stringContaining("fleet-commodore-") });
+    expect(residentEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("commodore:comm-claude");
 
     // 턴 중 건넨 말 — 턴이 그 말을 집기 전에 닫히려 하면 결말을 쥐고, 집힌 뒤의 결말과 합쳐 한 턴으로 낸다.
     let steered: string | undefined;

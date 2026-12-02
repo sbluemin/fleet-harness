@@ -308,12 +308,14 @@ describe("AgentChatRegistry — chat-born sessions", () => {
     await registry.disposeAll();
   });
 
-  // Console 자신이 Fleet 터미널에서 떴다면 그 세션 id를 상속하고 있다. 자식에게 따라가면
-  // 자식의 훅이 남의 세션 축에 턴을 보고한다. 위치 관찰은 이제 같은 프로세스의 훅이 넘긴다.
-  it("keeps the inherited terminal session id out of the sdk child", async () => {
+  // Console 자신이 Fleet 터미널이나 다른 목표 세션에서 떴다면 그 세션 id를 상속하고 있다.
+  // 상속된 축·플러그인 덮어쓰기는 모두 차단하고, 런타임 중립 호출자 신원은 이 세션 자신의 objectiveId만 싣는다.
+  it("keeps inherited session ids out and injects this session's objective id into the sdk child", async () => {
     const home = tempDir("chat-home-");
     const previous = process.env.FLEET_CONSOLE_SESSION_ID;
+    const previousCaller = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
     process.env.FLEET_CONSOLE_SESSION_ID = "someone-elses-session";
+    process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "someone-elses-objective";
     try {
       const { factory, liveSession } = createFakeSdkFactory([
         { messages: [{ type: "result", subtype: "success", is_error: false, duration_ms: 3 }] },
@@ -322,6 +324,10 @@ describe("AgentChatRegistry — chat-born sessions", () => {
       const registry = new AgentChatRegistry(factory);
       const session = await registry.ensure("op-env", () => ({
         ...freshSeedFor(home),
+        resolveClaudeSession: async () => ({
+          ...fakeClaudeSession(),
+          pluginEnv: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin", CUSTOM_PLUGIN_KEY: "ok" },
+        }),
         onCwdChanged: (cwd) => locations.push(cwd),
       }));
       session.send("go");
@@ -331,8 +337,10 @@ describe("AgentChatRegistry — chat-born sessions", () => {
         env: NodeJS.ProcessEnv;
       };
       expect(options.env.FLEET_CONSOLE_SESSION_ID).toBeUndefined();
+      // 호출자 신원은 상속값이나 플러그인 값이 아니라 이 세션 자신의 objectiveId다.
+      expect(options.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("op-env");
+      expect(options.env.CUSTOM_PLUGIN_KEY).toBe("ok");
       // 외부 훅을 위한 실행 축·자격은 더 이상 자식에 실리지 않는다.
-      expect(options.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBeUndefined();
       expect(options.env.FLEET_CONSOLE_WORKSPACE_RUN_ID).toBeUndefined();
       expect(options.env.FLEET_CONSOLE_AGENT_CALL_SESSION_ID).toBeUndefined();
       expect(options.env.FLEET_MOD_BASE_URL).toBeUndefined();
@@ -352,6 +360,8 @@ describe("AgentChatRegistry — chat-born sessions", () => {
     } finally {
       if (previous === undefined) delete process.env.FLEET_CONSOLE_SESSION_ID;
       else process.env.FLEET_CONSOLE_SESSION_ID = previous;
+      if (previousCaller === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+      else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previousCaller;
     }
   });
 
@@ -1433,9 +1443,15 @@ it("restores ACP tools once in the personal chat without treating replay as live
       if (method === 'session/close') send({id,result:{}});
     });
   `;
-  const spawnProcess = vi.fn(() => spawn(process.execPath, ["-e", script], { stdio: "pipe" }));
+  const seenEnvs: Readonly<Record<string, string | undefined>>[] = [];
+  const spawnProcess = vi.fn(({ env }: { readonly env: Readonly<Record<string, string | undefined>> }) => {
+    seenEnvs.push(env);
+    return spawn(process.execPath, ["-e", script], { stdio: "pipe" });
+  });
   const { factory } = createFakeSdkFactory([]);
   const registry = new AgentChatRegistry(factory);
+  const previousCaller = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+  process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "inherited-parent-objective";
   try {
     const chat = await registry.ensure("restored", () => ({
       ...freshSeedFor(cwd), cwd, model: "antigravity-gemini-4-neon", effort: undefined,
@@ -1454,9 +1470,82 @@ it("restores ACP tools once in the personal chat without treating replay as live
       ]);
     }
     expect(spawnProcess).toHaveBeenCalledTimes(1);
+    // 읽기 전용 이력 재생(loadRuntimeHistory)은 상속된 호출자 신원을 벗기고 새 신원도 주입하지 않는다.
+    expect(seenEnvs[0]?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBeUndefined();
     expect(registry.isBusy("restored")).toBe(false);
     expect(factory).not.toHaveBeenCalled();
-  } finally { await registry.disposeAll(); }
+  } finally {
+    if (previousCaller === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+    else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previousCaller;
+    await registry.disposeAll();
+  }
+});
+
+it("injects the same runtime-neutral objective caller id across Antigravity launch, resume, and switch to Claude", async () => {
+  const cwd = tempDir("chat-agy-caller-");
+  const script = `
+    const input = require('node:readline').createInterface({ input: process.stdin });
+    let nextId = 0;
+    input.on('line', (line) => {
+      const { id, method, params } = JSON.parse(line);
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+      if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } } });
+      if (method === 'session/new') send({ id, result: { sessionId: 'agy-sess-' + (++nextId), configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'medium' }] } });
+      if (method === 'session/load' || method === 'session/resume') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'medium' }] } });
+      if (method === 'session/set_config_option') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: params.value ?? 'medium' }] } });
+      if (method === 'session/prompt') {
+        send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } });
+        send({ id, result: { stopReason: 'end_turn' } });
+      }
+      if (method === 'session/close') send({ id, result: {} });
+    });
+  `;
+  const agyEnvs: Readonly<Record<string, string | undefined>>[] = [];
+  const spawnProcess = vi.fn(({ env }: { readonly env: Readonly<Record<string, string | undefined>> }) => {
+    agyEnvs.push(env);
+    return spawn(process.execPath, ["-e", script], { stdio: "pipe" });
+  });
+  const { factory } = createFakeSdkFactory([
+    { messages: [{ type: "result", subtype: "success", is_error: false, duration_ms: 1 }] },
+  ]);
+  const previousCaller = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+  process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "parent-objective-must-not-leak";
+  const objectiveId = "obj-runtime-neutral";
+  const registry = new AgentChatRegistry(factory);
+  try {
+    let saved: { readonly runtime: "antigravity"; readonly id: string } | undefined;
+    const makeSeed = (model: string): AgentChatSessionSeed => ({
+      ...freshSeedFor(cwd, (captured) => {
+        if (captured.runtime === "antigravity") saved = { runtime: "antigravity", id: captured.id };
+      }),
+      cwd,
+      model,
+      effort: undefined,
+      ...(saved ? { savedSession: saved } : {}),
+      runtimes: { antigravity: { geminiDir: path.join(cwd, "agy"), spawnProcess, executableOverride: () => process.execPath } },
+    });
+    const first = await registry.ensure(objectiveId, () => makeSeed("antigravity--gemini-4-neon"));
+    first.send("turn 1");
+    await drainTurn(registry, objectiveId);
+    expect(agyEnvs[0]?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe(objectiveId);
+    await registry.dispose(objectiveId);
+
+    const resumed = await registry.ensure(objectiveId, () => makeSeed("antigravity--gemini-4-neon"));
+    resumed.send("turn 2");
+    await drainTurn(registry, objectiveId);
+    expect(agyEnvs[1]?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe(objectiveId);
+    await registry.dispose(objectiveId);
+
+    const switched = await registry.ensure(objectiveId, () => makeSeed("opus[1m]"));
+    switched.send("turn 3");
+    await drainTurn(registry, objectiveId);
+    const claudeOptions = vi.mocked(factory as (options: Record<string, unknown>) => unknown).mock.calls[0]![0] as { env: NodeJS.ProcessEnv };
+    expect(claudeOptions.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe(objectiveId);
+  } finally {
+    if (previousCaller === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
+    else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previousCaller;
+    await registry.disposeAll();
+  }
 });
 
 describe("dormant transcript history", () => {
