@@ -44,6 +44,13 @@ export {
   type RemoteInputTransport,
   type ViewportBox,
 } from "./remote-input.js";
+export {
+  buildChromeFrameStreamPath,
+  CHROME_FRAME_STREAM_PATH_PREFIX,
+  createAppSchemeRemoteFrameSource,
+  type AppSchemeRemoteFrameSource,
+  type AppSchemeRemoteFrameSourceOptions,
+} from "./remote-frame-source.js";
 export { RemoteFrameStage, type RemoteFrameStageProps } from "./RemoteFrameStage.js";
 export { TabStrip, type TabStripProps } from "./TabStrip.js";
 export type {
