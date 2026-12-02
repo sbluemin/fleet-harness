@@ -33,6 +33,22 @@ export interface TerminalConnectionOptions {
    */
   readonly onControlLockChange?: (lock: TerminalControlLock) => void;
   /**
+   * `held === false`인 동안 `onData` / `onBinary`가 사람의 입력 출처인지 판정한다(계약 8절).
+   * `{"type":"input","held":boolean}` 프레임을 한 번도 받지 않은 옛 서버 소켓에서는 호출하지 않고
+   * 옛 동작 그대로 모든 입력과 응답을 보낸다.
+   */
+  readonly isHumanInput?: () => boolean;
+  /**
+   * 서버의 `{"type":"input","held":boolean}` 프레임 변화를 알린다.
+   * `null`은 아직 `input` 프레임을 받지 못한 상태(연결 초기 또는 옛 서버)를 뜻한다.
+   */
+  readonly onInputHeldChange?: (held: boolean | null) => void;
+  /**
+   * 서버의 `{"type":"grid","cols":number,"rows":number}` 프레임 변화를 알린다.
+   * `null`은 아직 `grid` 프레임을 받지 못한 상태(연결 초기 또는 옛 서버)를 뜻한다.
+   */
+  readonly onGridChange?: (grid: TerminalGridSize | null) => void;
+  /**
    * 서버 보유 scrollback을 재생하는 구간의 시작(true)과 끝(false)을 알린다. 재생 청크는 과거에 이미
    * 흘러간 바이트라, 그 안의 부수효과 시퀀스를 지금 다시 실행하면 안 되는 소비자를 위한 신호다.
    */
@@ -68,11 +84,25 @@ export interface TerminalCloseInfo {
   readonly code?: number;
 }
 
+export interface TerminalGridSize {
+  readonly cols: number;
+  readonly rows: number;
+}
+
 export interface TerminalConnection {
   readonly start: () => void;
   readonly resize: (cols: number, rows: number) => void;
-  /** 관전 중인 소켓을 끊고 제어로 다시 붙는다. 지금 몰고 있는 소켓은 밀려난다. */
+  /** 관전 중인 소켓을 끊고 제어로 다시 붙는다. 지금 몰고 있는 소켓은 밀려난다(옛 서버 4000/viewer 호환). */
   readonly takeBackControl: () => void;
+  /**
+   * 소켓을 닫지 않고 `{"type":"take_input"}` 프레임으로 입력권을 가져온다(계약 8절).
+   * 이미 입력권을 쥐고 있거나(`held === true`) `viewer` 소켓이면 아무것도 보내지 않는다.
+   */
+  readonly takeInput: () => void;
+  /**
+   * 현재 소켓의 입력권 보유 상태(`null` = `input` 프레임 미수신/옛 서버, `true` = 보유, `false` = 미보유).
+   */
+  readonly getInputHeld: () => boolean | null;
   /**
    * 출력 흐름 제어를 켜고 끈다. 켜 두면 표면은 파싱을 마친 바이트를 `acknowledge`로 알려야 한다 —
    * 서버는 알리지 않은 양이 쌓이면 PTY 읽기를 멈춘다. 연결이 바뀌어도 이 선택은 새 소켓에 다시 실린다.
@@ -154,9 +184,40 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   let consecutiveFailures = 0;
   let attachAttempts = 0;
   let flowControl = false;
+  /**
+   * 서버 `{"type":"input","held":boolean}` 프레임으로 확정된 입력권 상태(계약 8절).
+   * - `null`: 이 소켓에서 아직 `input` 프레임을 한 번도 받지 못함(옛 서버 공존 — 기존 동작 그대로).
+   * - `true`: 입력권 보유(모든 `onData`/`onBinary`·`resize`·`flow`·`ack` 송신, `take_input` 미송신).
+   * - `false`: 입력권 없음(사람 입력 출처일 때만 `take_input` 선행 후 입력 바이트 송신; 자동 응답과 `resize`·`flow`·`ack` 차단).
+   */
+  let inputHeld: boolean | null = null;
+  /** `held === false`에서 `take_input`을 이미 보낸 뒤 서버 `input` 프레임을 기다리는 중(중복 송신 방지). */
+  let takeInputPending = false;
+
+  const setInputHeld = (next: boolean | null) => {
+    if (inputHeld === next) return;
+    inputHeld = next;
+    options.onInputHeldChange?.(next);
+  };
+
+  const sendTakeInput = (ws: WebSocketLike) => {
+    if (role === "viewer" || ws.readyState !== OPEN_READY_STATE) return;
+    if (inputHeld === true || takeInputPending) return;
+    takeInputPending = true;
+    ws.send(JSON.stringify({ type: "take_input" }));
+  };
+
+  const forwardInputBytes = (ws: WebSocketLike, bytes: Uint8Array) => {
+    if (ws.readyState !== OPEN_READY_STATE) return;
+    if (inputHeld === false) {
+      if (options.isHumanInput?.() !== true) return;
+      sendTakeInput(ws);
+    }
+    ws.send(bytes);
+  };
 
   const sendControl = (frame: Record<string, unknown>) => {
-    if (role === "viewer" || socket?.readyState !== OPEN_READY_STATE) return;
+    if (role === "viewer" || inputHeld === false || socket?.readyState !== OPEN_READY_STATE) return;
     socket.send(JSON.stringify(frame));
   };
 
@@ -167,7 +228,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
 
   const sendResize = (cols: number, rows: number) => {
     pendingSize = { cols, rows };
-    if (role === "viewer") return;
+    if (role === "viewer" || inputHeld === false) return;
     if (socket?.readyState !== OPEN_READY_STATE) return;
     // 같은 격자를 다시 보내지 않는다. 서버는 프레임을 그대로 pty.resize로 넘기고, 그 SIGWINCH는
     // 전체 화면 TUI의 프레임 전체 재렌더를 부른다 — 격자가 그대로면 그 재도색은 순수 낭비이자
@@ -212,6 +273,10 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   };
 
   const attachSocket = async (url: string, connectionOptions: TerminalConnectionOptions): Promise<void> => {
+    // 새 소켓은 직전 소켓의 입력권·격자 상태를 물려받지 않는다.
+    takeInputPending = false;
+    setInputHeld(null);
+    connectionOptions.onGridChange?.(null);
     // 모든 (재)연결은 서버 attach에서 scrollback 재생으로 시작한다 — 재생 종료는 replay_end가 알린다.
     connectionOptions.onReplayStateChange?.(true);
     await new Promise<void>((resolve, reject) => {
@@ -231,6 +296,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
         if (flowControl) sendControl({ type: "flow", enabled: true });
       };
       ws.onmessage = (event) => {
+        if (socket !== ws) return;
         if (event.data instanceof ArrayBuffer) {
           connectionOptions.terminal.write(new Uint8Array(event.data));
           return;
@@ -239,6 +305,23 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
         try {
           frame = JSON.parse(event.data);
         } catch {
+          return;
+        }
+        if (isInputHeldFrame(frame)) {
+          const nextHeld = role === "viewer" ? false : frame.held;
+          const wasHeld = inputHeld === true;
+          takeInputPending = false;
+          setInputHeld(nextHeld);
+          if (nextHeld && !wasHeld) {
+            // 계약 8절: `{"type":"input","held":true}`를 받으면 자기 크기(`resize`)를 보낸다.
+            lastSentSize = null;
+            if (pendingSize) sendResize(pendingSize.cols, pendingSize.rows);
+            if (flowControl) sendControl({ type: "flow", enabled: true });
+          }
+          return;
+        }
+        if (isGridFrame(frame)) {
+          connectionOptions.onGridChange?.({ cols: frame.cols, rows: frame.rows });
           return;
         }
         if (isReplayStateFrame(frame)) {
@@ -261,11 +344,11 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
           if (ws.readyState !== OPEN_READY_STATE || inputSubscriptions.length > 0) return;
           disposeInput();
           inputSubscriptions.push(connectionOptions.terminal.onData((data) => {
-            if (ws.readyState === OPEN_READY_STATE) ws.send(encoder.encode(data));
+            forwardInputBytes(ws, encoder.encode(data));
           }));
           if (connectionOptions.terminal.onBinary) {
             inputSubscriptions.push(connectionOptions.terminal.onBinary((data) => {
-              if (ws.readyState === OPEN_READY_STATE) ws.send(binaryStringToBytes(data));
+              forwardInputBytes(ws, binaryStringToBytes(data));
             }));
           }
         });
@@ -275,6 +358,9 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       };
       ws.onclose = (event) => {
         disposeInput();
+        takeInputPending = false;
+        setInputHeld(null);
+        connectionOptions.onGridChange?.(null);
         if (socket === ws) socket = null;
         if (disposed) {
           resolve();
@@ -333,10 +419,19 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       // 소켓을 닫으면 연결 루프가 다음 회차를 control 티켓으로 받는다.
       socket?.close();
     },
+    takeInput: () => {
+      if (!socket || socket.readyState !== OPEN_READY_STATE) return;
+      if (role === "viewer" || inputHeld !== false) return;
+      sendTakeInput(socket);
+    },
+    getInputHeld: () => inputHeld,
     dispose: () => {
       disposed = true;
       abort.abort();
       disposeInput();
+      takeInputPending = false;
+      setInputHeld(null);
+      options.onGridChange?.(null);
       options.onStatus?.("closed");
       socket?.close();
       socket = null;
@@ -384,6 +479,35 @@ async function readTicketErrorCode(response: Response): Promise<string> {
 
 function defaultWebSocketFactory(url: string): WebSocketLike {
   return new WebSocket(url) as unknown as WebSocketLike;
+}
+
+interface InputHeldFrame {
+  readonly type: "input";
+  readonly held: boolean;
+}
+
+interface GridFrame {
+  readonly type: "grid";
+  readonly cols: number;
+  readonly rows: number;
+}
+
+function isInputHeldFrame(value: unknown): value is InputHeldFrame {
+  if (!value || typeof value !== "object") return false;
+  const frame = value as { readonly type?: unknown; readonly held?: unknown };
+  return frame.type === "input" && typeof frame.held === "boolean";
+}
+
+function isGridFrame(value: unknown): value is GridFrame {
+  if (!value || typeof value !== "object") return false;
+  const frame = value as { readonly type?: unknown; readonly cols?: unknown; readonly rows?: unknown };
+  return frame.type === "grid"
+    && typeof frame.cols === "number"
+    && Number.isInteger(frame.cols)
+    && frame.cols > 0
+    && typeof frame.rows === "number"
+    && Number.isInteger(frame.rows)
+    && frame.rows > 0;
 }
 
 interface ReplayStateFrame {

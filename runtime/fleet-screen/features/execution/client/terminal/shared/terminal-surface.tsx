@@ -13,6 +13,7 @@ import { applyTerminalModifiers, terminalKeySequence, type TerminalKeyId } from 
 import { createImeShiftEnterHandler } from "./ime-shift-enter.js";
 import { createTerminalAlternateScreenController } from "./terminal-alternate-screen.js";
 import { createTerminalConnection, type TerminalConnection, type TerminalConnectionStatus } from "./terminal-connection.js";
+import { bindTerminalHumanInputDomListeners, createTerminalHumanInputGate, type TerminalHumanInputGate } from "./terminal-human-input.js";
 import { describeTerminalFailure } from "./terminal-failure.js";
 import { createTerminalCopyOnSelect } from "./terminal-copy-on-select.js";
 import { createTerminalOsc52Clipboard } from "./terminal-osc52-clipboard.js";
@@ -318,6 +319,7 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
     setWebglLost(false);
   }, [active, visible, keyboardFocusRequestId, webglWanted]);
   const outputSchedulerRef = useRef<TerminalOutputScheduler | null>(null);
+  const humanInputGateRef = useRef<TerminalHumanInputGate | null>(null);
   const statusDetailReporterRef = useRef<TerminalStatusDetailReporter | null>(null);
   const scrollFollowRef = useRef<TerminalScrollFollowController | null>(null);
   const restoredPositionRef = useRef<TerminalViewPosition | undefined>(surface === "panel" ? readTerminalViewPosition(objectiveId) : undefined);
@@ -426,14 +428,19 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
     if (!terminal) return;
     const { ctrl, alt } = consumeLatchedModifiers();
     const sequence = terminalKeySequence(id, { ctrl, alt, shift: false }, terminal.modes.applicationCursorKeysMode);
-    terminal.input(sequence, true);
+    const gate = humanInputGateRef.current;
+    if (gate) gate.runAsHumanInput(() => terminal.input(sequence, true));
+    else terminal.input(sequence, true);
   }, [consumeLatchedModifiers]);
 
   const sendBarText = useCallback((text: string) => {
     const terminal = terminalRef.current;
     if (!terminal) return;
     const { ctrl, alt } = consumeLatchedModifiers();
-    terminal.input(applyTerminalModifiers(text, { ctrl, alt, shift: false }), true);
+    const encoded = applyTerminalModifiers(text, { ctrl, alt, shift: false });
+    const gate = humanInputGateRef.current;
+    if (gate) gate.runAsHumanInput(() => terminal.input(encoded, true));
+    else terminal.input(encoded, true);
   }, [consumeLatchedModifiers]);
 
   const toggleBarModifier = useCallback((modifier: "ctrl" | "alt") => {
@@ -574,12 +581,24 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
       terminal.loadAddon(new Unicode11Addon());
       terminal.unicode.activeVersion = "11";
 
+      // 출처 기반 사람 입력 게이트: `held === false`인 동안 터미널 자체 응답(DA/CPR/OSC/포커스/마우스 이동)을
+      // 가르고, 사람의 키·한글 조합·붙여넣기·TUI 클릭·휠·키 바 입력만 `take_input` 직후 PTY로 보낸다.
+      const humanInputGate = createTerminalHumanInputGate();
+      humanInputGateRef.current = humanInputGate;
+
       // Shift+Enter를 LF(\n)로 처리한다. xterm 기본 동작은 Shift 무관하게 Enter를 CR(\r)로 보내
       // TUI가 "제출"로 해석하므로, Shift+Enter는 LF를 직접 전송하고 기본 CR 전송을 막는다.
       // IME composition 중에는 xterm helper textarea의 compositionend 뒤 setTimeout(0)으로 LF를 예약해
       // xterm CompositionHelper의 최종 한글 전송(compositionend→setTimeout(0)) 뒤에 LF가 붙게 한다.
-      const imeHandler = createImeShiftEnterHandler(() => terminal.input("\n"));
+      const imeHandler = createImeShiftEnterHandler(() => humanInputGate.runAsHumanInput(() => terminal.input("\n")));
       const imeEventTarget = container.querySelector<HTMLElement>("textarea.xterm-helper-textarea, textarea") ?? container;
+      const humanInputDom = bindTerminalHumanInputDomListeners({
+        gate: humanInputGate,
+        imeTarget: imeEventTarget,
+        pointerTarget: xtermScreen ?? container,
+        getMouseTrackingMode: () => terminal.modes.mouseTrackingMode,
+        isAlternateScreen: () => terminal.buffer.active.type === "alternate",
+      });
       imeEventTarget.addEventListener("compositionstart", imeHandler.onCompositionStart);
       imeEventTarget.addEventListener("compositionend", imeHandler.onCompositionEnd);
       imeEventTarget.addEventListener("focusout", imeHandler.onCompositionCancel);
@@ -595,7 +614,9 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
           setSearchOpen(true);
           return false;
         }
-        return windowsSelectionCopyHandler.handleKeyEvent(event) && imeHandler.handleKeyEvent(event);
+        const allowed = windowsSelectionCopyHandler.handleKeyEvent(event) && imeHandler.handleKeyEvent(event);
+        if (allowed) humanInputGate.onKeyEvent(event);
+        return allowed;
       });
 
       const scrollFollow = createTerminalScrollFollow({
@@ -651,8 +672,12 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
         wsPath,
         // spawn env COLORFGBG 힌트 — 연결 생성 시점의 최신 극성으로 고정된다(PTY는 최초 spawn 시 env 확정).
         colorScheme: colorSchemeRef.current,
+        isHumanInput: () => humanInputGate.isHumanInputActive(),
         terminal: {
           onData: (listener) => terminal.onData((data) => {
+            // 입력권이 없는(`held === false`) 동안 터미널 자동 응답이 스크롤 바닥 추적이나
+            // 모바일 수식키 걸쇠를 소비하지 않도록 사람 입력 출처가 아니면 여기서 바로 거른다.
+            if (connectionRef.current?.getInputHeld() === false && !humanInputGate.isHumanInputActive()) return;
             // xterm's normal scrollOnUserInput behavior resumes follow for every local input,
             // not only Enter. Keep the explicit follow state in lockstep with it.
             restoredPositionRef.current = undefined;
@@ -815,6 +840,9 @@ export function TerminalSurface({ objectiveId, ticketPath, ticketFields, wsPath,
         imeEventTarget.removeEventListener("compositionstart", imeHandler.onCompositionStart);
         imeEventTarget.removeEventListener("compositionend", imeHandler.onCompositionEnd);
         imeEventTarget.removeEventListener("focusout", imeHandler.onCompositionCancel);
+        humanInputDom.dispose();
+        humanInputGate.dispose();
+        humanInputGateRef.current = null;
         imeHandler.dispose();
         connection.dispose();
         alternateScreenController?.dispose();
