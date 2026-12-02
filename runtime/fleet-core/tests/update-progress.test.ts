@@ -65,6 +65,53 @@ describe("console update progress", () => {
 
     expect(readConsoleUpdateProgress(dir)).toEqual({ state: "idle" });
   });
+
+  it("emits every update progress status shape pinned in the shared protocol vector", () => {
+    const vectors = JSON.parse(
+      fs.readFileSync(
+        new URL("../../fleet-protocol/features/updates/shared/vectors/update-progress.json", import.meta.url),
+        "utf8",
+      ),
+    ) as Record<string, unknown>;
+    const produce = (entry: ConsoleUpdateProgressRecord | null, alive = true) => {
+      const dir = makeDir();
+      if (entry) writeConsoleUpdateProgress(dir, entry);
+      return readConsoleUpdateProgress(dir, { now: () => JUST_AFTER, isPidAlive: () => alive });
+    };
+    const actual = {
+      idle: produce(null),
+      starting: produce(record({ phase: "starting", workerPid: 4242 })),
+      preflightOk: produce(record({ phase: "preflight-ok", workerPid: 4242 })),
+      stoppingConsole: produce(record({ phase: "stopping-console", workerPid: 4242 })),
+      installing: produce(record({ phase: "installing", workerPid: 4242, oldConsoleOutcome: "clean" })),
+      startingDaemon: produce(record({ phase: "starting-daemon", workerPid: 4242, oldConsoleOutcome: "clean" })),
+      completed: produce(record({ phase: "completed", oldConsoleOutcome: "clean" })),
+      completedEndpointChanged: produce(record({ phase: "completed", endpointChanged: true, oldConsoleOutcome: "clean" })),
+      failedPreflightTimeout: produce(record({
+        phase: "failed",
+        reason: "preflight-timeout",
+        failureStage: "preflight",
+        error: "preflight_timeout",
+        workerPid: 4242,
+        updatedAt: "2026-08-19T00:00:20.000Z",
+      })),
+      failedWorkerLost: produce(record({ phase: "installing", workerPid: 4242 }), false),
+      failedInstall: produce(record({
+        phase: "failed",
+        reason: "install-failed",
+        failureStage: "handoff",
+        oldConsoleOutcome: "clean",
+        oldConsolePid: 9100,
+        error: "npm_install_failed",
+      })),
+      failedUnknownReason: produce(record({
+        phase: "failed",
+        reason: "future-reason",
+        error: "unexpected_failure",
+      })),
+    };
+    expect(actual).toEqual(vectors);
+  });
 });
 
 function memoryStorage(): Storage {
