@@ -185,13 +185,14 @@ export interface ConnectionRegistry {
   seedCookiesIfEmpty(id: string, cookies: readonly { readonly name: string; readonly value: string }[]): Promise<boolean>;
   /**
    * join 성공 시 새 쿠키를 저장하고 `cookieGeneration`을 1 올린다.
-   * `clearClosed: true`이면 같은 잠금 안에서 `closed = false`를 응답 반환 전에 원자적으로 해제한다.
+   * - `rejectIfClosed: true`이면 잠금 안에서 `closed === true`인 경우 쿠키를 커밋하지 않고 `{ committed: false, closed: true }`를 돌려준다.
+   * - `clearClosed: true`이면 같은 잠금 안에서 `closed = false`를 응답 반환 전에 원자적으로 해제한다.
    */
   commitJoinCookies(
     id: string,
     setCookieHeaders: readonly string[],
-    options?: { readonly clearClosed?: boolean },
-  ): Promise<number>;
+    options?: { readonly clearClosed?: boolean; readonly rejectIfClosed?: boolean },
+  ): Promise<{ readonly committed: boolean; readonly closed: boolean; readonly cookieGeneration: number }>;
   /**
    * 중계 응답의 `Set-Cookie`를 반영한다.
    * 요청 출발 시점의 `expectedGeneration`이 현재 `cookieGeneration`과 같을 때만 반영하며,
@@ -1069,11 +1070,14 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
     async commitJoinCookies(
       id: string,
       setCookieHeaders: readonly string[],
-      commitOptions: { readonly clearClosed?: boolean } = {},
-    ): Promise<number> {
+      commitOptions: { readonly clearClosed?: boolean; readonly rejectIfClosed?: boolean } = {},
+    ): Promise<{ readonly committed: boolean; readonly closed: boolean; readonly cookieGeneration: number }> {
       return withCookieLock(id, () => {
         const entry = entries.get(id);
-        if (!entry) return -1;
+        if (!entry) return { committed: false, closed: false, cookieGeneration: -1 };
+        if (commitOptions.rejectIfClosed && entry.closed) {
+          return { committed: false, closed: true, cookieGeneration: entry.cookieGeneration };
+        }
         applySetCookieLinesLocked(entry, setCookieHeaders);
         entry.cookieGeneration += 1;
         let closedChanged = false;
@@ -1086,7 +1090,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           persistState();
           notifyIfChanged();
         }
-        return entry.cookieGeneration;
+        return { committed: true, closed: entry.closed, cookieGeneration: entry.cookieGeneration };
       });
     },
 

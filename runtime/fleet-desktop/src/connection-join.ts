@@ -1,0 +1,518 @@
+import { parseAccessLink, type ValidatedAccessLink } from "@fleet-console/protocol/remote";
+
+import {
+  RelayPinMismatchError,
+  executePinnedHttpRequest,
+  readIncomingBodyCapped,
+  type ConnectionRelay,
+} from "./connection-relay.js";
+import type { ConnectionRegistry, RegisteredConnection } from "./connection-registry.js";
+import { confirmRemoteIdentity } from "./remote-access.js";
+
+/**
+ * Desktop 메인 프로세스 join 실행기 및 원격 서버 관리 (`src/connection-join.ts`).
+ *
+ * - 연결 상태 기계는 메인에 두지 않는다(`@fleet-console/screen/connection` 몫).
+ * - 메인은 계약 7.1의 강제 불변식만 집행한다:
+ *   1. 같은 서버(`origin`)로 가는 모든 join(추가·재페어링·`"open"`·`"session-lost"`·`"reopen"`)은
+ *      서버별 직렬 큐에서 한 번에 하나씩만 실행한다.
+ *   2. `"reopen"`은 앞서 돌던 붙기 결과에 편승하지 않고 자기 차례에 자기 join을 보낸다.
+ *   3. `"reopen"`이 아닌 붙기가 도는 동안 `closed`가 찍히면 200이 돌아와도 `joined` 대신
+ *      `{ kind: "ended", reason: "closed" }`로 돌려준다.
+ *   4. `closed === true` 동안 서버로 나가는 join은 `"reopen"` 하나뿐이다. 그 밖의 까닭은
+ *      서버에 닿지 않고 즉시 `{ kind: "ended", reason: "closed" }`로 거절한다.
+ *   5. 서버별 join 예산(토큰 버킷)을 강제해 문서 쪽 오동작으로도 서버를 두드리지 않게 한다.
+ *   6. 원격 추가(`add`)는 링크 파싱 → 평문 TLS 지문 대조 → 메인의 네이티브 지문 확인 대화상자 →
+ *      토큰 실린 `POST /api/v1/join` → 명부 등록 순서로 진행하며, 사용자 승인 전에는 어떤 HTTP 요청도 보내지 않는다.
+ */
+
+export type JoinCause = "open" | "session-lost" | "reopen";
+
+export type BridgeJoinOutcome =
+  | { readonly kind: "joined"; readonly access: "full" | "monitoring" | null }
+  | { readonly kind: "pairing-needed" }
+  | { readonly kind: "ended"; readonly reason: string }
+  | { readonly kind: "unreachable"; readonly retryAfterMs: number | null };
+
+export type AddRemoteConnectionResult =
+  | {
+    readonly ok: true;
+    readonly id: string;
+    readonly repaired?: boolean;
+    readonly access?: "full" | "monitoring" | null;
+  }
+  | { readonly ok: false; readonly reason: string };
+
+export interface RemoteApprovalPrompt {
+  readonly label: string;
+  readonly hostname: string;
+  readonly port: number;
+  readonly fingerprint: string;
+  readonly repairing: boolean;
+}
+
+export interface JoinRateBudget {
+  readonly capacity: number;
+  readonly refillPerSecond: number;
+}
+
+export interface ConnectionJoinExecutorDeps {
+  readonly registry: ConnectionRegistry;
+  readonly relay?: Pick<ConnectionRelay, "cancelConnection">;
+  /** 연결이 닫히거나 잊힐 때 소켓 중계 정리 콜백. */
+  readonly onConnectionTeardown?: (connectionId: string) => void;
+  /** `connections.forget` 시 `c:<id>:` 저장소 접두 삭제 및 푸시 콜백. */
+  readonly onRemoveStoragePrefix?: (prefix: string) => void;
+  /** 평문 TLS 소켓으로 라이브 인증서 지문을 대조한다(기본값 `confirmRemoteIdentity`). */
+  readonly confirmIdentity?: (hostname: string, port: number, fingerprint: string, timeoutMs?: number) => Promise<void>;
+  /**
+   * 사용자가 원격 서버 지문을 확인하는 메인의 네이티브 대화상자.
+   * `true`를 돌려주기 전에는 그 서버로 어떤 HTTP 요청(`POST /api/v1/join` 포함)도 나가지 않는다.
+   */
+  readonly confirmApproval: (prompt: RemoteApprovalPrompt) => Promise<boolean>;
+  /** 원격 서버에 `POST /api/v1/join`을 실행하는 전송 구현(기본값 `executePinnedHttpRequest`). */
+  readonly sendJoinRequest?: typeof executePinnedHttpRequest;
+  /** 원격 콘솔 세션 목록에 남길 이 기기 이름. */
+  readonly deviceName?: string;
+  /** 서버별 join 예산(기본값 버스트 3, 분당 12회 = 0.2/초). */
+  readonly joinBudget?: JoinRateBudget;
+  readonly joinTimeoutMs?: number;
+  readonly now?: () => number;
+  /** 기존 `known-hosts.json` / 집 Console과 호환 동기화가 필요할 때 호출한다. */
+  readonly onKnownHostSync?: {
+    readonly added?: (link: ValidatedAccessLink, connection: RegisteredConnection) => Promise<void> | void;
+    readonly renamed?: (connection: RegisteredConnection, label: string) => Promise<void> | void;
+    readonly forgotten?: (connection: RegisteredConnection) => Promise<void> | void;
+  };
+  readonly log?: (message: string) => void;
+}
+
+export interface ConnectionJoinExecutor {
+  /** 토큰 없는 `POST /api/v1/join` 실행(`connections.join`). 결과 종류만 문서에 돌려준다. */
+  join(id: string, cause: JoinCause): Promise<BridgeJoinOutcome>;
+  /** 영속 `closed = true` 설정(`connections.setClosed`). `false`는 거절한다. */
+  setClosed(id: string, closed: boolean): { readonly ok: true };
+  /** 액세스 링크 검증 → 지문 대조 → 네이티브 승인 → 토큰 join → 등록/재페어링(`connections.add`). */
+  add(accessLink: string): Promise<AddRemoteConnectionResult>;
+  /** 원격 서버 이름 변경(`connections.rename`). */
+  rename(id: string, label: string): Promise<{ readonly ok: true }>;
+  /** 원격 서버 삭제 + `c:<id>:` 저장소 접두 정리(`connections.forget`). */
+  forget(id: string): Promise<{ readonly ok: true }>;
+}
+
+const JOIN_PATH = "/api/v1/join";
+const DEFAULT_JOIN_TIMEOUT_MS = 10_000;
+const MAX_JOIN_BODY_BYTES = 64 * 1024;
+const DEFAULT_JOIN_BUDGET: JoinRateBudget = {
+  capacity: 3,
+  refillPerSecond: 12 / 60, // 분당 12회, 버스트 3
+};
+
+interface BucketState {
+  tokens: number;
+  lastRefillMs: number;
+}
+
+function parseRetryAfterHeader(raw: string | readonly string[] | undefined, nowMs: number): number | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (/^\d+$/u.test(trimmed)) {
+    return Math.max(0, Number.parseInt(trimmed, 10) * 1_000);
+  }
+  const timestamp = Date.parse(trimmed);
+  if (Number.isFinite(timestamp)) {
+    return Math.max(0, timestamp - nowMs);
+  }
+  return null;
+}
+
+function parseJsonRecord(buffer: Buffer): Record<string, unknown> | null {
+  if (buffer.byteLength === 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(buffer.toString("utf8"));
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): ConnectionJoinExecutor {
+  const { registry } = deps;
+  const confirmIdentity = deps.confirmIdentity ?? confirmRemoteIdentity;
+  const sendJoinRequest = deps.sendJoinRequest ?? executePinnedHttpRequest;
+  const budgetSpec = deps.joinBudget ?? DEFAULT_JOIN_BUDGET;
+  const timeoutMs = deps.joinTimeoutMs ?? DEFAULT_JOIN_TIMEOUT_MS;
+  const now = deps.now ?? (() => Date.now());
+
+  /** 서버별(`origin`) 직렬 실행 큐 — 추가·재페어링·open·session-lost·reopen이 한 줄에 선다. */
+  const serverQueues = new Map<string, Promise<void>>();
+  /** 서버별(`origin`) join 토큰 버킷 예산. */
+  const joinBuckets = new Map<string, BucketState>();
+
+  const enqueueForServer = async <T>(serverKey: string, task: () => Promise<T>): Promise<T> => {
+    const previous = serverQueues.get(serverKey) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => next);
+    serverQueues.set(serverKey, tail);
+    await previous;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (serverQueues.get(serverKey) === tail) {
+        serverQueues.delete(serverKey);
+      }
+    }
+  };
+
+  const consumeJoinBudget = (serverKey: string): { readonly ok: true } | { readonly ok: false; readonly retryAfterMs: number } => {
+    const currentMs = now();
+    let state = joinBuckets.get(serverKey);
+    if (!state) {
+      state = { tokens: budgetSpec.capacity, lastRefillMs: currentMs };
+      joinBuckets.set(serverKey, state);
+    } else {
+      const elapsedSec = Math.max(0, (currentMs - state.lastRefillMs) / 1_000);
+      state.tokens = Math.min(budgetSpec.capacity, state.tokens + elapsedSec * budgetSpec.refillPerSecond);
+      state.lastRefillMs = currentMs;
+    }
+    if (state.tokens < 1) {
+      const missing = 1 - state.tokens;
+      const waitMs = budgetSpec.refillPerSecond > 0
+        ? Math.max(1_000, Math.ceil((missing / budgetSpec.refillPerSecond) * 1_000))
+        : 60_000;
+      return { ok: false, retryAfterMs: waitMs };
+    }
+    state.tokens -= 1;
+    return { ok: true };
+  };
+
+  const teardownConnection = (id: string): void => {
+    deps.relay?.cancelConnection(id);
+    deps.onConnectionTeardown?.(id);
+  };
+
+  const join = async (id: string, cause: JoinCause): Promise<BridgeJoinOutcome> => {
+    const initial = registry.get(id);
+    if (!initial) {
+      return { kind: "unreachable", retryAfterMs: null };
+    }
+    if (!initial.approved) {
+      return { kind: "pairing-needed" };
+    }
+    if (!initial.requiresJoin) {
+      return { kind: "joined", access: "full" };
+    }
+    if (!initial.origin || !initial.fingerprint) {
+      return { kind: "pairing-needed" };
+    }
+
+    const serverKey = initial.origin;
+    // 서버별로 줄을 세운다. "reopen"은 앞서 돌던 붙기에 편승하지 않고 자기 차례에 자기 join을 실행한다.
+    return enqueueForServer(serverKey, async (): Promise<BridgeJoinOutcome> => {
+      const current = registry.get(id);
+      if (!current) return { kind: "unreachable", retryAfterMs: null };
+      if (!current.approved || !current.origin || !current.fingerprint) {
+        return { kind: "pairing-needed" };
+      }
+
+      // closed 동안 서버에 닿을 수 있는 join은 오직 "reopen" 하나뿐이다.
+      // 그 밖의 까닭은 서버에 나가지 않고 반드시 ended(reason: "closed")로 답한다(unreachable이면 문서가 재시도함).
+      if (current.closed && cause !== "reopen") {
+        return { kind: "ended", reason: "closed" };
+      }
+
+      const budget = consumeJoinBudget(serverKey);
+      if (!budget.ok) {
+        deps.log?.(`connection-join budget exhausted id=${id} cause=${cause}`);
+        return { kind: "unreachable", retryAfterMs: budget.retryAfterMs };
+      }
+
+      const creds = registry.snapshotRequestCredentials(id);
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (creds?.cookieHeader) {
+        headers.Cookie = creds.cookieHeader;
+      }
+
+      const payload = deps.deviceName ? JSON.stringify({ device: deps.deviceName }) : "{}";
+
+      let response;
+      try {
+        response = await sendJoinRequest({
+          origin: current.origin,
+          expectedFingerprint: current.fingerprint,
+          method: "POST",
+          pathWithSearch: JOIN_PATH,
+          headers,
+          body: payload,
+          agent: false,
+          timeoutMs,
+        });
+      } catch (error: unknown) {
+        if (error instanceof RelayPinMismatchError) {
+          deps.log?.(`connection-join pin mismatch id=${id}`);
+          return { kind: "pairing-needed" };
+        }
+        return { kind: "unreachable", retryAfterMs: null };
+      }
+
+      let bodyBuffer: Buffer;
+      try {
+        bodyBuffer = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
+      } catch {
+        return { kind: "unreachable", retryAfterMs: null };
+      }
+
+      const json = parseJsonRecord(bodyBuffer);
+
+      if (response.status >= 200 && response.status < 300) {
+        // non-reopen 붙기가 도는 동안 401(reason) 또는 setClosed(true)로 closed가 찍혔으면
+        // 같은 쿠키 잠금 안에서 원자적으로 감지해 쿠키를 반영하지 않고 ended(reason: "closed")로 돌려준다.
+        // "reopen" 성공이면 같은 잠금 안에서 쿠키 저장 + cookieGeneration 증가 + closed 해제를 응답 반환 전에 끝낸다.
+        const commit = await registry.commitJoinCookies(id, response.setCookies, {
+          rejectIfClosed: cause !== "reopen",
+          clearClosed: cause === "reopen",
+        });
+        if (!commit.committed) {
+          return commit.closed
+            ? { kind: "ended", reason: "closed" }
+            : { kind: "unreachable", retryAfterMs: null };
+        }
+        const access = json?.access === "full" || json?.access === "monitoring" ? json.access : null;
+        return { kind: "joined", access };
+      }
+
+      if (response.status === 401) {
+        const reason = typeof json?.reason === "string" && json.reason.trim().length > 0
+          ? json.reason.trim()
+          : null;
+        if (reason !== null) {
+          registry.markClosed(id);
+          teardownConnection(id);
+          return { kind: "ended", reason };
+        }
+        if (response.setCookies.length > 0) {
+          await registry.commitJoinCookies(id, response.setCookies);
+        }
+        return { kind: "pairing-needed" };
+      }
+
+      if (response.status === 403) {
+        return { kind: "pairing-needed" };
+      }
+
+      if (response.status === 409) {
+        // 409(paired_device_limit·control_held)는 네트워크 장애("unreachable")가 아니다.
+        // 공용 JoinOutcome에 전용 conflict 종류가 없으므로 재시도 루프를 피하기 위해 ended로 보고한다.
+        const errorCode = typeof json?.error === "string" && json.error.trim().length > 0
+          ? json.error.trim()
+          : "conflict";
+        return { kind: "ended", reason: errorCode };
+      }
+
+      if (response.status === 429 || response.status === 503) {
+        return {
+          kind: "unreachable",
+          retryAfterMs: parseRetryAfterHeader(response.headers["retry-after"], now()),
+        };
+      }
+
+      return { kind: "unreachable", retryAfterMs: null };
+    });
+  };
+
+  const setClosed = (id: string, closed: boolean): { readonly ok: true } => {
+    if (closed !== true) {
+      throw new Error("bridge_rejected:invalid_args");
+    }
+    const existing = registry.get(id);
+    if (!existing || !existing.requiresJoin) {
+      throw new Error("bridge_rejected:invalid_args");
+    }
+    registry.markClosed(id);
+    teardownConnection(id);
+    return { ok: true };
+  };
+
+  const add = async (accessLink: string): Promise<AddRemoteConnectionResult> => {
+    let link: ValidatedAccessLink;
+    try {
+      link = parseAccessLink(accessLink);
+    } catch {
+      return { ok: false, reason: "pairing_target_invalid" };
+    }
+
+    // 자기 집 서버나 관리 대상 출처를 원격으로 추가하는 것은 거절한다.
+    const existingByOrigin = registry.findByOrigin(link.origin);
+    if (existingByOrigin && (!existingByOrigin.requiresJoin || existingByOrigin.kind === "home")) {
+      return { ok: false, reason: "remote_host_is_self" };
+    }
+
+    // 1. 평문 TLS 소켓으로 라이브 인증서 지문을 먼저 대조한다(HTTP 요청 없음).
+    try {
+      await confirmIdentity(link.hostname, link.port, link.fingerprint, timeoutMs);
+    } catch (error: unknown) {
+      const code = error instanceof Error ? error.message : "";
+      if (code === "remote_link_fingerprint_mismatch") {
+        return { ok: false, reason: "remote_link_fingerprint_mismatch" };
+      }
+      return { ok: false, reason: "remote_link_unreachable" };
+    }
+
+    // 2. 메인의 네이티브 지문 확인 대화상자. 승인 전에는 서버로 어떤 HTTP 요청도 보내지 않는다.
+    const repairing = existingByOrigin !== null;
+    let approved = false;
+    try {
+      approved = await deps.confirmApproval({
+        label: existingByOrigin?.label ?? link.label,
+        hostname: link.hostname,
+        port: link.port,
+        fingerprint: link.fingerprint,
+        repairing,
+      });
+    } catch {
+      approved = false;
+    }
+    if (!approved) {
+      return { ok: false, reason: "approval_canceled" };
+    }
+
+    // 3. 승인된 뒤에야 서버별 join 직렬 큐에서 토큰이 실린 POST /api/v1/join을 보낸다.
+    return enqueueForServer(link.origin, async (): Promise<AddRemoteConnectionResult> => {
+      const latestExisting = registry.findByOrigin(link.origin);
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      // 이미 등록된 원격을 다시 페어링할 때는 기존 페어링 쿠키를 함께 실어 서버가 자기 교체로 처리하게 한다
+      // (PAIRED_DEVICE_LIMIT에 닿아 있어도 순증가 0으로 통과).
+      if (latestExisting) {
+        const creds = registry.snapshotRequestCredentials(latestExisting.id);
+        if (creds?.cookieHeader) {
+          headers.Cookie = creds.cookieHeader;
+        }
+      }
+
+      const body = JSON.stringify({
+        token: link.token,
+        ...(deps.deviceName ? { device: deps.deviceName } : {}),
+      });
+
+      let response;
+      try {
+        response = await sendJoinRequest({
+          origin: link.origin,
+          expectedFingerprint: link.fingerprint,
+          method: "POST",
+          pathWithSearch: JOIN_PATH,
+          headers,
+          body,
+          agent: false,
+          timeoutMs,
+        });
+      } catch (error: unknown) {
+        if (error instanceof RelayPinMismatchError) {
+          return { ok: false, reason: "remote_link_fingerprint_mismatch" };
+        }
+        return { ok: false, reason: "remote_link_unreachable" };
+      }
+
+      let bodyBuffer: Buffer;
+      try {
+        bodyBuffer = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
+      } catch {
+        return { ok: false, reason: "remote_link_unreachable" };
+      }
+
+      const json = parseJsonRecord(bodyBuffer);
+
+      if (response.status === 409) {
+        const errCode = typeof json?.error === "string" && json.error.length > 0 ? json.error : "remote_link_control_held";
+        return {
+          ok: false,
+          reason: errCode === "paired_device_limit" ? "paired_device_limit" : errCode,
+        };
+      }
+      if (response.status === 401) {
+        return { ok: false, reason: "remote_link_rejected" };
+      }
+      if (response.status === 403) {
+        return { ok: false, reason: "remote_link_host_mismatch" };
+      }
+      if (response.status < 200 || response.status >= 300) {
+        return { ok: false, reason: "remote_link_unverified" };
+      }
+
+      const access = json?.access === "full" || json?.access === "monitoring" ? json.access : null;
+      const { connection, repaired } = registry.upsertRemote({
+        origin: link.origin,
+        hostname: link.hostname,
+        port: link.port,
+        fingerprint: link.fingerprint,
+        label: link.label,
+        approved: true,
+        clearClosed: true,
+      });
+
+      // 새 쿠키 저장 + 세대 증가 + closed 해제(재페어링 시).
+      await registry.commitJoinCookies(connection.id, response.setCookies, { clearClosed: true });
+      deps.relay?.cancelConnection(connection.id);
+
+      try {
+        await deps.onKnownHostSync?.added?.(link, connection);
+      } catch (error: unknown) {
+        deps.log?.(`known-hosts sync on add failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+
+      return {
+        ok: true,
+        id: connection.id,
+        ...(repaired ? { repaired: true } : {}),
+        access,
+      };
+    });
+  };
+
+  const rename = async (id: string, label: string): Promise<{ readonly ok: true }> => {
+    const updated = registry.rename(id, label);
+    if (!updated) {
+      throw new Error("bridge_rejected:invalid_args");
+    }
+    try {
+      await deps.onKnownHostSync?.renamed?.(updated, updated.label);
+    } catch (error: unknown) {
+      deps.log?.(`known-hosts sync on rename failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return { ok: true };
+  };
+
+  const forget = async (id: string): Promise<{ readonly ok: true }> => {
+    const { removed, connection } = registry.forget(id);
+    if (!removed || !connection) {
+      throw new Error("bridge_rejected:invalid_args");
+    }
+    teardownConnection(id);
+    deps.onRemoveStoragePrefix?.(`c:${id}:`);
+    try {
+      await deps.onKnownHostSync?.forgotten?.(connection);
+    } catch (error: unknown) {
+      deps.log?.(`known-hosts sync on forget failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return { ok: true };
+  };
+
+  return {
+    join,
+    setClosed,
+    add,
+    rename,
+    forget,
+  };
+}
