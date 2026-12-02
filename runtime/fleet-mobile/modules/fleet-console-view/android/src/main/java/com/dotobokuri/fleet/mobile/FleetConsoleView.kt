@@ -580,7 +580,10 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       }
 
       override fun onPageFinished(view: WebView?, url: String?) {
-        if (view === consoleWebView) republishAppearance()
+        if (view === consoleWebView) {
+          republishAppearance()
+          publishServers()
+        }
       }
 
       override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: SslError) {
@@ -759,6 +762,11 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       is AppearanceMessage.Store -> {
         storageWorker.execute {
           deviceStorage.set(message.key, message.value)
+          main.post {
+            val view = consoleWebView ?: return@post
+            val gateway = appGateway ?: return@post
+            if (!detached) installStartScripts(view, gateway)
+          }
         }
       }
       is AppearanceMessage.Open -> {
@@ -772,11 +780,19 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         emitPayload(mapOf("type" to "locale", "locale" to message.locale))
       }
       AppearanceMessage.Ready -> {
+        val firstReady = !readyRevealed
         revealWebView()
         val gateway = appGateway
         val pending = linkResultBuffer.onDocumentReady()
-        if (gateway != null && pending.isNotEmpty()) {
-          pending.forEach { deliverLinkResult(gateway, it) }
+        if (gateway != null) {
+          // Ensure __fleetMobileServers is current before flushing buffered link-result events so
+          // a cold-start link that paired while the document was still navigating is visible first.
+          if (firstReady || pending.any { it.ok }) {
+            publishServers()
+          }
+          if (pending.isNotEmpty()) {
+            pending.forEach { deliverLinkResult(gateway, it) }
+          }
         }
       }
     }
