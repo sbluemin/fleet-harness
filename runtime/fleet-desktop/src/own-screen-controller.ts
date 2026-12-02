@@ -3,16 +3,37 @@ import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 import {
   isSrgbHexColor,
   type BridgeAppearanceInput,
+  type BridgeConnectionRecord,
   type BridgeInsets,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
   type DesktopBootstrapData,
   type DesktopBridgeHandlers,
 } from "../bridge/index.js";
+import type { ConnectionJoinExecutor } from "./connection-join.js";
+import type { ConnectionProjection, ConnectionRegistry } from "./connection-registry.js";
+import type { ConnectionRelay } from "./connection-relay.js";
+import type { ConnectionSocketRelay } from "./connection-socket-relay.js";
 import type { DesktopState } from "./desktop-state.js";
 import type { DeviceStorage } from "./device-storage.js";
+import type { ManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
 import type { ScreenBridge } from "./screen-bridge.js";
 import { CANVAS_FAR_BACKGROUND_COLOR, CONVERSATION_TOP_ROW, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
+
+export function toBridgeConnectionRecords(
+  projections: readonly ConnectionProjection[],
+): readonly BridgeConnectionRecord[] {
+  return projections.map((entry) => ({
+    id: entry.id,
+    kind: entry.kind,
+    label: entry.label,
+    status: entry.closed ? "closed" : "connecting",
+    contract: null,
+    access: null,
+    closed: entry.closed,
+    requiresJoin: entry.requiresJoin,
+  }));
+}
 
 /** Windows WCO 캡션 버튼 3개(46×3) 폭(DIP). */
 const WINDOWS_CAPTION_BUTTONS_WIDTH_DIP = 138;
@@ -77,6 +98,14 @@ export interface HomeServerConnectionSeam {
   readonly origin: string;
 }
 
+export interface OwnScreenConnectionsPorts {
+  readonly registry: ConnectionRegistry;
+  readonly relay: Pick<ConnectionRelay, "cancelRelay">;
+  readonly joinExecutor: ConnectionJoinExecutor;
+  readonly socketRelay: ConnectionSocketRelay;
+  readonly managedLifecycle: Pick<ManagedLifecycleBridge, "run">;
+}
+
 export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
@@ -86,6 +115,7 @@ export interface OwnScreenControllerDeps {
   readonly desktopState: Pick<DesktopState, "locale">;
   readonly openExternal: (url: string) => Promise<void>;
   readonly getWindow: () => OwnScreenWindowLike | null;
+  readonly connections?: OwnScreenConnectionsPorts;
   readonly onBandChanged?: (bandHeight: number) => void;
   readonly onAppearanceChanged?: (appearance: BridgeAppearanceInput, backdropTransparent: boolean) => void;
   readonly onLocaleChanged?: (locale: string) => void;
@@ -270,6 +300,77 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       applyNativeAppearance();
       return { ok: true as const };
     },
+
+    "shell.managedRun": async ({ target, action }) => {
+      if (!deps.connections) {
+        return { ok: false, reason: "not_managed" };
+      }
+      return deps.connections.managedLifecycle.run(target, action);
+    },
+
+    "connections.add": async ({ accessLink }) => {
+      if (!deps.connections) {
+        return { ok: false, reason: "unreachable" };
+      }
+      return deps.connections.joinExecutor.add(accessLink);
+    },
+
+    "connections.forget": async ({ id }) => {
+      if (!deps.connections) {
+        throw new Error("bridge_rejected:invalid_args");
+      }
+      return deps.connections.joinExecutor.forget(id);
+    },
+
+    "connections.rename": async ({ id, label }) => {
+      if (!deps.connections) {
+        throw new Error("bridge_rejected:invalid_args");
+      }
+      return deps.connections.joinExecutor.rename(id, label);
+    },
+
+    "connections.join": async ({ id, cause }) => {
+      if (!deps.connections) {
+        return { kind: "unreachable", retryAfterMs: null };
+      }
+      return deps.connections.joinExecutor.join(id, cause);
+    },
+
+    "connections.setClosed": ({ id, closed }) => {
+      if (!deps.connections) {
+        throw new Error("bridge_rejected:invalid_args");
+      }
+      return deps.connections.joinExecutor.setClosed(id, closed);
+    },
+
+    "connections.cancelRelay": ({ relayId }) => {
+      deps.connections?.relay.cancelRelay(relayId);
+      return { ok: true as const };
+    },
+
+    "connections.socketOpen": async ({ id, kind, fields }, caller) => {
+      if (!deps.connections) {
+        return { ok: false, kind: "unreachable", code: "unavailable" };
+      }
+      return deps.connections.socketRelay.socketOpen({ id, kind, fields }, caller.sender);
+    },
+
+    "connections.socketSend": ({ socketId, data }, caller) => {
+      if (!deps.connections) {
+        return { ok: false };
+      }
+      return deps.connections.socketRelay.socketSend(socketId, data, caller.sender);
+    },
+
+    "connections.socketAck": ({ socketId, bytes }, caller) => {
+      deps.connections?.socketRelay.socketAck(socketId, bytes, caller.sender);
+      return { ok: true as const };
+    },
+
+    "connections.socketClose": ({ socketId, code, reason }, caller) => {
+      deps.connections?.socketRelay.socketClose(socketId, code, reason, caller.sender);
+      return { ok: true as const };
+    },
   };
 
   return {
@@ -277,18 +378,25 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     getBootstrapData(): DesktopBootstrapData {
       const storage = deps.deviceStorage.snapshot();
+      const registry = deps.connections?.registry ?? null;
       return {
         schemaVersion: 1,
         platform,
         appVersion: deps.appVersion,
         locale,
         storage,
-        // 서버 연결 등록·중계는 다음 임무에서 채운다. 출처·포트·지문은 초기 값에 절대 싣지 않는다.
-        connections: {
-          all: [],
-          homeId: null,
-          preferredId: null,
-        },
+        // 오직 불투명 id·종류·이름·closed·requiresJoin만 내린다. 출처·호스트·포트·지문·쿠키·토큰은 절대 싣지 않는다.
+        connections: registry
+          ? {
+            all: toBridgeConnectionRecords(registry.listProjections()),
+            homeId: registry.homeId(),
+            preferredId: registry.preferredId(),
+          }
+          : {
+            all: [],
+            homeId: null,
+            preferredId: null,
+          },
         window: {
           state: readWindowState(),
           insets: readInsets(),
@@ -299,7 +407,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           },
         },
         managed: {
-          targets: [],
+          targets: registry ? registry.managedTargetIds() : [],
           canAddManaged: platform === "win32",
           canRequestPermission: platform === "darwin",
           canCaptureWindow: platform === "darwin" || platform === "win32",

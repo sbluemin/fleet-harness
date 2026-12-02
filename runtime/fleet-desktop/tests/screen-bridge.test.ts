@@ -9,6 +9,7 @@ import {
   BRIDGE_BOOTSTRAP_CHANNEL,
   BRIDGE_CALL_CHANNEL,
   BRIDGE_EVENT_CHANNEL,
+  CONNECTIONS_BRIDGE_ACTIONS,
   DESKTOP_BRIDGE_ACTIONS_BY_NAME,
   DESKTOP_BRIDGE_EVENTS,
   SHELL_BRIDGE_ACTIONS,
@@ -143,6 +144,17 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.windowClose": () => ({ ok: true }),
     "shell.titleBarSetBand": () => ({ ok: true }),
     "shell.titleBarSetBackdropTransparent": () => ({ ok: true }),
+    "shell.managedRun": () => ({ ok: true }),
+    "connections.add": () => ({ ok: false, reason: "unreachable" }),
+    "connections.forget": () => ({ ok: true }),
+    "connections.rename": () => ({ ok: true }),
+    "connections.join": () => ({ kind: "unreachable", retryAfterMs: null }),
+    "connections.setClosed": () => ({ ok: true }),
+    "connections.cancelRelay": () => ({ ok: true }),
+    "connections.socketOpen": () => ({ ok: false, kind: "unreachable", code: "unavailable" }),
+    "connections.socketSend": () => ({ ok: false }),
+    "connections.socketAck": () => ({ ok: true }),
+    "connections.socketClose": () => ({ ok: true }),
   };
 }
 
@@ -224,7 +236,7 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
     await expect(ipc.invokeCall(wrongOriginDoc.contents, wrongOriginDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
 
     // 3. Unknown & unimplemented actions rejected
-    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "connections.add", { accessLink: "fleet://join" })).rejects.toThrow("bridge_rejected:unknown_action");
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "connections.readCredentials", {})).rejects.toThrow("bridge_rejected:unknown_action");
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "chrome.navigate", {})).rejects.toThrow("bridge_rejected:unknown_action");
 
     // 4. Invalid args rejected and raw argument values never logged; invalid calls still consume action budget
@@ -395,14 +407,16 @@ describe("sandboxed preload API surface", () => {
     expect(Object.isFrozen(api)).toBe(true);
     expect(Object.isFrozen(api.bootstrap)).toBe(true);
     expect(Object.isFrozen(api.bootstrap.storage.entries)).toBe(true);
-    expect(Object.keys(api).sort()).toEqual(["bootstrap", "on", "shell"]);
+    expect(Object.keys(api).sort()).toEqual(["bootstrap", "connections", "on", "shell"]);
     expect("ipcRenderer" in api).toBe(false);
     expect("invoke" in api).toBe(false);
     expect("send" in api).toBe(false);
     expect("invoke" in api.shell).toBe(false);
+    expect("invoke" in api.connections).toBe(false);
 
-    // Fixed methods match SHELL_BRIDGE_ACTIONS 1:1
+    // Fixed methods match SHELL_BRIDGE_ACTIONS and CONNECTIONS_BRIDGE_ACTIONS 1:1
     expect(Object.keys(api.shell).sort()).toEqual(Object.keys(SHELL_BRIDGE_ACTIONS).sort());
+    expect(Object.keys(api.connections).sort()).toEqual(Object.keys(CONNECTIONS_BRIDGE_ACTIONS).sort());
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 

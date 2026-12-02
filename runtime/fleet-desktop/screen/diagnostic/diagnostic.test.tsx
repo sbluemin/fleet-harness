@@ -165,6 +165,55 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "titleBarSetBackdropTransparent", args });
           return { ok: true };
         },
+        async managedRun(args) {
+          realCalls.push({ method: "managedRun", args });
+          return { ok: false, reason: "not_managed" };
+        },
+      },
+      connections: {
+        async add(args) {
+          realCalls.push({ method: "connections.add", args });
+          if (args.accessLink.trim().length === 0) {
+            throw new Error("Error invoking remote method 'fleet-desktop:call': Error: bridge_rejected:invalid_args");
+          }
+          return { ok: false, reason: "unreachable" };
+        },
+        async forget(args) {
+          realCalls.push({ method: "connections.forget", args });
+          return { ok: true };
+        },
+        async rename(args) {
+          realCalls.push({ method: "connections.rename", args });
+          return { ok: true };
+        },
+        async join(args) {
+          realCalls.push({ method: "connections.join", args });
+          return { kind: "unreachable", retryAfterMs: null };
+        },
+        async setClosed(args) {
+          realCalls.push({ method: "connections.setClosed", args });
+          return { ok: true };
+        },
+        async cancelRelay(args) {
+          realCalls.push({ method: "connections.cancelRelay", args });
+          return { ok: true };
+        },
+        async socketOpen(args) {
+          realCalls.push({ method: "connections.socketOpen", args });
+          return { ok: false, kind: "unreachable", code: "unavailable" };
+        },
+        async socketSend(args) {
+          realCalls.push({ method: "connections.socketSend", args });
+          return { ok: false };
+        },
+        async socketAck(args) {
+          realCalls.push({ method: "connections.socketAck", args });
+          return { ok: true };
+        },
+        async socketClose(args) {
+          realCalls.push({ method: "connections.socketClose", args });
+          return { ok: true };
+        },
       },
       on: {
         shellInsetsChanged: () => () => {},
@@ -174,6 +223,7 @@ describe("Diagnostic screen", () => {
           return () => cutoutsListeners.delete(listener);
         },
         shellStoragePrefixRemoved: () => () => {},
+        shellManagedTargetsChanged: () => () => {},
         connectionsChanged: () => () => {},
         connectionsExternalAdd: () => () => {},
         connectionsWake: () => () => {},
@@ -187,7 +237,7 @@ describe("Diagnostic screen", () => {
     expect(resolved.domainSources).toEqual({
       bootstrap: "preload",
       shell: "preload-partial",
-      connections: "fake-fallback",
+      connections: "preload",
       popups: "fake-fallback",
       pages: "fake-fallback",
       chrome: "fake-fallback",
@@ -195,8 +245,8 @@ describe("Diagnostic screen", () => {
       updates: "fake-fallback",
       on: "preload-partial",
     });
-    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "on"]);
-    expect(resolved.fakeFallbackDomains).toEqual(["connections", "popups", "pages", "chrome", "fonts", "updates"]);
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "on"]);
+    expect(resolved.fakeFallbackDomains).toEqual(["popups", "pages", "chrome", "fonts", "updates"]);
 
     const slotsHandle = createDesktopScreenSlots(resolved.bridge);
     const mount = createDiagnosticMountScreen(resolved);
@@ -214,10 +264,10 @@ describe("Diagnostic screen", () => {
 
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
-      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,on");
-      expect(diagRoot?.getAttribute("data-fake-domains")).toBe("connections,popups,pages,chrome,fonts,updates");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,on");
+      expect(diagRoot?.getAttribute("data-fake-domains")).toBe("popups,pages,chrome,fonts,updates");
       expect(rootEl.querySelector("[data-testid='domain-source-shell']")?.getAttribute("data-source")).toBe("preload-partial");
-      expect(rootEl.querySelector("[data-testid='domain-source-connections']")?.getAttribute("data-source")).toBe("fake-fallback");
+      expect(rootEl.querySelector("[data-testid='domain-source-connections']")?.getAttribute("data-source")).toBe("preload");
 
       // Click real shell buttons and confirm they call the real preload API and receive shellTitleBarCutoutsChanged.
       const bandBtn = rootEl.querySelector("[data-testid='btn-titlebar-band']") as HTMLButtonElement;
