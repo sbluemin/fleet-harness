@@ -16,9 +16,9 @@ public struct AppAssetEntry: Equatable, Codable, Sendable {
   public let file: String      // 번들 폴더 상대 경로, 예: "index.html", "assets/app.js"
   public let mime: String
   public let size: Int
-  public let sha256: String?
+  public let sha256: String
 
-  public init(path: String, file: String, mime: String, size: Int, sha256: String? = nil) {
+  public init(path: String, file: String, mime: String, size: Int, sha256: String) {
     self.path = path
     self.file = file
     self.mime = mime
@@ -27,13 +27,28 @@ public struct AppAssetEntry: Equatable, Codable, Sendable {
   }
 }
 
+/// 규격 7절 확정 목록의 파일별 메타데이터 (`files["<상대 경로>"]`).
+public struct AppAssetFileMeta: Equatable, Codable, Sendable {
+  public let size: Int
+  public let sha256: String
+  public let mime: String
+
+  public init(size: Int, sha256: String, mime: String) {
+    self.size = size
+    self.sha256 = sha256
+    self.mime = mime
+  }
+}
+
+/// 규격 7절 확정 목록 모양 (`web/vite.config.ts` 출력):
+/// `{"version":1,"commit":"…","entry":"index.html","files":{"<상대 경로>":{"size":…,"sha256":"…","mime":"…"}}}`
 public struct AppAssetManifest: Equatable, Codable, Sendable {
   public let version: Int
   public let commit: String?
-  public let entry: String     // 예: "/console/index.html"
-  public let files: [AppAssetEntry]
+  public let entry: String                        // 예: "index.html" (폴더 기준 상대 경로)
+  public let files: [String: AppAssetFileMeta]    // 상대 경로가 키인 객체
 
-  public init(version: Int, commit: String? = nil, entry: String, files: [AppAssetEntry]) {
+  public init(version: Int, commit: String? = nil, entry: String, files: [String: AppAssetFileMeta]) {
     self.version = version
     self.commit = commit
     self.entry = entry
@@ -44,49 +59,96 @@ public struct AppAssetManifest: Equatable, Codable, Sendable {
 public struct AppAssetBundle: Sendable {
   public let rootUrl: URL?
   public let manifest: AppAssetManifest
+  /// 게이트웨이 제공 진입 경로(예: "/console/index.html").
+  public let entryPath: String
   public let byPath: [String: AppAssetEntry]
   private let inMemory: [String: Data]?
 
-  /// 디스크 폴더의 manifest.json과 실파일을 대조해 적재한다(규격 7절: 어긋나면 실패).
+  /// 디스크 폴더의 manifest.json과 실파일(존재·크기·SHA-256·금지 확장자)을 대조해 적재한다(규격 7절: 어긋나면 실패).
   public static func load(from directory: URL) throws -> AppAssetBundle {
     let manifestUrl = directory.appendingPathComponent("manifest.json")
     let data = try Data(contentsOf: manifestUrl)
     let manifest = try JSONDecoder().decode(AppAssetManifest.self, from: data)
+    guard manifest.version == 1 else {
+      throw ConnectionFailure("static_manifest_unsupported_version:\(manifest.version)")
+    }
+    guard isValidRelativePath(manifest.entry) else {
+      throw ConnectionFailure("static_manifest_invalid_entry")
+    }
     let rootStd = directory.standardizedFileURL.path
     var map: [String: AppAssetEntry] = [:]
-    for entry in manifest.files {
-      let fileUrl = directory.appendingPathComponent(entry.file).standardizedFileURL
+    for (relPath, meta) in manifest.files {
+      guard isValidRelativePath(relPath) else {
+        throw ConnectionFailure("static_manifest_invalid_path:\(relPath)")
+      }
+      guard meta.size >= 0, !meta.mime.trimmingCharacters(in: .whitespaces).isEmpty,
+            isValidSha256Hex(meta.sha256) else {
+        throw ConnectionFailure("static_manifest_invalid_meta:\(relPath)")
+      }
+      let fileUrl = directory.appendingPathComponent(relPath).standardizedFileURL
       guard fileUrl.path.hasPrefix(rootStd + "/"),
             FileManager.default.fileExists(atPath: fileUrl.path) else {
-        throw ConnectionFailure("static_manifest_missing_file:\(entry.file)")
+        throw ConnectionFailure("static_manifest_missing_file:\(relPath)")
       }
-      map[entry.path] = entry
+      let fileBytes = try Data(contentsOf: fileUrl)
+      guard fileBytes.count == meta.size else {
+        throw ConnectionFailure("static_manifest_size_mismatch:\(relPath)")
+      }
+      let actualSha = sha256Hex(fileBytes)
+      guard actualSha == meta.sha256 else {
+        throw ConnectionFailure("static_manifest_sha256_mismatch:\(relPath)")
+      }
+      let servePath = "/console/\(relPath)"
+      map[servePath] = AppAssetEntry(path: servePath, file: relPath, mime: meta.mime, size: meta.size, sha256: meta.sha256)
     }
-    guard map[manifest.entry] != nil else {
+    let entryPath = "/console/\(manifest.entry)"
+    guard map[entryPath] != nil else {
       throw ConnectionFailure("static_manifest_missing_entry")
     }
-    return AppAssetBundle(rootUrl: directory, manifest: manifest, byPath: map, inMemory: nil)
+    return AppAssetBundle(rootUrl: directory, manifest: manifest, entryPath: entryPath, byPath: map, inMemory: nil)
   }
 
   /// 테스트용 인메모리 자산 번들.
   public static func inMemory(entry: String = "/console/index.html", files: [(path: String, mime: String, data: Data)]) -> AppAssetBundle {
-    var entries: [AppAssetEntry] = []
+    var fileMetas: [String: AppAssetFileMeta] = [:]
     var byPath: [String: AppAssetEntry] = [:]
     var mem: [String: Data] = [:]
     for item in files {
-      let e = AppAssetEntry(path: item.path, file: item.path, mime: item.mime, size: item.data.count)
-      entries.append(e)
-      byPath[item.path] = e
-      mem[item.path] = item.data
+      let rel = item.path.hasPrefix("/console/") ? String(item.path.dropFirst("/console/".count)) : item.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+      let servePath = "/console/\(rel)"
+      let sha = sha256Hex(item.data)
+      fileMetas[rel] = AppAssetFileMeta(size: item.data.count, sha256: sha, mime: item.mime)
+      byPath[servePath] = AppAssetEntry(path: servePath, file: rel, mime: item.mime, size: item.data.count, sha256: sha)
+      mem[servePath] = item.data
     }
-    let manifest = AppAssetManifest(version: 1, commit: "test", entry: entry, files: entries)
-    return AppAssetBundle(rootUrl: nil, manifest: manifest, byPath: byPath, inMemory: mem)
+    let entryRel = entry.hasPrefix("/console/") ? String(entry.dropFirst("/console/".count)) : entry.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    let manifest = AppAssetManifest(version: 1, commit: "test", entry: entryRel, files: fileMetas)
+    return AppAssetBundle(rootUrl: nil, manifest: manifest, entryPath: "/console/\(entryRel)", byPath: byPath, inMemory: mem)
   }
 
   public func readBytes(_ entry: AppAssetEntry) throws -> Data {
     if let inMemory, let data = inMemory[entry.path] { return data }
     guard let rootUrl else { throw ConnectionFailure("static_asset_unavailable") }
     return try Data(contentsOf: rootUrl.appendingPathComponent(entry.file))
+  }
+
+  private static func isValidRelativePath(_ rel: String) -> Bool {
+    guard !rel.isEmpty, !rel.hasPrefix("/"), !rel.hasSuffix("/"),
+          !rel.contains("//"), !rel.contains("\\"),
+          rel != "manifest.json", !rel.lowercased().hasSuffix(".map") else { return false }
+    if rel.unicodeScalars.contains(where: { $0.value <= 0x1F || $0.value == 0x7F }) { return false }
+    let segments = rel.split(separator: "/", omittingEmptySubsequences: false)
+    return !segments.contains("..") && !segments.contains(".")
+  }
+
+  private static func isValidSha256Hex(_ hex: String) -> Bool {
+    hex.utf8.count == 64 && hex.utf8.allSatisfy {
+      ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66)
+    }
+  }
+
+  static func sha256Hex(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 }
 
@@ -706,10 +768,10 @@ public final class AppGateway: @unchecked Sendable {
   ) {
     switch route {
     case .screenEntry:
-      serveStatic(path: assets.manifest.entry, method: request.method, isEntry: true, client: client, startedNs: startedNs, releaseClient: releaseClient)
+      serveStatic(path: assets.entryPath, method: request.method, isEntry: true, client: client, startedNs: startedNs, releaseClient: releaseClient)
 
     case .staticAsset(let path):
-      serveStatic(path: path, method: request.method, isEntry: path == assets.manifest.entry, client: client, startedNs: startedNs, releaseClient: releaseClient)
+      serveStatic(path: path, method: request.method, isEntry: path == assets.entryPath, client: client, startedNs: startedNs, releaseClient: releaseClient)
 
     case .consoleNotFound:
       let ms = Self.elapsedMs(since: startedNs)

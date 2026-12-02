@@ -1363,6 +1363,89 @@ final class AppGatewayTests: XCTestCase {
     wait(for: [slowJoinDone], timeout: 5.0)
   }
 
+  func testAssetManifestLoadsObjectFilesFormatAndRejectsMismatchOrSourceMaps() throws {
+    let dir = tempDir.appendingPathComponent("console-dist", isDirectory: true)
+    let assetsDir = dir.appendingPathComponent("assets", isDirectory: true)
+    try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+
+    let html = Data("<!doctype html><script src=\"/console/assets/app.js\"></script>".utf8)
+    let js = Data("console.log('ok');".utf8)
+    try html.write(to: dir.appendingPathComponent("index.html"))
+    try js.write(to: assetsDir.appendingPathComponent("app.js"))
+
+    let validManifest: [String: Any] = [
+      "version": 1,
+      "commit": "72f89ceb0",
+      "entry": "index.html",
+      "files": [
+        "index.html": [
+          "size": html.count,
+          "sha256": AppAssetBundle.sha256Hex(html),
+          "mime": "text/html; charset=utf-8",
+        ],
+        "assets/app.js": [
+          "size": js.count,
+          "sha256": AppAssetBundle.sha256Hex(js),
+          "mime": "application/javascript; charset=utf-8",
+        ],
+      ],
+    ]
+    let manifestData = try JSONSerialization.data(withJSONObject: validManifest, options: [.sortedKeys])
+    try manifestData.write(to: dir.appendingPathComponent("manifest.json"))
+
+    let loaded = try AppAssetBundle.load(from: dir)
+    XCTAssertEqual(loaded.entryPath, "/console/index.html")
+    XCTAssertEqual(loaded.manifest.entry, "index.html")
+    XCTAssertEqual(loaded.manifest.commit, "72f89ceb0")
+    XCTAssertEqual(loaded.byPath["/console/index.html"]?.file, "index.html")
+    XCTAssertEqual(loaded.byPath["/console/assets/app.js"]?.mime, "application/javascript; charset=utf-8")
+    XCTAssertEqual(try loaded.readBytes(try XCTUnwrap(loaded.byPath["/console/assets/app.js"])), js)
+
+    // 1. SHA-256 불일치 -> 실패
+    var badHash = validManifest
+    badHash["files"] = [
+      "index.html": ["size": html.count, "sha256": String(repeating: "0", count: 64), "mime": "text/html; charset=utf-8"],
+    ]
+    try JSONSerialization.data(withJSONObject: badHash).write(to: dir.appendingPathComponent("manifest.json"))
+    XCTAssertThrowsError(try AppAssetBundle.load(from: dir))
+
+    // 2. 크기 불일치 -> 실패
+    var badSize = validManifest
+    badSize["files"] = [
+      "index.html": ["size": html.count + 1, "sha256": AppAssetBundle.sha256Hex(html), "mime": "text/html; charset=utf-8"],
+    ]
+    try JSONSerialization.data(withJSONObject: badSize).write(to: dir.appendingPathComponent("manifest.json"))
+    XCTAssertThrowsError(try AppAssetBundle.load(from: dir))
+
+    // 3. .map 파일 포함 -> 실패
+    let mapData = Data("{}".utf8)
+    try mapData.write(to: assetsDir.appendingPathComponent("app.js.map"))
+    var withMap = validManifest
+    withMap["files"] = [
+      "index.html": ["size": html.count, "sha256": AppAssetBundle.sha256Hex(html), "mime": "text/html; charset=utf-8"],
+      "assets/app.js.map": ["size": mapData.count, "sha256": AppAssetBundle.sha256Hex(mapData), "mime": "application/json"],
+    ]
+    try JSONSerialization.data(withJSONObject: withMap).write(to: dir.appendingPathComponent("manifest.json"))
+    XCTAssertThrowsError(try AppAssetBundle.load(from: dir))
+
+    // 4. 상위 경로 탈출(..) -> 실패
+    var traversal = validManifest
+    traversal["files"] = [
+      "index.html": ["size": html.count, "sha256": AppAssetBundle.sha256Hex(html), "mime": "text/html; charset=utf-8"],
+      "../secret.txt": ["size": 1, "sha256": AppAssetBundle.sha256Hex(Data("x".utf8)), "mime": "text/plain"],
+    ]
+    try JSONSerialization.data(withJSONObject: traversal).write(to: dir.appendingPathComponent("manifest.json"))
+    XCTAssertThrowsError(try AppAssetBundle.load(from: dir))
+
+    // 5. 번들 내 커밋된 placeholder manifest.json 자체도 새 형식으로 정상 적재 확인
+    let placeholderDir = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("ios/Assets/console")
+    let placeholder = try AppAssetBundle.load(from: placeholderDir)
+    XCTAssertEqual(placeholder.entryPath, "/console/index.html")
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {
