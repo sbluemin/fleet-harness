@@ -7,6 +7,8 @@ import {
   createSocketOpenError,
   createTransportError,
   REQUIRED_API_MINOR,
+  type JoinCause,
+  type JoinOutcome,
 } from "../connection/index.js";
 import {
   createFakeConnectionTimers,
@@ -924,6 +926,212 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(cStayClosed.status.get()).toBe("closed");
     expect(tStayClosed.closedFlag.value).toBe(true);
     cStayClosed.dispose();
+  });
+
+  it("does not coalesce open/reopen onto an in-flight join with a different cause and never runs concurrent joins", async () => {
+    function createOverlapTrackingTransport() {
+      let activeJoins = 0;
+      let overlaps = 0;
+      const queuedSteps: Array<(cause: JoinCause) => JoinOutcome | Promise<JoinOutcome>> = [];
+      const transport = createFakeConnectionTransport({
+        async onJoin(cause) {
+          activeJoins += 1;
+          if (activeJoins > 1) overlaps += 1;
+          try {
+            const next = queuedSteps.shift();
+            if (next) return await next(cause);
+            return { kind: "joined", access: "full" };
+          } finally {
+            activeJoins -= 1;
+          }
+        },
+      });
+      return {
+        transport,
+        enqueueStep(step: (cause: JoinCause) => JoinOutcome | Promise<JoinOutcome>) {
+          queuedSteps.push(step);
+        },
+        getOverlaps: () => overlaps,
+        getActiveJoins: () => activeJoins,
+      };
+    }
+
+    // 1. Held session-lost join → reasoned 401 (closed) → reopen() → held join resolves unreachable
+    //    → reopen join runs next (never overlapping), then closedFlag.set(false) + contract → open.
+    const timers = createFakeConnectionTimers();
+    const case1 = createOverlapTrackingTransport();
+    const conn1 = createConnection(case1.transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn1.status.get()).toBe("open");
+    expect(case1.transport.joins.map((j) => j.cause)).toEqual(["open"]);
+
+    let releaseHeldJoin1!: (outcome: JoinOutcome) => void;
+    case1.enqueueStep(() => new Promise<JoinOutcome>((resolve) => {
+      releaseHeldJoin1 = resolve;
+    }));
+    case1.transport.enqueueRequestFor("/api/v1/status", createJsonResponse({ error: "unauthorized" }, 401));
+    const req1 = conn1.request("/api/v1/status");
+    await flushMicrotasks();
+    expect(case1.transport.joins.map((j) => j.cause)).toEqual(["open", "session-lost"]);
+    expect(case1.getActiveJoins()).toBe(1);
+
+    // Reasoned 401 closes the connection while session-lost is still in flight.
+    case1.transport.enqueueRequestFor(
+      "/api/v1/objectives",
+      createJsonResponse({ error: "unauthorized", reason: "reclaimed" }, 401),
+    );
+    await conn1.request("/api/v1/objectives");
+    expect(conn1.status.get()).toBe("closed");
+    expect(case1.transport.closedFlag.writes).toEqual([true]);
+
+    // Person clicks reopen while session-lost is still in flight: must wait, never overlap.
+    const contractCountBeforeReopen1 = case1.transport.requests.filter((r) => r.path === API_CONTRACT_PATH).length;
+    conn1.reopen();
+    await flushMicrotasks();
+    expect(conn1.status.get()).toBe("connecting");
+    expect(case1.transport.joins.map((j) => j.cause)).toEqual(["open", "session-lost"]);
+    expect(case1.getOverlaps()).toBe(0);
+
+    // Held session-lost ends unreachable: must NOT overwrite reopen cause; reopen join runs next.
+    releaseHeldJoin1({ kind: "unreachable", retryAfterMs: null });
+    await flushMicrotasks();
+    await req1;
+    expect(case1.transport.joins.map((j) => j.cause)).toEqual(["open", "session-lost", "reopen"]);
+    expect(case1.transport.closedFlag.writes).toEqual([true, false]);
+    expect(case1.transport.requests.filter((r) => r.path === API_CONTRACT_PATH).length).toBe(
+      contractCountBeforeReopen1 + 1,
+    );
+    expect(conn1.status.get()).toBe("open");
+    expect(case1.getOverlaps()).toBe(0);
+    conn1.dispose();
+
+    // 2. Same order, except held session-lost join resolves joined:
+    //    must NOT lift closedFlag on session-lost; reopen join still runs and lifts closedFlag only after.
+    const case2 = createOverlapTrackingTransport();
+    const conn2 = createConnection(case2.transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn2.status.get()).toBe("open");
+
+    let releaseHeldJoin2!: (outcome: JoinOutcome) => void;
+    let releaseReopenJoin2!: (outcome: JoinOutcome) => void;
+    case2.enqueueStep(() => new Promise<JoinOutcome>((resolve) => {
+      releaseHeldJoin2 = resolve;
+    }));
+    case2.enqueueStep(() => new Promise<JoinOutcome>((resolve) => {
+      releaseReopenJoin2 = resolve;
+    }));
+    case2.transport.enqueueRequestFor("/api/v1/status", createJsonResponse({ error: "unauthorized" }, 401));
+    const req2 = conn2.request("/api/v1/status");
+    await flushMicrotasks();
+    expect(case2.transport.joins.map((j) => j.cause)).toEqual(["open", "session-lost"]);
+
+    case2.transport.enqueueRequestFor(
+      "/api/v1/objectives",
+      createJsonResponse({ error: "unauthorized", reason: "reclaimed" }, 401),
+    );
+    await conn2.request("/api/v1/objectives");
+    expect(conn2.status.get()).toBe("closed");
+    expect(case2.transport.closedFlag.writes).toEqual([true]);
+
+    conn2.reopen();
+    await flushMicrotasks();
+    expect(conn2.status.get()).toBe("connecting");
+
+    // Held session-lost resolves joined: closedFlag MUST remain true until reopen itself joins.
+    releaseHeldJoin2({ kind: "joined", access: "full" });
+    await flushMicrotasks();
+    await req2;
+    expect(case2.transport.joins.map((j) => j.cause)).toEqual(["open", "session-lost", "reopen"]);
+    expect(case2.transport.closedFlag.writes).toEqual([true]);
+    expect(conn2.status.get()).toBe("connecting");
+    expect(case2.getOverlaps()).toBe(0);
+
+    releaseReopenJoin2({ kind: "joined", access: "monitoring" });
+    await flushMicrotasks();
+    expect(case2.transport.closedFlag.writes).toEqual([true, false]);
+    expect(conn2.access.get()).toBe("monitoring");
+    expect(conn2.status.get()).toBe("open");
+    expect(case2.getOverlaps()).toBe(0);
+    conn2.dispose();
+
+    // 3. Same rule for "open" after paired(): held session-lost join → unauthorized → paired()
+    //    → waits for held join, then sends fresh "open" join (zero overlap).
+    const case3 = createOverlapTrackingTransport();
+    const conn3 = createConnection(case3.transport, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(conn3.status.get()).toBe("open");
+
+    let releaseHeldJoin3!: (outcome: JoinOutcome) => void;
+    case3.enqueueStep(() => new Promise<JoinOutcome>((resolve) => {
+      releaseHeldJoin3 = resolve;
+    }));
+    case3.transport.enqueueRequestFor("/api/v1/status", createJsonResponse({ error: "unauthorized" }, 401));
+    const req3 = conn3.request("/api/v1/status");
+    await flushMicrotasks();
+    expect(case3.transport.joins.map((j) => j.cause)).toEqual(["open", "session-lost"]);
+
+    case3.transport.enqueueRequestFor("/api/v1/objectives", () => {
+      throw createTransportError("pairing-needed", "unpaired");
+    });
+    await expect(conn3.request("/api/v1/objectives")).rejects.toThrow();
+    expect(conn3.status.get()).toBe("unauthorized");
+
+    conn3.paired();
+    await flushMicrotasks();
+    expect(conn3.status.get()).toBe("connecting");
+    expect(case3.transport.joins.map((j) => j.cause)).toEqual(["open", "session-lost"]);
+
+    // Even if the stale session-lost ends pairing-needed, the fresh paired() open join still runs.
+    releaseHeldJoin3({ kind: "pairing-needed" });
+    await flushMicrotasks();
+    await req3;
+    expect(case3.transport.joins.map((j) => j.cause)).toEqual(["open", "session-lost", "open"]);
+    expect(conn3.status.get()).toBe("open");
+    expect(case3.getOverlaps()).toBe(0);
+    conn3.dispose();
+
+    // 4. Reverse direction: a session-lost 401 during an in-flight "reopen" join coalesces onto it,
+    //    and if that "reopen" join ends unreachable, the retry still uses "reopen" (never downgraded).
+    const case4 = createOverlapTrackingTransport();
+    case4.transport.closedFlag.set(true);
+    // Use a transport created already closed so reopen() initiates the in-flight reopen join.
+    const case4Closed = createFakeConnectionTransport({
+      initialClosed: true,
+      async onJoin(cause) {
+        return await case4.transport.join!(cause);
+      },
+    });
+    const conn4 = createConnection(case4Closed, defaultOptions(timers, { reconnect: { baseMs: 1_000, maxMs: 4_000 } }));
+    expect(conn4.status.get()).toBe("closed");
+
+    let releaseReopen4!: (outcome: JoinOutcome) => void;
+    case4.enqueueStep(() => new Promise<JoinOutcome>((resolve) => {
+      releaseReopen4 = resolve;
+    }));
+    conn4.reopen();
+    await flushMicrotasks();
+    expect(conn4.status.get()).toBe("connecting");
+    expect(case4Closed.joins.map((j) => j.cause)).toEqual(["reopen"]);
+
+    // Request 401 arrives while reopen is in flight: rides on the active reopen join (no extra join).
+    case4Closed.enqueueRequestFor("/api/v1/status", createJsonResponse({ error: "unauthorized" }, 401));
+    const req4 = conn4.request("/api/v1/status");
+    await flushMicrotasks();
+    expect(case4Closed.joins.map((j) => j.cause)).toEqual(["reopen"]);
+
+    releaseReopen4({ kind: "unreachable", retryAfterMs: null });
+    await flushMicrotasks();
+    await req4;
+    expect(conn4.status.get()).toBe("reconnecting");
+    expect(case4Closed.closedFlag.writes).toEqual([]);
+
+    // Timer retry must still send "reopen", lifting closedFlag only once it succeeds.
+    await timers.advanceBy(1_000);
+    expect(case4Closed.joins.map((j) => j.cause)).toEqual(["reopen", "reopen"]);
+    expect(case4Closed.closedFlag.writes).toEqual([false]);
+    expect(conn4.status.get()).toBe("open");
+    expect(case4.getOverlaps()).toBe(0);
+    conn4.dispose();
   });
 
   it("leaves zero timers, zero open streams, and zero open sockets after dispose()", async () => {
