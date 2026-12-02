@@ -72,6 +72,46 @@
   animation: commander-flow-enter var(--duration-base) var(--ease-spring) backwards;
 }
 
+/* 화면 밖 접힌 루프용 가벼운 글자판 — 네이티브 찾기·드래그 복사·바로 가기 표식을 유지하면서 DOM·레이아웃 비용을 줄인다. */
+.commander-flow-loop.is-plate {
+  overflow: hidden;
+  contain: layout style paint;
+}
+
+.commander-flow-plate-ribbon {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline-column);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.commander-flow-plate-ribbon:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.commander-flow-plate-outcome {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font-size: var(--t-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow: hidden;
+}
+
 /* ── 과거 완료 루프 1줄 미니 노드 리본 ─────────────────────────────────── */
 
 .commander-flow-ribbon {
