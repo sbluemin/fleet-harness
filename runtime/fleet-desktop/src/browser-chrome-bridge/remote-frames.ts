@@ -31,6 +31,8 @@ export const CHROME_FRAME_TAB_HEADER = "X-Fleet-Frame-Tab-Id";
 
 const DEFAULT_TICKET_TTL_MS = 5_000;
 const MAX_PENDING_TICKETS = 256;
+const DEFAULT_MAX_CACHED_TABS = 4;
+const DEFAULT_MAX_CACHED_BYTES = 8 * 1024 * 1024;
 const SAFE_SEGMENT_RE = /^(?!\.{1,2}$)[A-Za-z0-9._:-]{1,128}$/u;
 const TICKET_RE = /^[A-Za-z0-9_-]{16,128}$/u;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
@@ -70,6 +72,7 @@ export interface IssueRemoteFrameTicketInput {
 export interface RemoteFrameHubStats {
   readonly activeStreams: number;
   readonly cachedTabs: number;
+  readonly cachedBytes: number;
   readonly pendingTickets: number;
   readonly deliveredFrames: number;
   readonly droppedFrames: number;
@@ -77,6 +80,8 @@ export interface RemoteFrameHubStats {
 
 export interface RemoteFrameHubDeps {
   readonly maxFrameBytes?: number;
+  readonly maxCachedTabs?: number;
+  readonly maxCachedBytes?: number;
   readonly ticketTtlMs?: number;
   readonly now?: () => number;
   readonly generateTicket?: () => string;
@@ -216,6 +221,8 @@ interface CachedLatestFrame {
 
 export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrameHub {
   const maxFrameBytes = deps.maxFrameBytes ?? DESKTOP_BROWSER_FRAME_MAX_BYTES;
+  const maxCachedTabs = Math.max(0, Math.floor(deps.maxCachedTabs ?? DEFAULT_MAX_CACHED_TABS));
+  const maxCachedBytes = Math.max(0, Math.floor(deps.maxCachedBytes ?? DEFAULT_MAX_CACHED_BYTES));
   const ticketTtlMs = Math.max(100, deps.ticketTtlMs ?? DEFAULT_TICKET_TTL_MS);
   const now = deps.now ?? (() => Date.now());
   const generateTicket = deps.generateTicket ?? (() => randomBytes(24).toString("base64url"));
@@ -227,8 +234,55 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
   const activeBySlot = new Map<string, ActiveFrameSubscriber>();
 
   let nextSubscriberId = 0;
+  let cachedBytes = 0;
   let deliveredFrames = 0;
   let droppedFrames = 0;
+
+  const hasLiveConsumersForTab = (surfaceKey: string, tabId: string): boolean => {
+    for (const sub of subscribers) {
+      if (!sub.closed && sub.surfaceKey === surfaceKey && sub.tabId === tabId) return true;
+    }
+    return false;
+  };
+
+  const hasPendingTicketForTab = (surfaceKey: string, tabId: string): boolean => {
+    const current = now();
+    for (const entry of tickets.values()) {
+      if (current <= entry.expiresAt && entry.surfaceKey === surfaceKey && entry.tabId === tabId) return true;
+    }
+    return false;
+  };
+
+  const deleteCachedTab = (tKey: string): void => {
+    const existing = cachedByTab.get(tKey);
+    if (!existing) return;
+    cachedByTab.delete(tKey);
+    cachedBytes = Math.max(0, cachedBytes - existing.encoded.byteLength);
+  };
+
+  const evictCacheToBudget = (protectedKey?: string): void => {
+    // Pass 1: evict oldest unwatched tabs first. Pass 2: evict oldest remaining tabs if still over cap.
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (cachedByTab.size <= maxCachedTabs && cachedBytes <= maxCachedBytes) return;
+      for (const [key, entry] of [...cachedByTab]) {
+        if (cachedByTab.size <= maxCachedTabs && cachedBytes <= maxCachedBytes) return;
+        if (key === protectedKey) continue;
+        if (pass === 0 && hasLiveConsumersForTab(entry.surfaceKey, entry.tabId)) continue;
+        deleteCachedTab(key);
+      }
+    }
+  };
+
+  const putCachedTab = (tKey: string, next: CachedLatestFrame): void => {
+    deleteCachedTab(tKey);
+    if (maxCachedTabs === 0 || next.encoded.byteLength > maxCachedBytes) {
+      evictCacheToBudget();
+      return;
+    }
+    cachedByTab.set(tKey, next);
+    cachedBytes += next.encoded.byteLength;
+    evictCacheToBudget(tKey);
+  };
 
   const sweepExpiredTickets = (): void => {
     const current = now();
@@ -237,7 +291,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     }
   };
 
-  const closeSubscriber = (sub: ActiveFrameSubscriber): void => {
+  const closeSubscriber = (sub: ActiveFrameSubscriber, preserveCacheForTabKey?: string): void => {
     if (sub.closed) return;
     sub.closed = true;
     sub.pending = null;
@@ -254,6 +308,14 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       } catch {
         /* Stream already closed or cancelled by consumer. */
       }
+    }
+    const tKey = tabCacheKey(sub.surfaceKey, sub.tabId);
+    if (
+      tKey !== preserveCacheForTabKey
+      && !hasLiveConsumersForTab(sub.surfaceKey, sub.tabId)
+      && !hasPendingTicketForTab(sub.surfaceKey, sub.tabId)
+    ) {
+      deleteCachedTab(tKey);
     }
   };
 
@@ -336,7 +398,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
         frame.jpeg,
       );
 
-      cachedByTab.set(tKey, { surfaceKey: sKey, tabId, seq: frame.seq, encoded });
+      putCachedTab(tKey, { surfaceKey: sKey, tabId, seq: frame.seq, encoded });
       for (const sub of [...subscribers]) {
         if (sub.surfaceKey === sKey && sub.tabId === tabId) {
           enqueueToSubscriber(sub, encoded);
@@ -385,13 +447,19 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
         return emptyErrorResponse(403, "Forbidden");
       }
 
+      const tKey = tabCacheKey(sKey, parsed.tabId);
       const streamSlotKey = `${entry.windowId}\0${sKey}`;
       const existing = activeBySlot.get(streamSlotKey);
       if (existing) {
-        closeSubscriber(existing);
+        closeSubscriber(existing, tKey);
       }
 
-      const cached = cachedByTab.get(tabCacheKey(sKey, parsed.tabId));
+      const cached = cachedByTab.get(tKey);
+      if (cached) {
+        // Refresh LRU recency on active stream attachment.
+        cachedByTab.delete(tKey);
+        cachedByTab.set(tKey, cached);
+      }
       const sub: ActiveFrameSubscriber = {
         id: ++nextSubscriberId,
         windowId: entry.windowId,
@@ -435,7 +503,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
 
     clearTab(surface, tabId) {
       const sKey = surfaceRefKey(surface);
-      cachedByTab.delete(tabCacheKey(sKey, tabId));
+      deleteCachedTab(tabCacheKey(sKey, tabId));
       for (const [token, entry] of [...tickets]) {
         if (entry.surfaceKey === sKey && entry.tabId === tabId) tickets.delete(token);
       }
@@ -449,7 +517,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
     clearSurface(surface) {
       const sKey = surfaceRefKey(surface);
       for (const [key, entry] of [...cachedByTab]) {
-        if (entry.surfaceKey === sKey) cachedByTab.delete(key);
+        if (entry.surfaceKey === sKey) deleteCachedTab(key);
       }
       for (const [token, entry] of [...tickets]) {
         if (entry.surfaceKey === sKey) tickets.delete(token);
@@ -478,6 +546,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
         closeSubscriber(sub);
       }
       cachedByTab.clear();
+      cachedBytes = 0;
     },
 
     stats() {
@@ -485,6 +554,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
       return {
         activeStreams: subscribers.size,
         cachedTabs: cachedByTab.size,
+        cachedBytes,
         pendingTickets: tickets.size,
         deliveredFrames,
         droppedFrames,

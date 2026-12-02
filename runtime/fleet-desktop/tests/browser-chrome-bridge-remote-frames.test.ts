@@ -270,7 +270,165 @@ describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stre
 
     await reader.cancel();
     expect(hub.stats().activeStreams).toBe(0);
+    expect(hub.stats().cachedTabs).toBe(0);
+    expect(hub.stats().cachedBytes).toBe(0);
     hub.dispose();
+  });
+
+  it("evicts cached frames when the last subscriber leaves or switches tabs, and enforces tab-count and byte caps", async () => {
+    const surface: ChromeSurfaceRef = { connectionId: "remote-1", surfaceId: "viewer-1" };
+    const allowWindow = (ctx: { readonly windowId: string }) => ({ ok: true as const, windowId: ctx.windowId });
+
+    // 1. Tab switch evicts old tab's cached frame; same-tab reconnect preserves it; closeWindow evicts it.
+    const hub = createRemoteFrameHub({ maxCachedTabs: 2, maxCachedBytes: 4_096 });
+    hub.pushFrame(surface, "tab-1", {
+      seq: 1,
+      at: 10,
+      width: 640,
+      height: 480,
+      cssWidth: 640,
+      cssHeight: 480,
+      jpeg: makeJpeg(0x11, 200),
+    });
+    expect(hub.stats().cachedTabs).toBe(1);
+    expect(hub.stats().cachedBytes).toBeGreaterThan(200);
+
+    const t1 = hub.issueTicket({ surface, tabId: "tab-1", windowId: "win-main" });
+    const res1 = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", t1.ticket)), allowWindow);
+    const reader1 = res1.body!.getReader();
+    await reader1.read();
+
+    // Reconnecting to the SAME tab preserves cached frame replay.
+    const t1Reconnect = hub.issueTicket({ surface, tabId: "tab-1", windowId: "win-main" });
+    const res1b = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-1", t1Reconnect.ticket)), allowWindow);
+    const reader1b = res1b.body!.getReader();
+    const replayed = await reader1b.read();
+    expect(replayed.done).toBe(false);
+    expect(decodeChunks([replayed.value!])[0]!.jpeg[3]).toBe(0x11);
+
+    // Switching to tab-2 closes tab-1's stream and immediately evicts tab-1's cached buffer.
+    hub.pushFrame(surface, "tab-2", {
+      seq: 1,
+      at: 20,
+      width: 640,
+      height: 480,
+      cssWidth: 640,
+      cssHeight: 480,
+      jpeg: makeJpeg(0x22, 200),
+    });
+    expect(hub.stats().cachedTabs).toBe(2);
+
+    const t2 = hub.issueTicket({ surface, tabId: "tab-2", windowId: "win-main" });
+    const res2 = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-2", t2.ticket)), allowWindow);
+    const reader2 = res2.body!.getReader();
+    await reader2.read();
+    expect(hub.stats().cachedTabs).toBe(1);
+
+    // Closing the window drops the last subscriber for tab-2 and evicts its cached buffer.
+    hub.closeWindow("win-main");
+    expect(hub.stats().activeStreams).toBe(0);
+    expect(hub.stats().cachedTabs).toBe(0);
+    expect(hub.stats().cachedBytes).toBe(0);
+
+    // 2. maxCachedTabs (2): evicts unwatched tabs first while protecting an actively watched tab.
+    hub.pushFrame(surface, "tab-watched", {
+      seq: 1,
+      at: 30,
+      width: 640,
+      height: 480,
+      cssWidth: 640,
+      cssHeight: 480,
+      jpeg: makeJpeg(0x31, 100),
+    });
+    const tw = hub.issueTicket({ surface, tabId: "tab-watched", windowId: "win-main" });
+    const resWatched = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-watched", tw.ticket)), allowWindow);
+    const watchedReader = resWatched.body!.getReader();
+    await watchedReader.read();
+
+    hub.pushFrame(surface, "tab-idle-1", {
+      seq: 1,
+      at: 31,
+      width: 640,
+      height: 480,
+      cssWidth: 640,
+      cssHeight: 480,
+      jpeg: makeJpeg(0x32, 100),
+    });
+    hub.pushFrame(surface, "tab-idle-2", {
+      seq: 1,
+      at: 32,
+      width: 640,
+      height: 480,
+      cssWidth: 640,
+      cssHeight: 480,
+      jpeg: makeJpeg(0x33, 100),
+    });
+    expect(hub.stats().cachedTabs).toBe(2);
+
+    // Verify tab-watched was NOT evicted (reconnect replays its cached frame immediately).
+    const tw2 = hub.issueTicket({ surface, tabId: "tab-watched", windowId: "win-main" });
+    const resWatched2 = hub.handleRequest(new Request(makeStreamUrl(surface, "tab-watched", tw2.ticket)), allowWindow);
+    const watchedReader2 = resWatched2.body!.getReader();
+    const watchedReplay = await watchedReader2.read();
+    expect(watchedReplay.done).toBe(false);
+    expect(decodeChunks([watchedReplay.value!])[0]!.jpeg[3]).toBe(0x31);
+    await watchedReader2.cancel();
+    hub.dispose();
+
+    // 3. maxCachedBytes cap bounds total bytes, and an oversized-for-cache frame is still delivered live.
+    const tightHub = createRemoteFrameHub({ maxCachedTabs: 8, maxCachedBytes: 600, maxFrameBytes: 4_096 });
+    const smallA = makeJpeg(0x41, 300);
+    const smallB = makeJpeg(0x42, 300);
+    tightHub.pushFrame(surface, "tab-a", {
+      seq: 1,
+      at: 40,
+      width: 320,
+      height: 240,
+      cssWidth: 320,
+      cssHeight: 240,
+      jpeg: smallA,
+    });
+    expect(tightHub.stats().cachedTabs).toBe(1);
+    expect(tightHub.stats().cachedBytes).toBeLessThanOrEqual(600);
+
+    tightHub.pushFrame(surface, "tab-b", {
+      seq: 1,
+      at: 41,
+      width: 320,
+      height: 240,
+      cssWidth: 320,
+      cssHeight: 240,
+      jpeg: smallB,
+    });
+    // Both encoded frames exceed 600 bytes together -> tab-a evicted so cachedBytes stays <= 600.
+    expect(tightHub.stats().cachedTabs).toBe(1);
+    expect(tightHub.stats().cachedBytes).toBeLessThanOrEqual(600);
+
+    // Live frame larger than maxCachedBytes (600) is delivered to an active stream without exceeding cache cap.
+    const tLive = tightHub.issueTicket({ surface, tabId: "tab-b", windowId: "win-main" });
+    const resLive = tightHub.handleRequest(new Request(makeStreamUrl(surface, "tab-b", tLive.ticket)), allowWindow);
+    const liveReader = resLive.body!.getReader();
+    await liveReader.read(); // initial cached frame
+
+    expect(
+      tightHub.pushFrame(surface, "tab-b", {
+        seq: 2,
+        at: 42,
+        width: 320,
+        height: 240,
+        cssWidth: 320,
+        cssHeight: 240,
+        jpeg: makeJpeg(0x43, 800),
+      }),
+    ).toBe(true);
+    expect(tightHub.stats().cachedBytes).toBeLessThanOrEqual(600);
+    expect(tightHub.stats().cachedTabs).toBe(0);
+
+    const liveChunk = await liveReader.read();
+    expect(liveChunk.done).toBe(false);
+    expect(decodeChunks([liveChunk.value!])[0]!.jpeg[3]).toBe(0x43);
+    await liveReader.cancel();
+    tightHub.dispose();
   });
 
   it("replaces previous stream on same (window, surface) and closes immediately on clearSurface / closeWindow / unauthorized", async () => {
