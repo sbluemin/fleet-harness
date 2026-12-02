@@ -41,6 +41,11 @@ import {
   setTerminalInactiveFlush,
   setTerminalRenderer,
 } from "../features/execution/client/terminal/shared/terminal-preferences.js";
+import {
+  readGroupConversationView,
+  setGroupConversationView,
+  useGroupConversationView,
+} from "../features/execution/client/agent/chat/group/conversation-view.js";
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
 import {
@@ -1056,5 +1061,92 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     cleanups.push(() => storage.dispose());
     expect(storage.forServer("home-upgrade", true).get("fleet-console.commanderTab.sort")).toBe(legacySort);
     expect(storage.forServer("rem-fresh", false).get("fleet-console.commanderTab.sort")).toBeNull();
+  });
+
+  it("retains execution:conversation-view per server across A -> B -> A and syncs per-server global settings without cross-server leakage", async () => {
+    const makeBaseSettings = (overrides: Partial<GlobalSettingsState> = {}): GlobalSettingsState => ({
+      consolePortMode: "dynamic",
+      consoleStaticPort: null,
+      seenFeatureTours: [],
+      theme: "dark",
+      sideBarDoubleClickOpen: false,
+      lightMotion: false,
+      avatarFuzz: 1.05,
+      commodoreComposerChipsExpanded: false,
+      commanderSort: null,
+      commanderFolds: null,
+      commanderKeepExpanded: null,
+      commanderShowSettled: null,
+      conversationView: null,
+      lowerUnfocusedFrameRate: true,
+      taskforceBubbleColor: false,
+      shortcuts: {},
+      fonts: DEFAULT_FONTS,
+      uiFont: { source: "builtin", id: "manrope", size: 14 },
+      language: "auto",
+      experiments: DEFAULT_EXPERIMENT_SETTINGS,
+      archiveRetentionDays: null,
+      ...overrides,
+    });
+
+    const alphaPuts: Partial<GlobalSettingsState>[] = [];
+    const betaPuts: Partial<GlobalSettingsState>[] = [];
+
+    const storeA = makeServer("srv-a", (path, init) => {
+      if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Partial<GlobalSettingsState>;
+        alphaPuts.push(body);
+        return Response.json({ state: makeBaseSettings(body) });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const storeB = makeServer("srv-b", (path, init) => {
+      if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Partial<GlobalSettingsState>;
+        betaPuts.push(body);
+        return Response.json({ state: makeBaseSettings(body) });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    act(() => {
+      bindTransitionalServer(storeA);
+      hydrateGlobalSettings(makeBaseSettings({ conversationView: "chat" }), storeA);
+      hydrateGlobalSettings(makeBaseSettings({ conversationView: "chat" }), storeB);
+    });
+    const viewProbe = mountProbe(() => useGroupConversationView());
+    expect(viewProbe.current()).toBe("chat");
+
+    // Toggle Server A to "ledger" -> PUT goes only to Server A
+    await act(async () => {
+      setGroupConversationView("ledger");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(viewProbe.current()).toBe("ledger");
+    expect(alphaPuts).toHaveLength(1);
+    expect(alphaPuts[0]?.conversationView).toBe("ledger");
+    expect(betaPuts).toHaveLength(0);
+
+    // Switch A -> B: B stays "chat" with zero A leakage
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(viewProbe.current()).toBe("chat");
+    expect(readGroupConversationView(storeA)).toBe("ledger");
+
+    // Hydrating B's global settings updates only B
+    act(() => {
+      hydrateGlobalSettings(makeBaseSettings({ conversationView: "chat" }), storeB);
+    });
+    expect(viewProbe.current()).toBe("chat");
+    expect(readGroupConversationView(storeA)).toBe("ledger");
+
+    // Switch B -> A: A immediately returns to retained "ledger" without reverting to "chat"
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(viewProbe.current()).toBe("ledger");
+    expect(betaPuts).toHaveLength(0);
   });
 });
