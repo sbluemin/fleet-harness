@@ -14,7 +14,6 @@ import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../
 import { TrashIcon } from "../../../workspace/client/sidebar/sidebar-menu-icons.js";
 import { useContextMenuKeyboard } from "../../../workspace/client/sidebar/context-menu-keyboard.js";
 import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
-import { getTransitionalServer, serverMediaUrl } from "../../../../core/client/src/runtime/transitional/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
 import { ObjectiveTrailSection, trailFamily, type CommodoreTrailEntry, type CommodoreTrailGroup } from "../commodore-trail.js";
@@ -383,10 +382,12 @@ function TaskforceBody({ id, language }: { readonly id: string; readonly languag
     }
     return [{ kind: "message", id: String(entry.seq), at: entry.at, objectiveId: id, speaker: entry.speaker.kind === "person" ? { kind: "human", name: "" } : speaker(entry.speaker.commodoreId), text: entry.text || (entry.actions?.length ? " " : ""), streaming: false,
       ...(entry.images?.length ? {
-        attachments: entry.images.map((image) => {
-          const path = `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`;
-          return { preview: { id: image.id, url: getTransitionalServer() ? serverMediaUrl(path) : path } };
-        }),
+        attachments: entry.images.map((image) => ({
+          preview: {
+            id: image.id,
+            url: `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`,
+          },
+        })),
       } : {}) }];
   }), [entries, id, language, book, commodores, bySeq, actionTarget]);
   const participants: readonly ConversationParticipant[] = [...new Set([...(state?.members ?? []), ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : [])])].map((id) => ({ speaker: speaker(id), activity: judging.includes(id) ? "running" : "idle" }));
