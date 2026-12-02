@@ -143,9 +143,11 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
       ...(existing ? { replaceId: existing.id } : {}),
     });
     if (!paired) return { status: 409, error: "paired_device_limit" };
-    // 영속화가 끝난 뒤에 자리를 비운다 — 교체되는 자기 옛 세션은 안내 없이 닫고 종료 사유도 걷는다.
-    if (existing !== null) access.clearSessionEnd(existing.id);
-    supersedeRemoteSessions(existing?.id ?? null);
+    // 영속화가 끝난 뒤, 새 세션을 열기 전에 교체되는 자기 옛 세션과 종료 사유만 조용히 걷는다(다른 기기는 건드리지 않는다).
+    if (existing !== null) {
+      access.revokeSessionsByPairing(existing.id, null);
+      access.clearSessionEnd(existing.id);
+    }
     return {
       session: access.openSession(listener.audience, grant.access, effectiveDevice, paired.device.id),
       pairingSecret: paired.secret,
@@ -156,44 +158,15 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     const secret = readPairingCookie(req.headers, listener.port);
     const paired = pairedDeviceStore.resolve(secret, listener.audience);
     if (!paired || secret === null) return { status: 401, error: "unauthorized" };
-    /**
-     * 자기 페어링이 두고 간 접속은 축출이 아니라 자기 자신의 잔상이므로 안내 없이 걷는다 —
-     * 창을 다시 여는 것만으로 "다른 기기가 이어받았습니다"를 자기 화면에 띄울 수는 없다.
-     */
-    supersedeRemoteSessions(paired.id);
+    // 같은 기기의 옛 세션만 조용히 걷는다 — 다른 기기의 세션은 건드리지 않으며 안내도 보내지 않는다.
+    // 반드시 openSession 전에 호출한다(열고 나서 걷으면 방금 연 새 세션까지 닫힌다).
+    access.revokeSessionsByPairing(paired.id, null);
     return {
       // 등급은 페어링이 정한다 — 재개가 monitoring을 full로 올릴 수 없어야 한다.
       session: access.openSession(listener.audience, paired.access, device ?? paired.device, paired.id),
       // 받은 비밀값을 그대로 다시 실어 만료 창을 민다. 서버는 해시만 알므로 이 값은 여기서만 나온다.
       pairingSecret: secret,
     };
-  }
-
-  /**
-   * 원격 접속은 한 번에 하나다. 이 콘솔은 하나의 화면이고 하나의 터미널이므로, 둘이 동시에
-   * 붙으면 커튼은 "누가" 몰고 있는지 하나로 말하지 못하고 회수 버튼의 대상도 갈라진다.
-   *
-   * 그래서 새 조인이 앞선 접속을 대신한다. 거절하지 않는 이유는, 거절이 자기 기기를 되찾는
-   * 길까지 막기 때문이다 — 앞의 접속이 유휴로 남아 있거나 셸이 두고 간 잔상일 때 주인은
-   * 자기 콘솔 앞에 가서 그 줄을 끊기 전에는 돌아올 수 없었다. 페어링은 이미 주인이 승인한
-   * 자격이고, 그 자격을 거둘 자리는 여전히 기기 목록의 회수 버튼이다.
-   *
-   * 세션을 열기 전에 부른다 — 열고 나서 걷으면 방금 연 접속이 자기 자신에 걸린다.
-   * `ownPairingId`가 두고 간 접속은 축출이 아니므로 안내 없이 걷는다.
-   */
-  function supersedeRemoteSessions(ownPairingId: string | null): void {
-    for (const session of access.listSessions("remote")) {
-      const displaced = session.pairingId === null || session.pairingId !== ownPairingId;
-      /**
-       * 자기 페어링이 두고 간 접속에는 안내를 보내지 않는다 — 축출이 아니라 자기 자신의
-       * 잔상이므로. 건너뛰는 것은 안내뿐이다. 그 세션의 채널과 게시한 집 주소는 레지스트리의
-       * 종료 신호를 받은 Console이 사정과 무관하게 함께 걷는다.
-       *
-       * 지금 처리 중인 이 join 요청은 어떤 세션에도 묶여 있지 않다(원격 입장 판정이 join을 세션
-       * 해석 없이 통과시킨다). 그래서 옛 세션을 닫는 신호가 이 재합류 응답 자체를 끊지 않는다.
-       */
-      access.revokeSessionByHandle(session.handle, displaced ? "superseded" : null);
-    }
   }
 
   return { handleAccessJoin };
