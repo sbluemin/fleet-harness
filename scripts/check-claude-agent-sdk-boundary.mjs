@@ -31,14 +31,15 @@ const REFERENCE = new RegExp(`["']${VENDOR_SDK.replace(/[.*+?^${}()|[\]\\]/g, "\
  */
 const ALLOWED = [
   // 이 리포가 vendor SDK를 부르는 유일한 production 지점과 그 wrapper-only 단위 테스트.
-  "runtime/fleet-console/foundation/agent-runtime/src/claude/vendor-sdk.ts",
-  "runtime/fleet-console/foundation/agent-runtime/tests/claude-vendor-sdk.test.ts",
-  "runtime/fleet-console/foundation/agent-runtime/package.json",
+  "runtime/fleet-core/foundation/agent-runtime/src/claude/vendor-sdk.ts",
+  "runtime/fleet-core/foundation/agent-runtime/tests/claude-vendor-sdk.test.ts",
+  "runtime/fleet-core/foundation/agent-runtime/package.json",
   // 선존: Console은 소스에서 부르지 않지만 게시 매니페스트 external 해석을 위해 선언한다.
   "runtime/fleet-console/package.json",
-  // 플러그인 런타임 번들러가 이 패키지를 external로 지정한다 — 이름만 쓰고 import하지 않는다.
+  // 코어 번들러가 이 패키지를 external로 지정한다 — 이름만 쓰고 import하지 않는다.
   // 인라인되면 SDK가 자기 네이티브 바이너리를 못 찾으므로 이 지정이 정확성 요건이다.
-  "runtime/fleet-console/tests/published-manifest.test.ts",
+  "runtime/fleet-core/tsup.config.ts",
+  "runtime/fleet-core/tests/published-manifest.test.ts",
   "scripts/pack-fleet-console-manifest.mjs",
   "scripts/check-dist-published-externals.test.mjs",
   // 이 게이트 자신과 그 테스트.

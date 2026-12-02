@@ -1,0 +1,44 @@
+{
+  "name": "@fleet-console/font-picker",
+  "version": "1.324.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./browser": {
+      "types": "./browser.tsx",
+      "import": "./browser.tsx",
+      "default": "./browser.tsx"
+    },
+    "./local-fonts": {
+      "types": "./local-fonts.ts",
+      "import": "./local-fonts.ts",
+      "default": "./local-fonts.ts"
+    },
+    "./resolve": {
+      "types": "./resolve.ts",
+      "import": "./resolve.ts",
+      "default": "./resolve.ts"
+    },
+    "./styles.css": {
+      "default": "./styles.css"
+    }
+  },
+  "dependencies": {
+    "@fleet-console/protocol": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^6.0.2"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit --incremental -p tsconfig.json"
+  }
+}
