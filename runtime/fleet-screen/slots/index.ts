@@ -312,6 +312,11 @@ export interface PageSlot {
   /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
   focusWindow(surface: PageSurface): void;
   /**
+   * Close the surface's detached window, with the same result as the person pressing that window's own close button: its tabs
+   * and spaces stay as they are and `presentation` becomes `none`. Does nothing unless the surface is detached.
+   */
+  closeWindow(surface: PageSurface): void;
+  /**
    * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
    * calling the detach function. Returns unsubscribe.
    */
