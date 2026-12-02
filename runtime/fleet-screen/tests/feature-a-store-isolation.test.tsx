@@ -143,13 +143,9 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "quota:summary",
   "quota:toolbar-setting",
   "workspace:avatar-book",
-  "workspace:command-board",
   "workspace:conversation-slots",
-  "workspace:group-collapse",
   "workspace:mobile-context-rail",
   "workspace:remote-sidebar",
-  "workspace:sidebar-activity",
-  "workspace:theater-inbox",
   "workspace:unified-sidebar",
 ] as const;
 
@@ -164,11 +160,15 @@ const PROMOTED_RETAINED_KEYS = [
   "execution:view-state",
   "objectives:followups",
   "objectives:state",
+  "workspace:command-board",
   "workspace:commander-expansion",
   "workspace:commander-folds",
   "workspace:commander-sort",
   "workspace:context-rail",
   "workspace:conversation-surface",
+  "workspace:group-collapse",
+  "workspace:sidebar-activity",
+  "workspace:theater-inbox",
   "workspace:workbench",
 ] as const;
 

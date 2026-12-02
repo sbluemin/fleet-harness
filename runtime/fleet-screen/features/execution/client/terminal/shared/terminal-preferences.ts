@@ -261,6 +261,8 @@ function sanitizeCustomFontFamilyName(name: string): string {
 
 import { useSyncExternalStore } from "react";
 
+import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
+import { getTransitionalStorage, hasTransitionalStorage } from "../../../../../core/client/src/runtime/transitional/index.js";
 import type { ClientSettingsCapability } from "../../../../settings/shared/client-ports.js";
 
 
@@ -285,7 +287,23 @@ const INACTIVE_FLUSH_KEY = "fleet-plugin.terminal.inactiveFlush";
 
 const listeners = new Set<Listener>();
 
-let state: TerminalPrefsState = initState();
+let loadedFromDevice: SubscribableKeyValueStore | null = readDeviceStorage();
+let state: TerminalPrefsState = initState(loadedFromDevice);
+
+function readDeviceStorage(): SubscribableKeyValueStore | null {
+  return hasTransitionalStorage() ? getTransitionalStorage().device : null;
+}
+
+function hydrateDevicePrefsIfNeeded(): void {
+  const device = readDeviceStorage();
+  if (!device || device === loadedFromDevice) return;
+  loadedFromDevice = device;
+  const renderer = readStoredRenderer(device);
+  const inactiveFlush = readStoredInactiveFlush(device);
+  if (state.renderer !== renderer || state.inactiveFlush !== inactiveFlush) {
+    state = { ...state, renderer, inactiveFlush };
+  }
+}
 let settingsCapability: ClientSettingsCapability | null = null;
 let chatReadingWidthWriteEpoch = 0;
 let chatHistoryAutoFoldWriteEpoch = 0;
@@ -327,6 +345,7 @@ export function connectTerminalSettings(settings: ClientSettingsCapability): voi
 }
 
 export function getTerminalPrefsSnapshot(): TerminalPrefsState {
+  hydrateDevicePrefsIfNeeded();
   return state;
 }
 
@@ -369,11 +388,13 @@ export function useChatHistoryAutoFold(): boolean {
 
 
 export function setTerminalRenderer(renderer: TerminalRenderer): void {
+  hydrateDevicePrefsIfNeeded();
   writeStoredRenderer(renderer);
   patchState({ renderer });
 }
 
 export function setTerminalInactiveFlush(inactiveFlush: TerminalInactiveFlush): void {
+  hydrateDevicePrefsIfNeeded();
   writeStoredInactiveFlush(inactiveFlush);
   patchState({ inactiveFlush });
 }
@@ -470,20 +491,18 @@ export function mergeTerminalSettingsRecord(settings: ClientSettingsCapability, 
   return write;
 }
 
-function readStoredRenderer(): TerminalRenderer {
-  if (typeof window === "undefined") return "webgl";
+function readStoredRenderer(device: KeyValueStore | null): TerminalRenderer {
   try {
-    const stored = window.localStorage.getItem(RENDERER_KEY);
+    const stored = device?.get(RENDERER_KEY) ?? null;
     return stored === "webgl" || stored === "dom" ? stored : "webgl";
   } catch {
     return "webgl";
   }
 }
 
-function readStoredInactiveFlush(): TerminalInactiveFlush {
-  if (typeof window === "undefined") return DEFAULT_TERMINAL_INACTIVE_FLUSH;
+function readStoredInactiveFlush(device: KeyValueStore | null): TerminalInactiveFlush {
   try {
-    const stored = window.localStorage.getItem(INACTIVE_FLUSH_KEY);
+    const stored = device?.get(INACTIVE_FLUSH_KEY) ?? null;
     return isTerminalInactiveFlush(stored) ? stored : DEFAULT_TERMINAL_INACTIVE_FLUSH;
   } catch {
     return DEFAULT_TERMINAL_INACTIVE_FLUSH;
@@ -491,9 +510,8 @@ function readStoredInactiveFlush(): TerminalInactiveFlush {
 }
 
 function writeStoredInactiveFlush(inactiveFlush: TerminalInactiveFlush): void {
-  if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(INACTIVE_FLUSH_KEY, inactiveFlush);
+    readDeviceStorage()?.set(INACTIVE_FLUSH_KEY, inactiveFlush);
   } catch {
     // 저장소가 막힌 환경에서는 현재 세션 상태만 유지한다.
   }
@@ -501,9 +519,8 @@ function writeStoredInactiveFlush(inactiveFlush: TerminalInactiveFlush): void {
 
 
 function writeStoredRenderer(renderer: TerminalRenderer): void {
-  if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(RENDERER_KEY, renderer);
+    readDeviceStorage()?.set(RENDERER_KEY, renderer);
   } catch {
     // 저장소가 막힌 환경에서는 현재 세션 상태만 유지한다.
   }
@@ -524,12 +541,19 @@ function subscribe(listener: Listener): () => void {
 }
 
 function getSnapshot(): TerminalPrefsState {
+  hydrateDevicePrefsIfNeeded();
   return state;
 }
 
-function initState(): TerminalPrefsState {
-  if (typeof window === "undefined") {
-    return { renderer: "webgl", inactiveFlush: DEFAULT_TERMINAL_INACTIVE_FLUSH, font: createDefaultTerminalFontSettings(), chatReadingWidth: DEFAULT_CHAT_READING_WIDTH, chatReadingWidthChosen: false, chatHistoryAutoFold: DEFAULT_CHAT_HISTORY_AUTO_FOLD, scrollback: DEFAULT_TERMINAL_SCROLLBACK, copyOnSelect: true };
-  }
-  return { renderer: readStoredRenderer(), inactiveFlush: readStoredInactiveFlush(), font: createDefaultTerminalFontSettings(), chatReadingWidth: DEFAULT_CHAT_READING_WIDTH, chatReadingWidthChosen: false, chatHistoryAutoFold: DEFAULT_CHAT_HISTORY_AUTO_FOLD, scrollback: DEFAULT_TERMINAL_SCROLLBACK, copyOnSelect: true };
+function initState(device: KeyValueStore | null): TerminalPrefsState {
+  return {
+    renderer: readStoredRenderer(device),
+    inactiveFlush: readStoredInactiveFlush(device),
+    font: createDefaultTerminalFontSettings(),
+    chatReadingWidth: DEFAULT_CHAT_READING_WIDTH,
+    chatReadingWidthChosen: false,
+    chatHistoryAutoFold: DEFAULT_CHAT_HISTORY_AUTO_FOLD,
+    scrollback: DEFAULT_TERMINAL_SCROLLBACK,
+    copyOnSelect: true,
+  };
 }

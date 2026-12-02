@@ -3,6 +3,7 @@ import { resolveExperimentSettings } from "@fleet-console/protocol/features/sett
 import { sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { ApiError } from "../../../core/client/src/integration/api.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { getTransitionalStorage, hasTransitionalStorage, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import { normalizeUiFont } from "./ui-font.js";
 import { type ConsoleLanguagePreference, type CommanderFolds, type CommanderSortKey, type CommanderSortPreference, type GlobalSettingsMutationResult, type GlobalSettingsState } from "../../../core/client/src/integration/types.js";
@@ -33,13 +34,24 @@ export async function fetchGlobalSettingsState(signal?: AbortSignal): Promise<Gl
   return assertGlobalSettingsState(await confirmed.json(), confirmed.status);
 }
 
-export async function updateGlobalSettings(patch: Partial<GlobalSettingsState>, signal?: AbortSignal): Promise<GlobalSettingsMutationResult> {
-  const response = await serverRequest("/api/v1/settings/global", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(patch),
-    signal,
-  });
+export async function updateGlobalSettings(
+  patch: Partial<GlobalSettingsState>,
+  signal?: AbortSignal,
+  targetServer?: ServerStore | null,
+): Promise<GlobalSettingsMutationResult> {
+  const response = targetServer
+    ? await targetServer.request("/api/v1/settings/global", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+      signal,
+    })
+    : await serverRequest("/api/v1/settings/global", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+      signal,
+    });
   await assertOk(response);
   const payload = await response.json() as { readonly state?: unknown };
   if (!payload || typeof payload !== "object" || !("state" in payload)) {

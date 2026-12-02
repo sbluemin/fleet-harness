@@ -17,10 +17,8 @@ import {
 export interface ServerSyncedValueOptions<T> {
   /** settings store 필드 — `"commanderSort"`나 `"commanderFolds"`. */
   readonly field: GlobalSettingsField;
-  /** 이 인스턴스가 속한 서버(없으면 미바인딩 단일 버킷). */
+  /** 이 인스턴스가 속한 서버(없으면 미바인딩 단일 버킷). 모든 읽기·저장은 이 서버로만 나간다. */
   readonly server?: ServerStore | null;
-  /** 이 인스턴스의 서버가 현재 활성 서버인지(비활성 서버의 자동 이관 쓰기 차단). */
-  readonly isActive?: () => boolean;
   /** 서버 키가 없을 때·되돌릴 때의 값. */
   readonly defaultValue: T;
   /** 같은 서버의 첫 그리기용 캐시 읽기. */
@@ -52,7 +50,7 @@ interface ServerSnapshot<T> {
 }
 
 export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>): ServerSyncedValue<T> {
-  const { field, server, isActive, defaultValue, readCache, writeCache, parseServerValue, equal, isDefault } = options;
+  const { field, server, defaultValue, readCache, writeCache, parseServerValue, equal, isDefault } = options;
 
   function readServer(): ServerSnapshot<T> {
     try {
@@ -108,16 +106,13 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
 
   function persist(): void {
     if (disposed || inflight || pending === null) return;
-    if (isActive && !isActive()) {
-      pending = null;
-      return;
-    }
     const target = pending;
     const capturedGeneration = generation;
     inflight = true;
     try {
       // field와 target의 짝은 이 값의 주인이 묶는다 — store 제네릭은 필드 리터럴에서만 좁혀진다.
-      const result = setGlobalSettingsField(field, target as GlobalSettingsState[GlobalSettingsField]);
+      // server를 명시해 활성 서버가 바뀐 뒤에도 후속 의도가 원래 서버로만 전송되게 고정한다.
+      const result = setGlobalSettingsField(field, target as GlobalSettingsState[GlobalSettingsField], server);
       result.then(
         (saved) => finishPersist(target, saved, capturedGeneration),
         () => finishPersist(target, false, capturedGeneration),
@@ -134,22 +129,19 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
     // 여기서 pending을 걷으면 실패 되돌림이 화면 값을 덮어버리므로, 확정은 finishPersist가 맡는다.
     if (!serverSnap.loaded || inflight) return;
     if (!serverSynced) {
+      serverSynced = true;
       if (pending !== null) {
-        serverSynced = true;
         // 서버 값이 오기 전에 사람이 이미 골랐다 — 그 의도가 먼저다.
         if (serverSnap.value !== null && equal(serverSnap.value, pending)) pending = null;
         return;
       }
       if (serverSnap.value === null && !migrated && !isDefault(current)) {
-        // 서버에 한 번도 저장된 적 없음 — 이 서버의 캐시를 1회 이관한다(활성 서버일 때만).
-        if (isActive && !isActive()) return;
-        serverSynced = true;
+        // 서버에 한 번도 저장된 적 없음 — 이 서버의 캐시를 원래 서버(`server`)로 1회 이관한다.
         migrated = true;
         pending = current;
         persist();
         return;
       }
-      serverSynced = true;
     } else if (pending !== null) {
       if (serverSnap.value !== null && equal(serverSnap.value, pending)) pending = null;
       else return;
@@ -165,7 +157,7 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
 
   let unsubscribeGlobalSettings: (() => void) | null = null;
   try {
-    unsubscribeGlobalSettings = subscribeGlobalSettings(syncFromServer);
+    unsubscribeGlobalSettings = subscribeGlobalSettings(syncFromServer, server);
   } catch {
     // 스토어 구독에 실패해도 캐시 값으로 동작한다.
   }
