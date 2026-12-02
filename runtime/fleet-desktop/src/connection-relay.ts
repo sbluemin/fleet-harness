@@ -8,7 +8,7 @@ import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/
 import { normalizeFingerprint } from "@fleet-console/protocol/remote";
 
 import { validateRelayContractPath, type DesktopRelayHandler, type ParsedRelayPath } from "./app-scheme.js";
-import type { ConnectionRegistry, RegisteredConnection } from "./connection-registry.js";
+import { HOME_CONNECTION_ID, type ConnectionRegistry, type RegisteredConnection } from "./connection-registry.js";
 import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.js";
 
 /**
@@ -65,6 +65,10 @@ export interface PinnedHttpResponse {
   readonly abort: () => void;
 }
 
+export type HomeRelayLifecycleEvent =
+  | { readonly kind: "disconnected"; readonly origin: string }
+  | { readonly kind: "event-stream-opened"; readonly origin: string };
+
 export interface ConnectionRelayDeps {
   readonly registry: ConnectionRegistry;
   /**
@@ -77,6 +81,11 @@ export interface ConnectionRelayDeps {
    * 원격 중계가 TCP/TLS 연결에 실패했을 때 OS 프록시 설정 여부를 확인해 연결 id당 한 줄만 기록한다.
    */
   readonly resolveProxy?: (url: string) => Promise<string>;
+  /**
+   * 집 서버(`home`) 중계의 상류 단절과 `text/event-stream` 재개를 메인에 알린다.
+   * 셸이 시키지 않은 집 Console 재기동 뒤 `publishShellHome` 재게시의 2차 신호로 사용한다.
+   */
+  readonly onHomeRelayEvent?: (event: HomeRelayLifecycleEvent) => void;
   readonly requestTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
@@ -753,6 +762,7 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
     if (!connection.origin) {
       return createRelayErrorResponse("unreachable");
     }
+    const targetOrigin = connection.origin;
 
     const isRemote = connection.requiresJoin;
     if (isRemote) {
@@ -860,6 +870,23 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
 
       const responseHeaders = buildSanitizedResponseHeaders(upstream.headers);
 
+      const rawContentType = upstream.headers["content-type"];
+      const contentType = (
+        Array.isArray(rawContentType)
+          ? (rawContentType[0] ?? "")
+          : typeof rawContentType === "string"
+            ? rawContentType
+            : ""
+      ).trim().toLowerCase();
+      const isHomeEventStream =
+        connection.id === HOME_CONNECTION_ID &&
+        upstream.status >= 200 &&
+        upstream.status < 300 &&
+        contentType.startsWith("text/event-stream");
+      if (isHomeEventStream && !disposed) {
+        deps.onHomeRelayEvent?.({ kind: "event-stream-opened", origin: targetOrigin });
+      }
+
       // 401 응답에 사유(reason)가 실려 있으면 값이 무엇이든 메인이 직접 영속 closed를 기록한다.
       if (isRemote && upstream.status === 401 && method !== "HEAD") {
         const body401 = await readIncomingBodyCapped(upstream.stream, MAX_401_INSPECT_BYTES);
@@ -889,12 +916,19 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
       // 응답 본문 스트리밍(SSE 무버퍼 + 큰 내려받기 역압 + 소비자 취소 시 상류 소켓 즉시 파괴).
       const upstreamStream = upstream.stream;
       let streamClosed = false;
+      let clientCancelled = false;
+      const notifyHomeStreamDisconnected = (): void => {
+        if (isHomeEventStream && !disposed && !clientCancelled && !controller.signal.aborted) {
+          deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
+        }
+      };
       const bodyStream = new ReadableStream<Uint8Array>({
         start(streamController) {
           const finishClose = (): void => {
             if (streamClosed) return;
             streamClosed = true;
             cleanupTracking();
+            notifyHomeStreamDisconnected();
             try {
               streamController.close();
             } catch {
@@ -905,6 +939,7 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
             if (streamClosed) return;
             streamClosed = true;
             cleanupTracking();
+            notifyHomeStreamDisconnected();
             try {
               streamController.error(err);
             } catch {
@@ -942,6 +977,7 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
           }
         },
         cancel() {
+          clientCancelled = true;
           streamClosed = true;
           upstream.abort();
           cleanupTracking();
@@ -959,6 +995,9 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         destroyAgentsForConnection(connection.id);
         deps.log?.(`connection-relay pin mismatch id=${connection.id}`);
         return createRelayErrorResponse("pairing-needed");
+      }
+      if (connection.id === HOME_CONNECTION_ID && !disposed && !controller.signal.aborted && !isAbortError(error)) {
+        deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
       }
       if (isRemote && !controller.signal.aborted && !isAbortError(error)) {
         noteOsProxyIfConfigured(connection.id, connection.origin);

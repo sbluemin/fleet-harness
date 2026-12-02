@@ -730,7 +730,8 @@ export function createPageSlotController<TView = WebContentsView>(
         },
         inputLocked: () => deps.isInputLocked?.(ref) ?? false,
         refresh: () => {
-          deps.onSurfaceChanged?.(ref);
+          // `--own-screen`에서는 브라우저 크롬이 화면 문서 DOM 소유다. `browserHost.refresh()`가
+          // `surface.refresh()`를 부르므로 여기서 `onSurfaceChanged`를 다시 부르면 상호 재귀가 된다.
         },
         dispose: () => {
           const record = surfaces.get(pageSurfaceKey(ref));
