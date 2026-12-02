@@ -159,21 +159,52 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         reason?: unknown;
         spaceId?: unknown;
         limit?: unknown;
+        url?: unknown;
       };
-      if (body.error === "browser_unavailable") {
-        return t(body.reason === "shared" ? "unavailable.shared" : "unavailable.desktop_required");
+      // Assemble user-facing notices strictly from known server error codes so raw upstream error
+      // strings (which may carry internal host/port/path details) never pass through verbatim.
+      switch (body.error) {
+        case "browser_unavailable":
+          return sanitize(t(body.reason === "shared" ? "unavailable.shared" : "unavailable.desktop_required"));
+        case "browser_tab_limit":
+          if (typeof body.limit === "number") {
+            return sanitize(
+              t(typeof body.spaceId === "string" ? "tabLimit.space" : "tabLimit.total", {
+                limit: String(body.limit),
+              }),
+            );
+          }
+          break;
+        case "browser_url_invalid": {
+          const isFileUrl =
+            (typeof body.url === "string" && /^\s*file:/iu.test(body.url))
+            || (typeof body.message === "string" && /\bfile:/iu.test(body.message));
+          return sanitize(t(isFileUrl ? "error.fileUrlBlocked" : "error.urlInvalid"));
+        }
+        case "browser_agent_in_control":
+          return sanitize(t("error.agentInControl"));
+        case "browser_engine_busy":
+          return sanitize(t("error.engineBusy"));
+        case "browser_file_stage_failed":
+          return sanitize(t("error.fileStageFailed"));
+        case "chrome_required":
+          return sanitize(t("import.chromeRequired"));
+        case "chrome_profile_not_found":
+          return sanitize(t("import.profileNotFound"));
+        case "chrome_cookies_missing":
+          return sanitize(t("import.cookiesMissing"));
+        case "chrome_cookies_locked":
+          return sanitize(t("import.cookiesLocked"));
+        case "chrome_import_invalid":
+        case "chrome_import_failed":
+          return sanitize(t("import.failed"));
+        default:
+          break;
       }
-      if (body.error === "browser_tab_limit" && typeof body.limit === "number") {
-        return t(typeof body.spaceId === "string" ? "tabLimit.space" : "tabLimit.total", {
-          limit: String(body.limit),
-        });
-      }
-      if (typeof body.message === "string" && body.message.length > 0) return sanitize(body.message);
-      if (typeof body.error === "string" && body.error.length > 0) return sanitize(body.error);
     } catch {
       /* Empty or non-JSON error body. */
     }
-    return t("requestFailed");
+    return sanitize(t("requestFailed"));
   };
 
   const runObjectivePost = async <R>(
