@@ -234,6 +234,7 @@ export interface PageSlotController<TView = WebContentsView> {
     readonly presentations: readonly BridgePagePresentationEntry[];
   };
   getPresentation(surface: BridgePageSurfaceRef): BridgePagePresentation;
+  getSurfaceWindowId(surface: BridgePageSurfaceRef): string | null;
   getSpaceId(surface: BridgePageSurfaceRef): string;
   getForwardedShortcuts(): readonly string[];
   getTargetForSurface(surface: BridgePageSurfaceRef): { readonly host: PageHost; readonly page: Rectangle } | null;
@@ -692,6 +693,19 @@ export function createPageSlotController<TView = WebContentsView>(
       return surfaces.get(pageSurfaceKey(surface))?.presentation ?? "none";
     },
 
+    getSurfaceWindowId(surface) {
+      const record = surfaces.get(pageSurfaceKey(surface));
+      if (!record) return null;
+      if (record.presentation === "detached" && record.detached && !record.detached.closed) {
+        return record.detached.windowId;
+      }
+      if (record.presentation === "attached") {
+        const main = deps.getMainWindow();
+        return main && !main.isDestroyed() ? main.windowId : null;
+      }
+      return null;
+    },
+
     getSpaceId(surface) {
       return surfaces.get(pageSurfaceKey(surface))?.spaceId ?? "default";
     },
@@ -730,7 +744,7 @@ export function createPageSlotController<TView = WebContentsView>(
         },
         inputLocked: () => deps.isInputLocked?.(ref) ?? false,
         refresh: () => {
-          deps.onSurfaceChanged?.(ref);
+          // `browserHost.refresh()` calls `deps.surface.refresh()` then `place(entry)`; avoid recursing back into `onSurfaceChanged`.
         },
         dispose: () => {
           const record = surfaces.get(pageSurfaceKey(ref));

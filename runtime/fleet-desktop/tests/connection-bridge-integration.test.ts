@@ -38,11 +38,15 @@ import {
   type ManagedWslTargetSnapshot,
   type PowerMonitorLike,
 } from "../src/managed-lifecycle-bridge.js";
+import { createChromeBridgeHandlers } from "../src/browser-chrome-bridge/handlers.js";
+import { createOwnScreenChromeController } from "../src/own-screen-chrome-controller.js";
 import {
   createOwnScreenController,
   toBridgeConnectionRecords,
   type OwnScreenWindowLike,
 } from "../src/own-screen-controller.js";
+import { createPageSlotController } from "../src/page-slot-controller.js";
+import { createPopupLayerPoolRegistry } from "../src/popup-layer-pool.js";
 import {
   createScreenBridge,
   type BridgeIpcMainEvent,
@@ -436,6 +440,12 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     cleanups.push(() => managedLifecycle.dispose());
 
     const fakeWin = createFakeWindow();
+    const firstChromeBundle = createChromeBridgeHandlers({
+      resolver: { find: () => null },
+      pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
+      lang: () => "en",
+    });
+    cleanups.push(() => firstChromeBundle.dispose());
     const controller = createOwnScreenController({
       platform: "darwin",
       appVersion: "0.49.2",
@@ -445,6 +455,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       openExternal: async () => undefined,
       getWindow: () => fakeWin.win,
       connections: { registry, relay, joinExecutor, socketRelay, managedLifecycle },
+      chrome: firstChromeBundle,
       log: (msg) => logs.push(msg),
     });
     cleanups.push(() => controller.dispose());
@@ -626,12 +637,20 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
   it("scans bootstrap, EVERY declared bridge action response, EVERY declared push topic, and relay HTTP/SSE responses for zero leaked secrets", async () => {
     // Pin the exact audited catalogs from DESKTOP_BRIDGE_DOMAINS & DESKTOP_BRIDGE_EVENTS so adding ANY
     // future domain, action, or push topic breaks this test until audited here.
-    expect(Object.keys(DESKTOP_BRIDGE_DOMAINS).sort()).toEqual(["connections", "pages", "popups", "shell", "updates"]);
+    expect(Object.keys(DESKTOP_BRIDGE_DOMAINS).sort()).toEqual([
+      "chrome",
+      "connections",
+      "pages",
+      "popups",
+      "shell",
+      "updates",
+    ]);
     const declaredActionsFromDomains = Object.values(DESKTOP_BRIDGE_DOMAINS)
       .flatMap((catalog) => Object.values(catalog).map((spec) => spec.name))
       .sort();
     expect(declaredActionsFromDomains).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((spec) => spec.name).sort());
     expect(Object.keys(DESKTOP_BRIDGE_EVENTS).sort()).toEqual([
+      "chrome.snapshot",
       "connections.changed",
       "connections.externalAdd",
       "connections.socketClosed",
@@ -650,6 +669,40 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "updates.stateChanged",
     ]);
     expect(declaredActionsFromDomains).toEqual([
+      "chrome.annotateInspect",
+      "chrome.answerPageDialog",
+      "chrome.answerPasswordPrompt",
+      "chrome.answerPermission",
+      "chrome.answerSelectPopup",
+      "chrome.cancelFileChooser",
+      "chrome.captureScreenshot",
+      "chrome.clearProfile",
+      "chrome.closeTab",
+      "chrome.deliverAttachment",
+      "chrome.detach",
+      "chrome.importChromeProfile",
+      "chrome.listImportSources",
+      "chrome.navigate",
+      "chrome.newTab",
+      "chrome.openExternal",
+      "chrome.openFileChooser",
+      "chrome.openRemoteFrames",
+      "chrome.pickPassword",
+      "chrome.reattach",
+      "chrome.requestHide",
+      "chrome.selectSpace",
+      "chrome.selectTab",
+      "chrome.sendRemoteInput",
+      "chrome.setControl",
+      "chrome.setDefaultProfile",
+      "chrome.setDraft",
+      "chrome.setPasswordRevealRect",
+      "chrome.setProfile",
+      "chrome.setStripPrefs",
+      "chrome.setSuggestEnabled",
+      "chrome.setViewerQuality",
+      "chrome.setViewport",
+      "chrome.suggest",
       "connections.add",
       "connections.cancelRelay",
       "connections.forget",
@@ -874,6 +927,115 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     cleanups.push(() => managedLifecycle.dispose());
 
     const fakeWin = createFakeWindow();
+    const sc6PopupPools = createPopupLayerPoolRegistry<never>();
+    let sc6Chrome: ReturnType<typeof createOwnScreenChromeController> | null = null;
+    const sc6PageSlots = createPageSlotController<never>({
+      popupPools: sc6PopupPools,
+      getMainWindow: () => ({
+        windowId: "win-main",
+        pageHost: {
+          present: () => {},
+          park: () => {},
+          remove: () => {},
+          contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+          scale: () => 1,
+          isDestroyed: () => false,
+          reclaimFocus: () => {},
+        },
+        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+        getZoomFactor: () => 1,
+        isDestroyed: () => false,
+      }),
+      events: {
+        emitViewportChanged: (viewport) => bridge?.emit("pages.viewportChanged", viewport),
+        emitPresentationChanged: (entry) => bridge?.emit("pages.presentationChanged", entry),
+        emitHostRequest: (request) => bridge?.emit("pages.hostRequest", request),
+        emitAttachment: (payload) => bridge?.emit("pages.attachment", payload),
+      },
+      onSurfaceChanged: (surface) => {
+        sc6Chrome?.syncSurfacePresentation(surface);
+      },
+      onAttachmentResult: (input) => {
+        sc6Chrome?.handleAttachmentResult(input);
+      },
+    });
+    cleanups.push(() => sc6PageSlots.dispose());
+    sc6Chrome = createOwnScreenChromeController({
+      platform: "darwin",
+      lang: () => "en",
+      pageSlots: sc6PageSlots,
+      getConnectionInfo: (connectionId) => {
+        const rec = registry.get(connectionId);
+        if (!rec) return null;
+        return {
+          connectionId: rec.id,
+          managed: rec.managedKey !== null,
+          origin: rec.origin,
+          serverIdentity: {
+            origin: rec.origin,
+            host: rec.hostname,
+            port: rec.port,
+            fingerprint: rec.fingerprint,
+            displayLabel: rec.label,
+          },
+        };
+      },
+      fetchManagedConsole: async (_connectionId, contractPath) => {
+        if (contractPath.includes("/screenshot")) {
+          return new Response(
+            JSON.stringify({ pngBase64: "iVBORw0KGgo=", width: 100, height: 80 }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (contractPath.includes("/history")) {
+          return new Response(
+            JSON.stringify({ items: [{ url: "https://example.com/docs", title: "Docs" }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (contractPath.includes("/import")) {
+          return new Response(
+            JSON.stringify({ sources: [], imported: { cookies: 0 } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (contractPath.includes("/inspect")) {
+          return new Response(
+            JSON.stringify({ element: { tag: "button", text: "Go" } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        // Include hostile secrets in an error body for clear-profile to prove sanitizer strips them before chrome.snapshot.
+        if (contractPath.includes("/clear-profile")) {
+          return new Response(
+            JSON.stringify({
+              error: "browser_request_failed",
+              message: `failed at ${homeServer.origin} fp=${FP_A} token=${LOCK_TOKEN_SECRET} pass=${PASSWORD_PLAINTEXT_SECRET}`,
+            }),
+            { status: 500, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+      createRemoteFetch: () => (async () => new Response(null, { status: 404 })) as typeof fetch,
+      getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
+      emitHostRequest: (payload) => bridge?.emit("pages.hostRequest", payload),
+      emitAttachment: (payload) => {
+        bridge?.emit("pages.attachment", payload);
+        queueMicrotask(() => {
+          sc6Chrome?.handleAttachmentResult({ requestId: payload.requestId, accepted: true });
+        });
+      },
+      openExternal: () => {},
+      runLocalPasswordAction: async () => {},
+      setPasswordReveal: () => {},
+      log: (msg) => logs.push(msg),
+    });
+    cleanups.push(() => sc6Chrome?.dispose());
+
     const controller = createOwnScreenController({
       platform: "darwin",
       appVersion: "0.49.2",
@@ -883,6 +1045,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       openExternal: async () => undefined,
       getWindow: () => fakeWin.win,
       connections: { registry, relay, joinExecutor, socketRelay, managedLifecycle },
+      pages: sc6PageSlots,
+      chrome: sc6Chrome,
       updates: {
         state: () => ({ phase: "idle" }),
         check: () => undefined,
@@ -919,6 +1083,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
 
     const mainDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
     bridge.attach(mainDoc.contents, { role: "main", windowId: "win-main" });
+    const detachSc6Chrome = sc6Chrome.attachMainWindow("win-main", (_topic, snapshot) => {
+      bridge?.emit("chrome.snapshot", snapshot, { windowId: "win-main", surface: snapshot.surface });
+    });
+    cleanups.push(detachSc6Chrome);
     const unbindWindow = controller.bindWindow(fakeWin.win, bridge);
     cleanups.push(unbindWindow);
     externalAdd.markDocumentReady();
@@ -1032,34 +1200,117 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       expect(mainDoc.sent.some((m) => m.topic === "connections.socketClosed")).toBe(true);
     });
 
-    // Exercise pages.* and popups.* actions + push topics for 100% coverage & zero-secret scan.
+    // Exercise pages.*, popups.*, and ALL 34 chrome.* actions + chrome.snapshot push (carrying hostile secrets) for 100% coverage & zero-secret scan.
+    const homeSurface = { connectionId: "home", surfaceId: "global" };
     await callAction("pages.attach", {
-      connectionId: "home",
-      surfaceId: "default",
+      ...homeSurface,
       bounds: { x: 640, y: 52, width: 560, height: 748 },
     });
+    sc6Chrome.applyManagedSurface(
+      homeSurface,
+      { id: "surf-home-1", browserId: "global", mode: "pane" },
+      {
+        browserId: "global",
+        driving: false,
+        available: true,
+        reason: null,
+        profile: null,
+        defaultProfile: null,
+        activeTabId: "tab-1",
+        tabs: [
+          {
+            id: "tab-1",
+            spaceId: "default",
+            url: "https://example.com/login",
+            title: "Login",
+            loading: false,
+            canGoBack: false,
+            canGoForward: false,
+            favicon: null,
+            dialog: { id: "dlg-1", type: "alert", message: "Hello", origin: "https://example.com" },
+          },
+        ],
+        spaces: [
+          {
+            id: "default",
+            kind: "default",
+            label: "Default",
+            driving: false,
+            agentTabIds: [],
+            viewportPreset: "responsive",
+            control: "user",
+            attention: null,
+            pointer: null,
+          },
+        ],
+        viewport: { preset: "responsive", width: 560, height: 748, setBy: null },
+      },
+      homeServer.origin,
+    );
+    sc6Chrome.updateManagedPasswordPrompt(homeSurface, {
+      kind: "save-prompt",
+      viewId: "tab-1",
+      origin: "https://example.com",
+      username: "alice@example.com",
+      password: PASSWORD_PLAINTEXT_SECRET,
+      mode: "save",
+    });
+
+    await callAction("chrome.navigate", { surface: homeSurface, url: "https://example.com/docs" });
+    await callAction("chrome.newTab", { surface: homeSurface, spaceId: "default" });
+    await callAction("chrome.selectTab", { surface: homeSurface, tabId: "tab-1" });
+    await callAction("chrome.closeTab", { surface: homeSurface, tabId: "tab-1" });
+    await callAction("chrome.selectSpace", { surface: homeSurface, spaceId: "default" });
+    await callAction("chrome.setStripPrefs", { surface: homeSurface, pinned: true, orientation: "vertical", autoExpand: true });
+    await callAction("chrome.detach", { surface: homeSurface });
+    await callAction("chrome.reattach", { surface: homeSurface });
+    await callAction("chrome.requestHide", { surface: homeSurface });
+    await callAction("chrome.openExternal", { surface: homeSurface });
+    await callAction("chrome.setDraft", { surface: homeSurface, value: "example" });
+    await callAction("chrome.suggest", { surface: homeSurface, query: "ex" });
+    await callAction("chrome.setSuggestEnabled", { surface: homeSurface, enabled: true });
+    await callAction("chrome.captureScreenshot", { surface: homeSurface });
+    await callAction("chrome.annotateInspect", { surface: homeSurface, x: 10, y: 12 });
+    await callAction("chrome.deliverAttachment", { surface: homeSurface, kind: "screenshot", pngBase64: "iVBORw0KGgo=" });
+    await callAction("chrome.setViewport", { surface: homeSurface, preset: "mobile" });
+    await callAction("chrome.setViewerQuality", { surface: homeSurface, quality: "high" });
+    await callAction("chrome.setProfile", { surface: homeSurface, profile: "default" });
+    await callAction("chrome.setDefaultProfile", { surface: homeSurface, profile: null });
+    await callAction("chrome.listImportSources", { surface: homeSurface });
+    await callAction("chrome.importChromeProfile", { surface: homeSurface, profileId: "Profile 1" });
+    await callAction("chrome.clearProfile", { surface: homeSurface });
+    await callAction("chrome.answerPageDialog", { surface: homeSurface, tabId: "tab-1", dialogId: "dlg-1", accept: true });
+    await callAction("chrome.setControl", { surface: homeSurface, control: "take" });
+    await callAction("chrome.sendRemoteInput", { surface: homeSurface, tabId: "tab-1", seq: 1, events: [{ kind: "mouse", type: "wheel", x: 10, y: 10, deltaX: 0, deltaY: 12 }] });
+    await callAction("chrome.answerSelectPopup", { surface: homeSurface, popupId: "sel-1", tabId: "tab-1", choice: "cancel" });
+    await callAction("chrome.answerPermission", { surface: homeSurface, promptId: "perm-1", tabId: "tab-1", allow: false });
+    await callAction("chrome.openFileChooser", { surface: homeSurface, chooserId: "fc-1", tabId: "tab-1", multiple: false });
+    await callAction("chrome.cancelFileChooser", { surface: homeSurface, chooserId: "fc-1", tabId: "tab-1" });
+    await callAction("chrome.pickPassword", { surface: homeSurface, username: "alice@example.com", origin: "https://example.com" });
+    await callAction("chrome.answerPasswordPrompt", { surface: homeSurface, decision: "dismiss" });
+    await callAction("chrome.setPasswordRevealRect", { surface: homeSurface, promptId: "pw-prompt-1", rect: { x: 20, y: 40, width: 120, height: 24 } });
+    await callAction("chrome.openRemoteFrames", { surface: homeSurface, tabId: "tab-1" });
+
     await callAction("pages.setBounds", {
-      connectionId: "home",
-      surfaceId: "default",
+      ...homeSurface,
       bounds: { x: 600, y: 52, width: 600, height: 748 },
     });
-    await callAction("pages.selectSpace", { connectionId: "home", surfaceId: "default", spaceId: "default" });
-    await callAction("pages.focusWindow", { connectionId: "home", surfaceId: "default" });
-    await callAction("pages.closeWindow", { connectionId: "home", surfaceId: "default" });
+    await callAction("pages.selectSpace", { ...homeSurface, spaceId: "default" });
+    await callAction("pages.focusWindow", homeSurface);
+    await callAction("pages.closeWindow", homeSurface);
     await callAction("pages.setForwardedShortcuts", { chords: ["Mod+K"] });
     await callAction("pages.attachmentResult", { requestId: "att-req-1", accepted: true });
-    await callAction("pages.detach", { connectionId: "home", surfaceId: "default" });
+    await callAction("pages.detach", homeSurface);
     await callAction("popups.setState", { holdCount: 0, showCount: 0 });
     await callAction("popups.setSlots", {
       slots: [{ slot: "primary", rect: { x: 640, y: 52, width: 560, height: 748 }, zIndex: 10, inputMode: "hold" }],
     });
     bridge.emit("pages.viewportChanged", { width: 600, height: 748 });
-    bridge.emit("pages.presentationChanged", { connectionId: "home", surfaceId: "default", presentation: "attached" });
-    bridge.emit("pages.hostRequest", { connectionId: "home", surfaceId: "default", action: "show" });
+    bridge.emit("pages.presentationChanged", { ...homeSurface, presentation: "attached" });
+    bridge.emit("pages.hostRequest", { ...homeSurface, action: "show" });
     bridge.emit("pages.attachment", {
       requestId: "att-req-1",
-      connectionId: "home",
-      surfaceId: "default",
+      ...homeSurface,
       kind: "screenshot",
       pngBytes: new Uint8Array([137, 80, 78, 71]),
     });

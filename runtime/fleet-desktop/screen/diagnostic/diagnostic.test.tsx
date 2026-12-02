@@ -326,6 +326,15 @@ describe("Diagnostic screen", () => {
           return { ok: true };
         },
       },
+      chrome: Object.fromEntries(
+        PRELOAD_BRIDGE_METHODS.chrome.map((method) => [
+          method,
+          async (args: unknown) => {
+            realCalls.push({ method: `chrome.${method}`, args });
+            return { ok: true };
+          },
+        ]),
+      ) as unknown as DesktopPreloadApi["chrome"],
       on: {
         shellInsetsChanged: () => () => {},
         shellWindowStateChanged: () => () => {},
@@ -345,6 +354,7 @@ describe("Diagnostic screen", () => {
         pagesPresentationChanged: () => () => {},
         pagesHostRequest: () => () => {},
         pagesAttachment: () => () => {},
+        chromeSnapshot: () => () => {},
         updatesStateChanged: () => () => {},
       },
     };
@@ -361,14 +371,14 @@ describe("Diagnostic screen", () => {
       connections: "preload",
       popups: "preload",
       pages: "preload",
-      chrome: "unavailable",
+      chrome: "preload",
       fonts: "unavailable",
       updates: "preload",
       on: "preload",
     });
-    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "updates", "on"]);
-    expect(resolved.unavailableDomains).toEqual(["chrome", "fonts"]);
-    expect(resolved.bridge.chrome).toBeUndefined();
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "chrome", "updates", "on"]);
+    expect(resolved.unavailableDomains).toEqual(["fonts"]);
+    expect(resolved.bridge.chrome).toBeDefined();
     expect(resolved.bridge.fonts).toBeUndefined();
 
     const slotsHandle = createDesktopScreenSlots(resolved.bridge);
@@ -387,8 +397,8 @@ describe("Diagnostic screen", () => {
 
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
-      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,updates,on");
-      expect(diagRoot?.getAttribute("data-unavailable-domains")).toBe("chrome,fonts");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,chrome,updates,on");
+      expect(diagRoot?.getAttribute("data-unavailable-domains")).toBe("fonts");
       expect(diagRoot?.getAttribute("data-missing-methods")).toBe("");
       // Preload mode NEVER renders fake-preview badge or fake-method summary.
       expect(rootEl.querySelector("[data-testid='badge-fake-count']")).toBeNull();
@@ -427,8 +437,11 @@ describe("Diagnostic screen", () => {
     // and AddManagedDialog surfaces the failure instead of fake WSL distros.
     const partialShell = { ...preloadApi.shell } as Record<string, unknown>;
     delete partialShell.managedWslList;
+    const partialChrome = { ...preloadApi.chrome } as Record<string, unknown>;
+    delete partialChrome.navigate;
     const partialOn = { ...preloadApi.on } as Record<string, unknown>;
     delete partialOn.shellManagedDetailsChanged;
+    delete partialOn.chromeSnapshot;
 
     const partialResolved = resolveDesktopBridge({
       fleetDesktop: {
@@ -439,6 +452,7 @@ describe("Diagnostic screen", () => {
           managed: { ...preloadApi.bootstrap.managed, canAddManaged: true },
         },
         shell: partialShell,
+        chrome: partialChrome,
         updates: undefined,
         on: partialOn,
       },
@@ -447,18 +461,26 @@ describe("Diagnostic screen", () => {
     expect(partialResolved.fake).toBeUndefined();
     expect("fake" in partialResolved).toBe(false);
     expect(partialResolved.domainSources.shell).toBe("preload-partial");
+    expect(partialResolved.domainSources.chrome).toBe("preload-partial");
     expect(partialResolved.domainSources.updates).toBe("unavailable");
     expect(partialResolved.domainSources.on).toBe("preload-partial");
     expect(partialResolved.missingMethods).toEqual([
       "shell.managedWslList",
+      "chrome.navigate",
       "updates.check",
       "updates.download",
       "updates.install",
     ]);
-    expect(partialResolved.missingTopics).toEqual(["shellManagedDetailsChanged"]);
+    expect(partialResolved.missingTopics).toEqual(["shellManagedDetailsChanged", "chromeSnapshot"]);
     await expect(partialResolved.bridge.shell.managedWslList()).rejects.toThrow(
       /bridge_unavailable:shell\.managedWslList/u,
     );
+    await expect(
+      partialResolved.bridge.chrome!.navigate({
+        surface: { connectionId: "home", surfaceId: "global" },
+        url: "https://example.com",
+      }),
+    ).rejects.toThrow(/bridge_unavailable:chrome\.navigate/u);
     await expect(partialResolved.bridge.updates.check()).rejects.toThrow(
       /bridge_unavailable:updates\.check/u,
     );

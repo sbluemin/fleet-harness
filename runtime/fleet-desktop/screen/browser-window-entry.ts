@@ -40,6 +40,7 @@ import {
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "./chrome/index.js";
+import { createAppSchemeRemoteFrameSource } from "./chrome/remote-frame-source.js";
 import {
   createPopupLayerSlot,
   type ChildWindowPopupBackendOptions,
@@ -405,6 +406,27 @@ export function mountDetachedBrowserWindow(
     }
   };
 
+  const ownedRemoteFrames =
+    options.remoteFrames === undefined
+      ? createAppSchemeRemoteFrameSource({
+          surface,
+          openRemoteFrames: (input) => actions.openRemoteFrames(input),
+        })
+      : null;
+  const syncOwnedRemoteTab = (snapshot: ChromeSnapshot | null): void => {
+    if (!ownedRemoteFrames) return;
+    const nextTabId =
+      snapshot?.viewOnly?.status === "connected" && snapshot.chrome?.activeTabId
+        ? snapshot.chrome.activeTabId
+        : null;
+    ownedRemoteFrames.setActiveTab(nextTabId);
+  };
+  syncOwnedRemoteTab(snapshotSlot.get());
+  const unsubOwnedRemoteFrames = ownedRemoteFrames
+    ? snapshotSlot.subscribe(() => syncOwnedRemoteTab(snapshotSlot.get()))
+    : null;
+  const remoteFrames = options.remoteFrames !== undefined ? options.remoteFrames : ownedRemoteFrames;
+
   const chromeHandle = mountChrome(host, {
     getSnapshot: () => snapshotSlot.get(),
     subscribe: (listener) => snapshotSlot.subscribe(listener),
@@ -412,7 +434,7 @@ export function mountDetachedBrowserWindow(
     popups: popupsHandle.slot,
     chromePool: popupsHandle.chromePool,
     onPageAreaElement,
-    remoteFrames: options.remoteFrames ?? null,
+    remoteFrames,
   });
 
   return {
@@ -431,7 +453,9 @@ export function mountDetachedBrowserWindow(
       unsubCutouts();
       unsubLocale();
       unsubFontScale();
+      unsubOwnedRemoteFrames?.();
       chromeHandle.unmount();
+      ownedRemoteFrames?.dispose();
       popupsHandle.dispose();
     },
   };
