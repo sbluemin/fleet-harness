@@ -49,10 +49,17 @@ describe("desktop package boundary", () => {
     expect(files.length).toBeGreaterThan(0);
 
     const preloadWiringAllowed = new Set(["resource-paths.ts", "window-policy.ts", "main.ts"]);
+    // The main process relays document sockets as a WebSocket client (decision: ws library behind pinned TLS).
+    // Only the socket relay may import ws, and nothing in src/** may run a WebSocket server.
+    const wsClientAllowed = new Set(["connection-socket-relay.ts"]);
     const allowedMainWorkspaceSpecifiers = /^@fleet-console\/(?:protocol(?:\/.*)?|lifecycle(?:\/.*)?)$/u;
     for (const rel of files) {
       const content = stripComments(fs.readFileSync(path.join(sourceRoot, rel), "utf8"));
-      expect(content, rel).not.toMatch(/from\s+["'](?:react|react-dom|vite|xterm|node-pty|ws)["']/u);
+      expect(content, rel).not.toMatch(/from\s+["'](?:react|react-dom|vite|xterm|node-pty)["']/u);
+      if (!wsClientAllowed.has(rel)) {
+        expect(content, rel).not.toMatch(/from\s+["']ws["']/u);
+      }
+      expect(content, rel).not.toMatch(/\b(?:WebSocketServer|WebSocket\.Server)\b/u);
       expect(content, rel).not.toMatch(/\bcreateServer\b/u);
       expect(content, rel).not.toMatch(/\b(?:ipcRenderer|contextBridge)\b/u);
       if (rel !== "screen-bridge.ts") {
