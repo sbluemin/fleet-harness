@@ -1,11 +1,9 @@
 import type {
   ConnectionTransport,
-  CreateConnection,
-  ManagedConnection,
   TransportError,
 } from "@fleet-console/screen/connection";
 import type { ScreenSlots, SocketOpenError } from "@fleet-console/screen/slots";
-import { createFakeScreenSlots, createFakeServerConnection } from "@fleet-console/screen/testing";
+import { createFakeScreenSlots } from "@fleet-console/screen/testing";
 import { describe, expect, it } from "vitest";
 import type { MobileBridgeWindow } from "../bridge.js";
 import { createMobileDeviceStorage } from "../device-storage.js";
@@ -196,8 +194,8 @@ describe("createMobileServerTransport", () => {
     nextBody = { ok: false, reason: "unauthorized", serverReason: "owner_revoked" };
     expect(await closedTransport.join("session-lost")).toEqual({ kind: "ended", reason: "owner_revoked" });
 
-    // 6. Pairing-needed failure codes
-    for (const reason of ["unauthorized", "forbidden", "host_mismatch", "pin_mismatch"]) {
+    // 6. Pairing-needed failure codes (spec §4.3 exact table)
+    for (const reason of ["unauthorized", "host_mismatch", "pin_mismatch"]) {
       nextBody = { ok: false, reason };
       expect(await closedTransport.join("open")).toEqual({ kind: "pairing-needed" });
     }
@@ -321,19 +319,43 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
 
     await bundle.manage.rename("srv-2", "Renamed");
 
-    // Async QR scan waits for matching fleet-mobile-call, ignores 204 pending, resolves on 200
+    // Async QR scan: immediate poll after pendingScans.set returns 204, then resolves on fleet-mobile-call -> 200
     const scanPromise = bundle.manage.scanAccessLink!();
     await new Promise((r) => setTimeout(r, 0));
     dispatch("fleet-mobile-call", { request: "other-req" });
-    dispatch("fleet-mobile-call", { request: "req-7" }); // 204 pending
-    await new Promise((r) => setTimeout(r, 0));
     dispatch("fleet-mobile-call", { request: "req-7" }); // 200 ready
     expect(await scanPromise).toBe("fleet://join?code=abc");
 
+    // Race case: fleet-mobile-call arrives BEFORE POST /app/v1/scan resolves (before pendingScans.set).
+    // The immediate GET right after pendingScans.set must catch the 200 result without hanging!
+    let resolveEarlyPost!: (res: Response) => void;
+    const raceBundle = createMobileServerManagement({
+      win,
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (url === "/app/v1/scan" && init?.method === "POST") {
+          return await new Promise<Response>((resolve) => {
+            resolveEarlyPost = resolve;
+          });
+        }
+        if (url === "/app/v1/scan/req-early" && init?.method === "GET") {
+          return new Response(JSON.stringify({ accessLink: "fleet://join?code=early" }), { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const earlyScanPromise = raceBundle.manage.scanAccessLink!();
+    await new Promise((r) => setTimeout(r, 0));
+    // Event fires BEFORE POST /app/v1/scan has returned!
+    dispatch("fleet-mobile-call", { request: "req-early" });
+    resolveEarlyPost(new Response(JSON.stringify({ request: "req-early" }), { status: 202 }));
+    expect(await earlyScanPromise).toBe("fleet://join?code=early");
+
+    raceBundle.dispose();
     bundle.dispose();
   });
 
-  it("preserves connection identity across server updates, calls paired() on re-pairing, and wakes ALL connections on lifecycle events regardless of status", async () => {
+  it("wires real createConnection directly, preserves identity, calls paired(), and deduplicates online wakes within 1s", async () => {
     const { win, dispatch } = createFakeWindow({
       v: 1,
       preferred: "srv-2",
@@ -344,49 +366,44 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
       ],
     });
 
-    const wakesById = new Map<string, string[]>();
-    const pairedById = new Map<string, number>();
-    const disposedIds: string[] = [];
-
-    // Mock createConnection returning ManagedConnections with distinct statuses (unauthorized, incompatible, closed)
-    const statusById: Record<string, "unauthorized" | "incompatible" | "closed"> = {
-      "srv-1": "unauthorized",
-      "srv-2": "incompatible",
-      "srv-3": "closed",
-    };
-
-    const mockCreateConnection: CreateConnection = (_transport, opts): ManagedConnection => {
-      const base = createFakeServerConnection({
-        id: opts.id,
-        kind: opts.kind,
-        label: opts.label.get(),
-        detail: opts.detail.get(),
-        mark: opts.mark.get(),
-        status: statusById[opts.id] ?? "incompatible",
-      });
-      return {
-        ...base,
-        label: opts.label,
-        detail: opts.detail,
-        mark: opts.mark,
-        wake(reason) {
-          const list = wakesById.get(opts.id) ?? [];
-          list.push(reason);
-          wakesById.set(opts.id, list);
-        },
-        paired() {
-          pairedById.set(opts.id, (pairedById.get(opts.id) ?? 0) + 1);
-        },
-        dispose() {
-          disposedIds.push(opts.id);
-        },
-      };
-    };
+    const attachCallsById = new Map<string, number>();
+    const contractCallsById = new Map<string, number>();
+    let srv1PairedNow = false;
+    let srv2CompatibleNow = false;
+    let fakeNow = 10_000;
+    const wakes: string[] = [];
+    const pairedIds: string[] = [];
 
     const fakeFetch: typeof globalThis.fetch = async (input, init) => {
-      if (String(input) === "/app/v1/servers" && init?.method === "POST") {
-        // Re-pairing existing srv-1 via manage.add returns existing id
+      const url = String(input);
+      if (url === "/app/v1/servers" && init?.method === "POST") {
+        srv1PairedNow = true;
         return new Response(JSON.stringify({ ok: true, id: "srv-1" }), { status: 200 });
+      }
+      const attachMatch = /^\/app\/v1\/servers\/([^/]+)\/attach$/.exec(url);
+      if (attachMatch && init?.method === "POST") {
+        const id = attachMatch[1]!;
+        attachCallsById.set(id, (attachCallsById.get(id) ?? 0) + 1);
+        if (id === "srv-1" && !srv1PairedNow) {
+          return new Response(JSON.stringify({ ok: false, reason: "unauthorized" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true, access: id === "srv-2" && !srv2CompatibleNow ? null : "full" }), { status: 200 });
+      }
+      const contractMatch = /^\/s\/([^/]+)\/api\/v1\/contract$/.exec(url);
+      if (contractMatch) {
+        const id = contractMatch[1]!;
+        contractCallsById.set(id, (contractCallsById.get(id) ?? 0) + 1);
+        if (id === "srv-2" && !srv2CompatibleNow) {
+          return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({
+            contract: { major: 1, minor: 0 },
+            server: { id: `server-${id}`, version: "1.324.0" },
+            capabilities: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
       }
       return new Response(null, { status: 204 });
     };
@@ -394,31 +411,49 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
     const runtime = createMobileServerRuntime({
       win,
       fetch: fakeFetch,
-      createConnection: mockCreateConnection,
+      now: () => fakeNow,
+      onWake: (r) => wakes.push(r),
+      onPaired: (id) => pairedIds.push(id),
     });
+
+    await new Promise((r) => setTimeout(r, 20));
 
     expect(runtime.preferred).toBe("srv-2");
     expect(runtime.connectionSlot.home).toBeNull();
     const initialConns = runtime.connectionSlot.all.get();
     expect(initialConns.map((c) => c.id)).toEqual(["srv-1", "srv-2", "srv-3"]);
     expect(initialConns[0]!.detail.get()).toBeNull();
+    expect(initialConns[0]!.status.get()).toBe("unauthorized");
+    expect(initialConns[1]!.status.get()).toBe("incompatible");
+    expect(initialConns[2]!.status.get()).toBe("closed");
 
-    // 1. fleet-mobile-lifecycle "resume" & "online" MUST call wake() on ALL connections regardless of status!
-    dispatch("fleet-mobile-lifecycle", { type: "resume" });
+    // 1. Online wake deduplication: native fleet-mobile-lifecycle "online" + window "online" within 1s fires ONCE!
     dispatch("fleet-mobile-lifecycle", { type: "online" });
-    expect(wakesById.get("srv-1")).toEqual(["resume", "online"]);
-    expect(wakesById.get("srv-2")).toEqual(["resume", "online"]);
-    expect(wakesById.get("srv-3")).toEqual(["resume", "online"]);
-
-    // Browser window "online" event also wakes every connection
+    fakeNow += 250;
     dispatch("online");
-    expect(wakesById.get("srv-2")).toEqual(["resume", "online", "online"]);
+    expect(wakes).toEqual(["online"]);
+    // After 1000ms elapses, a subsequent "online" wakes again.
+    fakeNow += 1_000;
+    dispatch("online");
+    expect(wakes).toEqual(["online", "online"]);
+    await new Promise((r) => setTimeout(r, 20));
 
-    // 2. manage.add returning an existing id calls paired() on that connection
+    // 2. Resume wakes ALL connections regardless of status -> incompatible srv-2 re-checks and opens!
+    srv2CompatibleNow = true;
+    const srv2ContractsBefore = contractCallsById.get("srv-2") ?? 0;
+    dispatch("fleet-mobile-lifecycle", { type: "resume" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(wakes).toEqual(["online", "online", "resume"]);
+    expect((contractCallsById.get("srv-2") ?? 0) > srv2ContractsBefore).toBe(true);
+    expect(initialConns[1]!.status.get()).toBe("open");
+
+    // 3. manage.add returning existing srv-1 id calls paired() -> real createConnection transitions unauthorized -> open!
     await runtime.manage.add("fleet://join?code=repaired");
-    expect(pairedById.get("srv-1")).toBe(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(pairedIds).toEqual(["srv-1"]);
+    expect(initialConns[0]!.status.get()).toBe("open");
 
-    // 3. fleet-mobile-servers preserves existing connection identity, updates label/mark,
+    // 4. fleet-mobile-servers preserves existing connection identity, updates label/mark,
     //    fires paired() on unpaired -> ready, and disposes removed servers
     dispatch("fleet-mobile-servers", {
       v: 1,
@@ -430,16 +465,14 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
     });
     const nextConns = runtime.connectionSlot.all.get();
     expect(nextConns).toHaveLength(2);
-    expect(nextConns[0]).toBe(initialConns[0]); // exact same connection object!
+    expect(nextConns[0]).toBe(initialConns[0]);
     expect(nextConns[1]).toBe(initialConns[1]);
     expect(nextConns[0]!.label.get()).toBe("Alpha New");
     expect(nextConns[1]!.label.get()).toBe("Beta Renamed");
-    expect(pairedById.get("srv-1")).toBe(2); // fired on unpaired -> ready transition too!
-    expect(disposedIds).toEqual(["srv-3"]);
+    expect(pairedIds).toEqual(["srv-1", "srv-1"]);
     expect(runtime.preferred).toBe("srv-2");
 
     runtime.dispose();
-    expect(disposedIds).toEqual(["srv-3", "srv-1", "srv-2"]);
   });
 
   it("matches @fleet-console/screen/slots, connection, and testing fake-slots types", () => {

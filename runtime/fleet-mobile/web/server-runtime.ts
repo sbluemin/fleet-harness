@@ -1,6 +1,6 @@
-import type {
-  CreateConnection,
-  ManagedConnection,
+import {
+  createConnection,
+  type ManagedConnection,
 } from "@fleet-console/screen/connection";
 import type {
   ConnectionSlot,
@@ -32,6 +32,8 @@ import {
 } from "./multiplexed-events.js";
 import { type MutableSlotValue, createSlotValue, readonlySlotValue } from "./slot-value.js";
 
+export const ONLINE_WAKE_DEDUPE_MS = 1_000;
+
 export type ServerMark = { readonly letters: string; readonly tone: ServerIdentityTone };
 
 export interface MobileServerRecord {
@@ -42,7 +44,7 @@ export interface MobileServerRecord {
   readonly mark: SlotValue<ServerMark | null>;
   readonly nativeState: SlotValue<NativeServerState>;
   readonly transport: MobileServerTransport;
-  readonly connection: ManagedConnection | null;
+  readonly connection: ManagedConnection;
 }
 
 interface InternalServerRecord {
@@ -52,7 +54,7 @@ interface InternalServerRecord {
   readonly markSlot: MutableSlotValue<ServerMark | null>;
   readonly nativeStateSlot: MutableSlotValue<NativeServerState>;
   readonly transport: MobileServerTransport;
-  readonly connection: ManagedConnection | null;
+  readonly connection: ManagedConnection;
   readonly publicRecord: MobileServerRecord;
 }
 
@@ -63,19 +65,15 @@ export interface CreateMobileServerRuntimeOptions {
   readonly locationHost?: () => string;
   readonly createWebSocket?: (url: string) => WebSocket;
   readonly storage?: MobileDeviceStorage;
-  /**
-   * Optional shared `createConnection` from `@fleet-console/screen/connection`.
-   * When provided, each server record owns one stable `ManagedConnection` instance and
-   * `connectionSlot` exposes `ConnectionSlot` directly.
-   */
-  readonly createConnection?: CreateConnection;
+  /** Optional clock override for deterministic tests (`online` wake deduplication). */
+  readonly now?: () => number;
   /** Optional `openSocket` implementation backed by shared `openTicketedSocket`. */
   readonly openSocket?: (
     primitives: MobileSocketPrimitives,
     kind: "terminal" | "chat",
     fields: Readonly<Record<string, string>>,
   ) => Promise<OpenedSocket>;
-  /** Diagnostic/test hook invoked whenever a server transitions to paired (`add` existing id or `unpaired -> ready`). */
+  /** Diagnostic/test hook invoked whenever a server transitions to paired (`add` existing id, `unpaired -> ready`, or `fleet-mobile-link-result`). */
   readonly onPaired?: (id: string) => void;
   /** Diagnostic/test hook invoked whenever a lifecycle wake (`resume` | `online`) fires. */
   readonly onWake?: (reason: LifecycleWakeReason) => void;
@@ -111,6 +109,7 @@ export function createMobileServerRuntime(
 ): MobileServerRuntime {
   const win = options.win ?? (typeof window !== "undefined" ? (window as unknown as MobileBridgeWindow) : undefined);
   const fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const nowFn = options.now ?? (() => Date.now());
   const locationHost =
     options.locationHost ??
     (() => win?.location?.host ?? (typeof location !== "undefined" ? location.host : ""));
@@ -130,7 +129,7 @@ export function createMobileServerRuntime(
   const notifyPaired = (id: string): void => {
     const rec = byId.get(id);
     if (!rec) return;
-    rec.connection?.paired();
+    rec.connection.paired();
     options.onPaired?.(id);
   };
 
@@ -152,16 +151,14 @@ export function createMobileServerRuntime(
     const mark = readonlySlotValue(markSlot);
     const nativeState = readonlySlotValue(nativeStateSlot);
 
-    const connection = options.createConnection
-      ? options.createConnection(transport, {
-          id: entry.id,
-          kind: "remote",
-          label,
-          // Commodore decision 2026-12-02: origin/host/port/fingerprint never appear in detail.
-          detail: detailNull,
-          mark,
-        })
-      : null;
+    const connection = createConnection(transport, {
+      id: entry.id,
+      kind: "remote",
+      label,
+      // Commodore decision 2026-12-02: origin/host/port/fingerprint never appear in detail.
+      detail: detailNull,
+      mark,
+    });
 
     const publicRecord: MobileServerRecord = {
       id: entry.id,
@@ -216,15 +213,13 @@ export function createMobileServerRuntime(
         }
       }
       nextRecords.push(existing.publicRecord);
-      if (existing.connection) {
-        nextConnections.push(existing.connection);
-      }
+      nextConnections.push(existing.connection);
     }
 
     for (const [id, rec] of [...byId.entries()]) {
       if (!nextIds.has(id)) {
         byId.delete(id);
-        rec.connection?.dispose();
+        rec.connection.dispose();
       }
     }
 
@@ -262,27 +257,39 @@ export function createMobileServerRuntime(
     applySnapshot(raw);
   };
 
+  let lastOnlineWakeAt = Number.NEGATIVE_INFINITY;
+
   const wakeAll = (reason: LifecycleWakeReason): void => {
     if (disposed) return;
     // Spec §5.1 / 2026-12-03 decision: wake EVERY connection regardless of its current status
     // (including `incompatible`, `reconnecting`, `open`, etc. — the shared connection decides).
     for (const rec of [...byId.values()]) {
-      rec.connection?.wake(reason);
+      rec.connection.wake(reason);
     }
     options.onWake?.(reason);
+  };
+
+  const triggerOnlineWake = (): void => {
+    if (disposed) return;
+    const now = nowFn();
+    if (now - lastOnlineWakeAt < ONLINE_WAKE_DEDUPE_MS) return;
+    lastOnlineWakeAt = now;
+    wakeAll("online");
   };
 
   const onLifecycleEvent = (event: Event): void => {
     const detail = readEventDetail(event);
     if (!detail || typeof detail !== "object") return;
     const type = (detail as Record<string, unknown>).type;
-    if (type === "resume" || type === "online") {
-      wakeAll(type);
+    if (type === "resume") {
+      wakeAll("resume");
+    } else if (type === "online") {
+      triggerOnlineWake();
     }
   };
 
   const onWindowOnline = (): void => {
-    wakeAll("online");
+    triggerOnlineWake();
   };
 
   win?.addEventListener("fleet-mobile-servers", onServersEvent);
@@ -310,7 +317,7 @@ export function createMobileServerRuntime(
       win?.removeEventListener("online", onWindowOnline);
       management.dispose();
       for (const rec of byId.values()) {
-        rec.connection?.dispose();
+        rec.connection.dispose();
       }
       byId.clear();
       recordsSlot.set(Object.freeze([]));

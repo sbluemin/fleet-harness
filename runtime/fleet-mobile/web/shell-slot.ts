@@ -30,6 +30,34 @@ const VALID_TOP_SURFACES = new Set<TopSurfaceToken>(["bg", "bg-deep", "scrim"]);
 const VALID_BOTTOM_SURFACES = new Set<BottomSurfaceToken>(["bg", "bg-deep", "surface", "scrim"]);
 const DEFAULT_SCRIM_COLOR = "#00000080";
 
+interface ResolvedColors {
+  background: string;
+  foreground: string;
+  bg: string;
+  bgDeep: string;
+  surface: string;
+  scrim: string;
+}
+
+const FALLBACK_COLORS: Record<"dark" | "light", ResolvedColors> = {
+  dark: {
+    background: "#141414",
+    foreground: "#f2f2f2",
+    bg: "#141414",
+    bgDeep: "#0f0f0f",
+    surface: "#1c1c1c",
+    scrim: DEFAULT_SCRIM_COLOR,
+  },
+  light: {
+    background: "#ffffff",
+    foreground: "#111111",
+    bg: "#ffffff",
+    bgDeep: "#f4f4f5",
+    surface: "#f8f8f9",
+    scrim: DEFAULT_SCRIM_COLOR,
+  },
+};
+
 function sameInsets(a: SafeAreaInsets, b: SafeAreaInsets): boolean {
   return a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left;
 }
@@ -44,6 +72,7 @@ export interface CreateMobileShellSlotsOptions {
   readonly popupRoot?: HTMLElement | null;
   readonly bundledFonts?: readonly string[];
   readonly postMessage?: (message: NativeAppearanceOutMessage) => void;
+  readonly warn?: (message: string) => void;
 }
 
 export interface MobileShellSlotsBundle {
@@ -98,25 +127,67 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     send({ v: 1, type: "locale", locale: trimmed });
   };
 
+  const warnFn = options.warn ?? ((message: string) => console.warn(message));
+  let lastValidColors: Partial<ResolvedColors> = {};
+
   const setAppearance: ShellSlot["setAppearance"] = (appearance) => {
     const scheme = appearance.scheme === "light" ? "light" : appearance.scheme === "dark" ? "dark" : null;
     if (!scheme) return;
-    const background = appearance.background;
-    const foreground = appearance.foreground;
-    const bg = appearance.surfaces?.bg ?? background;
-    const bgDeep = appearance.surfaces?.bgDeep ?? background;
-    const surface = appearance.surfaces?.surface ?? background;
-    const scrim = appearance.surfaces?.scrim ?? DEFAULT_SCRIM_COLOR;
-    if (
-      !isValidHexColor(background) ||
-      !isValidHexColor(foreground) ||
-      !isValidHexColor(bg) ||
-      !isValidHexColor(bgDeep) ||
-      !isValidHexColor(surface) ||
-      !isValidHexColor(scrim)
-    ) {
-      return;
+
+    const defaults = FALLBACK_COLORS[scheme];
+    const invalidFields: string[] = [];
+
+    const resolveField = (
+      field: keyof ResolvedColors,
+      raw: string | undefined,
+      fallbackWhenOmitted?: string,
+    ): string => {
+      if (raw === undefined) {
+        return fallbackWhenOmitted ?? lastValidColors[field] ?? defaults[field];
+      }
+      if (typeof raw === "string" && isValidHexColor(raw)) {
+        lastValidColors[field] = raw;
+        return raw;
+      }
+      invalidFields.push(field);
+      return lastValidColors[field] ?? defaults[field];
+    };
+
+    const backgroundValid = typeof appearance.background === "string" && isValidHexColor(appearance.background);
+    const background = resolveField("background", appearance.background);
+    const foreground = resolveField("foreground", appearance.foreground);
+    const bg = resolveField(
+      "bg",
+      appearance.surfaces?.bg,
+      backgroundValid ? background : (lastValidColors.bg ?? background),
+    );
+    const bgDeep = resolveField(
+      "bgDeep",
+      appearance.surfaces?.bgDeep,
+      backgroundValid ? background : (lastValidColors.bgDeep ?? background),
+    );
+    const surface = resolveField(
+      "surface",
+      appearance.surfaces?.surface,
+      backgroundValid ? background : (lastValidColors.surface ?? background),
+    );
+    const scrim = resolveField(
+      "scrim",
+      appearance.surfaces?.scrim,
+      lastValidColors.scrim ?? DEFAULT_SCRIM_COLOR,
+    );
+
+    if (appearance.surfaces?.bg === undefined) lastValidColors.bg = bg;
+    if (appearance.surfaces?.bgDeep === undefined) lastValidColors.bgDeep = bgDeep;
+    if (appearance.surfaces?.surface === undefined) lastValidColors.surface = surface;
+    if (appearance.surfaces?.scrim === undefined) lastValidColors.scrim = scrim;
+
+    if (invalidFields.length > 0) {
+      warnFn(
+        `[fleet-mobile] setAppearance kept last valid color for non-hex field(s): ${invalidFields.join(", ")}`,
+      );
     }
+
     send({ v: 1, type: "colors", scheme, background, foreground, bg, bgDeep, surface, scrim });
   };
 

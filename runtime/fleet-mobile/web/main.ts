@@ -1,4 +1,3 @@
-import type { CreateConnection } from "@fleet-console/screen/connection";
 import type { MountScreen, OpenedSocket, ScreenHandle, ScreenSlots } from "@fleet-console/screen/slots";
 import type { MobileBridgeWindow } from "./bridge.js";
 import type { MobileSocketPrimitives } from "./mobile-transport.js";
@@ -25,7 +24,6 @@ export interface CreateMobileEntryRuntimeOptions {
   readonly doc?: Document | null;
   readonly popupRoot?: HTMLElement | null;
   readonly bundledFonts?: readonly string[];
-  readonly createConnection?: CreateConnection;
   readonly openSocket?: (
     primitives: MobileSocketPrimitives,
     kind: "terminal" | "chat",
@@ -49,7 +47,6 @@ export function createMobileEntryRuntime(
   const serverRuntime = createMobileServerRuntime({
     ...(options.win ? { win: options.win } : {}),
     storage: shellBundle.storage,
-    ...(options.createConnection ? { createConnection: options.createConnection } : {}),
     ...(options.openSocket ? { openSocket: options.openSocket } : {}),
   });
 
@@ -74,8 +71,7 @@ export function createMobileEntryRuntime(
 }
 
 /**
- * Mount the shared screen into [root] with the mobile slots once `mountScreen` and
- * `createConnection` are wired in.
+ * Mount the shared screen into [root] with the mobile slots once `mountScreen` is wired in.
  */
 export function mountMobileConsole(
   root: HTMLElement,
@@ -93,4 +89,31 @@ export function mountMobileConsole(
       }
     },
   };
+}
+
+/**
+ * Document boot entry (mobile-internal-spec v1.1 §4.1 / §7).
+ * Once `@fleet-console/screen` exports `mountScreen` (handoff 7), pass it here so the shared screen
+ * mounts into `#root` and calls `slots.shell.signalReady()`. Until then, when executed inside a
+ * WebView document with `#root`, initializes the mobile runtime and signals `ready` once.
+ */
+export function bootMobileDocument(mountScreen?: MountScreen): ScreenHandle | null {
+  if (typeof document === "undefined" || typeof window === "undefined") return null;
+  const root = document.getElementById("root") ?? document.body;
+  if (!root) return null;
+  if (mountScreen) {
+    return mountMobileConsole(root, mountScreen);
+  }
+  const runtime = createMobileEntryRuntime();
+  runtime.slots.shell.signalReady?.();
+  return {
+    unmount(): void {
+      runtime.dispose();
+    },
+  };
+}
+
+// Auto-boot only when loaded as the embedded WebView document (skipped in Node/Vitest imports).
+if (typeof window !== "undefined" && typeof document !== "undefined" && document.getElementById("root") !== null) {
+  bootMobileDocument();
 }
