@@ -25,7 +25,14 @@ import {
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import type { BrowserEngineState } from "../../browser/client/browser-engine.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
-import { loadDeviceFontsFromSlot, resetDeviceFontsState } from "./device-fonts.js";
+import {
+  loadDeviceFontsFromSlot,
+  resetDeviceFontsState,
+  resolveDeviceFontsUi,
+  type DeviceFontsAvailability,
+  type DeviceFontsState,
+  type DeviceFontsUi,
+} from "./device-fonts.js";
 import {
   browserSettingsSectionVisible,
   LanguageCard,
@@ -84,7 +91,7 @@ describe("settings slot contracts (B2)", () => {
       scale: createFakeSlotValue(1),
       listDeviceFonts: async () => null,
     };
-    expect(await loadDeviceFontsFromSlot(deniedSlot)).toEqual({ status: "denied" });
+    expect(await loadDeviceFontsFromSlot(deniedSlot)).toEqual({ status: "declined" });
 
     resetDeviceFontsState();
     const failingSlot: FontSlot = {
@@ -257,7 +264,7 @@ describe("settings slot contracts (B2)", () => {
     expect(listDeviceFonts).toHaveBeenCalledTimes(0);
 
     // 2. prompt: shows button without auto-calling; clicking when listDeviceFonts returns null
-    // shows denied result while keeping the button because slot is still "prompt".
+    // keeps only the button without a denied notice (canary behavior when prompt is dismissed).
     listDeviceFonts.mockResolvedValueOnce(null);
     await act(async () => { fake.fonts.deviceFonts.set("prompt"); });
     expect(loadButton(popover)).not.toBeNull();
@@ -269,7 +276,7 @@ describe("settings slot contracts (B2)", () => {
     });
     expect(listDeviceFonts).toHaveBeenCalledTimes(1);
     expect(loadButton(popover)).not.toBeNull();
-    expect(statusNotes(popover).some((text) => text.includes("blocks access to local fonts"))).toBe(true);
+    expect(statusNotes(popover)).toEqual([]);
 
     // 3. prompt -> granted: removes button and automatically calls listDeviceFonts().
     listDeviceFonts.mockResolvedValueOnce([{ family: "Mock Sans", monospace: false }]);
@@ -338,6 +345,68 @@ describe("settings slot contracts (B2)", () => {
     });
     expect(listDeviceFonts).toHaveBeenCalledTimes(2);
     expect(loadButton(popover)).toBeNull();
+
+    // 7. granted returning null is treated as failure (retry button + failure note, no denied note, no loop).
+    resetDeviceFontsState();
+    listDeviceFonts.mockClear();
+    listDeviceFonts.mockResolvedValueOnce(null);
+    listDeviceFonts.mockResolvedValueOnce([{ family: "Retried Sans", monospace: false }]);
+    fake.fonts.deviceFonts.set("granted");
+    popover = await mountTypography();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(listDeviceFonts).toHaveBeenCalledTimes(1);
+    expect(loadButton(popover)).not.toBeNull();
+    expect(statusNotes(popover).some((text) => text.includes("could not be loaded"))).toBe(true);
+    expect(statusNotes(popover).some((text) => text.includes("blocks access to local fonts"))).toBe(false);
+
+    await act(async () => {
+      loadButton(popover)!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listDeviceFonts).toHaveBeenCalledTimes(2);
+    expect(loadButton(popover)).toBeNull();
+    expect(statusNotes(popover)).toEqual([]);
+  });
+
+  it("maps every (deviceFonts availability x internal status) pair in resolveDeviceFontsUi", () => {
+    const availabilities: readonly DeviceFontsAvailability[] = ["unavailable", "denied", "prompt", "granted"];
+    const statuses: readonly DeviceFontsState["status"][] = ["idle", "loading", "declined", "failed", "loaded"];
+    const expected: Record<DeviceFontsAvailability, Record<DeviceFontsState["status"], DeviceFontsUi>> = {
+      unavailable: {
+        idle: { button: false, note: null },
+        loading: { button: false, note: null },
+        declined: { button: false, note: null },
+        failed: { button: false, note: null },
+        loaded: { button: false, note: null },
+      },
+      denied: {
+        idle: { button: false, note: "denied" },
+        loading: { button: false, note: "denied" },
+        declined: { button: false, note: "denied" },
+        failed: { button: false, note: "denied" },
+        loaded: { button: false, note: null },
+      },
+      prompt: {
+        idle: { button: true, note: null },
+        loading: { button: true, note: null },
+        declined: { button: true, note: null },
+        failed: { button: true, note: "failed" },
+        loaded: { button: false, note: null },
+      },
+      granted: {
+        idle: { button: false, note: null },
+        loading: { button: false, note: null },
+        declined: { button: true, note: "failed" },
+        failed: { button: true, note: "failed" },
+        loaded: { button: false, note: null },
+      },
+    };
+    for (const availability of availabilities) {
+      for (const status of statuses) {
+        expect(resolveDeviceFontsUi(availability, status)).toEqual(expected[availability][status]);
+      }
+    }
   });
 
   it("keeps device font lists strictly in memory across network, sockets, storage, console logs, selection, and server switches", async () => {

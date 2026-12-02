@@ -31,6 +31,7 @@ import { setActiveTheme } from "../../../core/client/src/integration/store.js";
 import { type GlobalSettingsState, type ThemeId } from "../../../core/client/src/integration/types.js";
 import {
   loadDeviceFontsFromSlot,
+  resolveDeviceFontsUi,
   useDeviceFonts,
   useDeviceFontsAvailability,
   usePageVisible,
@@ -594,7 +595,7 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   const deviceLoaded = deviceFonts.status === "loaded";
   const autoAttemptedForGrantRef = useRef(false);
   // 이미 허용(`granted`)된 기기라면 단추 없이 보이는 화면에서 자동으로 불러온다.
-  // `denied`에서 `granted`로 돌아온 경우도 되살리며, `failed`나 같은 `granted` 안에서의 `null` 반환은 되풀이하지 않는다.
+  // 이전 `prompt` 닫힘(`declined`) 뒤 `granted`로 바뀐 경우도 되살리며, `failed`나 같은 `granted` 안에서의 `null` 반환은 되풀이하지 않는다.
   useEffect(() => {
     if (deviceAvailability !== "granted") {
       autoAttemptedForGrantRef.current = false;
@@ -604,7 +605,7 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
       fontsSlot !== null
       && pageVisible
       && !autoAttemptedForGrantRef.current
-      && (deviceFonts.status === "idle" || deviceFonts.status === "denied")
+      && (deviceFonts.status === "idle" || deviceFonts.status === "declined")
     ) {
       autoAttemptedForGrantRef.current = true;
       void loadDeviceFontsFromSlot(fontsSlot);
@@ -648,24 +649,17 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   // 저장된 서체가 축 목록에서 빠져도(예: 등폭 서체를 UI 축에 저장) 이 기기의 목록이 있으면 그것으로 답한다.
   // 목록에서 찾으면 있는 것이고, 못 찾았다고 없는 것은 아니다(이름 체계가 다를 수 있다) — 그때는 폭 탐침에 맡긴다.
   const deviceFontAvailable = (family: string): true | undefined => deviceFonts.status === "loaded" && deviceFonts.fonts.some((font) => font.family.toLocaleLowerCase() === family.toLocaleLowerCase()) ? true : undefined;
-  // `prompt`일 때 단추를 세우고(`null` 응답 후에도 자리가 여전히 `prompt`면 단추 유지),
-  // `granted`에서는 자동 로드가 실패(`failed`)했을 때만 재시도 단추를 세운다.
-  // `denied`는 안내 문구만, `unavailable`은 아무것도 보이지 않는다.
-  const canLoadDeviceFonts = fontsSlot !== null && !deviceLoaded && (
-    deviceAvailability === "prompt"
-    || (deviceAvailability === "granted" && deviceFonts.status === "failed")
-  );
-  const deviceDenied = !deviceLoaded && (
-    deviceAvailability === "denied"
-    || (deviceAvailability !== "unavailable" && deviceFonts.status === "denied")
-  );
+  const deviceUi = fontsSlot === null
+    ? { button: false, note: null as "denied" | "failed" | null }
+    : resolveDeviceFontsUi(deviceAvailability, deviceFonts.status);
+  const canLoadDeviceFonts = deviceUi.button;
   const pickerFooter = (axisFonts: readonly FontPickerInstalledFont[]): ReactNode => {
     const mismatch = !deviceLoaded && hostMismatch(axisFonts);
     const notes = [
       mismatch ? <p key="mismatch" className="settings-font-note">{t("settings.typography.picker.hostMismatch")}{canLoadDeviceFonts ? ` ${t("settings.typography.picker.hostMismatchLoad")}` : ""}</p> : null,
       canLoadDeviceFonts ? deviceFontsAction : null,
-      deviceDenied ? <p key="denied" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsDenied")}</p> : null,
-      canLoadDeviceFonts && deviceFonts.status === "failed" ? <p key="failed" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsFailed")}</p> : null,
+      deviceUi.note === "denied" ? <p key="denied" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsDenied")}</p> : null,
+      deviceUi.note === "failed" ? <p key="failed" className="settings-font-note" role="status">{t("settings.typography.picker.deviceFontsFailed")}</p> : null,
       mismatch ? <p key="wsl" className="settings-font-note">{t("settings.typography.picker.wslFontsHint")}</p> : null,
     ].filter(Boolean);
     return notes.length ? notes : null;

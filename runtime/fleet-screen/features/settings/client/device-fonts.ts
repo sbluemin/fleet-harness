@@ -6,8 +6,38 @@ import type { FontSlot } from "../../../slots/index.js";
 export type DeviceFontsAvailability = "granted" | "prompt" | "denied" | "unavailable";
 
 export type DeviceFontsState =
-  | { readonly status: "idle" | "loading" | "denied" | "failed" }
+  | { readonly status: "idle" | "loading" | "declined" | "failed" }
   | { readonly status: "loaded"; readonly fonts: readonly SystemFontRecord[] };
+
+export interface DeviceFontsUi {
+  readonly button: boolean;
+  readonly note: "denied" | "failed" | null;
+}
+
+/**
+ * `FontSlot.deviceFonts` 권한 값(4종)과 내부 불러오기 상태(5종)에서 단추·안내 문구 표시를 결정한다.
+ * - `denied` 안내 문구는 오직 자리 값이 `"denied"`일 때만 세운다(canary `devicePermission === "denied"`와 동일).
+ * - `"prompt"`에서 `null` 응답(`declined`)이 오면 프롬프트를 그냥 닫은 것이므로 단추만 남긴다.
+ * - `"granted"`에서 `null` 응답(`declined`)이나 예외(`failed`)가 나면 실패 안내와 재시도 단추를 세워 갇히지 않게 한다.
+ */
+export function resolveDeviceFontsUi(
+  availability: DeviceFontsAvailability,
+  status: DeviceFontsState["status"],
+): DeviceFontsUi {
+  if (status === "loaded" || availability === "unavailable") {
+    return { button: false, note: null };
+  }
+  if (availability === "denied") {
+    return { button: false, note: "denied" };
+  }
+  if (availability === "prompt") {
+    return { button: true, note: status === "failed" ? "failed" : null };
+  }
+  if (status === "failed" || status === "declined") {
+    return { button: true, note: "failed" };
+  }
+  return { button: false, note: null };
+}
 
 /* 이 기기의 서체 목록은 핑거프린팅 표면이라 이 모듈 변수에만 산다 — 서버·설정·브라우저 저장소·로그
    어디에도 내보내지 않는다. 모듈에 두는 까닭은 설정 화면을 다시 열 때 한 번 더 누르지 않게 하려는
@@ -66,7 +96,7 @@ export async function loadDeviceFontsFromSlot(fonts: FontSlot): Promise<DeviceFo
   try {
     const listed = await fonts.listDeviceFonts();
     if (listed === null) {
-      const next: DeviceFontsState = { status: "denied" };
+      const next: DeviceFontsState = { status: "declined" };
       publish(next);
       return next;
     }
