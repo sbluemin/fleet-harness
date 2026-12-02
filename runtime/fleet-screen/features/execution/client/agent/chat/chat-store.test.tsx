@@ -3,6 +3,7 @@
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bindTestStorage, type BoundTestStorage } from "../../../../../core/client/src/runtime/fake-slots.js";
 
 import { connectTerminalSettings } from "../../terminal/shared/terminal-preferences.js";
 import { useAgentChatStream, type AgentChatViewState, type ChatWebSocketLike } from "./chat-store.js";
@@ -69,7 +70,10 @@ function mount(objectiveId: string, live: boolean): void {
   });
 }
 
+let testStorage: BoundTestStorage | null = null;
+
 beforeEach(() => {
+  testStorage = bindTestStorage();
   FakeWebSocket.instances = [];
   ticketFetches.length = 0;
   latest = null;
@@ -91,6 +95,8 @@ afterEach(() => {
   root = null;
   container = null;
   latest = null;
+  testStorage?.unbind();
+  testStorage = null;
   vi.unstubAllGlobals();
 });
 
