@@ -31,6 +31,7 @@ interface ActiveLightbox {
   inertStates: InertState[];
   onClick: (event: Event) => void;
   onKeyDown: (event: KeyboardEvent) => void;
+  onBackdropWheel: (event: Event) => void;
   cleanupPanZoom: () => void;
   onCancel?: (event: Event) => void;
 }
@@ -547,13 +548,17 @@ function openDiagramLightbox(trigger: HTMLElement): void {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       closeActiveLightbox(true);
       return;
     }
     if (panZoom.handleKeyboard(event)) return;
     if (event.key === "Tab") trapLightboxFocus(event, dialog);
   };
-  const active: ActiveLightbox = { dialog, trigger, inertStates, onClick, onKeyDown, cleanupPanZoom: () => panZoom.destroy() };
+  const onBackdropWheel = (event: Event) => {
+    if (event.target === dialog) event.preventDefault();
+  };
+  const active: ActiveLightbox = { dialog, trigger, inertStates, onClick, onKeyDown, onBackdropWheel, cleanupPanZoom: () => panZoom.destroy() };
   if (supportsNativeDialog) {
     active.onCancel = (event: Event) => {
       event.preventDefault();
@@ -563,6 +568,7 @@ function openDiagramLightbox(trigger: HTMLElement): void {
     (dialog as HTMLDialogElement).showModal();
   }
   dialog.addEventListener("click", onClick);
+  dialog.addEventListener("wheel", onBackdropWheel, { passive: false });
   document.addEventListener("keydown", onKeyDown, true);
   activeLightbox = active;
   panZoom.fit();
@@ -818,6 +824,7 @@ function closeActiveLightbox(restoreFocus: boolean): void {
   const active = activeLightbox;
   if (!active) return;
   active.dialog.removeEventListener("click", active.onClick);
+  active.dialog.removeEventListener("wheel", active.onBackdropWheel);
   document.removeEventListener("keydown", active.onKeyDown, true);
   if (active.onCancel) active.dialog.removeEventListener("cancel", active.onCancel);
   active.cleanupPanZoom();
@@ -862,10 +869,12 @@ function trapLightboxFocus(event: KeyboardEvent, dialog: HTMLElement): void {
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
   if (!first || !last) return;
-  if (event.shiftKey && document.activeElement === first) {
+  const active = document.activeElement;
+  const outside = !dialog.contains(active) || active === dialog;
+  if (event.shiftKey && (outside || active === first)) {
     event.preventDefault();
     last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
+  } else if (!event.shiftKey && (outside || active === last)) {
     event.preventDefault();
     first.focus();
   }

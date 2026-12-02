@@ -26,6 +26,7 @@ import { createTerminalTouchGestures } from "./terminal-touch-gestures.js";
 import { createXtermGestureOriginGuard } from "./terminal-xterm-gesture-origin.js";
 import { FailureNotice } from "../../components/failure-notice.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usesAppleCommandKey, usesWindowsSelectionCopy } from "../../../../../core/client/src/runtime/keyboard-convention.js";
 import { MOBILE_SCHEME_ATTRIBUTES, readMobileScheme, type MobileScheme } from "../../../../settings/shared/mobile-scheme.js";
 
 import { getT } from "../../agent/i18n/index.js";
@@ -613,7 +614,7 @@ export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", 
       imeEventTarget.addEventListener("compositionend", imeHandler.onCompositionEnd);
       imeEventTarget.addEventListener("focusout", imeHandler.onCompositionCancel);
       const windowsSelectionCopyHandler = createWindowsSelectionCopyHandler({
-        getPlatform: () => navigator.platform,
+        isWindows: () => usesWindowsSelectionCopy(),
         getSelection: () => terminal.getSelection(),
         writeText: (text) => navigator.clipboard.writeText(text),
       });
@@ -2005,7 +2006,7 @@ function prefersTouchTerminal(): boolean {
 }
 
 function isMacPlatform(): boolean {
-  return typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
+  return usesAppleCommandKey();
 }
 
 function describeFileLinkOutcome(outcome: TerminalFileLinkOutcome, locale?: ConsoleLocale): string | null {
