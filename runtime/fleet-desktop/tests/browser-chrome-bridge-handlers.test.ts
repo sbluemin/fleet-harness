@@ -630,7 +630,21 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       { error: "browser_url_invalid", url: "file:///etc/passwd", message: "file: URLs blocked on https://secret-console.internal:62593" },
       { error: "chrome_cookies_locked", message: "raw sqlite lock at /Users/secret/path" },
       { error: "browser_tab_limit", limit: 12, spaceId: "default", message: "raw English agent message" },
+      { error: "browser_viewer_read_only", message: "raw read-only https://secret-console.internal:62593" },
+      { error: "browser_tab_not_found", message: "Tab dead-1 not open" },
+      { error: "browser_space_not_found", message: "Space gone" },
+      { error: "browser_call_interrupted", message: "Reset" },
+      { error: "browser_profile_unknown", message: "Bad profile" },
+      { error: "browser_capture_not_ready", message: "Geometry unavailable" },
+      { error: "browser_capture_changed", message: "Viewport changed" },
+      { error: "browser_capture_invalid_image", message: "Invalid image" },
+      { error: "browser_remote_input_unavailable", message: "Remote unavailable" },
+      { error: "browser_surface_busy", message: "Busy" },
+      { error: "browser_history_invalid", message: "Corrupt" },
+      { error: "objectiveRecord_not_found", message: "Missing record" },
+      { error: "unauthorized", message: "Forbidden origin" },
       { error: "browser_request_failed", message: "ECONNREFUSED https://secret-console.internal:62593 sha256:abcdef0123456789" },
+      { error: "future_unknown_code", message: "raw internal stack /Users/secret/path" },
     ];
     let idx = 0;
     fake.setFetchHandler(() =>
@@ -649,14 +663,29 @@ describe("browser chrome bridge handler table & surface authorization", () => {
 
     await bundle.dispatch("chrome.navigate", { surface: ref, url: "file:///etc/passwd" }, caller);
     await bundle.dispatch("chrome.importChromeProfile", { surface: ref, profileId: "Default" }, caller);
-    await bundle.dispatch("chrome.newTab", { surface: ref }, caller);
-    await bundle.dispatch("chrome.newTab", { surface: ref }, caller);
+    for (let i = 2; i < responses.length; i += 1) {
+      await bundle.dispatch("chrome.newTab", { surface: ref }, caller);
+    }
 
     const errorNotices = fake.notices.filter((n) => n.kind === "error").map((n) => n.text);
     expect(errorNotices).toEqual([
       "플릿 브라우저는 file: 주소를 열 수 없어요. 폴더를 HTTP로 띄워 열어 주세요.",
       "Google Chrome이 쿠키 데이터베이스를 열고 있어요. Chrome을 닫고 다시 가져와 주세요.",
       "이 스페이스에는 탭을 12개까지 열 수 있어요. 하나를 닫고 다시 열어 주세요.",
+      "이 브라우저 화면은 보기 전용이에요.",
+      "그 탭은 이미 닫혔어요.",
+      "그 브라우저 스페이스를 찾지 못했어요.",
+      "세션이나 스페이스가 바뀌어 브라우저 동작이 중단됐어요.",
+      "존재하지 않는 브라우저 프로필이에요.",
+      "페이지를 아직 캡처할 준비가 되지 않았어요. 잠시 뒤 다시 시도해 주세요.",
+      "캡처하는 동안 페이지 크기가 바뀌었어요. 다시 시도해 주세요.",
+      "페이지 이미지를 캡처하지 못했어요. 다시 시도해 주세요.",
+      "원격 브라우저 제어를 잠시 쓸 수 없어요.",
+      "다른 브라우저 표면이 작업 중이에요. 잠시 뒤 다시 시도해 주세요.",
+      "방문 기록 데이터를 읽지 못했어요.",
+      "그 브라우저 세션을 더 이상 찾을 수 없어요.",
+      "이 브라우저 동작의 권한이 없어요.",
+      "브라우저가 요청을 처리하지 못했어요.",
       "브라우저가 요청을 처리하지 못했어요.",
     ]);
     for (const notice of errorNotices) {
@@ -664,6 +693,28 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       expect(notice).not.toContain("62593");
       expect(notice).not.toContain("/Users/secret");
     }
+
+    // Remote file-chooser failures also route through failureText so browser_file_stage_failed is specific.
+    const remoteFake = createFakeSurface({ ref, kind: "remote-control" });
+    remoteFake.setPickRemoteFiles(vi.fn(async () => ({
+      cancelled: false,
+      files: [{ name: "a.txt", contentBase64: "YQ==" }],
+    })));
+    remoteFake.setFetchHandler(() =>
+      new Response(JSON.stringify({ error: "browser_file_stage_failed", message: "raw path /tmp/secret" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const remoteBundle = createChromeBridgeHandlers({
+      resolver: createSingleConsoleSurfaceResolver({ getActiveSurface: () => remoteFake.surface }),
+      pageEvents: events,
+      lang: () => "ko",
+    });
+    await remoteBundle.dispatch("chrome.openFileChooser", { surface: ref, chooserId: "fc-1", tabId: "tab-1", multiple: false }, caller);
+    expect(remoteFake.notices.filter((n) => n.kind === "error").map((n) => n.text)).toEqual([
+      "고른 파일을 원격 브라우저로 올리지 못했어요.",
+    ]);
   });
 
   it("mounts directly onto src/screen-bridge.ts createScreenBridgeDispatcher with name, validation, budget, detachedAllowed, and bridge_rejected errors", async () => {
