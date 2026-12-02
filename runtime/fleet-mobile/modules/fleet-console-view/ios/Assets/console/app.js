@@ -409,4 +409,137 @@
     log(`Post-kill: wsAEcho=${wsAEchoedAfterKill} wsAClose=${state.postKill.wsACloseCount} sseANew=${newSseEvents.length} sseBReady=${state.postKill.sseBReadyState} httpB=${httpB.status}/${httpB.gwError}`);
     pushSnapshot("post_kill_done");
   };
+
+  // 질문 8: WKWebView 출처당 HTTP/1.1 연결 한도 실측 (SSE 2·4·6·8개 + WebSocket 독립성)
+  window.__runConnLimitSuite = async (idA) => {
+    log("Starting Q8 per-origin connection limit suite...");
+    async function timedFetch(url, timeoutMs) {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), timeoutMs);
+      const t0 = performance.now();
+      try {
+        const res = await fetch(url, { signal: ac.signal, cache: "no-store" });
+        await res.text();
+        clearTimeout(timer);
+        return { ok: res.ok, status: res.status, ms: Number((performance.now() - t0).toFixed(1)), timedOut: false };
+      } catch (err) {
+        clearTimeout(timer);
+        const aborted = err && err.name === "AbortError";
+        return { ok: false, status: 0, ms: Number((performance.now() - t0).toFixed(1)), timedOut: aborted, error: String(err) };
+      }
+    }
+
+    const sseLevels = [];
+    for (const count of [2, 4, 6, 8]) {
+      const sources = [];
+      let opened = 0;
+      let errored = 0;
+      for (let i = 0; i < count; i += 1) {
+        const es = new EventSource(`/s/${idA}/api/v1/objectives/events?q8=${count}-${i}-${Date.now()}`);
+        es.onopen = () => { opened += 1; };
+        es.onerror = () => { errored += 1; };
+        sources.push(es);
+      }
+      // 최대 2.5초 동안 열리는 EventSource 대기
+      const waitStart = performance.now();
+      while (opened < count && performance.now() - waitStart < 2500) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      const statesBeforeFetch = sources.map((s) => s.readyState);
+      const fetchApi = await timedFetch(`/s/${idA}/api/v1/status?q8_sse=${count}`, 4000);
+      const fetchStatic = await timedFetch(`/console/app.css?q8_sse=${count}`, 4000);
+      const row = {
+        sseRequested: count,
+        sseOpened: sources.filter((s) => s.readyState === 1).length,
+        ssePending: sources.filter((s) => s.readyState === 0).length,
+        sseClosed: sources.filter((s) => s.readyState === 2).length,
+        sseErrorEvents: errored,
+        statesBeforeFetch,
+        fetchApi,
+        fetchStatic,
+      };
+      sseLevels.push(row);
+      log(`Q8 SSE=${count}: opened=${row.sseOpened} pending=${row.ssePending} fetchApi=${fetchApi.status}/${fetchApi.ms}ms(to=${fetchApi.timedOut}) fetchStatic=${fetchStatic.status}/${fetchStatic.ms}ms(to=${fetchStatic.timedOut})`);
+      for (const es of sources) es.close();
+      await new Promise((r) => setTimeout(r, 400));
+    }
+
+    // WebSocket 독립성 테스트 1: 동일 출처 wss:// 8개 동시 오픈 상태에서 fetch()
+    const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+    const sockets = [];
+    let wsOpened = 0;
+    let wsErrors = 0;
+    for (let i = 0; i < 8; i += 1) {
+      const ws = new WebSocket(`${wsProto}//${location.host}/spike/ws?slot=${i}`);
+      ws.onopen = () => { wsOpened += 1; };
+      ws.onerror = () => { wsErrors += 1; };
+      sockets.push(ws);
+    }
+    const wsWait = performance.now();
+    while (wsOpened < 8 && performance.now() - wsWait < 3000) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const fetchWhile8Ws = await timedFetch(`/s/${idA}/api/v1/status?q8_ws=8`, 4000);
+    const fetchStaticWhile8Ws = await timedFetch(`/console/app.css?q8_ws=8`, 4000);
+    // 8 WS + 4 SSE 상태에서 fetch()
+    const extraSse = [];
+    let extraOpened = 0;
+    for (let i = 0; i < 4; i += 1) {
+      const es = new EventSource(`/s/${idA}/api/v1/objectives/events?q8_ws8_sse=${i}-${Date.now()}`);
+      es.onopen = () => { extraOpened += 1; };
+      extraSse.push(es);
+    }
+    const w2 = performance.now();
+    while (extraOpened < 4 && performance.now() - w2 < 2500) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const fetchWhile8WsAnd4Sse = await timedFetch(`/s/${idA}/api/v1/status?q8_ws8_sse4=1`, 4000);
+    for (const es of extraSse) es.close();
+    for (const ws of sockets) ws.close();
+    await new Promise((r) => setTimeout(r, 400));
+
+    // WebSocket 독립성 테스트 2: SSE 6개 오픈 상태에서 신규 wss:// 및 fetch()
+    const sse6 = [];
+    let sse6Opened = 0;
+    for (let i = 0; i < 6; i += 1) {
+      const es = new EventSource(`/s/${idA}/api/v1/objectives/events?q8_sse6_ws=${i}-${Date.now()}`);
+      es.onopen = () => { sse6Opened += 1; };
+      sse6.push(es);
+    }
+    const w3 = performance.now();
+    while (sse6Opened < 6 && performance.now() - w3 < 2500) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const wsWhile6Sse = await new Promise((resolve) => {
+      const t0 = performance.now();
+      const ws = new WebSocket(`${wsProto}//${location.host}/spike/ws?while6sse=1`);
+      let done = false;
+      const finish = (res) => { if (!done) { done = true; try { ws.close(); } catch {} resolve(res); } };
+      ws.onopen = () => finish({ opened: true, ms: Number((performance.now() - t0).toFixed(1)) });
+      ws.onerror = () => finish({ opened: false, ms: Number((performance.now() - t0).toFixed(1)), error: "ws_error" });
+      setTimeout(() => finish({ opened: false, ms: Number((performance.now() - t0).toFixed(1)), timedOut: true }), 4000);
+    });
+    const fetchWhile6Sse = await timedFetch(`/s/${idA}/api/v1/status?q8_sse6_check=1`, 4000);
+    for (const es of sse6) es.close();
+
+    state.connLimit = {
+      sseLevels,
+      ws8Test: {
+        wsRequested: 8,
+        wsOpened,
+        wsErrors,
+        fetchWhile8Ws,
+        fetchStaticWhile8Ws,
+        extraSseOpenedWith8Ws: extraOpened,
+        fetchWhile8WsAnd4Sse,
+      },
+      sse6PlusWsTest: {
+        sse6Opened,
+        wsWhile6Sse,
+        fetchWhile6Sse,
+      },
+    };
+    log(`Q8 WS8: opened=${wsOpened} fetch=${fetchWhile8Ws.status}/${fetchWhile8Ws.ms}ms | SSE6+WS: wsOpened=${wsWhile6Sse.opened}/${wsWhile6Sse.ms}ms fetchTo=${fetchWhile6Sse.timedOut}`);
+    pushSnapshot("conn_limit_done");
+  };
 })();

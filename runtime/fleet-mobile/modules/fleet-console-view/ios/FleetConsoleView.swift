@@ -265,6 +265,10 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
           self?.triggerDualServerSuite()
         }
+      } else if (spikeConfig["mode"] as? String) == "connLimit" {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+          self?.triggerConnLimitSuite()
+        }
       }
     } else if type == "snapshot" {
       let tag = (payload["tag"] as? String) ?? "snapshot"
@@ -300,6 +304,12 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     guard let jsonData = try? JSONSerialization.data(withJSONObject: cfg),
           let json = String(data: jsonData, encoding: .utf8) else { return }
     view.evaluateJavaScript("window.__runDualServerSuite && window.__runDualServerSuite(\(json));", completionHandler: nil)
+  }
+
+  private func triggerConnLimitSuite() {
+    guard let view = webView, let first = targetStore.records().first else { return }
+    let js = "window.__runConnLimitSuite && window.__runConnLimitSuite(\(Self.jsString(first.id)));"
+    view.evaluateJavaScript(js, completionHandler: nil)
   }
 
   private func startCommandWatcher() {

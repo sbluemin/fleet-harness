@@ -61,6 +61,7 @@ public enum SingleGatewayRoute: Equatable {
   case staticAsset(path: String)
   case relay(targetId: String, upstreamTarget: String)
   case invalidNonApiRelay(targetId: String)
+  case spikeLocalWebSocket
   case notFound
 }
 
@@ -123,6 +124,11 @@ public enum SingleGatewayRouter {
       }
       // SPA 화면 경로(/console/objectives 등)만 진입 문서 반환
       return .screenEntry
+    }
+
+    // 3. 실측 전용 로컬 WebSocket 연결 한도 프로브(동일 출처 wss:// 독립성 확인용)
+    if pathOnly == "/spike/ws" {
+      return .spikeLocalWebSocket
     }
 
     return .notFound
@@ -425,6 +431,33 @@ public final class SingleLoopbackGateway {
 
     case .relay(let targetId, let upstreamTarget):
       try handleRelay(request: request, targetId: targetId, upstreamTarget: upstreamTarget, client: client, connection: connection)
+
+    case .spikeLocalWebSocket:
+      try handleSpikeLocalWebSocket(request: request, client: client)
+    }
+  }
+
+  private func handleSpikeLocalWebSocket(request: HttpRequest, client: GatewayClientStream) throws {
+    guard request.isWebSocketUpgrade,
+          let key = request.headers.first("Sec-WebSocket-Key")?.trimmingCharacters(in: .whitespaces),
+          !key.isEmpty else {
+      GatewayErrorResponse.write(client, code: 400, reason: "Bad WebSocket request"); return
+    }
+    let magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    let latin1 = (key + magic).unicodeScalars.map { UInt8($0.value & 0xff) }
+    let accept = Data(Insecure.SHA1.hash(data: Data(latin1))).base64EncodedString()
+    var headers = Headers()
+    headers.append(name: "Upgrade", value: "websocket")
+    headers.append(name: "Connection", value: "Upgrade")
+    headers.append(name: "Sec-WebSocket-Accept", value: accept)
+    try HttpCodec.writeHead(client, startLine: "HTTP/1.1 101 Switching Protocols", headers: headers)
+    try client.flush()
+    recordMetric { $0.relayedWebSockets += 1 }
+    // 클라이언트가 닫을 때까지 소켓 유지(비블로킹 대신 타임아웃 없이 EOF 대기)
+    client.setReadTimeout(milliseconds: nil)
+    while true {
+      let chunk = try client.read(4096)
+      if chunk.isEmpty { break }
     }
   }
 
