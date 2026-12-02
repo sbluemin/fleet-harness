@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BaseWindow, clipboard, dialog, Menu, nativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
+import { app, BaseWindow, clipboard, dialog, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, DESKTOP_BROWSER_SURFACE_CAPABILITY, DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
@@ -14,26 +14,21 @@ import { readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 
 import { autoUpdater } from "electron-updater";
 
+import type { BridgeAppUpdateState, BridgeOsPermissionStatus } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import { persistProfileSessionCookies, PROFILE_SESSION_COOKIE_MAX_AGE_SECONDS, PROFILE_SESSION_COOKIE_PERSIST_TIMEOUT_MS, type ProfileCookieJar, type ProfileCookieRecord } from "./browser-profile-cookies.js";
 import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDialog, isConsoleConflict, showBootFailureAndExit, showConsoleConflictAndQuit } from "./boot-dialogs.js";
 import { createConsoleControls } from "./console-controls.js";
-import { handOffWindowToConsole, republishShellHomeOnArrival, type ShellHomePublication } from "./console-handoff.js";
 import { createHydratedDesktopEnvironment, migrateLegacyBrowserProfileRoot, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveLegacyBrowserProfileRoot } from "./environment.js";
 import { measureBrandTarget, pushEntrySnapshot, type EntryPalette } from "./entry-page.js";
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
 import { createLaunchController, type RuntimeEntryState } from "./launch-controller.js";
-import { createDesktopNotifier } from "./desktop-notices.js";
-import { createHostPickerView } from "./host-picker-view.js";
-import { createConsoleSectionController } from "./console-section-controller.js";
-import { isWslConnectionKey, WslConsoleManager, wslConsoleDetail } from "./wsl-console-manager.js";
+import { isWslConnectionKey, WslConsoleManager } from "./wsl-console-manager.js";
 import { createWslHost } from "./wsl-host.js";
-import { CONSOLE_SIDEBAR_CAPABILITY, CONSOLE_DIRECTORY_CAPABILITY, CONSOLE_ROSTER_CAPABILITY, CONSOLE_ROSTER_SEAMLESS_CAPABILITY, CONSOLE_UNIFIED_SIDEBAR_CAPABILITY, CONSOLE_WSL_CAPABILITY } from "@fleet-console/protocol/desktop/console-section";
 import { findAccessLinkArgument, FLEET_PROTOCOL, isConsoleOrigin, isFleetProtocolLink, isRemoteConsoleOrigin } from "./console-links.js";
-import { confirmRemoteIdentity, releaseFetchBody } from "./remote-access.js";
+import { releaseFetchBody } from "./remote-access.js";
 import { browserDocumentUserAgent, installRequestGuard, setRequestGuardStripShellUserAgent } from "./request-guard.js";
-import { consoleTarget, createRemoteBridge, type RemoteBridge } from "./remote-bridge.js";
 import { createShellNetwork } from "./shell-network.js";
 import { createDesktopLogger, describeError, type DesktopLogger } from "./logging.js";
 import { createDesktopThemeSynchronizer } from "./desktop-theme-sync.js";
@@ -67,7 +62,7 @@ import { createBrowserPasswordVault } from "./browser-password-vault.js";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 import { type DesktopShellWindow } from "./shell-window.js";
-import { applyOwnScreenWindowPolicy, applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
+import { applyOwnScreenWindowPolicy, applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
 import {
   createDesktopAppProtocolHandler,
   createDetachedWindowAppProtocolHandler,
@@ -88,7 +83,7 @@ import { createDeviceStorage } from "./device-storage.js";
 import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
 import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
-import { createOwnScreenController, isOwnScreenMode, toBridgeConnectionRecords } from "./own-screen-controller.js";
+import { createOwnScreenController, isOwnScreenMode, toBridgeAppUpdateState, toBridgeConnectionRecords } from "./own-screen-controller.js";
 import {
   createOwnScreenChromeController,
   createOwnScreenManagedConsoleFetcher,
@@ -117,7 +112,6 @@ import {
 } from "./popup-layer-pool.js";
 import { createScreenBridge, type BridgeTopicPolicy, type BridgeWebContents, type ScreenBridge } from "./screen-bridge.js";
 import { keepWindowEnabled, withOwnModal } from "./native-modal-guard.js";
-import { createSwitchHold } from "./switch-hold.js";
 import { createThemeMemory, opaqueTitleBarOverlay } from "./theme-memory.js";
 import { createDesktopState, zoomFactorForLevel } from "./desktop-state.js";
 import { resolveInitialWindow, trackWindowState } from "./window-state.js";
@@ -128,7 +122,7 @@ const PACKAGE_NAME = "@dotobokuri/fleet-console";
 // Console 계약의 경로 리터럴 — 다른 동기화기와 같은 방식으로 여기서 선언한다(Console 내부를 import하지 않는다).
 const DESKTOP_SHELL_PATH = "/api/v1/desktop/shell";
 /** 이 셸이 해석하는 Console 신호(window-policy의 local-fonts 항해). Console 계약의 리터럴을 여기서 선언한다. */
-const DESKTOP_SHELL_CAPABILITIES = [CONSOLE_SIDEBAR_CAPABILITY, "local-fonts", CONSOLE_DIRECTORY_CAPABILITY, CONSOLE_ROSTER_CAPABILITY, CONSOLE_ROSTER_SEAMLESS_CAPABILITY, CONSOLE_UNIFIED_SIDEBAR_CAPABILITY, DESKTOP_BROWSER_SURFACE_CAPABILITY, DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, ...(process.platform === "win32" ? [CONSOLE_WSL_CAPABILITY] : [])];
+const DESKTOP_SHELL_CAPABILITIES = ["local-fonts", DESKTOP_BROWSER_SURFACE_CAPABILITY, DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY];
 const DESKTOP_BROWSER_CHROME_PROFILES = "Fleet.chromeProfiles";
 const DESKTOP_BROWSER_IMPORT_COOKIES = "Fleet.importChromeCookies";
 /** 세션 파티션 이름은 콘솔이 짓는다 — 뷰와 같은 모양만 받아 임의 세션에 쿠키가 들어가지 않게 한다. */
@@ -379,28 +373,6 @@ async function boot(): Promise<void> {
     supervisor.startOrAdopt(report).catch((error: unknown) => retryAfterLockRecover(error, () => supervisor.startOrAdopt(report)))
   );
   /**
-   * 호스트를 갈아타는 동안 옛 화면을 붙잡아 두는 판. 진입 화면·종료 인사처럼 수동적인 로컬 뷰다 — 어디로도
-   * 항해하지 않고 창도 열지 않으며, 원격 콘솔의 렌더러와는 아무것도 나누지 않는다.
-   */
-  const switchHold = createSwitchHold({
-    shell: () => window,
-    createView: () => {
-      const view = new WebContentsView({
-        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false },
-      });
-      // 판은 Console 위에 합성된다 — 옛 화면 한 장이 차기 전에는 아래가 그대로 비친다.
-      view.setBackgroundColor("#00000000");
-      view.webContents.on("will-navigate", (event) => event.preventDefault());
-      view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      return view;
-    },
-    pagePath: desktopResources.switchPagePath,
-    lang: entryLanguage,
-    scheme: () => entryPalette?.scheme ?? "dark",
-    band: () => (chromeBand ?? CONVERSATION_TOP_ROW) * (window && !window.isDestroyed() ? window.consoleContents.getZoomFactor() : 1),
-    log: (message) => logger.info(message),
-  });
-  /**
    * 사용자 테마는 Windows 제목 표시줄만의 일이 아니다 — 진입 화면·종료 인사·창 바탕도 따른다. 그래서
    * 구독은 모든 플랫폼에서 열고, 제목 표시줄 적용만 Windows 리프레셔(다른 OS에선 null)가 맡는다.
    */
@@ -434,16 +406,12 @@ async function boot(): Promise<void> {
       const canvas = snapshot.entry?.canvas ?? CANVAS_FAR_BACKGROUND_COLOR;
       window.base.setBackgroundColor(canvas);
       window.consoleView.setBackgroundColor(canvas);
-      // 판이 옛 화면을 쥐고 있는 동안 타이틀바·신호등은 그 화면에 맞춰 둔다 — 판이 흐려지는 순간 같이 바뀐다.
-      switchHold.atReveal(() => {
-        if (!window || window.isDestroyed()) return;
-        // 리프레셔가 현재 모니터 배율 보정을 소유한다 — 창이 아직 없으면 적용할 곳도 없다.
-        overlayRefresher?.applyOverlay(snapshot.titleBarOverlay);
-        if (chromeBand !== snapshot.chrome?.band) {
-          chromeBand = snapshot.chrome?.band;
-          refreshNativeChrome();
-        }
-      });
+      // 리프레셔가 현재 모니터 배율 보정을 소유한다 — 창이 아직 없으면 적용할 곳도 없다.
+      overlayRefresher?.applyOverlay(snapshot.titleBarOverlay);
+      if (chromeBand !== snapshot.chrome?.band) {
+        chromeBand = snapshot.chrome?.band;
+        refreshNativeChrome();
+      }
     },
   });
   const synchronizeThemeAt = async (origin: string): Promise<void> => {
@@ -513,11 +481,7 @@ async function boot(): Promise<void> {
         else logger.info("computer capture screen recording settings ignored: unmanaged or inactive console");
         return;
       }
-      // 막 적재된 화면이 첫 목록을 칠했다 — 붙잡아 둔 옛 화면을 걷는다. 이 스트림이 듣는 콘솔의 알림만 온다.
-      if (command === "console-ready") {
-        if (windowCommandOrigin !== null) switchHold.ready(windowCommandOrigin);
-        return;
-      }
+      if (command === "console-ready") return;
       // 이 Desktop 이 관리하지 않는 Console 화면에서 사람이 브라우저 단추를 눌렀다 — 보기 전용 셸을 열거나 닫는다. 관리 Console 을 보는 동안에는 아무 일도 없다.
       if (command === "toggle-browser-viewer") { if (!ownScreenMode) browserViewer?.toggle(); return; }
       if (command === "select-browser-space") {
@@ -1058,17 +1022,6 @@ async function boot(): Promise<void> {
     if (!stillCurrent()) return;
     await syncManagedBrowsers(origin);
   };
-  /**
-   * 적재 전에 창을 새 콘솔 쪽으로 미리 돌린다(console-handoff). 판이 옛 화면을 쥔 뒤라 이 변화는 그 아래에서 일어난다.
-   * - 매니지드 콘솔의 브라우저 엔진은 닫지 않고 주차한다. 원격·비관리 콘솔에는 엔진을 붙이지 않고 네이티브 표면만 내린다.
-   * - 새 콘솔의 테마로 창 바탕을 칠하고(타이틀바·신호등은 판이 걷히는 순간), 그 콘솔의 ready를 듣기 시작한다.
-   */
-  const prepareConsoleSwitch = async (origin: string): Promise<void> => {
-    await syncManagedBrowsers(origin);
-    await Promise.all([synchronizeThemeAt(origin), listenWindowCommands(origin)]);
-  };
-  /** 몇 번째 넘겨주기인가. 뒤에 온 넘겨주기가 있으면 앞선 것의 동기화와 되돌리기는 손을 떼야 한다. */
-  let handoffGeneration = 0;
   let refreshNativeUpdateActions: (() => void) | null = null;
   let ownScreenZoomAppliedHook: ((zoom: number) => void) | null = null;
   let ownScreenManagedOriginHook: (() => string | null) | null = null;
@@ -1086,29 +1039,9 @@ async function boot(): Promise<void> {
     },
   });
   /**
-   * 다른 콘솔로 건너가는 화면은 Console 안에 있다. Desktop이 남기는 것은 인증서 한 겹뿐이라,
-   * 이 다리는 메뉴에도 트레이에도 나타나지 않는다.
+   * 집 Console이 기동·채택될 때 관리 셸 증명(`homeOrigin`, 버전, 기능 목록)을 게시한다.
    */
-  const notifier = createDesktopNotifier<BaseWindow>({
-    notification: Notification,
-    dialog: {
-      showSheet: (parent, options) => dialog.showMessageBox(parent, options),
-      showDetached: (options) => dialog.showMessageBox(options),
-    },
-    parent: () => {
-      const shown = window;
-      if (!shown || shown.isDestroyed() || !shown.base.isVisible() || shown.base.isMinimized()) return null;
-      return shown.base;
-    },
-    detachedDialogBlocks: process.platform === "darwin",
-    log: (message) => logger.error(message),
-  });
-  /**
-   * 창이 어느 콘솔에 있든 "이 셸이 띄운 콘솔이 어디인가"는 알려 준다. 집이 아닌 콘솔이 서빙한
-   * 화면은 자기가 떠나온 곳을 알 수 없으므로 — 원격이든 이 기계의 다른 콘솔이든 — 이것이 없으면
-   * 돌아갈 길이 사라진다. 이 값이 창보다 먼저 도착해야 하는 이유는 console-handoff.ts에 있다.
-   */
-  const publishShellHome = async (origin: string): Promise<ShellHomePublication> => {
+  const publishShellHome = async (origin: string): Promise<"accepted" | "unauthorized" | "rejected" | "failed"> => {
     const home = localConsoleOrigin;
     if (!home) return "rejected";
     try {
@@ -1119,8 +1052,6 @@ async function boot(): Promise<void> {
         headers,
         body: JSON.stringify(body),
       });
-      // 돌아갈 줄이 버전 표기보다 중요하다. 게시 전체는 창을 띄우는 마감(console-handoff.ts)과 경주하므로,
-      // 어느 Console이든 받는 집만 적은 몸을 먼저 보내 마감이 이겨도 집은 남게 한다.
       const response = await put({ homeOrigin: home });
       // 본문을 들고 있으면 다음 게시가 방금 연 연결을 재사용하지 못한다.
       await releaseFetchBody(response);
@@ -1144,57 +1075,6 @@ async function boot(): Promise<void> {
       return "failed";
     }
   };
-  const bridge: RemoteBridge = createRemoteBridge({
-    pins: remotePins,
-    policy: () => policy,
-    sessionFetch: (input, init) => consoleSession.fetch(input, init),
-    // 지문 대조 뒤에 브리지가 부른다. 소켓 둘이면 조인 뒤 확인과 문서 적재가 새 연결을 덜 연다.
-    preconnect: (origin) => { consoleSession.preconnect({ url: origin, numSockets: 2 }); },
-    localOrigin: () => localConsoleOrigin,
-    isManagedLocal: async (origin) => wslConsoles !== null && (await wslConsoles.origins()).includes(origin),
-    deviceName: os.hostname().replace(/\.local$/iu, ""),
-    loadConsole: (url) => {
-      const generation = ++handoffGeneration;
-      const current = (): boolean => generation === handoffGeneration;
-      return handOffWindowToConsole({
-        publishShellHome: async (origin) => { await publishShellHome(origin); },
-        holdScreen: () => switchHold.freeze(),
-        prepare: (origin) => prepareConsoleSwitch(origin),
-        loadUrl: async (target) => { await window?.loadURL(target); },
-        // 적재가 실패했으면 창은 아직 옛 콘솔에 서 있다(정책은 확정 전) — 미리 돌린 배관을 그리로 되돌린다.
-        restore: async () => {
-          const at = policy?.currentConsoleOrigin() ?? null;
-          if (at === null || !current()) return;
-          await followConsole(at, current);
-        },
-        loaded: (origin) => { if (current()) switchHold.loaded(origin); },
-        synchronizeTheme: (origin) => followConsole(origin, current),
-      }, url);
-    },
-    hold: switchHold,
-    openPicker: (url) => picker.open(url),
-    closePicker: () => picker.close(),
-    notify: (notice) => notifier.show(notice),
-    log: (message) => logger.error(message),
-  });
-  /**
-   * 집의 목록을 지금 보고 있는 콘솔 위에 펼치는 덮개. 화면은 집이 그리고, Desktop은 그 렌더러를
-   * 얹었다 걷는 일만 한다 — 어느 콘솔을 고를지도, 그 이름도 여기서 정하지 않는다.
-   */
-  const picker = createHostPickerView({
-    createView: () => {
-      const view = new WebContentsView({
-        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false },
-      });
-      // 덮개는 아래 콘솔 위에 합성된다 — 목록을 보는 동안에도 어느 콘솔에 서 있었는지가 남아야 한다.
-      view.setBackgroundColor("#00000000");
-      return view;
-    },
-    shell: () => window,
-    confine: (contents) => confinePickerNavigation(contents, localConsoleOrigin ?? "", (url) => consoleTarget(url, localConsoleOrigin) !== null),
-    attachBridge: (contents) => { bridge.attachPicker(contents); consoleSection.observeHomeOverlay(contents); },
-    log: (message) => logger.error(message),
-  });
   /**
    * WSL Consoles this Desktop manages (Windows only). A packaged Desktop uses the Linux user's own Fleet directory and
    * standard slot; a development run keeps runtime and data in a directory of its own, so it never touches that user's
@@ -1219,6 +1099,8 @@ async function boot(): Promise<void> {
     return { version: release.version, tarball: () => downloadVerifiedConsoleTarball(release, { directory: wslCache }) };
   };
   let ownScreenWslSyncHook: (() => void) | null = null;
+  let ownScreenHomeDetailsHook: (() => void) | null = null;
+  let ownScreenUpdateEmitHook: ((state: BridgeAppUpdateState) => void) | null = null;
   const wslConsoles = wslHost === null ? null : new WslConsoleManager({
     host: wslHost,
     ownerId: environment.ownerId,
@@ -1236,101 +1118,9 @@ async function boot(): Promise<void> {
     consoleTarball: async () => (await wslConsoleTarget()).tarball(),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
     log: logger,
-    onChange: () => { void consoleSection.refresh(); void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
+    onChange: () => { void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
   });
-  const consoleSection = createConsoleSectionController({
-    home: () => localConsoleOrigin,
-    fetch: (url, init) => fetch(url, init),
-    // 원격 명부는 창 세션의 페어링 쿠키로 읽는다. 조인은 열 때만 하고, 여기서는 부르지 않는다.
-    rosterFetch: (url, init) => consoleFetch(url, init),
-    confirmIdentity: (hostname, port, fingerprint) => confirmRemoteIdentity(hostname, port, fingerprint, 5_000),
-    pinRemote: (record) => remotePins.pin(record),
-    pinMark: () => remotePins.mark(),
-    reconcileRemotes: (records, mark) => remotePins.reconcile(records, mark),
-    open: (origin) => bridge.open(origin),
-    add: (url) => picker.open(url).catch((error) => bridge.report(error)),
-    manage: (url) => picker.open(url).catch((error) => bridge.report(error)),
-    /**
-     * This Desktop manages the Console its window lives on (docs/console-lifecycle-contract.md, "Management,
-     * operation, and access path"). The controller judges authority from this state; the actions below only carry
-     * out what it allowed. Stopping the home Console is Quit's, never an in-window action.
-     */
-    managedHome: {
-      state: () => supervisor.managedState(),
-      run: async (action, follow) => {
-        if (action === "stop") throw new Error("console_home_stop_unsupported");
-        // The management surface is served by the Console that is about to go away.
-        picker.close();
-        const url = action === "restart"
-          ? await supervisor.restart().catch((error: unknown) => retryAfterLockRecover(error, () => supervisor.startOrAdopt()))
-          : await startHomeConsole();
-        const origin = new URL(url).origin;
-        // A Console that starts again may publish another port: the home origin follows it before the window does.
-        localConsoleOrigin = origin;
-        // The update subscription follows home even when the window stays on another Console.
-        await followSupervisedConsoleUpdates();
-        // A window that stood on another Console stays there; its list shows this one again.
-        await syncManagedBrowsers(policy?.currentConsoleOrigin() ?? origin);
-        if (follow) await bridge.open(origin);
-      },
-    },
-    confirmStart: async (label) => {
-      if (!window || window.isDestroyed()) return false;
-      const korean = entryLanguage === "ko";
-      const parent = window.base;
-      return (await withOwnModal(parent, () => dialog.showMessageBox(parent, {
-        type: "question",
-        title: korean ? "콘솔 시작" : "Start console",
-        message: korean ? `“${label}” 콘솔을 시작할까요?` : `Start the “${label}” console?`,
-        detail: korean ? "Fleet Desktop이 관리하는 콘솔이에요. 지금 보고 있는 콘솔은 그대로 열려 있어요." : "Fleet Desktop manages this console. The console you are viewing stays open.",
-        buttons: korean ? ["취소", "시작"] : ["Cancel", "Start"], defaultId: 1, cancelId: 0, noLink: true,
-      }))).response === 1;
-    },
-    ...(wslConsoles === null ? {} : {
-      managedConsoles: {
-        list: async () => (await wslConsoles.list()).map((view) => ({
-          key: view.key, label: view.distro, origin: view.origin, version: view.version, path: "wsl" as const,
-          state: { management: view.management, lifecycle: view.lifecycle, identityProven: view.identityProven },
-          detail: wslConsoleDetail(view),
-        })),
-        run: (key, action) => action === "start" ? wslConsoles.start(key) : action === "restart" ? wslConsoles.restart(key) : wslConsoles.stop(key).then(() => null),
-        takeOver: (key) => wslConsoles.takeOver(key),
-        update: (key) => wslConsoles.update(key),
-        remove: (key) => wslConsoles.remove(key),
-        wsl: {
-          distros: () => wslConsoles.distros(),
-          inspect: async (distro) => { const seen = await wslConsoles.inspect(distro); return { distro: seen.distro, user: seen.user, runtime: seen.runtime, missingTools: seen.missingTools, existing: seen.existing, ownFleet: seen.ownFleet }; },
-          add: async (distro) => { wslConsoles.add(distro); },
-        },
-      },
-    }),
-    confirmUnmanage: async (label) => {
-      if (!window || window.isDestroyed()) return false;
-      const korean = entryLanguage === "ko";
-      const parent = window.base;
-      return (await withOwnModal(parent, () => dialog.showMessageBox(parent, {
-        type: "question",
-        title: korean ? "관리 해제" : "Stop managing",
-        message: korean ? `“${label}” 콘솔을 관리 대상에서 뺄까요?` : `Stop managing the “${label}” console?`,
-        detail: korean ? "등록만 지워요. 콘솔 데이터, 설치한 런타임, 배포판은 그대로 남아요." : "Only the registration is removed. The console's data, the installed runtime, and the distribution stay.",
-        buttons: korean ? ["취소", "관리 해제"] : ["Cancel", "Stop managing"], defaultId: 0, cancelId: 0, noLink: true,
-      }))).response === 1;
-    },
-    confirmForget: async (label) => {
-      if (!window || window.isDestroyed()) return false;
-      const korean = entryLanguage === "ko";
-      const parent = window.base;
-      return (await withOwnModal(parent, () => dialog.showMessageBox(parent, {
-        type: "warning",
-        title: korean ? "저장한 콘솔 빼기" : "Forget saved console",
-        message: korean ? `“${label}” 콘솔을 목록에서 뺄까요?` : `Forget “${label}” from this computer?`,
-        detail: korean ? "다시 연결하려면 새 액세스 링크가 있어야 해요." : "A new access link will be needed to connect again.",
-        buttons: korean ? ["취소", "빼기"] : ["Cancel", "Forget"], defaultId: 0, cancelId: 0, noLink: true,
-      }))).response === 1;
-    },
-    report: (error) => bridge.report(error),
-  });
-  homeConsoleExited = () => { void consoleSection.refresh(); void syncManagedBrowsers(currentShownConsoleOrigin()); };
+  homeConsoleExited = () => { ownScreenHomeDetailsHook?.(); void syncManagedBrowsers(currentShownConsoleOrigin()); };
   browserSyncTimer = setInterval(() => { void syncManagedBrowsers(currentShownConsoleOrigin()); }, 15_000);
   browserSyncTimer.unref?.();
   wslConsoles?.watch(15_000);
@@ -1527,6 +1317,8 @@ async function boot(): Promise<void> {
             void publishShellHome(origin);
             return origin;
           },
+          version: () => readInstalledVersion(isPackaged ? runtimePaths.latest : desktopResources.serviceRoot),
+          permissions: () => readMacOsPermissions(),
         },
         ...(wslConsoles === null ? {} : {
           managedWsl: createManagedWslPort(wslConsoles),
@@ -1541,11 +1333,26 @@ async function boot(): Promise<void> {
         emitManagedDetailsChanged: (event) => {
           screenBridge?.emit("shell.managedDetailsChanged", event);
         },
+        requestPermission: (kind) => {
+          if (process.platform !== "darwin") return false;
+          if (kind === "screen-recording") {
+            openScreenRecordingSettings((message) => logger.info(message));
+            return true;
+          }
+          requestAccessibilityPermission((message) => logger.info(message));
+          return true;
+        },
+        openLogsFolder: async () => {
+          await shell.openPath(path.join(app.getPath("userData"), "logs"));
+        },
         log: (message) => logger.info(message),
       })
       : null;
     ownScreenWslSyncHook = ownScreenManagedLifecycle
       ? () => { void ownScreenManagedLifecycle.syncManagedWsl(); }
+      : null;
+    ownScreenHomeDetailsHook = ownScreenManagedLifecycle
+      ? () => { void ownScreenManagedLifecycle.refreshHomeDetails(); }
       : null;
     if (ownScreenManagedLifecycle) {
       void ownScreenManagedLifecycle.syncManagedWsl();
@@ -1992,6 +1799,12 @@ async function boot(): Promise<void> {
           : {}),
         ...(ownScreenPageSlots ? { pages: ownScreenPageSlots } : {}),
         chrome: ownScreenChrome,
+        updates: {
+          state: () => (shellUpdater ? toBridgeAppUpdateState(shellUpdater.snapshot()) : { phase: "idle" }),
+          check: () => shellUpdater?.check(),
+          download: () => shellUpdater?.download(),
+          install: () => shellUpdater?.restart(),
+        },
         onBandChanged: (nextBand) => {
           chromeBand = nextBand;
           refreshNativeChrome();
@@ -2040,6 +1853,9 @@ async function boot(): Promise<void> {
         log: (message) => logger.info(message),
       })
       : null;
+    ownScreenUpdateEmitHook = screenBridge
+      ? (state) => { screenBridge?.emit("updates.stateChanged", state); }
+      : null;
     const unsubOwnScreenRegistry = ownScreenRegistry && screenBridge
       ? ownScreenRegistry.subscribe(() => {
         screenBridge?.emit("connections.changed", {
@@ -2065,6 +1881,8 @@ async function boot(): Promise<void> {
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
       ownScreenWslSyncHook = null;
+      ownScreenHomeDetailsHook = null;
+      ownScreenUpdateEmitHook = null;
       ownScreenExternalAdd?.markDocumentNotReady();
       ownScreenExternalAddHook = null;
       ownScreenManagedLifecycle?.dispose();
@@ -2163,11 +1981,8 @@ async function boot(): Promise<void> {
           consoleFullscreen = null;
           windowCommands.stop();
           windowCommandOrigin = null;
-          switchHold.release("window_closed");
           overlayRefresher?.stop();
           overlayRefresher = null;
-          picker.close();
-          consoleSection.close();
           // BaseWindow closed does not destroy child WebContentsView renderers — close explicitly.
           dismissStartupEntry();
           try {
@@ -2235,25 +2050,12 @@ async function boot(): Promise<void> {
           cancelComputerCapture = installComputerCapture(createdWindow.consoleContents, managedCaptureOrigin, (message) => logger.info(message),
             computerUseHelper.platformVersion === 1 && computerUseHelper.executable
               ? { executable: computerUseHelper.executable, env: computerUseHelper.env } : undefined);
-          consoleSection.attach(createdWindow.consoleContents);
-          bridge.attach(createdWindow.consoleContents);
-          // 붙잡아 둔 옛 화면 아래의 렌더러가 죽었다 — 판만 남기지 않는다.
-          createdWindow.consoleContents.on("render-process-gone", () => switchHold.release("render_gone"));
           createdWindow.consoleContents.on("did-navigate", (_event, url) => {
-            // 창이 어디로 옮겨 가든 덮개는 따라가지 않는다 — 새 콘솔 위에 남은 옛 목록은 거짓말이다.
-            picker.close();
-            // 셸이 넘긴 항해는 도착 전에 게시했다. 그 밖의 도착 — 새로고침, 재기동한 콘솔로 화면이 스스로
-            // 되돌아온 경우 — 는 여기서 게시한다. 재기동한 콘솔은 앞선 게시를 잊었기 때문이다.
             let origin: string;
             try { origin = new URL(url).origin; } catch { return; }
             if (!isConsoleOrigin(origin) || policy?.currentConsoleOrigin() !== origin) return;
             controls.onConsoleCommitted(createdWindow.consoleContents);
-            void republishShellHomeOnArrival({
-              publish: publishShellHome,
-              stillAt: (at) => !createdWindow.isDestroyed() && policy?.currentConsoleOrigin() === at,
-            }, origin).then((outcome) => {
-              if (outcome !== "accepted") logger.error(`shell home republish after arrival ended outcome=${outcome} origin=${origin}`);
-            });
+            void publishShellHome(origin);
           });
         }
         createdWindow.consoleContents.on("before-input-event", (event) => { if (startupEntry) event.preventDefault(); });
@@ -2367,7 +2169,6 @@ async function boot(): Promise<void> {
     browserViewer?.stop();
     browserHost.stopAll();
     remoteShell.cleanupAll();
-    bridge.dispose();
     wslConsoles?.unwatch();
     // Quit ends the WSL Consoles this Desktop manages together with its own, each through its stop request.
     await Promise.all([computerUseHost?.stop(), supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
@@ -2391,7 +2192,11 @@ async function boot(): Promise<void> {
     ? createShellUpdater({
       updater: autoUpdater,
       currentVersion: () => app.getVersion(),
-      publish: (snapshot) => { publishShellUpdate(snapshot); refreshNativeUpdateActions?.(); },
+      publish: (snapshot) => {
+        publishShellUpdate(snapshot);
+        ownScreenUpdateEmitHook?.(toBridgeAppUpdateState(snapshot));
+        refreshNativeUpdateActions?.();
+      },
       log: (message) => logger.error(message),
       prepareToQuit: () => lifecycle.prepareToQuit(),
       ...(developmentConfigPath ? { developmentConfigPath } : {}),
@@ -2411,10 +2216,9 @@ async function boot(): Promise<void> {
     show: () => { void lifecycle.show(); },
     quit: () => { void lifecycle.quit(); },
     diagnostics: () => { void shell.openPath(path.join(app.getPath("userData"), "logs")); },
-    // 줌이 바뀌면 떠 있는 호스트 목록을 걷는다 — 판을 매단 칩이 어디로 갔는지는 아래 콘솔만 안다.
-    zoomIn: () => { picker.close(); controls.zoomIn(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
-    zoomOut: () => { picker.close(); controls.zoomOut(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
-    actualSize: () => { picker.close(); controls.actualSize(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
+    zoomIn: () => { controls.zoomIn(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
+    zoomOut: () => { controls.zoomOut(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
+    actualSize: () => { controls.actualSize(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
     reloadConsole: () => controls.reloadConsole(),
     consoleReady: () => controls.consoleReady(),
     updates,
@@ -2427,16 +2231,9 @@ async function boot(): Promise<void> {
   };
   refreshNativeUpdateActions();
   await lifecycle.start();
-  // 링크는 창을 하나 더 만들지 않는다 — 새 셸(`--own-screen`)은 메인 `add()` + `connections.externalAdd`로,
-  // 구 셸은 이미 떠 있는 Console의 remote-bridge 경로로 넘긴다.
+  // 액세스 링크는 창을 하나 더 만들지 않고 새 셸(`--own-screen`) 메인 `add()` + `connections.externalAdd` 경로로 넘긴다.
   deliverAccessLink = (link) => {
-    if (ownScreenMode) {
-      ownScreenExternalAddHook?.(link);
-      return;
-    }
-    void lifecycle.show()
-      .then(() => bridge.receiveLink(link))
-      .catch((error: unknown) => bridge.report(error));
+    ownScreenExternalAddHook?.(link);
   };
   for (const link of pendingAccessLinks.splice(0)) deliverAccessLink(link);
   receiveAccessLink(findAccessLinkArgument(process.argv));
@@ -2562,4 +2359,24 @@ function readConsoleNodeEngine(root: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** macOS 화면 기록·손쉬운 사용 권한 상태를 묻지 않고 읽기만 한다. */
+function readMacOsPermissions(): {
+  readonly screenRecording: BridgeOsPermissionStatus;
+  readonly accessibility: BridgeOsPermissionStatus;
+} | undefined {
+  if (process.platform !== "darwin") return undefined;
+  let screenRecording: BridgeOsPermissionStatus = "not-determined";
+  try {
+    const raw = systemPreferences.getMediaAccessStatus("screen");
+    if (raw === "granted" || raw === "denied" || raw === "not-determined" || raw === "restricted") {
+      screenRecording = raw;
+    }
+  } catch { /* unreadable TCC state */ }
+  let accessibility: BridgeOsPermissionStatus = "denied";
+  try {
+    accessibility = systemPreferences.isTrustedAccessibilityClient(false) ? "granted" : "denied";
+  } catch { /* unreadable TCC state */ }
+  return { screenRecording, accessibility };
 }

@@ -2,40 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type { HandlerDetails, WindowOpenHandlerResponse } from "electron";
 
-import { applyWindowPolicy, confinePickerNavigation, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, isAllowedConsoleUrl } from "../src/window-policy.js";
+import { applyWindowPolicy, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, isAllowedConsoleUrl } from "../src/window-policy.js";
 
 const HOME = "http://127.0.0.1:4310";
-
-function createPickerContents() {
-  const listeners = new Map<string, (...args: never[]) => unknown>();
-  const session = { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), setDisplayMediaRequestHandler: vi.fn() };
-  const contents = {
-    on: vi.fn((name: string, listener: (...args: never[]) => unknown) => listeners.set(name, listener)),
-    setWindowOpenHandler: vi.fn(),
-    session,
-  };
-  return { contents, session, navigate: (url: string) => {
-    const preventDefault = vi.fn();
-    (listeners.get("will-navigate") as ((event: { preventDefault(): void }, url: string) => void))({ preventDefault }, url);
-    return preventDefault;
-  } };
-}
-
-describe("host picker view confinement", () => {
-  /**
-   * 이 뷰는 메인 창과 같은 defaultSession에 산다. applyWindowPolicy를 그대로 쓰면 세션 단위인
-   * 권한 핸들러를 집 origin 기준으로 갈아 끼우고, 덮개를 걷어도 그대로 남아 원격 콘솔의
-   * 클립보드 판정이 조용히 뒤집힌다. 그래서 세션에는 손대지 않는다.
-   */
-  it("never touches the session it shares with the main window", () => {
-    const { contents, session } = createPickerContents();
-
-    confinePickerNavigation(contents as never, HOME, () => false);
-
-    expect(session.setPermissionCheckHandler).not.toHaveBeenCalled();
-    expect(session.setPermissionRequestHandler).not.toHaveBeenCalled();
-  });
-});
 
 describe("secure window policy", () => {
   it("creates a BaseWindow shell with sandboxed Console view and no Node privilege", () => {

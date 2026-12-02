@@ -109,8 +109,6 @@ describe("release package verification", () => {
     const baseFiles: Record<string, string> = {
       "dist/assets/entry/index.html": `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"></head><body></body></html>`,
       "dist/assets/entry/entry.css": "",
-      "dist/assets/entry/switch.html": "<!doctype html><html></html>",
-      "dist/assets/entry/switch.css": "",
       "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2": "font",
       "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2": "font",
       "dist/build/node-runtime.json": "{}",
