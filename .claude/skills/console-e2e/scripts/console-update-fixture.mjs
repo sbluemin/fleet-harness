@@ -89,7 +89,7 @@ async function prepare() {
     if (!existsSync(path.join(consoleDir, required))) fail(`${consoleDir}/${required} is missing; build the worktree's Console first`);
   }
   // The same parser and naming rules the updater uses (pure TS, loaded through Node's type stripping like the release packer).
-  const release = await import(pathToFileURL(path.join(consoleDir, 'protocol/release/index.ts')).href);
+  const release = await import(pathToFileURL(path.join(worktree, 'runtime/fleet-protocol/release/index.ts')).href);
   const { createPublishedFleetConsoleManifest } = await import(pathToFileURL(path.join(worktree, 'scripts/pack-fleet-console-manifest.mjs')).href);
   const sourcePkg = JSON.parse(readFileSync(path.join(consoleDir, 'package.json'), 'utf8'));
   const current = opts['current-version'] ?? sourcePkg.version;
