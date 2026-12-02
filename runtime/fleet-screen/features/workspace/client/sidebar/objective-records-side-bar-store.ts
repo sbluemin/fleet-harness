@@ -5,8 +5,7 @@ import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/exe
 
 import { clearDeparture, clearIdleArrival, isIdleArrivalAcknowledgementSuspended, markDeparture, markIdleArrival } from "../../../execution/client/objective-marks.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
-import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
-import { getDesktopZoomFactor, subscribeDesktopZoomFactor, getState, subscribe } from "../../../../core/client/src/integration/store.js";
+import { getState, subscribe } from "../../../../core/client/src/integration/store.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 
 interface SideBarState {
@@ -26,14 +25,18 @@ interface SideBarState {
 const STORAGE_KEY_WIDTH = "fleet-console.objectiveRecords.side-width";
 const STORAGE_KEY_MANUAL_COMPACT = "fleet-console.objectiveRecords.side-compact";
 export const MIN_EXPANDED_PX = 280;
-/** 브라우저·비-macOS의 좁은 사령관 열 폭. macOS Desktop은 네이티브 신호등 양옆 여백을 맞춘다. */
+/** 왼쪽 위 창 버튼 컷아웃이 없을 때의 좁은 사령관 열 폭. `data-titlebar-leading`이 서면 `--titlebar-leading-width`에 맞춘다. */
 const COMPACT_SIDE_BAR_PX = 72;
 
 function readCompactWidth(): number {
   const root = typeof document === "undefined" ? null : document.documentElement;
-  if (root?.dataset.desktopShell !== "true" || root.dataset.desktopPlatform !== "darwin") return COMPACT_SIDE_BAR_PX;
-  const lights = MACOS_TRAFFIC_LIGHTS;
-  return (lights.left + lights.span + lights.right) / getDesktopZoomFactor();
+  if (root?.dataset.titlebarLeading !== "true") return COMPACT_SIDE_BAR_PX;
+  const inline = root.style.getPropertyValue("--titlebar-leading-width").trim();
+  const raw = inline || (typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+    ? window.getComputedStyle(root).getPropertyValue("--titlebar-leading-width").trim()
+    : "");
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : COMPACT_SIDE_BAR_PX;
 }
 /** 이 폭 이하의 창에서 사이드바가 좁은 열로 물러난다 — 대화(360)와 도구 한 열(300)을 남기려는 무렵이다. */
 const COMPACT_VIEWPORT_MAX_PX = 800;
@@ -58,12 +61,19 @@ if (typeof window !== "undefined") {
   let lastResizeWidth = window.innerWidth;
   let resizeFrameA = 0;
   let resizeFrameB = 0;
-  subscribeDesktopZoomFactor(() => {
+  const syncCompactWidth = () => {
     const compactWidth = readCompactWidth();
     if (sideBarState.compactWidth === compactWidth) return;
     sideBarState = { ...sideBarState, compactWidth };
     notifyListeners();
-  });
+  };
+  if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+    const titleBarObserver = new MutationObserver(syncCompactWidth);
+    titleBarObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-titlebar-leading", "style"],
+    });
+  }
   window.addEventListener("resize", () => {
     const nextWidth = window.innerWidth;
     if (nextWidth !== lastResizeWidth) {
@@ -226,7 +236,7 @@ function notifyListeners(): void {
 }
 
 export function getSideBarState(): SideBarState {
-  // 모듈을 읽은 뒤 Desktop 마커가 붙을 수 있다. 첫 소비도 실제 셸 폭을 읽되 같은 폭이면 스냅숏 참조를 유지한다.
+  // 모듈을 읽은 뒤 `mountScreen`이 제목 줄 컷아웃을 붙일 수 있다. 첫 소비도 실제 폭을 읽되 같은 폭이면 스냅숏 참조를 유지한다.
   const compactWidth = readCompactWidth();
   if (sideBarState.compactWidth !== compactWidth) sideBarState = { ...sideBarState, compactWidth };
   return sideBarState;
