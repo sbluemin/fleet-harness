@@ -9,6 +9,7 @@
  * - Zero Node or Electron imports (Contract R4).
  */
 import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
+import type { JoinCause } from "@fleet-console/screen/connection";
 import type { ApiContractInfo, AppUpdateState, ConnectionStatus } from "./slots/contract.js";
 
 export type BridgePlatform = "darwin" | "win32" | "linux";
@@ -197,7 +198,7 @@ export interface DesktopBridgeClient {
     rename(input: { readonly id: string; readonly label: string }): Promise<{ readonly ok: true }>;
     reopen(input: { readonly id: string }): Promise<{ readonly ok: true }>;
     /** Shared-connection seam (`ConnectionTransport.join`): token-less `POST /api/v1/join` in main. */
-    join?(input: { readonly id: string; readonly cause: "session-lost" | "reopen" }): Promise<BridgeJoinOutcome>;
+    join?(input: { readonly id: string; readonly cause: JoinCause }): Promise<BridgeJoinOutcome>;
     /** Shared-connection seam (`ClosedFlag.set`): persist and enforce `closed` in main. */
     setClosed?(input: { readonly id: string; readonly closed: boolean }): Promise<{ readonly ok: true }>;
     cancelRelay(input: { readonly relayId: string }): Promise<{ readonly ok: true }>;
