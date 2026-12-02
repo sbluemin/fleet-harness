@@ -14,6 +14,11 @@ import {
   CONNECTIONS_BRIDGE_EVENTS,
   type BridgeConnectionRecord,
 } from "./connections.js";
+import type {
+  BridgePagePresentationEntry,
+  BridgePageViewport,
+} from "./pages.js";
+import type { PopupLayerSlotId } from "./popups.js";
 import {
   SHELL_BRIDGE_ACTIONS,
   SHELL_BRIDGE_EVENTS,
@@ -25,6 +30,8 @@ import {
 } from "./shell.js";
 
 export * from "./connections.js";
+export * from "./pages.js";
+export * from "./popups.js";
 export * from "./shell.js";
 
 export const BRIDGE_BOOTSTRAP_CHANNEL = "fleet-desktop:bootstrap";
@@ -42,26 +49,6 @@ export function bridgeRejectionError(reason: BridgeRejectionReason): Error {
 }
 
 // ─── Bootstrap & Shared DTOs (bridge-needs-screen.md §1) ──────────────────────
-
-export interface BridgePageBounds {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface BridgePageViewport {
-  readonly width: number;
-  readonly height: number;
-}
-
-export type BridgePagePresentation = "attached" | "detached" | "none";
-
-export interface BridgePagePresentationEntry {
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly presentation: BridgePagePresentation;
-}
 
 export type BridgeAppUpdateState =
   | { readonly phase: "idle" }
@@ -111,8 +98,9 @@ export interface DesktopBootstrapData {
     readonly state: BridgeAppUpdateState;
   };
   readonly popupLayer: {
-    readonly mode: "same-document" | "child-window";
+    readonly mode: "same-document" | "view-pool" | "child-window";
     readonly layerUrl?: string;
+    readonly slots?: readonly PopupLayerSlotId[];
   };
 }
 
