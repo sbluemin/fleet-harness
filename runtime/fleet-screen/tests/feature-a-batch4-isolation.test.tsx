@@ -17,6 +17,27 @@ import {
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
+import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
+import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
+import {
+  readFolds,
+  setFold,
+  useCommanderFolds,
+} from "../features/workspace/client/commander-tab/commander-folds.js";
+import {
+  readSort,
+  setSort,
+  useSortPreference,
+} from "../features/workspace/client/commander-tab/commander-sort.js";
+import {
+  ensureCommanderExpanded,
+  noteCommanderNavigated,
+  readCommanderExpanded,
+  readCommanderKeepExpanded,
+  setCommanderKeepExpanded,
+  useCommanderExpanded,
+  useCommanderKeepExpanded,
+} from "../features/workspace/client/sidebar/commander-expansion.js";
 import {
   getContextRailState,
   setContextFlyout,
@@ -339,5 +360,133 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       await vi.advanceTimersByTimeAsync(500);
     });
     expect(alphaPuts).toHaveLength(1);
+  });
+
+  it("retains workspace:commander-folds and workspace:commander-sort per server in server.storage and syncs per-server global settings without cross-server leakage", () => {
+    const storeA = makeServer("srv-a");
+    const storeB = makeServer("srv-b");
+
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+    const foldsProbe = mountProbe(() => useCommanderFolds());
+    const sortProbe = mountProbe(() => useSortPreference());
+
+    const alphaSort = { key: "name" as const, direction: "asc" as const, answerFirst: false, grouped: true };
+    act(() => {
+      setFold("done", true);
+      setSort(alphaSort);
+    });
+
+    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
+    expect(sortProbe.current()).toEqual(alphaSort);
+    expect(storeA.storage.get("fleet-console.commanderTab.folds")).toContain("\"done\":true");
+    expect(storeA.storage.get("fleet-console.commanderTab.sort")).toContain("\"key\":\"name\"");
+    expect(testStorage!.storage.device.get("fleet-console.commanderTab.folds")).toBeNull();
+    expect(testStorage!.storage.device.get("fleet-console.commanderTab.sort")).toBeNull();
+
+    // Switch A -> B: B sees defaults and zero A leakage
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(foldsProbe.current()).toEqual({ fresh: false, done: false, settled: false });
+    expect(sortProbe.current()).toEqual({ key: "activity", direction: "desc", answerFirst: true, grouped: false });
+    expect(storeB.storage.get("fleet-console.commanderTab.folds")).toBeNull();
+    expect(storeB.storage.get("fleet-console.commanderTab.sort")).toBeNull();
+
+    // Hydrating Server B global settings updates only Server B's folds/sort and storage
+    const betaFolds = { fresh: true, done: false, settled: true };
+    const betaSort = { key: "due" as const, direction: "asc" as const, answerFirst: true, grouped: true };
+    act(() => {
+      hydrateGlobalSettings(
+        { commanderFolds: betaFolds, commanderSort: betaSort } as unknown as GlobalSettingsState,
+        storeB,
+      );
+    });
+    expect(foldsProbe.current()).toEqual(betaFolds);
+    expect(sortProbe.current()).toEqual(betaSort);
+    expect(storeB.storage.get("fleet-console.commanderTab.folds")).toContain("\"settled\":true");
+    expect(storeB.storage.get("fleet-console.commanderTab.sort")).toContain("\"key\":\"due\"");
+    expect(readFolds(storeA)).toEqual({ fresh: false, done: true, settled: false });
+    expect(readSort(storeA)).toEqual(alphaSort);
+
+    // Switch B -> A: A's retained folds & sort return immediately
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
+    expect(sortProbe.current()).toEqual(alphaSort);
+
+    // Cold reload of Server A on the same ScreenStorage restores A's folds & sort from server.storage
+    storeA.dispose();
+    testStorage!.storage.flush();
+    const storeAReloaded = makeServer("srv-a");
+    act(() => {
+      switchTo(storeAReloaded);
+    });
+    expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
+    expect(sortProbe.current()).toEqual(alphaSort);
+  });
+
+  it("retains workspace:commander-expansion open set and keepExpanded per server in server.storage across A -> B -> A and cold reload", () => {
+    const storeA = makeServer("srv-a");
+    const storeB = makeServer("srv-b");
+    storeA.storage.set("fleet-console.sidebar.commanderSections.collapsed", "[\"legacy\"]");
+
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+    const keepProbe = mountProbe(() => useCommanderKeepExpanded());
+    const openProbe = mountProbe(() => useCommanderExpanded());
+
+    // Creating A's bucket drops the legacy sections key from A's storage
+    expect(storeA.storage.get("fleet-console.sidebar.commanderSections.collapsed")).toBeNull();
+
+    act(() => {
+      setCommanderKeepExpanded(true);
+      ensureCommanderExpanded("cmd-alpha-1");
+      noteCommanderNavigated("cmd-alpha-2", true);
+    });
+    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
+    expect(storeA.storage.get("fleet-console.commanderTab.keepExpanded")).toBe("true");
+    expect(storeA.storage.get("fleet-console.sidebar.commanderExpanded")).toContain("cmd-alpha-2");
+    expect(testStorage!.storage.device.get("fleet-console.commanderTab.keepExpanded")).toBeNull();
+    expect(testStorage!.storage.device.get("fleet-console.sidebar.commanderExpanded")).toBeNull();
+
+    // Switch A -> B: B starts clean with zero A expansion or keepExpanded leakage
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(keepProbe.current()).toBe(false);
+    expect(openProbe.current().size).toBe(0);
+
+    // Mutate distinct expansion on B and hydrate B's settings
+    act(() => {
+      ensureCommanderExpanded("cmd-beta-1");
+      hydrateGlobalSettings({ commanderKeepExpanded: true } as unknown as GlobalSettingsState, storeB);
+    });
+    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-beta-1"]);
+    expect([...readCommanderExpanded(storeA)]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
+
+    // Switch B -> A: A's retained expansion set & keepExpanded return cleanly
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
+    expect(openProbe.current().has("cmd-beta-1")).toBe(false);
+    expect(readCommanderKeepExpanded(storeB)).toBe(true);
+
+    // Cold reload of Server A restores both open set & keepExpanded from server.storage
+    storeA.dispose();
+    testStorage!.storage.flush();
+    const storeAReloaded = makeServer("srv-a");
+    act(() => {
+      switchTo(storeAReloaded);
+    });
+    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
   });
 });
