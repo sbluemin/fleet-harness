@@ -80,6 +80,11 @@ async function applyRequiredFuses(outputDirectory, platform) {
 
 export async function assertShellOnlyAsar(asar) {
   const files = new Map(listPackage(asar, { isPack: false }).map((file) => [normalizeAsarContractPath(file), normalizeAsarEntryPath(file)]));
+  assertShellOnlyAsarEntries(files.keys(), (contractPath) => extractFile(asar, files.get(contractPath)).toString("utf8"));
+}
+
+export function assertShellOnlyAsarEntries(entryPaths, readUtf8) {
+  const files = new Set(Array.from(entryPaths, (file) => normalizeAsarContractPath(file)));
   const required = [
     "dist/assets/entry/index.html",
     "dist/assets/entry/entry.css",
@@ -99,14 +104,14 @@ export async function assertShellOnlyAsar(asar) {
   ];
   for (const file of required) if (!files.has(file)) throw new Error(`Shell ASAR is missing ${file}`);
   const forbidden = [".fleet-console-resource-root", "dist/cli.mjs", "fleet-console/", "node-pty/", "node_modules/"];
-  for (const file of files.keys()) if (forbidden.some((prefix) => file === prefix || file.includes(`/${prefix}`))) throw new Error(`Shell ASAR embeds forbidden runtime payload: ${file}`);
-  const entryHtml = extractFile(asar, files.get("dist/assets/entry/index.html")).toString("utf8");
+  for (const file of files) if (forbidden.some((prefix) => file === prefix || (prefix.endsWith("/") && file.startsWith(prefix)) || file.includes(`/${prefix}`))) throw new Error(`Shell ASAR embeds forbidden runtime payload: ${file}`);
+  const entryHtml = readUtf8("dist/assets/entry/index.html");
   if (!entryHtml.includes("default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'")) throw new Error("Entry CSP contract is missing");
   if (/<(script|button|a|form|input)\b|contenteditable|tabindex/i.test(entryHtml)) throw new Error("Entry HTML is not passive and scriptless");
-  const preloadContent = extractFile(asar, files.get("dist/preload/screen.cjs")).toString("utf8");
+  const preloadContent = readUtf8("dist/preload/screen.cjs");
   if (preloadContent.trim().length === 0) throw new Error("Screen preload dist/preload/screen.cjs is empty");
   for (const doc of SCREEN_HTML_DOCUMENTS) {
-    const html = extractFile(asar, files.get(doc.path)).toString("utf8");
+    const html = readUtf8(doc.path);
     if (/<script(?![^>]*\bsrc\s*=\s*["'])/i.test(html) || /<style\b/i.test(html)) {
       throw new Error(`Screen HTML ${doc.path} contains an inline <script> or <style>`);
     }
