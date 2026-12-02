@@ -598,6 +598,12 @@ describe("compat/desktop-legacy", () => {
     expect(windowCommands).toEqual([{ command: "toggle-browser-viewer" }]);
     expect(handle.slots.pages!.presentation(surface).get()).toBe("detached");
 
+    // focusWindow() on remote viewer is a no-op (never sends toggle-browser-viewer to close an open viewer).
+    handle.slots.pages!.focusWindow(surface);
+    await flushMicrotasks();
+    expect(windowCommands).toEqual([{ command: "toggle-browser-viewer" }]);
+    expect(handle.slots.pages!.presentation(surface).get()).toBe("detached");
+
     handle.dispose();
   });
 

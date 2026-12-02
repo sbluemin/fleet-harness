@@ -380,15 +380,7 @@ export function createDesktopLegacyPageSlot(
         void postSurfaceAction("focus", rawSurface.id);
         return;
       }
-
-      if (!hasRemoteBrowserViewerCapability(getCapabilities())) return;
-      if (presentation.get() !== "detached") return;
-      void postWindowCommand({ command: "toggle-browser-viewer" }).then((ok) => {
-        if (ok && !disposed) {
-          remoteViewerOpen = false;
-          syncRemotePresentation();
-        }
-      });
+      // 원격 옛 Desktop은 비멱등 `toggle-browser-viewer`만 있으므로 `focusWindow`는 no-op(열린 뷰어를 닫지 않는다).
     },
 
     onHostRequest(
