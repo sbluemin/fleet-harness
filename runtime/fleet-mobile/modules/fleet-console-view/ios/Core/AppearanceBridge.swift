@@ -125,7 +125,8 @@ public enum AppearanceBridge {
   public static let messageObject = "fleetAppearance"
   private static let maxSmallBody = 1024
   private static let maxOpenBody = 2400
-  private static let maxStoreBody = DeviceStorage.maxValueBytes * 2 + 8192
+  // 값 상한 512 KiB UTF-8 + JSON 이스케이프 여유(Android AppearanceBridge.MAX_STORE_BODY 2 MiB와 일치).
+  private static let maxStoreBody = 2 * 1024 * 1024
   private static let chromeTop: Set<String> = ["bg", "bg-deep", "scrim"]
   private static let chromeBottom: Set<String> = ["bg", "bg-deep", "surface", "scrim"]
 
