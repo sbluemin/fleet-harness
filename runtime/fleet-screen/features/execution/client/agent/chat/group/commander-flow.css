@@ -79,18 +79,26 @@
 }
 
 .commander-flow-plate-ribbon {
+  display: block;
   width: 100%;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-lg);
   border: 1px solid var(--hairline-column);
   background: var(--surface-panel);
   color: var(--text-primary);
+  font: inherit;
   font-size: var(--t-md);
   font-weight: var(--weight-medium);
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+
+.commander-flow-plate-ribbon:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
 }
 
 .commander-flow-plate-outcome {

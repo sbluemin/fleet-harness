@@ -21,6 +21,7 @@ import {
 } from "./commander-flow-model.js";
 import { FlowPacket } from "./commander-flow-packet.js";
 import {
+  buildRibbonAccessibleName,
   buildRibbonPlateText,
   computeAnchorScrollAdjustment,
   computeSelectionLoopRange,
@@ -145,9 +146,19 @@ export function CommanderFlowConversation({
   const loopElementsRef = React.useRef<Map<string, HTMLElement>>(new Map());
   const elementLoopIdRef = React.useRef<WeakMap<Element, string>>(new WeakMap());
   const measuredHeightsRef = React.useRef<Map<string, number>>(new Map());
+  const estimatedHeightsRef = React.useRef<Map<string, {
+    readonly outcomeText: string | null;
+    readonly variant: "canvas" | "thread";
+    readonly width: number;
+    readonly errorCount: number;
+    readonly hasAttachments: boolean;
+    readonly height: number;
+  }>>(new Map());
   const prevModesRef = React.useRef<ReadonlyMap<string, boolean>>(new Map());
+  const prevMeasuredWidthRef = React.useRef(860);
   const lastSelectionRef = React.useRef<ReadonlySet<string>>(EMPTY_STRING_SET);
   const pendingAnchorRef = React.useRef<{ readonly loopId: string; readonly offsetTop: number } | null>(null);
+  const pendingFocusRestoreRef = React.useRef<string | null>(null);
 
   // 실시간 작업 중인 참여자들의 활동 문구("파일 읽는 중", "명령 실행 중" 등)를 구독한다.
   const objectiveParticipantIds = React.useMemo(
@@ -182,9 +193,11 @@ export function CommanderFlowConversation({
     ioVisibleRef.current.clear();
     ioReadyRef.current = false;
     measuredHeightsRef.current.clear();
+    estimatedHeightsRef.current.clear();
     prevModesRef.current = new Map();
     lastSelectionRef.current = EMPTY_STRING_SET;
     pendingAnchorRef.current = null;
+    pendingFocusRestoreRef.current = null;
   }, [snapshot.rootObjectiveId]);
 
   const toggleLoop = React.useCallback((loopId: string, currentlyOpen: boolean) => {
@@ -359,17 +372,38 @@ export function CommanderFlowConversation({
   });
 
   React.useLayoutEffect(() => {
+    const modesChanged = !modesEqual(prevModesRef.current, loopModes);
+    const widthChanged = prevMeasuredWidthRef.current !== containerWidth;
     prevModesRef.current = loopModes;
+    prevMeasuredWidthRef.current = containerWidth;
     const log = logRef.current;
     if (!log) return;
-    for (const [id, isReal] of loopModes) {
-      if (!isReal) continue;
-      const el = loopElementsRef.current.get(id);
-      if (el?.isConnected) {
-        const h = el.getBoundingClientRect().height;
-        if (h > 0) measuredHeightsRef.current.set(id, h);
+
+    // 포커스를 받아 글자판→실물로 승격된 루프에서 버튼이 교체된 경우(예: thread 변형) 페인트 전에 포커스를 이어준다.
+    const restoreFocusLoopId = pendingFocusRestoreRef.current;
+    if (restoreFocusLoopId && loopModes.get(restoreFocusLoopId) === true) {
+      pendingFocusRestoreRef.current = null;
+      const article = loopElementsRef.current.get(restoreFocusLoopId);
+      if (article?.isConnected && !article.contains(document.activeElement)) {
+        const btn = article.querySelector<HTMLElement>(
+          "button.commander-flow-ribbon, button.commander-flow-thread-toggle, button.commander-flow-collapse-btn, button",
+        );
+        btn?.focus({ preventScroll: true });
       }
     }
+
+    // 모드나 폭이 바뀐 렌더에서만 실물 루프 높이를 실측해 스트리밍 중 불필요한 강제 레이아웃을 막는다.
+    if (modesChanged || widthChanged) {
+      for (const [id, isReal] of loopModes) {
+        if (!isReal) continue;
+        const el = loopElementsRef.current.get(id);
+        if (el?.isConnected) {
+          const h = el.getBoundingClientRect().height;
+          if (h > 0) measuredHeightsRef.current.set(id, h);
+        }
+      }
+    }
+
     const anchor = pendingAnchorRef.current;
     pendingAnchorRef.current = null;
     if (anchor && !nearBottomRef.current) {
@@ -452,6 +486,9 @@ export function CommanderFlowConversation({
         onFocusCapture={(event) => {
           const target = event.target instanceof Element ? event.target : null;
           const id = target?.closest("[data-flow-loop]")?.getAttribute("data-flow-loop") ?? null;
+          if (id && target?.closest(".commander-flow-plate-ribbon")) {
+            pendingFocusRestoreRef.current = id;
+          }
           setFocusedLoopId((cur) => (cur === id ? cur : id));
         }}
         onBlurCapture={(event) => {
@@ -490,9 +527,38 @@ export function CommanderFlowConversation({
             const isOpen = forcedOpen ? true : (toggledLoops[loop.id] ?? defaultOpen);
             const activeInspector = inspected?.loopId === loop.id ? inspected : null;
             const isReal = loopModes.get(loop.id) ?? true;
-            const plateHeight = isReal
-              ? null
-              : (measuredHeightsRef.current.get(loop.id) ?? estimateLoopHeight(loop, variant, containerWidth));
+            let plateHeight: number | null = null;
+            if (!isReal) {
+              const measured = measuredHeightsRef.current.get(loop.id);
+              if (measured !== undefined) {
+                plateHeight = measured;
+              } else {
+                const outcomeText = loop.outcome?.text ?? null;
+                const errorCount = loop.errors.length;
+                const hasAttachments = Boolean(loop.triggerMessage?.attachments?.length);
+                const cached = estimatedHeightsRef.current.get(loop.id);
+                if (
+                  cached
+                  && cached.outcomeText === outcomeText
+                  && cached.variant === variant
+                  && cached.width === containerWidth
+                  && cached.errorCount === errorCount
+                  && cached.hasAttachments === hasAttachments
+                ) {
+                  plateHeight = cached.height;
+                } else {
+                  plateHeight = estimateLoopHeight(loop, variant, containerWidth);
+                  estimatedHeightsRef.current.set(loop.id, {
+                    outcomeText,
+                    variant,
+                    width: containerWidth,
+                    errorCount,
+                    hasAttachments,
+                    height: plateHeight,
+                  });
+                }
+              }
+            }
 
             return (
               <FlowLoopSection
@@ -544,6 +610,112 @@ export function CommanderFlowConversation({
   );
 }
 
+interface FlowLoopSectionProps {
+  readonly loop: FlowLoop;
+  readonly variant: "canvas" | "thread";
+  readonly isReal: boolean;
+  readonly plateHeight: number | null;
+  readonly isOpen: boolean;
+  readonly canCollapse: boolean;
+  readonly showOutcomeMark: boolean;
+  readonly language: ConsoleLocale | undefined;
+  readonly inspector: InspectedItem | null;
+  readonly onRegisterElement: (loopId: string, el: HTMLElement | null) => void;
+  readonly onToggle: (loopId: string, currentlyOpen: boolean) => void;
+  readonly onNodeClick: (loopId: string, node: FlowNode) => void;
+  readonly onEdgeClick: (loopId: string, edge: FlowEdge) => void;
+  readonly onCloseInspector: () => void;
+  readonly onOpenLedger?: (objectiveId: string) => void;
+  readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
+  readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
+}
+
+function sameSpeakerList(a: readonly ConversationSpeaker[], b: readonly ConversationSpeaker[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.kind !== y.kind
+      || x.name !== y.name
+      || x.objectiveId !== y.objectiveId
+      || x.mark?.number !== y.mark?.number
+      || x.mark?.tone !== y.mark?.tone
+    ) return false;
+  }
+  return true;
+}
+
+function sameOutcome(a: FlowLoop["outcome"], b: FlowLoop["outcome"]): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id
+    && a.text === b.text
+    && a.streaming === b.streaming
+    && (a.attachments?.length ?? 0) === (b.attachments?.length ?? 0)
+    && a.speaker.kind === b.speaker.kind
+    && a.speaker.name === b.speaker.name
+    && a.speaker.objectiveId === b.speaker.objectiveId
+    && a.speaker.mark?.number === b.speaker.mark?.number
+    && a.speaker.mark?.tone === b.speaker.mark?.tone
+  );
+}
+
+/** 스트리밍 중 buildCommanderFlow가 새 FlowLoop 배열을 만들어도 변하지 않은 글자판·접힌 실물 루프의 재렌더를 건너뛴다. */
+function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSectionProps): boolean {
+  if (
+    prev.isReal !== next.isReal
+    || prev.plateHeight !== next.plateHeight
+    || prev.isOpen !== next.isOpen
+    || prev.canCollapse !== next.canCollapse
+    || prev.showOutcomeMark !== next.showOutcomeMark
+    || prev.variant !== next.variant
+    || prev.language !== next.language
+    || prev.inspector !== next.inspector
+    || prev.onRegisterElement !== next.onRegisterElement
+    || prev.onToggle !== next.onToggle
+    || prev.onNodeClick !== next.onNodeClick
+    || prev.onEdgeClick !== next.onEdgeClick
+    || prev.onCloseInspector !== next.onCloseInspector
+    || prev.onOpenLedger !== next.onOpenLedger
+    || prev.onOpenUISend !== next.onOpenUISend
+    || prev.onOpenUIDraft !== next.onOpenUIDraft
+  ) return false;
+  if (prev.loop === next.loop) return true;
+  if (!prev.isReal && !next.isReal) {
+    return (
+      prev.loop.id === next.loop.id
+      && prev.loop.status === next.loop.status
+      && prev.loop.prompt === next.loop.prompt
+      && prev.loop.durationLabel === next.loop.durationLabel
+      && prev.loop.steps.length === next.loop.steps.length
+      && sameSpeakerList(prev.loop.miniActors, next.loop.miniActors)
+      && sameOutcome(prev.loop.outcome, next.loop.outcome)
+    );
+  }
+  if (
+    prev.isReal
+    && !prev.isOpen
+    && prev.variant === "canvas"
+    && prev.loop.errors.length === 0
+    && next.loop.errors.length === 0
+    && !prev.loop.triggerMessage?.attachments?.length
+    && !next.loop.triggerMessage?.attachments?.length
+  ) {
+    return (
+      prev.loop.id === next.loop.id
+      && prev.loop.status === next.loop.status
+      && prev.loop.prompt === next.loop.prompt
+      && prev.loop.durationLabel === next.loop.durationLabel
+      && sameSpeakerList(prev.loop.miniActors, next.loop.miniActors)
+      && sameOutcome(prev.loop.outcome, next.loop.outcome)
+    );
+  }
+  return false;
+}
+
 const FlowLoopSection = React.memo(function FlowLoopSection({
   loop,
   variant,
@@ -562,25 +734,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   onOpenLedger,
   onOpenUISend,
   onOpenUIDraft,
-}: {
-  readonly loop: FlowLoop;
-  readonly variant: "canvas" | "thread";
-  readonly isReal: boolean;
-  readonly plateHeight: number | null;
-  readonly isOpen: boolean;
-  readonly canCollapse: boolean;
-  readonly showOutcomeMark: boolean;
-  readonly language: ConsoleLocale | undefined;
-  readonly inspector: InspectedItem | null;
-  readonly onRegisterElement: (loopId: string, el: HTMLElement | null) => void;
-  readonly onToggle: (loopId: string, currentlyOpen: boolean) => void;
-  readonly onNodeClick: (loopId: string, node: FlowNode) => void;
-  readonly onEdgeClick: (loopId: string, edge: FlowEdge) => void;
-  readonly onCloseInspector: () => void;
-  readonly onOpenLedger?: (objectiveId: string) => void;
-  readonly onOpenUISend?: (reply: string, speaker: ConversationSpeaker) => void;
-  readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
-}) {
+}: FlowLoopSectionProps) {
   const t = getGroupT(language);
   const bindArticleRef = React.useCallback(
     (el: HTMLElement | null) => onRegisterElement(loop.id, el),
@@ -591,7 +745,13 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   const handleEdge = React.useCallback((edge: FlowEdge) => onEdgeClick(loop.id, edge), [loop.id, onEdgeClick]);
 
   if (!isReal) {
-    const ribbonText = buildRibbonPlateText(loop, t("group.flow.expand"));
+    const expandLabel = t("group.flow.expand");
+    const ribbonText = buildRibbonPlateText(loop, expandLabel);
+    const hasPlateButton = variant === "canvas" || loop.steps.length > 0;
+    const threadActorNames = variant === "thread" ? loop.miniActors.map((actor) => actor.name).join(" · ") : "";
+    const plateAriaLabel = variant === "canvas"
+      ? buildRibbonAccessibleName(loop, expandLabel)
+      : `${t("group.flow.stepCount", { count: loop.steps.length })}${threadActorNames ? ` · ${threadActorNames}` : ""}`;
     const outcomeText = loop.outcome ? `${loop.outcome.speaker.name}\n${stripMarkdownToPlainText(loop.outcome.text)}` : null;
     return (
       <article
@@ -601,9 +761,21 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         data-flow-status={loop.status}
         style={plateHeight !== null ? { height: `${plateHeight}px` } : undefined}
       >
-        <div className="commander-flow-plate-ribbon" onClick={handleToggle}>
-          {ribbonText}
-        </div>
+        {hasPlateButton ? (
+          <button
+            type="button"
+            className="commander-flow-plate-ribbon"
+            aria-expanded={false}
+            aria-label={plateAriaLabel}
+            onClick={handleToggle}
+          >
+            {ribbonText}
+          </button>
+        ) : (
+          <div className="commander-flow-plate-ribbon">
+            {ribbonText}
+          </div>
+        )}
         {loop.outcome && outcomeText !== null ? (
           <div className="commander-flow-plate-outcome" data-entry-id={loop.outcome.id}>
             {outcomeText}
@@ -734,7 +906,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
       ) : null}
     </article>
   );
-});
+}, areFlowLoopPropsEqual);
 
 function N8nFlowBoard({
   loop,

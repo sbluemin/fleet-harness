@@ -34,6 +34,14 @@ export function buildRibbonPlateText(loop: FlowLoop, expandLabel: string): strin
   return parts.join(" ");
 }
 
+/** 실물 접힌 리본 단추(`aria-hidden` 장식 제외)와 같은 접근 이름을 조합한다. */
+export function buildRibbonAccessibleName(loop: FlowLoop, expandLabel: string): string {
+  const parts: string[] = [loop.prompt];
+  if (loop.durationLabel) parts.push(loop.durationLabel);
+  if (expandLabel) parts.push(expandLabel);
+  return parts.join(" ");
+}
+
 /**
  * 미측정 접힌 루프의 예상 높이(px). 실측 전 글자판 초기 높이에 쓰며,
  * 요소 폭(`containerWidth`)이 좁아지면 결과 말풍선의 줄바꿈 예상 줄 수를 늘린다.

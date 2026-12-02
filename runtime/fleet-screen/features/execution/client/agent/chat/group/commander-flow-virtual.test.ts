@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { FlowLoop } from "./commander-flow-model.js";
 import {
+  buildRibbonAccessibleName,
   buildRibbonPlateText,
   computeAnchorScrollAdjustment,
   computeSelectionLoopRange,
@@ -96,6 +97,8 @@ describe("commander-flow lightweight text-plate virtualization", () => {
       },
     });
     expect(buildRibbonPlateText(loopWithOutcome, "플로우")).toBe("✓ Prompt for l-out 지휘관 → dev-a 1초 플로우");
+    // 실물 리본에서 체크·미니 칩 체인은 aria-hidden이므로 접근 이름은 프롬프트·소요·펼치기 문구만 포함한다.
+    expect(buildRibbonAccessibleName(loopWithOutcome, "플로우")).toBe("Prompt for l-out 1초 플로우");
 
     // 요소 폭이 좁아지면(예: 브라우저 칸 열림) 줄바꿈 증가로 추정 높이가 커진다.
     const wideH = estimateLoopHeight(loopWithOutcome, "canvas", 900);
