@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { createPortal } from "react-dom";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph, useSelect } from "@fleet-console/ui/react";
 import { SettingsRow } from "../../../settings/client/preferences-context.js";
 import { TASKFORCE_CHAIN_LIMITS, type TaskforceChainLimit } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
@@ -26,7 +26,9 @@ export function TaskforceChainLimitRow({ value, language, onChange }: { readonly
     <SettingsRow label={label} hint={t("taskforce.chainLimitHint")}>
       <div {...select.rootProps} className={`${select.rootProps.className} fc-select--compact`}>
         <button {...select.triggerProps} className="fc-row-value" aria-label={label}><span className="fc-row-value-text">{options.find((option) => option.value === keyOf(value))?.label}</span></button>
-        {select.isOpen ? createPortal(<ul {...select.listboxProps} aria-label={label}>{options.map((option, index) => <li key={option.value} {...select.getOptionProps(index)} className="fc-select__option">{option.label}<MenuCheckGlyph className="fc-select__check" size={14} /></li>)}</ul>, document.body) : null}
+        <PopupPortal open={select.isOpen} mode="modal">
+          <ul {...select.listboxProps} aria-label={label}>{options.map((option, index) => <li key={option.value} {...select.getOptionProps(index)} className="fc-select__option">{option.label}<MenuCheckGlyph className="fc-select__check" size={14} /></li>)}</ul>
+        </PopupPortal>
       </div>
     </SettingsRow>
   </section>;
