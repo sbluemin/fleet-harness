@@ -149,8 +149,18 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
 
   /** 서버별(`origin`) 직렬 실행 큐 — 추가·재페어링·open·session-lost·reopen이 한 줄에 선다. */
   const serverQueues = new Map<string, Promise<void>>();
+  /** 서버별 현재 망을 기다리는 진행 중 join의 중단 제어기 — 잊기·다시 페어링이 걸린 join을 즉시 끊는다. */
+  const activeJoinAbortByServer = new Map<string, AbortController>();
   /** 서버별(`origin`) join 토큰 버킷 예산. */
   const joinBuckets = new Map<string, BucketState>();
+
+  const abortInFlightJoin = (serverKey: string | null): void => {
+    if (!serverKey) return;
+    const active = activeJoinAbortByServer.get(serverKey);
+    if (active && !active.signal.aborted) {
+      active.abort();
+    }
+  };
 
   const enqueueForServer = async <T>(serverKey: string, task: () => Promise<T>): Promise<T> => {
     const previous = serverQueues.get(serverKey) ?? Promise.resolve();
@@ -243,8 +253,11 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
       }
 
       const payload = deps.deviceName ? JSON.stringify({ device: deps.deviceName }) : "{}";
+      const attemptAbort = new AbortController();
+      activeJoinAbortByServer.set(serverKey, attemptAbort);
 
       let response;
+      let bodyBuffer: Buffer;
       try {
         response = await sendJoinRequest({
           origin: current.origin,
@@ -253,22 +266,21 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
           pathWithSearch: JOIN_PATH,
           headers,
           body: payload,
+          signal: attemptAbort.signal,
           agent: false,
           timeoutMs,
         });
+        bodyBuffer = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
       } catch (error: unknown) {
         if (error instanceof RelayPinMismatchError) {
           deps.log?.(`connection-join pin mismatch id=${id}`);
           return { kind: "pairing-needed" };
         }
         return { kind: "unreachable", retryAfterMs: null };
-      }
-
-      let bodyBuffer: Buffer;
-      try {
-        bodyBuffer = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
-      } catch {
-        return { kind: "unreachable", retryAfterMs: null };
+      } finally {
+        if (activeJoinAbortByServer.get(serverKey) === attemptAbort) {
+          activeJoinAbortByServer.delete(serverKey);
+        }
       }
 
       const json = parseJsonRecord(bodyBuffer);
@@ -386,6 +398,8 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
     }
 
     // 3. 승인된 뒤에야 서버별 join 직렬 큐에서 토큰이 실린 POST /api/v1/join을 보낸다.
+    //    이미 같은 서버에 걸려 있는 join이 있으면 연결을 끊어 기다리지 않고 자기 차례를 받는다(순서 보장은 유지).
+    abortInFlightJoin(link.origin);
     return enqueueForServer(link.origin, async (): Promise<AddRemoteConnectionResult> => {
       const latestExisting = registry.findByOrigin(link.origin);
       const headers: Record<string, string> = {
@@ -405,7 +419,11 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
         ...(deps.deviceName ? { device: deps.deviceName } : {}),
       });
 
+      const attemptAbort = new AbortController();
+      activeJoinAbortByServer.set(link.origin, attemptAbort);
+
       let response;
+      let bodyBuffer: Buffer;
       try {
         response = await sendJoinRequest({
           origin: link.origin,
@@ -414,21 +432,20 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
           pathWithSearch: JOIN_PATH,
           headers,
           body,
+          signal: attemptAbort.signal,
           agent: false,
           timeoutMs,
         });
+        bodyBuffer = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
       } catch (error: unknown) {
         if (error instanceof RelayPinMismatchError) {
           return { ok: false, reason: "remote_link_fingerprint_mismatch" };
         }
         return { ok: false, reason: "remote_link_unreachable" };
-      }
-
-      let bodyBuffer: Buffer;
-      try {
-        bodyBuffer = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
-      } catch {
-        return { ok: false, reason: "remote_link_unreachable" };
+      } finally {
+        if (activeJoinAbortByServer.get(link.origin) === attemptAbort) {
+          activeJoinAbortByServer.delete(link.origin);
+        }
       }
 
       const json = parseJsonRecord(bodyBuffer);
@@ -494,6 +511,12 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
   };
 
   const forget = async (id: string): Promise<{ readonly ok: true }> => {
+    const existing = registry.get(id);
+    if (!existing || existing.kind === "home" || existing.managedKey !== null) {
+      throw new Error("bridge_rejected:invalid_args");
+    }
+    // 걸려 있는 join이 있으면 먼저 망 연결을 끊어 사람이 응답 없는 서버를 기다리지 않게 한다.
+    abortInFlightJoin(existing.origin);
     const { removed, connection } = registry.forget(id);
     if (!removed || !connection) {
       throw new Error("bridge_rejected:invalid_args");

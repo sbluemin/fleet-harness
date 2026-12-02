@@ -91,6 +91,12 @@ export interface ConnectionRelay {
 }
 
 const DEFAULT_RELAY_TIMEOUT_MS = 0; // SSE 및 장시간 스트림은 타임아웃 없이 취소 신호로 끝낸다.
+/**
+ * 서버당 상류 TCP 연결 상한.
+ * 화면 하나가 서버당 상시 SSE 스트림 2~3개와 동시 REST·미디어 요청을 함께 여므로
+ * 구 Chromium 6연결 한도보다 여유를 두되(12), 폭주 시 서버 소켓 고갈을 막는다.
+ */
+export const RELAY_MAX_SOCKETS_PER_SERVER = 12;
 const MAX_401_INSPECT_BYTES = 64 * 1024;
 const MAX_RELAY_ID_LENGTH = 128;
 const RELAY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
@@ -218,14 +224,16 @@ export function connectPinnedTlsSocket(
 
 /**
  * 연결·지문 하나에만 묶인 `https.Agent`.
- * 새 소켓을 열 때마다 `connectPinnedTlsSocket`으로 지문을 검증한 뒤에만 HTTP 요청에 넘기므로
+ * 새 소켓을 열 때마다 `secureConnect`에서 지문을 직접 대조한 뒤에만 callback으로 HTTP 요청에 넘기므로
  * 지문이 어긋난 서버에는 HTTP 요청 바이트가 단 한 바이트도 전송되지 않는다.
+ * (향후 시스템/환경 프록시 지원이 필요하면 이 `createConnection` 한 곳에서 HTTP CONNECT 터널을 연 뒤
+ * `tls.connect({ socket: tunnelSocket })`로 감싸 동일 지문 대조를 적용한다.)
  */
 class PinnedHttpsAgent extends https.Agent {
   private readonly expectedFingerprint: string;
 
   constructor(expectedFingerprint: string, options: https.AgentOptions = {}) {
-    super({ keepAlive: true, maxSockets: 64, ...options });
+    super({ keepAlive: true, maxSockets: RELAY_MAX_SOCKETS_PER_SERVER, ...options });
     this.expectedFingerprint = normalizeFingerprint(expectedFingerprint);
   }
 
@@ -233,6 +241,11 @@ class PinnedHttpsAgent extends https.Agent {
     options: https.RequestOptions,
     callback?: (err: Error | null, stream: Duplex) => void,
   ): Duplex | null | undefined {
+    // callback 없이 미검증 소켓을 먼저 돌려주면 핸드셰이크 직후 요청 바이트가 새어 나갈 수 있으므로 금지한다.
+    if (typeof callback !== "function") {
+      throw new Error("pinned_https_agent_callback_required");
+    }
+
     const rawHost = String(options.host ?? options.hostname ?? "");
     const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
     const port = Number(options.port ?? 443);
@@ -243,18 +256,6 @@ class PinnedHttpsAgent extends https.Agent {
       rejectUnauthorized: false,
       ...(net.isIP(host) === 0 ? { servername: host } : {}),
     });
-
-    if (!callback) {
-      // callback 없는 동기 경로에서도 secureConnect 검증을 건다.
-      tlsSocket.once("secureConnect", () => {
-        const peer = tlsSocket.getPeerX509Certificate();
-        const presented = peer ? normalizeFingerprint(peer.fingerprint256) : null;
-        if (!presented || presented !== this.expectedFingerprint) {
-          tlsSocket.destroy(new RelayPinMismatchError());
-        }
-      });
-      return tlsSocket;
-    }
 
     let done = false;
     const finish = (err: Error | null, socket?: tls.TLSSocket): void => {
@@ -596,7 +597,7 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
     const existing = httpAgents.get(cacheKey);
     if (existing) return existing.agent;
     destroyAgentsForConnection(connection.id);
-    const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
+    const agent = new http.Agent({ keepAlive: true, maxSockets: RELAY_MAX_SOCKETS_PER_SERVER });
     httpAgents.set(cacheKey, { connectionId: connection.id, agent });
     return agent;
   };

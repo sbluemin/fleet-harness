@@ -106,7 +106,8 @@ export const MIN_TITLE_BAR_BAND_HEIGHT = 24;
 export const MAX_TITLE_BAR_BAND_HEIGHT = 128;
 
 const BCP47_LOCALE_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
-const SAFE_COLOR_PATTERN = /^(?:#[\da-fA-F]{3,4}|#[\da-fA-F]{6}|#[\da-fA-F]{8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-zA-Z.,%\s/+-]{1,54}\))$/u;
+/** `shell.setAppearance`의 sRGB 16진수 색 형식(`#rrggbb` 또는 `#rrggbbaa`). */
+export const SRGB_HEX_COLOR_PATTERN = /^#(?:[\da-fA-F]{6}|[\da-fA-F]{8})$/u;
 const MAX_URL_LENGTH = 4096;
 
 /**
@@ -154,8 +155,8 @@ function validateEmptyObject(raw: unknown): Record<string, never> | null {
   return Object.keys(raw).length === 0 ? {} : null;
 }
 
-function isSafeColorString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 64 && SAFE_COLOR_PATTERN.test(value);
+export function isSrgbHexColor(value: unknown): value is string {
+  return typeof value === "string" && SRGB_HEX_COLOR_PATTERN.test(value);
 }
 
 function validateLocaleArgs(raw: unknown): { readonly locale: string } | null {
@@ -171,13 +172,13 @@ function validateAppearanceArgs(raw: unknown): BridgeAppearanceInput | null {
   if (!isPlainRecord(raw)) return null;
   const { scheme, background, foreground, surfaces } = raw;
   if (scheme !== "light" && scheme !== "dark") return null;
-  if (!isSafeColorString(background) || !isSafeColorString(foreground)) return null;
+  if (!isSrgbHexColor(background) || !isSrgbHexColor(foreground)) return null;
   if (surfaces === undefined) {
     return { scheme, background, foreground };
   }
   if (!isPlainRecord(surfaces)) return null;
   const { bg, bgDeep, surface, scrim } = surfaces;
-  if (!isSafeColorString(bg) || !isSafeColorString(bgDeep) || !isSafeColorString(surface) || !isSafeColorString(scrim)) {
+  if (!isSrgbHexColor(bg) || !isSrgbHexColor(bgDeep) || !isSrgbHexColor(surface) || !isSrgbHexColor(scrim)) {
     return null;
   }
   return { scheme, background, foreground, surfaces: { bg, bgDeep, surface, scrim } };

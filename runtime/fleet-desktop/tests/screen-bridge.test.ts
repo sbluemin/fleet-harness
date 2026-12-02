@@ -554,6 +554,33 @@ describe("--own-screen boot sequence and home-server seam", () => {
     expect(desktopState.locale.load()).toBe("ko");
     await controller.handlers["shell.openExternal"]({ url: "https://example.com" }, mainCaller);
     expect(openedUrls).toEqual(["https://example.com"]);
+
+    // setAppearance enforces sRGB #rrggbb / #rrggbbaa hex colors and keeps last valid value + logs on invalid input
+    const appearanceLogs: string[] = [];
+    const appliedAppearances: Array<{ background: string; foreground: string }> = [];
+    const appearanceController = createOwnScreenController({
+      platform: "darwin",
+      appVersion: "0.49.2",
+      initialLocale: "en",
+      deviceStorage,
+      desktopState,
+      openExternal: async () => undefined,
+      getWindow: () => fakeWin,
+      onAppearanceChanged: (a) => appliedAppearances.push({ background: a.background, foreground: a.foreground }),
+      log: (msg) => appearanceLogs.push(msg),
+    });
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "#121212", foreground: "#e5e7eb" })).not.toBeNull();
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "#121212cc", foreground: "#e5e7ebff" })).not.toBeNull();
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "#fff", foreground: "#e5e7eb" })).toBeNull();
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "rgb(1, 2, 3)", foreground: "#e5e7eb" })).toBeNull();
+    expect(SHELL_BRIDGE_ACTIONS.setAppearance.validate({ scheme: "dark", background: "oklch(0.2 0 0)", foreground: "#e5e7eb" })).toBeNull();
+
+    await appearanceController.handlers["shell.setAppearance"]({ scheme: "dark", background: "#1a1b1c", foreground: "#f0f1f2" }, mainCaller);
+    await appearanceController.handlers["shell.setAppearance"]({ scheme: "dark", background: "rgb(0,0,0)", foreground: "#f0f1f2" }, mainCaller);
+    expect(appliedAppearances).toEqual([{ background: "#1a1b1c", foreground: "#f0f1f2" }]);
+    expect(appearanceLogs.some((line) => line.includes("setAppearance"))).toBe(true);
+    appearanceController.dispose();
+
     controller.dispose();
   });
 });

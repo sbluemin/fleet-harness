@@ -1249,11 +1249,13 @@ async function boot(): Promise<void> {
           refreshNativeChrome();
         },
         onAppearanceChanged: (appearance, backdropTransparent) => {
-          const hex = /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/iu;
-          const color = backdropTransparent
-            ? "#00000000"
-            : hex.test(appearance.background) ? appearance.background : INITIAL_WINDOWS_TITLE_BAR_OVERLAY.color;
-          const symbolColor = hex.test(appearance.foreground) ? appearance.foreground : INITIAL_WINDOWS_TITLE_BAR_OVERLAY.symbolColor;
+          const hex = /^#(?:[\da-f]{6}|[\da-f]{8})$/iu;
+          if (!hex.test(appearance.background) || !hex.test(appearance.foreground)) {
+            logger.info("own-screen onAppearanceChanged ignored non-sRGB-hex color; keeping last valid overlay");
+            return;
+          }
+          const color = backdropTransparent ? "#00000000" : appearance.background;
+          const symbolColor = appearance.foreground;
           overlayRefresher?.applyOverlay({
             color,
             symbolColor,

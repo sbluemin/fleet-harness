@@ -1,12 +1,13 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 
-import type {
-  BridgeAppearanceInput,
-  BridgeInsets,
-  BridgeTitleBarCutouts,
-  BridgeWindowState,
-  DesktopBootstrapData,
-  DesktopBridgeHandlers,
+import {
+  isSrgbHexColor,
+  type BridgeAppearanceInput,
+  type BridgeInsets,
+  type BridgeTitleBarCutouts,
+  type BridgeWindowState,
+  type DesktopBootstrapData,
+  type DesktopBridgeHandlers,
 } from "../bridge/index.js";
 import type { DesktopState } from "./desktop-state.js";
 import type { DeviceStorage } from "./device-storage.js";
@@ -212,6 +213,10 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "shell.setAppearance": (nextAppearance) => {
+      if (!isValidHexAppearance(nextAppearance)) {
+        deps.log?.("own-screen setAppearance rejected non-sRGB-hex color; keeping last valid appearance");
+        return { ok: true as const };
+      }
       appearance = nextAppearance;
       applyNativeAppearance();
       return { ok: true as const };
@@ -387,6 +392,17 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
   };
 }
 
+function isValidHexAppearance(input: BridgeAppearanceInput): boolean {
+  if (!isSrgbHexColor(input.background) || !isSrgbHexColor(input.foreground)) return false;
+  if (input.surfaces !== undefined) {
+    const { bg, bgDeep, surface, scrim } = input.surfaces;
+    if (!isSrgbHexColor(bg) || !isSrgbHexColor(bgDeep) || !isSrgbHexColor(surface) || !isSrgbHexColor(scrim)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function normalizeHexBackground(color: string): string | null {
-  return /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/iu.test(color) ? color : null;
+  return isSrgbHexColor(color) ? color : null;
 }
