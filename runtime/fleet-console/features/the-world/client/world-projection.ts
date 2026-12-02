@@ -694,7 +694,8 @@ export function buildWorldSnapshot(
     });
   });
 
-  // 2. 활성 Objective 클러스터(지휘관 + 작업 중 구성원) — 주의/실행 우선순위 정렬 후 소속 사령관 마을 외곽 위성 캠프 투영
+  // 2. 활성 Objective 클러스터(지휘관 + 작업 중 구성원) — 주의/실행 우선순위로 최대 8개를 선별하되,
+  // 선별된 집합은 원래 클러스터 순서를 유지해 상태 전이만으로 캠프 좌표(satIdx)가 뒤바뀌어 씬 리빌드가 발생하는 것을 방지한다.
   const clusterPriority = (cluster: (typeof clusters)[number]): number => {
     const needsTurn =
       cluster.row?.personTurnAt !== undefined
@@ -706,9 +707,18 @@ export function buildWorldSnapshot(
       || cluster.members.some((m) => !m.pending && m.progress === "running");
     return isActive ? 1 : 2;
   };
-  const visibleClusters = [...clusters]
-    .sort((a, b) => clusterPriority(a) - clusterPriority(b))
-    .slice(0, MAX_VISIBLE_OUTPOSTS);
+  const visibleClusters = clusters.length <= MAX_VISIBLE_OUTPOSTS
+    ? clusters
+    : (() => {
+        const selected = new Set(
+          clusters
+            .map((cluster, index) => ({ cluster, index, priority: clusterPriority(cluster) }))
+            .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+            .slice(0, MAX_VISIBLE_OUTPOSTS)
+            .map((entry) => entry.cluster.id),
+        );
+        return clusters.filter((cluster) => selected.has(cluster.id));
+      })();
   const satelliteCountByCommodore = new Map<string, number>();
   const placedOutposts: PlacedCircle[] = [];
 
@@ -793,15 +803,25 @@ export function buildWorldSnapshot(
     });
 
     // 완료(done)된 단계 구성원은 마당에서 퇴장시켜 인원 밀집을 방지한다 (진행 체크리스트 missions는 지휘관에 그대로 유지).
+    // 우선순위로 최대 인원을 선별하되, 선별된 구성원의 원래 순서를 유지해 상태 변화만으로 홈 슬롯이 바뀌지 않게 한다.
     const memberPriority = (member: (typeof cluster.members)[number]): number => {
       if (member.awaitingInput === true || member.progress === "awaiting") return 0;
       if (member.progress === "running") return 1;
       return 2;
     };
-    const liveMembers = cluster.members
-      .filter((m) => !m.pending && m.progress !== "done")
-      .sort((a, b) => memberPriority(a) - memberPriority(b))
-      .slice(0, MEMBER_OFFSETS.length);
+    const activeMembers = cluster.members.filter((m) => !m.pending && m.progress !== "done");
+    const liveMembers = activeMembers.length <= MEMBER_OFFSETS.length
+      ? activeMembers
+      : (() => {
+          const selectedIds = new Set(
+            activeMembers
+              .map((member, index) => ({ member, index, priority: memberPriority(member) }))
+              .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+              .slice(0, MEMBER_OFFSETS.length)
+              .map((entry) => entry.member.objectiveId),
+          );
+          return activeMembers.filter((member) => selectedIds.has(member.objectiveId));
+        })();
     liveMembers.forEach((member, mIdx) => {
       const offset = MEMBER_OFFSETS[mIdx]!;
       const memLook = resolveLookDetails(book, objectiveRecordAvatarKey(member.objectiveId));
