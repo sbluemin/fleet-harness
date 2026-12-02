@@ -32,10 +32,8 @@
     "typecheck": "tsc --noEmit --incremental -p core/client/tsconfig.json"
   },
   "dependencies": {
-    "@fleet-console/ai-gateway": "workspace:*",
     "@fleet-console/font-picker": "workspace:*",
     "@fleet-console/i18n": "workspace:*",
-    "@fleet-console/infra": "workspace:*",
     "@fleet-console/link": "workspace:*",
     "@fleet-console/markdown": "workspace:*",
     "@fleet-console/openui": "workspace:*",

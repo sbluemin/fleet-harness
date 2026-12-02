@@ -6,7 +6,7 @@ import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
 import { getT } from "./i18n/index.js";
 import { isSpendProvider, SpendRows } from "./spend-section.js";
-import type { QuotaWindow } from "@fleet-console/ai-gateway";
+import type { QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { beginLogin, creditBalanceText, expiredMessageKey, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, meterSeverity, needsConsoleLogin, useLoginCodeField, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
 import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins } from "./provider-login.js";
 import type { LoginProvider, ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";

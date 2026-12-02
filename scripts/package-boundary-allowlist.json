@@ -234,60 +234,6 @@
     "owner": "core"
   },
   {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/core/client/src/integration/types.ts",
-    "to": "runtime/fleet-core/foundation/infra/dist/http/catalog.js",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/features/commodore/client/commodore-routing-pool.tsx",
-    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/features/quota/client/mobile-settings.tsx",
-    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/features/quota/client/provider-login.ts",
-    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/features/quota/client/quota-panel.tsx",
-    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/features/quota/client/spend-section.tsx",
-    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/features/quota/client/summary-store.ts",
-    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/features/quota/client/toolbar-summary.tsx",
-    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R3",
-    "from": "runtime/fleet-screen/tests/claude-auth-client-fixture.test.ts",
-    "to": "runtime/fleet-core/features/ai-gateway/runtime/dist/index.js",
-    "owner": "screen-web"
-  },
-  {
     "rule": "R5",
     "from": "runtime/fleet-desktop/src/environment.ts",
     "to": "runtime/fleet-core/foundation/process/dist/index.js",
