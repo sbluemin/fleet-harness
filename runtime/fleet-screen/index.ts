@@ -14,6 +14,7 @@ export {
   type CreateScreenStorageOptions,
   type KeyValueStore,
   type ScreenStorage,
+  type SubscribableKeyValueStore,
 } from "./core/client/src/runtime/screen-storage.js";
 
 export {

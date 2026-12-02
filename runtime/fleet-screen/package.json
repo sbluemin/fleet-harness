@@ -10,11 +10,6 @@
       "import": "./index.ts",
       "default": "./index.ts"
     },
-    "./entry": {
-      "types": "./core/client/src/app/main.tsx",
-      "import": "./core/client/src/app/main.tsx",
-      "default": "./core/client/src/app/main.tsx"
-    },
     "./slots": {
       "types": "./slots/index.ts",
       "import": "./slots/index.ts",

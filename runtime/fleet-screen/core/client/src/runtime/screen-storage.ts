@@ -16,19 +16,23 @@ export interface KeyValueStore {
   get(key: string): string | null;
   set(key: string, value: string | null): void;
   /** 같은 탭 쓰기와 다른 탭 `storage` 이벤트(`localStorage` 폴백 한정)를 구독한다. */
+  subscribe?(key: string, listener: () => void): () => void;
+}
+
+export interface SubscribableKeyValueStore extends KeyValueStore {
   subscribe(key: string, listener: () => void): () => void;
 }
 
 export interface ScreenStorage {
   /** 기기 키 — 옛 이름 그대로 읽고 쓴다. */
-  readonly device: KeyValueStore;
+  readonly device: SubscribableKeyValueStore;
   /**
    * 서버 데이터 키 — `c:<connectionId>:<옛 키>`.
    * 집 서버(`isHome === true`)에서 접두 붙은 키가 없고 접두 없는 옛 키가 있으면 한 번 복사해 온다(옛 키는 지우지 않는다).
    */
-  forServer(connectionId: string, isHome: boolean): KeyValueStore;
+  forServer(connectionId: string, isHome: boolean): SubscribableKeyValueStore;
   /** 탭 수명 세션 저장소 — 서버 데이터 키는 `c:<connectionId>:<옛 키>`. */
-  forServerSession(connectionId: string): KeyValueStore;
+  forServerSession(connectionId: string): SubscribableKeyValueStore;
   /** 개수가 늘어나는 키(표면별·패널별 등)를 단일 JSON 맵으로 상한(maxEntries) 안에 유지한다. */
   boundedMap(scope: KeyValueStore, mapKey: string, maxEntries: number): BoundedKeyMap;
   /**
@@ -234,13 +238,13 @@ export function createScreenStorage(options: CreateScreenStorageOptions): Screen
   if (usesBrowserLocalStorage) win?.addEventListener("storage", onStorage);
   doc?.addEventListener("visibilitychange", onVisibilityChange);
 
-  const device: KeyValueStore = {
+  const device: SubscribableKeyValueStore = {
     get: (key) => readRaw(key),
     set: (key, value) => writeRaw(key, value),
     subscribe: (key, listener) => subscribeKey(keyListeners, key, listener),
   };
 
-  const forServer = (connectionId: string, isHome: boolean): KeyValueStore => ({
+  const forServer = (connectionId: string, isHome: boolean): SubscribableKeyValueStore => ({
     get(key: string): string | null {
       const scoped = serverStorageKey(connectionId, key);
       const current = readRaw(scoped);
@@ -263,7 +267,7 @@ export function createScreenStorage(options: CreateScreenStorageOptions): Screen
     },
   });
 
-  const forServerSession = (connectionId: string): KeyValueStore => ({
+  const forServerSession = (connectionId: string): SubscribableKeyValueStore => ({
     get(key: string): string | null {
       const scoped = serverStorageKey(connectionId, key);
       if (sessionCache.has(scoped)) return sessionCache.get(scoped) ?? null;

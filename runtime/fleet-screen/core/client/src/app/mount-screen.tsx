@@ -7,7 +7,7 @@ import "@fontsource-variable/cascadia-code";
 import "@fontsource-variable/fira-code";
 import "@fontsource-variable/source-code-pro";
 
-import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StrictMode, useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 
@@ -18,7 +18,7 @@ import "../styles/components.css";
 import "../../../../features/settings/client/settings-pane.css";
 import "../../../../features/remote-access/client/console-section.css";
 
-import type { MountScreen, ScreenHandle, ScreenSlots, ServerConnection, TitleBar } from "../../../../slots/index.js";
+import type { MountScreen, ScreenHandle, ScreenSlots, TitleBar } from "../../../../slots/index.js";
 import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
 import { failGlobalSettingsLoad, hydrateGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
@@ -36,6 +36,7 @@ import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.
 import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } from "../integration/feature-registry.js";
 import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance } from "../integration/mobile-appearance-store.js";
 import { installModalOpenMarker } from "../integration/modal-open-marker.js";
+import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { installObjectiveArchive } from "../integration/objective-archive.js";
 import { connectObjectiveRecordsSse, disconnectObjectiveRecordsSse, subscribeConsoleChannel } from "../integration/objective-records-sse.js";
 import {
@@ -70,7 +71,6 @@ import {
   bindTransitionalServer,
   bindTransitionalSlots,
   bindTransitionalStorage,
-  getTransitionalServer,
 } from "../runtime/transitional/index.js";
 import { App } from "./app.js";
 
@@ -459,7 +459,7 @@ function ActiveServerAppHost({
       <FeatureRegistryProvider value={registry}>
         <ComposerTopEntriesProvider value={registry.composerTopEntries}>
           <GroupClusterProvider value={registry.objectiveRecordClusters}>
-            <App key={store.id} />
+            <App key={store.id} managed={slots.shell.managed} connectionId={store.id} />
           </GroupClusterProvider>
         </ComposerTopEntriesProvider>
       </FeatureRegistryProvider>
@@ -480,26 +480,12 @@ function MountedScreenRoot({
   const activeStore = useActiveServerStore();
   const locale = useConsoleLocale();
   const [featureRegistry, setFeatureRegistry] = useState<FeatureRegistry | null>(null);
-  const bootedRegistryRef = useRef(false);
 
-  // 활성 서버가 실제로 바뀔 때만 과도기 창구·싱글턴을 원자적으로 교체한다(StrictMode 이중 실행에서 세대 오상승 방지).
-  const prevActiveIdRef = useRef<string | null>(activeStore?.id ?? null);
-  if (getTransitionalServer() !== activeStore) {
-    if (prevActiveIdRef.current !== null && prevActiveIdRef.current !== (activeStore?.id ?? null)) {
-      disconnectObjectiveRecordsSse();
-      resetBootSnapshots();
-      resetConsoleStoreForConnectionSwitch();
-    }
-    prevActiveIdRef.current = activeStore?.id ?? null;
-    bindTransitionalServer(activeStore);
-  }
   useEffect(() => {
     return bindMobileAppearanceSlots(slots, activeStore?.connection ?? null, storage);
   }, [activeStore, slots, storage]);
 
   useEffect(() => {
-    if (bootedRegistryRef.current) return;
-    bootedRegistryRef.current = true;
     let cancelled = false;
     void loadFeatureRegistry().then((registry) => {
       if (cancelled) return;
@@ -555,19 +541,24 @@ function MountedScreenRoot({
     </div>
   );
 
-  // 단일 서버 웹 탭(`manage === null`)은 기존 `/console` 브라우저 URL 라우팅을 유지하고,
-  // 다중 서버 런타임(`manage !== null`)은 메모리 라우터로 서버 간 경로 충돌을 막는다.
-  return slots.connections.manage === null
+  // 단일 서버 웹 탭(`manage === null`)이 `/console` 경로에서 열렸을 때만 브라우저 URL 라우팅을 유지한다.
+  // 다중 서버 런타임(`manage !== null`)이나 `/console` 밖 호스트(테스트·임베디드 셸)는 메모리 라우터를 쓴다.
+  const useConsoleBrowserRouter = slots.connections.manage === null
+    && typeof window !== "undefined"
+    && (window.location.pathname === "/console" || window.location.pathname.startsWith("/console/"));
+  return useConsoleBrowserRouter
     ? <BrowserRouter basename="/console">{routerContent}</BrowserRouter>
     : <MemoryRouter initialEntries={["/objectives"]}>{routerContent}</MemoryRouter>;
 }
 
 function MountedScreenShell({
+  screenRoot,
   slots,
   storage,
   layoutPolicy,
   registry,
 }: {
+  readonly screenRoot: HTMLElement;
   readonly slots: ScreenSlots;
   readonly storage: ReturnType<typeof createScreenStorage>;
   readonly layoutPolicy: ReturnType<typeof createLayoutPolicyStore>;
@@ -600,10 +591,12 @@ function MountedScreenShell({
 
   return (
     <ScreenRuntimeProvider value={runtimeValue}>
-      <MountedScreenRoot
-        monitoringNotice={monitoringNotice}
-        onDismissMonitoringNotice={dismissMonitoringNotice}
-      />
+      <ScreenPopupLayerProvider screenRoot={screenRoot}>
+        <MountedScreenRoot
+          monitoringNotice={monitoringNotice}
+          onDismissMonitoringNotice={dismissMonitoringNotice}
+        />
+      </ScreenPopupLayerProvider>
     </ScreenRuntimeProvider>
   );
 }
@@ -647,14 +640,26 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   installModalOpenMarker();
   cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
 
-  const initialActive = serverRegistry.getActive();
-  cleanups.push(bindTransitionalServer(initialActive));
-  cleanups.push(bindMobileAppearanceSlots(slots, initialActive?.connection ?? null, storage));
+  let boundActiveStore = serverRegistry.getActive();
+  bindTransitionalServer(boundActiveStore);
+  cleanups.push(serverRegistry.activeId.subscribe(() => {
+    const next = serverRegistry.getActive();
+    if (next === boundActiveStore) return;
+    if (boundActiveStore !== null) {
+      disconnectObjectiveRecordsSse();
+      resetBootSnapshots();
+      resetConsoleStoreForConnectionSwitch();
+    }
+    boundActiveStore = next;
+    bindTransitionalServer(next);
+  }));
+  cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
 
   const reactRoot: Root = createRoot(root);
   reactRoot.render(
     <StrictMode>
       <MountedScreenShell
+        screenRoot={root}
         slots={slots}
         storage={storage}
         layoutPolicy={layoutPolicy}

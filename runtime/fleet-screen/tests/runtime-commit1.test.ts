@@ -170,6 +170,38 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     storage.dispose();
   });
 
+  it("converts a 401 response into a status-guided stopped error when the runtime transitions status away from open", async () => {
+    const connClosed = createFakeServerConnection({
+      id: "srv-401-closed",
+      onRequest: () => {
+        connClosed.status.set("closed");
+        return new Response(JSON.stringify({ error: "unauthorized", reason: "reclaimed" }), { status: 401 });
+      },
+    });
+    const connUnauth = createFakeServerConnection({
+      id: "srv-401-unauth",
+      onRequest: () => {
+        connUnauth.status.set("unauthorized");
+        return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+      },
+    });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const storeClosed = createServerStore({ connection: connClosed, screenStorage: storage });
+    const storeUnauth = createServerStore({ connection: connUnauth, screenStorage: storage });
+
+    const errClosed = await storeClosed.request("/api/v1/status").catch((err: unknown) => err);
+    expect(errClosed).toBeInstanceOf(ConnectionClosedError);
+    expect(isConnectionStoppedError(errClosed)).toBe(true);
+
+    const errUnauth = await storeUnauth.request("/api/v1/status").catch((err: unknown) => err);
+    expect(errUnauth).toBeInstanceOf(ConnectionUnavailableError);
+    expect(isConnectionStoppedError(errUnauth)).toBe(true);
+
+    storeClosed.dispose();
+    storeUnauth.dispose();
+    storage.dispose();
+  });
+
   it("discards stale in-flight transitional responses and closes transitional streams on server switch", async () => {
     let resolvePending!: (response: Response) => void;
     const connA = createFakeServerConnection({

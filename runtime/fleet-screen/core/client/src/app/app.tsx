@@ -26,6 +26,7 @@ import { FeatureCardsHost } from "../../../../features/onboarding/client/feature
 import { FloatingWidgetLayer } from "../integration/floating-widget-layer.js";
 import { PersistentPluginComponents } from "../integration/persistent-components.js";
 import { ComputerScreenShareProvider } from "../../../../features/computer-use/client/computer-screen-share.js";
+import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { getStandaloneCliState, switchStandaloneCli, toggleStandaloneCli } from "../../../../features/execution/client/standalone-cli/store.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
@@ -75,7 +76,12 @@ const UNDO_WINDOW_MS = 8_000;
 const UNDO_NOTICE_AUTO_DISMISS_MS = 8_000;
 
 
-export function App() {
+export interface AppProps {
+  readonly managed?: ManagedConsoleControls | null;
+  readonly connectionId?: string | null;
+}
+
+export function App({ managed, connectionId }: AppProps = {}) {
   const settings = useGlobalSettingsStore();
   const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
@@ -94,10 +100,12 @@ export function App() {
   }, [taskforceBubbleColor]);
   const state = useConsoleState();
   // 종료 안내는 같은 문서에 남기되 활성 화면 전체를 내려 WS·플러그인·폴링과 단축키를 정리한다.
-  return state.controlReclaimed === null ? <ConnectedApp /> : <ControlReclaimedNotice />;
+  return state.controlReclaimed === null
+    ? <ConnectedApp managed={managed} connectionId={connectionId} />
+    : <ControlReclaimedNotice />;
 }
 
-function ConnectedApp() {
+function ConnectedApp({ managed, connectionId }: AppProps) {
   useViewedTheaterId();
   const state = useConsoleState();
   const updateProgress = useUpdateProgress();
@@ -552,7 +560,7 @@ function ConnectedApp() {
   );
 
   return (
-    <ComputerScreenShareProvider>
+    <ComputerScreenShareProvider managed={managed} connectionId={connectionId}>
       <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
         {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
         <PersistentPluginComponents />

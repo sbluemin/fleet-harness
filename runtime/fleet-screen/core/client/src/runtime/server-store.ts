@@ -50,8 +50,8 @@ export function isConnectionClosedError(error: unknown): error is ConnectionClos
 
 export class ConnectionUnavailableError extends Error {
   readonly connectionId: string;
-  readonly status: "unauthorized" | "incompatible";
-  constructor(connectionId: string, status: "unauthorized" | "incompatible") {
+  readonly status: Exclude<ConnectionStatus, "open" | "closed">;
+  constructor(connectionId: string, status: Exclude<ConnectionStatus, "open" | "closed">) {
     super(`Connection ${connectionId} is ${status}`);
     this.name = "ConnectionUnavailableError";
     this.connectionId = connectionId;
@@ -347,6 +347,11 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       const { signal, cleanup } = combineSignals(epochAbort.signal, init?.signal);
       try {
         const response = await connection.request(path, init ? { ...init, signal } : { signal });
+        if (response.status === 401) {
+          const afterStatus = disposed ? "closed" : connection.status.get();
+          if (afterStatus === "closed") throw new ConnectionClosedError(connection.id);
+          if (afterStatus !== "open") throw new ConnectionUnavailableError(connection.id, afterStatus);
+        }
         if (await isMonitoringReadOnlyResponse(response)) {
           onMonitoringReadOnly?.({ connectionId: connection.id, path });
           throw new MonitoringReadOnlyError(connection.id, path);
