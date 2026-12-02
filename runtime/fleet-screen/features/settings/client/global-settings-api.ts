@@ -48,7 +48,7 @@ export async function updateGlobalSettings(patch: Partial<GlobalSettingsState>, 
 }
 
 export async function fetchRemoteAccessStatus(signal?: AbortSignal): Promise<RemoteAccessStatus> {
-  const response = await fetch("/api/v1/access-links", { signal });
+  const response = await serverRequest("/api/v1/access-links", { signal });
   await assertOk(response);
   const payload = await response.json();
   if (!isRemoteAccessStatus(payload)) throw new ApiError(response.status, "Invalid remote access status response");
@@ -56,17 +56,17 @@ export async function fetchRemoteAccessStatus(signal?: AbortSignal): Promise<Rem
 }
 
 export async function revokeRemoteAccessLink(id: string, signal?: AbortSignal): Promise<void> {
-  await assertRevoked(await fetch(`/api/v1/access-links/${encodeURIComponent(id)}`, { method: "DELETE", signal }));
+  await assertRevoked(await serverRequest(`/api/v1/access-links/${encodeURIComponent(id)}`, { method: "DELETE", signal }));
 }
 
 /** 지금 붙어 있는 접속만 끊는다. 그 기기는 여전히 페어링되어 있어 스스로 다시 붙을 수 있다. */
 export async function revokeRemoteAccessSession(handle: string, signal?: AbortSignal): Promise<void> {
-  await assertRevoked(await fetch(`/api/v1/access-sessions/${encodeURIComponent(handle)}`, { method: "DELETE", signal }));
+  await assertRevoked(await serverRequest(`/api/v1/access-sessions/${encodeURIComponent(handle)}`, { method: "DELETE", signal }));
 }
 
 /** 페어링을 거둔다. 새 액세스 링크 없이는 다시 붙지 못한다. */
 export async function revokeRemoteAccessDevice(id: string, signal?: AbortSignal): Promise<void> {
-  await assertRevoked(await fetch(`/api/v1/paired-devices/${encodeURIComponent(id)}`, { method: "DELETE", signal }));
+  await assertRevoked(await serverRequest(`/api/v1/paired-devices/${encodeURIComponent(id)}`, { method: "DELETE", signal }));
 }
 
 /**
@@ -79,7 +79,7 @@ async function assertRevoked(response: Response): Promise<void> {
 }
 
 export async function rotateRemoteIdentity(signal?: AbortSignal): Promise<void> {
-  await assertOk(await fetch("/api/v1/remote-identity/rotations", { method: "POST", signal }));
+  await assertOk(await serverRequest("/api/v1/remote-identity/rotations", { method: "POST", signal }));
 }
 
 function isLinkSummary(value: unknown): value is RemoteAccessLinkSummary {
@@ -144,7 +144,7 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 export async function createRemoteAccessLink(access: RemoteAccessClass, signal?: AbortSignal): Promise<RemoteAccessLink> {
-  const response = await fetch(`/api/v1/access-links?access=${access}`, { method: "POST", signal });
+  const response = await serverRequest(`/api/v1/access-links?access=${access}`, { method: "POST", signal });
   await assertOk(response);
   const payload = await response.json();
   if (!isRemoteAccessLink(payload)) throw new ApiError(response.status, "Invalid remote access link response");

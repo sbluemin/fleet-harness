@@ -4,6 +4,7 @@ import { SettingsRow, SettingsToggle } from "./preferences-context.js";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 type ReadStatus = ComputerUseSettingsStatus | "pending" | "remote" | "failed";
 
@@ -15,7 +16,7 @@ function useComputerUseStatus(enabled: boolean) {
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try {
-        const response = await fetch("/api/v1/computer-use", { signal: controller.signal });
+        const response = await serverRequest("/api/v1/computer-use", { signal: controller.signal });
         const next: ReadStatus = response.ok ? await response.json() as ComputerUseSettingsStatus : response.status === 404 ? "remote" : "failed";
         if (!controller.signal.aborted) setStatus(next);
       } catch { if (!controller.signal.aborted) setStatus("failed"); }
@@ -68,7 +69,7 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
     setRequesting(true);
     setRequestFailed(false);
     try {
-      const response = await fetch(COMPUTER_USE_PERMISSION_REQUEST_PATH, { method: "POST" });
+      const response = await serverRequest(COMPUTER_USE_PERMISSION_REQUEST_PATH, { method: "POST" });
       setRequestFailed(!response.ok);
     } catch { setRequestFailed(true); }
     finally { setRequesting(false); }
