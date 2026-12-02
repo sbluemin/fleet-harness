@@ -2,6 +2,7 @@ import type { ObjectiveActivityVisual } from "../../../execution/client/objectiv
 import { useSyncExternalStore } from "react";
 
 import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 
 import { clearDeparture, clearIdleArrival, isIdleArrivalAcknowledgementSuspended, markDeparture, markIdleArrival } from "../../../execution/client/objective-marks.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
@@ -38,11 +39,15 @@ function readCompactWidth(): number {
   const parsed = Number.parseFloat(raw);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : COMPACT_SIDE_BAR_PX;
 }
-/** 이 폭 이하의 창에서 사이드바가 좁은 열로 물러난다 — 대화(360)와 도구 한 열(300)을 남기려는 무렵이다. */
+/** 이 폭 이하의 Console 영역에서 사이드바가 좁은 열로 물러난다 — 대화(360)와 도구 한 열(300)을 남기려는 무렵이다. */
 const COMPACT_VIEWPORT_MAX_PX = 800;
 
+function isCompactAreaWidth(areaWidth: number): boolean {
+  return areaWidth > 0 && areaWidth <= COMPACT_VIEWPORT_MAX_PX;
+}
+
 function readCompact(): boolean {
-  return typeof window !== "undefined" && window.innerWidth <= COMPACT_VIEWPORT_MAX_PX;
+  return isCompactAreaWidth(getConsoleAreaWidth());
 }
 const DEFAULT_WIDTH = MIN_EXPANDED_PX;
 
@@ -58,7 +63,7 @@ let sideBarState: SideBarState = {
   manualCompact: initialManualCompact,
 };
 if (typeof window !== "undefined") {
-  let lastResizeWidth = window.innerWidth;
+  let lastResizeWidth = getConsoleAreaWidth();
   let resizeFrameA = 0;
   let resizeFrameB = 0;
   const syncCompactWidth = () => {
@@ -74,8 +79,8 @@ if (typeof window !== "undefined") {
       attributeFilter: ["data-titlebar-leading", "style"],
     });
   }
-  window.addEventListener("resize", () => {
-    const nextWidth = window.innerWidth;
+  subscribeConsoleAreaResize((rect) => {
+    const nextWidth = rect.width;
     if (nextWidth !== lastResizeWidth) {
       lastResizeWidth = nextWidth;
       document.documentElement.dataset.viewportResizing = "true";
@@ -87,7 +92,7 @@ if (typeof window !== "undefined") {
         });
       });
     }
-    const viewportCompact = readCompact();
+    const viewportCompact = isCompactAreaWidth(nextWidth);
     if (sideBarState.viewportCompact === viewportCompact) return;
     sideBarState = { ...sideBarState, viewportCompact, compact: viewportCompact || conversationCompact || sideBarState.manualCompact };
     notifyListeners();
@@ -210,7 +215,8 @@ export function subscribeObjectiveActivityTracking(): () => void {
 }
 
 function getMaxPx(): number {
-  return typeof window !== "undefined" ? Math.max(MIN_EXPANDED_PX, window.innerWidth - 480) : 800;
+  const areaWidth = getConsoleAreaWidth();
+  return areaWidth > 0 ? Math.max(MIN_EXPANDED_PX, areaWidth - 480) : 800;
 }
 
 function readInitialManualCompact(): boolean {
@@ -236,9 +242,15 @@ function notifyListeners(): void {
 }
 
 export function getSideBarState(): SideBarState {
-  // 모듈을 읽은 뒤 `mountScreen`이 제목 줄 컷아웃을 붙일 수 있다. 첫 소비도 실제 폭을 읽되 같은 폭이면 스냅숏 참조를 유지한다.
+  // 모듈을 읽은 뒤 `mountScreen`이 제목 줄 컷아웃·Console 영역을 붙일 수 있다. 첫 소비도 실제 값을 읽되 같으면 스냅숏 참조를 유지한다.
   const compactWidth = readCompactWidth();
-  if (sideBarState.compactWidth !== compactWidth) sideBarState = { ...sideBarState, compactWidth };
+  const viewportCompact = readCompact();
+  const compact = viewportCompact || conversationCompact || sideBarState.manualCompact;
+  if (sideBarState.compactWidth !== compactWidth
+    || sideBarState.viewportCompact !== viewportCompact
+    || sideBarState.compact !== compact) {
+    sideBarState = { ...sideBarState, compactWidth, viewportCompact, compact };
+  }
   return sideBarState;
 }
 
