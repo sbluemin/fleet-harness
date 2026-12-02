@@ -41,6 +41,11 @@ export interface ServerConnection {
   socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<SocketLike>;
   /** An address the document may open directly: <img>, downloads. */
   mediaUrl(path: string): string;
+  /**
+   * Attach again after the connection went to `closed`. Called only from a person's action; a no-op in any
+   * other status. `status` goes through `connecting`. Every runtime implements it.
+   */
+  reopen(): void;
 }
 
 export interface ServerEventStream {
