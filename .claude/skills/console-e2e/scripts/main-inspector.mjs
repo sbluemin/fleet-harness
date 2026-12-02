@@ -29,7 +29,10 @@ const SNAPSHOT = `(() => {
         if (wc && !wc.isDestroyed()) {
           try {
             const url = new URL(wc.getURL());
-            page = { origin: url.origin, pathname: url.pathname };
+            const origin = url.origin && url.origin !== 'null'
+              ? url.origin
+              : (url.protocol && url.host ? url.protocol + '//' + url.host : url.origin);
+            page = { origin, pathname: url.pathname };
           } catch { /* view has not navigated yet */ }
         }
         return { index, bounds: view.getBounds(), webContentsId: wc?.id ?? null, page };

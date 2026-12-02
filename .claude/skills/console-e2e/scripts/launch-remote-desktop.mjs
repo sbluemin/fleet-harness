@@ -61,7 +61,9 @@
  *   `-L 127.0.0.1:<local>:127.0.0.1:<remote>`. READY is printed only after a
  *   poll loop (bounded by --cdp-timeout-ms) observes a listener on the remote
  *   port whose PID is the launched app AND whose address is loopback, while
- *   the tunnel is alive, and a `/console/` target answers through the tunnel.
+ *   the tunnel is alive, and a Console screen target (`fleet-desktop://app/`
+ *   excluding `popup.html` and `browser-window.html`, or legacy 0.49.x
+ *   `/console/`) answers through the tunnel.
  *   A listener owned by any other PID fails immediately (port-owner mismatch).
  * - A local port that already answers is a conflict (exit 20): this tool opens
  *   no CDP session to it and sends it zero bytes past the TCP handshake.
@@ -398,6 +400,20 @@ function sha256File(file) {
 }
 
 /** Exact identity-document check against the host package contract. */
+export function isConsoleCdpTarget(candidate) {
+  if (!candidate || typeof candidate.url !== 'string') return false;
+  if (candidate.type && candidate.type !== 'page') return false;
+  try {
+    const url = new URL(candidate.url);
+    if (url.protocol === 'fleet-desktop:' && url.host === 'app') {
+      return url.pathname !== '/popup.html' && url.pathname !== '/browser-window.html';
+    }
+    return url.pathname.startsWith('/console/');
+  } catch {
+    return false;
+  }
+}
+
 export function checkIdentityDocument(text, revision) {
   let doc;
   try {
@@ -1364,13 +1380,7 @@ async function main() {
             try {
               version = await fetchJson('/json/version');
               const list = await fetchJson('/json/list');
-              consoleTarget = Array.isArray(list) ? list.find((candidate) => {
-                try {
-                  return new URL(candidate.url).pathname.startsWith('/console/');
-                } catch {
-                  return false;
-                }
-              }) ?? null : null;
+              consoleTarget = Array.isArray(list) ? list.find(isConsoleCdpTarget) ?? null : null;
               if (consoleTarget) break;
             } catch {
               version = null;
