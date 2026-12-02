@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { EXTERNAL_ESCALATION_MS } from "./budgets.js";
+import type { ConsoleExitOutcome } from "./update.js";
 
 /**
  * The single Console process lifecycle contract (docs/console-lifecycle-contract.md): the states one Console instance
@@ -236,17 +237,6 @@ export function decideConsoleStopRoute(input: {
 }
 
 // ---------- Exit record ----------
-
-/**
- * How one Console instance ended.
- * - clean: the shutdown finished and the process exited on its own.
- * - deadline: CONSOLE_STOP_DEADLINE_MS ran out; the Console killed its leftover children (`killed`) and exited 1.
- * - crash: an uncaught exception ended the instance.
- * - failed: the instance took the lock, then its start or its shutdown failed, and it ended with an error.
- * - external: the process vanished without writing a record (SIGKILL or a frozen loop killed from outside).
- * - forced-external: the actor that sent SIGKILL after EXTERNAL_ESCALATION_MS.
- */
-export type ConsoleExitOutcome = "clean" | "deadline" | "crash" | "failed" | "external" | "forced-external";
 
 export const CONSOLE_EXIT_RECORD_VERSION = 1;
 
