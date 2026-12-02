@@ -1,5 +1,6 @@
 import type http from "node:http";
 
+import { startSseKeepaliveLifecycle } from "../../../../core/host/transport/http-infra.js";
 import type { createConsoleObservabilityStore } from "./observability-store.js";
 import type { AgentObservedEvent, AgentSessionAttentionEvent, AgentSessionUpdatedEvent } from "./types.js";
 
@@ -26,11 +27,8 @@ export function writeAgentSessionEvents(
       writeEvent(res, 0, event.type, { session: event.session, reason: event.reason });
     }
   });
-  const keepalive = setInterval(() => res.write(": keepalive\n\n"), 30_000);
-  req.on("close", () => {
-    clearInterval(keepalive);
-    unsubscribe();
-  });
+  const cleanup = startSseKeepaliveLifecycle(res, unsubscribe);
+  req.on("close", cleanup);
 }
 
 function writeEvent(res: http.ServerResponse, id: number, event: string, data: unknown): void {
