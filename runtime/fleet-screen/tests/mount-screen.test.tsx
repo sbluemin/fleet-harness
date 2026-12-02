@@ -239,15 +239,28 @@ describe("mountScreen thin vertical slice", () => {
     unmountActive();
   });
 
-  it("reads real theme CSS tokens for setAppearance on both mobile and wide layouts", async () => {
+  it("reads real theme CSS tokens as sRGB hex (#rrggbb/#rrggbbaa) and skips or omits unset tokens", async () => {
     const docStyle = document.documentElement.style;
 
-    // 1) compact (mobile) reads --m-bg / --m-bg-deep / --m-surface / --m-scrim / --m-text
+    // 0) When required tokens are unset/empty, setAppearance is NOT called (never sends empty strings)
+    const emptyBundle = createFakeScreenSlots({
+      connections: [],
+      layout: "compact",
+      routeBase: "/console",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    window.history.replaceState(null, "", "/console/");
+    mount(emptyBundle.slots);
+    await flushUi();
+    expect(emptyBundle.shell.appearances).toEqual([]);
+    unmountActive();
+
+    // 1) compact (mobile) converts --m-scrim rgb(0 0 0 / 69.7%) to #rrggbbaa (#000000b2)
     docStyle.setProperty("--m-bg", "#151515");
     docStyle.setProperty("--m-bg-deep", "#111111");
     docStyle.setProperty("--m-surface", "#1f1f1f");
     docStyle.setProperty("--m-scrim", "rgb(0 0 0 / 69.7%)");
-    docStyle.setProperty("--m-text", "#f5f5f5");
+    docStyle.setProperty("--m-text", "whitesmoke");
 
     const mobileBundle = createFakeScreenSlots({
       connections: [],
@@ -268,12 +281,29 @@ describe("mountScreen thin vertical slice", () => {
         bg: "#151515",
         bgDeep: "#111111",
         surface: "#1f1f1f",
-        scrim: "rgb(0 0 0 / 69.7%)",
+        scrim: "#000000b2",
       },
     });
     unmountActive();
 
-    // 2) wide (desktop) reads --ink-abyss / --canvas-abyss / --surface-panel / --dialog-scrim / --text-primary
+    // 1b) If scrim is missing/empty while bg & foreground are valid, omit optional surfaces rather than passing invalid hex
+    docStyle.removeProperty("--m-scrim");
+    const partialBundle = createFakeScreenSlots({
+      connections: [],
+      layout: "compact",
+      routeBase: "/console",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    mount(partialBundle.slots);
+    await flushUi();
+    expect(partialBundle.shell.appearances.at(-1)).toEqual({
+      scheme: "dark",
+      background: "#151515",
+      foreground: "#f5f5f5",
+    });
+    unmountActive();
+
+    // 2) wide (desktop) converts oklch() tokens (from theme.css) to #rrggbb / #rrggbbaa
     docStyle.setProperty("--ink-abyss", "oklch(13% 0.014 245)");
     docStyle.setProperty("--canvas-abyss", "oklch(11% 0.014 245)");
     docStyle.setProperty("--surface-panel", "oklch(16.5% 0.016 245)");
@@ -291,17 +321,14 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
 
     const wideAppearance = wideBundle.shell.appearances.at(-1);
-    expect(wideAppearance).toEqual({
-      scheme: "dark",
-      background: "oklch(13% 0.014 245)",
-      foreground: "oklch(94% 0.008 90)",
-      surfaces: {
-        bg: "oklch(13% 0.014 245)",
-        bgDeep: "oklch(11% 0.014 245)",
-        surface: "oklch(16.5% 0.016 245)",
-        scrim: "oklch(6% 0 0 / 26%)",
-      },
-    });
+    expect(wideAppearance?.scheme).toBe("dark");
+    expect(wideAppearance?.background).toMatch(/^#[0-9a-f]{6}$/);
+    expect(wideAppearance?.foreground).toMatch(/^#[0-9a-f]{6}$/);
+    expect(wideAppearance?.surfaces?.bg).toBe(wideAppearance?.background);
+    expect(wideAppearance?.surfaces?.bgDeep).toMatch(/^#[0-9a-f]{6}$/);
+    expect(wideAppearance?.surfaces?.surface).toMatch(/^#[0-9a-f]{6}$/);
+    expect(wideAppearance?.surfaces?.scrim).toMatch(/^#[0-9a-f]{8}$/);
+    expect(wideAppearance?.surfaces?.scrim.endsWith("42")).toBe(true);
     unmountActive();
   });
 
@@ -550,6 +577,11 @@ describe("mountScreen thin vertical slice", () => {
       leading: { width: 78, height: 38 },
       trailing: { width: 138, height: 32 },
     });
+    document.documentElement.style.setProperty("--ink-abyss", "#0b0d12");
+    document.documentElement.style.setProperty("--canvas-abyss", "#08090d");
+    document.documentElement.style.setProperty("--surface-panel", "#141821");
+    document.documentElement.style.setProperty("--dialog-scrim", "rgb(0 0 0 / 26%)");
+    document.documentElement.style.setProperty("--text-primary", "#eceae4");
 
     mount(bundle.slots);
     // First flush featureRegistry load so ActiveServerAppHost mounts in `connecting`, then advance past grace delay.
