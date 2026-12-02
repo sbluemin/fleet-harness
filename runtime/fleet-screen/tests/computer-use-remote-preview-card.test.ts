@@ -16,6 +16,7 @@ vi.mock("../core/client/src/integration/objective-records-sse.js", () => ({
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
 
 const { ComputerScreenShare, ComputerScreenShareProvider } = await import("../features/computer-use/client/computer-screen-share.js");
+const { createFakeManagedConsoleControls } = await import("../core/client/src/runtime/fake-slots.js");
 const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
 
 const target = { id: "target-1", ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
@@ -345,4 +346,77 @@ it("does not show the minimized note while the host turned remote previews off",
   await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target: { ...target, minimized: true }, sending: false }); });
   await flush();
   expect(node.querySelector(".computer-screen-share")!.textContent).toBe("Remote preview is off in the host settings.");
+});
+
+it("keeps an active capture stream alive across provider re-renders on both legacy and ManagedConsoleControls paths", async () => {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+
+  // 1. Legacy path (managed omitted): re-rendering provider must not tear down or re-acquire the active track.
+  document.documentElement.dataset.desktopShell = "true";
+  const legacyTrack = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 800, height: 600 }) };
+  const getDisplayMedia = vi.fn(async () => ({ getTracks: () => [legacyTrack], getVideoTracks: () => [legacyTrack] }));
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getDisplayMedia } });
+
+  const legacyNode = document.createElement("div");
+  document.body.append(legacyNode);
+  const legacyRoot = createRoot(legacyNode);
+  mounted.push(() => { act(() => legacyRoot.unmount()); legacyNode.remove(); });
+  const renderLegacy = (tick: number) => act(async () => {
+    legacyRoot.render(createElement(ComputerScreenShareProvider, { key: "same", children: createElement("div", { "data-tick": tick }, createElement(ComputerScreenShare, { commodoreId: "commodore-1" })) }));
+  });
+  await renderLegacy(1);
+  await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Legacy" } }); });
+  await flush();
+  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+  expect(legacyNode.querySelector(".computer-screen-share video")).not.toBeNull();
+
+  await renderLegacy(2);
+  await renderLegacy(3);
+  await flush();
+  expect(legacyTrack.stop).not.toHaveBeenCalled();
+  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+  expect(legacyNode.querySelector(".computer-screen-share video")).not.toBeNull();
+
+  // Unmount legacy before testing slot path cleanly.
+  mounted.pop()!();
+  delete document.documentElement.dataset.desktopShell;
+
+  // 2. ManagedConsoleControls slot path: captures via captureWindow, survives target-list updates still containing connectionId, and stops when target leaves.
+  const slotTrack = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 1024, height: 768 }) };
+  const slotStream = { getTracks: () => [slotTrack], getVideoTracks: () => [slotTrack] } as unknown as MediaStream;
+  const baseManaged = createFakeManagedConsoleControls(["srv-home"]);
+  const captureWindow = vi.fn(async () => ({ ok: true as const, stream: slotStream }));
+  const managed = { ...baseManaged, captureWindow };
+
+  const slotNode = document.createElement("div");
+  document.body.append(slotNode);
+  const slotRoot = createRoot(slotNode);
+  mounted.push(() => { act(() => slotRoot.unmount()); slotNode.remove(); });
+  const renderSlot = (tick: number) => act(async () => {
+    slotRoot.render(createElement(ComputerScreenShareProvider, {
+      managed,
+      connectionId: "srv-home",
+      children: createElement("div", { "data-tick": tick }, createElement(ComputerScreenShare, { commodoreId: "commodore-1" })),
+    }));
+  });
+  await renderSlot(1);
+  await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Slot" } }); });
+  await flush();
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+  expect(captureWindow).toHaveBeenCalledWith("srv-home", "target-1");
+  expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+  expect(slotNode.querySelector(".computer-screen-share video")).not.toBeNull();
+
+  // Target list updates with another server while srv-home remains managed + provider re-renders -> stream stays live.
+  await act(async () => { baseManaged.targets.set(["srv-home", "srv-wsl"]); });
+  await renderSlot(2);
+  await flush();
+  expect(slotTrack.stop).not.toHaveBeenCalled();
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+
+  // Removing srv-home from managed targets tears down capture cleanly.
+  await act(async () => { baseManaged.targets.set(["srv-wsl"]); });
+  await flush();
+  expect(slotTrack.stop).toHaveBeenCalledTimes(1);
+  expect(slotNode.querySelector(".computer-screen-share")).toBeNull();
 });
