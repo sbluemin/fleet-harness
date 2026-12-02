@@ -564,6 +564,7 @@ export interface FakeScreenSlotsBundle {
   };
   readonly pages: FakePageSlot | null;
   readonly managed: FakeManagedConsoleControls | null;
+  readonly fonts: { readonly deviceFonts: FakeSlotValue<"granted" | "prompt" | "denied" | "unavailable"> };
 }
 
 export interface CreateFakeScreenSlotsOptions {
@@ -686,7 +687,9 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
     },
   };
 
+  const deviceFonts = createFakeSlotValue<"granted" | "prompt" | "denied" | "unavailable">("unavailable");
   const fonts: FontSlot = {
+    deviceFonts,
     listDeviceFonts: async () => [],
     bundled: ["Manrope", "JetBrains Mono"],
     scale: createFakeSlotValue(1),
@@ -742,6 +745,7 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
     },
     pages,
     managed,
+    fonts: { deviceFonts },
   };
 }
 
