@@ -1314,6 +1314,7 @@ interface SharedMongleRigResources {
 }
 
 let sharedRigResources: SharedMongleRigResources | null = null;
+let sharedRigRefCount = 0;
 
 function getSharedMongleRigResources(): SharedMongleRigResources {
   if (sharedRigResources) return sharedRigResources;
@@ -1343,9 +1344,22 @@ function getSharedMongleRigResources(): SharedMongleRigResources {
   return sharedRigResources;
 }
 
-/** 더 월드 종료 시 공용 액터 지오메트리·머티리얼을 dispose하여 이전 WebGLRenderer 참조를 끊는다. */
+/** 월드 런타임이 공용 액터 지오메트리·머티리얼 풀의 참조를 잡는다(중첩 마운트 보호). */
+export function acquireSharedMongleRigResources(): SharedMongleRigResources {
+  sharedRigRefCount += 1;
+  return getSharedMongleRigResources();
+}
+
+/** 월드 런타임 종료 시 참조를 놓고, 마지막 참조(0)일 때만 dispose해 이전 WebGLRenderer 연결을 끊는다. */
+export function releaseSharedMongleRigResources(): void {
+  if (sharedRigRefCount > 0) sharedRigRefCount -= 1;
+  if (sharedRigRefCount > 0) return;
+  disposeSharedMongleRigResources();
+}
+
+/** 활성 참조가 없을 때 공용 액터 지오메트리·머티리얼을 dispose한다. */
 export function disposeSharedMongleRigResources(): void {
-  if (!sharedRigResources) return;
+  if (sharedRigRefCount > 0 || !sharedRigResources) return;
   const res = sharedRigResources;
   sharedRigResources = null;
   res.cubeGeo.dispose();
