@@ -2,7 +2,8 @@
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bindTestStorage, type BoundTestStorage } from "../../../core/client/src/runtime/fake-slots.js";
 import { PasswordManagerCard } from "./password-manager.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,12 +24,19 @@ const vault = {
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+let testStorage: BoundTestStorage | null = null;
+
+beforeEach(() => {
+  testStorage = bindTestStorage();
+});
 
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
   root = null;
   container = null;
+  testStorage?.unbind();
+  testStorage = null;
   document.body.querySelector(".settings-password-scrim")?.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

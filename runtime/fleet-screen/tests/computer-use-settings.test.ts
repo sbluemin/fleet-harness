@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { MobileSettingsHostContext } from "../features/settings/client/mobile-host.js";
 import { ComputerUseRow } from "../features/settings/client/computer-use-row.js";
 import type { ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 
 const ready: ComputerUseSettingsStatus = { enabled: true, supported: true, helperAvailable: true, missingPermissions: [], permissionHolder: null, selfCheckFailed: false };
 const mounted: (() => void)[] = [];
-afterEach(() => { for (const cleanup of mounted.splice(0)) cleanup(); vi.unstubAllGlobals(); });
+let testStorage: BoundTestStorage | null = null;
+beforeEach(() => { testStorage = bindTestStorage(); });
+afterEach(() => { for (const cleanup of mounted.splice(0)) cleanup(); testStorage?.unbind(); testStorage = null; vi.unstubAllGlobals(); });
 
 async function mount(status: ComputerUseSettingsStatus | "remote", mobile = false, stored = true, remotePreview = true) {
   // 원격 화면에서는 상태 경로가 404다(루프백 전용).

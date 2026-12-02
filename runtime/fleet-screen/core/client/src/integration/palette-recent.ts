@@ -7,6 +7,8 @@
  *   영속할 이유가 없고, 영속하면 옛 순서가 새 세션의 첫 화면을 결정해 버린다.
  */
 
+import { getTransitionalStorage } from "../runtime/transitional/index.js";
+
 const RECENT_COMMANDS_KEY = "fleet.palette.recentCommands";
 export const RECENT_COMMANDS_LIMIT = 5;
 
@@ -22,7 +24,7 @@ export function recentObjectiveRank(objectiveId: string): number {
   return index === -1 ? Number.MAX_SAFE_INTEGER : index;
 }
 
-export function readRecentCommandIds(storage: Pick<Storage, "getItem"> | null = safeStorage()): readonly string[] {
+export function readRecentCommandIds(storage: Pick<Storage, "getItem"> | null = defaultDeviceAdapter()): readonly string[] {
   if (!storage) return [];
   try {
     const raw = storage.getItem(RECENT_COMMANDS_KEY);
@@ -34,7 +36,7 @@ export function readRecentCommandIds(storage: Pick<Storage, "getItem"> | null = 
   }
 }
 
-export function noteCommandRun(commandId: string, storage: Pick<Storage, "getItem" | "setItem"> | null = safeStorage()): void {
+export function noteCommandRun(commandId: string, storage: Pick<Storage, "getItem" | "setItem"> | null = defaultDeviceAdapter()): void {
   if (!storage) return;
   const next = [commandId, ...readRecentCommandIds(storage).filter((id) => id !== commandId)].slice(0, RECENT_COMMANDS_LIMIT);
   try {
@@ -44,10 +46,10 @@ export function noteCommandRun(commandId: string, storage: Pick<Storage, "getIte
   }
 }
 
-function safeStorage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
+function defaultDeviceAdapter(): Pick<Storage, "getItem" | "setItem"> {
+  const device = getTransitionalStorage().device;
+  return {
+    getItem: (key) => device.get(key),
+    setItem: (key, value) => device.set(key, value),
+  };
 }
