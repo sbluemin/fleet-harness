@@ -9,6 +9,18 @@
   initial-value: 0deg;
 }
 
+@property --fc-guard-x {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: -400px;
+}
+
+@property --fc-guard-y {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: -400px;
+}
+
 .fc-chrome,
 .fc-popup-layer-item {
   --fc-strip: 52px;
@@ -1708,6 +1720,593 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- Toast banner ---- */
+
+.fc-toast {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  width: max-content;
+  padding: var(--space-1) var(--space-3);
+  background: var(--ink-mid);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 28px oklch(0% 0 0 / 40%);
+  font-size: var(--t-2xs);
+  color: var(--aurora);
+  line-height: 1.5;
+  translate: -50% 0;
+}
+
+.fc-toast.is-error {
+  color: var(--coral);
+}
+
+.fc-toast-action {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--brass-ink);
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in oklch, currentColor 45%, transparent);
+}
+
+.fc-toast-action:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+  border-radius: var(--radius-xs);
+}
+
+/* ---- Control guard: agent shield, animated FX, agent cursor, and control pill ---- */
+
+.fc-guard {
+  overflow: hidden;
+  --fc-guard-glow: color-mix(in oklab, var(--agent-control-badge) 46%, transparent);
+  --fc-guard-dot: color-mix(in oklab, var(--agent-control-badge) 60%, transparent);
+  --fc-guard-line: color-mix(in oklab, var(--agent-control-badge) 78%, white);
+  transition: --fc-guard-x 280ms var(--fc-rail-ease), --fc-guard-y 280ms var(--fc-rail-ease);
+}
+
+:root[data-theme="light"] .fc-guard {
+  --fc-guard-glow: color-mix(in oklab, var(--agent-control-badge) 38%, transparent);
+  --fc-guard-dot: color-mix(in oklab, var(--agent-control-badge) 52%, transparent);
+  --fc-guard-line: var(--agent-control-badge);
+}
+
+.fc-guard.is-agent {
+  cursor: default;
+}
+
+.fc-guard-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: fc-guard-in 500ms ease both;
+}
+
+.fc-guard-fx > * {
+  position: absolute;
+}
+
+.fc-guard-edge {
+  inset: 0;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--agent-control-badge) 55%, transparent),
+    inset 0 0 30px -10px var(--fc-guard-glow);
+  animation: fc-guard-breathe 4.8s ease-in-out infinite;
+}
+
+.fc-guard-beam {
+  inset: 0;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--fc-guard-beam),
+    transparent 0 30%,
+    var(--fc-guard-line) 41%,
+    transparent 48% 80%,
+    var(--fc-guard-line) 91%,
+    transparent 98%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: fc-guard-beam 7s linear infinite;
+}
+
+.fc-guard-corner {
+  width: 18px;
+  height: 18px;
+  border: 0 solid var(--fc-guard-line);
+  opacity: 0.85;
+  animation: fc-guard-corner 3.2s ease-in-out infinite;
+}
+
+.fc-guard-corner.tl {
+  left: 8px;
+  top: 8px;
+  border-left-width: 1.5px;
+  border-top-width: 1.5px;
+  border-top-left-radius: 5px;
+}
+
+.fc-guard-corner.tr {
+  right: 8px;
+  top: 8px;
+  border-right-width: 1.5px;
+  border-top-width: 1.5px;
+  border-top-right-radius: 5px;
+  animation-delay: -0.8s;
+}
+
+.fc-guard-corner.br {
+  right: 8px;
+  bottom: 8px;
+  border-right-width: 1.5px;
+  border-bottom-width: 1.5px;
+  border-bottom-right-radius: 5px;
+  animation-delay: -1.6s;
+}
+
+.fc-guard-corner.bl {
+  left: 8px;
+  bottom: 8px;
+  border-left-width: 1.5px;
+  border-bottom-width: 1.5px;
+  border-bottom-left-radius: 5px;
+  animation-delay: -2.4s;
+}
+
+.fc-guard-spectrum {
+  --fc-tile: 560px;
+  --fc-from: 0px;
+  --fc-to: 560px;
+  --fc-edge: 0%;
+  --fc-dir: 180deg;
+  --fc-depth: clamp(44px, 13vmin, 96px);
+  opacity: 0.6;
+  background: linear-gradient(
+    var(--fc-dir),
+    color-mix(in oklab, var(--agent-control-badge) 62%, transparent) 0%,
+    var(--fc-guard-glow) 30%,
+    transparent 100%
+  );
+}
+
+.fc-guard-spectrum.b {
+  --fc-tile: 390px;
+  --fc-from: 390px;
+  --fc-to: 0px;
+  opacity: 0.8;
+  background: radial-gradient(circle, var(--fc-guard-line) 0 1px, transparent 1.5px) 0 0 / 8px 8px fixed;
+}
+
+.fc-guard-spectrum.top,
+.fc-guard-spectrum.bottom {
+  left: 0;
+  right: 0;
+  height: var(--fc-depth);
+  -webkit-mask-image:
+    radial-gradient(ellipse 20% 100% at 22% var(--fc-edge), #000 18%, transparent 100%),
+    radial-gradient(ellipse 12% 58% at 58% var(--fc-edge), #000 18%, transparent 100%),
+    radial-gradient(ellipse 16% 80% at 86% var(--fc-edge), #000 18%, transparent 100%),
+    linear-gradient(var(--fc-dir), #000 0%, transparent 26%);
+  mask-image:
+    radial-gradient(ellipse 20% 100% at 22% var(--fc-edge), #000 18%, transparent 100%),
+    radial-gradient(ellipse 12% 58% at 58% var(--fc-edge), #000 18%, transparent 100%),
+    radial-gradient(ellipse 16% 80% at 86% var(--fc-edge), #000 18%, transparent 100%),
+    linear-gradient(var(--fc-dir), #000 0%, transparent 26%);
+  -webkit-mask-size: var(--fc-tile) 100%, var(--fc-tile) 100%, var(--fc-tile) 100%, auto;
+  mask-size: var(--fc-tile) 100%, var(--fc-tile) 100%, var(--fc-tile) 100%, auto;
+  -webkit-mask-repeat: repeat-x, repeat-x, repeat-x, no-repeat;
+  mask-repeat: repeat-x, repeat-x, repeat-x, no-repeat;
+  animation: fc-guard-spectrum-x 9s linear infinite, fc-guard-spectrum-rise 2.8s ease-in-out infinite alternate;
+}
+
+.fc-guard-spectrum.top {
+  top: 0;
+}
+
+.fc-guard-spectrum.bottom {
+  bottom: 0;
+  --fc-edge: 100%;
+  --fc-dir: 0deg;
+  animation-delay: -3s, -1.1s;
+}
+
+.fc-guard-spectrum.left,
+.fc-guard-spectrum.right {
+  top: 0;
+  bottom: 0;
+  width: var(--fc-depth);
+  --fc-dir: 90deg;
+  -webkit-mask-image:
+    radial-gradient(ellipse 100% 20% at var(--fc-edge) 22%, #000 18%, transparent 100%),
+    radial-gradient(ellipse 58% 12% at var(--fc-edge) 58%, #000 18%, transparent 100%),
+    radial-gradient(ellipse 80% 16% at var(--fc-edge) 86%, #000 18%, transparent 100%),
+    linear-gradient(var(--fc-dir), #000 0%, transparent 26%);
+  mask-image:
+    radial-gradient(ellipse 100% 20% at var(--fc-edge) 22%, #000 18%, transparent 100%),
+    radial-gradient(ellipse 58% 12% at var(--fc-edge) 58%, #000 18%, transparent 100%),
+    radial-gradient(ellipse 80% 16% at var(--fc-edge) 86%, #000 18%, transparent 100%),
+    linear-gradient(var(--fc-dir), #000 0%, transparent 26%);
+  -webkit-mask-size: 100% var(--fc-tile), 100% var(--fc-tile), 100% var(--fc-tile), auto;
+  mask-size: 100% var(--fc-tile), 100% var(--fc-tile), 100% var(--fc-tile), auto;
+  -webkit-mask-repeat: repeat-y, repeat-y, repeat-y, no-repeat;
+  mask-repeat: repeat-y, repeat-y, repeat-y, no-repeat;
+  animation: fc-guard-spectrum-y 9s linear infinite, fc-guard-spectrum-side 2.8s ease-in-out infinite alternate;
+  animation-delay: -5s, -0.6s;
+}
+
+.fc-guard-spectrum.left {
+  left: 0;
+}
+
+.fc-guard-spectrum.right {
+  right: 0;
+  --fc-edge: 100%;
+  --fc-dir: 270deg;
+  animation-delay: -1.5s, -1.7s;
+}
+
+.fc-guard-spectrum.b.top,
+.fc-guard-spectrum.b.bottom,
+.fc-guard-spectrum.b.left,
+.fc-guard-spectrum.b.right {
+  animation-duration: 6.5s, 2.1s;
+}
+
+@keyframes fc-guard-spectrum-x {
+  from {
+    -webkit-mask-position: var(--fc-from) 0, var(--fc-from) 0, var(--fc-from) 0, 0 0;
+    mask-position: var(--fc-from) 0, var(--fc-from) 0, var(--fc-from) 0, 0 0;
+  }
+  to {
+    -webkit-mask-position: var(--fc-to) 0, var(--fc-to) 0, var(--fc-to) 0, 0 0;
+    mask-position: var(--fc-to) 0, var(--fc-to) 0, var(--fc-to) 0, 0 0;
+  }
+}
+
+@keyframes fc-guard-spectrum-y {
+  from {
+    -webkit-mask-position: 0 var(--fc-from), 0 var(--fc-from), 0 var(--fc-from), 0 0;
+    mask-position: 0 var(--fc-from), 0 var(--fc-from), 0 var(--fc-from), 0 0;
+  }
+  to {
+    -webkit-mask-position: 0 var(--fc-to), 0 var(--fc-to), 0 var(--fc-to), 0 0;
+    mask-position: 0 var(--fc-to), 0 var(--fc-to), 0 var(--fc-to), 0 0;
+  }
+}
+
+@keyframes fc-guard-spectrum-rise {
+  from {
+    height: calc(var(--fc-depth) * 0.62);
+  }
+  to {
+    height: calc(var(--fc-depth) * 1.16);
+  }
+}
+
+@keyframes fc-guard-spectrum-side {
+  from {
+    width: calc(var(--fc-depth) * 0.62);
+  }
+  to {
+    width: calc(var(--fc-depth) * 1.16);
+  }
+}
+
+.fc-guard-dots {
+  inset: 0;
+  background-image: radial-gradient(circle, var(--fc-guard-dot) 0 1px, transparent 1.5px);
+  background-size: 16px 16px;
+  -webkit-mask-image: linear-gradient(115deg, transparent 0%, #000 22%, transparent 44%);
+  mask-image: linear-gradient(115deg, transparent 0%, #000 22%, transparent 44%);
+  -webkit-mask-size: 260% 100%;
+  mask-size: 260% 100%;
+  opacity: 0.5;
+  animation: fc-guard-drift 6s ease-in-out infinite alternate;
+}
+
+.fc-guard-halo {
+  inset: 0;
+  background-image: radial-gradient(circle, var(--fc-guard-line) 0 1.2px, transparent 1.7px);
+  background-size: 16px 16px;
+  -webkit-mask-image: radial-gradient(circle 130px at var(--fc-guard-x) var(--fc-guard-y), #000 0%, transparent 100%);
+  mask-image: radial-gradient(circle 130px at var(--fc-guard-x) var(--fc-guard-y), #000 0%, transparent 100%);
+  opacity: 0.75;
+}
+
+.fc-guard-ripple {
+  left: var(--fc-guard-x);
+  top: var(--fc-guard-y);
+  width: 0;
+  height: 0;
+}
+
+.fc-guard-ripple::before,
+.fc-guard-ripple::after {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--fc-guard-line);
+  opacity: 0;
+}
+
+.fc-guard-ripple.is-go::before {
+  animation: fc-guard-ripple 620ms ease-out;
+}
+
+.fc-guard-ripple.is-go::after {
+  animation: fc-guard-ripple 620ms ease-out 140ms;
+}
+
+@keyframes fc-guard-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fc-guard-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes fc-guard-corner {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes fc-guard-drift {
+  from {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+  to {
+    -webkit-mask-position: 0% 0;
+    mask-position: 0% 0;
+  }
+}
+
+@keyframes fc-guard-ripple {
+  from {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(5.5);
+    opacity: 0;
+  }
+}
+
+.fc-guard-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.fc-guard-cursor.is-placed {
+  transition: transform 280ms var(--fc-rail-ease);
+}
+
+.fc-guard-cursor svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: var(--agent-control-badge);
+  stroke: var(--agent-control-badge-ink);
+  stroke-width: 1.1;
+  filter: drop-shadow(0 1px 2px oklch(0% 0 0 / 35%)) drop-shadow(0 0 6px var(--fc-guard-glow));
+  transform-origin: 20% 16%;
+}
+
+.fc-guard-cursor.is-click svg {
+  animation: fc-guard-click 320ms ease-out;
+}
+
+.fc-guard-cursor-label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 12px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--agent-control-badge);
+  color: var(--agent-control-badge-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  box-shadow: 0 0 12px -2px var(--fc-guard-glow);
+}
+
+@keyframes fc-guard-click {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.78);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.fc-guard-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: max-content;
+  max-width: min(560px, var(--fc-guard-room, 560px));
+  padding: 6px 6px 6px 12px;
+  background: var(--popover-face);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--popover-surface-shadow), 0 10px 30px -12px oklch(0% 0 0 / 55%);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+}
+
+.fc-guard.is-agent .fc-guard-pill {
+  box-shadow:
+    var(--popover-surface-shadow),
+    0 0 0 1px color-mix(in oklab, var(--agent-control-badge) 38%, transparent),
+    0 10px 30px -12px oklch(0% 0 0 / 55%),
+    0 0 26px -6px var(--fc-guard-glow);
+}
+
+.fc-guard-pill.is-nudge {
+  animation: fc-guard-nudge 360ms var(--fc-rail-ease);
+}
+
+@keyframes fc-guard-nudge {
+  0%,
+  100% {
+    translate: -50% 0;
+  }
+  35% {
+    translate: -50% -5px;
+  }
+  70% {
+    translate: -50% 1px;
+  }
+}
+
+.fc-guard-mark {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--agent-control-badge);
+  color: var(--agent-control-badge-ink);
+}
+
+.fc-guard.is-agent .fc-guard-mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid var(--agent-control-badge);
+  animation: fc-guard-pulse 2.4s ease-out infinite;
+}
+
+.fc-guard.is-agent .fc-guard-mark svg {
+  animation: fc-guard-twinkle 2.4s ease-in-out infinite;
+}
+
+@keyframes fc-guard-twinkle {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(0.82) rotate(45deg);
+  }
+}
+
+.fc-guard.is-user .fc-guard-mark {
+  background: var(--ink-veil);
+  color: var(--text-primary);
+}
+
+.fc-guard.is-user.is-asked .fc-guard-mark {
+  background: color-mix(in oklab, var(--aurora) 18%, transparent);
+  color: var(--aurora);
+}
+
+.fc-guard-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.fc-guard-who {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.fc-guard-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+}
+
+.fc-guard-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-2xs);
+  color: color-mix(in oklab, var(--agent-control-badge) 68%, var(--text-primary));
+}
+
+.fc-guard.is-user .fc-guard-status {
+  color: var(--text-secondary);
+}
+
+.fc-guard.is-user.is-asked .fc-guard-status {
+  color: var(--aurora);
+}
+
+.fc-guard-button {
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  padding: 6px 12px;
+  background: color-mix(in oklch, currentColor 9%, transparent);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-tap);
+}
+
+.fc-guard-button:hover {
+  background: color-mix(in oklch, currentColor 16%, transparent);
+}
+
+.fc-guard-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.fc-guard-button.is-stop {
+  color: var(--coral);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fc-more-glyph :is(.fc-more-dots, .fc-more-x),
   .fc-url-box,
@@ -1715,11 +2314,32 @@
   .fc-rail :is(.fc-label, .fc-tab-title, .fc-tab-close),
   .fc-space-tile,
   .fc-menu-pin,
-  .fc-button {
+  .fc-button,
+  .fc-guard,
+  .fc-guard-cursor.is-placed,
+  .fc-guard-button {
     transition: none;
   }
-  .fc-spaces-screen {
+  .fc-spaces-screen,
+  .fc-guard-fx,
+  .fc-guard-edge,
+  .fc-guard-corner,
+  .fc-guard-dots,
+  .fc-guard-spectrum,
+  .fc-guard-cursor.is-click svg,
+  .fc-guard-pill.is-nudge,
+  .fc-guard.is-agent .fc-guard-mark svg {
     animation: none;
+  }
+  .fc-guard-beam,
+  .fc-guard-ripple,
+  .fc-guard.is-agent .fc-guard-mark::after {
+    display: none;
+  }
+  .fc-guard-dots {
+    -webkit-mask-image: none;
+    mask-image: none;
+    opacity: 0.18;
   }
   .fc-reload.is-loading svg {
     animation: none;
