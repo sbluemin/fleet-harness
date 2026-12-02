@@ -3,7 +3,7 @@ import XCTest
 @testable import FleetConsoleCore
 
 // AccessLinkTest.kt의 이식. 포지티브/네거티브 벡터는 콘솔의 공유 프로토콜 벡터
-// (runtime/fleet-console/protocol/remote/vectors.json)를 그대로 소비한다 — 포크 금지.
+// (runtime/fleet-protocol/remote/vectors.json)를 그대로 소비한다 — 포크 금지.
 final class AccessLinkTests: XCTestCase {
   private lazy var vectors: [String: Any] = {
     let url = Self.protocolVectorsURL()
