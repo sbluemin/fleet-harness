@@ -925,7 +925,7 @@ export function createChildWindowPopupBackend(
       if (disposed || !popupWin) return true;
       try {
         const d = popupWin.document;
-        if (d && (d.readyState === "complete" || d.readyState === "interactive") && d.body) {
+        if (isPopupWindowDocumentReady(d)) {
           attachToPopupDocument(popupWin);
           return true;
         }
@@ -1002,6 +1002,19 @@ export function createChildWindowPopupBackend(
       }
     },
   };
+}
+
+function isPopupWindowDocumentReady(d: Document | null | undefined): d is Document {
+  if (!d || !d.body) return false;
+  if (d.readyState !== "complete" && d.readyState !== "interactive") return false;
+  // Real Chromium/Electron `window.open(url)` synchronously returns an initial `about:blank`
+  // document (`readyState === "complete"`, empty `<body>`) before `popup.html` commits.
+  // Attaching to that transient document loses the portal root and mirrored styles as soon as
+  // `popup.html` replaces it. Wait until either the document navigates off `about:blank` or
+  // `#fleet-popup-root` is already present (e.g. jsdom iframe fixtures).
+  const href = d.URL || d.location?.href || "";
+  const isTransientBlank = href === "about:blank" && d.getElementById(POPUP_LAYER_ROOT_ID) === null;
+  return !isTransientBlank;
 }
 
 function resolvePopupPoolOrigin(screenDoc: Document, explicitOrigin?: string): string {
@@ -1334,7 +1347,7 @@ export function createViewPoolPopupBackend(
       if (disposed || !state.win) return true;
       try {
         const d = state.win.document;
-        if (d && (d.readyState === "complete" || d.readyState === "interactive") && d.body) {
+        if (isPopupWindowDocumentReady(d)) {
           attachSlotDocument(state, state.win);
           return true;
         }

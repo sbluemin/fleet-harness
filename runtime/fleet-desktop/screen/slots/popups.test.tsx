@@ -945,4 +945,68 @@ describe("Popup layer multi-mode hit-test materials (regions, point-query, mouse
       fixture.cleanup();
     }
   });
+
+  it("waits past the transient about:blank document returned by window.open before attaching popup-layer slots", async () => {
+    const fake = createMemoryDesktopBridge();
+    const viewPoolBridge = {
+      ...fake.bridge,
+      bootstrap: {
+        ...fake.bridge.bootstrap,
+        popupLayer: { mode: "view-pool" as const, slots: ["primary", "guard", "toast", "rail"] as const },
+      },
+    };
+    const blankIframes: HTMLIFrameElement[] = [];
+    const committedFixtures: ReturnType<typeof createPopupIframeFixture>[] = [];
+    const slotHolders = new Map<string, { document: Document; closed: boolean; close: () => void }>();
+
+    const popups = createPopupLayerSlot(viewPoolBridge, {
+      viewPoolOptions: {
+        screenDocument: document,
+        readyTimeoutMs: 500,
+        openWindow: (url) => {
+          const slot = new URL(url).searchParams.get("slot") ?? "primary";
+          const blankIframe = document.createElement("iframe");
+          document.body.appendChild(blankIframe);
+          blankIframes.push(blankIframe);
+          const blankDoc = blankIframe.contentDocument!;
+          const holder = {
+            document: blankDoc,
+            closed: false,
+            close: () => {
+              holder.closed = true;
+            },
+          };
+          slotHolders.set(slot, holder);
+          return holder as unknown as Window;
+        },
+      },
+    });
+
+    try {
+      // Synchronously after window.open, the transient about:blank document has no #fleet-popup-root
+      // and must NOT be attached (otherwise Chromium's popup.html navigation orphans the portal root).
+      expect(popups.slot.root.get()).toBeNull();
+
+      // Simulate Chromium committing popup.html?slot=<id> for each pre-opened slot.
+      for (const [slot, holder] of slotHolders.entries()) {
+        const committed = createPopupIframeFixture();
+        committedFixtures.push(committed);
+        holder.document = committed.popupDoc;
+        expect(slot.length).toBeGreaterThan(0);
+      }
+
+      await flushMicrotasks(40);
+
+      const attachedRoot = popups.slot.root.get();
+      expect(attachedRoot).not.toBeNull();
+      expect(attachedRoot?.id).toBe(POPUP_LAYER_ROOT_ID);
+      expect(attachedRoot?.getAttribute("data-popup-layer-mode")).toBe("view-pool");
+      expect(attachedRoot?.getAttribute("data-popup-slot")).toBe("primary");
+      expect(attachedRoot?.ownerDocument).toBe(slotHolders.get("primary")?.document);
+    } finally {
+      popups.dispose();
+      for (const f of committedFixtures) f.cleanup();
+      for (const iframe of blankIframes) iframe.remove();
+    }
+  });
 });
