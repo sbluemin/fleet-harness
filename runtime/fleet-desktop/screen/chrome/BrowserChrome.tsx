@@ -26,10 +26,14 @@ import type {
 } from "../../bridge/chrome.js";
 import { AddressBar, type AddressBarSubmitHandle } from "./AddressBar.js";
 import { createChromeTranslator } from "./messages.js";
-import { isAgentLocked, isChromeViewLocked } from "./model.js";
+import { activeTabOf, isAgentLocked, isChromeViewLocked } from "./model.js";
 import { PageArea } from "./PageArea.js";
 import { useViewportRect } from "./popups/geometry.js";
 import { MoreMenu } from "./popups/MoreMenu.js";
+import { PageDialogCard, type PageDialogView } from "./popups/PageDialogCard.js";
+import { PasswordPickerPopover, PasswordSaveCard } from "./popups/PasswordCards.js";
+import { ChromeImportDialog, ClearProfileDialog, ProfileSwitchDialog } from "./popups/ProfileDialogs.js";
+import { RemoteFileChooserCard, RemotePermissionCard, RemoteSelectCard } from "./popups/RemoteCards.js";
 import { SpacesPopover } from "./popups/SpacesPopover.js";
 import { SuggestionsPopover } from "./popups/SuggestionsPopover.js";
 import { TabRailFlyout } from "./popups/TabRailFlyout.js";
@@ -56,6 +60,7 @@ export interface BrowserChromeProps {
   readonly initialPopover?: ChromePopoverRequest | null;
   readonly initialModal?: ChromeLocalModalRequest | null;
   readonly initialSuggestions?: readonly ChromeSuggestion[];
+  readonly previewPromptDialog?: PageDialogView | null;
 }
 
 interface BrowserChromeInnerProps extends BrowserChromeProps {
@@ -72,6 +77,7 @@ function BrowserChromeInner({
   initialPopover = null,
   initialModal = null,
   initialSuggestions,
+  previewPromptDialog = null,
   onChromeRootElement,
 }: BrowserChromeInnerProps): ReactElement {
   const t = useMemo(() => createChromeTranslator(state.lang), [state.lang]);
@@ -293,20 +299,86 @@ function BrowserChromeInner({
       .catch(() => undefined);
   }, [actions, state.surface, handleModalChange]);
 
-  const layoutRevision = `${state.orientation}:${state.pinned}:${state.mode}:${activePopover?.kind ?? ""}`;
+  const activeTab = useMemo(() => activeTabOf(state), [state]);
+  const horizontal = state.orientation === "horizontal";
+  const viewing = state.viewOnly !== null;
+  const viewLocked = isChromeViewLocked(state.viewOnly);
+  const agentLocked = isAgentLocked(state);
+
+  // Determine active surface card according to legacy bar.ts priority:
+  // popover/local modal > local password prompt > local password picker > page dialog > remote cards.
+  const hasInteractiveOverlay = activePopover !== null || activeModal !== null;
+  const localPasswordPrompt = !hasInteractiveOverlay ? state.passwordPrompt : null;
+  const localPasswordPicker =
+    !hasInteractiveOverlay && !localPasswordPrompt && state.passwordPicker && state.passwordPicker.usernames.length > 0
+      ? state.passwordPicker
+      : null;
+  const activePageDialog: PageDialogView | null =
+    !hasInteractiveOverlay && !localPasswordPrompt && !localPasswordPicker && !viewLocked && activeTab
+      ? (activeTab.dialog ?? previewPromptDialog)
+      : null;
+
+  const remoteControl = !hasInteractiveOverlay && !localPasswordPrompt && !localPasswordPicker && !activePageDialog && state.viewOnly?.control === true
+    ? state.viewOnly
+    : null;
+  const remoteSelectPopup = remoteControl?.selectPopup ?? null;
+  const remoteFileChooser = !remoteSelectPopup ? (remoteControl?.fileChooser ?? null) : null;
+  const remotePermissionPrompt =
+    !remoteSelectPopup && !remoteFileChooser ? (remoteControl?.permissionPrompts?.[0] ?? null) : null;
+  const remotePasswordPrompt =
+    !remoteSelectPopup && !remoteFileChooser && !remotePermissionPrompt
+      ? (remoteControl?.passwordPrompt ?? null)
+      : null;
+  const remotePasswordPicker =
+    remotePasswordPrompt?.kind === "pick" && remotePasswordPrompt.usernames.length > 0
+      ? {
+          id: remotePasswordPrompt.id,
+          tabId: remotePasswordPrompt.tabId,
+          origin: remotePasswordPrompt.origin,
+          usernames: remotePasswordPrompt.usernames,
+          origins: remotePasswordPrompt.origins,
+        }
+      : null;
+  const remotePasswordSave =
+    remotePasswordPrompt?.kind === "save-prompt"
+      ? {
+          id: remotePasswordPrompt.id,
+          tabId: remotePasswordPrompt.tabId,
+          mode: remotePasswordPrompt.mode,
+          origin: remotePasswordPrompt.origin,
+          username: remotePasswordPrompt.username,
+          maskedLength: 8,
+          hasPassword: true,
+          canReveal: false,
+        }
+      : null;
+
+  const activePasswordPicker = localPasswordPicker ?? remotePasswordPicker;
+  const activePasswordSave = localPasswordPrompt ?? remotePasswordSave;
+
+  const needsPageRect =
+    activeModal !== null
+    || activePageDialog !== null
+    || activePasswordSave !== null
+    || remoteSelectPopup !== null
+    || remoteFileChooser !== null
+    || remotePermissionPrompt !== null;
+
+  const layoutRevision = `${state.orientation}:${state.pinned}:${state.mode}:${activePopover?.kind ?? ""}:${activeModal?.kind ?? ""}`;
   const surfaceRect = useViewportRect(chromeRootRef, activePopover?.kind === "spaces", layoutRevision);
   const stripRect = useViewportRect(
     stripRef,
     activePopover?.kind === "menu" || activePopover?.kind === "spaces",
     layoutRevision,
   );
-  const urlBoxRect = useViewportRect(urlBoxRef, activePopover?.kind === "suggestions", layoutRevision);
+  const urlBoxRect = useViewportRect(
+    urlBoxRef,
+    activePopover?.kind === "suggestions" || activePasswordPicker !== null,
+    layoutRevision,
+  );
   const railRect = useViewportRect(railRef, activePopover?.kind === "rail-flyout", layoutRevision);
+  const pageRect = useViewportRect(pageAreaRef, needsPageRect, layoutRevision);
 
-  const horizontal = state.orientation === "horizontal";
-  const viewing = state.viewOnly !== null;
-  const viewLocked = isChromeViewLocked(state.viewOnly);
-  const agentLocked = isAgentLocked(state);
   const effectiveSuggestSettings = suggestSettingsOverride ?? state.suggest;
   const hostDocument = chromeRootRef.current?.ownerDocument ?? null;
 
@@ -464,6 +536,105 @@ function BrowserChromeInner({
           onChooseProfile={handleChooseProfile}
           onOpenImport={handleOpenImport}
           onOpenClearProfile={() => handleModalChange({ kind: "clear-profile" })}
+        />
+      )}
+
+      {/* ---- Popup layer overlays (Dialogs & Remote/Password Cards) ---- */}
+
+      {activeModal?.kind === "switch-profile" && (
+        <ProfileSwitchDialog
+          state={state}
+          targetProfile={activeModal.profile}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+          returnFocusTo={moreButtonRef}
+          onClose={() => handleModalChange(null)}
+        />
+      )}
+
+      {activeModal?.kind === "clear-profile" && (
+        <ClearProfileDialog
+          state={state}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+          returnFocusTo={moreButtonRef}
+          onClose={() => handleModalChange(null)}
+        />
+      )}
+
+      {activeModal?.kind === "import-chrome" && (
+        <ChromeImportDialog
+          state={state}
+          sources={activeModal.sources}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+          returnFocusTo={moreButtonRef}
+          onClose={() => handleModalChange(null)}
+        />
+      )}
+
+      {activePasswordSave !== null && (
+        <PasswordSaveCard
+          state={state}
+          prompt={activePasswordSave}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+        />
+      )}
+
+      {activePasswordPicker !== null && (
+        <PasswordPickerPopover
+          state={state}
+          picker={activePasswordPicker}
+          t={t}
+          actions={actions}
+          urlBoxRect={urlBoxRect}
+          hostDocument={hostDocument}
+        />
+      )}
+
+      {activePageDialog !== null && activeTab !== null && (
+        <PageDialogCard
+          state={state}
+          tab={activeTab}
+          dialog={activePageDialog}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+        />
+      )}
+
+      {remoteSelectPopup !== null && (
+        <RemoteSelectCard
+          state={state}
+          popup={remoteSelectPopup}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+        />
+      )}
+
+      {remoteFileChooser !== null && (
+        <RemoteFileChooserCard
+          state={state}
+          prompt={remoteFileChooser}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+        />
+      )}
+
+      {remotePermissionPrompt !== null && (
+        <RemotePermissionCard
+          state={state}
+          prompt={remotePermissionPrompt}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
         />
       )}
     </div>

@@ -130,6 +130,26 @@ describe("chrome bridge contract", () => {
       }),
     ).toBeNull();
 
+    // Page dialog answer supports optional promptText
+    expect(
+      validateChromeBridgeCall("chrome.answerPageDialog", {
+        surface,
+        tabId: "tab-1",
+        dialogId: "dlg-1",
+        accept: true,
+        promptText: "hello",
+      })?.args,
+    ).toEqual({ surface, tabId: "tab-1", dialogId: "dlg-1", accept: true, promptText: "hello" });
+    expect(
+      validateChromeBridgeCall("chrome.answerPageDialog", {
+        surface,
+        tabId: "tab-1",
+        dialogId: "dlg-1",
+        accept: true,
+        promptText: "x".repeat(4097),
+      }),
+    ).toBeNull();
+
     // Select popup & attachment size caps
     expect(
       validateChromeBridgeCall("chrome.answerSelectPopup", {

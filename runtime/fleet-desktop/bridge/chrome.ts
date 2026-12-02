@@ -614,10 +614,15 @@ export const CHROME_BRIDGE_ACTIONS = {
       readonly tabId: string;
       readonly dialogId: string;
       readonly accept: boolean;
+      readonly promptText?: string;
     } | null => {
       if (!isRecord(raw)) return null;
       const surface = validateSurfaceRef(raw.surface);
       if (!surface || !isSafeId(raw.tabId) || !isSafeId(raw.dialogId) || typeof raw.accept !== "boolean") return null;
+      if (raw.promptText !== undefined) {
+        if (!isStr(raw.promptText, 4096)) return null;
+        return { surface, tabId: raw.tabId, dialogId: raw.dialogId, accept: raw.accept, promptText: raw.promptText };
+      }
       return { surface, tabId: raw.tabId, dialogId: raw.dialogId, accept: raw.accept };
     },
   }),
