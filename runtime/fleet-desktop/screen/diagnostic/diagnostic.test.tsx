@@ -236,6 +236,10 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "pages.focusWindow", args });
           return { ok: true };
         },
+        async closeWindow(args) {
+          realCalls.push({ method: "pages.closeWindow", args });
+          return { ok: true };
+        },
         async setForwardedShortcuts(args) {
           realCalls.push({ method: "pages.setForwardedShortcuts", args });
           return { ok: true };

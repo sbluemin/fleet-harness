@@ -311,6 +311,35 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
     expect(controller.getPresentation(surfaceA)).toBe("none");
     expect(eventsOrder).toEqual(["presentation:s-a:none", "hostRequest:s-a:show"]);
 
+    // Contract v0.46 PageSlot.closeWindow:
+    // 1. On a "none" surface -> strict no-op (no events)
+    eventsOrder.length = 0;
+    expect(controller.closeWindow(surfaceA, mainCaller)).toEqual({ ok: true });
+    expect(eventsOrder).toEqual([]);
+
+    // 2. On an "attached" surface -> strict no-op (does not detach or emit)
+    controller.attach({ ...surfaceA, bounds: { x: 640, y: 52, width: 560, height: 748 } }, mainCaller);
+    eventsOrder.length = 0;
+    expect(controller.closeWindow(surfaceA, mainCaller)).toEqual({ ok: true });
+    expect(controller.getPresentation(surfaceA)).toBe("attached");
+    expect(eventsOrder).toEqual([]);
+
+    // 3. On a "detached" surface -> closes detached window with exact OS-close outcome (presentationChanged("none") -> hostRequest("show"))
+    const reopened = controller.openDetachedWindow(surfaceA);
+    expect(reopened).toEqual({ ok: true, windowId: "detached-2" });
+    const rec2 = detachedCallbacks.get("detached-2")!;
+    eventsOrder.length = 0;
+    expect(controller.closeWindow(surfaceA, mainCaller)).toEqual({ ok: true });
+    expect(rec2.win.destroyed).toBe(true);
+    expect(rec2.detachBridge).toHaveBeenCalledOnce();
+    expect(rec2.closeDocument).toHaveBeenCalledOnce();
+    expect(popupPools.get("detached-2")).toBeNull();
+    expect(controller.getPresentation(surfaceA)).toBe("none");
+    expect(eventsOrder).toEqual(["presentation:s-a:none", "hostRequest:s-a:show"]);
+
+    // 4. Detached caller invoking pages.closeWindow is rejected
+    expect(() => controller.closeWindow(surfaceA, detachedCallerA)).toThrow("bridge_rejected:unauthorized_frame");
+
     controller.dispose();
   });
 

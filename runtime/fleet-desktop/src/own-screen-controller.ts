@@ -118,6 +118,7 @@ export type OwnScreenPagesPorts = Pick<
   | "detach"
   | "selectSpace"
   | "focusWindow"
+  | "closeWindow"
   | "setForwardedShortcuts"
   | "attachmentResult"
   | "setPopupSlots"
@@ -449,6 +450,12 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "pages.focusWindow": (args, caller) => {
       if (deps.pages) return deps.pages.focusWindow(args, caller);
+      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
+      return { ok: true as const };
+    },
+
+    "pages.closeWindow": (args, caller) => {
+      if (deps.pages) return deps.pages.closeWindow(args, caller);
       if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
       return { ok: true as const };
     },

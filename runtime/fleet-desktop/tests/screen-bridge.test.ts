@@ -162,6 +162,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "pages.detach": () => ({ ok: true }),
     "pages.selectSpace": () => ({ ok: true }),
     "pages.focusWindow": () => ({ ok: true }),
+    "pages.closeWindow": () => ({ ok: true }),
     "pages.setForwardedShortcuts": () => ({ ok: true }),
     "pages.attachmentResult": () => ({ ok: true }),
     "popups.setState": () => ({ ok: true }),

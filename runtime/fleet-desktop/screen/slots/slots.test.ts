@@ -845,6 +845,10 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
       release();
       expect(popups.getCounts()).toEqual({ holdCount: 0, showCount: 0 });
 
+      // Contract v0.46: PageSlot.closeWindow forwards to pages.closeWindow
+      slot.closeWindow({ connectionId: "home", surfaceId: "primary" });
+      expect(fake.calls.some((c) => c.action === "pages.closeWindow")).toBe(true);
+
       await act(async () => {
         detach?.();
       });

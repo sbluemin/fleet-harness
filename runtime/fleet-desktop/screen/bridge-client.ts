@@ -285,6 +285,7 @@ export interface DesktopBridgeClient {
     detach(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
     selectSpace(input: { readonly connectionId: string; readonly surfaceId: string; readonly spaceId: string }): Promise<{ readonly ok: true }>;
     focusWindow(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
+    closeWindow?(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
     setForwardedShortcuts(input: { readonly chords: readonly string[] }): Promise<{ readonly ok: true }>;
     attachmentResult(input: { readonly requestId: string; readonly accepted: boolean }): Promise<{ readonly ok: true }>;
   };
@@ -1538,6 +1539,13 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async focusWindow(input) {
         record("pages.focusWindow", input);
+        if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async closeWindow(input) {
+        record("pages.closeWindow", input);
         if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string") {
           throw createBridgeRejectionError("invalid_args");
         }

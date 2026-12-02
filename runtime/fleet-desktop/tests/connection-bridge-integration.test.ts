@@ -651,6 +651,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketSend",
       "pages.attach",
       "pages.attachmentResult",
+      "pages.closeWindow",
       "pages.detach",
       "pages.focusWindow",
       "pages.selectSpace",
@@ -998,6 +999,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     });
     await callAction("pages.selectSpace", { connectionId: "home", surfaceId: "default", spaceId: "default" });
     await callAction("pages.focusWindow", { connectionId: "home", surfaceId: "default" });
+    await callAction("pages.closeWindow", { connectionId: "home", surfaceId: "default" });
     await callAction("pages.setForwardedShortcuts", { chords: ["Mod+K"] });
     await callAction("pages.attachmentResult", { requestId: "att-req-1", accepted: true });
     await callAction("pages.detach", { connectionId: "home", surfaceId: "default" });

@@ -214,6 +214,7 @@ export interface PageSlotController<TView = WebContentsView> {
   detach(args: BridgePageSurfaceRef, caller: DesktopBridgeCallerContext): { readonly ok: true };
   selectSpace(args: BridgePageSelectSpaceInput, caller: DesktopBridgeCallerContext): { readonly ok: true };
   focusWindow(args: BridgePageSurfaceRef, caller: DesktopBridgeCallerContext): { readonly ok: true };
+  closeWindow(args: BridgePageSurfaceRef, caller: DesktopBridgeCallerContext): { readonly ok: true };
   setForwardedShortcuts(args: BridgePageForwardedShortcutsInput, caller: DesktopBridgeCallerContext): { readonly ok: true };
   attachmentResult(args: BridgePageAttachmentResultInput, caller: DesktopBridgeCallerContext): { readonly ok: true };
   setPopupSlots(args: BridgePopupSetSlotsInput, caller: DesktopBridgeCallerContext): { readonly ok: true };
@@ -557,6 +558,30 @@ export function createPageSlotController<TView = WebContentsView>(
         win.show();
         win.focus();
       }
+      return { ok: true };
+    },
+
+    closeWindow(args, caller) {
+      if (caller.role !== "main") {
+        throw bridgeRejectionError("unauthorized_frame");
+      }
+      const record = surfaces.get(pageSurfaceKey(args));
+      // Contract v0.46: 표면이 detached일 때만 떼어낸 창을 OS 창 닫힘과 같은 결과로 닫는다.
+      // attached 또는 none 표면에는 아무 동작도 하지 않는다(no-op).
+      if (!record || record.presentation !== "detached" || !record.detached || record.detached.closed) {
+        return { ok: true };
+      }
+      const detached = record.detached;
+      detached.suppressOsCloseEmit = false;
+      try {
+        if (!detached.handle.window.isDestroyed()) {
+          detached.handle.window.close();
+        }
+      } catch {
+        /* 이미 닫힘 */
+      }
+      // 닫힘 이벤트가 동기적으로 오지 않는 호스트에서도 정리·규칙 5 이벤트 순서를 보장한다.
+      finalizeDetachedCleanup(record, detached);
       return { ok: true };
     },
 

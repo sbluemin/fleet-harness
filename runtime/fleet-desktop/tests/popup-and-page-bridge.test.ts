@@ -415,8 +415,15 @@ describe("pages bridge contract (bridge/pages.ts)", () => {
       POPUPS_BRIDGE_ACTIONS,
     ]);
     expect(merged.has("pages.setBounds")).toBe(true);
+    expect(merged.has("pages.closeWindow")).toBe(true);
     expect(merged.has("popups.setSlots")).toBe(true);
-    expect(PAGES_BRIDGE_ACTIONS_BY_NAME.size).toBe(7);
+    expect(PAGES_BRIDGE_ACTIONS_BY_NAME.size).toBe(8);
+    expect(PAGES_BRIDGE_ACTIONS.closeWindow.detachedAllowed).toBe(false);
+    expect(PAGES_BRIDGE_ACTIONS.closeWindow.validate({ connectionId: "home", surfaceId: "s-1" })).toEqual({
+      connectionId: "home",
+      surfaceId: "s-1",
+    });
+    expect(PAGES_BRIDGE_ACTIONS.closeWindow.validate({ connectionId: "bad:id", surfaceId: "s-1" })).toBeNull();
     expect(POPUPS_BRIDGE_ACTIONS_BY_NAME.size).toBe(2);
 
     for (const ev of Object.values(PAGES_BRIDGE_EVENTS)) {
