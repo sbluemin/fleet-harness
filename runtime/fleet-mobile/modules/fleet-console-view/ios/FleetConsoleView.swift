@@ -29,6 +29,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private let networkMonitorQueue = DispatchQueue(label: "fleet-mobile-network-monitor")
   private var pathMonitor: NWPathMonitor?
   private let sawNetworkLoss = Atomic(false)
+  private let pendingLinks = PendingLinkQueue<AppGateway>()
   private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveOsDeepLink(link) }
 
   private var gateway: AppGateway?
@@ -115,6 +116,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private func teardown() {
     guard !detached else { return }
     detached = true
+    let activeGateway = pendingLinks.onDetached()
     revealTimer?.cancel()
     revealTimer = nil
     stopNetworkMonitor()
@@ -128,7 +130,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       view.removeFromSuperview()
     }
     webView = nil
-    gateway?.close()
+    (activeGateway ?? gateway)?.close()
     gateway = nil
   }
 
@@ -158,7 +160,25 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
           self?.main { self?.dispatchScanCallEvent(requestId: requestId) }
         }
         try gw.start()
+        guard let initialLinks = self.pendingLinks.activate(gw) else {
+          gw.close()
+          return
+        }
         self.gateway = gw
+        if self.detached {
+          self.pendingLinks.onDetached()?.close()
+          self.gateway = nil
+          return
+        }
+
+        if !initialLinks.isEmpty {
+          gw.controlQueue.async { [weak self] in
+            for link in initialLinks {
+              guard let self, !self.detached else { break }
+              self.runOsDeepLinkSync(on: gw, rawLink: link)
+            }
+          }
+        }
 
         self.main {
           guard !self.detached else { gw.close(); return }
@@ -169,6 +189,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
           self.mountWebView(gateway: gw, recovered: false)
         }
       } catch {
+        self.pendingLinks.onStartFailed()
         FleetLog.failed("app-gateway-boot", String(describing: error))
         self.emitPayload(["type": "error", "code": "gateway_bind_failed", "active": false])
       }
@@ -571,10 +592,16 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   // MARK: - OS deep link (규격 4.3절: fleet:// 링크는 문서를 거치지 않고 네이티브가 바로 5절 흐름)
 
   private func receiveOsDeepLink(_ rawLink: String) {
-    guard let gw = gateway, let ctrl = gw.control else { return }
-    gw.controlQueue.async {
-      _ = ctrl.addAccessLink(rawLink)
+    guard let gw = pendingLinks.enqueueOrTarget(rawLink) else { return }
+    gw.controlQueue.async { [weak self] in
+      guard let self, !self.detached else { return }
+      self.runOsDeepLinkSync(on: gw, rawLink: rawLink)
     }
+  }
+
+  private func runOsDeepLinkSync(on gw: AppGateway, rawLink: String) {
+    guard let ctrl = gw.control else { return }
+    _ = ctrl.addAccessLink(rawLink)
   }
 
   // MARK: - Expo module surface
