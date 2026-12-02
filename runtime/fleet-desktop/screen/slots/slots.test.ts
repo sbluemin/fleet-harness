@@ -159,8 +159,12 @@ describe("ConnectionSlot", () => {
       await expect(conn.request("/api/v1/contract")).rejects.toBeInstanceOf(ConnectionHaltedError);
       expect(fetchMock).toHaveBeenCalledTimes(0);
 
-      // events() goes straight to closed without opening a relay stream.
+      // events() on a halted connection stays "connecting" and opens no relay stream until the connection is open
+      // (shared connection: event streams survive halted states). A caller close while halted stays closed.
       const stream = conn.events("/api/v1/events");
+      expect(stream.state.get()).toBe("connecting");
+      expect(fetchMock).toHaveBeenCalledTimes(0);
+      stream.close();
       expect(stream.state.get()).toBe("closed");
       expect(fetchMock).toHaveBeenCalledTimes(0);
 
@@ -312,14 +316,17 @@ describe("ConnectionSlot", () => {
     expect(fake.canceledRelayIds).toContain(eofRelayId);
     eofStream.close();
 
-    // 6) Connection entering terminal status ("closed" via reasoned 401) cancels its active stream.
+    // 6) Connection entering a halted status ("closed" via reasoned 401) cancels its active stream's relay. The stream
+    //    itself survives as "connecting" until the connection is open again; closing it here keeps it closed after reopen.
     const terminalStream = remoteConn.events("/api/v1/events/open");
     const terminalRelayId = relayIdsSeen[4]!;
     await flushMicrotasks();
     await remoteConn.request("/api/v1/reclaim");
     expect(remoteConn.status.get()).toBe("closed");
-    expect(terminalStream.state.get()).toBe("closed");
+    expect(terminalStream.state.get()).toBe("connecting");
     expect(fake.canceledRelayIds).toContain(terminalRelayId);
+    terminalStream.close();
+    expect(terminalStream.state.get()).toBe("closed");
 
     // Reopen remoteConn so forget can cancel both active stream and in-flight request.
     remoteConn.reopen();

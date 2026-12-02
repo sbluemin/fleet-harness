@@ -121,7 +121,7 @@ export function createFontSlot(
   options: FontSlotOptions = {},
 ): {
   readonly slot: FontSlot;
-  /** Ready to attach directly onto `FontSlot.deviceFonts` when the contract type lands. */
+  /** The same value as `slot.deviceFonts`. */
   readonly deviceFonts: SlotValue<DeviceFontsPermissionState>;
   readonly dispose: () => void;
 } {
@@ -133,6 +133,7 @@ export function createFontSlot(
   const unsubScale = bridge.on.fontsScaleChanged(({ scale: next }) => scale.set(next));
 
   const slot: FontSlot = {
+    deviceFonts,
     listDeviceFonts() {
       return provider.list();
     },
