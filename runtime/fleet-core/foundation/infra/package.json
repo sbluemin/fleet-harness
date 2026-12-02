@@ -89,7 +89,9 @@
       ]
     }
   },
-  "dependencies": {},
+  "dependencies": {
+    "@fleet-console/protocol": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^24.10.0",
     "tsup": "^8.5.0",
