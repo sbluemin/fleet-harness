@@ -148,7 +148,11 @@ public final class RemoteConnection {
       case 403:
         return .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
       case 409:
-        let code = (token != nil && response.errorCode() == "paired_device_limit") ? "paired_device_limit" : "unreachable"
+        if token == nil {
+          let sr = response.errorCode() ?? response.serverReason() ?? "conflict"
+          return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: sr)
+        }
+        let code = response.errorCode() == "paired_device_limit" ? "paired_device_limit" : "unreachable"
         return .failed(reason: code, retryAfterSeconds: nil, unpaired: false)
       case 429:
         return .failed(reason: "too_many_attempts", retryAfterSeconds: response.retryAfterSeconds(), unpaired: false)
@@ -200,7 +204,8 @@ public final class RemoteConnection {
     func errorCode() -> String? {
       guard
         let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-        let error = object["error"] as? String, !error.isEmpty
+        let error = (object["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !error.isEmpty
       else { return nil }
       return error
     }

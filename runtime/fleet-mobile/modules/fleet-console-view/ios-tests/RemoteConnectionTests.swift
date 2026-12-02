@@ -309,7 +309,7 @@ final class PinnedSocketRefusalTests: XCTestCase {
       .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
     )
 
-    // 409 paired_device_limit (add) vs 그 밖의 409 -> unreachable
+    // 409 paired_device_limit (add), 기타 409 (add -> unreachable), 토큰 없는 409 (unreachable + serverReason)
     lock.lock(); nextResponse = (409, #"{"error":"paired_device_limit"}"#, nil); lock.unlock()
     XCTAssertEqual(
       conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
@@ -322,7 +322,12 @@ final class PinnedSocketRefusalTests: XCTestCase {
     )
     XCTAssertEqual(
       conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
-      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: "other_conflict")
+    )
+    lock.lock(); nextResponse = (409, #"{}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false, serverReason: "conflict")
     )
 
     // 429 too_many_attempts + Retry-After

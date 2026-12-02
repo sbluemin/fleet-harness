@@ -1096,6 +1096,28 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(reopenUnpaired.bodyString, #"{"ok":false,"reason":"unauthorized"}"#)
     XCTAssertEqual(gw2.targetState(for: try XCTUnwrap(store2.find(id: recA.id))), .unpaired)
     XCTAssertEqual(store2.find(id: recA.id)?.closed, false)
+
+    // 7. 규격 4.3절: 토큰 없는 join(attach·reopen)의 409 -> reason:"unreachable" + serverReason + closed 저장 + 뒤따르는 attach join 0건
+    lock.lock(); joinStatus = 409; joinBody = #"{"error":"session_conflict"}"#; lock.unlock()
+    let hitsBefore409 = serverA.hitCount()
+    let attach409 = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/attach")
+    XCTAssertEqual(attach409.status, 200)
+    XCTAssertEqual(attach409.bodyString, #"{"ok":false,"reason":"unreachable","serverReason":"session_conflict"}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true, "토큰 없는 join 409는 closed로 저장해야 한다")
+    XCTAssertEqual(serverA.hitCount(), hitsBefore409 + 1)
+
+    // 뒤따르는 attach는 closed 문에서 차단되어 서버에 닿지 않는다(join 0건).
+    let followUpAttach = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/attach")
+    XCTAssertEqual(followUpAttach.status, 200)
+    XCTAssertEqual(followUpAttach.bodyString, #"{"ok":false,"reason":"closed"}"#)
+    XCTAssertEqual(serverA.hitCount(), hitsBefore409 + 1, "closed 뒤 attach는 서버로 join을 보내면 안 된다")
+
+    // 코드 없는 409(reopen) -> serverReason:"conflict" 기본값 + closed 유지
+    lock.lock(); joinStatus = 409; joinBody = #"{}"#; lock.unlock()
+    let reopen409Empty = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+    XCTAssertEqual(reopen409Empty.status, 200)
+    XCTAssertEqual(reopen409Empty.bodyString, #"{"ok":false,"reason":"unreachable","serverReason":"conflict"}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, true)
   }
 
   func testReasoned401ClosesOtherSocketsAndChannelsForSameTargetWhileDeliveringBodyAndPreservingOtherTargets() throws {
