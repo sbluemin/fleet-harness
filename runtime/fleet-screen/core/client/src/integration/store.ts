@@ -249,7 +249,12 @@ export function setConnectionState(next: ConnectionState): void {
     setState({ connection: next, connectionLostAt: null });
     return;
   }
-  setState({ connection: next });
+  // 살아 있던 연결이 재연결 유예 이후 "connecting"으로 내려오면 단절 시각을 기록한다.
+  // 첫 부팅("connecting" 초기값)에서는 connectionLostAt을 null로 유지한다.
+  setState({
+    connection: next,
+    ...(state.connection === "live" ? { connectionLostAt: Date.now() } : {}),
+  });
 }
 
 export function applyControlHolder(holder: ControlHolder | null): void {

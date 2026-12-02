@@ -56,40 +56,60 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       expect(closedSockErr.kind).toBe("unavailable");
       expect(closedSockErr.code).toBe("closed");
     }
+    // Decision (connection-lifetime.md): event streams survive stopped statuses in "connecting" and auto-resume on "open".
     const stream = store.events("/api/v1/objectives/events");
-    expect(stream.state.get()).toBe("closed");
+    expect(stream.state.get()).toBe("connecting");
     expect(conn.requests).toHaveLength(0);
     expect(conn.sockets).toHaveLength(0);
-    expect(conn.openStreams.size).toBe(0);
+    expect(conn.openStreams.size).toBe(1);
     expect(conn.reopenCalls).toBe(0);
+
+    const statusLog: string[] = [];
+    const offStatus = store.subscribeStatus((next) => statusLog.push(next));
 
     store.reopenByUser();
     expect(conn.reopenCalls).toBe(1);
     expect(conn.status.get()).toBe("connecting");
 
     conn.status.set("open");
-    const liveStream = store.events("/api/v1/objectives/events");
+    expect(stream.state.get()).toBe("open");
+    expect(statusLog).toEqual(["connecting", "open"]);
     const agentStream = store.events("/api/v1/agent/events");
-    expect(liveStream.state.get()).toBe("open");
     expect(agentStream.state.get()).toBe("open");
-    // Contract v0.22: at most 2 open event streams per connection; closing one frees its slot
+    // Contract v0.22: at most 2 open event streams per connection (surviving streams count); closing one frees its slot
     expect(() => store.events("/api/v1/extra/events")).toThrow(EventStreamLimitError);
     agentStream.close();
     const reopenedAgent = store.events("/api/v1/agent/events");
     expect(reopenedAgent.state.get()).toBe("open");
+    const openedSock = await store.socket("terminal", { cli: "claude" });
+    expect(openedSock.socket.readyState).toBe(1);
     const res = await store.request("/api/v1/status");
     expect(res.status).toBe(200);
     expect(conn.requests).toHaveLength(1);
 
-    // open -> closed: open streams close immediately (freeing connection budget) and subsequent calls do not hit the server
+    // open -> closed: requests fail & sockets close, while event streams survive ("connecting") and resume on open
     conn.status.set("closed");
-    expect(liveStream.state.get()).toBe("closed");
-    expect(reopenedAgent.state.get()).toBe("closed");
-    expect(conn.openStreams.size).toBe(0);
+    expect(openedSock.socket.readyState).toBe(3);
+    expect(stream.state.get()).toBe("connecting");
+    expect(reopenedAgent.state.get()).toBe("connecting");
+    expect(conn.openStreams.size).toBe(2);
     await expect(store.request("/api/v1/objectives/records")).rejects.toBeInstanceOf(ConnectionClosedError);
     expect(conn.requests).toHaveLength(1);
 
+    // Return to open: surviving streams reopen and receive events without caller re-subscribing
+    const received: string[] = [];
+    stream.on("objective:changed", (data) => received.push(data));
+    conn.status.set("open");
+    expect(stream.state.get()).toBe("open");
+    conn.emitEvent("/api/v1/objectives/events", "objective:changed", '{"ok":true}');
+    expect(received).toEqual(['{"ok":true}']);
+
+    // dispose() DOES close surviving streams
+    offStatus();
     store.dispose();
+    expect(stream.state.get()).toBe("closed");
+    expect(reopenedAgent.state.get()).toBe("closed");
+    expect(conn.openStreams.size).toBe(0);
     storage.dispose();
   });
 

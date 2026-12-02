@@ -26,10 +26,14 @@ import type { ControlHolder, ObjectiveRecord } from "./types.js";
 /**
  * `/api/v1/objectives/events` 스트림 소비자.
  *
- * 재연결·백오프·세션 재개(`POST /api/v1/join`)는 연결 구현(`ServerConnection.events`)이 소유한다(계약 6.1·7.1).
- * 화면은 연결당 스트림 상한(2) 안에서 스트림을 열고 닫으며, `closed`·`unauthorized`·`incompatible`이나
- * 서버 전환·언마운트 시 즉시 `close()`해 연결 예산을 비운다.
+ * 재연결·백오프·멈춤 상태 너머 스트림 유지·세션 재개는 연결 구현(`ServerConnection.events`)이 소유한다
+ * (계약 6.1·7.1, `connection-lifetime.md`).
+ * 화면은 연결당 스트림 상한(2) 안에서 스트림을 열고, 서버 전환·언마운트·세션 종료 시 `close()`로 예산을 회수한다.
+ * `wake` 등으로 스트림이 잠깐 내려갔다가 `STREAM_RECONNECT_GRACE_MS` 안에 다시 열리면 연결 표시를 흔들지 않는다.
  */
+
+/** `wake`·짧은 끊김에서 연결 표시(끊김 띠·상태 점·레일 베일)가 번쩍이지 않도록 기다리는 유예(ms, canary `FRESHNESS_GRACE_MS` 기준). */
+export const STREAM_RECONNECT_GRACE_MS = 1_500;
 
 let activeStream: ServerEventStream | null = null;
 let unsubscribeStreamState: (() => void) | null = null;
@@ -40,6 +44,16 @@ let statusRefreshInFlight: Promise<void> | null = null;
 let statusRefreshPending = false;
 let hasOpenedOnce = false;
 let needsReconnectNotify = false;
+let pendingDropTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingDropState: "connecting" | "offline" | null = null;
+
+function clearPendingDropTimer(): void {
+  if (pendingDropTimer !== null) {
+    clearTimeout(pendingDropTimer);
+    pendingDropTimer = null;
+  }
+  pendingDropState = null;
+}
 
 const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
 let attachedChannels = new Set<string>();
@@ -100,6 +114,7 @@ function notifyReconnected(): void {
 }
 
 function closeActiveStream(): void {
+  clearPendingDropTimer();
   unsubscribeStreamState?.();
   unsubscribeStreamState = null;
   unsubscribeConnectionStatus?.();
@@ -149,12 +164,6 @@ export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlready
   if (getState().controlReclaimed !== null) return;
   const store = getTransitionalServer();
   if (!store) return;
-  const initialStatus = store.connection.status.get();
-  if (initialStatus === "closed" || initialStatus === "unauthorized" || initialStatus === "incompatible") {
-    closeActiveStream();
-    setConnectionState("offline");
-    return;
-  }
 
   let skipFirstReconnectSnapshot = options?.snapshotsAlreadyRefreshed === true;
 
@@ -265,10 +274,28 @@ export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlready
     } catch { /* ignore malformed SSE event */ }
   });
 
+  const scheduleDropState = (target: "connecting" | "offline"): void => {
+    if (!hasOpenedOnce || getState().connection !== "live") {
+      clearPendingDropTimer();
+      setConnectionState(target);
+      return;
+    }
+    pendingDropState = target;
+    if (pendingDropTimer !== null) return;
+    pendingDropTimer = setTimeout(() => {
+      pendingDropTimer = null;
+      const nextState = pendingDropState;
+      pendingDropState = null;
+      if (!isCurrent() || nextState === null) return;
+      setConnectionState(nextState);
+    }, STREAM_RECONNECT_GRACE_MS);
+  };
+
   const handleStreamState = (): void => {
     if (!isCurrent()) return;
     const streamState = stream.state.get();
     if (streamState === "open") {
+      clearPendingDropTimer();
       setConnectionState("live");
       refreshObserverStatus();
       void refreshObjectiveArchive();
@@ -284,32 +311,39 @@ export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlready
     }
     if (streamState === "connecting") {
       if (hasOpenedOnce) needsReconnectNotify = true;
-      setConnectionState("connecting");
+      scheduleDropState("connecting");
       return;
     }
     // streamState === "closed"
     if (hasOpenedOnce) needsReconnectNotify = true;
-    setConnectionState("offline");
+    scheduleDropState("offline");
   };
 
   unsubscribeStreamState = stream.state.subscribe(handleStreamState);
   unsubscribeConnectionStatus = store.subscribeStatus((next) => {
     if (!isCurrent()) return;
     if (next === "closed" || next === "unauthorized" || next === "incompatible") {
-      closeActiveStream();
+      // 스트림은 멈춤 상태를 넘어 살아남으므로 닫지 않는다(connection-lifetime.md).
+      clearPendingDropTimer();
+      if (hasOpenedOnce) needsReconnectNotify = true;
       setConnectionState("offline");
       return;
     }
     if (next === "reconnecting") {
-      needsReconnectNotify = true;
-      setConnectionState("offline");
+      if (hasOpenedOnce) needsReconnectNotify = true;
+      scheduleDropState("offline");
       return;
     }
     if (next === "connecting") {
-      setConnectionState("connecting");
+      scheduleDropState("connecting");
     }
   });
   handleStreamState();
+  const initialStatus = store.connection.status.get();
+  if (initialStatus === "closed" || initialStatus === "unauthorized" || initialStatus === "incompatible") {
+    clearPendingDropTimer();
+    setConnectionState("offline");
+  }
 }
 
 /** 재연결·깨우기는 연결 구현이 소유하므로 화면 측 전역 wake 리스너는 더 설치하지 않는다. */

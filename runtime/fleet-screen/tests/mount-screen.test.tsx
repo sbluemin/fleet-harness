@@ -9,10 +9,16 @@ const appMock = vi.hoisted(() => ({
 
 vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
+  const { useConsoleState } = await import("../core/client/src/hooks/use-store.js");
+  const { useScreenViewMode } = await import("../core/client/src/runtime/screen-context.js");
   return {
     ...actual,
     App: (props: { readonly managed?: unknown; readonly connectionId?: string | null }) => {
       const location = useLocation();
+      const consoleState = useConsoleState();
+      const viewMode = useScreenViewMode();
+      const isMobile = viewMode.effective === "mobile";
+      const linkDown = consoleState.connection !== "live" && consoleState.connectionLostAt !== null;
       appMock.renders.push({ connectionId: props.connectionId, hasManaged: Boolean(props.managed) });
       return (
         <div
@@ -20,6 +26,16 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
           data-connection-id={props.connectionId ?? ""}
           data-pathname={location.pathname}
         >
+          {!isMobile && linkDown ? <div className="console-link-banner" role="status">reconnecting</div> : null}
+          {isMobile ? (
+            <span
+              className="mobile-home-console-dot"
+              data-state={consoleState.connection === "live" ? "live" : consoleState.connection === "offline" ? "failed" : "reconnecting"}
+            />
+          ) : null}
+          <ul data-testid="objective-titles">
+            {consoleState.objectiveRecords.map((rec) => <li key={rec.id}>{rec.title}</li>)}
+          </ul>
           <Routes>
             <Route path={actual.SCREEN_ROUTE_PATHS.root} element={<span data-testid="matched-route">root</span>} />
             <Route path={actual.SCREEN_ROUTE_PATHS.objectives} element={<span data-testid="matched-route">objectives</span>} />
@@ -115,7 +131,14 @@ describe("mountScreen thin vertical slice", () => {
     delete document.documentElement.dataset.desktopShell;
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    setState({ bootstrapped: false, objectiveRecordsHydrated: false, controlReclaimed: null });
+    setState({
+      bootstrapped: false,
+      objectiveRecords: [],
+      objectiveRecordsHydrated: false,
+      controlReclaimed: null,
+      connection: "connecting",
+      connectionLostAt: null,
+    });
   });
 
   function mount(slots: Parameters<MountScreen>[1]): ReturnType<MountScreen> {
@@ -621,5 +644,155 @@ describe("mountScreen thin vertical slice", () => {
 
     unmountActive();
     expect(connB.openStreams.size).toBe(0);
+  });
+
+  it("revives objective list SSE updates after closed -> reopenByUser() -> open and unauthorized -> re-pair -> open", async () => {
+    const conn = createFakeServerConnection({
+      id: "srv-recover",
+      kind: "remote",
+      label: "Recoverable Server",
+      status: "open",
+      autoOpenOnReopen: false,
+      onRequest: (path) => {
+        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+    const manage: ServerManagement = {
+      add: async () => {
+        // Simulate runtime `paired()` returning the same connection id to `open`
+        conn.status.set("connecting");
+        conn.status.set("open");
+        return { ok: true, id: conn.id };
+      },
+      forget: async () => undefined,
+      rename: async () => undefined,
+      scanAccessLink: null,
+    };
+    const bundle = createFakeScreenSlots({
+      connections: [conn],
+      home: null,
+      manage,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    mount(bundle.slots);
+    await flushUi();
+    expect(conn.openStreams.has("/api/v1/objectives/events")).toBe(true);
+
+    // 1) open -> closed -> reopenByUser() -> open => new objective:changed frame appears in screen state & DOM
+    act(() => { conn.status.set("closed"); });
+    await flushUi();
+    expect(root.querySelector('[data-screen-state="closed"]')).not.toBeNull();
+    const reconnectBtn = root.querySelector<HTMLButtonElement>('[data-screen-state="closed"] button.screen-server-btn');
+    act(() => { reconnectBtn!.click(); });
+    expect(conn.reopenCalls).toBe(1);
+    act(() => { conn.status.set("open"); });
+    await flushUi();
+
+    act(() => {
+      conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+        objectiveRecord: {
+          id: "obj-after-reopen",
+          commodoreId: "c1",
+          theaterId: "t1",
+          title: "Recovered after reopen",
+          ts: { createdAt: 1, updatedAt: 1 },
+        },
+      }));
+    });
+    await flushUi();
+    expect(getState().objectiveRecords.map((r) => r.title)).toContain("Recovered after reopen");
+    expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Recovered after reopen");
+
+    // 2) open -> unauthorized -> paired() -> open => new objective:changed frame appears in screen state & DOM
+    act(() => { conn.status.set("unauthorized"); });
+    await flushUi();
+    expect(root.querySelector('[data-screen-state="unauthorized"]')).not.toBeNull();
+    await act(async () => { await manage.add("fleet://renewed-access-link"); });
+    await flushUi();
+
+    act(() => {
+      conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+        objectiveRecord: {
+          id: "obj-after-repair",
+          commodoreId: "c1",
+          theaterId: "t1",
+          title: "Recovered after re-pair",
+          ts: { createdAt: 2, updatedAt: 2 },
+        },
+      }));
+    });
+    await flushUi();
+    expect(getState().objectiveRecords.map((r) => r.title)).toContain("Recovered after re-pair");
+    expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Recovered after re-pair");
+
+    unmountActive();
+  });
+
+  it("keeps connection banner and status dot free of flicker on 200ms wake cycles in both wide and mobile layouts, and surfaces >2s outages", async () => {
+    vi.useFakeTimers();
+
+    for (const layout of ["wide", "compact"] as const) {
+      const conn = createFakeServerConnection({
+        id: `srv-wake-${layout}`,
+        kind: "home",
+        label: `Wake ${layout}`,
+        status: "open",
+        onRequest: (path) => {
+          if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+          if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+          return new Response(JSON.stringify({}), { status: 404 });
+        },
+      });
+      const bundle = createFakeScreenSlots({
+        connections: [conn],
+        layout,
+        routeBase: "",
+        storageInitial: { "fleet-console.locale": "en" },
+      });
+
+      mount(bundle.slots);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const stream = conn.openStreams.get("/api/v1/objectives/events");
+      expect(stream).not.toBeUndefined();
+      expect(getState().connection).toBe("live");
+
+      const flickers: string[] = [];
+      const observer = new MutationObserver(() => {
+        if (root.querySelector(".console-link-banner")) flickers.push("wide-banner");
+        const dot = root.querySelector(".mobile-home-console-dot");
+        if (dot && dot.getAttribute("data-state") !== "live") flickers.push(`dot:${dot.getAttribute("data-state")}`);
+      });
+      observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state"] });
+
+      // Simulate wake: stream drops to connecting and reopens 200ms later
+      act(() => { stream!.state.set("connecting"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      act(() => { stream!.state.set("open"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+
+      expect(flickers, `${layout}: 200ms wake must not flicker`).toEqual([]);
+      expect(getState().connection).toBe("live");
+      expect(getState().connectionLostAt).toBeNull();
+      observer.disconnect();
+
+      // Prolonged drop (> 2s) DOES surface banner (wide) / non-live status dot (mobile) + connectionLostAt
+      act(() => { stream!.state.set("connecting"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+      expect(getState().connection).toBe("connecting");
+      expect(getState().connectionLostAt).not.toBeNull();
+      if (layout === "wide") {
+        expect(root.querySelector(".console-link-banner")).not.toBeNull();
+      } else {
+        expect(root.querySelector(".mobile-home-console-dot")?.getAttribute("data-state")).toBe("reconnecting");
+      }
+
+      unmountActive();
+      setState({ connection: "connecting", connectionLostAt: null, objectiveRecords: [] });
+    }
   });
 });
