@@ -6,9 +6,11 @@ import { getT } from "../../features/execution/client/agent/i18n/index.js";
 import { createImeShiftEnterHandler } from "../../features/execution/client/terminal/shared/ime-shift-enter.js";
 import {
   createTerminalConnection,
+  type TerminalConnectionStatus,
   type TerminalGridSize,
   type WebSocketLike,
 } from "../../features/execution/client/terminal/shared/terminal-connection.js";
+import { describeTerminalFailure } from "../../features/execution/client/terminal/shared/terminal-failure.js";
 import {
   TERMINAL_HUMAN_KEY_GRACE_MS,
   TERMINAL_HUMAN_NEXT_INPUT_CAP_MS,
@@ -78,16 +80,16 @@ class FakeWebSocket implements WebSocketLike {
   readonly sent: Array<string | Uint8Array> = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: MessageEvent<ArrayBuffer | string>) => void) | null = null;
-  onclose: ((event: { readonly code?: number }) => void) | null = null;
+  onclose: ((event: { readonly code?: number; readonly reason?: string }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   readonly send = (data: string | Uint8Array) => {
     this.sent.push(data);
   };
 
-  readonly close = (code = 1000) => {
+  readonly close = (code = 1000, reason?: string) => {
     this.readyState = 3;
-    this.onclose?.({ code });
+    this.onclose?.({ code, ...(reason === undefined ? {} : { reason }) });
   };
 
   open(): void {
@@ -865,5 +867,186 @@ describe("terminal input right (contract section 8)", () => {
     expect(states[states.length - 1]).toBe("open");
 
     session.dispose();
+  });
+
+  it("caps pre-replay_end frames at initial resize+flow (<=2) and flushes only the final changed resize/flow at replay_end (legacy & 1.0)", async () => {
+    stubTicketFetch("control");
+    const terminal = new FakeTerminal();
+    const sockets: FakeWebSocket[] = [];
+    const statuses: TerminalConnectionStatus[] = [];
+
+    const connection = createTerminalConnection({
+      objectiveId: "session-pre-attach-coalesce",
+      terminal,
+      ticketPath: "/ticket",
+      wsPath: "/ws",
+      location: { host: "console.test", protocol: "http:" },
+      onStatus: (status) => statuses.push(status),
+      webSocketFactory: () => {
+        const ws = new FakeWebSocket();
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    connection.resize(100, 30);
+    connection.setFlowControl(true);
+    connection.start();
+
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    const ws = sockets[0]!;
+    ws.open();
+
+    // Only initial resize + initial flow go out immediately on onopen (<= 2 frames).
+    expect(ws.sent).toEqual([
+      JSON.stringify({ type: "resize", cols: 100, rows: 30 }),
+      JSON.stringify({ type: "flow", enabled: true }),
+    ]);
+    // Status remains "connecting" until replay_end confirms attach completed.
+    expect(statuses).toEqual(["connecting"]);
+
+    // 80 rapid resizes + repeated flow toggles during slow cold start MUST NOT hit the wire before replay_end.
+    for (let i = 1; i <= 80; i += 1) {
+      connection.resize(100 + i, 30 + (i % 5));
+      connection.setFlowControl(i % 2 === 1);
+    }
+    connection.setFlowControl(false);
+    connection.acknowledge(4096);
+    expect(ws.sent).toHaveLength(2);
+
+    // Legacy server (no input{held} frame): replay_end transitions to live and flushes ONLY the single latest resize + changed flow.
+    ws.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    expect(statuses).toEqual(["connecting", "live"]);
+    expect(ws.sent).toEqual([
+      JSON.stringify({ type: "resize", cols: 100, rows: 30 }),
+      JSON.stringify({ type: "flow", enabled: true }),
+      JSON.stringify({ type: "resize", cols: 180, rows: 30 }),
+      JSON.stringify({ type: "flow", enabled: false }),
+    ]);
+
+    // 1.0 server follow-up: receiving input{held: true} negotiates latest size without sending redundant flow: false.
+    ws.sent.length = 0;
+    ws.receive(JSON.stringify({ type: "input", held: true }));
+    expect(ws.sent).toEqual([JSON.stringify({ type: "resize", cols: 180, rows: 30 })]);
+
+    // Reconnect case where pre-replay_end resize/flow return to their initial values -> 0 extra frames at replay_end.
+    ws.close(1006);
+    await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 2_000 });
+    const ws2 = sockets[1]!;
+    ws2.open();
+    expect(ws2.sent).toEqual([JSON.stringify({ type: "resize", cols: 180, rows: 30 })]);
+    connection.resize(120, 40);
+    connection.resize(180, 30);
+    connection.setFlowControl(true);
+    connection.setFlowControl(false);
+    expect(ws2.sent).toHaveLength(1);
+    ws2.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    expect(ws2.sent).toHaveLength(1);
+
+    connection.dispose();
+  });
+
+  it("auto-recovers from a single transient 1008 without live/connecting flicker, and backs off + reports failure on repeated 1008", async () => {
+    vi.useFakeTimers();
+    stubTicketFetch("control");
+    const terminal = new FakeTerminal();
+    const sockets: FakeWebSocket[] = [];
+    const statuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
+
+    const connection = createTerminalConnection({
+      objectiveId: "session-1008-backoff",
+      terminal,
+      ticketPath: "/ticket",
+      wsPath: "/ws",
+      location: { host: "console.test", protocol: "http:" },
+      onStatus: (kind, code) => statuses.push({ kind, ...(code === undefined ? {} : { code }) }),
+      webSocketFactory: () => {
+        const ws = new FakeWebSocket();
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    connection.resize(100, 30);
+    connection.start();
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+
+    // Part 1: single transient 1008 -> automatic recovery in 250ms, NO "live" flicker and NO "failed" notice.
+    await flushMicrotasks();
+    expect(sockets).toHaveLength(1);
+    sockets[0]!.open();
+    sockets[0]!.close(1008, "terminal_buffer_overflow");
+    await flushMicrotasks();
+    expect(statuses).toEqual([{ kind: "connecting" }]);
+
+    await vi.advanceTimersByTimeAsync(249);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushMicrotasks();
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.open();
+    sockets[1]!.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    expect(statuses).toEqual([{ kind: "connecting" }, { kind: "live" }]);
+
+    // Drop the live socket (1006) -> reconnects cleanly in 250ms with fresh failure budget.
+    statuses.length = 0;
+    sockets[1]!.close(1006);
+    await vi.advanceTimersByTimeAsync(250);
+    await flushMicrotasks();
+    expect(sockets).toHaveLength(3);
+    expect(statuses).toEqual([{ kind: "connecting" }]);
+
+    // Part 2: repeated 1008 (3 consecutive failures) -> exponential backoff (500ms -> 1000ms -> 2000ms),
+    // "failed" reported at threshold (2) through describeTerminalFailure, ZERO "live" emissions during loop.
+    sockets[2]!.open();
+    sockets[2]!.close(1008, "terminal_buffer_overflow");
+    await flushMicrotasks();
+    expect(statuses).toEqual([{ kind: "connecting" }]);
+
+    // 1st failure waits 500ms (250ms already advanced after 1006).
+    await vi.advanceTimersByTimeAsync(499);
+    expect(sockets).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushMicrotasks();
+    expect(sockets).toHaveLength(4);
+
+    // 2nd consecutive 1008 hits FAILURE_REPORT_THRESHOLD -> emits "failed" with terminal_buffer_overflow.
+    sockets[3]!.open();
+    sockets[3]!.close(1008, "terminal_buffer_overflow");
+    await flushMicrotasks();
+    expect(statuses).toEqual([
+      { kind: "connecting" },
+      { kind: "failed", code: "terminal_buffer_overflow" },
+    ]);
+    const notice = describeTerminalFailure("terminal_buffer_overflow", getT("ko"));
+    expect(notice.diagnostic).toBe("terminal_buffer_overflow");
+
+    // 2nd failure waits 1000ms.
+    await vi.advanceTimersByTimeAsync(999);
+    expect(sockets).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushMicrotasks();
+    expect(sockets).toHaveLength(5);
+
+    // 3rd consecutive 1008 waits 2000ms; still ZERO "live" or "connecting" flicker.
+    sockets[4]!.open();
+    sockets[4]!.close(1008, "terminal_buffer_overflow");
+    await flushMicrotasks();
+    expect(statuses.some((s) => s.kind === "live")).toBe(false);
+    expect(statuses.filter((s) => s.kind === "connecting")).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(sockets).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushMicrotasks();
+    expect(sockets).toHaveLength(6);
+
+    // Attempt #6 succeeds (replay_end) -> transitions to "live" and resets failure counter + backoff.
+    sockets[5]!.open();
+    sockets[5]!.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    expect(statuses[statuses.length - 1]).toEqual({ kind: "live" });
+
+    connection.dispose();
   });
 });
