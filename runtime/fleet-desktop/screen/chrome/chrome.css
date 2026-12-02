@@ -2307,6 +2307,292 @@
   color: var(--coral);
 }
 
+/* ---- Live page annotation editor overlay ---- */
+
+.fc-annotate {
+  overflow: hidden;
+}
+
+.fc-annotate:focus {
+  outline: none;
+}
+
+.fc-annotate-stage {
+  position: absolute;
+  inset: 0;
+}
+
+.fc-sketch {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.fc-sketch.is-comment {
+  cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4a2 2 0 0 1-1-1.7z' fill='white' stroke='black' stroke-width='1.6' stroke-linejoin='round'/><path d='M8 7.5h8M8 11h5' stroke='black' stroke-width='1.6' stroke-linecap='round'/></svg>") 5 20, pointer;
+}
+
+.fc-highlight {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid var(--aurora);
+  background: color-mix(in oklch, var(--aurora) 12%, transparent);
+  border-radius: 2px;
+  box-sizing: border-box;
+}
+
+.fc-hovercard {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px var(--space-4);
+  max-width: min(360px, calc(100% - 8px));
+  padding: var(--space-2) var(--space-3);
+  background: var(--ink-mid);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 28px oklch(0% 0 0 / 40%);
+  font-size: var(--t-2xs);
+  color: var(--text-secondary);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.fc-hovercard-name {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fc-hovercard-key {
+  color: var(--text-tertiary);
+}
+
+.fc-hovercard-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  justify-self: end;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.fc-hovercard-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline-strong);
+}
+
+.fc-pinwrap {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+}
+
+.fc-pin-label {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 50%;
+  transform: translate(-6px, -50%) scale(0.96);
+  transform-origin: left center;
+  opacity: 0;
+  max-width: 260px;
+  padding: 3px var(--space-2);
+  background: var(--ink-mid);
+  color: var(--text-primary);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 8px 20px oklch(0% 0 0 / 35%);
+  transition: opacity var(--duration-fast) ease, transform var(--duration-fast) ease;
+}
+
+.fc-pinwrap:hover .fc-pin-label,
+.fc-pin:focus-visible + .fc-pin-label {
+  opacity: 1;
+  transform: translate(0, -50%) scale(1);
+}
+
+.fc-pin {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--agent-control-badge-ink);
+  background: var(--id-cerulean);
+  color: var(--agent-control-badge-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  box-shadow: 0 2px 8px oklch(0% 0 0 / 35%);
+  cursor: pointer;
+}
+
+.fc-pin:hover,
+.fc-pin:focus-visible {
+  background: var(--coral);
+  outline: none;
+}
+
+.fc-pin.is-anchor {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, -50%);
+  cursor: default;
+  pointer-events: none;
+}
+
+.fc-comment {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: min(320px, calc(100% - 16px));
+  padding: 3px 3px 3px var(--space-3);
+  background: var(--popover-face);
+  border: 0;
+  border-radius: var(--popover-radius);
+  box-shadow: var(--popover-surface-shadow);
+}
+
+.fc-comment-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  background: transparent;
+  border: 0;
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fc-comment-input:focus {
+  outline: none;
+}
+
+.fc-comment-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.fc-comment-ok {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--brass);
+  color: var(--text-on-brass);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.fc-comment-ok:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.fc-comment-ok:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.fc-comment-ok svg {
+  width: 14px;
+  height: 14px;
+}
+
+.fc-sketchbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  bottom: var(--space-3);
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1) var(--space-3);
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  padding: var(--space-1) var(--space-3);
+  background: var(--ink-mid);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 28px oklch(0% 0 0 / 40%);
+  white-space: nowrap;
+}
+
+.fc-sketch-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.fc-tool[aria-pressed="true"] {
+  color: var(--brass-ink);
+  background: var(--brass-glow);
+}
+
+.fc-swatch {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.fc-swatch[aria-pressed="true"] {
+  border-color: var(--text-primary);
+}
+
+.fc-swatch:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.fc-swatch-red {
+  background: var(--id-crimson);
+}
+
+.fc-swatch-blue {
+  background: var(--id-cerulean);
+}
+
+.fc-swatch-green {
+  background: var(--id-moss);
+}
+
+.fc-swatch-black {
+  background: var(--ink-abyss);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fc-more-glyph :is(.fc-more-dots, .fc-more-x),
   .fc-url-box,
@@ -2317,7 +2603,8 @@
   .fc-button,
   .fc-guard,
   .fc-guard-cursor.is-placed,
-  .fc-guard-button {
+  .fc-guard-button,
+  .fc-pin-label {
     transition: none;
   }
   .fc-spaces-screen,

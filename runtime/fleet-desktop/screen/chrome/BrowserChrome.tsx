@@ -28,6 +28,11 @@ import { AddressBar, type AddressBarSubmitHandle } from "./AddressBar.js";
 import { createChromeTranslator } from "./messages.js";
 import { activeTabOf, isAgentLocked, isChromeViewLocked } from "./model.js";
 import { PageArea } from "./PageArea.js";
+import {
+  AnnotateOverlay,
+  type AnnotateElementInfo,
+  type AnnotateMark,
+} from "./popups/AnnotateOverlay.js";
 import { ChromeToast } from "./popups/ChromeToast.js";
 import { ControlGuard } from "./popups/ControlGuard.js";
 import { useViewportRect } from "./popups/geometry.js";
@@ -69,6 +74,8 @@ export interface BrowserChromeProps {
   readonly initialModal?: ChromeLocalModalRequest | null;
   readonly initialSuggestions?: readonly ChromeSuggestion[];
   readonly previewPromptDialog?: PageDialogView | null;
+  readonly initialAnnotateMarks?: readonly AnnotateMark[];
+  readonly initialAnnotateHover?: AnnotateElementInfo | null;
 }
 
 interface BrowserChromeInnerProps extends BrowserChromeProps {
@@ -86,6 +93,8 @@ function BrowserChromeInner({
   initialModal = null,
   initialSuggestions,
   previewPromptDialog = null,
+  initialAnnotateMarks,
+  initialAnnotateHover = null,
   onChromeRootElement,
 }: BrowserChromeInnerProps): ReactElement {
   const t = useMemo(() => createChromeTranslator(state.lang), [state.lang]);
@@ -630,6 +639,26 @@ function BrowserChromeInner({
           pageRect={pageRect}
           returnFocusTo={moreButtonRef}
           onClose={() => handleModalChange(null)}
+        />
+      )}
+
+      {activeModal?.kind === "annotate" && (
+        <AnnotateOverlay
+          state={state}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+          returnFocusTo={moreButtonRef}
+          initialMarks={initialAnnotateMarks}
+          initialHover={initialAnnotateHover}
+          onClose={() => handleModalChange(null)}
+          onDelivered={() => {
+            handleModalChange(null);
+            showLocalToast("info", t("deliveredChat"));
+          }}
+          onDeliverFailed={() => {
+            showLocalToast("error", t("requestFailed"));
+          }}
         />
       )}
 

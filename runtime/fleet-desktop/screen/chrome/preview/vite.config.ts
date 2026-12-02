@@ -10,6 +10,9 @@ const previewDir = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   root: previewDir,
   plugins: [react()],
+  resolve: {
+    dedupe: ["react", "react-dom"],
+  },
   server: {
     host: "127.0.0.1",
     port: 4179,

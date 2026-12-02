@@ -1,65 +1,6 @@
-/* Standalone theme token fallback for the Chrome Preview workbench only.
- * Production `screen/chrome/chrome.css` inherits these tokens directly from fleet-screen's `theme.css`.
+/* Layout styles for the standalone Chrome Preview workbench.
+ * All design tokens come directly from `@fleet-console/screen/theme.css` imported in `main.tsx`.
  */
-
-:root {
-  --ink-abyss: oklch(13% 0.014 245);
-  --ink-deep: oklch(16% 0.014 245);
-  --ink-mid: oklch(20% 0.014 245);
-  --ink-veil: oklch(100% 0 0 / 5%);
-  --ink-rim: oklch(100% 0 0 / 10%);
-  --surface: var(--ink-abyss);
-  --popover-face: oklch(19% 0.014 245);
-  --hairline: oklch(100% 0 0 / 9%);
-  --hairline-strong: oklch(100% 0 0 / 16%);
-  --text-primary: oklch(93% 0.008 245);
-  --text-secondary: oklch(72% 0.01 245);
-  --text-tertiary: oklch(54% 0.01 245);
-  --text-on-identity: oklch(98% 0 0);
-  --brass-ink: oklch(82% 0.11 75);
-  --aurora: oklch(76% 0.13 210);
-  --agent-control-badge: oklch(72% 0.15 265);
-  --agent-control-badge-ink: oklch(98% 0 0);
-  --wash-selected: oklch(100% 0 0 / 10%);
-  --focus-face: 0 0 0 2px oklch(75% 0.12 245 / 60%);
-  --field-focus-edge: 0 0 0 1.5px oklch(75% 0.12 245 / 55%);
-  --control-disabled-opacity: 0.4;
-  --font-ui: "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --t-2xs: 11px;
-  --t-xs: 12px;
-  --t-sm: 13px;
-  --t-md: 14px;
-  --t-base: 15px;
-  --weight-medium: 500;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-6: 24px;
-  --radius-xs: 6px;
-  --radius-md: 10px;
-  --radius-pill: 999px;
-  --motion-tap: 120ms;
-}
-
-:root[data-theme="light"] {
-  --ink-abyss: oklch(96.5% 0.004 245);
-  --ink-deep: oklch(93% 0.006 245);
-  --ink-mid: oklch(98% 0.003 245);
-  --ink-veil: oklch(0% 0 0 / 4.5%);
-  --ink-rim: oklch(0% 0 0 / 9%);
-  --surface: oklch(99% 0.002 245);
-  --popover-face: oklch(100% 0 0);
-  --hairline: oklch(0% 0 0 / 10%);
-  --hairline-strong: oklch(0% 0 0 / 18%);
-  --text-primary: oklch(20% 0.014 245);
-  --text-secondary: oklch(44% 0.012 245);
-  --text-tertiary: oklch(58% 0.01 245);
-  --brass-ink: oklch(48% 0.12 72);
-  --aurora: oklch(52% 0.14 210);
-  --agent-control-badge: oklch(54% 0.16 265);
-  --wash-selected: oklch(0% 0 0 / 8%);
-}
 
 html,
 body,
@@ -99,7 +40,8 @@ body,
   color: var(--text-secondary);
 }
 
-.fc-preview-controls select {
+.fc-preview-controls select,
+.fc-preview-controls button {
   height: 26px;
   padding: 0 8px;
   border-radius: 6px;
@@ -107,6 +49,7 @@ body,
   background: var(--surface);
   color: var(--text-primary);
   font: inherit;
+  cursor: pointer;
 }
 
 .fc-preview-main {
@@ -114,6 +57,99 @@ body,
   min-height: 0;
   display: flex;
   overflow: hidden;
+}
+
+/* Baseline 1440×799 split comparison shell (Console 879px | Divider 1px | Browser Pane 560px). */
+.fc-preview-stage-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  background: var(--ink-abyss);
+}
+
+.fc-preview-stage-wrap.is-split-baseline {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.fc-preview-split-frame {
+  flex: none;
+  display: flex;
+  width: 1440px;
+  height: 799px;
+  background: var(--surface);
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fc-preview-console-pane {
+  flex: none;
+  width: 879px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text-primary);
+  position: relative;
+}
+
+.fc-preview-console-band {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--t-sm);
+}
+
+.fc-preview-console-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fc-preview-console-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline-strong);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.fc-preview-console-btn.is-active {
+  background: var(--ink-rim);
+  border-color: var(--brass-ink);
+  color: var(--brass-ink);
+}
+
+.fc-preview-console-body {
+  flex: 1 1 auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+}
+
+.fc-preview-divider {
+  flex: none;
+  width: 1px;
+  height: 100%;
+  background: var(--hairline-strong);
+}
+
+.fc-preview-browser-pane {
+  flex: none;
+  width: 560px;
+  height: 100%;
+  position: relative;
 }
 
 .fc-preview-host {
@@ -169,4 +205,39 @@ body,
   border-radius: 4px;
   background: var(--ink-veil);
   word-break: break-all;
+}
+
+/* In-document fake PopupLayerSlot root sitting above both Console and Browser PageArea. */
+.fc-preview-popup-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+
+/* Sample Console popups/modal for Success Criterion 2 side-by-side comparison (1440×799). */
+.fc-sample-popup-card {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  gap: var(--popover-list-gap);
+  padding: var(--popover-pad);
+  background: var(--popover-face);
+  border-radius: var(--popover-radius);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  pointer-events: auto;
+}
+
+.fc-sample-popup-title {
+  padding: 6px var(--popover-row-inline) 4px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.fc-sample-popup-sub {
+  padding: 0 var(--popover-row-inline) 6px;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
 }

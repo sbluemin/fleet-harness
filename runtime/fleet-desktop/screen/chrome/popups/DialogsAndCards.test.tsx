@@ -543,5 +543,83 @@ describe("Chrome dialogs, remote cards, and password cards", () => {
       expect(popupRoot.querySelector('[data-fc-popup="parent-dialog"]')).toBeNull();
       expect(fake.popups.getHoldCount()).toBe(0);
     }
+
+    // Case 3: Parent DialogSheet and nested child ChromePopupPortal mounted in the SAME render
+    // (verifies popup-layer 65ccd52d4 fix where child useLayoutEffect runs before parent) —
+    // tested with focus in BOTH host document and cross-document popup root.
+    for (const focusTargetKind of ["host", "popup"] as const) {
+      const { host, popupDoc, popupRoot, fake, root } = createCrossDocHost();
+      const hostFocusTarget = document.createElement("button");
+      hostFocusTarget.textContent = "Host focus simultaneous";
+      document.body.appendChild(hostFocusTarget);
+      cleanups.push(() => hostFocusTarget.remove());
+
+      function SimultaneousNestedDialog() {
+        const [dialogOpen, setDialogOpen] = useState(true);
+        const [selectOpen, setSelectOpen] = useState(true);
+        const selectListRef = useRef<HTMLDivElement | null>(null);
+
+        if (!dialogOpen) return null;
+        return (
+          <DialogSheet
+            name="parent-dialog-same-render"
+            title="Parent Dialog Same Render"
+            pageRect={{ x: 0, y: 0, width: 500, height: 400 }}
+            dismissOnEscape
+            onDismiss={() => setDialogOpen(false)}
+            actions={<button type="button">OK</button>}
+          >
+            {selectOpen && (
+              <ChromePopupPortal
+                name="nested-select-same-render"
+                tier="dialog"
+                mode="modal"
+                backdrop="transparent"
+                surfaceRef={selectListRef}
+                dismissOnEscape
+                onDismiss={() => setSelectOpen(false)}
+              >
+                <div ref={selectListRef} role="listbox" aria-label="Nested options">
+                  <button type="button" role="option" aria-selected={false}>
+                    Option A
+                  </button>
+                </div>
+              </ChromePopupPortal>
+            )}
+          </DialogSheet>
+        );
+      }
+
+      act(() => {
+        root.render(
+          <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
+            <SimultaneousNestedDialog />
+          </PopupLayerProvider>,
+        );
+      });
+
+      expect(popupRoot.querySelector('[data-fc-popup="parent-dialog-same-render"]')).not.toBeNull();
+      expect(popupRoot.querySelector('[data-fc-popup="nested-select-same-render"]')).not.toBeNull();
+      expect(fake.popups.getHoldCount()).toBe(2);
+
+      if (focusTargetKind === "host") {
+        act(() => hostFocusTarget.focus());
+        expect(document.activeElement).toBe(hostFocusTarget);
+        fireEscape(hostFocusTarget);
+      } else {
+        const option = popupRoot.querySelector<HTMLButtonElement>('[role="option"]')!;
+        act(() => option.focus());
+        expect(popupDoc.activeElement).toBe(option);
+        fireEscape(option);
+      }
+
+      expect(popupRoot.querySelector('[data-fc-popup="nested-select-same-render"]')).toBeNull();
+      expect(popupRoot.querySelector('[data-fc-popup="parent-dialog-same-render"]')).not.toBeNull();
+      expect(fake.popups.getHoldCount()).toBe(1);
+
+      fireEscape(focusTargetKind === "host" ? hostFocusTarget : popupDoc);
+      expect(popupRoot.querySelector('[data-fc-popup="parent-dialog-same-render"]')).toBeNull();
+      expect(fake.popups.getHoldCount()).toBe(0);
+    }
   });
 });
