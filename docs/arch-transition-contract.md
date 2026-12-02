@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.1, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -34,9 +34,16 @@ All under `runtime/`.
 Layout rules for the move:
 
 - **Path below the package root is preserved.** `runtime/fleet-console/<path>` becomes `runtime/<package>/<path>`: `core/host/**`, `features/<f>/host/**` and `cli/**` go to `fleet-core`; `core/client/src/**` and `features/<f>/client/**` go to `fleet-screen`; the browser entry files under `core/client/` (`index.html`, `vite.config.ts`, `public/`, the entry module) go to `fleet-web`. Relative imports inside one side keep working without edits.
-- **Shared contracts** (`features/<f>/shared/**`) go to `fleet-protocol/features/<f>/**`. A feature still owns its contract; nothing that belongs to no feature is newly collected there.
-- **Today's `foundation/*` workspace packages keep their names** and nest under the package of the side that uses them (`fleet-core/foundation/<name>`, `fleet-screen/foundation/<name>`). A nested package follows the import rules of the top-level package that contains it.
-- **OPEN (settled before the rename commit, mission "move map"):** the home of each foundation package used by both sides (`i18n`, `link`, `approval`, and any other the measurement finds), of files under `features/<f>/shared` that import outside the future protocol package, and of tests that cross sides. The move map in the integration evidence directory is the file-level authority once fixed; this section is updated to match.
+- **`features/<f>/shared/**` is split by who reaches the file**, keeping the path: a file the server side reaches (directly or through another shared file) goes to `fleet-protocol/features/<f>/shared/**`; a file only the screen reaches goes to `fleet-screen/features/<f>/shared/**`; a file only the server reaches goes to `fleet-core/features/<f>/shared/**`. Measured on the base commit, 18 shared files import `react` and 8 import `zod`, so "shared" is not the same as "contract". A feature still owns its contract; nothing that belongs to no feature is newly collected in `fleet-protocol`.
+- **Today's `foundation/*` workspace packages keep their names and move whole**, nested under one top-level package. A nested package follows the import rules of the top-level package that contains it.
+
+  | Package | Goes to | Why (imports measured on the base commit) |
+  |---|---|---|
+  | `agent-runtime`, `process`, `infra`, `approval` | `fleet-core/foundation/` | Node code. The screen's imports of `infra/http/client-ports`, `infra/http/catalog` (21 files) and `approval/contract` (2) start on the allow-list; screen-web burns them down. Desktop main's two imports of `process` start on the allow-list; desktop burns them down. |
+  | `ui`, `markdown`, `font-picker`, `i18n`, `link` | `fleet-screen/foundation/` | Screen code. The server's imports of `markdown/openui-guide`, `markdown/openui-feedback` (4 files) and `font-picker` (1) start on the allow-list; core burns them down. |
+  | `lifecycle` | `fleet-protocol/foundation/lifecycle` | The lifecycle convention's observation and IO. Both the core and the Desktop main process must follow it instead of their own judgment, and it depends only on the protocol package and Node built-ins. It is a Node-only part of the protocol (see R1). |
+
+- **OPEN (settled before the rename commit, mission "move map"):** the file-level list for the shared split above and for tests that cross sides. The move map in the integration evidence directory is the file-level authority once fixed; this section is updated to match.
 - Files move in **rename-only commits**, never mixed with a content change.
 
 ## 3. Import rules
@@ -45,7 +52,7 @@ Five rules. A check script (`scripts/check-package-boundary.mjs`, integration-ow
 
 | # | Rule |
 |---|---|
-| R1 | `fleet-protocol` imports nothing outside itself: no workspace package, no npm package, no Node built-in, no DOM global. It runs unchanged in Node and in a browser. |
+| R1 | `fleet-protocol` imports nothing outside itself: no workspace package and no npm package. Node built-ins are allowed only in its Node-only parts (`foundation/lifecycle/**` and files the check lists as Node-only); every other file uses no Node built-in and no DOM global, and runs unchanged in Node and in a browser. `fleet-screen` and the entry points never import a Node-only part. |
 | R2 | `fleet-core` never imports `fleet-screen`, `fleet-web`, `fleet-desktop` or `fleet-mobile`. |
 | R3 | `fleet-screen` never imports `fleet-core`, `fleet-web`, `fleet-desktop`, `fleet-mobile` or `fleet-console`. |
 | R4 | An entry point (all of `fleet-web`; the renderer side of `fleet-desktop`; the web side of `fleet-mobile`) imports workspace code only from `fleet-screen`, `fleet-protocol` and its own package. |
@@ -178,8 +185,16 @@ export interface ServerManagement {
   /** Starts pairing from an access link or QR payload. Fingerprint confirmation is the runtime's own UI. */
   add(accessLink: string): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string }>;
   forget(id: string): Promise<void>;
+  /** Capture an access link with the device camera. Resolves null when the person cancels. Null where the runtime has no camera flow. */
+  readonly scanAccessLink: (() => Promise<string | null>) | null;
 }
 ```
+
+Who draws what:
+
+- **`fleet-screen` draws the server list, the switching UI, the "add a server" form and the per-server status**, from `connections.all` and `manage`. No runtime builds its own server list or switcher.
+- **A runtime draws only what only it can:** certificate fingerprint confirmation, QR capture (`scanAccessLink`), native permission prompts, WSL management.
+- **Zero connections is a screen state.** When `connections.all` is empty (a Mobile app before its first pairing, where `home` is `null`), `fleet-screen` draws the first-run screen and offers `manage.add` and, when present, `manage.scanAccessLink`. The entry mounts the screen in that state; it does not put its own page in front.
 
 - The runtime creates connections. The screen never learns addresses, certificates or credentials.
 - **Several connections stay alive at once.** Switching servers changes which one the screen shows; the document is not reloaded and the streams of the server that was left stay open.
@@ -346,7 +361,7 @@ Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The
 - Each terminal has **one input right**. Pressing a key or "take input" on another screen moves it there; the rest watch. The terminal grid follows the screen holding the input right; watchers render that grid scaled or letterboxed and show where the input right is.
 - Chat sends stay open to every `full` session. The local screen is never curtained. `monitoring` stays read-only.
 - Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. The Settings "disconnect" action stays.
-- Removed: the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason; confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.
+- Removed **from the new screen and the new shells** (what a server still answers for old shells is governed by [section 9](#9-old-app-compatibility), which wins where the two meet — `/api/v1/console-roster`, for instance, stays served while old Desktop and old Mobile apps call it): the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason; confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.
 - Kept: pairing by single-use access link; certificate fingerprint confirmation; the join failure budget; sensitive-data boundaries (provider session identities, raw transcripts and real paths stay out of screen DTOs).
 - Fleet Browser and Computer Use person/agent control is unchanged.
 
@@ -412,12 +427,12 @@ Integration does this at least once mid-way and once after the last lane's final
 | Lane | Environment it owns |
 |---|---|
 | core | Ubuntu VM |
-| desktop | The GUI of this macOS host and of the Windows VM |
-| mobile | Android emulator and iOS simulator |
+| desktop | The screen sessions of the macOS 27 VM and the Windows 11 VM |
+| mobile | Android emulator and iOS simulator, on this host |
 | screen-web | Browsers on this host |
 | integration | Whole-workspace build, typecheck, tests, boundary check and packaging in worktrees on this host; CI |
 
-The real Fleet Desktop and Console on this Mac and their data, and the Fleet Console installed in a VM that the person uses remotely, are never touched. Credential files and their contents never enter a commit, evidence file or record.
+Isolated runs on this host are allowed to every lane. The real Fleet Desktop and Console on this Mac and their data, and the Fleet Console installed in a VM that the person uses remotely, are never touched. Credential files and their contents never enter a commit, evidence file or record.
 
 After the final commit is announced, each lane runs its real-app measurement on that commit in its own environment and returns the result through the Commodore.
 
@@ -444,3 +459,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | Rev | Date | Change |
 |---|---|---|
 | v0 | 2026-12-02 | First draft. |
+| v0.1 | 2026-12-02 | Section 2: homes of the foundation packages and the three-way split of `features/<f>/shared` (path kept); `lifecycle` becomes a Node-only part of the protocol. R1 reworded to allow Node built-ins only in Node-only parts. Section 6.1: the screen draws the server list, switching and first-run state; `ServerManagement.scanAccessLink` added. Section 8: removal applies to the new screen and shells; section 9 governs what servers keep answering. Section 11: desktop measures in the macOS 27 and Windows 11 VMs. |
