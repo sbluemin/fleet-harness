@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
 
+import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
+
 /**
  * 기록 본문과 목표 칸 사이의 세로 이음매.
  * Repository 분할선과 같은 문법(1px 선, 손잡이, ←→·Home·End·Enter, 더블클릭)이지만
@@ -16,7 +18,7 @@ const KEY_STEP_LARGE = 64;
 /** 기기별 저장. 읽기가 실패하거나 값이 쓰레기면 기본 넓이다. */
 export function readTrailWidth(): number {
   try {
-    const raw = localStorage.getItem(TRAIL_WIDTH_KEY);
+    const raw = hasTransitionalStorage() ? getTransitionalStorage().device.get(TRAIL_WIDTH_KEY) : null;
     if (raw === null) return TRAIL_WIDTH_DEFAULT;
     const value = Number(raw);
     if (!Number.isFinite(value) || value < TRAIL_WIDTH_MIN || value > TRAIL_WIDTH_STORED_MAX) return TRAIL_WIDTH_DEFAULT;
@@ -28,7 +30,9 @@ export function readTrailWidth(): number {
 
 export function writeTrailWidth(width: number): void {
   try {
-    localStorage.setItem(TRAIL_WIDTH_KEY, String(Math.round(width)));
+    if (hasTransitionalStorage()) {
+      getTransitionalStorage().device.set(TRAIL_WIDTH_KEY, String(Math.round(width)));
+    }
   } catch {
     // 저장이 막혀도 화면은 지금 넓이로 그린다.
   }

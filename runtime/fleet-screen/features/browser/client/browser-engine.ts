@@ -1,4 +1,4 @@
-import type { BrowserExecutionHost, BrowserSurfaceModeKind } from "@fleet-console/protocol/desktop";
+import type { BrowserExecutionHost, BrowserSurfaceModeKind } from "@fleet-console/protocol/desktop/browser-surface";
 import * as React from "react";
 
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
@@ -6,6 +6,7 @@ import {
   getTransitionalServer,
   getTransitionalSlots,
   serverRequest,
+  subscribeTransitionalServer,
 } from "../../../core/client/src/runtime/transitional/index.js";
 import { resolveBrowserSurfaceMode } from "./browser-page-slot.js";
 
@@ -51,7 +52,7 @@ export type BrowserUnavailableReason = "desktop_required";
 /** 표면 종류는 Desktop 프로토콜이 선언한 값을 그대로 쓴다 — Console 화면은 자기 사본을 두지 않는다. */
 export type BrowserSurfaceMode = BrowserSurfaceModeKind;
 /** 실행 호스트도 Desktop 프로토콜의 계약 하나뿐이다. */
-export type { BrowserExecutionHost } from "@fleet-console/protocol/desktop";
+export type { BrowserExecutionHost } from "@fleet-console/protocol/desktop/browser-surface";
 /** 아직 묻지 않았거나 답을 못 받았으면 null — 그때는 문을 닫지 않는다(모르는 것을 못 쓰는 것으로 보이지 않게). */
 export type BrowserEngineState = {
   readonly available: boolean;
@@ -134,11 +135,17 @@ export function readBrowserEngineBody(body: { readonly available?: unknown; read
 
 export function refreshBrowserEngine(): void { void (engineInflight ?? Promise.resolve()).then(() => askEngine()); }
 
+function isServerFetchable(server: { readonly connection: { readonly status: { readonly get: () => string } } } | null): boolean {
+  if (!server) return false;
+  const status = server.connection.status.get();
+  return status === "open" || status === "reconnecting";
+}
+
 function askEngine(): void {
   syncEngineServerScope();
   // 웹·모바일·원격도 서버의 surfaceMode 를 따른다 — 링크 안내와 지구본의 까닭이 그 값을 읽는다.
   const activeServer = getTransitionalServer();
-  if (engineInflight || activeServer === null) return;
+  if (engineInflight || !isServerFetchable(activeServer) || activeServer === null) return;
   const requestServerId = activeServer.id;
   const requestGeneration = engineGeneration;
   engineAskedAt = Date.now();
@@ -162,11 +169,14 @@ function askEngine(): void {
 export function watchBrowserEngine(): () => void {
   syncEngineServerScope();
   askEngine();
-  if (typeof document === "undefined") return () => undefined;
+  const unsubscribeServer = subscribeTransitionalServer((store) => {
+    if (isServerFetchable(store)) refreshBrowserEngine();
+  });
+  if (typeof document === "undefined") return unsubscribeServer;
   const onVisible = () => { if (document.visibilityState === "visible" && Date.now() - engineAskedAt > ENGINE_RECHECK_MS) askEngine(); };
   document.addEventListener("visibilitychange", onVisible);
   const timer = setInterval(onVisible, ENGINE_RECHECK_MS);
-  return () => { document.removeEventListener("visibilitychange", onVisible); clearInterval(timer); };
+  return () => { unsubscribeServer(); document.removeEventListener("visibilitychange", onVisible); clearInterval(timer); };
 }
 
 function subscribeEngine(listener: () => void): () => void {

@@ -1,0 +1,371 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { BridgeManagedDetailsChangedEvent } from "../bridge/index.js";
+import { HOME_CONNECTION_ID, createConnectionRegistry } from "../src/connection-registry.js";
+import {
+  createManagedLifecycleBridge,
+  type ManagedProofState,
+  type ManagedWakeEvent,
+  type ManagedWslTargetSnapshot,
+  type PowerMonitorLike,
+} from "../src/managed-lifecycle-bridge.js";
+import { toBridgeAppUpdateState } from "../src/own-screen-controller.js";
+
+const FP_A = "4E65DB042A0B820A0833F016ADAD49B03D7DB5BC43100696AD023A77B647E325";
+
+function createFakePowerMonitor() {
+  const listeners = new Set<() => void>();
+  const powerMonitor: PowerMonitorLike = {
+    on(_event, listener) {
+      listeners.add(listener);
+    },
+    removeListener(_event, listener) {
+      listeners.delete(listener);
+    },
+  };
+  return {
+    powerMonitor,
+    triggerResume() {
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+describe("managed lifecycle adjudication (shell.managedRun) and connections.wake", () => {
+  it("refuses remote and unknown targets without touching supervisor or WSL managers", async () => {
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: "http://127.0.0.1:4173", label: "Home" });
+    const remote = registry.upsertRemote({
+      origin: "https://100.84.12.7:6768",
+      hostname: "100.84.12.7",
+      port: 6768,
+      fingerprint: FP_A,
+      label: "Remote Studio",
+      approved: true,
+    }).connection;
+
+    const homeRun = vi.fn(async () => "http://127.0.0.1:4174");
+    const wslRun = vi.fn(async () => "http://127.0.0.1:5174");
+    const wakes: ManagedWakeEvent[] = [];
+
+    const lifecycle = createManagedLifecycleBridge({
+      registry,
+      managedHome: {
+        state: async () => ({ management: "this-desktop", lifecycle: "running", identityProven: true }),
+        run: homeRun,
+      },
+      managedWsl: {
+        list: async () => [],
+        run: wslRun,
+      },
+      emitWake: (ev) => wakes.push(ev),
+    });
+
+    // Remote server target MUST be rejected immediately
+    expect(await lifecycle.run(remote.id, "restart")).toEqual({ ok: false, reason: "not_managed" });
+    expect(await lifecycle.run(remote.id, "start")).toEqual({ ok: false, reason: "not_managed" });
+    expect(await lifecycle.run(remote.id, "stop")).toEqual({ ok: false, reason: "not_managed" });
+    // Unknown / forged URL-like targets MUST be rejected immediately
+    expect(await lifecycle.run("unknown-id", "restart")).toEqual({ ok: false, reason: "not_managed" });
+    expect(await lifecycle.run("http://127.0.0.1:4173", "restart")).toEqual({ ok: false, reason: "not_managed" });
+    // Stopping home Console is never allowed via in-window action
+    expect(await lifecycle.run(HOME_CONNECTION_ID, "stop")).toEqual({ ok: false, reason: "action_not_allowed" });
+
+    expect(homeRun).not.toHaveBeenCalled();
+    expect(wslRun).not.toHaveBeenCalled();
+    expect(wakes).toEqual([]);
+    lifecycle.dispose();
+  });
+
+  it("refuses home restart when fresh supervisor proof says slot is owned by another desktop or CLI", async () => {
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: "http://127.0.0.1:4173" });
+    let homeState: ManagedProofState = { management: "other-desktop", lifecycle: null, identityProven: false };
+    const homeRun = vi.fn(async () => "http://127.0.0.1:4174");
+
+    const lifecycle = createManagedLifecycleBridge({
+      registry,
+      managedHome: {
+        state: async () => homeState,
+        run: homeRun,
+      },
+      emitWake: () => {},
+    });
+
+    expect(await lifecycle.run(HOME_CONNECTION_ID, "restart")).toEqual({ ok: false, reason: "action_not_allowed" });
+    homeState = { management: "cli", lifecycle: null, identityProven: true };
+    expect(await lifecycle.run(HOME_CONNECTION_ID, "restart")).toEqual({ ok: false, reason: "action_not_allowed" });
+    expect(homeRun).not.toHaveBeenCalled();
+    lifecycle.dispose();
+  });
+
+  it("emits connections.wake on powerMonitor resume, network online, and ALL 3 managed server restart cases (update, lifecycle command, self-recovery)", async () => {
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: "http://127.0.0.1:4173" });
+
+    const pm = createFakePowerMonitor();
+    const wakes: ManagedWakeEvent[] = [];
+    const targetUpdates: Array<readonly string[]> = [];
+
+    let wslViews: ManagedWslTargetSnapshot[] = [
+      {
+        key: "ubuntu-1",
+        label: "Ubuntu",
+        origin: "http://127.0.0.1:5100",
+        state: { management: "this-desktop", lifecycle: "running", identityProven: true },
+      },
+    ];
+
+    const lifecycle = createManagedLifecycleBridge({
+      registry,
+      powerMonitor: pm.powerMonitor,
+      managedHome: {
+        state: async () => ({ management: "this-desktop", lifecycle: "running", identityProven: true }),
+        run: async () => "http://127.0.0.1:4174",
+      },
+      managedWsl: {
+        list: async () => wslViews,
+        run: async (_key, action) => {
+          if (action === "stop") {
+            wslViews = [{
+              key: "ubuntu-1",
+              label: "Ubuntu",
+              origin: null,
+              state: { management: "this-desktop", lifecycle: "stopped", identityProven: false },
+            }];
+            return null;
+          }
+          wslViews = [{
+            key: "ubuntu-1",
+            label: "Ubuntu",
+            origin: "http://127.0.0.1:5101",
+            state: { management: "this-desktop", lifecycle: "running", identityProven: true },
+          }];
+          return "http://127.0.0.1:5101";
+        },
+      },
+      emitWake: (ev) => wakes.push(ev),
+      emitManagedTargetsChanged: (targets) => targetUpdates.push(targets),
+    });
+
+    await lifecycle.syncManagedWsl();
+    const wslConn = registry.findByManagedKey("ubuntu-1")!;
+    expect(wslConn).not.toBeNull();
+    expect(targetUpdates.at(-1)).toEqual([HOME_CONNECTION_ID, wslConn.id]);
+
+    // 1. powerMonitor resume -> global wake("resume")
+    pm.triggerResume();
+    expect(wakes.at(-1)).toEqual({ reason: "resume" });
+
+    // 2. OS network online -> global wake("online")
+    lifecycle.notifyNetworkOnline();
+    expect(wakes.at(-1)).toEqual({ reason: "online" });
+
+    // 3a. Managed server restart case 1: lifecycle command restart (home & WSL)
+    expect(await lifecycle.run(HOME_CONNECTION_ID, "restart")).toEqual({ ok: true });
+    expect(registry.get(HOME_CONNECTION_ID)?.origin).toBe("http://127.0.0.1:4174");
+    expect(wakes.at(-1)).toEqual({ reason: "online", id: HOME_CONNECTION_ID });
+
+    expect(await lifecycle.run(wslConn.id, "restart")).toEqual({ ok: true });
+    expect(registry.get(wslConn.id)?.origin).toBe("http://127.0.0.1:5101");
+    expect(wakes.at(-1)).toEqual({ reason: "online", id: wslConn.id });
+
+    // 3b. Managed server restart case 2: update restart (home & WSL)
+    lifecycle.notifyHomeRecovered("http://127.0.0.1:4175", "update");
+    expect(registry.get(HOME_CONNECTION_ID)?.origin).toBe("http://127.0.0.1:4175");
+    expect(wakes.at(-1)).toEqual({ reason: "online", id: HOME_CONNECTION_ID });
+
+    lifecycle.notifyManagedServerRecovered(wslConn.id, "http://127.0.0.1:5102", "update");
+    expect(wakes.at(-1)).toEqual({ reason: "online", id: wslConn.id });
+
+    // 3c. Managed server restart case 3: sidecar self-recovery (home & WSL watch detecting stopped -> running)
+    lifecycle.notifyHomeRecovered("http://127.0.0.1:4176", "self-recovery");
+    expect(registry.get(HOME_CONNECTION_ID)?.origin).toBe("http://127.0.0.1:4176");
+    expect(wakes.at(-1)).toEqual({ reason: "online", id: HOME_CONNECTION_ID });
+
+    // Simulate WSL dropping then coming back on a new port without an explicit lifecycle command
+    wslViews = [{
+      key: "ubuntu-1",
+      label: "Ubuntu",
+      origin: null,
+      state: { management: "this-desktop", lifecycle: "stopped", identityProven: false },
+    }];
+    await lifecycle.syncManagedWsl();
+    const wakesBeforeWslRecover = wakes.length;
+
+    wslViews = [{
+      key: "ubuntu-1",
+      label: "Ubuntu",
+      origin: "http://127.0.0.1:5109",
+      state: { management: "this-desktop", lifecycle: "running", identityProven: true },
+    }];
+    await lifecycle.syncManagedWsl();
+    expect(wakes.length).toBe(wakesBeforeWslRecover + 1);
+    expect(wakes.at(-1)).toEqual({ reason: "online", id: wslConn.id });
+
+    lifecycle.dispose();
+  });
+
+  it("gates managed details, permissions, and WSL add/takeover/update/remove by main proof without leaking origins", async () => {
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: "http://127.0.0.1:4173", label: "This computer" });
+    const remote = registry.upsertRemote({
+      origin: "https://100.84.12.7:6768",
+      hostname: "100.84.12.7",
+      port: 6768,
+      fingerprint: FP_A,
+      label: "Remote Studio",
+      approved: true,
+    }).connection;
+
+    const detailEvents: BridgeManagedDetailsChangedEvent[] = [];
+    const permissionCalls: string[] = [];
+    const wakes: ManagedWakeEvent[] = [];
+    const takeOverSpy = vi.fn(async (_key: string) => "http://127.0.0.1:5201");
+    const updateSpy = vi.fn(async (_key: string) => "http://127.0.0.1:5202");
+    const removeSpy = vi.fn(async (_key: string) => true);
+
+    let wslViews: ManagedWslTargetSnapshot[] = [];
+
+    const lifecycle = createManagedLifecycleBridge({
+      registry,
+      managedHome: {
+        state: async () => ({ management: "this-desktop", lifecycle: "running", identityProven: true }),
+        run: async () => "http://127.0.0.1:4173",
+        version: () => "1.325.0",
+        permissions: () => ({ screenRecording: "granted", accessibility: "denied" }),
+      },
+      managedWsl: {
+        list: async () => wslViews,
+        run: async () => "http://127.0.0.1:5200",
+        distros: async () => [{ name: "Ubuntu-24.04", version: 2, running: true, managed: false }],
+        inspect: async (distro) => ({
+          distro,
+          user: "dev",
+          runtime: "ready",
+          missingTools: [],
+          existing: "cli",
+          ownFleet: true,
+        }),
+        add: async (distro) => {
+          wslViews = [{
+            key: "wsl-ubuntu",
+            label: distro,
+            origin: "http://127.0.0.1:5200",
+            version: "1.324.0",
+            state: { management: "cli", lifecycle: "running", identityProven: true },
+            detail: { takeover: true },
+          }];
+          return "wsl-ubuntu";
+        },
+        takeOver: async (key) => {
+          const next = await takeOverSpy(key);
+          wslViews = [{
+            key: "wsl-ubuntu",
+            label: "Ubuntu-24.04",
+            origin: next,
+            version: "1.324.0",
+            state: { management: "this-desktop", lifecycle: "running", identityProven: true },
+            detail: {
+              update: {
+                node: { installed: "22.14.0", target: "22.15.0" },
+                console: { installed: "1.324.0", target: "1.325.0" },
+              },
+            },
+          }];
+          return next;
+        },
+        update: async (key) => {
+          const next = await updateSpy(key);
+          wslViews = [{
+            key: "wsl-ubuntu",
+            label: "Ubuntu-24.04",
+            origin: next,
+            version: "1.325.0",
+            state: { management: "this-desktop", lifecycle: "running", identityProven: true },
+          }];
+          return next;
+        },
+        remove: async (key) => {
+          const ok = await removeSpy(key);
+          if (ok) wslViews = [];
+          return ok;
+        },
+      },
+      requestPermission: (kind) => {
+        permissionCalls.push(kind);
+        return true;
+      },
+      confirmUnmanage: async () => true,
+      emitWake: (ev) => wakes.push(ev),
+      emitManagedDetailsChanged: (ev) => detailEvents.push(ev),
+    });
+
+    // Remote targets are refused for details, permission, takeover, update, and remove.
+    expect(await lifecycle.getDetails(remote.id)).toBeNull();
+    expect(lifecycle.requestPermission(remote.id, "screen-recording")).toEqual({ ok: false });
+    expect(await lifecycle.takeOver(remote.id)).toEqual({ ok: false, reason: "not_managed" });
+    expect(await lifecycle.update(remote.id)).toEqual({ ok: false, reason: "not_managed" });
+    expect(await lifecycle.remove(remote.id)).toEqual({ ok: false, reason: "not_managed" });
+    expect(permissionCalls).toEqual([]);
+
+    // Home details omit internal origin/host/port while preserving permissions & version.
+    const homeDetails = await lifecycle.getDetails(HOME_CONNECTION_ID);
+    expect(homeDetails).not.toBeNull();
+    expect(homeDetails?.permissions).toEqual({ screenRecording: "granted", accessibility: "denied" });
+    expect(JSON.stringify(homeDetails)).not.toContain("127.0.0.1");
+    expect(JSON.stringify(homeDetails)).not.toContain("4173");
+    expect(lifecycle.requestPermission(HOME_CONNECTION_ID, "accessibility")).toEqual({ ok: true });
+    expect(permissionCalls).toEqual(["accessibility"]);
+
+    // WSL list -> inspect -> add -> takeover -> update -> remove (refused while this-desktop running, allowed once stopped)
+    expect(await lifecycle.wslList()).toEqual([{ name: "Ubuntu-24.04", version: 2, running: true, managed: false }]);
+    const inspected = await lifecycle.wslInspect("Ubuntu-24.04");
+    expect(inspected.ok).toBe(true);
+    const added = await lifecycle.wslAdd("Ubuntu-24.04");
+    expect(added.ok).toBe(true);
+    if (!added.ok) throw new Error("expected wslAdd to succeed");
+    const targetId = added.target;
+
+    // CLI-managed running WSL offers takeover & removable, and never leaks 127.0.0.1 / 5200.
+    const initialDetails = await lifecycle.getDetails(targetId);
+    expect(initialDetails?.takeover).toBe(true);
+    expect(initialDetails?.removable).toBe(true);
+    expect(JSON.stringify(initialDetails)).not.toContain("127.0.0.1");
+    expect(JSON.stringify(initialDetails)).not.toContain("5200");
+
+    // Takeover succeeds and exposes update; running this-desktop refuses remove.
+    expect(await lifecycle.takeOver(targetId)).toEqual({ ok: true });
+    expect(takeOverSpy).toHaveBeenCalledWith("wsl-ubuntu");
+    expect(await lifecycle.remove(targetId)).toEqual({ ok: false, reason: "not_removable" });
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    // Update succeeds and wakes target; subsequent update without pending update is refused.
+    expect(await lifecycle.update(targetId)).toEqual({ ok: true });
+    expect(updateSpy).toHaveBeenCalledWith("wsl-ubuntu");
+    expect(await lifecycle.update(targetId)).toEqual({ ok: false, reason: "no_update" });
+    expect(wakes.at(-1)).toEqual({ reason: "online", id: targetId });
+
+    // Once stopped, remove succeeds and emits null details.
+    wslViews = [{
+      key: "wsl-ubuntu",
+      label: "Ubuntu-24.04",
+      origin: null,
+      version: "1.325.0",
+      state: { management: "this-desktop", lifecycle: "stopped", identityProven: false },
+    }];
+    expect(await lifecycle.remove(targetId)).toEqual({ ok: true });
+    expect(removeSpy).toHaveBeenCalledWith("wsl-ubuntu");
+    expect(detailEvents.at(-1)).toEqual({ target: targetId, details: null });
+
+    lifecycle.dispose();
+  });
+
+  it("maps ShellUpdateSnapshot states cleanly onto BridgeAppUpdateState", () => {
+    expect(toBridgeAppUpdateState({ stage: "idle", version: null, percent: null, failure: null })).toEqual({ phase: "idle" });
+    expect(toBridgeAppUpdateState({ stage: "available", version: "0.50.0", percent: null, failure: null })).toEqual({ phase: "available", version: "0.50.0" });
+    expect(toBridgeAppUpdateState({ stage: "downloading", version: "0.50.0", percent: 42, failure: null })).toEqual({ phase: "downloading", version: "0.50.0", progress: 42 });
+    expect(toBridgeAppUpdateState({ stage: "ready", version: "0.50.0", percent: 100, failure: null })).toEqual({ phase: "ready", version: "0.50.0" });
+    expect(toBridgeAppUpdateState({ stage: "error", version: null, percent: null, failure: "download" })).toEqual({ phase: "failed", reason: "download" });
+  });
+});

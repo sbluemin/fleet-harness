@@ -23,6 +23,10 @@ export interface LaunchWindow {
 export interface LaunchControllerDependencies {
   readonly createWindow: () => Promise<LaunchWindow>;
   readonly handoffOrigin: (origin: string) => void;
+  /** `--own-screen` 전용: 집 Console 대신 창에 실을 자기 화면 문서 URL(`fleet-desktop://app/index.html`). */
+  readonly screenUrl?: string;
+  /** `--own-screen` 전용: 화면 문서가 `shell.signalReady()`를 부를 때까지(상한 포함) 기다린다. */
+  readonly waitForScreenReady?: () => Promise<void>;
   readonly synchronizeTheme?: (origin: string) => Promise<void>;
   readonly onConsoleLoaded?: () => void;
   readonly pushEntry: (contents: EntryPageWebContents, snapshot: EntryPageSnapshot) => Promise<void>;
@@ -103,18 +107,27 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
       }
       if (window.isDestroyed?.()) return window;
       const origin = new URL(consoleUrl).origin;
+      const targetUrl = dependencies.screenUrl ?? consoleUrl;
       dependencies.handoffOrigin(origin);
       await dependencies.synchronizeTheme?.(origin);
       try {
-        // 덮개는 입력과 포커스를 쥔 채 남고, Console은 원래 문서·배율·ready 경로로 먼저 그려진다.
+        // 덮개는 입력과 포커스를 쥔 채 남고, 문서는 그 아래 먼저 그려진다.
         if (entry !== window.webContents && !window.isDestroyed?.()) {
-          await window.loadURL(consoleUrl);
+          await window.loadURL(targetUrl);
+          if (dependencies.waitForScreenReady && !window.isDestroyed?.()) {
+            await dependencies.waitForScreenReady().catch(() => undefined);
+          }
           brandTarget = await dependencies.brandTarget?.().catch(() => undefined);
         }
         await push("starting", "ready");
         if (!window.isDestroyed?.()) await settleHandoff(entry);
         if (!window.isDestroyed?.()) {
-          if (entry === window.webContents) await window.loadURL(consoleUrl);
+          if (entry === window.webContents) {
+            await window.loadURL(targetUrl);
+            if (dependencies.waitForScreenReady && !window.isDestroyed?.()) {
+              await dependencies.waitForScreenReady().catch(() => undefined);
+            }
+          }
           if (!window.isDestroyed?.()) window.webContents.navigationHistory.clear();
         }
         if (!window.isDestroyed?.()) dependencies.onConsoleLoaded?.();

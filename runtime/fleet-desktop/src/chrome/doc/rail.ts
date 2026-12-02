@@ -1,4 +1,4 @@
-import type { DesktopBrowserChromeTab } from "@fleet-console/protocol/desktop";
+import type { DesktopBrowserChromeTab } from "@fleet-console/protocol/desktop/browser-chrome";
 import { chromeViewLocked, type ChromeUiState } from "../contract.js";
 import { agentGlyph, appendTabFavicon, clear, G, glyph, h, hostOf, keyed } from "./dom.js";
 import { paintColors, post, shownSpace, spaceName, syncShellMotion, tr, type T } from "./shared.js";

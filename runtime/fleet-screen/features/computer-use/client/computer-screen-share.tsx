@@ -3,6 +3,7 @@ import type { ManagedConsoleControls } from "../../../slots/index.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
+import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import {
   getTransitionalServer,
   getTransitionalSlots,
@@ -277,6 +278,14 @@ function createRequestSignal(
   };
 }
 
+function subscribeStoreSafe(listener: () => void): () => void {
+  try {
+    return subscribeStore(listener);
+  } catch {
+    return NOOP_UNSUBSCRIBE;
+  }
+}
+
 /** 영상 수명은 Console가, 표시 위치는 해당 Objective이 소유한다. */
 export function ComputerScreenShareProvider({
   children,
@@ -289,8 +298,13 @@ export function ComputerScreenShareProvider({
   /** 지금 보이는 서버 연결 id(`ServerConnection.id`). 생략 시 바인딩된 활성 서버에서 읽는다. */
   readonly connectionId?: string | null;
 }) {
+  const contextServer = useOptionalActiveServerStore();
+  const transitionalServer = useSyncExternalStore(subscribeStoreSafe, getTransitionalServer, getTransitionalServer);
+  const activeServer = contextServer ?? transitionalServer;
+  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
+  const serverCanFetch = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
   const resolvedManaged = managed !== undefined ? managed : (getTransitionalSlots()?.shell.managed ?? null);
-  const resolvedConnectionId = connectionId !== undefined ? connectionId : (getTransitionalServer()?.id ?? null);
+  const resolvedConnectionId = connectionId !== undefined ? connectionId : (activeServer?.id ?? null);
   const managedTargets = useSyncExternalStore(
     useCallback(
       (listener: () => void) => (resolvedManaged ? resolvedManaged.targets.subscribe(listener) : NOOP_UNSUBSCRIBE),
@@ -319,6 +333,9 @@ export function ComputerScreenShareProvider({
   const [remoteViewers, setRemoteViewers] = useState(0);
   const [activity, setActivity] = useState<ObjectiveUseActivity>(EMPTY_ACTIVITY);
   useEffect(() => {
+    setActivity(EMPTY_ACTIVITY);
+    setObjectiveUseRequestIds([]);
+    if (!serverCanFetch) return undefined;
     let disposed = false;
     // 스트림이 먼저 말을 걸었는가. mount 1회 조회가 늦게 돌아와 낡은 값을 되돌리지 않게 한다.
     let streamed = false;
@@ -332,7 +349,7 @@ export function ComputerScreenShareProvider({
       streamed = true;
       apply(payload);
     });
-    // 최초 mount 는 connectObjectiveRecordsSse 가 연 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
+    // 최초 mount·서버 전환 직후는 connectObjectiveRecordsSse 가 연 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
     // 이후 변화는 스트림이, 재연결은 서버가 다시 보내는 핸드셰이크 스냅샷이 채운다.
     const initial = new AbortController();
     const initialRequest = createRequestSignal(3000, initial.signal);
@@ -344,10 +361,10 @@ export function ComputerScreenShareProvider({
       })
       .catch(() => undefined)
       .finally(initialRequest.dispose);
-    return () => { disposed = true; initial.abort(); unsubscribe(); setObjectiveUseRequestIds([]); };
-  }, []);
+    return () => { disposed = true; initial.abort(); unsubscribe(); setActivity(EMPTY_ACTIVITY); setObjectiveUseRequestIds([]); };
+  }, [resolvedConnectionId, serverCanFetch]);
   useEffect(() => {
-    if (!localCaptureEnabled || resolvedManaged === null || resolvedConnectionId === null) return;
+    if (!serverCanFetch || !localCaptureEnabled || resolvedManaged === null || resolvedConnectionId === null) return;
     let disposed = false;
     let currentId: string | null = null;
     let stream: MediaStream | null = null;
@@ -486,7 +503,7 @@ export function ComputerScreenShareProvider({
       .catch(() => undefined)
       .finally(initialCapture.dispose);
     return () => { disposed = true; controller.abort(); unsubscribe(); unsubscribeViewers(); unsubscribeConnection(); stop(); setCapture(null); setRemoteViewers(0); };
-  }, [localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
+  }, [serverCanFetch, localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
   const stillId = capture?.target.offscreen ? capture.target.id : null;
   const visibleStill = stillId !== null && visibleStillCards.has(stillId);
   const hasRemoteViewers = remoteViewers > 0;
@@ -540,6 +557,10 @@ export function ComputerScreenShareProvider({
   }, [stillId, wantsStill]);
   useEffect(() => {
     // 원격 full 화면 — 서버는 미리보기 상태를 원격 full 구독자에게만 보낸다. 로컬 화면에는 이 이벤트가 오지 않는다.
+    if (!serverCanFetch) {
+      setRemoteCapture(null);
+      return undefined;
+    }
     let disposed = false;
     let target: CaptureTarget | null = null;
     let sending = false;
@@ -635,7 +656,7 @@ export function ComputerScreenShareProvider({
     };
     const unsubscribeConnection = subscribeStore(releaseOffline);
     return () => { disposed = true; initial.abort(); reset(); unsubscribe(); unsubscribeConnection(); setRemoteCapture(null); };
-  }, []);
+  }, [resolvedConnectionId, serverCanFetch]);
   const visibleCapture = stillId !== null && capture
     ? { ...capture, localStillUrl: visibleStill && localStill?.id === stillId ? localStill.url : null }
     : capture ?? remoteCapture;

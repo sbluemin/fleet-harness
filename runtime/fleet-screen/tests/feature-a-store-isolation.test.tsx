@@ -144,10 +144,6 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "quota:toolbar-setting",
   "workspace:avatar-book",
   "workspace:command-board",
-  "workspace:commander-expansion",
-  "workspace:commander-folds",
-  "workspace:commander-sort",
-  "workspace:context-rail",
   "workspace:conversation-slots",
   "workspace:group-collapse",
   "workspace:mobile-context-rail",
@@ -155,7 +151,6 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "workspace:sidebar-activity",
   "workspace:theater-inbox",
   "workspace:unified-sidebar",
-  "workspace:workbench",
 ] as const;
 
 const PROMOTED_RETAINED_KEYS = [
@@ -169,7 +164,12 @@ const PROMOTED_RETAINED_KEYS = [
   "execution:view-state",
   "objectives:followups",
   "objectives:state",
+  "workspace:commander-expansion",
+  "workspace:commander-folds",
+  "workspace:commander-sort",
+  "workspace:context-rail",
   "workspace:conversation-surface",
+  "workspace:workbench",
 ] as const;
 
 let testStorage: BoundTestStorage | null = null;

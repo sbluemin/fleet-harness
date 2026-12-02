@@ -791,7 +791,30 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
     expect(firstSeen).toEqual([{ ok: true, id: "srv-late" }]);
     expect(seenIdsInAllAtDelivery).toEqual([["srv-existing", "srv-late"]]);
 
-    // 5. Bounded deferred queue evicts oldest when > MAX_DEFERRED_EXTERNAL_ADDS (8) unknown ids arrive.
+    // 5. Deferred success missing from the very next servers snapshot (e.g. forgotten right away)
+    //    is dropped immediately; even if the same id appears in a later snapshot, no stale notice fires.
+    firstSeen.length = 0;
+    dispatch("fleet-mobile-link-result", { v: 1, ok: true, id: "srv-gone", seq: 8 });
+    expect(firstSeen).toEqual([]);
+    dispatch("fleet-mobile-servers", {
+      v: 1,
+      preferred: "srv-existing",
+      servers: [
+        { id: "srv-existing", label: "Existing", letters: "E", tone: "teal", state: "ready" },
+      ],
+    });
+    expect(firstSeen).toEqual([]);
+    dispatch("fleet-mobile-servers", {
+      v: 1,
+      preferred: "srv-existing",
+      servers: [
+        { id: "srv-existing", label: "Existing", letters: "E", tone: "teal", state: "ready" },
+        { id: "srv-gone", label: "Reappeared", letters: "R", tone: "rose", state: "ready" },
+      ],
+    });
+    expect(firstSeen).toEqual([]);
+
+    // 6. Bounded deferred queue evicts oldest when > MAX_DEFERRED_EXTERNAL_ADDS (8) unknown ids arrive.
     firstSeen.length = 0;
     for (let i = 0; i < 10; i += 1) {
       dispatch("fleet-mobile-link-result", { v: 1, ok: true, id: `srv-cap-${i}`, seq: 100 + i });

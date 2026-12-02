@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { prependPathEntries, withNodeSystemCa } from "@fleet-console/process";
 import { DESKTOP_CONSOLE_SOURCE_ENV, DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV, resolveCanonicalLocalConsolePaths, resolveCanonicalStableConsolePaths } from "@fleet-console/protocol/desktop";
 import { CONSOLE_RELEASE_TAG_OVERRIDE_ENV, readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
+import { prependPathEntries, withNodeSystemCa } from "./child-env.js";
 
 export interface DesktopEnvironment {
   readonly ownerId: string;
