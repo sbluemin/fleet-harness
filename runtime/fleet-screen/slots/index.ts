@@ -28,6 +28,8 @@ export interface ServerConnection {
   readonly id: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
+  /** A second line that tells apart servers with the same label. Display only: the screen never parses it, sends it, or uses it in a storage key. Null when the runtime has nothing to show. */
+  readonly detail: SlotValue<string | null>;
   readonly status: SlotValue<ConnectionStatus>;
   /** Null until the contract answer has been read. */
   readonly contract: SlotValue<ApiContractInfo | null>;
@@ -90,6 +92,10 @@ export interface ServerManagement {
 export interface ShellSlot {
   /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
   readonly appVersion: string | null;
+  /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
+  readonly layout: "auto" | "compact" | "wide";
+  /** The screen calls this once, after its first meaningful frame has painted. Null when the runtime does not wait for it. */
+  readonly signalReady: (() => void) | null;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
   /** Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind the tokens `SystemBars` names. */
@@ -120,6 +126,23 @@ export interface WindowControls {
   minimize(): void;
   toggleMaximize(): void;
   close(): void;
+  /** Non-null when the window has no native title bar and the screen draws the top strip under the native window buttons. */
+  readonly titleBar: TitleBar | null;
+}
+
+export interface TitleBar {
+  /**
+   * Space the native window buttons take from the top strip, in CSS pixels of the screen document (already divided by zoom).
+   * `leading` and `trailing` are boxes measured from the top-left and top-right corner, outer margin included; null when that
+   * corner is free (the other platform's side, fullscreen). Changes on zoom and fullscreen.
+   */
+  readonly cutouts: SlotValue<{
+    readonly bandHeight: number;
+    readonly leading: { readonly width: number; readonly height: number } | null;
+    readonly trailing: { readonly width: number; readonly height: number } | null;
+  }>;
+  /** Make the backdrop behind the native buttons transparent while a full-bleed surface reaches that corner. Null where the buttons have no backdrop. */
+  readonly setBackdropTransparent: ((transparent: boolean) => void) | null;
 }
 
 export interface SystemBars {
@@ -134,6 +157,8 @@ export interface DevicePreferences {
   setColorMode(mode: "system" | "dark" | "light"): void;
   readonly textSize: SlotValue<"small" | "default" | "large">;
   setTextSize(size: "small" | "default" | "large"): void;
+  /** The operating system's colour scheme as the runtime resolved it: what "system" means now. */
+  readonly systemScheme: SlotValue<"dark" | "light">;
 }
 
 export interface DeviceStorage {
@@ -152,6 +177,8 @@ export interface ManagedConsoleControls {
   /** Connection ids this runtime manages (home, registered WSL). */
   readonly targets: SlotValue<readonly string[]>;
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+  /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
+  readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
 }
 
 export interface PopupLayerSlot {
@@ -177,6 +204,16 @@ export interface PageSlot {
   attach(surface: PageSurface, host: HTMLElement): () => void;
   /** Size of the page area the runtime applied inside the host, in CSS pixels. Null while nothing is attached. */
   readonly viewport: SlotValue<{ readonly width: number; readonly height: number } | null>;
+  /**
+   * The surface the person is working with now, whether or not it is attached. A detached browser window follows it, and so
+   * does the next open of a closed column. Null when there is none.
+   */
+  setCurrentSurface(surface: PageSurface | null): void;
+  /**
+   * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
+   * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.
+   */
+  setForwardedShortcuts(chords: readonly string[]): void;
 }
 
 export interface FontSlot {

@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.8, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.9, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -158,6 +158,8 @@ export interface ServerConnection {
   readonly id: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
+  /** A second line that tells apart servers with the same label. Display only: the screen never parses it, sends it, or uses it in a storage key. Null when the runtime has nothing to show. */
+  readonly detail: SlotValue<string | null>;
   readonly status: SlotValue<ConnectionStatus>;
   /** Null until the contract answer has been read. */
   readonly contract: SlotValue<ApiContractInfo | null>;
@@ -241,6 +243,10 @@ What the screen asks of the window it lives in.
 export interface ShellSlot {
   /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
   readonly appVersion: string | null;
+  /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
+  readonly layout: "auto" | "compact" | "wide";
+  /** The screen calls this once, after its first meaningful frame has painted. Null when the runtime does not wait for it. */
+  readonly signalReady: (() => void) | null;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
   /** Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind the tokens `SystemBars` names. */
@@ -271,6 +277,23 @@ export interface WindowControls {
   minimize(): void;
   toggleMaximize(): void;
   close(): void;
+  /** Non-null when the window has no native title bar and the screen draws the top strip under the native window buttons. */
+  readonly titleBar: TitleBar | null;
+}
+
+export interface TitleBar {
+  /**
+   * Space the native window buttons take from the top strip, in CSS pixels of the screen document (already divided by zoom).
+   * `leading` and `trailing` are boxes measured from the top-left and top-right corner, outer margin included; null when that
+   * corner is free (the other platform's side, fullscreen). Changes on zoom and fullscreen.
+   */
+  readonly cutouts: SlotValue<{
+    readonly bandHeight: number;
+    readonly leading: { readonly width: number; readonly height: number } | null;
+    readonly trailing: { readonly width: number; readonly height: number } | null;
+  }>;
+  /** Make the backdrop behind the native buttons transparent while a full-bleed surface reaches that corner. Null where the buttons have no backdrop. */
+  readonly setBackdropTransparent: ((transparent: boolean) => void) | null;
 }
 
 export interface SystemBars {
@@ -285,6 +308,8 @@ export interface DevicePreferences {
   setColorMode(mode: "system" | "dark" | "light"): void;
   readonly textSize: SlotValue<"small" | "default" | "large">;
   setTextSize(size: "small" | "default" | "large"): void;
+  /** The operating system's colour scheme as the runtime resolved it: what "system" means now. */
+  readonly systemScheme: SlotValue<"dark" | "light">;
 }
 
 export interface DeviceStorage {
@@ -303,11 +328,14 @@ export interface ManagedConsoleControls {
   /** Connection ids this runtime manages (home, registered WSL). */
   readonly targets: SlotValue<readonly string[]>;
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+  /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
+  readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
 }
 ```
 
 - Lifecycle commands are judged by the runtime against **its own proof that it manages the target**, never against the document's origin. Commands from the document are parsed against the fixed action list above and a rate budget.
-- **OPEN (screen-web, by its first `-ready`):** the screen-web lane inventories today's shell call sites (`core/client/src/integration/desktop-*.ts`, `mobile-*.ts`, `client-capabilities.ts`) and requests any missing member as a revision. Members follow the conventions above.
+- The screen-web lane inventoried today's shell call sites (25 groups) against these shapes. Nineteen are covered or removed; the rest became the members `layout`, `signalReady`, `window.titleBar`, `preferences.systemScheme`, `managed.requestPermission` and, in [section 6.4](#64-page-slot), `setForwardedShortcuts`. `layout` is the only one every runtime must set: web `auto`, desktop `wide`, mobile `compact` unless the mobile lane decides otherwise. The screen never infers the arrangement from which slots are null.
+- The global `fetch` interception the old boot schedule installed is removed without a slot.
 
 ### 6.3 Popup layer
 
@@ -353,6 +381,16 @@ export interface PageSlot {
   attach(surface: PageSurface, host: HTMLElement): () => void;
   /** Size of the page area the runtime applied inside the host, in CSS pixels. Null while nothing is attached. */
   readonly viewport: SlotValue<{ readonly width: number; readonly height: number } | null>;
+  /**
+   * The surface the person is working with now, whether or not it is attached. A detached browser window follows it, and so
+   * does the next open of a closed column. Null when there is none.
+   */
+  setCurrentSurface(surface: PageSurface | null): void;
+  /**
+   * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
+   * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.
+   */
+  setForwardedShortcuts(chords: readonly string[]): void;
 }
 ```
 
@@ -593,3 +631,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.6 | 2026-12-02 | Section 2 rewritten to what the move did: the shared split with counts, `link` and `i18n` whole in the protocol, seven pure files moved to the protocol, the entry files, tests, and the first allow-list. Slot types and `api/contract.ts` landed. |
 | v0.7 | 2026-12-02 | Section 7.1 added (core lane): remote-attach credentials, the join request and its `200 {access}` answer, the order of opening a connection, the session-end and re-pairing signals, one re-join per reason-less 401. Section 7: the socket Origin gate covers terminal and chat and matches `fleet-desktop://app` exactly. Section 6.1: where `access` comes from. Section 8: only the control-reclaim `reclaimed` is removed; idle expiry and re-attach. |
 | v0.8 | 2026-12-02 | Section 6.1 (mobile lane): `ServerConnection.reopen()`, required of every runtime; `closed` is left only through it and survives app restarts; requests on a closed connection do not reach the server. Section 4: the order of changing the slot file before and after the baseline. |
+| v0.9 | 2026-12-02 | Section 6.2 OPEN answered (screen-web lane): `shell.layout`, `shell.signalReady`, `window.titleBar` (`cutouts`, `setBackdropTransparent`), `preferences.systemScheme`, `managed.requestPermission`. Section 6.4: `setForwardedShortcuts` and `setCurrentSurface` (which surface a detached window and a reopened column follow). Section 6.1: `ServerConnection.detail`, display only. |
