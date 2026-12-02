@@ -14,6 +14,7 @@ import {
   type BridgeConnectionRecord,
   type BridgePageBounds,
 } from "../bridge-client.js";
+import indexHtmlSource from "../index.html?raw";
 import themeBootSource from "../public/theme-boot.js?raw";
 import {
   createConnectionSlot,
@@ -23,7 +24,7 @@ import {
 import { createDesktopScreenSlots } from "./index.js";
 import { createPageSlot, toBrowserChromePopupHost, type MountBrowserChromeFn } from "./pages.js";
 import { createPopupLayerSlot } from "./popups.js";
-import { createShellSlot } from "./shell.js";
+import { createShellSlot, DESKTOP_ROUTE_BASE } from "./shell.js";
 import { createFontSlot } from "./fonts.js";
 import { createUpdateSlot } from "./updates.js";
 
@@ -985,6 +986,201 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
       expect(desktopStorage.get("k")).toBe(refStorage.get("k"));
     } finally {
       desktopShell.dispose();
+    }
+  });
+
+  it("pauses SSE retries during reconnecting, resumes on open, and delivers onclose-only sockets on a microtask (web-connection parity)", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{
+            id: "home",
+            kind: "home",
+            label: "Home",
+            status: "reconnecting",
+            contract: null,
+            access: "full",
+          }],
+          homeId: "home",
+          preferredId: "home",
+        },
+      },
+    });
+    const fetchMock = vi.fn(async () => makeStreamingSseResponse(["data: ready\n\n"], { holdOpen: true }).response);
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock, reconnectBaseMs: 5_000 });
+    try {
+      const home = slot.home!;
+      const stream = home.events("/api/v1/events");
+      await flushMicrotasks();
+      // While status === "reconnecting", no futile /s/<id> SSE request is issued.
+      expect(stream.state.get()).toBe("connecting");
+      expect(fetchMock).toHaveBeenCalledTimes(0);
+
+      // Once main flips status -> "open", the stream opens immediately without waiting for backoff.
+      fake.setConnectionStatus("home", "open");
+      await flushMicrotasks();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(stream.state.get()).toBe("open");
+      stream.close();
+
+      // Caller sets ONLY onclose (never onmessage) after an early frame + close arrived -> microtask fallback delivers onclose.
+      const opened = await home.socket("chat", {});
+      fake.emitSocketMessage("sock-1", "unread-early");
+      fake.emitSocketClosed("sock-1", 1000, "peer_done");
+      const closedEvents: Array<{ code: number; reason: string }> = [];
+      opened.socket.onclose = (ev) => closedEvents.push(ev);
+      expect(closedEvents).toHaveLength(0);
+      await flushMicrotasks();
+      expect(closedEvents).toEqual([{ code: 1000, reason: "peer_done" }]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("tracks BrowserColumn host lifecycle and multi-frame divider drag without frame lag", async () => {
+    const fake = createMemoryDesktopBridge();
+    const assembled = createDesktopScreenSlots(fake.bridge, {
+      pages: {
+        mountBrowserChrome: (host, deps) => {
+          const area = host.ownerDocument.createElement("div");
+          area.getBoundingClientRect = () => {
+            const width = Number.parseInt(host.style.width || "560", 10);
+            const left = 1280 - width;
+            return {
+              left,
+              top: 52,
+              width,
+              height: 748,
+              right: 1280,
+              bottom: 800,
+              x: left,
+              y: 52,
+              toJSON: () => ({}),
+            };
+          };
+          host.appendChild(area);
+          deps.onPageAreaElement(area);
+          return {
+            unmount: () => {
+              deps.onPageAreaElement(null);
+              area.remove();
+            },
+          };
+        },
+        requestAnimationFrame: (cb) => {
+          rafQueue.push(cb);
+          return rafQueue.length;
+        },
+        cancelAnimationFrame: () => {},
+      },
+    });
+    const rafQueue: FrameRequestCallback[] = [];
+    const flushFrame = (): void => {
+      const pending = rafQueue.splice(0, rafQueue.length);
+      for (const cb of pending) cb(16);
+    };
+
+    const surface = { connectionId: "home", surfaceId: "global" };
+    const host = document.createElement("div");
+    host.style.width = "560px";
+    document.body.appendChild(host);
+
+    let detach: (() => void) | null = null;
+    const unsubHostReq = assembled.slots.pages!.onHostRequest((req) => {
+      if (req.action === "show" && !detach) {
+        detach = assembled.slots.pages!.attach(req.surface, host);
+      } else if (req.action === "hide" && detach) {
+        detach();
+        detach = null;
+      }
+    });
+
+    try {
+      // 1) Main asks to show surface -> BrowserColumn attaches host.
+      fake.emitHostRequest({ connectionId: "home", surfaceId: "global", action: "show" });
+      expect(detach).not.toBeNull();
+      expect(fake.calls.find((c) => c.action === "pages.attach")?.args).toEqual({
+        connectionId: "home",
+        surfaceId: "global",
+        bounds: { x: 720, y: 52, width: 560, height: 748 },
+      });
+
+      // 2) Divider drags across 3 consecutive animation frames: host.style.width changes each frame,
+      //    and pages.setBounds tracks every frame with zero dropped or delayed frames.
+      const dragWidths = [520, 480, 440];
+      for (const nextWidth of dragWidths) {
+        host.style.width = `${nextWidth}px`;
+        await flushMicrotasks(); // allow MutationObserver on style attribute to queue rAF
+        flushFrame();
+      }
+      const boundsAfterDrag = fake.calls
+        .filter((c) => c.action === "pages.setBounds")
+        .map((c) => (c.args as { bounds: BridgePageBounds }).bounds);
+      expect(boundsAfterDrag).toEqual([
+        { x: 760, y: 52, width: 520, height: 748 },
+        { x: 800, y: 52, width: 480, height: 748 },
+        { x: 840, y: 52, width: 440, height: 748 },
+      ]);
+
+      // 3) Column width persists in device storage under fleet-console.browser.columnWidth.
+      assembled.slots.shell.storage!.set("fleet-console.browser.columnWidth", "440");
+      expect(assembled.slots.shell.storage!.get("fleet-console.browser.columnWidth")).toBe("440");
+
+      // 4) Detaching into a window flips presentation -> "detached"; column collapses and detaches.
+      let sawDetached = false;
+      const offPres = assembled.slots.pages!.presentation(surface).subscribe(() => {
+        if (assembled.slots.pages!.presentation(surface).get() === "detached") {
+          sawDetached = true;
+          detach?.();
+          detach = null;
+        }
+      });
+      fake.emitPresentation({ connectionId: "home", surfaceId: "global", presentation: "detached" });
+      offPres();
+      expect(sawDetached).toBe(true);
+      expect(fake.calls.some((c) => c.action === "pages.detach")).toBe(true);
+    } finally {
+      unsubHostReq();
+      detach?.();
+      host.remove();
+      assembled.dispose();
+    }
+  });
+
+  it("matches @fleet-console/ui/popup-layer passive-to-hold keyboard elevation handoff and Contract v0.30 deep-route assets", () => {
+    const fake = createMemoryDesktopBridge();
+    const popups = createPopupLayerSlot(fake.bridge);
+    try {
+      // Passive toast raises show() -> Tab enters toast (elevates via hold() while show stays active)
+      // -> Tab steps to a second passive toast (acquires next hold() BEFORE releasing previous so holdCount never dips to 0)
+      // -> exit drops holdCount back to 0 while showCount stays 1 -> toast closes.
+      const releaseShow = popups.slot.show();
+      const holdToast1 = popups.slot.hold();
+      const holdToast2 = popups.slot.hold();
+      holdToast1();
+      holdToast2();
+      releaseShow();
+
+      const setStates = fake.calls
+        .filter((c) => c.action === "popups.setState")
+        .map((c) => c.args);
+      expect(setStates).toEqual([
+        { holdCount: 0, showCount: 1 },
+        { holdCount: 1, showCount: 1 },
+        { holdCount: 2, showCount: 1 },
+        { holdCount: 1, showCount: 1 },
+        { holdCount: 0, showCount: 1 },
+        { holdCount: 0, showCount: 0 },
+      ]);
+      expect(popups.slot.root.get()?.ownerDocument).toBe(document);
+    } finally {
+      popups.dispose();
+    }
+
+    // Contract v0.30: Desktop routeBase is "" and screen/index.html uses root-absolute asset URLs.
+    expect(DESKTOP_ROUTE_BASE).toBe("");
+    for (const match of indexHtmlSource.matchAll(/(?:src|href)="([^"]+)"/gu)) {
+      expect(match[1]?.startsWith("/"), `Expected root-absolute URL, got ${match[1]}`).toBe(true);
     }
   });
 });

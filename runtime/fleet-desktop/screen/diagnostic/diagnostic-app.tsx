@@ -14,6 +14,7 @@ import type {
   SocketLike,
 } from "../slots/contract.js";
 import { DesktopSocketOpenError } from "../slots/connections.js";
+import { DESKTOP_ROUTE_BASE } from "../slots/shell.js";
 import "./diagnostic.css";
 
 export type DiagnosticActionStatus = "idle" | "ok" | "rejected" | "error";
@@ -329,6 +330,27 @@ function DiagnosticApp({
       cookieLength: typeof document !== "undefined" ? document.cookie.length : 0,
       connectionsChecked: connections.length,
       hits,
+    });
+  };
+
+  const runDeepRouteAssetCheck = (): void => {
+    const scripts = Array.from(document.querySelectorAll("script[src]")).map((el) => el.getAttribute("src") ?? "");
+    const styles = Array.from(document.querySelectorAll('link[rel="stylesheet"][href]')).map(
+      (el) => el.getAttribute("href") ?? "",
+    );
+    const nonAbsolute = [...scripts, ...styles].filter((url) => !url.startsWith("/"));
+    const inlineScripts = Array.from(document.querySelectorAll("script:not([src])")).length;
+    const inlineStyles = Array.from(document.querySelectorAll("style")).length;
+    const passed = nonAbsolute.length === 0 && inlineScripts === 0;
+    recordResult("check-deep-route-assets", passed ? "ok" : "error", {
+      passed,
+      routeBase: DESKTOP_ROUTE_BASE,
+      pathname: typeof window !== "undefined" ? window.location.pathname : "",
+      scripts,
+      styles,
+      nonAbsolute,
+      inlineScripts,
+      inlineStyles,
     });
   };
 
@@ -775,6 +797,8 @@ function DiagnosticApp({
       data-ready-signaled={String(readySignaled)}
       data-app-version={slots.shell.appVersion ?? ""}
       data-layout={slots.shell.layout}
+      data-route-base={DESKTOP_ROUTE_BASE}
+      data-pathname={typeof window !== "undefined" ? window.location.pathname : ""}
       data-connection-count={String(connections.length)}
       data-home-connection-id={homeConnection?.id ?? ""}
       data-home-status={homeStatus}
@@ -805,6 +829,9 @@ function DiagnosticApp({
             </button>
             <button type="button" className="diag-btn" data-testid="btn-check-preload" onClick={runPreloadSurfaceCheck}>
               Check Preload Surface
+            </button>
+            <button type="button" className="diag-btn" data-testid="btn-check-deep-route" onClick={runDeepRouteAssetCheck}>
+              Check Deep-Route Assets
             </button>
           </div>
           <div className="diag-row">
@@ -914,6 +941,8 @@ function DiagnosticApp({
               {
                 appVersion: slots.shell.appVersion,
                 layout: slots.shell.layout,
+                routeBase: DESKTOP_ROUTE_BASE,
+                pathname: typeof window !== "undefined" ? window.location.pathname : "",
                 insets,
                 window: windowState,
                 cutouts,

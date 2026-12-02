@@ -16,6 +16,9 @@ import type {
 } from "./contract.js";
 import { createSlotValue } from "./slot-value.js";
 
+/** Contract v0.30 `shell.routeBase` value for Desktop (`fleet-desktop://app/`). */
+export const DESKTOP_ROUTE_BASE = "";
+
 /** Retired keys cleaned up from device storage once on startup (parity with fleet-web/public/theme-boot.js). */
 export const RETIRED_STORAGE_KEYS: readonly string[] = [
   "fleet-console.glass.window-opacity",
@@ -236,6 +239,7 @@ export function createShellSlot(
   const slot: ShellSlot = {
     appVersion: bootstrap.appVersion,
     layout: "wide",
+    // Contract v0.30: add `routeBase: DESKTOP_ROUTE_BASE` here once `ShellSlot.routeBase` lands in `@fleet-console/screen/slots`.
     signalReady,
     setLocale(locale) {
       void bridge.shell.setLocale({ locale });

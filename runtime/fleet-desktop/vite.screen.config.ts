@@ -50,6 +50,22 @@ function verifySingleReactCopy(): Plugin {
             + `react-dom=${reactDomRoots.size} (${[...reactDomRoots].join(", ") || "none"}).`,
         );
       }
+
+      // Contract v0.30 deep-route reload + strict CSP check on emitted HTML documents.
+      for (const [fileName, output] of Object.entries(bundle)) {
+        if (output.type !== "asset" || !fileName.endsWith(".html")) continue;
+        const html = typeof output.source === "string" ? output.source : new TextDecoder().decode(output.source);
+        if (/<script(?![^>]*\bsrc=)/iu.test(html) || /<style\b/iu.test(html)) {
+          this.error(`Emitted HTML ${fileName} contains an inline <script> or <style> (violates strict CSP).`);
+        }
+        for (const match of html.matchAll(/(?:src|href)="([^"]+)"/gu)) {
+          const url = match[1] ?? "";
+          if (!url.startsWith("/")) {
+            this.error(`Emitted HTML ${fileName} contains non-absolute asset URL "${url}" (breaks deep-route reload).`);
+          }
+        }
+      }
+
       console.info(`[verify-single-react-copy] ok: react=1 (${[...reactRoots][0]}), react-dom=1 (${[...reactDomRoots][0]})`);
     },
   };

@@ -37,6 +37,7 @@ export interface EventStreamTransportHandlers {
   onState(state: "connecting" | "open" | "closed"): void;
   onEvent(event: string, data: string): void;
   getConnectionStatus(): ConnectionStatus;
+  subscribeConnectionStatus?(listener: () => void): () => void;
 }
 
 /**
@@ -176,12 +177,18 @@ export function createFetchEventStreamTransport(
 
       const scheduleReconnect = (): void => {
         if (closed) return;
-        if (isTerminalStatus(handlers.getConnectionStatus())) {
+        const connStatus = handlers.getConnectionStatus();
+        if (isTerminalStatus(connStatus)) {
           closed = true;
           handlers.onState("closed");
           return;
         }
         handlers.onState("connecting");
+        if (connStatus === "reconnecting") {
+          // Parity with fleet-web: while main is reconnecting, wait for status -> "open"
+          // instead of hammering /s/<id> with futile SSE retries.
+          return;
+        }
         const delay = Math.min(maxMs, baseMs * Math.pow(2, Math.min(attempt, 6)));
         attempt += 1;
         reconnectTimer = setTimeout(() => {
@@ -192,9 +199,14 @@ export function createFetchEventStreamTransport(
 
       const connect = async (): Promise<void> => {
         if (closed) return;
-        if (isTerminalStatus(handlers.getConnectionStatus())) {
+        const connStatus = handlers.getConnectionStatus();
+        if (isTerminalStatus(connStatus)) {
           closed = true;
           handlers.onState("closed");
+          return;
+        }
+        if (connStatus === "reconnecting") {
+          handlers.onState("connecting");
           return;
         }
 
@@ -304,12 +316,36 @@ export function createFetchEventStreamTransport(
         }
       };
 
+      const unsubStatus = handlers.subscribeConnectionStatus?.(() => {
+        if (closed) return;
+        const nextStatus = handlers.getConnectionStatus();
+        if (isTerminalStatus(nextStatus)) {
+          closed = true;
+          if (reconnectTimer !== null) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          cancelActiveAttempt();
+          handlers.onState("closed");
+          return;
+        }
+        if (nextStatus === "open" && activeAbort === null) {
+          if (reconnectTimer !== null) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          attempt = 0;
+          void connect();
+        }
+      }) ?? null;
+
       void connect();
 
       return {
         close(): void {
           if (closed) return;
           closed = true;
+          unsubStatus?.();
           if (reconnectTimer !== null) {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;
@@ -448,6 +484,7 @@ function createBufferedSocketLike(): {
   const pendingMessages: Array<{ readonly data: string | ArrayBuffer; readonly byteLength: number }> = [];
   let pendingClose: { readonly code: number; readonly reason: string; readonly hadError?: boolean } | null = null;
   let closeDelivered = false;
+  let closeFallbackScheduled = false;
   let errorDelivered = false;
   let unackedDeliveredBytes = 0;
 
@@ -478,9 +515,23 @@ function createBufferedSocketLike(): {
       errorDelivered = true;
       onerrorHandler();
     }
-    // Wait until buffered messages are drained (or if no onmessage will ever drain them,
-    // wait if messages are still queued — once onmessage drains them, drainClose runs again).
-    if (pendingMessages.length > 0) return;
+    if (pendingMessages.length > 0) {
+      // Parity with fleet-web: yield one microtask so callers assigning `onclose` before `onmessage`
+      // still receive buffered frames first, while callers that never attach `onmessage` still get `onclose`.
+      if (oncloseHandler && !closeDelivered && !closeFallbackScheduled) {
+        closeFallbackScheduled = true;
+        queueMicrotask(() => {
+          closeFallbackScheduled = false;
+          if (!closeDelivered && pendingClose && oncloseHandler && !onmessageHandler) {
+            closeDelivered = true;
+            const ev = pendingClose;
+            handle?.dispose();
+            oncloseHandler({ code: ev.code, reason: ev.reason });
+          }
+        });
+      }
+      return;
+    }
     if (oncloseHandler && !closeDelivered) {
       closeDelivered = true;
       const ev = pendingClose;
@@ -675,6 +726,9 @@ export function createConnectionSlot(
           },
           getConnectionStatus() {
             return status.get();
+          },
+          subscribeConnectionStatus(listener) {
+            return status.subscribe(listener);
           },
         });
 
