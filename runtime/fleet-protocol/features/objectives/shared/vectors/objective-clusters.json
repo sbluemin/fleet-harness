@@ -1,0 +1,372 @@
+{
+  "beforeDone": {
+    "archived": false,
+    "hasSession": true,
+    "id": "obj-1",
+    "commodoreId": "c1",
+    "theaterId": "t1",
+    "groupId": "g-ship",
+    "title": "Release renamed",
+    "createdAt": 1020,
+    "commander": {
+      "sessionName": "obj-head-cmdr",
+      "model": "sonnet[1m]",
+      "effort": "high",
+      "started": true
+    },
+    "note": "brief",
+    "attachments": [],
+    "results": [],
+    "planning": false,
+    "criteriaOpen": false,
+    "dueDate": null,
+    "today": false,
+    "addedBy": null,
+    "requestSource": {
+      "kind": "direct"
+    },
+    "done": null,
+    "actions": [
+      {
+        "id": "action-1",
+        "at": 1002,
+        "by": "human",
+        "kind": "edit",
+        "kinds": [
+          "lineup"
+        ]
+      },
+      {
+        "id": "action-2",
+        "at": 1006,
+        "by": "human",
+        "kind": "edit",
+        "kinds": [
+          "lineup"
+        ]
+      },
+      {
+        "id": "action-3",
+        "at": 1030,
+        "by": "human",
+        "kind": "commence"
+      }
+    ],
+    "memberHistory": [
+      {
+        "id": "history-1",
+        "at": 1010,
+        "kind": "joined",
+        "memberId": "member-research",
+        "name": "research",
+        "number": 1
+      },
+      {
+        "id": "history-2",
+        "at": 1012,
+        "kind": "joined",
+        "memberId": "member-build",
+        "name": "build",
+        "number": 2
+      }
+    ],
+    "actionCounts": {
+      "edit": 2,
+      "commence": 1
+    },
+    "boardUpdatedAt": 1031,
+    "stoppedAt": null,
+    "awaitingHandoff": false,
+    "awaitingReview": false,
+    "handoff": null,
+    "extensions": [],
+    "extensionActive": false,
+    "criteria": [],
+    "criteriaProposals": [],
+    "members": [
+      {
+        "id": "member-research",
+        "role": "research",
+        "by": "human",
+        "launch": {
+          "mode": "model",
+          "model": "sonnet[1m]"
+        },
+        "sessionName": "obj-head-member-1",
+        "model": "sonnet[1m]",
+        "switchesLive": false,
+        "next": null
+      },
+      {
+        "id": "member-build",
+        "role": "build",
+        "by": "human",
+        "launch": {
+          "mode": "model",
+          "model": "sonnet[1m]"
+        },
+        "sessionName": "obj-head-member-2",
+        "model": "sonnet[1m]",
+        "switchesLive": false,
+        "next": null
+      }
+    ],
+    "followups": [],
+    "followupBatches": [],
+    "followupHistory": null,
+    "origin": null,
+    "consultations": [],
+    "decisions": [],
+    "personHolds": [],
+    "recorded": true,
+    "removed": null,
+    "merged": [],
+    "commenced": true,
+    "commencedBy": "human",
+    "missions": [
+      {
+        "id": "mission-a",
+        "text": "a",
+        "done": false,
+        "prerequisites": [],
+        "why": {},
+        "member": "member-research",
+        "assignmentTs": 1014,
+        "objectiveId": "member-research",
+        "sessionName": "obj-head-member-1",
+        "model": "sonnet[1m]",
+        "records": [],
+        "seen": 0
+      },
+      {
+        "id": "mission-b",
+        "text": "b",
+        "done": false,
+        "prerequisites": [
+          "mission-a"
+        ],
+        "why": {
+          "mission-a": "human"
+        },
+        "member": "member-build",
+        "memberBy": "human",
+        "assignmentTs": 1016,
+        "objectiveId": "member-build",
+        "sessionName": "obj-head-member-2",
+        "model": "sonnet[1m]",
+        "records": [],
+        "seen": 0
+      },
+      {
+        "id": "mission-c",
+        "text": "c",
+        "done": false,
+        "prerequisites": [
+          "mission-b"
+        ],
+        "why": {},
+        "member": "member-build",
+        "assignmentTs": 1018,
+        "objectiveId": "member-build",
+        "sessionName": "obj-head-member-2",
+        "model": "sonnet[1m]",
+        "records": [],
+        "seen": 0
+      }
+    ]
+  },
+  "afterDone": {
+    "archived": false,
+    "hasSession": true,
+    "id": "obj-1",
+    "commodoreId": "c1",
+    "theaterId": "t1",
+    "groupId": "g-ship",
+    "title": "Release renamed",
+    "createdAt": 1020,
+    "commander": {
+      "sessionName": "obj-head-cmdr",
+      "model": "sonnet[1m]",
+      "effort": "high",
+      "started": true
+    },
+    "note": "brief",
+    "attachments": [],
+    "results": [],
+    "planning": false,
+    "criteriaOpen": false,
+    "dueDate": null,
+    "today": false,
+    "addedBy": null,
+    "requestSource": {
+      "kind": "direct"
+    },
+    "done": null,
+    "actions": [
+      {
+        "id": "action-1",
+        "at": 1002,
+        "by": "human",
+        "kind": "edit",
+        "kinds": [
+          "lineup"
+        ]
+      },
+      {
+        "id": "action-2",
+        "at": 1006,
+        "by": "human",
+        "kind": "edit",
+        "kinds": [
+          "lineup"
+        ]
+      },
+      {
+        "id": "action-3",
+        "at": 1030,
+        "by": "human",
+        "kind": "commence"
+      }
+    ],
+    "memberHistory": [
+      {
+        "id": "history-1",
+        "at": 1010,
+        "kind": "joined",
+        "memberId": "member-research",
+        "name": "research",
+        "number": 1
+      },
+      {
+        "id": "history-2",
+        "at": 1012,
+        "kind": "joined",
+        "memberId": "member-build",
+        "name": "build",
+        "number": 2
+      }
+    ],
+    "actionCounts": {
+      "edit": 2,
+      "commence": 1
+    },
+    "boardUpdatedAt": 1036,
+    "stoppedAt": null,
+    "awaitingHandoff": false,
+    "awaitingReview": false,
+    "handoff": null,
+    "extensions": [],
+    "extensionActive": false,
+    "criteria": [],
+    "criteriaProposals": [],
+    "members": [
+      {
+        "id": "member-research",
+        "role": "research",
+        "by": "human",
+        "launch": {
+          "mode": "model",
+          "model": "sonnet[1m]"
+        },
+        "sessionName": "obj-head-member-1",
+        "model": "sonnet[1m]",
+        "switchesLive": false,
+        "next": null
+      },
+      {
+        "id": "member-build",
+        "role": "build",
+        "by": "human",
+        "launch": {
+          "mode": "model",
+          "model": "sonnet[1m]"
+        },
+        "sessionName": "obj-head-member-2",
+        "model": "sonnet[1m]",
+        "switchesLive": false,
+        "next": null
+      }
+    ],
+    "followups": [],
+    "followupBatches": [],
+    "followupHistory": null,
+    "origin": null,
+    "consultations": [],
+    "decisions": [],
+    "personHolds": [],
+    "recorded": true,
+    "removed": null,
+    "merged": [],
+    "commenced": true,
+    "commencedBy": "human",
+    "missions": [
+      {
+        "id": "mission-a",
+        "text": "a",
+        "done": true,
+        "prerequisites": [],
+        "why": {},
+        "member": "member-research",
+        "assignmentTs": 1014,
+        "objectiveId": "member-research",
+        "sessionName": "obj-head-member-1",
+        "model": "sonnet[1m]",
+        "records": [
+          {
+            "id": "record-1",
+            "at": 1033,
+            "lines": [
+              "a done"
+            ],
+            "kind": "done"
+          },
+          {
+            "id": "record-2",
+            "at": 1035,
+            "lines": [
+              "a redone",
+              "fixed the gap"
+            ],
+            "kind": "redone"
+          }
+        ],
+        "seen": 0
+      },
+      {
+        "id": "mission-b",
+        "text": "b",
+        "done": false,
+        "prerequisites": [
+          "mission-a"
+        ],
+        "why": {
+          "mission-a": "human"
+        },
+        "member": "member-build",
+        "memberBy": "human",
+        "assignmentTs": 1016,
+        "objectiveId": "member-build",
+        "sessionName": "obj-head-member-2",
+        "model": "sonnet[1m]",
+        "records": [],
+        "seen": 0
+      },
+      {
+        "id": "mission-c",
+        "text": "c",
+        "done": false,
+        "prerequisites": [
+          "mission-b"
+        ],
+        "why": {},
+        "member": "member-build",
+        "assignmentTs": 1018,
+        "objectiveId": "member-build",
+        "sessionName": "obj-head-member-2",
+        "model": "sonnet[1m]",
+        "records": [],
+        "seen": 0
+      }
+    ]
+  }
+}

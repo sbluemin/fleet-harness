@@ -30,6 +30,7 @@ vi.mock("../core/client/src/integration/store.js", async (importOriginal) => {
 });
 
 import {
+  STREAM_RECONNECT_GRACE_MS,
   connectObjectiveRecordsSse,
   disconnectObjectiveRecordsSse,
   reconnectObjectiveRecordsSseNow,
@@ -64,6 +65,7 @@ describe("objectives SSE over ServerConnection.events", () => {
   afterEach(() => {
     disconnectObjectiveRecordsSse();
     resetConsoleChannelsForTest();
+    vi.useRealTimers();
     unbind();
     store.dispose();
     storage.dispose();
@@ -147,17 +149,49 @@ describe("objectives SSE over ServerConnection.events", () => {
     expect(conn.openStreams.size).toBe(0);
   });
 
-  it("closes the open stream cleanly when the connection moves to closed or disconnects", () => {
+  it("keeps the stream alive across closed -> open recovery and closes it on disconnect", async () => {
     connectObjectiveRecordsSse();
     expect(conn.openStreams.size).toBe(1);
 
     conn.status.set("closed");
-    expect(conn.openStreams.size).toBe(0);
+    expect(conn.openStreams.size).toBe(1);
+    expect(conn.openStreams.get("/api/v1/objectives/events")?.state.get()).toBe("connecting");
     expect(mocks.setConnectionState).toHaveBeenCalledWith("offline");
 
-    // Calling connect while closed never touches the server
-    connectObjectiveRecordsSse();
+    // Returning to open revives the surviving stream and refreshes snapshots
+    conn.status.set("open");
+    await vi.waitFor(() => expect(mocks.hydrateObjectiveRecords).toHaveBeenCalledTimes(1));
+    expect(mocks.setConnectionState).toHaveBeenLastCalledWith("live");
+
+    // Explicit disconnect (unmount / server switch) closes the stream
+    disconnectObjectiveRecordsSse();
     expect(conn.openStreams.size).toBe(0);
+  });
+
+  it("suppresses transient connection state changes during a 200ms wake cycle and surfaces prolonged drops after grace", async () => {
+    vi.useFakeTimers();
+    const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
+    actual.setState({ connection: "connecting", connectionLostAt: null });
+    mocks.setConnectionState.mockImplementation(actual.setConnectionState);
+
+    connectObjectiveRecordsSse();
+    expect(actual.getState().connection).toBe("live");
+    mocks.setConnectionState.mockClear();
+
+    const stream = conn.openStreams.get("/api/v1/objectives/events")!;
+    stream.state.set("connecting");
+    await vi.advanceTimersByTimeAsync(200);
+    stream.state.set("open");
+    expect(mocks.setConnectionState).not.toHaveBeenCalledWith("connecting");
+    expect(mocks.setConnectionState).not.toHaveBeenCalledWith("offline");
+    expect(actual.getState().connection).toBe("live");
+    expect(actual.getState().connectionLostAt).toBeNull();
+
+    // Prolonged drop (> STREAM_RECONNECT_GRACE_MS) surfaces the disconnect state
+    stream.state.set("connecting");
+    await vi.advanceTimersByTimeAsync(STREAM_RECONNECT_GRACE_MS + 100);
+    expect(actual.getState().connection).toBe("connecting");
+    expect(actual.getState().connectionLostAt).not.toBeNull();
   });
 
   it("notifies reconnect listeners and refreshes snapshots when the stream recovers after reconnecting", async () => {

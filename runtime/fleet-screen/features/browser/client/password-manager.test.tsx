@@ -3,7 +3,13 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindTestStorage, type BoundTestStorage } from "../../../core/client/src/runtime/fake-slots.js";
+import {
+  bindTestStorage,
+  createFakeServerConnection,
+  type BoundTestStorage,
+} from "../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { bindTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import { PasswordManagerCard } from "./password-manager.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,6 +31,7 @@ const vault = {
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 let testStorage: BoundTestStorage | null = null;
+const cleanups: Array<() => void> = [];
 
 beforeEach(() => {
   testStorage = bindTestStorage();
@@ -35,6 +42,7 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  while (cleanups.length > 0) cleanups.pop()?.();
   testStorage?.unbind();
   testStorage = null;
   document.body.querySelector(".settings-password-scrim")?.remove();
@@ -46,8 +54,16 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function mount(fetchMock: ReturnType<typeof vi.fn>) {
-  vi.stubGlobal("fetch", fetchMock);
+function mount(requestHandler: (path: string, init?: RequestInit) => Promise<Response>) {
+  const conn = createFakeServerConnection({
+    id: "srv-vault",
+    kind: "home",
+    status: "open",
+    onRequest: (path, init) => requestHandler(path, init),
+  });
+  const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+  cleanups.push(() => server.dispose());
+  cleanups.push(bindTransitionalServer(server));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -103,7 +119,9 @@ describe("password manager settings", () => {
     expect(container!.textContent).not.toContain(secret);
     expect(container!.textContent).toContain("2");
     const icon = container!.querySelector("img");
-    expect(icon?.getAttribute("src")).toBe(`/api/v1/browser/passwords/favicon?origin=${encodeURIComponent("https://example.com")}`);
+    expect(icon?.getAttribute("src")).toBe(
+      `fake-media://srv-vault/api/v1/browser/passwords/favicon?origin=${encodeURIComponent("https://example.com")}`,
+    );
     act(() => { icon!.dispatchEvent(new Event("error")); });
     await flush();
     expect(container!.querySelector("img[src*='example.com']")).toBeNull();

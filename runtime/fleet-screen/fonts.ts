@@ -8,3 +8,30 @@ import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/cascadia-code";
 import "@fontsource-variable/fira-code";
 import "@fontsource-variable/source-code-pro";
+
+export interface BundledFontEntry {
+  readonly package: string;
+  readonly family: string;
+}
+
+/** 이 모듈이 싣는 7종 묶음 서체의 패키지 → `FontSlot.bundled` 가족 이름 표(단일 출처). */
+export const SCREEN_BUNDLED_FONT_ENTRIES = [
+  { package: "@fontsource-variable/manrope", family: "Manrope" },
+  { package: "pretendard", family: "Pretendard Variable" },
+  { package: "@fontsource/nanum-gothic-coding", family: "Nanum Gothic Coding" },
+  { package: "@fontsource-variable/jetbrains-mono", family: "JetBrains Mono" },
+  { package: "@fontsource-variable/cascadia-code", family: "Cascadia Code" },
+  { package: "@fontsource-variable/fira-code", family: "Fira Code" },
+  { package: "@fontsource-variable/source-code-pro", family: "Source Code Pro" },
+] as const satisfies readonly BundledFontEntry[];
+
+/** `FontSlot.bundled`에 그대로 넘길 수 있는 가족 이름 목록. */
+export const SCREEN_BUNDLED_FONTS = [
+  "Manrope",
+  "Pretendard Variable",
+  "Nanum Gothic Coding",
+  "JetBrains Mono",
+  "Cascadia Code",
+  "Fira Code",
+  "Source Code Pro",
+] as const;

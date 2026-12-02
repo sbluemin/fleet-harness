@@ -30,7 +30,7 @@ import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { getStandaloneCliState, switchStandaloneCli, toggleStandaloneCli } from "../../../../features/execution/client/standalone-cli/store.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { getGlobalSettingsStoreState, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { hydrateUpdateProgress, useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -257,19 +257,25 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
     // 수화는 이 마운트 안에서만 한다 — 그리기 전에 플래그를 세우면 ready가 빈 프레임에 나간다.
     let cancelled = false;
     const snapshots = startBootSnapshots();
-    // 온보딩 판정은 사령관 목록을 보고 정한다. 목록이 처음 닿거나(실패 포함) 끊기기 전까지 기다린다.
+    // 온보딩·부트스트랩 판정은 사령관 목록과 전역 설정이 모두 닿은 뒤(실패 포함)에 1회 확정한다.
+    // 어느 쪽이 먼저 끝나더라도 `state.bootstrapped`가 false에 갇히지 않도록 두 스토어를 모두 구독한다.
     let onboardingResolved = false;
-    const resolveOnboardingOnce = () => {
+    const tryResolveOnboarding = () => {
       if (onboardingResolved || cancelled) return;
-      onboardingResolved = true;
-      offCommodoreOnboarding();
+      if (!commodoreListLoaded() || getGlobalSettingsStoreState().loadStatus === "pending") return;
       resolveOnboardingOnBootstrap();
+      if (getState().bootstrapped) {
+        onboardingResolved = true;
+        offCommodoreOnboarding();
+        offSettingsOnboarding();
+      }
     };
-    const offCommodoreOnboarding = subscribeCommodoreList(() => {
-      if (commodoreListLoaded()) resolveOnboardingOnce();
-    });
-    if (commodoreListLoaded()) resolveOnboardingOnce();
-    else void refreshCommodoreList().catch(() => {}).then(() => resolveOnboardingOnce());
+    const offCommodoreOnboarding = subscribeCommodoreList(tryResolveOnboarding);
+    const offSettingsOnboarding = subscribeGlobalSettings(tryResolveOnboarding);
+    if (!commodoreListLoaded()) {
+      void refreshCommodoreList().catch(() => {}).then(tryResolveOnboarding);
+    }
+    tryResolveOnboarding();
     void snapshots.objectiveRecords.then((objectiveRecords) => {
       if (cancelled) return;
       hydrateInitialObjectiveRecords(objectiveRecords);
@@ -289,6 +295,7 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
     return () => {
       cancelled = true;
       offCommodoreOnboarding();
+      offSettingsOnboarding();
       window.clearTimeout(recheckTimer);
     };
   }, []);

@@ -6,7 +6,8 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { defineConsoleTool } from "../../execution/shared/actions.js";
 import { z } from "zod";
 
-import { decisionQuestionSchema, MAX_DECISION_QUESTIONS, ownAnswer } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { MAX_DECISION_QUESTIONS, ownAnswer } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { decisionQuestionSchema } from "./schemas/questions.js";
 import { commodoreSessionToolName } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { parseFail, refuse, text } from "./tool-results.js";
 import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_LINKS, MAX_MEMORY_SOURCES, MAX_MEMORY_TITLE, memoryBranchSchema, memoryRefSchema, type MemoryEntry, type MemorySource } from "./memory.js";
@@ -19,7 +20,8 @@ import { askAnswerLines, type CommodoreStore } from "./store.js";
 import type { CommodoreDescriptionProposals } from "./description-proposals.js";
 import type { CommodoreIntelProposals } from "./intel-proposals.js";
 import { MEMORY_STALE_MS } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
-import { MAX_ASK_REASON, MAX_DESCRIPTION, MAX_INTEL_TEXT, routineScheduleSchema, type CommodoreAsk, type CommodoreSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_ASK_REASON, MAX_DESCRIPTION, MAX_INTEL_TEXT, type CommodoreAsk, type CommodoreSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { routineScheduleSchema } from "./schemas/types.js";
 
 /**
  * 사령관 전용 도구 — `fleet-commodore` 묶음으로 사령관 세션에만 실린다. 다른 세션에는 없다.

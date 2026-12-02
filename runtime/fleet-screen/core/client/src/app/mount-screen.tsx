@@ -476,22 +476,25 @@ function ActiveServerAppHost({
   const status = useSlotValue(store.connection.status);
   const access = useSlotValue(store.connection.access);
   const [settingsBootedFor, setSettingsBootedFor] = useState<string | null>(null);
-  const showConnectingCard = useDelayedReveal(status === "connecting");
+  const activeOnline = status === "open" || status === "reconnecting";
+  const bootingSettings = activeOnline && settingsBootedFor !== store.id;
+  const showConnectingCard = useDelayedReveal(status === "connecting" || bootingSettings);
 
   useEffect(() => {
-    if (status !== "open" && status !== "reconnecting") return;
+    if (!activeOnline) return;
     let cancelled = false;
     const controller = new AbortController();
 
     startBootSnapshots();
+    const disposeArchive = installObjectiveArchive(subscribeConsoleChannel);
     connectObjectiveRecordsSse();
 
     void fetchGlobalSettingsState(controller.signal)
-      .then((settings) => {
+      .then(async (settings) => {
         if (cancelled) return;
         setActiveTheme(settings.theme);
         hydrateGlobalSettings(settings);
-        void migrateStoredCommissioningSeen();
+        await migrateStoredCommissioningSeen().catch(() => false);
       })
       .catch((error: unknown) => {
         if (cancelled || isConnectionStoppedError(error)) return;
@@ -504,19 +507,24 @@ function ActiveServerAppHost({
     return () => {
       cancelled = true;
       controller.abort();
+      disposeArchive();
       disconnectObjectiveRecordsSse();
     };
-  }, [store.id, status === "open" || status === "reconnecting"]);
+  }, [store.id, activeOnline]);
 
   // 첫 의미 있는 프레임 완료 시 signalReady를 1회 호출한다.
   useEffect(() => {
-    if (status === "closed" || status === "unauthorized" || status === "incompatible" || status === "connecting") {
+    if (status === "closed" || status === "unauthorized" || status === "incompatible") {
+      return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
+    }
+    if (status === "connecting" || bootingSettings) {
+      if (!showConnectingCard) return undefined;
       return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
     }
     return announceDesktopReady({ signalReady: slots.shell.signalReady });
-  }, [slots.shell.signalReady, status, store.id, settingsBootedFor]);
+  }, [slots.shell.signalReady, status, store.id, bootingSettings, showConnectingCard]);
 
-  if (status === "connecting") {
+  if (status === "connecting" || bootingSettings) {
     return showConnectingCard ? <StoppedConnectionScreen store={store} /> : null;
   }
 
@@ -575,7 +583,6 @@ function MountedScreenRoot({
         },
       });
       bindGroupClusterSource(registry.objectiveRecordClusters);
-      installObjectiveArchive(subscribeConsoleChannel);
       installModelRosterSync();
       setFeatureRegistry(registry);
     });

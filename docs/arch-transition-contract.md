@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.39, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.42, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -188,7 +188,7 @@ export interface ServerConnection {
   readonly access: SlotValue<"full" | "monitoring" | null>;
   /** `path` is a contract path, "/api/v1/...". */
   request(path: string, init?: RequestInit): Promise<Response>;
-  /** Server-sent events. Reconnection belongs to the connection. */
+  /** Server-sent events. Reconnection belongs to the connection, across `closed`, `unauthorized` and `incompatible` as well. */
   events(path: string): ServerEventStream;
   /**
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
@@ -276,6 +276,7 @@ Who draws what:
 - The runtime creates connections. The screen never learns another server's origin, host, port, address, certificate fingerprint or credentials — not as data and not as display text either (`detail` included). The screen tells servers apart by label, monogram, tint and status words, and must be able to do so when `detail` is null.
 - **`access` is what the join success response said** ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The runtime sets `full` for the home server.
 - **`closed` is left only by `reopen()`.** A connection the server's owner ended (`reclaimed`, [section 7.1](#71-remote-attach-credentials-flow-and-signals)) stays `closed`: `request`, `events` and `socket` on a closed connection fail without contacting the server, so a background fetch can never undo "disconnect". The screen draws "reconnect" on the row of a closed server and calls `reopen()` when the person presses it. The runtime remembers `closed` across app restarts and mounts the screen with the connection still closed. `reopen()` also serves `incompatible`, where it asks for one more contract check ([section 5](#5-api-contract-version)). The way out of `unauthorized` stays pairing again, and nothing else.
+- **An event stream outlives a halt; a socket does not.** A `ServerEventStream` object stays valid while its connection is `closed`, `unauthorized` or `incompatible`: it contacts no server and delivers nothing, its listeners stay registered, and when the connection opens again the connection attaches the stream again. A socket is closed when the connection halts, and the consumer opens a new one afterwards.
 - **Several connections stay alive at once.** Switching servers changes which one the screen shows; the document is not reloaded and the streams of the server that was left stay open.
 - How the screen keeps per-server state (stores keyed by connection id) is internal to `fleet-screen`.
 - Device preferences stay global. Storage keys tied to a server's data start with `c:<connectionId>:`, in browser storage and in `shell.storage` alike. On `manage.forget` the runtime removes that connection's `c:<connectionId>:` keys from `shell.storage`. The cap on `shell.storage` may differ between runtimes.
@@ -306,7 +307,12 @@ export interface ShellSlot {
   setLocale(locale: string): void;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
-  /** Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind the tokens `SystemBars` names. */
+  /**
+   * Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind
+   * the tokens `SystemBars` names. Every colour (`background`, `foreground`, each `surfaces.*`) is sRGB hex, `#rrggbb` or
+   * `#rrggbbaa`: the screen computes it and passes it in that form, and the test double refuses anything else. A runtime that
+   * still receives a value in another form keeps its last valid value for that colour and applies the rest of the call.
+   */
   setAppearance(appearance: {
     readonly scheme: "light" | "dark";
     readonly background: string;
@@ -410,7 +416,7 @@ export interface ManagedConsoleControls {
 
 ### 6.3 Popup layer
 
-Where menus, popovers, dialogs, toasts and tooltips are drawn. On Desktop a native page view is drawn above the screen document, so a popup inside the document would be hidden behind a page. The popup layer is a surface the shell stacks **above** page views.
+Where menus, popovers, dialogs, toasts and tooltips are drawn. On Desktop a native page view is drawn above the screen document, so a popup that reached over a page host would be hidden behind the page. The popup layer is a surface the shell stacks **above** page views.
 
 ```ts
 export interface PopupLayerSlot {
@@ -428,11 +434,11 @@ export interface PopupLayerSlot {
 
 Rules:
 
-1. **Every popup portals into `popups.root`.** No popup is positioned inside the screen document's own stacking context.
+1. **Popups are drawn in the console area; the layer is for what must sit over a page.** The screen draws its popups in its own document, inside the *console area*: the part of the screen document that is not given to a page host ([section 6.4](#64-page-slot)). The console area, not the document's viewport, is the containing block of a popup's fixed position and the reference of every size the screen asks about: width queries, viewport-relative lengths, and the box a popup is clamped to. A screen popup therefore never lies over a page, as none did while the Fleet Browser column stood outside the Console document. `popups.root` is the portal target only of a popup that cannot be kept inside the console area. The screen decides that once, when the popup opens; it never moves an open popup between documents. Where the runtime draws the popups of its own chrome is its own ([section 6.4](#64-page-slot)); it may use the layer.
 2. **Congruent viewports.** The layer's viewport has the same size, origin and zoom as the screen document's viewport. A rectangle measured in the screen document is valid in the layer without conversion. Keeping this true is the runtime's duty; no coordinate crosses the slot.
 3. **`hold()` brackets a popup's life.** While the count is above zero the layer is visible and takes input over its whole area; a press outside every popup reaches the screen's own dismiss handling in the layer. At zero the layer takes no input and what is below it does.
 4. **`show()` is for popups that stay out of the way.** While the hold count is zero and the show count is above zero, the layer takes pointer input only over elements of the layer document that accept it (CSS `pointer-events` other than `none`); everywhere else, and over a popup with `pointer-events: none`, input goes to what is below. The runtime keeps `root` itself from taking input. A popup raised with `show()` alone never takes keyboard focus: when the person presses a button in it, focus stays where it was. A popup that needs typed input uses `hold()`. On web and mobile the layer is the same document, so `show()` does nothing.
-5. **The layer may be another document.** Popup code uses `element.ownerDocument` and its `defaultView`, never the global `document` or `window`, for listeners, focus and measurement. The runtime guarantees the layer document carries the same stylesheets and the same origin as the screen document.
+5. **The layer may be another document.** Popup code uses `element.ownerDocument` and its `defaultView`, never the global `document` or `window`, for listeners, focus and measurement. The runtime guarantees the layer document carries the same stylesheets and the same origin as the screen document. The attributes on the layer document's `<html>` that styles depend on — `data-theme`, `lang`, `data-view-mode` — are the screen's to keep: it mirrors the screen document's values onto the layer document and updates them when they change.
 6. **The cover marker is gone.** `data-covers-native-view`, `NATIVE_VIEW_COVER_SELECTOR` and the observer in `foundation/ui/native-view.ts` are removed from `fleet-screen`. They are already dead: no released shell since Desktop 0.33.0 reads the marker.
 
 Implementations: web and mobile return an element in the same document and a no-op `hold`. Desktop returns the root of its popup-layer surface. The legacy web implementation for old Desktop shells is described in [section 9](#9-old-app-compatibility).
@@ -509,6 +515,14 @@ The measuring of `host` and the bounds message to the main process live entirely
 
 ```ts
 export interface FontSlot {
+  /**
+   * Whether `listDeviceFonts()` can be called, known before calling it.
+   * "granted": it answers without asking, so the screen calls it by itself.
+   * "prompt": calling it asks the person, so the screen calls it only from a click.
+   * "denied": the person declined; the screen shows how to undo that and draws no button.
+   * "unavailable": this runtime cannot list fonts; the screen shows nothing.
+   */
+  readonly deviceFonts: SlotValue<"granted" | "prompt" | "denied" | "unavailable">;
   /** Font families installed on this device. Resolves null when the runtime cannot list them or the person declined. May ask for permission. */
   listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>;
   /** Families the entry bundles and has already made loadable. */
@@ -517,6 +531,8 @@ export interface FontSlot {
   readonly scale: SlotValue<number>;
 }
 ```
+
+`deviceFonts` keeps today's behaviour: canary loads the list by itself when it is already allowed and draws no button in a browser without the API, and neither can be decided by calling `listDeviceFonts()` first. Web reads the Permissions API, Mobile answers the constant `"unavailable"`, Desktop answers per window.
 
 The screen never asks a server for the fonts of the device it is drawn on. A server's own font list stays an API of that server for settings that concern the server.
 
@@ -619,6 +635,7 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 - **Only HTTP answers decide connection status.** The connection does not change its status on the SSE event `control:reclaimed`, and a relay does not either. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can. The event stays for old apps ([section 9](#9-old-app-compatibility)).
 - **How a socket ends.** When a session ends the server drops its terminal and chat sockets without a close frame; the client sees code 1006. After a drop the connection learns the reason from an HTTP request, by the table above.
 - **The reason check is one request.** After a transport (SSE or socket) drops, the request that learns the reason is a single `GET /api/v1/contract`: `200` means reopen only the transport that dropped, `401` is read by the table above, `404` makes the connection `incompatible`. It is not used for periodic polling — every request that carries a session pushes that session's idle clock.
+- **Liveness on event streams.** Every SSE stream the screen reads — `/api/v1/objectives/events`, `/api/v1/agent/events` and any added later — sends `event: heartbeat` with `data: {}` every 30 seconds. A comment frame is not a liveness signal: it does not reach an `EventSource` listener, so a client cannot see it. The streams a Desktop shell reads, `/api/v1/desktop/**` and `/api/v1/browser/viewer/chrome/events`, keep their signals as they are ([section 9](#9-old-app-compatibility)).
 - A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
 
 **Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Terminal and chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
@@ -830,3 +847,6 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.37 | 2026-12-03 | Section 3 (screen-web lane): a test reading a fixed data JSON with `fs` is not an import; shared fixed data lives at `fleet-protocol/features/<feature>/shared/vectors/<topic>.json`, values only, never read by product code. |
 | v0.38 | 2026-12-03 | Leaving `incompatible` (Commodore decision, screen-web proposal): section 5 lets an incompatible connection check once more on the runtime's `wake()` or the person's `reopen()` and open from the start when the answer changed, without polling; section 6.1 `reopen()` serves `closed` (attach again) and `incompatible` (check again), only from a person's action. `unauthorized` is still left only by pairing again. |
 | v0.39 | 2026-12-03 | Section 3: a `vectors/` directory may sit beside the contract it exercises, one level below `shared/` (core lane's `execution/shared/conversation/vectors/`). |
+| v0.40 | 2026-12-03 | Section 6.5 gains `FontSlot.deviceFonts` (Commodore decision, screen-web proposal): `granted`, `prompt`, `denied` or `unavailable`, known before `listDeviceFonts()` is called. Section 6.3 rule 5: the screen mirrors `data-theme`, `lang` and `data-view-mode` onto the popup layer document's `<html>`. The slot file follows in the screen-web lane's next hand-over. |
+| v0.41 | 2026-12-03 | Section 7.1: named `heartbeat` events every 30 seconds on the SSE streams the screen reads (core lane, Commodore approved); shell streams unchanged. Section 6.1: an event stream object lives across `closed`, `unauthorized` and `incompatible` and is attached again by the connection, while sockets are closed and reopened by the consumer (screen-web lane). Section 6.2: `setAppearance` colours are sRGB hex `#rrggbb` or `#rrggbbaa`; a runtime keeps its last valid value for a colour that arrives in another form (mobile lane, Commodore decision). |
+| v0.42 | 2026-12-03 | Section 6.3 rule 1 replaced (screen-web decision `dfd43182`, Commodore request): the screen draws its popups in the console area of its own document, which is the containing block and size reference of a popup; `popups.root` is only for a popup that cannot stay inside the console area, decided once when it opens; the runtime's own chrome popups are the runtime's. The opening sentence follows. Rules 2–5 and the slot's shape are unchanged. |
