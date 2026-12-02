@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.2, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.3, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -95,7 +95,7 @@ Clarifications:
   }
   ```
 
-  It is admitted like any other read. `server.id` is stable across restarts and port changes and is the id used in relay paths ([section 7](#7-transport-constants-shared-by-lanes)).
+  It is admitted like any other read. `server.id` is stable across restarts and port changes. It is what the server says about itself and is shown through the connection's `contract` value; it is never a routing key ([section 7](#7-transport-constants-shared-by-lanes)).
 - The constants (`API_CONTRACT_MAJOR`, `API_CONTRACT_MINOR`) and `ApiContractInfo` live in `runtime/fleet-protocol/api/contract.ts`. The core lane raises the minor through a contract revision whenever it adds something a screen may depend on.
 - A screen declares the minimum minor it needs. When a connection opens it reads the answer; a different major, or too small a minor, puts **that one connection** in `incompatible` and says which side to update. It never blocks the whole screen and never reloads the document.
 - A server that predates this endpoint answers 404. The connection treats that as `incompatible` with "update the server".
@@ -339,16 +339,16 @@ How a runtime reaches a server sits behind `ServerConnection` and belongs to tha
 |---|---|
 | Web | Same origin as its server. One connection, `kind: "home"`. Browser cookies as today. |
 | Desktop document origin | `fleet-desktop://app` |
-| Desktop HTTP and SSE | Same-origin `/s/<serverId>/api/v1/…`, relayed in the main process over a fingerprint-checked connection. Credentials live only in the main process. |
+| Desktop HTTP and SSE | Same-origin `/s/<connectionId>/api/v1/…`, relayed in the main process over a fingerprint-checked connection. Credentials live only in the main process. |
 | Desktop terminal socket | Opened by the document directly to the server; the shell attaches the session credential. The server's terminal-socket Origin gate additionally accepts exactly `fleet-desktop://app`. |
-| Mobile | One app-owned local origin; `/s/<serverId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
-| `<serverId>` | `server.id` from `GET /api/v1/contract` |
+| Mobile | One app-owned local origin; `/s/<connectionId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
+| `<connectionId>` | `ServerConnection.id`, issued by the runtime when the server is registered. A server never chooses its own routing key: the contract answer itself travels through the relay, a server that predates the contract endpoint has no `server.id` at all, and a self-declared key would let one server claim another's path. |
 
 Rules for relays (Desktop main process, Mobile gateway):
 
 1. No request leaves for a server before the runtime has confirmed and pinned that server's certificate fingerprint.
 2. The document reaches only the app origin and, on Desktop, the terminal socket of approved servers.
-3. A relay accepts only registered server ids and contract paths. It never relays to an arbitrary address and never falls back to a default server.
+3. A relay accepts only connection ids the runtime issued and contract paths. It never relays to an arbitrary address and never falls back to a default server.
 4. The home server is reached through the same relay; the main process authenticates with its management proof.
 
 A lane that needs a different value requests a revision; the server-side half of any admission change belongs to the core lane.
@@ -461,3 +461,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0 | 2026-12-02 | First draft. |
 | v0.1 | 2026-12-02 | Section 2: homes of the foundation packages and the three-way split of `features/<f>/shared` (path kept); `lifecycle` becomes a Node-only part of the protocol. R1 reworded to allow Node built-ins only in Node-only parts. Section 6.1: the screen draws the server list, switching and first-run state; `ServerManagement.scanAccessLink` added. Section 8: removal applies to the new screen and shells; section 9 governs what servers keep answering. Section 11: desktop measures in the macOS 27 and Windows 11 VMs. |
 | v0.2 | 2026-12-02 | Section 11: VM measurements run only in clones (`core-test`, `desktop-test`), never in the original VMs; clone memory cap and clean-up. |
+| v0.3 | 2026-12-02 | Sections 5 and 7: the relay path key is the runtime-issued `ServerConnection.id` (`/s/<connectionId>/`), not the server's self-declared `server.id`. |
