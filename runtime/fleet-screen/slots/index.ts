@@ -33,6 +33,11 @@ export interface ServerConnection {
    * certificate fingerprint in it. The screen never parses it, sends it, or uses it in a storage key. Null when there is none.
    */
   readonly detail: SlotValue<string | null>;
+  /**
+   * The mark the runtime already draws for this server: one or two letters on one of the eight identity tones. Display only.
+   * Null where the runtime has none; the screen then makes a mark from `label` and `id`.
+   */
+  readonly mark: SlotValue<{ readonly letters: string; readonly tone: "crimson" | "amber" | "moss" | "teal" | "cerulean" | "indigo" | "plum" | "rose" } | null>;
   readonly status: SlotValue<ConnectionStatus>;
   /** Null until the contract answer has been read. */
   readonly contract: SlotValue<ApiContractInfo | null>;

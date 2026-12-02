@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.11, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.12, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -163,6 +163,11 @@ export interface ServerConnection {
    * certificate fingerprint in it. The screen never parses it, sends it, or uses it in a storage key. Null when there is none.
    */
   readonly detail: SlotValue<string | null>;
+  /**
+   * The mark the runtime already draws for this server: one or two letters on one of the eight identity tones. Display only.
+   * Null where the runtime has none; the screen then makes a mark from `label` and `id`.
+   */
+  readonly mark: SlotValue<{ readonly letters: string; readonly tone: "crimson" | "amber" | "moss" | "teal" | "cerulean" | "indigo" | "plum" | "rose" } | null>;
   readonly status: SlotValue<ConnectionStatus>;
   /** Null until the contract answer has been read. */
   readonly contract: SlotValue<ApiContractInfo | null>;
@@ -464,14 +469,14 @@ How a runtime reaches a server sits behind `ServerConnection` and belongs to tha
 | Web | Same origin as its server. One connection, `kind: "home"`. Browser cookies as today. |
 | Desktop document origin | `fleet-desktop://app` |
 | Desktop HTTP and SSE | Same-origin `/s/<connectionId>/api/v1/…`, relayed in the main process over a fingerprint-checked connection. Credentials live only in the main process. |
-| Desktop terminal and chat sockets | Opened by the document directly to the server; the shell attaches the session credential. The server's Origin gate for the terminal and chat sockets additionally accepts an Origin that equals `fleet-desktop://app` exactly — no prefix or pattern match. |
+| Desktop terminal and chat sockets | Relayed by the main process, like HTTP and SSE. The document reaches only the app origin: a socket the document opened to a server itself would tell it that server's host and port. `SocketLike` is unchanged; how the relay carries frames to the document is internal to the desktop lane. |
 | Mobile | One app-owned local origin; `/s/<connectionId>/…` relayed by the native gateway (Android and iOS). The origin literal is internal to the mobile lane. |
 | `<connectionId>` | `ServerConnection.id`, issued by the runtime when the server is registered. A server never chooses its own routing key: the contract answer itself travels through the relay, a server that predates the contract endpoint has no `server.id` at all, and a self-declared key would let one server claim another's path. |
 
 Rules for relays (Desktop main process, Mobile gateway):
 
 1. No request leaves for a server before the runtime has confirmed and pinned that server's certificate fingerprint.
-2. The document reaches only the app origin and, on Desktop, the terminal socket of approved servers.
+2. The document reaches only the app origin.
 3. A relay accepts only connection ids the runtime issued and contract paths. It never relays to an arbitrary address and never falls back to a default server.
 4. The home server is reached through the same relay; the main process authenticates with its management proof.
 
@@ -520,7 +525,7 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 - Idle expiry closes that session's open transports and nothing more. While the pairing is alive the relay attaches again by itself, as in the first row.
 - A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
 
-**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
+**Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Terminal and chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
 
 ## 8. Concurrent access rules
 
@@ -640,3 +645,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.9 | 2026-12-02 | Section 6.2 OPEN answered (screen-web lane): `shell.layout`, `shell.signalReady`, `window.titleBar` (`cutouts`, `setBackdropTransparent`), `preferences.systemScheme`, `managed.requestPermission`. Section 6.4: `setForwardedShortcuts` and `setCurrentSurface` (which surface a detached window and a reopened column follow). Section 6.1: `ServerConnection.detail`, display only. |
 | v0.10 | 2026-12-02 | Desktop lane's two objections to v0.9. `TitleBar.setBand(height)`: the strip height is the screen's design value and flows screen to runtime; `cutouts.bandHeight` is what the runtime applied. `PageSlot.selectSpace(surface, spaceId)` replaces `setCurrentSurface`: a surface holds a server's spaces and `surfaceId` does not name one. |
 | v0.11 | 2026-12-02 | Section 6.1: `ServerConnection.detail` never carries origin, host, port, address or fingerprint; the screen learns no address even as display text and distinguishes servers without `detail`. Follows the person's decision of 2026-11-28 recorded in `runtime/fleet-mobile/TRANSPORT_BLOCKERS.md`. |
+| v0.12 | 2026-12-02 | Section 7: Desktop terminal and chat sockets are relayed by the main process and the document reaches only the app origin, so it never learns a server's host and port (desktop lane; the person's decision of 2026-11-28). The server's socket Origin gate is no longer widened. Section 6.1: optional `ServerConnection.mark` (mobile lane). |
