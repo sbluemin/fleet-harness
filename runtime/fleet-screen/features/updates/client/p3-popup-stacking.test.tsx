@@ -271,6 +271,17 @@ describe("P3 popup-layer migration (whatsnew, link-open-card, feature-cards, fle
       expect(closeGlance).not.toHaveBeenCalled();
       expect(hostContainer.querySelector(".glance-dialog")).not.toBeNull();
 
+      // A press on the scrim keeps focus in the dialog (canary read the arrows from the window, so a scrim click never lost them).
+      const scrimPress = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => { glanceScrim!.dispatchEvent(scrimPress); });
+      expect(scrimPress.defaultPrevented).toBe(true);
+      const headPress = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => { glanceDialog!.querySelector(".glance-head")!.dispatchEvent(headPress); });
+      expect(headPress.defaultPrevented).toBe(false);
+      const countBefore = glanceDialog!.querySelector(".glance-count")!.textContent;
+      act(() => { glanceDialog!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
+      expect(glanceDialog!.querySelector(".glance-count")!.textContent).not.toBe(countBefore);
+
       pressEscape();
       expect(closeGlance).toHaveBeenCalledTimes(1);
       expect(hostContainer.querySelector(".glance-dialog")).toBeNull();
