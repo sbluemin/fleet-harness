@@ -212,8 +212,15 @@ export function isSavingGlobalSettingsField(field: GlobalSettingsField): boolean
   return resolveBucket().bucket.savingFields.has(field);
 }
 
-export function subscribe(listener: Listener): () => void {
+export function subscribe(listener: Listener, targetServer?: ServerStore | null): () => void {
   ensureConsoleSwitchWatcher();
+  if (targetServer) {
+    const { bucket } = resolveBucket(targetServer);
+    bucket.listeners.add(listener);
+    return () => {
+      bucket.listeners.delete(listener);
+    };
+  }
   activeListeners.add(listener);
   return () => {
     activeListeners.delete(listener);
@@ -239,8 +246,12 @@ export async function loadGlobalSettings(signal?: AbortSignal): Promise<void> {
   }
 }
 
-export async function setGlobalSettingsField<Field extends GlobalSettingsField>(field: Field, value: GlobalSettingsState[Field]): Promise<boolean> {
-  const { bucket, server } = resolveBucket();
+export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
+  field: Field,
+  value: GlobalSettingsState[Field],
+  targetServer?: ServerStore | null,
+): Promise<boolean> {
+  const { bucket, server } = resolveBucket(targetServer);
   // 같은 필드에 대한 겹친 저장만 막는다. 다른 필드는 서로를 기다릴 이유가 없고, 기다리게 하면
   // 그 사이 눌린 설정이 아무 말 없이 버려진다.
   if (bucket.disposed || bucket.savingFields.has(field)) return false;
@@ -252,7 +263,7 @@ export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
   bucket.failedFields.delete(field);
   setBucketSnapshot(bucket, server, { state: optimisticState, loading: false, error: currentError(bucket) });
   try {
-    const result = await updateGlobalSettings({ [field]: value });
+    const result = await updateGlobalSettings({ [field]: value }, undefined, server);
     if (bucket.disposed) return false;
     bucket.savingFields.delete(field);
     // 서버 응답을 통째로 덮으면 그 사이 낙관적으로 반영된 다른 필드가 되감긴다. 이 요청이

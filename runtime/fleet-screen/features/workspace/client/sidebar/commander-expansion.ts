@@ -81,7 +81,6 @@ function createBucket(server: ServerStore | null): CommanderExpansionBucket {
   const syncedKeep = createServerSyncedValue<boolean>({
     field: "commanderKeepExpanded",
     server,
-    isActive: () => server === activeServer,
     defaultValue: false,
     readCache: () => readKeepCache(storage),
     writeCache: (next) => writeKeepCache(storage, next),

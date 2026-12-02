@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONVERSATION_WORKBENCH_API_PATH, workbenchTiles } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { createConsoleAreaPopupSlot } from "@fleet-console/ui/console-area";
 import { PopupLayerProvider, type PopupLayerController } from "@fleet-console/ui/popup-layer";
 
@@ -19,7 +20,13 @@ import {
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
-import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
+import {
+  createScreenStorage,
+  isLegacyServerStorageKey,
+  LEGACY_SERVER_STORAGE_KEYS,
+  migrateLegacyServerStorage,
+  serverStorageKey,
+} from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import {
@@ -919,5 +926,135 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     });
     expect(getTerminalPrefsSnapshot().renderer).toBe("dom");
     expect(getTerminalPrefsSnapshot().inactiveFlush).toBe("instant");
+  });
+
+  it("flushes queued commander-server-sync intent to its originating server after switching away instead of dropping it", async () => {
+    const makeBaseSettings = (overrides: Partial<GlobalSettingsState> = {}): GlobalSettingsState => ({
+      consolePortMode: "dynamic",
+      consoleStaticPort: null,
+      seenFeatureTours: [],
+      theme: "dark",
+      sideBarDoubleClickOpen: false,
+      lightMotion: false,
+      avatarFuzz: 1.05,
+      commodoreComposerChipsExpanded: false,
+      commanderSort: null,
+      commanderFolds: null,
+      commanderKeepExpanded: null,
+      commanderShowSettled: null,
+      conversationView: null,
+      lowerUnfocusedFrameRate: true,
+      taskforceBubbleColor: false,
+      shortcuts: {},
+      fonts: DEFAULT_FONTS,
+      uiFont: { source: "builtin", id: "manrope", size: 14 },
+      language: "auto",
+      experiments: DEFAULT_EXPERIMENT_SETTINGS,
+      archiveRetentionDays: null,
+      ...overrides,
+    });
+
+    const alphaPuts: Array<{
+      readonly body: Partial<GlobalSettingsState>;
+      readonly resolve: (response: Response) => void;
+    }> = [];
+    const betaPuts: Partial<GlobalSettingsState>[] = [];
+
+    const storeA = makeServer("srv-a", (path, init) => {
+      if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Partial<GlobalSettingsState>;
+        return new Promise<Response>((resolve) => {
+          alphaPuts.push({ body, resolve });
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const storeB = makeServer("srv-b", (path, init) => {
+      if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+        betaPuts.push(JSON.parse(String(init.body ?? "{}")) as Partial<GlobalSettingsState>);
+        return Response.json({ state: makeBaseSettings() });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    act(() => {
+      bindTransitionalServer(storeA);
+      hydrateGlobalSettings(makeBaseSettings(), storeA);
+      hydrateGlobalSettings(makeBaseSettings(), storeB);
+    });
+
+    const sortFirst = { key: "name" as const, direction: "asc" as const, answerFirst: false, grouped: false };
+    const sortSecond = { key: "due" as const, direction: "desc" as const, answerFirst: true, grouped: true };
+
+    // Two rapid edits on Server A while the first PUT is still in flight
+    act(() => {
+      setSort(sortFirst);
+      setSort(sortSecond);
+    });
+    expect(alphaPuts).toHaveLength(1);
+    expect(alphaPuts[0]!.body.commanderSort).toEqual(sortFirst);
+    expect(readSort(storeA)).toEqual(sortSecond);
+
+    // Switch A -> B BEFORE the first PUT settles
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(readSort()).toEqual({ key: "activity", direction: "desc", answerFirst: true, grouped: false });
+
+    // Resolve Server A's 1st PUT while Server B is active -> queued 2nd intent MUST flush to Server A (0 PUTs to B)
+    await act(async () => {
+      alphaPuts[0]!.resolve(Response.json({ state: makeBaseSettings({ commanderSort: sortFirst }) }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(alphaPuts).toHaveLength(2));
+    expect(alphaPuts[1]!.body.commanderSort).toEqual(sortSecond);
+    expect(betaPuts).toHaveLength(0);
+
+    // Resolve Server A's 2nd PUT while still on B
+    await act(async () => {
+      alphaPuts[1]!.resolve(Response.json({ state: makeBaseSettings({ commanderSort: sortSecond }) }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Switch B -> A: Server A retains and persisted the 2nd intent instead of reverting to sortFirst
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(readSort()).toEqual(sortSecond);
+    expect(betaPuts).toHaveLength(0);
+  });
+
+  it("includes fleet-console.commanderTab.sort in LEGACY_SERVER_STORAGE_KEYS and migrates it for home first-paint and legacy migration", () => {
+    expect(LEGACY_SERVER_STORAGE_KEYS).toContain("fleet-console.commanderTab.sort");
+    expect(isLegacyServerStorageKey("fleet-console.commanderTab.sort")).toBe(true);
+
+    const legacySort = JSON.stringify({ key: "due", direction: "asc", answerFirst: false, grouped: true });
+    const backing = new Map<string, string>([
+      ["fleet-console.commanderTab.sort", legacySort],
+    ]);
+    const fakeWebStorage: Storage = {
+      get length() { return backing.size; },
+      clear() { backing.clear(); },
+      getItem(key: string) { return backing.get(key) ?? null; },
+      key(index: number) { return [...backing.keys()][index] ?? null; },
+      removeItem(key: string) { backing.delete(key); },
+      setItem(key: string, value: string) { backing.set(key, value); },
+    };
+
+    const migration = migrateLegacyServerStorage("rem-upgrade", { storage: fakeWebStorage });
+    expect(migration.skipped).toBe(false);
+    expect(migration.migratedKeys).toContain("fleet-console.commanderTab.sort");
+    expect(backing.get(serverStorageKey("rem-upgrade", "fleet-console.commanderTab.sort"))).toBe(legacySort);
+    expect(backing.get("fleet-console.commanderTab.sort")).toBe(legacySort);
+
+    // Home server first-paint read lazily copies legacy commanderTab.sort without flashing default
+    const deviceBackend = createFakeDeviceStorage({ "fleet-console.commanderTab.sort": legacySort });
+    const storage = createScreenStorage({ backend: deviceBackend });
+    cleanups.push(() => storage.dispose());
+    expect(storage.forServer("home-upgrade", true).get("fleet-console.commanderTab.sort")).toBe(legacySort);
+    expect(storage.forServer("rem-fresh", false).get("fleet-console.commanderTab.sort")).toBeNull();
   });
 });
