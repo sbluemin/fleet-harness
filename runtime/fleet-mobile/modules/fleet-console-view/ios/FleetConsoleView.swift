@@ -26,6 +26,9 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private let bootQueue = DispatchQueue(label: "fleet-mobile-view-boot")
   /// 기기 저장소 쓰기 전용 직렬 큐(망 대기 add/attach/reopen과 분리해 쓰기 순서 유지·비차단).
   private let storageQueue = DispatchQueue(label: "fleet-mobile-device-storage")
+  private let networkMonitorQueue = DispatchQueue(label: "fleet-mobile-network-monitor")
+  private var pathMonitor: NWPathMonitor?
+  private let sawNetworkLoss = Atomic(false)
   private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveOsDeepLink(link) }
 
   private var gateway: AppGateway?
@@ -114,6 +117,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     detached = true
     revealTimer?.cancel()
     revealTimer = nil
+    stopNetworkMonitor()
     NotificationCenter.default.removeObserver(self)
     FleetLinkInbox.detach(linkReceiver)
     if let view = webView {
@@ -161,6 +165,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
           self.lastSystemDark = self.systemDark
           self.lastSystemFontScale = self.systemFontScale
           self.emitInsets(self.safeAreaInsets)
+          self.startNetworkMonitor()
           self.mountWebView(gateway: gw, recovered: false)
         }
       } catch {
@@ -283,6 +288,34 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     guard let gw = gateway, let view = webView,
           let script = ServersBridge.callEventScript(requestId: requestId, gatewayOrigin: gw.origin) else { return }
     view.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func dispatchLifecycleEvent(type: String) {
+    guard !detached, let gw = gateway, let view = webView,
+          let script = ServersBridge.lifecycleEventScript(type: type, gatewayOrigin: gw.origin) else { return }
+    view.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func startNetworkMonitor() {
+    guard pathMonitor == nil else { return }
+    let monitor = NWPathMonitor()
+    monitor.pathUpdateHandler = { [weak self] path in
+      guard let self else { return }
+      if path.status == .satisfied {
+        if self.sawNetworkLoss.compareAndSet(expected: true, new: false) {
+          self.main { self.dispatchLifecycleEvent(type: "online") }
+        }
+      } else {
+        _ = self.sawNetworkLoss.compareAndSet(expected: false, new: true)
+      }
+    }
+    monitor.start(queue: networkMonitorQueue)
+    pathMonitor = monitor
+  }
+
+  private func stopNetworkMonitor() {
+    pathMonitor?.cancel()
+    pathMonitor = nil
   }
 
   private func scheduleRevealDeadline(recovered: Bool) {
@@ -568,6 +601,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   public func resume() {
     main {
       if self.webViewRevealed {
+        self.dispatchLifecycleEvent(type: "resume")
         self.emitPayload(["type": "connected", "active": true])
       }
     }

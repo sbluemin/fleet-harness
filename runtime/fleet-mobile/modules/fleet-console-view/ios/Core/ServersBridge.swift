@@ -102,6 +102,7 @@ public enum ServersBridge {
   public static let global = "__fleetMobileServers"
   public static let event = "fleet-mobile-servers"
   public static let callEvent = "fleet-mobile-call"
+  public static let lifecycleEvent = "fleet-mobile-lifecycle"
 
   /// 문서 시작 스크립트와 실시간 갱신이 같은 스크립트를 쓴다(JSON 인코딩 후 JS 문자열 이중 인용).
   public static func script(_ snapshot: MobileServersSnapshot, gatewayOrigin: String) -> String {
@@ -126,6 +127,19 @@ public enum ServersBridge {
     return "(() => { if (window.top !== window || location.origin !== \(origin)) return; "
       + "const d = Object.freeze(JSON.parse(\(literal))); "
       + "window.dispatchEvent(new CustomEvent(\"\(callEvent)\", { detail: d })); })();"
+  }
+
+  /// 규격 5.1절: 앱 복귀("resume") 또는 망 복구("online") 시 `fleet-mobile-lifecycle` 이벤트를 문서에 보낸다.
+  public static func lifecycleEventScript(type: String, gatewayOrigin: String) -> String? {
+    guard type == "resume" || type == "online" else { return nil }
+    let payload: [String: Any] = ["type": type]
+    guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+          let json = String(data: data, encoding: .utf8) else { return nil }
+    let literal = jsQuote(json)
+    let origin = jsQuote(gatewayOrigin)
+    return "(() => { if (window.top !== window || location.origin !== \(origin)) return; "
+      + "const d = Object.freeze(JSON.parse(\(literal))); "
+      + "window.dispatchEvent(new CustomEvent(\"\(lifecycleEvent)\", { detail: d })); })();"
   }
 
   private static func jsQuote(_ value: String) -> String {

@@ -156,6 +156,17 @@ final class AppearanceBridgeTests: XCTestCase {
     let callScript = try XCTUnwrap(ServersBridge.callEventScript(requestId: "req-123", gatewayOrigin: "https://127.0.0.1:41234"))
     XCTAssertTrue(callScript.contains("fleet-mobile-call"))
     XCTAssertTrue(callScript.contains("req-123"))
+
+    // lifecycleEventScript는 resume/online만 허용하고 정확한 앱 출처와 주 프레임으로 제한한다(규격 5.1절).
+    let resumeScript = try XCTUnwrap(ServersBridge.lifecycleEventScript(type: "resume", gatewayOrigin: "https://127.0.0.1:41234"))
+    XCTAssertTrue(resumeScript.contains("fleet-mobile-lifecycle"))
+    XCTAssertTrue(resumeScript.contains("https://127.0.0.1:41234"))
+    XCTAssertTrue(resumeScript.contains("\\\"type\\\":\\\"resume\\\""))
+    let onlineScript = try XCTUnwrap(ServersBridge.lifecycleEventScript(type: "online", gatewayOrigin: "https://127.0.0.1:41234"))
+    XCTAssertTrue(onlineScript.contains("fleet-mobile-lifecycle"))
+    XCTAssertTrue(onlineScript.contains("\\\"type\\\":\\\"online\\\""))
+    XCTAssertNil(ServersBridge.lifecycleEventScript(type: "other", gatewayOrigin: "https://127.0.0.1:41234"))
+    XCTAssertNil(ServersBridge.lifecycleEventScript(type: "", gatewayOrigin: "https://127.0.0.1:41234"))
   }
 
   func testAcceptsTheSeamlessShapesKeyForKey() {
