@@ -91,6 +91,8 @@ import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-li
 import { createOwnScreenController, isOwnScreenMode, toBridgeConnectionRecords } from "./own-screen-controller.js";
 import {
   createOwnScreenChromeController,
+  createOwnScreenManagedConsoleFetcher,
+  createOwnScreenManagedOriginRouter,
   createRelayBackedRemoteFetch,
   type OwnScreenChromeController,
 } from "./own-screen-chrome-controller.js";
@@ -829,11 +831,14 @@ async function boot(): Promise<void> {
     return null;
   };
   let ownScreenBrowserDisplayFor: ((origin: string | null) => { readonly surface: ChromeSurfaceRef; readonly host: BrowserSurfaceHost } | null) | null = null;
-  let ownScreenActiveManagedSurface: ChromeSurfaceRef = { connectionId: "home", surfaceId: "global" };
+  let ownScreenActiveManagedSurface: ChromeSurfaceRef | null = null;
   let ownScreenActiveManagedDisplay: BrowserSurfaceHost | null = null;
+  const ownScreenTrackedViewOrigins = new Map<string, string>();
+  let ownScreenViewOriginBindHook: ((viewId: string, origin: string) => void) | null = null;
+  let ownScreenViewOriginUnbindHook: ((viewId: string, origin: string) => void) | null = null;
   const resolveActiveOwnScreenDisplay = (): BrowserSurfaceHost | null => {
     if (ownScreenActiveManagedDisplay) return ownScreenActiveManagedDisplay;
-    const resolved = ownScreenBrowserDisplayFor?.(ownScreenManagedOriginHook?.() ?? localConsoleOrigin);
+    const resolved = ownScreenBrowserDisplayFor?.(ownScreenManagedOriginHook?.() ?? null);
     if (resolved) {
       ownScreenActiveManagedSurface = resolved.surface;
       ownScreenActiveManagedDisplay = resolved.host;
@@ -851,19 +856,23 @@ async function boot(): Promise<void> {
     ? {
       apply: (surface, chrome, origin, viewOnly) => {
         const resolved = ownScreenBrowserDisplayFor?.(origin ?? null);
-        if (resolved) {
-          ownScreenActiveManagedSurface = resolved.surface;
-          ownScreenActiveManagedDisplay = resolved.host;
-          resolved.host.apply(surface, chrome, origin, viewOnly);
-        }
-        ownScreenManagedSurfaceApplyHook?.(ownScreenActiveManagedSurface, surface, chrome, origin);
+        if (!resolved) return;
+        ownScreenActiveManagedSurface = resolved.surface;
+        ownScreenActiveManagedDisplay = resolved.host;
+        resolved.host.apply(surface, chrome, origin, viewOnly);
+        ownScreenManagedSurfaceApplyHook?.(resolved.surface, surface, chrome, origin);
       },
       target: () => resolveActiveOwnScreenDisplay()?.target() ?? null,
       lastPage: () => resolveActiveOwnScreenDisplay()?.lastPage() ?? null,
       inputLocked: () => resolveActiveOwnScreenDisplay()?.inputLocked() ?? false,
       refresh: () => { resolveActiveOwnScreenDisplay()?.refresh(); },
       dispose: () => { resolveActiveOwnScreenDisplay()?.dispose(); },
-      conceal: () => { ownScreenManagedSurfaceConcealHook?.(ownScreenActiveManagedSurface); },
+      conceal: () => {
+        const active = ownScreenActiveManagedSurface;
+        ownScreenActiveManagedSurface = null;
+        ownScreenActiveManagedDisplay = null;
+        if (active) ownScreenManagedSurfaceConcealHook?.(active);
+      },
     }
     : browserSurface;
   const browserHost = createManagedBrowserHost({
@@ -908,7 +917,15 @@ async function boot(): Promise<void> {
     onView: (view, viewId) => {
       const contentsId = view.webContents.id;
       remoteShell.bindView(contentsId, viewId);
-      view.webContents.once("destroyed", () => remoteShell.unbindView(contentsId));
+      ownScreenTrackedViewOrigins.set(viewId, connection.origin);
+      ownScreenViewOriginBindHook?.(viewId, connection.origin);
+      view.webContents.once("destroyed", () => {
+        remoteShell.unbindView(contentsId);
+        if (ownScreenTrackedViewOrigins.get(viewId) === connection.origin) {
+          ownScreenTrackedViewOrigins.delete(viewId);
+        }
+        ownScreenViewOriginUnbindHook?.(viewId, connection.origin);
+      });
     },
     onWatch: (viewId, watching) => remoteShell.setWatched(viewId, watching),
     relayExtras: () => remoteShell.relayExtras(),
@@ -1790,13 +1807,38 @@ async function boot(): Promise<void> {
       : null;
     const ownScreenDefaultSurfaceId = (connectionId: string): string =>
       ownScreenManagedSurfaceIds.get(connectionId) ?? "global";
-    const ownScreenHomeSurface = (): ChromeSurfaceRef => ({
-      connectionId: "home",
-      surfaceId: ownScreenDefaultSurfaceId("home"),
-    });
+    const ownScreenManagedRouter = ownScreenMode && ownScreenRegistry
+      ? createOwnScreenManagedOriginRouter({
+        listConnections: () => ownScreenRegistry.listInternal(),
+        getDefaultSurfaceId: ownScreenDefaultSurfaceId,
+        onSurfacePrompt: (surface, prompt) => {
+          ownScreenPasswordReveal?.syncPrompt(surface, prompt);
+          ownScreenChrome?.updateManagedPasswordPrompt(surface, prompt);
+        },
+        log: (message) => logger.info(message),
+      })
+      : null;
+    if (ownScreenManagedRouter) {
+      for (const [viewId, origin] of ownScreenTrackedViewOrigins) {
+        ownScreenManagedRouter.bindViewOrigin(viewId, origin);
+      }
+      ownScreenViewOriginBindHook = (viewId, origin) => ownScreenManagedRouter.bindViewOrigin(viewId, origin);
+      ownScreenViewOriginUnbindHook = (viewId, origin) => ownScreenManagedRouter.unbindViewOrigin(viewId, origin);
+    }
+    const ownScreenFetchManagedConsole = ownScreenRegistry
+      ? createOwnScreenManagedConsoleFetcher({
+        getConnection: (connectionId) => ownScreenRegistry.get(connectionId),
+        getManagedConnection: managedConnectionFor,
+        buildHeaders: (origin, managed) => ({
+          ...browserJsonHeaders(origin),
+          ...(managed ? managedBrowserHeaders(managed) : {}),
+        }),
+        fetch: consoleFetch,
+      })
+      : null;
     let ownScreenAppearanceScheme: "dark" | "light" = entryPalette?.scheme ?? "dark";
     let ownScreenAppearanceForeground: string | undefined;
-    ownScreenChrome = ownScreenMode && ownScreenPageSlots && ownScreenRegistry && ownScreenRelay
+    ownScreenChrome = ownScreenMode && ownScreenPageSlots && ownScreenRegistry && ownScreenRelay && ownScreenFetchManagedConsole
       ? createOwnScreenChromeController({
         platform: process.platform,
         lang: () => ((desktopState.locale.load() ?? entryLanguage).toLowerCase().startsWith("ko") ? "ko" : "en"),
@@ -1817,21 +1859,7 @@ async function boot(): Promise<void> {
             },
           };
         },
-        fetchManagedConsole: async (connectionId, contractPath, init) => {
-          const rec = ownScreenRegistry.get(connectionId);
-          if (!rec?.origin) throw new Error("managed_connection_offline");
-          const managed = await managedConnectionFor(rec.origin);
-          const headers = {
-            ...browserJsonHeaders(rec.origin),
-            ...(managed ? managedBrowserHeaders(managed) : {}),
-          };
-          return consoleFetch(`${rec.origin}${contractPath}`, {
-            method: init?.method ?? "GET",
-            headers,
-            ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-            ...(init?.signal ? { signal: init.signal } : {}),
-          });
-        },
+        fetchManagedConsole: ownScreenFetchManagedConsole,
         createRemoteFetch: (connectionId) => createRelayBackedRemoteFetch(connectionId, ownScreenRelay.handler),
         getWindowMetrics: (windowId) => {
           if (windowId === ownScreenMainWindowId && window && !window.isDestroyed()) {
@@ -1862,7 +1890,8 @@ async function boot(): Promise<void> {
         stripStore: desktopState.browserStrip,
         viewerQualityStore: desktopState.browserViewer,
         pickRemoteFiles: pickRemoteUploadFiles,
-        runLocalPasswordAction: async (_surface, action, username, origin) => {
+        runLocalPasswordAction: async (surface, action, username, origin) => {
+          if (!ownScreenManagedRouter?.promptForSurface(surface, browserPasswordAgent.prompt())) return;
           await browserPasswordAgent.chromeAction(action, username, origin);
         },
         setPasswordReveal: (surface, windowId, promptId, rect) => {
@@ -1877,7 +1906,7 @@ async function boot(): Promise<void> {
             windowId,
             promptId,
             rect,
-            prompt: browserPasswordAgent.prompt(),
+            prompt: ownScreenManagedRouter?.promptForSurface(surface, browserPasswordAgent.prompt()) ?? null,
             zoom: targetContents && !targetContents.isDestroyed() ? targetContents.getZoomFactor() : 1,
             viewportBounds: targetBase && !targetBase.isDestroyed() ? targetBase.getContentBounds() : null,
             style: {
@@ -1896,17 +1925,13 @@ async function boot(): Promise<void> {
       })
       : null;
     const ownScreenBrowserDisplays = new Map<string, BrowserSurfaceHost>();
-    const resolveOwnScreenManagedSurface = (origin: string | null): ChromeSurfaceRef => {
-      if (origin && ownScreenRegistry) {
-        const match = ownScreenRegistry.listInternal().find((entry) => entry.managedKey !== null && entry.origin === origin);
-        if (match) return { connectionId: match.id, surfaceId: ownScreenDefaultSurfaceId(match.id) };
-      }
-      return ownScreenHomeSurface();
-    };
     ownScreenManagedOriginHook = ownScreenMode
       ? () => {
-        const rec = ownScreenRegistry?.get(ownScreenActiveManagedSurface.connectionId);
-        if (rec && rec.managedKey !== null && rec.origin) return rec.origin;
+        if (ownScreenActiveManagedSurface) {
+          const rec = ownScreenRegistry?.get(ownScreenActiveManagedSurface.connectionId);
+          if (rec && rec.managedKey !== null && rec.origin) return rec.origin;
+          return null;
+        }
         return localConsoleOrigin;
       }
       : null;
@@ -1926,15 +1951,15 @@ async function boot(): Promise<void> {
         ownScreenChrome?.concealManagedSurface(surfaceRef);
       }
       : null;
-    ownScreenPasswordPromptHook = ownScreenChrome
+    ownScreenPasswordPromptHook = ownScreenManagedRouter
       ? (prompt) => {
-        ownScreenPasswordReveal?.syncPrompt(ownScreenActiveManagedSurface, prompt);
-        ownScreenChrome?.updateManagedPasswordPrompt(ownScreenActiveManagedSurface, prompt);
+        ownScreenManagedRouter.syncPasswordPrompt(prompt);
       }
       : null;
-    ownScreenBrowserDisplayFor = ownScreenPageSlots
+    ownScreenBrowserDisplayFor = ownScreenPageSlots && ownScreenManagedRouter
       ? (origin) => {
-        const surface = resolveOwnScreenManagedSurface(origin);
+        const surface = ownScreenManagedRouter.resolveSurfaceForOrigin(origin);
+        if (!surface) return null;
         const displayKey = `${surface.connectionId}\0${surface.surfaceId}`;
         let host = ownScreenBrowserDisplays.get(displayKey);
         if (!host) {
@@ -2059,11 +2084,16 @@ async function boot(): Promise<void> {
       ownScreenMainPopupPool?.dispose();
       ownScreenMainPopupPool = null;
       ownScreenPasswordPromptHook = null;
+      ownScreenViewOriginBindHook = null;
+      ownScreenViewOriginUnbindHook = null;
+      ownScreenManagedRouter?.clear();
+      ownScreenTrackedViewOrigins.clear();
       ownScreenManagedSurfaceApplyHook = null;
       ownScreenManagedSurfaceConcealHook = null;
       ownScreenManagedOriginHook = null;
       ownScreenZoomAppliedHook = null;
       ownScreenBrowserDisplayFor = null;
+      ownScreenActiveManagedSurface = null;
       ownScreenActiveManagedDisplay = null;
       ownScreenBrowserDisplays.clear();
       ownScreenPasswordReveal?.disposeAll();

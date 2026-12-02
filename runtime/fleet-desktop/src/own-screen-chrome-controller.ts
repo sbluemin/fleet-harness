@@ -239,6 +239,153 @@ export function createRelayBackedRemoteFetch(
   }) as typeof fetch;
 }
 
+export interface OwnScreenManagedConsoleRecord {
+  readonly id: string;
+  readonly managedKey: string | null;
+  readonly origin: string | null;
+}
+
+export interface OwnScreenManagedConsoleFetcherDeps<TManaged = unknown> {
+  readonly getConnection: (connectionId: string) => OwnScreenManagedConsoleRecord | null;
+  readonly getManagedConnection: (origin: string) => Promise<TManaged | null>;
+  readonly buildHeaders: (origin: string, managed: TManaged | null) => Record<string, string>;
+  readonly fetch: typeof fetch;
+}
+
+/**
+ * Credential-boundary guard for managed Console REST calls from `OwnScreenChromeController`.
+ *
+ * Refuses any record without a non-null `managedKey` BEFORE resolving managed credentials or
+ * invoking `shellNetwork.fetch`, ensuring remote/unmanaged connections can never bypass
+ * fingerprint-pinned `ConnectionRelay`.
+ */
+export function createOwnScreenManagedConsoleFetcher<TManaged = unknown>(
+  deps: OwnScreenManagedConsoleFetcherDeps<TManaged>,
+): (connectionId: string, contractPath: string, init?: ChromeConsoleRequestInit) => Promise<Response> {
+  return async (connectionId, contractPath, init) => {
+    const rec = deps.getConnection(connectionId);
+    if (!rec || rec.managedKey === null) {
+      throw new Error("managed_connection_required");
+    }
+    if (!rec.origin) {
+      throw new Error("managed_connection_offline");
+    }
+    const managed = await deps.getManagedConnection(rec.origin);
+    const headers = deps.buildHeaders(rec.origin, managed);
+    return deps.fetch(`${rec.origin}${contractPath}`, {
+      method: init?.method ?? "GET",
+      headers,
+      ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      ...(init?.signal ? { signal: init.signal } : {}),
+    });
+  };
+}
+
+export interface OwnScreenManagedOriginRouterDeps {
+  readonly listConnections: () => readonly OwnScreenManagedConsoleRecord[];
+  readonly getDefaultSurfaceId: (connectionId: string) => string;
+  readonly onSurfacePrompt: (surface: ChromeSurfaceRef, prompt: PasswordPrompt | null) => void;
+  readonly log?: (message: string) => void;
+}
+
+export interface OwnScreenManagedOriginRouter {
+  /**
+   * Resolve a managed Console origin to its matching registered managed surface (`home`, WSL, etc.).
+   * Returns `null` (and logs one line) when no registered managed record matches — never falls back to `home`.
+   */
+  resolveSurfaceForOrigin(origin: string | null): ChromeSurfaceRef | null;
+  /** Record which managed Console origin owns a native browser `viewId`. */
+  bindViewOrigin(viewId: string, origin: string): void;
+  unbindViewOrigin(viewId: string, origin: string): void;
+  /** Route a local password prompt strictly to the managed surface owning `prompt.viewId` (never fallback). */
+  syncPasswordPrompt(prompt: PasswordPrompt | null): ChromeSurfaceRef | null;
+  /** Return `prompt` only when it is currently bound to `surface`, otherwise `null`. */
+  promptForSurface(surface: ChromeSurfaceRef, prompt: PasswordPrompt | null): PasswordPrompt | null;
+  clear(): void;
+}
+
+export function createOwnScreenManagedOriginRouter(
+  deps: OwnScreenManagedOriginRouterDeps,
+): OwnScreenManagedOriginRouter {
+  const log = deps.log ?? (() => {});
+  const viewOrigins = new Map<string, string>();
+  let boundPromptSurface: ChromeSurfaceRef | null = null;
+  let boundPromptViewId: string | null = null;
+
+  const sameSurface = (a: ChromeSurfaceRef, b: ChromeSurfaceRef): boolean =>
+    a.connectionId === b.connectionId && a.surfaceId === b.surfaceId;
+
+  const resolveSurfaceForOrigin = (origin: string | null): ChromeSurfaceRef | null => {
+    if (!origin) return null;
+    const match = deps.listConnections().find((entry) => entry.managedKey !== null && entry.origin === origin);
+    if (!match) {
+      log("own-screen ignored managed browser state for unmatched origin");
+      return null;
+    }
+    return { connectionId: match.id, surfaceId: deps.getDefaultSurfaceId(match.id) };
+  };
+
+  return {
+    resolveSurfaceForOrigin,
+
+    bindViewOrigin(viewId, origin) {
+      viewOrigins.set(viewId, origin);
+    },
+
+    unbindViewOrigin(viewId, origin) {
+      if (viewOrigins.get(viewId) === origin) {
+        viewOrigins.delete(viewId);
+      }
+    },
+
+    syncPasswordPrompt(prompt) {
+      if (prompt === null) {
+        if (boundPromptSurface) {
+          const prev = boundPromptSurface;
+          boundPromptSurface = null;
+          boundPromptViewId = null;
+          deps.onSurfacePrompt(prev, null);
+        }
+        return null;
+      }
+      const origin = viewOrigins.get(prompt.viewId) ?? null;
+      const target = resolveSurfaceForOrigin(origin);
+      if (boundPromptSurface && (!target || !sameSurface(boundPromptSurface, target))) {
+        const prev = boundPromptSurface;
+        boundPromptSurface = null;
+        boundPromptViewId = null;
+        deps.onSurfacePrompt(prev, null);
+      }
+      if (!target) {
+        log(`own-screen ignored password prompt for unmatched managed view id=${prompt.viewId}`);
+        return null;
+      }
+      boundPromptSurface = target;
+      boundPromptViewId = prompt.viewId;
+      deps.onSurfacePrompt(target, prompt);
+      return target;
+    },
+
+    promptForSurface(surface, prompt) {
+      if (
+        !prompt
+        || !boundPromptSurface
+        || boundPromptViewId !== prompt.viewId
+        || !sameSurface(boundPromptSurface, surface)
+      ) {
+        return null;
+      }
+      return prompt;
+    },
+
+    clear() {
+      viewOrigins.clear();
+      boundPromptSurface = null;
+      boundPromptViewId = null;
+    },
+  };
+}
+
 interface RemoteSessionState {
   readonly fetchImpl: typeof fetch;
   readonly eventStream: DesktopEventStream;
@@ -300,7 +447,7 @@ export function createOwnScreenChromeController(
 
   const surfaceKindOf = (entry: SurfaceEntry): ChromeSurfaceKind => {
     const conn = deps.getConnectionInfo(entry.ref.connectionId);
-    if (conn?.managed || (entry.remote === null && entry.managedChrome !== null)) {
+    if (conn?.managed === true) {
       return "managed";
     }
     return isRemoteControllable(entry.remote) ? "remote-control" : "view-only";
@@ -877,6 +1024,11 @@ export function createOwnScreenChromeController(
 
     applyManagedSurface(surface, desktopSurface, chrome, origin) {
       if (disposed) return;
+      const conn = deps.getConnectionInfo(surface.connectionId);
+      if (conn?.managed !== true) {
+        log(`own-screen ignored managed surface snapshot for non-managed connection id=${surface.connectionId}`);
+        return;
+      }
       const entry = ensureSurface(surface);
       if (entry.remote) {
         stopRemoteSession(entry, false);
