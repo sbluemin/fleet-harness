@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.4, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.5, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -313,25 +313,41 @@ Implementations: web and mobile return an element in the same document and a no-
 
 ### 6.4 Page slot
 
-The one place where a native web page view (Fleet Browser) meets the screen, and the **only coordinate seam** between the shared screen and the Desktop body.
+The one place where a Fleet Browser surface meets the screen, and the **only coordinate seam** between the shared screen and the Desktop body.
 
 ```ts
+/** One Fleet Browser surface of one server. */
+export interface PageSurface {
+  /** `ServerConnection.id` of the server the surface belongs to. */
+  readonly connectionId: string;
+  /** The surface's identifier within that server, as the server's API names it. */
+  readonly surfaceId: string;
+}
+
 export interface PageSlot {
   /**
-   * Put the page identified by `pageId` where `host` is. The screen lays `host` out with ordinary CSS and
-   * keeps it mounted while the page should show. Returns detach.
+   * Put the surface where `host` is. The screen lays `host` out with ordinary CSS and keeps it mounted
+   * while the surface should show. Returns detach.
    */
-  attach(pageId: string, host: HTMLElement): () => void;
-  /** The page viewport size the runtime applied, in CSS pixels. Null while nothing is attached. */
+  attach(surface: PageSurface, host: HTMLElement): () => void;
+  /** Size of the page area the runtime applied inside the host, in CSS pixels. Null while nothing is attached. */
   readonly viewport: SlotValue<{ readonly width: number; readonly height: number } | null>;
 }
 ```
 
+What the host holds: **the whole Fleet Browser surface, chrome included.** Inside `host` the runtime mounts its own React root and draws the browser chrome (tabs, address bar, rails); the native page view goes in what is left. `viewport` is the size of that page area, not of the host.
+
+| Belongs to the screen | Belongs to the runtime |
+|---|---|
+| Where the host sits: column widths, divider dragging, showing and hiding the surface | Everything inside the host: chrome, the page area, the native page view and its bounds |
+| Choosing which surface of which connection to show | Detached browser windows |
+| | A remote server's view-only and remote-control surfaces: they arrive through the same `attach`, and the runtime draws the relayed frames in the page area |
+
 Rules:
 
-1. **The runtime owns the size.** The screen never measures a page host, never sends a rectangle, and never tells a page how large to be. It gives `host` a place in the layout; the runtime observes that element and applies the bounds. When the screen needs the size (to scale a remote view, for instance) it reads `viewport`.
-2. **One page per host, one host per page.** Attaching a page that is attached elsewhere moves it.
-3. **Hidden means detached.** The screen detaches when the page should not show; it does not move the host off-screen or zero its size to hide a page.
+1. **The runtime owns the size.** The screen never measures a surface host, never sends a rectangle, and never tells a page how large to be. It gives `host` a place in the layout; the runtime observes that element and applies the bounds. When the screen needs the size (to scale a remote view, for instance) it reads `viewport`.
+2. **One surface per host, one host per surface.** Attaching a surface that is attached elsewhere moves it.
+3. **Hidden means detached.** The screen detaches when the surface should not show; it does not move the host off-screen or zero its size to hide it.
 4. **Popups never negotiate with pages.** Anything that must appear above a page goes to the popup layer.
 5. `pages` is `null` where the runtime has no native page views. The screen then shows the feature's non-native presentation (remote viewer or nothing), decided by server capabilities.
 
@@ -494,6 +510,7 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | Dependencies flow Console composition → features → foundation inside one package | The five import rules of section 3 across packages; the feature and foundation layering still holds inside each package. |
 | Desktop is a shell over the Console public protocol and hands its window to `/console/` | Desktop loads its own bundled screen from the app origin; it still reaches core only through the protocol. |
 | Desktop adds no HTTP server | Unchanged, with one stated exception: the app-scheme relay, limited to connection ids the runtime issued and contract paths. |
+| Desktop documents get no preload and no raw IPC | Only the Desktop's own app-scheme document gets one `contextBridge` bridge: a fixed action list, every call checked for sender frame and origin, under a rate budget. Page views and documents served by a server get none. Sandbox, context isolation and "no Node in a document" are unchanged. |
 | Do not add a catch-all contract package | Shared contracts live in `fleet-protocol` under per-feature directories; nothing feature-less is collected there. |
 | The remote listener holds one session at a time | Section 8. |
 
@@ -506,3 +523,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.2 | 2026-12-02 | Section 11: VM measurements run only in clones (`core-test`, `desktop-test`), never in the original VMs; clone memory cap and clean-up. |
 | v0.3 | 2026-12-02 | Sections 5 and 7: the relay path key is the runtime-issued `ServerConnection.id` (`/s/<connectionId>/`), not the server's self-declared `server.id`. |
 | v0.4 | 2026-12-02 | Slot members requested by the mobile lane, all additive: `ServerConnection.access`, `ConnectionSlot.preferred`, `ServerManagement.rename`, re-pairing through `add` keeps the connection id; `ShellSlot.systemBars`, `preferences`, `storage`, and `surfaces` on `setAppearance`. |
+| v0.5 | 2026-12-02 | Section 6.4 (desktop lane): the host holds the whole Fleet Browser surface including the runtime-drawn chrome; `viewport` is the page area; `attach` takes `PageSurface { connectionId, surfaceId }`; the split of duties between screen and runtime. Rules table: the single `contextBridge` bridge for the Desktop's own document. |
