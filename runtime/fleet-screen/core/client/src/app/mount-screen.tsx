@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
+import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 
 import "../styles/theme.css";
 import "../styles/mobile-press.css";
@@ -686,6 +687,8 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   });
 
   const cleanups: Array<() => void> = [];
+  setPopupLayerFallbackWarning(true);
+  cleanups.push(() => setPopupLayerFallbackWarning(false));
   cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
   cleanups.push(bindTransitionalSlots(slots));
   cleanups.push(bindTransitionalStorage(storage));

@@ -82,10 +82,12 @@ async function flushUi(): Promise<void> {
 describe("mountScreen thin vertical slice", () => {
   let root: HTMLDivElement;
   let activeHandle: ReturnType<MountScreen> | null = null;
+  let warnSpy: ReturnType<typeof vi.spyOn> | null = null;
 
   beforeEach(() => {
     appMock.renders = [];
     activeHandle = null;
+    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     window.history.replaceState(null, "", "/");
     root = document.createElement("div");
     document.body.appendChild(root);
@@ -101,6 +103,12 @@ describe("mountScreen thin vertical slice", () => {
       activeHandle = null;
       act(() => { closing.unmount(); });
     }
+    const popupFallbackWarnings = (warnSpy?.mock.calls ?? []).filter((args: readonly unknown[]) =>
+      args.some((arg: unknown) => typeof arg === "string" && arg.toLowerCase().includes("popup")),
+    );
+    warnSpy?.mockRestore();
+    warnSpy = null;
+    expect(popupFallbackWarnings).toEqual([]);
     root.remove();
     window.history.replaceState(null, "", "/");
     document.documentElement.removeAttribute("style");

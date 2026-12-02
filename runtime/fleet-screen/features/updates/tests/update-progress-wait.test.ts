@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +20,29 @@ import {
   useUpdateProgress,
   type UpdateProgressSnapshot,
 } from "../client/update-progress-store.js";
+
+const VECTOR_PATH = new URL(
+  "../../../../fleet-protocol/features/updates/shared/vectors/update-progress.json",
+  import.meta.url,
+);
+
+type UpdateProgressVectorKey =
+  | "idle"
+  | "starting"
+  | "preflightOk"
+  | "stoppingConsole"
+  | "installing"
+  | "startingDaemon"
+  | "completed"
+  | "completedEndpointChanged"
+  | "failedPreflightTimeout"
+  | "failedWorkerLost"
+  | "failedInstall"
+  | "failedUnknownReason";
+
+const UPDATE_PROGRESS_VECTORS = JSON.parse(
+  fs.readFileSync(fileURLToPath(VECTOR_PATH), "utf8"),
+) as Record<UpdateProgressVectorKey, ConsoleUpdateProgress>;
 
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
@@ -80,13 +105,13 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
 
   it("keeps preparing until the apply answer, then releases the button after a delegated restart does not arrive", async () => {
     vi.useFakeTimers();
-    const description = "The update worker did not finish its checks within 15s. The update did not ask the Console to stop and installed nothing.";
+    const failedVector = UPDATE_PROGRESS_VECTORS.failedPreflightTimeout;
     let resolveApply: (response: Response) => void = () => {};
     attachFakeServer((path) => {
       if (path.startsWith("/api/v1/updates/apply")) {
         return new Promise<Response>((resolve) => { resolveApply = resolve; });
       }
-      return Response.json({ state: "idle" } satisfies ConsoleUpdateProgress);
+      return Response.json(UPDATE_PROGRESS_VECTORS.idle);
     });
 
     const pending = requestConsoleUpdate("1.1.0");
@@ -95,22 +120,13 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
 
     resolveApply(new Response(JSON.stringify({
       error: "update_worker_unavailable",
-      progress: {
-        state: "failed",
-        phase: "failed",
-        startedAt: "2026-08-19T00:00:00.000Z",
-        fromVersion: "1.0.0",
-        targetVersion: "1.1.0",
-        reason: "preflight-timeout",
-        failureStage: "preflight",
-        description,
-      },
+      progress: failedVector,
     }), { status: 503, headers: { "Content-Type": "application/json" } }));
     await pending;
     const failed = readProgress();
     expect(failed.preparing).toBeNull();
     expect(failed.outcome).toBe("failed");
-    expect(failed.progress?.description).toBe(description);
+    expect(failed.progress?.description).toBe(failedVector.description);
 
     const again = requestConsoleUpdate("1.1.0");
     await vi.advanceTimersByTimeAsync(0);
@@ -124,14 +140,7 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
 
   it("shows a refreshed tab the preflight wait, then the stop curtain only after preflight, and a timeout without that curtain", async () => {
     vi.useFakeTimers();
-    let currentProgress: ConsoleUpdateProgress = {
-      state: "running",
-      phase: "starting",
-      startedAt: "2026-08-19T00:00:00.000Z",
-      fromVersion: "1.0.0",
-      targetVersion: "1.1.0",
-      wait: "update-preflight",
-    };
+    let currentProgress: ConsoleUpdateProgress = UPDATE_PROGRESS_VECTORS.starting;
     attachFakeServer((path) => {
       if (!path.startsWith("/api/v1/updates/progress")) throw new Error(path);
       return Response.json(currentProgress);
@@ -144,13 +153,7 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
     expect(readProgress().preparing).toBe("update-preflight");
     expect(readProgress().watching).toBe(false);
 
-    currentProgress = {
-      state: "running",
-      phase: "preflight-ok",
-      startedAt: "2026-08-19T00:00:00.000Z",
-      fromVersion: "1.0.0",
-      targetVersion: "1.1.0",
-    };
+    currentProgress = UPDATE_PROGRESS_VECTORS.preflightOk;
     await vi.advanceTimersByTimeAsync(1_500);
     const accepted = readProgress();
     expect(accepted.watching).toBe(true);
@@ -159,30 +162,13 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
 
     dismissUpdateWatch();
     session.clear();
-    currentProgress = {
-      state: "running",
-      phase: "starting",
-      startedAt: "2026-08-19T00:00:00.000Z",
-      fromVersion: "1.0.0",
-      targetVersion: "1.1.0",
-      wait: "update-preflight",
-    };
+    currentProgress = UPDATE_PROGRESS_VECTORS.starting;
     hydrateUpdateProgress();
     await vi.advanceTimersByTimeAsync(0);
     expect(readProgress().watching).toBe(false);
     expect(readProgress().preparing).toBe("update-preflight");
 
-    currentProgress = {
-      state: "failed",
-      phase: "failed",
-      startedAt: "2026-08-19T00:00:00.000Z",
-      fromVersion: "1.0.0",
-      targetVersion: "1.1.0",
-      reason: "preflight-timeout",
-      failureStage: "preflight",
-      error: "preflight_timeout",
-      description: "The update worker did not finish its checks before the Console was asked to stop.",
-    };
+    currentProgress = UPDATE_PROGRESS_VECTORS.failedPreflightTimeout;
     await vi.advanceTimersByTimeAsync(1_500);
     const timedOut = readProgress();
     expect(timedOut.outcome).toBe("failed");
