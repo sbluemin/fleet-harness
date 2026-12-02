@@ -641,7 +641,6 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
         <div
           ref={panelRef}
           id={panelId}
-          data-covers-native-view=""
           className={`commodore-settings-popover${popoverSlide ? " is-placed" : ""}${closing ? " is-closing" : ""}`}
           role="dialog"
           aria-labelledby={titleId}
