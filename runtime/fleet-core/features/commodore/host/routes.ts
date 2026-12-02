@@ -1,7 +1,7 @@
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle } from "./roster.js";
-import { commodoreSidebarCommandSchema } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { commodoreSidebarCommandSchema } from "./schemas/sidebar-layout.js";
 import type { createCommodoreSidebar } from "./sidebar-layout.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
