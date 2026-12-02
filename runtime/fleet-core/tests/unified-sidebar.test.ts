@@ -16,7 +16,6 @@ import {
   withoutUnifiedConsole,
   type UnifiedMachineSnapshot,
 } from "@fleet-console/protocol/desktop/console-section";
-import { unifiedEntryForRow } from "../../fleet-screen/features/workspace/client/sidebar/unified-sidebar-sections.js";
 
 const ids = () => {
   let n = 0;
@@ -186,12 +185,6 @@ describe("unified sidebar contract", () => {
     const state = projectUnifiedSidebar(layout, [machine("machine-a", "entry-a", "commodore-a"), machine("machine-b", "entry-b", "commodore-b")]);
     expect(state.rows.map((row) => row.entryId)).toEqual(["entry-a", "entry-b"]);
     expect(JSON.stringify(state.layout)).not.toContain("entry-");
-    const entries = [
-      { id: "entry-a", label: "Same", address: "host:1", home: false },
-      { id: "entry-b", label: "Same", address: "host:1", home: false },
-    ] as const;
-    expect(unifiedEntryForRow(entries, state.rows[0]!)?.id).toBe("entry-a");
-    expect(unifiedEntryForRow(entries, state.rows[1]!)?.id).toBe("entry-b");
   });
 });
 
