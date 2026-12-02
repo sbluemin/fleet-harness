@@ -1,5 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import {
+  PopupPortal,
+  getOwnerWindow,
+  usePopupDismiss,
+  usePopupLayer,
+  usePopupLayerId,
+} from "@fleet-console/ui/popup-layer";
 
 import { AccentToneList } from "../components/accent-tone-list.js";
 import { MenuCheckGlyph, FeatureErrorBoundary } from "@fleet-console/ui/react";
@@ -85,7 +91,10 @@ export function GroupContextMenu(props: GroupContextMenuProps) {
   const t = useT();
   const { anchor, onClose } = props;
   const align = props.align ?? "start";
+  const layerId = usePopupLayerId();
+  const popup = usePopupLayer();
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const anchorElementRef = useRef<Element | null>(null);
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
 
   // 자리는 실측으로 정한다 — 카드를 먼저 숨긴 채 그려 폭·높이를 읽는다. 추정 높이로 뒤집기를
@@ -93,62 +102,61 @@ export function GroupContextMenu(props: GroupContextMenuProps) {
   useLayoutEffect(() => {
     const card = cardRef.current;
     if (!card) return;
+    const win = getOwnerWindow(card) ?? window;
     const width = card.offsetWidth;
     const height = card.offsetHeight;
     const rawLeft = align === "end" ? anchor.right - width : anchor.left;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(rawLeft, window.innerWidth - width - VIEWPORT_MARGIN));
+    const left = Math.max(VIEWPORT_MARGIN, Math.min(rawLeft, win.innerWidth - width - VIEWPORT_MARGIN));
     const below = anchor.bottom + POPOVER_GAP;
     const above = anchor.top - POPOVER_GAP - height;
     // 아래가 맞으면 아래, 아니면 위. 양쪽 다 모자라면 뷰포트 안으로 밀어 넣는다 — 잘리는 것보다 겹치는 편이 낫다.
-    const top = below + height + VIEWPORT_MARGIN <= window.innerHeight
+    const top = below + height + VIEWPORT_MARGIN <= win.innerHeight
       ? below
       : above >= VIEWPORT_MARGIN
         ? above
-        : Math.max(VIEWPORT_MARGIN, window.innerHeight - height - VIEWPORT_MARGIN);
+        : Math.max(VIEWPORT_MARGIN, win.innerHeight - height - VIEWPORT_MARGIN);
     setStyle({ position: "fixed", left, top: Math.round(top) });
   }, [align, anchor]);
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); onClose(); }
-    };
     // 앵커 자리의 주인은 열린 뒤 한 번만 짚는다 — 오버레이가 덮은 뒤라 오버레이는 건너뛴다.
-    const anchorElement = anchorElementAt(anchor, cardRef.current?.parentElement);
-    const onScroll = (event: Event) => {
-      if (scrollMovesAnchor(event, anchor, anchorElement)) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("resize", onClose);
-    window.addEventListener("blur", onClose);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", onClose);
-      window.removeEventListener("blur", onClose);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [anchor, onClose]);
+    anchorElementRef.current = anchorElementAt(anchor, cardRef.current?.parentElement, popup?.screenDocument ?? document);
+  }, [anchor, popup]);
 
-  return createPortal(
-    <div className="group-context-menu-overlay" data-native-browser-transparent data-keep-objective-active role="presentation" onPointerDown={onClose}>
-      <div
-        ref={cardRef}
-        className="group-context-menu-card"
-        role="menu"
-        aria-label={props.kind === "actions" ? props.label : props.kind === "group-header" ? t("sidebar.groupMenu.groupOptions", { name: props.group.name }) : t("sidebar.groupMenu.objectiveRecordOptions")}
-        style={style ?? { position: "fixed", left: 0, top: 0, visibility: "hidden" }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        {props.kind === "actions" ? <>{props.items.map((item) => <button key={item.label} type="button" role="menuitem" className={`group-context-menu-item${item.danger ? " group-context-menu-item--danger" : ""}`} onClick={() => { onClose(); item.action(); }}><span className="group-context-menu-item__name">{item.label}</span></button>)}{props.footer}</> : props.kind === "chip" ? (
-          <ChipMenuContent {...props} />
-        ) : props.kind === "row" ? (
-          <RowMenuContent actions={props.actions} onClose={onClose} />
-        ) : (
-          <GroupHeaderMenuContent {...props} />
-        )}
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: cardRef,
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    dismissOnBlur: true,
+    dismissOnResize: true,
+    dismissOnScroll: (event) => scrollMovesAnchor(event, anchor, anchorElementRef.current, cardRef.current),
+    outsidePolicy: "cascade",
+    onDismiss: () => onClose(),
+  });
+
+  return (
+    <PopupPortal open layerId={layerId} mode="modal">
+      <div className="group-context-menu-overlay" data-native-browser-transparent data-keep-objective-active role="presentation" onPointerDown={(e) => e.stopPropagation()}>
+        <div
+          ref={cardRef}
+          className="group-context-menu-card"
+          role="menu"
+          aria-label={props.kind === "actions" ? props.label : props.kind === "group-header" ? t("sidebar.groupMenu.groupOptions", { name: props.group.name }) : t("sidebar.groupMenu.objectiveRecordOptions")}
+          style={style ?? { position: "fixed", left: 0, top: 0, visibility: "hidden" }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {props.kind === "actions" ? <>{props.items.map((item) => <button key={item.label} type="button" role="menuitem" className={`group-context-menu-item${item.danger ? " group-context-menu-item--danger" : ""}`} onClick={() => { onClose(); item.action(); }}><span className="group-context-menu-item__name">{item.label}</span></button>)}{props.footer}</> : props.kind === "chip" ? (
+            <ChipMenuContent {...props} />
+          ) : props.kind === "row" ? (
+            <RowMenuContent actions={props.actions} onClose={onClose} />
+          ) : (
+            <GroupHeaderMenuContent {...props} />
+          )}
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 
@@ -172,6 +180,14 @@ function ChipMenuContent({
   useEffect(() => {
     if (showNewInput) { inputRef.current?.select(); }
   }, [showNewInput]);
+
+  usePopupDismiss({
+    open: showNewInput,
+    surfaceRef: inputRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: () => setShowNewInput(false),
+  });
 
   const confirmNewGroup = () => {
     const name = newName.trim();
