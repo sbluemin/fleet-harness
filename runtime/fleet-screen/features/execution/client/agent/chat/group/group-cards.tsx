@@ -1,4 +1,4 @@
-import type { ConversationDecision, ConversationSpeaker, GroupConversationActions, GroupDecisionAnswer } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationDecision, ConversationSpeaker, GroupConversationActions, GroupDecisionAnswer } from "../../../../shared/conversation/types.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";

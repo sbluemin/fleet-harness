@@ -3,8 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { createPortal } from "react-dom";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import type { ConsoleObjectiveSummary } from "@fleet-console/protocol/features/execution/shared/client-contract";
-import type { MobileBarMenuItem, PaneContext } from "@fleet-console/protocol/features/workspace/shared/pane";
+import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
+import type { MobileBarMenuItem, PaneContext } from "../../workspace/shared/pane.js";
 import type { RailEntryAttentionItem, RailEntryFinishedItem } from "../../workspace/shared/rail.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";

@@ -1,7 +1,7 @@
 import { commodoreAliasEditor } from "../../integration/commodore-identity.js";
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { MobileConfirmSpec } from "@fleet-console/protocol/features/workspace/shared/mobile";
+import type { MobileConfirmSpec } from "../../../../../features/workspace/shared/mobile.js";
 import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { describeTheaterRegistrationError } from "../../integration/failure-notices.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";

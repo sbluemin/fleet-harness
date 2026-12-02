@@ -1,8 +1,8 @@
 import { followupGate, isFollowupSelectable, requestFollowupFocus, setFollowupOpen } from "./followups.js";
 import { openObjectivePopup } from "./objectives-panel.js";
-import type { GroupBoardActions } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { GroupBoardActions } from "../../execution/shared/conversation/types.js";
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { ConsoleObjectiveSummary } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
 import type { ObjectiveCluster, ObjectiveClusterMember, ObjectiveClusterProgress, ObjectiveClusterRow, ObjectiveClusterRowNote, ObjectiveClusterRowProvenance, ObjectiveClusterSource } from "../shared/objective-clusters.js";
 
 import { inboxReasons, livePersonHold, stalledObjectives, type BoardObservation, type BoardObserver } from "@fleet-console/protocol/features/objectives/shared/board-state";

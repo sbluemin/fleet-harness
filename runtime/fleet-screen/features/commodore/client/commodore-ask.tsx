@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import type { ConversationDecision, ConversationSpeaker } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationDecision, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { Translate } from "@fleet-console/i18n";
 
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
