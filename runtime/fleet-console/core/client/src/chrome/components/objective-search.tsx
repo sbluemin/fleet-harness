@@ -11,7 +11,8 @@ import type { TaskforceSummary } from "../../../../../features/commodore/shared/
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
 import { fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
-import { useCommodoreList, setZoneCommodore, selectMobileCommodore, useZoneCommodore } from "../../../../../features/commodore/client/commodore-list.js";
+import { useCommodoreList, setZoneCommodore, selectMobileCommodore, useZoneCommodore, useCommodoreSidebarLayout } from "../../../../../features/commodore/client/commodore-list.js";
+import { commodoreSectionName } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { landPaneTarget } from "../pane/pane-target.js";
 import { createHostPaneTargetPorts } from "../../integration/feature-capabilities.js";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -80,7 +81,8 @@ import {
 } from "../../integration/store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../integration/types.js";
-import type { MongleState } from "../../../../../features/workspace/shared/avatars.js";
+import { resolveMongleLook, useAvatarBook } from "../../../../../features/workspace/client/avatar-events.js";
+import { commodoreAvatarKey, mongleBase, type MongleState } from "../../../../../features/workspace/shared/avatars.js";
 
 interface ObjectiveSearchProps {
   readonly state: ConsoleState;
@@ -146,6 +148,8 @@ export function ObjectiveSearch({
   // 섹션 상태(실험 기능이 뒤늦게 알려지거나 scope가 바뀌는 일)를 팔레트가 열려 있는 동안 다시 읽는다.
   const [sectionVersion, setSectionVersion] = useState(0);
   const commodores = useCommodoreList();
+  const sidebarLayout = useCommodoreSidebarLayout();
+  const avatarBook = useAvatarBook();
   const viewedCommodoreId = useViewedCommodoreId();
   const zoneCommodoreId = useZoneCommodore();
   const commodore = commodores.find((row) => row.commodoreId === (viewedCommodoreId ?? zoneCommodoreId)) ?? null;
@@ -784,6 +788,10 @@ export function ObjectiveSearch({
                       const active = index === clampedSelectedIndex;
                       // 사령관 상태는 목록이 들고 온 run.phase다(턴 중이면 작업 중, 그 밖 대기 중).
                       const working = (commodoreRunPhase.get(row.commodoreId) ?? null) === "turn";
+                      // 소속 섹션 칩 — 대화창(SpeakerName)과 같은 출처(사이드바 배치 스토어 + 사령관 아바타 톤)를 읽는다.
+                      const section = commodoreSectionName(sidebarLayout, row.commodoreId);
+                      const look = section ? resolveMongleLook(avatarBook, commodoreAvatarKey(row.commodoreId)) : null;
+                      const sectionTone = look ? look.tone ?? mongleBase(look.base).tone : null;
                       return (
                         <button
                           id={resultOptionId(resultKey)}
@@ -803,6 +811,11 @@ export function ObjectiveSearch({
                             <CommodoreAvatar commodoreId={row.commodoreId} state={commodoreGroupMark(group, idleArrivalIds)} size={18} label={row.label} decorative />
                           </span>
                           <span className="objective-search-result-text">
+                            {section ? (
+                              <span className={`objective-search-section-tag${sectionTone ? ` is-tone-${sectionTone}` : ""}`} title={section}>
+                                {section}
+                              </span>
+                            ) : null}
                             <strong>{highlightText(row.label, tokens)}</strong>
                             <span className="objective-search-sr-only">{t("chrome.objectiveRecordSearch.roleCommodore")}</span>
                           </span>

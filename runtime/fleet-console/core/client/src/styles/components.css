@@ -6308,6 +6308,46 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   padding-left: var(--space-4);
 }
 
+/* 사령관 행의 이름 줄 — 소속 섹션 칩이 있으면 대화창 말풍선 머리(.group-chat-name.has-section)와 같은 6px 틈으로 이름 앞에 선다. */
+.objective-search-commodore-row > .objective-search-result-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/*
+ * 사령관 소속 섹션 칩 — 대화창 말풍선 머리 소속 칩(.group-chat-section-tag, #2419)과 같은 알약 형태·아바타 톤 잉크·
+ * 배경 틴트(다크 16%·라이트 12%)를 쓴다. 긴 이름은 말줄임하고 title이 전체를 보인다.
+ */
+.objective-search-section-tag {
+  --palette-section-ink: var(--text-primary);
+  --palette-section-face: var(--text-primary);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(16em, 50%);
+  overflow: hidden;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, currentColor var(--identity-section-chip-tint), transparent);
+  color: color-mix(in oklch, var(--palette-section-ink) var(--identity-section-chip-ink-mix), var(--palette-section-face));
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.objective-search-section-tag.is-tone-teal { --palette-section-ink: var(--id-teal); --palette-section-face: var(--mongle-teal); }
+.objective-search-section-tag.is-tone-amber { --palette-section-ink: var(--id-amber); --palette-section-face: var(--mongle-amber); }
+.objective-search-section-tag.is-tone-plum { --palette-section-ink: var(--id-plum); --palette-section-face: var(--mongle-plum); }
+.objective-search-section-tag.is-tone-moss { --palette-section-ink: var(--id-moss); --palette-section-face: var(--mongle-moss); }
+.objective-search-section-tag.is-tone-cerulean { --palette-section-ink: var(--id-cerulean); --palette-section-face: var(--mongle-cerulean); }
+.objective-search-section-tag.is-tone-rose { --palette-section-ink: var(--id-rose); --palette-section-face: var(--mongle-rose); }
+.objective-search-section-tag.is-tone-indigo { --palette-section-ink: var(--id-indigo); --palette-section-face: var(--mongle-indigo); }
+.objective-search-section-tag.is-tone-crimson { --palette-section-ink: var(--id-crimson); --palette-section-face: var(--mongle-crimson); }
+
 .objective-search-objective-row {
   padding-left: 46px;
 }
