@@ -40,6 +40,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
@@ -304,6 +305,7 @@ class AppGatewayTest {
 
   private fun newGateway(
     quota: RelayQuota = RelayQuota(),
+    onServersChanged: () -> Unit = {},
     onScanReq: (String) -> Unit = {},
     onScanReady: (String) -> Unit = {},
   ): AppGateway = AppGateway(
@@ -313,6 +315,7 @@ class AppGatewayTest {
     remote = remote,
     cookies = cookies,
     deviceNameProvider = { "Test Android" },
+    onServersChanged = onServersChanged,
     onScanRequested = onScanReq,
     onScanReady = onScanReady,
     relayQuota = quota,
@@ -356,7 +359,10 @@ class AppGatewayTest {
       assertEquals(200, html.code)
       assertTrue(html.headers.first("Content-Type")!!.contains("text/html"))
       assertEquals("nosniff", html.headers.first("X-Content-Type-Options"))
-      assertTrue(html.headers.first("Content-Security-Policy")!!.contains("connect-src 'self' https://${gw.host}:${gw.port} wss://${gw.host}:${gw.port}"))
+      val csp = html.headers.first("Content-Security-Policy")!!
+      assertTrue(csp.contains("connect-src 'self' https://${gw.host}:${gw.port} wss://${gw.host}:${gw.port}"))
+      assertTrue(csp.contains("base-uri 'none'"))
+      assertFalse(csp.contains("base-uri 'self'"))
       val js = GatewayTestClient.request(gw, "GET", "/console/assets/app.js")
       assertEquals(200, js.code)
       assertTrue(js.headers.first("Content-Type")!!.contains("javascript"))
@@ -633,7 +639,7 @@ class AppGatewayTest {
       assertEquals(200, addResp.code)
       val addJson = JSONObject(addResp.body)
       assertTrue(addJson.getBoolean("ok"))
-      assertEquals("monitoring", addJson.getString("access"))
+      assertFalse("Spec §4.3: POST /app/v1/servers success omits access", addJson.has("access"))
       val id = addJson.getString("id")
       assertEquals(1, joinHits.get())
 
@@ -786,12 +792,12 @@ class AppGatewayTest {
     val gw = newGateway()
     gw.start()
     try {
-      // add with 204 join -> access MUST be JSON null (never "full")
+      // add with 204 join -> success omits access (Spec §4.3); attach reports access:null (never "full")
       val addResp = GatewayTestClient.request(gw, "POST", "/app/v1/servers", body = JSONObject().put("accessLink", srv.accessLink("LegacyCanary")).toString())
       assertEquals(200, addResp.code)
       val addJson = JSONObject(addResp.body)
       assertTrue(addJson.getBoolean("ok"))
-      assertTrue("204 join add must expose access:null", addJson.has("access") && addJson.isNull("access"))
+      assertFalse("Spec §4.3: add success omits access", addJson.has("access"))
       val id = addJson.getString("id")
 
       // attach with 204 join -> access MUST be JSON null (never "full")
@@ -841,20 +847,23 @@ class AppGatewayTest {
     val gw = newGateway()
     gw.start()
     try {
-      // 1. attach 401 WITH server reason -> carries serverReason
+      // 1. attach 401 WITH server reason -> carries serverReason and persists closed=true (Spec §4.3)
       val attWithReason = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/attach")
       assertEquals(200, attWithReason.code)
       val attJson1 = JSONObject(attWithReason.body)
       assertEquals(false, attJson1.getBoolean("ok"))
       assertEquals("unauthorized", attJson1.getString("reason"))
       assertEquals("owner_ended", attJson1.getString("serverReason"))
+      assertEquals(true, TargetStore(context).findById(t1.id)?.closed)
 
-      // 2. attach 401 WITHOUT server reason -> serverReason omitted
+      // Clear closed before testing attach 401 WITHOUT server reason (must NOT set closed).
+      assertNotNull(targetStore.setClosed(t1.id, false))
       attach401Body.set("""{"error":"unauthorized"}""")
       val attNoReason = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/attach")
       val attJson2 = JSONObject(attNoReason.body)
       assertEquals("unauthorized", attJson2.getString("reason"))
       assertFalse(attJson2.has("serverReason"))
+      assertEquals(false, TargetStore(context).findById(t1.id)?.closed)
 
       // 3. Relayed 401 with unknown non-empty string reason -> sets closed=true synchronously
       val r401 = GatewayTestClient.request(gw, "GET", "/s/${t1.id}/api/v1/unknown-reason")
@@ -1637,5 +1646,126 @@ class AppGatewayTest {
       thrown = e
     }
     assertNotNull("Expected AppGateway to reject a mismatched OriginCookieLedger", thrown)
+  }
+
+  /**
+   * Spec §4.3 cross-platform parity & tokenless join 409:
+   * - `add` maps 403 -> `host_mismatch`, 409 `paired_device_limit` -> `paired_device_limit`,
+   *   any other 409 -> `unreachable`, 429 -> `too_many_attempts`, 503 -> `busy`, and omits `access` on success.
+   * - `attach` maps 403 -> `host_mismatch`.
+   * - Tokenless join (`attach` / `reopen`) 409 returns `{ok:false, reason:"unreachable", serverReason:<code|"conflict">}`,
+   *   persists `closed = true`, notifies `onServersChanged`, and blocks follow-up `attach` with 0 upstream hits.
+   */
+  @Test
+  fun parityJoinReasonsAndTokenless409EndsConnectionAndPersistsClosed() {
+    val mode = AtomicReference("add_403_forbidden")
+    val joinHits = AtomicInteger(0)
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      joinHits.incrementAndGet()
+      when (mode.get()) {
+        "add_403_forbidden" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 403 Forbidden", """{"error":"forbidden"}""")
+        "add_409_other" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 409 Conflict", """{"error":"already_controlled"}""")
+        "add_409_limit" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 409 Conflict", """{"error":"paired_device_limit"}""")
+        "add_429" -> MockPinnedConsoleServer.writeHttp(
+          out,
+          "HTTP/1.1 429 Too Many Requests",
+          """{"error":"rate_limited"}""",
+          extraHeaders = listOf(Header("Retry-After", "12")),
+        )
+        "add_503" -> MockPinnedConsoleServer.writeHttp(
+          out,
+          "HTTP/1.1 503 Service Unavailable",
+          """{"error":"overloaded"}""",
+          extraHeaders = listOf(Header("Retry-After", "5")),
+        )
+        "add_ok" -> MockPinnedConsoleServer.writeHttp(
+          out,
+          "HTTP/1.1 200 OK",
+          """{"access":"full"}""",
+          extraHeaders = listOf(
+            Header("Set-Cookie", "fleet_console_session_$port=s_p; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            Header("Set-Cookie", "fleet_console_pairing_$port=p_p; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+          ),
+        )
+        "attach_403" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 403 Forbidden", """{"error":"forbidden"}""")
+        "attach_409_code" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 409 Conflict", """{"error":"session_conflict"}""")
+        "reopen_409_empty" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 409 Conflict", """{}""")
+        else -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 500 Internal Server Error", """{}""")
+      }
+    }
+
+    val serverChangeEvents = AtomicInteger(0)
+    val gw = newGateway(onServersChanged = { serverChangeEvents.incrementAndGet() })
+    gw.start()
+    try {
+      fun postAdd(): JSONObject = JSONObject(
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("Parity", token = "tok_parity_123456")).toString(),
+        ).body,
+      )
+
+      mode.set("add_403_forbidden")
+      assertEquals("host_mismatch", postAdd().getString("reason"))
+
+      mode.set("add_409_other")
+      assertEquals("unreachable", postAdd().getString("reason"))
+
+      mode.set("add_409_limit")
+      assertEquals("paired_device_limit", postAdd().getString("reason"))
+
+      mode.set("add_429")
+      val r429 = postAdd()
+      assertEquals("too_many_attempts", r429.getString("reason"))
+      assertEquals(12, r429.getInt("retryAfterSeconds"))
+
+      mode.set("add_503")
+      val r503 = postAdd()
+      assertEquals("busy", r503.getString("reason"))
+      assertEquals(5, r503.getInt("retryAfterSeconds"))
+
+      mode.set("add_ok")
+      val added = postAdd()
+      assertTrue(added.getBoolean("ok"))
+      assertFalse(added.has("access"))
+      val id = added.getString("id")
+
+      // Attach 403 -> host_mismatch (not "forbidden")
+      mode.set("attach_403")
+      val attach403 = JSONObject(GatewayTestClient.request(gw, "POST", "/app/v1/servers/$id/attach").body)
+      assertFalse(attach403.getBoolean("ok"))
+      assertEquals("host_mismatch", attach403.getString("reason"))
+
+      // Tokenless join 409 -> reason="unreachable", serverReason=<server error>, closed=true persisted!
+      val changesBefore409 = serverChangeEvents.get()
+      mode.set("attach_409_code")
+      val attach409 = JSONObject(GatewayTestClient.request(gw, "POST", "/app/v1/servers/$id/attach").body)
+      assertFalse(attach409.getBoolean("ok"))
+      assertEquals("unreachable", attach409.getString("reason"))
+      assertEquals("session_conflict", attach409.getString("serverReason"))
+      assertTrue("Tokenless 409 must persist closed=true", TargetStore(context).findById(id)!!.closed)
+      assertTrue("Tokenless 409 must notify onServersChanged", serverChangeEvents.get() > changesBefore409)
+
+      // Follow-up attach MUST NOT hit the upstream server (0 additional joins).
+      val hitsAfter409 = joinHits.get()
+      val followUpAttach = JSONObject(GatewayTestClient.request(gw, "POST", "/app/v1/servers/$id/attach").body)
+      assertFalse(followUpAttach.getBoolean("ok"))
+      assertEquals("closed", followUpAttach.getString("reason"))
+      assertEquals("Follow-up attach after tokenless 409 must send 0 joins", hitsAfter409, joinHits.get())
+
+      // Reopen 409 without error code -> serverReason defaults to "conflict" and target stays closed.
+      mode.set("reopen_409_empty")
+      val reopen409 = JSONObject(GatewayTestClient.request(gw, "POST", "/app/v1/servers/$id/reopen").body)
+      assertFalse(reopen409.getBoolean("ok"))
+      assertEquals("unreachable", reopen409.getString("reason"))
+      assertEquals("conflict", reopen409.getString("serverReason"))
+      assertTrue(TargetStore(context).findById(id)!!.closed)
+    } finally {
+      gw.close()
+      srv.close()
+    }
   }
 }

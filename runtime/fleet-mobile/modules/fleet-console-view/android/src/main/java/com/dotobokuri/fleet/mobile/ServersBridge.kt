@@ -130,15 +130,19 @@ internal data class LinkResultEvent(
 )
 
 /**
- * Buffers at most one OS deep-link result before the embedded document sends `ready` (including
- * cold-start links that waited in [PendingLinkQueue]), delivers it once on `ready`, dispatches
- * post-`ready` results immediately, assigns monotonically increasing `seq` numbers so identical
- * consecutive failures stay distinct, and clears buffered state on view detach (spec §4.2).
+ * Buffers up to [MAX_BUFFERED] (4) OS deep-link results before the embedded document sends `ready`
+ * (including cold-start links that waited in [PendingLinkQueue]), flushes them in `seq` order on
+ * `ready`, dispatches post-`ready` results immediately, assigns monotonically increasing `seq`
+ * numbers so identical consecutive failures stay distinct, and clears buffered state on view detach
+ * (spec §4.2). On overflow, drops the oldest failure first so an earlier success is never lost
+ * before `paired()` can run.
  */
-internal class LinkResultBuffer {
+internal class LinkResultBuffer(
+  val maxBuffered: Int = MAX_BUFFERED,
+) {
   private var nextSeq: Long = 0L
   private var documentReady: Boolean = false
-  private var pending: LinkResultEvent? = null
+  private val pending = ArrayList<LinkResultEvent>(maxBuffered + 1)
 
   @Synchronized
   fun record(outcome: AppGateway.AddServerOutcome): LinkResultEvent? {
@@ -157,16 +161,21 @@ internal class LinkResultBuffer {
       )
     }
     if (documentReady) return event
-    pending = event
+    pending.add(event)
+    if (pending.size > maxBuffered) {
+      val oldestFailureIdx = pending.indexOfFirst { !it.ok }
+      pending.removeAt(if (oldestFailureIdx >= 0) oldestFailureIdx else 0)
+    }
     return null
   }
 
   @Synchronized
-  fun onDocumentReady(): LinkResultEvent? {
+  fun onDocumentReady(): List<LinkResultEvent> {
     documentReady = true
-    val queued = pending
-    pending = null
-    return queued
+    if (pending.isEmpty()) return emptyList()
+    val flushed = pending.toList()
+    pending.clear()
+    return flushed
   }
 
   @Synchronized
@@ -177,9 +186,13 @@ internal class LinkResultBuffer {
   @Synchronized
   fun onDetached() {
     documentReady = false
-    pending = null
+    pending.clear()
   }
 
   @Synchronized
-  internal fun hasPendingForTest(): Boolean = pending != null
+  internal fun pendingCountForTest(): Int = pending.size
+
+  companion object {
+    const val MAX_BUFFERED = 4
+  }
 }

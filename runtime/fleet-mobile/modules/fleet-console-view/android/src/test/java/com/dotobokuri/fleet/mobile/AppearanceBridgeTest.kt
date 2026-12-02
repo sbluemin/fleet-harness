@@ -77,8 +77,16 @@ class AppearanceBridgeTest {
     assertNull(accept("""{"v":1,"type":"store","key":"bad\nkey","value":"x"}"""))
     assertNull(accept("""{"v":1,"type":"store","key":"ok","value":123}"""))
 
-    // open
+    // open (Spec §4.3: URL cap 2048 UTF-16 code units, body cap 2400)
     assertEquals(AppearanceMessage.Open("https://example.com/docs?q=1"), accept("""{"v":1,"type":"open","url":"https://example.com/docs?q=1"}"""))
+    val maxUrl = "https://example.com/" + "a".repeat(2048 - "https://example.com/".length)
+    assertEquals(2048, maxUrl.length)
+    assertEquals(AppearanceMessage.Open(maxUrl), accept("""{"v":1,"type":"open","url":"$maxUrl"}"""))
+    val tooLongUrl = maxUrl + "b"
+    assertEquals(2049, tooLongUrl.length)
+    assertNull(accept("""{"v":1,"type":"open","url":"$tooLongUrl"}"""))
+    val overBody = """{"v":1,"type":"open","url":"$maxUrl"${" ".repeat(400)}}"""
+    assertNull(accept(overBody))
     assertNull(accept("""{"v":1,"type":"open","url":"javascript:alert(1)"}"""))
     assertNull(accept("""{"v":1,"type":"open","url":"file:///etc/passwd"}"""))
     assertNull(accept("""{"v":1,"type":"open","url":"https://user:pass@example.com/"}"""))

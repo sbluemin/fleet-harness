@@ -301,7 +301,7 @@ internal class AppGateway(
             AddServerOutcome.Failure("remote_target_persist_failed")
           } else {
             onServersChanged()
-            AddServerOutcome.Success(stored.id, outcome.access)
+            AddServerOutcome.Success(stored.id)
           }
         }
         is JoinOutcome.Failure -> {
@@ -429,7 +429,11 @@ internal class AppGateway(
             }
           }
           is JoinOutcome.Failure -> {
-            if (outcome.reason == "unauthorized") {
+            if (outcome.serverReason != null) {
+              // Spec §4.3 & §5.1: join 401 with reason or tokenless join 409 ends the session;
+              // persist `closed = true`, tear down this target's sockets/channels, and notify listeners.
+              markServerClosed(id, closeSocketsNow = true)
+            } else if (outcome.reason == "unauthorized") {
               onServersChanged()
             }
             outcome
@@ -549,7 +553,7 @@ internal class AppGateway(
       if (resolved.isEntryDocument) {
         headers += Header(
           "Content-Security-Policy",
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://$authority wss://$authority; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://$authority wss://$authority; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
         )
       }
       HttpCodec.writeHead(output, "HTTP/1.1 200 OK", Headers(headers))
@@ -906,8 +910,7 @@ internal class AppGateway(
               "OK",
               JSONObject()
                 .put("ok", true)
-                .put("id", res.id)
-                .put("access", res.access ?: JSONObject.NULL),
+                .put("id", res.id),
             )
             logLocal("app", request.method, 200, startNs)
           }
@@ -1223,7 +1226,7 @@ internal class AppGateway(
   private fun elapsedMs(startNs: Long): Long = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
 
   sealed interface AddServerOutcome {
-    data class Success(val id: String, val access: String?) : AddServerOutcome
+    data class Success(val id: String) : AddServerOutcome
     data class Failure(val reason: String, val retryAfterSeconds: Int? = null) : AddServerOutcome
   }
 

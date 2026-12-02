@@ -1407,8 +1407,8 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         revealEmbeddedWebView()
         val gateway = appGateway
         val pending = linkResultBuffer.onDocumentReady()
-        if (gateway != null && pending != null) {
-          deliverEmbeddedLinkResult(gateway, pending)
+        if (gateway != null && pending.isNotEmpty()) {
+          pending.forEach { deliverEmbeddedLinkResult(gateway, it) }
         }
       }
       AppearanceMessage.Consoles -> emitPayload(mapOf("type" to "consoles"))

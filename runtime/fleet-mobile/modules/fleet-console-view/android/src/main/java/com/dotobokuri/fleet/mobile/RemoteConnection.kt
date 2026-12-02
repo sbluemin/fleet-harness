@@ -134,23 +134,34 @@ internal class RemoteConnection(
           401 -> JoinOutcome.Failure(
             reason = if (token == null) "unauthorized" else "remote_link_rejected",
             httpStatus = 401,
-            serverReason = response.reasonField(),
+            serverReason = if (token == null) response.reasonField() else null,
           )
+          // Spec §4.3: 403 maps to `host_mismatch` for both add and attach/reopen.
           403 -> JoinOutcome.Failure(
-            reason = response.errorCode() ?: "host_mismatch",
+            reason = "host_mismatch",
             httpStatus = 403,
           )
-          409 -> JoinOutcome.Failure(
-            reason = response.errorCode() ?: "paired_device_limit",
-            httpStatus = 409,
-          )
+          // Spec §4.3: tokened 409 is `paired_device_limit` (any other 409 -> `unreachable`);
+          // tokenless 409 is out-of-contract and ends the connection with serverReason (fallback "conflict").
+          409 -> if (token != null) {
+            JoinOutcome.Failure(
+              reason = if (response.errorCode() == "paired_device_limit") "paired_device_limit" else "unreachable",
+              httpStatus = 409,
+            )
+          } else {
+            JoinOutcome.Failure(
+              reason = "unreachable",
+              httpStatus = 409,
+              serverReason = response.errorCode() ?: "conflict",
+            )
+          }
           429 -> JoinOutcome.Failure(
-            reason = response.errorCode() ?: "too_many_attempts",
+            reason = "too_many_attempts",
             httpStatus = 429,
             retryAfterSeconds = response.retryAfterSeconds(),
           )
           503 -> JoinOutcome.Failure(
-            reason = response.errorCode() ?: "busy",
+            reason = "busy",
             httpStatus = 503,
             retryAfterSeconds = response.retryAfterSeconds(),
           )
@@ -161,6 +172,7 @@ internal class RemoteConnection(
       val mapped = when (failure.code) {
         "remote_link_fingerprint_mismatch", "remote_link_unverified" -> "pin_mismatch"
         "remote_link_host_mismatch" -> "host_mismatch"
+        "remote_link_cookie_failed" -> if (token != null) "remote_link_cookie_failed" else "unreachable"
         else -> "unreachable"
       }
       JoinOutcome.Failure(reason = mapped, retryAfterSeconds = failure.retryAfterSeconds)

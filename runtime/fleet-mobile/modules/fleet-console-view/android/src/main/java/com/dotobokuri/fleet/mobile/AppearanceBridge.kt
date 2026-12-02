@@ -109,8 +109,11 @@ internal sealed interface AppearanceMessage {
 internal object AppearanceBridge {
   const val MESSAGE_OBJECT = "fleetAppearance"
   private const val LEGACY_MAX_BODY = 256
-  // Two 128-unit ids or external URLs.
+  // Two 128-unit ids for legacy switch.
   private const val MEDIUM_MAX_BODY = 2048
+  // Spec §4.3: `open` URL cap is 2048 UTF-16 code units; JSON envelope cap is 2400.
+  private const val OPEN_MAX_BODY = 2400
+  private const val OPEN_MAX_URL_LENGTH = 2048
   // Value cap is 512 KiB UTF-8; allow JSON escaping headroom so over-cap values still reach DeviceStorageStore's key-only cap log.
   private const val MAX_STORE_BODY = 2 * 1024 * 1024
   private val HEX_COLOR = Regex("^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
@@ -132,7 +135,8 @@ internal object AppearanceBridge {
     val type = json.opt("type") as? String ?: return null
     val maxAllowed = when (type) {
       "store" -> MAX_STORE_BODY
-      "switch", "open" -> MEDIUM_MAX_BODY
+      "open" -> OPEN_MAX_BODY
+      "switch" -> MEDIUM_MAX_BODY
       else -> LEGACY_MAX_BODY
     }
     if (body.length > maxAllowed) return null
@@ -216,7 +220,7 @@ internal object AppearanceBridge {
     locale.length in 1..35 && LOCALE_TAG.matches(locale)
 
   fun isValidExternalUrl(raw: String): Boolean = try {
-    if (raw.isEmpty() || raw.length > 1900 || raw.any { it < ' ' || it == '\u007f' }) false
+    if (raw.isEmpty() || raw.length > OPEN_MAX_URL_LENGTH || raw.any { it < ' ' || it == '\u007f' }) false
     else {
       val uri = URI(raw)
       val scheme = uri.scheme?.lowercase()
