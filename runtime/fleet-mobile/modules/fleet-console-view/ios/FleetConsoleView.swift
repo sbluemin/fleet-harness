@@ -1,51 +1,63 @@
 import ExpoModulesCore
 import WebKit
 import Network
-import CryptoKit
+import UIKit
 
-// 임무 3 실측용 FleetConsoleView.
-// - 앱 기동 즉시(서버 0대·전부 꺼짐 포함) 단일 SingleLoopbackGateway를 띄우고 번들 console/ 정적 화면을 로드한다.
-// - WKWebsiteDataStore.default()(영속)를 사용하며 앱 출처 포트(127.0.0.1:<port>)를 저장·재사용한다.
-// - 실측 결과를 Documents/storage-snapshot.json 및 Documents/spike-results.json에 구조화해 기록한다
-//   (접속 링크·토큰·쿠키 원문은 절대 기록하지 않는다).
+// 규격 v1.1 단일 게이트웨이 기반 FleetConsoleView.
+// - 앱 기동 즉시(대상 0대·전부 꺼짐 포함) 단일 AppGateway를 띄우고 번들 console/ 화면을 단일 WKWebView로 연다.
+// - WKWebsiteDataStore.nonPersistent() 유지(화면 저장은 기기 저장소 fleet-mobile-device-storage.json으로).
+// - 문서 시작 스크립트 3종(__fleetMobileAppearance, __fleetMobileStorage, __fleetMobileServers)을 이중 JSON 인용으로 주입.
+// - fleetAppearance 메시지(set, chrome, edge on:true|false, colors, store, open, locale, ready)를 엄격한 출처·주프레임 문 뒤에서 처리.
+// - ready 신호 또는 2.5초 상한 중 먼저 온 쪽에 웹뷰를 드러낸다.
+// - QR 촬영은 POST /app/v1/scan(202) -> RN 스캐너 -> resolveScan -> fleet-mobile-call({request}) -> GET /app/v1/scan/<request>.
 
 public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-  private static let spikeMessageObject = "fleetSpike"
   private static let userAgentProduct = "FleetMobile/0.1.0"
+  private static let readyRevealTimeoutSeconds: TimeInterval = 2.5
+  private static let backTimeoutMilliseconds = 300
 
   private let onFleetEvent = EventDispatcher()
   private let kv: KeyValueStore = UserDefaultsKeyValueStore()
   private let targetStore: TargetStore
   private let cookies: FleetCookieJar
   private let connection: RemoteConnection
+  private let deviceStorage = DeviceStorage()
   private let appearanceStore = AppearanceStore(store: UserDefaultsKeyValueStore(suiteName: "fleet-mobile-appearance"))
-  private let worker = DispatchQueue(label: "fleet-mobile-spike-worker")
-  private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveLink(link) }
+  private let bootQueue = DispatchQueue(label: "fleet-mobile-view-boot")
+  private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveOsDeepLink(link) }
 
-  private var gateway: SingleLoopbackGateway?
+  private var gateway: AppGateway?
   private var webView: WKWebView?
   private var detached = false
-  private var commandTimer: Timer?
-  private var lastCommandSeq: Int = 0
 
-  // 실측 계측 상태
-  private let initUptimeNs = DispatchTime.now().uptimeNanoseconds
-  private let initEpochMs = Date().timeIntervalSince1970 * 1000.0
-  private var gatewayReadyMs: Double = 0
-  private var webViewLoadStartMs: Double = 0
-  private var didCommitCount: Int = 0
-  private var didFinishCount: Int = 0
-  private var coldStartToFirstPaintMs: Double?
-  private var injectedStorageKiB: Int = 0
-  private var injectedStorageBytes: Int = 0
-  private var storageScriptBuildMs: Double = 0
-  private var cookiesBeforeInject: [[String: Any]] = []
-  private var cookiesAfterInject: [[String: Any]] = []
-  private var tlsChallenges: [[String: Any]] = []
-  private var joinOutcomes: [[String: Any]] = []
-  private var extraBadPinId: String?
-  private var spikeConfig: [String: Any] = [:]
-  private var lastWebSnapshot: [String: Any] = [:]
+  private lazy var appearance: Appearance = appearanceStore.load()
+  private var shellColors: ShellColors?
+  private var currentChromeTop = "bg"
+  private var currentChromeBottom = "bg"
+  private var edgeToEdge = false
+  private var keyboardInset: CGFloat = 0
+  private var lastReportedInsets: UIEdgeInsets?
+  private var lastSystemDark: Bool?
+  private var lastSystemFontScale: Double?
+
+  // 문서당 1회 ready 게이트(규격 4.1절: ready 또는 2.5초 상한 중 먼저 온 쪽에 웹뷰 드러냄).
+  private var readyReceivedForDocument = false
+  private var webViewRevealed = false
+  private var revealTimer: DispatchWorkItem?
+  private var localCertificateObserved = false
+  private var recoveringTermination = false
+
+  private var systemDark: Bool { traitCollection.userInterfaceStyle == .dark }
+  private var systemFontScale: Double {
+    let base: CGFloat = 16.0
+    let scaled = UIFontMetrics.default.scaledValue(for: base, compatibleWith: traitCollection)
+    let ratio = Double(scaled / base)
+    return (ratio.isFinite && ratio > 0) ? min(max(ratio, 0.5), 4.0) : 1.0
+  }
+
+  private var appVersion: String? {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+  }
 
   public required init(appContext: AppContext? = nil) {
     targetStore = TargetStore(store: kv)
@@ -54,18 +66,12 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     super.init(appContext: appContext)
 
     _ = FleetLinkInbox.attach(linkReceiver)
-    spikeConfig = loadSpikeConfig()
-    writePreBootStorageSnapshot()
-    startSingleGatewayAndLoad()
+    observeKeyboard()
+    startGatewayAndMount()
   }
 
   deinit {
     teardown()
-  }
-
-  public override func layoutSubviews() {
-    super.layoutSubviews()
-    webView?.frame = bounds
   }
 
   public override func willMove(toWindow newWindow: UIWindow?) {
@@ -73,17 +79,47 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     if newWindow == nil { teardown() }
   }
 
+  public override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    let chrome = safeAreaInsets
+    if lastReportedInsets != chrome {
+      lastReportedInsets = chrome
+      emitInsets(chrome)
+      republishAppearance()
+    }
+    layoutWebView()
+  }
+
+  public override func layoutSubviews() {
+    super.layoutSubviews()
+    layoutWebView()
+  }
+
+  public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    let dark = systemDark
+    let scale = systemFontScale
+    if lastSystemDark != dark || lastSystemFontScale != scale {
+      lastSystemDark = dark
+      lastSystemFontScale = scale
+      republishAppearance()
+    }
+  }
+
   private func teardown() {
     guard !detached else { return }
     detached = true
-    commandTimer?.invalidate()
-    commandTimer = nil
+    revealTimer?.cancel()
+    revealTimer = nil
+    NotificationCenter.default.removeObserver(self)
     FleetLinkInbox.detach(linkReceiver)
-    webView?.stopLoading()
-    webView?.navigationDelegate = nil
-    webView?.uiDelegate = nil
-    webView?.configuration.userContentController.removeAllScriptMessageHandlers()
-    webView?.removeFromSuperview()
+    if let view = webView {
+      view.stopLoading()
+      view.navigationDelegate = nil
+      view.uiDelegate = nil
+      view.configuration.userContentController.removeAllScriptMessageHandlers()
+      view.removeFromSuperview()
+    }
     webView = nil
     gateway?.close()
     gateway = nil
@@ -91,271 +127,356 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
 
   // MARK: - Single gateway boot
 
-  private func startSingleGatewayAndLoad() {
-    worker.async { [weak self] in
+  private func startGatewayAndMount() {
+    bootQueue.async { [weak self] in
       guard let self else { return }
       do {
         let assetUrl = self.resolveAssetsDirectory()
-        let bundle = try StaticAssetBundle.load(from: assetUrl)
-        let maxConn = (self.spikeConfig["maxConnections"] as? Int) ?? SingleLoopbackGateway.defaultMaxConnections
-        let gw = try SingleLoopbackGateway(
-          store: self.kv,
+        let bundle = try AppAssetBundle.load(from: assetUrl)
+        let gw = try AppGateway(
+          targetStore: self.targetStore,
           remote: self.connection,
           cookies: self.cookies,
           assets: bundle,
-          maxConnections: maxConn
+          deviceStorage: self.deviceStorage,
+          deviceNameProvider: { [weak self] in self?.deviceName() ?? "iOS device" }
         )
+        gw.onServersChanged = { [weak self] in
+          self?.main { self?.republishServers() }
+        }
+        gw.control?.onScanRequested = { [weak self] requestId in
+          self?.emitPayload(["type": "scan", "request": requestId])
+        }
+        gw.control?.onScanCompleted = { [weak self] requestId in
+          self?.main { self?.dispatchScanCallEvent(requestId: requestId) }
+        }
         try gw.start()
-
-        let records = self.targetStore.records()
-        var extras: [String: PersistedTarget] = [:]
-        if (self.spikeConfig["addBadPinTarget"] as? Bool) == true, let second = records.last?.target {
-          // 실제 두 번째 서버 주소로 가되 지문 1글자만 비튼 대상 — 요청마다 지문 검증이 막는지 확인용
-          let firstChar = second.fingerprint.first == "A" ? "B" : "A"
-          let badFp = firstChar + String(second.fingerprint.dropFirst())
-          let badTarget = PersistedTarget(
-            origin: second.origin, hostname: second.hostname, port: second.port,
-            label: "BadPinTarget", fingerprint: badFp, loopback: second.loopback)
-          let badId = "bad-pin-target-001"
-          extras[badId] = badTarget
-          self.extraBadPinId = badId
-        }
-        gw.setTargets(records, extraTargets: extras)
         self.gateway = gw
-        self.gatewayReadyMs = self.elapsedMs()
-        FleetLog.note("spike single gateway ready on \(gw.origin) fallback=\(gw.portFallbackOccurred)")
-
-        // dual 모드면 저장된 페어링 쿠키로 토큰 없이 세션을 연다(옛 저장 이행 + 세션 갱신 동시 실측)
-        if (self.spikeConfig["rejoinTargets"] as? Bool) == true {
-          var outcomes: [[String: Any]] = []
-          for rec in records {
-            let t0 = self.elapsedMs()
-            do {
-              try self.connection.join(rec.target, token: nil, deviceName: self.deviceName())
-              outcomes.append(["id": rec.id, "origin": rec.target.origin, "ok": true, "ms": self.elapsedMs() - t0])
-            } catch let failure as ConnectionFailure {
-              outcomes.append(["id": rec.id, "origin": rec.target.origin, "ok": false, "code": failure.code, "ms": self.elapsedMs() - t0])
-            } catch {
-              outcomes.append(["id": rec.id, "origin": rec.target.origin, "ok": false, "code": String(describing: error), "ms": self.elapsedMs() - t0])
-            }
-          }
-          self.joinOutcomes = outcomes
-        }
 
         self.main {
-          guard !self.detached else { return }
-          self.mountPersistentWebView(gw)
+          guard !self.detached else { gw.close(); return }
+          self.lastSystemDark = self.systemDark
+          self.lastSystemFontScale = self.systemFontScale
+          self.emitInsets(self.safeAreaInsets)
+          self.mountWebView(gateway: gw, recovered: false)
         }
       } catch {
-        FleetLog.failed("spike-boot", String(describing: error))
-        self.writeResultsFile(tag: "boot_failed", extra: ["bootError": String(describing: error)])
+        FleetLog.failed("app-gateway-boot", String(describing: error))
+        self.emitPayload(["type": "error", "code": "gateway_bind_failed", "active": false])
       }
     }
   }
 
-  private func mountPersistentWebView(_ gw: SingleLoopbackGateway) {
+  private func resolveAssetsDirectory() -> URL {
+    let mainConsole = Bundle.main.bundleURL.appendingPathComponent("console")
+    if FileManager.default.fileExists(atPath: mainConsole.appendingPathComponent("manifest.json").path) {
+      return mainConsole
+    }
+    return Bundle(for: FleetConsoleView.self).bundleURL.appendingPathComponent("console")
+  }
+
+  private func mountWebView(gateway gw: AppGateway, recovered: Bool) {
+    if let old = webView {
+      old.stopLoading()
+      old.navigationDelegate = nil
+      old.uiDelegate = nil
+      old.configuration.userContentController.removeAllScriptMessageHandlers()
+      old.removeFromSuperview()
+      webView = nil
+    }
+
+    readyReceivedForDocument = false
+    webViewRevealed = false
+    localCertificateObserved = false
+
     let config = WKWebViewConfiguration()
-    config.userContentController.add(self, name: Self.spikeMessageObject)
+    config.userContentController.add(self, name: AppearanceBridge.messageObject)
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
-    // 2026-12-02 결정(질문 4 개정): 화면 저장이 셸 기기 저장소(window.__fleetMobileStorage)로 이동하므로
-    // iOS 웹 데이터 저장소는 지금처럼 비영속(.nonPersistent)으로 유지한다.
+    // 규격 4.2절: 화면 저장은 기기 저장소(fleet-mobile-device-storage.json)로 가므로 비영속 유지.
     config.websiteDataStore = .nonPersistent()
     config.suppressesIncrementalRendering = false
     let prefs = WKWebpagePreferences()
     prefs.allowsContentJavaScript = true
     config.defaultWebpagePreferences = prefs
 
-    // 질문 4-(2): 문서 시작 스크립트(.atDocumentStart)로 수백 KiB 기기 저장소(규격 4.2절)를 주입해
-    // 첫 페인트 지연을 잰다(injectStorageKiB = 0 / 256 / 512).
-    let targetKiB = (spikeConfig["injectStorageKiB"] as? Int) ?? 0
-    injectedStorageKiB = targetKiB
-    if targetKiB > 0 {
-      let tBuild0 = elapsedMs()
-      let scriptSrc = Self.buildStorageUserScript(targetBytes: targetKiB * 1024)
-      injectedStorageBytes = scriptSrc.utf8.count
-      storageScriptBuildMs = elapsedMs() - tBuild0
-      config.userContentController.addUserScript(
-        WKUserScript(source: scriptSrc, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-      )
-    }
+    installUserScripts(on: config.userContentController, gateway: gw)
 
     let view = WKWebView(frame: bounds, configuration: config)
     view.navigationDelegate = self
     view.uiDelegate = self
     view.isOpaque = true
+    view.alpha = 0
     view.scrollView.bounces = false
     view.allowsBackForwardNavigationGestures = false
     view.customUserAgent = (view.value(forKey: "userAgent") as? String).map { "\($0) \(Self.userAgentProduct)" } ?? Self.userAgentProduct
     self.webView = view
     addSubview(view)
-    view.frame = bounds
+    layoutWebView()
 
-    // 1. 영속 WKHTTPCookieStore에 이전 실행의 쿠키가 남아 있는지 먼저 기록한다(값은 SHA256 앞 8자만)
-    let cookieStore = config.websiteDataStore.httpCookieStore
-    cookieStore.getAllCookies { [weak self] before in
-      guard let self, !self.detached else { return }
-      self.cookiesBeforeInject = before.map(Self.describeCookie)
-      let secretCookie = URL(string: gw.origin).flatMap { origin in
-        HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": gw.localCookieHeader], for: origin).first
-      }
-      guard let secretCookie else {
-        self.writeResultsFile(tag: "cookie_parse_failed")
-        return
-      }
-      cookieStore.setCookie(secretCookie) { [weak self] in
-        guard let self, !self.detached else { return }
-        cookieStore.getAllCookies { [weak self] after in
-          guard let self, !self.detached else { return }
-          self.cookiesAfterInject = after.map(Self.describeCookie)
-          self.main {
-            guard !self.detached, let url = URL(string: gw.consoleUrl) else { return }
-            self.webViewLoadStartMs = self.elapsedMs()
-            view.load(URLRequest(url: url))
-            self.startCommandWatcher()
-          }
-        }
-      }
-    }
-  }
-
-  private static func buildStorageUserScript(targetBytes: Int) -> String {
-    // 규격 4.1·4.2절: 키 1~128자, 값 16 KiB 이하, 전체 JSON을 한 번 더 JS 문자열로 인용해
-    // window.__fleetMobileStorage = JSON.parse(...) 로 주입한다.
-    let chunkValue = String(repeating: "a", count: 4096)
-    let entryCount = max(1, targetBytes / 4096)
-    var values: [String: String] = [:]
-    values.reserveCapacity(entryCount)
-    for i in 0..<entryCount {
-      values[String(format: "srv-key-%04d", i)] = chunkValue
-    }
-    let payload: [String: Any] = ["v": 1, "values": values]
-    let json = (try? JSONSerialization.data(withJSONObject: payload)).flatMap { String(data: $0, encoding: .utf8) } ?? "{\"v\":1,\"values\":{}}"
-    let literal = (try? JSONEncoder().encode(json)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"{}\""
-    return "(() => { const v = JSON.parse(\(literal)); Object.defineProperty(window, \"__fleetMobileStorage\", { value: v, configurable: true, enumerable: false, writable: false }); })();"
-  }
-
-  private static func describeCookie(_ c: HTTPCookie) -> [String: Any] {
-    let hashPrefix = SHA256.hash(data: Data(c.value.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
-    return [
-      "name": c.name,
-      "domain": c.domain,
-      "path": c.path,
-      "isSecure": c.isSecure,
-      "isHTTPOnly": c.isHTTPOnly,
-      "isSessionOnly": c.isSessionOnly,
-      "sameSite": c.sameSitePolicy?.rawValue ?? "none",
-      "valueHash8": hashPrefix,
-    ]
-  }
-
-  // MARK: - WKScriptMessageHandler
-
-  public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    guard message.name == Self.spikeMessageObject, let text = message.body as? String,
-          let data = text.data(using: .utf8),
-          let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-          let type = obj["type"] as? String else { return }
-    let payload = obj["payload"] as? [String: Any] ?? [:]
-
-    if type == "firstPaint" {
-      coldStartToFirstPaintMs = elapsedMs()
-      emitConnected()
-      writeResultsFile(tag: "first_paint", extra: ["firstPaintPayload": payload])
-      if (spikeConfig["mode"] as? String) == "dual" {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-          self?.triggerDualServerSuite()
-        }
-      } else if (spikeConfig["mode"] as? String) == "connLimit" {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-          self?.triggerConnLimitSuite()
-        }
-      }
-    } else if type == "snapshot" {
-      let tag = (payload["tag"] as? String) ?? "snapshot"
-      if let state = payload["state"] as? [String: Any] {
-        lastWebSnapshot = state
-      }
-      writeResultsFile(tag: tag)
-    } else if type == "dualSuiteReady" {
-      writeResultsFile(tag: "dual_suite_ready")
-    }
-  }
-
-  private func triggerDualServerSuite() {
-    guard let view = webView else { return }
-    let records = targetStore.records()
-    guard records.count >= 2 else {
-      writeResultsFile(tag: "dual_missing_targets", extra: ["targetCount": records.count])
+    guard let originUrl = URL(string: gw.origin),
+          let secretCookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": gw.localCookieHeader], for: originUrl).first,
+          let consoleUrl = URL(string: gw.consoleUrl) else {
+      FleetLog.failed("webview-cookie", "gateway cookie parse failed")
       return
     }
-    let idA = records[0].id
-    let idB = records[1].id
-    let servers: [[String: Any]] = records.map { ["id": $0.id, "label": $0.target.label, "state": "ready"] }
-    var cfg: [String: Any] = [
-      "idA": idA,
-      "idB": idB,
-      "servers": servers,
-      "commodoreA": (spikeConfig["commodoreA"] as? String) ?? "",
-      "theaterA": (spikeConfig["theaterA"] as? String) ?? "",
-      "commodoreB": (spikeConfig["commodoreB"] as? String) ?? "",
-      "theaterB": (spikeConfig["theaterB"] as? String) ?? "",
-    ]
-    if let bad = extraBadPinId { cfg["idBadPin"] = bad }
-    guard let jsonData = try? JSONSerialization.data(withJSONObject: cfg),
-          let json = String(data: jsonData, encoding: .utf8) else { return }
-    view.evaluateJavaScript("window.__runDualServerSuite && window.__runDualServerSuite(\(json));", completionHandler: nil)
-  }
 
-  private func triggerConnLimitSuite() {
-    guard let view = webView, let first = targetStore.records().first else { return }
-    let js = "window.__runConnLimitSuite && window.__runConnLimitSuite(\(Self.jsString(first.id)));"
-    view.evaluateJavaScript(js, completionHandler: nil)
-  }
-
-  private func startCommandWatcher() {
-    commandTimer?.invalidate()
-    commandTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-      self?.pollSpikeCommand()
-    }
-  }
-
-  private func pollSpikeCommand() {
-    let url = documentsDir().appendingPathComponent("spike-command.json")
-    guard let data = try? Data(contentsOf: url),
-          let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-          let seq = obj["seq"] as? Int, seq > lastCommandSeq,
-          let cmd = obj["cmd"] as? String else { return }
-    lastCommandSeq = seq
-    if cmd == "postKill" {
-      let records = targetStore.records()
-      guard records.count >= 2 else { return }
-      let marker = (obj["marker"] as? String) ?? "AFTER-B-KILLED"
-      let idA = records[0].id
-      let idB = records[1].id
-      let js = "window.__verifyAfterServerBKill && window.__verifyAfterServerBKill(\(Self.jsString(idA)), \(Self.jsString(idB)), \(Self.jsString(marker)));"
-      webView?.evaluateJavaScript(js, completionHandler: nil)
-    } else if cmd == "removeTargetB" {
-      let records = targetStore.records()
-      if records.count >= 2 {
-        gateway?.removeTarget(id: records[1].id)
-        writeResultsFile(tag: "target_b_removed_from_gateway")
+    config.websiteDataStore.httpCookieStore.setCookie(secretCookie) { [weak self] in
+      guard let self else { return }
+      self.main {
+        guard !self.detached, self.webView === view else { return }
+        self.scheduleRevealDeadline(recovered: recovered)
+        view.load(URLRequest(url: consoleUrl))
       }
-    } else if cmd == "captureMetrics" {
-      writeResultsFile(tag: "metrics_snapshot")
     }
   }
 
-  private static func jsString(_ s: String) -> String {
-    guard let data = try? JSONEncoder().encode(s), let out = String(data: data, encoding: .utf8) else { return "\"\"" }
-    return out
+  private func installUserScripts(on ucc: WKUserContentController, gateway gw: AppGateway) {
+    ucc.removeAllUserScripts()
+    let scripts = [
+      appearanceScript(gateway: gw),
+      deviceStorage.script(gatewayOrigin: gw.origin),
+      serversScript(gateway: gw),
+    ]
+    for source in scripts {
+      ucc.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+  }
+
+  private func appearanceScript(gateway gw: AppGateway) -> String {
+    let chrome = safeAreaInsets
+    let insets = AppearanceInsets(top: Double(chrome.top), right: Double(chrome.right), bottom: Double(chrome.bottom), left: Double(chrome.left))
+    return AppearanceBridge.appScript(
+      appearance,
+      systemDark: systemDark,
+      systemFontScale: systemFontScale,
+      appVersion: appVersion,
+      insets: insets,
+      gatewayOrigin: gw.origin
+    )
+  }
+
+  private func serversScript(gateway gw: AppGateway) -> String {
+    let records = targetStore.records()
+    let items = records.map { rec in
+      ServerPresentationItem.from(record: rec, state: gw.targetState(for: rec))
+    }
+    let snapshot = MobileServersSnapshot(preferred: targetStore.preferredId(), servers: items)
+    return ServersBridge.script(snapshot, gatewayOrigin: gw.origin)
+  }
+
+  private func republishAppearance() {
+    guard let gw = gateway, let view = webView else { return }
+    installUserScripts(on: view.configuration.userContentController, gateway: gw)
+    view.evaluateJavaScript(appearanceScript(gateway: gw), completionHandler: nil)
+  }
+
+  private func republishServers() {
+    guard let gw = gateway, let view = webView else { return }
+    installUserScripts(on: view.configuration.userContentController, gateway: gw)
+    view.evaluateJavaScript(serversScript(gateway: gw), completionHandler: nil)
+  }
+
+  private func dispatchScanCallEvent(requestId: String) {
+    guard let gw = gateway, let view = webView,
+          let script = ServersBridge.callEventScript(requestId: requestId, gatewayOrigin: gw.origin) else { return }
+    view.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func scheduleRevealDeadline(recovered: Bool) {
+    revealTimer?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      self?.revealWebView(recovered: recovered)
+    }
+    revealTimer = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.readyRevealTimeoutSeconds, execute: work)
+  }
+
+  private func revealWebView(recovered: Bool) {
+    guard !detached, !webViewRevealed else { return }
+    webViewRevealed = true
+    revealTimer?.cancel()
+    revealTimer = nil
+    webView?.alpha = 1
+    var payload: [String: Any] = ["type": "connected", "active": true]
+    if recovered { payload["recovered"] = true }
+    emitPayload(payload)
+  }
+
+  // MARK: - Layout & Keyboard
+
+  private func layoutWebView() {
+    guard let view = webView else { return }
+    let chrome = safeAreaInsets
+    let top: CGFloat = edgeToEdge ? 0 : chrome.top
+    let left = chrome.left
+    let right = chrome.right
+    let bottom = edgeToEdge ? keyboardInset : max(chrome.bottom, keyboardInset)
+    view.frame = CGRect(
+      x: left,
+      y: top,
+      width: max(0, bounds.width - left - right),
+      height: max(0, bounds.height - top - bottom)
+    )
+    if edgeToEdge {
+      view.scrollView.contentInset = .zero
+      view.scrollView.scrollIndicatorInsets = .zero
+    }
+  }
+
+  private func observeKeyboard() {
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleKeyboardFrame(_:)),
+      name: UIResponder.keyboardWillChangeFrameNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleKeyboardHide(_:)),
+      name: UIResponder.keyboardWillHideNotification,
+      object: nil
+    )
+  }
+
+  @objc private func handleKeyboardFrame(_ note: Notification) {
+    guard let endFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+    let converted = convert(endFrame, from: nil)
+    let overlap = max(0, bounds.maxY - converted.minY)
+    if keyboardInset != overlap {
+      keyboardInset = overlap
+      layoutWebView()
+    }
+  }
+
+  @objc private func handleKeyboardHide(_ note: Notification) {
+    if keyboardInset != 0 {
+      keyboardInset = 0
+      layoutWebView()
+    }
+  }
+
+  // MARK: - WKScriptMessageHandler (규격 4.1절)
+
+  public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.name == AppearanceBridge.messageObject, let gw = gateway else { return }
+    let origin = message.frameInfo.securityOrigin
+    let senderOrigin = "\(origin.protocol)://\(origin.host):\(origin.port)"
+    guard let accepted = AppearanceBridge.accept(
+      fromCommittedView: webView != nil && message.webView === webView,
+      isMainFrame: message.frameInfo.isMainFrame,
+      fromGatewayOrigin: senderOrigin == gw.origin,
+      body: message.body
+    ) else { return }
+    handleAppearanceMessage(accepted, gateway: gw)
+  }
+
+  private func handleAppearanceMessage(_ message: AppearanceMessage, gateway gw: AppGateway) {
+    switch message {
+    case .set(let next):
+      if next != appearance {
+        appearance = next
+        appearanceStore.save(next)
+      }
+      republishAppearance()
+      emitPayload(["type": "appearance", "colorMode": appearance.colorMode.rawValue, "fontScale": appearance.fontScale.rawValue])
+
+    case .chrome(let top, let bottom):
+      currentChromeTop = top
+      currentChromeBottom = bottom
+      applyShellBackground()
+      emitPayload(["type": "chrome", "top": top, "bottom": bottom])
+
+    case .edge(let on):
+      if edgeToEdge != on {
+        edgeToEdge = on
+        layoutWebView()
+      }
+      emitPayload(["type": "edge", "on": on])
+
+    case .colors(let colors):
+      shellColors = colors
+      applyShellBackground()
+      emitPayload([
+        "type": "colors",
+        "scheme": colors.scheme,
+        "background": colors.background,
+        "foreground": colors.foreground,
+        "bg": colors.bg,
+        "bgDeep": colors.bgDeep,
+        "surface": colors.surface,
+        "scrim": colors.scrim,
+      ])
+
+    case .store(let key, let value):
+      _ = deviceStorage.set(key, value)
+      if let view = webView {
+        installUserScripts(on: view.configuration.userContentController, gateway: gw)
+      }
+
+    case .open(let url):
+      if isAllowedExternalWeb(url, gateway: gw) {
+        delegateExternally(url)
+      }
+
+    case .locale(let tag):
+      appearanceStore.saveLocale(tag)
+      emitPayload(["type": "locale", "locale": tag])
+
+    case .ready:
+      guard !readyReceivedForDocument else { return }
+      readyReceivedForDocument = true
+      revealWebView(recovered: recoveringTermination)
+      recoveringTermination = false
+
+    case .consoles:
+      emitPayload(["type": "consoles"])
+
+    case .roster, .switchConsole, .arrived:
+      break
+    }
+  }
+
+  private func applyShellBackground() {
+    guard let colors = shellColors else { return }
+    let hex: String
+    switch currentChromeTop {
+    case "bg-deep": hex = colors.bgDeep
+    case "scrim": hex = colors.scrim
+    default: hex = colors.bg
+    }
+    if let uiColor = Self.uiColor(hex: hex) {
+      backgroundColor = uiColor
+    }
   }
 
   // MARK: - WKNavigationDelegate
 
   public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-    guard let gw = gateway, let url = navigationAction.request.url else { decisionHandler(.cancel); return }
-    let local = url.scheme == "https" && url.host == gw.host && (url.port ?? 443) == gw.port && url.user == nil
-    decisionHandler(local ? .allow : .cancel)
+    guard let gw = gateway, let url = navigationAction.request.url else {
+      decisionHandler(.cancel); return
+    }
+    if navigationAction.targetFrame == nil {
+      decisionHandler(.cancel)
+      if navigationAction.navigationType == .linkActivated, isAllowedExternalWeb(url, gateway: gw) {
+        delegateExternally(url)
+      }
+      return
+    }
+    let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
+    if !isMainFrame {
+      decisionHandler(isLocalOrigin(url, gw) ? .allow : .cancel)
+      return
+    }
+    if isAllowedLocalMainFrame(url, gw) {
+      decisionHandler(.allow)
+      return
+    }
+    if navigationAction.navigationType == .linkActivated, isAllowedExternalWeb(url, gateway: gw) {
+      decisionHandler(.cancel)
+      delegateExternally(url)
+      return
+    }
+    decisionHandler(.cancel)
   }
 
   public func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
@@ -365,18 +486,9 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       completionHandler(.cancelAuthenticationChallenge, nil); return
     }
     let host = challenge.protectionSpace.host
-    let port = challenge.protectionSpace.port
-    let leaf: SecCertificate? = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
-    let matched = host == gw.host && leaf != nil && LocalCertificatePolicy.matches(leaf!, gw.localCertificate, gw.host)
-    tlsChallenges.append([
-      "atMs": elapsedMs(),
-      "host": host,
-      "port": port,
-      "protocol": challenge.protectionSpace.protocol ?? "",
-      "matched": matched,
-      "certFpPrefix": leaf.map { String(CertificatePolicy.fingerprint($0).prefix(12)) } ?? "none",
-    ])
-    if matched {
+    let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
+    if host == gw.host, let leaf, LocalCertificatePolicy.matches(leaf, gw.localCertificate, gw.host) {
+      localCertificateObserved = true
       completionHandler(.useCredential, URLCredential(trust: trust))
     } else {
       completionHandler(.cancelAuthenticationChallenge, nil)
@@ -384,195 +496,203 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   }
 
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-    didCommitCount += 1
-    writeResultsFile(tag: "did_commit_\(didCommitCount)")
+    guard webView === self.webView else { return }
+    readyReceivedForDocument = false
+    if edgeToEdge {
+      edgeToEdge = false
+      layoutWebView()
+      emitPayload(["type": "edge", "on": false])
+    }
   }
 
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    didFinishCount += 1
-    emitConnected()
-    writeResultsFile(tag: "did_finish_\(didFinishCount)")
+    guard webView === self.webView else { return }
+    republishAppearance()
+    republishServers()
   }
 
-  public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    writeResultsFile(tag: "did_fail", extra: ["navError": error.localizedDescription])
+  /// 규격 2절 불변식 8: 렌더러 프로세스가 죽으면 대상·재페어링과 무관하게 문서를 다시 띄운다.
+  public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    guard !detached, webView === self.webView, let gw = gateway else { return }
+    recoveringTermination = true
+    mountWebView(gateway: gw, recovered: true)
   }
 
-  public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    writeResultsFile(tag: "did_fail_provisional", extra: ["navError": error.localizedDescription])
+  // MARK: - WKUIDelegate
+
+  public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    if let gw = gateway, let url = navigationAction.request.url, isAllowedExternalWeb(url, gateway: gw) {
+      delegateExternally(url)
+    }
+    return nil
   }
 
-  // MARK: - Snapshots & Config
+  // MARK: - OS deep link (규격 4.3절: fleet:// 링크는 문서를 거치지 않고 네이티브가 바로 5절 흐름)
 
-  private func documentsDir() -> URL {
-    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+  private func receiveOsDeepLink(_ rawLink: String) {
+    guard let gw = gateway, let ctrl = gw.control else { return }
+    gw.controlQueue.async {
+      _ = ctrl.addAccessLink(rawLink)
+    }
   }
 
-  private func loadSpikeConfig() -> [String: Any] {
-    let url = documentsDir().appendingPathComponent("spike-config.json")
-    guard let data = try? Data(contentsOf: url),
-          let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
-    return obj
+  // MARK: - Expo module surface (신규 resolveScan + 레거시 호환 유지)
+
+  public func resolveScan(_ requestId: String, _ accessLink: String?) {
+    gateway?.control?.completeScan(requestId: requestId, accessLink: accessLink)
   }
 
-  private func resolveAssetsDirectory() -> URL {
-    if let custom = spikeConfig["assetsDir"] as? String, !custom.isEmpty {
-      let candidate = documentsDir().appendingPathComponent(custom)
-      if FileManager.default.fileExists(atPath: candidate.appendingPathComponent("manifest.json").path) {
-        return candidate
+  public func retry() {
+    main {
+      guard !self.detached, let gw = self.gateway else { return }
+      if self.webView == nil {
+        self.mountWebView(gateway: gw, recovered: false)
+      } else if let url = URL(string: gw.consoleUrl) {
+        self.webView?.load(URLRequest(url: url))
       }
     }
-    let mainConsole = Bundle.main.bundleURL.appendingPathComponent("console")
-    if FileManager.default.fileExists(atPath: mainConsole.appendingPathComponent("manifest.json").path) {
-      return mainConsole
-    }
-    return Bundle(for: FleetConsoleView.self).bundleURL.appendingPathComponent("console")
   }
 
-  private func writePreBootStorageSnapshot() {
-    let records = targetStore.records()
-    let targetSummary: [[String: Any]] = records.map { rec in
-      [
-        "id": rec.id,
-        "origin": rec.target.origin,
-        "hostname": rec.target.hostname,
-        "port": rec.target.port,
-        "label": rec.target.label,
-        "renamed": rec.renamed,
-        "oldLocalHost": rec.target.loopback.host,
-        "oldLocalPort": rec.target.loopback.port,
-        "fpPrefix": String(rec.target.fingerprint.prefix(8)),
+  public func resume() {
+    main {
+      if self.webViewRevealed {
+        self.emitPayload(["type": "connected", "active": true])
+      }
+    }
+  }
+
+  public func dismissLinkError() {}
+
+  public func submitAccessLink(_ link: String) {
+    receiveOsDeepLink(link)
+  }
+
+  public func connectTo(_ origin: String) {}
+
+  public func removeTarget(_ origin: String) {
+    guard let gw = gateway else { return }
+    gw.controlQueue.async {
+      if let rec = self.targetStore.records().first(where: { $0.target.origin == origin }) {
+        gw.control?.handleDeleteServer(id: rec.id) { _, _ in }
+      }
+    }
+  }
+
+  public func renameTarget(_ origin: String, _ label: String, done: @escaping (Bool) -> Void) {
+    let ok = targetStore.rename(origin, to: label) != nil
+    if ok { main { self.republishServers() } }
+    done(ok)
+  }
+
+  public func listTargets() -> [[String: Any]] {
+    let preferred = targetStore.preferredId()
+    return targetStore.records().map { rec in
+      let t = rec.target
+      return [
+        "origin": t.origin,
+        "label": t.label,
+        "host": t.hostname,
+        "port": t.port,
+        "fingerprint": String(t.fingerprint.prefix(8)),
+        "active": rec.id == preferred,
       ]
     }
-    // 쿠키 이름만 요약(값 미기록)
-    var cookieSummary: [String: [String]] = [:]
-    if let raw = kv.string(forKey: "fleet-mobile-cookies"),
-       let data = raw.data(using: .utf8),
-       let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: [String: String]] {
-      for (orig, map) in parsed { cookieSummary[orig] = Array(map.keys).sorted() }
-    }
-    let app = appearanceStore.load()
-    let payload: [String: Any] = [
-      "capturedAtEpochMs": initEpochMs,
-      "targetsV3Count": records.count,
-      "activeOrigin": targetStore.active()?.origin ?? NSNull(),
-      "targets": targetSummary,
-      "cookieNamesByOrigin": cookieSummary,
-      "appearance": ["colorMode": app.colorMode.rawValue, "fontScale": app.fontScale.rawValue],
-      "savedAppPortBeforeBoot": kv.string(forKey: SingleLoopbackGateway.appPortKey) ?? NSNull(),
-    ]
-    if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
-      try? data.write(to: documentsDir().appendingPathComponent("storage-snapshot.json"), options: .atomic)
-    }
   }
 
-  private func writeResultsFile(tag: String, extra: [String: Any] = [:]) {
-    let gw = gateway
-    let metricsObj: Any
-    if let gw, let mData = try? JSONEncoder().encode(gw.metrics()),
-       let mJson = try? JSONSerialization.jsonObject(with: mData) {
-      metricsObj = mJson
-    } else {
-      metricsObj = [:]
-    }
-    let secretHash8: Any = gw.map {
-      SHA256.hash(data: Data($0.secret.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
-    } ?? NSNull()
-    var out: [String: Any] = [
-      "tag": tag,
-      "updatedAtEpochMs": Date().timeIntervalSince1970 * 1000.0,
-      "elapsedSinceInitMs": elapsedMs(),
-      "gatewayOrigin": gw?.origin ?? NSNull(),
-      "gatewayPort": gw?.port ?? 0,
-      "persistedPortBeforeStart": gw?.persistedPortBeforeStart ?? NSNull(),
-      "portFallbackOccurred": gw?.portFallbackOccurred ?? false,
-      "portBindFailureReason": gw?.portBindFailureReason ?? NSNull(),
-      "localCertFpPrefix": gw?.localCertFingerprintPrefix ?? NSNull(),
-      "gatewaySecretHash8": secretHash8,
-      "gatewayReadyMs": gatewayReadyMs,
-      "webViewLoadStartMs": webViewLoadStartMs,
-      "coldStartToFirstPaintMs": coldStartToFirstPaintMs ?? NSNull(),
-      "injectedStorageKiB": injectedStorageKiB,
-      "injectedStorageBytes": injectedStorageBytes,
-      "storageScriptBuildMs": storageScriptBuildMs,
-      "didCommitCount": didCommitCount,
-      "didFinishCount": didFinishCount,
-      "cookiesBeforeInject": cookiesBeforeInject,
-      "cookiesAfterInject": cookiesAfterInject,
-      "tlsChallenges": tlsChallenges,
-      "joinOutcomes": joinOutcomes,
-      "gatewayMetrics": metricsObj,
-      "webSnapshot": lastWebSnapshot,
-    ]
-    for (k, v) in extra { out[k] = v }
-    if let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]) {
-      try? data.write(to: documentsDir().appendingPathComponent("spike-results.json"), options: .atomic)
-    }
-  }
-
-  private func elapsedMs() -> Double {
-    let diff = DispatchTime.now().uptimeNanoseconds - initUptimeNs
-    return Double(diff) / 1_000_000.0
-  }
-
-  // MARK: - Legacy Expo module surface (App.tsx 호환 유지)
-
-  private func emitConnected() {
+  /// 규격 4.2절: window.__fleetMobileBack(), 300ms 안의 true만 인정.
+  public func navigateBack(done: @escaping (Bool) -> Void) {
     main {
-      self.onFleetEvent(["type": "connected", "active": true, "label": "Spike"])
-    }
-  }
-
-  private func receiveLink(_ rawLink: String) {
-    guard let parsed = try? AccessLink.parse(rawLink) else { return }
-    worker.async { [weak self] in
-      guard let self else { return }
-      let target = parsed.withoutCredential(LoopbackIdentity(host: "127.0.0.1", port: self.gateway?.port ?? 1))
-      do {
-        try self.connection.preflight(target)
-        try self.connection.join(target, token: parsed.token, deviceName: self.deviceName())
-        try self.connection.verifyReachable(target)
-        _ = self.targetStore.upsert(target)
-        if let rec = self.targetStore.records().first(where: { $0.target.origin == target.origin }) {
-          self.gateway?.upsertTarget(id: rec.id, target: rec.target)
+      guard let view = self.webView else { done(false); return }
+      let settled = Atomic(false)
+      let finish: (Bool) -> Void = { consumed in
+        guard settled.compareAndSet(expected: false, new: true) else { return }
+        done(consumed)
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Self.backTimeoutMilliseconds)) {
+        finish(false)
+      }
+      view.evaluateJavaScript("typeof window.__fleetMobileBack === \"function\" ? Boolean(window.__fleetMobileBack()) : false") { value, error in
+        if error == nil, let b = value as? Bool {
+          finish(b)
+        } else {
+          finish(false)
         }
-        self.writeResultsFile(tag: "link_paired")
-      } catch {
-        FleetLog.failed("spike-link", String(describing: error))
       }
     }
   }
 
-  public func retry() {}
-  public func resume() { if didFinishCount > 0 { emitConnected() } }
-  public func dismissLinkError() {}
-  public func submitAccessLink(_ link: String) { receiveLink(link) }
-  public func connectTo(_ origin: String) {}
-  public func removeTarget(_ origin: String) {
-    if let rec = targetStore.records().first(where: { $0.target.origin == origin }) {
-      gateway?.removeTarget(id: rec.id)
-    }
-    targetStore.remove(origin)
-    cookies.clear(origin)
-  }
-  public func renameTarget(_ origin: String, _ label: String, done: @escaping (Bool) -> Void) {
-    done(targetStore.rename(origin, to: label) != nil)
-  }
-  public func listTargets() -> [[String: Any]] {
-    targetStore.list().map {
-      ["origin": $0.origin, "label": $0.label, "host": $0.hostname, "port": $0.port, "fingerprint": String($0.fingerprint.prefix(8)), "active": true]
-    }
-  }
-  public func navigateBack() -> Bool { false }
   public func getAppearance() -> [String: Any] {
-    let a = appearanceStore.load()
-    return ["colorMode": a.colorMode.rawValue, "fontScale": a.fontScale.rawValue]
+    ["colorMode": appearance.colorMode.rawValue, "fontScale": appearance.fontScale.rawValue]
   }
+
   public func setNavigationBarStyle(_ dark: Bool) {}
 
+  // MARK: - URL & color helpers
+
+  private func isLocalOrigin(_ url: URL, _ gw: AppGateway) -> Bool {
+    url.scheme == "https" && url.host == gw.host && (url.port ?? 443) == gw.port && url.user == nil
+  }
+
+  private func isAllowedLocalMainFrame(_ url: URL, _ gw: AppGateway) -> Bool {
+    guard isLocalOrigin(url, gw) else { return false }
+    let path = url.path
+    return path == "/console" || path == "/console/" || path.hasPrefix("/console/")
+  }
+
+  private func isAllowedExternalWeb(_ url: URL, gateway gw: AppGateway) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), (scheme == "https" || scheme == "http"),
+          let host = url.host, !host.isEmpty, url.user == nil else { return false }
+    if isLocalOrigin(url, gw) { return false }
+    let port = url.port ?? (scheme == "https" ? 443 : 80)
+    for target in targetStore.list() {
+      if scheme == "https",
+         host.caseInsensitiveCompare(target.hostname) == .orderedSame,
+         port == target.port {
+        return false
+      }
+    }
+    return true
+  }
+
+  private func delegateExternally(_ url: URL) {
+    main { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
+  }
+
+  private func emitInsets(_ chrome: UIEdgeInsets) {
+    emitPayload([
+      "type": "insets",
+      "insetTop": Double(chrome.top),
+      "insetRight": Double(chrome.right),
+      "insetBottom": Double(chrome.bottom),
+      "insetLeft": Double(chrome.left),
+    ])
+  }
+
+  private func emitPayload(_ payload: [String: Any]) {
+    main { self.onFleetEvent(payload) }
+  }
+
   private func deviceName() -> String {
-    let name = UIDevice.current.name.trimmingCharacters(in: .whitespaces)
-    return name.isEmpty ? "iOS Simulator" : String(name.prefix(80))
+    let trimmed = UIDevice.current.name.trimmingCharacters(in: .whitespaces)
+    return trimmed.isEmpty ? "iOS device" : String(trimmed.prefix(80))
+  }
+
+  private static func uiColor(hex: String) -> UIColor? {
+    let raw = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+    guard let value = UInt64(raw, radix: 16) else { return nil }
+    if raw.count == 6 {
+      let r = CGFloat((value >> 16) & 0xFF) / 255.0
+      let g = CGFloat((value >> 8) & 0xFF) / 255.0
+      let b = CGFloat(value & 0xFF) / 255.0
+      return UIColor(red: r, green: g, blue: b, alpha: 1.0)
+    } else if raw.count == 8 {
+      let r = CGFloat((value >> 24) & 0xFF) / 255.0
+      let g = CGFloat((value >> 16) & 0xFF) / 255.0
+      let b = CGFloat((value >> 8) & 0xFF) / 255.0
+      let a = CGFloat(value & 0xFF) / 255.0
+      return UIColor(red: r, green: g, blue: b, alpha: a)
+    }
+    return nil
   }
 
   private func main(_ block: @escaping () -> Void) {

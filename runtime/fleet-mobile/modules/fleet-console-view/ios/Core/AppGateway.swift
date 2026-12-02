@@ -330,6 +330,8 @@ public final class AppGateway: @unchecked Sendable {
     remote: RemoteConnection,
     cookies: FleetCookieJar,
     assets: AppAssetBundle,
+    deviceStorage: DeviceStorage? = nil,
+    deviceNameProvider: @escaping () -> String = { "iOS device" },
     maxTotalRelays: Int = AppGateway.defaultMaxTotalRelays,
     maxPerTargetRelays: Int = AppGateway.defaultMaxPerTargetRelays
   ) throws {
@@ -341,7 +343,17 @@ public final class AppGateway: @unchecked Sendable {
     self.localTls = try LocalTlsIdentity.create(TargetStore.appHost)
     self.secret = Self.randomSecret()
     self.eventMultiplexer = EventStreamMultiplexer(gateway: self)
+    if let deviceStorage {
+      self.controlHandler = AppControlHandler(
+        gateway: self,
+        deviceStorage: deviceStorage,
+        deviceNameProvider: deviceNameProvider
+      )
+    }
   }
+
+  public var control: AppControlHandler? { controlHandler as? AppControlHandler }
+  public var events: EventStreamMultiplexer? { eventMultiplexer as? EventStreamMultiplexer }
 
   public var origin: String { "https://\(host):\(port)" }
   public var consoleUrl: String { "\(origin)/console/" }

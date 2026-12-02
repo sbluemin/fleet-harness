@@ -4,8 +4,20 @@ import type { ComponentType, RefAttributes } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 
 export interface FleetConsoleEvent {
-  readonly type: "waiting" | "connecting" | "connected" | "error" | "insets" | "appearance" | "chrome" | "edge" | "consoles" | "switch-failed";
+  readonly type: "waiting" | "connecting" | "connected" | "error" | "insets" | "appearance" | "chrome" | "edge" | "consoles" | "switch-failed" | "colors" | "locale" | "scan";
   readonly code?: string;
+  /** On "scan": asynchronous QR scan request id (POST /app/v1/scan). */
+  readonly request?: string;
+  /** On "locale": BCP 47 tag from shell.setLocale. */
+  readonly locale?: string;
+  /** On "colors": hex palette colors from shell.setAppearance. */
+  readonly scheme?: "dark" | "light";
+  readonly background?: string;
+  readonly foreground?: string;
+  readonly bg?: string;
+  readonly bgDeep?: string;
+  readonly surface?: string;
+  readonly scrim?: string;
   /** 표시할 Console 이름. 링크 파싱 오류에는 대상이 없으므로 생략한다. */
   readonly label?: string;
   /** Origin of the target the event is about; on an error this is the target that failed. */
@@ -71,6 +83,7 @@ export interface FleetConsoleViewHandle {
   renameTarget(origin: string, label: string): Promise<boolean>;
   listTargets(): Promise<FleetConsoleTarget[]>;
   navigateBack(): Promise<boolean>;
+  resolveScan(requestId: string, accessLink: string | null): void;
 }
 
 interface NativeFleetConsoleViewHandle {
@@ -86,6 +99,7 @@ interface NativeFleetConsoleViewHandle {
   renameTarget(origin: string, label: string): Promise<boolean>;
   listTargets(): Promise<FleetConsoleTarget[]>;
   navigateBack(): Promise<boolean>;
+  resolveScan?(requestId: string, accessLink: string | null): void;
 }
 
 interface FleetConsoleViewProps extends ViewProps {
@@ -117,6 +131,9 @@ export const FleetConsoleView = forwardRef<FleetConsoleViewHandle, FleetConsoleV
     setNavigationBarStyle(dark: boolean): void { nativeRef.current?.setNavigationBarStyle(dark); },
     async navigateBack(): Promise<boolean> {
       return (await nativeRef.current?.navigateBack()) ?? false;
+    },
+    resolveScan(requestId: string, accessLink: string | null): void {
+      nativeRef.current?.resolveScan?.(requestId, accessLink);
     },
   }), []);
   return <NativeFleetConsoleView {...props} ref={nativeRef} />;

@@ -140,18 +140,11 @@ describe("Fleet Mobile iOS build contract", () => {
     ).toThrow(/could not find the openURL forward to RCTLinkingManager/);
   });
 
-  it("recovers a terminated committed WKWebView without leaving a connected black screen", () => {
+  it("recovers a terminated WKWebView on the single gateway without leaving a black screen", () => {
     const view = read("runtime/fleet-mobile/modules/fleet-console-view/ios/FleetConsoleView.swift");
     expect(view).toContain("webViewWebContentProcessDidTerminate");
-    expect(view).toContain("recoverTerminatedActiveLoad");
-    expect(view).toMatch(/guard let activeLoad, activeLoad\.view === webView else \{ return \}/);
-    expect(view).toContain("activeView = nil");
-    expect(view).toContain("activeLoad = nil");
-    expect(view).toContain('emit("error", code: "remote_host_unavailable")');
-    expect(view).toContain("beginAttempt(target, token: nil)");
-    expect(view).toContain('private static let readinessObject = "fleetReadiness"');
+    expect(view).toContain("mountWebView(gateway: gw, recovered: true)");
     expect(view).toContain("config.websiteDataStore = .nonPersistent()");
-    expect(view).toContain("activeLoad = staged");
   });
 
   it("keeps AccessLink source free of literal C0 bytes", () => {

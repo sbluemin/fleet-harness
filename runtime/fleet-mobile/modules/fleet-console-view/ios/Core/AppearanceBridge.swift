@@ -1,14 +1,13 @@
 import Foundation
 
-// AppearanceBridge.kt의 iOS 대응 (shared/bridge-contract.md v1.1).
-// 페이지 → 셸 메시지 통로는 readiness 다음의 두 번째 문이다. 표시 선호와 콘솔 전환 요청만 나르며, readiness와
-// 같은 조건 — 커밋된 뷰, main frame, 정확한 로컬 게이트웨이 오리진, 화이트리스트 모양 하나와
-// 정확히 같은 본문 — 일 때만 열린다. 어긋나면 연결을 실패시키지 않고 조용히 버린다.
+// 규격 4.1·4.2절 셸↔문서 통로(`fleetAppearance`, `window.__fleetMobileAppearance`).
+// 받는 쪽 문: 보여 주고 있는 웹뷰의 주 프레임, 정확한 앱 출처, 엄격한 JSON 객체, 키가 정확히 일치.
+// 어긋나면 조용히 버린다. (레거시 consoles/roster/switch/arrived는 임무 4 삭제 전까지 컴파일 유지.)
 
-public enum ColorMode: String, Equatable { case system, dark, light }
-public enum FontScale: String, Equatable { case small, `default`, large }
+public enum ColorMode: String, Equatable, Sendable { case system, dark, light }
+public enum FontScale: String, Equatable, Sendable { case small, `default`, large }
 
-public struct Appearance: Equatable {
+public struct Appearance: Equatable, Sendable {
   public let colorMode: ColorMode
   public let fontScale: FontScale
   public init(colorMode: ColorMode, fontScale: FontScale) { self.colorMode = colorMode; self.fontScale = fontScale }
@@ -22,8 +21,36 @@ public struct Appearance: Equatable {
   }
 }
 
-/// 지금 붙은 이 Console의 표시값. 다른 페어링 Console에 대해 페이지가 아는 것은 MobileConsoles.swift의
-/// 상태(불투명 id·표시 이름·모노그램·톤·상태·최소 명부)뿐이고, 주소는 이 Console 자신의 것만 간다.
+/// 규격 4.1절 `colors` 메시지: 색은 `#rrggbb` 또는 `#rrggbbaa`만 허용한다.
+public struct ShellColors: Equatable, Sendable {
+  public let scheme: String       // "dark" | "light"
+  public let background: String
+  public let foreground: String
+  public let bg: String
+  public let bgDeep: String
+  public let surface: String
+  public let scrim: String
+
+  public init(
+    scheme: String,
+    background: String,
+    foreground: String,
+    bg: String,
+    bgDeep: String,
+    surface: String,
+    scrim: String
+  ) {
+    self.scheme = scheme
+    self.background = background
+    self.foreground = foreground
+    self.bg = bg
+    self.bgDeep = bgDeep
+    self.surface = surface
+    self.scrim = scrim
+  }
+}
+
+/// 레거시 Console 표시값(임무 4 삭제 전까지 유지).
 public struct ConsolePresentation: Equatable {
   public let label: String
   public let monogram: String
@@ -31,7 +58,6 @@ public struct ConsolePresentation: Equatable {
   public let address: String
   private static let tones = ["crimson", "amber", "moss", "teal", "cerulean", "indigo", "plum", "rose"]
 
-  /// 셸의 toneFor/monogramFor(shell/palette.ts)와 같은 선택 — 두 곳이 같은 정체성을 그린다.
   public static func of(label rawLabel: String, origin: String, hostname: String, port: Int) -> ConsolePresentation? {
     let scalars = Array(rawLabel.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(64))
     guard let first = scalars.first else { return nil }
@@ -42,7 +68,6 @@ public struct ConsolePresentation: Equatable {
       hash ^= UInt32(unit)
       hash = hash &* 0x01000193
     }
-    // 지금 Console 자신의 주소(목록이 보여 주는 그대로)만 — 다른 Console의 것은 넣지 않는다.
     let host = hostname.contains(":") ? "[\(hostname)]" : hostname
     return ConsolePresentation(
       label: String(label),
@@ -53,7 +78,7 @@ public struct ConsolePresentation: Equatable {
 }
 
 /// 시스템 바 + 디스플레이 컷아웃, CSS px. 유한하고 0 이상이며 키보드는 넣지 않는다.
-public struct AppearanceInsets: Equatable {
+public struct AppearanceInsets: Equatable, Sendable {
   public let top: Double
   public let right: Double
   public let bottom: Double
@@ -76,49 +101,120 @@ public struct AppearanceInsets: Equatable {
 public enum AppearanceMessage: Equatable {
   case set(Appearance)
   case chrome(top: String, bottom: String)
-  case edge
+  /// 규격 4.1절: on: true 와 on: false 모두 받는다.
+  case edge(on: Bool)
+  /// 규격 4.1절 신설: shell.setAppearance
+  case colors(ShellColors)
+  /// 규격 4.1절 신설: shell.storage.set (value == nil 이면 삭제)
+  case store(key: String, value: String?)
+  /// 규격 4.1절 신설: shell.openExternal
+  case open(url: URL)
+  /// 규격 4.1절 신설: shell.setLocale (BCP 47 태그, 35자 이하 [A-Za-z0-9-])
+  case locale(String)
+  /// 규격 4.1절 신설: shell.signalReady (문서당 1회)
+  case ready
+
+  // 레거시(임무 4 삭제 전까지 컴파일 유지)
   case consoles
-  /// v1.6 심리스: 다른 페어링 콘솔의 명부를 새로 읽어 달라.
   case roster
-  /// v1.6 심리스: 그 콘솔로 넘어가 이 사령관(+목표)을 연다. console이 알려진 비활성 id인지는 셸이 본다.
   case switchConsole(console: String, commodore: String, commander: String?, scrollTop: Double?)
-  /// v1.6 심리스: 도착 위치를 적용했다.
   case arrived
 }
 
 public enum AppearanceBridge {
   public static let messageObject = "fleetAppearance"
-  // switch는 id(64)·사령관(128)·목표(128)를 함께 싣는다.
-  private static let maxBody = 1024
-  // "scrim"(v1.5) — 페이지 시트 스크림 아래의 지금 모드 bg. 바가 페이지와 함께 어두워진다.
+  private static let maxSmallBody = 1024
+  private static let maxOpenBody = 2400
+  private static let maxStoreBody = DeviceStorage.maxValueBytes * 2 + 8192
   private static let chromeTop: Set<String> = ["bg", "bg-deep", "scrim"]
   private static let chromeBottom: Set<String> = ["bg", "bg-deep", "surface", "scrim"]
 
   /// 게이트 전체. 인자 하나하나가 호출자가 도착한 메시지에서 잰 조건이다.
   public static func accept(fromCommittedView: Bool, isMainFrame: Bool, fromGatewayOrigin: Bool, body: Any?) -> AppearanceMessage? {
     guard fromCommittedView, isMainFrame, fromGatewayOrigin else { return nil }
-    guard let text = body as? String, text.utf16.count <= maxBody, let data = text.data(using: .utf8),
+    guard let text = body as? String, text.utf8.count <= maxStoreBody,
+          let data = text.data(using: .utf8),
           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-    // JSON의 true도 NSNumber 1로 읽히므로 불리언과 소수는 따로 거른다.
     guard let version = json["v"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),
           !CFNumberIsFloatType(version), version.intValue == 1 else { return nil }
+    guard let type = json["type"] as? String else { return nil }
+
+    // 본문 길이 상한은 메시지 종류별로 둔다(규격 4.1절).
+    switch type {
+    case "store":
+      break
+    case "open":
+      guard text.utf16.count <= maxOpenBody else { return nil }
+    default:
+      guard text.utf16.count <= maxSmallBody else { return nil }
+    }
+
     let keys = Set(json.keys)
-    switch json["type"] as? String {
+    switch type {
     case "set":
       guard keys == ["v", "type", "colorMode", "fontScale"],
             let colorMode = (json["colorMode"] as? String).flatMap(ColorMode.init(rawValue:)),
             let fontScale = (json["fontScale"] as? String).flatMap(FontScale.init(rawValue:)) else { return nil }
       return .set(Appearance(colorMode: colorMode, fontScale: fontScale))
+
     case "chrome":
       guard keys == ["v", "type", "top", "bottom"],
             let top = json["top"] as? String, chromeTop.contains(top),
             let bottom = json["bottom"] as? String, chromeBottom.contains(bottom) else { return nil }
       return .chrome(top: top, bottom: bottom)
-    // 엣지 opt-in은 불리언 `on: true`만. 패딩으로의 복귀는 메시지가 아니라 다음 문서 커밋이 한다.
+
     case "edge":
       guard keys == ["v", "type", "on"],
-            let on = json["on"] as? NSNumber, CFGetTypeID(on) == CFBooleanGetTypeID(), on.boolValue else { return nil }
-      return .edge
+            let on = json["on"] as? NSNumber, CFGetTypeID(on) == CFBooleanGetTypeID() else { return nil }
+      return .edge(on: on.boolValue)
+
+    case "colors":
+      guard keys == ["v", "type", "scheme", "background", "foreground", "bg", "bgDeep", "surface", "scrim"],
+            let scheme = json["scheme"] as? String, (scheme == "dark" || scheme == "light"),
+            let background = hexColor(json["background"]),
+            let foreground = hexColor(json["foreground"]),
+            let bg = hexColor(json["bg"]),
+            let bgDeep = hexColor(json["bgDeep"]),
+            let surface = hexColor(json["surface"]),
+            let scrim = hexColor(json["scrim"]) else { return nil }
+      return .colors(ShellColors(
+        scheme: scheme,
+        background: background,
+        foreground: foreground,
+        bg: bg,
+        bgDeep: bgDeep,
+        surface: surface,
+        scrim: scrim
+      ))
+
+    case "store":
+      guard keys == ["v", "type", "key", "value"],
+            let key = json["key"] as? String, DeviceStorage.isValidKey(key) else { return nil }
+      if json["value"] is NSNull {
+        return .store(key: key, value: nil)
+      }
+      guard let value = json["value"] as? String else { return nil }
+      if value.utf8.count > DeviceStorage.maxValueBytes {
+        FleetLog.storageLimitExceeded(key: key)
+        return nil
+      }
+      return .store(key: key, value: value)
+
+    case "open":
+      guard keys == ["v", "type", "url"],
+            let raw = json["url"] as? String, raw.utf16.count <= 2048,
+            let url = parseExternalUrl(raw) else { return nil }
+      return .open(url: url)
+
+    case "locale":
+      guard keys == ["v", "type", "locale"],
+            let tag = json["locale"] as? String, isValidLocale(tag) else { return nil }
+      return .locale(tag)
+
+    case "ready":
+      return keys == ["v", "type"] ? .ready : nil
+
+    // 레거시(임무 4에서 제거)
     case "consoles":
       return keys == ["v", "type"] ? .consoles : nil
     case "roster":
@@ -126,7 +222,6 @@ public enum AppearanceBridge {
     case "arrived":
       return keys == ["v", "type"] ? .arrived : nil
     case "switch":
-      // 4~6개 키 정확 일치. 선택 키는 있으면 유효해야 하고 null은 받지 않는다(없으면 키를 뺀다).
       guard keys.isSuperset(of: ["v", "type", "console", "commodore"]),
             keys.isSubset(of: ["v", "type", "console", "commodore", "commander", "scrollTop"]),
             let console = json["console"] as? String, TargetStore.isValidId(console),
@@ -142,13 +237,48 @@ public enum AppearanceBridge {
         scrollTop = value
       }
       return .switchConsole(console: console, commodore: commodore, commander: commander, scrollTop: scrollTop)
+
     default:
       return nil
     }
   }
 
-  /// 문서 시작과 실시간 갱신이 같은 스크립트를 쓴다. 값은 JSON 인코더를 거친 뒤 한 번 더
-  /// JavaScript 문자열로 인용된다 — 코드에 이어 붙이는 값은 없다.
+  /// 규격 4.2절 v1.1 `window.__fleetMobileAppearance` 스크립트.
+  /// `systemFontScale`을 포함하고, 레거시 `console.{...}`과 `consoles.{roster,seamless}`는 뺀다.
+  public static func appScript(
+    _ appearance: Appearance,
+    systemDark: Bool,
+    systemFontScale: Double = 1.0,
+    appVersion: String? = nil,
+    insets: AppearanceInsets = .zero,
+    gatewayOrigin: String
+  ) -> String {
+    let clampedScale = (systemFontScale.isFinite && systemFontScale > 0)
+      ? min(max(systemFontScale, 0.5), 4.0) : 1.0
+    var value: [String: Any] = [
+      "v": 1,
+      "colorMode": appearance.colorMode.rawValue,
+      "systemScheme": systemDark ? "dark" : "light",
+      "fontScale": appearance.fontScale.rawValue,
+      "systemFontScale": clampedScale,
+      "chrome": ["scrim": true, "edge": true],
+      "insets": ["top": insets.top, "right": insets.right, "bottom": insets.bottom, "left": insets.left],
+    ]
+    if let appVersion, !appVersion.isEmpty {
+      value["app"] = ["version": String(appVersion.prefix(64))]
+    }
+    let json = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]))
+      .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    let literal = jsQuote(json)
+    let origin = jsQuote(gatewayOrigin)
+    return "(() => { if (window.top !== window || location.origin !== \(origin)) return; "
+      + "const v = JSON.parse(\(literal)); "
+      + "if (v.app) Object.freeze(v.app); if (v.chrome) Object.freeze(v.chrome); if (v.insets) Object.freeze(v.insets); Object.freeze(v); "
+      + "Object.defineProperty(window, \"__fleetMobileAppearance\", { value: v, configurable: true, enumerable: false, writable: false }); "
+      + "window.dispatchEvent(new CustomEvent(\"fleet-mobile-appearance\", { detail: v })); })();"
+  }
+
+  /// 레거시 스크립트(임무 4 삭제 전까지 기존 테스트 컴파일 유지).
   public static func script(_ appearance: Appearance, systemDark: Bool, console: ConsolePresentation?, appVersion: String? = nil, insets: AppearanceInsets = .zero) -> String {
     var value: [String: Any] = [
       "v": 1,
@@ -159,13 +289,8 @@ public enum AppearanceBridge {
     if let console {
       value["console"] = ["label": console.label, "monogram": console.monogram, "tone": console.tone, "address": console.address]
     }
-    // 셸 자신의 버전(v1.4) — 페이지의 버전 행이 쓴다. 번들에서 읽은 값이지만 그래도 인용한다.
     if let appVersion, !appVersion.isEmpty { value["app"] = ["version": String(appVersion.prefix(64))] }
-    // v1 너머로 이 셸의 chrome 통로가 받는 것(v1.5) — 페이지는 이것이 있을 때만 "scrim"을 보낸다.
-    // `edge`(엣지투엣지 계약) — 페이지는 이것이 있을 때만 fleetAppearance "edge"로 opt-in한다.
     value["chrome"] = ["scrim": true, "edge": true]
-    // v1.6 심리스 — 이 셸은 __fleetMobileConsoles를 주고 roster/switch/arrived를 받는다. 페이지는 이것이
-    // 있을 때만 그 메시지를 보낸다. 구 페이지는 모르는 키를 읽지 않는다.
     value["consoles"] = ["roster": true, "seamless": true]
     value["insets"] = ["top": insets.top, "right": insets.right, "bottom": insets.bottom, "left": insets.left]
     let json = (try? JSONSerialization.data(withJSONObject: value)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -173,6 +298,44 @@ public enum AppearanceBridge {
     return "(() => { const v = JSON.parse(\(literal)); if (v.console) Object.freeze(v.console); if (v.chrome) Object.freeze(v.chrome); if (v.consoles) Object.freeze(v.consoles); Object.freeze(v); "
       + "Object.defineProperty(window, \"__fleetMobileAppearance\", { value: v, configurable: true, enumerable: false, writable: false }); "
       + "window.dispatchEvent(new CustomEvent(\"fleet-mobile-appearance\", { detail: v })); })();"
+  }
+
+  // MARK: - Strict validators
+
+  /// `#rrggbb` 또는 `#rrggbbaa`만 허용.
+  public static func hexColor(_ value: Any?) -> String? {
+    guard let s = value as? String, (s.count == 7 || s.count == 9), s.hasPrefix("#") else { return nil }
+    let hex = s.dropFirst()
+    guard hex.unicodeScalars.allSatisfy({
+      let v = $0.value
+      return (v >= 0x30 && v <= 0x39) || (v >= 0x41 && v <= 0x46) || (v >= 0x61 && v <= 0x66)
+    }) else { return nil }
+    return s
+  }
+
+  /// BCP 47 꼬리표: 1~35자, `[A-Za-z0-9-]`만(앞뒤 `-` 및 `--` 거부).
+  public static func isValidLocale(_ value: String) -> Bool {
+    guard !value.isEmpty, value.utf8.count <= 35,
+          !value.hasPrefix("-"), !value.hasSuffix("-"), !value.contains("--") else { return false }
+    return value.utf8.allSatisfy {
+      ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D
+    }
+  }
+
+  /// 외부 링크: `http:`/`https:`, 호스트 비어 있지 않음, userInfo 없음, 제어문자 없음.
+  public static func parseExternalUrl(_ raw: String) -> URL? {
+    guard !raw.isEmpty, !raw.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }) else { return nil }
+    guard let url = URL(string: raw),
+          let scheme = url.scheme?.lowercased(), (scheme == "https" || scheme == "http"),
+          let host = url.host, !host.isEmpty,
+          url.user == nil else { return nil }
+    return url
+  }
+
+  private static func jsQuote(_ value: String) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+    return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
   }
 }
 
@@ -189,5 +352,16 @@ public final class AppearanceStore {
   public func save(_ appearance: Appearance) {
     store.set(appearance.colorMode.rawValue, forKey: "colorMode")
     store.set(appearance.fontScale.rawValue, forKey: "fontScale")
+  }
+
+  /// 규격 4.1절: 마지막으로 화면이 보낸 BCP 47 표시 언어(없으면 nil -> 기기 언어 사용).
+  public func loadLocale() -> String? {
+    guard let saved = store.string(forKey: "locale"), AppearanceBridge.isValidLocale(saved) else { return nil }
+    return saved
+  }
+
+  public func saveLocale(_ locale: String) {
+    guard AppearanceBridge.isValidLocale(locale) else { return }
+    store.set(locale, forKey: "locale")
   }
 }

@@ -91,6 +91,8 @@ export default function App(): React.JSX.Element {
   const styles = useMemo(() => paint(palette), [palette]);
   // A latch rather than state: the camera callback fires faster than a re-render would settle.
   const scannedRef = useRef(false);
+  // Active request id from POST /app/v1/scan while the RN camera screen is open.
+  const pendingScanRequestRef = useRef<string | null>(null);
   const stateEventSeenRef = useRef(false);
   // Set when the opening state was rebuilt as "no console" before native spoke. A cold-start link
   // can still be in flight then, and its first surviving event must win the screen back.
@@ -172,6 +174,20 @@ export default function App(): React.JSX.Element {
     }
     if (nativeEvent.type === "edge") {
       setEdge(nativeEvent.on === true);
+      return;
+    }
+    if (nativeEvent.type === "colors" || nativeEvent.type === "locale") {
+      return;
+    }
+    if (nativeEvent.type === "scan") {
+      if (nativeEvent.request) {
+        pendingScanRequestRef.current = nativeEvent.request;
+        setAddOpen(false);
+        setAddFromConsoles(false);
+        setScanError(null);
+        setScreen("scanner");
+        if (permission?.granted !== true) void requestPermission();
+      }
       return;
     }
     if (nativeEvent.type === "consoles") {
@@ -256,7 +272,7 @@ export default function App(): React.JSX.Element {
         if (invalidLink || returnable) setScreen("console");
         return;
     }
-  }, [refreshTargets, strings]);
+  }, [refreshTargets, strings, permission?.granted, requestPermission]);
 
   const retry = useCallback((): void => {
     setInvalidLinkError(false);
@@ -274,6 +290,13 @@ export default function App(): React.JSX.Element {
   }, [canReturnToConsole]);
 
   const showAllConsoles = useCallback((): void => {
+    const scanReq = pendingScanRequestRef.current;
+    if (scanReq) {
+      pendingScanRequestRef.current = null;
+      consoleRef.current?.resolveScan(scanReq, null);
+      setScreen("console");
+      return;
+    }
     consoleRef.current?.dismissLinkError();
     setScreen("landing");
   }, []);
@@ -356,6 +379,13 @@ export default function App(): React.JSX.Element {
   }, [acceptLink, linkDraft]);
 
   const pasteInstead = useCallback((): void => {
+    const scanReq = pendingScanRequestRef.current;
+    if (scanReq) {
+      pendingScanRequestRef.current = null;
+      consoleRef.current?.resolveScan(scanReq, null);
+      setScreen("console");
+      return;
+    }
     setScreen("landing");
     setAddOpen(true);
   }, []);
@@ -384,6 +414,13 @@ export default function App(): React.JSX.Element {
     }
     scannedRef.current = true;
     setScanError(null);
+    const scanReq = pendingScanRequestRef.current;
+    if (scanReq) {
+      pendingScanRequestRef.current = null;
+      consoleRef.current?.resolveScan(scanReq, link);
+      setScreen("console");
+      return;
+    }
     acceptLink(link);
   }, [acceptLink, strings]);
 
@@ -423,6 +460,13 @@ export default function App(): React.JSX.Element {
         return true;
       }
       if (screen === "scanner") {
+        const scanReq = pendingScanRequestRef.current;
+        if (scanReq) {
+          pendingScanRequestRef.current = null;
+          consoleRef.current?.resolveScan(scanReq, null);
+          setScreen("console");
+          return true;
+        }
         setScreen("landing");
         return true;
       }
