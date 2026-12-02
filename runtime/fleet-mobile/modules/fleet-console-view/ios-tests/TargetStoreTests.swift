@@ -2,11 +2,9 @@ import Foundation
 import XCTest
 @testable import FleetConsoleCore
 
-// TargetStoreTest.kt 이식(iOS 적응). Android는 루프백 host가 랜덤 127.x.y.z지만 iOS는
-// 127.0.0.1 강제이므로 헬퍼의 loopback host를 127.0.0.1로 바꾼다. target-v2 마이그레이션은
-// iOS에 이력이 없어 이식하지 않는다. selectIdentity/stableOrigin은 LoopbackGatewayTest에서 온다.
+// 규격 6절(`targets-v4` 저장 형식과 `targets-v3` -> `targets-v4` 이행) 및 TargetStore 동작 검증.
 final class TargetStoreTests: XCTestCase {
-  private func makeStore() -> (TargetStore, KeyValueStore) {
+  private func makeStore() -> (TargetStore, InMemoryKeyValueStore) {
     let kv = InMemoryKeyValueStore()
     return (TargetStore(store: kv), kv)
   }
@@ -18,46 +16,102 @@ final class TargetStoreTests: XCTestCase {
       loopback: LoopbackIdentity(host: "127.0.0.1", port: 40000 + port % 1000))
   }
 
-  func testUpsertKeysByOriginAndMakesTheTargetActive() {
-    let kv = InMemoryKeyValueStore()
-    var deck = TargetStore(store: kv)
-    XCTAssertTrue(deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One")))
-    XCTAssertTrue(deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two")))
-    XCTAssertEqual(deck.active()?.origin, "https://two.example:1002")
-    XCTAssertEqual(deck.list().count, 2)
-
-    XCTAssertTrue(deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One again", fp: "C")))
-    XCTAssertEqual(deck.list().count, 2)
-    XCTAssertEqual(deck.active()?.origin, "https://one.example:1001")
-    XCTAssertEqual(deck.find("https://one.example:1001")?.fingerprint, String(repeating: "C", count: 64))
-    _ = deck
-  }
-
-  func testEachTargetKeepsARandomOpaqueIdAndItsPlaceAcrossReconnects() throws {
+  func testUpsertKeysByOriginAndPreservesIdOrderAndAppPort() throws {
     let kv = InMemoryKeyValueStore()
     var counter = 0
     let deck = TargetStore(store: kv) { counter += 1; return "id-\(counter)" }
-    deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
-    deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two"))
-    // 다시 연결(commit)해도 순서와 id가 그대로다 — 전환마다 목록이 재배열되지 않는다.
-    deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One again", fp: "C"))
+    XCTAssertTrue(deck.setAppPort(43210))
+    XCTAssertEqual(deck.appPort(), 43210)
+    XCTAssertEqual(deck.appOrigin(), LoopbackIdentity(host: "127.0.0.1", port: 43210))
+
+    XCTAssertEqual(deck.upsertRecord(target("https://one.example:1001", "one.example", 1001, label: "One"))?.id, "id-1")
+    XCTAssertEqual(deck.upsertRecord(target("https://two.example:1002", "two.example", 1002, label: "Two"))?.id, "id-2")
+    XCTAssertEqual(deck.list().count, 2)
+    // 새 앱은 preferred를 갱신하지 않는다(규격 6절).
+    XCTAssertNil(deck.preferredId())
+
+    // 같은 origin을 다시 추가해도 id와 순서가 유지되고 지문만 갱신된다.
+    XCTAssertEqual(deck.upsertRecord(target("https://one.example:1001", "one.example", 1001, label: "One again", fp: "C"))?.id, "id-1")
     XCTAssertEqual(deck.records().map(\.id), ["id-1", "id-2"])
-    XCTAssertEqual(deck.list().map(\.origin), ["https://one.example:1001", "https://two.example:1002"])
-    XCTAssertEqual(deck.active()?.origin, "https://one.example:1001")
+    XCTAssertEqual(deck.find("https://one.example:1001")?.fingerprint, String(repeating: "C", count: 64))
     XCTAssertEqual(deck.find(id: "id-2")?.target.origin, "https://two.example:1002")
-    // id는 주소·지문에서 유도되지 않는다.
-    let stored = try XCTUnwrap(kv.string(forKey: "targets-v3"))
-    XCTAssertTrue(stored.contains("\"id\":\"id-1\""))
+
+    // targets-v4 스키마에 저장되고 대상별 localHost/localPort는 들어가지 않는다.
+    let stored = try XCTUnwrap(kv.string(forKey: TargetStore.v4Key))
+    let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(stored.utf8)) as? [String: Any])
+    let app = try XCTUnwrap(obj["app"] as? [String: Any])
+    XCTAssertEqual(app["localHost"] as? String, "127.0.0.1")
+    XCTAssertEqual(app["localPort"] as? Int, 43210)
+    XCTAssertTrue(obj["preferred"] is NSNull)
+    let targets = try XCTUnwrap(obj["targets"] as? [[String: Any]])
+    XCTAssertNil(targets[0]["localHost"])
+    XCTAssertNil(targets[0]["localPort"])
+
     // 지웠다가 다시 붙이면 새 id다.
-    deck.remove("https://one.example:1001")
-    deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
+    XCTAssertNotNil(deck.remove(id: "id-1"))
+    XCTAssertEqual(deck.upsertRecord(target("https://one.example:1001", "one.example", 1001, label: "One"))?.id, "id-3")
     XCTAssertEqual(deck.records().map(\.id), ["id-2", "id-3"])
   }
 
-  func testTargetsSavedBeforeIdsAreMigratedOnceToStableRandomIds() throws {
+  func testMigratesTargetsV3ToV4PreservingOrderLabelsRenamedIdsPreferredAndCookies() throws {
     let kv = InMemoryKeyValueStore()
-    let legacy: [String: Any] = [
-      "active": "https://one.example:1001",
+    let cookieJson = #"{"https://one.example:1001":{"fleet_console_pairing_1001":"pair-a"},"https://two.example:1002":{"fleet_console_pairing_1002":"pair-b"}}"#
+    kv.set(cookieJson, forKey: "fleet-mobile-cookies")
+
+    let v3: [String: Any] = [
+      "active": "https://two.example:1002",
+      "targets": [
+        [
+          "id": "existing-id-1",
+          "origin": "https://one.example:1001",
+          "hostname": "one.example",
+          "port": 1001,
+          "label": "Desk Mac",
+          "fingerprint": String(repeating: "A", count: 64),
+          "localHost": "127.0.0.1",
+          "localPort": 41001,
+          "renamed": true,
+        ],
+        [
+          "id": "existing-id-2",
+          "origin": "https://two.example:1002",
+          "hostname": "two.example",
+          "port": 1002,
+          "label": "Studio",
+          "fingerprint": String(repeating: "B", count: 64),
+          "localHost": "127.0.0.1",
+          "localPort": 41002,
+        ],
+      ],
+    ]
+    kv.set(String(decoding: try JSONSerialization.data(withJSONObject: v3), as: UTF8.self), forKey: TargetStore.legacyV3Key)
+
+    let store = TargetStore(store: kv)
+    let records = store.records()
+    XCTAssertEqual(records.map(\.id), ["existing-id-1", "existing-id-2"])
+    XCTAssertEqual(records.map(\.target.label), ["Desk Mac", "Studio"])
+    XCTAssertEqual(records.map(\.renamed), [true, false])
+    XCTAssertEqual(records.map(\.closed), [false, false])
+    XCTAssertEqual(store.preferredId(), "existing-id-2")
+    XCTAssertEqual(store.active()?.origin, "https://two.example:1002")
+
+    // targets-v4 쓰기 성공 후 targets-v3 키만 삭제, 같은 suite의 쿠키 키는 그대로 보존.
+    XCTAssertNotNil(kv.string(forKey: TargetStore.v4Key))
+    XCTAssertNil(kv.string(forKey: TargetStore.legacyV3Key))
+    XCTAssertEqual(kv.string(forKey: "fleet-mobile-cookies"), cookieJson)
+
+    // 새 대상 추가해도 preferred는 옛 active에서 온 값을 유지한다.
+    XCTAssertNotNil(store.upsertRecord(target("https://three.example:1003", "three.example", 1003, label: "Three")))
+    XCTAssertEqual(store.preferredId(), "existing-id-2")
+    // preferred 대상을 지우면 preferred가 nil이 된다.
+    XCTAssertNotNil(store.remove(id: "existing-id-2"))
+    XCTAssertNil(store.preferredId())
+  }
+
+  func testMigrationMintsMissingOrInvalidIdsBeforeResolvingPreferred() throws {
+    let kv = InMemoryKeyValueStore()
+    let v3: [String: Any] = [
+      "active": "https://two.example:1002",
       "targets": [
         ["origin": "https://one.example:1001", "hostname": "one.example", "port": 1001, "label": "One",
          "fingerprint": String(repeating: "A", count: 64), "localHost": "127.0.0.1", "localPort": 41001],
@@ -65,28 +119,114 @@ final class TargetStoreTests: XCTestCase {
          "fingerprint": String(repeating: "B", count: 64), "localHost": "127.0.0.1", "localPort": 41002],
       ],
     ]
-    kv.set(String(decoding: try JSONSerialization.data(withJSONObject: legacy), as: UTF8.self), forKey: "targets-v3")
-    let first = TargetStore(store: kv).records()
-    XCTAssertEqual(first.count, 2)
-    XCTAssertTrue(first.allSatisfy { TargetStore.isValidId($0.id) && UUID(uuidString: $0.id) != nil })
-    XCTAssertNotEqual(first[0].id, first[1].id)
-    XCTAssertEqual(TargetStore(store: kv).records().map(\.id), first.map(\.id))
-    XCTAssertEqual(TargetStore(store: kv).active()?.origin, "https://one.example:1001")
+    kv.set(String(decoding: try JSONSerialization.data(withJSONObject: v3), as: UTF8.self), forKey: TargetStore.legacyV3Key)
+
+    let first = TargetStore(store: kv)
+    let records = first.records()
+    XCTAssertEqual(records.count, 2)
+    XCTAssertTrue(records.allSatisfy { TargetStore.isValidId($0.id) && UUID(uuidString: $0.id) != nil })
+    XCTAssertNotEqual(records[0].id, records[1].id)
+    XCTAssertEqual(first.preferredId(), records[1].id)
+
+    // 재구성해도 같은 id와 preferred가 유지된다(멱등).
+    let reopened = TargetStore(store: kv)
+    XCTAssertEqual(reopened.records().map(\.id), records.map(\.id))
+    XCTAssertEqual(reopened.preferredId(), records[1].id)
   }
 
-  func testRenameKeepsPlaceIdAndActiveAndSurvivesARestart() throws {
+  func testMigrationSkipsSingleCorruptedTargetAndPreservesValidSiblings() throws {
+    let kv = InMemoryKeyValueStore()
+    let v3: [String: Any] = [
+      "active": "https://three.example:1003",
+      "targets": [
+        ["id": "ok-1", "origin": "https://one.example:1001", "hostname": "one.example", "port": 1001, "label": "One",
+         "fingerprint": String(repeating: "A", count: 64)],
+        "not-an-object",
+        ["id": "bad-fp", "origin": "https://two.example:1002", "hostname": "two.example", "port": 1002, "label": "Broken",
+         "fingerprint": "not-hex"],
+        ["id": "ok-3", "origin": "https://three.example:1003", "hostname": "three.example", "port": 1003, "label": "Three",
+         "fingerprint": String(repeating: "C", count: 64)],
+      ],
+    ]
+    kv.set(String(decoding: try JSONSerialization.data(withJSONObject: v3), as: UTF8.self), forKey: TargetStore.legacyV3Key)
+
+    let store = TargetStore(store: kv)
+    XCTAssertEqual(store.records().map(\.id), ["ok-1", "ok-3"])
+    XCTAssertEqual(store.preferredId(), "ok-3")
+    XCTAssertNil(kv.string(forKey: TargetStore.legacyV3Key))
+  }
+
+  func testMigrationDoesNotDeleteV3IfV4WriteFailsAndIsIdempotentAfterCrash() throws {
+    // 1. v4 쓰기가 실패하면 v3를 절대 지우지 않는다.
+    let failing = FailingV4WriteStore()
+    let v3: [String: Any] = [
+      "active": "https://one.example:1001",
+      "targets": [
+        ["id": "keep-1", "origin": "https://one.example:1001", "hostname": "one.example", "port": 1001, "label": "One",
+         "fingerprint": String(repeating: "A", count: 64)],
+      ],
+    ]
+    let v3Raw = String(decoding: try JSONSerialization.data(withJSONObject: v3), as: UTF8.self)
+    failing.set(v3Raw, forKey: TargetStore.legacyV3Key)
+    failing.failV4Writes = true
+
+    let firstAttempt = TargetStore(store: failing)
+    XCTAssertEqual(firstAttempt.records().map(\.id), ["keep-1"])
+    XCTAssertEqual(failing.string(forKey: TargetStore.legacyV3Key), v3Raw, "v4 쓰기 실패 시 v3를 유지해야 한다")
+    XCTAssertNil(failing.string(forKey: TargetStore.v4Key))
+
+    // 2. 다음 실행에서 v4 쓰기가 성공하면 v4가 저장되고 v3만 지워진다.
+    failing.failV4Writes = false
+    let secondAttempt = TargetStore(store: failing)
+    XCTAssertEqual(secondAttempt.records().map(\.id), ["keep-1"])
+    XCTAssertNotNil(failing.string(forKey: TargetStore.v4Key))
+    XCTAssertNil(failing.string(forKey: TargetStore.legacyV3Key))
+
+    // 3. v4 저장 직후 v3 삭제 전에 죽은 상황(v4와 v3가 모두 있음)에서도 멱등: v4를 우선하고 v3를 정리한다.
+    failing.set(v3Raw, forKey: TargetStore.legacyV3Key)
+    XCTAssertTrue(secondAttempt.setClosed(id: "keep-1", true))
+    let thirdAttempt = TargetStore(store: failing)
+    XCTAssertEqual(thirdAttempt.records().first?.closed, true)
+    XCTAssertNil(failing.string(forKey: TargetStore.legacyV3Key))
+  }
+
+  func testClosedFlagPersistsAcrossRestartAndClearsOnlyOnReopenOrReAdd() throws {
+    let kv = InMemoryKeyValueStore()
+    let deck = TargetStore(store: kv)
+    let rec = try XCTUnwrap(deck.upsertRecord(target("https://one.example:1001", "one.example", 1001, label: "One")))
+    XCTAssertFalse(rec.closed)
+
+    XCTAssertTrue(deck.setClosed(id: rec.id, true))
+    XCTAssertEqual(TargetStore(store: kv).find(id: rec.id)?.closed, true)
+
+    // rename은 closed를 지우지 않는다.
+    XCTAssertNotNil(deck.rename(id: rec.id, to: "Renamed"))
+    XCTAssertEqual(TargetStore(store: kv).find(id: rec.id)?.closed, true)
+
+    // reopen(setClosed false)이 지운다.
+    XCTAssertTrue(deck.setClosed(id: rec.id, false))
+    XCTAssertEqual(TargetStore(store: kv).find(id: rec.id)?.closed, false)
+
+    // 다시 closed를 세운 뒤 새 링크로 upsert(add)하면 closed가 지워지고 기존 id와 renamed 이름이 유지된다.
+    XCTAssertTrue(deck.setClosed(id: rec.id, true))
+    let repaired = try XCTUnwrap(deck.upsertRecord(target("https://one.example:1001", "one.example", 1001, label: "FromLink", fp: "D")))
+    XCTAssertEqual(repaired.id, rec.id)
+    XCTAssertEqual(repaired.target.label, "Renamed")
+    XCTAssertFalse(repaired.closed)
+    XCTAssertEqual(TargetStore(store: kv).find(id: rec.id)?.closed, false)
+  }
+
+  func testRenameKeepsPlaceIdAndSurvivesARestart() throws {
     let kv = InMemoryKeyValueStore()
     var counter = 0
     let deck = TargetStore(store: kv) { counter += 1; return "id-\(counter)" }
     deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
     deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two"))
-    let renamed = try XCTUnwrap(deck.rename("https://one.example:1001", to: "  Desk   Mac \u{200B} "))
-    XCTAssertEqual(renamed.label, "Desk Mac")
+    let renamed = try XCTUnwrap(deck.rename(id: "id-1", to: "  Desk   Mac \u{200B} "))
+    XCTAssertEqual(renamed.target.label, "Desk Mac")
     XCTAssertEqual(deck.records().map(\.id), ["id-1", "id-2"])
-    XCTAssertEqual(deck.active()?.origin, "https://two.example:1002")
     XCTAssertEqual(deck.records().first?.renamed, true)
     XCTAssertEqual(deck.records().last?.renamed, false)
-    // 앱을 다시 띄워도(새 저장소 인스턴스) 이름이 남는다.
     let reopened = TargetStore(store: kv)
     XCTAssertEqual(reopened.find("https://one.example:1001")?.label, "Desk Mac")
     XCTAssertEqual(reopened.records().first?.renamed, true)
@@ -95,11 +235,12 @@ final class TargetStoreTests: XCTestCase {
   func testRenameRefusesBlankTooLongAndUnknownConsoles() {
     let (deck, _) = makeStore()
     deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
-    XCTAssertNil(deck.rename("https://one.example:1001", to: "   "))
-    XCTAssertNil(deck.rename("https://one.example:1001", to: String(repeating: "가", count: 49)))
-    XCTAssertNil(deck.rename("https://gone.example:1003", to: "Gone"))
-    XCTAssertEqual(deck.find("https://one.example:1001")?.label, "One")
-    XCTAssertEqual(deck.rename("https://one.example:1001", to: String(repeating: "가", count: 48))?.label.count, 48)
+    let id = deck.records()[0].id
+    XCTAssertNil(deck.rename(id: id, to: "   "))
+    XCTAssertNil(deck.rename(id: id, to: String(repeating: "가", count: 49)))
+    XCTAssertNil(deck.rename(id: "missing-id", to: "Gone"))
+    XCTAssertEqual(deck.find(id: id)?.target.label, "One")
+    XCTAssertEqual(deck.rename(id: id, to: String(repeating: "가", count: 48))?.target.label.count, 48)
   }
 
   func testReAddingTheSameAddressKeepsTheNameThePersonChose() {
@@ -107,55 +248,31 @@ final class TargetStoreTests: XCTestCase {
     deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
     deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two"))
     deck.rename("https://one.example:1001", to: "Desk")
-    // 새 링크는 지문·루프백을 바꾸고 활성으로 만들지만, 사람이 정한 이름은 덮지 않는다.
     XCTAssertTrue(deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "From link", fp: "C")))
     XCTAssertEqual(deck.find("https://one.example:1001")?.label, "Desk")
     XCTAssertEqual(deck.find("https://one.example:1001")?.fingerprint, String(repeating: "C", count: 64))
-    XCTAssertEqual(deck.active()?.origin, "https://one.example:1001")
-    // 이름을 바꾼 적 없는 Console은 지금처럼 링크의 이름을 따른다.
     deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two from link"))
     XCTAssertEqual(deck.find("https://two.example:1002")?.label, "Two from link")
-    // 지웠다가 다시 추가하면 새 Console이므로 링크의 이름을 쓴다.
     deck.remove("https://one.example:1001")
     deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "Fresh"))
     XCTAssertEqual(deck.find("https://one.example:1001")?.label, "Fresh")
   }
 
-  func testRemoveClearsActiveOnlyForTheRemovedOrigin() {
+  func testCorruptEntryInV4IsSkippedWithoutDroppingValidSiblings() throws {
     let kv = InMemoryKeyValueStore()
     let deck = TargetStore(store: kv)
-    deck.upsert(target("https://one.example:1001", "one.example", 1001))
-    deck.upsert(target("https://two.example:1002", "two.example", 1002))
+    deck.upsert(target("https://one.example:1001", "one.example", 1001, label: "One"))
+    deck.upsert(target("https://two.example:1002", "two.example", 1002, label: "Two"))
 
-    XCTAssertTrue(deck.remove("https://two.example:1002"))
-    XCTAssertNil(deck.active())
-    XCTAssertEqual(deck.list().count, 1)
-    XCTAssertFalse(deck.remove("https://two.example:1002"))
-
-    deck.upsert(target("https://two.example:1002", "two.example", 1002))
-    XCTAssertTrue(deck.remove("https://one.example:1001"))
-    XCTAssertEqual(deck.active()?.origin, "https://two.example:1002")
-  }
-
-  func testStateSurvivesReconstructionAndInvalidEntriesAreDropped() throws {
-    let kv = InMemoryKeyValueStore()
-    TargetStore(store: kv).upsert(target("https://one.example:1001", "one.example", 1001))
-    XCTAssertEqual(TargetStore(store: kv).active()?.origin, "https://one.example:1001")
-
-    // fingerprint를 비-hex로 변조하면 재구성 시 유효성 검사에서 탈락해 deck이 빈다.
-    let stored = try XCTUnwrap(kv.string(forKey: "targets-v3"))
+    let stored = try XCTUnwrap(kv.string(forKey: TargetStore.v4Key))
     var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(stored.utf8)) as? [String: Any])
     var targets = try XCTUnwrap(obj["targets"] as? [[String: Any]])
     targets[0]["fingerprint"] = "not-hex"
     obj["targets"] = targets
-    kv.set(String(decoding: try JSONSerialization.data(withJSONObject: obj), as: UTF8.self), forKey: "targets-v3")
-    XCTAssertNil(TargetStore(store: kv).active())
-    XCTAssertTrue(TargetStore(store: kv).list().isEmpty)
+    kv.set(String(decoding: try JSONSerialization.data(withJSONObject: obj), as: UTF8.self), forKey: TargetStore.v4Key)
 
-    // 파싱 불가한 쓰레기는 저장 키를 지운다.
-    kv.set("garbage", forKey: "targets-v3")
-    XCTAssertTrue(TargetStore(store: kv).list().isEmpty)
-    XCTAssertNil(kv.string(forKey: "targets-v3"))
+    let reopened = TargetStore(store: kv)
+    XCTAssertEqual(reopened.list().map(\.origin), ["https://two.example:1002"])
   }
 
   func testResumeIdentityReusesSavedIdentityUnlessTheLiveGatewayHoldsIt() {
@@ -170,7 +287,6 @@ final class TargetStoreTests: XCTestCase {
     XCTAssertEqual(deck.resumeIdentity(stored, live: stored, hasLiveGateway: true) { fresh }, fresh)
   }
 
-  // LoopbackGatewayTest.kt 이식.
   func testLiveSameTargetGetsFreshIdentityButColdRestartReusesPersistedIdentity() {
     let activeIdentity = LoopbackIdentity(host: "127.0.0.1", port: 43871)
     let active = PersistedTarget(
@@ -189,5 +305,15 @@ final class TargetStoreTests: XCTestCase {
     let candidate = LoopbackIdentity(host: "127.0.0.1", port: 43872)
     XCTAssertEqual(restored.origin, "https://127.0.0.1:43871")
     XCTAssertNotEqual(restored, candidate)
+  }
+}
+
+private final class FailingV4WriteStore: KeyValueStore {
+  private var data: [String: String] = [:]
+  var failV4Writes = false
+  func string(forKey key: String) -> String? { data[key] }
+  func set(_ value: String?, forKey key: String) {
+    if failV4Writes && key == TargetStore.v4Key { return }
+    if let value { data[key] = value } else { data.removeValue(forKey: key) }
   }
 }

@@ -1,15 +1,35 @@
 import Foundation
 import os
 
-// 연결 파이프라인의 진단 로그. 사용자에게 보이는 에러 코드는 Android와 동일하게 유지해야
-// 하는데, 그 코드 하나로는 어느 단계에서 깨졌는지 구분되지 않는다(특히 generic catch가
-// 게이트웨이·키체인 실패까지 remote_link_unreachable로 뭉갠다). 단계와 실패 원인을 os_log로
-// 남겨 `xcrun simctl spawn booted log stream --predicate 'process == "Fleet"'` 로 읽을 수 있게 한다.
-//
-// 크리덴셜은 절대 남기지 않는다: 토큰·쿠키·링크 원문은 로그에 넣지 않으며, 단계 이름과
-// 에러 코드/설명만 남긴다.
+// 연결 파이프라인과 단일 게이트웨이의 진단 로그.
+// 규격 3절 "기기 로그":
+//   꼬리표(iOS 범주)는 `FleetGateway`. 경로, 쿼리, 주소, 쿠키, 링크, 본문은 절대 남기지 않는다.
+//   gw console <METHOD> <status> <ms>ms
+//   gw app <METHOD> <status> <ms>ms
+//   gw s <connectionId> <METHOD> <status> <ms>ms [<게이트웨이 오류>]
+//   gw ws <connectionId> open <status>
+//   gw ws <connectionId> end <ms>ms
+//   gw ch <connectionId> open <status> [<게이트웨이 오류>]
+//   gw ch <connectionId> end <status>
 enum FleetLog {
   private static let logger = Logger(subsystem: "com.dotobokuri.fleet.mobile", category: "console")
+  private static let gatewayLogger = Logger(subsystem: "com.dotobokuri.fleet.mobile", category: "FleetGateway")
+
+  private static let sinkLock = NSLock()
+  private static var _gatewaySink: ((String) -> Void)?
+  private static var _storageDropSink: ((String) -> Void)?
+
+  static func setGatewaySink(_ sink: ((String) -> Void)?) {
+    sinkLock.lock()
+    _gatewaySink = sink
+    sinkLock.unlock()
+  }
+
+  static func setStorageDropSink(_ sink: ((String) -> Void)?) {
+    sinkLock.lock()
+    _storageDropSink = sink
+    sinkLock.unlock()
+  }
 
   static func stage(_ name: String) {
     logger.notice("stage: \(name, privacy: .public)")
@@ -21,5 +41,60 @@ enum FleetLog {
 
   static func note(_ message: String) {
     logger.notice("\(message, privacy: .public)")
+  }
+
+  /// 규격 4.1절: 저장 상한을 넘은 store 메시지는 버리고 기기 로그에 키 이름만 남긴다(값은 절대 기록하지 않는다).
+  static func storageLimitExceeded(key: String) {
+    logger.warning("storage limit exceeded for key: \(key, privacy: .public)")
+    sinkLock.lock()
+    let sink = _storageDropSink
+    sinkLock.unlock()
+    sink?(key)
+  }
+
+  // MARK: - FleetGateway (규격 3절 기기 로그, 두 플랫폼 동일 형식)
+
+  static func gwConsole(method: String, status: Int, ms: Int) {
+    emitGateway("gw console \(method) \(status) \(max(0, ms))ms")
+  }
+
+  static func gwApp(method: String, status: Int, ms: Int) {
+    emitGateway("gw app \(method) \(status) \(max(0, ms))ms")
+  }
+
+  static func gwServer(id: String, method: String, status: Int, ms: Int, error: String? = nil) {
+    if let error, !error.isEmpty {
+      emitGateway("gw s \(id) \(method) \(status) \(max(0, ms))ms \(error)")
+    } else {
+      emitGateway("gw s \(id) \(method) \(status) \(max(0, ms))ms")
+    }
+  }
+
+  static func gwWsOpen(id: String, status: Int) {
+    emitGateway("gw ws \(id) open \(status)")
+  }
+
+  static func gwWsEnd(id: String, ms: Int) {
+    emitGateway("gw ws \(id) end \(max(0, ms))ms")
+  }
+
+  static func gwChannelOpen(id: String, status: Int, error: String? = nil) {
+    if let error, !error.isEmpty {
+      emitGateway("gw ch \(id) open \(status) \(error)")
+    } else {
+      emitGateway("gw ch \(id) open \(status)")
+    }
+  }
+
+  static func gwChannelEnd(id: String, status: Int) {
+    emitGateway("gw ch \(id) end \(status)")
+  }
+
+  private static func emitGateway(_ line: String) {
+    gatewayLogger.notice("\(line, privacy: .public)")
+    sinkLock.lock()
+    let sink = _gatewaySink
+    sinkLock.unlock()
+    sink?(line)
   }
 }
