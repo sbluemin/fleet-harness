@@ -13,8 +13,8 @@ vi.mock("../features/workspace/client/objective-records.js", async (importOrigin
   const { ConsoleHelpMenu } = await import("../core/client/src/chrome/components/command-band-system-cluster.js");
   return {
     ...actual,
-    ObjectiveRecords: (props: Record<string, unknown>) => {
-      if (!appMock.useRealApp) return <actual.ObjectiveRecords {...(props as never)} />;
+    ObjectiveRecords: (props: Parameters<typeof actual.ObjectiveRecords>[0]) => {
+      if (!appMock.useRealApp) return <actual.ObjectiveRecords {...props} />;
       return (
         <div data-testid="real-app-workspace">
           <ConsoleHelpMenu />
