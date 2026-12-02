@@ -14,6 +14,7 @@
     "ignoreDeprecations": "6.0",
     "skipLibCheck": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "noEmit": true,
     "types": [
       "node",

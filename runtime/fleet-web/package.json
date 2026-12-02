@@ -7,6 +7,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
+    "test": "node --test src/*.test.ts",
     "typecheck": "tsc --noEmit --incremental -p tsconfig.json"
   },
   "dependencies": {
