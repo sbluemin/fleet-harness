@@ -50,6 +50,8 @@ export interface ChromeServerIdentityRedaction {
   readonly port?: number | string | null;
   readonly address?: string | null;
   readonly fingerprint?: string | null;
+  /** Optional safe display label substituted for server origin/host/address tokens in notices. */
+  readonly displayLabel?: string | null;
 }
 
 export interface ChromeSnapshotCutouts {
@@ -92,37 +94,91 @@ function normalizeZoom(zoom: number): number {
   return Number.isFinite(zoom) && zoom >= 0.25 && zoom <= 5 ? zoom : 1;
 }
 
-function collectForbiddenTokens(identity: ChromeServerIdentityRedaction | null | undefined): string[] {
+interface ForbiddenTokenSpec {
+  readonly token: string;
+  readonly kind: "endpoint" | "secret";
+  readonly trailingNonDigit?: boolean;
+}
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function collectForbiddenTokenSpecs(
+  identity: ChromeServerIdentityRedaction | null | undefined,
+): ForbiddenTokenSpec[] {
   if (!identity) return [];
-  const raw: string[] = [];
-  const push = (value: string | number | null | undefined): void => {
+  const byLower = new Map<string, ForbiddenTokenSpec>();
+  const add = (
+    value: string | number | null | undefined,
+    kind: "endpoint" | "secret",
+    trailingNonDigit = false,
+  ): void => {
     if (value === null || value === undefined) return;
-    const text = String(value).trim().toLowerCase();
-    if (text.length >= 3) raw.push(text);
+    const text = String(value).trim();
+    if (text.length < 3) return;
+    const key = text.toLowerCase();
+    const existing = byLower.get(key);
+    // Prefer "secret" (strip to empty) over "endpoint" if the same literal appears in both roles.
+    if (!existing || (existing.kind === "endpoint" && kind === "secret")) {
+      byLower.set(key, { token: text, kind, trailingNonDigit });
+    }
   };
-  push(identity.origin);
-  push(identity.host);
-  push(identity.address);
-  push(identity.fingerprint);
-  if (identity.port !== null && identity.port !== undefined) {
-    const portStr = String(identity.port).trim();
-    if (/^\d{2,5}$/u.test(portStr)) raw.push(`:${portStr}`);
-  }
+
+  const portStr =
+    identity.port !== null && identity.port !== undefined && /^\d{2,5}$/u.test(String(identity.port).trim())
+      ? String(identity.port).trim()
+      : null;
+
+  const pushEndpoint = (raw: string | null | undefined): void => {
+    if (!raw) return;
+    const trimmed = raw.trim().replace(/\/+$/u, "");
+    if (!trimmed) return;
+    add(trimmed, "endpoint");
+    const unbracketed = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
+    if (unbracketed !== trimmed) add(unbracketed, "endpoint");
+    if (portStr && !trimmed.includes("://")) {
+      const hostWithPort = unbracketed.includes(":") ? `[${unbracketed}]:${portStr}` : `${unbracketed}:${portStr}`;
+      add(hostWithPort, "endpoint", true);
+    }
+  };
+
+  pushEndpoint(identity.origin);
+  pushEndpoint(identity.host);
+  pushEndpoint(identity.address);
+
   if (identity.origin) {
     try {
       const parsed = new URL(identity.origin);
-      push(parsed.hostname);
-      if (parsed.port) raw.push(`:${parsed.port}`);
-      if (parsed.host) push(parsed.host);
+      add(parsed.origin, "endpoint");
+      if (parsed.host) add(parsed.host, "endpoint", parsed.port.length > 0);
+      if (parsed.hostname) add(parsed.hostname, "endpoint");
+      if (parsed.port && /^\d{2,5}$/u.test(parsed.port)) {
+        add(`:${parsed.port}`, "secret", true);
+      }
     } catch {
       /* Non-URL origin string already added verbatim above. */
     }
   }
-  if (identity.fingerprint) {
-    const bare = identity.fingerprint.replace(/^sha(?:1|256|384|512):/iu, "").replace(/:/gu, "").trim().toLowerCase();
-    if (bare.length >= 8) raw.push(bare);
+
+  if (portStr) {
+    add(`:${portStr}`, "secret", true);
   }
-  return [...new Set(raw)];
+
+  if (identity.fingerprint) {
+    const fp = identity.fingerprint.trim();
+    add(fp, "secret");
+    const withoutPrefix = fp.replace(/^sha(?:1|256|384|512)\s*:/iu, "").trim();
+    if (withoutPrefix.length >= 8) add(withoutPrefix, "secret");
+    const bare = withoutPrefix.replace(/:/gu, "").trim();
+    if (bare.length >= 8) add(bare, "secret");
+  }
+
+  return [...byLower.values()].sort((a, b) => b.token.length - a.token.length);
+}
+
+function collectForbiddenTokens(identity: ChromeServerIdentityRedaction | null | undefined): string[] {
+  return collectForbiddenTokenSpecs(identity).map((spec) => spec.token.toLowerCase());
 }
 
 function containsServerIdentityOrNetworkCoord(
@@ -167,19 +223,75 @@ export function sanitizeExecutionHostLabel(
 }
 
 /**
- * Sanitize user-facing chrome notice / info text so no server origin, host, port, IP, or
- * fingerprint leaks into toast notifications.
+ * Narrowly redact only exact connected Console server identity values (origin, host, port,
+ * address, fingerprint) from user-facing chrome notice / info text.
+ *
+ * Unlike `sanitizeExecutionHostLabel`, this does NOT apply heuristic URL/port/IP/hex matching:
+ * browsed web page URLs and clock times (e.g. "12:30") pass through verbatim.
+ *
+ * When a server token appears, ONLY that token is stripped (or replaced with a validated
+ * `redaction.displayLabel`). `emptyFallback` is used ONLY if stripping removes the entire string
+ * (pass `null` for `info` toasts so an informational message is never replaced with an error).
  */
 export function sanitizeChromeNotice(
   text: string | null | undefined,
-  fallback: string,
+  emptyFallback: string | null,
   redaction?: ChromeServerIdentityRedaction | null,
 ): string | null {
   if (text === null || text === undefined || text.length === 0) return null;
-  if (containsServerIdentityOrNetworkCoord(text, redaction)) {
-    return fallback;
+  const specs = collectForbiddenTokenSpecs(redaction);
+  if (specs.length === 0) return text;
+
+  const safeDisplayLabel = redaction?.displayLabel
+    ? sanitizeExecutionHostLabel(redaction.displayLabel, { ...redaction, displayLabel: null })
+    : null;
+
+  let out = text;
+  let changed = false;
+
+  for (const spec of specs) {
+    const suffix = spec.trailingNonDigit ? "(?!\\d)" : "";
+    const pattern = new RegExp(`${escapeRegExp(spec.token)}${suffix}`, "giu");
+    const replacement = spec.kind === "endpoint" && safeDisplayLabel ? safeDisplayLabel : "";
+    const next = out.replace(pattern, replacement);
+    if (next !== out) {
+      out = next;
+      changed = true;
+    }
   }
-  return text;
+
+  // Also strip explicit "port <serverPort>" phrases for the connected server's port.
+  const portCandidates = new Set<string>();
+  if (redaction?.port !== null && redaction?.port !== undefined && /^\d{2,5}$/u.test(String(redaction.port).trim())) {
+    portCandidates.add(String(redaction.port).trim());
+  }
+  if (redaction?.origin) {
+    try {
+      const parsedPort = new URL(redaction.origin).port;
+      if (/^\d{2,5}$/u.test(parsedPort)) portCandidates.add(parsedPort);
+    } catch {
+      /* Ignore non-URL origin. */
+    }
+  }
+  for (const portStr of portCandidates) {
+    const portPhrase = new RegExp(`\\bport\\s+${escapeRegExp(portStr)}\\b`, "giu");
+    const next = out.replace(portPhrase, "");
+    if (next !== out) {
+      out = next;
+      changed = true;
+    }
+  }
+
+  if (!changed) return text;
+
+  const cleaned = out
+    .replace(/\(\s*\)|\[\s*\]/gu, "")
+    .replace(/[ \t]{2,}/gu, " ")
+    .replace(/\s+([,.;!?])/gu, "$1")
+    .trim();
+
+  if (cleaned.length === 0) return emptyFallback;
+  return cleaned;
 }
 
 /** Explicitly whitelist fields on `DesktopBrowserChrome` so no extra server fields pass through. */
@@ -443,8 +555,10 @@ export function projectChromeSnapshot(input: ChromeSnapshotProjectionInput): Chr
     : { passwordPrompt: null, passwordPicker: null };
 
   const safeNotice = sanitizeChromeNotice(input.notice, t("requestFailed"), input.serverIdentity);
+  // Informational toasts NEVER fall back to an error message ("requestFailed"); if stripping server
+  // tokens removes the entire message, omit the info toast cleanly (`null`).
   const safeInfoText = input.info
-    ? sanitizeChromeNotice(input.info.text, t("requestFailed"), input.serverIdentity)
+    ? sanitizeChromeNotice(input.info.text, null, input.serverIdentity)
     : null;
   const safeInfo: ChromeInfoNotice | null =
     input.info && safeInfoText !== null

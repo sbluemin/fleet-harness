@@ -622,6 +622,50 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     await expect(pending).resolves.toEqual({ delivered: false });
   });
 
+  it("assembles error notices from known server error codes and never forwards arbitrary raw server error text", async () => {
+    const ref: ChromeSurfaceRef = { connectionId: "remote-1", surfaceId: "s-1" };
+    const fake = createFakeSurface({ ref, kind: "managed" });
+    const { events } = createFakePageEvents();
+    const responses: Array<Record<string, unknown>> = [
+      { error: "browser_url_invalid", url: "file:///etc/passwd", message: "file: URLs blocked on https://secret-console.internal:62593" },
+      { error: "chrome_cookies_locked", message: "raw sqlite lock at /Users/secret/path" },
+      { error: "browser_tab_limit", limit: 12, spaceId: "default", message: "raw English agent message" },
+      { error: "browser_request_failed", message: "ECONNREFUSED https://secret-console.internal:62593 sha256:abcdef0123456789" },
+    ];
+    let idx = 0;
+    fake.setFetchHandler(() =>
+      new Response(JSON.stringify(responses[idx++] ?? {}), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const bundle = createChromeBridgeHandlers({
+      resolver: createSingleConsoleSurfaceResolver({ getActiveSurface: () => fake.surface }),
+      pageEvents: events,
+      lang: () => "ko",
+    });
+    const caller: ChromeBridgeCaller = { kind: "screen", windowId: "win-main" };
+
+    await bundle.dispatch("chrome.navigate", { surface: ref, url: "file:///etc/passwd" }, caller);
+    await bundle.dispatch("chrome.importChromeProfile", { surface: ref, profileId: "Default" }, caller);
+    await bundle.dispatch("chrome.newTab", { surface: ref }, caller);
+    await bundle.dispatch("chrome.newTab", { surface: ref }, caller);
+
+    const errorNotices = fake.notices.filter((n) => n.kind === "error").map((n) => n.text);
+    expect(errorNotices).toEqual([
+      "플릿 브라우저는 file: 주소를 열 수 없어요. 폴더를 HTTP로 띄워 열어 주세요.",
+      "Google Chrome이 쿠키 데이터베이스를 열고 있어요. Chrome을 닫고 다시 가져와 주세요.",
+      "이 스페이스에는 탭을 12개까지 열 수 있어요. 하나를 닫고 다시 열어 주세요.",
+      "브라우저가 요청을 처리하지 못했어요.",
+    ]);
+    for (const notice of errorNotices) {
+      expect(notice).not.toContain("secret-console.internal");
+      expect(notice).not.toContain("62593");
+      expect(notice).not.toContain("/Users/secret");
+    }
+  });
+
   it("mounts directly onto src/screen-bridge.ts createScreenBridgeDispatcher with name, validation, budget, detachedAllowed, and bridge_rejected errors", async () => {
     const ref: ChromeSurfaceRef = { connectionId: "home", surfaceId: "s-1" };
     const fake = createFakeSurface({ ref, kind: "managed" });

@@ -7,6 +7,7 @@ import type { PasswordPrompt } from "../src/browser-password-page.js";
 import {
   createChromeSnapshotPublisher,
   projectChromeSnapshot,
+  sanitizeChromeNotice,
   sanitizeExecutionHostLabel,
 } from "../src/browser-chrome-bridge/index.js";
 
@@ -105,6 +106,12 @@ describe("ChromeSnapshot projection & security redaction invariants", () => {
     expect(managedJson).not.toContain(serverPort);
     expect(managedJson).not.toContain(serverFingerprint);
     expect(managedJson).not.toContain(bareFingerprint);
+
+    // Server tokens are stripped in place while surrounding notice/info context stays intact;
+    // info NEVER turns into the error message ("requestFailed").
+    expect(managedSnapshot.notice).toContain("Connect failed to");
+    expect(managedSnapshot.info?.text).toContain("Reconnecting to");
+    expect(managedSnapshot.info?.text).not.toContain("could not complete");
 
     // Masked password summary preserves only length, presence, and local reveal capability.
     expect(managedSnapshot.passwordPrompt).toEqual({
@@ -253,6 +260,83 @@ describe("ChromeSnapshot projection & security redaction invariants", () => {
     expect(wslViewOnly.leading).toBe(38);
     expect(wslViewOnly.trailing).toBe(0);
     expect(wslViewOnly.importUnavailable).toBe(false);
+  });
+
+  it("preserves web page URLs and clock times in notice/info while stripping only exact server identity tokens", () => {
+    const serverIdentity = {
+      origin: "https://console-box.internal:62593",
+      host: "console-box.internal",
+      port: "62593",
+      address: "10.42.99.7",
+      fingerprint: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    };
+
+    // 1. Notices and info carrying browsed web page URLs, ports, timestamps ("12:30"), or hashes pass verbatim.
+    const pageNotice = "Could not open https://docs.example.org:8443/guide at 12:30";
+    const pageInfo = "Imported cookies for https://app.example.com/login at 14:05 (id abcdef0123456789abcdef0123456789)";
+    const benignSnap = projectChromeSnapshot({
+      surface: { connectionId: "remote-1", surfaceId: "s-1" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: sampleChrome(),
+      spaceId: "default",
+      pinned: false,
+      orientation: "vertical",
+      autoExpand: true,
+      zoom: 1,
+      busy: false,
+      notice: pageNotice,
+      info: { text: pageInfo },
+      suggest: null,
+      draft: null,
+      serverIdentity,
+    });
+    expect(benignSnap.notice).toBe(pageNotice);
+    expect(benignSnap.info).toEqual({ text: pageInfo });
+
+    // 2. When server host/port/fingerprint appear inside a message, ONLY those server tokens are removed
+    //    (or replaced with displayLabel), keeping the rest of the message and timestamps intact.
+    const stripped = sanitizeChromeNotice(
+      "Sync delayed for console-box.internal:62593 (fp 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08) at 12:30",
+      null,
+      serverIdentity,
+    );
+    expect(stripped).toContain("Sync delayed for");
+    expect(stripped).toContain("at 12:30");
+    expect(stripped).not.toContain("console-box.internal");
+    expect(stripped).not.toContain("62593");
+    expect(stripped).not.toContain("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08");
+
+    const labeled = sanitizeChromeNotice(
+      "Reconnecting to console-box.internal:62593 at 12:30",
+      null,
+      { ...serverIdentity, displayLabel: "Office Mac" },
+    );
+    expect(labeled).toBe("Reconnecting to Office Mac at 12:30");
+
+    // 3. Info toast containing ONLY a server origin omits info (`null`) and NEVER becomes "requestFailed",
+    //    whereas an error notice containing ONLY a server origin falls back to "requestFailed".
+    const emptiedSnap = projectChromeSnapshot({
+      surface: { connectionId: "remote-1", surfaceId: "s-1" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: sampleChrome(),
+      spaceId: "default",
+      pinned: false,
+      orientation: "vertical",
+      autoExpand: true,
+      zoom: 1,
+      busy: false,
+      notice: serverIdentity.origin,
+      info: { text: serverIdentity.origin },
+      suggest: null,
+      draft: null,
+      serverIdentity,
+    });
+    expect(emptiedSnap.info).toBeNull();
+    expect(emptiedSnap.notice).toBe("The browser could not complete that request.");
   });
 });
 
