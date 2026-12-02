@@ -34,7 +34,9 @@ function checkSpecifier(file, specifier) {
   } else if (specifier.startsWith("@fleet-") || specifier.startsWith("@dotobokuri/")) {
     const name = specifier.split("/").slice(0, 2).join("/");
     if (!permitted.has(name)) report(file, `foundation imports ${specifier}`);
-    else if (/\/(src|internal)\//.test(specifier)) report(file, `private source import: ${specifier}`);
+    // fleet-protocol is consumed as source through declared path exports (./foundation/*, ./features/*), so a
+    // "/src/" segment there is a public path. check-package-boundary.mjs rejects undeclared protocol subpaths.
+    else if (name !== "@fleet-console/protocol" && /\/(src|internal)\//.test(specifier)) report(file, `private source import: ${specifier}`);
   }
 }
 for (const foundation of foundations) {
