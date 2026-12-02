@@ -2,10 +2,11 @@ import { API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { describe, expect, it } from "vitest";
 
 import {
-  ConnectionClosedError,
+  ConnectionHaltedError,
   createConnection,
   createSocketOpenError,
   createTransportError,
+  REQUIRED_API_MINOR,
 } from "../connection/index.js";
 import {
   createFakeConnectionTimers,
@@ -133,7 +134,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     });
     expect(transport.socketCalls).toHaveLength(0);
 
-    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionClosedError);
+    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionHaltedError);
     expect(transport.requests.length).toBe(requestCountAtIncompat);
     conn.dispose();
   });
@@ -154,6 +155,8 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(conn.contract.get()?.contract).toEqual({ major: 1, minor: 1 });
     conn.dispose();
 
+    expect(REQUIRED_API_MINOR).toBe(0);
+
     const futureTransport = createFakeConnectionTransport({
       home: true,
       onRequest: () => createJsonResponse({
@@ -165,6 +168,21 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     await flushMicrotasks();
     expect(futureConn.status.get()).toBe("incompatible");
     futureConn.dispose();
+
+    // Non-contract 200 (e.g. proxy/captive-portal HTML) is treated as unreachable (reconnecting), not incompatible.
+    const htmlTransport = createFakeConnectionTransport({
+      home: true,
+      onRequest: () => new Response("<html><body>Proxy Sign-In</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    });
+    const htmlConn = createConnection(htmlTransport, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    expect(htmlConn.status.get()).toBe("reconnecting");
+    expect(htmlConn.contract.get()).toBeNull();
+    expect(timers.pendingCount()).toBe(1);
+    htmlConn.dispose();
   });
 
   it("coalesces concurrent unreasoned 401s into one silent join('session-lost') without changing open status", async () => {
@@ -273,7 +291,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(transport.requests).toHaveLength(0);
     expect(transport.joins).toHaveLength(0);
 
-    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionClosedError);
+    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionHaltedError);
     expect(conn.events("/api/v1/objectives/events").state.get()).toBe("closed");
     await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
       kind: "unavailable",
@@ -683,6 +701,53 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     conn.dispose();
   });
 
+  it("probes GET /api/v1/contract on an unreachable request before changing status and recovers early when a request succeeds while reconnecting", async () => {
+    const timers = createFakeConnectionTimers();
+    const transport = createFakeConnectionTransport({ home: true });
+    const conn = createConnection(transport, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+
+    // 1. One request fails unreachable, but coalesced contract probe answers 200 → never flashes reconnecting.
+    const transitions: string[] = [];
+    conn.status.subscribe(() => transitions.push(conn.status.get()));
+
+    transport.enqueueRequestFor("/api/v1/upload", () => {
+      throw createTransportError("unreachable", "reset by peer");
+    });
+    transport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+
+    await expect(conn.request("/api/v1/upload")).rejects.toMatchObject({ transport: "unreachable" });
+    await flushMicrotasks();
+    expect(transitions).toEqual([]);
+    expect(conn.status.get()).toBe("open");
+    expect(timers.pendingCount()).toBe(0);
+
+    // 2. Request fails unreachable AND follow-up contract probe fails unreachable → transitions to reconnecting.
+    transport.enqueueRequestFor("/api/v1/upload", () => {
+      throw createTransportError("unreachable", "offline");
+    });
+    transport.enqueueRequestFor(API_CONTRACT_PATH, () => {
+      throw createTransportError("unreachable", "offline");
+    });
+
+    await expect(conn.request("/api/v1/upload")).rejects.toMatchObject({ transport: "unreachable" });
+    await flushMicrotasks();
+    expect(transitions).toEqual(["reconnecting"]);
+    expect(conn.status.get()).toBe("reconnecting");
+    expect(timers.pendingCount()).toBe(1);
+
+    // 3. While reconnecting, a non-401 HTTP answer triggers immediate recovery without waiting out the backoff timer.
+    transport.enqueueRequestFor("/api/v1/status", createJsonResponse({ ok: true }, 200));
+    transport.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+    const res = await conn.request("/api/v1/status");
+    expect(res.status).toBe(200);
+    await flushMicrotasks();
+    expect(conn.status.get()).toBe("open");
+    expect(timers.pendingCount()).toBe(0);
+    conn.dispose();
+  });
+
   it("handles wake() in reconnecting, open, and all three halted states", async () => {
     const timers = createFakeConnectionTimers();
 
@@ -717,7 +782,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(stream.state.get()).toBe("open");
     cRecon.dispose();
 
-    // 3. halted states (closed, unauthorized, incompatible): wake is a strict no-op.
+    // 3. closed and unauthorized: wake is a strict no-op.
     const tClosed = createFakeConnectionTransport({ initialClosed: true });
     const cClosed = createConnection(tClosed, defaultOptions(timers));
     cClosed.wake("online");
@@ -736,18 +801,129 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     expect(tUnauth.joins).toHaveLength(1);
     expect(tUnauth.requests).toHaveLength(0);
     cUnauth.dispose();
+  });
 
-    const tIncompat = createFakeConnectionTransport({
-      home: true,
-      onRequest: () => new Response(null, { status: 404 }),
+  it("re-checks incompatible on wake() and reopen() across 200, unreasoned 401, persistent 404, and unreachable without timers", async () => {
+    const timers = createFakeConnectionTimers();
+
+    // 1. wake() on incompatible → server updated (200 compatible) → opens from start (join('open') + contract) → open.
+    const tWake200 = createFakeConnectionTransport();
+    tWake200.enqueueJoin({ kind: "joined", access: null });
+    tWake200.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    const cWake200 = createConnection(tWake200, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(cWake200.status.get()).toBe("incompatible");
+    expect(cWake200.access.get()).toBeNull();
+
+    tWake200.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+    tWake200.enqueueJoin({ kind: "joined", access: "full" });
+    tWake200.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+    cWake200.wake("online");
+    await flushMicrotasks();
+    expect(cWake200.status.get()).toBe("open");
+    expect(cWake200.access.get()).toBe("full");
+    expect(tWake200.joins).toEqual([{ cause: "open" }, { cause: "open" }]);
+    cWake200.dispose();
+
+    // 2. wake() on incompatible → server updated & restarted (unreasoned 401) → opens from start → open.
+    const tWake401 = createFakeConnectionTransport();
+    tWake401.enqueueJoin({ kind: "joined", access: null });
+    tWake401.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    const cWake401 = createConnection(tWake401, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(cWake401.status.get()).toBe("incompatible");
+
+    tWake401.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse({ error: "unauthorized" }, 401));
+    tWake401.enqueueJoin({ kind: "joined", access: "monitoring" });
+    tWake401.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+    cWake401.wake("resume");
+    await flushMicrotasks();
+    expect(cWake401.status.get()).toBe("open");
+    expect(cWake401.access.get()).toBe("monitoring");
+    expect(tWake401.joins).toEqual([{ cause: "open" }, { cause: "open" }]);
+    cWake401.dispose();
+
+    // 3. reopen() on incompatible → server updated (200 compatible) → open (home server opens in 1 contract request).
+    const tReopen200 = createFakeConnectionTransport({ home: true });
+    tReopen200.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    const cReopen200 = createConnection(tReopen200, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    expect(cReopen200.status.get()).toBe("incompatible");
+
+    tReopen200.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+    cReopen200.reopen();
+    await flushMicrotasks();
+    expect(cReopen200.status.get()).toBe("open");
+    expect(tReopen200.requests.filter((r) => r.path === API_CONTRACT_PATH)).toHaveLength(2);
+    cReopen200.dispose();
+
+    // 4. reopen() on incompatible → server updated & restarted (unreasoned 401) → join('open') → contract → open.
+    const tReopen401 = createFakeConnectionTransport();
+    tReopen401.enqueueJoin({ kind: "joined", access: null });
+    tReopen401.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    const cReopen401 = createConnection(tReopen401, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(cReopen401.status.get()).toBe("incompatible");
+
+    tReopen401.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse({ error: "unauthorized" }, 401));
+    tReopen401.enqueueJoin({ kind: "joined", access: "full" });
+    tReopen401.enqueueRequestFor(API_CONTRACT_PATH, createJsonResponse(DEFAULT_CONNECTION_TEST_CONTRACT, 200));
+    cReopen401.reopen();
+    await flushMicrotasks();
+    expect(cReopen401.status.get()).toBe("open");
+    expect(cReopen401.access.get()).toBe("full");
+    expect(tReopen401.joins).toEqual([{ cause: "open" }, { cause: "open" }]);
+    cReopen401.dispose();
+
+    // 5. Still 404 → stays incompatible with exactly one probe per event, 0 timers; unreachable → stays incompatible, 0 timers.
+    const tStay = createFakeConnectionTransport({ home: true });
+    tStay.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    const cStay = createConnection(tStay, defaultOptions(timers, { id: "home", kind: "home" }));
+    await flushMicrotasks();
+    expect(cStay.status.get()).toBe("incompatible");
+    expect(tStay.requests).toHaveLength(1);
+
+    tStay.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    cStay.wake("resume");
+    await flushMicrotasks();
+    expect(cStay.status.get()).toBe("incompatible");
+    expect(tStay.requests).toHaveLength(2);
+    expect(timers.pendingCount()).toBe(0);
+
+    tStay.enqueueRequestFor(API_CONTRACT_PATH, () => {
+      throw createTransportError("unreachable", "offline");
     });
-    const cIncompat = createConnection(tIncompat, defaultOptions(timers, { id: "home", kind: "home" }));
+    cStay.reopen();
     await flushMicrotasks();
-    expect(cIncompat.status.get()).toBe("incompatible");
-    cIncompat.wake("resume");
+    expect(cStay.status.get()).toBe("incompatible");
+    expect(tStay.requests).toHaveLength(3);
+    expect(timers.pendingCount()).toBe(0);
+
+    // 6. pairing-needed on incompatible re-check → unauthorized; 401 with reason → closed.
+    tStay.enqueueRequestFor(API_CONTRACT_PATH, () => {
+      throw createTransportError("pairing-needed", "cert changed");
+    });
+    cStay.wake("online");
     await flushMicrotasks();
-    expect(tIncompat.requests).toHaveLength(1);
-    cIncompat.dispose();
+    expect(cStay.status.get()).toBe("unauthorized");
+    cStay.dispose();
+
+    const tStayClosed = createFakeConnectionTransport();
+    tStayClosed.enqueueJoin({ kind: "joined", access: null });
+    tStayClosed.enqueueRequestFor(API_CONTRACT_PATH, new Response(null, { status: 404 }));
+    const cStayClosed = createConnection(tStayClosed, defaultOptions(timers));
+    await flushMicrotasks();
+    expect(cStayClosed.status.get()).toBe("incompatible");
+
+    tStayClosed.enqueueRequestFor(
+      API_CONTRACT_PATH,
+      createJsonResponse({ error: "unauthorized", reason: "reclaimed" }, 401),
+    );
+    cStayClosed.reopen();
+    await flushMicrotasks();
+    expect(cStayClosed.status.get()).toBe("closed");
+    expect(tStayClosed.closedFlag.value).toBe(true);
+    cStayClosed.dispose();
   });
 
   it("leaves zero timers, zero open streams, and zero open sockets after dispose()", async () => {
@@ -780,7 +956,7 @@ describe("createConnection (contract sections 5, 6.1, 7.1, 7.2)", () => {
     const joinsAfter = transport.joins.length;
     conn.wake("online");
     conn.reopen();
-    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionClosedError);
+    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(ConnectionHaltedError);
     expect(conn.events("/api/v1/objectives/events").state.get()).toBe("closed");
     await expect(conn.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({
       kind: "unavailable",

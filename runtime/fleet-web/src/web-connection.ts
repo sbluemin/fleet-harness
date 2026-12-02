@@ -1,5 +1,5 @@
 import {
-  ConnectionClosedError,
+  ConnectionHaltedError,
   createConnection,
   createSocketOpenError,
   createTransportError,
@@ -20,7 +20,7 @@ const CHAT_TICKET_PATH = "/api/v1/agent/ticket";
 const TERMINAL_WS_PATH = "/api/v1/terminal/ws";
 const CLOSED_STORAGE_KEY = "fleet-web.connection.closed";
 
-export { ConnectionClosedError as WebConnectionClosedError };
+export { ConnectionHaltedError, ConnectionHaltedError as WebConnectionClosedError };
 export type WebServerConnection = ManagedConnection;
 
 export interface MutableSlotValue<T> extends SlotValue<T> {

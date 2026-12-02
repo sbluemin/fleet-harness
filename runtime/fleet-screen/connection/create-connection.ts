@@ -4,7 +4,6 @@
 // No browser, desktop or mobile global is read here — every network call, credential and storage flag
 // crosses the injected `ConnectionTransport`.
 import {
-  API_CONTRACT_MINOR,
   API_CONTRACT_PATH,
   judgeApiContract,
   type ApiContractInfo,
@@ -29,6 +28,9 @@ import type {
   TransportEventStream,
 } from "./transport.js";
 
+/** Lowest API contract minor this screen build requires (contract section 5). */
+export const REQUIRED_API_MINOR = 0;
+
 const DEFAULT_RECONNECT_BASE_MS = 1_000;
 const DEFAULT_RECONNECT_MAX_MS = 15_000;
 
@@ -46,13 +48,13 @@ interface ConnectionTimers {
 }
 
 /** Rejected by `ServerConnection.request` when the connection is halted (`closed`, `unauthorized`, `incompatible`, or disposed). */
-export class ConnectionClosedError extends Error {
+export class ConnectionHaltedError extends Error {
   readonly connectionId: string;
   readonly status: HaltedStatus;
 
   constructor(connectionId: string, status: HaltedStatus = "closed") {
     super(`Connection "${connectionId}" is ${status}`);
-    this.name = "ConnectionClosedError";
+    this.name = "ConnectionHaltedError";
     this.connectionId = connectionId;
     this.status = status;
   }
@@ -244,7 +246,7 @@ export const createConnection: CreateConnection = (
 ): ManagedConnection => {
   const wire = bindTransport(transport);
   const timers = options.timers ?? defaultTimers();
-  const requiredMinor = options.requiredMinor ?? API_CONTRACT_MINOR;
+  const requiredMinor = options.requiredMinor ?? REQUIRED_API_MINOR;
   const baseMs = Math.max(0, options.reconnect?.baseMs ?? DEFAULT_RECONNECT_BASE_MS);
   const maxMs = Math.max(baseMs, options.reconnect?.maxMs ?? DEFAULT_RECONNECT_MAX_MS);
 
@@ -260,6 +262,7 @@ export const createConnection: CreateConnection = (
   let inFlightJoin: Promise<JoinAttemptOutcome> | null = null;
   let inFlightProbe: Promise<ContractProbeOutcome> | null = null;
   let inFlightRecovery: Promise<void> | null = null;
+  let inFlightIncompatibleRecheck: Promise<void> | null = null;
   let joinGeneration = 0;
   let reconnectTimer: unknown = null;
   let hasReconnectTimer = false;
@@ -449,7 +452,12 @@ export const createConnection: CreateConnection = (
     if (response.status === 200) {
       const info = parseApiContractInfo(await readClonedJson(response));
       if (disposed || isHaltedStatus(status.get())) return "stop";
-      if (info === null || judgeApiContract(info, requiredMinor) !== "compatible") {
+      if (info === null) {
+        // An unparseable 200 (e.g. proxy or captive portal HTML) is treated as unreachable, not incompatible (section 5).
+        scheduleReconnect(null, false);
+        return "wait-reconnect";
+      }
+      if (judgeApiContract(info, requiredMinor) !== "compatible") {
         contract.set(info);
         transitionToIncompatible();
         return "stop";
@@ -546,10 +554,10 @@ export const createConnection: CreateConnection = (
     const normalized = assertContractPath(path);
     const current = status.get();
     if (disposed) {
-      throw new ConnectionClosedError(options.id, "closed");
+      throw new ConnectionHaltedError(options.id, "closed");
     }
     if (isHaltedStatus(current)) {
-      throw new ConnectionClosedError(options.id, current);
+      throw new ConnectionHaltedError(options.id, current);
     }
 
     const generationBeforeFirst = joinGeneration;
@@ -562,13 +570,20 @@ export const createConnection: CreateConnection = (
         if (classifyTransportError(error) === "pairing-needed") {
           transitionToUnauthorized();
         } else {
-          scheduleReconnect(null, false);
+          // One unreachable request does not flip status by itself; let a single coalesced contract probe decide (section 7.1).
+          void probeAfterTransportDrop();
         }
       }
       throw error;
     }
 
     if (first.status !== 401 || disposed || isHaltedStatus(status.get())) {
+      if (first.status !== 401 && !disposed && status.get() === "reconnecting") {
+        // Server answered while reconnecting: trigger recovery immediately instead of waiting out the timer.
+        clearReconnectTimer();
+        reconnectDelayMs = baseMs;
+        void runRecoveryAttempt();
+      }
       return first;
     }
 
@@ -603,7 +618,7 @@ export const createConnection: CreateConnection = (
         if (classifyTransportError(error) === "pairing-needed") {
           transitionToUnauthorized();
         } else {
-          scheduleReconnect(null, false);
+          void probeAfterTransportDrop();
         }
       }
       throw error;
@@ -618,12 +633,92 @@ export const createConnection: CreateConnection = (
         // A 401 right after a join is not answered with another join (section 7.1).
         scheduleReconnect(null, true);
       }
+    } else if (replayed.status !== 401 && !disposed && status.get() === "reconnecting") {
+      clearReconnectTimer();
+      reconnectDelayMs = baseMs;
+      void runRecoveryAttempt();
     }
 
     return replayed;
   }
 
+  /**
+   * Event-driven single contract re-check while `incompatible` (triggered by `wake` or `reopen`).
+   * Unless the server still answers 404 or an incompatible version, opens again from the start so an updated
+   * server that restarted (losing old sessions) gets a fresh `join("open")` and `access` level.
+   * Transient errors leave the connection `incompatible` without starting reconnect timers.
+   */
+  function recheckIncompatible(): Promise<void> {
+    if (inFlightIncompatibleRecheck !== null) return inFlightIncompatibleRecheck;
+    inFlightIncompatibleRecheck = (async (): Promise<void> => {
+      if (disposed || status.get() !== "incompatible") return;
+
+      let response: Response;
+      try {
+        response = await wire.request(API_CONTRACT_PATH, { method: "GET" });
+      } catch (error) {
+        if (disposed || status.get() !== "incompatible") return;
+        if (classifyTransportError(error) === "pairing-needed") {
+          transitionToUnauthorized();
+        }
+        return;
+      }
+
+      if (disposed || status.get() !== "incompatible") return;
+
+      if (response.status === 404) {
+        contract.set(null);
+        return;
+      }
+
+      if (response.status === 200) {
+        const info = parseApiContractInfo(await readClonedJson(response));
+        if (disposed || status.get() !== "incompatible") return;
+        if (info === null) return;
+        if (judgeApiContract(info, requiredMinor) !== "compatible") {
+          contract.set(info);
+          return;
+        }
+        if (!wire.hasJoin) {
+          contract.set(info);
+          clearReconnectTimer();
+          reconnectDelayMs = baseMs;
+          needsJoinOnReconnect = false;
+          status.set("open");
+          return;
+        }
+        clearReconnectTimer();
+        reconnectDelayMs = baseMs;
+        needsJoinOnReconnect = false;
+        pendingReconnectJoinCause = "open";
+        status.set("connecting");
+        void openConnection("open");
+        return;
+      }
+
+      if (response.status === 401) {
+        const body = await readClonedJson(response);
+        if (disposed || status.get() !== "incompatible") return;
+        if (hasSessionEndReason(body)) {
+          transitionToClosed();
+          return;
+        }
+        clearReconnectTimer();
+        reconnectDelayMs = baseMs;
+        needsJoinOnReconnect = false;
+        pendingReconnectJoinCause = "open";
+        status.set("connecting");
+        void openConnection("open");
+      }
+      // 429/503/5xx stay `incompatible` with no reconnect timer; next wake or reopen tries again.
+    })().finally(() => {
+      inFlightIncompatibleRecheck = null;
+    });
+    return inFlightIncompatibleRecheck;
+  }
+
   function createClosedEventStream(): ServerEventStream {
+    // Streams returned while halted stay permanently closed; the screen opens fresh streams once the connection recovers.
     const state = createSlotValue<"connecting" | "open" | "closed">("closed");
     return {
       state,
@@ -864,7 +959,13 @@ export const createConnection: CreateConnection = (
   }
 
   function reopen(): void {
-    if (disposed || status.get() !== "closed") return;
+    if (disposed) return;
+    const current = status.get();
+    if (current === "incompatible") {
+      void recheckIncompatible();
+      return;
+    }
+    if (current !== "closed") return;
     clearReconnectTimer();
     reconnectDelayMs = baseMs;
     needsJoinOnReconnect = false;
@@ -886,6 +987,10 @@ export const createConnection: CreateConnection = (
   function wake(_reason: "online" | "resume"): void {
     if (disposed) return;
     const current = status.get();
+    if (current === "incompatible") {
+      void recheckIncompatible();
+      return;
+    }
     if (isHaltedStatus(current) || current === "connecting") return;
 
     if (current === "reconnecting") {
