@@ -230,7 +230,7 @@ function bindTransport(transport: ConnectionTransport) {
 
 interface TrackedEventStream {
   readonly close: () => void;
-  readonly dropForWake: () => void;
+  readonly suspend: () => void;
   readonly reopenNow: () => void;
 }
 
@@ -317,7 +317,24 @@ export const createConnection: CreateConnection = (
     }
   }
 
-  function haltAllTransports(): void {
+  /**
+   * Pause transports on halted states (`closed`, `unauthorized`, `incompatible`).
+   * Event streams release only their upstream transport and survive until the connection returns to `open`;
+   * sockets close so callers re-open them on `open` (connection-lifetime decision).
+   */
+  function suspendTransports(): void {
+    clearReconnectTimer();
+    for (const stream of [...activeStreams]) {
+      stream.suspend();
+    }
+    for (const sock of [...activeSockets]) {
+      closeSocketQuietly(sock);
+    }
+    activeSockets.clear();
+  }
+
+  /** Permanently tear down every stream, socket and timer on `dispose()`. */
+  function disposeAllTransports(): void {
     clearReconnectTimer();
     for (const stream of [...activeStreams]) {
       stream.close();
@@ -336,7 +353,7 @@ export const createConnection: CreateConnection = (
     closedFlagValue = true;
     wire.writeClosedFlag(true);
     status.set("closed");
-    haltAllTransports();
+    suspendTransports();
   }
 
   function transitionToUnauthorized(): void {
@@ -344,7 +361,7 @@ export const createConnection: CreateConnection = (
     lifecycleEpoch += 1;
     pendingReconnectJoinCause = "session-lost";
     status.set("unauthorized");
-    haltAllTransports();
+    suspendTransports();
   }
 
   function transitionToIncompatible(): void {
@@ -352,7 +369,7 @@ export const createConnection: CreateConnection = (
     lifecycleEpoch += 1;
     pendingReconnectJoinCause = "session-lost";
     status.set("incompatible");
-    haltAllTransports();
+    suspendTransports();
   }
 
   function scheduleReconnect(delayOverrideMs: number | null, requireJoin: boolean): void {
@@ -842,7 +859,7 @@ export const createConnection: CreateConnection = (
   }
 
   function createClosedEventStream(): ServerEventStream {
-    // Streams returned while halted stay permanently closed; the screen opens fresh streams once the connection recovers.
+    // Only returned after `dispose()`, when the connection will never open again.
     const state = createSlotValue<"connecting" | "open" | "closed">("closed");
     return {
       state,
@@ -853,8 +870,7 @@ export const createConnection: CreateConnection = (
 
   function events(path: string): ServerEventStream {
     const normalized = assertContractPath(path);
-    const current = status.get();
-    if (disposed || isHaltedStatus(current)) {
+    if (disposed) {
       return createClosedEventStream();
     }
 
@@ -892,6 +908,14 @@ export const createConnection: CreateConnection = (
       }
     };
 
+    const suspendStream = (): void => {
+      if (streamClosed) return;
+      clearRetry();
+      closeUnderlying();
+      retryDelayMs = baseMs;
+      streamState.set("connecting");
+    };
+
     const attachEventOnUnderlying = (active: TransportEventStream, eventName: string): void => {
       if (underlyingUnsubs.has(eventName)) return;
       const unsub = active.on(eventName, (data) => {
@@ -908,12 +932,10 @@ export const createConnection: CreateConnection = (
     const openUnderlying = (): void => {
       if (streamClosed || disposed) return;
       const connStatus = status.get();
-      if (isHaltedStatus(connStatus)) {
-        closeStream();
-        return;
-      }
-      // Wait for `open` before opening upstream so initial join/contract finishes first (section 7.1).
+      // Wait for `open` before opening upstream (including while halted; stream survives until `open`).
       if (connStatus !== "open") {
+        clearRetry();
+        closeUnderlying();
         streamState.set("connecting");
         return;
       }
@@ -937,7 +959,7 @@ export const createConnection: CreateConnection = (
         void probeAfterTransportDrop().then((outcome) => {
           if (streamClosed || disposed) return;
           if (outcome === "stop") {
-            closeStream();
+            suspendStream();
             return;
           }
           if (outcome === "reopen-transport") {
@@ -976,13 +998,7 @@ export const createConnection: CreateConnection = (
 
     const handle: TrackedEventStream = {
       close: closeStream,
-      dropForWake(): void {
-        if (streamClosed) return;
-        clearRetry();
-        closeUnderlying();
-        retryDelayMs = baseMs;
-        streamState.set("connecting");
-      },
+      suspend: suspendStream,
       reopenNow(): void {
         if (streamClosed || disposed || status.get() !== "open") return;
         if (underlying !== null) return;
@@ -993,10 +1009,10 @@ export const createConnection: CreateConnection = (
     activeStreams.add(handle);
 
     statusUnsubscribe = status.subscribe(() => {
-      if (streamClosed) return;
+      if (streamClosed || disposed) return;
       const next = status.get();
       if (isHaltedStatus(next)) {
-        closeStream();
+        suspendStream();
       } else if (next === "open" && underlying === null && !hasRetryTimer) {
         retryDelayMs = baseMs;
         openUnderlying();
@@ -1128,10 +1144,10 @@ export const createConnection: CreateConnection = (
     // While `open`, both sleep (`resume`) and interface changes (`online`) can silently strand streams.
     // Drop open streams, check liveness with one coalesced contract probe, and reopen them if still open.
     pruneClosedSockets();
-    const probeAlreadyInFlight = inFlightProbe !== null;
+    const probeAlreadyInFlight = inFlightProbe !== null && inFlightProbeEpoch === lifecycleEpoch;
     if (!probeAlreadyInFlight) {
       for (const stream of [...activeStreams]) {
-        stream.dropForWake();
+        stream.suspend();
       }
     }
     void probeAfterTransportDrop().then((outcome) => {
@@ -1146,7 +1162,7 @@ export const createConnection: CreateConnection = (
     if (disposed) return;
     disposed = true;
     lifecycleEpoch += 1;
-    haltAllTransports();
+    disposeAllTransports();
   }
 
   if (!closedFlagValue) {
