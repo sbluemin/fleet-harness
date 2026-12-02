@@ -13,6 +13,9 @@
 // This file is types only.
 import type { OpenedSocket, ServerConnection } from "../slots/index.js";
 
+/** Why the connection asks for a join: by itself after losing its session, or because the person reopened a closed connection. */
+export type JoinCause = "session-lost" | "reopen";
+
 /**
  * What a join came to, by kind only. The runtime performs the join (`POST /api/v1/join` without a token, with whatever
  * credential it holds) and reports which row of the section 7.1 table the answer was.
@@ -66,11 +69,15 @@ export interface TransportEventStream {
   close(): void;
 }
 
-/** A flag that outlives the document: whether the owner of the server ended this attachment (`closed`). */
+/**
+ * A flag that outlives the document: whether the owner of the server ended this attachment (`closed`). Where a main
+ * process or gateway relays, it sees the 401 that carries a reason itself, records `closed` on its own and refuses
+ * everything but a `"reopen"` join; the `set` call is then advisory.
+ */
 export interface ClosedFlag {
   /** Read once when the connection is created. True means: do not contact the server until `reopen()`. */
   get(): boolean;
-  /** Written when the connection becomes `closed` (true) and when a join succeeds after `reopen()` (false). */
+  /** Called when the connection becomes `closed` (true) and when a join succeeds after `reopen()` (false). */
   set(closed: boolean): void;
 }
 
@@ -83,11 +90,16 @@ export interface ConnectionTransport {
    */
   request(path: string, init?: RequestInit): Promise<Response>;
   /**
-   * Attach again with the credential the runtime holds. Null where this server admits the runtime without a join (the
-   * home server): the connection's access is then `full` from the start and a 401 is never answered with a join.
-   * The shared part calls it at most once per loss of session and never concurrently.
+   * Attach again with the credential the runtime holds. `cause` says who asked: `"session-lost"` is the connection
+   * attaching again by itself after a 401 without a reason, an expired session or a restart; `"reopen"` is the person
+   * calling `reopen()` on a `closed` connection. A runtime sends only a `"reopen"` join to the server while it holds the
+   * connection `closed`.
+   *
+   * Null where this server admits the runtime without a join (the home server): the connection's access is then `full`
+   * from the start and a 401 is never answered with a join. The shared part calls it at most once per loss of session
+   * and never concurrently.
    */
-  readonly join: (() => Promise<JoinOutcome>) | null;
+  readonly join: ((cause: JoinCause) => Promise<JoinOutcome>) | null;
   /** Open one event stream on a contract path. Returns at once; opening and failure arrive through the returned object. */
   openEvents(path: string): TransportEventStream;
   /**
@@ -131,7 +143,8 @@ export interface CreateConnectionOptions {
 export interface ManagedConnection extends ServerConnection {
   /**
    * The runtime's one way to say that conditions changed outside the document: the network came back (`"online"`) or the
-   * device or app woke up (`"resume"`). While `reconnecting` the connection tries again now instead of waiting out its
+   * device or app woke up (`"resume"`). A runtime also calls it with `"online"` when a server it manages has just come
+   * up. While `reconnecting` the connection tries again now instead of waiting out its
    * timer. While `open` it checks its open streams and sockets, since a sleep can kill them without an error. In
    * `closed`, `unauthorized` and `incompatible` it does nothing.
    */
