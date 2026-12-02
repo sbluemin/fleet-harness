@@ -311,6 +311,9 @@ export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlready
     }
     if (streamState === "connecting") {
       if (hasOpenedOnce) needsReconnectNotify = true;
+      // 연결이 멈춘 동안(closed·unauthorized·incompatible) 스트림은 살아남아 "connecting"에 머문다(connection-lifetime.md).
+      // 그 표시는 연결 상태가 정한 "offline"이 맞다. 알림 순서와 무관하게 여기서 덮어쓰지 않는다.
+      if (isHaltedConnectionStatus(store.connection.status.get())) return;
       scheduleDropState("connecting");
       return;
     }
@@ -344,6 +347,10 @@ export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlready
     clearPendingDropTimer();
     setConnectionState("offline");
   }
+}
+
+function isHaltedConnectionStatus(status: string): boolean {
+  return status === "closed" || status === "unauthorized" || status === "incompatible";
 }
 
 /** 재연결·깨우기는 연결 구현이 소유하므로 화면 측 전역 wake 리스너는 더 설치하지 않는다. */
