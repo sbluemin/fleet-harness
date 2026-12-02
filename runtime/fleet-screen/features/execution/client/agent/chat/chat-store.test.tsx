@@ -3,7 +3,9 @@
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindTestStorage, type BoundTestStorage } from "../../../../../core/client/src/runtime/fake-slots.js";
+import { bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../../../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../../../../../core/client/src/runtime/server-store.js";
+import { bindTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
 
 import { connectTerminalSettings } from "../../terminal/shared/terminal-preferences.js";
 import { useAgentChatStream, type AgentChatViewState, type ChatWebSocketLike } from "./chat-store.js";
@@ -71,6 +73,18 @@ function mount(objectiveId: string, live: boolean): void {
 }
 
 let testStorage: BoundTestStorage | null = null;
+let unbindServer: (() => void) | null = null;
+
+function bindFakeServer(onRequest: (path: string, init?: RequestInit) => Promise<Response> | Response): void {
+  unbindServer?.();
+  const conn = createFakeServerConnection({ id: "srv-chat-test", kind: "home", status: "open", onRequest });
+  const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+  const unbind = bindTransitionalServer(server);
+  unbindServer = () => {
+    unbind();
+    server.dispose();
+  };
+}
 
 beforeEach(() => {
   testStorage = bindTestStorage();
@@ -95,6 +109,8 @@ afterEach(() => {
   root = null;
   container = null;
   latest = null;
+  unbindServer?.();
+  unbindServer = null;
   testStorage?.unbind();
   testStorage = null;
   vi.unstubAllGlobals();
@@ -103,8 +119,8 @@ afterEach(() => {
 describe("Objective composer lifetime", () => {
   it("keeps a send alive without a view and does not resend or erase a newer draft", async () => {
     let finish!: (response: Response) => void;
-    const fetch = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
-    vi.stubGlobal("fetch", fetch);
+    const onRequest = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    bindFakeServer(onRequest);
     const draft = getComposerDraft("op-send-lifetime");
     const unsubscribe = draft.subscribe(() => {});
     draft.setText("send once");
@@ -114,9 +130,9 @@ describe("Objective composer lifetime", () => {
     expect(returned.read()).toMatchObject({ text: "send once", sending: true });
     expect(await returned.send("send once")).toBe(false);
     returned.setText("next instruction");
-    finish({ ok: true } as Response);
+    finish(new Response(null, { status: 200 }));
     expect(await sending).toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(onRequest).toHaveBeenCalledTimes(1);
     expect(returned.read()).toMatchObject({ text: "next instruction", sending: false, failed: false });
     disposeObjectiveViewState("op-send-lifetime");
   });
@@ -125,10 +141,10 @@ describe("Objective composer lifetime", () => {
     const revoke = vi.fn();
     vi.stubGlobal("URL", { createObjectURL: () => "blob:owned-draft", revokeObjectURL: revoke });
     let finish!: (response: Response) => void;
-    const fetch = vi.fn((input: RequestInfo | URL) => String(input) === "/api/v1/agent/attachments"
+    const onRequest = vi.fn((path: string) => path === "/api/v1/agent/attachments"
       ? new Promise<Response>((resolve) => { finish = resolve; })
-      : Promise.resolve({ ok: true } as Response));
-    vi.stubGlobal("fetch", fetch);
+      : Promise.resolve(new Response(null, { status: 200 })));
+    bindFakeServer(onRequest);
     let ids = ["op-upload-lifetime"];
     let changed!: () => void;
     const dispose = installObjectiveViewState({
@@ -144,11 +160,10 @@ describe("Objective composer lifetime", () => {
     expect(revoke).toHaveBeenCalledWith("blob:owned-draft");
     saveTerminalViewPosition("op-upload-lifetime", { following: false, bottomDistance: 20 });
     expect(readTerminalViewPosition("op-upload-lifetime")).toBeUndefined();
-    finish({ ok: true, json: async () => ({ id: "late-attachment" }) } as Response);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(fetch).toHaveBeenCalledWith("/api/v1/agent/attachments/late-attachment", expect.objectContaining({ method: "DELETE" }));
+    finish(new Response(JSON.stringify({ id: "late-attachment" }), { status: 200, headers: { "content-type": "application/json" } }));
+    await vi.waitFor(() => {
+      expect(onRequest).toHaveBeenCalledWith("/api/v1/agent/attachments/late-attachment", expect.objectContaining({ method: "DELETE" }));
+    });
     expect(draft.read()).toMatchObject({ text: "", attachments: [] });
     dispose();
   });

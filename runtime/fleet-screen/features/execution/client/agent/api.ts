@@ -1,4 +1,5 @@
 import type { ObjectiveGeometry, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { getTransitionalServer, serverMediaUrl, serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 import {
   readAgentChatCatalogPayload,
   readAgentChatJobDetailPayload,
@@ -36,7 +37,7 @@ export class AgentApiError extends Error {
 }
 
 export async function fetchAgentState(signal?: AbortSignal): Promise<readonly AgentCliMetadata[]> {
-  const response = await fetch("/api/v1/agent/state", { signal });
+  const response = await serverRequest("/api/v1/agent/state", { signal });
   await assertOk(response);
   const payload = await response.json() as { readonly agentClis?: unknown };
   if (!Array.isArray(payload.agentClis)) throw new AgentApiError(response.status, "Invalid agent state response");
@@ -47,7 +48,7 @@ export type AgentCliStatus = "missing" | "signedout" | "ready";
 
 /** 지휘관 채팅의 CLI 문 — 사령관 채팅과 같은 읽기 전용 판정. 판정 실패는 `ready`로 접어 막지 않는다. */
 export async function fetchAgentCliStatus(signal?: AbortSignal): Promise<AgentCliStatus> {
-  const response = await fetch("/api/v1/agent/cli-status", { signal });
+  const response = await serverRequest("/api/v1/agent/cli-status", { signal });
   if (!response.ok) return "ready";
   const payload = await response.json().catch(() => null) as { readonly status?: unknown } | null;
   return payload?.status === "missing" || payload?.status === "signedout" || payload?.status === "ready"
@@ -56,7 +57,7 @@ export async function fetchAgentCliStatus(signal?: AbortSignal): Promise<AgentCl
 }
 
 export async function fetchSessions(signal?: AbortSignal): Promise<readonly SessionInfo[]> {
-  const response = await fetch("/api/v1/agent/sessions", { signal });
+  const response = await serverRequest("/api/v1/agent/sessions", { signal });
   await assertOk(response);
   const payload = await response.json() as { readonly sessions?: unknown };
   if (!Array.isArray(payload.sessions)) throw new AgentApiError(response.status, "Invalid agent sessions response");
@@ -64,7 +65,7 @@ export async function fetchSessions(signal?: AbortSignal): Promise<readonly Sess
 }
 
 export async function fetchObjectiveRecordsSnapshot(signal?: AbortSignal): Promise<ObjectiveRecordsSnapshot> {
-  const response = await fetch("/api/v1/objectives/records", { signal });
+  const response = await serverRequest("/api/v1/objectives/records", { signal });
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecords?: unknown };
   if (!Array.isArray(payload.objectiveRecords)) throw new AgentApiError(response.status, "Invalid objectives response");
@@ -72,7 +73,7 @@ export async function fetchObjectiveRecordsSnapshot(signal?: AbortSignal): Promi
 }
 
 export async function messageAgentSession(sessionId: string, text: string, attachmentIds?: readonly string[], signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/message`, {
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/message`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, ...(attachmentIds?.length ? { attachmentIds } : {}) }),
@@ -103,7 +104,7 @@ export async function answerAgentChatAsk(
   },
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-answer`, {
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-answer`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -122,7 +123,7 @@ export async function answerAgentChatAsk(
  * `stopAgentChatJob`이 따로 연다.
  */
 export async function stopAgentChatTurn(sessionId: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-stop`, { method: "POST", signal });
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-stop`, { method: "POST", signal });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { readonly error?: unknown } | null;
     throw new AgentApiError(response.status, typeof payload?.error === "string" ? payload.error : `Agent plugin request failed: ${response.status}`);
@@ -138,7 +139,7 @@ export async function changeAgentChatCoordinates(
   body: { readonly model: string; readonly effort: string | null },
   signal?: AbortSignal,
 ): Promise<"now" | "scheduled" | "unchanged"> {
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-coordinates`, {
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-coordinates`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: body.model, ...(body.effort === null ? {} : { effort: body.effort }) }),
@@ -153,7 +154,7 @@ export async function changeAgentChatCoordinates(
 
 /** 턴이 닫히면 적용될 모델·강도 예약을 거둔다. */
 export async function cancelAgentChatCoordinates(sessionId: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-coordinates`, { method: "DELETE", signal });
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-coordinates`, { method: "DELETE", signal });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { readonly error?: unknown } | null;
     throw new AgentApiError(response.status, typeof payload?.error === "string" ? payload.error : `Agent plugin request failed: ${response.status}`);
@@ -167,7 +168,7 @@ export async function cancelAgentChatCoordinates(sessionId: string, signal?: Abo
  * 하는 일이므로, 호출부가 낙관적으로 상태를 고쳐 쓰지 않는다.
  */
 export async function stopAgentChatJob(sessionId: string, jobId: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-job-stop`, {
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-job-stop`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jobId }),
@@ -191,7 +192,7 @@ export async function readAgentChatJobDetail(
   signal?: AbortSignal,
 ): Promise<AgentChatJobDetail | null> {
   const query = `?jobId=${encodeURIComponent(jobId)}`;
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-job${query}`, { signal });
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-job${query}`, { signal });
   if (response.status === 404 || response.status === 409) return null;
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { readonly error?: unknown } | null;
@@ -213,7 +214,7 @@ export async function readAgentChatCatalog(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<AgentChatCatalog | null> {
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-catalog`, { signal });
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-catalog`, { signal });
   if (response.status === 404 || response.status === 409) return null;
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { readonly error?: unknown } | null;
@@ -224,7 +225,7 @@ export async function readAgentChatCatalog(
 }
 
 export async function uploadLaunchAttachment(file: Blob, signal?: AbortSignal): Promise<{ readonly id: string }> {
-  const response = await fetch("/api/v1/agent/attachments", {
+  const response = await serverRequest("/api/v1/agent/attachments", {
     method: "POST",
     // 서버는 라벨이 아니라 바이트로 이미지 여부를 판정한다 — Content-Type은 참고값일 뿐이다.
     headers: { "Content-Type": file.type || "application/octet-stream" },
@@ -251,16 +252,17 @@ export async function uploadLaunchAttachment(file: Blob, signal?: AbortSignal): 
  * 호스트 경로는 서버에 남는다. 이미 거둬진 첨부는 404로 답하고, 말풍선이 그것을 자리표로 그린다.
  */
 export function agentChatAttachmentPreviewUrl(id: string): string {
-  return `/api/v1/agent/attachments/${encodeURIComponent(id)}/preview`;
+  const path = `/api/v1/agent/attachments/${encodeURIComponent(id)}/preview`;
+  return getTransitionalServer() ? serverMediaUrl(path) : path;
 }
 
 export async function discardLaunchAttachment(id: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`/api/v1/agent/attachments/${encodeURIComponent(id)}`, { method: "DELETE", signal });
+  const response = await serverRequest(`/api/v1/agent/attachments/${encodeURIComponent(id)}`, { method: "DELETE", signal });
   await assertOk(response);
 }
 
 export async function terminateAgentSession(sessionId: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE", signal });
+  const response = await serverRequest(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE", signal });
   await assertOk(response);
 }
 
