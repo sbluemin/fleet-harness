@@ -229,7 +229,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     try {
       act(() => { activeHandle = mountScreen(root, multiBundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-      expect(connA.openStreams.size).toBe(1);
+      const alphaObjectivesStream = connA.openStreams.get("/api/v1/objectives/events");
+      expect(alphaObjectivesStream).not.toBeUndefined();
+      expect(connA.openStreams.size).toBeLessThanOrEqual(2);
       expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
 
       // Click Closed Beta chip in server bar
@@ -246,6 +248,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(connB.openStreams.size).toBe(0);
       expect(connB.sockets).toEqual([]);
       expect(connB.reopenCalls).toBe(0);
+      // Inactive Server A drops secondary agent SSE on switch and keeps only its 1 core:sse stream alive
+      expect(connA.openStreams.size).toBe(1);
+      expect(connA.openStreams.get("/api/v1/objectives/events")).toBe(alphaObjectivesStream);
       // Zero data from Server A leaked into active state or DOM
       expect(getState().objectiveRecords).toEqual([]);
       expect(root.textContent).not.toContain("Alpha Secret Task");
@@ -255,16 +260,21 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(root.querySelector(".screen-add-notice")).toBeNull();
       expect(root.querySelector(".screen-readonly-notice")).toBeNull();
 
-      // Switching back to Open Alpha restores its retained records immediately without reopening SSE
+      // Switching back to Open Alpha restores its retained records immediately without reopening core:sse
       const openAlphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
         .find((btn) => btn.textContent?.includes("Open Alpha"));
       expect(openAlphaBtn).not.toBeUndefined();
       act(() => { openAlphaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      expect(connA.openStreams.size).toBe(1);
+      expect(connA.openStreams.get("/api/v1/objectives/events")).toBe(alphaObjectivesStream);
+      expect(connA.openStreams.size).toBeLessThanOrEqual(2);
       expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
-      act(() => { activeHandle?.unmount(); activeHandle = null; });
     } finally {
+      if (activeHandle) {
+        const handle = activeHandle;
+        activeHandle = null;
+        act(() => { handle.unmount(); });
+      }
       if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
       else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
       Range.prototype.getBoundingClientRect = prevRangeRect;
