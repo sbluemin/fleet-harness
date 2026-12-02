@@ -80,6 +80,48 @@ function auditPreloadSurface(bridge) {
   };
 }
 
+function probeImageLoad(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ ok: true, width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => resolve({ ok: false });
+    img.src = src;
+  });
+}
+
+function probeBlobWorker() {
+  return new Promise((resolve) => {
+    try {
+      const url = URL.createObjectURL(
+        new Blob(["self.onmessage = (e) => self.postMessage('pong:' + e.data);"], {
+          type: "text/javascript",
+        }),
+      );
+      const worker = new Worker(url);
+      const timer = setTimeout(() => {
+        worker.terminate();
+        URL.revokeObjectURL(url);
+        resolve({ ok: false, error: "timeout" });
+      }, 2000);
+      worker.onmessage = (event) => {
+        clearTimeout(timer);
+        worker.terminate();
+        URL.revokeObjectURL(url);
+        resolve({ ok: true, reply: event.data });
+      };
+      worker.onerror = (event) => {
+        clearTimeout(timer);
+        worker.terminate();
+        URL.revokeObjectURL(url);
+        resolve({ ok: false, error: event.message || "worker_error" });
+      };
+      worker.postMessage("ping");
+    } catch (err) {
+      resolve({ ok: false, error: String(err?.message ?? err) });
+    }
+  });
+}
+
 async function runProbes() {
   const bridge = window.fleetDesktop;
   const report = {
@@ -103,7 +145,13 @@ async function runProbes() {
       : null,
     calls: {},
     relayPlaceholder404: null,
+    spaFallback: null,
+    missingAsset404: null,
     externalRequestBlocked: null,
+    publicReadExact: null,
+    publicReadQueryBlocked: null,
+    publicReadPostBlocked: null,
+    inDocumentResources: {},
     queryLocalFonts: null,
     eventsReceived: receivedEvents,
   };
@@ -144,11 +192,64 @@ async function runProbes() {
   }
 
   try {
+    const res = await fetch("/objectives");
+    const text = await res.text();
+    report.spaFallback = { status: res.status, isHtml: text.includes("<!doctype html>") };
+  } catch (err) {
+    report.spaFallback = { error: String(err?.message ?? err) };
+  }
+
+  try {
+    const res = await fetch("/missing-asset.js");
+    report.missingAsset404 = { status: res.status };
+  } catch (err) {
+    report.missingAsset404 = { error: String(err?.message ?? err) };
+  }
+
+  try {
     const res = await fetch("https://example.com/");
     report.externalRequestBlocked = { blocked: false, status: res.status };
   } catch (err) {
     report.externalRequestBlocked = { blocked: true, error: String(err?.message ?? err) };
   }
+
+  try {
+    const res = await fetch("https://api.github.com/repos/sbluemin/fleet-harness", {
+      credentials: "omit",
+    });
+    const json = res.ok ? await res.json().catch(() => null) : null;
+    report.publicReadExact = {
+      status: res.status,
+      hasStarCount: typeof json?.stargazers_count === "number",
+    };
+  } catch (err) {
+    report.publicReadExact = { error: String(err?.message ?? err) };
+  }
+
+  try {
+    const res = await fetch("https://api.github.com/repos/sbluemin/fleet-harness?extra=1");
+    report.publicReadQueryBlocked = { blocked: false, status: res.status };
+  } catch (err) {
+    report.publicReadQueryBlocked = { blocked: true, error: String(err?.message ?? err) };
+  }
+
+  try {
+    const res = await fetch("https://api.github.com/repos/sbluemin/fleet-harness", { method: "POST" });
+    report.publicReadPostBlocked = { blocked: false, status: res.status };
+  } catch (err) {
+    report.publicReadPostBlocked = { blocked: true, error: String(err?.message ?? err) };
+  }
+
+  // 문서 안 자원(data: 이미지, blob: 이미지, blob: 워커)이 관문 아래에서 통과하는지 확인한다.
+  const svgMarkup = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#fff"/></svg>';
+  const dataImageSrc = "data:image/svg+xml;base64," + btoa(svgMarkup);
+  report.inDocumentResources.dataImage = await probeImageLoad(dataImageSrc);
+
+  const blobUrl = URL.createObjectURL(new Blob([svgMarkup], { type: "image/svg+xml" }));
+  report.inDocumentResources.blobImage = await probeImageLoad(blobUrl);
+  URL.revokeObjectURL(blobUrl);
+
+  report.inDocumentResources.blobWorker = await probeBlobWorker();
 
   if (typeof window.queryLocalFonts === "function") {
     try {

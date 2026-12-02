@@ -1,34 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
+
+import { CONNECTION_ID_PATTERN } from "../bridge/index.js";
+
 /**
  * Desktop이 소유한 화면 번들의 사용자 지정 앱 스킴(`fleet-desktop://app`).
  *
  * - 특권 등록은 `app.whenReady()` 전에 호출해야 한다(`registerDesktopAppScheme`).
  * - 정적 파일 응답은 `dist/screen/` 아래 실제 파일만 경로 포함·심볼릭 링크 검사를 거쳐
- *   `Content-Security-Policy`와 `X-Content-Type-Options: nosniff`와 함께 돌려준다.
+ *   `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`와
+ *   함께 돌려준다.
+ * - `/s/` 밖이고 실제 파일이 없는 GET 경로 가운데 마지막 조각에 확장자가 없으면 SPA 라우팅을 위해
+ *   `index.html`로 되돌린다. 확장자가 있는 없는 파일은 404다.
  * - `/s/<connectionId>/api/v1/…` 중계 경로는 다음 임무(서버 승인)에서 연결하고, 등록되지 않은
  *   연결 id는 404로 답한다.
- * - 화면 세션의 `webRequest.onBeforeRequest`는 `fleet-desktop://app` 밖의 모든 요청을 막는다.
+ * - 화면 세션의 요청 관문은 `fleet-desktop://app`과 계약 7절의 `PUBLIC_READ_ADDRESSES`
+ *   (정확 일치 GET, 쿠키·자격 제거, 목록 밖 리다이렉트 차단) 외의 모든 요청을 막는다.
  */
 
 export const DESKTOP_APP_SCHEME = "fleet-desktop";
 export const DESKTOP_APP_HOST = "app";
 export const DESKTOP_APP_ORIGIN = `${DESKTOP_APP_SCHEME}://${DESKTOP_APP_HOST}`;
-export const DESKTOP_SCREEN_ENTRY_URL = `${DESKTOP_APP_ORIGIN}/index.html`;
+/** Desktop 화면의 라우터 기준 경로(`shell.routeBase`, `""` 또는 `/` 시작·끝 `/` 없음). */
+export const DESKTOP_APP_ROUTE_BASE = "";
+export const DESKTOP_SCREEN_ENTRY_URL = `${DESKTOP_APP_ORIGIN}${DESKTOP_APP_ROUTE_BASE}/index.html`;
 export const DESKTOP_SCREEN_PARTITION = "persist:fleet-desktop-screen";
 
-/** 브리지 요청을 보낼 수 있는 Desktop 자기 문서 경로. */
-export const DESKTOP_APP_ALLOWED_DOCUMENTS: ReadonlySet<string> = new Set([
-  "/",
-  "/index.html",
-  "/diagnostic.html",
-  "/browser-window.html",
-]);
-
 /**
- * `standard`·`secure`·`supportFetchAPI`·`stream`에 더해 ES 모듈(`<script type="module">`) 적재를 위해
- * `corsEnabled: true`를 켠다.
+ * 특권 스킴 설정의 단일 정의.
+ * - `codeCache`는 지금 켜지 않는다. 실제 화면 번들이 실린 뒤 두 번째 기동 적재 시간을
+ *   `codeCache: true`와 비교 실측할 때 이 한 곳만 바꿔 잰다.
  */
 export const DESKTOP_APP_PRIVILEGED_SCHEME = {
   scheme: DESKTOP_APP_SCHEME,
@@ -41,21 +44,28 @@ export const DESKTOP_APP_PRIVILEGED_SCHEME = {
   },
 } as const;
 
+const PUBLIC_READ_ADDRESS_SET: ReadonlySet<string> = new Set(PUBLIC_READ_ADDRESSES);
+
+const CONNECT_SRC_SOURCES = ["'self'", ...PUBLIC_READ_ADDRESSES].join(" ");
+
+/**
+ * `runtime/fleet-core/core/host/transport/http-infra.ts`의 `CONSOLE_SECURITY_HEADERS`에 맞추되,
+ * Desktop에서는 소켓을 메인이 중계하므로 `ws:`·`wss:`를 열지 않고 `img.shields.io`도 열지 않는다.
+ * 바깥 `connect-src` 항목은 계약 7절의 `PUBLIC_READ_ADDRESSES`에서만 가져온다(항목 추가는 계약 개정).
+ */
 export const DESKTOP_APP_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
-  "font-src 'self'",
-  "connect-src 'self'",
+  "font-src 'self' data:",
+  `connect-src ${CONNECT_SRC_SOURCES}`,
   "object-src 'none'",
   "frame-src 'none'",
   "worker-src 'self' blob:",
-  "base-uri 'self'",
+  "base-uri 'none'",
   "form-action 'none'",
 ].join("; ");
-
-const CONNECTION_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/u;
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -86,6 +96,7 @@ export interface PrivilegedSchemeRegistrar {
         supportFetchAPI?: boolean;
         corsEnabled?: boolean;
         stream?: boolean;
+        codeCache?: boolean;
       };
     }>,
   ): void;
@@ -93,7 +104,9 @@ export interface PrivilegedSchemeRegistrar {
 
 /** `app.whenReady()` 전에 한 번 호출해 `fleet-desktop`을 특권 스킴으로 등록한다. */
 export function registerDesktopAppScheme(registrar: PrivilegedSchemeRegistrar): void {
-  registrar.registerSchemesAsPrivileged([{ ...DESKTOP_APP_PRIVILEGED_SCHEME, privileges: { ...DESKTOP_APP_PRIVILEGED_SCHEME.privileges } }]);
+  registrar.registerSchemesAsPrivileged([
+    { ...DESKTOP_APP_PRIVILEGED_SCHEME, privileges: { ...DESKTOP_APP_PRIVILEGED_SCHEME.privileges } },
+  ]);
 }
 
 /** 정확히 `fleet-desktop://app` 출처인지 검사한다. */
@@ -114,32 +127,161 @@ export function isAllowedDesktopScreenUrl(url: string): boolean {
   return isDesktopAppOrigin(url);
 }
 
-/** 화면 세션 `onBeforeRequest` 관문: `fleet-desktop://app` 밖의 요청을 모두 차단한다. */
-export function isAllowedScreenRequestUrl(url: string): boolean {
-  return isDesktopAppOrigin(url);
+/**
+ * 계약 7절의 공개 읽기 주소(`PUBLIC_READ_ADDRESSES`)에 대한 정확 일치 검사.
+ * 쿼리·하위 경로·다른 호스트·POST 등 다른 메서드는 전부 거절한다(CORS 프리플라이트 OPTIONS만 예외).
+ */
+export function isAllowedPublicReadRequest(url: string, method: string): boolean {
+  if (!PUBLIC_READ_ADDRESS_SET.has(url)) return false;
+  const upper = method.toUpperCase();
+  return upper === "GET" || upper === "OPTIONS";
 }
 
-/** `/s/<connectionId>/api/v1/…` 중계 경로를 분해한다. 계약 경로가 아니면 null. */
+/**
+ * 화면 세션 `onBeforeRequest` 관문 판정:
+ * `fleet-desktop://app`과 `PUBLIC_READ_ADDRESSES`(정확 일치 GET)만 통과시키고 나머지는 차단한다.
+ */
+export function isAllowedScreenRequestUrl(url: string, method = "GET"): boolean {
+  if (isDesktopAppOrigin(url)) return true;
+  return isAllowedPublicReadRequest(url, method);
+}
+
+/**
+ * `/s/<connectionId>/api/v1/…` 중계 경로의 검증 완료 결과.
+ * 다음 임무의 중계 처리기는 `request.url`을 다시 파싱하지 않고 이 값만 사용한다.
+ */
 export interface ParsedRelayPath {
   readonly connectionId: string;
+  /** 검사를 통과한 원문 계약 경로(`/api/v1/…`, 쿼리 미포함). 메인은 재인코딩·재정규화하지 않는다. */
   readonly contractPath: string;
+  /** 원문 쿼리 문자열(`?…` 또는 `""`). 경로 판정에 쓰지 않고 상류로 그대로 넘긴다. */
+  readonly search: string;
 }
 
-export function parseRelayPath(pathname: string): ParsedRelayPath | null {
-  if (!pathname.startsWith("/s/")) return null;
-  const rest = pathname.slice(3);
-  const slashIndex = rest.indexOf("/");
-  if (slashIndex <= 0) return null;
-  let connectionId: string;
+const CONTROL_OR_NUL_PATTERN = /[\u0000-\u001f\u007f]/u;
+const PERCENT_HEX_PATTERN = /%[0-9a-fA-F]{2}/u;
+const MAX_DOUBLE_DECODE_PASSES = 4;
+
+/**
+ * 문서가 중계 경로(`/s/<connectionId>/api/v1/…`)로 보낼 수 없는 계약 경로 목록.
+ * HTTP 중계와 이벤트 스트림 열기가 모두 같은 `validateRelayContractPath`/`parseRelayPath`를 지난다.
+ * `/api/v1/join`은 메인이 직접 실행하는 붙기·다시 열기·서버 추가 전용이다(계약 7.1).
+ */
+export const RELAY_BLOCKED_CONTRACT_PATHS: ReadonlySet<string> = new Set([
+  "/api/v1/join",
+]);
+
+/**
+ * 경로 조각 하나를 디코딩하며 탐색 우회(`.·..`, 인코딩된 `/`·`\`, 제어문자·NUL, 잘못된 `%` 인코딩,
+ * 이중 인코딩으로 위험 문자에 도달하는 값)를 검사하고, 안전하면 최종 디코딩 문자열을 돌려준다.
+ *
+ * 이중 인코딩 정책: 상류에는 원문 경로를 재인코딩 없이 그대로 넘기므로 서버가 한 번만 디코딩하면
+ * `%252e%252e`는 리터럴이지만, 두 번 디코딩하는 경로를 원천 차단하기 위해 반복 디코딩했을 때
+ * `.`·`..`·`/`·`\`·제어문자로 풀리거나 과도하게 중첩된 인코딩은 모두 거절한다.
+ */
+function decodeSafeSegment(rawSegment: string): string | null {
+  if (rawSegment.length === 0) return null;
+  if (rawSegment.includes("\\") || CONTROL_OR_NUL_PATTERN.test(rawSegment)) return null;
+
+  let decoded: string;
   try {
-    connectionId = decodeURIComponent(rest.slice(0, slashIndex));
+    decoded = decodeURIComponent(rawSegment);
   } catch {
     return null;
   }
-  if (!CONNECTION_ID_PATTERN.test(connectionId)) return null;
-  const contractPath = rest.slice(slashIndex);
+
+  const isUnsafeDecoded = (value: string): boolean =>
+    value === "."
+    || value === ".."
+    || value.includes("/")
+    || value.includes("\\")
+    || CONTROL_OR_NUL_PATTERN.test(value);
+
+  if (isUnsafeDecoded(decoded)) return null;
+
+  // 1회 디코딩 뒤에도 유효한 %XX가 남아 있으면 이중 인코딩으로 위험 문자에 도달하는지 확인한다.
+  let current = decoded;
+  for (let pass = 0; pass < MAX_DOUBLE_DECODE_PASSES; pass += 1) {
+    if (!PERCENT_HEX_PATTERN.test(current)) return current;
+    let next: string;
+    try {
+      next = decodeURIComponent(current);
+    } catch {
+      // 예: `100%25` -> `100%`처럼 리터럴 % 뒤에 16진 쌍이 아닌 경우.
+      return current;
+    }
+    if (isUnsafeDecoded(next)) return null;
+    if (next === current) return current;
+    current = next;
+  }
+  return PERCENT_HEX_PATTERN.test(current) ? null : current;
+}
+
+function isBlockedRelayContractPath(decodedPath: string): boolean {
+  const trimmed = decodedPath.length > 1 ? decodedPath.replace(/\/+$/u, "") : decodedPath;
+  return RELAY_BLOCKED_CONTRACT_PATHS.has(trimmed) || RELAY_BLOCKED_CONTRACT_PATHS.has(trimmed.toLowerCase());
+}
+
+/**
+ * 계약 경로(`/api/v1/…`)와 원문 쿼리 문자열을 검증한다.
+ * HTTP 중계와 이벤트 스트림 열기가 모두 이 함수를 지난다.
+ * 통과 시 원문 `contractPath`와 `search`를 재인코딩·재정규화 없이 그대로 돌려준다.
+ */
+export function validateRelayContractPath(
+  contractPath: string,
+  search = "",
+): { readonly contractPath: string; readonly search: string } | null {
   if (!contractPath.startsWith("/api/v1/")) return null;
-  return { connectionId, contractPath };
+  if (contractPath.includes("\\") || CONTROL_OR_NUL_PATTERN.test(contractPath)) return null;
+  if (search.length > 0 && (!search.startsWith("?") || /[\u0000\r\n]/u.test(search))) return null;
+
+  const segments = contractPath.slice(1).split("/");
+  if (segments.length < 3 || segments[0] !== "api" || segments[1] !== "v1") return null;
+
+  const decodedSegments: string[] = [];
+  for (const segment of segments) {
+    const decoded = decodeSafeSegment(segment);
+    if (decoded === null) return null;
+    decodedSegments.push(decoded);
+  }
+
+  const normalizedDecodedPath = `/${decodedSegments.join("/")}`;
+  if (isBlockedRelayContractPath(normalizedDecodedPath)) return null;
+
+  return { contractPath, search };
+}
+
+/**
+ * `/s/<connectionId>/api/v1/…` 경로와 원문 쿼리 문자열을 검증한다.
+ * 경로 조각마다 디코딩 검사를 통과한 경우에만 원문 `contractPath`와 `search`를 그대로 돌려준다.
+ */
+export function parseRelayPath(pathname: string, search = ""): ParsedRelayPath | null {
+  if (!pathname.startsWith("/s/")) return null;
+  if (pathname.includes("\\") || CONTROL_OR_NUL_PATTERN.test(pathname)) return null;
+
+  const rest = pathname.slice(3);
+  const slashIndex = rest.indexOf("/");
+  if (slashIndex <= 0) return null;
+
+  const rawConnectionId = rest.slice(0, slashIndex);
+  const connectionId = decodeSafeSegment(rawConnectionId);
+  if (connectionId === null || !CONNECTION_ID_PATTERN.test(connectionId)) return null;
+
+  const validated = validateRelayContractPath(rest.slice(slashIndex), search);
+  if (!validated) return null;
+
+  return { connectionId, contractPath: validated.contractPath, search: validated.search };
+}
+
+/**
+ * `fleet-desktop://app/s/<connectionId>/api/v1/…` 원문 URL에서 WHATWG URL 정규화가
+ * `..`·`%2e%2e`를 접기 전에 원문 경로와 쿼리를 떼어 `parseRelayPath`로 검증한다.
+ */
+export function parseRelayRequestUrl(rawUrl: string): ParsedRelayPath | null {
+  if (!isDesktopAppOrigin(rawUrl)) return null;
+  const rawParts = extractRawAppPathAndSearch(rawUrl);
+  if (!rawParts) return null;
+  return parseRelayPath(rawParts.pathname, rawParts.search);
 }
 
 export type DesktopRelayHandler = (
@@ -159,6 +301,49 @@ export function createDesktopAppProtocolHandler(
 ): (request: Request) => Promise<Response> {
   const rootDir = path.resolve(options.screenDistDir);
 
+  const serveFileFromRoot = (canonicalTarget: string, method: "GET" | "HEAD"): Response => {
+    const body = method === "HEAD" ? null : fs.readFileSync(canonicalTarget);
+    const ext = path.extname(canonicalTarget).toLowerCase();
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": DESKTOP_APP_CSP,
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store",
+      },
+    });
+  };
+
+  const resolveContainedFile = (candidatePath: string):
+    | { readonly kind: "ok"; readonly canonicalTarget: string }
+    | { readonly kind: "forbidden"; readonly reason: "traversal" | "symlink" }
+    | { readonly kind: "missing" } => {
+    if (!isContainedPath(rootDir, candidatePath)) {
+      return { kind: "forbidden", reason: "traversal" };
+    }
+    let canonicalRoot: string;
+    let canonicalTarget: string;
+    try {
+      canonicalRoot = fs.realpathSync(rootDir);
+      canonicalTarget = fs.realpathSync(candidatePath);
+    } catch {
+      return { kind: "missing" };
+    }
+    if (!isContainedPath(canonicalRoot, canonicalTarget)) {
+      return { kind: "forbidden", reason: "symlink" };
+    }
+    try {
+      if (!fs.statSync(canonicalTarget).isFile()) {
+        return { kind: "missing" };
+      }
+    } catch {
+      return { kind: "missing" };
+    }
+    return { kind: "ok", canonicalTarget };
+  };
+
   return async (request: Request): Promise<Response> => {
     let parsed: URL;
     try {
@@ -171,9 +356,16 @@ export function createDesktopAppProtocolHandler(
       return textResponse(404, "Not Found");
     }
 
-    // 중계 자리: /s/ 아래는 등록된 연결 id + /api/v1/ 계약 경로만 중계 처리기에 넘기고, 그 외는 404.
-    if (parsed.pathname === "/s" || parsed.pathname.startsWith("/s/")) {
-      const target = parseRelayPath(parsed.pathname);
+    // 중계 자리: /s/ 아래는 원문 경로의 각 조각을 디코딩 검증해 계약 경로(/api/v1/…)만 중계 처리기에 넘기고, 그 외는 404.
+    const rawParts = extractRawAppPathAndSearch(request.url);
+    const rawPathname = rawParts?.pathname ?? null;
+    if (
+      parsed.pathname === "/s"
+      || parsed.pathname.startsWith("/s/")
+      || rawPathname === "/s"
+      || (rawPathname !== null && rawPathname.startsWith("/s/"))
+    ) {
+      const target = parseRelayRequestUrl(request.url);
       if (!target || !options.relayHandler) {
         return textResponse(404, "Not Found");
       }
@@ -195,47 +387,32 @@ export function createDesktopAppProtocolHandler(
       return textResponse(403, "Forbidden");
     }
 
-    const relative = decodedPath.replace(/^\/+/u, "") || "index.html";
-    const resolved = path.resolve(rootDir, relative);
-    if (!isContainedPath(rootDir, resolved)) {
+    // URL 표준화 전 원문 pathname에 상위 디렉터리 참조가 포함돼 있으면 되돌림 전에 차단한다.
+    if (hasTraversalSegment(decodedPath)) {
       options.log?.(`app-scheme blocked path traversal: ${parsed.pathname}`);
       return textResponse(403, "Forbidden");
     }
 
-    let canonicalRoot: string;
-    let canonicalTarget: string;
-    try {
-      canonicalRoot = fs.realpathSync(rootDir);
-      canonicalTarget = fs.realpathSync(resolved);
-    } catch {
-      return textResponse(404, "Not Found");
-    }
-    if (!isContainedPath(canonicalRoot, canonicalTarget)) {
-      options.log?.(`app-scheme blocked symlink escape: ${parsed.pathname}`);
+    const relative = decodedPath.replace(/^\/+/u, "") || "index.html";
+    const resolved = path.resolve(rootDir, relative);
+    const direct = resolveContainedFile(resolved);
+    if (direct.kind === "forbidden") {
+      options.log?.(`app-scheme blocked ${direct.reason}: ${parsed.pathname}`);
       return textResponse(403, "Forbidden");
     }
-
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(canonicalTarget);
-    } catch {
-      return textResponse(404, "Not Found");
-    }
-    if (!stat.isFile()) {
-      return textResponse(404, "Not Found");
+    if (direct.kind === "ok") {
+      return serveFileFromRoot(direct.canonicalTarget, method);
     }
 
-    const body = method === "HEAD" ? null : fs.readFileSync(canonicalTarget);
-    const ext = path.extname(canonicalTarget).toLowerCase();
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": DESKTOP_APP_CSP,
-        "Cache-Control": "no-store",
-      },
-    });
+    // SPA 문서 항해 되돌림: /s/ 밖이고 실제 파일이 없으며 마지막 경로 조각에 확장자가 없는 GET이면 index.html.
+    if (method === "GET" && isExtensionlessSpaPath(decodedPath)) {
+      const fallback = resolveContainedFile(path.resolve(rootDir, "index.html"));
+      if (fallback.kind === "ok") {
+        return serveFileFromRoot(fallback.canonicalTarget, "GET");
+      }
+    }
+
+    return textResponse(404, "Not Found");
   };
 }
 
@@ -244,8 +421,26 @@ export interface ScreenRequestGateSession {
     onBeforeRequest(
       filter: { readonly urls: readonly string[] },
       listener: (
-        details: { readonly url: string },
+        details: { readonly url: string; readonly method?: string },
         callback: (response: { cancel?: boolean }) => void,
+      ) => void,
+    ): void;
+    onBeforeSendHeaders(
+      filter: { readonly urls: readonly string[] },
+      listener: (
+        details: { readonly url: string; readonly requestHeaders: Record<string, string> },
+        callback: (response: { cancel?: boolean; requestHeaders?: Record<string, string> }) => void,
+      ) => void,
+    ): void;
+    onHeadersReceived(
+      filter: { readonly urls: readonly string[] },
+      listener: (
+        details: {
+          readonly url: string;
+          readonly statusCode?: number;
+          readonly responseHeaders?: Record<string, string[]>;
+        },
+        callback: (response: { cancel?: boolean; responseHeaders?: Record<string, string[]> }) => void,
       ) => void,
     ): void;
   };
@@ -256,21 +451,100 @@ export interface ScreenRequestGateOptions {
 }
 
 /**
- * 화면 세션의 모든 네트워크 요청을 `fleet-desktop://app` 안으로 가둔다.
- * 밖으로 나가는 HTTP·HTTPS·WS·WSS·file·다른 스킴 요청은 전부 취소한다.
+ * 화면 세션의 모든 네트워크 요청을 `fleet-desktop://app`과 계약 7절 `PUBLIC_READ_ADDRESSES` 안으로 가둔다.
+ * - 그 밖의 요청(다른 URL·쿼리·하위 경로·POST 등·목록 밖 리다이렉트)은 전부 취소한다.
+ * - `PUBLIC_READ_ADDRESSES` 요청에서는 송신 `Cookie`·`Authorization`과 응답 `Set-Cookie`를 제거한다.
  */
 export function installScreenSessionRequestGate(
   targetSession: ScreenRequestGateSession,
   options: ScreenRequestGateOptions = {},
 ): void {
   targetSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
-    if (isAllowedScreenRequestUrl(details.url)) {
+    const method = details.method ?? "GET";
+    if (isAllowedScreenRequestUrl(details.url, method)) {
       callback({ cancel: false });
       return;
     }
     options.onBlocked?.(safeRequestOrigin(details.url));
     callback({ cancel: true });
   });
+
+  targetSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
+    if (isDesktopAppOrigin(details.url)) {
+      callback({ requestHeaders: details.requestHeaders });
+      return;
+    }
+    const stripped: Record<string, string> = {};
+    for (const [key, value] of Object.entries(details.requestHeaders)) {
+      const lower = key.toLowerCase();
+      if (lower === "cookie" || lower === "authorization") continue;
+      stripped[key] = value;
+    }
+    callback({ requestHeaders: stripped });
+  });
+
+  targetSession.webRequest.onHeadersReceived({ urls: ["<all_urls>"] }, (details, callback) => {
+    if (isDesktopAppOrigin(details.url)) {
+      callback({ responseHeaders: details.responseHeaders });
+      return;
+    }
+    const headers = details.responseHeaders;
+    if (!headers) {
+      callback({});
+      return;
+    }
+    // 바깥 공개 주소가 목록 밖으로 리다이렉트하면 추적 전에 즉시 차단한다.
+    if (typeof details.statusCode === "number" && details.statusCode >= 300 && details.statusCode < 400) {
+      const locationEntry = Object.entries(headers).find(([key]) => key.toLowerCase() === "location");
+      const rawLocation = locationEntry?.[1]?.[0];
+      if (typeof rawLocation === "string") {
+        let resolvedTarget: string | null = null;
+        try {
+          resolvedTarget = new URL(rawLocation, details.url).toString();
+        } catch {
+          resolvedTarget = null;
+        }
+        if (!resolvedTarget || !isAllowedPublicReadRequest(resolvedTarget, "GET")) {
+          options.onBlocked?.(resolvedTarget ? safeRequestOrigin(resolvedTarget) : "invalid_redirect");
+          callback({ cancel: true });
+          return;
+        }
+      }
+    }
+
+    const stripped: Record<string, string[]> = {};
+    for (const [key, values] of Object.entries(headers)) {
+      if (key.toLowerCase() === "set-cookie") continue;
+      stripped[key] = values;
+    }
+    callback({ responseHeaders: stripped });
+  });
+}
+
+function extractRawAppPathAndSearch(rawUrl: string): { readonly pathname: string; readonly search: string } | null {
+  const prefix = `${DESKTOP_APP_ORIGIN}/`;
+  if (rawUrl.slice(0, prefix.length).toLowerCase() !== prefix) return null;
+  const tail = rawUrl.slice(DESKTOP_APP_ORIGIN.length);
+  const hashIndex = tail.indexOf("#");
+  const withoutHash = hashIndex >= 0 ? tail.slice(0, hashIndex) : tail;
+  const queryIndex = withoutHash.indexOf("?");
+  return {
+    pathname: queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash,
+    search: queryIndex >= 0 ? withoutHash.slice(queryIndex) : "",
+  };
+}
+
+function hasTraversalSegment(decodedPath: string): boolean {
+  return decodedPath.split("/").some((segment) => segment === "..");
+}
+
+function isExtensionlessSpaPath(decodedPath: string): boolean {
+  const trimmed = decodedPath.replace(/\/+$/u, "");
+  if (trimmed.length === 0) return true;
+  const lastSegment = trimmed.slice(trimmed.lastIndexOf("/") + 1);
+  if (lastSegment.length === 0) return true;
+  if (lastSegment.startsWith(".")) return false;
+  return path.posix.extname(lastSegment) === "";
 }
 
 function isContainedPath(root: string, candidate: string): boolean {
@@ -284,6 +558,7 @@ function textResponse(status: number, body: string): Response {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
       "Cache-Control": "no-store",
     },
   });

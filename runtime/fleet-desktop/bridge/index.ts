@@ -28,10 +28,11 @@ export const BRIDGE_EVENT_CHANNEL = "fleet-desktop:event";
 
 /**
  * 메인이 발급하는 불투명 연결 id 규칙의 단일 정의.
- * 기기 저장소 키가 `c:<connectionId>:<key>` 모양이므로 콜론(`:`)을 금지한다.
+ * 기기 저장소 키가 `c:<connectionId>:<key>` 모양이므로 콜론(`:`)을 금지하고,
+ * 경로 조각 충돌을 막기 위해 `.`과 `..` 자체도 금지한다.
  * `src/app-scheme.ts`와 `bridge/chrome.ts`가 모두 이 상수를 가져다 쓴다.
  */
-export const CONNECTION_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/u;
+export const CONNECTION_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u;
 
 export function isValidConnectionId(value: unknown): value is string {
   return typeof value === "string" && CONNECTION_ID_PATTERN.test(value);
