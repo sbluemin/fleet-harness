@@ -6,9 +6,11 @@ import type { ObjectiveClusterSource } from "../../../../objectives/shared/objec
 import { getState, ownObjectiveRuntime, subscribe as subscribeConsole } from "../../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
+import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { isConnectionSwitchedError } from "../../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
-import { serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { serverRequest, subscribeTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { getAgentState, subscribe as subscribeAgent } from "../store.js";
 import { readChatJournalEvent, type AgentChatContext } from "./chat-events.js";
 import { createChatSocketSession } from "./chat-store.js";
@@ -187,9 +189,22 @@ function releaseGroupTimelineRoot(rootId: string): void {
 }
 
 /**
- * 활성 서버 전환 시 `(다)` 미분리 스토어를 동기적으로 비운다.
- * 모든 모듈 전역 Map·Set·타이머와 라이브 소켓·이력 요청을 한 번에 정리한다.
+ * 활성 서버 전환 시 `(다)` 미분리 스토어의 이전 서버 소켓·이력·수요를 동기적으로 비운다.
+ * 마운트된 React 훅(`activeSubscribers`)의 참조 수는 유지해 전환 완료 뒤 새 활성 서버(또는 복귀 서버)에서
+ * `subscribeTransitionalServer`가 현재 보이는 루트를 다시 demand할 수 있게 한다.
  */
+function resetGroupTimelineForConnectionSwitch(): void {
+  clearAllTimers();
+  for (const record of held.values()) {
+    record.socket?.dispose();
+    stopHistory(record);
+  }
+  held.clear();
+  demanded.clear();
+  notify();
+}
+
+/** 테스트·전체 정돈용 초기화 — 마운트 구독 참조 수까지 모두 비운다. */
 export function resetGroupTimelineStore(): void {
   clearAllTimers();
   for (const record of held.values()) {
@@ -202,7 +217,7 @@ export function resetGroupTimelineStore(): void {
   notify();
 }
 
-registerConnectionSwitchReset("execution:group-timeline", resetGroupTimelineStore);
+registerConnectionSwitchReset("execution:group-timeline", resetGroupTimelineForConnectionSwitch);
 
 /** 서버가 트랜스크립트에서 투영한 지난 대화. 응답 줄은 소켓 저널과 같은 모양이라 같은 해석기를 지난다. */
 async function fetchHistory(objectiveId: string, signal: AbortSignal): Promise<ConversationJournal | null> {
@@ -341,7 +356,14 @@ export function installGroupTimeline(ctx: {
     }
     notify();
   };
-  const cleanups = [subscribeConsole(sync), subscribeAgent(sync), subscribeGroupClusters(sync), ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync)];
+  const offTransitional = subscribeTransitionalServer((store) => {
+    if (disposed || !store || !isServerBootAuthorized(store)) return;
+    for (const [rootId, count] of activeSubscribers) {
+      if (count > 0) demanded.add(rootId);
+    }
+    sync();
+  });
+  const cleanups = [subscribeConsole(sync), subscribeAgent(sync), subscribeGroupClusters(sync), ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync), offTransitional];
   resync = sync;
   sync();
   return () => {
@@ -477,6 +499,7 @@ export function demandGroupTimeline(rootObjectiveId: string): void {
 
 export function useGroupTimeline(rootObjectiveId: string | null): GroupTimelineSnapshot {
   const t = useT();
+  const activeServer = useOptionalActiveServerStore();
   const tick = useSyncExternalStore(subscribe, getRevision, getRevision);
   const state = useConsoleState();
   const clusters = useGroupClusters();
@@ -485,13 +508,14 @@ export function useGroupTimeline(rootObjectiveId: string | null): GroupTimelineS
     if (!rootObjectiveId) return;
     acquireGroupTimelineRoot(rootObjectiveId);
     return () => releaseGroupTimelineRoot(rootObjectiveId);
-  }, [rootObjectiveId]);
+  }, [rootObjectiveId, activeServer]);
   return useMemo(() => snapshot(rootObjectiveId, clusters.find((cluster) => cluster.conversation?.objectiveId === rootObjectiveId)?.conversation, t("cluster.picker.coordinator")), [rootObjectiveId, clusters, state, tick, t]);
 }
 
 /** 여러 활성 루트 Objective의 실시간 그룹 대화 타임라인을 한꺼번에 투영한다(더 월드 전역 채팅·말풍선용). */
 export function useGroupTimelines(rootObjectiveIds: readonly string[]): ReadonlyMap<string, GroupTimelineSnapshot> {
   const t = useT();
+  const activeServer = useOptionalActiveServerStore();
   const tick = useSyncExternalStore(subscribe, getRevision, getRevision);
   const state = useConsoleState();
   const clusters = useGroupClusters();
@@ -509,7 +533,7 @@ export function useGroupTimelines(rootObjectiveIds: readonly string[]): Readonly
       for (const rootId of acquired) releaseGroupTimelineRoot(rootId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- idKey가 rootObjectiveIds 변경을 대표한다.
-  }, [idKey]);
+  }, [idKey, activeServer]);
   return useMemo(() => {
     const map = new Map<string, GroupTimelineSnapshot>();
     const boards = new Map(clusters.flatMap((cluster) => cluster.conversation ? [[cluster.conversation.objectiveId, cluster.conversation] as const] : []));
@@ -528,12 +552,13 @@ export function useGroupTimelines(rootObjectiveIds: readonly string[]): Readonly
  * 수요를 건다 — 소켓은 그룹 대화와 같은 것을 나눠 쓴다. 측정이 없는 참여자는 `null`이다.
  */
 export function useParticipantContexts(rootObjectiveId: string | null): ReadonlyMap<string, AgentChatContext | null> {
+  const activeServer = useOptionalActiveServerStore();
   const tick = useSyncExternalStore(subscribe, getRevision, getRevision);
   useEffect(() => {
     if (!rootObjectiveId) return;
     acquireGroupTimelineRoot(rootObjectiveId);
     return () => releaseGroupTimelineRoot(rootObjectiveId);
-  }, [rootObjectiveId]);
+  }, [rootObjectiveId, activeServer]);
   return useMemo(() => {
     const contexts = new Map<string, AgentChatContext | null>();
     if (rootObjectiveId) for (const [id, record] of held) if (record.root === rootObjectiveId) contexts.set(id, record.journal.context);

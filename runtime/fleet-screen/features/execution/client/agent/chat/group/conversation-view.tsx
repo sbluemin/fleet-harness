@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { ConversationViewMode, ObjectiveRecord } from "../../../../../../core/client/src/integration/types.js";
+import { registerConnectionSwitchReset } from "../../../../../../core/client/src/runtime/store-classification.js";
 import { createServerSyncedValue } from "../../../../../workspace/client/commander-tab/commander-server-sync.js";
 import { getGroupT } from "./group-chat-i18n.js";
 
@@ -27,6 +28,10 @@ const syncedView = createServerSyncedValue<ConversationViewMode>({
   parseServerValue: parseView,
   equal: (left, right) => left === right,
   isDefault: (value) => value === DEFAULT_VIEW,
+});
+
+registerConnectionSwitchReset("execution:conversation-view", () => {
+  syncedView.reset();
 });
 
 /** 동기 읽기 — 서버 값을 받기 전·실패 시에는 그룹채팅이다. */

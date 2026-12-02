@@ -169,7 +169,7 @@ export function installDiagramHydrator(root: ParentNode, labels?: DiagramHydrato
         delete block.dataset.diagramState;
         delete block.dataset.diagramHydrating;
       }
-      void document.fonts.ready.then(() => scan(document));
+      void (document.fonts?.ready ?? Promise.resolve()).then(() => scan(document));
     }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-view-mode", "data-mobile-scheme"] });
   }
   if (labels) diagramLabels = { ...DEFAULT_DIAGRAM_LABELS, ...labels };

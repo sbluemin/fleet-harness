@@ -1376,7 +1376,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(storeA.id).toBe("srv-m1c-a");
 
     // Retain a human-authored draft on Server A (text + attachments + quotes)
-    const draftSlot = storeA.retain("execution:view-state", () => ({
+    const draftSlot = storeA.retain("test:human-draft", () => ({
       draftText: "Unsent prompt with attachments",
       attachments: ["att-1"],
       quotes: ["q-1"],
@@ -1453,7 +1453,7 @@ describe("mountScreen thin vertical slice", () => {
     // Server DTO cache cleared, human draft slot preserved untouched
     expect(getState().objectiveRecords).toEqual([]);
     expect(getState().bootstrapped).toBe(false);
-    expect(storeA.getRetained("execution:view-state")).toBe(draftSlot);
+    expect(storeA.getRetained("test:human-draft")).toBe(draftSlot);
 
     // 5) incompatible -> reopenByUser() -> open: mounts fresh App while human draft is STILL intact!
     alphaVersion = 2;
@@ -1463,7 +1463,7 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
     expect(appMock.mounts).toBeGreaterThan(mountsBeforeReopen);
     expect(root.querySelector('[data-testid="real-app-mount"]')).not.toBeNull();
-    expect(storeA.getRetained("execution:view-state")).toEqual({
+    expect(storeA.getRetained("test:human-draft")).toEqual({
       draftText: "Unsent prompt with attachments",
       attachments: ["att-1"],
       quotes: ["q-1"],

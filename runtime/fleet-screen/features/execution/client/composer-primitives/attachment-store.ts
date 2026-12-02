@@ -99,7 +99,7 @@ export interface ComposerAttachments {
   commitEdit(key: string, file: Blob): Promise<ComposerAttachmentEditResult>;
   /** 잡아 둔 원본을 다시 올리고 편집본 업로드에 삭제 요청을 보낸다. 원본 바이트는 보낼 때까지 남긴다. */
   revertEdit(key: string): Promise<ComposerAttachmentEditResult>;
-  dispose(): void;
+  dispose(options?: { readonly remoteDiscard?: boolean }): void;
 }
 
 interface MutableItem {
@@ -148,6 +148,7 @@ export function createComposerAttachments(
   let items: MutableItem[] = [];
   let notice: ComposerAttachmentNotice | null = null;
   let disposed = false;
+  let suppressRemoteDiscard = false;
   const listeners = new Set<() => void>();
   const canceled = new Set<string>();
   let snapshot: ComposerAttachmentsSnapshot = { items: [], uploading: false, notice: null };
@@ -166,6 +167,7 @@ export function createComposerAttachments(
   };
 
   const discard = (id: string): void => {
+    if (suppressRemoteDiscard) return;
     void port.discard(id).catch(() => {});
   };
 
@@ -440,12 +442,14 @@ export function createComposerAttachments(
       emit();
       return "expired";
     },
-    dispose: () => {
+    dispose: (options?: { readonly remoteDiscard?: boolean }) => {
       if (disposed) return;
       disposed = true;
+      const remoteDiscard = options?.remoteDiscard ?? true;
+      if (!remoteDiscard) suppressRemoteDiscard = true;
       for (const item of items) {
         if (item.uploading) canceled.add(item.key);
-        else if (item.id !== null) discard(item.id);
+        else if (remoteDiscard && item.id !== null) discard(item.id);
         revoke(item.previewUrl);
       }
       items = [];

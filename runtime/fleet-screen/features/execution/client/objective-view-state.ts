@@ -1,5 +1,7 @@
 import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes, type ComposerQuoteItem } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { getServerConsoleState } from "../../../core/client/src/integration/store.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import { createComposerAttachments, type ComposerAttachmentNotice, type ComposerAttachmentRecord, type ComposerAttachments } from "./composer-primitives/attachment-store.js";
 import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
 
@@ -31,11 +33,41 @@ export interface TerminalViewPosition {
   readonly bottomDistance: number;
 }
 
-// 본문은 레이아웃 경계에서 내려간다. 사용자 입력과 읽던 좌표만 페이지 메모리에 남기며,
+export const OBJECTIVE_VIEW_STATE_RETAIN_KEY = "execution:view-state";
+
+type ComposerDraftStore = ReturnType<typeof createComposerDraft>;
+
+interface ObjectiveViewStateBucket {
+  readonly drafts: Map<string, ComposerDraftStore>;
+  readonly terminalPositions: Map<string, TerminalViewPosition>;
+  liveObjectiveIds: ReadonlySet<string> | null;
+}
+
+function createBucket(): ObjectiveViewStateBucket {
+  return {
+    drafts: new Map(),
+    terminalPositions: new Map(),
+    liveObjectiveIds: null,
+  };
+}
+
+function disposeBucket(bucket: ObjectiveViewStateBucket): void {
+  bucket.liveObjectiveIds = null;
+  // 서버 스토어 해제(전환·언마운트)에서는 원격 DELETE를 보내지 않고 로컬 미리보기·상태만 비운다.
+  for (const draft of bucket.drafts.values()) draft.dispose({ remoteDiscard: false });
+  bucket.drafts.clear();
+  bucket.terminalPositions.clear();
+}
+
+// 본문은 레이아웃 경계에서 내려간다. 사용자 입력과 읽던 좌표만 서버별 `ServerStore.retain` 메모리에 남기며,
 // DOM·React 콜백·소켓·xterm은 담지 않는다. 전송과 업로드의 결말도 이 상태가 소유한다.
-const drafts = new Map<string, ReturnType<typeof createComposerDraft>>();
-const terminalPositions = new Map<string, TerminalViewPosition>();
-let liveObjectiveIds: ReadonlySet<string> | null = null;
+const unboundBucket: ObjectiveViewStateBucket = createBucket();
+
+function getBucket(targetStore?: ServerStore | null): ObjectiveViewStateBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundBucket;
+  return store.retain<ObjectiveViewStateBucket>(OBJECTIVE_VIEW_STATE_RETAIN_KEY, createBucket, disposeBucket);
+}
 
 function createComposerDraft(objectiveId: string) {
   const attachments: ComposerAttachments = createComposerAttachments({
@@ -96,9 +128,9 @@ function createComposerDraft(objectiveId: string) {
         update({ sending: false });
       }
     },
-    dispose: () => {
+    dispose: (options?: { readonly remoteDiscard?: boolean }) => {
       disposed = true;
-      attachments.dispose();
+      attachments.dispose(options);
       quotes.clear();
       current = { text: "", revision: 0, sending: false, sentEpoch: 0, failed: false };
       view = { ...current, attachments: [], attachmentNotice: null, quotes: [] };
@@ -108,48 +140,46 @@ function createComposerDraft(objectiveId: string) {
   };
 }
 
-export function getComposerDraft(objectiveId: string): ReturnType<typeof createComposerDraft> {
-  let draft = drafts.get(objectiveId);
-  if (!draft) { draft = createComposerDraft(objectiveId); drafts.set(objectiveId, draft); }
+export function getComposerDraft(objectiveId: string, targetStore?: ServerStore | null): ComposerDraftStore {
+  const bucket = getBucket(targetStore);
+  let draft = bucket.drafts.get(objectiveId);
+  if (!draft) { draft = createComposerDraft(objectiveId); bucket.drafts.set(objectiveId, draft); }
   return draft;
 }
 
-export function readTerminalViewPosition(objectiveId: string): TerminalViewPosition | undefined {
-  return terminalPositions.get(objectiveId);
+export function readTerminalViewPosition(objectiveId: string, targetStore?: ServerStore | null): TerminalViewPosition | undefined {
+  return getBucket(targetStore).terminalPositions.get(objectiveId);
 }
 
-export function saveTerminalViewPosition(objectiveId: string, position: TerminalViewPosition): void {
+export function saveTerminalViewPosition(objectiveId: string, position: TerminalViewPosition, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
   // 삭제 알림이 React cleanup보다 먼저 온 경우에도 늦은 본문 정리가 항목을 되살리지 않는다.
-  if (liveObjectiveIds !== null && !liveObjectiveIds.has(objectiveId)) return;
-  terminalPositions.set(objectiveId, position);
+  if (bucket.liveObjectiveIds !== null && !bucket.liveObjectiveIds.has(objectiveId)) return;
+  bucket.terminalPositions.set(objectiveId, position);
 }
 
-export function disposeObjectiveViewState(objectiveId: string): void {
-  drafts.get(objectiveId)?.dispose();
-  drafts.delete(objectiveId);
-  terminalPositions.delete(objectiveId);
+export function disposeObjectiveViewState(objectiveId: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  bucket.drafts.get(objectiveId)?.dispose();
+  bucket.drafts.delete(objectiveId);
+  bucket.terminalPositions.delete(objectiveId);
 }
-
-registerConnectionSwitchReset("execution:view-state", () => {
-  liveObjectiveIds = null;
-  for (const id of new Set([...drafts.keys(), ...terminalPositions.keys()])) {
-    disposeObjectiveViewState(id);
-  }
-});
 
 export function installObjectiveViewState(consoleState: ClientConsoleStateCapability): () => void {
   const prune = () => {
+    const activeStore = getTransitionalServer();
+    const bucket = getBucket(activeStore);
     const ids = new Set(consoleState.getObjectiveRecords({ nested: true }).map((objectiveRecord) => objectiveRecord.id));
-    liveObjectiveIds = ids;
-    for (const id of new Set([...drafts.keys(), ...terminalPositions.keys()])) {
-      if (!ids.has(id)) disposeObjectiveViewState(id);
+    // 아직 수화되지 않은 서버의 첫 빈 목록으로는 전환 직후 초안을 지우지 않는다(자기 서버 수화 후나 기존 목록 변화에서만 정리).
+    if (bucket.liveObjectiveIds === null && activeStore !== null && !getServerConsoleState(activeStore).bootstrapped && ids.size === 0) return;
+    bucket.liveObjectiveIds = ids;
+    for (const id of new Set([...bucket.drafts.keys(), ...bucket.terminalPositions.keys()])) {
+      if (!ids.has(id)) disposeObjectiveViewState(id, activeStore);
     }
   };
   const unsubscribe = consoleState.subscribe(prune);
   prune();
   return () => {
     unsubscribe();
-    liveObjectiveIds = new Set();
-    for (const id of new Set([...drafts.keys(), ...terminalPositions.keys()])) disposeObjectiveViewState(id);
   };
 }
