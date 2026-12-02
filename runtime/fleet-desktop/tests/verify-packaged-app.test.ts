@@ -105,52 +105,61 @@ describe("release package verification", () => {
   });
 
   it("verifies screen bundle entry documents, preload, referenced assets, and zero inline scripts in app.asar", async () => {
-    const directory = await mkdtemp(path.join(os.tmpdir(), "fleet-shell-asar-"));
-    const buildAsar = async (overrides: Record<string, string | null> = {}): Promise<string> => {
-      const stage = await mkdtemp(path.join(directory, "stage-"));
-      const asarPath = path.join(directory, `app-${path.basename(stage)}.asar`);
-      const files: Record<string, string> = {
-        "dist/assets/entry/index.html": `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"></head><body></body></html>`,
-        "dist/assets/entry/entry.css": "",
-        "dist/assets/entry/switch.html": "<!doctype html><html></html>",
-        "dist/assets/entry/switch.css": "",
-        "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2": "font",
-        "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2": "font",
-        "dist/build/node-runtime.json": "{}",
-        "dist/build/tray.png": "png",
-        "dist/build/tray@2x.png": "png",
-        "dist/preload/screen.cjs": "module.exports = {};\n",
-        "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script><script type="module" src="/assets/index.js"></script><link rel="stylesheet" href="/assets/index.css"></head><body></body></html>',
-        "dist/screen/popup.html": '<!doctype html><html><head><link rel="stylesheet" href="/popup.css"></head><body></body></html>',
-        "dist/screen/browser-window.html": '<!doctype html><html><head><script src="/theme-boot.js"></script><script type="module" src="/assets/browserWindow.js"></script></head><body></body></html>',
-        "dist/screen/theme-boot.js": "// boot\n",
-        "dist/screen/popup.css": "",
-        "dist/screen/assets/index.js": "// main\n",
-        "dist/screen/assets/index.css": "",
-        "dist/screen/assets/browserWindow.js": "// detached\n",
-      };
+    const baseFiles: Record<string, string> = {
+      "dist/assets/entry/index.html": `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"></head><body></body></html>`,
+      "dist/assets/entry/entry.css": "",
+      "dist/assets/entry/switch.html": "<!doctype html><html></html>",
+      "dist/assets/entry/switch.css": "",
+      "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2": "font",
+      "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2": "font",
+      "dist/build/node-runtime.json": "{}",
+      "dist/build/tray.png": "png",
+      "dist/build/tray@2x.png": "png",
+      "dist/preload/screen.cjs": "module.exports = {};\n",
+      "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script><script type="module" src="/assets/index.js"></script><link rel="stylesheet" href="/assets/index.css"></head><body></body></html>',
+      "dist/screen/popup.html": '<!doctype html><html><head><link rel="stylesheet" href="/popup.css"></head><body></body></html>',
+      "dist/screen/browser-window.html": '<!doctype html><html><head><script src="/theme-boot.js"></script><script type="module" src="/assets/browserWindow.js"></script></head><body></body></html>',
+      "dist/screen/theme-boot.js": "// boot\n",
+      "dist/screen/popup.css": "",
+      "dist/screen/assets/index.js": "// main\n",
+      "dist/screen/assets/index.css": "",
+      "dist/screen/assets/browserWindow.js": "// detached\n",
+    };
+
+    const assertEntries = (
+      verifier: { assertShellOnlyAsarEntries: (paths: Iterable<string>, read: (p: string) => string) => void },
+      overrides: Record<string, string | null>,
+    ): void => {
+      const files: Record<string, string> = { ...baseFiles };
       for (const [key, value] of Object.entries(overrides)) {
         if (value === null) delete files[key];
         else files[key] = value;
       }
-      for (const [relativePath, content] of Object.entries(files)) {
+      verifier.assertShellOnlyAsarEntries(Object.keys(files), (contractPath) => files[contractPath] ?? "");
+    };
+
+    const directory = await mkdtemp(path.join(os.tmpdir(), "fleet-shell-asar-"));
+    try {
+      const verifier = await import(pathToFileURL(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs")).href);
+      // Exercise one real @electron/asar pack + listPackage + extractFile round-trip.
+      const stage = path.join(directory, "stage");
+      const asarPath = path.join(directory, "app.asar");
+      await Promise.all(Object.entries(baseFiles).map(async ([relativePath, content]) => {
         const full = path.join(stage, relativePath);
         await mkdir(path.dirname(full), { recursive: true });
         await writeFile(full, content);
-      }
+      }));
       await createPackage(stage, asarPath);
-      return asarPath;
-    };
+      await expect(verifier.assertShellOnlyAsar(asarPath)).resolves.toBeUndefined();
 
-    try {
-      const verifier = await import(pathToFileURL(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs")).href);
-      await expect(verifier.assertShellOnlyAsar(await buildAsar())).resolves.toBeUndefined();
-      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/browser-window.html": null }))).rejects.toThrow("Shell ASAR is missing dist/screen/browser-window.html");
-      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/preload/screen.cjs": null }))).rejects.toThrow("Shell ASAR is missing dist/preload/screen.cjs");
-      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/index.html": "<!doctype html><html><head><script>alert(1)</script></head></html>" }))).rejects.toThrow("contains an inline <script> or <style>");
-      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/popup.html": '<!doctype html><html><head><link rel="stylesheet" href="popup.css"></head></html>' }))).rejects.toThrow("non-absolute asset URL");
-      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/assets/index.js": null }))).rejects.toThrow("references missing ASAR asset: dist/screen/assets/index.js");
-      await expect(verifier.assertShellOnlyAsar(await buildAsar({ "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script></head></html>' }))).rejects.toThrow("missing a bundled /assets/*.js script");
+      // Run all negative contract permutations directly in memory so parallel CI load never trips disk/asar timeouts.
+      expect(() => assertEntries(verifier, { "dist/screen/browser-window.html": null })).toThrow("Shell ASAR is missing dist/screen/browser-window.html");
+      expect(() => assertEntries(verifier, { "dist/preload/screen.cjs": null })).toThrow("Shell ASAR is missing dist/preload/screen.cjs");
+      expect(() => assertEntries(verifier, { "dist/screen/index.html": "<!doctype html><html><head><script>alert(1)</script></head></html>" })).toThrow("contains an inline <script> or <style>");
+      expect(() => assertEntries(verifier, { "dist/screen/popup.html": '<!doctype html><html><head><link rel="stylesheet" href="popup.css"></head></html>' })).toThrow("non-absolute asset URL");
+      expect(() => assertEntries(verifier, { "dist/screen/assets/index.js": null })).toThrow("references missing ASAR asset: dist/screen/assets/index.js");
+      expect(() => assertEntries(verifier, { "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script></head></html>' })).toThrow("missing a bundled /assets/*.js script");
+      expect(() => assertEntries(verifier, { "node_modules/pkg/index.js": "" })).toThrow("forbidden runtime payload");
     } finally {
       await rm(directory, { force: true, recursive: true });
     }
