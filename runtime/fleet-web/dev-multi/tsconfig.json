@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "./**/*.ts",
+    "./**/*.tsx",
+    "../vite.dev-multi.config.ts",
+    "../../fleet-screen/core/client/src/vite-env.d.ts"
+  ]
+}
