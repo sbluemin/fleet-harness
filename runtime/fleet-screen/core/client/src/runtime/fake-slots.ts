@@ -719,3 +719,5 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
     managed,
   };
 }
+
+export * from "../../../../connection/testing.js";

@@ -75,7 +75,6 @@ describe("createWebSlots and detectWebShell", () => {
         },
       },
       connection: {
-        autoStart: false,
         isLoopback: true,
         fetch: async () => new Response(null, { status: 404 }),
       },
@@ -145,7 +144,7 @@ describe("createWebSlots and detectWebShell", () => {
           throw new Error("Permission denied");
         },
       },
-      connection: { autoStart: false, isLoopback: true, fetch: async () => new Response(null, { status: 404 }) },
+      connection: { isLoopback: true, fetch: async () => new Response(null, { status: 404 }) },
     });
     expect(await handle.slots.fonts.listDeviceFonts()).toBeNull();
     handle.dispose();
