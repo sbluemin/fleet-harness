@@ -1,13 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
+import type { AppUpdateState } from "../../../../slots/index.js";
+import { getTransitionalSlots } from "../runtime/transitional/index.js";
 import { createListenerSet } from "./listener-set.js";
 
-/**
- * 창을 들고 있는 셸이 자기 자신의 갱신에 대해 알려 주는 것. 수행자는 셸이고 화면은 읽기만 한다 —
- * 렌더러는 샌드박스이므로 셸에게 말을 거는 길은 이 콘솔을 거치는 것뿐이다.
- *
- * 설치본은 미리 받아 두지 않는다. 그래서 `available`과 `ready` 사이에 `downloading`이 있고,
- * 그 기다림은 사용자가 업데이트를 누른 뒤에야 시작한다.
- */
 export type DesktopShellUpdateStage = "idle" | "available" | "downloading" | "ready" | "error";
 
 export interface DesktopShellUpdate {
@@ -17,83 +12,105 @@ export interface DesktopShellUpdate {
   readonly failure: string | null;
 }
 
-const SHELL_UPDATE_PATH = "/api/v1/desktop/shell-update";
-const SHELL_UPDATE_COMMAND_PATH = "/api/v1/desktop/shell-update/command";
-const STAGES: readonly DesktopShellUpdateStage[] = ["idle", "available", "downloading", "ready", "error"];
+export type DesktopShellUpdateCommand = "check" | "download" | "restart";
 
-const idle: DesktopShellUpdate = { stage: "idle", version: null, percent: null, failure: null };
+const IDLE: DesktopShellUpdate = { stage: "idle", version: null, percent: null, failure: null };
 
-let snapshot: DesktopShellUpdate = idle;
+let snapshot: DesktopShellUpdate = IDLE;
 const listeners = createListenerSet();
+let unsubscribeSlot: (() => void) | null = null;
+
+function mapAppUpdateState(state: AppUpdateState): DesktopShellUpdate {
+  switch (state.phase) {
+    case "idle":
+      return IDLE;
+    case "available":
+      return { stage: "available", version: state.version, percent: null, failure: null };
+    case "downloading":
+      return {
+        stage: "downloading",
+        version: state.version,
+        percent: state.progress === null ? null : Math.max(0, Math.min(100, Math.round(state.progress * 100))),
+        failure: null,
+      };
+    case "ready":
+      return { stage: "ready", version: state.version, percent: 100, failure: null };
+    case "failed":
+      return { stage: "error", version: null, percent: null, failure: state.reason };
+  }
+}
 
 function publish(next: DesktopShellUpdate): void {
+  if (
+    snapshot.stage === next.stage
+    && snapshot.version === next.version
+    && snapshot.percent === next.percent
+    && snapshot.failure === next.failure
+  ) {
+    return;
+  }
   snapshot = next;
   listeners.emit();
 }
 
-const subscribe = listeners.subscribe;
-
-function getSnapshot(): DesktopShellUpdate {
-  return snapshot;
+/** `mountScreen`이 `slots.updates`를 바인딩한다. */
+export function bindDesktopShellUpdateSlot(): () => void {
+  unsubscribeSlot?.();
+  unsubscribeSlot = null;
+  const updates = getTransitionalSlots()?.updates ?? null;
+  if (!updates) {
+    publish(IDLE);
+    return () => undefined;
+  }
+  const sync = (): void => {
+    publish(mapAppUpdateState(updates.state.get()));
+  };
+  sync();
+  unsubscribeSlot = updates.state.subscribe(sync);
+  return () => {
+    unsubscribeSlot?.();
+    unsubscribeSlot = null;
+    publish(IDLE);
+  };
 }
 
-/**
- * `reloadToken`이 바뀌면 다시 읽는다. 상태 변화는 스트림으로도 오지만, 도움말 메뉴가 열리는
- * 순간의 값은 그 창이 붙기 전에 정해졌을 수 있다.
- */
 export function useDesktopShellUpdate(reloadToken = 0): DesktopShellUpdate {
-  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const state = useSyncExternalStore(listeners.subscribe, () => snapshot, () => snapshot);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void fetch(SHELL_UPDATE_PATH, { signal: controller.signal })
-      .then(async (response) => (response.ok ? (await response.json() as unknown) : null))
-      .then((body) => {
-        const parsed = readShellUpdate(body);
-        if (parsed !== null) publish(parsed);
-      })
-      // 셸이 없으면 이 경로는 빈손이거나 401이다 — 그때 화면에 설 줄도 없다.
-      .catch(() => undefined);
-    return () => controller.abort();
+    const updates = getTransitionalSlots()?.updates ?? null;
+    if (!updates) return;
+    publish(mapAppUpdateState(updates.state.get()));
+    const off = updates.state.subscribe(() => {
+      publish(mapAppUpdateState(updates.state.get()));
+    });
+    return off;
   }, [reloadToken]);
 
   return state;
 }
 
-/** 스트림으로 도착한 상태. 읽을 수 없는 프레임은 아는 것을 지우지 않는다. */
-export function applyDesktopShellUpdateSnapshot(value: unknown): void {
-  const parsed = readShellUpdate(value);
-  if (parsed !== null) publish(parsed);
+/** 옛 SSE `desktop:shell-update` 이벤트 수신 호환(새 화면은 `slots.updates`만 읽는다). */
+export function applyDesktopShellUpdateSnapshot(_value: unknown): void {
+  // no-op: updates 자리에서 직접 구독한다.
 }
 
-export type DesktopShellUpdateCommand = "check" | "download" | "restart";
-
-/**
- * 셸에게 시키는 일. 응답은 "전달됐다"는 사실일 뿐이고, 무슨 일이 일어났는지는 상태가 말한다 —
- * 그래서 여기서 낙관적으로 단계를 앞당기지 않는다.
- */
 export async function requestDesktopShellUpdate(command: DesktopShellUpdateCommand): Promise<boolean> {
+  const updates = getTransitionalSlots()?.updates ?? null;
+  if (!updates) return false;
   try {
-    const response = await fetch(SHELL_UPDATE_COMMAND_PATH, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command }),
-    });
-    return response.ok;
+    if (command === "check") {
+      await updates.check();
+      return true;
+    }
+    if (command === "download") {
+      if (!updates.download) return false;
+      await updates.download();
+      return true;
+    }
+    await updates.install();
+    return true;
   } catch {
     return false;
   }
-}
-
-function readShellUpdate(value: unknown): DesktopShellUpdate | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const entry = value as Record<string, unknown>;
-  const stage = entry.stage;
-  if (typeof stage !== "string" || !STAGES.includes(stage as DesktopShellUpdateStage)) return null;
-  const version = typeof entry.version === "string" && entry.version.length > 0 ? entry.version : null;
-  const percent = typeof entry.percent === "number" && Number.isFinite(entry.percent)
-    ? Math.max(0, Math.min(100, Math.round(entry.percent)))
-    : null;
-  const failure = typeof entry.failure === "string" && entry.failure.length > 0 ? entry.failure : null;
-  return { stage: stage as DesktopShellUpdateStage, version, percent, failure };
 }

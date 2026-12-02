@@ -8,12 +8,13 @@ import { commodoreAvatarKey, fallbackMongleBase, type MongleState } from "@fleet
 import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
-import { openConsoleSwitcher } from "../../integration/mobile-appearance-store.js";
+import { getTransitionalStorage } from "../../runtime/transitional/index.js";
 import {
   getMobileArrivalOutcome,
   markMobileFirstPaint,
   mobileFirstPaintSignalled,
   noteMobileArrivalOutcome,
+  openLegacyMobileConsoleSwitcher,
   peekMobileConsoleArrival,
   forgetMobileHomeScrollTop,
   mobileConsolesSeamless,
@@ -140,7 +141,7 @@ export function useMobileRosterPoll(): void {
 
 function readFolded(): ReadonlySet<string> {
   try {
-    const raw = localStorage.getItem(FOLDED_KEY);
+    const raw = getTransitionalStorage().device.get(FOLDED_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string").slice(0, 64) : []);
   } catch {
@@ -149,7 +150,9 @@ function readFolded(): ReadonlySet<string> {
 }
 
 function writeFolded(folded: ReadonlySet<string>): void {
-  try { localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded])); } catch { /* 저장이 막힌 환경에서는 이 화면에서만 접힌다. */ }
+  const storage = getTransitionalStorage();
+  storage.device.set(FOLDED_KEY, JSON.stringify([...folded]));
+  storage.flush();
 }
 
 /** 머리글 접기 — 이 기기 로컬 저장(계약 6절). */
@@ -203,7 +206,7 @@ function MobileConsoleHead({ entry, folded, onToggle, count }: {
   if (entry.status === "unsupported") {
     return (
       <h2 className="mobile-console-head">
-        <button type="button" data-press="r1" className="mobile-console-toggle" data-opens="consoles" onClick={() => { openConsoleSwitcher(); }}>
+        <button type="button" data-press="r1" className="mobile-console-toggle" data-opens="consoles" onClick={() => { openLegacyMobileConsoleSwitcher(); }}>
           <MobileMonogram label={entry.label} toneKey={entry.label} tone={entry.tone} letters={entry.monogram ?? entry.label.charAt(0).toUpperCase()} round size={22} />
           <span className="mobile-console-name">{entry.label}</span>
           {status ? <span className="mobile-console-status" data-status="unsupported">{status}</span> : null}
@@ -249,7 +252,7 @@ function MobileRemoteConsole({ entry, folded, onToggle, switching, scrollRef }: 
   const dim = entry.status === "unavailable";
   const open = (commodore: ConsoleRosterCommodore, commander: ConsoleRosterCommander | null) => {
     if (switching !== null) return;
-    if (entry.status === "unpaired") { openConsoleSwitcher(); return; }
+    if (entry.status === "unpaired") { openLegacyMobileConsoleSwitcher(); return; }
     switchMobileConsole({
       console: entry.id, commodore: commodore.id, commander: commander?.id ?? null,
       scrollTop: Math.max(0, Math.round(scrollRef.current?.scrollTop ?? 0)),
@@ -271,7 +274,7 @@ function MobileRemoteConsole({ entry, folded, onToggle, switching, scrollRef }: 
         {note ? <p className="mobile-console-note">{note}</p> : null}
         {entry.status === "unpaired" || (entry.status === "unavailable" && rows.length === 0)
           ? <div className="mobile-console-actions">
-              <button type="button" data-press="r1" className="mobile-console-action" onClick={() => { openConsoleSwitcher(); }}>
+              <button type="button" data-press="r1" className="mobile-console-action" onClick={() => { openLegacyMobileConsoleSwitcher(); }}>
                 {entry.status === "unpaired" ? t("mobile.consoles.reconnect") : t("mobile.consoles.openSwitcher")}
               </button>
             </div>

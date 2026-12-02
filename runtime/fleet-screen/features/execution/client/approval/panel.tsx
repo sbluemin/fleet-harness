@@ -8,6 +8,7 @@ import { readCommodoreList, subscribeCommodoreList } from "../../../commodore/cl
 import { NATIVE_VIEW_COVER_ATTRIBUTE } from "@fleet-console/ui/native-view";
 import {
   PopupPortal,
+  getOwnerDocument,
   getOwnerWindow,
   usePopupDismiss,
   usePopupFocus,
@@ -267,17 +268,19 @@ function ApprovalList() {
     dismissOnEscape: true,
     onDismiss: () => closeApprovalList(),
   });
+  // canary와 같이 열 때 닫기(✕) 단추로 자동 포커스를 옮기지 않는다(마우스 클릭 시 포커스 원 방지).
+  // 사용자가 팝오버 안으로 들어온 경우에만 닫힐 때 원래 위치로 포커스를 되돌린다.
   usePopupFocus({
     open: true,
     layerId,
     containerRef: panelRef,
-    autoFocus: true,
+    autoFocus: false,
     trapTab: false,
-    restoreFocus: true,
+    restoreFocus: () => panelRef.current?.contains(getOwnerDocument(panelRef.current)?.activeElement ?? null) === true,
   });
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div ref={panelRef} className="approval-surface" role="dialog" aria-modal="false" tabIndex={-1} {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }} aria-labelledby="approval-surface-title">
+      <div ref={panelRef} className="approval-surface" role="dialog" aria-modal="false" {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }} aria-labelledby="approval-surface-title">
         <span ref={nibRef} className="approval-nib" aria-hidden="true" />
         <header className="approval-surface-head">
           <h2 id="approval-surface-title">{t("approval.title")}</h2>

@@ -7,11 +7,13 @@ import {
   PopupLayerProvider,
   PopupPortal,
   createInlinePopupLayerSlot,
+  createPopupLayerController,
+  setPopupLayerFallbackWarning,
   usePopupDismiss,
   usePopupFocus,
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
-import { ConfirmDialog } from "@fleet-console/ui/react";
+import { ConfirmDialog, useSelect } from "@fleet-console/ui/react";
 
 import {
   getOverlayDocuments,
@@ -25,6 +27,10 @@ import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-polic
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
+import { connectQuotaSummaryApi } from "../features/quota/client/summary-store.js";
+import { connectQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
+import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
+import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -100,6 +106,8 @@ function firePointerDown(target: HTMLElement): void {
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
+  setPopupLayerFallbackWarning(false);
+  vi.restoreAllMocks();
   document.documentElement.removeAttribute("data-modal-open");
   document.body.innerHTML = "";
 });
@@ -637,8 +645,702 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     );
 
     expect(document.body.querySelector(".fc-confirm")).not.toBeNull();
+    expect(document.documentElement.hasAttribute("data-modal-open")).toBe(true);
     firePointerDown(document.body.querySelector<HTMLElement>(".fc-confirm-scrim")!);
     expect(onCancel).toHaveBeenCalledTimes(1);
-    void harness;
+    harness.unmount();
+    expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);
+  });
+
+  it("swallows Escape during ConfirmDialog busy without closing a parent modal even without PopupLayerProvider", () => {
+    const onParentClose = vi.fn();
+    const onConfirmCancel = vi.fn();
+    const lowerBubbleEscape = vi.fn();
+
+    function ParentWithBusyConfirm() {
+      const parentLayerId = usePopupLayerId();
+      const parentRef = useRef<HTMLDivElement>(null);
+      usePopupDismiss({ open: true, layerId: parentLayerId, surfaceRef: parentRef, onDismiss: onParentClose });
+      return (
+        <PopupPortal open layerId={parentLayerId} mode="modal">
+          <div ref={parentRef} data-testid="unprovided-parent-panel" tabIndex={-1}>
+            <ConfirmDialog
+              question="삭제 중..."
+              cancelLabel="취소"
+              confirmLabel="삭제"
+              danger
+              busy
+              onCancel={onConfirmCancel}
+              onConfirm={() => undefined}
+            />
+          </div>
+        </PopupPortal>
+      );
+    }
+
+    mountIntoBody(<ParentWithBusyConfirm />);
+    document.addEventListener("keydown", lowerBubbleEscape);
+    cleanups.push(() => { document.removeEventListener("keydown", lowerBubbleEscape); });
+
+    const event = fireKey(document, "Escape");
+    expect(event.defaultPrevented).toBe(true);
+    expect(onConfirmCancel).not.toHaveBeenCalled();
+    expect(onParentClose).not.toHaveBeenCalled();
+    expect(lowerBubbleEscape).not.toHaveBeenCalled();
+    expect(document.body.querySelector("[data-testid='unprovided-parent-panel']")).not.toBeNull();
+    expect(document.body.querySelector(".fc-confirm")).not.toBeNull();
+  });
+
+  it("repairs topological ancestry order across all registerLayer and pushDismissLayer orderings", () => {
+    const slot = createInlinePopupLayerSlot(document.body);
+
+    // 1. child register -> child push -> parent register -> parent push (React bottom-up layout effect order)
+    {
+      const ctrl = createPopupLayerController(slot, document);
+      ctrl.registerLayer({ id: "child", parentId: "parent", mode: "modal", blocking: false, interactive: false });
+      const popChild = ctrl.pushDismissLayer("child");
+      ctrl.registerLayer({ id: "parent", parentId: null, mode: "modal", blocking: false, interactive: false });
+      const popParent = ctrl.pushDismissLayer("parent");
+
+      expect(ctrl.isTopmostDismissLayer("child")).toBe(true);
+      expect(ctrl.isTopmostDismissLayer("parent")).toBe(false);
+      popChild();
+      expect(ctrl.isTopmostDismissLayer("parent")).toBe(true);
+      popParent();
+    }
+
+    // 2. child push -> parent push -> child register -> parent register (push before parent link exists)
+    {
+      const ctrl = createPopupLayerController(slot, document);
+      const popChild = ctrl.pushDismissLayer("child");
+      const popParent = ctrl.pushDismissLayer("parent");
+      ctrl.registerLayer({ id: "child", parentId: "parent", mode: "modal", blocking: false, interactive: false });
+      ctrl.registerLayer({ id: "parent", parentId: null, mode: "modal", blocking: false, interactive: false });
+
+      expect(ctrl.isTopmostDismissLayer("child")).toBe(true);
+      expect(ctrl.isTopmostDismissLayer("parent")).toBe(false);
+      popChild();
+      expect(ctrl.isTopmostDismissLayer("parent")).toBe(true);
+      popParent();
+    }
+
+    // 3. 3-level chain where middle link registers last, plus unrelated sibling below
+    {
+      const ctrl = createPopupLayerController(slot, document);
+      ctrl.registerLayer({ id: "sibling", parentId: null, mode: "modal", blocking: false, interactive: false });
+      const popSibling = ctrl.pushDismissLayer("sibling");
+
+      ctrl.registerLayer({ id: "grandchild", parentId: "middle", mode: "passive", blocking: false, interactive: false });
+      const popGrandchild = ctrl.pushDismissLayer("grandchild");
+      const popGrandparent = ctrl.pushDismissLayer("grandparent");
+      ctrl.registerLayer({ id: "middle", parentId: "grandparent", mode: "modal", blocking: false, interactive: false });
+      const popMiddle = ctrl.pushDismissLayer("middle");
+      ctrl.registerLayer({ id: "grandparent", parentId: null, mode: "modal", blocking: false, interactive: false });
+
+      expect(ctrl.isTopmostDismissLayer("grandchild")).toBe(true);
+      popGrandchild();
+      expect(ctrl.isTopmostDismissLayer("middle")).toBe(true);
+      popMiddle();
+      expect(ctrl.isTopmostDismissLayer("grandparent")).toBe(true);
+      popGrandparent();
+      expect(ctrl.isTopmostDismissLayer("sibling")).toBe(true);
+      popSibling();
+    }
+  });
+
+  it("controls fallback console.warn via setPopupLayerFallbackWarning without affecting provided trees", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    // Default: warning switch is off.
+    const defaultHarness = mountIntoBody(
+      <PopupPortal open mode="modal">
+        <div data-testid="quiet-fallback">quiet</div>
+      </PopupPortal>,
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+    defaultHarness.unmount();
+
+    // Switch on: closed popup does not warn; opening without Provider warns once per document.
+    setPopupLayerFallbackWarning(true);
+    const closedHarness = mountIntoBody(
+      <PopupPortal open={false} mode="modal">
+        <div>closed</div>
+      </PopupPortal>,
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+    closedHarness.unmount();
+
+    const openHarness = mountIntoBody(
+      <>
+        <PopupPortal open mode="modal">
+          <div data-testid="warn-one">one</div>
+        </PopupPortal>
+        <PopupPortal open mode="modal">
+          <div data-testid="warn-two">two</div>
+        </PopupPortal>
+      </>,
+    );
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0]?.[0] ?? "")).toContain("PopupLayerProvider 없이 팝업이 열렸다");
+    openHarness.unmount();
+
+    // Provided trees (real slot or explicit slot={null}) never warn.
+    warnSpy.mockClear();
+    setPopupLayerFallbackWarning(true);
+    const sameDocRoot = document.createElement("div");
+    document.body.appendChild(sameDocRoot);
+    cleanups.push(() => sameDocRoot.remove());
+    const providedHarness = mountIntoBody(
+      <>
+        <PopupLayerProvider slot={createInlinePopupLayerSlot(sameDocRoot)} screenRoot={document.body}>
+          <PopupPortal open mode="modal">
+            <div data-testid="provided-ok">ok</div>
+          </PopupPortal>
+        </PopupLayerProvider>
+        <PopupLayerProvider slot={null} screenRoot={document.body}>
+          <PopupPortal open mode="modal">
+            <div data-testid="null-slot-hidden">hidden</div>
+          </PopupPortal>
+        </PopupLayerProvider>
+      </>,
+    );
+    expect(sameDocRoot.querySelector("[data-testid='provided-ok']")).not.toBeNull();
+    expect(document.querySelector("[data-testid='null-slot-hidden']")).toBeNull();
+    expect(warnSpy).not.toHaveBeenCalled();
+    providedHarness.unmount();
   });
 });
+
+describe.each(["without-provider", "with-cross-doc-provider"] as const)(
+  "PopupLayer nested LIFO & containment (%s)",
+  (mode) => {
+    function mountWithMode(renderChild: () => React.ReactNode): {
+      readonly harness: MountedHarness;
+      readonly popupDoc: Document;
+      readonly popupRoot: HTMLElement;
+    } {
+      if (mode === "with-cross-doc-provider") {
+        const { popupDoc, popupRoot } = createCrossDocumentPopupRoot();
+        const { runtime } = createScreenRuntime(popupRoot);
+        const harness = mountIntoBody(
+          <ScreenRuntimeProvider value={runtime}>
+            <ScreenPopupLayerProvider screenRoot={document.body}>
+              {renderChild()}
+            </ScreenPopupLayerProvider>
+          </ScreenRuntimeProvider>,
+        );
+        return { harness, popupDoc, popupRoot };
+      }
+      const harness = mountIntoBody(<>{renderChild()}</>);
+      return { harness, popupDoc: document, popupRoot: document.body };
+    }
+
+    it("renders real QuotaToolbarSummary -> QuotaPopover + BarLegend and closes BarLegend before QuotaPopover on Escape and pointerdown", async () => {
+      const disconnectSetting = connectQuotaToolbarSetting({
+        read: async () => ({ toolbarProviders: ["claude"], providerOrder: ["claude"] }),
+        write: async () => undefined,
+      });
+      const disconnectApi = connectQuotaSummaryApi({
+        fetch: async () => ({
+          ok: true,
+          json: async () => ({ providers: {} }),
+        }) as unknown as Response,
+        subscribe: () => () => undefined,
+        resync: () => undefined,
+      });
+      cleanups.push(() => {
+        disconnectApi();
+        disconnectSetting();
+      });
+
+      const anchorRef = { current: null as HTMLElement | null };
+      const { harness, popupDoc, popupRoot } = mountWithMode(() => (
+        <>
+          <button type="button" data-testid="outside-surface">바깥</button>
+          <QuotaToolbarSummary layout="desktop" popoverAnchorRef={anchorRef} />
+        </>
+      ));
+
+      // Wait for toolbar-setting microtask (`loaded: true`) to settle.
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const trigger = harness.screenContainer.querySelector<HTMLButtonElement>(".quota-toolbar-summary__ring");
+      expect(trigger).not.toBeNull();
+      trigger!.focus();
+
+      // Open real QuotaPopover.
+      act(() => { trigger!.click(); });
+      const popover = popupRoot.querySelector<HTMLElement>(".quota-popover");
+      expect(popover).not.toBeNull();
+      expect(trigger!.getAttribute("aria-expanded")).toBe("true");
+
+      // Open real BarLegend inside QuotaPopover.
+      const legendToggle = popover!.querySelector<HTMLButtonElement>(".quota-legend__toggle");
+      expect(legendToggle).not.toBeNull();
+      act(() => { legendToggle!.click(); });
+      expect(legendToggle!.getAttribute("aria-expanded")).toBe("true");
+      expect(popover!.querySelector(".quota-legend--pinned")).not.toBeNull();
+
+      // 1st Escape closes BarLegend only; QuotaPopover remains open.
+      const esc1 = fireKey(popupDoc, "Escape");
+      expect(esc1.defaultPrevented).toBe(true);
+      expect(legendToggle!.getAttribute("aria-expanded")).toBe("false");
+      expect(popover!.querySelector(".quota-legend--pinned")).toBeNull();
+      expect(popupRoot.querySelector(".quota-popover")).not.toBeNull();
+      expect(trigger!.getAttribute("aria-expanded")).toBe("true");
+
+      // 2nd Escape closes QuotaPopover and restores focus to trigger.
+      const esc2 = fireKey(popupDoc, "Escape");
+      expect(esc2.defaultPrevented).toBe(true);
+      expect(popupRoot.querySelector(".quota-popover")).toBeNull();
+      expect(trigger!.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(trigger);
+
+      // Re-open QuotaPopover and pin BarLegend to check pointerdown boundaries.
+      act(() => { trigger!.click(); });
+      const popover2 = popupRoot.querySelector<HTMLElement>(".quota-popover")!;
+      const legendToggle2 = popover2.querySelector<HTMLButtonElement>(".quota-legend__toggle")!;
+      act(() => { legendToggle2.click(); });
+      expect(popover2.querySelector(".quota-legend--pinned")).not.toBeNull();
+
+      // Pointerdown inside QuotaPopover, outside BarLegend -> closes BarLegend only.
+      const title = popover2.querySelector<HTMLElement>(".quota-head__title")!;
+      firePointerDown(title);
+      expect(popover2.querySelector(".quota-legend--pinned")).toBeNull();
+      expect(popupRoot.querySelector(".quota-popover")).not.toBeNull();
+
+      // Re-pin BarLegend -> pointerdown outside QuotaPopover follows QuotaPopover's outsidePolicy ("topmost").
+      act(() => { legendToggle2.click(); });
+      expect(popover2.querySelector(".quota-legend--pinned")).not.toBeNull();
+      const outside = harness.screenContainer.querySelector<HTMLElement>("[data-testid='outside-surface']")!;
+      firePointerDown(outside);
+      expect(popover2.querySelector(".quota-legend--pinned")).toBeNull();
+      expect(popupRoot.querySelector(".quota-popover")).not.toBeNull();
+
+      firePointerDown(outside);
+      expect(popupRoot.querySelector(".quota-popover")).toBeNull();
+    });
+
+    it("opens real QuotaSignInHost without focusing its close button and closes BarLegend before the dialog on Escape", () => {
+      const disconnectApi = connectQuotaSummaryApi({
+        fetch: async () => ({
+          ok: true,
+          json: async () => ({ providers: {} }),
+        }) as unknown as Response,
+        subscribe: () => () => undefined,
+        resync: () => undefined,
+      });
+      cleanups.push(disconnectApi);
+
+      const { harness, popupDoc, popupRoot } = mountWithMode(() => (
+        <>
+          <button type="button" data-testid="signin-opener">열기</button>
+          <QuotaSignInHost />
+        </>
+      ));
+
+      const opener = harness.screenContainer.querySelector<HTMLButtonElement>("[data-testid='signin-opener']")!;
+      opener.focus();
+      act(() => { window.dispatchEvent(new Event(QUOTA_PANEL_OPEN_EVENT)); });
+
+      const dialog = popupRoot.querySelector<HTMLElement>(".quota-signin-dialog");
+      expect(dialog).not.toBeNull();
+      const closeBtn = dialog!.querySelector<HTMLButtonElement>(".quota-signin-close")!;
+      // Opening does not move focus to the close (✕) button (matches canary).
+      expect(popupDoc.activeElement).not.toBe(closeBtn);
+      expect(document.activeElement).toBe(opener);
+
+      // Pin BarLegend inside QuotaSignInHost -> 1st Escape closes BarLegend only; 2nd closes QuotaSignInHost.
+      const legendToggle = dialog!.querySelector<HTMLButtonElement>(".quota-legend__toggle")!;
+      act(() => { legendToggle.click(); });
+      expect(dialog!.querySelector(".quota-legend--pinned")).not.toBeNull();
+
+      fireKey(popupDoc, "Escape");
+      expect(dialog!.querySelector(".quota-legend--pinned")).toBeNull();
+      expect(popupRoot.querySelector(".quota-signin-dialog")).not.toBeNull();
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector(".quota-signin-dialog")).toBeNull();
+    });
+
+    it("isolates a portal-less disclosure inside a cascade PopupPortal on Escape and outside clicks", () => {
+      function InlineTip({
+        tipOpen,
+        onToggle,
+        onClose,
+      }: {
+        readonly tipOpen: boolean;
+        readonly onToggle: () => void;
+        readonly onClose: () => void;
+      }) {
+        const tipRef = useRef<HTMLDivElement>(null);
+        usePopupDismiss({
+          open: tipOpen,
+          surfaceRef: tipRef,
+          outsidePolicy: "topmost",
+          onDismiss: onClose,
+        });
+        return (
+          <div ref={tipRef} data-testid="inline-tip" data-open={tipOpen ? "true" : "false"}>
+            <button type="button" data-testid="tip-toggle" onClick={onToggle}>도움말</button>
+            {tipOpen ? <span data-testid="tip-body">설명</span> : null}
+          </div>
+        );
+      }
+
+      function PortalWithInlineDisclosure() {
+        const [parentOpen, setParentOpen] = useState(true);
+        const [tipOpen, setTipOpen] = useState(false);
+        const parentLayerId = usePopupLayerId();
+        const parentRef = useRef<HTMLDivElement>(null);
+
+        usePopupDismiss({
+          open: parentOpen,
+          layerId: parentLayerId,
+          surfaceRef: parentRef,
+          outsidePolicy: "cascade",
+          onDismiss: () => setParentOpen(false),
+        });
+
+        return (
+          <>
+            <button type="button" data-testid="outside-btn" onClick={() => setParentOpen(true)}>밖</button>
+            <PopupPortal open={parentOpen} layerId={parentLayerId} mode="modal">
+              <div ref={parentRef} data-testid="cascade-parent" tabIndex={-1}>
+                <div data-testid="parent-body">본문</div>
+                <InlineTip
+                  tipOpen={tipOpen}
+                  onToggle={() => setTipOpen((v) => !v)}
+                  onClose={() => setTipOpen(false)}
+                />
+              </div>
+            </PopupPortal>
+          </>
+        );
+      }
+
+      const { harness, popupDoc, popupRoot } = mountWithMode(() => <PortalWithInlineDisclosure />);
+      const tipToggle = popupRoot.querySelector<HTMLButtonElement>("[data-testid='tip-toggle']")!;
+      act(() => { tipToggle.click(); });
+      expect(popupRoot.querySelector("[data-testid='tip-body']")).not.toBeNull();
+
+      // 1st Escape closes disclosure only.
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector("[data-testid='tip-body']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='cascade-parent']")).not.toBeNull();
+
+      // Re-open disclosure -> click inside parent outside disclosure closes disclosure only.
+      act(() => { tipToggle.click(); });
+      firePointerDown(popupRoot.querySelector<HTMLElement>("[data-testid='parent-body']")!);
+      expect(popupRoot.querySelector("[data-testid='tip-body']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='cascade-parent']")).not.toBeNull();
+
+      // Re-open disclosure -> click outside parent cascades to close parent as well.
+      act(() => { tipToggle.click(); });
+      expect(popupRoot.querySelector("[data-testid='tip-body']")).not.toBeNull();
+      firePointerDown(harness.screenContainer.querySelector<HTMLElement>("[data-testid='outside-btn']")!);
+      expect(popupRoot.querySelector("[data-testid='cascade-parent']")).toBeNull();
+    });
+
+    it("closes only the child on 1st Escape when parent and child mount in the exact same initial render", () => {
+      function ChildPortal({
+        open,
+        onClose,
+      }: {
+        readonly open: boolean;
+        readonly onClose: () => void;
+      }) {
+        const childLayerId = usePopupLayerId();
+        const childRef = useRef<HTMLDivElement>(null);
+        usePopupDismiss({
+          open,
+          layerId: childLayerId,
+          surfaceRef: childRef,
+          onDismiss: onClose,
+        });
+        return (
+          <PopupPortal open={open} layerId={childLayerId} mode="modal">
+            <div ref={childRef} data-testid="same-render-child" tabIndex={-1}>자식 포털</div>
+          </PopupPortal>
+        );
+      }
+
+      function SameRenderPortalPair() {
+        const [parentOpen, setParentOpen] = useState(true);
+        const [childOpen, setChildOpen] = useState(true);
+        const parentLayerId = usePopupLayerId();
+        const parentRef = useRef<HTMLDivElement>(null);
+
+        usePopupDismiss({
+          open: parentOpen,
+          layerId: parentLayerId,
+          surfaceRef: parentRef,
+          onDismiss: () => setParentOpen(false),
+        });
+
+        return (
+          <PopupPortal open={parentOpen} layerId={parentLayerId} mode="modal">
+            <div ref={parentRef} data-testid="same-render-parent" tabIndex={-1}>
+              부모 포털
+              <ChildPortal open={childOpen} onClose={() => setChildOpen(false)} />
+            </div>
+          </PopupPortal>
+        );
+      }
+
+      const { popupDoc, popupRoot } = mountWithMode(() => <SameRenderPortalPair />);
+      expect(popupRoot.querySelector("[data-testid='same-render-parent']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='same-render-child']")).not.toBeNull();
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector("[data-testid='same-render-child']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='same-render-parent']")).not.toBeNull();
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector("[data-testid='same-render-parent']")).toBeNull();
+    });
+
+    it("closes only a portal-less child on 1st Escape when mounted in the same initial render as its parent", () => {
+      function InitialOpenTip({
+        open,
+        onClose,
+      }: {
+        readonly open: boolean;
+        readonly onClose: () => void;
+      }) {
+        const tipRef = useRef<HTMLDivElement>(null);
+        usePopupDismiss({
+          open,
+          surfaceRef: tipRef,
+          onDismiss: onClose,
+        });
+        return <div ref={tipRef} data-testid="same-render-tip">{open ? "열림" : "닫힘"}</div>;
+      }
+
+      function SameRenderInlinePair() {
+        const [parentOpen, setParentOpen] = useState(true);
+        const [tipOpen, setTipOpen] = useState(true);
+        const parentLayerId = usePopupLayerId();
+        const parentRef = useRef<HTMLDivElement>(null);
+
+        usePopupDismiss({
+          open: parentOpen,
+          layerId: parentLayerId,
+          surfaceRef: parentRef,
+          onDismiss: () => setParentOpen(false),
+        });
+
+        return (
+          <PopupPortal open={parentOpen} layerId={parentLayerId} mode="modal">
+            <div ref={parentRef} data-testid="same-render-inline-parent" tabIndex={-1}>
+              <InitialOpenTip open={tipOpen} onClose={() => setTipOpen(false)} />
+            </div>
+          </PopupPortal>
+        );
+      }
+
+      const { popupDoc, popupRoot } = mountWithMode(() => <SameRenderInlinePair />);
+      expect(popupRoot.querySelector("[data-testid='same-render-tip']")?.textContent).toBe("열림");
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector("[data-testid='same-render-tip']")?.textContent).toBe("닫힘");
+      expect(popupRoot.querySelector("[data-testid='same-render-inline-parent']")).not.toBeNull();
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector("[data-testid='same-render-inline-parent']")).toBeNull();
+    });
+
+    it("enforces LIFO Escape and containment for real useSelect inside a Dialog", () => {
+      const OPTIONS = [
+        { value: "alpha", label: "알파" },
+        { value: "beta", label: "베타" },
+      ] as const;
+
+      function InnerSelect({
+        value,
+        onChange,
+      }: {
+        readonly value: string;
+        readonly onChange: (next: string) => void;
+      }) {
+        const select = useSelect({ value, options: OPTIONS, onChange });
+        return (
+          <div {...select.rootProps}>
+            <button {...select.triggerProps} data-testid="real-select-trigger">{value}</button>
+            <PopupPortal open={select.isOpen} mode="modal">
+              <ul {...select.listboxProps} data-testid="real-select-listbox">
+                {OPTIONS.map((option, index) => (
+                  <li key={option.value} {...select.getOptionProps(index)} data-testid={`opt-${option.value}`}>
+                    {option.label}
+                  </li>
+                ))}
+              </ul>
+            </PopupPortal>
+          </div>
+        );
+      }
+
+      function DialogWithRealSelect() {
+        const [dialogOpen, setDialogOpen] = useState(false);
+        const [selected, setSelected] = useState("alpha");
+        const dialogLayerId = usePopupLayerId();
+        const dialogRef = useRef<HTMLDivElement>(null);
+
+        usePopupDismiss({
+          open: dialogOpen,
+          layerId: dialogLayerId,
+          surfaceRef: dialogRef,
+          outsidePolicy: "topmost",
+          onDismiss: () => setDialogOpen(false),
+        });
+        usePopupFocus({
+          open: dialogOpen,
+          layerId: dialogLayerId,
+          containerRef: dialogRef,
+          trapTab: true,
+          restoreFocus: true,
+        });
+
+        return (
+          <>
+            <button type="button" data-testid="dialog-opener" onClick={() => setDialogOpen(true)}>대화상자 열기</button>
+            <PopupPortal open={dialogOpen} layerId={dialogLayerId} mode="modal" blocking>
+              <div data-testid="real-dialog-scrim">
+                <div ref={dialogRef} role="dialog" aria-modal="true" tabIndex={-1}>
+                  <InnerSelect value={selected} onChange={setSelected} />
+                </div>
+              </div>
+            </PopupPortal>
+          </>
+        );
+      }
+
+      const { harness, popupDoc, popupRoot } = mountWithMode(() => <DialogWithRealSelect />);
+      const opener = harness.screenContainer.querySelector<HTMLButtonElement>("[data-testid='dialog-opener']")!;
+      opener.focus();
+      act(() => { opener.click(); });
+
+      const selectTrigger = popupRoot.querySelector<HTMLButtonElement>("[data-testid='real-select-trigger']")!;
+      expect(popupDoc.activeElement).toBe(selectTrigger);
+
+      // Open useSelect listbox.
+      act(() => { selectTrigger.click(); });
+      const betaOption = popupRoot.querySelector<HTMLElement>("[data-testid='opt-beta']")!;
+      expect(betaOption).not.toBeNull();
+
+      // Clicking an option inside listbox keeps Dialog open and commits selection.
+      firePointerDown(betaOption);
+      expect(popupRoot.querySelector("[data-testid='real-dialog-scrim']")).not.toBeNull();
+      act(() => { betaOption.click(); });
+      expect(selectTrigger.textContent).toBe("beta");
+      expect(popupRoot.querySelector("[data-testid='real-select-listbox']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='real-dialog-scrim']")).not.toBeNull();
+
+      // Re-open select -> clicking dialog scrim closes select only.
+      act(() => { selectTrigger.click(); });
+      expect(popupRoot.querySelector("[data-testid='real-select-listbox']")).not.toBeNull();
+      firePointerDown(popupRoot.querySelector<HTMLElement>("[data-testid='real-dialog-scrim']")!);
+      expect(popupRoot.querySelector("[data-testid='real-select-listbox']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='real-dialog-scrim']")).not.toBeNull();
+
+      // Re-open select -> 1st Escape closes select and focuses trigger; 2nd Escape closes dialog and restores opener focus.
+      act(() => { selectTrigger.click(); });
+      expect(popupRoot.querySelector("[data-testid='real-select-listbox']")).not.toBeNull();
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector("[data-testid='real-select-listbox']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='real-dialog-scrim']")).not.toBeNull();
+      expect(popupDoc.activeElement).toBe(selectTrigger);
+
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector("[data-testid='real-dialog-scrim']")).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it("enforces LIFO Escape, descendant containment, and cascade outside click for Menu -> Submenu", () => {
+      function Submenu({
+        open,
+        onClose,
+      }: {
+        readonly open: boolean;
+        readonly onClose: () => void;
+      }) {
+        const subLayerId = usePopupLayerId();
+        const subRef = useRef<HTMLDivElement>(null);
+        usePopupDismiss({
+          open,
+          layerId: subLayerId,
+          surfaceRef: subRef,
+          outsidePolicy: "topmost",
+          onDismiss: onClose,
+        });
+        return (
+          <PopupPortal open={open} layerId={subLayerId} mode="modal">
+            <div ref={subRef} role="menu" data-testid="submenu-panel" tabIndex={-1}>
+              <button type="button" data-testid="submenu-item">하위 항목</button>
+            </div>
+          </PopupPortal>
+        );
+      }
+
+      function MenuWithSubmenu() {
+        const [menuOpen, setMenuOpen] = useState(true);
+        const [subOpen, setSubOpen] = useState(false);
+        const menuLayerId = usePopupLayerId();
+        const menuRef = useRef<HTMLDivElement>(null);
+
+        usePopupDismiss({
+          open: menuOpen,
+          layerId: menuLayerId,
+          surfaceRef: menuRef,
+          outsidePolicy: "cascade",
+          onDismiss: () => setMenuOpen(false),
+        });
+
+        return (
+          <>
+            <button type="button" data-testid="menu-outside">바깥</button>
+            <PopupPortal open={menuOpen} layerId={menuLayerId} mode="modal">
+              <div ref={menuRef} role="menu" data-testid="menu-panel" tabIndex={-1}>
+                <button type="button" data-testid="menu-plain">일반 항목</button>
+                <button type="button" data-testid="menu-sub-trigger" onClick={() => setSubOpen(true)}>더 보기</button>
+                <Submenu open={subOpen} onClose={() => setSubOpen(false)} />
+              </div>
+            </PopupPortal>
+          </>
+        );
+      }
+
+      const { harness, popupDoc, popupRoot } = mountWithMode(() => <MenuWithSubmenu />);
+      const subTrigger = popupRoot.querySelector<HTMLButtonElement>("[data-testid='menu-sub-trigger']")!;
+      act(() => { subTrigger.click(); });
+      expect(popupRoot.querySelector("[data-testid='submenu-panel']")).not.toBeNull();
+
+      // Pointerdown inside submenu keeps both open.
+      firePointerDown(popupRoot.querySelector<HTMLElement>("[data-testid='submenu-item']")!);
+      expect(popupRoot.querySelector("[data-testid='submenu-panel']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='menu-panel']")).not.toBeNull();
+
+      // Pointerdown inside parent menu outside submenu closes submenu only.
+      firePointerDown(popupRoot.querySelector<HTMLElement>("[data-testid='menu-plain']")!);
+      expect(popupRoot.querySelector("[data-testid='submenu-panel']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='menu-panel']")).not.toBeNull();
+
+      // Re-open submenu -> 1st Escape closes submenu only; 2nd Escape closes menu.
+      act(() => { subTrigger.click(); });
+      expect(popupRoot.querySelector("[data-testid='submenu-panel']")).not.toBeNull();
+      fireKey(popupDoc, "Escape");
+      expect(popupRoot.querySelector("[data-testid='submenu-panel']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='menu-panel']")).not.toBeNull();
+
+      // Re-open submenu -> pointerdown completely outside menu cascades to close both.
+      act(() => { subTrigger.click(); });
+      expect(popupRoot.querySelector("[data-testid='submenu-panel']")).not.toBeNull();
+      firePointerDown(harness.screenContainer.querySelector<HTMLElement>("[data-testid='menu-outside']")!);
+      expect(popupRoot.querySelector("[data-testid='menu-panel']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='submenu-panel']")).toBeNull();
+    });
+  },
+);

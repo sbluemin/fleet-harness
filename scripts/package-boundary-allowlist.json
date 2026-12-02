@@ -61,18 +61,6 @@
   },
   {
     "rule": "R1",
-    "from": "runtime/fleet-screen/core/client/src/integration/boot-schedule.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-screen/core/client/src/integration/desktop-ready.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "screen-web"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-screen/features/browser/client/browser-engine.ts",
     "to": "runtime/fleet-protocol/desktop/index.ts",
     "owner": "screen-web"
@@ -88,18 +76,6 @@
     "from": "runtime/fleet-screen/features/browser/client/browser-viewer-shell.ts",
     "to": "runtime/fleet-protocol/desktop/index.ts",
     "owner": "screen-web"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/features/objectives/tests/objectives-contract.test.ts",
-    "to": "runtime/fleet-screen/features/objectives/client/clusters.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R2",
-    "from": "runtime/fleet-core/tests/update-progress.test.ts",
-    "to": "runtime/fleet-screen/features/updates/client/update-progress-store.ts",
-    "owner": "core"
   },
   {
     "rule": "R5",
