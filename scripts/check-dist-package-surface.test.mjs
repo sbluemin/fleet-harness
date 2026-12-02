@@ -176,7 +176,16 @@ async function withReleaseFixture({ mutateTarball, mutateReleaseDir } = {}, run)
   }
 }
 
-test("the assembled repository workspace passes the v1.324.0 package surface gate", async () => {
+// Needs the assembled runtime/fleet-console/dist, so it runs only with FLEET_BUILT_SMOKE=1 like the other
+// built-artifact tests. The same gate always runs at the end of the fleet-console build (--workspace).
+const runBuiltSmoke = process.env.FLEET_BUILT_SMOKE === "1";
+const WORKSPACE_GATE_SKIP_REASON =
+  "needs the assembled runtime/fleet-console/dist; set FLEET_BUILT_SMOKE=1 after building " +
+  "(the fleet-console build already runs this gate with --workspace)";
+
+test("the assembled repository workspace passes the v1.324.0 package surface gate", {
+  skip: runBuiltSmoke ? false : WORKSPACE_GATE_SKIP_REASON,
+}, async () => {
   const result = await checkWorkspacePackageSurface();
   assert.equal(result.ok, true, `workspace surface check failed:\n${result.problems.join("\n")}`);
   assert.equal(result.exports.desktopProtocol.ok, true);
