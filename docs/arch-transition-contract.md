@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.15, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.16, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -154,7 +154,7 @@ The screen's only path to a server. Screen code never calls `fetch` with a serve
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
 
 export interface ServerConnection {
-  /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. */
+  /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. At most 64 characters: it prefixes storage keys. */
   readonly id: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
@@ -683,3 +683,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.13 | 2026-12-02 | Section 7.1 (core lane, four supplements): `403 monitoring_read_only` for a monitoring session's write, status unchanged; only HTTP answers decide connection status, not the SSE `control:reclaimed` event; join failures `403 host_mismatch` (403 means pair again) and `503` without `Retry-After`; sockets end without a close frame (1006) and the reason is read over HTTP. |
 | v0.14 | 2026-12-02 | Section 7.1 (core lane): after a transport drops, the reason is read with one `GET /api/v1/contract`; it is not a polling endpoint. Sections 6.1 and 6.2 (desktop and mobile lanes): `shell.storage` may be capped and a `set` over the cap throws; per-server keys start with `c:<connectionId>:` and are removed on `manage.forget`. |
 | v0.15 | 2026-12-02 | Screen-web request 03 in the shape the desktop lane gave it. Section 6.4: `presentation`, `focusWindow`, `onHostRequest`, `onAttachment`; detaching is the runtime's act and the screen answers host requests; open and column-or-window state is per device, not server state. Section 6.2: `managed.openAddManaged`, `openDetails`, `captureWindow`. |
+| v0.16 | 2026-12-02 | Section 6.1: `ServerConnection.id` is at most 64 characters, so the longest per-server storage key fits a runtime's key cap. |

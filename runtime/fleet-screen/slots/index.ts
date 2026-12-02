@@ -24,7 +24,7 @@ export interface SlotValue<T> {
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
 
 export interface ServerConnection {
-  /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. */
+  /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. At most 64 characters: it prefixes storage keys. */
   readonly id: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
