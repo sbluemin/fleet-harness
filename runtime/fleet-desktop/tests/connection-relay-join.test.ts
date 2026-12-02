@@ -21,7 +21,13 @@ import {
   type ExternalAddResult,
   type RemoteApprovalPrompt,
 } from "../src/connection-join.js";
-import { HOME_CONNECTION_ID, createConnectionRegistry } from "../src/connection-registry.js";
+import {
+  COOKIE_FILE_MODE,
+  HOME_CONNECTION_ID,
+  createConnectionRegistry,
+  createSafeStorageCookieCipher,
+  type SafeStorageLike,
+} from "../src/connection-registry.js";
 import {
   RELAY_ERROR_HEADER,
   RELAY_REQUEST_ID_HEADER,
@@ -293,6 +299,244 @@ describe("connection registry persistence, legacy known-hosts compatibility, and
     );
     const regV1 = createConnectionRegistry({ statePath, cookiesPath: legacyCookiesPath });
     expect(regV1.snapshotRequestCredentials(c1.id)?.cookieHeader).toContain("LEGACY_V1_COOKIE");
+  });
+
+  it("defers safeStorage calls until an encrypted cookie file is read or a cookie is actually saved (0 calls without remotes)", async () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "desktop-connections.json");
+    const cookiesPath = path.join(dir, "desktop-relay-cookies.json");
+
+    const spyStorage: SafeStorageLike & {
+      isEncryptionAvailable: ReturnType<typeof vi.fn<() => boolean>>;
+      encryptString: ReturnType<typeof vi.fn<(plainText: string) => Buffer>>;
+      decryptString: ReturnType<typeof vi.fn<(encrypted: Buffer) => string>>;
+    } = {
+      isEncryptionAvailable: vi.fn(() => true),
+      encryptString: vi.fn((plain: string) => Buffer.from(`enc:${plain}`, "utf8")),
+      decryptString: vi.fn((buf: Buffer) => {
+        const text = buf.toString("utf8");
+        if (!text.startsWith("enc:")) throw new Error("bad_cipher");
+        return text.slice(4);
+      }),
+    };
+
+    // 1. Fresh startup with no cookie file and no remote hosts -> 0 safeStorage calls across full home-only lifecycle.
+    const regHomeOnly = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher(spyStorage),
+    });
+    regHomeOnly.registerHome({ origin: "http://127.0.0.1:41234" });
+    expect(regHomeOnly.listProjections().map((p) => p.id)).toEqual([HOME_CONNECTION_ID]);
+    regHomeOnly.setPreferredId(HOME_CONNECTION_ID);
+    regHomeOnly.syncManagedTargets([]);
+    expect(fs.existsSync(cookiesPath)).toBe(false);
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(0);
+    expect(spyStorage.encryptString).toHaveBeenCalledTimes(0);
+    expect(spyStorage.decryptString).toHaveBeenCalledTimes(0);
+
+    // 2. First remote cookie save invokes safeStorage lazily for the first time.
+    const remote = regHomeOnly.upsertRemote({
+      origin: "https://127.0.0.1:44201",
+      hostname: "127.0.0.1",
+      port: 44201,
+      fingerprint: FP_A,
+      label: "Lazy Cipher Remote",
+      approved: true,
+    }).connection;
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(0);
+
+    await regHomeOnly.applyRelaySetCookies(remote.id, 0, [
+      "fleet_console_pairing_44201=LAZY_PAIR_SECRET; HttpOnly; Secure; Path=/",
+    ]);
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(1);
+    expect(spyStorage.encryptString).toHaveBeenCalledTimes(1);
+    expect(spyStorage.decryptString).toHaveBeenCalledTimes(0);
+    const savedRaw = JSON.parse(fs.readFileSync(cookiesPath, "utf8")) as { encrypted: boolean; data: string };
+    expect(savedRaw.encrypted).toBe(true);
+    expect(savedRaw.data).not.toContain("LAZY_PAIR_SECRET");
+
+    // 3. Reloading with the encrypted cookie file triggers lazy decrypt.
+    spyStorage.isEncryptionAvailable.mockClear();
+    spyStorage.encryptString.mockClear();
+    spyStorage.decryptString.mockClear();
+    const regReloaded = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher(spyStorage),
+    });
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(1);
+    expect(spyStorage.decryptString).toHaveBeenCalledTimes(1);
+    expect(regReloaded.snapshotRequestCredentials(remote.id)?.cookieHeader).toContain("LAZY_PAIR_SECRET");
+
+    // 4. Forgetting the last remote overwrites the cookie store with empty non-encrypted data,
+    //    and a subsequent startup again touches safeStorage 0 times.
+    regReloaded.forget(remote.id);
+    spyStorage.isEncryptionAvailable.mockClear();
+    spyStorage.encryptString.mockClear();
+    spyStorage.decryptString.mockClear();
+    const regAfterForget = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher(spyStorage),
+    });
+    expect(regAfterForget.listProjections()).toEqual([]);
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(0);
+    expect(spyStorage.encryptString).toHaveBeenCalledTimes(0);
+    expect(spyStorage.decryptString).toHaveBeenCalledTimes(0);
+  });
+
+  it("writes both plaintext and encrypted cookie files and temporary files with 0600 permissions on POSIX", async () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "desktop-connections.json");
+    const cookiesPath = path.join(dir, "desktop-relay-cookies.json");
+    const tmpPath = `${cookiesPath}.tmp`;
+    const observedTmpModes: number[] = [];
+
+    // Pre-create a loose .tmp file to prove writeAtomicJson tightens permissions before rename.
+    fs.writeFileSync(tmpPath, "stale", { encoding: "utf8", mode: 0o644 });
+    if (process.platform !== "win32") {
+      fs.chmodSync(tmpPath, 0o644);
+    }
+
+    let encryptionAvailable = false;
+    const reg = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher({
+        isEncryptionAvailable: () => encryptionAvailable,
+        encryptString: (plain) => Buffer.from(`enc:${plain}`, "utf8"),
+        decryptString: (buf) => buf.toString("utf8").slice(4),
+      }),
+      fileSystem: {
+        existsSync: (p) => fs.existsSync(p),
+        readFileSync: (p, enc) => fs.readFileSync(p, enc),
+        mkdirSync: (p, opts) => fs.mkdirSync(p, opts),
+        writeFileSync: (p, content, opts) => fs.writeFileSync(p, content, opts),
+        chmodSync: (p, mode) => fs.chmodSync(p, mode),
+        renameSync: (oldP, newP) => {
+          if (oldP === tmpPath && process.platform !== "win32") {
+            observedTmpModes.push(fs.statSync(oldP).mode & 0o777);
+          }
+          fs.renameSync(oldP, newP);
+        },
+      },
+    });
+
+    const remote = reg.upsertRemote({
+      origin: "https://127.0.0.1:44202",
+      hostname: "127.0.0.1",
+      port: 44202,
+      fingerprint: FP_A,
+      label: "Plaintext Perm Remote",
+      approved: true,
+    }).connection;
+
+    // 1. Plaintext fallback (e.g. keyring-less Linux): must still be 0600 on both tmp and final file.
+    await reg.applyRelaySetCookies(remote.id, 0, [
+      "fleet_console_pairing_44202=PLAIN_PERM_TOKEN; HttpOnly; Secure; Path=/",
+    ]);
+    const plainJson = JSON.parse(fs.readFileSync(cookiesPath, "utf8")) as { encrypted: boolean };
+    expect(plainJson.encrypted).toBe(false);
+    if (process.platform !== "win32") {
+      expect(observedTmpModes[0]).toBe(COOKIE_FILE_MODE);
+      expect(fs.statSync(cookiesPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+    }
+
+    // 2. Encrypted write: must also be 0600 on both tmp and final file.
+    encryptionAvailable = true;
+    await reg.applyRelaySetCookies(remote.id, 0, [
+      "fleet_console_session_44202=ENC_PERM_TOKEN; HttpOnly; Secure; Path=/",
+    ]);
+    const encJson = JSON.parse(fs.readFileSync(cookiesPath, "utf8")) as { encrypted: boolean };
+    expect(encJson.encrypted).toBe(true);
+    if (process.platform !== "win32") {
+      expect(observedTmpModes[1]).toBe(COOKIE_FILE_MODE);
+      expect(fs.statSync(cookiesPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+    }
+  });
+
+  it("discards cookies on startup decryption failure with one value-free log line and lets the next save overwrite", async () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "desktop-connections.json");
+    const cookiesPath = path.join(dir, "desktop-relay-cookies.json");
+    const secretVal = "TOP_SECRET_PAIR_COOKIE_9911";
+    const cipherTag = "CIPHER_BLOB_SECRET_TAG_8822";
+
+    const regSeed = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: {
+        isAvailable: () => true,
+        encrypt: (plain) => Buffer.from(`${cipherTag}:${plain}`, "utf8").toString("base64"),
+        decrypt: (cipher) => Buffer.from(cipher, "base64").toString("utf8").slice(cipherTag.length + 1),
+      },
+    });
+    const remote = regSeed.upsertRemote({
+      origin: "https://127.0.0.1:44203",
+      hostname: "127.0.0.1",
+      port: 44203,
+      fingerprint: FP_A,
+      label: "Keychain Denied Remote",
+      approved: true,
+    }).connection;
+    await regSeed.applyRelaySetCookies(remote.id, 0, [
+      `fleet_console_pairing_44203=${secretVal}; HttpOnly; Secure; Path=/`,
+    ]);
+
+    // 1. Keychain denial / decrypt exception on startup -> discard cookies, 1 value-free log line.
+    const logsDenied: string[] = [];
+    const regDenied = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher({
+        isEncryptionAvailable: () => true,
+        encryptString: (plain) => Buffer.from(`new:${plain}`, "utf8"),
+        decryptString: () => {
+          throw new Error(`Keychain denied while decrypting ${secretVal} / ${cipherTag}`);
+        },
+      }),
+      log: (msg) => logsDenied.push(msg),
+    });
+    expect(regDenied.get(remote.id)).not.toBeNull();
+    expect(regDenied.snapshotRequestCredentials(remote.id)?.cookieHeader).toBeNull();
+    expect(logsDenied).toHaveLength(1);
+    expect(logsDenied[0]).toContain("discarded");
+    expect(logsDenied[0]).not.toContain(secretVal);
+    expect(logsDenied[0]).not.toContain(cipherTag);
+
+    // 2. Encryption unavailable on startup for an encrypted cookie file -> discard cookies, 1 value-free log line.
+    const logsUnavailable: string[] = [];
+    const regUnavailable = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher({
+        isEncryptionAvailable: () => false,
+        encryptString: (plain) => Buffer.from(`new:${plain}`, "utf8"),
+        decryptString: () => "",
+      }),
+      log: (msg) => logsUnavailable.push(msg),
+    });
+    expect(regUnavailable.snapshotRequestCredentials(remote.id)?.cookieHeader).toBeNull();
+    expect(logsUnavailable).toHaveLength(1);
+    expect(logsUnavailable[0]).toContain("discarded");
+    expect(logsUnavailable[0]).not.toContain(secretVal);
+
+    // 3. Re-pairing / next cookie save cleanly overwrites the unreadable cookie store and reloads intact.
+    await regDenied.applyRelaySetCookies(remote.id, 0, [
+      "fleet_console_pairing_44203=REPAIRED_COOKIE_OK; HttpOnly; Secure; Path=/",
+    ]);
+    const regRecovered = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher({
+        isEncryptionAvailable: () => true,
+        encryptString: (plain) => Buffer.from(`new:${plain}`, "utf8"),
+        decryptString: (buf) => buf.toString("utf8").slice(4),
+      }),
+    });
+    expect(regRecovered.snapshotRequestCredentials(remote.id)?.cookieHeader).toContain("REPAIRED_COOKIE_OK");
+    expect(regRecovered.snapshotRequestCredentials(remote.id)?.cookieHeader).not.toContain(secretVal);
   });
 });
 

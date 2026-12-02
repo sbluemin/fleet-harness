@@ -87,16 +87,55 @@ export interface RequestCredentialsSnapshot {
 }
 
 export interface ConnectionCookieCipher {
+  /**
+   * 암호화 사용 가능 여부를 실제 쿠키 읽기·쓰기 시점에만 게으르게 확인한다.
+   * 생략하면 항상 암호화 가능으로 간주한다.
+   */
+  isAvailable?(): boolean;
   encrypt(plaintext: string): string;
   decrypt(ciphertext: string): string;
 }
+
+export interface SafeStorageLike {
+  isEncryptionAvailable(): boolean;
+  encryptString(plainText: string): Buffer;
+  decryptString(encrypted: Buffer): string;
+}
+
+/**
+ * Electron `safeStorage`를 감싸는 게으른 쿠키 암·복호화기.
+ *
+ * `browser-password-vault.ts`와 같은 규칙으로, 실제로 암호화된 쿠키 파일을 읽거나
+ * 첫 쿠키를 저장할 때까지 `safeStorage.isEncryptionAvailable()`을 부르지 않는다.
+ * 쿠키 파일이 없고 원격 쿠키도 저장하지 않는 기동에서는 OS 키체인에 한 번도 닿지 않는다.
+ */
+export function createSafeStorageCookieCipher(storage: SafeStorageLike): ConnectionCookieCipher {
+  return {
+    isAvailable: (): boolean => {
+      try {
+        return storage.isEncryptionAvailable();
+      } catch {
+        return false;
+      }
+    },
+    encrypt: (plaintext: string): string => storage.encryptString(plaintext).toString("base64"),
+    decrypt: (ciphertext: string): string => storage.decryptString(Buffer.from(ciphertext, "base64")),
+  };
+}
+
+export const COOKIE_FILE_MODE = 0o600;
 
 export interface ConnectionRegistryFileSystem {
   existsSync(filePath: string): boolean;
   readFileSync(filePath: string, encoding: "utf8"): string;
   mkdirSync(dirPath: string, options: { recursive: true }): unknown;
-  writeFileSync(filePath: string, content: string, encoding: "utf8"): void;
+  writeFileSync(
+    filePath: string,
+    content: string,
+    options: "utf8" | { readonly encoding: "utf8"; readonly mode?: number },
+  ): void;
   renameSync(oldPath: string, newPath: string): void;
+  chmodSync?(filePath: string, mode: number): void;
 }
 
 export interface ConnectionRegistryOptions {
@@ -418,10 +457,21 @@ function toProjection(entry: InternalEntry): ConnectionProjection {
   };
 }
 
-function writeAtomicJson(fileSystem: ConnectionRegistryFileSystem, filePath: string, payload: unknown): void {
+function writeAtomicJson(
+  fileSystem: ConnectionRegistryFileSystem,
+  filePath: string,
+  payload: unknown,
+  mode?: number,
+): void {
   const tmpPath = `${filePath}.tmp`;
   fileSystem.mkdirSync(path.dirname(filePath), { recursive: true });
-  fileSystem.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  const content = `${JSON.stringify(payload, null, 2)}\n`;
+  if (mode !== undefined) {
+    fileSystem.writeFileSync(tmpPath, content, { encoding: "utf8", mode });
+    fileSystem.chmodSync?.(tmpPath, mode);
+  } else {
+    fileSystem.writeFileSync(tmpPath, content, "utf8");
+  }
   fileSystem.renameSync(tmpPath, filePath);
 }
 
@@ -492,6 +542,16 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
     }
   };
 
+  const isCookieCipherAvailable = (): boolean => {
+    if (!options.cookieCipher) return false;
+    if (!options.cookieCipher.isAvailable) return true;
+    try {
+      return options.cookieCipher.isAvailable();
+    } catch {
+      return false;
+    }
+  };
+
   const persistCookiesStrict = (): void => {
     if (!options.cookiesPath) return;
     const byId: Record<string, PersistedCookieBucketV2> = {};
@@ -509,17 +569,26 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         };
       }
     }
-    const payload: PersistedCookiesFileV2 = options.cookieCipher
+    const hasCookies = Object.keys(byId).length > 0;
+    if (!hasCookies) {
+      // 저장할 쿠키가 없고 파일도 아직 없으면 키체인 조회·빈 파일 생성을 건너뛴다.
+      if (!fileSystem.existsSync(options.cookiesPath)) return;
+      const emptyPayload: PersistedCookiesFileV2 = { schemaVersion: 2, encrypted: false, data: {} };
+      writeAtomicJson(fileSystem, options.cookiesPath, emptyPayload, COOKIE_FILE_MODE);
+      return;
+    }
+    const payload: PersistedCookiesFileV2 = isCookieCipherAvailable() && options.cookieCipher
       ? { schemaVersion: 2, encrypted: true, data: options.cookieCipher.encrypt(JSON.stringify(byId)) }
       : { schemaVersion: 2, encrypted: false, data: byId };
-    writeAtomicJson(fileSystem, options.cookiesPath, payload);
+    writeAtomicJson(fileSystem, options.cookiesPath, payload, COOKIE_FILE_MODE);
   };
 
   const persistCookies = (): void => {
     try {
       persistCookiesStrict();
-    } catch (error: unknown) {
-      options.log?.(`connection-registry cookie save failed: ${error instanceof Error ? error.message : String(error)}`);
+    } catch {
+      // 오류 메시지에 쿠키 원문이 섞일 수 있으므로 고정 문구만 기록한다.
+      options.log?.("connection-registry cookie save failed");
     }
   };
 
@@ -659,8 +728,17 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         const parsed = JSON.parse(fileSystem.readFileSync(options.cookiesPath, "utf8")) as Partial<PersistedCookiesFile>;
         if (parsed && (parsed.schemaVersion === 1 || parsed.schemaVersion === 2)) {
           let decoded: unknown = null;
-          if (parsed.encrypted === true && typeof parsed.data === "string" && options.cookieCipher) {
-            decoded = JSON.parse(options.cookieCipher.decrypt(parsed.data));
+          if (parsed.encrypted === true) {
+            if (typeof parsed.data !== "string" || !isCookieCipherAvailable() || !options.cookieCipher) {
+              options.log?.("connection-registry cookies decryption unavailable on load; discarded stored cookies");
+            } else {
+              try {
+                decoded = JSON.parse(options.cookieCipher.decrypt(parsed.data));
+              } catch {
+                // 키체인 거절·손상 암호문 등으로 복호화에 실패하면 쿠키를 버리고 다음 저장이 덮어쓴다(값 기록 금지).
+                options.log?.("connection-registry cookies decryption failed on load; discarded stored cookies");
+              }
+            }
           } else if (parsed.encrypted === false && parsed.data && typeof parsed.data === "object") {
             decoded = parsed.data;
           }
@@ -720,8 +798,9 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
             }
           }
         }
-      } catch (error: unknown) {
-        options.log?.(`connection-registry cookies load ignored: ${error instanceof Error ? error.message : String(error)}`);
+      } catch {
+        // 원문 JSON·암호문 조각이 로그로 새지 않도록 고정 사유만 기록한다.
+        options.log?.("connection-registry cookies load ignored: invalid cookie store");
       }
     }
 
