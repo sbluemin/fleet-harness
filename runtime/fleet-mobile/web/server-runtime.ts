@@ -279,20 +279,15 @@ export function createMobileServerRuntime(
     }
 
     if (deferredExternalSuccesses.length > 0) {
-      const remaining: Array<{ readonly id: string }> = [];
-      const readyIds: string[] = [];
-      for (const item of deferredExternalSuccesses) {
-        if (byId.has(item.id)) {
-          readyIds.push(item.id);
-        } else {
-          remaining.push(item);
-        }
-      }
-      deferredExternalSuccesses.length = 0;
-      deferredExternalSuccesses.push(...remaining);
-      for (const id of readyIds) {
+      // Native publishes `fleet-mobile-servers` before `fleet-mobile-link-result`. Any deferred
+      // success whose `id` is still absent in the first snapshot after deferral (e.g. forgotten
+      // immediately) is dropped so it cannot accumulate or fire spuriously later.
+      const batch = deferredExternalSuccesses.splice(0, deferredExternalSuccesses.length);
+      for (const item of batch) {
         if (disposed) break;
-        emitExternalAdd({ ok: true, id });
+        if (byId.has(item.id)) {
+          emitExternalAdd({ ok: true, id: item.id });
+        }
       }
     }
 
