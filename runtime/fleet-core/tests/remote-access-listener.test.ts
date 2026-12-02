@@ -288,7 +288,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const monitorHead = await remoteRequest(fixture, "HEAD", API_CONTRACT_PATH, undefined, monitoring);
     expect(monitorHead.status).toBe(200);
     expect(monitorHead.body).toBe("");
-    expect((await remoteRequest(fixture, "POST", API_CONTRACT_PATH, "{}", monitoring)).status).toBe(401);
+    const monitorPost = await remoteRequest(fixture, "POST", API_CONTRACT_PATH, "{}", monitoring);
+    expect(monitorPost.status).toBe(403);
+    expect(JSON.parse(monitorPost.body)).toEqual({ error: "monitoring_read_only" });
 
     const full = await joinAs(fixture, "full", "contract-full");
     const fullGet = await remoteRequest(fixture, "GET", API_CONTRACT_PATH, undefined, full);
