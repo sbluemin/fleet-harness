@@ -639,10 +639,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         try { endSessionStreams(handle, notice); } catch (error) { recordFailure("session_stream_end_failed", error); }
         try { forgetShellOwner(handle); } catch (error) { recordFailure("session_shell_forget_failed", error); }
         try { remotePreview.forgetSession(handle); } catch (error) { recordFailure("remote_preview_forget_failed", error); }
+        // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤만 걷고 다른 원격 세션의 맞춤은 유지한다.
+        try { browserService.clearRemoteFitsForOwner(handle); } catch (error) { recordFailure("browser_remote_fit_clear_failed", error); }
         remoteSessionBindings.closeSession(handle);
       }
-      // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤도 그 자리에서 걷는다 — 리스 만료까지 실행 측 크기를 붙들지 않는다.
-      try { browserService.clearAllRemoteFits(); } catch (error) { recordFailure("browser_remote_fit_clear_failed", error); }
     },
   });
   const remoteIdentityStore = createRemoteIdentityStore(durablePaths.dir);
@@ -1502,8 +1502,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // homeOrigin이 비면 그 창은 더 이상 집을 주장하지 않는다 — 빈 스냅샷을 남기는 대신 지운다.
       if (snapshot.homeOrigin === null) desktopShellsByOwner.delete(owner);
       else desktopShellsByOwner.set(owner, snapshot);
-      // 이 게시에서 원격 조작 자격이 사라졌다면 시청 측이 선언한 맞춤도 즉시 걷는다.
-      if (hadRemoteControl && !shellHasRemoteControl(owner)) { try { browserService.clearAllRemoteFits(); } catch { /* 다음 상태가 정리한다. */ } }
+      // 이 게시에서 원격 조작 자격이 사라졌다면 그 세션이 선언한 시청 맞춤만 즉시 걷는다.
+      if (hadRemoteControl && !shellHasRemoteControl(owner)) { try { browserService.clearRemoteFitsForOwner(owner); } catch { /* 다음 상태가 정리한다. */ } }
       // 이 게시는 화면이 이미 물어본 뒤에 도착했을 수 있다(재기동·새로고침). 그 창에만 실어 보낸다.
       broadcastDesktopShellChanged(owner, snapshot);
       // 원격 조작 능력이 이 게시에 실리거나 빠지면, 이미 열린 투영의 remoteControl 도 다시 보낸다.
@@ -1721,6 +1721,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     surfaceMode: (req) => surfaceModeOfRequest(req),
     isNativeBrowserWrite: (req) => isNativeBrowserWrite(req),
     isRemoteBrowserControl: (req) => isRemoteBrowserControl(req),
+    remoteFitOwner: (req) => remoteDesktopSession(req)?.handle ?? null,
     remoteViewerOpen: (req) => {
       const owner = remoteDesktopSession(req)?.handle;
       if (!owner) return false;
