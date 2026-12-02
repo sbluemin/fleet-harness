@@ -39,7 +39,7 @@ html[data-theme="light"] {
 
 html,
 body,
-#root {
+#app {
   margin: 0;
   padding: 0;
   width: 100%;

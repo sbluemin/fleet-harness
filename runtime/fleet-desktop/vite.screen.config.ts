@@ -67,9 +67,6 @@ export default defineConfig({
   plugins: [react(), verifySingleReactCopy()],
   resolve: {
     dedupe: ["react", "react-dom"],
-    alias: {
-      "@fleet-console/protocol/api/contract": path.resolve(screenDir, ".slots-contract/api-contract.ts"),
-    },
   },
   build: {
     outDir: path.resolve(desktopDir, "dist/screen"),

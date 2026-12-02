@@ -8,6 +8,7 @@
  * - Rejection errors use the unified `bridge_rejected:<reason>` convention.
  * - Zero Node or Electron imports (Contract R4).
  */
+import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import type { ApiContractInfo, AppUpdateState, ConnectionStatus } from "./slots/contract.js";
 
 export type BridgePlatform = "darwin" | "win32" | "linux";
@@ -221,6 +222,8 @@ export interface DesktopBridgeClient {
     setForwardedShortcuts(input: { readonly chords: readonly string[] }): Promise<{ readonly ok: true }>;
     attachmentResult(input: { readonly requestId: string; readonly accepted: boolean }): Promise<{ readonly ok: true }>;
   };
+  /** Optional Fleet Browser React chrome bridge domain (`bridge/chrome.ts`). */
+  readonly chrome?: ChromeBridgeClient;
   readonly fonts?: {
     /** Optional fallback if window.queryLocalFonts() is unavailable on fleet-desktop://app. */
     listDeviceFonts?(): Promise<{ readonly fonts: readonly BridgeDeviceFont[] | null }>;
@@ -243,6 +246,7 @@ export interface DesktopBridgeClient {
     presentationChanged(listener: (payload: BridgePagePresentationEntry) => void): BridgeUnsubscribe;
     hostRequest(listener: (payload: BridgeHostRequestEvent) => void): BridgeUnsubscribe;
     attachment(listener: (payload: BridgeAttachmentEvent) => void): BridgeUnsubscribe;
+    chromeSnapshot?(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
     fontsScaleChanged(listener: (payload: { readonly scale: number }) => void): BridgeUnsubscribe;
     updatesStateChanged(listener: (payload: AppUpdateState) => void): BridgeUnsubscribe;
   };
@@ -332,6 +336,7 @@ export interface MemoryDesktopBridgeController {
   emitPresentation(entry: BridgePagePresentationEntry): void;
   emitHostRequest(request: BridgeHostRequestEvent): void;
   emitAttachment(event: BridgeAttachmentEvent): void;
+  emitChromeSnapshot(snapshot: ChromeSnapshot): void;
   emitFontsScale(scale: number): void;
   emitUpdateState(state: AppUpdateState): void;
   setNextCapturePrepareResult(
@@ -358,6 +363,70 @@ function createTopicEmitter<T>() {
         listener(payload);
       }
     },
+  };
+}
+
+export function createFallbackChromeBridgeClient(
+  onCall?: (action: string, args: unknown) => void,
+): ChromeBridgeClient {
+  const noop = (name: string) => async (args: unknown): Promise<void> => {
+    onCall?.(name, args);
+  };
+  return {
+    navigate: noop("chrome.navigate"),
+    newTab: noop("chrome.newTab"),
+    selectTab: noop("chrome.selectTab"),
+    closeTab: noop("chrome.closeTab"),
+    selectSpace: noop("chrome.selectSpace"),
+    setStripPrefs: noop("chrome.setStripPrefs"),
+    detach: noop("chrome.detach"),
+    reattach: noop("chrome.reattach"),
+    requestHide: noop("chrome.requestHide"),
+    openExternal: noop("chrome.openExternal"),
+    setDraft: noop("chrome.setDraft"),
+    async suggest(args) {
+      onCall?.("chrome.suggest", args);
+      return { suggestions: [], settings: null };
+    },
+    async setSuggestEnabled(args) {
+      onCall?.("chrome.setSuggestEnabled", args);
+      return null;
+    },
+    async captureScreenshot(args) {
+      onCall?.("chrome.captureScreenshot", args);
+      return null;
+    },
+    async annotateInspect(args) {
+      onCall?.("chrome.annotateInspect", args);
+      return null;
+    },
+    async deliverAttachment(args) {
+      onCall?.("chrome.deliverAttachment", args);
+      return { delivered: false };
+    },
+    setViewport: noop("chrome.setViewport"),
+    setViewerQuality: noop("chrome.setViewerQuality"),
+    setProfile: noop("chrome.setProfile"),
+    setDefaultProfile: noop("chrome.setDefaultProfile"),
+    async listImportSources(args) {
+      onCall?.("chrome.listImportSources", args);
+      return { available: false, reason: "chrome_required", profiles: [] };
+    },
+    async importChromeProfile(args) {
+      onCall?.("chrome.importChromeProfile", args);
+      return null;
+    },
+    clearProfile: noop("chrome.clearProfile"),
+    answerPageDialog: noop("chrome.answerPageDialog"),
+    setControl: noop("chrome.setControl"),
+    sendRemoteInput: noop("chrome.sendRemoteInput"),
+    answerSelectPopup: noop("chrome.answerSelectPopup"),
+    answerPermission: noop("chrome.answerPermission"),
+    openFileChooser: noop("chrome.openFileChooser"),
+    cancelFileChooser: noop("chrome.cancelFileChooser"),
+    pickPassword: noop("chrome.pickPassword"),
+    answerPasswordPrompt: noop("chrome.answerPasswordPrompt"),
+    setPasswordRevealRect: noop("chrome.setPasswordRevealRect"),
   };
 }
 
@@ -497,6 +566,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const presentationChanged = createTopicEmitter<BridgePagePresentationEntry>();
   const hostRequest = createTopicEmitter<BridgeHostRequestEvent>();
   const attachment = createTopicEmitter<BridgeAttachmentEvent>();
+  const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
   const fontsScaleChanged = createTopicEmitter<{ readonly scale: number }>();
   const updatesStateChanged = createTopicEmitter<AppUpdateState>();
 
@@ -874,6 +944,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         return { ok: true };
       },
     },
+    chrome: createFallbackChromeBridgeClient(record),
     fonts: {
       async listDeviceFonts() {
         record("fonts.listDeviceFonts", {});
@@ -914,6 +985,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       presentationChanged: presentationChanged.subscribe,
       hostRequest: hostRequest.subscribe,
       attachment: attachment.subscribe,
+      chromeSnapshot: chromeSnapshot.subscribe,
       fontsScaleChanged: fontsScaleChanged.subscribe,
       updatesStateChanged: updatesStateChanged.subscribe,
     },
@@ -973,6 +1045,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     emitAttachment(event) {
       attachment.emit(event);
+    },
+    emitChromeSnapshot(snapshot) {
+      chromeSnapshot.emit(snapshot);
     },
     emitFontsScale(scale) {
       fontsScaleChanged.emit({ scale });

@@ -1,10 +1,32 @@
-/**
- * Single import gate for the shared screen slot contract.
- *
- * Currently re-exports the verbatim temporary copy in `../.slots-contract/index.ts`
- * (Contract v0.24/v0.25). When the buildable base commit lands on `arch/desktop`,
- * replace the line below with the `@fleet-console/screen` export and delete
- * `screen/.slots-contract/`.
- */
-export * from "../.slots-contract/index.js";
+// Single import gate for shared slot and API contract types (`@fleet-console/screen/slots`
+// and `@fleet-console/protocol/api/contract`).
+export type {
+  AppUpdateState,
+  BackNavigation,
+  ConnectionSlot,
+  ConnectionStatus,
+  DevicePreferences,
+  DeviceStorage,
+  FontSlot,
+  ManagedConsoleControls,
+  MountScreen,
+  OpenedSocket,
+  PageSlot,
+  PageSurface,
+  PopupLayerSlot,
+  ScreenHandle,
+  ScreenSlots,
+  ServerConnection,
+  ServerEventStream,
+  ServerManagement,
+  ShellSlot,
+  SlotValue,
+  SocketLike,
+  SocketOpenError,
+  SystemBars,
+  TitleBar,
+  UpdateSlot,
+  WindowControls,
+} from "@fleet-console/screen/slots";
+
 export type { ApiContractInfo } from "@fleet-console/protocol/api/contract";

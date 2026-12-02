@@ -8,6 +8,7 @@ import "@fontsource-variable/source-code-pro";
 import "@fontsource/nanum-gothic-coding/korean-400.css";
 import "@fontsource/nanum-gothic-coding/korean-700.css";
 
+import "@fleet-console/screen/theme.css";
 import "./base.css";
 
 import { resolveDesktopBridge } from "./bridge-client.js";
@@ -16,9 +17,9 @@ import type { MountScreen } from "./slots/contract.js";
 import { createDesktopScreenSlots } from "./slots/index.js";
 
 function bootDesktopScreen(): void {
-  const rootEl = document.getElementById("root");
+  const rootEl = document.getElementById("app");
   if (!rootEl) {
-    throw new Error("Desktop screen mount root #root is missing.");
+    throw new Error("Desktop screen mount root #app is missing.");
   }
 
   const resolved = resolveDesktopBridge();

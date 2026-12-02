@@ -1,33 +1,45 @@
-import type {
-  BridgePageBounds,
-  BridgePagePresentation,
-  BridgePageViewport,
-  DesktopBridgeClient,
+import type { ChromeBridgeClient, ChromeLang, ChromeSnapshot } from "../../bridge/chrome.js";
+import {
+  mountBrowserChrome as defaultMountBrowserChrome,
+  type BrowserChromeHandle,
+  type BrowserChromePopupHost,
+  type MountBrowserChromeDeps,
+  type RemoteFrameSource,
+} from "../chrome/index.js";
+import {
+  createFallbackChromeBridgeClient,
+  type BridgePageBounds,
+  type BridgePagePresentation,
+  type BridgePageViewport,
+  type DesktopBridgeClient,
 } from "../bridge-client.js";
-import type { PageSlot, PageSurface, SlotValue } from "./contract.js";
+import type { PageSlot, PageSurface, PopupLayerSlot, SlotValue } from "./contract.js";
 import { createSlotValue, type MutableSlotValue } from "./slot-value.js";
 
-/**
- * Mount handle returned by Fleet Browser chrome (`screen/chrome/`, owned by browser-chrome dev).
- * `pageArea` is the element whose viewport-relative rectangle `PageSlot` observes and relays
- * to main via `pages.setBounds` — the sole coordinate channel between screen and Desktop main.
- */
-export interface MountedBrowserChrome {
-  readonly pageArea: HTMLElement;
-  unmount(): void;
-}
-
-export interface BrowserChromeMountDeps {
-  readonly surface: PageSurface;
-  readonly bridge: DesktopBridgeClient;
-}
-
-export type MountBrowserChrome = (host: HTMLElement, deps: BrowserChromeMountDeps) => MountedBrowserChrome;
+export type MountBrowserChromeFn = (host: HTMLElement, deps: MountBrowserChromeDeps) => BrowserChromeHandle;
 
 export interface PageSlotOptions {
-  readonly mountBrowserChrome?: MountBrowserChrome;
+  /** Shared popup layer slot adapted into `BrowserChromePopupHost` until chrome aligns directly to `PopupLayerSlot`. */
+  readonly popups?: PopupLayerSlot | null;
+  /** Override `mountBrowserChrome` (defaults to `screen/chrome/index.ts`'s React chrome). */
+  readonly mountBrowserChrome?: MountBrowserChromeFn;
+  /** Optional remote frame source factory per surface (for remote view-only / control modes). */
+  readonly getRemoteFrames?: (surface: PageSurface) => RemoteFrameSource | null;
   readonly requestAnimationFrame?: typeof globalThis.requestAnimationFrame;
   readonly cancelAnimationFrame?: typeof globalThis.cancelAnimationFrame;
+}
+
+/**
+ * Thin adapter from Contract §6.3 `PopupLayerSlot` (`root`, `hold`, `show`) to the current
+ * `screen/chrome/types.ts` `BrowserChromePopupHost` shape. Removed once chrome-dev aligns
+ * `MountBrowserChromeDeps.popups` to `PopupLayerSlot` directly.
+ */
+export function toBrowserChromePopupHost(popups: PopupLayerSlot): BrowserChromePopupHost {
+  return {
+    getRoot: () => popups.root.get(),
+    subscribeRoot: (listener) => popups.root.subscribe(listener),
+    hold: () => popups.hold(),
+  };
 }
 
 function surfaceKey(surface: PageSurface): string {
@@ -56,35 +68,35 @@ function measureElementBounds(element: HTMLElement): BridgePageBounds {
   };
 }
 
-/**
- * Fallback placeholder rendered inside `host` before `screen/chrome/`'s real
- * `mountBrowserChrome` is merged into `arch/desktop`.
- */
-function mountPlaceholderChrome(host: HTMLElement, deps: BrowserChromeMountDeps): MountedBrowserChrome {
-  const doc = host.ownerDocument;
-  const wrapper = doc.createElement("div");
-  wrapper.className = "fleet-page-placeholder";
-  wrapper.setAttribute("data-fleet-page-placeholder", "true");
-  wrapper.setAttribute("data-connection-id", deps.surface.connectionId);
-  wrapper.setAttribute("data-surface-id", deps.surface.surfaceId);
+function resolveChromeLang(locale: string): ChromeLang {
+  return locale.toLowerCase().startsWith("ko") ? "ko" : "en";
+}
 
-  const bar = doc.createElement("div");
-  bar.className = "fleet-page-placeholder-bar";
-  bar.textContent = `Browser surface (${deps.surface.connectionId} / ${deps.surface.surfaceId})`;
-
-  const pageArea = doc.createElement("div");
-  pageArea.className = "fleet-page-placeholder-area";
-  pageArea.setAttribute("data-fleet-page-area", "true");
-
-  wrapper.appendChild(bar);
-  wrapper.appendChild(pageArea);
-  host.appendChild(wrapper);
-
+function createInitialChromeSnapshot(surface: PageSurface, bridge: DesktopBridgeClient): ChromeSnapshot {
   return {
-    pageArea,
-    unmount() {
-      wrapper.remove();
-    },
+    surface: { connectionId: surface.connectionId, surfaceId: surface.surfaceId },
+    lang: resolveChromeLang(bridge.bootstrap.locale),
+    platform: bridge.bootstrap.platform,
+    mode: "pane",
+    chrome: null,
+    spaceId: "default",
+    pinned: false,
+    orientation: "horizontal",
+    autoExpand: false,
+    leading: 0,
+    trailing: 0,
+    zoom: 1,
+    busy: false,
+    notice: null,
+    info: null,
+    suggest: null,
+    captureAvailable: false,
+    importUnavailable: false,
+    draft: null,
+    control: null,
+    passwordPrompt: null,
+    passwordPicker: null,
+    viewOnly: null,
   };
 }
 
@@ -99,7 +111,10 @@ export function createPageSlot(
   bridge: DesktopBridgeClient,
   options: PageSlotOptions = {},
 ): { readonly slot: PageSlot; readonly dispose: () => void } {
-  const mountChrome = options.mountBrowserChrome ?? mountPlaceholderChrome;
+  const mountChrome: MountBrowserChromeFn = options.mountBrowserChrome ?? defaultMountBrowserChrome;
+  const chromeActions: ChromeBridgeClient = bridge.chrome ?? createFallbackChromeBridgeClient();
+  const popupHost: BrowserChromePopupHost | null = options.popups ? toBrowserChromePopupHost(options.popups) : null;
+
   const raf = options.requestAnimationFrame
     ?? (typeof globalThis.requestAnimationFrame === "function"
       ? globalThis.requestAnimationFrame.bind(globalThis)
@@ -128,6 +143,21 @@ export function createPageSlot(
   const unsubPresentation = bridge.on.presentationChanged((entry) => {
     getPresentationSlot(entry).set(entry.presentation);
   });
+
+  // Per-surface chrome snapshot store driven by `chrome.snapshot` topic push from main.
+  const snapshotsBySurface = new Map<string, MutableSlotValue<ChromeSnapshot>>();
+  const getSnapshotSlot = (surface: PageSurface): MutableSlotValue<ChromeSnapshot> => {
+    const key = surfaceKey(surface);
+    let slot = snapshotsBySurface.get(key);
+    if (!slot) {
+      slot = createSlotValue<ChromeSnapshot>(createInitialChromeSnapshot(surface, bridge));
+      snapshotsBySurface.set(key, slot);
+    }
+    return slot;
+  };
+  const unsubChromeSnapshot = bridge.on.chromeSnapshot?.((snapshot) => {
+    getSnapshotSlot(snapshot.surface).set(snapshot);
+  }) ?? (() => {});
 
   const hostRequestListeners = new Set<(request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void>();
   const unsubHostRequest = bridge.on.hostRequest((ev) => {
@@ -168,24 +198,18 @@ export function createPageSlot(
       bySurface.get(key)?.teardown();
       byHost.get(host)?.teardown();
 
-      const mounted = mountChrome(host, { surface, bridge });
-      const { pageArea } = mounted;
+      const snapshotSlot = getSnapshotSlot(surface);
       const win = host.ownerDocument.defaultView;
 
       let detached = false;
+      let attachedSent = false;
+      let currentPageArea: HTMLElement | null = null;
       let pendingRafId: number | null = null;
-      let lastSentBounds: BridgePageBounds | null = measureElementBounds(pageArea);
+      let lastSentBounds: BridgePageBounds | null = null;
 
-      void bridge.pages.attach({
-        connectionId: surface.connectionId,
-        surfaceId: surface.surfaceId,
-        bounds: lastSentBounds,
-      });
-
-      const flushBounds = (): void => {
-        pendingRafId = null;
+      const emitBoundsIfChanged = (target: HTMLElement): void => {
         if (detached) return;
-        const next = measureElementBounds(pageArea);
+        const next = measureElementBounds(target);
         if (boundsEqual(lastSentBounds, next)) return;
         lastSentBounds = next;
         void bridge.pages.setBounds({
@@ -195,16 +219,28 @@ export function createPageSlot(
         });
       };
 
+      const flushBounds = (): void => {
+        pendingRafId = null;
+        if (detached || !currentPageArea) return;
+        emitBoundsIfChanged(currentPageArea);
+      };
+
       const scheduleMeasure = (): void => {
-        if (detached || pendingRafId !== null) return;
-        pendingRafId = raf(flushBounds);
+        if (detached || !currentPageArea || pendingRafId !== null) return;
+        let ranSynchronously = false;
+        const rafId = raf(() => {
+          ranSynchronously = true;
+          flushBounds();
+        });
+        if (!ranSynchronously) {
+          pendingRafId = rafId;
+        }
       };
 
       const resizeObserver = typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => scheduleMeasure())
         : null;
       resizeObserver?.observe(host);
-      resizeObserver?.observe(pageArea);
 
       // Track position shifts caused by sibling layout / ancestor style / scroll / window resize.
       const mutationObserver = typeof MutationObserver !== "undefined" && host.parentElement
@@ -222,9 +258,42 @@ export function createPageSlot(
       win?.addEventListener("resize", scheduleMeasure);
       win?.addEventListener("scroll", scheduleMeasure, true);
 
+      const onPageAreaElement = (element: HTMLElement | null): void => {
+        if (detached) return;
+        if (currentPageArea && currentPageArea !== element) {
+          resizeObserver?.unobserve(currentPageArea);
+        }
+        currentPageArea = element;
+        if (element) {
+          resizeObserver?.observe(element);
+          if (attachedSent) {
+            emitBoundsIfChanged(element);
+          }
+        }
+      };
+
+      const mounted = mountChrome(host, {
+        getSnapshot: () => snapshotSlot.get(),
+        subscribe: (listener) => snapshotSlot.subscribe(listener),
+        actions: chromeActions,
+        popups: popupHost,
+        onPageAreaElement,
+        remoteFrames: options.getRemoteFrames?.(surface) ?? null,
+      });
+
+      const initialTarget = currentPageArea ?? host;
+      lastSentBounds = measureElementBounds(initialTarget);
+      attachedSent = true;
+      void bridge.pages.attach({
+        connectionId: surface.connectionId,
+        surfaceId: surface.surfaceId,
+        bounds: lastSentBounds,
+      });
+
       const teardown = (): void => {
         if (detached) return;
         detached = true;
+        currentPageArea = null;
         if (pendingRafId !== null) {
           cancelRaf(pendingRafId);
           pendingRafId = null;
@@ -292,6 +361,7 @@ export function createPageSlot(
       attachmentListeners.clear();
       unsubViewport();
       unsubPresentation();
+      unsubChromeSnapshot();
       unsubHostRequest();
       unsubAttachment();
     },

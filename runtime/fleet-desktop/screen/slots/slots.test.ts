@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createFakeDeviceStorage,
+  createFakeScreenSlots,
+  createFakeServerConnection,
+  createFakeSocket,
+  createSocketOpenError,
+} from "@fleet-console/screen/testing";
 
 import {
   createMemoryDesktopBridge,
@@ -13,7 +21,7 @@ import {
   RELAY_REQUEST_ID_HEADER,
 } from "./connections.js";
 import { createDesktopScreenSlots } from "./index.js";
-import { createPageSlot, type MountBrowserChrome } from "./pages.js";
+import { createPageSlot, toBrowserChromePopupHost, type MountBrowserChromeFn } from "./pages.js";
 import { createPopupLayerSlot } from "./popups.js";
 import { createShellSlot } from "./shell.js";
 import { createFontSlot } from "./fonts.js";
@@ -541,7 +549,7 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
     };
 
     let currentRect: BridgePageBounds = { x: 10, y: 20, width: 400, height: 300 };
-    const mountChrome: MountBrowserChrome = (host) => {
+    const mountChrome: MountBrowserChromeFn = (host, deps) => {
       const area = host.ownerDocument.createElement("div");
       area.getBoundingClientRect = () => ({
         left: currentRect.x,
@@ -555,7 +563,13 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
         toJSON: () => ({}),
       });
       host.appendChild(area);
-      return { pageArea: area, unmount: () => area.remove() };
+      deps.onPageAreaElement(area);
+      return {
+        unmount: () => {
+          deps.onPageAreaElement(null);
+          area.remove();
+        },
+      };
     };
 
     const host = document.createElement("div");
@@ -709,5 +723,268 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
     expect(assembled.slots.shell.layout).toBe("wide");
     expect(assembled.slots.connections.home?.id).toBe("home");
     assembled.dispose();
+  });
+
+  it("mounts real React screen/chrome mountBrowserChrome on pages.attach, observes [data-fc-page-area], and adapts popups", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const fake = createMemoryDesktopBridge();
+    const popups = createPopupLayerSlot(fake.bridge);
+    const resizeCallbacks: Array<() => void> = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      private cb: () => void;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = () => cb([], this as unknown as ResizeObserver);
+        resizeCallbacks.push(this.cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const { slot, dispose } = createPageSlot(fake.bridge, {
+      popups: popups.slot,
+      requestAnimationFrame: (cb) => {
+        cb(16);
+        return 1;
+      },
+      cancelAnimationFrame: () => {},
+    });
+
+    try {
+      let detach: (() => void) | null = null;
+      await act(async () => {
+        detach = slot.attach({ connectionId: "home", surfaceId: "primary" }, host);
+        await flushMicrotasks();
+      });
+
+      const pageArea = host.querySelector("[data-fc-page-area='true']") as HTMLElement | null;
+      expect(pageArea).not.toBeNull();
+      expect(host.querySelector(".fc-chrome")).not.toBeNull();
+
+      // Update mocked pageArea rect and trigger ResizeObserver -> pages.setBounds fires with real element bounds.
+      pageArea!.getBoundingClientRect = () => ({
+        left: 72,
+        top: 90,
+        width: 640,
+        height: 480,
+        right: 712,
+        bottom: 570,
+        x: 72,
+        y: 90,
+        toJSON: () => ({}),
+      });
+      for (const cb of resizeCallbacks) cb();
+
+      const setBoundsCalls = fake.calls.filter((c) => c.action === "pages.setBounds");
+      expect(setBoundsCalls.at(-1)?.args).toEqual({
+        connectionId: "home",
+        surfaceId: "primary",
+        bounds: { x: 72, y: 90, width: 640, height: 480 },
+      });
+
+      // Verify thin PopupLayerSlot -> BrowserChromePopupHost adapter forwards root & hold cleanly.
+      const adapted = toBrowserChromePopupHost(popups.slot);
+      expect(adapted.getRoot()).toBe(popups.slot.root.get());
+      const release = adapted.hold();
+      expect(popups.getCounts()).toEqual({ holdCount: 1, showCount: 0 });
+      release();
+      expect(popups.getCounts()).toEqual({ holdCount: 0, showCount: 0 });
+
+      await act(async () => {
+        detach?.();
+      });
+      expect(host.querySelector(".fc-chrome")).toBeNull();
+    } finally {
+      dispose();
+      popups.dispose();
+      host.remove();
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
+});
+
+describe("Conformance against @fleet-console/screen/testing reference doubles", () => {
+  it("matches SocketOpenError kinds (refused, unreachable, unavailable) and OpenedSocket grant shape", async () => {
+    const scenarios: readonly {
+      readonly label: string;
+      readonly kind: "refused" | "unreachable" | "unavailable";
+      readonly code: string | null;
+    }[] = [
+      { label: "refused", kind: "refused", code: "monitoring_read_only" },
+      { label: "unreachable", kind: "unreachable", code: "busy" },
+      { label: "unavailable", kind: "unavailable", code: "closed" },
+    ];
+
+    for (const scenario of scenarios) {
+      // Reference behavior from @fleet-console/screen/testing
+      const refConn = createFakeServerConnection({
+        status: scenario.kind === "unavailable" ? "closed" : "open",
+        onSocket: () => {
+          throw createSocketOpenError(scenario.kind, scenario.code);
+        },
+      });
+      let refErr: { name: string; kind: string; code: string | null } | null = null;
+      try {
+        await refConn.socket("chat", {});
+      } catch (err) {
+        const e = err as { name: string; kind: string; code: string | null };
+        refErr = { name: e.name, kind: e.kind, code: e.code };
+      }
+
+      // Desktop slot behavior backed by memory fake bridge
+      const fake = createMemoryDesktopBridge({
+        bootstrap: {
+          connections: {
+            all: [{
+              id: "home",
+              kind: "home",
+              label: "Home",
+              status: scenario.kind === "unavailable" ? "closed" : "open",
+              contract: null,
+              access: "full",
+            }],
+            homeId: "home",
+            preferredId: "home",
+          },
+        },
+      });
+      if (scenario.kind !== "unavailable") {
+        fake.setNextSocketOpenResult({ ok: false, kind: scenario.kind, code: scenario.code });
+      }
+      const { slot, dispose } = createConnectionSlot(fake.bridge);
+      let desktopErr: { name: string; kind: string; code: string | null } | null = null;
+      try {
+        await slot.home!.socket("chat", {});
+      } catch (err) {
+        const e = err as { name: string; kind: string; code: string | null };
+        desktopErr = { name: e.name, kind: e.kind, code: e.code };
+      } finally {
+        dispose();
+      }
+
+      expect(desktopErr, `scenario=${scenario.label}`).toEqual(refErr);
+    }
+
+    // Success case: OpenedSocket { socket, grant } with readyState === 1 and no ticket/ttlMs.
+    const refOpened = await createFakeServerConnection().socket("terminal", { cli: "claude", role: "control" });
+    const fake = createMemoryDesktopBridge();
+    const { slot, dispose } = createConnectionSlot(fake.bridge);
+    try {
+      const desktopOpened = await slot.home!.socket("terminal", { cli: "claude", role: "control" });
+      expect(desktopOpened.socket.readyState).toBe(refOpened.socket.readyState);
+      expect(desktopOpened.grant.role).toBe(refOpened.grant.role);
+      expect(desktopOpened.grant.cli).toBe(refOpened.grant.cli);
+      expect("ticket" in desktopOpened.grant).toBe(false);
+      expect("ttlMs" in desktopOpened.grant).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("matches pre-attach SocketLike frame and close FIFO buffering", async () => {
+    const drainSocket = (sock: {
+      onmessage: ((ev: { readonly data: string | ArrayBuffer }) => void) | null;
+      onclose: ((ev: { readonly code: number; readonly reason: string }) => void) | null;
+    }): string[] => {
+      const events: string[] = [];
+      sock.onmessage = (ev) => {
+        if (typeof ev.data === "string") events.push(`text:${ev.data}`);
+        else events.push(`bin:${Array.from(new Uint8Array(ev.data)).join(",")}`);
+      };
+      sock.onclose = (ev) => {
+        events.push(`close:${ev.code}:${ev.reason}`);
+      };
+      return events;
+    };
+
+    // Reference FakeSocketLike
+    const refSock = createFakeSocket();
+    refSock.receive("frame-1");
+    refSock.receive(new Uint8Array([9, 8, 7]).buffer);
+    refSock.triggerClose(1000, "done");
+    const refEvents = drainSocket(refSock);
+
+    // Desktop SocketLike
+    const fake = createMemoryDesktopBridge();
+    const { slot, dispose } = createConnectionSlot(fake.bridge);
+    try {
+      const opened = await slot.home!.socket("chat", {});
+      fake.emitSocketMessage("sock-1", "frame-1");
+      fake.emitSocketMessage("sock-1", new Uint8Array([9, 8, 7]));
+      fake.emitSocketClosed("sock-1", 1000, "done");
+      const desktopEvents = drainSocket(opened.socket);
+      expect(desktopEvents).toEqual(refEvents);
+      expect(opened.socket.readyState).toBe(refSock.readyState);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("matches PopupLayerSlot independent hold/show counting and DeviceStorage quota behavior", () => {
+    // Popup hold/show counting comparison
+    const runPopupSequence = (
+      popups: { hold(): () => void; show(): () => void },
+      readCounts: () => { holdCount: number; showCount: number },
+    ): Array<{ holdCount: number; showCount: number }> => {
+      const trace: Array<{ holdCount: number; showCount: number }> = [readCounts()];
+      const h1 = popups.hold();
+      trace.push(readCounts());
+      const s1 = popups.show();
+      const s2 = popups.show();
+      trace.push(readCounts());
+      h1();
+      h1(); // idempotent double release
+      trace.push(readCounts());
+      s1();
+      s2();
+      trace.push(readCounts());
+      return trace;
+    };
+
+    const refBundle = createFakeScreenSlots();
+    const refTrace = runPopupSequence(refBundle.slots.popups, () => ({
+      holdCount: refBundle.popups.getHoldCount(),
+      showCount: refBundle.popups.getShowCount(),
+    }));
+
+    const fake = createMemoryDesktopBridge();
+    const desktopPopups = createPopupLayerSlot(fake.bridge);
+    try {
+      const desktopTrace = runPopupSequence(desktopPopups.slot, () => ({ ...desktopPopups.getCounts() }));
+      expect(desktopTrace).toEqual(refTrace);
+    } finally {
+      desktopPopups.dispose();
+    }
+
+    // DeviceStorage sync read/write/delete & quota rejection comparison
+    const refStorage = createFakeDeviceStorage({ init: "1" }, { maxTotalBytes: 64 });
+    const fakeStorageBridge = createMemoryDesktopBridge({
+      bootstrap: { storage: { maxBytes: 64, entries: { init: "1" } } },
+    });
+    const desktopShell = createShellSlot(fakeStorageBridge.bridge);
+    try {
+      const desktopStorage = desktopShell.slot.storage!;
+      expect(desktopStorage.get("init")).toBe(refStorage.get("init"));
+      refStorage.set("k", "val");
+      desktopStorage.set("k", "val");
+      expect(desktopStorage.get("k")).toBe(refStorage.get("k"));
+
+      let refThrew = false;
+      try { refStorage.set("big", "a".repeat(100)); } catch { refThrew = true; }
+      let desktopThrew = false;
+      try { desktopStorage.set("big", "a".repeat(100)); } catch { desktopThrew = true; }
+      expect(desktopThrew).toBe(refThrew);
+      expect(desktopStorage.get("big")).toBe(refStorage.get("big"));
+
+      refStorage.set("k", null);
+      desktopStorage.set("k", null);
+      expect(desktopStorage.get("k")).toBe(refStorage.get("k"));
+    } finally {
+      desktopShell.dispose();
+    }
   });
 });

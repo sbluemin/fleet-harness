@@ -5,10 +5,6 @@
     "jsx": "react-jsx",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "baseUrl": ".",
-    "paths": {
-      "@fleet-console/protocol/api/contract": ["./screen/.slots-contract/api-contract.ts"]
-    },
     "types": ["vite/client"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
