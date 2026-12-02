@@ -600,6 +600,7 @@ export function createMobileLegacySlots(
 
   // --- FontSlot ---
   const fonts: FontSlot = {
+    deviceFonts: createSlotValue<"granted" | "prompt" | "denied" | "unavailable">("unavailable"),
     bundled: SCREEN_BUNDLED_FONTS,
     scale: createSlotValue(1),
     listDeviceFonts: () => Promise.resolve(null),

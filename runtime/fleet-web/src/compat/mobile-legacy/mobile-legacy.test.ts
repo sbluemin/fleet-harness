@@ -294,6 +294,7 @@ describe("compat/mobile-legacy", () => {
     expect(slots.pages).toBeNull();
     expect(slots.updates).toBeNull();
     expect(slots.fonts.bundled).toEqual(SCREEN_BUNDLED_FONTS);
+    expect(slots.fonts.deviceFonts.get()).toBe("unavailable");
     expect(handle.updateBanner.isVisible()).toBe(false);
 
     // Preferences + systemBars bridging (scrim falls back to bg-deep when chrome.scrim === false).

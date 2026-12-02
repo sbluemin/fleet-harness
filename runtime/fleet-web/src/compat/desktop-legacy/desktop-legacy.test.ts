@@ -268,6 +268,7 @@ describe("compat/desktop-legacy", () => {
     expect(slots.shell.layout).toBe("wide");
     expect(slots.shell.routeBase).toBe("/console");
     expect(slots.fonts.bundled).toEqual(SCREEN_BUNDLED_FONTS);
+    expect(slots.fonts.deviceFonts.get()).toBe("unavailable");
 
     // macOS cutouts divided by zoomFactor (1000 / 800 = 1.25 → 92 / 1.25 = 73.6), no backdrop overlay toggle.
     expect(slots.shell.window?.titleBar?.cutouts.get()).toEqual({
@@ -549,5 +550,116 @@ describe("compat/desktop-legacy", () => {
     expect(handle.slots.pages!.presentation(surface).get()).toBe("detached");
 
     handle.dispose();
+  });
+
+  it("computes FontSlot.deviceFonts across home, capable remote, in-run denial, and legacy shell without local-fonts capability", async () => {
+    // 1. Home loopback Console with queryLocalFonts → pre-granted ("granted").
+    const homeDom = createFakeDesktopDom();
+    const homeWin: DesktopLegacyWindow = {
+      ...homeDom.win,
+      async queryLocalFonts() {
+        return [{ family: "Inter" }];
+      },
+    };
+    const homeHandle = createDesktopLegacySlots({
+      platform: "darwin",
+      document: homeDom.doc as unknown as Document,
+      window: homeWin,
+      autoFetch: false,
+      permissions: null,
+      connection: { isLoopback: true, fetch: async () => jsonResponse({}, 404) },
+    });
+    expect(homeHandle.slots.fonts.deviceFonts.get()).toBe("granted");
+    expect(await homeHandle.slots.fonts.listDeviceFonts()).toEqual([{ family: "Inter", monospace: false }]);
+    homeHandle.dispose();
+
+    // 2. Remote Console where shell announces `local-fonts`: starts "prompt" even if Electron permissions starts "denied",
+    //    navigates to ?desktop-surface=local-fonts, transitions to "denied" on refusal, then recovers to "granted" when allowed.
+    const remoteDom = createFakeDesktopDom({ protocol: "https:", host: "remote.example:7443", hostname: "remote.example" });
+    let focused = true;
+    (remoteDom.doc as { hasFocus: () => boolean }).hasFocus = () => focused;
+    let remotePermState: "denied" | "granted" = "denied";
+    const navigated: string[] = [];
+
+    const remoteWin: DesktopLegacyWindow & { dispatch(type: string, event?: unknown): void } = {
+      ...remoteDom.win,
+      async queryLocalFonts() {
+        return [{ family: "JetBrains Mono" }];
+      },
+    };
+
+    const remoteHandle = createDesktopLegacySlots({
+      platform: "darwin",
+      isLoopback: false,
+      document: remoteDom.doc as unknown as Document,
+      window: remoteWin,
+      autoFetch: false,
+      initialCapabilities: ["local-fonts"],
+      remoteFontsDialogTimeoutMs: 20,
+      remoteFontsPollMs: 5,
+      remoteFontsPollAttempts: 2,
+      remoteFontsUnseenPollMs: 10,
+      remoteFontsUnseenLimitMs: 30,
+      navigate(url) {
+        navigated.push(url);
+        // Simulate modal dialog taking focus and returning focus without granting.
+        focused = false;
+        remoteWin.dispatch("blur");
+        setTimeout(() => {
+          focused = true;
+          remoteWin.dispatch("focus");
+        }, 5);
+      },
+      permissions: {
+        async query() {
+          return { state: remotePermState };
+        },
+      },
+      connection: { isLoopback: false, closedStorage: null, fetch: async () => jsonResponse({}, 404) },
+    });
+
+    await flushMicrotasks();
+    expect(remoteHandle.slots.fonts.deviceFonts.get()).toBe("prompt");
+
+    // Refused confirmation → listDeviceFonts returns null and deviceFonts flips to "denied" for this run.
+    const deniedResult = await remoteHandle.slots.fonts.listDeviceFonts();
+    expect(deniedResult).toBeNull();
+    expect(navigated[0]).toContain("desktop-surface=local-fonts");
+    expect(remoteHandle.slots.fonts.deviceFonts.get()).toBe("denied");
+
+    // Late shell grant picked up on focus → recovers to "granted" and lists fonts without navigating again.
+    remotePermState = "granted";
+    remoteWin.dispatch("focus");
+    await flushMicrotasks();
+    expect(remoteHandle.slots.fonts.deviceFonts.get()).toBe("granted");
+    expect(await remoteHandle.slots.fonts.listDeviceFonts()).toEqual([{ family: "JetBrains Mono", monospace: false }]);
+    expect(navigated).toHaveLength(1);
+    remoteHandle.dispose();
+
+    // 3. Older remote shell without `local-fonts` capability → exposes raw permission query result ("denied").
+    const oldDom = createFakeDesktopDom({ protocol: "https:", host: "remote.example:7443", hostname: "remote.example" });
+    const oldHandle = createDesktopLegacySlots({
+      platform: "darwin",
+      isLoopback: false,
+      document: oldDom.doc as unknown as Document,
+      window: {
+        ...oldDom.win,
+        async queryLocalFonts() {
+          return [{ family: "Inter" }];
+        },
+      },
+      autoFetch: false,
+      initialCapabilities: [],
+      permissions: {
+        async query() {
+          return { state: "denied" };
+        },
+      },
+      connection: { isLoopback: false, closedStorage: null, fetch: async () => jsonResponse({}, 404) },
+    });
+    await flushMicrotasks();
+    expect(oldHandle.slots.fonts.deviceFonts.get()).toBe("denied");
+    expect(await oldHandle.slots.fonts.listDeviceFonts()).toBeNull();
+    oldHandle.dispose();
   });
 });

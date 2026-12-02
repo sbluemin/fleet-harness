@@ -27,8 +27,12 @@ import {
 } from "../../web-connection.js";
 import {
   createInDocumentPopupLayer,
+  createLocalFontsPermissionWatcher,
   openSafeExternalUrl,
   queryWindowLocalFonts,
+  type DeviceFontsPermission,
+  type LocalFontsPermissionsProvider,
+  type RawLocalFontsPermission,
   type WebFontsWindow,
   type WebSlotsHandle,
 } from "../../web-slots.js";
@@ -62,6 +66,9 @@ const WINDOWS_TRAILING_CUTOUT_DIP = 138;
 const DEFAULT_REMOTE_FONTS_DIALOG_TIMEOUT_MS = 1_500;
 const DEFAULT_REMOTE_FONTS_POLL_MS = 300;
 const DEFAULT_REMOTE_FONTS_POLL_ATTEMPTS = 10;
+const DEFAULT_REMOTE_FONTS_UNSEEN_POLL_MS = 1_000;
+const DEFAULT_REMOTE_FONTS_UNSEEN_LIMIT_MS = 120_000;
+const PERMISSION_INPUT_RECHECK_MIN_MS = 1_000;
 
 export interface DesktopLegacyMediaQueryList {
   addEventListener(type: "change", listener: () => void, options?: { readonly once?: boolean }): void;
@@ -82,17 +89,15 @@ export interface DesktopLegacyWindow extends WebFontsWindow {
   readonly matchMedia?: (query: string) => DesktopLegacyMediaQueryList;
   readonly requestAnimationFrame?: (callback: (time: number) => void) => number;
   readonly cancelAnimationFrame?: (handle: number) => void;
-  addEventListener?(type: string, listener: (event: unknown) => void, options?: { readonly once?: boolean }): void;
-  removeEventListener?(type: string, listener: (event: unknown) => void): void;
+  addEventListener?(type: string, listener: (event: unknown) => void, options?: boolean | { readonly once?: boolean }): void;
+  removeEventListener?(type: string, listener: (event: unknown) => void, options?: boolean): void;
 }
 
 export interface DisplayMediaProvider {
   readonly getDisplayMedia?: (constraints?: DisplayMediaStreamOptions) => Promise<MediaStream>;
 }
 
-export interface LocalFontsPermissionsProvider {
-  readonly query?: (descriptor: { readonly name: string }) => Promise<{ readonly state: string }>;
-}
+export type { LocalFontsPermissionsProvider };
 
 export interface CreateDesktopLegacySlotsOptions {
   /** 진입점(`detectDesktopPlatform(navigator.userAgent)`)에서 판별해 넘긴 OS 플랫폼. */
@@ -115,6 +120,8 @@ export interface CreateDesktopLegacySlotsOptions {
   readonly remoteFontsDialogTimeoutMs?: number;
   readonly remoteFontsPollMs?: number;
   readonly remoteFontsPollAttempts?: number;
+  readonly remoteFontsUnseenPollMs?: number;
+  readonly remoteFontsUnseenLimitMs?: number;
   readonly wake?: Omit<InstallWebConnectionWakeOptions, "window" | "document">;
 }
 
@@ -295,6 +302,7 @@ export function createDesktopLegacySlots(
       managedConfirmed = true;
     }
     recomputeManagedTargets();
+    recomputeDeviceFontsPermission();
     pageHandle?.refreshCapabilities();
   }
 
@@ -946,23 +954,116 @@ export function createDesktopLegacySlots(
     managed,
   };
 
-  // --- FontSlot(사용자 제스처 전제; 원격은 local-fonts 동의 항해 후 열거) ---
+  // --- FontSlot(`deviceFonts` 4분기 + 원격 `requestDesktopDeviceFonts` 동의 항해·포커스 대기) ---
   const fontScale = createSlotValue(1);
+  const localFontsSupported = typeof win?.queryLocalFonts === "function";
+  let rawLocalFontsPermission: RawLocalFontsPermission = "unknown";
+  let desktopDeniedInRun = false;
+  let remoteFontsInFlight: Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null> | null = null;
+  let postDenialPollTimer: ReturnType<typeof setInterval> | null = null;
+  let lastInputPermissionCheck = 0;
 
-  async function queryLocalFontsPermissionState(): Promise<string | null> {
-    if (typeof permissions?.query !== "function") return null;
-    try {
-      const status = await permissions.query({ name: "local-fonts" });
-      return typeof status?.state === "string" ? status.state : null;
-    } catch {
-      return null;
+  function computeDesktopDeviceFontsPermission(): DeviceFontsPermission {
+    if (!localFontsSupported) return "unavailable";
+    if (isLoopback) return "granted";
+    if (rawLocalFontsPermission === "granted") return "granted";
+    if (desktopDeniedInRun) return "denied";
+    if (capabilities.includes(LOCAL_FONTS_CAPABILITY) && navigateImpl !== null) return "prompt";
+    return rawLocalFontsPermission === "unknown" ? "prompt" : rawLocalFontsPermission;
+  }
+
+  const deviceFonts = createSlotValue<DeviceFontsPermission>(computeDesktopDeviceFontsPermission());
+
+  function stopPostDenialPoll(): void {
+    if (postDenialPollTimer !== null) {
+      clearInterval(postDenialPollTimer);
+      postDenialPollTimer = null;
     }
   }
 
+  function recomputeDeviceFontsPermission(): void {
+    if (disposed) return;
+    if (rawLocalFontsPermission === "granted") {
+      desktopDeniedInRun = false;
+      stopPostDenialPoll();
+    }
+    deviceFonts.set(computeDesktopDeviceFontsPermission());
+  }
+
+  const permissionWatcher = createLocalFontsPermissionWatcher({
+    supported: localFontsSupported && !isLoopback,
+    permissions,
+    window: win,
+    document: doc,
+    onChange(next) {
+      rawLocalFontsPermission = next;
+      recomputeDeviceFontsPermission();
+    },
+  });
+
+  // Electron은 권한 변경 시 change 이벤트를 내지 않으므로 원격에서는 입력 시 초당 1회 재조회한다.
+  const onDesktopFontInputRecheck = (): void => {
+    if (disposed) return;
+    const now = Date.now();
+    if (now - lastInputPermissionCheck < PERMISSION_INPUT_RECHECK_MIN_MS) return;
+    lastInputPermissionCheck = now;
+    void permissionWatcher.recheck();
+  };
+
+  if (localFontsSupported && !isLoopback) {
+    win?.addEventListener?.("pointerdown", onDesktopFontInputRecheck, true);
+    win?.addEventListener?.("keydown", onDesktopFontInputRecheck, true);
+  }
+
+  function startPostDenialPoll(): void {
+    if (disposed || isLoopback || !localFontsSupported) return;
+    stopPostDenialPoll();
+    const unseenPollMs = Math.max(1, options.remoteFontsUnseenPollMs ?? DEFAULT_REMOTE_FONTS_UNSEEN_POLL_MS);
+    const unseenLimitMs = Math.max(0, options.remoteFontsUnseenLimitMs ?? DEFAULT_REMOTE_FONTS_UNSEEN_LIMIT_MS);
+    if (unseenLimitMs === 0) return;
+    const startedAt = Date.now();
+    postDenialPollTimer = setInterval(() => {
+      if (disposed || Date.now() - startedAt > unseenLimitMs) {
+        stopPostDenialPoll();
+        return;
+      }
+      void permissionWatcher.recheck();
+    }, unseenPollMs);
+  }
+
+  async function untilWindowFocused(): Promise<void> {
+    if (disposed || !doc || typeof doc.hasFocus !== "function" || doc.hasFocus()) return;
+    await new Promise<void>((resolve) => {
+      if (!win?.addEventListener) {
+        resolve();
+        return;
+      }
+      const finish = (): void => {
+        win.removeEventListener?.("focus", finish);
+        abortController.signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      win.addEventListener("focus", finish, { once: true });
+      abortController.signal.addEventListener("abort", finish, { once: true });
+    });
+  }
+
+  async function pollAnswerAfterDialog(pollMs: number, pollAttempts: number): Promise<boolean> {
+    for (let attempt = 0; attempt < pollAttempts && !disposed; attempt += 1) {
+      await untilWindowFocused();
+      if (disposed) return false;
+      if (await permissionWatcher.recheck() === "granted") return true;
+      await sleep(pollMs);
+    }
+    return false;
+  }
+
   async function waitForRemoteFontsConsent(): Promise<boolean> {
-    const dialogTimeoutMs = options.remoteFontsDialogTimeoutMs ?? DEFAULT_REMOTE_FONTS_DIALOG_TIMEOUT_MS;
-    const pollMs = options.remoteFontsPollMs ?? DEFAULT_REMOTE_FONTS_POLL_MS;
-    const pollAttempts = options.remoteFontsPollAttempts ?? DEFAULT_REMOTE_FONTS_POLL_ATTEMPTS;
+    const dialogTimeoutMs = Math.max(0, options.remoteFontsDialogTimeoutMs ?? DEFAULT_REMOTE_FONTS_DIALOG_TIMEOUT_MS);
+    const pollMs = Math.max(1, options.remoteFontsPollMs ?? DEFAULT_REMOTE_FONTS_POLL_MS);
+    const pollAttempts = Math.max(1, options.remoteFontsPollAttempts ?? DEFAULT_REMOTE_FONTS_POLL_ATTEMPTS);
+    const unseenPollMs = Math.max(1, options.remoteFontsUnseenPollMs ?? DEFAULT_REMOTE_FONTS_UNSEEN_POLL_MS);
+    const unseenLimitMs = Math.max(0, options.remoteFontsUnseenLimitMs ?? DEFAULT_REMOTE_FONTS_UNSEEN_LIMIT_MS);
 
     let dialogSeen = false;
     const onBlur = (): void => {
@@ -973,28 +1074,22 @@ export function createDesktopLegacySlots(
       navigateImpl?.(desktopLocalFontsUrl(origin));
       const appearDeadline = Date.now() + dialogTimeoutMs;
       while (!disposed && !dialogSeen && Date.now() < appearDeadline) {
-        if (await queryLocalFontsPermissionState() === "granted") return true;
-        await sleep(Math.min(100, Math.max(1, pollMs)));
+        if (await permissionWatcher.recheck() === "granted") return true;
+        await sleep(Math.min(100, pollMs));
       }
-      for (let attempt = 0; attempt < pollAttempts && !disposed; attempt += 1) {
-        if (doc && typeof doc.hasFocus === "function" && !doc.hasFocus()) {
-          await new Promise<void>((resolve) => {
-            if (!win?.addEventListener) {
-              resolve();
-              return;
-            }
-            const finish = (): void => {
-              win.removeEventListener?.("focus", finish);
-              abortController.signal.removeEventListener("abort", finish);
-              resolve();
-            };
-            win.addEventListener("focus", finish, { once: true });
-            abortController.signal.addEventListener("abort", finish, { once: true });
-          });
+      if (disposed) return false;
+      const lostFocus = dialogSeen || (doc !== null && typeof doc.hasFocus === "function" && !doc.hasFocus());
+      if (lostFocus) {
+        return await pollAnswerAfterDialog(pollMs, pollAttempts);
+      }
+      // macOS 시트 등 blur 없이 뜨는 확인창: 최대 unseenLimitMs 동안 폴링하고 그사이 blur되면 대화상자 경로로 전환한다.
+      const unseenDeadline = Date.now() + unseenLimitMs;
+      while (!disposed && Date.now() < unseenDeadline) {
+        if (await permissionWatcher.recheck() === "granted") return true;
+        if (dialogSeen || (doc !== null && typeof doc.hasFocus === "function" && !doc.hasFocus())) {
+          return await pollAnswerAfterDialog(pollMs, pollAttempts);
         }
-        if (disposed) return false;
-        if (await queryLocalFontsPermissionState() === "granted") return true;
-        await sleep(pollMs);
+        await sleep(unseenPollMs);
       }
       return false;
     } finally {
@@ -1003,21 +1098,49 @@ export function createDesktopLegacySlots(
   }
 
   const fonts: FontSlot = {
+    deviceFonts,
     bundled: SCREEN_BUNDLED_FONTS,
     scale: fontScale,
     async listDeviceFonts() {
-      if (disposed) return null;
+      if (disposed || !localFontsSupported) return null;
       if (isLoopback) {
         return await queryWindowLocalFonts(win, doc);
       }
-      if (!capabilities.includes(LOCAL_FONTS_CAPABILITY) || navigateImpl === null) {
-        return null;
+      if (remoteFontsInFlight !== null) {
+        return await remoteFontsInFlight;
       }
-      if (await queryLocalFontsPermissionState() !== "granted") {
-        const granted = await waitForRemoteFontsConsent();
-        if (!granted || disposed) return null;
-      }
-      return await queryWindowLocalFonts(win, doc);
+      const run = (async () => {
+        try {
+          const currentPerm = await permissionWatcher.recheck();
+          if (disposed) return null;
+          if (currentPerm === "granted") {
+            return await queryWindowLocalFonts(win, doc);
+          }
+          if (capabilities.includes(LOCAL_FONTS_CAPABILITY) && navigateImpl !== null) {
+            const granted = await waitForRemoteFontsConsent();
+            if (disposed) return null;
+            if (!granted) {
+              desktopDeniedInRun = true;
+              recomputeDeviceFontsPermission();
+              startPostDenialPoll();
+              return null;
+            }
+            desktopDeniedInRun = false;
+            recomputeDeviceFontsPermission();
+            return await queryWindowLocalFonts(win, doc);
+          }
+          // local-fonts 능력을 모르는 옛 셸: 권한이 denied가 아니면 직접 시도를 허용한다.
+          if (currentPerm === "denied") return null;
+          return await queryWindowLocalFonts(win, doc);
+        } finally {
+          remoteFontsInFlight = null;
+          if (!disposed) {
+            void permissionWatcher.recheck();
+          }
+        }
+      })();
+      remoteFontsInFlight = run;
+      return await run;
     },
   };
 
@@ -1083,6 +1206,12 @@ export function createDesktopLegacySlots(
         doc.documentElement.style?.removeProperty("--desktop-traffic-bottom");
       }
 
+      stopPostDenialPoll();
+      permissionWatcher.dispose();
+      if (localFontsSupported && !isLoopback) {
+        win?.removeEventListener?.("pointerdown", onDesktopFontInputRecheck, true);
+        win?.removeEventListener?.("keydown", onDesktopFontInputRecheck, true);
+      }
       disposeWake();
       unsubscribeConnectionStatus?.();
       for (const cleanup of [...activeStreamTaps]) cleanup();
