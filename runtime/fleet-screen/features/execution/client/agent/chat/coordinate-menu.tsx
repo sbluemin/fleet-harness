@@ -302,7 +302,6 @@ export function SessionCoordinateMenu({
       ) : null}
       <PopupPortal open={open && !mobile} layerId={layerId} mode="modal">
         <div
-          data-covers-native-view=""
           ref={menuRef}
           className={`agent-chat-coord-pop${showEffort ? " is-focused" : ""}`}
           role="menu"

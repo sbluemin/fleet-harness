@@ -20,10 +20,6 @@
       "types": "./store.ts",
       "default": "./store.ts"
     },
-    "./native-view": {
-      "types": "./native-view.ts",
-      "default": "./native-view.ts"
-    },
     "./glance-kit": {
       "types": "./glance-kit.ts",
       "default": "./glance-kit.ts"
