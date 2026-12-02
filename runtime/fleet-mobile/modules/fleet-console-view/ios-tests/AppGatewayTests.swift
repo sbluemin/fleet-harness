@@ -1700,6 +1700,273 @@ final class AppGatewayTests: XCTestCase {
     wait(for: [holdDone], timeout: 5.0)
   }
 
+  /// 규격 5.1절 "자격의 순서: 줄 세우기와 쿠키 세대" 4번 시험 (가)-(라).
+  func testCookieGenerationsAndClosedAttachGuardCoverAllFourSpecScenarios() throws {
+    func makeLink(port: Int, fp: String, token: String, label: String) throws -> String {
+      let payload: [String: Any] = [
+        "v": 1,
+        "endpoint": "https://127.0.0.1:\(port)",
+        "token": token,
+        "fingerprint": fp,
+        "label": label,
+      ]
+      let code = try JSONSerialization.data(withJSONObject: payload).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+      return "fleet://join?code=\(code)"
+    }
+
+    let lock = NSLock()
+    var slowRelayRelease: DispatchSemaphore?
+    var slowRelayEntered: DispatchSemaphore?
+    var slowChannelRelease: DispatchSemaphore?
+    var slowChannelEntered: DispatchSemaphore?
+    var slowAttachRelease: DispatchSemaphore?
+    var slowAttachEntered: DispatchSemaphore?
+    var joinCallCount = 0
+
+    let server = try ScriptableTlsServer { req, conn in
+      if req.target == "/api/v1/slow-relay" {
+        lock.lock()
+        let entered = slowRelayEntered
+        let release = slowRelayRelease
+        lock.unlock()
+        DispatchQueue.global().async {
+          entered?.signal()
+          _ = release?.wait(timeout: .now() + .seconds(5))
+          // 늦은 응답: 페어링 쿠키 삭제 + 옛 세션 갱신을 실어 보낸다(새 페어링 쿠키를 덮으면 안 된다).
+          ScriptableTlsServer.sendSimple(
+            conn, status: 200, contentType: "application/json",
+            body: Data(#"{"late":"relay-ok"}"#.utf8),
+            extraHeaders: [
+              "Set-Cookie: fleet_console_pairing_\(req.serverPort)=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/",
+              "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-stale; HttpOnly; Secure; SameSite=Strict; Path=/",
+            ]
+          )
+        }
+        return
+      }
+      if req.target == "/api/v1/slow-channel" {
+        lock.lock()
+        let entered = slowChannelEntered
+        let release = slowChannelRelease
+        lock.unlock()
+        DispatchQueue.global().async {
+          entered?.signal()
+          _ = release?.wait(timeout: .now() + .seconds(5))
+          let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+            + "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-stale-ch; HttpOnly; Secure; SameSite=Strict; Path=/\r\n"
+            + "Connection: close\r\n\r\ndata: late-ch\n\n"
+          conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        }
+        return
+      }
+      if req.target == "/api/v1/trigger-reclaimed" {
+        ScriptableTlsServer.sendSimple(
+          conn, status: 401, contentType: "application/json",
+          body: Data(#"{"reason":"reclaimed"}"#.utf8)
+        )
+        return
+      }
+      if req.target == "/api/v1/join" {
+        let json = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
+        let tok = json?["token"] as? String
+        lock.lock()
+        joinCallCount += 1
+        let attachEntered = (tok == nil) ? slowAttachEntered : nil
+        let attachRelease = (tok == nil) ? slowAttachRelease : nil
+        if tok == nil {
+          slowAttachEntered = nil
+          slowAttachRelease = nil
+        }
+        lock.unlock()
+
+        if let tok {
+          if tok.hasPrefix("tok_repair_") {
+            ScriptableTlsServer.sendSimple(
+              conn, status: 200, contentType: "application/json",
+              body: Data(#"{"access":"full"}"#.utf8),
+              extraHeaders: [
+                "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-fresh; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+                "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-fresh; HttpOnly; Secure; SameSite=Strict; Path=/",
+              ]
+            )
+          } else {
+            ScriptableTlsServer.sendSimple(conn, status: 401, contentType: "application/json", body: Data(#"{"error":"invalid_token"}"#.utf8))
+          }
+          return
+        }
+
+        // token == nil (attach 또는 reopen)
+        DispatchQueue.global().async {
+          attachEntered?.signal()
+          _ = attachRelease?.wait(timeout: .now() + .seconds(5))
+          ScriptableTlsServer.sendSimple(
+            conn, status: 200, contentType: "application/json",
+            body: Data(#"{"access":"full"}"#.utf8),
+            extraHeaders: [
+              "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-reopened; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+              "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-reopened; HttpOnly; Secure; SameSite=Strict; Path=/",
+            ]
+          )
+        }
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "application/json", body: Data(#"{"ok":true}"#.utf8))
+    }
+    defer { server.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let ctrl = try XCTUnwrap(gw.control)
+    let rec = try registerServer(server, in: store, jar: jar, label: "GenSrv")
+    let origin = rec.target.origin
+    let client = TestTlsClient(gateway: gw)
+
+    // --- (가) 느린 중계 요청과 느린 채널이 떠난 뒤 다시 페어링이 성공하면, 뒤늦게 온 쿠키 삭제/옛 세션 Set-Cookie는 버리고 응답은 그대로 넘긴다. ---
+    let relayEntered = DispatchSemaphore(value: 0)
+    let relayRelease = DispatchSemaphore(value: 0)
+    let chEntered = DispatchSemaphore(value: 0)
+    let chRelease = DispatchSemaphore(value: 0)
+    lock.lock()
+    slowRelayEntered = relayEntered
+    slowRelayRelease = relayRelease
+    slowChannelEntered = chEntered
+    slowChannelRelease = chRelease
+    lock.unlock()
+
+    let mux = try client.openEventStream()
+    defer { mux.close() }
+    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
+    let lateChId = try client.openChannel(streamId: sid, serverId: rec.id, path: "/api/v1/slow-channel")
+
+    let lateRelayGroup = DispatchGroup()
+    var lateRelayResp: ClientHttpResponse?
+    lateRelayGroup.enter()
+    DispatchQueue.global().async {
+      lateRelayResp = try? client.http(method: "GET", path: "/s/\(rec.id)/api/v1/slow-relay")
+      lateRelayGroup.leave()
+    }
+    XCTAssertEqual(relayEntered.wait(timeout: .now() + .seconds(3)), .success)
+    XCTAssertEqual(chEntered.wait(timeout: .now() + .seconds(3)), .success)
+
+    // 두 요청이 떠난 뒤(세대 0), 다시 페어링 성공 -> 새 쿠키 저장 + 세대 1로 상승
+    let genBefore = gw.cookieStore.generation(for: origin)
+    let repairLink = try makeLink(port: server.port, fp: server.fingerprint, token: "tok_repair_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", label: "GenSrv")
+    if case .ok = ctrl.addAccessLink(repairLink) {} else { XCTFail("re-pair should succeed") }
+    let genAfter = gw.cookieStore.generation(for: origin)
+    XCTAssertGreaterThan(genAfter, genBefore, "성공한 다시 페어링은 쿠키 세대를 올려야 한다")
+
+    // 이제 느린 중계와 느린 채널의 늦은 응답을 풀어 준다.
+    relayRelease.signal()
+    chRelease.signal()
+    XCTAssertEqual(lateRelayGroup.wait(timeout: .now() + .seconds(5)), .success)
+    XCTAssertEqual(lateRelayResp?.status, 200)
+    XCTAssertEqual(lateRelayResp?.bodyString, #"{"late":"relay-ok"}"#, "세대가 어긋나도 응답 자체는 그대로 문서에 넘겨야 한다")
+    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
+      evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == lateChId }
+    }, "세대가 어긋나도 채널 응답 자체는 통과해야 한다")
+
+    // 새 페어링의 쿠키는 절대 덮이지 않았어야 한다.
+    let cookiesAfterLate = Set((try jar.readRemote(origin, server.port) ?? "").components(separatedBy: "; "))
+    XCTAssertEqual(cookiesAfterLate, [
+      "fleet_console_pairing_\(server.port)=pair-fresh",
+      "fleet_console_session_\(server.port)=sess-fresh",
+    ])
+
+    // --- (나) 스냅샷을 뜬 뒤 세대가 올랐으면 실패한 추가의 쿠키 되돌리기는 실행되지 않는다. ---
+    let (staleSnap, staleGen) = try gw.cookieStore.snapshotWithGeneration(origin, server.port)
+    let appliedNew = try gw.cookieStore.applyIfCurrent(
+      origin, server.port,
+      ["fleet_console_session_\(server.port)=sess-newer; HttpOnly; Secure; SameSite=Strict; Path=/"],
+      expectedGeneration: staleGen,
+      advanceGeneration: true
+    )
+    XCTAssertTrue(appliedNew)
+    let restored = try gw.cookieStore.restoreIfCurrent(origin, server.port, staleSnap, expectedGeneration: staleGen)
+    XCTAssertFalse(restored, "세대가 바뀐 뒤의 스냅샷 되돌리기는 거부돼야 한다")
+    let cookiesAfterStaleRestore = Set((try jar.readRemote(origin, server.port) ?? "").components(separatedBy: "; "))
+    XCTAssertTrue(cookiesAfterStaleRestore.contains("fleet_console_session_\(server.port)=sess-newer"))
+
+    // --- (라) 붙기(attach)가 도는 중에 이유 실린 401로 닫히면, 2xx join이라도 attach는 closed로 답한다. ---
+    let attachEntered1 = DispatchSemaphore(value: 0)
+    let attachRelease1 = DispatchSemaphore(value: 0)
+    lock.lock()
+    joinCallCount = 0
+    slowAttachEntered = attachEntered1
+    slowAttachRelease = attachRelease1
+    lock.unlock()
+
+    let gLa = DispatchGroup()
+    var attachWhileClosedResp: ClientHttpResponse?
+    gLa.enter()
+    DispatchQueue.global().async {
+      attachWhileClosedResp = try? client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/attach")
+      gLa.leave()
+    }
+    XCTAssertEqual(attachEntered1.wait(timeout: .now() + .seconds(3)), .success)
+
+    // attach가 서버에서 기다리는 동안, 병렬 중계 요청이 401 reclaimed를 받아 closed를 세운다.
+    let r401 = try client.http(method: "GET", path: "/s/\(rec.id)/api/v1/trigger-reclaimed")
+    XCTAssertEqual(r401.status, 401)
+    XCTAssertEqual(store.find(id: rec.id)?.closed, true)
+
+    // attach의 join을 200으로 끝낸다 -> 닫힌 채 성공한 붙기는 성공이 아니다!
+    attachRelease1.signal()
+    XCTAssertEqual(gLa.wait(timeout: .now() + .seconds(5)), .success)
+    XCTAssertEqual(attachWhileClosedResp?.status, 200)
+    XCTAssertEqual(attachWhileClosedResp?.bodyString, #"{"ok":false,"reason":"closed"}"#)
+    XCTAssertEqual(store.find(id: rec.id)?.closed, true)
+    let blockedAfterAttach = try client.http(method: "GET", path: "/s/\(rec.id)/api/v1/ping")
+    XCTAssertEqual(blockedAfterAttach.status, 403)
+    XCTAssertEqual(blockedAfterAttach.headers.first("X-Fleet-Gateway-Error"), "closed")
+
+    // --- (다) 붙기(attach)가 도는 중에 이유 실린 401로 닫히고 reopen이 오면, reopen은 자기 join을 따로 보내고 성공하면 closed가 풀린다. ---
+    // 먼저 reopen으로 한 번 열어 closed == false 상태로 만든다.
+    XCTAssertEqual(try client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/reopen").status, 200)
+    XCTAssertEqual(store.find(id: rec.id)?.closed, false)
+
+    let attachEntered2 = DispatchSemaphore(value: 0)
+    let attachRelease2 = DispatchSemaphore(value: 0)
+    lock.lock()
+    joinCallCount = 0
+    slowAttachEntered = attachEntered2
+    slowAttachRelease = attachRelease2
+    lock.unlock()
+
+    let gDa = DispatchGroup()
+    var attachRespDa: ClientHttpResponse?
+    var reopenRespDa: ClientHttpResponse?
+    gDa.enter()
+    DispatchQueue.global().async {
+      attachRespDa = try? client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/attach")
+      gDa.leave()
+    }
+    XCTAssertEqual(attachEntered2.wait(timeout: .now() + .seconds(3)), .success)
+
+    // attach 도중 이유 실린 401로 closed 표시
+    XCTAssertEqual(try client.http(method: "GET", path: "/s/\(rec.id)/api/v1/trigger-reclaimed").status, 401)
+    XCTAssertEqual(store.find(id: rec.id)?.closed, true)
+
+    // 같은 시점에 reopen 호출 -> attach 비행에 편승하지 않고 originJoinQueue 뒤에 줄 서서 자기 join을 보낸다.
+    gDa.enter()
+    DispatchQueue.global().async {
+      reopenRespDa = try? client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/reopen")
+      gDa.leave()
+    }
+    Thread.sleep(forTimeInterval: 0.08) // reopen이 큐에 대기할 여유
+    attachRelease2.signal()
+    XCTAssertEqual(gDa.wait(timeout: .now() + .seconds(5)), .success)
+
+    lock.lock(); let totalJoinsDa = joinCallCount; lock.unlock()
+    XCTAssertEqual(totalJoinsDa, 2, "reopen은 진행 중 attach에 편승하지 않고 자기 join을 따로 보내야 한다")
+    XCTAssertEqual(attachRespDa?.bodyString, #"{"ok":false,"reason":"closed"}"#)
+    XCTAssertEqual(reopenRespDa?.bodyString, #"{"access":"full","ok":true}"#)
+    XCTAssertEqual(store.find(id: rec.id)?.closed, false, "reopen의 join 성공으로 closed가 풀려야 한다")
+    XCTAssertEqual(try client.http(method: "GET", path: "/s/\(rec.id)/api/v1/ping").status, 200)
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {

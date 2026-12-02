@@ -15,9 +15,11 @@ public final class RemoteConnection {
   public static let timeoutMs = 8_000
 
   private let cookies: FleetCookieJar
+  public let cookieStore: GenerationalCookieStore
 
-  public init(cookies: FleetCookieJar) {
+  public init(cookies: FleetCookieJar, cookieStore: GenerationalCookieStore? = nil) {
     self.cookies = cookies
+    self.cookieStore = cookieStore ?? GenerationalCookieStore(jar: cookies)
   }
 
   // MARK: - Public surface (Kotlin과 동일)
@@ -121,7 +123,14 @@ public final class RemoteConnection {
       return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
     }
     do {
-      let response = try request(target, path: "/api/v1/join", method: "POST", body: payload, failFastOnRefusal: true)
+      let response = try request(
+        target,
+        path: "/api/v1/join",
+        method: "POST",
+        body: payload,
+        failFastOnRefusal: true,
+        advanceCookieGenerationOnSuccess: true
+      )
       switch response.code {
       case 200...299:
         return .ok(access: response.accessGrade())
@@ -233,7 +242,14 @@ public final class RemoteConnection {
     }
   }
 
-  private func request(_ target: PersistedTarget, path: String, method: String, body: Data?, failFastOnRefusal: Bool = false) throws -> HttpResult {
+  private func request(
+    _ target: PersistedTarget,
+    path: String,
+    method: String,
+    body: Data?,
+    failFastOnRefusal: Bool = false,
+    advanceCookieGenerationOnSuccess: Bool = false
+  ) throws -> HttpResult {
     try Self.requireExpectedAuthority(target, "\(target.origin)\(path)")
     let socket = try openPinnedSocket(target, failFastOnRefusal: failFastOnRefusal)
     defer { socket.close() }
@@ -241,8 +257,9 @@ public final class RemoteConnection {
       var headers = Headers()
       headers.append(name: "Host", value: target.authority)
       headers.append(name: "Accept", value: "application/json")
-      // 쿠키는 요청 직전에 읽는다 — jar가 유일한 저장소다.
-      if let cookie = try cookies.readRemote(target.origin, target.port) {
+      // 쿠키와 떠날 때의 쿠키 세대를 같은 잠금 안에서 함께 읽는다(규격 5.1절).
+      let (cookie, departureGeneration) = try cookieStore.readRemoteWithGeneration(target.origin, target.port)
+      if let cookie {
         headers.append(name: "Cookie", value: cookie)
       }
       if let body {
@@ -259,11 +276,21 @@ public final class RemoteConnection {
       if (300...399).contains(response.code) { throw ConnectionFailure("remote_link_redirect_refused") }
 
       let bodyData = try Self.readBody(socket, response)
-      // Set-Cookie 반영 실패는 연결 실패다(fail-closed).
+      // Set-Cookie 반영 실패는 연결 실패다(fail-closed). 세대가 같을 때만 반영하고, 2xx join이면 세대를 올린다.
       let setCookies = response.headers.values("Set-Cookie")
       if !setCookies.isEmpty {
-        do { try cookies.applyRemote(target.origin, target.port, setCookies) }
-        catch { throw ConnectionFailure("remote_link_cookie_failed") }
+        let shouldAdvance = advanceCookieGenerationOnSuccess && (200...299).contains(response.code)
+        do {
+          _ = try cookieStore.applyIfCurrent(
+            target.origin,
+            target.port,
+            setCookies,
+            expectedGeneration: departureGeneration,
+            advanceGeneration: shouldAdvance
+          )
+        } catch {
+          throw ConnectionFailure("remote_link_cookie_failed")
+        }
       }
       return HttpResult(code: response.code, headers: response.headers, body: bodyData)
     } catch let failure as ConnectionFailure {

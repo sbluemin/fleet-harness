@@ -395,8 +395,9 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     private func sendRequest(on stream: AsyncByteStream) {
       guard !ended, let gateway else { return }
       let remoteCookie: String?
+      let departureGeneration: UInt64
       do {
-        remoteCookie = try gateway.cookies.readRemote(target.origin, target.port)
+        (remoteCookie, departureGeneration) = try gateway.cookieStore.readRemoteWithGeneration(target.origin, target.port)
       } catch {
         FleetLog.gwChannelOpen(id: targetId, status: 502, error: "unreachable")
         finish(status: 0, logEndStatus: 502, gwError: "unreachable", reason: nil, emitX: true)
@@ -421,11 +422,11 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
           self.finish(status: 0, logEndStatus: 502, gwError: "unreachable", reason: nil, emitX: true)
           return
         }
-        self.readResponseHead(on: stream)
+        self.readResponseHead(on: stream, departureGeneration: departureGeneration)
       }
     }
 
-    private func readResponseHead(on stream: AsyncByteStream) {
+    private func readResponseHead(on stream: AsyncByteStream, departureGeneration: UInt64) {
       stream.readHttpHead(timeoutMs: AppGateway.upstreamHeaderTimeoutMs) { [weak self] result in
         guard let self, !self.ended, let gateway = self.gateway else { return }
         let response: HttpResponse
@@ -446,7 +447,18 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
 
         let setCookies = response.headers.values("Set-Cookie")
         if !setCookies.isEmpty {
-          do { try gateway.cookies.applyRemote(self.target.origin, self.target.port, setCookies) } catch { /* drop invalid */ }
+          // 규격 5.1절 쿠키 세대: 떠날 때의 세대가 현재와 같을 때만 반영, 다르면 쿠키만 버리고 응답은 그대로 넘긴다.
+          do {
+            _ = try gateway.cookieStore.applyIfCurrent(
+              self.target.origin,
+              self.target.port,
+              setCookies,
+              expectedGeneration: departureGeneration,
+              advanceGeneration: false
+            )
+          } catch {
+            /* drop invalid */
+          }
         }
 
         // 401: 본문(최대 4 KiB)에서 비지 않은 reason이 실려 있으면(값 무관) 동기 커밋으로 closed 표시

@@ -82,13 +82,15 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
     var notifyChanged = false
 
     let result: AddResult = originJoinQueue(for: origin).sync {
-      let cookieSnapshot = try? gateway.cookies.snapshot(origin, parsed.port)
+      let snapPair = try? gateway.cookieStore.snapshotWithGeneration(origin, parsed.port)
       let outcome = gateway.remote.joinForGateway(candidate, token: parsed.token, deviceName: deviceNameProvider())
 
       switch outcome {
       case .ok:
         guard let record = gateway.targetStore.upsertRecord(candidate) else {
-          if let snap = cookieSnapshot { try? gateway.cookies.restore(origin, parsed.port, snap) }
+          if let (snap, snapGen) = snapPair {
+            _ = try? gateway.cookieStore.restoreIfCurrent(origin, parsed.port, snap, expectedGeneration: snapGen)
+          }
           return .failed(reason: "remote_target_persist_failed", retryAfterSeconds: nil)
         }
         gateway.clearUnpaired(id: record.id)
@@ -96,9 +98,9 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
         return .ok(id: record.id)
 
       case .failed(let reason, let retryAfterSeconds, _, _):
-        // 규격 5절 3항: 실패하면 이 대상의 쿠키만 되돌린다. 다른 대상·게이트웨이·문서는 그대로다.
-        if let snap = cookieSnapshot {
-          try? gateway.cookies.restore(origin, parsed.port, snap)
+        // 규격 5절 3항·5.1절 쿠키 세대: 실패한 추가의 쿠키 되돌리기도 스냅샷 때의 세대가 지금과 같을 때만 수행한다.
+        if let (snap, snapGen) = snapPair {
+          _ = try? gateway.cookieStore.restoreIfCurrent(origin, parsed.port, snap, expectedGeneration: snapGen)
         }
         return .failed(reason: reason, retryAfterSeconds: retryAfterSeconds)
       }
@@ -156,7 +158,7 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
     // 규격 3절·4.2절·5절: 등록부에서 뺀 뒤 그 대상의 소켓·채널만 닫고 쿠키와 c:<id>: 저장 키를 지운다.
     gateway.closeTargetConnections(id: id)
     if let removed {
-      gateway.cookies.clear(removed.target.origin)
+      gateway.cookieStore.clearAndAdvance(removed.target.origin)
     }
     deviceStorage.removePrefix("c:\(id):")
     gateway.onServersChanged?()
@@ -224,9 +226,8 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
       return
     }
 
-    // 규격 5.1절: 대상별로 한 번에 하나만 돈다(겹쳐 온 호출은 같은 결과를 공유한다).
-    // closed 대상의 reopen은 별도 키로 격리하고, closed가 아닌 대상의 reopen은 attach와 동일하게 단일 비행한다.
-    let flightKey = record.closed ? "\(id):reopen" : "\(id):attach"
+    // 규격 5.1절: 같은 뜻의 겹친 호출은 결과를 나눠 갖되, attach와 reopen은 서로의 결과에 편승하지 않는다(비행 키 분리).
+    let flightKey = "\(id):\(allowClosed ? "reopen" : "attach")"
     attachLock.lock()
     if var waiters = inFlightAttach[flightKey] {
       waiters.append(completion)
@@ -258,10 +259,17 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
           gateway.targetStore.setClosed(id: id, false)
           gateway.clearUnpaired(id: id)
           if wasClosed { notifyChanged = true }
+          payload = ["ok": true, "access": access.map { $0 as Any } ?? NSNull()]
         } else {
-          gateway.clearUnpaired(id: id)
+          // 규격 5.1절 "닫힌 채 성공한 붙기는 성공이 아니다":
+          // attach의 join이 2xx로 끝났는데 그 시점에 대상이 closed면 {"ok":false,"reason":"closed"}를 돌려준다.
+          if gateway.targetStore.find(id: id)?.closed == true {
+            payload = ["ok": false, "reason": "closed"]
+          } else {
+            gateway.clearUnpaired(id: id)
+            payload = ["ok": true, "access": access.map { $0 as Any } ?? NSNull()]
+          }
         }
-        payload = ["ok": true, "access": access.map { $0 as Any } ?? NSNull()]
       case .failed(let reason, let retryAfter, let unpaired, let serverReason):
         // join이 실패하면 reopen이라도 closed 표시는 지우지 않고 그대로 둔다.
         if serverReason != nil {

@@ -443,6 +443,7 @@ public final class AppGateway: @unchecked Sendable {
   public let targetStore: TargetStore
   public let remote: RemoteConnection
   public let cookies: FleetCookieJar
+  public var cookieStore: GenerationalCookieStore { remote.cookieStore }
   public let assets: AppAssetBundle
   public let quota: RelayQuota
   public let secret: String
@@ -1164,8 +1165,9 @@ public final class AppGateway: @unchecked Sendable {
     cleanup: @escaping () -> Void
   ) {
     let remoteCookie: String?
+    let departureGeneration: UInt64
     do {
-      remoteCookie = try cookies.readRemote(target.origin, target.port)
+      (remoteCookie, departureGeneration) = try cookieStore.readRemoteWithGeneration(target.origin, target.port)
     } catch {
       logRelayFailure(id: targetId, method: request.method, websocket: websocket, status: 502, error: "unreachable", startedNs: startedNs)
       finishClient(client, data: HttpWire.gatewayError(status: 502, reason: "Bad Gateway", code: "unreachable"), release: cleanup)
@@ -1201,6 +1203,7 @@ public final class AppGateway: @unchecked Sendable {
           websocket: websocket,
           websocketKey: websocketKey,
           cancelToken: cancelToken,
+          departureGeneration: departureGeneration,
           client: client,
           upstream: upstream,
           startedNs: startedNs,
@@ -1217,6 +1220,7 @@ public final class AppGateway: @unchecked Sendable {
     websocket: Bool,
     websocketKey: String?,
     cancelToken: UUID?,
+    departureGeneration: UInt64,
     client: AsyncByteStream,
     upstream: AsyncByteStream,
     startedNs: UInt64,
@@ -1249,7 +1253,18 @@ public final class AppGateway: @unchecked Sendable {
 
       let setCookies = response.headers.values("Set-Cookie")
       if !setCookies.isEmpty {
-        do { try self.cookies.applyRemote(target.origin, target.port, setCookies) } catch { /* 정책 위반 쿠키는 버린다 */ }
+        // 규격 5.1절 쿠키 세대: 떠날 때의 세대가 현재와 같을 때만 반영, 다르면 쿠키만 버리고 응답은 그대로 넘긴다.
+        do {
+          _ = try self.cookieStore.applyIfCurrent(
+            target.origin,
+            target.port,
+            setCookies,
+            expectedGeneration: departureGeneration,
+            advanceGeneration: false
+          )
+        } catch {
+          /* 정책 위반 쿠키는 버린다 */
+        }
       }
 
       let rewritten: Headers
