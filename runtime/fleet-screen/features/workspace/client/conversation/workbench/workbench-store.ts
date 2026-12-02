@@ -16,6 +16,7 @@ import {
   type WorkbenchTile,
   type WorkbenchTileSource,
 } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
+import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
 import { getTransitionalServer, serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
 
 /**
@@ -52,6 +53,7 @@ const dirty = new Set<string>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let tileSeq = 0;
 let version = 0;
+let switchGeneration = 0;
 function notify(): void {
   version += 1;
   if (replayingChanges) return;
@@ -113,12 +115,14 @@ export function forgetWorkbenchConversation(key: string): void {
 export function loadWorkbenchLayouts(): void {
   if (loadState !== "idle" || !getTransitionalServer()) return;
   loadState = "loading";
+  const capturedGeneration = switchGeneration;
   void serverRequest(CONVERSATION_WORKBENCH_API_PATH, { headers: { Accept: "application/json" } })
     .then(async (response) => {
       if (!response.ok) throw new Error("Workbench load failed");
       return await response.json() as unknown;
     })
     .then((body) => {
+      if (capturedGeneration !== switchGeneration) return;
       const book = sanitizeLayoutBook(body !== null && typeof body === "object" ? (body as { readonly layouts?: unknown }).layouts : null);
       layouts = new Map(Object.entries(book).filter(([key]) => !forgottenKeys.has(key)).map(([key, stored]) => [key, singleColumnLayout(stored.layout)]));
       loadState = "loaded";
@@ -143,6 +147,7 @@ export function loadWorkbenchLayouts(): void {
       }
           notify();
     }, () => {
+      if (capturedGeneration !== switchGeneration) return;
       // 다음 조작이나 마운트가 다시 읽는다. 기다리던 의도는 성공할 때까지 남긴다.
       loadState = "idle";
     });
@@ -664,6 +669,7 @@ export function revealWorkbenchConversation(): void {
 
 /** 테스트·핫 리로드 전용 — 모듈 상태를 비운다. */
 export function resetWorkbenchForTest(): void {
+  switchGeneration += 1;
   forgottenKeys.clear();
   layouts = new Map();
   currentKey = NON_CONVERSATION_KEY;
@@ -673,6 +679,14 @@ export function resetWorkbenchForTest(): void {
   pendingTileIds.clear();
   replayingChanges = false;
   dirty.clear();
+  pendingClose = null;
+  surfaceSnapshot = { instances: [], focusedInstanceId: null };
+  surfaceSnapshotVersion = -1;
   if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
   version += 1;
 }
+
+registerConnectionSwitchReset("workspace:workbench", () => {
+  resetWorkbenchForTest();
+  for (const listener of listeners) listener();
+});

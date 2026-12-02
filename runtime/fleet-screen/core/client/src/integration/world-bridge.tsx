@@ -1,6 +1,9 @@
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { serverRequest } from "../runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
+import { subscribeServerRouteSwitch } from "../runtime/server-route.js";
+import type { ServerStore } from "../runtime/server-store.js";
+import { getTransitionalServer, serverRequest } from "../runtime/transitional/index.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
@@ -466,17 +469,46 @@ export function ensureObjectiveTimeline(rootObjectiveId: string): void {
   demandGroupTimeline(rootObjectiveId);
 }
 
-// ─── Theater 발전도 지표 스토어 (더 월드 오픈 시에만 온디맨드 조회) ───────────────────────
+// ─── Theater 발전도 지표 스토어 (더 월드 오픈 시에만 온디맨드 조회, 서버별 `core:world-metrics` 분리) ──
+
+export const WORLD_METRICS_RETAIN_KEY = "core:world-metrics";
+
+interface WorldMetricsBucket {
+  map: Readonly<Record<string, WorldTheaterMetrics>>;
+  fetchedAt: number;
+  loading: boolean;
+  inFlight: Promise<void> | null;
+}
+
+function createWorldMetricsBucket(): WorldMetricsBucket {
+  return { map: {}, fetchedAt: 0, loading: false, inFlight: null };
+}
 
 const CLIENT_METRICS_TTL_MS = 45_000;
-let theaterMetricsMap: Readonly<Record<string, WorldTheaterMetrics>> = {};
-let theaterMetricsFetchedAt = 0;
-let theaterMetricsLoading = false;
-let theaterMetricsInFlight: Promise<void> | null = null;
+const unboundWorldMetricsBucket: WorldMetricsBucket = createWorldMetricsBucket();
 const theaterMetricsListeners = new Set<() => void>();
+
+function getWorldMetricsBucket(targetStore?: ServerStore | null): WorldMetricsBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundWorldMetricsBucket;
+  return store.retain<WorldMetricsBucket>(
+    WORLD_METRICS_RETAIN_KEY,
+    createWorldMetricsBucket,
+    (bucket) => {
+      bucket.map = {};
+      bucket.fetchedAt = 0;
+      bucket.loading = false;
+      bucket.inFlight = null;
+    },
+  );
+}
 
 function emitTheaterMetrics(): void {
   for (const listener of [...theaterMetricsListeners]) listener();
+}
+
+export function notifyWorldBridgeActiveServerChanged(): void {
+  emitTheaterMetrics();
 }
 
 function sameTheaterMetrics(
@@ -503,57 +535,60 @@ function sameTheaterMetrics(
   return true;
 }
 
-export function readTheaterMetrics(): Readonly<Record<string, WorldTheaterMetrics>> {
-  return theaterMetricsMap;
+export function readTheaterMetrics(targetStore?: ServerStore | null): Readonly<Record<string, WorldTheaterMetrics>> {
+  return getWorldMetricsBucket(targetStore).map;
 }
 
-export function isTheaterMetricsLoading(): boolean {
-  return theaterMetricsLoading;
+export function isTheaterMetricsLoading(targetStore?: ServerStore | null): boolean {
+  return getWorldMetricsBucket(targetStore).loading;
 }
 
 export function subscribeTheaterMetrics(listener: () => void): () => void {
   theaterMetricsListeners.add(listener);
+  const offSwitch = subscribeServerRouteSwitch(listener);
   return () => {
     theaterMetricsListeners.delete(listener);
+    offSwitch();
   };
 }
 
 export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): Promise<void> {
+  const originStore = getTransitionalServer();
+  const bucket = getWorldMetricsBucket(originStore);
   const refresh = options?.refresh === true;
-  if (!refresh && theaterMetricsFetchedAt > 0 && Date.now() - theaterMetricsFetchedAt < CLIENT_METRICS_TTL_MS) {
+  if (!refresh && bucket.fetchedAt > 0 && Date.now() - bucket.fetchedAt < CLIENT_METRICS_TTL_MS) {
     return Promise.resolve();
   }
-  if (theaterMetricsInFlight) return theaterMetricsInFlight;
+  if (bucket.inFlight) return bucket.inFlight;
 
-  theaterMetricsLoading = true;
-  emitTheaterMetrics();
+  bucket.loading = true;
+  if (originStore === getTransitionalServer()) emitTheaterMetrics();
 
   const url = refresh ? `${THE_WORLD_METRICS_PATH}?refresh=1` : THE_WORLD_METRICS_PATH;
   const run = async (): Promise<void> => {
     try {
-      const response = await serverRequest(url, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-      });
+      const response = originStore
+        ? await originStore.request(url, { method: "GET", headers: { Accept: "application/json" } })
+        : await serverRequest(url, { method: "GET", headers: { Accept: "application/json" } });
       if (!response.ok) return;
       const body = await response.json() as Partial<WorldMetricsResponse> | null;
       const incoming = body?.metrics;
       if (incoming && typeof incoming === "object" && !Array.isArray(incoming)) {
-        theaterMetricsFetchedAt = Date.now();
-        if (!sameTheaterMetrics(theaterMetricsMap, incoming)) {
-          theaterMetricsMap = incoming;
+        bucket.fetchedAt = Date.now();
+        if (!sameTheaterMetrics(bucket.map, incoming)) {
+          bucket.map = incoming;
         }
       }
     } catch {
       // 오프라인·일시 오류 시 기존 스냅샷 유지
     } finally {
-      theaterMetricsLoading = false;
-      theaterMetricsInFlight = null;
-      emitTheaterMetrics();
+      bucket.loading = false;
+      bucket.inFlight = null;
+      if (originStore === getTransitionalServer()) emitTheaterMetrics();
     }
   };
-  theaterMetricsInFlight = run();
-  return theaterMetricsInFlight;
+  bucket.inFlight = run();
+  return bucket.inFlight;
 }
 
 interface CommodoreFeedCacheEntry {
@@ -572,6 +607,7 @@ interface GroupFeedCacheEntry {
 }
 
 export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly WorldChatFeedEntry[] {
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const commodoreRev = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
   const locale = activeLocale();
 
@@ -584,6 +620,7 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
   }, [actors]);
 
   const groupTimelines = useGroupTimelines(rootIds);
+  const prevServerKeyRef = useRef(activeServerKey);
   const commodoreCacheRef = useRef<Map<string, CommodoreFeedCacheEntry>>(new Map());
   const groupCacheRef = useRef<Map<string, GroupFeedCacheEntry>>(new Map());
   const lastFeedRef = useRef<{
@@ -593,6 +630,12 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
     readonly signatures: readonly (readonly [string, readonly CommodoreTranscriptEntry[], readonly CommodoreLiveEvent[]])[];
     readonly result: readonly WorldChatFeedEntry[];
   } | null>(null);
+  if (prevServerKeyRef.current !== activeServerKey) {
+    prevServerKeyRef.current = activeServerKey;
+    commodoreCacheRef.current.clear();
+    groupCacheRef.current.clear();
+    lastFeedRef.current = null;
+  }
 
   return useMemo(() => {
     // 1. 사령관별 (entries, live) 참조 시그니처 수집 — 변경이 전혀 없으면 이전 피드 참조를 그대로 재사용한다.

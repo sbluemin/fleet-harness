@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
-import { getServerConsoleState, getState, setState } from "../core/client/src/integration/store.js";
+import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
+import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
+import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
+import { getServerConsoleState, getState, openKeyboardShortcuts, setState } from "../core/client/src/integration/store.js";
 import {
   createFakeDeviceStorage,
   createFakeScreenSlots,
@@ -21,10 +24,14 @@ import {
   runServerBootHooks,
 } from "../core/client/src/runtime/server-boot.js";
 import { ConnectionSwitchedError, createServerStore } from "../core/client/src/runtime/server-store.js";
+import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
 import {
   bindTransitionalServer,
   getTransitionalServer,
+  isNoActiveConnectionError,
+  serverEvents,
   serverRequest,
+  subscribeTransitionalServer,
 } from "../core/client/src/runtime/transitional/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -159,7 +166,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         if (reqPath.startsWith("/api/v1/updates/release-notes")) {
           return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 1, stale: false }), { status: 200 });
         }
-        return new Response(JSON.stringify({}), { status: 200 });
+        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [] }), { status: 200 });
       },
     });
 
@@ -496,6 +503,156 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     }
   });
 
+  it("dismisses open modals/menus/toasts, applies inert/aria-hidden, suppresses global shortcuts, and keeps server switcher clickable when StoppedConnectionOverlay rises", async () => {
+    vi.useFakeTimers();
+
+    const makeServer = (id: string, label: string) => createFakeServerConnection({
+      id,
+      kind: id === "srv-ov-a" ? "home" : "remote",
+      label,
+      status: "open",
+      onRequest: (reqPath) => {
+        if (reqPath === "/api/v1/settings/global") {
+          return new Response(JSON.stringify({
+            consolePortMode: "dynamic",
+            consoleStaticPort: null,
+            seenFeatureTours: ["commissioning"],
+            theme: "dark",
+            language: "en",
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          objectiveRecords: [],
+          groups: [],
+          commodores: [],
+          order: [],
+          notes: [],
+          entries: [],
+          total: 0,
+          revision: 0,
+          state: "idle",
+          name: label,
+          workspaces: 0,
+          version: "1.324.0",
+          channel: "local",
+          updateAvailable: false,
+          port: 3000,
+          portMode: "dynamic",
+          requestedPort: null,
+          effectivePort: 3000,
+          portHonored: true,
+        }), { status: 200 });
+      },
+    });
+
+    const connA = makeServer("srv-ov-a", "Overlay Alpha");
+    const connB = makeServer("srv-ov-b", "Overlay Beta");
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    const prevRangeRect = Range.prototype.getBoundingClientRect;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}) });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
+
+    try {
+      act(() => { activeHandle = mountScreen(root, bundle.slots); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+
+      // Open PopupPortal Help menu + KeyboardShortcuts modal + mobile toast before connection stops
+      const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");
+      expect(helpBtn).not.toBeNull();
+      act(() => { helpBtn!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(root.querySelector('[role="menu"]')).not.toBeNull();
+      act(() => {
+        openKeyboardShortcuts();
+        showMobileToast("Pending toast");
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(getState().keyboardShortcutsOpen).toBe(true);
+      expect(root.querySelector(".console-shell > .app-toast-host")).not.toBeNull();
+
+      // Transition to unauthorized -> StoppedConnectionOverlay rises with opaque scrim, NOT via PopupLayerSlot
+      act(() => { connA.status.set("unauthorized"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+
+      const workspaceBody = root.querySelector<HTMLElement>(".screen-workspace-body");
+      const overlay = root.querySelector<HTMLElement>(".screen-stop-overlay");
+      const appLayer = root.querySelector<HTMLElement>(".screen-workspace-app");
+      expect(workspaceBody?.getAttribute("data-stop-overlay-open")).toBe("true");
+      expect(overlay).not.toBeNull();
+      expect(overlay?.getAttribute("data-screen-state")).toBe("unauthorized");
+      expect(overlay?.getAttribute("data-opaque")).toBe("true");
+      expect(appLayer?.getAttribute("aria-hidden")).toBe("true");
+      expect(appLayer?.hasAttribute("inert")).toBe(true);
+      expect(bundle.popups.getHoldCount()).toBe(0);
+
+      // Open PopupPortal menu, modal, and toast host dismissed/suppressed
+      expect(root.querySelector('[role="menu"]')).toBeNull();
+      expect(getState().keyboardShortcutsOpen).toBe(false);
+      expect(root.querySelector(".console-shell > .app-toast-host")).toBeNull();
+      for (const toastHost of root.querySelectorAll(".app-toast-host")) {
+        expect(toastHost.textContent).toBe("");
+      }
+
+      // Global shortcuts (Cmd+K) are suppressed while overlay is open
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
+      });
+      expect(getState().objectiveRecordSearchOpen).toBe(false);
+
+      // Transition unauthorized -> connecting keeps overlay visible with disabled connecting button, then open lifts it
+      act(() => { connA.status.set("connecting"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      const connectingOverlay = root.querySelector<HTMLElement>(".screen-stop-overlay");
+      expect(connectingOverlay?.getAttribute("data-screen-state")).toBe("connecting");
+      expect(connectingOverlay?.querySelector<HTMLButtonElement>("button:disabled")).not.toBeNull();
+
+      // Server switcher bar sits outside the overlay and stays clickable to jump straight to Beta
+      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
+        .find((btn) => btn.textContent?.includes("Overlay Beta"));
+      expect(betaBtn).not.toBeUndefined();
+      act(() => { betaBtn!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+      expect(getTransitionalServer()?.id).toBe("srv-ov-b");
+    } finally {
+      if (activeHandle) {
+        const handle = activeHandle;
+        activeHandle = null;
+        act(() => { handle.unmount(); });
+      }
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
+  });
+
   it("leaves zero active abort listeners on epochAbort, generationSignal, or caller signals after 100 successful requests without AbortSignal.any", async () => {
     const prevAnyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
     const origAdd = AbortSignal.prototype.addEventListener;
@@ -570,5 +727,267 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       store.dispose();
       storage.dispose();
     }
+  });
+
+  it("isolates router position per server (core:route) so Server B receives 0 requests containing Server A's objective/commodore ids and restores each server's route on return", async () => {
+    vi.useFakeTimers();
+
+    const makeServer = (id: string, label: string, version: string, objId: string, commId: string) => createFakeServerConnection({
+      id,
+      kind: id === "srv-route-a" ? "home" : "remote",
+      label,
+      status: "open",
+      onRequest: (reqPath) => {
+        if (reqPath.startsWith("/api/v1/settings/global")) {
+          return new Response(JSON.stringify({
+            theme: "dark",
+            language: "en",
+            lightMotion: false,
+            lowerUnfocusedFrameRate: false,
+            avatarFuzz: 1,
+            taskforceBubbleColor: false,
+            experiments: {},
+          }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/status")) {
+          return new Response(JSON.stringify({
+            name: label,
+            channel: "canary",
+            version,
+            updateAvailable: false,
+            latestVersion: null,
+            portMode: "auto",
+            requestedPort: null,
+            effectivePort: 3000,
+          }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/objectives/records")) {
+          return new Response(JSON.stringify({
+            objectiveRecords: [{
+              id: objId,
+              commodoreId: commId,
+              theaterId: `t-${id}`,
+              title: `${label} Objective`,
+              ts: { createdAt: 1, updatedAt: 1 },
+            }],
+          }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/objectives/groups")) {
+          return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/commodores")) {
+          return new Response(JSON.stringify({
+            commodores: [{
+              commodoreId: commId,
+              label: `${label} Commodore`,
+              theaters: [{ theaterId: `t-${id}`, label: "Main", status: "available" }],
+              run: { phase: "idle" },
+            }],
+          }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/updates/progress")) {
+          return new Response(JSON.stringify({ state: "idle" }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/updates/release-notes")) {
+          return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 1, stale: false }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [] }), { status: 200 });
+      },
+    });
+
+    // Server A starts at a deep-link URL containing Server A's objective ID under routeBase="/console"
+    window.history.replaceState(
+      null,
+      "",
+      "/console/objectives?op=obj-alpha-secret",
+    );
+
+    // Register a (다) reset callback that synchronously fires transitional HTTP requests (mimicking
+    // objectives-state describe + objective-view-state attachment discard) — must hit NoActiveConnectionError
+    // and send 0 requests to Server B!
+    const resetErrors: unknown[] = [];
+    const unregisterResetProbe = registerConnectionSwitchReset("test:reset-probe-no-leak", () => {
+      void serverRequest("/api/v1/objectives/records/obj-alpha-secret/describe").catch((err) => {
+        resetErrors.push(err);
+      });
+      void serverRequest("/api/v1/agent/attachments/att-alpha-secret", { method: "DELETE" }).catch((err) => {
+        resetErrors.push(err);
+      });
+    });
+
+    const connA = makeServer("srv-route-a", "Route Alpha", "0.11.0-alpha", "obj-alpha-secret", "comm-alpha-secret");
+    const connB = makeServer("srv-route-b", "Route Beta", "0.11.1-beta", "obj-beta-only", "comm-beta-only");
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "compact",
+      routeBase: "/console",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    const prevRangeRect = Range.prototype.getBoundingClientRect;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}) });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
+
+    try {
+      act(() => { activeHandle = mountScreen(root, bundle.slots); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      const initialShell = root.querySelector(".console-shell");
+      expect(initialShell).not.toBeNull();
+      expect(window.location.pathname).toBe("/console/objectives");
+      expect(window.location.search).toContain("obj-alpha-secret");
+
+      // Switch to unvisited Server B -> URL immediately moves to B's home (/console/objectives, clean query)
+      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
+        .find((btn) => btn.textContent?.includes("Route Beta"));
+      expect(betaBtn).not.toBeUndefined();
+      act(() => { betaBtn!.click(); });
+
+      // Synchronously right after switch (before async timers): URL is already clean home for B!
+      expect(window.location.pathname).toBe("/console/objectives");
+      expect(window.location.search).toBe("");
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(getTransitionalServer()?.id).toBe("srv-route-b");
+      // <App /> stays mounted (0 remounts)
+      expect(root.querySelector(".console-shell")).toBe(initialShell);
+
+      // CRITICAL: ZERO requests on Server B may mention Server A's objective/commodore/attachment IDs
+      const leakedRequestsToB = connB.requests.filter((req) => {
+        const bodyText = typeof req.init?.body === "string" ? req.init.body : "";
+        return req.path.includes("obj-alpha-secret")
+          || req.path.includes("comm-alpha-secret")
+          || req.path.includes("att-alpha-secret")
+          || bodyText.includes("obj-alpha-secret")
+          || bodyText.includes("comm-alpha-secret")
+          || bodyText.includes("att-alpha-secret");
+      });
+      expect(leakedRequestsToB).toEqual([]);
+      expect(resetErrors.length).toBeGreaterThanOrEqual(2);
+      expect(resetErrors.every((err) => isNoActiveConnectionError(err))).toBe(true);
+
+      // Navigate Server B to /settings?section=advanced
+      act(() => { navigateConsoleRoute("/settings", "?section=advanced"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(window.location.pathname).toBe("/console/settings");
+      expect(window.location.search).toBe("?section=advanced");
+
+      // Return to Server A -> restores A's saved route (including A's query params)
+      const alphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
+        .find((btn) => btn.textContent?.includes("Route Alpha"));
+      expect(alphaBtn).not.toBeUndefined();
+      act(() => { alphaBtn!.click(); });
+      expect(window.location.pathname).toBe("/console/objectives");
+      expect(window.location.search).toContain("obj-alpha-secret");
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(root.querySelector(".console-shell")).toBe(initialShell);
+
+      // Switch back to Server B -> restores B's saved /settings?section=advanced route
+      act(() => { betaBtn!.click(); });
+      expect(window.location.pathname).toBe("/console/settings");
+      expect(window.location.search).toBe("?section=advanced");
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(root.querySelector(".console-shell")).toBe(initialShell);
+    } finally {
+      unregisterResetProbe();
+      if (activeHandle) {
+        const handle = activeHandle;
+        activeHandle = null;
+        act(() => { handle.unmount(); });
+      }
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
+  });
+
+  it("notifies subscribeTransitionalServer on A -> B -> closed C -> reopened C -> A so long-lived streams (api.subscribe / agent events pattern) reopen cleanly with 0 opens on closed servers", () => {
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const connA = createFakeServerConnection({ id: "srv-sub-a", kind: "home", label: "Sub A", status: "open" });
+    const connB = createFakeServerConnection({ id: "srv-sub-b", kind: "remote", label: "Sub B", status: "open" });
+    const connC = createFakeServerConnection({ id: "srv-sub-c", kind: "remote", label: "Sub C", status: "closed" });
+    const storeA = createServerStore({ connection: connA, screenStorage: storage });
+    const storeB = createServerStore({ connection: connB, screenStorage: storage });
+    const storeC = createServerStore({ connection: connC, screenStorage: storage });
+
+    const events: string[] = [];
+    const received: string[] = [];
+
+    bindTransitionalServer(storeA);
+    const offSub = subscribeTransitionalServer((store, reason) => {
+      events.push(`${store?.id ?? "null"}:${reason}`);
+    });
+    const caps = createClientCapabilities();
+    const stopApiSub = caps.api.subscribe("/agent/events", (msg) => {
+      received.push(String(msg.data));
+    });
+
+    // Initially open on A
+    expect(connA.openStreams.has("/api/v1/agent/events")).toBe(true);
+    connA.emitEvent("/api/v1/agent/events", "message", "a-1");
+    expect(received).toEqual(["a-1"]);
+
+    // Switch A -> B: A's stream closes, B's stream opens
+    bindTransitionalServer(storeB);
+    expect(connA.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(connB.openStreams.has("/api/v1/agent/events")).toBe(true);
+    connB.emitEvent("/api/v1/agent/events", "message", "b-1");
+    expect(received).toEqual(["a-1", "b-1"]);
+
+    // Switch B -> closed C: B's stream closes, C opens 0 streams
+    bindTransitionalServer(storeC);
+    expect(connB.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(connC.openStreams.size).toBe(0);
+
+    // Closed C transitions to open -> "reopened" fires and C opens stream
+    connC.status.set("open");
+    expect(connC.openStreams.has("/api/v1/agent/events")).toBe(true);
+    connC.emitEvent("/api/v1/agent/events", "message", "c-1");
+    expect(received).toEqual(["a-1", "b-1", "c-1"]);
+
+    // Transient open -> reconnecting -> open on C does NOT churn the stream
+    connC.status.set("reconnecting");
+    connC.status.set("open");
+    expect(events).toEqual(["srv-sub-b:switch", "srv-sub-c:switch", "srv-sub-c:reopened"]);
+
+    // Return C -> A: C closes, A REOPENS /api/v1/agent/events and delivers live frames!
+    bindTransitionalServer(storeA);
+    expect(connC.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(connA.openStreams.has("/api/v1/agent/events")).toBe(true);
+    connA.emitEvent("/api/v1/agent/events", "message", "a-2");
+    expect(received).toEqual(["a-1", "b-1", "c-1", "a-2"]);
+
+    // Direct serverEvents on active A also works and cleans up on unsubscribe
+    const direct = serverEvents("/api/v1/custom/events");
+    expect(connA.openStreams.has("/api/v1/custom/events")).toBe(true);
+    direct.close();
+    stopApiSub();
+    offSub();
+    expect(connA.openStreams.size).toBe(0);
+    bindTransitionalServer(null)();
+    storeA.dispose();
+    storeB.dispose();
+    storeC.dispose();
+    storage.dispose();
   });
 });

@@ -5,9 +5,9 @@ import type { SessionEndedReason } from "./control-session.js";
 import { revokeRemoteAccessSession } from "../../settings/client/global-settings-api.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { formatRelativeTime, useConsoleLocale, useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
-import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
+import { getTransitionalServer, getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { dismissControlCurtain } from "../../../core/client/src/integration/store.js";
-import { desktopPickerUrl, desktopReturnHomeUrl, isDesktopShell, useDesktopShellHome } from "../../../core/client/src/integration/desktop-shell.js";
+import { desktopPickerUrl, desktopReturnHomeUrl, useDesktopShellHome } from "../../../core/client/src/integration/desktop-shell.js";
 
 export function ControlBar() {
   const state = useConsoleState();
@@ -204,7 +204,8 @@ export function ControlReclaimedNotice() {
    * 항해하고(Desktop이 가로채 연다), 게시보다 먼저 세션이 끝나 집을 모르면 자기 origin으로 "집으로" 신호를 걸어
    * 셸이 목적지를 정하게 한다. 호스트 목록 신호는 싣지 않는다.
    */
-  const returnToLocalConsole = isDesktopShell() ? () => {
+  const hasWindowShell = (getTransitionalSlots()?.shell.window ?? null) !== null;
+  const returnToLocalConsole = hasWindowShell ? () => {
     location.assign(home.origin !== null ? new URL("/console/", `${home.origin}/`).toString() : desktopReturnHomeUrl(location.origin));
   } : null;
 
@@ -215,7 +216,7 @@ export function ControlReclaimedNotice() {
         <span className="control-reclaimed-eyebrow">{t(copy.eyebrow)}</span>
         <h2>{t(copy.title)}</h2>
         <p>{t(copy.body)}</p>
-        {reason === "reclaimed" && isDesktopShell() && home.origin !== null ? <a className="control-reclaimed-home" href={desktopPickerUrl(home.origin)}>{t("chrome.control.chooseHost")}</a> : null}
+        {reason === "reclaimed" && hasWindowShell && home.origin !== null ? <a className="control-reclaimed-home" href={desktopPickerUrl(home.origin)}>{t("chrome.control.chooseHost")}</a> : null}
         {reason === "superseded" ? (
           <>
             {reclaimError ? <p className="control-curtain-error" role="alert">{t("chrome.control.reclaimError")}</p> : null}

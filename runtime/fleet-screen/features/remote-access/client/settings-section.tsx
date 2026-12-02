@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
-import { isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { AddHostDialog } from "./add-host-dialog.js";
 import { REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, buildRemoteEndpointPresentation, generateRemoteAutoPort, isCommittableRemotePortDraft, isValidRemoteAdvertisedHost, isValidRemoteListenAddress, isWarnableLocalPort, remoteAccessStateEquals, remoteEndpointImpact, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessPort, type RemoteAccessState, type RemoteAccessStatus, type RemoteEndpointRequirement, type RemoteForwardRule } from "./contracts.js";
 import { PairDeviceDialog } from "./pair-device-dialog.js";
@@ -321,7 +321,7 @@ function RemoteHostRow({ host, reach }: { readonly host: RemoteHost; readonly re
   const live = reach !== undefined && reach !== "checking" && reach.trusted;
   const answered = reach === undefined || reach === "checking" || reach.reachable;
   // 여는 것만 셸이 필요하다 — 추가·이름 변경·삭제는 서버가 하는 일이라 브라우저에서도 그대로다.
-  const canOpen = isDesktopShell();
+  const canOpen = (getTransitionalSlots()?.shell.window ?? null) !== null;
 
   return (
     <li className="remote-host">

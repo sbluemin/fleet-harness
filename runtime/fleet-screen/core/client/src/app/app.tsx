@@ -86,7 +86,6 @@ import { setAvatarFuzzSetting } from "../../../../features/workspace/client/comp
 import { observeStateMotion } from "../integration/state-motion.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
-import { getTransitionalServer } from "../runtime/transitional/index.js";
 
 // 서버는 부팅 시 update 체크를 fire-and-forget으로 시작하므로, 첫 방문이 SSE 연결보다
 // 빠르면 GNB 배지가 누락될 수 있다. 짧은 지연 후 status를 1회만 재조회해 cold-start를 보정한다(폴링 아님).
@@ -111,9 +110,11 @@ export const ALL_SCREEN_ROUTE_PATHS: readonly string[] = Object.values(SCREEN_RO
 export interface AppProps {
   readonly managed?: ManagedConsoleControls | null;
   readonly connectionId?: string | null;
+  /** 멈춤 오버레이가 작업 영역을 덮고 있는 동안 단축키와 토스트를 억제한다(`design.md` 2.3절). */
+  readonly stopOverlayOpen?: boolean;
 }
 
-export function App({ managed, connectionId }: AppProps = {}) {
+export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
   const settings = useGlobalSettingsStore();
   const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
@@ -133,26 +134,43 @@ export function App({ managed, connectionId }: AppProps = {}) {
   const state = useConsoleState();
   // 종료 안내는 같은 문서에 남기되 활성 화면 전체를 내려 WS·플러그인·폴링과 단축키를 정리한다.
   return state.controlReclaimed === null
-    ? <ConnectedApp managed={managed} connectionId={connectionId} />
+    ? <ConnectedApp managed={managed} connectionId={connectionId} stopOverlayOpen={stopOverlayOpen} />
     : <ControlReclaimedNotice />;
 }
 
-function ConnectedApp({ managed, connectionId }: AppProps) {
+function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppProps) {
   useViewedTheaterId();
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerRef = useRef(activeServer);
+  activeServerRef.current = activeServer;
+  const activeServerKey = activeServer?.id ?? "__standalone__";
+  const stopOverlayOpenRef = useRef(stopOverlayOpen);
+  stopOverlayOpenRef.current = stopOverlayOpen;
   const state = useConsoleState();
   const updateProgress = useUpdateProgress();
   const location = useLocation();
   const registry = useFeatureRegistry();
   const surfaceDescriptors = useExpandedSurfaceDescriptors();
   const globalSettings = useGlobalSettingsStore();
+  const [undoServerKey, setUndoServerKey] = useState(activeServerKey);
   const [pendingUndos, setPendingUndos] = useState<readonly PendingUndo[]>([]);
   const [undoClock, setUndoClock] = useState(Date.now());
   // 보관·되돌리기가 거절됐을 때의 짧은 안내 — 조용히 삼키지 않는다.
   const [undoNotice, setUndoNotice] = useState<{ readonly key: CoreMessageKey; readonly nonce: number } | null>(null);
   const pendingUndosRef = useRef(pendingUndos);
   const undoInFlightRef = useRef(false);
-  pendingUndosRef.current = pendingUndos;
-  const activeUndo = latestPendingUndo(pendingUndos, undoClock);
+  if (undoServerKey !== activeServerKey) {
+    setUndoServerKey(activeServerKey);
+    if (pendingUndos.length > 0) setPendingUndos([]);
+    if (undoNotice !== null) setUndoNotice(null);
+    pendingUndosRef.current = [];
+    undoInFlightRef.current = false;
+  } else {
+    pendingUndosRef.current = pendingUndos;
+  }
+  const sameUndoServer = undoServerKey === activeServerKey;
+  const activeUndo = sameUndoServer ? latestPendingUndo(pendingUndos, undoClock) : null;
+  const visibleUndoNotice = sameUndoServer ? undoNotice : null;
   const t = useT();
   const consoleLocale = useConsoleLocale();
   const releaseNotesLocale = resolveReleaseNotesLocale(globalSettings.state?.language ?? "auto");
@@ -171,10 +189,10 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
   const linkDown = state.connection !== "live" && state.connectionLostAt !== null && !updateProgress.watching;
   const mobileLinkLostAt = mobileLayout && linkDown ? state.connectionLostAt : null;
   const mobileLinkBandHeld = useHeldFor(mobileLinkLostAt, MOBILE_QUIET_MS);
-  const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt);
+  const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, activeServerKey);
   const mobileLinkBandDue = mobileLinkBandHeld || mobileLinkBandTapped;
   const runtimeDegraded = state.connection === "live" && state.objectiveRecordRuntimeHydration === "degraded" && !updateProgress.watching;
-  const mobileDegradedDue = useHeldFor(useActiveSince(mobileLayout && runtimeDegraded), MOBILE_QUIET_MS);
+  const mobileDegradedDue = useHeldFor(useActiveSince(mobileLayout && runtimeDegraded, activeServerKey), MOBILE_QUIET_MS);
 
   /*
    * 모바일 여부는 폭만으로 정해지지 않는다 — Electron은 언제나 데스크톱이고, Fleet Mobile 셸은
@@ -242,9 +260,6 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
 
   // 플러그인 설치는 레일 목록을 부를 때마다 읽는다 — 대화 중심 화면의 탭(사령관·Theater 칸)이 서고 걷힐 때마다 레일 목록이
   // 바뀌는데, 그때마다 모든 플러그인을 다시 설치하면 플러그인이 쥔 상태(사령관 기록·상태)가 비워진다.
-  const activeServer = useOptionalActiveServerStore();
-  const activeServerRef = useRef(activeServer);
-  activeServerRef.current = activeServer;
   const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
   const serverBootAllowed = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
 
@@ -292,7 +307,7 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
     let onboardingResolved = false;
     const tryResolveOnboarding = () => {
       if (onboardingResolved || cancelled) return;
-      if (bootServer && getTransitionalServer() !== bootServer) return;
+      if (bootServer && activeServerRef.current !== bootServer) return;
       if (!commodoreListLoaded() || getGlobalSettingsStoreState().loadStatus === "pending") return;
       resolveOnboardingOnBootstrap(bootServer);
       const bucketState = bootServer ? getServerConsoleState(bootServer) : getState();
@@ -436,8 +451,12 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
           }),
         ]));
     void request
-      .then(() => dropUndo(entry.key))
+      .then(() => {
+        if (originServer && activeServerRef.current !== originServer) return;
+        dropUndo(entry.key);
+      })
       .catch((error: unknown) => {
+        if (originServer && activeServerRef.current !== originServer) return;
         if (entry.kind === "archive") {
           // 다른 창에서 이미 복원·재보관·삭제됐다면 이 되돌리기는 더 이상 가리킬 것이 없다 — 사실대로 알리고 내린다.
           dropUndo(entry.key);
@@ -448,7 +467,9 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
         if (entry.expiresAt <= Date.now()) dropUndo(entry.key);
       })
       .finally(() => {
-        undoInFlightRef.current = false;
+        if (!originServer || activeServerRef.current === originServer) {
+          undoInFlightRef.current = false;
+        }
       });
   }, [dropUndo]);
 
@@ -470,6 +491,7 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
 
   useEffect(() => {
     return installConsoleGlobalShortcuts({
+      isBlocked: () => stopOverlayOpenRef.current,
       openObjectiveSearch,
       closeObjectiveSearch,
       getObjectiveSearchMode: () => getState().objectiveRecordSearchMode,
@@ -592,7 +614,7 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
         progress={activeUndo ? (activeUndo.expiresAt - undoClock) / UNDO_WINDOW_MS : undefined}
       />
       )}
-      <Toast open={undoNotice !== null} tone="warn" title={undoNotice ? t(undoNotice.key) : ""} onDismiss={() => setUndoNotice(null)} />
+      <Toast open={visibleUndoNotice !== null} tone="warn" title={visibleUndoNotice ? t(visibleUndoNotice.key) : ""} onDismiss={() => setUndoNotice(null)} />
     </>
   );
 
@@ -657,8 +679,8 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
                 <main className="console-route-content">
                   <Routes>
                     <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                    <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout ? null : deletionToast} />} />
-                    <Route path={SCREEN_ROUTE_PATHS.settings} element={mobileLayout ? <MobileSettingsPage /> : <SettingsRouteAdapter />} />
+                    <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout || stopOverlayOpen ? null : deletionToast} />} />
+                    <Route path={SCREEN_ROUTE_PATHS.settings} element={mobileLayout ? <MobileSettingsPage key={`settings:${activeServerKey}`} /> : <SettingsRouteAdapter />} />
                     <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
                   </Routes>
                 </main>
@@ -668,6 +690,7 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
               return mobileLayout ? <MobileArchiveOutcomeContext.Provider value={enqueueArchive}><MobileFrame state={state} bands={shellBars}>{routeContent}</MobileFrame></MobileArchiveOutcomeContext.Provider> : routeContent;
             })()}
             <ObjectiveSearch
+              key={`search:${activeServerKey}`}
               state={state}
               railPanels={paletteRailPanels}
               plugins={registry.providers}
@@ -683,16 +706,18 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
             <CommodoreDeleteModal />
             {/* 대화 중심 화면의 설정은 레일이 아니라 가운데 모달로 선다(settings-door.ts) — 배치가 바뀌면 열린 설정이 그릇을 갈아탄다. */}
             <SettingsModalHost visible={desktopObjectiveRecordsVisible} mobile={mobileLayout} />
-            <TheaterInboxHost />
+            <TheaterInboxHost key={`inbox:${activeServerKey}`} />
             <WhatsNewModal state={state} />
             {mobileLayout ? null : <CommissioningOverlay state={state} />}
             <FleetAtAGlanceHost />
             <FeatureCardsHost />
             <ControlCurtain />
-            <ToastHost>
-              <CommodoreDeletionHost />
-              {mobileLayout ? deletionToast : null}
-            </ToastHost>
+            {stopOverlayOpen ? null : (
+              <ToastHost>
+                <CommodoreDeletionHost key={`deletion:${activeServerKey}`} />
+                {mobileLayout ? deletionToast : null}
+              </ToastHost>
+            )}
           </div>
           <div className="console-area-popup-root" ref={bindConsoleAreaPopupRootRef} />
         </div>

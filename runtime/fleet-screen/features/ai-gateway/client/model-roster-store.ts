@@ -5,6 +5,7 @@ import { launchProviderFromGroupId } from "./components/launch-provider-glyphs.j
 import type { ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /**
@@ -21,10 +22,22 @@ const stale = new Set<ModelRosterTarget>();
 const requested = new Set<ModelRosterTarget>();
 const listeners = new Set<() => void>();
 let wired = false;
+let switchGeneration = 0;
 
 function emit(): void {
   for (const listener of listeners) listener();
 }
+
+function resetModelRosterForSwitch(): void {
+  switchGeneration += 1;
+  cache.clear();
+  inflight.clear();
+  stale.clear();
+  requested.clear();
+  emit();
+}
+
+registerConnectionSwitchReset("ai-gateway:model-roster", resetModelRosterForSwitch);
 
 function load(target: ModelRosterTarget): Promise<ModelRoster> {
   requested.add(target);
@@ -34,18 +47,21 @@ function load(target: ModelRosterTarget): Promise<ModelRoster> {
     stale.add(target);
     return running;
   }
+  const capturedGeneration = switchGeneration;
   const request = serverRequest(`${MODEL_ROSTER_PATH}?target=${target}`)
     .then(async (response) => {
       if (!response.ok) throw new Error(`Model roster request failed: ${response.status}`);
       const body = await response.json() as { readonly roster?: unknown };
+      if (capturedGeneration !== switchGeneration) return [];
       const roster = parseModelRoster(body.roster);
       cache.set(target, roster);
       emit();
       return roster;
     })
-    .catch(() => cache.get(target) ?? [])
+    .catch(() => (capturedGeneration === switchGeneration ? cache.get(target) ?? [] : []))
     .finally(() => {
-      inflight.delete(target);
+      if (capturedGeneration !== switchGeneration) return;
+      if (inflight.get(target) === request) inflight.delete(target);
       if (stale.delete(target)) void load(target);
     });
   inflight.set(target, request);

@@ -32,13 +32,65 @@ export function isTransitionalStorageNotBoundError(error: unknown): error is Tra
   return error instanceof TransitionalStorageNotBoundError;
 }
 
+export type TransitionalServerChangeReason = "switch" | "reopened";
+export type TransitionalServerListener = (store: ServerStore | null, reason: TransitionalServerChangeReason) => void;
+
 let activeStore: ServerStore | null = null;
 let activeSlots: ScreenSlots | null = null;
 let activeStorage: ScreenStorage | null = null;
 let currentGeneration = 0;
 let generationAbort = new AbortController();
+let activeStatusUnsub: (() => void) | null = null;
 const generationStreams = new Set<ServerEventStream>();
 const generationSockets = new Set<SocketLike>();
+const activeServerListeners = new Set<TransitionalServerListener>();
+
+/**
+ * 과도기 창구에 묶인 활성 서버가 바뀌거나(`"switch"`), 멈춰 있던 활성 서버가 다시 열릴 때(`"reopened"`) 알린다.
+ * 기능 설치(`install`)에서 한 번만 시작되는 길게 사는 SSE·소켓(`agent/events`, `api.subscribe` 등)이
+ * 서버 전환(A→B→A) 뒤 새 활성 서버로 스트림을 다시 열기 위한 과도기 구독 창구다.
+ */
+export function subscribeTransitionalServer(listener: TransitionalServerListener): () => void {
+  activeServerListeners.add(listener);
+  return () => {
+    activeServerListeners.delete(listener);
+  };
+}
+
+export function notifyTransitionalServerListeners(reason: TransitionalServerChangeReason = "switch"): void {
+  const current = activeStore;
+  for (const listener of [...activeServerListeners]) {
+    try {
+      listener(current, reason);
+    } catch (error) {
+      console.error("[fleet-screen] transitional server listener failed", error);
+    }
+  }
+}
+
+function isStreamAuthorized(store: ServerStore): boolean {
+  const status = store.connection.status.get();
+  return status === "open" || status === "reconnecting";
+}
+
+function attachActiveStatusWatcher(store: ServerStore | null): void {
+  if (activeStatusUnsub) {
+    activeStatusUnsub();
+    activeStatusUnsub = null;
+  }
+  if (!store) return;
+  let wasAuthorized = isStreamAuthorized(store);
+  activeStatusUnsub = store.connection.status.subscribe(() => {
+    if (activeStore !== store) return;
+    const nowAuthorized = isStreamAuthorized(store);
+    if (!wasAuthorized && nowAuthorized) {
+      wasAuthorized = true;
+      notifyTransitionalServerListeners("reopened");
+      return;
+    }
+    wasAuthorized = nowAuthorized;
+  });
+}
 
 function closeGenerationTransports(previousId: string | null): void {
   if (!generationAbort.signal.aborted) {
@@ -153,18 +205,29 @@ function guardResponseGeneration(
 /**
  * `mountScreen`이 현재 보이는 서버 연결을 바꿀 때마다 부른다.
  * 세대 번호를 올려 직전 연결의 미완료 요청·스트림·소켓을 끊어 옛 응답이 새 서버 상태에 섞이지 않게 한다.
+ * `deferNotify: true`면 호출자(`mountScreen`)가 스토어 초기화·라우터 전환을 마친 뒤
+ * `notifyTransitionalServerListeners("switch")`를 직접 부른다.
  */
-export function bindTransitionalServer(store: ServerStore | null): () => void {
+export function bindTransitionalServer(
+  store: ServerStore | null,
+  options?: { readonly deferNotify?: boolean },
+): () => void {
   const prevId = activeStore?.id ?? null;
   currentGeneration += 1;
   const boundGeneration = currentGeneration;
   closeGenerationTransports(prevId);
   activeStore = store;
+  attachActiveStatusWatcher(store);
+  if (options?.deferNotify !== true) {
+    notifyTransitionalServerListeners("switch");
+  }
   return () => {
     if (currentGeneration !== boundGeneration) return;
     currentGeneration += 1;
     closeGenerationTransports(activeStore?.id ?? null);
     activeStore = null;
+    attachActiveStatusWatcher(null);
+    notifyTransitionalServerListeners("switch");
   };
 }
 

@@ -38,16 +38,10 @@ const PERMANENT_PLATFORM_ALLOW = new Set<string>([
   "core/client/src/runtime/keyboard-convention.ts",
 ]);
 
-/** 전환 진행 중인 플랫폼 판별·옛 셸 플래그 파일 — 비워질 때까지 줄기만 한다. */
+/** 전환 진행 중인 플랫폼 판별·옛 셸 플래그·네이티브 다리 파일 — M2 삭제 후 빈 목록 유지. */
 const REMAINING_PLATFORM_FILES = new Set<string>([
-  // 옛 `desktop-shell.ts` 호환 심(임무 #22에서 삭제 예정)과 잔여 `isDesktopShell` 호출처.
-  "core/client/src/chrome/components/command-band-system-cluster.tsx",
-  "core/client/src/integration/desktop-shell.ts",
-  "features/execution/client/agent/link-open.tsx",
-  "features/remote-access/client/console-sections.tsx",
-  "features/remote-access/client/control-handover.tsx",
-  "features/remote-access/client/settings-section.tsx",
-  "features/workspace/client/conversation/conversation-shell.tsx",
+  // 옛 모바일 네이티브 다리(`scope.webkit?.messageHandlers?.fleetAppearance` 등, M2에서 삭제 예정).
+  "core/client/src/integration/mobile-consoles-store.ts",
 ]);
 
 const PERMANENT_DOCUMENT_API_URL_ALLOW = new Set<string>();
@@ -88,6 +82,18 @@ const PLATFORM_GLOBAL_PROPS = new Set([
   "electron",
   "webkit",
 ]);
+/** 수신 객체(`window`·`scope` 별칭 무관)의 네이티브 셸·WebView 다리 속성. */
+const NATIVE_BRIDGE_PROPS = new Set([
+  "webkit",
+  "messageHandlers",
+  "ReactNativeWebView",
+  "fleetAppearance",
+  "fleetDesktop",
+  "fleetMobile",
+  "desktopShell",
+  "__FLEET_DESKTOP__",
+  "__FLEET_MOBILE__",
+]);
 const DOM_URL_JSX_ATTRS = new Set(["src", "href", "srcSet", "poster"]);
 const DOM_URL_PROP_NAMES = new Set(["src", "href", "srcset", "srcSet", "poster"]);
 const SAFE_SERVER_CALL_NAMES = new Set([
@@ -98,7 +104,7 @@ const SAFE_SERVER_CALL_NAMES = new Set([
 ]);
 
 /** AST 파싱 전 명백히 무관한 파일을 건너뛰기 위한 빠른 보수적 부분문자열 사전 필터. */
-const BASE_PREFILTER_RE = /fetch|WebSocket|EventSource|XMLHttpRequest|sendBeacon|navigator|userAgent|DesktopShell|MobileShell|data-desktop-|dataset\.desktop|fleetDesktop|fleetMobile|desktopShell|__FLEET_|electron|webkit|\/api\/v1\//;
+const BASE_PREFILTER_RE = /fetch|WebSocket|EventSource|XMLHttpRequest|sendBeacon|navigator|userAgent|DesktopShell|MobileShell|data-desktop-|dataset\.desktop|fleetDesktop|fleetMobile|desktopShell|__FLEET_|__fleetMobile|__fleetDesktop|electron|webkit|messageHandlers|ReactNativeWebView|fleetAppearance|\/api\/v1\//;
 
 function walkProductionFiles(dir: string, relPrefix = ""): string[] {
   const results: string[] = [];
@@ -455,13 +461,19 @@ function scanCodeFile(
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const key = propertyKeyName(node);
       if (key !== null) {
+        let alreadyLoggedPlatformProp = false;
         if (ts.isIdentifier(node.expression)) {
           const obj = node.expression.text;
           if (obj === "navigator" && PLATFORM_NAVIGATOR_PROPS.has(key)) {
             platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: `navigator.${key}` });
+            alreadyLoggedPlatformProp = true;
           } else if (GLOBAL_OBJECTS.has(obj) && PLATFORM_GLOBAL_PROPS.has(key)) {
             platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: `${obj}.${key}` });
+            alreadyLoggedPlatformProp = true;
           }
+        }
+        if (!alreadyLoggedPlatformProp && NATIVE_BRIDGE_PROPS.has(key)) {
+          platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: `.${key}` });
         }
         if (key === "userAgent" || key === "userAgentData") {
           const alreadyLoggedNavigator = ts.isIdentifier(node.expression) && node.expression.text === "navigator";
@@ -488,6 +500,9 @@ function scanCodeFile(
     ) {
       if (node.text.includes("data-desktop-")) {
         platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: "data-desktop-" });
+      }
+      if (/^__fleet(?:Mobile|Desktop)/.test(node.text)) {
+        platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: node.text });
       }
     }
 

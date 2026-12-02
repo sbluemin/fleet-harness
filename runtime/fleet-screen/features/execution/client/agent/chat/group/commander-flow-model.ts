@@ -157,10 +157,31 @@ function formatDuration(startMs: number | null, endMs: number | null, language: 
     : (rem > 0 ? `${min}m ${rem}s` : `${min}m`);
 }
 
+const CLOCK_FORMAT_OPTIONS: Readonly<Intl.DateTimeFormatOptions> = {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+};
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getClockFormatter(
+  locale: string,
+  options: Readonly<Intl.DateTimeFormatOptions>,
+): Intl.DateTimeFormat {
+  const key = `${locale}|${options.hour ?? ""}|${options.minute ?? ""}|${String(options.hour12 ?? "")}`;
+  let formatter = clockFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    clockFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
 function formatClock(at: number | null, language: ConsoleLocale | undefined): string {
   if (at === null) return "";
   const locale = language === "ko" ? "ko-KR" : "en-US";
-  return new Date(at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (!Number.isFinite(at)) return new Date(at).toLocaleTimeString(locale, CLOCK_FORMAT_OPTIONS);
+  return getClockFormatter(locale, CLOCK_FORMAT_OPTIONS).format(at);
 }
 
 function cubicPath(x1: number, y1: number, x2: number, y2: number): { readonly path: string; readonly midX: number; readonly midY: number } {
@@ -240,11 +261,28 @@ interface RawLoopBucket {
   readonly triggerEntryId?: string;
   readonly triggerSpeaker: ConversationSpeaker | null;
   readonly triggerMessage?: FlowMessageEntry;
-  readonly prompt: string;
+  readonly openerKind: "decision-answer" | "message" | "auto" | "live";
   readonly startedAt: number | null;
-  readonly checkpointPassedText?: string;
   readonly entries: GroupTimelineEntry[];
 }
+
+interface CachedClosedLoop {
+  readonly language: ConsoleLocale | undefined;
+  readonly rootObjectiveId: string | null;
+  readonly commanderSignature: string;
+  readonly participantsSignature: string;
+  readonly bucketId: string;
+  readonly openerKind: RawLoopBucket["openerKind"];
+  readonly entries: readonly GroupTimelineEntry[];
+  readonly loop: FlowLoop;
+}
+
+/**
+ * 닫힌 과거 루프(`!isLatest`) 투영 캐시.
+ * 원장(`reduceConversationJournal` · `composeGroupTimeline`)이 변경 엔트리를 항상 새 객체로 교체하므로
+ * 버킷의 첫 엔트리 참조를 약한 키로 삼고 전 원소 `===` 및 언어·참여자 서명을 검증해 재사용한다.
+ */
+const closedLoopCache = new WeakMap<GroupTimelineEntry, CachedClosedLoop>();
 
 interface BranchAccumulator {
   readonly key: string;
@@ -308,27 +346,21 @@ export function buildCommanderFlow(
 
     if (isLoopOpener(entry)) {
       if (entry.kind === "decision-answer") {
-        const summary = entry.answers
-          .map((item) => (item.declined ? t("group.decision.declined") : item.answer))
-          .filter(Boolean)
-          .join(" · ");
         buckets.push({
           id: entry.id,
           triggerEntryId: entry.id,
           triggerSpeaker: { kind: "human", name: t("group.you") },
-          prompt: summary || t("group.decision.answered"),
+          openerKind: "decision-answer",
           startedAt: entry.at,
-          checkpointPassedText: summary || t("group.decision.answered"),
           entries: [entry],
         });
       } else if (entry.kind === "message") {
-        const fallback = entry.via ? t(`group.via.${entry.via}`) : t("group.flow.trigger");
         buckets.push({
           id: entry.id,
           triggerEntryId: entry.id,
           triggerSpeaker: entry.speaker,
           triggerMessage: entry,
-          prompt: conciseLine(entry.text, 160) || fallback,
+          openerKind: "message",
           startedAt: entry.at,
           entries: [entry],
         });
@@ -346,7 +378,7 @@ export function buildCommanderFlow(
         id: `loop:auto:${entry.id}`,
         triggerEntryId: entry.id,
         triggerSpeaker: commander,
-        prompt: t("group.flow.autonomous"),
+        openerKind: "auto",
         startedAt: entry.at,
         entries: [],
       });
@@ -362,16 +394,57 @@ export function buildCommanderFlow(
     buckets.push({
       id: "loop:live",
       triggerSpeaker: commander,
-      prompt: snapshot.cliFailurePrompt
-        ? conciseLine(snapshot.cliFailurePrompt, 160)
-        : t("group.flow.autonomous"),
+      openerKind: "live",
       startedAt: null,
       entries: [],
     });
   }
 
+  const commanderSignature = JSON.stringify(commander);
+  const participantsSignature = snapshot.participants.map((p) => JSON.stringify(p.speaker)).join("\u001f");
+
   const loops: FlowLoop[] = buckets.map((bucket, bucketIndex) => {
     const isLatest = bucketIndex === buckets.length - 1;
+    const cacheKey = !isLatest ? bucket.entries[0] : undefined;
+    if (cacheKey) {
+      const cached = closedLoopCache.get(cacheKey);
+      if (
+        cached
+        && cached.language === options.language
+        && cached.rootObjectiveId === snapshot.rootObjectiveId
+        && cached.commanderSignature === commanderSignature
+        && cached.participantsSignature === participantsSignature
+        && cached.bucketId === bucket.id
+        && cached.openerKind === bucket.openerKind
+        && cached.entries.length === bucket.entries.length
+        && cached.entries.every((entry, idx) => entry === bucket.entries[idx])
+      ) {
+        return cached.loop;
+      }
+    }
+
+    let prompt: string;
+    let checkpointPassedText: string | undefined;
+    if (bucket.openerKind === "decision-answer") {
+      const opener = bucket.entries[0];
+      const summary = opener?.kind === "decision-answer"
+        ? opener.answers
+            .map((item) => (item.declined ? t("group.decision.declined") : item.answer))
+            .filter(Boolean)
+            .join(" · ")
+        : "";
+      prompt = summary || t("group.decision.answered");
+      checkpointPassedText = prompt;
+    } else if (bucket.openerKind === "message" && bucket.triggerMessage) {
+      const fallback = bucket.triggerMessage.via ? t(`group.via.${bucket.triggerMessage.via}`) : t("group.flow.trigger");
+      prompt = conciseLine(bucket.triggerMessage.text, 160) || fallback;
+    } else if (bucket.openerKind === "live") {
+      prompt = snapshot.cliFailurePrompt
+        ? conciseLine(snapshot.cliFailurePrompt, 160)
+        : t("group.flow.autonomous");
+    } else {
+      prompt = t("group.flow.autonomous");
+    }
     const branches = new Map<string, BranchAccumulator>();
     const errors: FlowErrorItem[] = [];
     const steps: FlowThreadStep[] = [];
@@ -747,7 +820,7 @@ export function buildCommanderFlow(
         : bucket.triggerSpeaker?.kind === "commander"
           ? t("group.flow.autonomous")
           : t("group.flow.trigger"),
-      subtitle: conciseLine(bucket.prompt, 36) || t("group.flow.trigger"),
+      subtitle: conciseLine(prompt, 36) || t("group.flow.trigger"),
       meta: formatClock(bucket.startedAt, options.language),
       status: "done",
       x: triggerX,
@@ -756,7 +829,7 @@ export function buildCommanderFlow(
       h: NODE_H,
       ledgerObjectiveId: null,
       detailTitle: bucket.triggerSpeaker?.name ?? t("group.flow.trigger"),
-      detailBody: bucket.triggerMessage?.text ?? bucket.prompt,
+      detailBody: bucket.triggerMessage?.text ?? prompt,
       ...(bucket.triggerEntryId ? { entryId: bucket.triggerEntryId } : {}),
     };
     nodes.push(triggerNode);
@@ -1032,10 +1105,10 @@ export function buildCommanderFlow(
           ? t("group.flow.awaiting")
           : formatDuration(bucket.startedAt, endedAt, options.language) || formatClock(endedAt ?? bucket.startedAt, options.language);
 
-    return {
+    const built: FlowLoop = {
       id: bucket.id,
       ...(bucket.triggerEntryId ? { triggerEntryId: bucket.triggerEntryId } : {}),
-      prompt: bucket.prompt,
+      prompt,
       triggerSpeaker: bucket.triggerSpeaker,
       ...(bucket.triggerMessage ? { triggerMessage: bucket.triggerMessage } : {}),
       startedAt: bucket.startedAt,
@@ -1051,8 +1124,23 @@ export function buildCommanderFlow(
       steps,
       errors,
       outcome,
-      ...(bucket.checkpointPassedText ? { checkpointPassedText: bucket.checkpointPassedText } : {}),
+      ...(checkpointPassedText ? { checkpointPassedText } : {}),
     };
+
+    if (cacheKey) {
+      closedLoopCache.set(cacheKey, {
+        language: options.language,
+        rootObjectiveId: snapshot.rootObjectiveId,
+        commanderSignature,
+        participantsSignature,
+        bucketId: bucket.id,
+        openerKind: bucket.openerKind,
+        entries: bucket.entries,
+        loop: built,
+      });
+    }
+
+    return built;
   });
 
   return {

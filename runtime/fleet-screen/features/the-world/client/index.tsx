@@ -14,13 +14,11 @@ import {
   requestSidebarFocusCommodore,
   requestSidebarFocusObjective,
   subscribeWorldStore,
+  useWorldActive,
+  useWorldServerKey,
 } from "./world-store.js";
 
 export const THE_WORLD_PLUGIN_ID = "the-world";
-
-function readWorldOpen(): boolean {
-  return getWorldStoreSnapshot().lifecycle !== "closed";
-}
 
 const WORMHOLE_RING_INDICES = [0, 1, 2, 3, 4, 5] as const;
 const WORMHOLE_STREAK_RAYS = Array.from({ length: 16 }, (_, idx) => {
@@ -188,8 +186,9 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   };
 
   function Layer() {
+    const serverKey = useWorldServerKey();
     const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
-    const worldOpen = useSyncExternalStore(subscribeWorldStore, readWorldOpen, readWorldOpen);
+    const worldOpen = useWorldActive();
     const [retryKey, setRetryKey] = useState(0);
     useEffect(() => {
       if (!enabled && worldOpen) {
@@ -200,7 +199,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     const StageComponent = LazyWorldStage;
     return (
       <FeatureErrorBoundary
-        key={retryKey}
+        key={`${serverKey}:${retryKey}`}
         fallback={(
           <WorldErrorVeil
             deps={deps}

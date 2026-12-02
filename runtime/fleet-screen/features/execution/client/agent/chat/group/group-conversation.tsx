@@ -3,9 +3,13 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
+import { useConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
 import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
+import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
+import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
 import { ComposerTopEntries, ComposerTrailingControls } from "../composer-top-entries.js";
@@ -134,10 +138,38 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const relay = useRelayConversation();
   const entries = snapshot.entries;
   const commodoreKey = useCommodoreSpeakerKey();
+  const activeServer = useOptionalActiveServerStore();
+  const activeSurface = useConversationSurface();
+  const givenCommodoreId = React.useContext(ConversationCommodoreContext);
   const commanderId = snapshot.rootObjectiveId ?? snapshot.participants.find(({ speaker }) => speaker.kind === "commander" || speaker.kind === "objectiveRecord")?.speaker.objectiveId;
   const commodore = snapshot.participants.find(({ speaker }) => speaker.kind === "commodore")?.speaker;
   const avatarKey = commanderId ? objectiveRecordAvatarKey(commanderId) : commodore?.commodoreId ? commodoreAvatarKey(commodore.commodoreId) : commodore ? commodoreKey : null;
   const accent = useAvatarAccent(avatarKey);
+  const scrollKey = React.useMemo<string | null>(() => {
+    if (snapshot.rootObjectiveId) return `group-chat:${snapshot.rootObjectiveId}`;
+    const resolvedCommodoreId = givenCommodoreId ?? commodore?.commodoreId ?? null;
+    if (resolvedCommodoreId) return `commodore-chat:${resolvedCommodoreId}`;
+    if (activeSurface) {
+      const surfaceTarget = typeof activeSurface.params.taskforceId === "string"
+        ? activeSurface.params.taskforceId
+        : typeof activeSurface.params.commodoreId === "string"
+          ? activeSurface.params.commodoreId
+          : "";
+      return `surface-chat:${activeSurface.surfaceId}:${surfaceTarget}`;
+    }
+    return null;
+  }, [snapshot.rootObjectiveId, givenCommodoreId, commodore?.commodoreId, activeSurface]);
+  const scrollBindingId = activeServer && scrollKey ? `${activeServer.id}\0${scrollKey}` : null;
+  const appliedScrollBindingRef = React.useRef<string | null>(null);
+  const pendingScrollRestoreRef = React.useRef<{ readonly snapshot: ScrollSnapshot; initialGrowth: string | null } | null>(null);
+  const activeServerRef = React.useRef<ServerStore | null>(activeServer);
+  activeServerRef.current = activeServer;
+  const scrollKeyRef = React.useRef<string | null>(scrollKey);
+  scrollKeyRef.current = scrollKey;
+  const snapshotLoadingRef = React.useRef(snapshot.loading);
+  snapshotLoadingRef.current = snapshot.loading;
+  const entriesLengthRef = React.useRef(entries.length);
+  entriesLengthRef.current = entries.length;
   const logRef = React.useRef<HTMLDivElement | null>(null);
   // 진행 줄과 입력창은 대화 위에 떠 있는 독 하나다(데스크톱·폰 배치 모두) — 기록이 독 뒤까지 내려가고 독 높이(`--m-dock-h`)만큼 아래를 비운다.
   const chatRef = React.useRef<HTMLDivElement | null>(null);
@@ -155,15 +187,63 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     log.style.overflowAnchor = following ? "none" : "";
     chatRef.current?.toggleAttribute("data-reading", !following);
   }, []);
+  const saveScrollSnapshot = React.useCallback((
+    server: ServerStore | null,
+    key: string | null,
+    log: HTMLElement | null,
+    followingOverride?: boolean,
+  ) => {
+    if (!server || !key || !log) return;
+    if (log.closest("[inert]") || log.clientHeight === 0) return;
+    if (pendingScrollRestoreRef.current !== null) return;
+    const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+    if (maxScroll === 0 && log.scrollTop === 0) return;
+    const captured = captureElementScrollSnapshot(log, 60);
+    getServerScrollMemory(server).save(key, followingOverride === undefined ? captured : { ...captured, following: followingOverride });
+  }, []);
   const programmaticTop = React.useRef<number | null>(null);
+  const tryApplyPendingScrollRestore = React.useCallback((log: HTMLElement, loading: boolean, entryCount: number, currentGrowth: string): boolean => {
+    const pending = pendingScrollRestoreRef.current;
+    if (!pending) return false;
+    if (log.closest("[inert]") || log.clientHeight === 0) return false;
+    setFollowing(log, pending.snapshot.following);
+    if (entryCount === 0) return true;
+    if (pending.initialGrowth !== null && pending.initialGrowth !== currentGrowth) {
+      pendingScrollRestoreRef.current = null;
+      return false;
+    }
+    if (!loading && pending.initialGrowth === null) {
+      pending.initialGrowth = currentGrowth;
+    }
+    if (pending.snapshot.following) {
+      log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight);
+      programmaticTop.current = log.scrollTop;
+      if (!loading) pendingScrollRestoreRef.current = null;
+      return true;
+    }
+    const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+    restoreElementScrollSnapshot(log, pending.snapshot);
+    programmaticTop.current = log.scrollTop;
+    if (!loading && (maxScroll >= pending.snapshot.scrollTop || pending.snapshot.scrollTop === 0)) {
+      pendingScrollRestoreRef.current = null;
+    }
+    return true;
+  }, [setFollowing]);
   // 사람이 이 기록을 스크롤한 마지막 입력 시각 — 그 직후의 scroll 사건은 사람의 뜻으로 읽는다.
   const userScrollAt = React.useRef(-Infinity);
-  const markUserScroll = React.useCallback(() => { userScrollAt.current = performance.now(); }, []);
+  const markUserScroll = React.useCallback(() => {
+    userScrollAt.current = performance.now();
+    pendingScrollRestoreRef.current = null;
+  }, []);
   // 스크롤바를 누른 뒤 한참 있다 움직일 수도 있다 — 누르는 동안은 250ms 창과 별개로 사람의 입력이다.
   const scrollPointers = React.useRef(new Set<number>());
   const autoScrolling = React.useRef(false);
   React.useEffect(() => {
-    const endAutoScroll = () => { autoScrolling.current = false; };
+    const endAutoScroll = () => {
+      if (!autoScrolling.current) return;
+      autoScrolling.current = false;
+      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, logRef.current, nearBottomRef.current);
+    };
     const release = (event: PointerEvent) => {
       if (scrollPointers.current.delete(event.pointerId)) markUserScroll();
     };
@@ -177,7 +257,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       // 브라우저 찾기는 페이지 밖에서 움직인다 — 찾기를 열거나 다음 결과로 가면 먼저 읽기로 전환한다.
       if (!((event.metaKey || event.ctrlKey) && ["f", "g"].includes(event.key.toLowerCase())) && event.key !== "F3") return;
       const log = logRef.current;
-      if (log && !log.closest("[inert]") && log.clientHeight > 0) setFollowing(log, false);
+      if (log && !log.closest("[inert]") && log.clientHeight > 0) {
+        pendingScrollRestoreRef.current = null;
+        setFollowing(log, false);
+        saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
+      }
     };
     // 기록 밖에서 놓거나 창을 떠나도 드래그가 남지 않게 한다. 기본 단축키·포인터 동작은 가로채지 않는다.
     window.addEventListener("pointerdown", endAutoScroll, true);
@@ -196,11 +280,35 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       scrollPointers.current.clear();
       endAutoScroll();
     };
-  }, [markUserScroll, setFollowing]);
+  }, [markUserScroll, saveScrollSnapshot, setFollowing]);
   const last = entries[entries.length - 1];
   const first = entries[0]?.id;
   const growth = `${entries.length}:${first ?? ""}:${last?.id ?? ""}:${snapshot.decision?.id ?? ""}:${snapshot.holds.map((hold) => hold.id).join(",")}`;
+  const growthRef = React.useRef(growth);
+  growthRef.current = growth;
   const placed = React.useRef<{ readonly first: string | undefined; readonly height: number } | null>(null);
+
+  // 서버 전환 복귀 시 저장된 스크롤 위치(`core:scroll-memory`)를 첫 페인트 전에 복원한다.
+  React.useLayoutEffect(() => {
+    const log = logRef.current;
+    if (!log) return;
+    if (appliedScrollBindingRef.current !== scrollBindingId) {
+      appliedScrollBindingRef.current = scrollBindingId;
+      const saved = activeServer && scrollKey ? getServerScrollMemory(activeServer).read(scrollKey) : null;
+      if (saved) {
+        pendingScrollRestoreRef.current = { snapshot: saved, initialGrowth: null };
+        setFollowing(log, saved.following);
+      } else {
+        pendingScrollRestoreRef.current = null;
+        setFollowing(log, true);
+        if (!log.closest("[inert]") && log.clientHeight > 0) {
+          log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight);
+          programmaticTop.current = log.scrollTop;
+        }
+      }
+    }
+    tryApplyPendingScrollRestore(log, snapshot.loading, entries.length, growth);
+  }, [activeServer, scrollKey, scrollBindingId, snapshot.loading, entries.length, growth, setFollowing, tryApplyPendingScrollRestore]);
 
   // 이전 쪽이 앞에 붙는 경우에만 커밋에서 높이를 읽어 보던 줄을 지킨다. 글자 조각은 이 경로를 돌리지 않는다.
   React.useLayoutEffect(() => {
@@ -229,6 +337,9 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (log.closest("[inert]") || log.clientHeight === 0) return;
       const height = log.scrollHeight;
       placed.current = { first: placed.current?.first, height };
+      if (tryApplyPendingScrollRestore(log, snapshotLoadingRef.current, entriesLengthRef.current, growthRef.current)) {
+        return;
+      }
       if (nearBottomRef.current) {
         log.scrollTop = height;
         programmaticTop.current = log.scrollTop;
@@ -250,7 +361,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     });
     drawn?.observe(column, { subtree: true, attributes: true, attributeFilter: ["data-openui-state"], attributeOldValue: true });
     return () => { observer.disconnect(); drawn?.disconnect(); };
-  }, [setFollowing]);
+  }, [setFollowing, tryApplyPendingScrollRestore]);
 
   // 드러내기 — 그 줄이 아직 없으면(쪽을 읽는 중) 줄이 올 때 다시 찾는다. 찾은 요청만 끝낸다.
   const revealed = React.useRef<number | null>(null);
@@ -266,6 +377,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     // 한 번에 옮기면 그 사건은 이미 대상 자리라 따라가기를 다시 켜지 않는다.
     if (logRef.current) {
       const log = logRef.current;
+      pendingScrollRestoreRef.current = null;
       setFollowing(log, false);
       // 기록 상자만 옮긴다. scrollIntoView 는 overflow:hidden 인 바깥 조상까지 굴려, 바닥의 줄을 가운데로 못 올리는 몫만큼
       // 대화 열(독·입력창 포함)을 통째로 위로 밀어 아래를 비운다.
@@ -274,6 +386,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       const top = log.scrollTop + row.top - box.top - log.clientTop + row.height / 2 - log.clientHeight / 2;
       log.scrollTop = Math.max(0, Math.min(top, log.scrollHeight - log.clientHeight));
       programmaticTop.current = log.scrollTop;
+      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
     }
     target.classList.remove("is-revealed");
     void target.offsetWidth;
@@ -283,7 +396,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     // 재실행은 이미 기록한 nonce 에서 돌아와 소비가 영영 빠진다.
     reveal.applied?.();
     return () => window.clearTimeout(timer);
-  }, [reveal, growth, setFollowing]);
+  }, [reveal, growth, saveScrollSnapshot, setFollowing]);
 
   // 그룹 루트는 진행 칩과 말풍선 머리 보고로 접고, 사령관 1:1 대화(`boardActionFlow`)는 연속 보드 행위·자문·질문을 인라인 디스패치 플로우로 묶는다.
   const items = React.useMemo<readonly (TimelineItem | DispatchTimelineItem)[]>(() => {
@@ -345,7 +458,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           // 우리가 바닥으로 옮긴 scroll 사건은 읽기 의도가 아니다. 포인터 해제가 누락돼도 이 기존 방어는 유지한다.
           if (log.scrollTop === programmaticTop.current) return;
           // 손을 놓은 뒤의 관성 scroll 은 창을 연장하되, 우리가 쓴 좌표의 사건으로는 사슬을 잇지 않는다.
-          if (gesture) userScrollAt.current = now;
+          if (gesture) {
+            userScrollAt.current = now;
+            pendingScrollRestoreRef.current = null;
+          }
           programmaticTop.current = null;
           const height = log.scrollHeight;
           if (nearBottomRef.current && !gesture) {
@@ -357,7 +473,9 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           }
           // 위로 읽는 중이거나 사람 입력 뒤에는 지금 높이로만 잰다 — 위쪽 성장에 anchoring 된 좌표를 cached 높이와
           // 견줘 바닥으로 오인하지 않는다. 높이는 RO·scroll 때만 읽고 글자 조각의 렌더에서는 읽지 않는다.
-          setFollowing(log, height - log.scrollTop - log.clientHeight < 60);
+          const nextFollowing = height - log.scrollTop - log.clientHeight < 60;
+          setFollowing(log, nextFollowing);
+          saveScrollSnapshot(activeServer, scrollKey, log, nextFollowing);
         }}
       >
         <div className="group-chat-column">
