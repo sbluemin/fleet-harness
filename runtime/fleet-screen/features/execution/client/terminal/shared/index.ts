@@ -1,4 +1,4 @@
-export { createTerminalConnection, buildTerminalWsUrl, type TerminalConnection, type TerminalConnectionOptions, type TerminalConnectionStatus, type TerminalGridSize, type TerminalLike, type WebSocketLike } from "./terminal-connection.js";
+export { createTerminalConnection, type TerminalConnection, type TerminalConnectionOptions, type TerminalConnectionStatus, type TerminalGridSize, type TerminalLike, type TerminalSocketOpener } from "./terminal-connection.js";
 export { createTerminalHumanInputGate, bindTerminalHumanInputDomListeners, type TerminalHumanInputGate } from "./terminal-human-input.js";
 export { TerminalSurface, computeRemoteGridCanvasLayout, estimateLocalTerminalGrid, type TerminalCarryOver, type TerminalExitInfo, type TerminalRemoteGridLayout, type TerminalSurfaceProps } from "./terminal-surface.js";
 export type { TerminalRenderer, TerminalFontId, TerminalFontSource, TerminalFontSettings } from "./terminal-preferences.js";
