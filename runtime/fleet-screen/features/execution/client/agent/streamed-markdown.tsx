@@ -1,7 +1,7 @@
 import { useOpenUIOpenPort } from "./openui-boundary.js";
 import { useMarkdownLinkResolver } from "./markdown-link-boundary.js";
 import { renderMarkdown } from "@fleet-console/markdown/core";
-import { installDiagramHydrator } from "@fleet-console/markdown/mermaid";
+import { installDiagramHydrator, releaseDiagramHydrator } from "@fleet-console/markdown/mermaid";
 import { installOpenUIHydrator, releaseOpenUIHydrator } from "@fleet-console/markdown/openui";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import * as React from "react";
@@ -197,6 +197,11 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
     if (!target) return;
     installDiagramHydrator(target, diagramHydratorLabels(language));
   }, [language]);
+  React.useEffect(() => {
+    const target = root.current;
+    if (!target) return;
+    return () => releaseDiagramHydrator(target);
+  }, []);
   const openPort = useOpenUIOpenPort();
   const reply = React.useRef(onOpenUISend);
   reply.current = onOpenUISend;
