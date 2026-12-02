@@ -44,6 +44,8 @@ interface BrowserRouteDeps {
    * `browser-remote-control` 을 모두 가진 요청만 참이다. 없으면 원격 쓰기는 열리지 않는다.
    */
   readonly isRemoteBrowserControl?: (req: IncomingMessage) => boolean;
+  /** 이 요청의 원격 맞춤 소유자(세션 handle). 원격 Desktop 세션이 아니면 null. */
+  readonly remoteFitOwner?: (req: IncomingMessage) => string | null;
   /** 락 토큰으로 증명된 관리 Desktop 메인 프로세스. Origin 이 없는 브라우저 액션을 이 경우에만 허용한다. */
   readonly isManagingDesktopProcess: (req: IncomingMessage) => boolean;
   /** 보기 전용 프레임을 읽을 수 있는 세션인가. 아니면 401/403. */
@@ -272,7 +274,8 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         const remoteFit = isRemoteBrowserControl(req)
           ? (typeof body.width === "number" && typeof body.height === "number" ? "set" : "clear" as const)
           : undefined;
-        writeJson(res, 200, { viewport: await browserService.setViewport(objectiveId, { preset, width: typeof body.width === "number" ? body.width : undefined, height: typeof body.height === "number" ? body.height : undefined, colorScheme }, "user", spaceId(body), { remoteFit }) }); return true;
+        const remoteFitOwner = remoteFit !== undefined ? (deps.remoteFitOwner?.(req) ?? undefined) : undefined;
+        writeJson(res, 200, { viewport: await browserService.setViewport(objectiveId, { preset, width: typeof body.width === "number" ? body.width : undefined, height: typeof body.height === "number" ? body.height : undefined, colorScheme }, "user", spaceId(body), { remoteFit, ...(remoteFitOwner ? { remoteFitOwner } : {}) }) }); return true;
       }
       if (action === "surface") {
         if ((body.action !== "open" && body.action !== "close" && body.action !== "focus" && body.action !== "mode")

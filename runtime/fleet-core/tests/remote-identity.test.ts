@@ -141,7 +141,6 @@ describe("paired device store", () => {
         res.end(JSON.stringify(body));
       },
       withSecurityHeaders: (extra) => extra,
-      broadcastControlChanged: () => undefined,
     });
     const attemptRejoin = async (secret: string): Promise<{ readonly status: number; readonly body: string }> => {
       let status = 0;
