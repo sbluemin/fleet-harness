@@ -21,7 +21,8 @@ class TargetStoreTest {
     origin, host, port, label, fingerprint.toString().repeat(64), LoopbackIdentity("127.44.${port % 200 + 1}.9", 40000 + port % 1000),
   )
 
-  private fun store() = TargetStore(context)
+  private fun store(logs: MutableList<String>? = null) =
+    if (logs == null) TargetStore(context) else TargetStore(context) { logs.add(it) }
 
   @Test
   fun migratesLegacySingleTargetIntoDeckAndDropsOldKey() {
@@ -144,9 +145,12 @@ class TargetStoreTest {
     assertNull(store().active())
     assertTrue(store().list().isEmpty())
 
+    val logs = mutableListOf<String>()
     preferences().edit().putString("targets-v4", "garbage").commit()
-    assertTrue(store().list().isEmpty())
-    assertNull(preferences().getString("targets-v4", null))
+    assertTrue(store(logs).list().isEmpty())
+    assertEquals("garbage", preferences().getString("targets-v4", null))
+    assertNull(preferences().getString("targets-v4.unreadable", null))
+    assertEquals(listOf("gw store v4_unreadable"), logs)
   }
 
   @Test
@@ -251,12 +255,176 @@ class TargetStoreTest {
       )
     preferences().edit().putString("targets-v3", v3.toString()).commit()
 
-    val migrated = store()
+    val logs = mutableListOf<String>()
+    val migrated = store(logs)
     assertEquals(listOf("good-1", "good-2"), migrated.list().map { it.id })
     assertEquals("good-2", migrated.preferred())
     // good-1 had invalid legacy localHost/localPort, so only good-2 enters legacyOrigins.
     assertEquals(listOf("good-2"), migrated.legacyOriginsForMigration().map { it.id })
+    // Spec §6 (추가 8): partial migration (2/3) keeps targets-v3 untouched and logs counts only.
+    assertEquals(v3.toString(), preferences().getString("targets-v3", null))
+    assertEquals(listOf("gw store legacy_partial 2/3"), logs)
+
+    // Reopening (simulated restart) keeps partial targets-v3 untouched.
+    val reopened = store()
+    assertEquals(listOf("good-1", "good-2"), reopened.list().map { it.id })
+    assertEquals(v3.toString(), preferences().getString("targets-v3", null))
+  }
+
+  @Test
+  fun partialV3WithDuplicateOriginKeepsLegacyKeyAndLogsCountsOnly() {
+    preferences().edit().clear().commit()
+    val v3 = JSONObject()
+      .put("active", "https://dup.example:3001")
+      .put(
+        "targets",
+        org.json.JSONArray()
+          .put(
+            JSONObject()
+              .put("id", "dup-1")
+              .put("origin", "https://dup.example:3001")
+              .put("hostname", "dup.example")
+              .put("port", 3001)
+              .put("label", "First")
+              .put("fingerprint", "A".repeat(64)),
+          )
+          .put(
+            JSONObject()
+              .put("id", "dup-2")
+              .put("origin", "https://dup.example:3001")
+              .put("hostname", "dup.example")
+              .put("port", 3001)
+              .put("label", "Duplicate")
+              .put("fingerprint", "B".repeat(64)),
+          ),
+      )
+    preferences().edit().putString("targets-v3", v3.toString()).commit()
+
+    val logs = mutableListOf<String>()
+    val migrated = store(logs)
+    assertEquals(listOf("dup-1"), migrated.list().map { it.id })
+    assertEquals(v3.toString(), preferences().getString("targets-v3", null))
+    assertEquals(listOf("gw store legacy_partial 1/2"), logs)
+    // Restart still retains partial targets-v3.
+    assertEquals(listOf("dup-1"), store().list().map { it.id })
+    assertEquals(v3.toString(), preferences().getString("targets-v3", null))
+  }
+
+  @Test
+  fun unreadableLegacyV3IsKeptAppStartsEmptyAndLogsWithoutContent() {
+    preferences().edit().clear().commit()
+    val rawBroken = "{broken-secret-token-never-log"
+    preferences().edit().putString("targets-v3", rawBroken).commit()
+
+    val logs = mutableListOf<String>()
+    val deck = store(logs)
+    assertTrue(deck.list().isEmpty())
+    assertEquals(rawBroken, preferences().getString("targets-v3", null))
+    assertNull(preferences().getString("targets-v4", null))
+    assertEquals(listOf("gw store legacy_unreadable"), logs)
+    assertTrue(logs.none { it.contains("broken-secret") })
+  }
+
+  @Test
+  fun unreadableV3FallsBackToReadableV2DeletingOnlyV2AndPreservingV3() {
+    preferences().edit().clear().commit()
+    val rawBrokenV3 = "not-json-v3"
+    val legacyV2 = JSONObject()
+      .put("origin", "https://v2fallback.example:7443")
+      .put("hostname", "v2fallback.example")
+      .put("port", 7443)
+      .put("label", "From V2")
+      .put("fingerprint", "E".repeat(64))
+      .put("localHost", "127.44.9.9")
+      .put("localPort", 40999)
+    preferences().edit()
+      .putString("targets-v3", rawBrokenV3)
+      .putString("target-v2", legacyV2.toString())
+      .commit()
+
+    val logs = mutableListOf<String>()
+    val deck = store(logs)
+    assertEquals(listOf("https://v2fallback.example:7443"), deck.list().map { it.origin })
+    assertNull(preferences().getString("target-v2", null))
+    assertEquals(rawBrokenV3, preferences().getString("targets-v3", null))
+    assertEquals(listOf("gw store legacy_unreadable"), logs)
+
+    // Restart still keeps unreadable targets-v3 untouched.
+    assertEquals(listOf("https://v2fallback.example:7443"), store().list().map { it.origin })
+    assertEquals(rawBrokenV3, preferences().getString("targets-v3", null))
+  }
+
+  @Test
+  fun unreadableV4PreservedInSideKeyOnFirstOverwriteWithoutOverwritingExistingBackup() {
+    preferences().edit().clear().commit()
+    val futureV4 = """{"version":99,"futureField":"secret-keep-me"}"""
+    preferences().edit().putString("targets-v4", futureV4).commit()
+
+    val logs = mutableListOf<String>()
+    val deck = store(logs)
+    assertTrue(deck.list().isEmpty())
+    assertEquals(futureV4, preferences().getString("targets-v4", null))
+    assertNull(preferences().getString("targets-v4.unreadable", null))
+    assertEquals(listOf("gw store v4_unreadable"), logs)
+    assertTrue(logs.none { it.contains("secret-keep-me") })
+
+    // First write moves unreadable targets-v4 to targets-v4.unreadable before overwriting targets-v4.
+    val added = deck.upsertServer(target("https://new.example:8443", "new.example", 8443, "New"))
+    assertTrue(added != null)
+    assertEquals(futureV4, preferences().getString("targets-v4.unreadable", null))
+    assertEquals(listOf("https://new.example:8443"), store().list().map { it.origin })
+
+    // A second unreadable value must NOT overwrite the existing targets-v4.unreadable backup.
+    preferences().edit().putString("targets-v4", "second-corrupt-v4").commit()
+    val logs2 = mutableListOf<String>()
+    val deck2 = store(logs2)
+    assertTrue(deck2.list().isEmpty())
+    assertEquals(listOf("gw store v4_unreadable"), logs2)
+    assertTrue(deck2.upsertServer(target("https://another.example:8444", "another.example", 8444, "Another")) != null)
+    assertEquals(futureV4, preferences().getString("targets-v4.unreadable", null))
+    assertEquals(listOf("https://another.example:8444"), store().list().map { it.origin })
+  }
+
+  @Test
+  fun leftoverCompleteLegacyKeyCleanedWhenV4ExistsWhilePartialOrUnreadableKept() {
+    preferences().edit().clear().commit()
+    store().upsertServer(target("https://v4.example:7443", "v4.example", 7443, "V4"))
+    val completeV3 = JSONObject()
+      .put(
+        "targets",
+        org.json.JSONArray().put(
+          JSONObject()
+            .put("id", "old-1")
+            .put("origin", "https://old.example:7443")
+            .put("hostname", "old.example")
+            .put("port", 7443)
+            .put("label", "Old")
+            .put("fingerprint", "A".repeat(64)),
+        ),
+      )
+    preferences().edit().putString("targets-v3", completeV3.toString()).commit()
+    assertEquals(1, store().list().size)
     assertNull(preferences().getString("targets-v3", null))
+
+    // Leftover partial v3 is NOT deleted when v4 already exists.
+    val partialV3 = JSONObject()
+      .put(
+        "targets",
+        org.json.JSONArray()
+          .put(
+            JSONObject()
+              .put("id", "old-1")
+              .put("origin", "https://old.example:7443")
+              .put("hostname", "old.example")
+              .put("port", 7443)
+              .put("label", "Old")
+              .put("fingerprint", "A".repeat(64)),
+          )
+          .put(JSONObject().put("origin", "broken")),
+      )
+    preferences().edit().putString("targets-v3", partialV3.toString()).commit()
+    assertEquals(1, store().list().size)
+    assertEquals(partialV3.toString(), preferences().getString("targets-v3", null))
   }
 
   @Test
