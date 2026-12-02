@@ -28,7 +28,7 @@
 .browser-column-divider:hover,
 .browser-column-divider:focus-visible,
 .browser-column-divider.is-dragging {
-  background: var(--brass, var(--accent));
+  background: var(--brass);
 }
 
 .browser-column-divider[aria-disabled="true"] {
@@ -43,5 +43,5 @@
   min-width: 0;
   position: relative;
   overflow: hidden;
-  background: var(--bg-deep, var(--surface-panel));
+  background: var(--surface-panel);
 }
