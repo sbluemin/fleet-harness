@@ -587,6 +587,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
     getRenameCommand: () => undefined,
     getSessionLastActivityAt: () => null,
     isLive: () => false,
+    getSessionGeneration: () => null,
     getForegroundProcess: () => null,
     getShellLineState: () => null,
     onCwd: () => () => undefined,

@@ -184,7 +184,14 @@ export function registerStandaloneCliRoutes(
         ...(colorScheme ? { colorScheme } : {}),
         ...(role ? { role } : {}),
       });
-      ctx.host.http.writeJson(res, 200, { ...ticket, cli, commodoreId: current.commodoreId, theaterId: current.theaterId });
+      const generation = terminalRuntime.getSessionGeneration(sessionId);
+      ctx.host.http.writeJson(res, 200, {
+        ...ticket,
+        ...(generation !== null ? { generation } : {}),
+        cli,
+        commodoreId: current.commodoreId,
+        theaterId: current.theaterId,
+      });
       return true;
     }
     if (path === "/stop") {

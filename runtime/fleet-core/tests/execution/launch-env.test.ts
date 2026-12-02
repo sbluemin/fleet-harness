@@ -265,6 +265,7 @@ describe("standalone Claude Code CLI launch", () => {
       registerLaunchResolver: () => () => {},
       onExit: () => () => {},
       isLive: () => false,
+      getSessionGeneration: () => null,
       issueTicket: (context: TerminalTicketContext) => {
         issued.push(context);
         return { ticket: "tok-1", ttlMs: 10_000, role: "control" as const };
@@ -280,8 +281,58 @@ describe("standalone Claude Code CLI launch", () => {
     const handled = await routeHandler!({ req: { method: "POST" }, res: {}, pathname: "/api/v1/standalone-cli/ticket" });
     expect(handled).toBe(true);
     expect(responses[0]?.status).toBe(200);
+    expect(responses[0]?.body).not.toHaveProperty("generation");
     expect(issued).toHaveLength(1);
     expect(issued[0]?.cwd).toBe("/work/main");
     expect(issued[0]?.additionalDirectories).toEqual(["/work/extra"]);
+  });
+
+  it("omits generation before PTY launch and includes generation on live standalone-cli tickets", async () => {
+    let routeHandler: ((input: { req: { method: string }; res: unknown; pathname: string }) => Promise<boolean>) | null = null;
+    const responses: Array<{ status: number; body: Record<string, unknown> }> = [];
+    let currentGeneration: number | null = null;
+    const ctx = {
+      basePath: "/api/v1",
+      host: {
+        lifecycle: { registerCleanup: () => {} },
+        security: { isTerminalAuthorized: () => true },
+        http: {
+          readJsonBody: async () => ({ cli: "claude", commodoreId: "comm-1", theaterId: "t-main" }),
+          writeJson: (_res: unknown, status: number, body: Record<string, unknown>) => { responses.push({ status, body }); },
+        },
+        paths: {
+          listCommodoreTheaters: () => [{ id: "t-main", label: "main" }],
+          resolveCommodoreTheaterPath: (_commodoreId: string, theaterId: string) => (theaterId === "t-main" ? "/work/main" : null),
+        },
+      },
+      registerRouter: (_path: string, handler: typeof routeHandler) => { routeHandler = handler; },
+    } as unknown as ConsoleRuntimeContext;
+    const terminalRuntime = {
+      registerLaunchResolver: () => () => {},
+      onExit: () => () => {},
+      isLive: () => currentGeneration !== null,
+      getSessionGeneration: () => currentGeneration,
+      issueTicket: () => ({ ticket: "tok-gen", ttlMs: 10_000, role: "control" as const }),
+      invalidateTicketsForSession: () => {},
+      terminate: () => {},
+    } as unknown as TerminalRuntime;
+
+    registerStandaloneCliRoutes(ctx, terminalRuntime, {
+      aiGateway: { routePath: "/api/v1/ai-gateway", origin: () => "http://127.0.0.1:4100" },
+    });
+
+    await routeHandler!({ req: { method: "POST" }, res: {}, pathname: "/api/v1/standalone-cli/ticket" });
+    expect(responses[0]).toEqual({
+      status: 200,
+      body: { ticket: "tok-gen", ttlMs: 10_000, role: "control", cli: "claude", commodoreId: "comm-1", theaterId: "t-main" },
+    });
+    expect("generation" in (responses[0]?.body ?? {})).toBe(false);
+
+    currentGeneration = 1700000000001;
+    await routeHandler!({ req: { method: "POST" }, res: {}, pathname: "/api/v1/standalone-cli/ticket" });
+    expect(responses[1]).toEqual({
+      status: 200,
+      body: { ticket: "tok-gen", ttlMs: 10_000, role: "control", generation: 1700000000001, cli: "claude", commodoreId: "comm-1", theaterId: "t-main" },
+    });
   });
 });

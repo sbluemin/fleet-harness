@@ -145,6 +145,8 @@ export interface TerminalSessionManager {
   getSessionLastActivityAt(sessionId: string): number | null;
   /** 이 id의 PTY가 지금 살아 있는가. */
   hasSession(sessionId: string): boolean;
+  /** 살아 있는 PTY의 단조 증가 세대 번호. PTY가 아직 없거나 끝났으면 null. */
+  getSessionGeneration(sessionId: string): number | null;
   /**
    * 프롬프트 표식(OSC 133;A)으로 본 셸 줄 상태. 표식을 읽지 않는 세션이면 null.
    * - promptSeen: 첫 프롬프트를 그렸다(rc 실행이 끝났다).

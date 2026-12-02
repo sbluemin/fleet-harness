@@ -91,6 +91,7 @@ async function createHarness() {
     getRenameCommand: () => undefined,
     getSessionLastActivityAt: () => null,
     isLive: () => false,
+    getSessionGeneration: () => null,
     getForegroundProcess: () => null,
     getShellLineState: () => null,
     onCwd: () => () => undefined,

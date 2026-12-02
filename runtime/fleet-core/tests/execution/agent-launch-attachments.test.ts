@@ -159,6 +159,7 @@ async function createHarness(options: { readonly attachError?: Error } = {}) {
     getRenameCommand: () => undefined,
     getSessionLastActivityAt: (objectiveId) => (liveSessions.has(objectiveId) ? 5 : null),
     isLive: () => false,
+    getSessionGeneration: () => null,
     getForegroundProcess: () => null,
     getShellLineState: () => null,
     onCwd: () => () => undefined,
