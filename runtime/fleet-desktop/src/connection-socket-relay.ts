@@ -184,10 +184,10 @@ interface PendingIncomingMessage {
   readonly byteLength: number;
 }
 
-interface OpenedWebSocket {
+export interface OpenedWebSocket {
   readonly ws: WebSocket;
-  readonly earlyMessages: PendingIncomingMessage[];
-  readonly earlyClose: { readonly code: number; readonly reason: string; readonly hadError: boolean } | null;
+  /** `RelayedWebSocketSession`이 자체 error 리스너를 붙인 뒤 호출해 영구 안전 리스너의 미부착 경고를 끈다. */
+  markSessionAttached(): void;
 }
 
 /**
@@ -195,16 +195,19 @@ interface OpenedWebSocket {
  * - 원격 HTTPS는 먼저 `connectPinnedTlsSocket`으로 인증서 SHA-256 지문을 검증한 뒤에만
  *   그 소켓을 `ws`의 `createConnection`으로 넘긴다(지문 불일치 시 HTTP/WS 바이트 0바이트 전송).
  * - `perMessageDeflate: false`로 RSV1~3 비트를 엄격히 차단하고, `maxPayload`로 조각 합계 크기를 제한한다.
- * - `"open"` 직후 즉시 `ws.pause()`를 걸어 `socketOpen` 응답이 문서로 돌아가기 전 도착한 초기 프레임을
- *   순서대로 보관한다.
+ * - 생성 시점에 떼지 않는 영구 `"error"` 리스너를 붙여 `"open"` 직후~세션 부착 사이 또는
+ *   `busy`/`disposed` 정리 경로에서 리스너 없는 EventEmitter error로 메인 프로세스가 죽지 않게 한다.
+ * - `"open"` 직후 즉시 `ws.pause()`를 걸어 `socketOpen` 응답이 문서로 돌아간 뒤에 상류 읽기를 시작한다.
  */
-async function openPinnedWebSocket(params: {
+export async function openPinnedWebSocket(params: {
+  readonly connectionId: string;
   readonly origin: string;
   readonly expectedFingerprint: string | null;
   readonly pathWithQuery: string;
   readonly cookieHeader: string | null;
   readonly maxIncomingMessageBytes: number;
   readonly timeoutMs: number;
+  readonly log?: (message: string) => void;
 }): Promise<OpenedWebSocket> {
   const parsed = new URL(params.origin);
   const isHttps = parsed.protocol === "https:";
@@ -236,8 +239,7 @@ async function openPinnedWebSocket(params: {
   return new Promise<OpenedWebSocket>((resolve, reject) => {
     let settled = false;
     let opened = false;
-    const earlyMessages: PendingIncomingMessage[] = [];
-    let earlyClose: { readonly code: number; readonly reason: string; readonly hadError: boolean } | null = null;
+    let sessionAttached = false;
 
     const ws = new WebSocket(wsUrl, {
       origin: parsed.origin,
@@ -252,6 +254,14 @@ async function openPinnedWebSocket(params: {
           createConnection: () => preVerifiedTlsSocket!,
         }
         : {}),
+    });
+
+    // 영구 error 리스너(절대 제거하지 않는다):
+    // open~세션 부착 구간이나 busy/disposed 경로의 ws.terminate() 뒤 오류가 나도
+    // 미처리 EventEmitter error로 메인 프로세스가 죽지 않게 막고, 세션이 없을 때만 연결 id로 한 줄 기록한다.
+    ws.on("error", () => {
+      if (!opened || sessionAttached) return;
+      params.log?.(`socket-relay ws error without attached session id=${params.connectionId}`);
     });
 
     const failBeforeOpen = (err: Error): void => {
@@ -275,41 +285,15 @@ async function openPinnedWebSocket(params: {
       failBeforeOpen(new Error(statusCode === 401 ? "unauthorized" : `ws_upgrade_status_${statusCode}`));
     };
 
-    const onEarlyMessage = (raw: RawData, isBinary: boolean): void => {
-      const buf = rawDataToBuffer(raw);
-      if (isBinary) {
-        const copy = new Uint8Array(buf.byteLength);
-        copy.set(buf);
-        earlyMessages.push({ data: copy, byteLength: copy.byteLength });
-      } else {
-        const text = buf.toString("utf8");
-        earlyMessages.push({ data: text, byteLength: Buffer.byteLength(text, "utf8") });
-      }
-    };
-
-    const onError = (err: Error): void => {
+    const onErrorBeforeOpen = (err: Error): void => {
       if (!opened) {
         failBeforeOpen(err);
-        return;
-      }
-      if (earlyClose === null) {
-        const mapped = mapWsErrorToClose(err);
-        earlyClose = { code: mapped.code, reason: mapped.reason, hadError: true };
-        try {
-          ws.terminate();
-        } catch {
-          // ignore
-        }
       }
     };
 
-    const onClose = (code: number, reasonBuf: Buffer): void => {
+    const onCloseBeforeOpen = (): void => {
       if (!opened) {
         failBeforeOpen(new Error("ws_upgrade_closed"));
-        return;
-      }
-      if (earlyClose === null) {
-        earlyClose = { code, reason: reasonBuf.toString("utf8"), hadError: false };
       }
     };
 
@@ -319,28 +303,27 @@ async function openPinnedWebSocket(params: {
       ws.pause();
       if (settled) return;
       settled = true;
-      ws.removeListener("unexpected-response", onUnexpectedResponse);
-      ws.removeListener("open", onOpen);
-      // early 리스너는 RelayedWebSocketSession 생성자에서 인계될 때까지 그대로 둔다(동일 틱 내).
-      ws.removeListener("message", onEarlyMessage);
-      ws.removeListener("error", onError);
-      ws.removeListener("close", onClose);
-      resolve({ ws, earlyMessages, earlyClose });
+      // 핸드셰이크 전용 리스너만 떼고, 영구 error 리스너는 유지한 채 호출자에게 넘긴다.
+      cleanupPreOpen();
+      resolve({
+        ws,
+        markSessionAttached() {
+          sessionAttached = true;
+        },
+      });
     };
 
     const cleanupPreOpen = (): void => {
       ws.removeListener("open", onOpen);
       ws.removeListener("unexpected-response", onUnexpectedResponse);
-      ws.removeListener("message", onEarlyMessage);
-      ws.removeListener("error", onError);
-      ws.removeListener("close", onClose);
+      ws.removeListener("error", onErrorBeforeOpen);
+      ws.removeListener("close", onCloseBeforeOpen);
     };
 
     ws.once("open", onOpen);
     ws.once("unexpected-response", onUnexpectedResponse);
-    ws.on("message", onEarlyMessage);
-    ws.on("error", onError);
-    ws.on("close", onClose);
+    ws.on("error", onErrorBeforeOpen);
+    ws.on("close", onCloseBeforeOpen);
   });
 }
 
@@ -386,13 +369,6 @@ class RelayedWebSocketSession {
     this.emitClosed = params.emitClosed;
     this.onFinalized = params.onFinalized;
 
-    if (params.opened.earlyMessages.length > 0) {
-      this.pendingDelivery.push(...params.opened.earlyMessages);
-    }
-    if (params.opened.earlyClose !== null) {
-      this.pendingClose = params.opened.earlyClose;
-    }
-
     this.ws.on("message", (raw: RawData, isBinary: boolean) => {
       if (this.disposed) return;
       const buf = rawDataToBuffer(raw);
@@ -423,11 +399,17 @@ class RelayedWebSocketSession {
       if (this.disposed) return;
       this.scheduleClose(code, reasonBuf.toString("utf8"), false);
     });
+
+    params.opened.markSessionAttached();
   }
 
   start(): void {
     if (this.disposed || this.started) return;
     this.started = true;
+    if (this.ws.readyState === WebSocket.CLOSED && !this.pendingClose) {
+      this.scheduleClose(1006, "", true);
+      return;
+    }
     this.drainPendingDelivery();
     if (!this.disposed && !this.pendingClose && this.pendingDelivery.length === 0 && this.availableCreditBytes > 0) {
       this.ws.resume();
@@ -716,12 +698,14 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     let openedWs: OpenedWebSocket;
     try {
       openedWs = await openPinnedWebSocket({
+        connectionId: connection.id,
         origin: freshConn.origin,
         expectedFingerprint: isRemote ? freshConn.fingerprint : null,
         pathWithQuery: `${TERMINAL_WS_PATH}?ticket=${encodeURIComponent(ticket)}`,
         cookieHeader: isRemote ? (freshCreds?.cookieHeader ?? null) : null,
         maxIncomingMessageBytes,
         timeoutMs: upgradeTimeoutMs,
+        ...(deps.log ? { log: deps.log } : {}),
       });
     } catch (error: unknown) {
       if (error instanceof RelayPinMismatchError) {

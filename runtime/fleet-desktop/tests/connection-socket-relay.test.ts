@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import {
   createConnectionSocketRelay,
+  openPinnedWebSocket,
   type SocketClosedPush,
   type SocketMessagePush,
 } from "../src/connection-socket-relay.js";
@@ -798,5 +799,51 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
       { path: "/api/v1/standalone-cli/ticket", origin: homeOrigin, auth: undefined, secFetchSite: "same-origin" },
       { path: "/api/v1/agent/ticket", origin: homeOrigin, auth: undefined, secFetchSite: "same-origin" },
     ]);
+  });
+
+  it("keeps a permanent error listener on ws immediately after open so pre-session errors never crash the process and log id only", async () => {
+    const server = await startWsHttpsServer({
+      onTicket(_req, _body, res) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "pre-session-secret-ticket", ttlMs: 10_000 }));
+      },
+      onUpgrade() {
+        // stay open
+      },
+    });
+
+    const logs: string[] = [];
+    const opened = await openPinnedWebSocket({
+      connectionId: "remote-pre-err-1",
+      origin: server.origin,
+      expectedFingerprint: FP_A,
+      pathWithQuery: "/api/v1/terminal/ws?ticket=pre-session-secret-ticket",
+      cookieHeader: null,
+      maxIncomingMessageBytes: 4 * 1024 * 1024,
+      timeoutMs: 5_000,
+      log: (line) => logs.push(line),
+    });
+    cleanups.push(() => {
+      try { opened.ws.terminate(); } catch { /* ignore */ }
+    });
+
+    // Permanent error listener is present BEFORE any session attaches.
+    expect(opened.ws.listenerCount("error")).toBeGreaterThanOrEqual(1);
+
+    // Emitting an error immediately after open (before session attaches) must NOT throw!
+    expect(() => {
+      opened.ws.emit("error", new Error(`synthetic pre-session failure ${server.origin}`));
+    }).not.toThrow();
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("remote-pre-err-1");
+    expect(logs[0]).not.toContain("127.0.0.1");
+    expect(logs[0]).not.toContain(String(server.port));
+    expect(logs[0]).not.toContain("pre-session-secret-ticket");
+
+    // Once session attaches, the permanent guard yields to the session's listener without duplicate logs.
+    opened.markSessionAttached();
+    opened.ws.emit("error", new Error("post-attach"));
+    expect(logs).toHaveLength(1);
   });
 });

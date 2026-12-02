@@ -38,6 +38,7 @@ export interface DiagnosticRuntimeContext {
   readonly preloadDomains?: readonly BridgeDomainKey[];
   readonly fakeFallbackDomains?: readonly BridgeDomainKey[];
   readonly shellFakeMethods?: readonly string[];
+  readonly connectionsFakeMethods?: readonly string[];
   readonly onPreloadTopics?: readonly string[];
   readonly onFakeTopics?: readonly string[];
   readonly fake?: MemoryDesktopBridgeController;
@@ -228,6 +229,7 @@ function DiagnosticApp({
     context.fakeFallbackDomains
     ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] === "fake-fallback");
   const shellFakeMethods = context.shellFakeMethods ?? [];
+  const connectionsFakeMethods = context.connectionsFakeMethods ?? [];
   const onPreloadTopics = context.onPreloadTopics ?? [];
   const onFakeTopics = context.onFakeTopics ?? [];
   const [theme, setTheme] = useState<"dark" | "light">(
@@ -956,13 +958,14 @@ function DiagnosticApp({
             </span>
           ))}
         </div>
-        {(fakeFallbackDomains.length > 0 || shellFakeMethods.length > 0 || onFakeTopics.length > 0) && (
+        {(fakeFallbackDomains.length > 0 || shellFakeMethods.length > 0 || connectionsFakeMethods.length > 0 || onFakeTopics.length > 0) && (
           <pre className="diag-pre" data-testid="bridge-domain-details-json">
             {JSON.stringify(
               {
                 preloadDomains,
                 fakeFallbackDomains,
                 shellFakeMethods,
+                connectionsFakeMethods,
                 onPreloadTopics,
                 onFakeTopics,
               },

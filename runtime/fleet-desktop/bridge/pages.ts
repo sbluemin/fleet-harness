@@ -7,11 +7,11 @@
  * - Node·DOM·Electron을 가져오지 않는다.
  */
 
-import {
-  isValidConnectionId,
-  type BridgeActionSpec,
-  type BridgeEventAudience,
-  type BridgeEventSpec,
+import { isValidConnectionId } from "./connections.js";
+import type {
+  BridgeActionSpec,
+  BridgeEventAudience,
+  BridgeEventSpec,
 } from "./shell.js";
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,120}$/u;

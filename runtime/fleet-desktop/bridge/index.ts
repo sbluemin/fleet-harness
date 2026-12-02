@@ -10,6 +10,10 @@
  * - Node·DOM·Electron을 가져오지 않는다.
  */
 
+import {
+  CONNECTIONS_BRIDGE_EVENTS,
+  type BridgeConnectionRecord,
+} from "./connections.js";
 import type {
   BridgePagePresentationEntry,
   BridgePageViewport,
@@ -25,6 +29,7 @@ import {
   type BridgeWindowState,
 } from "./shell.js";
 
+export * from "./connections.js";
 export * from "./pages.js";
 export * from "./popups.js";
 export * from "./shell.js";
@@ -44,36 +49,6 @@ export function bridgeRejectionError(reason: BridgeRejectionReason): Error {
 }
 
 // ─── Bootstrap & Shared DTOs (bridge-needs-screen.md §1) ──────────────────────
-
-export type BridgeConnectionStatus =
-  | "connecting"
-  | "open"
-  | "reconnecting"
-  | "unauthorized"
-  | "incompatible"
-  | "closed";
-
-export interface BridgeApiContractInfo {
-  readonly contract: { readonly major: number; readonly minor: number };
-  readonly server: { readonly id: string; readonly version: string };
-  readonly capabilities: readonly string[];
-}
-
-export interface BridgeConnectionRecord {
-  /** 메인이 발급한 불투명 연결 id (1..64자, 콜론 금지). 출처·지문·자격 없음. */
-  readonly id: string;
-  readonly kind: "home" | "remote";
-  readonly label: string;
-  readonly status: BridgeConnectionStatus;
-  readonly contract: BridgeApiContractInfo | null;
-  readonly access: "full" | "monitoring" | null;
-  readonly closed?: boolean;
-  readonly requiresJoin?: boolean;
-}
-
-export type BridgeExternalAddResult =
-  | { readonly ok: true; readonly id: string }
-  | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number };
 
 export type BridgeAppUpdateState =
   | { readonly phase: "idle" }
@@ -160,21 +135,7 @@ export const DESKTOP_BRIDGE_DOMAINS = {
 
 export const DESKTOP_BRIDGE_EVENTS = {
   ...SHELL_BRIDGE_EVENTS,
-  "connections.changed": {
-    topic: "connections.changed",
-    subscribeMethod: "connectionsChanged",
-    audience: "main",
-    _payload: undefined as unknown as {
-      readonly all: readonly BridgeConnectionRecord[];
-      readonly homeId: string | null;
-    },
-  },
-  "connections.externalAdd": {
-    topic: "connections.externalAdd",
-    subscribeMethod: "connectionsExternalAdd",
-    audience: "main",
-    _payload: undefined as unknown as BridgeExternalAddResult,
-  },
+  ...CONNECTIONS_BRIDGE_EVENTS,
 } as const;
 
 export type DesktopBridgeDomains = typeof DESKTOP_BRIDGE_DOMAINS;
