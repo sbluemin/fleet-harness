@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.9, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.10, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -282,10 +282,13 @@ export interface WindowControls {
 }
 
 export interface TitleBar {
+  /** The height of the top strip as the screen designs it, in CSS pixels. The runtime lines the native window buttons up with it. */
+  setBand(height: number): void;
   /**
    * Space the native window buttons take from the top strip, in CSS pixels of the screen document (already divided by zoom).
-   * `leading` and `trailing` are boxes measured from the top-left and top-right corner, outer margin included; null when that
-   * corner is free (the other platform's side, fullscreen). Changes on zoom and fullscreen.
+   * `bandHeight` is the height the runtime applied from the last `setBand`. `leading` and `trailing` are boxes measured from the
+   * top-left and top-right corner, outer margin included; null when that corner is free (the other platform's side, fullscreen).
+   * Changes on zoom and fullscreen.
    */
   readonly cutouts: SlotValue<{
     readonly bandHeight: number;
@@ -369,7 +372,7 @@ The one place where a Fleet Browser surface meets the screen, and the **only coo
 export interface PageSurface {
   /** `ServerConnection.id` of the server the surface belongs to. */
   readonly connectionId: string;
-  /** The surface's identifier within that server, as the server's API names it. */
+  /** The surface's identifier within that server, as the server's API names it. It does not name a space: one surface holds that server's spaces, and `selectSpace` picks among them. */
   readonly surfaceId: string;
 }
 
@@ -382,10 +385,10 @@ export interface PageSlot {
   /** Size of the page area the runtime applied inside the host, in CSS pixels. Null while nothing is attached. */
   readonly viewport: SlotValue<{ readonly width: number; readonly height: number } | null>;
   /**
-   * The surface the person is working with now, whether or not it is attached. A detached browser window follows it, and so
-   * does the next open of a closed column. Null when there is none.
+   * Choose which space of a surface is shown, whether or not the surface is attached. A detached browser window follows it,
+   * and so does the next open of a closed column. `spaceId` is the space's identifier as that server's API names it.
    */
-  setCurrentSurface(surface: PageSurface | null): void;
+  selectSpace(surface: PageSurface, spaceId: string): void;
   /**
    * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
    * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.
@@ -399,7 +402,7 @@ What the host holds: **the whole Fleet Browser surface, chrome included.** Insid
 | Belongs to the screen | Belongs to the runtime |
 |---|---|
 | Where the host sits: column widths, divider dragging, showing and hiding the surface | Everything inside the host: chrome, the page area, the native page view and its bounds |
-| Choosing which surface of which connection to show | Detached browser windows |
+| Choosing which surface of which connection to show, and which space of it (`selectSpace`) | Detached browser windows |
 | | A remote server's view-only and remote-control surfaces: they arrive through the same `attach`, and the runtime draws the relayed frames in the page area |
 
 Rules:
@@ -632,3 +635,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.7 | 2026-12-02 | Section 7.1 added (core lane): remote-attach credentials, the join request and its `200 {access}` answer, the order of opening a connection, the session-end and re-pairing signals, one re-join per reason-less 401. Section 7: the socket Origin gate covers terminal and chat and matches `fleet-desktop://app` exactly. Section 6.1: where `access` comes from. Section 8: only the control-reclaim `reclaimed` is removed; idle expiry and re-attach. |
 | v0.8 | 2026-12-02 | Section 6.1 (mobile lane): `ServerConnection.reopen()`, required of every runtime; `closed` is left only through it and survives app restarts; requests on a closed connection do not reach the server. Section 4: the order of changing the slot file before and after the baseline. |
 | v0.9 | 2026-12-02 | Section 6.2 OPEN answered (screen-web lane): `shell.layout`, `shell.signalReady`, `window.titleBar` (`cutouts`, `setBackdropTransparent`), `preferences.systemScheme`, `managed.requestPermission`. Section 6.4: `setForwardedShortcuts` and `setCurrentSurface` (which surface a detached window and a reopened column follow). Section 6.1: `ServerConnection.detail`, display only. |
+| v0.10 | 2026-12-02 | Desktop lane's two objections to v0.9. `TitleBar.setBand(height)`: the strip height is the screen's design value and flows screen to runtime; `cutouts.bandHeight` is what the runtime applied. `PageSlot.selectSpace(surface, spaceId)` replaces `setCurrentSurface`: a surface holds a server's spaces and `surfaceId` does not name one. |

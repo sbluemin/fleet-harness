@@ -131,10 +131,13 @@ export interface WindowControls {
 }
 
 export interface TitleBar {
+  /** The height of the top strip as the screen designs it, in CSS pixels. The runtime lines the native window buttons up with it. */
+  setBand(height: number): void;
   /**
    * Space the native window buttons take from the top strip, in CSS pixels of the screen document (already divided by zoom).
-   * `leading` and `trailing` are boxes measured from the top-left and top-right corner, outer margin included; null when that
-   * corner is free (the other platform's side, fullscreen). Changes on zoom and fullscreen.
+   * `bandHeight` is the height the runtime applied from the last `setBand`. `leading` and `trailing` are boxes measured from the
+   * top-left and top-right corner, outer margin included; null when that corner is free (the other platform's side, fullscreen).
+   * Changes on zoom and fullscreen.
    */
   readonly cutouts: SlotValue<{
     readonly bandHeight: number;
@@ -192,7 +195,7 @@ export interface PopupLayerSlot {
 export interface PageSurface {
   /** `ServerConnection.id` of the server the surface belongs to. */
   readonly connectionId: string;
-  /** The surface's identifier within that server, as the server's API names it. */
+  /** The surface's identifier within that server, as the server's API names it. It does not name a space: one surface holds that server's spaces, and `selectSpace` picks among them. */
   readonly surfaceId: string;
 }
 
@@ -205,10 +208,10 @@ export interface PageSlot {
   /** Size of the page area the runtime applied inside the host, in CSS pixels. Null while nothing is attached. */
   readonly viewport: SlotValue<{ readonly width: number; readonly height: number } | null>;
   /**
-   * The surface the person is working with now, whether or not it is attached. A detached browser window follows it, and so
-   * does the next open of a closed column. Null when there is none.
+   * Choose which space of a surface is shown, whether or not the surface is attached. A detached browser window follows it,
+   * and so does the next open of a closed column. `spaceId` is the space's identifier as that server's API names it.
    */
-  setCurrentSurface(surface: PageSurface | null): void;
+  selectSpace(surface: PageSurface, spaceId: string): void;
   /**
    * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
    * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.
