@@ -1,6 +1,8 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 
 import {
+  POPUP_LAYER_SLOT_IDS,
+  bridgeRejectionError,
   isSrgbHexColor,
   type BridgeAppearanceInput,
   type BridgeConnectionRecord,
@@ -8,7 +10,9 @@ import {
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
   type DesktopBootstrapData,
+  type DesktopBridgeCallerContext,
   type DesktopBridgeHandlers,
+  type DetachedWindowBootstrapData,
 } from "../bridge/index.js";
 import type { ConnectionJoinExecutor } from "./connection-join.js";
 import type { ConnectionProjection, ConnectionRegistry } from "./connection-registry.js";
@@ -17,6 +21,7 @@ import type { ConnectionSocketRelay } from "./connection-socket-relay.js";
 import type { DesktopState } from "./desktop-state.js";
 import type { DeviceStorage } from "./device-storage.js";
 import type { ManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
+import { pickDetachedThemeStorageEntries, type PageSlotController } from "./page-slot-controller.js";
 import type { ScreenBridge } from "./screen-bridge.js";
 import { CANVAS_FAR_BACKGROUND_COLOR, CONVERSATION_TOP_ROW, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
 
@@ -106,6 +111,23 @@ export interface OwnScreenConnectionsPorts {
   readonly managedLifecycle: Pick<ManagedLifecycleBridge, "run">;
 }
 
+export type OwnScreenPagesPorts = Pick<
+  PageSlotController<any>,
+  | "attach"
+  | "setBounds"
+  | "detach"
+  | "selectSpace"
+  | "focusWindow"
+  | "closeWindow"
+  | "setForwardedShortcuts"
+  | "attachmentResult"
+  | "setPopupSlots"
+  | "setPopupState"
+  | "getDetachedWindow"
+  | "getDetachedWindowBoundsInfo"
+  | "getBootstrapPages"
+>;
+
 export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
@@ -116,6 +138,7 @@ export interface OwnScreenControllerDeps {
   readonly openExternal: (url: string) => Promise<void>;
   readonly getWindow: () => OwnScreenWindowLike | null;
   readonly connections?: OwnScreenConnectionsPorts;
+  readonly pages?: OwnScreenPagesPorts;
   readonly onBandChanged?: (bandHeight: number) => void;
   readonly onAppearanceChanged?: (appearance: BridgeAppearanceInput, backdropTransparent: boolean) => void;
   readonly onLocaleChanged?: (locale: string) => void;
@@ -127,6 +150,7 @@ export interface OwnScreenControllerDeps {
 export interface OwnScreenController {
   readonly handlers: DesktopBridgeHandlers;
   getBootstrapData(): DesktopBootstrapData;
+  getDetachedBootstrapData(caller: DesktopBridgeCallerContext): DetachedWindowBootstrapData;
   /** 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매로 넘긴다. 출처는 메인에만 남긴다. */
   registerHomeServerConnection(home: HomeServerConnectionSeam): void;
   homeServerConnection(): HomeServerConnectionSeam | null;
@@ -239,6 +263,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       locale = nextLocale;
       deps.desktopState.locale.save(nextLocale);
       deps.onLocaleChanged?.(nextLocale);
+      activeBridge?.emitTopic("detached.localeChanged", { locale: nextLocale });
       return { ok: true as const };
     },
 
@@ -249,6 +274,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       }
       appearance = nextAppearance;
       applyNativeAppearance();
+      activeBridge?.emitTopic("detached.themeChanged", { theme: appearance.scheme });
       return { ok: true as const };
     },
 
@@ -267,13 +293,26 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       }
     },
 
-    "shell.windowMinimize": () => {
+    "shell.windowMinimize": (_args, caller) => {
+      if (caller.role === "detached") {
+        const detachedWin = deps.pages?.getDetachedWindow(caller.windowId) ?? null;
+        if (detachedWin && !detachedWin.isDestroyed()) detachedWin.minimize();
+        return { ok: true as const };
+      }
       const win = deps.getWindow();
       if (win && !win.base.isDestroyed()) win.base.minimize();
       return { ok: true as const };
     },
 
-    "shell.windowToggleMaximize": () => {
+    "shell.windowToggleMaximize": (_args, caller) => {
+      if (caller.role === "detached") {
+        const detachedWin = deps.pages?.getDetachedWindow(caller.windowId) ?? null;
+        if (detachedWin && !detachedWin.isDestroyed()) {
+          if (detachedWin.isMaximized()) detachedWin.unmaximize();
+          else detachedWin.maximize();
+        }
+        return { ok: true as const };
+      }
       const win = deps.getWindow();
       if (win && !win.base.isDestroyed()) {
         if (win.base.isMaximized()) win.base.unmaximize();
@@ -282,7 +321,12 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "shell.windowClose": () => {
+    "shell.windowClose": (_args, caller) => {
+      if (caller.role === "detached") {
+        const detachedWin = deps.pages?.getDetachedWindow(caller.windowId) ?? null;
+        if (detachedWin && !detachedWin.isDestroyed()) detachedWin.close();
+        return { ok: true as const };
+      }
       const win = deps.getWindow();
       if (win && !win.base.isDestroyed()) win.base.close();
       return { ok: true as const };
@@ -371,6 +415,72 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       deps.connections?.socketRelay.socketClose(socketId, code, reason, caller.sender);
       return { ok: true as const };
     },
+
+    "pages.attach": (args, caller) => {
+      if (deps.pages) return deps.pages.attach(args, caller);
+      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
+      return { ok: true as const };
+    },
+
+    "pages.setBounds": (args, caller) => {
+      if (deps.pages) return deps.pages.setBounds(args, caller);
+      if (caller.role === "detached") {
+        if (
+          !caller.surface
+          || caller.surface.connectionId !== args.connectionId
+          || caller.surface.surfaceId !== args.surfaceId
+        ) {
+          throw bridgeRejectionError("unauthorized_frame");
+        }
+      }
+      return { ok: true as const };
+    },
+
+    "pages.detach": (args, caller) => {
+      if (deps.pages) return deps.pages.detach(args, caller);
+      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
+      return { ok: true as const };
+    },
+
+    "pages.selectSpace": (args, caller) => {
+      if (deps.pages) return deps.pages.selectSpace(args, caller);
+      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
+      return { ok: true as const };
+    },
+
+    "pages.focusWindow": (args, caller) => {
+      if (deps.pages) return deps.pages.focusWindow(args, caller);
+      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
+      return { ok: true as const };
+    },
+
+    "pages.closeWindow": (args, caller) => {
+      if (deps.pages) return deps.pages.closeWindow(args, caller);
+      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
+      return { ok: true as const };
+    },
+
+    "pages.setForwardedShortcuts": (args, caller) => {
+      if (deps.pages) return deps.pages.setForwardedShortcuts(args, caller);
+      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
+      return { ok: true as const };
+    },
+
+    "pages.attachmentResult": (args, caller) => {
+      if (deps.pages) return deps.pages.attachmentResult(args, caller);
+      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
+      return { ok: true as const };
+    },
+
+    "popups.setState": (args, caller) => {
+      if (deps.pages) return deps.pages.setPopupState(args, caller);
+      return { ok: true as const };
+    },
+
+    "popups.setSlots": (args, caller) => {
+      if (deps.pages) return deps.pages.setPopupSlots(args, caller);
+      return { ok: true as const };
+    },
   };
 
   return {
@@ -412,10 +522,12 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           canRequestPermission: platform === "darwin",
           canCaptureWindow: platform === "darwin" || platform === "win32",
         },
-        pages: {
-          viewport: null,
-          presentations: [],
-        },
+        pages: deps.pages
+          ? deps.pages.getBootstrapPages()
+          : {
+            viewport: null,
+            presentations: [],
+          },
         fonts: {
           scale: 1,
         },
@@ -424,7 +536,40 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           state: { phase: "idle" },
         },
         popupLayer: {
-          mode: "same-document",
+          mode: "view-pool",
+          slots: [...POPUP_LAYER_SLOT_IDS],
+        },
+      };
+    },
+
+    getDetachedBootstrapData(caller: DesktopBridgeCallerContext): DetachedWindowBootstrapData {
+      const storage = deps.deviceStorage.snapshot();
+      const detachedInfo = deps.pages?.getDetachedWindowBoundsInfo(caller.windowId) ?? null;
+      const cutouts = computeTitleBarCutouts({
+        platform: deps.platform,
+        fullscreen: detachedInfo?.fullscreen ?? false,
+        zoomFactor: detachedInfo?.zoom ?? 1,
+        bandHeight,
+      });
+      return {
+        schemaVersion: 1,
+        document: "browser-window",
+        platform,
+        surface: caller.surface ?? { connectionId: "home", surfaceId: "default" },
+        locale,
+        theme: appearance.scheme,
+        storage: {
+          entries: pickDetachedThemeStorageEntries(storage.entries),
+        },
+        titleBar: {
+          cutouts,
+        },
+        fonts: {
+          scale: 1,
+        },
+        popupLayer: {
+          mode: "view-pool",
+          slots: [...POPUP_LAYER_SLOT_IDS],
         },
       };
     },

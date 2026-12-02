@@ -93,10 +93,15 @@ interface ActiveAttachment {
   readonly teardown: () => void;
 }
 
+/** Contract v0.46 extension adding `closeWindow(surface)` while remaining assignable to `PageSlot`. */
+export interface DesktopPageSlot extends PageSlot {
+  closeWindow(surface: PageSurface): void;
+}
+
 export function createPageSlot(
   bridge: DesktopBridgeClient,
   options: PageSlotOptions = {},
-): { readonly slot: PageSlot; readonly dispose: () => void } {
+): { readonly slot: DesktopPageSlot; readonly dispose: () => void } {
   const mountChrome: MountBrowserChromeFn = options.mountBrowserChrome ?? defaultMountBrowserChrome;
   const chromeActions: ChromeBridgeClient = bridge.chrome ?? createFallbackChromeBridgeClient();
   // The chrome takes the contract's `PopupLayerSlot` (`root`, `hold`, `show`) as it is.
@@ -179,7 +184,7 @@ export function createPageSlot(
   const bySurface = new Map<string, ActiveAttachment>();
   const byHost = new Map<HTMLElement, ActiveAttachment>();
 
-  const slot: PageSlot = {
+  const slot: DesktopPageSlot = {
     attach(surface, host) {
       const key = surfaceKey(surface);
       bySurface.get(key)?.teardown();
@@ -338,6 +343,12 @@ export function createPageSlot(
     },
     focusWindow(surface) {
       void bridge.pages.focusWindow({
+        connectionId: surface.connectionId,
+        surfaceId: surface.surfaceId,
+      });
+    },
+    closeWindow(surface) {
+      void bridge.pages.closeWindow?.({
         connectionId: surface.connectionId,
         surfaceId: surface.surfaceId,
       });

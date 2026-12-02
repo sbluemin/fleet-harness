@@ -2,6 +2,7 @@ export {
   createChromeAttachmentBroker,
   type ChromeAttachmentBrokerDeps,
 } from "./attachment-broker.js";
+export { chromeControlFor } from "./control.js";
 export {
   createChromeBridgeHandlers,
   notifyDetachedWindowClosed,

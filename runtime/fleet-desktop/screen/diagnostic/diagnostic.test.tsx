@@ -215,6 +215,50 @@ describe("Diagnostic screen", () => {
           return { ok: true };
         },
       },
+      pages: {
+        async attach(args) {
+          realCalls.push({ method: "pages.attach", args });
+          return { ok: true };
+        },
+        async setBounds(args) {
+          realCalls.push({ method: "pages.setBounds", args });
+          return { ok: true };
+        },
+        async detach(args) {
+          realCalls.push({ method: "pages.detach", args });
+          return { ok: true };
+        },
+        async selectSpace(args) {
+          realCalls.push({ method: "pages.selectSpace", args });
+          return { ok: true };
+        },
+        async focusWindow(args) {
+          realCalls.push({ method: "pages.focusWindow", args });
+          return { ok: true };
+        },
+        async closeWindow(args) {
+          realCalls.push({ method: "pages.closeWindow", args });
+          return { ok: true };
+        },
+        async setForwardedShortcuts(args) {
+          realCalls.push({ method: "pages.setForwardedShortcuts", args });
+          return { ok: true };
+        },
+        async attachmentResult(args) {
+          realCalls.push({ method: "pages.attachmentResult", args });
+          return { ok: true };
+        },
+      },
+      popups: {
+        async setState(args) {
+          realCalls.push({ method: "popups.setState", args });
+          return { ok: true };
+        },
+        async setSlots(args) {
+          realCalls.push({ method: "popups.setSlots", args });
+          return { ok: true };
+        },
+      },
       on: {
         shellInsetsChanged: () => () => {},
         shellWindowStateChanged: () => () => {},
@@ -229,6 +273,10 @@ describe("Diagnostic screen", () => {
         connectionsWake: () => () => {},
         connectionsSocketMessage: () => () => {},
         connectionsSocketClosed: () => () => {},
+        pagesViewportChanged: () => () => {},
+        pagesPresentationChanged: () => () => {},
+        pagesHostRequest: () => () => {},
+        pagesAttachment: () => () => {},
       },
     };
 
@@ -238,15 +286,15 @@ describe("Diagnostic screen", () => {
       bootstrap: "preload",
       shell: "preload-partial",
       connections: "preload",
-      popups: "fake-fallback",
-      pages: "fake-fallback",
+      popups: "preload",
+      pages: "preload",
       chrome: "fake-fallback",
       fonts: "fake-fallback",
       updates: "fake-fallback",
       on: "preload-partial",
     });
-    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "on"]);
-    expect(resolved.fakeFallbackDomains).toEqual(["popups", "pages", "chrome", "fonts", "updates"]);
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "on"]);
+    expect(resolved.fakeFallbackDomains).toEqual(["chrome", "fonts", "updates"]);
 
     const slotsHandle = createDesktopScreenSlots(resolved.bridge);
     const mount = createDiagnosticMountScreen(resolved);
@@ -264,8 +312,8 @@ describe("Diagnostic screen", () => {
 
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
-      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,on");
-      expect(diagRoot?.getAttribute("data-fake-domains")).toBe("popups,pages,chrome,fonts,updates");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,on");
+      expect(diagRoot?.getAttribute("data-fake-domains")).toBe("chrome,fonts,updates");
       expect(rootEl.querySelector("[data-testid='domain-source-shell']")?.getAttribute("data-source")).toBe("preload-partial");
       expect(rootEl.querySelector("[data-testid='domain-source-connections']")?.getAttribute("data-source")).toBe("preload");
 

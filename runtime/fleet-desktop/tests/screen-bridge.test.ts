@@ -12,6 +12,8 @@ import {
   CONNECTIONS_BRIDGE_ACTIONS,
   DESKTOP_BRIDGE_ACTIONS_BY_NAME,
   DESKTOP_BRIDGE_EVENTS,
+  PAGES_BRIDGE_ACTIONS,
+  POPUPS_BRIDGE_ACTIONS,
   SHELL_BRIDGE_ACTIONS,
   createBridgeActionRegistry,
   isValidConnectionId,
@@ -155,6 +157,16 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "connections.socketSend": () => ({ ok: false }),
     "connections.socketAck": () => ({ ok: true }),
     "connections.socketClose": () => ({ ok: true }),
+    "pages.attach": () => ({ ok: true }),
+    "pages.setBounds": () => ({ ok: true }),
+    "pages.detach": () => ({ ok: true }),
+    "pages.selectSpace": () => ({ ok: true }),
+    "pages.focusWindow": () => ({ ok: true }),
+    "pages.closeWindow": () => ({ ok: true }),
+    "pages.setForwardedShortcuts": () => ({ ok: true }),
+    "pages.attachmentResult": () => ({ ok: true }),
+    "popups.setState": () => ({ ok: true }),
+    "popups.setSlots": () => ({ ok: true }),
   };
 }
 
@@ -407,16 +419,18 @@ describe("sandboxed preload API surface", () => {
     expect(Object.isFrozen(api)).toBe(true);
     expect(Object.isFrozen(api.bootstrap)).toBe(true);
     expect(Object.isFrozen(api.bootstrap.storage.entries)).toBe(true);
-    expect(Object.keys(api).sort()).toEqual(["bootstrap", "connections", "on", "shell"]);
+    expect(Object.keys(api).sort()).toEqual(["bootstrap", "connections", "on", "pages", "popups", "shell"]);
     expect("ipcRenderer" in api).toBe(false);
     expect("invoke" in api).toBe(false);
     expect("send" in api).toBe(false);
     expect("invoke" in api.shell).toBe(false);
     expect("invoke" in api.connections).toBe(false);
 
-    // Fixed methods match SHELL_BRIDGE_ACTIONS and CONNECTIONS_BRIDGE_ACTIONS 1:1
+    // Fixed methods match declared domain catalogs 1:1
     expect(Object.keys(api.shell).sort()).toEqual(Object.keys(SHELL_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.connections).sort()).toEqual(Object.keys(CONNECTIONS_BRIDGE_ACTIONS).sort());
+    expect(Object.keys(api.pages).sort()).toEqual(Object.keys(PAGES_BRIDGE_ACTIONS).sort());
+    expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 
