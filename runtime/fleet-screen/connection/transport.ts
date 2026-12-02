@@ -32,7 +32,10 @@ export type JoinOutcome =
    * not match the pinned fingerprint (in which case no request was sent). The connection becomes `unauthorized`.
    */
   | { readonly kind: "pairing-needed" }
-  /** 401 that carries a `reason`. The connection becomes `closed` and stays so until the person calls `reopen()`. */
+  /**
+   * 401 that carries a `reason`, whatever its value: a 1.0 server sends `reclaimed` only, and a value this build does not
+   * know closes as well. The connection becomes `closed` and stays so until the person calls `reopen()`.
+   */
   | { readonly kind: "ended"; readonly reason: string }
   /**
    * The server was not reached, or answered 429 or 503. `retryAfterMs` is the server's `Retry-After` in milliseconds, or
@@ -43,12 +46,14 @@ export type JoinOutcome =
 /**
  * What `ConnectionTransport.request` rejects with when there is no answer from the server to hand back. Any other
  * rejection is read as `unreachable`. An answer the server did give, 401 included, is resolved as a `Response`, never
- * rejected: the shared part reads the status and the `reason` itself.
+ * rejected: the shared part reads the status and the `reason` itself, and a 401 that carries a `reason` closes the
+ * connection whatever the value.
  */
 export interface TransportError extends Error {
   /**
-   * `unreachable`: the request did not reach the server. `pairing-needed`: the runtime refused to send it because the
-   * server's certificate no longer matches the pinned fingerprint.
+   * `unreachable`: the request did not reach the server. `pairing-needed`: the runtime did not send it, because the
+   * server's certificate no longer matches the pinned fingerprint or because the runtime holds no credential for this
+   * server.
    */
   readonly transport: "unreachable" | "pairing-needed";
 }
@@ -77,7 +82,10 @@ export interface TransportEventStream {
 export interface ClosedFlag {
   /** Read once when the connection is created. True means: do not contact the server until `reopen()`. */
   get(): boolean;
-  /** Called when the connection becomes `closed` (true) and when a join succeeds after `reopen()` (false). */
+  /**
+   * Called when the connection becomes `closed` (true) and when a join succeeds after `reopen()` (false). The runtime
+   * stores true. False is advisory everywhere: what lifts `closed` is the success of the `"reopen"` join itself.
+   */
   set(closed: boolean): void;
 }
 
