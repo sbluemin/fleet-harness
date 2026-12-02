@@ -5,5 +5,10 @@
   "exports": {
     ".": "./runtime/index.ts"
   },
-  "dependencies": {}
+  "dependencies": {
+    "@fleet-console/infra": "workspace:*",
+    "@fleet-console/lifecycle": "workspace:*",
+    "@fleet-console/process": "workspace:*",
+    "@fleet-console/protocol": "workspace:*"
+  }
 }

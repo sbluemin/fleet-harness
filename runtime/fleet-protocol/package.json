@@ -68,13 +68,31 @@
       "types": "./release/index.ts",
       "import": "./release/index.ts",
       "default": "./release/index.ts"
+    },
+    "./features/*": {
+      "types": "./features/*.ts",
+      "import": "./features/*.ts",
+      "default": "./features/*.ts"
+    },
+    "./foundation/*": {
+      "types": "./foundation/*.ts",
+      "import": "./foundation/*.ts",
+      "default": "./foundation/*.ts"
     }
   },
   "scripts": {
     "typecheck": "tsc --noEmit --incremental -p tsconfig.json"
   },
+  "dependencies": {
+    "@fleet-console/i18n": "workspace:*",
+    "@fleet-console/link": "workspace:*",
+    "@fleet-console/markdown": "workspace:*",
+    "zod": "^4.4.1"
+  },
   "devDependencies": {
     "@types/node": "^24.10.0",
+    "@types/react": "^19.0.0",
+    "react": "19.2.7",
     "typescript": "^6.0.2"
   }
 }
