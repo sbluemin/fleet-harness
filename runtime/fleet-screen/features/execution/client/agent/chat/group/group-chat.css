@@ -797,7 +797,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
   width: var(--popover-width);
   min-width: var(--popover-min-width);
   --focus-face: inset 0 0 0 100vmax var(--wash-hover);
-  max-width: calc(100vw - 32px);
+  max-width: calc(100 * var(--console-vw) - 32px);
 }
 .group-composer-pop.is-stop { left: auto; width: var(--popover-width); }
 /* 「+」 메뉴(SDK 부품)의 자리 — 캡슐 왼쪽 끝(감싼 칸의 안쪽 여백과 같은 자리)에 맞춰, 캡슐 테두리에 겹치지 않고 한 칸 띄워 위로 뜬다. */

@@ -1,14 +1,14 @@
 import { useSyncExternalStore } from "react";
 import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 import { createListenerSet } from "../../integration/listener-set.js";
-import type { ScreenStorage } from "../../runtime/screen-storage.js";
+import type { KeyValueStore, ScreenStorage } from "../../runtime/screen-storage.js";
+import type { ServerStore } from "../../runtime/server-store.js";
 import { getTransitionalServer, getTransitionalStorage, hasTransitionalStorage } from "../../runtime/transitional/index.js";
 
 /* 레일은 다중 고정(pin) 스택에서 단일 독점 슬롯으로 회귀했다 — 카드에는 패널이 하나만 상주한다.
-   - activePanelId: 카드에 상주하는 유일한 패널. localStorage에 영속.
-   - 아이콘 클릭은 배타 전환이다: 켜진 패널을 다시 눌러도 열린 채로 두고, 다른 패널을 누르면 교체된다.
-   - push/overlay 이원의 퇴역과 아레나 인셋 승계는 스택 시절 그대로다 — 열린 패널 폭이
-     아레나에서 항상 제외된다. */
+   서버별 상태(`core:rail`)는 `ServerStore.retain`과 `serverStore.storage`(`c:<id>:...`)에 분리 보관한다. */
+export const RAIL_STORE_RETAIN_KEY = "core:rail";
+
 interface RailStore {
   readonly activePanelId: string | null;
   /** 활성 패널의 확장 폭 요구(px) — 독점 슬롯이라 요구도 하나다. 패널 교체·닫힘에 0으로 리셋. */
@@ -26,13 +26,13 @@ interface RailStore {
   readonly detailOverlayLeft: number | null;
 }
 
-const PREFS_ACTIVE_PANEL = "fleet-console.rail.activePanelId";
-const LEGACY_PREFS_PINNED_PANELS = "fleet-console.rail.pinnedPanels";
-// 옛 아이콘 열의 접힘 선호 — 열이 도구모음으로 옮겨 가며 퇴역했다. 남은 값은 첫 로드에 걷는다.
-const LEGACY_PREFS_CHROME_EXPANDED = "fleet-console.rail.chromeExpanded";
-const listeners = createListenerSet();
-const personListeners = new Set<(open: boolean) => void>();
-let store: RailStore = {
+interface RailBucket {
+  state: RailStore;
+  hydratedStorage: ScreenStorage | null;
+  hydrated: boolean;
+}
+
+const INITIAL_RAIL_STATE: RailStore = {
   activePanelId: null,
   panelExtraWidth: 0,
   panelSoloWidth: null,
@@ -43,23 +43,58 @@ let store: RailStore = {
   expandedMinWidthPx: 0,
   detailOverlayLeft: null,
 };
-let hydratedStorage: ScreenStorage | null = null;
-let hydratedServerId: string | null = null;
 
-function ensureRailStoreHydrated(emitIfChanged: boolean): void {
-  if (!hasTransitionalStorage()) return;
-  const currentStorage = getTransitionalStorage();
-  const currentServerId = getTransitionalServer()?.id ?? null;
-  if (hydratedStorage === currentStorage && hydratedServerId === currentServerId) return;
-  hydratedStorage = currentStorage;
-  hydratedServerId = currentServerId;
-  currentStorage.device.set(LEGACY_PREFS_CHROME_EXPANDED, null);
-  const nextActive = readStoredActivePanelId();
-  if (nextActive !== store.activePanelId) {
-    const nextStore: RailStore = { ...store, activePanelId: nextActive };
-    if (emitIfChanged) setStore(nextStore);
-    else store = nextStore;
+const PREFS_ACTIVE_PANEL = "fleet-console.rail.activePanelId";
+const LEGACY_PREFS_PINNED_PANELS = "fleet-console.rail.pinnedPanels";
+// 옛 아이콘 열의 접힘 선호 — 열이 도구모음으로 옮겨 가며 퇴역했다. 남은 값은 첫 로드에 걷는다.
+const LEGACY_PREFS_CHROME_EXPANDED = "fleet-console.rail.chromeExpanded";
+const listeners = createListenerSet();
+const personListeners = new Set<(open: boolean) => void>();
+
+const unboundBucket: RailBucket = {
+  state: INITIAL_RAIL_STATE,
+  hydratedStorage: null,
+  hydrated: false,
+};
+
+function getBucket(targetStore?: ServerStore | null): { readonly bucket: RailBucket; readonly server: ServerStore | null } {
+  const server = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!server) return { bucket: unboundBucket, server: null };
+  const bucket = server.retain<RailBucket>(
+    RAIL_STORE_RETAIN_KEY,
+    () => ({ state: INITIAL_RAIL_STATE, hydratedStorage: null, hydrated: false }),
+    (entry) => {
+      entry.state = INITIAL_RAIL_STATE;
+      entry.hydratedStorage = null;
+      entry.hydrated = false;
+    },
+  );
+  return { bucket, server };
+}
+
+function railPanelScope(server: ServerStore | null): KeyValueStore {
+  return server?.storage ?? getTransitionalStorage().device;
+}
+
+function ensureRailStoreHydrated(emitIfChanged: boolean, targetStore?: ServerStore | null): RailBucket {
+  const { bucket, server } = getBucket(targetStore);
+  if (!server && !hasTransitionalStorage()) return bucket;
+  const currentStorage = hasTransitionalStorage() ? getTransitionalStorage() : null;
+  if (server ? bucket.hydrated : (bucket.hydrated && bucket.hydratedStorage === currentStorage)) {
+    return bucket;
   }
+  bucket.hydrated = true;
+  bucket.hydratedStorage = currentStorage;
+  if (currentStorage) {
+    currentStorage.device.set(LEGACY_PREFS_CHROME_EXPANDED, null);
+  }
+  const nextActive = readStoredActivePanelId(railPanelScope(server));
+  if (nextActive !== bucket.state.activePanelId) {
+    const nextState: RailStore = { ...bucket.state, activePanelId: nextActive };
+    if (emitIfChanged) setBucketState(bucket, server, nextState);
+    else bucket.state = nextState;
+  }
+  return bucket;
 }
 
 /** `mountScreen`이 저장소·활성 서버를 묶은 뒤 또는 서버 전환 시 호출해 저장된 레일 상태를 수화한다. */
@@ -67,42 +102,40 @@ export function hydrateRailStoreFromStorage(): void {
   ensureRailStoreHydrated(true);
 }
 
+/** 활성 서버 전환 시 새 서버의 레일 상태를 수화하고 구독자를 깨운다. */
+export function notifyRailStoreActiveServerChanged(): void {
+  ensureRailStoreHydrated(false);
+  listeners.emit();
+}
+
 /** `mountScreen.unmount()` 시 수화 표식을 지워 다음 마운트가 새 저장소에서 다시 읽게 한다. */
 export function resetRailStoreHydration(): void {
-  hydratedStorage = null;
-  hydratedServerId = null;
-  store = { ...store, activePanelId: null };
+  unboundBucket.hydrated = false;
+  unboundBucket.hydratedStorage = null;
+  unboundBucket.state = { ...unboundBucket.state, activePanelId: null };
 }
 
 export const subscribeRailStore = listeners.subscribe;
 
 export function reportDetailOverlayLeft(left: number | null): void {
+  const { bucket, server } = getBucket();
   const next = left !== null && Number.isFinite(left) ? Math.floor(left) : null;
-  if (store.detailOverlayLeft !== next) setStore({ ...store, detailOverlayLeft: next });
+  if (bucket.state.detailOverlayLeft !== next) setBucketState(bucket, server, { ...bucket.state, detailOverlayLeft: next });
 }
 
 export function useDetailOverlayLeft(): number | null {
   return useRailStoreField("detailOverlayLeft");
 }
 
-export function getRailStoreSnapshot(): RailStore {
-  ensureRailStoreHydrated(false);
-  return store;
+export function getRailStoreSnapshot(targetStore?: ServerStore | null): RailStore {
+  return ensureRailStoreHydrated(false, targetStore).state;
 }
 
 // 구독은 필드 단위다 — 스냅숏 전체를 구독하면 레일 끌기가 매 픽셀 보고하는 점유 폭 하나에도 모든 구독자가 다시 그린다.
 function useRailStoreField<K extends keyof RailStore>(key: K): RailStore[K] {
-  return useSyncExternalStore(subscribeRailStore, () => {
-    ensureRailStoreHydrated(false);
-    return store[key];
-  });
+  return useSyncExternalStore(subscribeRailStore, () => ensureRailStoreHydrated(false).state[key]);
 }
 
-/**
- * 레일 엔트리 가운데 **도구**(대화 옆에서 쓰는 것)를 대신 여는 호스트 — 데스크톱 대화 칸의 도구 작업대다.
- * 묶여 있는 동안 그 호스트가 `owns`라고 답한 엔트리는 오른쪽 사이드바 슬롯이 아니라 지금 대화의 도구 칸으로 열리고 닫힌다.
- * 오른쪽 사이드바 자체(대상의 탭·설정)는 그대로 이 슬롯의 몫이다. 폰 배치처럼 호스트가 없으면 지금처럼 슬롯이 연다.
- */
 export interface RailToolHost {
   readonly owns: (id: string) => boolean;
   readonly open: (id: string) => void;
@@ -119,12 +152,8 @@ export function bindRailToolHost(next: RailToolHost): () => void {
   return () => { if (toolHost === next) toolHost = null; };
 }
 
-/**
- * 슬롯에 도구가 남아 있으면 호스트로 옮긴다 — 호스트가 없던 동안(첫 로드의 기억, 폰 배치, 다른 화면) 슬롯에 선 도구다. 호스트가
- * 도구 목록을 새로 알게 될 때마다 부른다(플러그인은 늦게 선다).
- */
 export function adoptRailToolPanel(): void {
-  const active = store.activePanelId;
+  const active = ensureRailStoreHydrated(false).state.activePanelId;
   const host = toolHost;
   if (active === null || host === null || !host.owns(active)) return;
   deactivateRailPanel();
@@ -134,13 +163,13 @@ export function adoptRailToolPanel(): void {
 /** 그 엔트리가 지금 열려 있는가 — 도구 칸이든 오른쪽 사이드바 슬롯이든 실제로 선 자리를 본다. */
 export function isRailPanelOpen(id: string): boolean {
   if (toolHost?.owns(id)) return toolHost.isOpen(id);
-  return store.activePanelId === id;
+  return ensureRailStoreHydrated(false).state.activePanelId === id;
 }
 
 /** 아이콘 클릭의 배타 전환 — 켜진 패널이면 그대로 두고, 아니면 그 패널로 교체한다. */
 export function toggleRailPanel(id: string): void {
   if (toolHost?.owns(id)) { toolHost.toggle(id); return; }
-  if (store.activePanelId === id) return;
+  if (ensureRailStoreHydrated(false).state.activePanelId === id) return;
   activateRailPanel(id);
   notifyPersonToggle(true);
 }
@@ -151,20 +180,12 @@ export function openRailPanel(id: string): void {
   activateRailPanel(id);
 }
 
-/**
- * 사람이 오른쪽 사이드바를 닫는다(닫기 단추·머리 pill·바깥 누름) — 닫힘은 `closeRailPanel` 과 같고, 닫힌 뒤
- * `subscribeRailPanelPersonToggle` 구독자에게 알린다. 대화 전환 cleanup·플러그인 capability 같은 호스트의 닫힘은 `closeRailPanel` 이라 알리지 않는다.
- */
 export function dismissRailPanel(id: string): void {
   if (toolHost?.owns(id)) { toolHost.close(id); return; }
-  if (store.activePanelId !== id) return;
+  if (ensureRailStoreHydrated(false).state.activePanelId !== id) return;
   dismissActiveRailPanel();
 }
 
-/**
- * 사람이 고른 패널을 연다(머리 pill·아이콘·팔레트·탭 클릭·특정 칸으로 가는 링크) — 열림은 `openRailPanel` 과 같고, 열린 뒤
- * `subscribeRailPanelPersonToggle` 구독자에게 알린다. 대화·Theater 가 서며 기본 탭을 여는 자동 열림은 `openRailPanel` 이라 알리지 않는다.
- */
 export function presentRailPanel(id: string): void {
   if (toolHost?.owns(id)) { toolHost.open(id); return; }
   activateRailPanel(id);
@@ -188,31 +209,34 @@ function dismissActiveRailPanel(): void {
 
 export function closeRailPanel(id: string): void {
   if (toolHost?.owns(id)) { toolHost.close(id); return; }
-  if (store.activePanelId !== id) return;
+  if (ensureRailStoreHydrated(false).state.activePanelId !== id) return;
   deactivateRailPanel();
 }
 
 // 폭 요구는 활성 패널만 말할 수 있다 — 독점 슬롯에서 화면 밖 패널의 요구는 실체가 없다.
 export function requestRailPanelExtraWidth(panelId: string, px: number | null): void {
-  if (store.activePanelId !== panelId) return;
+  const { bucket, server } = getBucket();
+  if (bucket.state.activePanelId !== panelId) return;
   const raw = (px === null || !Number.isFinite(px)) ? 0 : px;
   const normalized = Math.max(0, Math.round(raw));
   const areaWidth = typeof window !== "undefined" ? getConsoleAreaWidth() : 0;
   const clamped = areaWidth > 0 ? Math.min(normalized, Math.max(0, areaWidth - 548)) : normalized;
-  if (clamped === store.panelExtraWidth) return;
-  setStore({ ...store, panelExtraWidth: clamped });
+  if (clamped === bucket.state.panelExtraWidth) return;
+  setBucketState(bucket, server, { ...bucket.state, panelExtraWidth: clamped });
 }
 
 export function requestRailPanelSoloWidth(panelId: string, px: number | null, maxWidth: number | null): void {
-  if (store.activePanelId !== panelId) return;
+  const { bucket, server } = getBucket();
+  if (bucket.state.activePanelId !== panelId) return;
   const next = px !== null && Number.isFinite(px) ? Math.max(0, Math.round(px)) : null;
-  if (next === store.panelSoloWidth && maxWidth === store.panelSoloMaxWidth) return;
-  setStore({ ...store, panelSoloWidth: next, panelSoloMaxWidth: maxWidth });
+  if (next === bucket.state.panelSoloWidth && maxWidth === bucket.state.panelSoloMaxWidth) return;
+  setBucketState(bucket, server, { ...bucket.state, panelSoloWidth: next, panelSoloMaxWidth: maxWidth });
 }
 
 export function resetRailPanelWidth(panelId: string): void {
-  if (store.activePanelId !== panelId) return;
-  setStore({ ...store, panelWidthReset: store.panelWidthReset + 1 });
+  const { bucket, server } = getBucket();
+  if (bucket.state.activePanelId !== panelId) return;
+  setBucketState(bucket, server, { ...bucket.state, panelWidthReset: bucket.state.panelWidthReset + 1 });
 }
 
 export function useRailPanelWidthReset(): number {
@@ -229,10 +253,11 @@ export function useRailPanelSoloWidth(): number | null {
 
 /** RightRail이 레이아웃 후 자기 점유 폭을 보고한다 — ObjectiveRecords 페이지의 아레나 계산 원료. 끄는 동안의 보고는 확정 폭을 옮기지 않는다. */
 export function reportRailOccupiedPx(px: number, settled: boolean): void {
+  const { bucket, server } = getBucket();
   const normalized = Math.max(0, Math.round(px));
-  const settledPx = settled ? normalized : store.railSettledPx;
-  if (normalized === store.railOccupiedPx && settledPx === store.railSettledPx) return;
-  setStore({ ...store, railOccupiedPx: normalized, railSettledPx: settledPx });
+  const settledPx = settled ? normalized : bucket.state.railSettledPx;
+  if (normalized === bucket.state.railOccupiedPx && settledPx === bucket.state.railSettledPx) return;
+  setBucketState(bucket, server, { ...bucket.state, railOccupiedPx: normalized, railSettledPx: settledPx });
 }
 
 export function useRailActivePanelId(): string | null {
@@ -250,31 +275,31 @@ export function useRailSettledPx(): number {
 
 /** 끄는 중인 폭이 확정 폭에서 벗어난 양. `follow`가 꺼져 있으면 0에 머물러 끌기가 구독자를 다시 그리지 않는다. */
 export function useRailDragDeltaPx(follow: boolean): number {
-  return useSyncExternalStore(subscribeRailStore, () => (follow ? store.railOccupiedPx - store.railSettledPx : 0));
+  return useSyncExternalStore(subscribeRailStore, () => {
+    const state = ensureRailStoreHydrated(false).state;
+    return follow ? state.railOccupiedPx - state.railSettledPx : 0;
+  });
 }
 
 function activateRailPanel(id: string): void {
-  ensureRailStoreHydrated(false);
-  if (store.activePanelId === id) return;
+  const { bucket, server } = getBucket();
+  ensureRailStoreHydrated(false, server);
+  if (bucket.state.activePanelId === id) return;
   // 교체는 이전 패널의 확장 폭 요구도 함께 내린다 — 화면에 없는 요구가 아레나를 점유하면 안 된다.
-  setStore({ ...store, activePanelId: id, panelExtraWidth: 0, panelSoloWidth: null, panelSoloMaxWidth: null });
-  saveStoredActivePanelId(id);
+  setBucketState(bucket, server, { ...bucket.state, activePanelId: id, panelExtraWidth: 0, panelSoloWidth: null, panelSoloMaxWidth: null });
+  saveStoredActivePanelId(id, server);
 }
 
 function deactivateRailPanel(): void {
-  ensureRailStoreHydrated(false);
-  if (store.activePanelId === null) return;
-  setStore({ ...store, activePanelId: null, panelExtraWidth: 0, panelSoloWidth: null, panelSoloMaxWidth: null });
-  saveStoredActivePanelId(null);
+  const { bucket, server } = getBucket();
+  ensureRailStoreHydrated(false, server);
+  if (bucket.state.activePanelId === null) return;
+  setBucketState(bucket, server, { ...bucket.state, activePanelId: null, panelExtraWidth: 0, panelSoloWidth: null, panelSoloMaxWidth: null });
+  saveStoredActivePanelId(null, server);
 }
 
-function railPanelScope() {
-  return getTransitionalServer()?.storage ?? getTransitionalStorage().device;
-}
-
-function readStoredActivePanelId(): string | null {
+function readStoredActivePanelId(scope: KeyValueStore): string | null {
   try {
-    const scope = railPanelScope();
     const stored = scope.get(PREFS_ACTIVE_PANEL);
     if (stored !== null) {
       // 스택 키가 남아 있으면 함께 걷는다 — 활성 키가 지워진 뒤 옛 스택이 되살아나면 안 된다.
@@ -300,32 +325,30 @@ function readStoredActivePanelId(): string | null {
   } catch { return null; }
 }
 
-/* 단일 활성 슬롯 1기 시절 값 정규화 — diff/history·repository·alerts·codex와 #2343·#2035에서 걷은
-   Files·Repository·Shell·Skills 진입점(file-explorer·files·global-shell·skills)은 퇴역했다.
-   스택 시절 값은 현대 id라 그대로 통과한다. */
 function normalizeStoredPanelId(stored: string): string | null {
   if (stored === "") return null;
   if (
     stored === "diff" || stored === "history" || stored === "repository" || stored === "alerts" || stored === "codex" ||
     stored === "file-explorer" || stored === "files" || stored === "global-shell" || stored === "skills"
   ) return null;
-  // 사령관·지휘관 우측 사이드바 탭(정보·활동·구성원)은 퇴역했다.
   if (stored === "commodore-info" || stored === "commodore-routines" || stored === "conversation.members") return null;
   return stored;
 }
 
-function saveStoredActivePanelId(id: string | null): void {
-  railPanelScope().set(PREFS_ACTIVE_PANEL, id);
+function saveStoredActivePanelId(id: string | null, server: ServerStore | null): void {
+  if (!server && !hasTransitionalStorage()) return;
+  railPanelScope(server).set(PREFS_ACTIVE_PANEL, id);
 }
 
-function setStore(next: RailStore): void {
-  store = next;
-  listeners.emit();
+function setBucketState(bucket: RailBucket, server: ServerStore | null, next: RailStore): void {
+  bucket.state = next;
+  if (getTransitionalServer() === server) listeners.emit();
 }
 
 export function reportExpandedMinWidth(px: number): void {
+  const { bucket, server } = getBucket();
   const width = Number.isFinite(px) ? Math.max(0, Math.ceil(px)) : 0;
-  if (store.expandedMinWidthPx !== width) setStore({ ...store, expandedMinWidthPx: width });
+  if (bucket.state.expandedMinWidthPx !== width) setBucketState(bucket, server, { ...bucket.state, expandedMinWidthPx: width });
 }
 
 export function useExpandedMinWidth(): number {

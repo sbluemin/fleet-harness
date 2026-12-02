@@ -314,7 +314,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   right: calc(100% + 10px + var(--context-rail-pad));
   display: grid;
   gap: var(--space-2);
-  width: min(300px, calc(100vw - 120px));
+  width: min(300px, calc(100 * var(--console-vw) - 120px));
   overflow-y: auto;
   border-radius: var(--popover-radius);
   box-shadow: var(--popover-surface-shadow);
@@ -366,7 +366,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-fly.is-panel {
   display: flex;
   flex-direction: column;
-  width: min(352px, calc(100vw - 120px));
+  width: min(352px, calc(100 * var(--console-vw) - 120px));
   overflow: hidden;
   background: var(--popover-face);
 }

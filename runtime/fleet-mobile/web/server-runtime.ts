@@ -6,6 +6,7 @@ import {
 import type {
   ConnectionSlot,
   OpenedSocket,
+  ServerAddResult,
   ServerConnection,
   ServerManagement,
   SlotValue,
@@ -27,6 +28,7 @@ import {
   type MobileSocketPrimitives,
   createMobileServerManagement,
   createMobileServerTransport,
+  extractAddRetryAfterMs,
 } from "./mobile-transport.js";
 import {
   type EventSourceLike,
@@ -36,6 +38,7 @@ import {
 import { type MutableSlotValue, createSlotValue, readonlySlotValue } from "./slot-value.js";
 
 export const ONLINE_WAKE_DEDUPE_MS = 1_000;
+export const MAX_DEFERRED_EXTERNAL_ADDS = 8;
 
 export type ServerMark = { readonly letters: string; readonly tone: ServerIdentityTone };
 
@@ -130,6 +133,46 @@ export function createMobileServerRuntime(
   const detailNull = readonlySlotValue(createSlotValue<null>(null));
 
   let disposed = false;
+
+  const externalAddListeners = new Set<(result: ServerAddResult) => void>();
+  let pendingExternalAdd: ServerAddResult | null = null;
+  const deferredExternalSuccesses: Array<{ readonly id: string }> = [];
+
+  const toServerAddResult = (native: NativeLinkResult): ServerAddResult => {
+    if (native.ok) {
+      return { ok: true, id: native.id };
+    }
+    const retryAfterMs = extractAddRetryAfterMs(native.reason, native.retryAfterSeconds);
+    return retryAfterMs !== undefined
+      ? { ok: false, reason: native.reason, retryAfterMs }
+      : { ok: false, reason: native.reason };
+  };
+
+  const emitExternalAdd = (result: ServerAddResult): void => {
+    if (disposed) return;
+    if (externalAddListeners.size === 0) {
+      // Contract v0.45: keep only the latest ready result when no listener is attached.
+      pendingExternalAdd = result;
+      return;
+    }
+    for (const listener of [...externalAddListeners]) {
+      if (disposed) break;
+      listener(result);
+    }
+  };
+
+  const onExternalAdd = (listener: (result: ServerAddResult) => void): (() => void) => {
+    if (disposed) return () => undefined;
+    externalAddListeners.add(listener);
+    if (pendingExternalAdd !== null) {
+      const buffered = pendingExternalAdd;
+      pendingExternalAdd = null;
+      listener(buffered);
+    }
+    return () => {
+      externalAddListeners.delete(listener);
+    };
+  };
 
   const notifyPaired = (id: string): void => {
     const rec = byId.get(id);
@@ -235,6 +278,24 @@ export function createMobileServerRuntime(
       notifyPaired(id);
     }
 
+    if (deferredExternalSuccesses.length > 0) {
+      const remaining: Array<{ readonly id: string }> = [];
+      const readyIds: string[] = [];
+      for (const item of deferredExternalSuccesses) {
+        if (byId.has(item.id)) {
+          readyIds.push(item.id);
+        } else {
+          remaining.push(item);
+        }
+      }
+      deferredExternalSuccesses.length = 0;
+      deferredExternalSuccesses.push(...remaining);
+      for (const id of readyIds) {
+        if (disposed) break;
+        emitExternalAdd({ ok: true, id });
+      }
+    }
+
     return snapshot.preferred;
   };
 
@@ -244,6 +305,7 @@ export function createMobileServerRuntime(
   const management = createMobileServerManagement({
     win,
     fetch: fetchFn,
+    onExternalAdd,
     onServerAdded(id) {
       // Spec §5.1: when `manage.add` succeeds and returns an already-existing id, call `paired()`.
       if (byId.has(id)) {
@@ -309,6 +371,16 @@ export function createMobileServerRuntime(
       if (disposed) break;
       listener(result);
     }
+    if (disposed) return;
+    if (result.ok && !byId.has(result.id)) {
+      // Contract v0.45: defer external-add success until `connections.all` holds `id` (bounded).
+      while (deferredExternalSuccesses.length >= MAX_DEFERRED_EXTERNAL_ADDS) {
+        deferredExternalSuccesses.shift();
+      }
+      deferredExternalSuccesses.push({ id: result.id });
+      return;
+    }
+    emitExternalAdd(toServerAddResult(result));
   });
 
   win?.addEventListener("fleet-mobile-servers", onServersEvent);
@@ -343,6 +415,9 @@ export function createMobileServerRuntime(
       win?.removeEventListener("online", onWindowOnline);
       unsubscribeLinkResult();
       linkResultListeners.clear();
+      externalAddListeners.clear();
+      pendingExternalAdd = null;
+      deferredExternalSuccesses.length = 0;
       management.dispose();
       for (const rec of byId.values()) {
         rec.connection.dispose();

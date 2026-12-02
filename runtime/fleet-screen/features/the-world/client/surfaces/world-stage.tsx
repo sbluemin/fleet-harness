@@ -1,4 +1,4 @@
-import { NATIVE_VIEW_COVER_ATTRIBUTE } from "@fleet-console/ui/native-view";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import "../the-world.css";
@@ -2280,33 +2280,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [companionActors.length, store.cinemaMode, store.overviewMode, store.photoMode]);
 
-  useEffect(() => {
-    if (!companionRosterOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        companionShellRef.current
-        && event.target instanceof Node
-        && companionShellRef.current.contains(event.target)
-      ) {
-        return;
-      }
-      setCompanionRosterOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setCompanionRosterOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [companionRosterOpen]);
+  usePopupDismiss({
+    open: companionRosterOpen,
+    surfaceRef: companionShellRef,
+    outsidePolicy: "topmost",
+    onDismiss: () => setCompanionRosterOpen(false),
+  });
 
   const handleEndCompanionWalk = useCallback(() => {
     const count = companionActors.length;
@@ -3144,7 +3123,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       role="region"
       aria-label={t("theWorld.stage.aria")}
       onContextMenu={handleRootContextMenu}
-      {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }}
     >
       <canvas
         ref={canvasRef}

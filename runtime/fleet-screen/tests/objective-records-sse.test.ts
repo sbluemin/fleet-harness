@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  applyObserverStatus: vi.fn(),
-  applyObjectiveUpdate: vi.fn(),
+  applyServerObserverStatus: vi.fn(),
+  applyServerObjectiveUpdate: vi.fn(),
   fetchObserverStatus: vi.fn(),
   fetchObjectiveRecords: vi.fn(),
-  getState: vi.fn(),
-  hydrateObjectiveRecords: vi.fn(),
-  setConnectionState: vi.fn(),
+  getServerConsoleState: vi.fn(),
+  hydrateServerObjectiveRecords: vi.fn(),
+  setServerConnectionState: vi.fn(),
 }));
 
 vi.mock("../core/client/src/integration/api.js", async (importOriginal) => ({
@@ -21,11 +21,11 @@ vi.mock("../core/client/src/integration/store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/integration/store.js")>();
   return {
     ...actual,
-    applyObserverStatus: mocks.applyObserverStatus,
-    applyObjectiveUpdate: mocks.applyObjectiveUpdate,
-    getState: mocks.getState,
-    hydrateObjectiveRecords: mocks.hydrateObjectiveRecords,
-    setConnectionState: mocks.setConnectionState,
+    applyServerObserverStatus: mocks.applyServerObserverStatus,
+    applyServerObjectiveUpdate: mocks.applyServerObjectiveUpdate,
+    getServerConsoleState: mocks.getServerConsoleState,
+    hydrateServerObjectiveRecords: mocks.hydrateServerObjectiveRecords,
+    setServerConnectionState: mocks.setServerConnectionState,
   };
 });
 
@@ -35,9 +35,11 @@ import {
   disconnectObjectiveRecordsSse,
   reconnectObjectiveRecordsSseNow,
   resetConsoleChannelsForTest,
+  subscribeConsoleChannel,
   subscribeConsoleReconnect,
+  subscribeServerConsoleChannel,
 } from "../core/client/src/integration/objective-records-sse.js";
-import { getState as readState, setState } from "../core/client/src/integration/store.js";
+import { getServerConsoleState as readServerState, getState as readState, setState, subscribe, subscribeServerConsoleState } from "../core/client/src/integration/store.js";
 import { createFakeDeviceStorage, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, type ScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
@@ -52,7 +54,7 @@ describe("objectives SSE over ServerConnection.events", () => {
   beforeEach(async () => {
     const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
     setState({ controlReclaimed: null });
-    mocks.getState.mockImplementation(actual.getState);
+    mocks.getServerConsoleState.mockImplementation(actual.getServerConsoleState);
     mocks.fetchObserverStatus.mockResolvedValue({ version: "test", updateAvailable: false });
     mocks.fetchObjectiveRecords.mockResolvedValue([]);
 
@@ -70,20 +72,20 @@ describe("objectives SSE over ServerConnection.events", () => {
     store.dispose();
     storage.dispose();
     setState({ controlReclaimed: null });
-    mocks.applyObserverStatus.mockReset();
-    mocks.applyObjectiveUpdate.mockReset();
+    mocks.applyServerObserverStatus.mockReset();
+    mocks.applyServerObjectiveUpdate.mockReset();
     mocks.fetchObserverStatus.mockReset();
     mocks.fetchObjectiveRecords.mockReset();
-    mocks.getState.mockReset();
-    mocks.hydrateObjectiveRecords.mockReset();
-    mocks.setConnectionState.mockReset();
+    mocks.getServerConsoleState.mockReset();
+    mocks.hydrateServerObjectiveRecords.mockReset();
+    mocks.setServerConnectionState.mockReset();
   });
 
   it("adds Objectives created by another caller and updates them without duplicates or focus changes", async () => {
     const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
     const previous = actual.getState();
     actual.setState({ objectiveRecords: [], activeObjectiveId: null });
-    mocks.applyObjectiveUpdate.mockImplementation(actual.applyObjectiveUpdate);
+    mocks.applyServerObjectiveUpdate.mockImplementation(actual.applyServerObjectiveUpdate);
     try {
       connectObjectiveRecordsSse();
       const objectiveRecord = {
@@ -109,18 +111,18 @@ describe("objectives SSE over ServerConnection.events", () => {
 
   it("re-reads observer status instead of trusting an update frame payload", async () => {
     const status = { version: "1.0.0", updateAvailable: true };
-    mocks.getState.mockReturnValue({ controlReclaimed: null });
+    mocks.getServerConsoleState.mockReturnValue({ controlReclaimed: null });
     mocks.fetchObserverStatus.mockResolvedValue(status);
 
     connectObjectiveRecordsSse();
     conn.emitEvent("/api/v1/objectives/events", "update:available", "{}");
 
-    await vi.waitFor(() => expect(mocks.applyObserverStatus).toHaveBeenCalledWith(status));
-    expect(mocks.fetchObserverStatus).toHaveBeenCalledWith(null);
+    await vi.waitFor(() => expect(mocks.applyServerObserverStatus).toHaveBeenCalledWith(store, status));
+    expect(mocks.fetchObserverStatus).toHaveBeenCalledWith(null, undefined, store);
   });
 
   it("does not hydrate or connect a delayed manual snapshot from a superseded generation", async () => {
-    mocks.getState.mockReturnValue({ controlReclaimed: null });
+    mocks.getServerConsoleState.mockReturnValue({ controlReclaimed: null });
     let resolveStale!: (objectiveRecords: readonly { readonly id: string }[]) => void;
     let resolveCurrent!: (objectiveRecords: readonly { readonly id: string }[]) => void;
     mocks.fetchObjectiveRecords
@@ -132,9 +134,9 @@ describe("objectives SSE over ServerConnection.events", () => {
     resolveCurrent([{ id: "current" }]);
     await vi.waitFor(() => expect(conn.openStreams.size).toBe(1));
     resolveStale([{ id: "stale" }]);
-    await vi.waitFor(() => expect(mocks.hydrateObjectiveRecords).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(1));
 
-    expect(mocks.hydrateObjectiveRecords).toHaveBeenCalledWith([{ id: "current" }]);
+    expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledWith(store, [{ id: "current" }]);
     expect(conn.openStreams.size).toBe(1);
   });
 
@@ -156,12 +158,12 @@ describe("objectives SSE over ServerConnection.events", () => {
     conn.status.set("closed");
     expect(conn.openStreams.size).toBe(1);
     expect(conn.openStreams.get("/api/v1/objectives/events")?.state.get()).toBe("connecting");
-    expect(mocks.setConnectionState).toHaveBeenCalledWith("offline");
+    expect(mocks.setServerConnectionState).toHaveBeenCalledWith(store, "offline");
 
     // Returning to open revives the surviving stream and refreshes snapshots
     conn.status.set("open");
-    await vi.waitFor(() => expect(mocks.hydrateObjectiveRecords).toHaveBeenCalledTimes(1));
-    expect(mocks.setConnectionState).toHaveBeenLastCalledWith("live");
+    await vi.waitFor(() => expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(1));
+    expect(mocks.setServerConnectionState).toHaveBeenLastCalledWith(store, "live");
 
     // Explicit disconnect (unmount / server switch) closes the stream
     disconnectObjectiveRecordsSse();
@@ -172,7 +174,7 @@ describe("objectives SSE over ServerConnection.events", () => {
     vi.useFakeTimers();
     const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
     actual.setState({ connection: "connecting", connectionLostAt: null });
-    mocks.setConnectionState.mockImplementation(actual.setConnectionState);
+    mocks.setServerConnectionState.mockImplementation(actual.setServerConnectionState);
 
     connectObjectiveRecordsSse();
     expect(actual.getState().connection).toBe("live");
@@ -203,18 +205,18 @@ describe("objectives SSE over ServerConnection.events", () => {
     vi.useFakeTimers();
     const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
     actual.setState({ connection: "connecting", connectionLostAt: null });
-    mocks.setConnectionState.mockImplementation(actual.setConnectionState);
+    mocks.setServerConnectionState.mockImplementation(actual.setServerConnectionState);
 
     connectObjectiveRecordsSse();
     expect(actual.getState().connection).toBe("live");
-    mocks.setConnectionState.mockClear();
+    mocks.setServerConnectionState.mockClear();
 
     const stream = conn.openStreams.get("/api/v1/objectives/events")!;
     stream.state.set("connecting");
     await vi.advanceTimersByTimeAsync(200);
     stream.state.set("open");
-    expect(mocks.setConnectionState).not.toHaveBeenCalledWith("connecting");
-    expect(mocks.setConnectionState).not.toHaveBeenCalledWith("offline");
+    expect(mocks.setServerConnectionState).not.toHaveBeenCalledWith(store, "connecting");
+    expect(mocks.setServerConnectionState).not.toHaveBeenCalledWith(store, "offline");
     expect(actual.getState().connection).toBe("live");
     expect(actual.getState().connectionLostAt).toBeNull();
 
@@ -235,13 +237,13 @@ describe("objectives SSE over ServerConnection.events", () => {
 
     stream.state.set("connecting");
     stream.state.set("open");
-    await vi.waitFor(() => expect(mocks.hydrateObjectiveRecords).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(1));
     expect(onReconnect).toHaveBeenCalledTimes(1);
     stop();
   });
 
   it("strictly replaces control holder snapshots and preserves them across stream loss", async () => {
-    mocks.getState.mockReturnValue({ controlReclaimed: null });
+    mocks.getServerConsoleState.mockReturnValue({ controlReclaimed: null });
     const actualState = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
     actualState.setState({ controlHolder: null, controlCurtainDismissed: false });
 
@@ -261,5 +263,107 @@ describe("objectives SSE over ServerConnection.events", () => {
     conn.openStreams.get("/api/v1/objectives/events")?.state.set("closed");
     expect(actualState.getState().controlHolder).toEqual(holder);
     actualState.setState({ controlHolder: null, controlCurtainDismissed: false });
+  });
+
+  it("delivers inactive server SSE frames directly to that server's bucket without going through getTransitionalServer()", async () => {
+    const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
+    mocks.applyServerObjectiveUpdate.mockImplementation(actual.applyServerObjectiveUpdate);
+    mocks.setServerConnectionState.mockImplementation(actual.setServerConnectionState);
+
+    const connB = createFakeServerConnection({ id: "srv-sse-b", status: "open" });
+    const storeB = createServerStore({ connection: connB, screenStorage: storage });
+
+    const activeNotified = vi.fn();
+    const listenerA = vi.fn();
+    const listenerB = vi.fn();
+    const globalChannel = vi.fn();
+    const serverChannelA = vi.fn();
+    const serverChannelB = vi.fn();
+
+    const offActive = subscribe(activeNotified);
+    const offA = subscribeServerConsoleState(store, listenerA);
+    const offB = subscribeServerConsoleState(storeB, listenerB);
+    const offGlobalCh = subscribeConsoleChannel("attention:ping", globalChannel);
+    const offChA = subscribeServerConsoleChannel(store, "attention:ping", serverChannelA);
+    const offChB = subscribeServerConsoleChannel(storeB, "attention:ping", serverChannelB);
+
+    try {
+      connectObjectiveRecordsSse();
+      // Switch global binding to storeB -> store is now inactive while its SSE stream stays open
+      const unbindB = bindTransitionalServer(storeB);
+      connectObjectiveRecordsSse();
+      activeNotified.mockClear();
+      listenerA.mockClear();
+      listenerB.mockClear();
+
+      // Emit frames on inactive server A
+      conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+        objectiveRecord: {
+          id: "bg-obj-a",
+          commodoreId: "c-a",
+          theaterId: "t-a",
+          title: "Background A",
+          ts: { createdAt: 1, updatedAt: 1 },
+        },
+      }));
+      conn.emitEvent("/api/v1/objectives/events", "group:changed", JSON.stringify({
+        group: {
+          id: "bg-grp-a",
+          commodoreId: "c-a",
+          theaterId: "t-a",
+          name: "Group A",
+          color: "teal",
+          order: 0,
+          createdAt: 1,
+        },
+      }));
+      conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({
+        holder: { handle: "bg-holder", device: "Mac", openedAt: 10 },
+      }));
+      conn.emitEvent("/api/v1/objectives/events", "attention:ping", JSON.stringify({ count: 3 }));
+
+      expect(readServerState(store).objectiveRecords.map((r) => r.id)).toEqual(["bg-obj-a"]);
+      expect(readServerState(store).groups.map((g) => g.id)).toEqual(["bg-grp-a"]);
+      expect(readServerState(store).controlHolder?.handle).toBe("bg-holder");
+      expect(listenerA).toHaveBeenCalled();
+      expect(serverChannelA).toHaveBeenCalledWith({ count: 3 });
+
+      // Active server B and global subscribers must remain completely untouched
+      expect(readServerState(storeB).objectiveRecords).toEqual([]);
+      expect(readServerState(storeB).groups).toEqual([]);
+      expect(readServerState(storeB).controlHolder).toBeNull();
+      expect(activeNotified).not.toHaveBeenCalled();
+      expect(listenerB).not.toHaveBeenCalled();
+      expect(globalChannel).not.toHaveBeenCalled();
+      expect(serverChannelB).not.toHaveBeenCalled();
+
+      // Even with NO active server bound at all (getTransitionalServer() === null), frames still land only in store's bucket
+      unbindB();
+      const unbindNull = bindTransitionalServer(null);
+      try {
+        conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+          objectiveRecord: {
+            id: "bg-obj-a-2",
+            commodoreId: "c-a",
+            theaterId: "t-a",
+            title: "Background A While Null",
+            ts: { createdAt: 2, updatedAt: 2 },
+          },
+        }));
+        expect(readServerState(store).objectiveRecords.map((r) => r.id)).toEqual(["bg-obj-a", "bg-obj-a-2"]);
+        expect(readState().objectiveRecords).toEqual([]);
+      } finally {
+        unbindNull();
+      }
+    } finally {
+      offActive();
+      offA();
+      offB();
+      offGlobalCh();
+      offChA();
+      offChB();
+      disconnectObjectiveRecordsSse(storeB);
+      storeB.dispose();
+    }
   });
 });
