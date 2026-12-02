@@ -2,7 +2,14 @@ import * as React from "react";
 import { assertObjectiveRecord, ApiError } from "../../../../features/execution/client/objective-records.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
-import { getTransitionalStorage, serverEvents, serverRequest } from "../runtime/transitional/index.js";
+import {
+  getTransitionalServer,
+  getTransitionalStorage,
+  serverEvents,
+  serverRequest,
+  subscribeTransitionalServer,
+} from "../runtime/transitional/index.js";
+import type { ServerEventStream } from "../../../../slots/index.js";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 
 
@@ -12,11 +19,41 @@ export function createClientCapabilities(resync: () => void = () => undefined): 
     api: {
       fetch: (path, init) => serverRequest(resolveApiPath(path), init).then(assertSafeResponse),
       subscribe: (path, onMessage) => {
-        const stream = serverEvents(resolveApiPath(path));
-        const off = stream.on("message", (data) => onMessage({ data } as MessageEvent));
+        const resolvedPath = resolveApiPath(path);
+        let disposed = false;
+        let currentStream: ServerEventStream | null = null;
+        let currentOff: (() => void) | null = null;
+
+        const detach = (): void => {
+          currentOff?.();
+          currentOff = null;
+          currentStream?.close();
+          currentStream = null;
+        };
+
+        const attach = (): void => {
+          if (disposed) return;
+          detach();
+          const active = getTransitionalServer();
+          const status = active?.connection.status.get();
+          if (!active || (status !== "open" && status !== "reconnecting")) return;
+          const stream = serverEvents(resolvedPath);
+          currentStream = stream;
+          currentOff = stream.on("message", (data) => {
+            if (disposed || currentStream !== stream) return;
+            onMessage({ data } as MessageEvent);
+          });
+        };
+
+        attach();
+        const offSwitch = subscribeTransitionalServer(() => {
+          attach();
+        });
         const cleanup = () => {
-          off();
-          stream.close();
+          if (disposed) return;
+          disposed = true;
+          offSwitch();
+          detach();
         };
         disposables.add(cleanup);
         return () => {

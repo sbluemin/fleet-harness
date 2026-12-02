@@ -21,6 +21,7 @@ import { MongleAvatarPicker, type MongleAvatarPreviewState } from "../../../../.
 import { MongleAvatar } from "../../../../../features/workspace/client/components/mongle-avatar.js";
 import { useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { mobileHomeCommodoreId } from "./mobile-destinations.js";
 import type { ConsoleState } from "../../integration/types.js";
 import { pushBackLayer } from "./mobile-back.js";
@@ -343,9 +344,10 @@ function CommodoreAliasSheet({ commodoreId, label, alias, onClose }: { readonly 
  */
 function ProfileSheet() {
   const t = useT();
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   return (
     <MobileSheet title={t("mobile.home.settings")} onClose={popMobileSheet} full className="is-profile" focusInputOnTouch={false}>
-      <MobileSettingsPage embedded />
+      <MobileSettingsPage key={activeServerKey} embedded />
     </MobileSheet>
   );
 }

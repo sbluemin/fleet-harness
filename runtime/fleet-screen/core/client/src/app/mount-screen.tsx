@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, useNavigate } from "react-router-dom";
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 
 import "../styles/theme.css";
@@ -75,6 +75,12 @@ import {
   runServerBootHooks,
   useServerBootState,
 } from "../runtime/server-boot.js";
+import {
+  bindServerRouteNavigator,
+  claimInitialServerRoute,
+  resetServerRouteSession,
+  switchServerRoute,
+} from "../runtime/server-route.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../runtime/store-classification.js";
 import {
   ScreenRuntimeProvider,
@@ -99,6 +105,7 @@ import {
   bindTransitionalSlots,
   bindTransitionalStorage,
   getTransitionalServer,
+  notifyTransitionalServerListeners,
 } from "../runtime/transitional/index.js";
 import { App } from "./app.js";
 
@@ -753,6 +760,16 @@ function ActiveServerAppHost({
   );
 }
 
+/**
+ * `<BrowserRouter>` 바로 아래 상주하며 `server-route.ts`에 `navigate`를 묶는다.
+ * `<App />`이 아직 마운트되지 않았거나 멈춤 화면에 있어도 서버 전환 시 라우터 위치를 동기 이동한다.
+ */
+function ScreenRouteBridge() {
+  const navigate = useNavigate();
+  useLayoutEffect(() => bindServerRouteNavigator((to, options) => navigate(to, { replace: options?.replace === true })), [navigate]);
+  return null;
+}
+
 function MountedScreenRoot({
   monitoringNoticeOpen,
   onDismissMonitoringNotice,
@@ -893,6 +910,7 @@ function MountedScreenRoot({
   // 라우터 basename은 런타임이 넘긴 `slots.shell.routeBase`만 쓴다(계약 6.2절).
   return (
     <BrowserRouter basename={slots.shell.routeBase || undefined}>
+      <ScreenRouteBridge />
       {routerContent}
     </BrowserRouter>
   );
@@ -981,6 +999,9 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
 
   let boundActiveStore = serverRegistry.getActive();
+  if (boundActiveStore !== null) {
+    claimInitialServerRoute(boundActiveStore, slots.shell.routeBase);
+  }
   bindTransitionalServer(boundActiveStore);
   hydrateRailStoreFromStorage();
   // 단일 서버별 부팅 등록 자리(`core:boot`): 열려 있는 서버에서만 실행한다(미개봉·닫힌 서버 0건).
@@ -990,9 +1011,17 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   cleanups.push(serverRegistry.activeId.subscribe(() => {
     const next = serverRegistry.getActive();
     if (next === boundActiveStore) return;
-    const hadPrevious = boundActiveStore !== null;
+    const previous = boundActiveStore;
+    const hadPrevious = previous !== null;
+    if (hadPrevious) {
+      closeObjectiveSearch();
+    }
     boundActiveStore = next;
-    bindTransitionalServer(next);
+    // 1) 이전 서버의 URL을 `core:route`에 저장하고 다음 서버 위치(미방문 시 홈)로 즉시 옮긴다.
+    switchServerRoute(previous, next, slots.shell.routeBase);
+    // 2) 옛 서버를 먼저 풀어(`null`) 초기화 도중 동기 리스너가 보내는 요청이
+    //    새 서버(`next`)로 나가지 못하게 `NoActiveConnectionError`로 차단한다.
+    bindTransitionalServer(null, { deferNotify: true });
     if (hadPrevious) {
       closeMobileChoice();
       clearMobileSubScreens();
@@ -1000,6 +1029,11 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
       dismissPopupsForStopOverlay();
       resetBuiltinUnmigratedFeatureStores();
       resetUnmigratedStoresForConnectionSwitch();
+    }
+    // 3) 모든 미분리 스토어 초기화가 끝난 뒤 새 서버를 묶고 코어 버킷·장수 스트림 구독자에게 알린다.
+    bindTransitionalServer(next, { deferNotify: true });
+    if (hadPrevious) {
+      closeObjectiveSearch();
     }
     notifyConsoleStoreActiveServerChanged();
     notifyObjectiveArchiveActiveServerChanged();
@@ -1009,6 +1043,8 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     notifyExpandedSurfacesActiveServerChanged();
     notifyMobileStoreActiveServerChanged();
     notifySseActiveServerChanged(next);
+    // 모든 스토어 초기화와 라우터 이동이 끝난 뒤 과도기 활성 서버 구독자(장수 SSE 등)를 깨운다.
+    notifyTransitionalServerListeners("switch");
   }));
   cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
 
@@ -1035,6 +1071,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
       resetPaneWidthCache();
       resetRailStoreHydration();
       resetMobileStoreSession();
+      resetServerRouteSession();
       bindTransitionalServer(null)();
       for (let i = cleanups.length - 1; i >= 0; i -= 1) {
         try { cleanups[i]!(); } catch { /* ignore */ }

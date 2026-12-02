@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
 import { commodoreListLoaded, useCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { readDestinationFromUrl } from "../chrome/mobile/mobile-store.js";
+import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import { focusObjective } from "./store.js";
 import type { ConsoleState } from "./types.js";
 import { useViewMode } from "./view-mode-store.js";
@@ -21,9 +22,15 @@ function consumeConversationAddress(): void {
 export function useDesktopConversationAddress(state: ConsoleState): void {
   const mode = useViewMode().effective;
   const commodores = useCommodoreList();
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   // 데스크톱에 들어설 때 주소의 query. 적용했거나 적용할 것이 없으면 null.
   const entry = useRef<string | null>(null);
   const wasDesktop = useRef(false);
+  const prevServerKeyRef = useRef(activeServerKey);
+  if (prevServerKeyRef.current !== activeServerKey) {
+    prevServerKeyRef.current = activeServerKey;
+    entry.current = null;
+  }
   if (mode === "desktop" && !wasDesktop.current) entry.current = typeof window === "undefined" ? null : window.location.search;
   wasDesktop.current = mode === "desktop";
   useEffect(() => {

@@ -43,6 +43,10 @@ export function useServerRegistry(): ServerStoreRegistry {
   return useScreenRuntime().servers;
 }
 
+export function useOptionalServerRegistry(): ServerStoreRegistry | null {
+  return useContext(ScreenRuntimeContext)?.servers ?? null;
+}
+
 const NOOP_SUBSCRIBE = () => () => undefined;
 
 export function useSlotValue<T>(slotValue: SlotValue<T>): T {

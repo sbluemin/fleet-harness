@@ -10,6 +10,7 @@ import type { ObjectiveKindDescriptor, ObjectiveRenderContext, ObjectiveRuntimeS
 import { createHostCapabilities } from "../../integration/feature-capabilities.js";
 import { useT } from "../../i18n/index.js";
 import type { ObjectiveGeometry, ObjectiveRecord } from "../../integration/types.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 
 export interface ObjectiveBodyConfig {
   readonly active: boolean;
@@ -96,10 +97,19 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
   readonly defaultConfig: (objectiveRecord: ObjectiveRecord) => ObjectiveBodyConfig;
   readonly children: ReactNode;
 }) {
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const prevServerKeyRef = useRef(activeServerKey);
   const configsRef = useRef(new Map<string, ObjectiveBodyConfig>());
   const slotsRef = useRef(new Map<string, HTMLDivElement>());
   const lastVisibleSizesRef = useRef(new Map<string, ObjectiveBodySize>());
   const lastVisibleZoomsRef = useRef(new Map<string, number>());
+  if (prevServerKeyRef.current !== activeServerKey) {
+    prevServerKeyRef.current = activeServerKey;
+    configsRef.current.clear();
+    slotsRef.current.clear();
+    lastVisibleSizesRef.current.clear();
+    lastVisibleZoomsRef.current.clear();
+  }
   const [slotRevision, setSlotRevision] = useState(0);
   const parkingRef = useRef<HTMLDivElement | null>(null);
   const attachParking = useCallback((element: HTMLDivElement | null) => {
@@ -149,7 +159,7 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
           };
           return (
             <PooledObjectiveBody
-              key={objectiveRecord.id}
+              key={`${activeServerKey}:${objectiveRecord.id}`}
               objectiveRecord={objectiveRecord}
               descriptor={descriptor}
               config={bodyConfig}
