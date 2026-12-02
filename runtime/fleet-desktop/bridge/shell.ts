@@ -432,19 +432,19 @@ export const SHELL_BRIDGE_ACTIONS = {
   windowMinimize: defineShellAction<"shell.windowMinimize", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowMinimize",
     budget: { capacity: 10, refillPerSecond: 2 },
-    detachedAllowed: false,
+    detachedAllowed: true,
     validate: validateEmptyObject,
   }),
   windowToggleMaximize: defineShellAction<"shell.windowToggleMaximize", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowToggleMaximize",
     budget: { capacity: 10, refillPerSecond: 2 },
-    detachedAllowed: false,
+    detachedAllowed: true,
     validate: validateEmptyObject,
   }),
   windowClose: defineShellAction<"shell.windowClose", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowClose",
     budget: { capacity: 5, refillPerSecond: 1 },
-    detachedAllowed: false,
+    detachedAllowed: true,
     validate: validateEmptyObject,
   }),
   titleBarSetBand: defineShellAction<"shell.titleBarSetBand", { readonly height: number }, { readonly ok: true }>({

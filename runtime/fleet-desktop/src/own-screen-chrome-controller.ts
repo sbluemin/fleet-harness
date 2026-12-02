@@ -1,0 +1,992 @@
+import {
+  DESKTOP_BROWSER_VIEWER_EVENT,
+  DESKTOP_BROWSER_VIEWER_EVENTS_PATH,
+  DESKTOP_BROWSER_VIEWER_PATH,
+  isDesktopBrowserViewerSnapshot,
+  type DesktopBrowserChrome,
+  type DesktopBrowserSurface,
+  type DesktopBrowserViewerSnapshot,
+  type ViewerCaptureQuality,
+} from "@fleet-console/protocol/desktop";
+
+import {
+  type ChromeBridgeActionName,
+  type ChromeBridgeTopic,
+  type ChromeCssRect,
+  type ChromeInfoNotice,
+  type ChromeLang,
+  type ChromeSnapshot,
+  type ChromeSuggestSettings,
+  type ChromeSurfaceMode,
+  type ChromeSurfaceRef,
+  type ChromeTabsOrientation,
+} from "../bridge/chrome.js";
+import { DESKTOP_APP_ORIGIN, type DesktopRelayHandler } from "./app-scheme.js";
+import {
+  createChromeBridgeHandlers,
+  createChromeSnapshotPublisher,
+  createRemoteFrameHub,
+  projectChromeSnapshot,
+  surfaceRefKey,
+  type ChromeAttachmentEventPayload,
+  type ChromeAttachmentResultInput,
+  type ChromeBridgeDispatcherBundle,
+  type ChromeBridgeWireHandlerMap,
+  type ChromeConsoleRequestInit,
+  type ChromeRemoteFilePickResult,
+  type ChromeServerIdentityRedaction,
+  type ChromeSnapshotCutouts,
+  type ChromeSurfaceKind,
+  type ChromeSurfaceResolver,
+  type ChromeSurfaceUiPatch,
+  type RemoteFrameHub,
+  type ResolvedChromeSurface,
+} from "./browser-chrome-bridge/index.js";
+import type { PasswordPrompt } from "./browser-password-page.js";
+import { createBrowserSpaceView, type BrowserSpaceView } from "./browser-spaces.js";
+import { createRemoteBrowserViewerStream, type RemoteBrowserViewerStream } from "./browser-viewer-stream.js";
+import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-links.js";
+import { createDesktopEventStream, type DesktopEventStream } from "./desktop-event-stream.js";
+import type { PageSlotController } from "./page-slot-controller.js";
+
+/**
+ * Unified `--own-screen` Fleet Browser chrome & remote shell controller.
+ *
+ * Drives the SAME React `BrowserChrome` (+ `RemoteFrameStage`) across all 3 operating modes
+ * (`managed`, `remote-control`, `view-only`) and both presentations (main pane + detached
+ * `browser-window.html`), with:
+ * - zero chrome coordinate math (all bounds flow through `pages.setBounds` / `popups.setSlots`),
+ * - zero legacy `src/chrome/` or `src/browser-surface.ts` dependencies,
+ * - strict per-window / per-surface isolation on `chrome.snapshot` and `/chrome-frames/...`,
+ * - zero password plaintext or raw server origin/host/port/fingerprint leakage.
+ */
+
+const MAX_VIEWER_SSE_BUFFER_CHARS = 16 * 1024 * 1024;
+const VIEWER_BROWSER_ID = "global";
+
+export interface OwnScreenChromeStripPrefs {
+  readonly pinned: boolean;
+  readonly orientation: ChromeTabsOrientation;
+  readonly autoExpand: boolean;
+}
+
+export interface OwnScreenChromeStripStore {
+  load(): OwnScreenChromeStripPrefs | null;
+  save(prefs: OwnScreenChromeStripPrefs): void;
+}
+
+export interface OwnScreenChromeViewerQualityStore {
+  load(): ViewerCaptureQuality;
+  save(quality: ViewerCaptureQuality): void;
+}
+
+export interface OwnScreenChromeConnectionInfo {
+  readonly connectionId: string;
+  readonly managed: boolean;
+  /** Main-process-only server origin used for SSE/frame/REST transport (never exposed to renderer). */
+  readonly origin: string | null;
+  readonly serverIdentity?: ChromeServerIdentityRedaction | null;
+}
+
+export interface OwnScreenChromeWindowMetrics {
+  readonly zoom: number;
+  readonly cutouts: ChromeSnapshotCutouts | null;
+}
+
+export interface OwnScreenChromeControllerDeps {
+  readonly platform: string;
+  readonly lang: () => ChromeLang;
+  readonly pageSlots: Pick<
+    PageSlotController<any>,
+    | "getPresentation"
+    | "getSurfaceWindowId"
+    | "openDetachedWindow"
+    | "reattachToPane"
+  >;
+  readonly getConnectionInfo: (connectionId: string) => OwnScreenChromeConnectionInfo | null;
+  /** Authenticated Console fetch for a locally managed connection (includes lock token & owner headers). */
+  readonly fetchManagedConsole: (
+    connectionId: string,
+    contractPath: string,
+    init?: ChromeConsoleRequestInit,
+  ) => Promise<Response>;
+  /**
+   * Authenticated HTTP/SSE fetch for an unmanaged/remote connection (cookie session + TLS pin,
+   * zero managed lock token). Accepts standard `(input, init)` so `createDesktopEventStream` and
+   * `createRemoteBrowserViewerStream` reuse the exact connection relay transport.
+   */
+  readonly createRemoteFetch: (connectionId: string) => typeof fetch;
+  readonly getWindowMetrics: (windowId: string) => OwnScreenChromeWindowMetrics;
+  readonly emitHostRequest: (payload: {
+    readonly connectionId: string;
+    readonly surfaceId: string;
+    readonly action: "show" | "hide";
+  }) => void;
+  readonly emitAttachment: (payload: ChromeAttachmentEventPayload) => void;
+  readonly openExternal: (url: string) => void;
+  readonly stripStore?: OwnScreenChromeStripStore;
+  readonly viewerQualityStore?: OwnScreenChromeViewerQualityStore;
+  readonly pickRemoteFiles?: (options: { readonly multiple: boolean }) => Promise<ChromeRemoteFilePickResult>;
+  readonly runLocalPasswordAction?: (
+    surface: ChromeSurfaceRef,
+    action: "password-pick" | "password-save" | "password-dismiss" | "password-never",
+    username?: string,
+    origin?: string,
+  ) => Promise<void>;
+  readonly setPasswordReveal?: (
+    surface: ChromeSurfaceRef,
+    windowId: string,
+    promptId: string,
+    rect: ChromeCssRect | null,
+  ) => void;
+  readonly hidePasswordRevealForSurface?: (surface: ChromeSurfaceRef) => void;
+  /** Notify managed browser host (`browserHost.relaySurface`) when a managed surface closes. */
+  readonly onManagedSurfaceClosed?: (surface: ChromeSurfaceRef, leaseId: string) => void;
+  readonly setTimeout?: (callback: () => void, delayMs: number) => unknown;
+  readonly clearTimeout?: (timer: unknown) => void;
+  readonly log?: (message: string) => void;
+}
+
+export interface OwnScreenChromeController {
+  /** Wire-name handler map (`chrome.*`) plugging directly into `OwnScreenController` / `screen-bridge`. */
+  readonly byActionName: ChromeBridgeWireHandlerMap;
+  /** Underlying handler bundle (for tests and direct inspection). */
+  readonly bundle: ChromeBridgeDispatcherBundle;
+  /** Remote frame hub serving `GET fleet-desktop://app/chrome-frames/...`. */
+  readonly remoteFrames: RemoteFrameHub;
+  /** App-scheme handler for `/chrome-frames/...` on BOTH main and detached sessions. */
+  handleChromeFramesRequest(
+    request: Request,
+    options?: { readonly allowedWindowId?: string; readonly disallowedWindowId?: string },
+  ): Response;
+  /** Register main screen document target for `chrome.snapshot` delivery. */
+  attachMainWindow(
+    windowId: string,
+    send: (topic: ChromeBridgeTopic, snapshot: ChromeSnapshot) => void,
+  ): () => void;
+  /** Register a detached browser window document target for its single bound surface. */
+  attachDetachedWindow(
+    windowId: string,
+    surface: ChromeSurfaceRef,
+    send: (topic: ChromeBridgeTopic, snapshot: ChromeSnapshot) => void,
+  ): () => void;
+  /** Sync surface lifecycle after `pages.attach`, `pages.detach`, detach/reattach, or OS close. */
+  syncSurfacePresentation(surface: ChromeSurfaceRef): void;
+  /** Update managed browser snapshot pushed by `browserHost` / `browser-views.ts`. */
+  applyManagedSurface(
+    surface: ChromeSurfaceRef,
+    desktopSurface: DesktopBrowserSurface | null,
+    chrome: DesktopBrowserChrome | null,
+    origin: string | null,
+  ): void;
+  /** Clear managed browser projection when `browserHost` conceals a surface. */
+  concealManagedSurface(surface: ChromeSurfaceRef): void;
+  /** Update local managed password prompt (`PasswordSavePrompt | PasswordPickPrompt | null`). */
+  updateManagedPasswordPrompt(surface: ChromeSurfaceRef, prompt: PasswordPrompt | null): void;
+  /** Handle `pages.selectSpace` from the screen document. */
+  handleSelectSpace(surface: ChromeSurfaceRef, spaceId: string): void;
+  /** Handle `pages.attachmentResult` from the screen document. */
+  handleAttachmentResult(input: ChromeAttachmentResultInput): boolean;
+  /** Update forwarded Console shortcuts so `RemoteFrameStage` guards them cleanly. */
+  setForwardedShortcuts(chords: readonly string[]): void;
+  /** Re-project active surfaces owned by `windowId` after resize/zoom/cutouts changes. */
+  notifyWindowMetricsChanged(windowId: string): void;
+  /** Re-project all active surfaces after locale changes. */
+  notifyLocaleChanged(): void;
+  /** Read the most recently projected snapshot for a surface (used to seed detached window bootstrap). */
+  getLatestSnapshot(surface: ChromeSurfaceRef): ChromeSnapshot | null;
+  /** Stop remote streams for a closed or forgotten connection. */
+  closeConnection(connectionId: string): void;
+  dispose(): void;
+}
+
+/**
+ * Adapts `ConnectionRelay.handler` into a standard `typeof fetch` for one `connectionId`,
+ * preserving TLS fingerprint pinning and cookie-jar isolation with zero lock-token headers.
+ */
+export function createRelayBackedRemoteFetch(
+  connectionId: string,
+  relayHandler: DesktopRelayHandler,
+): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const rawUrl = typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+    const parsed = new URL(rawUrl);
+    const contractPath = parsed.pathname;
+    const search = parsed.search;
+    const syntheticUrl = `${DESKTOP_APP_ORIGIN}/s/${encodeURIComponent(connectionId)}${contractPath}${search}`;
+    const headers = new Headers(input instanceof Request ? input.headers : undefined);
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        headers.set(key, value);
+      });
+    }
+    // Never forward managed lock/owner credentials over a remote cookie session.
+    headers.delete("authorization");
+    headers.delete("x-fleet-desktop-owner");
+
+    const requestInit: RequestInit = {
+      method: init?.method ?? (input instanceof Request ? input.method : "GET"),
+      headers,
+      ...(init?.body !== undefined ? { body: init.body } : {}),
+      ...(init?.signal ? { signal: init.signal } : {}),
+    };
+    const request = new Request(syntheticUrl, requestInit);
+    return relayHandler(request, { connectionId, contractPath, search });
+  }) as typeof fetch;
+}
+
+interface RemoteSessionState {
+  readonly fetchImpl: typeof fetch;
+  readonly eventStream: DesktopEventStream;
+  readonly frameStream: RemoteBrowserViewerStream;
+  origin: string;
+  snapshot: DesktopBrowserViewerSnapshot | null;
+  viewedTabId: string | null;
+  remoteActiveTabId: string | null | undefined;
+  active: boolean;
+}
+
+interface SurfaceEntry {
+  readonly ref: ChromeSurfaceRef;
+  readonly key: string;
+  readonly spaces: BrowserSpaceView;
+  mode: ChromeSurfaceMode;
+  browserId: string;
+  managedChrome: DesktopBrowserChrome | null;
+  managedOrigin: string | null;
+  managedSurfaceLeaseId: string | null;
+  managedSurfaceLeaseMode: "pane" | "window" | null;
+  managedSurfaceLeaseSyncInFlight: boolean;
+  localPasswordPrompt: PasswordPrompt | null;
+  remote: RemoteSessionState | null;
+  pinned: boolean;
+  orientation: ChromeTabsOrientation;
+  autoExpand: boolean;
+  busy: boolean;
+  notice: string | null;
+  info: ChromeInfoNotice | null;
+  suggest: ChromeSuggestSettings | null;
+  draft: string | null;
+  viewerQuality: ViewerCaptureQuality;
+}
+
+export function createOwnScreenChromeController(
+  deps: OwnScreenChromeControllerDeps,
+): OwnScreenChromeController {
+  const log = deps.log ?? (() => {});
+  const remoteFrames = createRemoteFrameHub();
+  const publisher = createChromeSnapshotPublisher();
+  const surfaces = new Map<string, SurfaceEntry>();
+  let forwardedShortcuts: readonly string[] = [];
+  let disposed = false;
+
+  const loadStripPrefs = (): OwnScreenChromeStripPrefs =>
+    deps.stripStore?.load() ?? { pinned: false, orientation: "vertical", autoExpand: true };
+
+  const loadViewerQuality = (): ViewerCaptureQuality =>
+    deps.viewerQualityStore?.load() ?? "balanced";
+
+  const isRemoteControllable = (remote: RemoteSessionState | null): boolean =>
+    Boolean(
+      remote
+      && remote.active
+      && remote.snapshot?.remoteControl === true
+      && remote.snapshot.executionHost.status === "connected",
+    );
+
+  const surfaceKindOf = (entry: SurfaceEntry): ChromeSurfaceKind => {
+    const conn = deps.getConnectionInfo(entry.ref.connectionId);
+    if (conn?.managed || (entry.remote === null && entry.managedChrome !== null)) {
+      return "managed";
+    }
+    return isRemoteControllable(entry.remote) ? "remote-control" : "view-only";
+  };
+
+  const derivedChromeFor = (entry: SurfaceEntry): DesktopBrowserChrome | null => {
+    if (entry.remote) {
+      const remoteChrome = entry.remote.snapshot?.chrome ?? null;
+      if (!remoteChrome) return null;
+      if (isRemoteControllable(entry.remote)) {
+        entry.remote.remoteActiveTabId = remoteChrome.activeTabId;
+        entry.remote.viewedTabId = remoteChrome.activeTabId;
+        return remoteChrome;
+      }
+      if (remoteChrome.activeTabId !== entry.remote.remoteActiveTabId) {
+        entry.remote.remoteActiveTabId = remoteChrome.activeTabId;
+        if (remoteChrome.activeTabId !== null) {
+          entry.remote.viewedTabId = remoteChrome.activeTabId;
+        }
+      }
+      if (
+        entry.remote.viewedTabId !== null
+        && !remoteChrome.tabs.some((tab) => tab.id === entry.remote!.viewedTabId)
+      ) {
+        entry.remote.viewedTabId = null;
+      }
+      return { ...remoteChrome, activeTabId: entry.remote.viewedTabId };
+    }
+    return entry.managedChrome;
+  };
+
+  const syncRemoteFrameWatch = (entry: SurfaceEntry): void => {
+    const remote = entry.remote;
+    if (!remote) return;
+    const presentation = deps.pageSlots.getPresentation(entry.ref);
+    const visible = presentation === "attached" || presentation === "detached";
+    const wantTabId =
+      visible && remote.active && remote.snapshot?.executionHost.status === "connected"
+        ? remote.viewedTabId
+        : null;
+    if (wantTabId !== null) {
+      remote.frameStream.watch(wantTabId, remote.origin, entry.viewerQuality);
+    } else {
+      remote.frameStream.unwatch();
+    }
+  };
+
+  const clearRemoteFitIfControllable = (entry: SurfaceEntry): void => {
+    const remote = entry.remote;
+    if (!remote || !isRemoteControllable(remote)) return;
+    const chrome = remote.snapshot?.chrome ?? null;
+    const spaceId = chrome?.tabs.find((item) => item.id === chrome.activeTabId)?.spaceId;
+    const browserId = chrome?.browserId ?? entry.browserId ?? VIEWER_BROWSER_ID;
+    void remote
+      .fetchImpl(`${remote.origin}/api/v1/browser/objectives/${encodeURIComponent(browserId)}/viewport`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ clearRemoteFit: true, ...(spaceId ? { spaceId } : {}) }),
+      })
+      .catch(() => undefined);
+  };
+
+  const stopRemoteSession = (entry: SurfaceEntry, clearFit: boolean): void => {
+    const remote = entry.remote;
+    if (!remote) return;
+    if (clearFit) clearRemoteFitIfControllable(entry);
+    remote.active = false;
+    remote.eventStream.stop();
+    remote.frameStream.stop();
+    entry.remote = null;
+    remoteFrames.clearSurface(entry.ref);
+  };
+
+  const ensureSurface = (ref: ChromeSurfaceRef): SurfaceEntry => {
+    const key = surfaceRefKey(ref);
+    let entry = surfaces.get(key);
+    if (!entry) {
+      const strip = loadStripPrefs();
+      entry = {
+        ref: { connectionId: ref.connectionId, surfaceId: ref.surfaceId },
+        key,
+        spaces: createBrowserSpaceView(),
+        mode: deps.pageSlots.getPresentation(ref) === "detached" ? "window" : "pane",
+        browserId: VIEWER_BROWSER_ID,
+        managedChrome: null,
+        managedOrigin: null,
+        managedSurfaceLeaseId: null,
+        managedSurfaceLeaseMode: null,
+        managedSurfaceLeaseSyncInFlight: false,
+        localPasswordPrompt: null,
+        remote: null,
+        pinned: strip.pinned,
+        orientation: strip.orientation,
+        autoExpand: strip.autoExpand,
+        busy: false,
+        notice: null,
+        info: null,
+        suggest: null,
+        draft: null,
+        viewerQuality: loadViewerQuality(),
+      };
+      surfaces.set(key, entry);
+    }
+    return entry;
+  };
+
+  const publishEntry = (entry: SurfaceEntry): void => {
+    if (disposed) return;
+    const windowId = deps.pageSlots.getSurfaceWindowId(entry.ref);
+    if (!windowId) return;
+    const presentation = deps.pageSlots.getPresentation(entry.ref);
+    entry.mode = presentation === "detached" ? "window" : "pane";
+
+    const chrome = derivedChromeFor(entry);
+    const spaceRequest = entry.spaces.observe(chrome);
+    if (spaceRequest && entry.remote && !isRemoteControllable(entry.remote)) {
+      entry.remote.viewedTabId = spaceRequest.kind === "select" ? spaceRequest.tabId : null;
+    }
+
+    const effectiveChrome = derivedChromeFor(entry);
+    if (effectiveChrome?.browserId) {
+      entry.browserId = effectiveChrome.browserId;
+    }
+
+    const conn = deps.getConnectionInfo(entry.ref.connectionId);
+    const metrics = deps.getWindowMetrics(windowId);
+
+    let viewerSnapshot: DesktopBrowserViewerSnapshot | null = entry.remote?.snapshot ?? null;
+    if (!viewerSnapshot && entry.remote) {
+      viewerSnapshot = {
+        chrome: null,
+        executionHost: {
+          managed: false,
+          connected: false,
+          status: "connected",
+          hostLabel: "",
+          platform:
+            deps.platform === "darwin" || deps.platform === "win32" || deps.platform === "linux"
+              ? deps.platform
+              : null,
+          accessPath: null,
+        },
+      };
+    }
+    if (viewerSnapshot && forwardedShortcuts.length > 0 && isRemoteControllable(entry.remote)) {
+      const mergedShortcuts = Array.from(
+        new Set([...(viewerSnapshot.shortcuts ?? []), ...forwardedShortcuts]),
+      );
+      viewerSnapshot = { ...viewerSnapshot, shortcuts: mergedShortcuts };
+    }
+
+    const projected = projectChromeSnapshot({
+      surface: entry.ref,
+      lang: deps.lang(),
+      platform: deps.platform,
+      mode: entry.mode,
+      chrome: effectiveChrome,
+      spaceId: entry.spaces.current(),
+      pinned: entry.pinned,
+      orientation: entry.orientation,
+      autoExpand: entry.autoExpand,
+      zoom: metrics.zoom,
+      cutouts: metrics.cutouts,
+      busy: entry.busy,
+      notice: entry.notice,
+      info: entry.info,
+      suggest: entry.suggest,
+      captureAvailable: true,
+      importUnavailable: deps.platform === "win32" || surfaceKindOf(entry) !== "managed",
+      draft: entry.draft,
+      localPasswordPrompt: surfaceKindOf(entry) === "managed" ? entry.localPasswordPrompt : null,
+      viewerSnapshot: surfaceKindOf(entry) === "managed" ? null : viewerSnapshot,
+      viewerQuality: entry.viewerQuality,
+      serverIdentity: conn?.serverIdentity ?? (conn?.origin ? { origin: conn.origin } : null),
+    });
+
+    publisher.publish(windowId, projected);
+    syncRemoteFrameWatch(entry);
+  };
+
+  const syncManagedSurfaceLease = (entry: SurfaceEntry): void => {
+    if (disposed) return;
+    const conn = deps.getConnectionInfo(entry.ref.connectionId);
+    if (!conn || !conn.managed || !conn.origin) return;
+    const presentation = deps.pageSlots.getPresentation(entry.ref);
+    const surfacePath = `/api/v1/browser/objectives/${encodeURIComponent(entry.browserId)}/surface`;
+
+    if (presentation === "attached" || presentation === "detached") {
+      const wantMode: "pane" | "window" = presentation === "detached" ? "window" : "pane";
+      if (entry.managedSurfaceLeaseId === null) {
+        if (entry.managedSurfaceLeaseSyncInFlight) return;
+        entry.managedSurfaceLeaseSyncInFlight = true;
+        void deps
+          .fetchManagedConsole(entry.ref.connectionId, surfacePath, {
+            method: "POST",
+            body: { action: "open", mode: wantMode },
+          })
+          .then(async (res) => {
+            if (!res.ok) return;
+            try {
+              const json = (await res.json()) as {
+                readonly surface?: { readonly id?: unknown; readonly mode?: unknown } | null;
+              };
+              const lease = json?.surface;
+              if (lease && typeof lease.id === "string" && lease.id.length > 0) {
+                entry.managedSurfaceLeaseId = lease.id;
+                entry.managedSurfaceLeaseMode =
+                  lease.mode === "window" || lease.mode === "pane" ? lease.mode : wantMode;
+              }
+            } catch {
+              /* non-JSON response */
+            }
+          })
+          .catch((error: unknown) => {
+            log(`own-screen managed surface open failed: ${error instanceof Error ? error.message : "unknown"}`);
+          })
+          .finally(() => {
+            entry.managedSurfaceLeaseSyncInFlight = false;
+            if (disposed) return;
+            const latestPresentation = deps.pageSlots.getPresentation(entry.ref);
+            const latestMode = latestPresentation === "detached" ? "window" : latestPresentation === "attached" ? "pane" : null;
+            if (latestMode === null && entry.managedSurfaceLeaseId !== null) {
+              syncManagedSurfaceLease(entry);
+            } else if (
+              latestMode !== null
+              && entry.managedSurfaceLeaseId !== null
+              && entry.managedSurfaceLeaseMode !== latestMode
+            ) {
+              syncManagedSurfaceLease(entry);
+            }
+          });
+      } else if (entry.managedSurfaceLeaseMode !== wantMode && !entry.managedSurfaceLeaseSyncInFlight) {
+        const leaseId = entry.managedSurfaceLeaseId;
+        entry.managedSurfaceLeaseMode = wantMode;
+        void deps
+          .fetchManagedConsole(entry.ref.connectionId, surfacePath, {
+            method: "POST",
+            body: { action: "mode", id: leaseId, mode: wantMode },
+          })
+          .catch((error: unknown) => {
+            log(`own-screen managed surface mode sync failed: ${error instanceof Error ? error.message : "unknown"}`);
+          });
+      }
+      return;
+    }
+
+    // presentation === "none" -> close managed server surface lease so Console marks views inactive/parked.
+    if (entry.managedSurfaceLeaseId !== null) {
+      const leaseId = entry.managedSurfaceLeaseId;
+      entry.managedSurfaceLeaseId = null;
+      entry.managedSurfaceLeaseMode = null;
+      deps.onManagedSurfaceClosed?.(entry.ref, leaseId);
+      void deps
+        .fetchManagedConsole(entry.ref.connectionId, surfacePath, {
+          method: "POST",
+          body: { action: "close", id: leaseId },
+        })
+        .catch(() => {
+          /* best-effort surface lease close */
+        });
+    }
+  };
+
+  const startRemoteSessionIfNeeded = (entry: SurfaceEntry): void => {
+    const conn = deps.getConnectionInfo(entry.ref.connectionId);
+    if (!conn || conn.managed || !conn.origin) return;
+    if (entry.remote && entry.remote.active && entry.remote.origin === conn.origin) {
+      syncRemoteFrameWatch(entry);
+      return;
+    }
+    if (entry.remote) {
+      stopRemoteSession(entry, false);
+    }
+
+    const remoteFetch = deps.createRemoteFetch(entry.ref.connectionId);
+    const origin = conn.origin;
+    const frameStream = createRemoteBrowserViewerStream({
+      fetch: remoteFetch,
+      onFrame: (tabId, frame) => {
+        if (disposed || !entry.remote?.active) return;
+        remoteFrames.pushFrame(entry.ref, tabId, {
+          seq: frame.seq,
+          at: frame.at,
+          width: frame.width,
+          height: frame.height,
+          cssWidth: frame.cssWidth,
+          cssHeight: frame.cssHeight,
+          jpeg: frame.jpeg,
+        });
+      },
+      log,
+      ...(deps.setTimeout ? { setTimeout: deps.setTimeout } : {}),
+      ...(deps.clearTimeout ? { clearTimeout: deps.clearTimeout } : {}),
+    });
+
+    const eventStream = createDesktopEventStream<DesktopBrowserViewerSnapshot>({
+      snapshotPath: DESKTOP_BROWSER_VIEWER_PATH,
+      eventsPath: DESKTOP_BROWSER_VIEWER_EVENTS_PATH,
+      eventName: DESKTOP_BROWSER_VIEWER_EVENT,
+      parseSnapshot: (value) => (isDesktopBrowserViewerSnapshot(value) ? value : null),
+      apply: (next) => {
+        if (disposed || !entry.remote || !entry.remote.active) return;
+        entry.remote.snapshot = next;
+        publishEntry(entry);
+      },
+      maxFrameChars: MAX_VIEWER_SSE_BUFFER_CHARS,
+      normalizeOrigin: (value) => normalizeAnyConsoleOrigin(value, "desktop_browser_viewer_origin_invalid"),
+      fetch: remoteFetch,
+    });
+
+    entry.remote = {
+      fetchImpl: remoteFetch,
+      eventStream,
+      frameStream,
+      origin,
+      snapshot: null,
+      viewedTabId: null,
+      remoteActiveTabId: undefined,
+      active: true,
+    };
+
+    void eventStream.start(origin).catch((error: unknown) => {
+      log(`own-screen remote viewer stream failed: ${error instanceof Error ? error.message : "unknown"}`);
+    });
+  };
+
+  const resolver: ChromeSurfaceResolver = {
+    find(ref): ResolvedChromeSurface | null {
+      const entry = surfaces.get(surfaceRefKey(ref));
+      if (!entry) return null;
+      const windowId = deps.pageSlots.getSurfaceWindowId(ref);
+      if (!windowId) return null;
+      const presentation = deps.pageSlots.getPresentation(ref);
+      const mode: ChromeSurfaceMode = presentation === "detached" ? "window" : "pane";
+      entry.mode = mode;
+      const kind = surfaceKindOf(entry);
+      const chrome = derivedChromeFor(entry);
+      const latest = publisher.getLatest(ref);
+      const activeTabUrl =
+        chrome?.tabs.find((tab) => tab.id === chrome.activeTabId)?.url ?? null;
+
+      return {
+        ref: entry.ref,
+        windowId,
+        kind,
+        mode,
+        browserId: chrome?.browserId ?? entry.browserId,
+        chrome,
+        spaceId: entry.spaces.current(),
+        control: latest?.control ?? null,
+        activeTabUrl,
+        chooseSpace(spaceId) {
+          const request = entry.spaces.choose(spaceId, derivedChromeFor(entry));
+          publishEntry(entry);
+          return request;
+        },
+        selectViewOnlyTab(tabId) {
+          if (!entry.remote || isRemoteControllable(entry.remote)) return;
+          const valid =
+            tabId !== null && (entry.remote.snapshot?.chrome?.tabs.some((tab) => tab.id === tabId) ?? false)
+              ? tabId
+              : null;
+          entry.remote.viewedTabId = valid;
+          publishEntry(entry);
+        },
+        patchUi(change: ChromeSurfaceUiPatch) {
+          let stripChanged = false;
+          if (change.pinned !== undefined && change.pinned !== entry.pinned) {
+            entry.pinned = change.pinned;
+            stripChanged = true;
+          }
+          if (change.orientation !== undefined && change.orientation !== entry.orientation) {
+            entry.orientation = change.orientation;
+            stripChanged = true;
+          }
+          if (change.autoExpand !== undefined && change.autoExpand !== entry.autoExpand) {
+            entry.autoExpand = change.autoExpand;
+            stripChanged = true;
+          }
+          if (stripChanged) {
+            deps.stripStore?.save({
+              pinned: entry.pinned,
+              orientation: entry.orientation,
+              autoExpand: entry.autoExpand,
+            });
+          }
+          if (change.busy !== undefined) entry.busy = change.busy;
+          if (change.draft !== undefined) entry.draft = change.draft;
+          if (change.suggest !== undefined) entry.suggest = change.suggest;
+          publishEntry(entry);
+        },
+        notify(text, notifyKind, action) {
+          if (text === null) {
+            entry.notice = null;
+            entry.info = null;
+          } else if (notifyKind === "info") {
+            entry.notice = null;
+            entry.info = action ? { text, action } : { text };
+          } else {
+            entry.info = null;
+            entry.notice = text;
+          }
+          publishEntry(entry);
+        },
+        getSuggestSettings: () => entry.suggest,
+        setViewerQuality(quality) {
+          if (entry.viewerQuality === quality) return;
+          entry.viewerQuality = quality;
+          deps.viewerQualityStore?.save(quality);
+          publishEntry(entry);
+        },
+        detachToWindow() {
+          deps.hidePasswordRevealForSurface?.(entry.ref);
+          const opened = deps.pageSlots.openDetachedWindow(entry.ref);
+          if (opened.ok) {
+            entry.mode = "window";
+            publishEntry(entry);
+          }
+        },
+        reattachToPane() {
+          deps.hidePasswordRevealForSurface?.(entry.ref);
+          deps.pageSlots.reattachToPane(entry.ref);
+          entry.mode = "pane";
+          publishEntry(entry);
+        },
+        getLocalPasswordPrompt: () => (kind === "managed" ? entry.localPasswordPrompt : null),
+        runLocalPasswordAction:
+          kind === "managed" && deps.runLocalPasswordAction
+            ? (action, username, origin) => deps.runLocalPasswordAction!(entry.ref, action, username, origin)
+            : undefined,
+        setPasswordReveal:
+          kind === "managed" && deps.setPasswordReveal
+            ? (promptId, rect) => deps.setPasswordReveal!(entry.ref, windowId, promptId, rect)
+            : undefined,
+        issueRemoteFrameTicket:
+          kind !== "managed"
+            ? ({ tabId, windowId: ticketWindowId }) =>
+              remoteFrames.issueTicket({ surface: entry.ref, tabId, windowId: ticketWindowId })
+            : undefined,
+        fetchConsole: async (contractPath, init) => {
+          if (kind === "managed") {
+            return deps.fetchManagedConsole(entry.ref.connectionId, contractPath, init);
+          }
+          const remote = entry.remote;
+          if (!remote) {
+            throw new Error("remote_surface_disconnected");
+          }
+          const method = init?.method ?? "GET";
+          const headers: Record<string, string> = { Accept: "application/json" };
+          let body: string | undefined;
+          if (init?.body !== undefined) {
+            headers["Content-Type"] = "application/json";
+            body = JSON.stringify(init.body);
+          }
+          return remote.fetchImpl(`${remote.origin}${contractPath}`, {
+            method,
+            credentials: "include",
+            headers,
+            ...(body !== undefined ? { body } : {}),
+            ...(init?.signal ? { signal: init.signal } : {}),
+          });
+        },
+        pickRemoteFiles: kind === "remote-control" ? deps.pickRemoteFiles : undefined,
+        openExternal: (url) => deps.openExternal(url),
+      };
+    },
+  };
+
+  // `PageSlotController` is the sole authority for `pages.presentationChanged` and
+  // `reattachToPane`'s `pages.hostRequest("show")`, so chrome handlers only emit `hide`
+  // host requests and attachments (preventing duplicate presentation/show events).
+  const bundle = createChromeBridgeHandlers({
+    resolver,
+    pageEvents: {
+      emitPresentationChanged() {
+        // Owned by `PageSlotController` (`openDetachedWindow` / `reattachToPane` / OS close).
+      },
+      emitHostRequest(payload) {
+        if (payload.action === "hide") {
+          deps.emitHostRequest(payload);
+        }
+      },
+      emitAttachment(payload) {
+        deps.emitAttachment(payload);
+      },
+    },
+    lang: deps.lang,
+    issueRemoteFrameTicket: ({ surface, tabId, windowId }) =>
+      remoteFrames.issueTicket({ surface, tabId, windowId }),
+    log,
+  });
+
+  const handleChromeFramesRequest = (
+    request: Request,
+    options?: { readonly allowedWindowId?: string; readonly disallowedWindowId?: string },
+  ): Response =>
+    remoteFrames.handleRequest(request, ({ surface, windowId }) => {
+      if (options?.allowedWindowId !== undefined && windowId !== options.allowedWindowId) {
+        return { ok: false, status: 403 };
+      }
+      if (options?.disallowedWindowId !== undefined && windowId === options.disallowedWindowId) {
+        return { ok: false, status: 403 };
+      }
+      const entry = surfaces.get(surfaceRefKey(surface));
+      if (!entry) return { ok: false, status: 404 };
+      if (surfaceKindOf(entry) === "managed") return { ok: false, status: 403 };
+      const ownerWindowId = deps.pageSlots.getSurfaceWindowId(surface);
+      if (!ownerWindowId || ownerWindowId !== windowId) {
+        return { ok: false, status: 403 };
+      }
+      return { ok: true, windowId };
+    });
+
+  return {
+    byActionName: bundle.byActionName,
+    bundle,
+    remoteFrames,
+    handleChromeFramesRequest,
+
+    attachMainWindow(windowId, send) {
+      const unregister = publisher.registerTarget({ kind: "screen", windowId, send });
+      return () => {
+        unregister();
+        remoteFrames.closeWindow(windowId);
+      };
+    },
+
+    attachDetachedWindow(windowId, surface, send) {
+      const unregister = publisher.registerTarget({
+        kind: "detached-window",
+        windowId,
+        surface,
+        send,
+      });
+      const existing = surfaces.get(surfaceRefKey(surface));
+      if (existing) {
+        publishEntry(existing);
+      }
+      return () => {
+        unregister();
+        remoteFrames.closeWindow(windowId);
+      };
+    },
+
+    syncSurfacePresentation(surface) {
+      if (disposed) return;
+      const presentation = deps.pageSlots.getPresentation(surface);
+      const key = surfaceRefKey(surface);
+      if (presentation === "none") {
+        const existing = surfaces.get(key);
+        if (existing) {
+          deps.hidePasswordRevealForSurface?.(existing.ref);
+          stopRemoteSession(existing, true);
+          syncManagedSurfaceLease(existing);
+          publisher.removeSurface(existing.ref);
+          if (existing.managedChrome === null && existing.managedSurfaceLeaseId === null) {
+            surfaces.delete(key);
+          }
+        }
+        return;
+      }
+
+      const entry = ensureSurface(surface);
+      entry.mode = presentation === "detached" ? "window" : "pane";
+      const conn = deps.getConnectionInfo(surface.connectionId);
+      if (conn && !conn.managed) {
+        startRemoteSessionIfNeeded(entry);
+      } else if (conn?.managed) {
+        syncManagedSurfaceLease(entry);
+      }
+      publishEntry(entry);
+    },
+
+    applyManagedSurface(surface, desktopSurface, chrome, origin) {
+      if (disposed) return;
+      const entry = ensureSurface(surface);
+      if (entry.remote) {
+        stopRemoteSession(entry, false);
+      }
+      entry.managedChrome = chrome;
+      entry.managedOrigin = origin;
+      entry.managedSurfaceLeaseId = desktopSurface?.id ?? null;
+      entry.managedSurfaceLeaseMode = desktopSurface?.mode ?? null;
+      if (desktopSurface?.browserId) {
+        entry.browserId = desktopSurface.browserId;
+      } else if (chrome?.browserId) {
+        entry.browserId = chrome.browserId;
+      }
+      if (desktopSurface === null && deps.pageSlots.getPresentation(surface) !== "none") {
+        syncManagedSurfaceLease(entry);
+      }
+      publishEntry(entry);
+    },
+
+    concealManagedSurface(surface) {
+      const entry = surfaces.get(surfaceRefKey(surface));
+      if (!entry) return;
+      deps.hidePasswordRevealForSurface?.(entry.ref);
+      entry.managedChrome = null;
+      entry.managedOrigin = null;
+      entry.managedSurfaceLeaseId = null;
+      entry.managedSurfaceLeaseMode = null;
+      entry.localPasswordPrompt = null;
+      publisher.removeSurface(entry.ref);
+    },
+
+    updateManagedPasswordPrompt(surface, prompt) {
+      if (disposed) return;
+      const entry = ensureSurface(surface);
+      entry.localPasswordPrompt = prompt;
+      publishEntry(entry);
+    },
+
+    handleSelectSpace(surface, spaceId) {
+      if (disposed) return;
+      const entry = surfaces.get(surfaceRefKey(surface));
+      if (!entry) return;
+      const windowId = deps.pageSlots.getSurfaceWindowId(surface);
+      if (!windowId) return;
+      const presentation = deps.pageSlots.getPresentation(surface);
+      const caller =
+        presentation === "detached"
+          ? ({ kind: "detached-window", windowId, surface } as const)
+          : ({ kind: "screen", windowId } as const);
+      void bundle.handlers.selectSpace({ surface, spaceId }, caller);
+    },
+
+    handleAttachmentResult(input) {
+      return bundle.attachments.resolveResult(input);
+    },
+
+    setForwardedShortcuts(chords) {
+      forwardedShortcuts = [...chords];
+      for (const entry of surfaces.values()) {
+        if (entry.remote && isRemoteControllable(entry.remote)) {
+          publishEntry(entry);
+        }
+      }
+    },
+
+    notifyWindowMetricsChanged(windowId) {
+      if (disposed) return;
+      for (const entry of surfaces.values()) {
+        if (deps.pageSlots.getSurfaceWindowId(entry.ref) === windowId) {
+          publishEntry(entry);
+        }
+      }
+    },
+
+    notifyLocaleChanged() {
+      if (disposed) return;
+      for (const entry of surfaces.values()) {
+        if (deps.pageSlots.getSurfaceWindowId(entry.ref)) {
+          publishEntry(entry);
+        }
+      }
+    },
+
+    getLatestSnapshot(surface) {
+      return publisher.getLatest(surface);
+    },
+
+    closeConnection(connectionId) {
+      for (const [key, entry] of [...surfaces]) {
+        if (entry.ref.connectionId !== connectionId) continue;
+        deps.hidePasswordRevealForSurface?.(entry.ref);
+        stopRemoteSession(entry, true);
+        publisher.removeSurface(entry.ref);
+        surfaces.delete(key);
+      }
+    },
+
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const entry of surfaces.values()) {
+        deps.hidePasswordRevealForSurface?.(entry.ref);
+        stopRemoteSession(entry, true);
+      }
+      surfaces.clear();
+      bundle.dispose();
+      publisher.dispose();
+      remoteFrames.dispose();
+    },
+  };
+}
+
+export type _OwnScreenChromeActionNameCheck = ChromeBridgeActionName;

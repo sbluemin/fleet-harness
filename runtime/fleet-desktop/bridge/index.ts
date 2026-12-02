@@ -11,6 +11,11 @@
  */
 
 import {
+  CHROME_BRIDGE_ACTIONS,
+  CHROME_BRIDGE_EVENTS,
+  type ChromeSnapshot,
+} from "./chrome.js";
+import {
   CONNECTIONS_BRIDGE_ACTIONS,
   CONNECTIONS_BRIDGE_EVENTS,
   type BridgeConnectionRecord,
@@ -41,6 +46,7 @@ import {
   type BridgeAppUpdateState,
 } from "./updates.js";
 
+export * from "./chrome.js";
 export * from "./connections.js";
 export * from "./pages.js";
 export * from "./popups.js";
@@ -127,6 +133,7 @@ export interface DetachedWindowBootstrapData {
   readonly fonts: {
     readonly scale: number;
   };
+  readonly initialSnapshot?: ChromeSnapshot;
   readonly popupLayer: {
     readonly mode: "same-document" | "view-pool" | "child-window";
     readonly layerUrl?: string;
@@ -164,6 +171,7 @@ export const DESKTOP_BRIDGE_DOMAINS = {
   connections: CONNECTIONS_BRIDGE_ACTIONS,
   pages: PAGES_BRIDGE_ACTIONS,
   popups: POPUPS_BRIDGE_ACTIONS,
+  chrome: CHROME_BRIDGE_ACTIONS,
   updates: UPDATES_BRIDGE_ACTIONS,
 } as const;
 
@@ -171,6 +179,7 @@ export const DESKTOP_BRIDGE_EVENTS = {
   ...SHELL_BRIDGE_EVENTS,
   ...CONNECTIONS_BRIDGE_EVENTS,
   ...PAGES_BRIDGE_EVENTS,
+  ...CHROME_BRIDGE_EVENTS,
   ...UPDATES_BRIDGE_EVENTS,
 } as const;
 

@@ -305,12 +305,11 @@ export function createBridgeUnavailableError(action: string): Error {
   return new Error(`bridge_unavailable:${action}`);
 }
 
-export type BridgePreloadDomainName = "shell" | "connections" | "pages" | "popups" | "updates";
+export type BridgePreloadDomainName = "shell" | "connections" | "pages" | "popups" | "chrome" | "updates";
 
 export type BridgeDomainKey =
   | "bootstrap"
   | BridgePreloadDomainName
-  | "chrome"
   | "fonts"
   | "on";
 
@@ -355,6 +354,7 @@ export const PRELOAD_BRIDGE_DOMAINS: readonly BridgePreloadDomainName[] = Object
   "connections",
   "pages",
   "popups",
+  "chrome",
   "updates",
 ]);
 
@@ -411,6 +411,42 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "setState",
     "setSlots",
   ] as const satisfies readonly (keyof DesktopBridgeClient["popups"])[]),
+  chrome: Object.freeze([
+    "navigate",
+    "newTab",
+    "selectTab",
+    "closeTab",
+    "selectSpace",
+    "setStripPrefs",
+    "detach",
+    "reattach",
+    "requestHide",
+    "openExternal",
+    "setDraft",
+    "suggest",
+    "setSuggestEnabled",
+    "captureScreenshot",
+    "annotateInspect",
+    "deliverAttachment",
+    "setViewport",
+    "setViewerQuality",
+    "setProfile",
+    "setDefaultProfile",
+    "listImportSources",
+    "importChromeProfile",
+    "clearProfile",
+    "answerPageDialog",
+    "setControl",
+    "sendRemoteInput",
+    "answerSelectPopup",
+    "answerPermission",
+    "openFileChooser",
+    "cancelFileChooser",
+    "pickPassword",
+    "answerPasswordPrompt",
+    "setPasswordRevealRect",
+    "openRemoteFrames",
+  ] as const satisfies readonly (keyof ChromeBridgeClient)[]),
   updates: Object.freeze([
     "check",
     "download",
@@ -454,6 +490,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "presentationChanged", preloadMethod: "pagesPresentationChanged" },
   { clientMethod: "hostRequest", preloadMethod: "pagesHostRequest" },
   { clientMethod: "attachment", preloadMethod: "pagesAttachment" },
+  { clientMethod: "chromeSnapshot", preloadMethod: "chromeSnapshot" },
   { clientMethod: "updatesStateChanged", preloadMethod: "updatesStateChanged" },
 ]);
 
@@ -461,7 +498,6 @@ const OPTIONAL_ON_TOPIC_MAPPINGS: readonly {
   readonly clientMethod: keyof DesktopBridgeClient["on"];
   readonly preloadMethods: readonly string[];
 }[] = Object.freeze([
-  { clientMethod: "chromeSnapshot", preloadMethods: ["chromeSnapshot"] },
   { clientMethod: "popupHitTestConfigChanged", preloadMethods: ["popupsHitTestConfigChanged", "popupHitTestConfigChanged"] },
   { clientMethod: "popupHitTestQuery", preloadMethods: ["popupsHitTestQuery", "popupHitTestQuery"] },
   { clientMethod: "fontsScaleChanged", preloadMethods: ["fontsScaleChanged"] },
@@ -585,6 +621,13 @@ export function resolveDesktopBridge(
     OPTIONAL_POPUPS_METHODS,
     missingMethods,
   );
+  const chromeResult = adaptPreloadDomain(
+    "chrome",
+    getRawObject("chrome"),
+    PRELOAD_BRIDGE_METHODS.chrome,
+    [],
+    missingMethods,
+  );
   const updatesResult = adaptPreloadDomain(
     "updates",
     getRawObject("updates"),
@@ -631,9 +674,7 @@ export function resolveDesktopBridge(
         ? "preload-partial"
         : "unavailable";
 
-  const rawChrome = getRawObject("chrome");
   const rawFonts = getRawObject("fonts");
-  const chromeSource: BridgeDomainSource = rawChrome ? "preload" : "unavailable";
   const fontsSource: BridgeDomainSource = rawFonts ? "preload" : "unavailable";
 
   const domainSources: BridgeDomainSources = {
@@ -642,7 +683,7 @@ export function resolveDesktopBridge(
     connections: connectionsResult.source,
     popups: popupsResult.source,
     pages: pagesResult.source,
-    chrome: chromeSource,
+    chrome: chromeResult.source,
     fonts: fontsSource,
     updates: updatesResult.source,
     on: onSource,
@@ -659,7 +700,7 @@ export function resolveDesktopBridge(
     shell: shellResult.adapted as unknown as DesktopBridgeClient["shell"],
     popups: popupsResult.adapted as unknown as DesktopBridgeClient["popups"],
     pages: pagesResult.adapted as unknown as DesktopBridgeClient["pages"],
-    ...(rawChrome ? { chrome: rawChrome as unknown as ChromeBridgeClient } : {}),
+    chrome: chromeResult.adapted as unknown as ChromeBridgeClient,
     ...(rawFonts ? { fonts: rawFonts as unknown as DesktopBridgeClient["fonts"] } : {}),
     updates: updatesResult.adapted as unknown as DesktopBridgeClient["updates"],
     on: adaptedOn as unknown as DesktopBridgeClient["on"],

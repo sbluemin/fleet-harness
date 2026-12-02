@@ -18,6 +18,7 @@ import {
   type PowerMonitorLike,
   type WslConsoleManagerLike,
 } from "../src/managed-lifecycle-bridge.js";
+import { createChromeBridgeHandlers } from "../src/browser-chrome-bridge/handlers.js";
 import { createOwnScreenController, toBridgeAppUpdateState } from "../src/own-screen-controller.js";
 import type { WslConsoleView } from "../src/wsl-console-manager.js";
 
@@ -514,6 +515,12 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       emitWake: () => {},
     });
 
+    const chromeBundle = createChromeBridgeHandlers({
+      resolver: { find: () => null },
+      pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
+      lang: () => "en",
+    });
+
     const controller = createOwnScreenController({
       platform: "win32",
       appVersion: "0.50.0",
@@ -522,6 +529,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       desktopState: createDesktopState(path.join(dir, "desktop-state.json")),
       openExternal: async () => undefined,
       getWindow: () => null,
+      chrome: chromeBundle,
       connections: {
         registry,
         relay: { cancelRelay: () => false },

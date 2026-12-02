@@ -60,7 +60,7 @@ import { createDesktopBrowserViews, type BrowserSurfaceHost } from "./browser-vi
 import { createManagedBrowserHost } from "./browser-host.js";
 import { createBrowserRemoteShell } from "./browser-remote-shell.js";
 import { createRemoteBrowserViewer } from "./browser-viewer.js";
-import { managedBrowserHeaders, shellPublishHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
+import { browserJsonHeaders, managedBrowserHeaders, shellPublishHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
 import { chromeImportSources, readChromeCookies, toElectronCookie } from "./chrome-cookies.js";
 import { createBrowserHistoryStorage, readChromeHistory } from "./browser-history.js";
 import { createBrowserPasswordVault } from "./browser-password-vault.js";
@@ -88,6 +88,18 @@ import { createDeviceStorage } from "./device-storage.js";
 import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
 import { createOwnScreenController, isOwnScreenMode, toBridgeConnectionRecords } from "./own-screen-controller.js";
+import {
+  createOwnScreenChromeController,
+  createRelayBackedRemoteFetch,
+  type OwnScreenChromeController,
+} from "./own-screen-chrome-controller.js";
+import {
+  createLockedPasswordRevealViewFactory,
+  createPasswordRevealController,
+  createPasswordRevealDocumentStore,
+  PASSWORD_REVEAL_PARTITION,
+} from "./browser-chrome-bridge/password-reveal.js";
+import type { ChromeSurfaceRef } from "../bridge/chrome.js";
 import {
   createOwnScreenPageHost,
   createPageSlotController,
@@ -504,7 +516,7 @@ async function boot(): Promise<void> {
         return;
       }
       // 이 Desktop 이 관리하지 않는 Console 화면에서 사람이 브라우저 단추를 눌렀다 — 보기 전용 셸을 열거나 닫는다. 관리 Console 을 보는 동안에는 아무 일도 없다.
-      if (command === "toggle-browser-viewer") { browserViewer?.toggle(); return; }
+      if (command === "toggle-browser-viewer") { if (!ownScreenMode) browserViewer?.toggle(); return; }
       if (command === "select-browser-space") {
         if (spaceId) selectBrowserSpace?.(spaceId);
         return;
@@ -630,11 +642,13 @@ async function boot(): Promise<void> {
       remoteShell.requestPermission({ webContentsId: webContents.id, permission, origin: requestOrigin, ...(mediaTypes && mediaTypes.length > 0 ? { mediaTypes } : {}), callback });
     });
   };
+  let ownScreenPasswordPromptHook: ((prompt: PasswordPrompt | null) => void) | null = null;
   const browserPasswordAgent = createBrowserPasswordPageAgent({
     vault: browserPasswordVault,
     onPrompt: (prompt) => {
       // 평문 없이 원격 시청자에게도 릴레이한다. 이 기계의 카드는 관리 표면에서만 띄운다.
       remoteShell.notePassword(prompt);
+      ownScreenPasswordPromptHook?.(prompt);
       const control = surfaceControl;
       if (!control || browserSurface.viewing()) return;
       applyPasswordPrompt(control, prompt);
@@ -723,6 +737,30 @@ async function boot(): Promise<void> {
   });
   selectBrowserSpace = (spaceId) => browserSurface.selectSpace(spaceId);
   browserRetheme = () => browserSurface.retheme();
+  const pickRemoteUploadFiles = async ({ multiple }: { readonly multiple: boolean }): Promise<{
+    readonly cancelled: boolean;
+    readonly files?: readonly RemoteBrowserUploadFile[];
+    readonly error?: string;
+  }> => {
+    const properties: ("openFile" | "multiSelections")[] = multiple ? ["openFile", "multiSelections"] : ["openFile"];
+    const parent = window && !window.isDestroyed() ? window.base : null;
+    const chosen = parent
+      ? await withOwnModal(parent, () => dialog.showOpenDialog(parent, { properties }))
+      : await dialog.showOpenDialog({ properties });
+    if (chosen.canceled || chosen.filePaths.length === 0) return { cancelled: true };
+    if (chosen.filePaths.length > REMOTE_FILE_CHOOSER_MAX_FILES) return { cancelled: true, error: "fileChooser.tooLarge" };
+    const files: RemoteBrowserUploadFile[] = [];
+    let total = 0;
+    for (const filePath of chosen.filePaths) {
+      const stat = await fs.promises.stat(filePath);
+      if (!stat.isFile() || stat.size > REMOTE_FILE_CHOOSER_MAX_FILE_BYTES) return { cancelled: true, error: "fileChooser.tooLarge" };
+      total += stat.size;
+      if (total > REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES) return { cancelled: true, error: "fileChooser.tooLarge" };
+      const bytes = await fs.promises.readFile(filePath);
+      files.push({ name: path.basename(filePath), contentBase64: bytes.toString("base64") });
+    }
+    return { cancelled: false, files };
+  };
   browserViewer = createRemoteBrowserViewer({
     display: browserSurface,
     fetch: consoleFetch,
@@ -730,26 +768,7 @@ async function boot(): Promise<void> {
     localAct: browserActions,
     viewerQuality: desktopState.browserViewer,
     openExternal: (url) => { void shell.openExternal(url); },
-    pickFiles: async ({ multiple }) => {
-      const properties: ("openFile" | "multiSelections")[] = multiple ? ["openFile", "multiSelections"] : ["openFile"];
-      const parent = window && !window.isDestroyed() ? window.base : null;
-      const chosen = parent
-        ? await withOwnModal(parent, () => dialog.showOpenDialog(parent, { properties }))
-        : await dialog.showOpenDialog({ properties });
-      if (chosen.canceled || chosen.filePaths.length === 0) return { cancelled: true };
-      if (chosen.filePaths.length > REMOTE_FILE_CHOOSER_MAX_FILES) return { cancelled: true, error: "fileChooser.tooLarge" };
-      const files: RemoteBrowserUploadFile[] = [];
-      let total = 0;
-      for (const filePath of chosen.filePaths) {
-        const stat = await fs.promises.stat(filePath);
-        if (!stat.isFile() || stat.size > REMOTE_FILE_CHOOSER_MAX_FILE_BYTES) return { cancelled: true, error: "fileChooser.tooLarge" };
-        total += stat.size;
-        if (total > REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES) return { cancelled: true, error: "fileChooser.tooLarge" };
-        const bytes = await fs.promises.readFile(filePath);
-        files.push({ name: path.basename(filePath), contentBase64: bytes.toString("base64") });
-      }
-      return { cancelled: false, files };
-    },
+    pickFiles: pickRemoteUploadFiles,
     log: (message) => logger.info(message),
   });
   /**
@@ -808,16 +827,42 @@ async function boot(): Promise<void> {
     if (emulated) return finish(await capturePage());
     return null;
   };
-  let ownScreenBrowserDisplay: BrowserSurfaceHost | null = null;
+  let ownScreenBrowserDisplayFor: ((origin: string | null) => { readonly surface: ChromeSurfaceRef; readonly host: BrowserSurfaceHost } | null) | null = null;
+  let ownScreenActiveManagedSurface: ChromeSurfaceRef = { connectionId: "home", surfaceId: "global" };
+  let ownScreenActiveManagedDisplay: BrowserSurfaceHost | null = null;
+  const resolveActiveOwnScreenDisplay = (): BrowserSurfaceHost | null => {
+    if (ownScreenActiveManagedDisplay) return ownScreenActiveManagedDisplay;
+    const resolved = ownScreenBrowserDisplayFor?.(ownScreenManagedOriginHook?.() ?? localConsoleOrigin);
+    if (resolved) {
+      ownScreenActiveManagedSurface = resolved.surface;
+      ownScreenActiveManagedDisplay = resolved.host;
+    }
+    return ownScreenActiveManagedDisplay;
+  };
+  let ownScreenManagedSurfaceApplyHook: ((
+    surfaceRef: ChromeSurfaceRef,
+    surface: Parameters<BrowserSurfaceHost["apply"]>[0],
+    chrome: Parameters<BrowserSurfaceHost["apply"]>[1],
+    origin: Parameters<BrowserSurfaceHost["apply"]>[2],
+  ) => void) | null = null;
+  let ownScreenManagedSurfaceConcealHook: ((surfaceRef: ChromeSurfaceRef) => void) | null = null;
   const activeBrowserDisplay: BrowserSurfaceHost & { conceal(): void } = ownScreenMode
     ? {
-      apply: (surface, chrome, origin, viewOnly) => { ownScreenBrowserDisplay?.apply(surface, chrome, origin, viewOnly); },
-      target: () => ownScreenBrowserDisplay?.target() ?? null,
-      lastPage: () => ownScreenBrowserDisplay?.lastPage() ?? null,
-      inputLocked: () => ownScreenBrowserDisplay?.inputLocked() ?? false,
-      refresh: () => { ownScreenBrowserDisplay?.refresh(); },
-      dispose: () => { ownScreenBrowserDisplay?.dispose(); },
-      conceal: () => {},
+      apply: (surface, chrome, origin, viewOnly) => {
+        const resolved = ownScreenBrowserDisplayFor?.(origin ?? null);
+        if (resolved) {
+          ownScreenActiveManagedSurface = resolved.surface;
+          ownScreenActiveManagedDisplay = resolved.host;
+          resolved.host.apply(surface, chrome, origin, viewOnly);
+        }
+        ownScreenManagedSurfaceApplyHook?.(ownScreenActiveManagedSurface, surface, chrome, origin);
+      },
+      target: () => resolveActiveOwnScreenDisplay()?.target() ?? null,
+      lastPage: () => resolveActiveOwnScreenDisplay()?.lastPage() ?? null,
+      inputLocked: () => resolveActiveOwnScreenDisplay()?.inputLocked() ?? false,
+      refresh: () => { resolveActiveOwnScreenDisplay()?.refresh(); },
+      dispose: () => { resolveActiveOwnScreenDisplay()?.dispose(); },
+      conceal: () => { ownScreenManagedSurfaceConcealHook?.(ownScreenActiveManagedSurface); },
     }
     : browserSurface;
   const browserHost = createManagedBrowserHost({
@@ -956,10 +1001,10 @@ async function boot(): Promise<void> {
     if (!open()) return;
     // 표면의 주인은 하나다. 창이 관리 Console(또는 아무 Console 도 아닌 곳)로 가면 보기 전용 셸을 먼저 닫고 나서 관리 세션이 표면을 세운다.
     const unmanaged = shownOrigin !== null && !next.some((connection) => connection.origin === shownOrigin) ? shownOrigin : null;
-    if (unmanaged === null) browserViewer?.follow(null);
+    if (!ownScreenMode && unmanaged === null) browserViewer?.follow(null);
     await browserHost.sync(next, shownOrigin, open);
     // 창이 이 Desktop 이 관리하지 않는 Console 을 보고 있으면 그 Console 의 브라우저는 보기 전용 셸로만 열린다.
-    if (open()) browserViewer?.follow(browserHost.shownOrigin() === null ? unmanaged : null);
+    if (!ownScreenMode && open()) browserViewer?.follow(browserHost.shownOrigin() === null ? unmanaged : null);
   };
   const managedConnectionFor = async (origin: string): Promise<ManagedBrowserConnection | null> => {
     if (isRemoteConsoleOrigin(origin)) return null;
@@ -997,8 +1042,21 @@ async function boot(): Promise<void> {
   /** 몇 번째 넘겨주기인가. 뒤에 온 넘겨주기가 있으면 앞선 것의 동기화와 되돌리기는 손을 떼야 한다. */
   let handoffGeneration = 0;
   let refreshNativeUpdateActions: (() => void) | null = null;
+  let ownScreenZoomAppliedHook: ((zoom: number) => void) | null = null;
+  let ownScreenManagedOriginHook: (() => string | null) | null = null;
+  const currentShownConsoleOrigin = (): string | null =>
+    (ownScreenMode ? (ownScreenManagedOriginHook?.() ?? localConsoleOrigin) : (policy?.currentConsoleOrigin() ?? null));
   const zoomState = desktopState.zoom;
-  const controls = createConsoleControls({ zoomState, refreshNativeActions: () => refreshNativeUpdateActions?.(), zoomApplied: () => browserHost.refresh() });
+  const controls = createConsoleControls({
+    zoomState,
+    refreshNativeActions: () => refreshNativeUpdateActions?.(),
+    zoomApplied: () => {
+      browserHost.refresh();
+      if (window && !window.isDestroyed() && !window.consoleContents.isDestroyed()) {
+        ownScreenZoomAppliedHook?.(window.consoleContents.getZoomFactor());
+      }
+    },
+  });
   /**
    * 다른 콘솔로 건너가는 화면은 Console 안에 있다. Desktop이 남기는 것은 인증서 한 겹뿐이라,
    * 이 다리는 메뉴에도 트레이에도 나타나지 않는다.
@@ -1150,7 +1208,7 @@ async function boot(): Promise<void> {
     consoleTarball: async () => (await wslConsoleTarget()).tarball(),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
     log: logger,
-    onChange: () => { void consoleSection.refresh(); void syncManagedBrowsers(policy?.currentConsoleOrigin() ?? null); ownScreenWslSyncHook?.(); },
+    onChange: () => { void consoleSection.refresh(); void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
   });
   const consoleSection = createConsoleSectionController({
     home: () => localConsoleOrigin,
@@ -1244,8 +1302,8 @@ async function boot(): Promise<void> {
     },
     report: (error) => bridge.report(error),
   });
-  homeConsoleExited = () => { void consoleSection.refresh(); void syncManagedBrowsers(policy?.currentConsoleOrigin() ?? null); };
-  browserSyncTimer = setInterval(() => { void syncManagedBrowsers(policy?.currentConsoleOrigin() ?? null); }, 15_000);
+  homeConsoleExited = () => { void consoleSection.refresh(); void syncManagedBrowsers(currentShownConsoleOrigin()); };
+  browserSyncTimer = setInterval(() => { void syncManagedBrowsers(currentShownConsoleOrigin()); }, 15_000);
   browserSyncTimer.unref?.();
   wslConsoles?.watch(15_000);
   /** Console을 보여 주고 있는 창만 인사한다 — 진입 화면에서 떠날 때는 이미 그 화면이 떠 있다. */
@@ -1310,12 +1368,21 @@ async function boot(): Promise<void> {
         log: (message) => logger.info(message),
       })
       : null;
+    let ownScreenMainWindowId = "main";
+    let ownScreenChrome: OwnScreenChromeController | null = null;
+    const ownScreenMainChromeFramesHandler = (request: Request): Response =>
+      ownScreenChrome?.handleChromeFramesRequest(request, { allowedWindowId: ownScreenMainWindowId })
+      ?? new Response("Not Found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    const ownScreenDetachedChromeFramesHandler = (request: Request): Response =>
+      ownScreenChrome?.handleChromeFramesRequest(request, { disallowedWindowId: ownScreenMainWindowId })
+      ?? new Response("Not Found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
     if (ownScreenSession && !ownScreenSession.protocol.isProtocolHandled(DESKTOP_APP_SCHEME)) {
       ownScreenSession.protocol.handle(
         DESKTOP_APP_SCHEME,
         createDesktopAppProtocolHandler({
           screenDistDir: desktopResources.screenDistDir,
           ...(ownScreenRelay ? { relayHandler: ownScreenRelay.handler } : {}),
+          chromeFramesHandler: ownScreenMainChromeFramesHandler,
           log: (message) => logger.info(message),
         }),
       );
@@ -1329,6 +1396,7 @@ async function boot(): Promise<void> {
         DESKTOP_APP_SCHEME,
         createDetachedWindowAppProtocolHandler({
           screenDistDir: desktopResources.screenDistDir,
+          chromeFramesHandler: ownScreenDetachedChromeFramesHandler,
           log: (message) => logger.info(message),
         }),
       );
@@ -1398,6 +1466,7 @@ async function boot(): Promise<void> {
         deviceName: os.hostname(),
         onConnectionTeardown: (id) => {
           ownScreenSocketRelay?.closeForConnection(id);
+          ownScreenChrome?.closeConnection(id);
         },
         onRemoveStoragePrefix: (prefix) => {
           ownScreenDeviceStorage?.removePrefix(prefix);
@@ -1418,7 +1487,7 @@ async function boot(): Promise<void> {
             const origin = new URL(url).origin;
             localConsoleOrigin = origin;
             await followSupervisedConsoleUpdates();
-            await syncManagedBrowsers(policy?.currentConsoleOrigin() ?? origin);
+            await syncManagedBrowsers(currentShownConsoleOrigin() ?? origin);
             void publishShellHome(origin);
             return origin;
           },
@@ -1453,9 +1522,64 @@ async function boot(): Promise<void> {
       }
     };
     const ownScreenPopupPools = ownScreenMode ? createPopupLayerPoolRegistry<WebContentsView>() : null;
-    let ownScreenMainWindowId = "main";
+    const ownScreenDetachedShells = new Map<string, DesktopShellWindow>();
     let ownScreenMainPopupPool: PopupLayerPool<WebContentsView> | null = null;
     let unregisterMainPopupPool: (() => void) | null = null;
+    let detachMainChromeTarget: (() => void) | null = null;
+    const ownScreenPasswordRevealViews = new WeakMap<object, WebContentsView>();
+    const ownScreenPasswordRevealStore = ownScreenMode ? createPasswordRevealDocumentStore() : null;
+    const detachOwnScreenPasswordRevealSession = ownScreenPasswordRevealStore
+      ? ownScreenPasswordRevealStore.attachToSession(session.fromPartition(PASSWORD_REVEAL_PARTITION))
+      : null;
+    const ownScreenPasswordReveal = ownScreenMode && ownScreenPasswordRevealStore
+      ? createPasswordRevealController({
+        store: ownScreenPasswordRevealStore,
+        createView: (() => {
+          let capturedView: WebContentsView | null = null;
+          const lockedFactory = createLockedPasswordRevealViewFactory(
+            (prefs) => {
+              capturedView = new WebContentsView({ webPreferences: prefs });
+              return capturedView as unknown as ReturnType<Parameters<typeof createLockedPasswordRevealViewFactory>[0]>;
+            },
+            ownScreenPasswordRevealStore,
+            {
+              onBlockedRequest: (redacted) => logger.info(`own-screen password reveal blocked request: ${redacted}`),
+              onLoadFailed: (info) => logger.info(`own-screen password reveal load failed code=${info.errorCode} url=${info.url}`),
+            },
+          );
+          return (preferences) => {
+            capturedView = null;
+            const handle = lockedFactory(preferences);
+            if (capturedView) ownScreenPasswordRevealViews.set(handle, capturedView);
+            return handle;
+          };
+        })(),
+        mount: {
+          attach(windowId, handle, bounds) {
+            const view = ownScreenPasswordRevealViews.get(handle);
+            const targetBase = windowId === ownScreenMainWindowId
+              ? (window && !window.isDestroyed() ? window.base : null)
+              : (ownScreenDetachedShells.get(windowId)?.base ?? null);
+            if (!view || !targetBase || targetBase.isDestroyed()) return;
+            targetBase.contentView.addChildView(view);
+            view.setBounds(bounds);
+          },
+          updateBounds(_windowId, handle, bounds) {
+            const view = ownScreenPasswordRevealViews.get(handle);
+            if (view && !view.webContents.isDestroyed()) view.setBounds(bounds);
+          },
+          detach(windowId, handle) {
+            const view = ownScreenPasswordRevealViews.get(handle);
+            const targetBase = windowId === ownScreenMainWindowId
+              ? (window && !window.isDestroyed() ? window.base : null)
+              : (ownScreenDetachedShells.get(windowId)?.base ?? null);
+            if (!view || !targetBase || targetBase.isDestroyed()) return;
+            try { targetBase.contentView.removeChildView(view); } catch { /* already removed */ }
+          },
+        },
+      })
+      : null;
+    const ownScreenManagedSurfaceIds = new Map<string, string>();
     const ownScreenPageSlots: PageSlotController<WebContentsView> | null = ownScreenMode && ownScreenPopupPools
       ? createPageSlotController<WebContentsView>({
         popupPools: ownScreenPopupPools,
@@ -1495,6 +1619,7 @@ async function boot(): Promise<void> {
               ? { screenPreloadPath: desktopResources.screenPreloadPath, screenSession: ownScreenDetachedSession }
               : {}),
           });
+          ownScreenDetachedShells.set(windowId, detachedShell);
           const detachedPool = createPopupLayerPool<WebContentsView>({
             windowId,
             openerContents: detachedShell.consoleContents,
@@ -1515,16 +1640,35 @@ async function boot(): Promise<void> {
           const detachDetachedBridge = screenBridge
             ? screenBridge.attach(detachedShell.consoleContents, { role: "detached", windowId, surface })
             : () => {};
+          const detachDetachedChrome = ownScreenChrome
+            ? ownScreenChrome.attachDetachedWindow(windowId, surface, (_topic, snapshot) => {
+              screenBridge?.emit("chrome.snapshot", snapshot, { windowId, surface: snapshot.surface });
+            })
+            : () => {};
+          detachedShell.consoleContents.on("did-finish-load", () => {
+            ownScreenChrome?.notifyWindowMetricsChanged(windowId);
+          });
           detachedShell.base.on("resize", () => {
             detachedShell.stack.layoutConsole();
             onResize();
+            ownScreenChrome?.notifyWindowMetricsChanged(windowId);
+          });
+          detachedShell.base.on("enter-full-screen", () => {
+            ownScreenChrome?.notifyWindowMetricsChanged(windowId);
+          });
+          detachedShell.base.on("leave-full-screen", () => {
+            ownScreenChrome?.notifyWindowMetricsChanged(windowId);
           });
           detachedShell.consoleContents.on("zoom-changed", () => {
             if (!detachedShell.consoleContents.isDestroyed()) {
               onZoomChanged(detachedShell.consoleContents.getZoomFactor());
+              ownScreenChrome?.notifyWindowMetricsChanged(windowId);
             }
           });
           detachedShell.base.once("closed", () => {
+            ownScreenDetachedShells.delete(windowId);
+            ownScreenPasswordReveal?.clearForWindow(windowId);
+            detachDetachedChrome();
             onClosed();
           });
           void detachedShell.loadURL(DESKTOP_BROWSER_WINDOW_URL).catch((error: unknown) => {
@@ -1551,24 +1695,209 @@ async function boot(): Promise<void> {
             getContentBounds: () => detachedShell.base.getContentBounds(),
             getZoomFactor: () =>
               (detachedShell.consoleContents.isDestroyed() ? 1 : detachedShell.consoleContents.getZoomFactor()),
-            detachBridge: detachDetachedBridge,
+            detachBridge: () => {
+              detachDetachedChrome();
+              detachDetachedBridge();
+            },
             closeDocument: () => {
+              ownScreenDetachedShells.delete(windowId);
+              ownScreenPasswordReveal?.clearForWindow(windowId);
               try {
                 if (!detachedShell.consoleContents.isDestroyed()) detachedShell.consoleContents.close();
               } catch { /* already closed */ }
             },
           };
         },
-        onSurfaceChanged: () => {
-          browserHost.refresh();
+        onSurfaceChanged: (surface) => {
+          const rec = ownScreenRegistry?.get(surface.connectionId);
+          if (rec && rec.managedKey !== null) {
+            const presentation = ownScreenPageSlots?.getPresentation(surface) ?? "none";
+            if (presentation !== "none") {
+              ownScreenManagedSurfaceIds.set(rec.id, surface.surfaceId);
+              ownScreenActiveManagedSurface = { connectionId: rec.id, surfaceId: surface.surfaceId };
+              ownScreenActiveManagedDisplay = ownScreenBrowserDisplayFor?.(rec.origin)?.host ?? ownScreenActiveManagedDisplay;
+            }
+            if (rec.origin && browserHost.shownOrigin() !== rec.origin) {
+              void syncManagedBrowsers(rec.origin);
+            }
+          }
+          browserHost.places();
+          ownScreenChrome?.syncSurfacePresentation(surface);
+        },
+        onSelectSpace: (surface, spaceId) => {
+          ownScreenChrome?.handleSelectSpace(surface, spaceId);
+        },
+        onForwardedShortcutsChanged: (chords) => {
+          ownScreenChrome?.setForwardedShortcuts(chords);
+        },
+        onAttachmentResult: (input) => {
+          ownScreenChrome?.handleAttachmentResult(input);
+        },
+        onDetachedWindowClosed: (windowId, surface) => {
+          ownScreenDetachedShells.delete(windowId);
+          ownScreenPasswordReveal?.clearForWindow(windowId);
+          ownScreenChrome?.syncSurfacePresentation(surface);
         },
         log: (message) => logger.info(message),
       })
       : null;
-    ownScreenBrowserDisplay = ownScreenPageSlots
-      ? ownScreenPageSlots.createBrowserSurfaceHost({ connectionId: "home", surfaceId: "default" })
+    const ownScreenDefaultSurfaceId = (connectionId: string): string =>
+      ownScreenManagedSurfaceIds.get(connectionId) ?? "global";
+    const ownScreenHomeSurface = (): ChromeSurfaceRef => ({
+      connectionId: "home",
+      surfaceId: ownScreenDefaultSurfaceId("home"),
+    });
+    let ownScreenAppearanceScheme: "dark" | "light" = entryPalette?.scheme ?? "dark";
+    let ownScreenAppearanceForeground: string | undefined;
+    ownScreenChrome = ownScreenMode && ownScreenPageSlots && ownScreenRegistry && ownScreenRelay
+      ? createOwnScreenChromeController({
+        platform: process.platform,
+        lang: () => ((desktopState.locale.load() ?? entryLanguage).toLowerCase().startsWith("ko") ? "ko" : "en"),
+        pageSlots: ownScreenPageSlots,
+        getConnectionInfo: (connectionId) => {
+          const rec = ownScreenRegistry.get(connectionId);
+          if (!rec) return null;
+          return {
+            connectionId: rec.id,
+            managed: rec.managedKey !== null,
+            origin: rec.origin,
+            serverIdentity: {
+              origin: rec.origin,
+              host: rec.hostname,
+              port: rec.port,
+              fingerprint: rec.fingerprint,
+              displayLabel: rec.label,
+            },
+          };
+        },
+        fetchManagedConsole: async (connectionId, contractPath, init) => {
+          const rec = ownScreenRegistry.get(connectionId);
+          if (!rec?.origin) throw new Error("managed_connection_offline");
+          const managed = await managedConnectionFor(rec.origin);
+          const headers = {
+            ...browserJsonHeaders(rec.origin),
+            ...(managed ? managedBrowserHeaders(managed) : {}),
+          };
+          return consoleFetch(`${rec.origin}${contractPath}`, {
+            method: init?.method ?? "GET",
+            headers,
+            ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+            ...(init?.signal ? { signal: init.signal } : {}),
+          });
+        },
+        createRemoteFetch: (connectionId) => createRelayBackedRemoteFetch(connectionId, ownScreenRelay.handler),
+        getWindowMetrics: (windowId) => {
+          if (windowId === ownScreenMainWindowId && window && !window.isDestroyed()) {
+            const zoom = window.consoleContents.isDestroyed() ? 1 : window.consoleContents.getZoomFactor();
+            const fullScreen = window.base.isFullScreen();
+            return {
+              zoom,
+              cutouts: fullScreen ? { leading: 0, trailing: 0 } : null,
+            };
+          }
+          const detachedInfo = ownScreenPageSlots.getDetachedWindowBoundsInfo(windowId);
+          const detachedShell = ownScreenDetachedShells.get(windowId);
+          const fullScreen = detachedShell && !detachedShell.base.isDestroyed() ? detachedShell.base.isFullScreen() : false;
+          return {
+            zoom: detachedInfo?.zoom ?? 1,
+            cutouts: fullScreen ? { leading: 0, trailing: 0 } : null,
+          };
+        },
+        emitHostRequest: (payload) => {
+          screenBridge?.emit("pages.hostRequest", payload);
+        },
+        emitAttachment: (payload) => {
+          screenBridge?.emit("pages.attachment", payload);
+        },
+        openExternal: (url) => {
+          void shell.openExternal(url);
+        },
+        stripStore: desktopState.browserStrip,
+        viewerQualityStore: desktopState.browserViewer,
+        pickRemoteFiles: pickRemoteUploadFiles,
+        runLocalPasswordAction: async (_surface, action, username, origin) => {
+          await browserPasswordAgent.chromeAction(action, username, origin);
+        },
+        setPasswordReveal: (surface, windowId, promptId, rect) => {
+          const targetBase = windowId === ownScreenMainWindowId
+            ? (window && !window.isDestroyed() ? window.base : null)
+            : (ownScreenDetachedShells.get(windowId)?.base ?? null);
+          const targetContents = windowId === ownScreenMainWindowId
+            ? (window && !window.isDestroyed() ? window.consoleContents : null)
+            : (ownScreenDetachedShells.get(windowId)?.consoleContents ?? null);
+          ownScreenPasswordReveal?.update({
+            surface,
+            windowId,
+            promptId,
+            rect,
+            prompt: browserPasswordAgent.prompt(),
+            zoom: targetContents && !targetContents.isDestroyed() ? targetContents.getZoomFactor() : 1,
+            viewportBounds: targetBase && !targetBase.isDestroyed() ? targetBase.getContentBounds() : null,
+            style: {
+              scheme: ownScreenAppearanceScheme,
+              ...(ownScreenAppearanceForeground ? { foreground: ownScreenAppearanceForeground } : {}),
+            },
+          });
+        },
+        hidePasswordRevealForSurface: (surface) => {
+          ownScreenPasswordReveal?.clearForSurface(surface);
+        },
+        onManagedSurfaceClosed: (_surface, leaseId) => {
+          browserHost.relaySurface({ id: leaseId, status: "closed" });
+        },
+        log: (message) => logger.info(message),
+      })
       : null;
-    const ownScreenController = ownScreenMode
+    const ownScreenBrowserDisplays = new Map<string, BrowserSurfaceHost>();
+    const resolveOwnScreenManagedSurface = (origin: string | null): ChromeSurfaceRef => {
+      if (origin && ownScreenRegistry) {
+        const match = ownScreenRegistry.listInternal().find((entry) => entry.managedKey !== null && entry.origin === origin);
+        if (match) return { connectionId: match.id, surfaceId: ownScreenDefaultSurfaceId(match.id) };
+      }
+      return ownScreenHomeSurface();
+    };
+    ownScreenManagedOriginHook = ownScreenMode
+      ? () => {
+        const rec = ownScreenRegistry?.get(ownScreenActiveManagedSurface.connectionId);
+        if (rec && rec.managedKey !== null && rec.origin) return rec.origin;
+        return localConsoleOrigin;
+      }
+      : null;
+    ownScreenZoomAppliedHook = ownScreenMode
+      ? (zoom) => {
+        ownScreenPageSlots?.notifyMainWindowZoomChanged(zoom);
+        ownScreenChrome?.notifyWindowMetricsChanged(ownScreenMainWindowId);
+      }
+      : null;
+    ownScreenManagedSurfaceApplyHook = ownScreenChrome
+      ? (surfaceRef, surface, chrome, origin) => {
+        ownScreenChrome?.applyManagedSurface(surfaceRef, surface, chrome, origin);
+      }
+      : null;
+    ownScreenManagedSurfaceConcealHook = ownScreenChrome
+      ? (surfaceRef) => {
+        ownScreenChrome?.concealManagedSurface(surfaceRef);
+      }
+      : null;
+    ownScreenPasswordPromptHook = ownScreenChrome
+      ? (prompt) => {
+        ownScreenPasswordReveal?.syncPrompt(ownScreenActiveManagedSurface, prompt);
+        ownScreenChrome?.updateManagedPasswordPrompt(ownScreenActiveManagedSurface, prompt);
+      }
+      : null;
+    ownScreenBrowserDisplayFor = ownScreenPageSlots
+      ? (origin) => {
+        const surface = resolveOwnScreenManagedSurface(origin);
+        const displayKey = `${surface.connectionId}\0${surface.surfaceId}`;
+        let host = ownScreenBrowserDisplays.get(displayKey);
+        if (!host) {
+          host = ownScreenPageSlots.createBrowserSurfaceHost(surface);
+          ownScreenBrowserDisplays.set(displayKey, host);
+        }
+        return { surface, host };
+      }
+      : null;
+    const ownScreenController = ownScreenMode && ownScreenChrome
       ? createOwnScreenController({
         platform: process.platform,
         appVersion: app.getVersion(),
@@ -1590,16 +1919,22 @@ async function boot(): Promise<void> {
           }
           : {}),
         ...(ownScreenPageSlots ? { pages: ownScreenPageSlots } : {}),
+        chrome: ownScreenChrome,
         onBandChanged: (nextBand) => {
           chromeBand = nextBand;
           refreshNativeChrome();
         },
+        onLocaleChanged: () => {
+          ownScreenChrome?.notifyLocaleChanged();
+        },
         onAppearanceChanged: (appearance, backdropTransparent) => {
+          ownScreenAppearanceScheme = appearance.scheme;
           const hex = /^#(?:[\da-f]{6}|[\da-f]{8})$/iu;
           if (!hex.test(appearance.background) || !hex.test(appearance.foreground)) {
             logger.info("own-screen onAppearanceChanged ignored non-sRGB-hex color; keeping last valid overlay");
             return;
           }
+          ownScreenAppearanceForeground = appearance.foreground;
           const color = backdropTransparent ? "#00000000" : appearance.background;
           const symbolColor = appearance.foreground;
           overlayRefresher?.applyOverlay({
@@ -1665,13 +2000,27 @@ async function boot(): Promise<void> {
       unsubOwnScreenRegistry?.();
       detachScreenBridge?.();
       detachScreenBridge = null;
+      detachMainChromeTarget?.();
+      detachMainChromeTarget = null;
       unbindOwnScreenWindow?.();
       unbindOwnScreenWindow = null;
       unregisterMainPopupPool?.();
       unregisterMainPopupPool = null;
       ownScreenMainPopupPool?.dispose();
       ownScreenMainPopupPool = null;
-      ownScreenBrowserDisplay = null;
+      ownScreenPasswordPromptHook = null;
+      ownScreenManagedSurfaceApplyHook = null;
+      ownScreenManagedSurfaceConcealHook = null;
+      ownScreenManagedOriginHook = null;
+      ownScreenZoomAppliedHook = null;
+      ownScreenBrowserDisplayFor = null;
+      ownScreenActiveManagedDisplay = null;
+      ownScreenBrowserDisplays.clear();
+      ownScreenPasswordReveal?.disposeAll();
+      detachOwnScreenPasswordRevealSession?.();
+      ownScreenChrome?.dispose();
+      ownScreenChrome = null;
+      ownScreenDetachedShells.clear();
       ownScreenPageSlots?.dispose();
       screenBridge?.dispose();
       ownScreenController?.dispose();
@@ -1714,6 +2063,9 @@ async function boot(): Promise<void> {
           ownScreenSocketRelay?.closeForSender(createdWindow.consoleContents);
           detachScreenBridge?.();
           detachScreenBridge = null;
+          detachMainChromeTarget?.();
+          detachMainChromeTarget = null;
+          ownScreenPasswordReveal?.clearForWindow(ownScreenMainWindowId);
           unbindOwnScreenWindow?.();
           unbindOwnScreenWindow = null;
           unregisterMainPopupPool?.();
@@ -1772,6 +2124,12 @@ async function boot(): Promise<void> {
             role: "main",
             windowId: ownScreenMainWindowId,
           });
+          detachMainChromeTarget?.();
+          detachMainChromeTarget = ownScreenChrome
+            ? ownScreenChrome.attachMainWindow(ownScreenMainWindowId, (_topic, snapshot) => {
+              screenBridge?.emit("chrome.snapshot", snapshot, { windowId: ownScreenMainWindowId, surface: snapshot.surface });
+            })
+            : null;
           unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
           createdWindow.consoleContents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
             if (isMainFrame) {
@@ -1824,6 +2182,7 @@ async function boot(): Promise<void> {
           refreshNativeChrome();
           ownScreenController?.notifyCutoutsChanged();
           ownScreenPageSlots?.notifyMainWindowZoomChanged(createdWindow.consoleContents.getZoomFactor());
+          ownScreenChrome?.notifyWindowMetricsChanged(ownScreenMainWindowId);
           browserHost.refresh();
         });
         // 칸의 자리와 페이지 자리는 이 셸이 정한다 — 창 크기가 바뀌면 같은 틱에 Console·크롬·페이지를 함께 다시 놓는다.
@@ -1831,12 +2190,20 @@ async function boot(): Promise<void> {
           const bounds = createdWindow.stack.layoutConsole();
           startupEntry?.setBounds(bounds);
           ownScreenPageSlots?.notifyMainWindowResized();
+          ownScreenChrome?.notifyWindowMetricsChanged(ownScreenMainWindowId);
           browserHost.refresh();
         });
         // 시작 시 복원되는 줌은 이벤트를 내지 않는다 — 로드가 끝난 자리에서 네이티브 크롬의 기하를 재확인한다.
         createdWindow.consoleContents.on("did-finish-load", () => {
           refreshNativeChrome();
           ownScreenController?.notifyCutoutsChanged();
+          if (ownScreenChrome) {
+            detachMainChromeTarget?.();
+            detachMainChromeTarget = ownScreenChrome.attachMainWindow(ownScreenMainWindowId, (_topic, snapshot) => {
+              screenBridge?.emit("chrome.snapshot", snapshot, { windowId: ownScreenMainWindowId, surface: snapshot.surface });
+            });
+            ownScreenChrome.notifyWindowMetricsChanged(ownScreenMainWindowId);
+          }
         });
         // 스냅·최대화 전환(Win+Shift+화살표 등)은 moved 없이 모니터를 건널 수 있다 — 게이트가
         // no-op이므로 상태 전환마다 배율 정합을 재확인해도 비용이 없다.
@@ -1891,6 +2258,7 @@ async function boot(): Promise<void> {
           ownScreenController.registerHomeServerConnection({ origin });
           controls.handoffStarted();
           placeTrafficLights();
+          void syncManagedBrowsers(origin);
           return;
         }
         policy?.activateConsoleOrigin(origin);
