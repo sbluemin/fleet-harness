@@ -13,6 +13,37 @@ Release signing is opt-in. Without the four keystore variables below, `pnpm andr
 stops before Gradle starts, and Gradle stops again on its own guard if it is invoked directly. A
 release is never signed with the debug key, which every Android SDK install shares.
 
+## Embedded console screen assets (`web:build`)
+
+Both Android and iOS builds bundle the Fleet Console web UI directly inside the app rather than
+loading HTML/JS from a remote Console. Building the embedded assets is a required step locally and
+in CI:
+
+```sh
+pnpm --dir runtime/fleet-mobile web:build
+```
+
+`web:build` compiles `runtime/fleet-mobile/web/` into `runtime/fleet-mobile/dist/console/`
+(`index.html`, `assets/**`, and `manifest.json` recording exact file sizes, MIME types, and
+SHA-256 digests with no `.map` sourcemaps).
+
+- The promotion scripts (`android:build:debug`, `android:build:release`, `ios:build:release`) run
+  `web:build` automatically before native compilation.
+- **Fail-closed locally and in CI.** If `dist/console/` is missing (for example, invoking Gradle or
+  `xcodebuild` directly without running `web:build` first), or if `manifest.json` is missing,
+  malformed, lists a mismatched size/SHA-256 digest, or `.map` sourcemaps / unlisted files are
+  present, the build fails immediately on both platforms:
+  - **Android:** Gradle task `stageEmbeddedConsoleAssets`
+    (`modules/fleet-console-view/android/build.gradle`) validates `dist/console/` and stages
+    `assets/console/` into the APK; `android:verify:debug` and `android:verify:release` also check
+    that `assets/console/manifest.json` and `assets/console/index.html` are present.
+  - **iOS:** `scripts/stage-ios-console-assets.mjs` (wired as an Xcode build phase by
+    `plugins/withFleetIos.ts`) validates `dist/console/` and copies `console/` into the app bundle;
+    `ios:verify:release` verifies `console/manifest.json`, `console/index.html`, and absence of
+    `.map` files in the IPA.
+
+There is no runtime fallback that fetches UI assets from a remote Console.
+
 ## One-time setup
 
 ### 1. Create the release keystore
@@ -115,10 +146,12 @@ The steps below are for distributing by hand. On `main` the workflow above does 
    ```sh
    pnpm --dir runtime/fleet-mobile android:build:release
    ```
-   This runs `expo prebuild`, assembles the release variant, promotes it to
-   `dist/fleet-mobile-release.apk`, and verifies the result: fixed package, SDK levels, permission
-   set, exported components, cleartext refusal, embedded JS bundle, `versionCode`/`versionName`
-   agreement with `app.json`, and exactly one non-debug signer. A debuggable release fails the gate.
+   This runs `pnpm --dir runtime/fleet-mobile web:build`, runs `expo prebuild`, assembles the
+   release variant (failing if `dist/console/` is missing or fails manifest verification), promotes
+   it to `dist/fleet-mobile-release.apk`, and verifies the result: fixed package, SDK levels,
+   permission set, exported components, cleartext refusal, embedded JS bundle and
+   `assets/console/` manifest/entry, `versionCode`/`versionName` agreement with `app.json`, and
+   exactly one non-debug signer. A debuggable release fails the gate.
 3. Distribute:
    ```sh
    pnpm --dir runtime/fleet-mobile android:distribute -- --notes "what changed"
@@ -193,9 +226,10 @@ The iOS distribution job lives in `.github/workflows/mobile-release.yml` (`distr
 on the `xcode-27` runner image, selects the newest release Xcode 27+ with
 `scripts/select-xcode.sh` (App Store Connect rejects uploads built with an SDK older than iOS 27
 from April 2027, ITMS-90725; the script fails rather than fall back to an older Xcode, and
-`verify-ios-release.mjs` re-checks the IPA's `DTSDKName`; `patches/expo-modules-jsi@57.0.4.patch`
+`verify-ios-release.mjs` re-checks the IPA's `DTSDKName` and embedded `console/` assets; `patches/expo-modules-jsi@57.0.4.patch`
 keeps Expo 57 buildable on the newer Swift compiler), materializes the certificate into a
-throwaway keychain and the profile into place, runs `ios:build:release` then `ios:distribute`, and
+throwaway keychain and the profile into place, runs `ios:build:release` (which runs `web:build`
+first and fails closed if `dist/console/` is missing or invalid) then `ios:distribute`, and
 wipes the signing material on exit.
 
 For the first upload, run it by hand — and note which control actually selects the workflow:
