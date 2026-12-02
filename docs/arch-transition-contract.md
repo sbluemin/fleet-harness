@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.25, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.26, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -553,7 +553,7 @@ Rules for relays (Desktop main process, Mobile gateway):
 2. The document reaches only the app origin.
 3. A relay accepts only connection ids the runtime issued and contract paths. It never relays to an arbitrary address and never falls back to a default server.
 4. The home server is reached through the same relay; the main process authenticates with its management proof.
-5. The screen opens at most two `events()` streams per connection and keeps the streams of every attached connection open, so N servers mean up to 2N streams. The runtime makes sure that number is never stopped by the origin's connection limit: an Android WebView allows six HTTP/1.1 connections to one origin, and at six open SSE streams every other fetch stalled in measurement.
+5. The screen opens at most two `events()` streams per connection and keeps the streams of every attached connection open, so N servers mean up to 2N streams. The runtime makes sure that number is never stopped by the origin's connection limit: an Android WebView allows six HTTP/1.1 connections to one origin, and at six open SSE streams every other fetch stalled in measurement. On Desktop the limit is not at the app origin (measured on Electron 43.1.0, Windows and macOS alike) but upstream of the main process: six HTTP/1.1 connections to one server. The Desktop relay therefore needs no bundling to keep this rule, the screen's budget of concurrent requests to one server stays six as before the transition, and the relay closes the upstream of every stream the document closed.
 
 A lane that needs a different value requests a revision; the server-side half of any admission change belongs to the core lane.
 
@@ -797,3 +797,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.23 | 2026-12-02 | Section 7.2 added (core lane): per-kind ticket fields, the terminal ticket's `generation`, refusal codes and socket close codes; relays do not interpret frames. Section 8: input-right frames inside the terminal socket; `4002`, `4000` and the global demotion are gone. Section 9: the OPEN inventory is closed with the desktop lane's survey of old-shell signals. |
 | v0.24 | 2026-12-02 | Section 6.1 (screen-web request 04 A, with the answers of core, desktop and mobile): `socket()` resolves an `OpenedSocket { socket, grant }` and rejects with `SocketOpenError { kind, code }`; early frames are buffered; binary frames are `ArrayBuffer`. |
 | v0.25 | 2026-12-02 | Section 9 inventory completed from the core lane's cross-check: Stop and restart, Fleet Browser, Remote attach and roster, and Status are added to the six groups; the five pre-load `desktop/*` snapshots stay supported instead of answering 404. |
+| v0.26 | 2026-12-02 | Section 7 rule 5: where the connection limit sits on Desktop (upstream of the main process, six per server), from the desktop lane's measurement. Status line names the buildable baseline. |
