@@ -4,7 +4,7 @@ import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
-import type { CreditBalance, ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow, ResetCredits } from "@fleet-console/ai-gateway";
+import type { CreditBalance, ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow, ResetCredits } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { isLoginProvider, isProviderId, LOGIN_PROVIDERS, PROVIDER_ORDER_DEFAULT, sameProviderOrder, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
