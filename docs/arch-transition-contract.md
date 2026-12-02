@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.5, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.6, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -34,16 +34,30 @@ All under `runtime/`.
 Layout rules for the move:
 
 - **Path below the package root is preserved.** `runtime/fleet-console/<path>` becomes `runtime/<package>/<path>`: `core/host/**`, `features/<f>/host/**` and `cli/**` go to `fleet-core`; `core/client/src/**` and `features/<f>/client/**` go to `fleet-screen`; the browser entry files under `core/client/` (`index.html`, `vite.config.ts`, `public/`, the entry module) go to `fleet-web`. Relative imports inside one side keep working without edits.
-- **`features/<f>/shared/**` is split by who reaches the file**, keeping the path: a file the server side reaches (directly or through another shared file) goes to `fleet-protocol/features/<f>/shared/**`; a file only the screen reaches goes to `fleet-screen/features/<f>/shared/**`; a file only the server reaches goes to `fleet-core/features/<f>/shared/**`. Measured on the base commit, 18 shared files import `react` and 8 import `zod`, so "shared" is not the same as "contract". A feature still owns its contract; nothing that belongs to no feature is newly collected in `fleet-protocol`.
+- **`features/<f>/shared/**` is split by who reaches the file**, keeping the path: a file both the server side and the screen reach goes to `fleet-protocol/features/<f>/shared/**` (53 files); a file only the screen reaches goes to `fleet-screen/features/<f>/shared/**` (21); a file only the server reaches goes to `fleet-core/features/<f>/shared/**` (11). "Reaches" is transitive over the import graph of the base commit, tests excluded. A feature still owns its contract; nothing that belongs to no feature is newly collected in `fleet-protocol`.
 - **Today's `foundation/*` workspace packages keep their names and move whole**, nested under one top-level package. A nested package follows the import rules of the top-level package that contains it.
 
-  | Package | Goes to | Why (imports measured on the base commit) |
+  | Package | Went to | Why |
   |---|---|---|
-  | `agent-runtime`, `process`, `infra`, `approval` | `fleet-core/foundation/` | Node code. The screen's imports of `infra/http/client-ports`, `infra/http/catalog` (21 files) and `approval/contract` (2) start on the allow-list; screen-web burns them down. Desktop main's two imports of `process` start on the allow-list; desktop burns them down. |
-  | `ui`, `markdown`, `font-picker`, `i18n`, `link` | `fleet-screen/foundation/` | Screen code. The server's imports of `markdown/openui-guide`, `markdown/openui-feedback` (4 files) and `font-picker` (1) start on the allow-list; core burns them down. |
+  | `agent-runtime`, `process`, `infra`, `approval` | `fleet-core/foundation/` | Node code used by the server. |
+  | `ui`, `markdown`, `font-picker` | `fleet-screen/foundation/` | Screen code. |
   | `lifecycle` | `fleet-protocol/foundation/lifecycle` | The lifecycle convention's observation and IO. Both the core and the Desktop main process must follow it instead of their own judgment, and it depends only on the protocol package and Node built-ins. It is a Node-only part of the protocol (see R1). |
+  | `link`, `i18n` | `fleet-protocol/foundation/` | No dependency at all, and both sides reach them. |
 
-- **OPEN (settled before the rename commit, mission "move map"):** the file-level list for the shared split above and for tests that cross sides. The move map in the integration evidence directory is the file-level authority once fixed; this section is updated to match.
+- **A pure file both sides reach leaves its package for `fleet-protocol`**, path kept, so that no lane has to ask another to move it later: `foundation/infra/src/http/client-ports.ts`, `foundation/approval/contract.ts`, `foundation/font-picker/classify.ts`, `foundation/font-picker/system-fonts.ts`, `foundation/markdown/openui-guide.ts`, `features/ai-gateway/runtime/src/model-family.ts`, `features/execution/client/composer-primitives/quotes.ts`. Other packages import a protocol file as `@fleet-console/protocol/<path below fleet-protocol, no extension>`.
+- **The browser entry files** (`index.html`, `vite.config.ts`, `public/`, `openui-devtools-stub.ts`) are at the root of `fleet-web`. The entry module `core/client/src/app/main.tsx` is still in `fleet-screen` because it is mixed with screen assembly; the screen-web lane splits it when it builds `mountScreen`.
+- **Tests follow the code they test.** Eleven test files use both the server and the screen; they sit with the side they use more and import the other by relative path until their lane splits them.
+- The file-level authority is the move map in the integration evidence directory (`move-map/commander/move-map.tsv`, 1,511 rows), with the imports that break a rule after the move listed in `violations.md`. That list is the first allow-list of [section 3](#3-import-rules):
+
+  | Rule | Count | What | Burns it down |
+  |---|---:|---|---|
+  | R3 screen → core | 8 | DTO types from `@fleet-console/ai-gateway` (7), a type from `infra/http/catalog` (1) | core moves the types into the protocol, then screen-web repoints |
+  | R2 core → screen | 2 | `markdown/openui-feedback` | core |
+  | R1 protocol → screen | 1 | `execution/shared/conversation/types.ts` → `markdown/openui` | core |
+  | R1 npm imports in protocol | 13 files | `zod` (7), `react` (6) | core |
+  | Tests that use both sides | 11 files | | the lane the test sits in |
+  | R5 Desktop main → core | 2 | `@fleet-console/process` | desktop |
+
 - Files move in **rename-only commits**, never mixed with a content change.
 
 ## 3. Import rules
@@ -74,7 +88,7 @@ A lane edits only the paths it owns. Needing a change elsewhere, or a change to 
 
 Clarifications:
 
-- **Slot shapes are contract.** The files under `runtime/fleet-screen/slots/**` are created by integration in the buildable baseline, verbatim from [section 6](#6-slots), and belong to screen-web afterwards. The exported shapes change only through a contract revision, because desktop and mobile implement them.
+- **Slot shapes are contract.** `runtime/fleet-screen/slots/index.ts` is created by integration, verbatim from [section 6](#6-slots), and belongs to screen-web from the buildable baseline on. The exported shapes change only through a contract revision, because desktop and mobile implement them.
 - **Frozen surfaces inside owned paths.** Whatever is reachable through the published `./desktop-protocol` and `./access-protocol` exports is frozen for old shells ([section 9](#9-old-app-compatibility)). Their owner may add, not remove or change meaning.
 - **Lockfile.** A lane changes `package.json` only in its own packages and commits the `pnpm-lock.yaml` that `pnpm install` produces. Integration resolves lockfile conflicts at intake by regenerating it; a lane never hand-edits it.
 - **Package-level `AGENTS.md` and `README.md`** belong to the package's lane. Integration does the final sweep for stale paths.
@@ -96,7 +110,7 @@ Clarifications:
   ```
 
   It is admitted like any other read. `server.id` is stable across restarts and port changes. It is what the server says about itself and is shown through the connection's `contract` value; it is never a routing key ([section 7](#7-transport-constants-shared-by-lanes)).
-- The constants (`API_CONTRACT_MAJOR`, `API_CONTRACT_MINOR`) and `ApiContractInfo` live in `runtime/fleet-protocol/api/contract.ts`. The core lane raises the minor through a contract revision whenever it adds something a screen may depend on.
+- The constants (`API_CONTRACT_MAJOR`, `API_CONTRACT_MINOR`, `API_CONTRACT_PATH`), `ApiContractInfo` and the judgment `judgeApiContract(answer, requiredMinor)` live in `runtime/fleet-protocol/api/contract.ts`, imported as `@fleet-console/protocol/api/contract`. The core lane raises the minor through a contract revision whenever it adds something a screen may depend on.
 - A screen declares the minimum minor it needs. When a connection opens it reads the answer; a different major, or too small a minor, puts **that one connection** in `incompatible` and says which side to update. It never blocks the whole screen and never reloads the document.
 - A server that predates this endpoint answers 404. The connection treats that as `incompatible` with "update the server".
 
@@ -116,7 +130,7 @@ export interface ScreenSlots {
 }
 
 export interface ScreenHandle { unmount(): void }
-export function mountScreen(root: HTMLElement, slots: ScreenSlots): ScreenHandle;
+export function mountScreen(root: HTMLElement, slots: ScreenSlots): ScreenHandle; // implemented by the screen-web lane; the type file exports its signature as `MountScreen`
 
 /** A value the runtime owns and the screen reads. */
 export interface SlotValue<T> {
@@ -524,3 +538,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.3 | 2026-12-02 | Sections 5 and 7: the relay path key is the runtime-issued `ServerConnection.id` (`/s/<connectionId>/`), not the server's self-declared `server.id`. |
 | v0.4 | 2026-12-02 | Slot members requested by the mobile lane, all additive: `ServerConnection.access`, `ConnectionSlot.preferred`, `ServerManagement.rename`, re-pairing through `add` keeps the connection id; `ShellSlot.systemBars`, `preferences`, `storage`, and `surfaces` on `setAppearance`. |
 | v0.5 | 2026-12-02 | Section 6.4 (desktop lane): the host holds the whole Fleet Browser surface including the runtime-drawn chrome; `viewport` is the page area; `attach` takes `PageSurface { connectionId, surfaceId }`; the split of duties between screen and runtime. Rules table: the single `contextBridge` bridge for the Desktop's own document. |
+| v0.6 | 2026-12-02 | Section 2 rewritten to what the move did: the shared split with counts, `link` and `i18n` whole in the protocol, seven pure files moved to the protocol, the entry files, tests, and the first allow-list. Slot types and `api/contract.ts` landed. |
