@@ -169,7 +169,7 @@ export function registerStandaloneCliRoutes(
         placements.set(cli, current);
       }
       const colorScheme = body?.colorScheme === "light" || body?.colorScheme === "dark" ? body.colorScheme : undefined;
-      const role = ctx.host.security.resolveTerminalSocketRole(req) === "viewer" ? "viewer" : readSocketRole(body?.role);
+      const role = readSocketRole(body?.role);
       const additionalDirectories = !terminalRuntime.isLive(sessionId)
         ? resolveAdditionalTheaterDirectories(ctx.host.paths, current.commodoreId, current.cwd)
         : undefined;
@@ -189,7 +189,7 @@ export function registerStandaloneCliRoutes(
     }
     if (path === "/stop") {
       if (req.method !== "POST") return methodNotAllowed(ctx, res);
-      if (!ctx.host.security.isTerminalAuthorized(req) || ctx.host.security.resolveTerminalSocketRole(req) === "viewer") {
+      if (!ctx.host.security.isTerminalAuthorized(req)) {
         ctx.host.http.writeJson(res, 401, { error: "Unauthorized" });
         return true;
       }

@@ -930,6 +930,55 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       });
     }
   });
+
+  it("does not emit control:changed or demote local standalone-cli tickets when remote full sessions are active", async () => {
+    const fixture = await startFixture({ remote: true });
+    const origin = new URL(fixture.loopbackEndpoint).origin;
+    const local = (route: string, method: string, body: unknown) => fetch(`${origin}/api/v1/${route}`, {
+      method,
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const { commodoreId } = await (await local("commodore/create", "POST", { alias: "No-curtain fixture" })).json() as { commodoreId: string };
+    const { folderGrantId } = await (await local("theaters/folder-grants", "POST", { path: fixture.dir })).json() as { folderGrantId: string };
+    const { theaterId } = await (await local("commodore/theaters/add", "POST", { commodoreId, folderGrantId })).json() as { theaterId: string };
+
+    const beforeJoinStream = await openLoopbackEvents(fixture);
+    let afterJoinStream: EventProbe | null = null;
+    try {
+      await beforeJoinStream.waitFor("objective-use:state", () => true);
+      expect(beforeJoinStream.seen("control:changed")).toBe(0);
+
+      await joinAs(fixture, "full", "remote-mac");
+      afterJoinStream = await openLoopbackEvents(fixture);
+      await afterJoinStream.waitFor("objective-use:state", () => true);
+
+      // 원격 full 세션이 살아 있어도 로컬 터미널 티켓은 viewer로 강등되지 않고, 명시적 viewer 요청만 viewer다.
+      const controlTicketRes = await local("standalone-cli/ticket", "POST", { cli: "claude", commodoreId, theaterId });
+      expect(controlTicketRes.status).toBe(200);
+      expect(await controlTicketRes.json()).toMatchObject({ role: "control", cli: "claude" });
+
+      const viewerTicketRes = await local("standalone-cli/ticket", "POST", { cli: "claude", commodoreId, theaterId, role: "viewer" });
+      expect(viewerTicketRes.status).toBe(200);
+      expect(await viewerTicketRes.json()).toMatchObject({ role: "viewer", cli: "claude" });
+
+      const stopRes = await local("standalone-cli/stop", "POST", { cli: "claude" });
+      expect(stopRes.status).toBe(200);
+      expect(await stopRes.json()).toEqual({ ok: true, cli: "claude" });
+
+      // 회수 뒤에도 루프백 SSE로 control:changed 프레임이 나가지 않는다(다른 SSE 이벤트로 플러시를 확인).
+      const activeHandle = (await readRemoteStatus(fixture)).devices[0]!.sessionHandle!;
+      expect(await revoke(fixture, `access-sessions/${activeHandle}`)).toBe(204);
+      expect((await local("desktop/shell", "PUT", { homeOrigin: origin })).status).toBe(204);
+      await beforeJoinStream.waitFor("desktop:shell", (data) => data.homeOrigin === origin);
+      await afterJoinStream.waitFor("desktop:shell", (data) => data.homeOrigin === origin);
+      expect(beforeJoinStream.seen("control:changed")).toBe(0);
+      expect(afterJoinStream.seen("control:changed")).toBe(0);
+    } finally {
+      beforeJoinStream.close();
+      afterJoinStream?.close();
+    }
+  });
 });
 
 interface RemoteAccessStatus {

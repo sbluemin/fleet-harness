@@ -575,7 +575,6 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
   });
   const terminalRuntime: TerminalRuntime = {
     handleUpgrade: () => false,
-    renegotiateSockets: () => {},
     issueTicket: (context) => tickets.issue(context),
     invalidateTicketsForSession: (sessionId) => tickets.invalidateForSession(sessionId),
     canAttach: () => true,
@@ -685,7 +684,6 @@ ts: { createdAt, updatedAt: createdAt }};
         validateHost: () => true,
         isTerminalAuthorized: () => true,
         isLockAuthorized: () => true,
-        resolveTerminalSocketRole: () => "control" as const,
         isWriteAdmitted: () => true,
         expectedOrigin: () => "http://127.0.0.1:1",
       },

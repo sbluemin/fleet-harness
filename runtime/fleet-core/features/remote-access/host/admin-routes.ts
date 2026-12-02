@@ -20,12 +20,11 @@ interface RemoteAdminDeps {
   readonly isAccessAdminAuthorized: (req: http.IncomingMessage) => boolean;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
   readonly withSecurityHeaders: (extra: http.OutgoingHttpHeaders) => http.OutgoingHttpHeaders;
-  readonly broadcastControlChanged: (resend?: boolean) => void;
   readonly reconcileRemoteIdentity: () => Promise<void>;
   readonly consoleLabel: () => string;
 }
 export function createRemoteAdminRoutes(deps: RemoteAdminDeps) {
-  const { access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState, isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, broadcastControlChanged, reconcileRemoteIdentity, consoleLabel } = deps;
+  const { access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState, isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, reconcileRemoteIdentity, consoleLabel } = deps;
   function handleRemoteAccessStatus(req: http.IncomingMessage, res: http.ServerResponse): void {
     /**
      * 읽기는 루프백이라는 사실만 요구한다 — 형제인 remote-hosts GET과 같은 선례다. Origin까지
@@ -104,17 +103,12 @@ export function createRemoteAdminRoutes(deps: RemoteAdminDeps) {
     }
     const handle = decodeHandle(rawHandle);
     if (!access.revokeSessionByHandle(handle, "reclaimed")) {
-      // 이미 만료된 보유자를 향한 회수다. 404로만 끝내면 화면은 유령 보유자를 계속 띄운 채
-      // 남으므로, 사라졌다는 사실을 여기서 다시 알려 스스로 정리되게 한다.
-      broadcastControlChanged(true);
       writeJson(res, 404, { error: "session_not_found" });
       return;
     }
-    // 순서가 있다: 끊긴 쪽이 먼저 자기 안내를 받고(위 회수가 내는 종료 신호 안에서 그 세션의
-    // 채널이 안내와 함께 닫히고 게시한 집 주소도 걷힌다), 그 다음 이 기계의 화면이 커튼을 걷는다.
+    // 위 회수가 내는 종료 신호 안에서 그 세션의 채널이 안내와 함께 닫히고 게시한 집 주소도 걷힌다.
     // 죽은 스트림에는 안내 프레임이 닿지 못하므로, 재연결 401이 같은 사유를 읽을 수 있게
     // 레지스트리가 페어링에 끝난 사유를 남긴다.
-    broadcastControlChanged();
     res.writeHead(204, withSecurityHeaders({}));
     res.end();
   }
@@ -142,7 +136,6 @@ export function createRemoteAdminRoutes(deps: RemoteAdminDeps) {
     access.revokeSessionsByPairing(removed.id, "reclaimed");
     // 페어링이 사라지면 그 페어링에 남은 끝난 사유도 조회할 키가 없다 — 함께 걷는다.
     access.clearSessionEnd(removed.id);
-    broadcastControlChanged();
     res.writeHead(204, withSecurityHeaders({}));
     res.end();
   }

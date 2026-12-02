@@ -14,8 +14,6 @@ export interface TerminalRuntime {
   readonly handleUpgrade: UpgradeHandler;
   issueTicket(context: TerminalTicketContext): TerminalTicket;
   invalidateTicketsForSession(sessionId: string): void;
-  /** 제어 보유자가 바뀌었을 때 붙어 있는 소켓들이 등급을 다시 받게 한다. */
-  renegotiateSockets(): void;
   canAttach(objectiveId: string): boolean;
   attach(context: TerminalTicketContext): Promise<void>;
   write(objectiveId: string, data: string): boolean;
@@ -105,7 +103,6 @@ export function createTerminalRuntime(ctx: ConsoleRuntimeContext): TerminalRunti
   return {
     handleUpgrade: upgrade.handleUpgrade,
     issueTicket: (context) => tickets.issue(context),
-    renegotiateSockets: () => sessions.renegotiateSockets(),
     invalidateTicketsForSession: (sessionId) => tickets.invalidateForSession(sessionId),
     canAttach: (objectiveId) => sessions.canAttach(objectiveId),
     attach: async (context) => {

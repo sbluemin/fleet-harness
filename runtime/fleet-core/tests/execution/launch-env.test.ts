@@ -247,7 +247,6 @@ describe("standalone Claude Code CLI launch", () => {
         lifecycle: { registerCleanup: () => {} },
         security: {
           isTerminalAuthorized: () => true,
-          resolveTerminalSocketRole: () => "control",
         },
         http: {
           readJsonBody: async () => ({ cli: "claude", commodoreId: "comm-1", theaterId: "t-main" }),

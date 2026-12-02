@@ -186,21 +186,6 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     return true;
   }
 
-  /**
-   * 제어 보유자가 바뀌었으니 붙어 있는 소켓들을 다시 협상시킨다.
-   *
-   * 등급을 자리에서 올리고 내리는 대신 소켓을 닫는다. 클라이언트의 재연결 루프가 곧바로 새
-   * 티켓을 받고, 그 티켓의 등급은 이미 서버가 정한다 — 이미 옳게 도는 경로 하나만 쓰면
-   * 승격·강등 두 갈래를 따로 맞출 필요가 없다. 대가는 보유자가 바뀔 때의 scrollback 재생뿐이고,
-   * 그 일은 원격 세션 하나당 많아야 두 번 일어난다.
-   */
-  function renegotiateSockets(): void {
-    for (const session of sessions.values()) {
-      const sockets = [session.activeSocket, ...session.viewers].filter((socket): socket is TerminalSocket => socket !== null);
-      for (const socket of sockets) socket.close(4002, "terminal_control_changed");
-    }
-  }
-
   async function createSession(context: TerminalTicketContext): Promise<void> {
     await getOrCreateSession(context);
   }
@@ -682,7 +667,7 @@ export function createTerminalSessionManager(deps: TerminalSessionManagerDeps): 
     }
   }
 
-  return { canAttach, createSession, attach, attachViewer, renegotiateSockets, getSessionMessagePolicy, getSessionRenameCommand, getSessionLastActivityAt, hasSession, getShellLineState, getForegroundProcess, resolveSessionIdentity, terminate, terminateAndWait, awaitWriterExit, stop, writeToSession };
+  return { canAttach, createSession, attach, attachViewer, getSessionMessagePolicy, getSessionRenameCommand, getSessionLastActivityAt, hasSession, getShellLineState, getForegroundProcess, resolveSessionIdentity, terminate, terminateAndWait, awaitWriterExit, stop, writeToSession };
 }
 
 function isProcessAlive(pid: number): boolean {
