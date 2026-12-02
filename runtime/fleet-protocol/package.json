@@ -116,8 +116,7 @@
   "dependencies": {
     "@fleet-console/i18n": "workspace:*",
     "@fleet-console/link": "workspace:*",
-    "@fleet-console/markdown": "workspace:*",
-    "zod": "^4.4.1"
+    "@fleet-console/markdown": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

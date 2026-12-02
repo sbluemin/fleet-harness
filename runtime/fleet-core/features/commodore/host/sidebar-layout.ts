@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { MAX_SIDEBAR_SECTIONS, sanitizeCommodoreSidebarLayout, type CommodoreSidebarCommand, type CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { MAX_SIDEBAR_SECTIONS, type CommodoreSidebarCommand, type CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { sanitizeCommodoreSidebarLayout } from "./schemas/sidebar-layout.js";
 import { CommodoreStoreError } from "./errors.js";
 
 export interface CommodoreSidebarPersistence {
