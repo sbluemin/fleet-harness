@@ -1,4 +1,4 @@
-import type { DesktopBrowserChromeSpace } from "@fleet-console/protocol/desktop";
+import type { DesktopBrowserChromeSpace } from "@fleet-console/protocol/desktop/browser-chrome";
 import { CHROME_CHANNEL, type ChromeAction, type ChromeColors, type ChromeRole, type ChromeUiState } from "../contract.js";
 import { translator } from "../messages.js";
 

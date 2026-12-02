@@ -99,6 +99,18 @@ export type BridgeOpenExternalResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: string };
 
+export type BridgeManagedLifecycleAction = "start" | "restart" | "stop";
+
+export interface BridgeManagedRunInput {
+  readonly target: string;
+  readonly action: BridgeManagedLifecycleAction;
+}
+
+export interface BridgeManagedRunResult {
+  readonly ok: boolean;
+  readonly reason?: string;
+}
+
 export const DEFAULT_DEVICE_STORAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_STORAGE_BATCH_ENTRIES = 64;
 export const MAX_STORAGE_KEY_LENGTH = 256;
@@ -108,6 +120,7 @@ export const MAX_TITLE_BAR_BAND_HEIGHT = 128;
 const BCP47_LOCALE_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
 /** `shell.setAppearance`의 sRGB 16진수 색 형식(`#rrggbb` 또는 `#rrggbbaa`). */
 export const SRGB_HEX_COLOR_PATTERN = /^#(?:[\da-fA-F]{6}|[\da-fA-F]{8})$/u;
+const MANAGED_TARGET_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u;
 const MAX_URL_LENGTH = 4096;
 
 /**
@@ -231,6 +244,13 @@ function validateTitleBarSetBackdropTransparentArgs(raw: unknown): { readonly tr
   return { transparent: raw.transparent };
 }
 
+function validateManagedRunArgs(raw: unknown): BridgeManagedRunInput | null {
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.target !== "string" || !MANAGED_TARGET_ID_PATTERN.test(raw.target)) return null;
+  if (raw.action !== "start" && raw.action !== "restart" && raw.action !== "stop") return null;
+  return { target: raw.target, action: raw.action };
+}
+
 function defineShellAction<TName extends string, TArgs, TResult>(
   spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
 ): BridgeActionSpec<TName, TArgs, TResult> {
@@ -325,6 +345,12 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateTitleBarSetBackdropTransparentArgs,
   }),
+  managedRun: defineShellAction<"shell.managedRun", BridgeManagedRunInput, BridgeManagedRunResult>({
+    name: "shell.managedRun",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateManagedRunArgs,
+  }),
 } as const;
 
 export const SHELL_BRIDGE_EVENTS = {
@@ -348,4 +374,9 @@ export const SHELL_BRIDGE_EVENTS = {
     "shellStoragePrefixRemoved",
     { readonly prefix: string }
   >("shell.storagePrefixRemoved", "shellStoragePrefixRemoved", { audience: "main" }),
+  "shell.managedTargetsChanged": defineEvent<
+    "shell.managedTargetsChanged",
+    "shellManagedTargetsChanged",
+    { readonly targets: readonly string[] }
+  >("shell.managedTargetsChanged", "shellManagedTargetsChanged", { audience: "main" }),
 } as const;

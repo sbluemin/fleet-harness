@@ -1,5 +1,7 @@
 .diag-root {
   max-width: 1200px;
+  height: 100%;
+  overflow-y: auto;
   margin: 0 auto;
   padding: 20px 24px 48px;
   display: flex;

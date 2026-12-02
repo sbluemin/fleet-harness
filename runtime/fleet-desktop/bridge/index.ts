@@ -11,6 +11,7 @@
  */
 
 import {
+  CONNECTIONS_BRIDGE_ACTIONS,
   CONNECTIONS_BRIDGE_EVENTS,
   type BridgeConnectionRecord,
 } from "./connections.js";
@@ -127,10 +128,11 @@ export function createBridgeActionRegistry(
 
 /**
  * 현재 메인에 처리기가 연결된 활성 도메인 묶음.
- * `connections`·`pages`·`popups`·`chrome` 처리기가 구현되는 임무에서 각 도메인 표를 여기에 추가한다.
+ * `pages`·`popups`·`chrome` 처리기가 구현되는 임무에서 각 도메인 표를 여기에 추가한다.
  */
 export const DESKTOP_BRIDGE_DOMAINS = {
   shell: SHELL_BRIDGE_ACTIONS,
+  connections: CONNECTIONS_BRIDGE_ACTIONS,
 } as const;
 
 export const DESKTOP_BRIDGE_EVENTS = {
@@ -142,7 +144,7 @@ export type DesktopBridgeDomains = typeof DESKTOP_BRIDGE_DOMAINS;
 export type DesktopBridgeDomainName = keyof DesktopBridgeDomains;
 
 type DomainSpecUnion<D extends DesktopBridgeDomainName> =
-  DesktopBridgeDomains[D][keyof DesktopBridgeDomains[D]];
+  D extends unknown ? DesktopBridgeDomains[D][keyof DesktopBridgeDomains[D]] : never;
 
 export type DesktopBridgeActionSpec = DomainSpecUnion<DesktopBridgeDomainName>;
 export type DesktopBridgeActionName = DesktopBridgeActionSpec["name"];
