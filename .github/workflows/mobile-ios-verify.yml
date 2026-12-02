@@ -12,8 +12,13 @@ on:
       - canary
     # 앱 소스만으로는 부족하다. iOS 빌드는 Expo 상류 비호환을 pnpm 패치로 넘기므로 패치나
     # 락파일이 흔들리면 앱이 아니라 툴체인이 깨지고, 그건 여기서만 드러난다.
+    # 앱은 공유 화면을 자기 안에 싣는다(web:build). 화면의 원천인 fleet-screen·fleet-protocol·
+    # fleet-openui가 바뀌어도 앱이 바뀐다.
     paths:
       - 'runtime/fleet-mobile/**'
+      - 'runtime/fleet-screen/**'
+      - 'runtime/fleet-protocol/**'
+      - 'runtime/fleet-openui/**'
       - 'patches/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/mobile-ios-verify.yml'
@@ -137,6 +142,12 @@ jobs:
       # 오토링킹이 로컬 모듈을 놓치면 빌드는 성공하고 앱은 런타임에야 죽는다 — 여기서 크게 실패시킨다.
       - name: Assert the fleet-console-view pod was autolinked
         run: grep -q "FleetConsoleView" runtime/fleet-mobile/ios/Podfile.lock
+      # 앱은 공유 화면을 자기 안에 싣는다. Xcode 빌드 단계("Stage embedded Fleet Console web assets",
+      # withFleetIos.ts)가 runtime/fleet-mobile/dist/console/을 검증해 앱에 넣고, 없으면 빌드가 실패한다.
+      # 아래 시뮬레이터 빌드와 기기용 archive가 같은 산출물을 쓴다. Android 릴리스는
+      # scripts/lib/android-promote.mjs가 이 빌드를 스스로 부른다.
+      - name: Build the embedded screen (web:build)
+        run: pnpm --dir runtime/fleet-mobile web:build
       # Expo 57의 Swift 6.2 비호환은 patches/expo-modules-jsi@57.0.4.patch가 해결하므로
       # 전체 앱 빌드는 다시 하드 게이트다 — 이 스텝이 깨지면 앱은 어디서도 빌드되지 않는다.
       #

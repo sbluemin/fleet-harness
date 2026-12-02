@@ -266,8 +266,10 @@ jobs:
           # 매번 다시 쓴다. APK에 닿지 않는 기계 편집이므로 변경으로 세지 않는다 — 세면 mobile을 건드리지
           # 않은 릴리스가 그 다음 릴리스에서 배포를 유발한다. pathspec에서 package.json을 빼는 방식은
           # 의존성 추가처럼 APK를 바꾸는 진짜 편집까지 함께 지우므로, 파일이 아니라 릴리스 커밋을 제외한다.
+          # 앱은 공유 화면을 자기 안에 싣는다(web:build). 화면의 원천(fleet-screen·fleet-protocol·fleet-openui)만
+          # 바뀐 릴리스도 앱을 바꾸므로 같은 감지에 넣는다.
           mobile_commits() {
-            git log --format="$1" --invert-grep --grep='^chore(release):' "$2" -- runtime/fleet-mobile
+            git log --format="$1" --invert-grep --grep='^chore(release):' "$2" -- runtime/fleet-mobile runtime/fleet-screen runtime/fleet-protocol runtime/fleet-openui
           }
 
           if [ -n "$last_tag" ]; then

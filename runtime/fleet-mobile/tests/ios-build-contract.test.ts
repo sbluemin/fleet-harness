@@ -1,8 +1,12 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { sanitizeAppDelegateContents } from "../plugins/withFleetIos.ts";
+import { CONSOLE_ASSETS_PHASE_NAME, sanitizeAppDelegateContents } from "../plugins/withFleetIos.ts";
+import { stageConsoleAssets } from "../scripts/stage-ios-console-assets.mjs";
+import { verifyEmbeddedConsoleAssets } from "../scripts/lib/ios-tools.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const read = (rel: string) => readFileSync(path.join(repoRoot, rel), "utf8");
@@ -140,18 +144,11 @@ describe("Fleet Mobile iOS build contract", () => {
     ).toThrow(/could not find the openURL forward to RCTLinkingManager/);
   });
 
-  it("recovers a terminated committed WKWebView without leaving a connected black screen", () => {
+  it("recovers a terminated WKWebView on the single gateway without leaving a black screen", () => {
     const view = read("runtime/fleet-mobile/modules/fleet-console-view/ios/FleetConsoleView.swift");
     expect(view).toContain("webViewWebContentProcessDidTerminate");
-    expect(view).toContain("recoverTerminatedActiveLoad");
-    expect(view).toMatch(/guard let activeLoad, activeLoad\.view === webView else \{ return \}/);
-    expect(view).toContain("activeView = nil");
-    expect(view).toContain("activeLoad = nil");
-    expect(view).toContain('emit("error", code: "remote_host_unavailable")');
-    expect(view).toContain("beginAttempt(target, token: nil)");
-    expect(view).toContain('private static let readinessObject = "fleetReadiness"');
+    expect(view).toContain("mountWebView(gateway: gw, recovered: true)");
     expect(view).toContain("config.websiteDataStore = .nonPersistent()");
-    expect(view).toContain("activeLoad = staged");
   });
 
   it("keeps AccessLink source free of literal C0 bytes", () => {
@@ -167,5 +164,80 @@ describe("Fleet Mobile iOS build contract", () => {
     expect(tools).toContain("FLEET_IOS_CERTIFICATE_BASE64");
     expect(tools).toContain("must be signed with an Apple Distribution identity");
     expect(tools).toContain("must not carry get-task-allow");
+  });
+
+  it("stages verified dist/console assets cleanly and fails closed on missing, tampered, unlisted, or .map files", () => {
+    const plugin = read("runtime/fleet-mobile/plugins/withFleetIos.ts");
+    expect(plugin).toContain(CONSOLE_ASSETS_PHASE_NAME);
+    expect(plugin).toContain("stage-ios-console-assets.mjs");
+    const promote = read("runtime/fleet-mobile/scripts/lib/ios-promote.mjs");
+    expect(promote).toContain('"web:build"');
+
+    const root = mkdtempSync(path.join(tmpdir(), "fleet-ios-stage-"));
+    try {
+      const src = path.join(root, "dist-console");
+      const dst = path.join(root, "Fleet.app", "console");
+
+      // 1. Missing dist/console fails closed.
+      expect(() => stageConsoleAssets({ sourceDir: src, destinationDir: dst })).toThrow(/web:build/);
+
+      // 2. Valid Spec 7 bundle stages cleanly and purges stale files in destination.
+      mkdirSync(path.join(src, "assets"), { recursive: true });
+      const html = Buffer.from("<!doctype html><div id='root'></div>", "utf8");
+      const js = Buffer.from("console.log('ok');", "utf8");
+      writeFileSync(path.join(src, "index.html"), html);
+      writeFileSync(path.join(src, "assets", "app.js"), js);
+      const manifest = {
+        version: 1,
+        commit: "abc1234",
+        entry: "index.html",
+        files: {
+          "index.html": { size: html.byteLength, sha256: createHash("sha256").update(html).digest("hex"), mime: "text/html; charset=utf-8" },
+          "assets/app.js": { size: js.byteLength, sha256: createHash("sha256").update(js).digest("hex"), mime: "text/javascript; charset=utf-8" },
+        },
+      };
+      writeFileSync(path.join(src, "manifest.json"), JSON.stringify(manifest, null, 2));
+
+      mkdirSync(dst, { recursive: true });
+      writeFileSync(path.join(dst, "stale.js"), "stale");
+
+      const summary = stageConsoleAssets({ sourceDir: src, destinationDir: dst });
+      expect(summary.fileCount).toBe(2);
+      expect(existsSync(path.join(dst, "stale.js"))).toBe(false);
+      expect(readFileSync(path.join(dst, "assets", "app.js"), "utf8")).toBe("console.log('ok');");
+
+      // 3. Unlisted extra file fails closed.
+      writeFileSync(path.join(src, "extra.txt"), "oops");
+      expect(() => stageConsoleAssets({ sourceDir: src, destinationDir: dst })).toThrow(/Unlisted files/);
+      rmSync(path.join(src, "extra.txt"));
+
+      // 4. Sourcemap (.map) fails closed.
+      writeFileSync(path.join(src, "assets", "app.js.map"), "{}");
+      expect(() => stageConsoleAssets({ sourceDir: src, destinationDir: dst })).toThrow(/Sourcemap/);
+      rmSync(path.join(src, "assets", "app.js.map"));
+
+      // 5. SHA-256 mismatch (same byte length) fails closed.
+      writeFileSync(path.join(src, "assets", "app.js"), "console.log('XX');");
+      expect(() => stageConsoleAssets({ sourceDir: src, destinationDir: dst })).toThrow(/SHA-256 mismatch/);
+
+      // 6. Size mismatch fails closed.
+      writeFileSync(path.join(src, "assets", "app.js"), "short");
+      expect(() => stageConsoleAssets({ sourceDir: src, destinationDir: dst })).toThrow(/size mismatch/);
+
+      // 7. IPA embedded console verification rejects missing files and sourcemaps.
+      expect(() =>
+        verifyEmbeddedConsoleAssets(["Payload/Fleet.app/console/manifest.json", "Payload/Fleet.app/console/index.html"]),
+      ).not.toThrow();
+      expect(() => verifyEmbeddedConsoleAssets(["Payload/Fleet.app/console/index.html"])).toThrow(/manifest\.json/);
+      expect(() =>
+        verifyEmbeddedConsoleAssets([
+          "Payload/Fleet.app/console/manifest.json",
+          "Payload/Fleet.app/console/index.html",
+          "Payload/Fleet.app/console/assets/main.js.map",
+        ]),
+      ).toThrow(/sourcemaps/i);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

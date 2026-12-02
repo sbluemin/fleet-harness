@@ -1,0 +1,356 @@
+import {
+  createConnection,
+  type ManagedConnection,
+  type RawSocket,
+} from "@fleet-console/screen/connection";
+import type {
+  ConnectionSlot,
+  OpenedSocket,
+  ServerConnection,
+  ServerManagement,
+  SlotValue,
+} from "@fleet-console/screen/slots";
+import {
+  type LifecycleWakeReason,
+  type MobileBridgeWindow,
+  type NativeLinkResult,
+  type NativeServerEntry,
+  type NativeServerState,
+  type ServerIdentityTone,
+  normalizeServersSnapshot,
+  readEventDetail,
+  subscribeLinkResult,
+} from "./bridge.js";
+import type { MobileDeviceStorage } from "./device-storage.js";
+import {
+  type MobileServerTransport,
+  type MobileSocketPrimitives,
+  createMobileServerManagement,
+  createMobileServerTransport,
+} from "./mobile-transport.js";
+import {
+  type EventSourceLike,
+  type MultiplexedEventClient,
+  createMultiplexedEventClient,
+} from "./multiplexed-events.js";
+import { type MutableSlotValue, createSlotValue, readonlySlotValue } from "./slot-value.js";
+
+export const ONLINE_WAKE_DEDUPE_MS = 1_000;
+
+export type ServerMark = { readonly letters: string; readonly tone: ServerIdentityTone };
+
+export interface MobileServerRecord {
+  readonly id: string;
+  readonly kind: "remote";
+  readonly label: SlotValue<string>;
+  readonly detail: SlotValue<null>;
+  readonly mark: SlotValue<ServerMark | null>;
+  readonly nativeState: SlotValue<NativeServerState>;
+  readonly transport: MobileServerTransport;
+  readonly connection: ManagedConnection;
+}
+
+interface InternalServerRecord {
+  readonly id: string;
+  readonly labelSlot: MutableSlotValue<string>;
+  readonly detailSlot: SlotValue<null>;
+  readonly markSlot: MutableSlotValue<ServerMark | null>;
+  readonly nativeStateSlot: MutableSlotValue<NativeServerState>;
+  readonly transport: MobileServerTransport;
+  readonly connection: ManagedConnection;
+  readonly publicRecord: MobileServerRecord;
+}
+
+export interface CreateMobileServerRuntimeOptions {
+  readonly win?: MobileBridgeWindow;
+  readonly fetch?: typeof globalThis.fetch;
+  readonly createEventSource?: (url: string) => EventSourceLike;
+  readonly locationHost?: () => string;
+  readonly createWebSocket?: (url: string) => RawSocket;
+  readonly storage?: MobileDeviceStorage;
+  /** Optional clock override for deterministic tests (`online` wake deduplication). */
+  readonly now?: () => number;
+  /** Optional `openSocket` implementation backed by shared `openTicketedSocket`. */
+  readonly openSocket?: (
+    primitives: MobileSocketPrimitives,
+    kind: "terminal" | "chat",
+    fields: Readonly<Record<string, string>>,
+  ) => Promise<OpenedSocket>;
+  /** Diagnostic/test hook invoked whenever a server transitions to paired (`add` existing id, `unpaired -> ready`, or `fleet-mobile-link-result`). */
+  readonly onPaired?: (id: string) => void;
+  /** Diagnostic/test hook invoked whenever a lifecycle wake (`resume` | `online`) fires. */
+  readonly onWake?: (reason: LifecycleWakeReason) => void;
+}
+
+export interface MobileServerRuntime {
+  /** Read once at creation from `__fleetMobileServers.preferred` (spec §4.2). */
+  readonly preferred: string | null;
+  /** Stable per-server records in native storage order. */
+  readonly records: SlotValue<readonly MobileServerRecord[]>;
+  /** Shared multiplexed SSE client backing all servers. */
+  readonly eventClient: MultiplexedEventClient;
+  /** Control-path `ServerManagement` client (`add`, `forget`, `rename`, `scanAccessLink`). */
+  readonly manage: ServerManagement;
+  /** Ready-to-wire `ConnectionSlot` backed by `@fleet-console/screen/connection`. */
+  readonly connectionSlot: ConnectionSlot;
+  /** Subscribe to OS deep-link outcomes (`fleet-mobile-link-result`, spec §4.2). */
+  onLinkResult(listener: (result: NativeLinkResult) => void): () => void;
+  dispose(): void;
+}
+
+function sameMark(a: ServerMark | null, b: ServerMark | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.letters === b.letters && a.tone === b.tone;
+}
+
+/**
+ * Coordinates the native server list (`__fleetMobileServers` + `fleet-mobile-servers`),
+ * lifecycle wakes (`fleet-mobile-lifecycle` + `window` `"online"`), multiplexed SSE client,
+ * per-server `ConnectionTransport` instances, and `ServerManagement`.
+ */
+export function createMobileServerRuntime(
+  options: CreateMobileServerRuntimeOptions = {},
+): MobileServerRuntime {
+  const win = options.win ?? (typeof window !== "undefined" ? (window as unknown as MobileBridgeWindow) : undefined);
+  const fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const nowFn = options.now ?? (() => Date.now());
+  const locationHost =
+    options.locationHost ??
+    (() => win?.location?.host ?? (typeof location !== "undefined" ? location.host : ""));
+
+  const eventClient = createMultiplexedEventClient({
+    fetch: fetchFn,
+    ...(options.createEventSource ? { createEventSource: options.createEventSource } : {}),
+  });
+
+  const byId = new Map<string, InternalServerRecord>();
+  const recordsSlot = createSlotValue<readonly MobileServerRecord[]>([]);
+  const connectionsSlot = createSlotValue<readonly ServerConnection[]>([]);
+  const detailNull = readonlySlotValue(createSlotValue<null>(null));
+
+  let disposed = false;
+
+  const notifyPaired = (id: string): void => {
+    const rec = byId.get(id);
+    if (!rec) return;
+    rec.connection.paired();
+    options.onPaired?.(id);
+  };
+
+  const makeRecord = (entry: NativeServerEntry): InternalServerRecord => {
+    const labelSlot = createSlotValue(entry.label);
+    const markSlot = createSlotValue<ServerMark | null>({ letters: entry.letters, tone: entry.tone });
+    const nativeStateSlot = createSlotValue<NativeServerState>(entry.state);
+    const transport = createMobileServerTransport({
+      serverId: entry.id,
+      initiallyClosed: entry.state === "closed",
+      eventClient,
+      fetch: fetchFn,
+      locationHost,
+      ...(options.createWebSocket ? { createWebSocket: options.createWebSocket } : {}),
+      ...(options.openSocket ? { openSocket: options.openSocket } : {}),
+    });
+
+    const label = readonlySlotValue(labelSlot);
+    const mark = readonlySlotValue(markSlot);
+    const nativeState = readonlySlotValue(nativeStateSlot);
+
+    const connection = createConnection(transport, {
+      id: entry.id,
+      kind: "remote",
+      label,
+      // Commodore decision 2026-12-02: origin/host/port/fingerprint never appear in detail.
+      detail: detailNull,
+      mark,
+    });
+
+    const publicRecord: MobileServerRecord = {
+      id: entry.id,
+      kind: "remote",
+      label,
+      detail: detailNull,
+      mark,
+      nativeState,
+      transport,
+      connection,
+    };
+
+    return {
+      id: entry.id,
+      labelSlot,
+      detailSlot: detailNull,
+      markSlot,
+      nativeStateSlot,
+      transport,
+      connection,
+      publicRecord,
+    };
+  };
+
+  const applySnapshot = (raw: unknown): string | null => {
+    const snapshot = normalizeServersSnapshot(raw);
+    const nextIds = new Set<string>();
+    const nextRecords: MobileServerRecord[] = [];
+    const nextConnections: ServerConnection[] = [];
+    const newlyPairedIds: string[] = [];
+
+    for (const entry of snapshot.servers) {
+      nextIds.add(entry.id);
+      let existing = byId.get(entry.id);
+      if (!existing) {
+        existing = makeRecord(entry);
+        byId.set(entry.id, existing);
+      } else {
+        const prevState = existing.nativeStateSlot.get();
+        existing.labelSlot.set(entry.label);
+        const nextMark: ServerMark = { letters: entry.letters, tone: entry.tone };
+        if (!sameMark(existing.markSlot.get(), nextMark)) {
+          existing.markSlot.set(nextMark);
+        }
+        existing.nativeStateSlot.set(entry.state);
+        existing.transport.syncClosedFromNative(entry.state === "closed");
+
+        // Spec §5.1 / 2026-12-03 decision: notify `paired()` when native re-pairing (e.g. deep link)
+        // moves an existing server from `unpaired` to `ready`.
+        if (prevState === "unpaired" && entry.state === "ready") {
+          newlyPairedIds.push(entry.id);
+        }
+      }
+      nextRecords.push(existing.publicRecord);
+      nextConnections.push(existing.connection);
+    }
+
+    for (const [id, rec] of [...byId.entries()]) {
+      if (!nextIds.has(id)) {
+        byId.delete(id);
+        rec.connection.dispose();
+      }
+    }
+
+    recordsSlot.set(Object.freeze(nextRecords));
+    connectionsSlot.set(Object.freeze(nextConnections));
+
+    for (const id of newlyPairedIds) {
+      notifyPaired(id);
+    }
+
+    return snapshot.preferred;
+  };
+
+  // Read initial server snapshot once (captures `preferred` once at mount per contract §6.1).
+  const preferred = applySnapshot(win?.__fleetMobileServers);
+
+  const management = createMobileServerManagement({
+    win,
+    fetch: fetchFn,
+    onServerAdded(id) {
+      // Spec §5.1: when `manage.add` succeeds and returns an already-existing id, call `paired()`.
+      if (byId.has(id)) {
+        notifyPaired(id);
+      }
+    },
+    onServerForgotten(id) {
+      // Native already purged `c:<id>:` on disk; keep the in-memory storage mirror consistent.
+      options.storage?.removeByPrefixLocal(`c:${id}:`);
+    },
+  });
+
+  const onServersEvent = (event: Event): void => {
+    if (disposed) return;
+    const raw = readEventDetail(event) ?? win?.__fleetMobileServers;
+    applySnapshot(raw);
+  };
+
+  let lastOnlineWakeAt = Number.NEGATIVE_INFINITY;
+
+  const wakeAll = (reason: LifecycleWakeReason): void => {
+    if (disposed) return;
+    // Spec §5.1 / 2026-12-03 decision: wake EVERY connection regardless of its current status
+    // (including `incompatible`, `reconnecting`, `open`, etc. — the shared connection decides).
+    for (const rec of [...byId.values()]) {
+      rec.connection.wake(reason);
+    }
+    options.onWake?.(reason);
+  };
+
+  const triggerOnlineWake = (): void => {
+    if (disposed) return;
+    const now = nowFn();
+    if (now - lastOnlineWakeAt < ONLINE_WAKE_DEDUPE_MS) return;
+    lastOnlineWakeAt = now;
+    wakeAll("online");
+  };
+
+  const onLifecycleEvent = (event: Event): void => {
+    const detail = readEventDetail(event);
+    if (!detail || typeof detail !== "object") return;
+    const type = (detail as Record<string, unknown>).type;
+    if (type === "resume") {
+      wakeAll("resume");
+    } else if (type === "online") {
+      triggerOnlineWake();
+    }
+  };
+
+  const onWindowOnline = (): void => {
+    triggerOnlineWake();
+  };
+
+  const linkResultListeners = new Set<(result: NativeLinkResult) => void>();
+  const unsubscribeLinkResult = subscribeLinkResult(win, (result) => {
+    if (disposed) return;
+    // 2026-12-03 01:35 #1: a pin_mismatch-unauthorized target keeps native state "ready", so
+    // re-pairing via OS deep link must also trigger `paired()` directly from `fleet-mobile-link-result`.
+    if (result.ok) {
+      notifyPaired(result.id);
+    }
+    for (const listener of [...linkResultListeners]) {
+      if (disposed) break;
+      listener(result);
+    }
+  });
+
+  win?.addEventListener("fleet-mobile-servers", onServersEvent);
+  win?.addEventListener("fleet-mobile-lifecycle", onLifecycleEvent);
+  win?.addEventListener("online", onWindowOnline);
+
+  const connectionSlot: ConnectionSlot = {
+    all: readonlySlotValue(connectionsSlot),
+    home: null,
+    manage: management.manage,
+    preferred,
+  };
+
+  return {
+    preferred,
+    records: readonlySlotValue(recordsSlot),
+    eventClient,
+    manage: management.manage,
+    connectionSlot,
+    onLinkResult(listener: (result: NativeLinkResult) => void): () => void {
+      if (disposed) return () => undefined;
+      linkResultListeners.add(listener);
+      return () => {
+        linkResultListeners.delete(listener);
+      };
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      win?.removeEventListener("fleet-mobile-servers", onServersEvent);
+      win?.removeEventListener("fleet-mobile-lifecycle", onLifecycleEvent);
+      win?.removeEventListener("online", onWindowOnline);
+      unsubscribeLinkResult();
+      linkResultListeners.clear();
+      management.dispose();
+      for (const rec of byId.values()) {
+        rec.connection.dispose();
+      }
+      byId.clear();
+      recordsSlot.set(Object.freeze([]));
+      connectionsSlot.set(Object.freeze([]));
+      eventClient.dispose();
+    },
+  };
+}

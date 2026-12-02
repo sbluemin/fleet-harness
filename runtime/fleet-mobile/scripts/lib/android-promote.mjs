@@ -97,6 +97,8 @@ export function buildPromotedApk(buildType) {
   // Only this build type's artifacts are cleared, so a promoted debug and release APK can coexist.
   for (const target of [paths.apk, paths.sha256, paths.manifest]) rmSync(target, { force: true });
 
+  run("pnpm", ["--dir", packageRoot, "web:build"], { cwd: repoRoot, env });
+
   run(
     "pnpm",
     ["--dir", packageRoot, "exec", "expo", "prebuild", "--platform", "android", "--clean", "--no-install", "--non-interactive"],
@@ -178,6 +180,12 @@ export function verifyPromotedApk(buildType, requestedArtifact) {
   const bundleSize = Number(run("unzip", ["-l", artifact, bundleEntries[0]], { capture: true }).match(/^\s*(\d+)\s/m)?.[1]);
   if (!Number.isFinite(bundleSize) || bundleSize < 1024) {
     fail("Embedded JavaScript bundle is missing or unexpectedly small");
+  }
+  if (!entries.includes("assets/console/manifest.json") || !entries.includes("assets/console/index.html")) {
+    fail("APK must embed assets/console/manifest.json and assets/console/index.html");
+  }
+  if (entries.some((entry) => entry.startsWith("assets/console/") && entry.endsWith(".map"))) {
+    fail("APK must not embed sourcemaps under assets/console/");
   }
 
   const bytes = readFileSync(artifact);
