@@ -28,6 +28,8 @@ import { AddressBar, type AddressBarSubmitHandle } from "./AddressBar.js";
 import { createChromeTranslator } from "./messages.js";
 import { activeTabOf, isAgentLocked, isChromeViewLocked } from "./model.js";
 import { PageArea } from "./PageArea.js";
+import { ChromeToast } from "./popups/ChromeToast.js";
+import { ControlGuard } from "./popups/ControlGuard.js";
 import { useViewportRect } from "./popups/geometry.js";
 import { MoreMenu } from "./popups/MoreMenu.js";
 import { PageDialogCard, type PageDialogView } from "./popups/PageDialogCard.js";
@@ -48,6 +50,12 @@ import type {
 import "./chrome.css";
 
 const HOVER_LEAVE_MS = 160;
+const LOCAL_TOAST_MS = 4500;
+
+interface LocalToastState {
+  readonly kind: "error" | "info";
+  readonly text: string;
+}
 
 export interface BrowserChromeProps {
   readonly state: ChromeSnapshot;
@@ -87,6 +95,7 @@ function BrowserChromeInner({
   const [suggestions, setSuggestions] = useState<readonly ChromeSuggestion[]>(initialSuggestions ?? []);
   const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(-1);
   const [suggestSettingsOverride, setSuggestSettingsOverride] = useState<ChromeSuggestSettings | null>(null);
+  const [localToast, setLocalToast] = useState<LocalToastState | null>(null);
 
   const chromeRootRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -97,6 +106,7 @@ function BrowserChromeInner({
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const submitApiRef = useRef<AddressBarSubmitHandle | null>(null);
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestSeqRef = useRef(0);
   const activePopoverRef = useRef<ChromePopoverRequest | null>(activePopover);
   activePopoverRef.current = activePopover;
@@ -137,12 +147,36 @@ function BrowserChromeInner({
     handlePopoverChange(null);
   }, [handlePopoverChange]);
 
-  // Clear hover leave timer on unmount.
+  const showLocalToast = useCallback((kind: "error" | "info", text: string) => {
+    if (localToastTimerRef.current !== null) {
+      clearTimeout(localToastTimerRef.current);
+      localToastTimerRef.current = null;
+    }
+    setLocalToast({ kind, text });
+    localToastTimerRef.current = setTimeout(() => {
+      localToastTimerRef.current = null;
+      setLocalToast(null);
+    }, LOCAL_TOAST_MS);
+  }, []);
+
+  const clearLocalToast = useCallback(() => {
+    if (localToastTimerRef.current !== null) {
+      clearTimeout(localToastTimerRef.current);
+      localToastTimerRef.current = null;
+    }
+    setLocalToast(null);
+  }, []);
+
+  // Clear timers on unmount.
   useEffect(() => {
     return () => {
       if (hoverLeaveTimerRef.current !== null) {
         clearTimeout(hoverLeaveTimerRef.current);
         hoverLeaveTimerRef.current = null;
+      }
+      if (localToastTimerRef.current !== null) {
+        clearTimeout(localToastTimerRef.current);
+        localToastTimerRef.current = null;
       }
     };
   }, []);
@@ -265,15 +299,20 @@ function BrowserChromeInner({
   const handleAttachScreenshot = useCallback(() => {
     void Promise.resolve(actions.captureScreenshot({ surface: state.surface }))
       .then((shot) => {
-        if (!shot || !shot.data) return;
+        if (!shot || !shot.data) return null;
         return actions.deliverAttachment({
           surface: state.surface,
           kind: "screenshot",
           pngBase64: shot.data,
         });
       })
-      .catch(() => undefined);
-  }, [actions, state.surface]);
+      .then((result) => {
+        if (result?.delivered) showLocalToast("info", t("deliveredChat"));
+      })
+      .catch(() => {
+        showLocalToast("error", t("requestFailed"));
+      });
+  }, [actions, state.surface, showLocalToast, t]);
 
   const handleChooseProfile = useCallback(
     (profile: "default" | null) => {
@@ -294,10 +333,22 @@ function BrowserChromeInner({
       .then((sources) => {
         if (sources && sources.available && sources.profiles.length > 0) {
           handleModalChange({ kind: "import-chrome", sources });
+        } else if (sources) {
+          const messageKey =
+            sources.reason === "chrome_required"
+              ? "import.chromeRequired"
+              : sources.reason === "no_profiles"
+                ? "import.noProfiles"
+                : sources.reason === "access_denied"
+                  ? "import.accessDenied"
+                  : "requestFailed";
+          showLocalToast("error", t(messageKey));
         }
       })
-      .catch(() => undefined);
-  }, [actions, state.surface, handleModalChange]);
+      .catch(() => {
+        showLocalToast("error", t("requestFailed"));
+      });
+  }, [actions, state.surface, handleModalChange, showLocalToast, t]);
 
   const activeTab = useMemo(() => activeTabOf(state), [state]);
   const horizontal = state.orientation === "horizontal";
@@ -356,13 +407,19 @@ function BrowserChromeInner({
   const activePasswordPicker = localPasswordPicker ?? remotePasswordPicker;
   const activePasswordSave = localPasswordPrompt ?? remotePasswordSave;
 
+  const effectiveNotice = state.notice ?? (localToast?.kind === "error" ? localToast.text : null);
+  const effectiveInfo = state.info ?? (localToast?.kind === "info" ? { text: localToast.text } : null);
+
   const needsPageRect =
     activeModal !== null
     || activePageDialog !== null
     || activePasswordSave !== null
     || remoteSelectPopup !== null
     || remoteFileChooser !== null
-    || remotePermissionPrompt !== null;
+    || remotePermissionPrompt !== null
+    || state.control !== null
+    || effectiveNotice !== null
+    || effectiveInfo !== null;
 
   const layoutRevision = `${state.orientation}:${state.pinned}:${state.mode}:${activePopover?.kind ?? ""}:${activeModal?.kind ?? ""}`;
   const surfaceRect = useViewportRect(chromeRootRef, activePopover?.kind === "spaces", layoutRevision);
@@ -632,6 +689,29 @@ function BrowserChromeInner({
         <RemotePermissionCard
           state={state}
           prompt={remotePermissionPrompt}
+          t={t}
+          actions={actions}
+          pageRect={pageRect}
+        />
+      )}
+
+      {/* ---- Popup layer overlays (Toast & Control Guard) ---- */}
+
+      {(effectiveNotice !== null || effectiveInfo !== null) && (
+        <ChromeToast
+          state={state}
+          actions={actions}
+          noticeText={effectiveNotice}
+          info={effectiveInfo}
+          pageRect={pageRect}
+          onDismissLocal={clearLocalToast}
+        />
+      )}
+
+      {state.control !== null && (
+        <ControlGuard
+          state={state}
+          control={state.control}
           t={t}
           actions={actions}
           pageRect={pageRect}
