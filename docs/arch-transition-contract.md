@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.40, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.41, 2026-12-03. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -188,7 +188,7 @@ export interface ServerConnection {
   readonly access: SlotValue<"full" | "monitoring" | null>;
   /** `path` is a contract path, "/api/v1/...". */
   request(path: string, init?: RequestInit): Promise<Response>;
-  /** Server-sent events. Reconnection belongs to the connection. */
+  /** Server-sent events. Reconnection belongs to the connection, across `closed`, `unauthorized` and `incompatible` as well. */
   events(path: string): ServerEventStream;
   /**
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
@@ -276,6 +276,7 @@ Who draws what:
 - The runtime creates connections. The screen never learns another server's origin, host, port, address, certificate fingerprint or credentials — not as data and not as display text either (`detail` included). The screen tells servers apart by label, monogram, tint and status words, and must be able to do so when `detail` is null.
 - **`access` is what the join success response said** ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The runtime sets `full` for the home server.
 - **`closed` is left only by `reopen()`.** A connection the server's owner ended (`reclaimed`, [section 7.1](#71-remote-attach-credentials-flow-and-signals)) stays `closed`: `request`, `events` and `socket` on a closed connection fail without contacting the server, so a background fetch can never undo "disconnect". The screen draws "reconnect" on the row of a closed server and calls `reopen()` when the person presses it. The runtime remembers `closed` across app restarts and mounts the screen with the connection still closed. `reopen()` also serves `incompatible`, where it asks for one more contract check ([section 5](#5-api-contract-version)). The way out of `unauthorized` stays pairing again, and nothing else.
+- **An event stream outlives a halt; a socket does not.** A `ServerEventStream` object stays valid while its connection is `closed`, `unauthorized` or `incompatible`: it contacts no server and delivers nothing, its listeners stay registered, and when the connection opens again the connection attaches the stream again. A socket is closed when the connection halts, and the consumer opens a new one afterwards.
 - **Several connections stay alive at once.** Switching servers changes which one the screen shows; the document is not reloaded and the streams of the server that was left stay open.
 - How the screen keeps per-server state (stores keyed by connection id) is internal to `fleet-screen`.
 - Device preferences stay global. Storage keys tied to a server's data start with `c:<connectionId>:`, in browser storage and in `shell.storage` alike. On `manage.forget` the runtime removes that connection's `c:<connectionId>:` keys from `shell.storage`. The cap on `shell.storage` may differ between runtimes.
@@ -629,6 +630,7 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 - **Only HTTP answers decide connection status.** The connection does not change its status on the SSE event `control:reclaimed`, and a relay does not either. A server writes that event when a pairing is revoked as well as when a session is disconnected, so it cannot tell `unauthorized` from `closed`; the HTTP answers above can. The event stays for old apps ([section 9](#9-old-app-compatibility)).
 - **How a socket ends.** When a session ends the server drops its terminal and chat sockets without a close frame; the client sees code 1006. After a drop the connection learns the reason from an HTTP request, by the table above.
 - **The reason check is one request.** After a transport (SSE or socket) drops, the request that learns the reason is a single `GET /api/v1/contract`: `200` means reopen only the transport that dropped, `401` is read by the table above, `404` makes the connection `incompatible`. It is not used for periodic polling — every request that carries a session pushes that session's idle clock.
+- **Liveness on event streams.** Every SSE stream the screen reads — `/api/v1/objectives/events`, `/api/v1/agent/events` and any added later — sends `event: heartbeat` with `data: {}` every 30 seconds. A comment frame is not a liveness signal: it does not reach an `EventSource` listener, so a client cannot see it. The streams a Desktop shell reads, `/api/v1/desktop/**` and `/api/v1/browser/viewer/chrome/events`, keep their signals as they are ([section 9](#9-old-app-compatibility)).
 - A 1.0 server no longer sends `"reason":"superseded"`: another device attaching pushes nobody out.
 
 **Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Terminal and chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
@@ -841,3 +843,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.38 | 2026-12-03 | Leaving `incompatible` (Commodore decision, screen-web proposal): section 5 lets an incompatible connection check once more on the runtime's `wake()` or the person's `reopen()` and open from the start when the answer changed, without polling; section 6.1 `reopen()` serves `closed` (attach again) and `incompatible` (check again), only from a person's action. `unauthorized` is still left only by pairing again. |
 | v0.39 | 2026-12-03 | Section 3: a `vectors/` directory may sit beside the contract it exercises, one level below `shared/` (core lane's `execution/shared/conversation/vectors/`). |
 | v0.40 | 2026-12-03 | Section 6.5 gains `FontSlot.deviceFonts` (Commodore decision, screen-web proposal): `granted`, `prompt`, `denied` or `unavailable`, known before `listDeviceFonts()` is called. Section 6.3 rule 5: the screen mirrors `data-theme`, `lang` and `data-view-mode` onto the popup layer document's `<html>`. The slot file follows in the screen-web lane's next hand-over. |
+| v0.41 | 2026-12-03 | Section 7.1: named `heartbeat` events every 30 seconds on the SSE streams the screen reads (core lane, Commodore approved); shell streams unchanged. Section 6.1: an event stream object lives across `closed`, `unauthorized` and `incompatible` and is attached again by the connection, while sockets are closed and reopened by the consumer (screen-web lane). |
