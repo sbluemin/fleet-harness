@@ -204,6 +204,7 @@ function createUnitGableWallGeometry(): BufferGeometry {
 }
 
 let unitGeometries: Readonly<Record<UnitGeometryKey, BufferGeometry>> | null = null;
+let unitGeoRefCount = 0;
 
 /** 단위 프리미티브 지오메트리 풀을 지연 1회 생성해 반환한다. */
 export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeometry>> {
@@ -247,6 +248,27 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
     gableWall: createUnitGableWallGeometry(),
   };
   return unitGeometries;
+}
+
+/** 월드 런타임이 공유 단위 지오메트리 풀의 참조를 잡는다(중첩 마운트 보호). */
+export function acquireUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeometry>> {
+  unitGeoRefCount += 1;
+  return getUnitGeometries();
+}
+
+/** 월드 런타임 종료 시 참조를 놓고, 마지막 참조(0)일 때만 dispose해 이전 WebGLRenderer 리스너 누적을 끊는다. */
+export function releaseUnitGeometries(): void {
+  if (unitGeoRefCount > 0) unitGeoRefCount -= 1;
+  if (unitGeoRefCount > 0) return;
+  disposeUnitGeometries();
+}
+
+/** 활성 참조가 없을 때 공유 단위 지오메트리를 dispose한다. */
+export function disposeUnitGeometries(): void {
+  if (unitGeoRefCount > 0 || !unitGeometries) return;
+  const geometries = Object.values(unitGeometries);
+  unitGeometries = null;
+  for (const geo of geometries) geo.dispose();
 }
 
 interface BucketEntry {

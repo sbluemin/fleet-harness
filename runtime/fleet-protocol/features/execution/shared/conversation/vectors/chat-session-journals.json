@@ -1,0 +1,2973 @@
+{
+  "chatBornLive": [
+    {
+      "seq": 1,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 2.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 3,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": [
+          {
+            "id": "q1",
+            "text": "let us talk about the render path"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 4,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": []
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1800000000000,
+      "event": {
+        "kind": "dispatch",
+        "text": "let us talk about the render path",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-start",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1800000000000,
+      "event": {
+        "kind": "tool",
+        "name": "Read",
+        "detail": "source.ts",
+        "id": "read-1"
+      }
+    },
+    {
+      "seq": 8,
+      "at": 1800000000000,
+      "event": {
+        "kind": "received",
+        "id": "during",
+        "from": "commander",
+        "text": "While working.",
+        "inTurn": true,
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 9,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 10
+      }
+    },
+    {
+      "seq": 10,
+      "at": 1800000000000,
+      "event": {
+        "kind": "received",
+        "id": "after",
+        "from": "commander",
+        "text": "After completion.",
+        "inTurn": false,
+        "at": 1800000000000
+      }
+    }
+  ],
+  "chatBornRestored": [
+    {
+      "seq": 1,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1800000000000,
+      "event": {
+        "kind": "dispatch",
+        "text": "let us talk about the render path",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-start",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1800000000000,
+      "event": {
+        "kind": "tool",
+        "name": "Read",
+        "detail": "source.ts",
+        "id": "read-1"
+      }
+    },
+    {
+      "seq": 8,
+      "at": 1800000000000,
+      "event": {
+        "kind": "received",
+        "id": "during",
+        "from": "commander",
+        "text": "While working.",
+        "inTurn": true,
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 9,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 10
+      }
+    },
+    {
+      "seq": 10,
+      "at": 1800000000000,
+      "event": {
+        "kind": "received",
+        "id": "after",
+        "from": "commander",
+        "text": "After completion.",
+        "inTurn": false,
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 10,
+      "event": {
+        "kind": "replay-end",
+        "turns": 2
+      }
+    },
+    {
+      "seq": 10.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 1
+      }
+    }
+  ],
+  "workflowActualModel": [
+    {
+      "seq": 1,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 2.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 3,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": [
+          {
+            "id": "q1",
+            "text": "run the workflow"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 4,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": []
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1800000000000,
+      "event": {
+        "kind": "dispatch",
+        "text": "run the workflow",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-start",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job",
+        "id": "wf-1",
+        "jobKind": "workflow",
+        "title": "native-browser-feasibility",
+        "who": "probe",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 8,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-progress",
+        "id": "wf-1",
+        "note": "running",
+        "tokens": 12,
+        "tools": 1,
+        "durationMs": 40,
+        "stages": [
+          {
+            "title": "Measure",
+            "agents": [
+              {
+                "label": "grok-run",
+                "state": "done",
+                "tokens": 12,
+                "tools": 1,
+                "durationMs": 40
+              },
+              {
+                "label": "pending-run",
+                "state": "start"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "seq": 9,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-end",
+        "id": "wf-1",
+        "status": "completed",
+        "summary": "measured"
+      }
+    },
+    {
+      "seq": 10,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 50
+      }
+    },
+    {
+      "seq": 11,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-progress",
+        "id": "wf-1",
+        "note": "running",
+        "tokens": 12,
+        "tools": 1,
+        "durationMs": 40,
+        "stages": [
+          {
+            "title": "Measure",
+            "agents": [
+              {
+                "label": "grok-run",
+                "state": "done",
+                "tokens": 12,
+                "tools": 1,
+                "durationMs": 40,
+                "model": "claude-gateway--xai--grok-4.7"
+              },
+              {
+                "label": "pending-run",
+                "state": "start"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "workflowHugeTranscript": [
+    {
+      "seq": 1,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 2.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 3,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": [
+          {
+            "id": "q1",
+            "text": "run"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 4,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": []
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1800000000000,
+      "event": {
+        "kind": "dispatch",
+        "text": "run",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-start",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job",
+        "id": "wf-huge",
+        "jobKind": "workflow",
+        "title": "huge",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 8,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-progress",
+        "id": "wf-huge",
+        "note": "running",
+        "tokens": 1,
+        "tools": 1,
+        "durationMs": 10,
+        "stages": [
+          {
+            "title": "Measure",
+            "agents": [
+              {
+                "label": "huge-run",
+                "state": "done"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "seq": 9,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-end",
+        "id": "wf-huge",
+        "status": "completed",
+        "summary": "huge"
+      }
+    },
+    {
+      "seq": 10,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 20
+      }
+    },
+    {
+      "seq": 11,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-progress",
+        "id": "wf-huge",
+        "note": "running",
+        "tokens": 1,
+        "tools": 1,
+        "durationMs": 10,
+        "stages": [
+          {
+            "title": "Measure",
+            "agents": [
+              {
+                "label": "huge-run",
+                "state": "done",
+                "model": "claude-gateway--xai--grok-4.7"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "workflowWide": [
+    {
+      "seq": 1,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 2.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 3,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": [
+          {
+            "id": "q1",
+            "text": "run"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 4,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": []
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1800000000000,
+      "event": {
+        "kind": "dispatch",
+        "text": "run",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-start",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job",
+        "id": "wf-wide",
+        "jobKind": "workflow",
+        "title": "wide",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 8,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-progress",
+        "id": "wf-wide",
+        "note": "running",
+        "tokens": 201,
+        "tools": 0,
+        "durationMs": 10,
+        "stages": [
+          {
+            "title": "Stage-0",
+            "agents": [
+              {
+                "label": "run-0",
+                "state": "done"
+              },
+              {
+                "label": "run-1",
+                "state": "done"
+              },
+              {
+                "label": "run-2",
+                "state": "done"
+              },
+              {
+                "label": "run-3",
+                "state": "done"
+              },
+              {
+                "label": "run-4",
+                "state": "done"
+              },
+              {
+                "label": "run-5",
+                "state": "done"
+              },
+              {
+                "label": "run-6",
+                "state": "done"
+              },
+              {
+                "label": "run-7",
+                "state": "done"
+              },
+              {
+                "label": "run-8",
+                "state": "done"
+              },
+              {
+                "label": "run-9",
+                "state": "done"
+              },
+              {
+                "label": "run-10",
+                "state": "done"
+              },
+              {
+                "label": "run-11",
+                "state": "done"
+              },
+              {
+                "label": "run-12",
+                "state": "done"
+              },
+              {
+                "label": "run-13",
+                "state": "done"
+              },
+              {
+                "label": "run-14",
+                "state": "done"
+              },
+              {
+                "label": "run-15",
+                "state": "done"
+              },
+              {
+                "label": "run-16",
+                "state": "done"
+              },
+              {
+                "label": "run-17",
+                "state": "done"
+              },
+              {
+                "label": "run-18",
+                "state": "done"
+              },
+              {
+                "label": "run-19",
+                "state": "done"
+              },
+              {
+                "label": "run-20",
+                "state": "done"
+              },
+              {
+                "label": "run-21",
+                "state": "done"
+              },
+              {
+                "label": "run-22",
+                "state": "done"
+              },
+              {
+                "label": "run-23",
+                "state": "done"
+              },
+              {
+                "label": "run-24",
+                "state": "done"
+              },
+              {
+                "label": "run-25",
+                "state": "done"
+              },
+              {
+                "label": "run-26",
+                "state": "done"
+              },
+              {
+                "label": "run-27",
+                "state": "done"
+              },
+              {
+                "label": "run-28",
+                "state": "done"
+              },
+              {
+                "label": "run-29",
+                "state": "done"
+              },
+              {
+                "label": "run-30",
+                "state": "done"
+              },
+              {
+                "label": "run-31",
+                "state": "done"
+              },
+              {
+                "label": "run-32",
+                "state": "done"
+              },
+              {
+                "label": "run-33",
+                "state": "done"
+              },
+              {
+                "label": "run-34",
+                "state": "done"
+              },
+              {
+                "label": "run-35",
+                "state": "done"
+              },
+              {
+                "label": "run-36",
+                "state": "done"
+              },
+              {
+                "label": "run-37",
+                "state": "done"
+              },
+              {
+                "label": "run-38",
+                "state": "done"
+              },
+              {
+                "label": "run-39",
+                "state": "done"
+              },
+              {
+                "label": "run-40",
+                "state": "done"
+              },
+              {
+                "label": "run-41",
+                "state": "done"
+              },
+              {
+                "label": "run-42",
+                "state": "done"
+              },
+              {
+                "label": "run-43",
+                "state": "done"
+              },
+              {
+                "label": "run-44",
+                "state": "done"
+              },
+              {
+                "label": "run-45",
+                "state": "done"
+              },
+              {
+                "label": "run-46",
+                "state": "done"
+              },
+              {
+                "label": "run-47",
+                "state": "done"
+              },
+              {
+                "label": "run-48",
+                "state": "done"
+              },
+              {
+                "label": "run-49",
+                "state": "done"
+              },
+              {
+                "label": "run-50",
+                "state": "done"
+              },
+              {
+                "label": "run-51",
+                "state": "done"
+              },
+              {
+                "label": "run-52",
+                "state": "done"
+              },
+              {
+                "label": "run-53",
+                "state": "done"
+              },
+              {
+                "label": "run-54",
+                "state": "done"
+              },
+              {
+                "label": "run-55",
+                "state": "done"
+              },
+              {
+                "label": "run-56",
+                "state": "done"
+              },
+              {
+                "label": "run-57",
+                "state": "done"
+              },
+              {
+                "label": "run-58",
+                "state": "done"
+              },
+              {
+                "label": "run-59",
+                "state": "done"
+              },
+              {
+                "label": "run-60",
+                "state": "done"
+              },
+              {
+                "label": "run-61",
+                "state": "done"
+              },
+              {
+                "label": "run-62",
+                "state": "done"
+              },
+              {
+                "label": "run-63",
+                "state": "done"
+              }
+            ]
+          },
+          {
+            "title": "Stage-1",
+            "agents": [
+              {
+                "label": "run-64",
+                "state": "done"
+              },
+              {
+                "label": "run-65",
+                "state": "done"
+              },
+              {
+                "label": "run-66",
+                "state": "done"
+              },
+              {
+                "label": "run-67",
+                "state": "done"
+              },
+              {
+                "label": "run-68",
+                "state": "done"
+              },
+              {
+                "label": "run-69",
+                "state": "done"
+              },
+              {
+                "label": "run-70",
+                "state": "done"
+              },
+              {
+                "label": "run-71",
+                "state": "done"
+              },
+              {
+                "label": "run-72",
+                "state": "done"
+              },
+              {
+                "label": "run-73",
+                "state": "done"
+              },
+              {
+                "label": "run-74",
+                "state": "done"
+              },
+              {
+                "label": "run-75",
+                "state": "done"
+              },
+              {
+                "label": "run-76",
+                "state": "done"
+              },
+              {
+                "label": "run-77",
+                "state": "done"
+              },
+              {
+                "label": "run-78",
+                "state": "done"
+              },
+              {
+                "label": "run-79",
+                "state": "done"
+              },
+              {
+                "label": "run-80",
+                "state": "done"
+              },
+              {
+                "label": "run-81",
+                "state": "done"
+              },
+              {
+                "label": "run-82",
+                "state": "done"
+              },
+              {
+                "label": "run-83",
+                "state": "done"
+              },
+              {
+                "label": "run-84",
+                "state": "done"
+              },
+              {
+                "label": "run-85",
+                "state": "done"
+              },
+              {
+                "label": "run-86",
+                "state": "done"
+              },
+              {
+                "label": "run-87",
+                "state": "done"
+              },
+              {
+                "label": "run-88",
+                "state": "done"
+              },
+              {
+                "label": "run-89",
+                "state": "done"
+              },
+              {
+                "label": "run-90",
+                "state": "done"
+              },
+              {
+                "label": "run-91",
+                "state": "done"
+              },
+              {
+                "label": "run-92",
+                "state": "done"
+              },
+              {
+                "label": "run-93",
+                "state": "done"
+              },
+              {
+                "label": "run-94",
+                "state": "done"
+              },
+              {
+                "label": "run-95",
+                "state": "done"
+              },
+              {
+                "label": "run-96",
+                "state": "done"
+              },
+              {
+                "label": "run-97",
+                "state": "done"
+              },
+              {
+                "label": "run-98",
+                "state": "done"
+              },
+              {
+                "label": "run-99",
+                "state": "done"
+              },
+              {
+                "label": "run-100",
+                "state": "done"
+              },
+              {
+                "label": "run-101",
+                "state": "done"
+              },
+              {
+                "label": "run-102",
+                "state": "done"
+              },
+              {
+                "label": "run-103",
+                "state": "done"
+              },
+              {
+                "label": "run-104",
+                "state": "done"
+              },
+              {
+                "label": "run-105",
+                "state": "done"
+              },
+              {
+                "label": "run-106",
+                "state": "done"
+              },
+              {
+                "label": "run-107",
+                "state": "done"
+              },
+              {
+                "label": "run-108",
+                "state": "done"
+              },
+              {
+                "label": "run-109",
+                "state": "done"
+              },
+              {
+                "label": "run-110",
+                "state": "done"
+              },
+              {
+                "label": "run-111",
+                "state": "done"
+              },
+              {
+                "label": "run-112",
+                "state": "done"
+              },
+              {
+                "label": "run-113",
+                "state": "done"
+              },
+              {
+                "label": "run-114",
+                "state": "done"
+              },
+              {
+                "label": "run-115",
+                "state": "done"
+              },
+              {
+                "label": "run-116",
+                "state": "done"
+              },
+              {
+                "label": "run-117",
+                "state": "done"
+              },
+              {
+                "label": "run-118",
+                "state": "done"
+              },
+              {
+                "label": "run-119",
+                "state": "done"
+              },
+              {
+                "label": "run-120",
+                "state": "done"
+              },
+              {
+                "label": "run-121",
+                "state": "done"
+              },
+              {
+                "label": "run-122",
+                "state": "done"
+              },
+              {
+                "label": "run-123",
+                "state": "done"
+              },
+              {
+                "label": "run-124",
+                "state": "done"
+              },
+              {
+                "label": "run-125",
+                "state": "done"
+              },
+              {
+                "label": "run-126",
+                "state": "done"
+              },
+              {
+                "label": "run-127",
+                "state": "done"
+              }
+            ]
+          },
+          {
+            "title": "Stage-2",
+            "agents": [
+              {
+                "label": "run-128",
+                "state": "done"
+              },
+              {
+                "label": "run-129",
+                "state": "done"
+              },
+              {
+                "label": "run-130",
+                "state": "done"
+              },
+              {
+                "label": "run-131",
+                "state": "done"
+              },
+              {
+                "label": "run-132",
+                "state": "done"
+              },
+              {
+                "label": "run-133",
+                "state": "done"
+              },
+              {
+                "label": "run-134",
+                "state": "done"
+              },
+              {
+                "label": "run-135",
+                "state": "done"
+              },
+              {
+                "label": "run-136",
+                "state": "done"
+              },
+              {
+                "label": "run-137",
+                "state": "done"
+              },
+              {
+                "label": "run-138",
+                "state": "done"
+              },
+              {
+                "label": "run-139",
+                "state": "done"
+              },
+              {
+                "label": "run-140",
+                "state": "done"
+              },
+              {
+                "label": "run-141",
+                "state": "done"
+              },
+              {
+                "label": "run-142",
+                "state": "done"
+              },
+              {
+                "label": "run-143",
+                "state": "done"
+              },
+              {
+                "label": "run-144",
+                "state": "done"
+              },
+              {
+                "label": "run-145",
+                "state": "done"
+              },
+              {
+                "label": "run-146",
+                "state": "done"
+              },
+              {
+                "label": "run-147",
+                "state": "done"
+              },
+              {
+                "label": "run-148",
+                "state": "done"
+              },
+              {
+                "label": "run-149",
+                "state": "done"
+              },
+              {
+                "label": "run-150",
+                "state": "done"
+              },
+              {
+                "label": "run-151",
+                "state": "done"
+              },
+              {
+                "label": "run-152",
+                "state": "done"
+              },
+              {
+                "label": "run-153",
+                "state": "done"
+              },
+              {
+                "label": "run-154",
+                "state": "done"
+              },
+              {
+                "label": "run-155",
+                "state": "done"
+              },
+              {
+                "label": "run-156",
+                "state": "done"
+              },
+              {
+                "label": "run-157",
+                "state": "done"
+              },
+              {
+                "label": "run-158",
+                "state": "done"
+              },
+              {
+                "label": "run-159",
+                "state": "done"
+              },
+              {
+                "label": "run-160",
+                "state": "done"
+              },
+              {
+                "label": "run-161",
+                "state": "done"
+              },
+              {
+                "label": "run-162",
+                "state": "done"
+              },
+              {
+                "label": "run-163",
+                "state": "done"
+              },
+              {
+                "label": "run-164",
+                "state": "done"
+              },
+              {
+                "label": "run-165",
+                "state": "done"
+              },
+              {
+                "label": "run-166",
+                "state": "done"
+              },
+              {
+                "label": "run-167",
+                "state": "done"
+              },
+              {
+                "label": "run-168",
+                "state": "done"
+              },
+              {
+                "label": "run-169",
+                "state": "done"
+              },
+              {
+                "label": "run-170",
+                "state": "done"
+              },
+              {
+                "label": "run-171",
+                "state": "done"
+              },
+              {
+                "label": "run-172",
+                "state": "done"
+              },
+              {
+                "label": "run-173",
+                "state": "done"
+              },
+              {
+                "label": "run-174",
+                "state": "done"
+              },
+              {
+                "label": "run-175",
+                "state": "done"
+              },
+              {
+                "label": "run-176",
+                "state": "done"
+              },
+              {
+                "label": "run-177",
+                "state": "done"
+              },
+              {
+                "label": "run-178",
+                "state": "done"
+              },
+              {
+                "label": "run-179",
+                "state": "done"
+              },
+              {
+                "label": "run-180",
+                "state": "done"
+              },
+              {
+                "label": "run-181",
+                "state": "done"
+              },
+              {
+                "label": "run-182",
+                "state": "done"
+              },
+              {
+                "label": "run-183",
+                "state": "done"
+              },
+              {
+                "label": "run-184",
+                "state": "done"
+              },
+              {
+                "label": "run-185",
+                "state": "done"
+              },
+              {
+                "label": "run-186",
+                "state": "done"
+              },
+              {
+                "label": "run-187",
+                "state": "done"
+              },
+              {
+                "label": "run-188",
+                "state": "done"
+              },
+              {
+                "label": "run-189",
+                "state": "done"
+              },
+              {
+                "label": "run-190",
+                "state": "done"
+              },
+              {
+                "label": "run-191",
+                "state": "done"
+              }
+            ]
+          },
+          {
+            "title": "Stage-3",
+            "agents": [
+              {
+                "label": "run-192",
+                "state": "done"
+              },
+              {
+                "label": "run-193",
+                "state": "done"
+              },
+              {
+                "label": "run-194",
+                "state": "done"
+              },
+              {
+                "label": "run-195",
+                "state": "done"
+              },
+              {
+                "label": "run-196",
+                "state": "done"
+              },
+              {
+                "label": "run-197",
+                "state": "done"
+              },
+              {
+                "label": "run-198",
+                "state": "done"
+              },
+              {
+                "label": "run-199",
+                "state": "done"
+              },
+              {
+                "label": "run-200",
+                "state": "done"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "seq": 9,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-end",
+        "id": "wf-wide",
+        "status": "completed",
+        "summary": "wide"
+      }
+    },
+    {
+      "seq": 10,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 20
+      }
+    },
+    {
+      "seq": 11,
+      "at": 1800000000000,
+      "event": {
+        "kind": "job-progress",
+        "id": "wf-wide",
+        "note": "running",
+        "tokens": 201,
+        "tools": 0,
+        "durationMs": 10,
+        "stages": [
+          {
+            "title": "Stage-0",
+            "agents": [
+              {
+                "label": "run-0",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-0"
+              },
+              {
+                "label": "run-1",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-1"
+              },
+              {
+                "label": "run-2",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-2"
+              },
+              {
+                "label": "run-3",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-3"
+              },
+              {
+                "label": "run-4",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-4"
+              },
+              {
+                "label": "run-5",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-5"
+              },
+              {
+                "label": "run-6",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-6"
+              },
+              {
+                "label": "run-7",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-7"
+              },
+              {
+                "label": "run-8",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-8"
+              },
+              {
+                "label": "run-9",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-9"
+              },
+              {
+                "label": "run-10",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-10"
+              },
+              {
+                "label": "run-11",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-11"
+              },
+              {
+                "label": "run-12",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-12"
+              },
+              {
+                "label": "run-13",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-13"
+              },
+              {
+                "label": "run-14",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-14"
+              },
+              {
+                "label": "run-15",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-15"
+              },
+              {
+                "label": "run-16",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-16"
+              },
+              {
+                "label": "run-17",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-17"
+              },
+              {
+                "label": "run-18",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-18"
+              },
+              {
+                "label": "run-19",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-19"
+              },
+              {
+                "label": "run-20",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-20"
+              },
+              {
+                "label": "run-21",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-21"
+              },
+              {
+                "label": "run-22",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-22"
+              },
+              {
+                "label": "run-23",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-23"
+              },
+              {
+                "label": "run-24",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-24"
+              },
+              {
+                "label": "run-25",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-25"
+              },
+              {
+                "label": "run-26",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-26"
+              },
+              {
+                "label": "run-27",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-27"
+              },
+              {
+                "label": "run-28",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-28"
+              },
+              {
+                "label": "run-29",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-29"
+              },
+              {
+                "label": "run-30",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-30"
+              },
+              {
+                "label": "run-31",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-31"
+              },
+              {
+                "label": "run-32",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-32"
+              },
+              {
+                "label": "run-33",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-33"
+              },
+              {
+                "label": "run-34",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-34"
+              },
+              {
+                "label": "run-35",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-35"
+              },
+              {
+                "label": "run-36",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-36"
+              },
+              {
+                "label": "run-37",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-37"
+              },
+              {
+                "label": "run-38",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-38"
+              },
+              {
+                "label": "run-39",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-39"
+              },
+              {
+                "label": "run-40",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-40"
+              },
+              {
+                "label": "run-41",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-41"
+              },
+              {
+                "label": "run-42",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-42"
+              },
+              {
+                "label": "run-43",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-43"
+              },
+              {
+                "label": "run-44",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-44"
+              },
+              {
+                "label": "run-45",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-45"
+              },
+              {
+                "label": "run-46",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-46"
+              },
+              {
+                "label": "run-47",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-47"
+              },
+              {
+                "label": "run-48",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-48"
+              },
+              {
+                "label": "run-49",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-49"
+              },
+              {
+                "label": "run-50",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-50"
+              },
+              {
+                "label": "run-51",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-51"
+              },
+              {
+                "label": "run-52",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-52"
+              },
+              {
+                "label": "run-53",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-53"
+              },
+              {
+                "label": "run-54",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-54"
+              },
+              {
+                "label": "run-55",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-55"
+              },
+              {
+                "label": "run-56",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-56"
+              },
+              {
+                "label": "run-57",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-57"
+              },
+              {
+                "label": "run-58",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-58"
+              },
+              {
+                "label": "run-59",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-59"
+              },
+              {
+                "label": "run-60",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-60"
+              },
+              {
+                "label": "run-61",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-61"
+              },
+              {
+                "label": "run-62",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-62"
+              },
+              {
+                "label": "run-63",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-63"
+              }
+            ]
+          },
+          {
+            "title": "Stage-1",
+            "agents": [
+              {
+                "label": "run-64",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-64"
+              },
+              {
+                "label": "run-65",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-65"
+              },
+              {
+                "label": "run-66",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-66"
+              },
+              {
+                "label": "run-67",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-67"
+              },
+              {
+                "label": "run-68",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-68"
+              },
+              {
+                "label": "run-69",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-69"
+              },
+              {
+                "label": "run-70",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-70"
+              },
+              {
+                "label": "run-71",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-71"
+              },
+              {
+                "label": "run-72",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-72"
+              },
+              {
+                "label": "run-73",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-73"
+              },
+              {
+                "label": "run-74",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-74"
+              },
+              {
+                "label": "run-75",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-75"
+              },
+              {
+                "label": "run-76",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-76"
+              },
+              {
+                "label": "run-77",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-77"
+              },
+              {
+                "label": "run-78",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-78"
+              },
+              {
+                "label": "run-79",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-79"
+              },
+              {
+                "label": "run-80",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-80"
+              },
+              {
+                "label": "run-81",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-81"
+              },
+              {
+                "label": "run-82",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-82"
+              },
+              {
+                "label": "run-83",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-83"
+              },
+              {
+                "label": "run-84",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-84"
+              },
+              {
+                "label": "run-85",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-85"
+              },
+              {
+                "label": "run-86",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-86"
+              },
+              {
+                "label": "run-87",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-87"
+              },
+              {
+                "label": "run-88",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-88"
+              },
+              {
+                "label": "run-89",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-89"
+              },
+              {
+                "label": "run-90",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-90"
+              },
+              {
+                "label": "run-91",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-91"
+              },
+              {
+                "label": "run-92",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-92"
+              },
+              {
+                "label": "run-93",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-93"
+              },
+              {
+                "label": "run-94",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-94"
+              },
+              {
+                "label": "run-95",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-95"
+              },
+              {
+                "label": "run-96",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-96"
+              },
+              {
+                "label": "run-97",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-97"
+              },
+              {
+                "label": "run-98",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-98"
+              },
+              {
+                "label": "run-99",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-99"
+              },
+              {
+                "label": "run-100",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-100"
+              },
+              {
+                "label": "run-101",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-101"
+              },
+              {
+                "label": "run-102",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-102"
+              },
+              {
+                "label": "run-103",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-103"
+              },
+              {
+                "label": "run-104",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-104"
+              },
+              {
+                "label": "run-105",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-105"
+              },
+              {
+                "label": "run-106",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-106"
+              },
+              {
+                "label": "run-107",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-107"
+              },
+              {
+                "label": "run-108",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-108"
+              },
+              {
+                "label": "run-109",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-109"
+              },
+              {
+                "label": "run-110",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-110"
+              },
+              {
+                "label": "run-111",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-111"
+              },
+              {
+                "label": "run-112",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-112"
+              },
+              {
+                "label": "run-113",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-113"
+              },
+              {
+                "label": "run-114",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-114"
+              },
+              {
+                "label": "run-115",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-115"
+              },
+              {
+                "label": "run-116",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-116"
+              },
+              {
+                "label": "run-117",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-117"
+              },
+              {
+                "label": "run-118",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-118"
+              },
+              {
+                "label": "run-119",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-119"
+              },
+              {
+                "label": "run-120",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-120"
+              },
+              {
+                "label": "run-121",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-121"
+              },
+              {
+                "label": "run-122",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-122"
+              },
+              {
+                "label": "run-123",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-123"
+              },
+              {
+                "label": "run-124",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-124"
+              },
+              {
+                "label": "run-125",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-125"
+              },
+              {
+                "label": "run-126",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-126"
+              },
+              {
+                "label": "run-127",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-127"
+              }
+            ]
+          },
+          {
+            "title": "Stage-2",
+            "agents": [
+              {
+                "label": "run-128",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-128"
+              },
+              {
+                "label": "run-129",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-129"
+              },
+              {
+                "label": "run-130",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-130"
+              },
+              {
+                "label": "run-131",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-131"
+              },
+              {
+                "label": "run-132",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-132"
+              },
+              {
+                "label": "run-133",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-133"
+              },
+              {
+                "label": "run-134",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-134"
+              },
+              {
+                "label": "run-135",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-135"
+              },
+              {
+                "label": "run-136",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-136"
+              },
+              {
+                "label": "run-137",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-137"
+              },
+              {
+                "label": "run-138",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-138"
+              },
+              {
+                "label": "run-139",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-139"
+              },
+              {
+                "label": "run-140",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-140"
+              },
+              {
+                "label": "run-141",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-141"
+              },
+              {
+                "label": "run-142",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-142"
+              },
+              {
+                "label": "run-143",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-143"
+              },
+              {
+                "label": "run-144",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-144"
+              },
+              {
+                "label": "run-145",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-145"
+              },
+              {
+                "label": "run-146",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-146"
+              },
+              {
+                "label": "run-147",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-147"
+              },
+              {
+                "label": "run-148",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-148"
+              },
+              {
+                "label": "run-149",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-149"
+              },
+              {
+                "label": "run-150",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-150"
+              },
+              {
+                "label": "run-151",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-151"
+              },
+              {
+                "label": "run-152",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-152"
+              },
+              {
+                "label": "run-153",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-153"
+              },
+              {
+                "label": "run-154",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-154"
+              },
+              {
+                "label": "run-155",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-155"
+              },
+              {
+                "label": "run-156",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-156"
+              },
+              {
+                "label": "run-157",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-157"
+              },
+              {
+                "label": "run-158",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-158"
+              },
+              {
+                "label": "run-159",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-159"
+              },
+              {
+                "label": "run-160",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-160"
+              },
+              {
+                "label": "run-161",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-161"
+              },
+              {
+                "label": "run-162",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-162"
+              },
+              {
+                "label": "run-163",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-163"
+              },
+              {
+                "label": "run-164",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-164"
+              },
+              {
+                "label": "run-165",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-165"
+              },
+              {
+                "label": "run-166",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-166"
+              },
+              {
+                "label": "run-167",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-167"
+              },
+              {
+                "label": "run-168",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-168"
+              },
+              {
+                "label": "run-169",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-169"
+              },
+              {
+                "label": "run-170",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-170"
+              },
+              {
+                "label": "run-171",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-171"
+              },
+              {
+                "label": "run-172",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-172"
+              },
+              {
+                "label": "run-173",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-173"
+              },
+              {
+                "label": "run-174",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-174"
+              },
+              {
+                "label": "run-175",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-175"
+              },
+              {
+                "label": "run-176",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-176"
+              },
+              {
+                "label": "run-177",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-177"
+              },
+              {
+                "label": "run-178",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-178"
+              },
+              {
+                "label": "run-179",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-179"
+              },
+              {
+                "label": "run-180",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-180"
+              },
+              {
+                "label": "run-181",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-181"
+              },
+              {
+                "label": "run-182",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-182"
+              },
+              {
+                "label": "run-183",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-183"
+              },
+              {
+                "label": "run-184",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-184"
+              },
+              {
+                "label": "run-185",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-185"
+              },
+              {
+                "label": "run-186",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-186"
+              },
+              {
+                "label": "run-187",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-187"
+              },
+              {
+                "label": "run-188",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-188"
+              },
+              {
+                "label": "run-189",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-189"
+              },
+              {
+                "label": "run-190",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-190"
+              },
+              {
+                "label": "run-191",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-191"
+              }
+            ]
+          },
+          {
+            "title": "Stage-3",
+            "agents": [
+              {
+                "label": "run-192",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-192"
+              },
+              {
+                "label": "run-193",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-193"
+              },
+              {
+                "label": "run-194",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-194"
+              },
+              {
+                "label": "run-195",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-195"
+              },
+              {
+                "label": "run-196",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-196"
+              },
+              {
+                "label": "run-197",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-197"
+              },
+              {
+                "label": "run-198",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-198"
+              },
+              {
+                "label": "run-199",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-199"
+              },
+              {
+                "label": "run-200",
+                "state": "done",
+                "model": "claude-gateway--xai--observed-200"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "compactionMidLate": [
+    {
+      "seq": 1,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "event": {
+        "kind": "replay-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command",
+        "name": "compact",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command-progress",
+        "phase": "compacting"
+      }
+    },
+    {
+      "seq": 6.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 0
+      }
+    }
+  ],
+  "compactionMidWatching": [
+    {
+      "seq": 1,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "event": {
+        "kind": "replay-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command",
+        "name": "compact",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command-progress",
+        "phase": "compacting"
+      }
+    },
+    {
+      "seq": 6.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command-end",
+        "ok": true,
+        "compact": {
+          "before": 342000,
+          "after": 6000,
+          "durationMs": 90000
+        }
+      }
+    }
+  ],
+  "compactionBoundariesLive": [
+    {
+      "seq": 1,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "at": 1791244800000,
+      "event": {
+        "kind": "dispatch",
+        "text": "replayed ask",
+        "at": 1791244800000
+      }
+    },
+    {
+      "seq": 3,
+      "at": 1791244801000,
+      "event": {
+        "kind": "command-end",
+        "ok": true,
+        "compact": {
+          "before": 150000,
+          "after": 9000,
+          "durationMs": 2000,
+          "trigger": "auto"
+        },
+        "inTurn": true
+      }
+    },
+    {
+      "seq": 4,
+      "at": 1791244805000,
+      "event": {
+        "kind": "text",
+        "text": "replayed working"
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1791244806000,
+      "event": {
+        "kind": "text",
+        "text": "replayed answer"
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1791244806000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 6000
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1791244810000,
+      "event": {
+        "kind": "command-end",
+        "ok": true,
+        "compact": {
+          "before": 60000,
+          "after": 5000,
+          "trigger": "manual"
+        },
+        "inTurn": false
+      }
+    },
+    {
+      "seq": 8,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-end",
+        "turns": 1
+      }
+    },
+    {
+      "seq": 8.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 0
+      }
+    },
+    {
+      "seq": 9,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": [
+          {
+            "id": "q1",
+            "text": "keep going"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 10,
+      "at": 1800000000000,
+      "event": {
+        "kind": "queue",
+        "entries": []
+      }
+    },
+    {
+      "seq": 11,
+      "at": 1800000000000,
+      "event": {
+        "kind": "dispatch",
+        "text": "keep going",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 12,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-start",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 13,
+      "at": 1800000000000,
+      "event": {
+        "kind": "text",
+        "text": "before"
+      }
+    },
+    {
+      "seq": 14,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command-progress",
+        "phase": "compacting",
+        "inTurn": true
+      }
+    },
+    {
+      "seq": 15,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command-end",
+        "ok": true,
+        "compact": {
+          "before": 120000,
+          "after": 8000,
+          "durationMs": 1500,
+          "trigger": "auto"
+        },
+        "inTurn": true
+      }
+    },
+    {
+      "seq": 16,
+      "at": 1800000000000,
+      "event": {
+        "kind": "text",
+        "text": "after"
+      }
+    },
+    {
+      "seq": 17,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 1,
+        "answer": "after"
+      }
+    }
+  ],
+  "compactionBoundariesLate": [
+    {
+      "seq": 1,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "at": 1791244800000,
+      "event": {
+        "kind": "dispatch",
+        "text": "replayed ask",
+        "at": 1791244800000
+      }
+    },
+    {
+      "seq": 3,
+      "at": 1791244801000,
+      "event": {
+        "kind": "command-end",
+        "ok": true,
+        "compact": {
+          "before": 150000,
+          "after": 9000,
+          "durationMs": 2000,
+          "trigger": "auto"
+        },
+        "inTurn": true
+      }
+    },
+    {
+      "seq": 4,
+      "at": 1791244805000,
+      "event": {
+        "kind": "text",
+        "text": "replayed working"
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1791244806000,
+      "event": {
+        "kind": "text",
+        "text": "replayed answer"
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1791244806000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 6000
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1791244810000,
+      "event": {
+        "kind": "command-end",
+        "ok": true,
+        "compact": {
+          "before": 60000,
+          "after": 5000,
+          "trigger": "manual"
+        },
+        "inTurn": false
+      }
+    },
+    {
+      "seq": 11,
+      "at": 1800000000000,
+      "event": {
+        "kind": "dispatch",
+        "text": "keep going",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 12,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-start",
+        "at": 1800000000000
+      }
+    },
+    {
+      "seq": 13,
+      "at": 1800000000000,
+      "event": {
+        "kind": "text",
+        "text": "before"
+      }
+    },
+    {
+      "seq": 14,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command-progress",
+        "phase": "compacting",
+        "inTurn": true
+      }
+    },
+    {
+      "seq": 15,
+      "at": 1800000000000,
+      "event": {
+        "kind": "command-end",
+        "ok": true,
+        "compact": {
+          "before": 120000,
+          "after": 8000,
+          "durationMs": 1500,
+          "trigger": "auto"
+        },
+        "inTurn": true
+      }
+    },
+    {
+      "seq": 16,
+      "at": 1800000000000,
+      "event": {
+        "kind": "text",
+        "text": "after"
+      }
+    },
+    {
+      "seq": 17,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true,
+        "durationMs": 1,
+        "answer": "after"
+      }
+    },
+    {
+      "seq": 17,
+      "event": {
+        "kind": "replay-end",
+        "turns": 2
+      }
+    },
+    {
+      "seq": 17.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 1
+      }
+    }
+  ],
+  "acpReplayTools": [
+    {
+      "seq": 1,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-start"
+      }
+    },
+    {
+      "seq": 2,
+      "at": 1800000000000,
+      "event": {
+        "kind": "dispatch",
+        "text": "Read two files"
+      }
+    },
+    {
+      "seq": 3,
+      "at": 1800000000000,
+      "event": {
+        "kind": "text",
+        "text": "Before the tools"
+      }
+    },
+    {
+      "seq": 4,
+      "at": 1800000000000,
+      "event": {
+        "kind": "tool",
+        "name": "Read",
+        "detail": "first.txt",
+        "id": "first"
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1800000000000,
+      "event": {
+        "kind": "tool-result",
+        "id": "first",
+        "ok": false,
+        "summary": "First read failed",
+        "toolDetail": {
+          "sections": [
+            {
+              "kind": "read",
+              "text": "First read failed"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1800000000000,
+      "event": {
+        "kind": "tool",
+        "name": "Read",
+        "detail": "second.txt",
+        "id": "second"
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1800000000000,
+      "event": {
+        "kind": "tool-result",
+        "id": "second",
+        "ok": true,
+        "summary": ""
+      }
+    },
+    {
+      "seq": 8,
+      "at": 1800000000000,
+      "event": {
+        "kind": "text",
+        "text": "After the tools"
+      }
+    },
+    {
+      "seq": 9,
+      "at": 1800000000000,
+      "event": {
+        "kind": "turn-end",
+        "ok": true
+      }
+    },
+    {
+      "seq": 10,
+      "at": 1800000000000,
+      "event": {
+        "kind": "replay-end",
+        "turns": 1
+      }
+    },
+    {
+      "seq": 10.5,
+      "event": {
+        "kind": "snapshot-end",
+        "turns": 0
+      }
+    }
+  ]
+}
