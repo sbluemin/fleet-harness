@@ -1,0 +1,103 @@
+{
+  "idle": {
+    "state": "idle"
+  },
+  "starting": {
+    "state": "running",
+    "phase": "starting",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "wait": "update-preflight"
+  },
+  "preflightOk": {
+    "state": "running",
+    "phase": "preflight-ok",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0"
+  },
+  "stoppingConsole": {
+    "state": "running",
+    "phase": "stopping-console",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0"
+  },
+  "installing": {
+    "state": "running",
+    "phase": "installing",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "oldConsoleOutcome": "clean"
+  },
+  "startingDaemon": {
+    "state": "running",
+    "phase": "starting-daemon",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "oldConsoleOutcome": "clean"
+  },
+  "completed": {
+    "state": "completed",
+    "phase": "completed",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "oldConsoleOutcome": "clean"
+  },
+  "completedEndpointChanged": {
+    "state": "completed",
+    "phase": "completed",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "endpointChanged": true,
+    "oldConsoleOutcome": "clean"
+  },
+  "failedPreflightTimeout": {
+    "state": "failed",
+    "phase": "failed",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "error": "preflight_timeout",
+    "reason": "preflight-timeout",
+    "failureStage": "preflight",
+    "description": "The update worker did not finish its checks within 15s. The update did not ask the Console to stop and installed nothing."
+  },
+  "failedWorkerLost": {
+    "state": "failed",
+    "phase": "installing",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "error": "update_worker_lost",
+    "reason": "worker-lost",
+    "description": "The update worker ended before it recorded how the update finished."
+  },
+  "failedInstall": {
+    "state": "failed",
+    "phase": "failed",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "oldConsoleOutcome": "clean",
+    "error": "npm_install_failed",
+    "reason": "install-failed",
+    "failureStage": "handoff",
+    "description": "The new release could not be installed: the package manager could not be used or its install failed. The previous version stays installed."
+  },
+  "failedUnknownReason": {
+    "state": "failed",
+    "phase": "failed",
+    "startedAt": "2026-08-19T00:00:00.000Z",
+    "targetVersion": "1.1.0",
+    "fromVersion": "1.0.0",
+    "error": "unexpected_failure",
+    "reason": "unknown",
+    "description": "The update failed for a reason this Console does not recognize."
+  }
+}
