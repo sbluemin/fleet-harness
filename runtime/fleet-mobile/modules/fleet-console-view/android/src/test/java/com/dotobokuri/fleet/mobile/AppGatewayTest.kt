@@ -40,6 +40,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
@@ -304,6 +305,7 @@ class AppGatewayTest {
 
   private fun newGateway(
     quota: RelayQuota = RelayQuota(),
+    onServersChanged: () -> Unit = {},
     onScanReq: (String) -> Unit = {},
     onScanReady: (String) -> Unit = {},
   ): AppGateway = AppGateway(
@@ -313,6 +315,7 @@ class AppGatewayTest {
     remote = remote,
     cookies = cookies,
     deviceNameProvider = { "Test Android" },
+    onServersChanged = onServersChanged,
     onScanRequested = onScanReq,
     onScanReady = onScanReady,
     relayQuota = quota,
@@ -356,7 +359,10 @@ class AppGatewayTest {
       assertEquals(200, html.code)
       assertTrue(html.headers.first("Content-Type")!!.contains("text/html"))
       assertEquals("nosniff", html.headers.first("X-Content-Type-Options"))
-      assertTrue(html.headers.first("Content-Security-Policy")!!.contains("connect-src 'self' https://${gw.host}:${gw.port} wss://${gw.host}:${gw.port}"))
+      val csp = html.headers.first("Content-Security-Policy")!!
+      assertTrue(csp.contains("connect-src 'self' https://${gw.host}:${gw.port} wss://${gw.host}:${gw.port}"))
+      assertTrue(csp.contains("base-uri 'none'"))
+      assertFalse(csp.contains("base-uri 'self'"))
       val js = GatewayTestClient.request(gw, "GET", "/console/assets/app.js")
       assertEquals(200, js.code)
       assertTrue(js.headers.first("Content-Type")!!.contains("javascript"))
@@ -633,7 +639,7 @@ class AppGatewayTest {
       assertEquals(200, addResp.code)
       val addJson = JSONObject(addResp.body)
       assertTrue(addJson.getBoolean("ok"))
-      assertEquals("monitoring", addJson.getString("access"))
+      assertFalse("Spec §4.3: POST /app/v1/servers success omits access", addJson.has("access"))
       val id = addJson.getString("id")
       assertEquals(1, joinHits.get())
 
@@ -786,12 +792,12 @@ class AppGatewayTest {
     val gw = newGateway()
     gw.start()
     try {
-      // add with 204 join -> access MUST be JSON null (never "full")
+      // add with 204 join -> success omits access (Spec §4.3); attach reports access:null (never "full")
       val addResp = GatewayTestClient.request(gw, "POST", "/app/v1/servers", body = JSONObject().put("accessLink", srv.accessLink("LegacyCanary")).toString())
       assertEquals(200, addResp.code)
       val addJson = JSONObject(addResp.body)
       assertTrue(addJson.getBoolean("ok"))
-      assertTrue("204 join add must expose access:null", addJson.has("access") && addJson.isNull("access"))
+      assertFalse("Spec §4.3: add success omits access", addJson.has("access"))
       val id = addJson.getString("id")
 
       // attach with 204 join -> access MUST be JSON null (never "full")
@@ -841,20 +847,23 @@ class AppGatewayTest {
     val gw = newGateway()
     gw.start()
     try {
-      // 1. attach 401 WITH server reason -> carries serverReason
+      // 1. attach 401 WITH server reason -> carries serverReason and persists closed=true (Spec §4.3)
       val attWithReason = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/attach")
       assertEquals(200, attWithReason.code)
       val attJson1 = JSONObject(attWithReason.body)
       assertEquals(false, attJson1.getBoolean("ok"))
       assertEquals("unauthorized", attJson1.getString("reason"))
       assertEquals("owner_ended", attJson1.getString("serverReason"))
+      assertEquals(true, TargetStore(context).findById(t1.id)?.closed)
 
-      // 2. attach 401 WITHOUT server reason -> serverReason omitted
+      // Clear closed before testing attach 401 WITHOUT server reason (must NOT set closed).
+      assertNotNull(targetStore.setClosed(t1.id, false))
       attach401Body.set("""{"error":"unauthorized"}""")
       val attNoReason = GatewayTestClient.request(gw, "POST", "/app/v1/servers/${t1.id}/attach")
       val attJson2 = JSONObject(attNoReason.body)
       assertEquals("unauthorized", attJson2.getString("reason"))
       assertFalse(attJson2.has("serverReason"))
+      assertEquals(false, TargetStore(context).findById(t1.id)?.closed)
 
       // 3. Relayed 401 with unknown non-empty string reason -> sets closed=true synchronously
       val r401 = GatewayTestClient.request(gw, "GET", "/s/${t1.id}/api/v1/unknown-reason")
@@ -1370,18 +1379,17 @@ class AppGatewayTest {
       assertTrue(joinEntered.get().await(5, TimeUnit.SECONDS))
 
       val fForget1 = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${t1.id}") })
-      assertTrue(awaitCondition { gw.isForgetPending(t1.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
-
-      releaseJoin.get().countDown()
+      // Spec §5.1 item 6: forget aborts the in-flight attach immediately rather than waiting for releaseJoin.
       val rAttach = fAttach.get(5, TimeUnit.SECONDS)
       val rForget1 = fForget1.get(5, TimeUnit.SECONDS)
+      releaseJoin.get().countDown()
       assertEquals(404, rAttach.code)
       assertEquals("unknown_server", rAttach.headers.first("X-Fleet-Gateway-Error"))
       assertEquals(204, rForget1.code)
       assertNull(TargetStore(context).findById(t1.id))
       assertNull(cookies.readRemote(srv.origin, srv.port))
 
-      // Case 2: reopen on a closed target in flight -> forget arrives -> reopen returns 404 unknown_server and does not resurrect/write closed.
+      // Case 2: reopen on a closed target in flight -> forget arrives -> reopen aborts & returns 404 unknown_server.
       joinEntered.set(CountDownLatch(1))
       releaseJoin.set(CountDownLatch(1))
       val t2 = requireNotNull(targetStore.upsertServer(srv.target("ForgetReopen", id = "id-forget-reopen")))
@@ -1392,11 +1400,9 @@ class AppGatewayTest {
       assertTrue(joinEntered.get().await(5, TimeUnit.SECONDS))
 
       val fForget2 = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${t2.id}") })
-      assertTrue(awaitCondition { gw.isForgetPending(t2.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
-
-      releaseJoin.get().countDown()
       val rReopen = fReopen.get(5, TimeUnit.SECONDS)
       val rForget2 = fForget2.get(5, TimeUnit.SECONDS)
+      releaseJoin.get().countDown()
       assertEquals(404, rReopen.code)
       assertEquals("unknown_server", rReopen.headers.first("X-Fleet-Gateway-Error"))
       assertEquals(204, rForget2.code)
@@ -1453,10 +1459,19 @@ class AppGatewayTest {
     gw.start()
     val pool = Executors.newFixedThreadPool(3)
     try {
-      val fAttach = pool.submit(Callable { GatewayTestClient.request(gw, "POST", "/app/v1/servers/${oldTarget.id}/attach") })
+      // Hold the origin join lock with an initial `add` (which forget must NOT abort per §5.1 item 6)
+      // so forget (#1 queued) and a fresh `add` (#2 queued) overlap strictly on the origin join queue.
+      val fAddFirst = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("OldTarget", token = "tok_first_add_123456")).toString(),
+        )
+      })
       assertTrue(attachEntered.await(5, TimeUnit.SECONDS))
 
-      // Queue forget first, then immediately queue add on the SAME origin while forget is waiting.
+      // Queue forget first, then immediately queue fresh add on the SAME origin while forget is waiting.
       val fForget = pool.submit(Callable { GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${oldTarget.id}") })
       assertTrue(awaitCondition { gw.isForgetPending(oldTarget.id) && cookieLedger.joinQueueLength(srv.origin) >= 1 })
 
@@ -1471,11 +1486,11 @@ class AppGatewayTest {
       assertTrue(awaitCondition { cookieLedger.joinQueueLength(srv.origin) >= 2 })
 
       releaseAttach.countDown()
-      val rAttach = fAttach.get(5, TimeUnit.SECONDS)
+      val rAddFirst = fAddFirst.get(5, TimeUnit.SECONDS)
       val rForget = fForget.get(5, TimeUnit.SECONDS)
       val rAdd = fAdd.get(5, TimeUnit.SECONDS)
 
-      assertEquals(404, rAttach.code)
+      assertEquals(200, rAddFirst.code)
       assertEquals(204, rForget.code)
       assertEquals(200, rAdd.code)
       val addJson = JSONObject(rAdd.body)
@@ -1637,5 +1652,248 @@ class AppGatewayTest {
       thrown = e
     }
     assertNotNull("Expected AppGateway to reject a mismatched OriginCookieLedger", thrown)
+  }
+
+  /**
+   * Spec §4.3 cross-platform parity & tokenless join 409:
+   * - `add` maps 403 -> `host_mismatch`, 409 `paired_device_limit` -> `paired_device_limit`,
+   *   any other 409 -> `unreachable`, 429 -> `too_many_attempts`, 503 -> `busy`, and omits `access` on success.
+   * - `attach` maps 403 -> `host_mismatch`.
+   * - Tokenless join (`attach` / `reopen`) 409 returns `{ok:false, reason:"unreachable", serverReason:<code|"conflict">}`,
+   *   persists `closed = true`, notifies `onServersChanged`, and blocks follow-up `attach` with 0 upstream hits.
+   */
+  @Test
+  fun parityJoinReasonsAndTokenless409EndsConnectionAndPersistsClosed() {
+    val mode = AtomicReference("add_403_forbidden")
+    val joinHits = AtomicInteger(0)
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      joinHits.incrementAndGet()
+      when (mode.get()) {
+        "add_403_forbidden" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 403 Forbidden", """{"error":"forbidden"}""")
+        "add_409_other" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 409 Conflict", """{"error":"already_controlled"}""")
+        "add_409_limit" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 409 Conflict", """{"error":"paired_device_limit"}""")
+        "add_429" -> MockPinnedConsoleServer.writeHttp(
+          out,
+          "HTTP/1.1 429 Too Many Requests",
+          """{"error":"rate_limited"}""",
+          extraHeaders = listOf(Header("Retry-After", "12")),
+        )
+        "add_503" -> MockPinnedConsoleServer.writeHttp(
+          out,
+          "HTTP/1.1 503 Service Unavailable",
+          """{"error":"overloaded"}""",
+          extraHeaders = listOf(Header("Retry-After", "5")),
+        )
+        "add_ok" -> MockPinnedConsoleServer.writeHttp(
+          out,
+          "HTTP/1.1 200 OK",
+          """{"access":"full"}""",
+          extraHeaders = listOf(
+            Header("Set-Cookie", "fleet_console_session_$port=s_p; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            Header("Set-Cookie", "fleet_console_pairing_$port=p_p; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+          ),
+        )
+        "attach_403" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 403 Forbidden", """{"error":"forbidden"}""")
+        "attach_409_code" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 409 Conflict", """{"error":"session_conflict"}""")
+        "reopen_409_empty" -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 409 Conflict", """{}""")
+        else -> MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 500 Internal Server Error", """{}""")
+      }
+    }
+
+    val serverChangeEvents = AtomicInteger(0)
+    val gw = newGateway(onServersChanged = { serverChangeEvents.incrementAndGet() })
+    gw.start()
+    try {
+      fun postAdd(): JSONObject = JSONObject(
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("Parity", token = "tok_parity_123456")).toString(),
+        ).body,
+      )
+
+      mode.set("add_403_forbidden")
+      assertEquals("host_mismatch", postAdd().getString("reason"))
+
+      mode.set("add_409_other")
+      assertEquals("unreachable", postAdd().getString("reason"))
+
+      mode.set("add_409_limit")
+      assertEquals("paired_device_limit", postAdd().getString("reason"))
+
+      mode.set("add_429")
+      val r429 = postAdd()
+      assertEquals("too_many_attempts", r429.getString("reason"))
+      assertEquals(12, r429.getInt("retryAfterSeconds"))
+
+      mode.set("add_503")
+      val r503 = postAdd()
+      assertEquals("busy", r503.getString("reason"))
+      assertEquals(5, r503.getInt("retryAfterSeconds"))
+
+      mode.set("add_ok")
+      val added = postAdd()
+      assertTrue(added.getBoolean("ok"))
+      assertFalse(added.has("access"))
+      val id = added.getString("id")
+
+      // Attach 403 -> host_mismatch (not "forbidden")
+      mode.set("attach_403")
+      val attach403 = JSONObject(GatewayTestClient.request(gw, "POST", "/app/v1/servers/$id/attach").body)
+      assertFalse(attach403.getBoolean("ok"))
+      assertEquals("host_mismatch", attach403.getString("reason"))
+
+      // Tokenless join 409 -> reason="unreachable", serverReason=<server error>, closed=true persisted!
+      val changesBefore409 = serverChangeEvents.get()
+      mode.set("attach_409_code")
+      val attach409 = JSONObject(GatewayTestClient.request(gw, "POST", "/app/v1/servers/$id/attach").body)
+      assertFalse(attach409.getBoolean("ok"))
+      assertEquals("unreachable", attach409.getString("reason"))
+      assertEquals("session_conflict", attach409.getString("serverReason"))
+      assertTrue("Tokenless 409 must persist closed=true", TargetStore(context).findById(id)!!.closed)
+      assertTrue("Tokenless 409 must notify onServersChanged", serverChangeEvents.get() > changesBefore409)
+
+      // Follow-up attach MUST NOT hit the upstream server (0 additional joins).
+      val hitsAfter409 = joinHits.get()
+      val followUpAttach = JSONObject(GatewayTestClient.request(gw, "POST", "/app/v1/servers/$id/attach").body)
+      assertFalse(followUpAttach.getBoolean("ok"))
+      assertEquals("closed", followUpAttach.getString("reason"))
+      assertEquals("Follow-up attach after tokenless 409 must send 0 joins", hitsAfter409, joinHits.get())
+
+      // Reopen 409 without error code -> serverReason defaults to "conflict" and target stays closed.
+      mode.set("reopen_409_empty")
+      val reopen409 = JSONObject(GatewayTestClient.request(gw, "POST", "/app/v1/servers/$id/reopen").body)
+      assertFalse(reopen409.getBoolean("ok"))
+      assertEquals("unreachable", reopen409.getString("reason"))
+      assertEquals("conflict", reopen409.getString("serverReason"))
+      assertTrue(TargetStore(context).findById(id)!!.closed)
+    } finally {
+      gw.close()
+      srv.close()
+    }
+  }
+
+  /**
+   * Spec §5.1 item 6: forgetting a server while `attach`/`reopen` is stuck on a silent server
+   * MUST abort that target's in-flight attach/reopen connection so forget completes in < 1s
+   * (instead of blocking for the 8s read timeout) while NEVER aborting an in-flight `add` on the
+   * same origin.
+   */
+  @Test
+  fun forgetAbortsStuckAttachAndReopenPromptlyWithoutAbortingInFlightAdd() {
+    val attachEntered = CountDownLatch(1)
+    val reopenLatch = CountDownLatch(1)
+    val releaseSilentAttach = CountDownLatch(1)
+    val addEntered = CountDownLatch(1)
+    val releaseAdd = CountDownLatch(1)
+    val stage = AtomicReference("silent_attach")
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      val port = req.headers.first("Host")!!.substringAfterLast(':')
+      when (stage.get()) {
+        "silent_attach" -> {
+          attachEntered.countDown()
+          // Simulate a silent server that accepted TLS/HTTP request and never sends any response bytes.
+          releaseSilentAttach.await(15, TimeUnit.SECONDS)
+        }
+        "silent_reopen" -> {
+          reopenLatch.countDown()
+          releaseSilentAttach.await(15, TimeUnit.SECONDS)
+        }
+        "slow_add" -> {
+          addEntered.countDown()
+          releaseAdd.await(5, TimeUnit.SECONDS)
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            """{"access":"full"}""",
+            extraHeaders = listOf(
+              Header("Set-Cookie", "fleet_console_session_$port=s_after_forget; HttpOnly; Secure; SameSite=Strict; Path=/"),
+              Header("Set-Cookie", "fleet_console_pairing_$port=p_after_forget; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/"),
+            ),
+          )
+        }
+      }
+    }
+
+    val target = requireNotNull(targetStore.upsertServer(srv.target("SilentSrv", id = "id-silent-1")))
+    srv.seedCookies(cookies, session = "s_old", pairing = "p_old")
+    val serverChanges = AtomicInteger(0)
+    val gw = newGateway(onServersChanged = { serverChanges.incrementAndGet() })
+    gw.start()
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      // 1. Start attach against silent server; once server received the request, call forgetServer.
+      val attachFuture = pool.submit(Callable {
+        GatewayTestClient.request(gw, "POST", "/app/v1/servers/${target.id}/attach")
+      })
+      assertTrue("Attach did not reach silent server", attachEntered.await(5, TimeUnit.SECONDS))
+
+      val changesBeforeForget = serverChanges.get()
+      val t0 = System.nanoTime()
+      val forgetResp = GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${target.id}")
+      val forgetElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+      println("METRIC forget_stuck_attach_ms=$forgetElapsedMs")
+      assertEquals(204, forgetResp.code)
+      assertNull(TargetStore(context).findById(target.id))
+      assertTrue("forgetServer must notify onServersChanged", serverChanges.get() > changesBeforeForget)
+      assertTrue("Expected forget of stuck attach < 1000ms, took ${forgetElapsedMs}ms", forgetElapsedMs < 1_000L)
+
+      val attachResp = attachFuture.get(3, TimeUnit.SECONDS)
+      assertEquals(404, attachResp.code)
+      assertEquals("unknown_server", attachResp.headers.first("X-Fleet-Gateway-Error"))
+
+      // 1b. Same check for a stuck `reopen` on a closed target -> also aborts in < 1s!
+      val closedTarget = requireNotNull(targetStore.upsertServer(srv.target("SilentReopen", id = "id-silent-reopen")))
+      assertNotNull(targetStore.setClosed(closedTarget.id, true))
+      srv.seedCookies(cookies, session = "s_old_r", pairing = "p_old_r")
+      stage.set("silent_reopen")
+      val reopenFuture = pool.submit(Callable {
+        GatewayTestClient.request(gw, "POST", "/app/v1/servers/${closedTarget.id}/reopen")
+      })
+      assertTrue("Reopen did not reach silent server", reopenLatch.await(5, TimeUnit.SECONDS))
+      val tReopen0 = System.nanoTime()
+      val forgetReopenResp = GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${closedTarget.id}")
+      val forgetReopenMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tReopen0)
+      println("METRIC forget_stuck_reopen_ms=$forgetReopenMs")
+      assertEquals(204, forgetReopenResp.code)
+      assertNull(TargetStore(context).findById(closedTarget.id))
+      assertTrue("Expected forget of stuck reopen < 1000ms, took ${forgetReopenMs}ms", forgetReopenMs < 1_000L)
+      assertEquals(404, reopenFuture.get(3, TimeUnit.SECONDS).code)
+
+      // 2. Same check for an in-flight `add` on the same origin: forget on an existing target MUST NOT abort `add`!
+      val target2 = requireNotNull(targetStore.upsertServer(srv.target("SilentSrv2", id = "id-silent-2")))
+      srv.seedCookies(cookies, session = "s_old2", pairing = "p_old2")
+      stage.set("slow_add")
+      val addFuture = pool.submit(Callable {
+        GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/servers",
+          body = JSONObject().put("accessLink", srv.accessLink("Repaired", token = "tok_keep_add_123456")).toString(),
+        )
+      })
+      assertTrue("Add did not reach server", addEntered.await(5, TimeUnit.SECONDS))
+
+      val forget2Future = pool.submit(Callable {
+        GatewayTestClient.request(gw, "DELETE", "/app/v1/servers/${target2.id}")
+      })
+      // Give forget2 time to queue behind add's origin lock; add MUST still be alive and NOT aborted!
+      Thread.sleep(150)
+      assertFalse("forget must NOT abort an in-flight add on the same origin", addFuture.isDone)
+      releaseAdd.countDown()
+
+      val addResp = addFuture.get(5, TimeUnit.SECONDS)
+      assertEquals(200, addResp.code)
+      assertTrue("In-flight add must succeed", JSONObject(addResp.body).getBoolean("ok"))
+      assertEquals(204, forget2Future.get(5, TimeUnit.SECONDS).code)
+    } finally {
+      releaseSilentAttach.countDown()
+      releaseAdd.countDown()
+      pool.shutdownNow()
+      gw.close()
+      srv.close()
+    }
   }
 }

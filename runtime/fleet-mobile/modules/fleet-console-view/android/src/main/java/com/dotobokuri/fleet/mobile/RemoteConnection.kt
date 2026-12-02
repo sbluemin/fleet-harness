@@ -8,8 +8,6 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
@@ -25,6 +23,7 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
 internal class RemoteConnection(
@@ -36,23 +35,6 @@ internal class RemoteConnection(
   }
 
   fun openPinnedSocket(target: PersistedTarget): SSLSocket = openPinnedSocket(target) { }
-
-  /** A roster GET is not a join or a gateway request. It has no access to a cookie writer. */
-  fun readRoster(target: PersistedTarget): RosterReading {
-    var deadline: ScheduledFuture<*>? = null
-    return try {
-      val url = target.origin + RosterHttp.PATH
-      requireExpectedAuthority(target, url)
-      val pairing = cookies.readPairing(url, target.port) ?: return RosterReading(RosterStatus.UNSUPPORTED)
-      openPinnedSocket(target) { socket ->
-        deadline = rosterTimeouts.schedule({ try { socket.close() } catch (_: Exception) { } }, TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
-      }.use { RosterHttp.exchange(it.getInputStream(), it.getOutputStream(), target, pairing) }
-    } catch (_: Exception) {
-      RosterReading(RosterStatus.UNAVAILABLE)
-    } finally {
-      deadline?.cancel(false)
-    }
-  }
 
   private fun openPinnedSocket(target: PersistedTarget, onSocket: (Socket) -> Unit): SSLSocket {
     val trust = StrictPinnedTrustManager(target)
@@ -84,40 +66,18 @@ internal class RemoteConnection(
     }
   }
 
-  fun join(target: PersistedTarget, token: String?, deviceName: String) {
-    request(
-      target = target,
-      url = target.joinUrl,
-      method = "POST",
-      body = JSONObject().apply {
-        if (token != null) put("token", token)
-        put("device", deviceName)
-      }.toString(),
-      advanceGenerationOnSuccess = true,
-    ).use { response ->
-      when (response.code) {
-        in 200..299 -> Unit
-        401 -> throw ConnectionFailure(if (token == null) "remote_host_not_paired" else "remote_link_rejected")
-        403 -> throw ConnectionFailure("remote_link_host_mismatch")
-        409 -> throw ConnectionFailure(
-          if (response.errorCode() == "paired_device_limit") "remote_link_device_limit" else "remote_link_control_held",
-        )
-        // The join guard rejects these before reading the body, so even a valid token is refused
-        // until Retry-After passes; they are wait states, not identity failures.
-        429 -> throw ConnectionFailure("remote_link_throttled", retryAfterSeconds = response.retryAfterSeconds())
-        503 -> throw ConnectionFailure("remote_host_busy", retryAfterSeconds = response.retryAfterSeconds())
-        else -> throw ConnectionFailure("remote_link_unverified")
-      }
-    }
-  }
-
   /**
    * Contract 7.1 / mobile-internal-spec v1 §5.1 join wrapper.
    * Uses the exact same pinned TLS + cookie validation [request] path without altering any
    * verification rule; parses `access` (`full` | `monitoring` | null) from 2xx JSON body and
    * surfaces Contract 7.1 failure codes.
    */
-  fun joinWithAccess(target: PersistedTarget, token: String?, deviceName: String): JoinOutcome {
+  fun joinWithAccess(
+    target: PersistedTarget,
+    token: String?,
+    deviceName: String,
+    abortHandle: JoinAbortHandle? = null,
+  ): JoinOutcome {
     return try {
       request(
         target = target,
@@ -128,29 +88,41 @@ internal class RemoteConnection(
           put("device", deviceName)
         }.toString(),
         advanceGenerationOnSuccess = true,
+        abortHandle = abortHandle,
       ).use { response ->
         when (response.code) {
           in 200..299 -> JoinOutcome.Success(response.accessLevel())
           401 -> JoinOutcome.Failure(
             reason = if (token == null) "unauthorized" else "remote_link_rejected",
             httpStatus = 401,
-            serverReason = response.reasonField(),
+            serverReason = if (token == null) response.reasonField() else null,
           )
+          // Spec §4.3: 403 maps to `host_mismatch` for both add and attach/reopen.
           403 -> JoinOutcome.Failure(
-            reason = response.errorCode() ?: "host_mismatch",
+            reason = "host_mismatch",
             httpStatus = 403,
           )
-          409 -> JoinOutcome.Failure(
-            reason = response.errorCode() ?: "paired_device_limit",
-            httpStatus = 409,
-          )
+          // Spec §4.3: tokened 409 is `paired_device_limit` (any other 409 -> `unreachable`);
+          // tokenless 409 is out-of-contract and ends the connection with serverReason (fallback "conflict").
+          409 -> if (token != null) {
+            JoinOutcome.Failure(
+              reason = if (response.errorCode() == "paired_device_limit") "paired_device_limit" else "unreachable",
+              httpStatus = 409,
+            )
+          } else {
+            JoinOutcome.Failure(
+              reason = "unreachable",
+              httpStatus = 409,
+              serverReason = response.errorCode() ?: "conflict",
+            )
+          }
           429 -> JoinOutcome.Failure(
-            reason = response.errorCode() ?: "too_many_attempts",
+            reason = "too_many_attempts",
             httpStatus = 429,
             retryAfterSeconds = response.retryAfterSeconds(),
           )
           503 -> JoinOutcome.Failure(
-            reason = response.errorCode() ?: "busy",
+            reason = "busy",
             httpStatus = 503,
             retryAfterSeconds = response.retryAfterSeconds(),
           )
@@ -161,20 +133,12 @@ internal class RemoteConnection(
       val mapped = when (failure.code) {
         "remote_link_fingerprint_mismatch", "remote_link_unverified" -> "pin_mismatch"
         "remote_link_host_mismatch" -> "host_mismatch"
+        "remote_link_cookie_failed" -> if (token != null) "remote_link_cookie_failed" else "unreachable"
         else -> "unreachable"
       }
       JoinOutcome.Failure(reason = mapped, retryAfterSeconds = failure.retryAfterSeconds)
     } catch (_: Exception) {
       JoinOutcome.Failure(reason = "unreachable")
-    }
-  }
-
-  fun verifyReachable(target: PersistedTarget) {
-    request(target, target.readinessUrl, "GET", null).use { response ->
-      if (response.code == 401) throw ConnectionFailure("remote_host_session_expired")
-      if (response.code !in 200..299 || !response.isConsoleStatus()) {
-        throw ConnectionFailure("remote_host_unavailable")
-      }
     }
   }
 
@@ -184,6 +148,7 @@ internal class RemoteConnection(
     method: String,
     body: String?,
     advanceGenerationOnSuccess: Boolean = false,
+    abortHandle: JoinAbortHandle? = null,
   ): Response {
     requireExpectedAuthority(target, url)
     val connection = URL(url).openConnection() as? HttpsURLConnection
@@ -192,9 +157,15 @@ internal class RemoteConnection(
     connection.connectTimeout = TIMEOUT_MS
     connection.readTimeout = TIMEOUT_MS
     connection.requestMethod = method
-    connection.sslSocketFactory = SSLContext.getInstance("TLS").apply {
+    abortHandle?.attach(connection)
+    val pinnedFactory = SSLContext.getInstance("TLS").apply {
       init(null, arrayOf(StrictPinnedTrustManager(target)), null)
     }.socketFactory
+    connection.sslSocketFactory = if (abortHandle != null) {
+      AbortableSslSocketFactory(pinnedFactory, abortHandle)
+    } else {
+      pinnedFactory
+    }
     connection.hostnameVerifier = StrictHostnameVerifier(target)
     connection.setRequestProperty("Accept", "application/json")
     // CookieManager is the only cookie store. Read at the last possible moment alongside its generation.
@@ -302,11 +273,6 @@ internal class RemoteConnection(
 
     fun retryAfterSeconds(): Int? = RetryAfterHeader.seconds(connection.getHeaderField("Retry-After"))
 
-    fun isConsoleStatus(): Boolean = try {
-      val value = JSONObject(body() ?: return false)
-      value.getString("name").isNotEmpty() && value.getString("version").isNotEmpty()
-    } catch (_: Exception) { false }
-
     override fun close() { connection.disconnect() }
   }
 
@@ -336,10 +302,6 @@ internal class RemoteConnection(
 
   companion object {
     private const val TIMEOUT_MS = 8_000
-    private val rosterTimeouts by lazy {
-      ScheduledThreadPoolExecutor(1) { task -> Thread(task, "fleet-mobile-roster-timeout").apply { isDaemon = true } }
-        .apply { removeOnCancelPolicy = true }
-    }
 
     fun fingerprint(certificate: X509Certificate): String = MessageDigest.getInstance("SHA-256")
       .digest(certificate.encoded)
@@ -528,3 +490,65 @@ internal class ConnectionFailure(
   cause: Throwable? = null,
   val retryAfterSeconds: Int? = null,
 ) : Exception(code, cause)
+
+/**
+ * Cancellation handle used ONLY for in-flight `attach`/`reopen` joins (spec §5.1 item 6) so
+ * `forgetServer` interrupts a hung TLS handshake or silent HTTP read immediately without touching
+ * TLS pinning or cookie verification policies, and without affecting any in-flight `add`.
+ */
+internal class JoinAbortHandle {
+  private val lock = Any()
+  private var aborted = false
+  private var connection: HttpsURLConnection? = null
+  private val sockets = mutableListOf<Socket>()
+
+  fun attach(conn: HttpsURLConnection) {
+    val abortNow = synchronized(lock) {
+      connection = conn
+      aborted
+    }
+    if (abortNow) {
+      try { conn.disconnect() } catch (_: Exception) { }
+    }
+  }
+
+  fun track(socket: Socket): Socket {
+    val abortNow = synchronized(lock) {
+      sockets += socket
+      aborted
+    }
+    if (abortNow) {
+      try { socket.close() } catch (_: Exception) { }
+    }
+    return socket
+  }
+
+  fun abort() {
+    val (conn, list) = synchronized(lock) {
+      if (aborted) return
+      aborted = true
+      connection to sockets.toList()
+    }
+    list.forEach { s -> try { s.close() } catch (_: Exception) { } }
+    try { conn?.disconnect() } catch (_: Exception) { }
+  }
+}
+
+private class AbortableSslSocketFactory(
+  private val delegate: SSLSocketFactory,
+  private val abortHandle: JoinAbortHandle,
+) : SSLSocketFactory() {
+  override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+  override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+  override fun createSocket(): Socket = abortHandle.track(delegate.createSocket())
+  override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+    abortHandle.track(delegate.createSocket(s, host, port, autoClose))
+  override fun createSocket(host: String, port: Int): Socket =
+    abortHandle.track(delegate.createSocket(host, port))
+  override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+    abortHandle.track(delegate.createSocket(host, port, localHost, localPort))
+  override fun createSocket(host: InetAddress, port: Int): Socket =
+    abortHandle.track(delegate.createSocket(host, port))
+  override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+    abortHandle.track(delegate.createSocket(address, port, localAddress, localPort))
+}

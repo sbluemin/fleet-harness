@@ -135,7 +135,7 @@ class TargetStoreTest {
     val firstId = oldDeck.getJSONArray("targets").getJSONObject(0).remove("id")
     preferences().edit().putString("targets-v4", oldDeck.toString()).commit()
     val migratedId = requireNotNull(store().active()).id
-    assertTrue(MobileConsoles.validId(migratedId))
+    assertTrue(ServersBridge.validId(migratedId))
     assertFalse(firstId == migratedId)
     assertEquals(migratedId, store().active()?.id)
 
@@ -272,7 +272,7 @@ class TargetStoreTest {
   }
 
   @Test
-  fun partialV3WithDuplicateOriginKeepsLegacyKeyAndLogsCountsOnly() {
+  fun v3WithDuplicateOriginCountsDuplicateAsMigratedAndDeletesLegacyKey() {
     preferences().edit().clear().commit()
     val v3 = JSONObject()
       .put("active", "https://dup.example:3001")
@@ -303,11 +303,10 @@ class TargetStoreTest {
     val logs = mutableListOf<String>()
     val migrated = store(logs)
     assertEquals(listOf("dup-1"), migrated.list().map { it.id })
-    assertEquals(v3.toString(), preferences().getString("targets-v3", null))
-    assertEquals(listOf("gw store legacy_partial 1/2"), logs)
-    // Restart still retains partial targets-v3.
+    // Spec §6 end: duplicate origins count as migrated, so targets-v3 IS removed and no legacy_partial is logged.
+    assertNull(preferences().getString("targets-v3", null))
+    assertTrue("Expected no legacy_partial log for duplicate origins, got: $logs", logs.isEmpty())
     assertEquals(listOf("dup-1"), store().list().map { it.id })
-    assertEquals(v3.toString(), preferences().getString("targets-v3", null))
   }
 
   @Test
@@ -454,7 +453,7 @@ class TargetStoreTest {
   }
 
   private fun assertNotNullId(id: String) {
-    assertTrue(MobileConsoles.validId(id))
+    assertTrue(ServersBridge.validId(id))
   }
 
   @Test

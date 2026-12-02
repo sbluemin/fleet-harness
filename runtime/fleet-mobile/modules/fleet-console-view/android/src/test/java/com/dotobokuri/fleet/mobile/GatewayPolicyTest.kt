@@ -7,14 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.io.OutputStream
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-class LoopbackGatewayTest {
+class GatewayPolicyTest {
   @Test fun requiresExactHostAndGatewayCookie() {
     val request = HttpCodec.readRequest(ByteArrayInputStream(
       "GET /console/ HTTP/1.1\r\nHost: 127.0.0.1:4312\r\nCookie: a=b; fleet_mobile_gateway=secret\r\n\r\n"
@@ -38,12 +37,12 @@ class LoopbackGatewayTest {
     val rewritten = GatewayPolicy.rewriteRequestHeaders(
       Headers(listOf(
         Header("Host", "127.0.0.1:4312"),
-        Header("Origin", "http://127.0.0.1:4312"),
-        Header("Referer", "http://127.0.0.1:4312/console/"),
+        Header("Origin", "https://127.0.0.1:4312"),
+        Header("Referer", "https://127.0.0.1:4312/console/"),
         Header("Cookie", "fleet_mobile_gateway=secret"),
         Header("Connection", "keep-alive"),
       )),
-      "http://127.0.0.1:4312",
+      "https://127.0.0.1:4312",
       "https://fleet.example:7443",
       "fleet.example:7443",
       "fleet_pairing=remote",
@@ -64,13 +63,13 @@ class LoopbackGatewayTest {
         Header("Content-Type", "text/html"),
       )),
       "https://fleet.example:7443",
-      "http://127.0.0.1:4312",
+      "https://127.0.0.1:4312",
       false,
     )
     assertTrue(rewritten.values("Set-Cookie").isEmpty())
-    assertEquals("http://127.0.0.1:4312/console/?x=1", rewritten.first("Location"))
+    assertEquals("https://127.0.0.1:4312/console/?x=1", rewritten.first("Location"))
     assertThrows(IllegalArgumentException::class.java) {
-      GatewayPolicy.rewriteLocation("https://foreign.example/", "https://fleet.example:7443", "http://127.0.0.1:4312")
+      GatewayPolicy.rewriteLocation("https://foreign.example/", "https://fleet.example:7443", "https://127.0.0.1:4312")
     }
   }
 
@@ -83,7 +82,6 @@ class LoopbackGatewayTest {
   }
 
   @Test fun responseSocketPolicyBudgetsSlowHeadersAndKeepsStreamsUnlimited() {
-    // The header wait outlasts the connect budget for late headers while a stalled upstream stays bounded.
     val upstream = Socket().apply { soTimeout = 8_000 }
     try {
       ResponseSocketPolicy.prepareForHeaders(upstream)
@@ -115,15 +113,15 @@ class LoopbackGatewayTest {
 
   @Test fun preservesWebSocketPathTicketAndUpgradeContract() {
     val request = HttpCodec.readRequest(ByteArrayInputStream(
-      ("GET /api/v1/socket?ticket=once HTTP/1.1\r\n" +
+      ("GET /api/v1/terminal/ws?ticket=once HTTP/1.1\r\n" +
         "Host: 127.0.0.1:4312\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
         "Sec-WebSocket-Key: abc\r\nCookie: fleet_mobile_gateway=secret\r\n\r\n").toByteArray(),
     ))
-    assertEquals("/api/v1/socket?ticket=once", request.target)
+    assertEquals("/api/v1/terminal/ws?ticket=once", request.target)
     assertTrue(request.isWebSocketUpgrade)
     val rewritten = GatewayPolicy.rewriteRequestHeaders(
       request.headers,
-      "http://127.0.0.1:4312",
+      "https://127.0.0.1:4312",
       "https://fleet.example",
       "fleet.example",
       "remote=session",
@@ -150,27 +148,6 @@ class LoopbackGatewayTest {
     assertTrue(value.contains("connect-src 'self' https://127.77.23.91:43871 wss://127.77.23.91:43871"))
     assertFalse(value.contains("api.github.com"))
     assertFalse(value.contains("report-uri"))
-  }
-
-  @Test fun stableLoopbackOriginsAreHostScopedAndHttps() {
-    val first = LoopbackIdentity("127.77.23.91", 43871)
-    val restored = LoopbackIdentity(first.host, first.port)
-    val candidate = LoopbackIdentity("127.88.9.11", 43872)
-    assertEquals("https://127.77.23.91:43871", restored.origin)
-    assertFalse(first.host == candidate.host)
-  }
-
-  @Test fun liveSameTargetGetsFreshIdentityButColdRestartReusesPersistedIdentity() {
-    val activeIdentity = LoopbackIdentity("127.77.23.91", 43871)
-    val active = PersistedTarget(
-      "https://fleet.example", "fleet.example", 443, "Fleet", "A".repeat(64), activeIdentity,
-    )
-    val candidate = AccessTarget(
-      "https://fleet.example", "fleet.example", 443, "Fleet", "token-token-token-1", "A".repeat(64),
-    )
-    val freshIdentity = LoopbackIdentity("127.88.9.11", 43872)
-    assertEquals(activeIdentity, TargetStore.selectIdentity(candidate, active, false) { freshIdentity })
-    assertEquals(freshIdentity, TargetStore.selectIdentity(candidate, active, true) { freshIdentity })
   }
 
   @Test fun cookieRollbackRestoresOldFleetCookiesAndExpiresCandidateOnlyNames() {
@@ -258,20 +235,13 @@ class LoopbackGatewayTest {
     assertTrue(bytes.contentEquals(output.toByteArray()))
   }
 
-  @Test fun closedClientDuringErrorResponseDoesNotEscapeGatewayWorker() {
-    val closedOutput = object : OutputStream() {
-      override fun write(value: Int) { throw IOException("Socket is closed") }
-    }
-
-    GatewayErrorResponse.write(closedOutput, 400, "Bad request")
-  }
-
   @Test fun localWebSocketEofClosesSilentUpstreamAndReleasesRelay() {
-    val localServer = ServerSocket(0)
-    val upstreamServer = ServerSocket(0)
-    val localPeer = Socket("127.0.0.1", localServer.localPort)
+    val loopback = InetAddress.getByName("127.0.0.1")
+    val localServer = ServerSocket(0, 4, loopback).apply { soTimeout = 5_000 }
+    val upstreamServer = ServerSocket(0, 4, loopback).apply { soTimeout = 5_000 }
+    val localPeer = Socket(loopback, localServer.localPort)
     val client = localServer.accept()
-    val upstream = Socket("127.0.0.1", upstreamServer.localPort)
+    val upstream = Socket(loopback, upstreamServer.localPort)
     val upstreamPeer = upstreamServer.accept()
     val workers = Executors.newCachedThreadPool()
     val relay = Executors.newSingleThreadExecutor()

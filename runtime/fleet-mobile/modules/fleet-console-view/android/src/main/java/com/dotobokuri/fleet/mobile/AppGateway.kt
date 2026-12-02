@@ -162,6 +162,7 @@ internal class AppGateway(
   private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
   private val socketsByTarget = ConcurrentHashMap<String, MutableSet<Socket>>()
   private val inFlightAttach = ConcurrentHashMap<String, CompletableFuture<AttachServerOutcome>>()
+  private val activeAttachAborts = ConcurrentHashMap<String, JoinAbortHandle>()
   private val pendingForgetCounts = ConcurrentHashMap<String, AtomicInteger>()
   private val localInFlight = AtomicInteger(0)
   private val workers: ExecutorService = Executors.newCachedThreadPool { task ->
@@ -301,7 +302,7 @@ internal class AppGateway(
             AddServerOutcome.Failure("remote_target_persist_failed")
           } else {
             onServersChanged()
-            AddServerOutcome.Success(stored.id, outcome.access)
+            AddServerOutcome.Success(stored.id)
           }
         }
         is JoinOutcome.Failure -> {
@@ -333,6 +334,9 @@ internal class AppGateway(
     val target = targetStore.findById(id) ?: return false
     val counter = pendingForgetCounts.computeIfAbsent(id) { AtomicInteger(0) }
     counter.incrementAndGet()
+    // Spec §5.1 item 6: abort any in-flight attach/reopen join for this target immediately so
+    // the origin join lock frees without waiting for the 8s timeout; never aborts in-flight add.
+    activeAttachAborts[id]?.abort()
     return try {
       cookieLedger.withOriginJoinLock(target.origin) {
         val removed = targetStore.removeById(id) ?: return@withOriginJoinLock false
@@ -407,7 +411,20 @@ internal class AppGateway(
         if (!reopen && latest.closed) {
           return@withOriginJoinLock AttachServerOutcome.Result(JoinOutcome.Failure("closed"))
         }
-        val outcome = remote.joinWithAccess(latest, token = null, deviceName = deviceNameProvider())
+        val abortHandle = JoinAbortHandle()
+        activeAttachAborts[id] = abortHandle
+        val outcome = try {
+          // Re-check after registering abortHandle so forgetServer cannot slip past without aborting.
+          if (isForgetPending(id)) return@withOriginJoinLock AttachServerOutcome.NotFound
+          remote.joinWithAccess(
+            target = latest,
+            token = null,
+            deviceName = deviceNameProvider(),
+            abortHandle = abortHandle,
+          )
+        } finally {
+          activeAttachAborts.remove(id, abortHandle)
+        }
         // Spec §5.1 5-가: if target was forgotten (or forget is queued) while join was in flight,
         // never return success and never write/clear `closed` on a missing record.
         if (isForgetPending(id)) return@withOriginJoinLock AttachServerOutcome.NotFound
@@ -429,7 +446,11 @@ internal class AppGateway(
             }
           }
           is JoinOutcome.Failure -> {
-            if (outcome.reason == "unauthorized") {
+            if (outcome.serverReason != null) {
+              // Spec §4.3 & §5.1: join 401 with reason or tokenless join 409 ends the session;
+              // persist `closed = true`, tear down this target's sockets/channels, and notify listeners.
+              markServerClosed(id, closeSocketsNow = true)
+            } else if (outcome.reason == "unauthorized") {
               onServersChanged()
             }
             outcome
@@ -549,7 +570,7 @@ internal class AppGateway(
       if (resolved.isEntryDocument) {
         headers += Header(
           "Content-Security-Policy",
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://$authority wss://$authority; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://$authority wss://$authority; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
         )
       }
       HttpCodec.writeHead(output, "HTTP/1.1 200 OK", Headers(headers))
@@ -906,8 +927,7 @@ internal class AppGateway(
               "OK",
               JSONObject()
                 .put("ok", true)
-                .put("id", res.id)
-                .put("access", res.access ?: JSONObject.NULL),
+                .put("id", res.id),
             )
             logLocal("app", request.method, 200, startNs)
           }
@@ -1223,7 +1243,7 @@ internal class AppGateway(
   private fun elapsedMs(startNs: Long): Long = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
 
   sealed interface AddServerOutcome {
-    data class Success(val id: String, val access: String?) : AddServerOutcome
+    data class Success(val id: String) : AddServerOutcome
     data class Failure(val reason: String, val retryAfterSeconds: Int? = null) : AddServerOutcome
   }
 

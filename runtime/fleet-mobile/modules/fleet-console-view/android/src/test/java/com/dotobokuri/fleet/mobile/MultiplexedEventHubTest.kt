@@ -56,7 +56,10 @@ class MultiplexedEventHubTest {
     cookieThread.quitSafely()
   }
 
-  private fun newGateway(quota: RelayQuota = RelayQuota()): AppGateway = AppGateway(
+  private fun newGateway(
+    quota: RelayQuota = RelayQuota(),
+    keepaliveIntervalMs: Long = 60_000L,
+  ): AppGateway = AppGateway(
     assets = assets,
     targetStore = targetStore,
     deviceStorage = deviceStorage,
@@ -64,7 +67,7 @@ class MultiplexedEventHubTest {
     cookies = cookies,
     deviceNameProvider = { "Test Android" },
     relayQuota = quota,
-    keepaliveIntervalMs = 60_000L,
+    keepaliveIntervalMs = keepaliveIntervalMs,
     identityFactory = GatewayTestClient::macSafeLoopbackIdentity,
     logSink = { logs.add(it) },
     cookieLedger = cookieLedger,
@@ -453,6 +456,131 @@ class MultiplexedEventHubTest {
       }
     } finally {
       releaseChannel.countDown()
+      gw.close()
+      srv.close()
+    }
+  }
+
+  /**
+   * Mission 4 나 & Spec §4.3:
+   * (a) Upstream named `event: heartbeat` + `data: {}` arrives on downstream as channel `e` frame (`e:"heartbeat", d:"{}"`).
+   * (b) Hub `:keepalive` comment arrives on wire and emits ZERO `e` channel frames.
+   * (c) `DELETE /app/v1/events/<stream>/channels/<ch>` is idempotent 204 when stream exists, 404 when stream is unknown.
+   */
+  @Test
+  fun upstreamHeartbeatForwardsAsChannelEventWhileHubKeepaliveEmitsNoChannelFrameAndDeleteIsIdempotent() {
+    val sendHeartbeat = CountDownLatch(1)
+    val holdUpstream = CountDownLatch(1)
+    val srv = MockPinnedConsoleServer { _, _, out, _ ->
+      HttpCodec.writeHead(
+        out,
+        "HTTP/1.1 200 OK",
+        Headers(listOf(Header("Content-Type", "text/event-stream"), Header("Connection", "close"))),
+      )
+      out.flush()
+      if (sendHeartbeat.await(5, TimeUnit.SECONDS)) {
+        out.write("event: heartbeat\ndata: {}\n\n".toByteArray(Charsets.UTF_8))
+        out.flush()
+      }
+      holdUpstream.await(5, TimeUnit.SECONDS)
+    }
+
+    val target = requireNotNull(targetStore.upsertServer(srv.target("Heartbeat", id = "id-hb")))
+    srv.seedCookies(cookies)
+
+    val gw = newGateway(keepaliveIntervalMs = 60L)
+    gw.start()
+    try {
+      // Open raw downstream stream so we can inspect BOTH `:keepalive` comments AND parsed `e` frames.
+      val sock = GatewayTestClient.openSocket(gw).apply { soTimeout = 0 }
+      val rawComments = CopyOnWriteArrayList<String>()
+      val parsedEvents = LinkedBlockingQueue<SseFrame>()
+      val reader = Thread {
+        try {
+          val br = sock.inputStream.bufferedReader(Charsets.UTF_8)
+          // Skip HTTP response headers until blank line
+          while (true) {
+            val headerLine = br.readLine() ?: return@Thread
+            if (headerLine.isEmpty()) break
+          }
+          var evName = ""
+          val dataLines = mutableListOf<String>()
+          while (true) {
+            val line = br.readLine() ?: break
+            when {
+              line.isEmpty() -> {
+                if (dataLines.isNotEmpty()) {
+                  parsedEvents.put(SseFrame(evName.ifEmpty { "message" }, JSONObject(dataLines.joinToString("\n")), System.nanoTime()))
+                }
+                evName = ""
+                dataLines.clear()
+              }
+              line.startsWith(":") -> rawComments.add(line)
+              line.startsWith("event:") -> evName = line.removePrefix("event:").trimStart()
+              line.startsWith("data:") -> dataLines.add(line.removePrefix("data:").trimStart())
+            }
+          }
+        } catch (_: Exception) {
+        }
+      }.apply { isDaemon = true; start() }
+
+      try {
+        val out = BufferedOutputStream(sock.outputStream)
+        HttpCodec.writeHead(
+          out,
+          "GET /app/v1/events HTTP/1.1",
+          Headers(listOf(
+            Header("Host", "${gw.host}:${gw.port}"),
+            Header("Cookie", "${AppGateway.COOKIE_NAME}=${gw.secret}"),
+            Header("Accept", "text/event-stream"),
+          )),
+        )
+        out.flush()
+
+        val hello = parsedEvents.poll(5, TimeUnit.SECONDS)!!
+        assertEquals("hello", hello.event)
+        val streamId = hello.data.getString("stream")
+
+        val openResp = GatewayTestClient.request(
+          gw,
+          "POST",
+          "/app/v1/events/$streamId/channels",
+          body = JSONObject().put("server", target.id).put("path", "/api/v1/events/hb").toString(),
+        )
+        assertEquals(200, openResp.code)
+        val ch = JSONObject(openResp.body).getString("channel")
+
+        val opened = parsedEvents.poll(5, TimeUnit.SECONDS)!!
+        assertEquals("o", opened.event)
+        assertEquals(ch, opened.data.getString("c"))
+
+        // Wait for at least two `:keepalive` comments while upstream is quiet -> ZERO channel `e` events emitted!
+        val keepaliveDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (rawComments.count { it == ":keepalive" } < 2 && System.nanoTime() < keepaliveDeadline) {
+          Thread.sleep(20)
+        }
+        assertTrue("Expected hub :keepalive comments, got: $rawComments", rawComments.count { it == ":keepalive" } >= 2)
+        assertTrue("Hub :keepalive must not emit any channel e event, saw: $parsedEvents", parsedEvents.isEmpty())
+
+        // Now upstream emits named `event: heartbeat` + `data: {}` -> MUST arrive as `e` with e="heartbeat", d="{}"!
+        sendHeartbeat.countDown()
+        val hb = parsedEvents.poll(5, TimeUnit.SECONDS)!!
+        assertEquals("e", hb.event)
+        assertEquals(ch, hb.data.getString("c"))
+        assertEquals("heartbeat", hb.data.getString("e"))
+        assertEquals("{}", hb.data.getString("d"))
+
+        // Idempotent DELETE on an already-closed channel returns 204; unknown stream returns 404.
+        assertEquals(204, GatewayTestClient.request(gw, "DELETE", "/app/v1/events/$streamId/channels/$ch").code)
+        assertEquals(204, GatewayTestClient.request(gw, "DELETE", "/app/v1/events/$streamId/channels/$ch").code)
+        assertEquals(404, GatewayTestClient.request(gw, "DELETE", "/app/v1/events/nonexistent-stream/channels/$ch").code)
+      } finally {
+        try { sock.close() } catch (_: Exception) { }
+        reader.interrupt()
+      }
+    } finally {
+      sendHeartbeat.countDown()
+      holdUpstream.countDown()
       gw.close()
       srv.close()
     }

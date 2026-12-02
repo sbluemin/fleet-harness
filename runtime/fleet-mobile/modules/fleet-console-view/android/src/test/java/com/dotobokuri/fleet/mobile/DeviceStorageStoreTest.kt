@@ -180,8 +180,8 @@ class DeviceStorageStoreTest {
     assertEquals("unpaired", servers.getJSONObject(2).getString("state"))
     assertEquals("A", servers.getJSONObject(0).getString("letters"))
 
-    // Tone matches ConsolePresentation.of(t1).tone (upgrade continuity) and stays fixed on rename.
-    assertEquals(ConsolePresentation.of(t1)?.tone, servers.getJSONObject(0).getString("tone"))
+    // Tone stays deterministic per origin (FNV-1a upgrade continuity) and unchanged on rename.
+    assertEquals(ServersBridge.toneFor(t1.origin), servers.getJSONObject(0).getString("tone"))
     val renamed = t1.copy(label = "Renamed")
     assertEquals(ServersBridge.toneFor(t1.origin), ServersBridge.toneFor(renamed.origin))
     assertEquals("R", ServersBridge.lettersFor(renamed.label))
