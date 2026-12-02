@@ -30,6 +30,15 @@ import {
   useSortPreference,
 } from "../features/workspace/client/commander-tab/commander-sort.js";
 import {
+  ensureCommanderExpanded,
+  noteCommanderNavigated,
+  readCommanderExpanded,
+  readCommanderKeepExpanded,
+  setCommanderKeepExpanded,
+  useCommanderExpanded,
+  useCommanderKeepExpanded,
+} from "../features/workspace/client/sidebar/commander-expansion.js";
+import {
   getContextRailState,
   setContextFlyout,
   setContextRailEnabled,
@@ -417,5 +426,67 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     });
     expect(foldsProbe.current()).toEqual({ fresh: false, done: true, settled: false });
     expect(sortProbe.current()).toEqual(alphaSort);
+  });
+
+  it("retains workspace:commander-expansion open set and keepExpanded per server in server.storage across A -> B -> A and cold reload", () => {
+    const storeA = makeServer("srv-a");
+    const storeB = makeServer("srv-b");
+    storeA.storage.set("fleet-console.sidebar.commanderSections.collapsed", "[\"legacy\"]");
+
+    act(() => {
+      bindTransitionalServer(storeA);
+    });
+    const keepProbe = mountProbe(() => useCommanderKeepExpanded());
+    const openProbe = mountProbe(() => useCommanderExpanded());
+
+    // Creating A's bucket drops the legacy sections key from A's storage
+    expect(storeA.storage.get("fleet-console.sidebar.commanderSections.collapsed")).toBeNull();
+
+    act(() => {
+      setCommanderKeepExpanded(true);
+      ensureCommanderExpanded("cmd-alpha-1");
+      noteCommanderNavigated("cmd-alpha-2", true);
+    });
+    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
+    expect(storeA.storage.get("fleet-console.commanderTab.keepExpanded")).toBe("true");
+    expect(storeA.storage.get("fleet-console.sidebar.commanderExpanded")).toContain("cmd-alpha-2");
+    expect(testStorage!.storage.device.get("fleet-console.commanderTab.keepExpanded")).toBeNull();
+    expect(testStorage!.storage.device.get("fleet-console.sidebar.commanderExpanded")).toBeNull();
+
+    // Switch A -> B: B starts clean with zero A expansion or keepExpanded leakage
+    act(() => {
+      switchTo(storeB);
+    });
+    expect(keepProbe.current()).toBe(false);
+    expect(openProbe.current().size).toBe(0);
+
+    // Mutate distinct expansion on B and hydrate B's settings
+    act(() => {
+      ensureCommanderExpanded("cmd-beta-1");
+      hydrateGlobalSettings({ commanderKeepExpanded: true } as unknown as GlobalSettingsState, storeB);
+    });
+    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-beta-1"]);
+    expect([...readCommanderExpanded(storeA)]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
+
+    // Switch B -> A: A's retained expansion set & keepExpanded return cleanly
+    act(() => {
+      switchTo(storeA);
+    });
+    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
+    expect(openProbe.current().has("cmd-beta-1")).toBe(false);
+    expect(readCommanderKeepExpanded(storeB)).toBe(true);
+
+    // Cold reload of Server A restores both open set & keepExpanded from server.storage
+    storeA.dispose();
+    testStorage!.storage.flush();
+    const storeAReloaded = makeServer("srv-a");
+    act(() => {
+      switchTo(storeAReloaded);
+    });
+    expect(keepProbe.current()).toBe(true);
+    expect([...openProbe.current()]).toEqual(["cmd-alpha-1", "cmd-alpha-2"]);
   });
 });
