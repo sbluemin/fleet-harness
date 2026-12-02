@@ -1,0 +1,336 @@
+import { describe, expect, it, vi } from "vitest";
+import type { DesktopBrowserViewerSnapshot } from "@fleet-console/protocol/desktop";
+import type { DesktopBrowserChrome } from "@fleet-console/protocol/desktop/browser-chrome";
+
+import { CHROME_BRIDGE_TOPICS, type ChromeSnapshot } from "../bridge/chrome.js";
+import type { PasswordPrompt } from "../src/browser-password-page.js";
+import {
+  createChromeSnapshotPublisher,
+  projectChromeSnapshot,
+  sanitizeExecutionHostLabel,
+} from "../src/browser-chrome-bridge/index.js";
+
+function sampleChrome(overrides: Partial<DesktopBrowserChrome> = {}): DesktopBrowserChrome {
+  return {
+    browserId: "global",
+    available: true,
+    reason: null,
+    profile: "default",
+    defaultProfile: "default",
+    driving: true,
+    viewport: { preset: "responsive", width: 1280, height: 800, setBy: null },
+    activeTabId: "tab-1",
+    tabs: [
+      {
+        id: "tab-1",
+        spaceId: "default",
+        title: "Public Docs",
+        url: "https://docs.example.org/guide",
+        favicon: null,
+        loading: false,
+        canGoBack: true,
+        canGoForward: false,
+      },
+    ],
+    spaces: [
+      {
+        id: "default",
+        kind: "default",
+        label: "Default",
+        viewportPreset: "responsive",
+        driving: true,
+        agentTabIds: ["tab-1"],
+        control: "agent",
+        pointer: { tabId: "tab-1", x: 250, y: 125, kind: "click", seq: 7, actor: "Claude" },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe("ChromeSnapshot projection & security redaction invariants", () => {
+  it("never leaks password plaintext or server origin/host/port/address/fingerprint anywhere in serialized snapshot", () => {
+    const plaintextSecret = "S3cr3t-P@ssw0rd-991827!";
+    const serverOrigin = "https://console-box.internal:62593";
+    const serverHost = "console-box.internal";
+    const serverIp = "10.42.99.7";
+    const serverPort = "62593";
+    const serverFingerprint = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    const bareFingerprint = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+    // 1. Local managed snapshot with a real PasswordSavePrompt containing plaintext + entryId,
+    //    plus a notice/info accidentally carrying server coordinates & fingerprint.
+    const localPrompt: PasswordPrompt = {
+      kind: "save-prompt",
+      viewId: "tab-1",
+      origin: "https://login.example.org",
+      username: "alice@example.org",
+      password: plaintextSecret,
+      mode: "update",
+      entryId: "vault-entry-secret-id",
+    };
+
+    const managedSnapshot = projectChromeSnapshot({
+      surface: { connectionId: "home", surfaceId: "s-1" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: sampleChrome(),
+      spaceId: "default",
+      pinned: true,
+      orientation: "vertical",
+      autoExpand: false,
+      zoom: 1.25,
+      busy: false,
+      notice: `Connect failed to ${serverOrigin} (${serverIp}) fp=${serverFingerprint}`,
+      info: { text: `Reconnecting to ${serverHost}:${serverPort}` },
+      suggest: { enabled: false, prompted: false, saving: false, failed: false },
+      draft: null,
+      localPasswordPrompt: localPrompt,
+      serverIdentity: {
+        origin: serverOrigin,
+        host: serverHost,
+        port: serverPort,
+        address: serverIp,
+        fingerprint: serverFingerprint,
+      },
+    });
+
+    const managedJson = JSON.stringify(managedSnapshot);
+    expect(managedJson).not.toContain(plaintextSecret);
+    expect(managedJson).not.toContain("vault-entry-secret-id");
+    expect(managedJson).not.toContain(serverOrigin);
+    expect(managedJson).not.toContain(serverHost);
+    expect(managedJson).not.toContain(serverIp);
+    expect(managedJson).not.toContain(serverPort);
+    expect(managedJson).not.toContain(serverFingerprint);
+    expect(managedJson).not.toContain(bareFingerprint);
+
+    // Masked password summary preserves only length, presence, and local reveal capability.
+    expect(managedSnapshot.passwordPrompt).toEqual({
+      id: "password-tab-1",
+      tabId: "tab-1",
+      mode: "update",
+      origin: "https://login.example.org",
+      username: "alice@example.org",
+      maskedLength: plaintextSecret.length,
+      hasPassword: true,
+      canReveal: true,
+    });
+    expect("password" in (managedSnapshot.passwordPrompt as unknown as Record<string, unknown>)).toBe(false);
+    // Browsed page URL in tabs stays intact.
+    expect(managedSnapshot.chrome?.tabs[0]?.url).toBe("https://docs.example.org/guide");
+    // Agent cursor coordinates are scaled by zoom (250 / 1.25 = 200, 125 / 1.25 = 100).
+    expect(managedSnapshot.control).toEqual({
+      holder: "agent",
+      spaceId: "default",
+      reason: null,
+      pointer: { x: 200, y: 100, kind: "click", seq: 7, actor: "Claude" },
+    });
+
+    // 2. Remote viewer snapshot with hostile hostLabel values (URL, IP, port, IPv6, fingerprint)
+    //    and a stray `password` field injected on the remote passwordPrompt object.
+    const hostileHostLabels = [
+      serverOrigin,
+      `${serverHost}:${serverPort}`,
+      `${serverIp}:${serverPort}`,
+      "[fd00::1]:62593",
+      serverFingerprint,
+      "localhost",
+    ];
+    for (const hostileLabel of hostileHostLabels) {
+      const hostilePasswordPrompt = {
+        kind: "save-prompt",
+        id: "password-tab-1",
+        tabId: "tab-1",
+        origin: "https://login.example.org",
+        username: "bob",
+        mode: "save",
+        password: plaintextSecret,
+      } as unknown as NonNullable<DesktopBrowserViewerSnapshot["passwordPrompt"]>;
+
+      const remoteSnapshot = projectChromeSnapshot({
+        surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
+        lang: "en",
+        platform: "win32",
+        mode: "window",
+        chrome: sampleChrome(),
+        spaceId: "default",
+        pinned: false,
+        orientation: "horizontal",
+        autoExpand: true,
+        zoom: 1,
+        busy: false,
+        notice: null,
+        info: null,
+        suggest: null,
+        draft: null,
+        localPasswordPrompt: localPrompt,
+        viewerSnapshot: {
+          chrome: sampleChrome(),
+          executionHost: {
+            managed: true,
+            connected: true,
+            status: "connected",
+            platform: "darwin",
+            accessPath: "loopback",
+            hostLabel: hostileLabel,
+          },
+          remoteControl: true,
+          shortcuts: ["Mod+KeyK"],
+          passwordPrompt: hostilePasswordPrompt,
+        },
+        viewerQuality: "high",
+        serverIdentity: {
+          origin: serverOrigin,
+          host: serverHost,
+          port: serverPort,
+          address: serverIp,
+          fingerprint: serverFingerprint,
+        },
+      });
+
+      const remoteJson = JSON.stringify(remoteSnapshot);
+      expect(remoteJson).not.toContain(plaintextSecret);
+      expect(remoteJson).not.toContain(hostileLabel);
+      expect(remoteJson).not.toContain(serverOrigin);
+      expect(remoteJson).not.toContain(serverHost);
+      expect(remoteJson).not.toContain(serverIp);
+      expect(remoteJson).not.toContain(serverPort);
+      expect(remoteJson).not.toContain(bareFingerprint);
+      expect(remoteSnapshot.viewOnly?.place).toBe("Managing Desktop");
+      expect(remoteSnapshot.passwordPrompt).toBeNull();
+      expect(remoteSnapshot.passwordPicker).toBeNull();
+      expect("password" in ((remoteSnapshot.viewOnly?.passwordPrompt ?? {}) as Record<string, unknown>)).toBe(false);
+    }
+  });
+
+  it("preserves benign display host labels and computes cutouts, WSL labels, and view-only control", () => {
+    expect(sanitizeExecutionHostLabel("MacBook Pro")).toBe("MacBook Pro");
+    expect(sanitizeExecutionHostLabel("Office Workstation 2")).toBe("Office Workstation 2");
+    expect(sanitizeExecutionHostLabel("192.168.1.25")).toBeNull();
+    expect(sanitizeExecutionHostLabel("aa:bb:cc:dd:ee:ff:00:11")).toBeNull();
+
+    const wslViewOnly = projectChromeSnapshot({
+      surface: { connectionId: "remote-wsl", surfaceId: "v-1" },
+      lang: "ko",
+      platform: "darwin",
+      mode: "window",
+      chrome: sampleChrome(),
+      spaceId: "default",
+      pinned: false,
+      orientation: "vertical",
+      autoExpand: true,
+      zoom: 2,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: "example",
+      viewerSnapshot: {
+        chrome: sampleChrome(),
+        executionHost: {
+          managed: true,
+          connected: true,
+          status: "connected",
+          platform: "win32",
+          accessPath: "wsl",
+          hostLabel: "Office PC",
+        },
+        remoteControl: false,
+      },
+      viewerQuality: "low",
+    });
+
+    // View-only (remoteControl=false) hides control guard and omits remote card fields.
+    expect(wslViewOnly.control).toBeNull();
+    expect(wslViewOnly.viewOnly).toEqual({
+      place: "Windows 관리 Desktop (WSL) · Office PC",
+      status: "connected",
+      viewerQuality: "low",
+    });
+    // macOS detached window default leading cutout scales inversely with zoom (76 / 2 = 38).
+    expect(wslViewOnly.leading).toBe(38);
+    expect(wslViewOnly.trailing).toBe(0);
+    expect(wslViewOnly.importUnavailable).toBe(false);
+  });
+});
+
+describe("ChromeSnapshotPublisher", () => {
+  it("deduplicates unchanged snapshots, hydrates late targets, and isolates detached windows to their surface", () => {
+    const publisher = createChromeSnapshotPublisher();
+    const screenMain = vi.fn<(topic: string, snap: ChromeSnapshot) => void>();
+    const screenOther = vi.fn<(topic: string, snap: ChromeSnapshot) => void>();
+    const detachedS1 = vi.fn<(topic: string, snap: ChromeSnapshot) => void>();
+
+    const snap1 = projectChromeSnapshot({
+      surface: { connectionId: "home", surfaceId: "s-1" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: sampleChrome(),
+      spaceId: "default",
+      pinned: false,
+      orientation: "vertical",
+      autoExpand: true,
+      zoom: 1,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: null,
+    });
+    const snap2 = projectChromeSnapshot({
+      surface: { connectionId: "home", surfaceId: "s-2" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: sampleChrome(),
+      spaceId: "default",
+      pinned: false,
+      orientation: "vertical",
+      autoExpand: true,
+      zoom: 1,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: null,
+    });
+
+    const unsubMain = publisher.registerTarget({ kind: "screen", windowId: "win-main", send: screenMain });
+    publisher.registerTarget({ kind: "screen", windowId: "win-other", send: screenOther });
+
+    publisher.publish("win-main", snap1);
+    publisher.publish("win-main", snap1); // identical payload -> deduplicated
+    expect(screenMain).toHaveBeenCalledTimes(1);
+    expect(screenMain).toHaveBeenLastCalledWith(CHROME_BRIDGE_TOPICS.snapshot, snap1);
+    expect(screenOther).not.toHaveBeenCalled();
+
+    // Register detached window target after publish -> hydrates immediately with s-1 only.
+    publisher.registerTarget({
+      kind: "detached-window",
+      windowId: "win-main",
+      surface: { connectionId: "home", surfaceId: "s-1" },
+      send: detachedS1,
+    });
+    expect(detachedS1).toHaveBeenCalledTimes(1);
+
+    // Publishing s-2 reaches win-main screen, NOT detached window bound to s-1.
+    publisher.publish("win-main", snap2);
+    expect(screenMain).toHaveBeenCalledTimes(2);
+    expect(detachedS1).toHaveBeenCalledTimes(1);
+
+    // Publishing updated s-1 reaches both win-main screen and detached s-1.
+    const snap1Updated: ChromeSnapshot = { ...snap1, busy: true };
+    publisher.publish("win-main", snap1Updated);
+    expect(screenMain).toHaveBeenCalledTimes(3);
+    expect(detachedS1).toHaveBeenCalledTimes(2);
+    expect(publisher.getLatest(snap1.surface)?.busy).toBe(true);
+
+    unsubMain();
+    publisher.removeSurface(snap1.surface);
+    expect(publisher.getLatest(snap1.surface)).toBeNull();
+    publisher.dispose();
+  });
+});
