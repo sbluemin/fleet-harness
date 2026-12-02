@@ -61,7 +61,7 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     const device = isPlainObject(body) ? sanitizeDeviceName(body.device) : null;
     const joined = token === null
       ? resumePairedDevice(req, listener, device)
-      : pairFromGrant(listener, token, device);
+      : pairFromGrant(req, listener, token, device);
     if ("error" in joined) {
       /**
        * 페어링만 내밀었는데 거절당했다면 그 쿠키는 이제 아무것도 열지 못한다 — 회수되었거나,
@@ -87,8 +87,12 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     // 평문 http 리스너에 Secure를 붙이면 브라우저가 쿠키를 버린다.
     const cookies = [formatSessionCookie(joined.session, { secure: listener.secure, port: listener.port })];
     if (joined.pairingSecret !== null) cookies.push(formatPairingCookie(joined.pairingSecret, { secure: listener.secure, port: listener.port }));
-    res.writeHead(204, withSecurityHeaders({ "Set-Cookie": cookies }));
-    res.end();
+    res.writeHead(200, withSecurityHeaders({
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "Set-Cookie": cookies,
+    }));
+    res.end(JSON.stringify({ access: joined.session.access }));
     return true;
   }
 
@@ -103,18 +107,26 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     readonly error: string;
   }
 
-  function pairFromGrant(listener: ListenerIdentity, token: string, device: string | null): JoinAccepted | JoinRejected {
+  function pairFromGrant(req: http.IncomingMessage, listener: ListenerIdentity, token: string, device: string | null): JoinAccepted | JoinRejected {
     /**
      * 자격을 소모하기 전에 판정한다. consumeGrant는 성공 여부와 무관하게 토큰을 지우므로,
-     * 뒤에서 거절하면 1회용 링크만 태우고 아무도 붙지 못한다.
+     * 뒤에서 거절하면 1회용 링크만 태우고 아무도 붙지 못한다. 또한 잘못된·만료 token으로
+     * 재페어링을 시도해도 기존 페어링과 활성 세션은 전혀 건드리지 않는다.
      */
     const pending = access.peekGrant(token, listener.audience);
+    if (pending === null) {
+      access.consumeGrant(token, listener.audience);
+      return { status: 401, error: "unauthorized" };
+    }
+    // 유효한 페어링 쿠키가 함께 왔다면 자기 교체 대상이다. peek만 써서 실패 시 lastSeenAt·디스크를 건드리지 않는다.
+    const existing = listener.audience === "remote"
+      ? pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience)
+      : null;
     /**
-     * 상한에 걸린 조인은 grant를 태우지 않는다 — 자리를 비운 뒤 같은 링크가 아직 통해야 한다.
-     * 다만 되살아나는 것은 링크 문자열뿐이다. 셸이 들고 있던 자격은 handoff가 한 번만 넘기므로,
-     * 목록에서 그 콘솔을 다시 여는 길로는 돌아올 수 없고 링크를 다시 붙여넣어야 한다.
+     * 상한에 걸린 신규 조인은 grant를 태우지 않는다 — 자리를 비운 뒤 같은 링크가 아직 통해야 한다.
+     * 이미 페어링된 기기의 자기 교체는 순증가가 0이므로 상한에 닿아 있어도 허용한다.
      */
-    if (pending !== null && listener.audience === "remote" && pairedDeviceStore.list("remote").length >= PAIRED_DEVICE_LIMIT) {
+    if (listener.audience === "remote" && existing === null && pairedDeviceStore.list("remote").length >= PAIRED_DEVICE_LIMIT) {
       return { status: 409, error: "paired_device_limit" };
     }
     const grant = access.consumeGrant(token, listener.audience);
@@ -123,12 +135,21 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     if (listener.audience !== "remote") {
       return { session: access.openSession(listener.audience, grant.access, device, null), pairingSecret: null };
     }
-    const paired = pairedDeviceStore.pair({ audience: listener.audience, access: grant.access, device });
+    const effectiveDevice = device ?? existing?.device ?? null;
+    const paired = pairedDeviceStore.pair({
+      audience: listener.audience,
+      access: grant.access,
+      device: effectiveDevice,
+      ...(existing ? { replaceId: existing.id } : {}),
+    });
     if (!paired) return { status: 409, error: "paired_device_limit" };
-    // 거절이 끝난 뒤에 자리를 비운다 — 받지도 못할 조인이 앞사람을 내보내서는 안 된다.
-    supersedeRemoteSessions(null);
+    // 영속화가 끝난 뒤, 새 세션을 열기 전에 교체되는 자기 옛 세션과 종료 사유만 조용히 걷는다(다른 기기는 건드리지 않는다).
+    if (existing !== null) {
+      access.revokeSessionsByPairing(existing.id, null);
+      access.clearSessionEnd(existing.id);
+    }
     return {
-      session: access.openSession(listener.audience, grant.access, device, paired.device.id),
+      session: access.openSession(listener.audience, grant.access, effectiveDevice, paired.device.id),
       pairingSecret: paired.secret,
     };
   }
@@ -137,44 +158,15 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     const secret = readPairingCookie(req.headers, listener.port);
     const paired = pairedDeviceStore.resolve(secret, listener.audience);
     if (!paired || secret === null) return { status: 401, error: "unauthorized" };
-    /**
-     * 자기 페어링이 두고 간 접속은 축출이 아니라 자기 자신의 잔상이므로 안내 없이 걷는다 —
-     * 창을 다시 여는 것만으로 "다른 기기가 이어받았습니다"를 자기 화면에 띄울 수는 없다.
-     */
-    supersedeRemoteSessions(paired.id);
+    // 같은 기기의 옛 세션만 조용히 걷는다 — 다른 기기의 세션은 건드리지 않으며 안내도 보내지 않는다.
+    // 반드시 openSession 전에 호출한다(열고 나서 걷으면 방금 연 새 세션까지 닫힌다).
+    access.revokeSessionsByPairing(paired.id, null);
     return {
       // 등급은 페어링이 정한다 — 재개가 monitoring을 full로 올릴 수 없어야 한다.
       session: access.openSession(listener.audience, paired.access, device ?? paired.device, paired.id),
       // 받은 비밀값을 그대로 다시 실어 만료 창을 민다. 서버는 해시만 알므로 이 값은 여기서만 나온다.
       pairingSecret: secret,
     };
-  }
-
-  /**
-   * 원격 접속은 한 번에 하나다. 이 콘솔은 하나의 화면이고 하나의 터미널이므로, 둘이 동시에
-   * 붙으면 커튼은 "누가" 몰고 있는지 하나로 말하지 못하고 회수 버튼의 대상도 갈라진다.
-   *
-   * 그래서 새 조인이 앞선 접속을 대신한다. 거절하지 않는 이유는, 거절이 자기 기기를 되찾는
-   * 길까지 막기 때문이다 — 앞의 접속이 유휴로 남아 있거나 셸이 두고 간 잔상일 때 주인은
-   * 자기 콘솔 앞에 가서 그 줄을 끊기 전에는 돌아올 수 없었다. 페어링은 이미 주인이 승인한
-   * 자격이고, 그 자격을 거둘 자리는 여전히 기기 목록의 회수 버튼이다.
-   *
-   * 세션을 열기 전에 부른다 — 열고 나서 걷으면 방금 연 접속이 자기 자신에 걸린다.
-   * `ownPairingId`가 두고 간 접속은 축출이 아니므로 안내 없이 걷는다.
-   */
-  function supersedeRemoteSessions(ownPairingId: string | null): void {
-    for (const session of access.listSessions("remote")) {
-      const displaced = session.pairingId === null || session.pairingId !== ownPairingId;
-      /**
-       * 자기 페어링이 두고 간 접속에는 안내를 보내지 않는다 — 축출이 아니라 자기 자신의
-       * 잔상이므로. 건너뛰는 것은 안내뿐이다. 그 세션의 채널과 게시한 집 주소는 레지스트리의
-       * 종료 신호를 받은 Console이 사정과 무관하게 함께 걷는다.
-       *
-       * 지금 처리 중인 이 join 요청은 어떤 세션에도 묶여 있지 않다(원격 입장 판정이 join을 세션
-       * 해석 없이 통과시킨다). 그래서 옛 세션을 닫는 신호가 이 재합류 응답 자체를 끊지 않는다.
-       */
-      access.revokeSessionByHandle(session.handle, displaced ? "superseded" : null);
-    }
   }
 
   return { handleAccessJoin };

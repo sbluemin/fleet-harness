@@ -17,6 +17,10 @@
  * here means "could not tell", never "safe".
  */
 
+import type { QuotaCadence, QuotaWindowPressure, QuotaWindowRisk } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+
+export type { QuotaCadence, QuotaWindowPressure, QuotaWindowRisk };
+
 const MS_PER_HOUR = 3_600_000;
 const CADENCE_SESSION_MAX_MS = 20 * MS_PER_HOUR;
 const CADENCE_DAILY_MAX_MS = 3 * 24 * MS_PER_HOUR;
@@ -31,10 +35,6 @@ const PACE_CRITICAL = 1.5;
 const PACE_ELEVATED = 1.1;
 const USED_CRITICAL_PERCENT = 95;
 const USED_ELEVATED_PERCENT = 80;
-
-import type { QuotaCadence, QuotaWindowPressure, QuotaWindowRisk } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-
-export type { QuotaCadence, QuotaWindowPressure, QuotaWindowRisk };
 
 /** The facts a risk verdict is derived from; a superset of them is fine. */
 export interface QuotaWindowRiskInput {
