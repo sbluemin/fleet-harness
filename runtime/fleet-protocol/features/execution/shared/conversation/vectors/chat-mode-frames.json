@@ -1,0 +1,101 @@
+{
+  "sendMessageRejected": {
+    "seq": 1,
+    "at": 1800000000000,
+    "event": {
+      "kind": "tool-result",
+      "id": "call-2",
+      "ok": false,
+      "summary": "no such session",
+      "toolDetail": {
+        "sections": [
+          {
+            "kind": "result",
+            "text": "no such session"
+          }
+        ]
+      },
+      "recipientObjectiveId": "obj-dormant"
+    }
+  },
+  "sendMessageUnknownTarget": {
+    "seq": 1,
+    "at": 1800000000000,
+    "event": {
+      "kind": "tool-result",
+      "id": "call-4",
+      "ok": true,
+      "summary": ""
+    }
+  },
+  "sendMessageResolvedRecipient": {
+    "seq": 1,
+    "at": 1800000000000,
+    "event": {
+      "kind": "tool-result",
+      "id": "call-5",
+      "ok": true,
+      "summary": "",
+      "recipientObjectiveId": "obj-commander"
+    }
+  },
+  "sendMessageAddressResolved": {
+    "seq": 1,
+    "at": 1800000000000,
+    "event": {
+      "kind": "tool-result",
+      "id": "address-live",
+      "ok": true,
+      "summary": "",
+      "recipientObjectiveId": "obj-commander"
+    }
+  },
+  "pluginOriginDispatch": {
+    "seq": 1,
+    "at": 1800000000000,
+    "event": {
+      "kind": "dispatch",
+      "text": "Take the next step.",
+      "at": 1800000000000,
+      "by": {
+        "kind": "plugin",
+        "pluginId": "fleet-todo"
+      }
+    }
+  },
+  "attachmentOnlyDispatch": {
+    "seq": 1,
+    "at": 1800000000000,
+    "event": {
+      "kind": "dispatch",
+      "text": "",
+      "attachments": [
+        {
+          "id": "att-1"
+        }
+      ],
+      "at": 1800000000000
+    }
+  },
+  "legacyReplaySendWithRecipient": {
+    "seq": 1,
+    "at": 1786665605000,
+    "event": {
+      "kind": "tool-result",
+      "id": "send-1",
+      "ok": true,
+      "summary": "",
+      "recipientObjectiveId": "obj-verifier"
+    }
+  },
+  "legacyReplaySendAddress": {
+    "seq": 1,
+    "at": 1786665607000,
+    "event": {
+      "kind": "tool-result",
+      "id": "send-address",
+      "ok": true,
+      "summary": ""
+    }
+  }
+}

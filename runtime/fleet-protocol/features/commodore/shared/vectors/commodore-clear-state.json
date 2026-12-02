@@ -1,0 +1,59 @@
+{
+  "state": {
+    "description": {
+      "text": "A later autonomous wake still runs.",
+      "rev": 2,
+      "updatedAt": 1791460869003
+    },
+    "intel": [
+      {
+        "id": "intel-1",
+        "at": 1791460800000,
+        "source": "person",
+        "text": "Keep the intel."
+      }
+    ],
+    "sources": [],
+    "model": "sonnet[1m]",
+    "effort": "high",
+    "commanderModel": "opus[1m]",
+    "commanderEffort": "high",
+    "routines": [
+      {
+        "name": "Standing routine",
+        "task": "Keep the routine",
+        "schedule": {
+          "kind": "every",
+          "minutes": 120
+        },
+        "id": "routine-1",
+        "enabled": true,
+        "createdAt": 1791460800000,
+        "updatedAt": 1791460800000
+      }
+    ],
+    "transcriptClearedThrough": 24,
+    "transcriptClearedAt": 1791460878006,
+    "asks": [
+      {
+        "id": "ask-1",
+        "at": 1791460803001,
+        "reason": "Keep the person's pending decision",
+        "objectiveId": null,
+        "questions": [
+          {
+            "id": "q-1",
+            "text": "Continue?",
+            "options": [],
+            "multiSelect": false
+          }
+        ]
+      }
+    ],
+    "run": {
+      "session": 1,
+      "costUsd": 0,
+      "actions": 0
+    }
+  }
+}
