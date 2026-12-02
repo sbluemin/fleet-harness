@@ -15,6 +15,8 @@ import { readConsoleLockFile } from "@fleet-console/lifecycle";
 import { PAIRED_DEVICE_LIMIT } from "../features/remote-access/host/paired-devices.js";
 import * as remoteAuth from "../features/remote-access/host/auth.js";
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
+import { CONSOLE_SIDEBAR_PATH, SIDEBAR_OPERATIONS } from "@fleet-console/protocol/desktop/sidebar";
+import { FROZEN_LEGACY_ROSTER_PATH, FROZEN_SIDEBAR_ROUTES } from "../features/remote-access/host/frozen-sidebar-routes.js";
 import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, rosterCommanderIncluded, ROSTER_SORT_DEFAULT, type RosterCommanderSource } from "../features/commodore/host/roster.js";
 import { normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
 import { parseAccessLink } from "../features/remote-access/host/access-link.js";
@@ -812,6 +814,79 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, repairedCookies)).status).toBe(200);
     } finally {
       oldStream.close();
+    }
+  });
+
+  it("refuses pairing-only admission for every path outside the frozen 18 sidebar paths, normalization variants, and non-exact roster paths", async () => {
+    const fixture = await startFixture({ remote: true });
+    const fullCookies = await joinAs(fixture, "full", "sidebar-guard-device");
+    const pairingOnly = fullCookies.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+    const fullSession = fullCookies.split("; ").find((cookie) => cookie.startsWith("fleet_console_session_"))!;
+    const originHeaders = { Origin: `https://${BIND_HOST}:${fixture.remotePort}` };
+
+    // 기준 확인: 정확히 고정 목록에 든 경로는 페어링 쿠키만으로 통과한다.
+    expect((await remoteRequest(fixture, "GET", "/api/v1/console-sidebar/runtime", undefined, pairingOnly, originHeaders)).status).toBe(200);
+    expect((await remoteRequest(fixture, "GET", FROZEN_LEGACY_ROSTER_PATH, undefined, pairingOnly, originHeaders)).status).toBe(200);
+
+    // 목록 밖 경로, 삭제된 옛 작업, 하위 경로, 끝 슬래시, 정규화 우회(%-인코딩·겹친 슬래시·대소문자·dot-segment),
+    // 메서드 불일치, 명부 하위 경로, 일반 API는 페어링 쿠키만으로 전부 401이어야 한다.
+    const deniedForPairingOnly: ReadonlyArray<readonly [string, string, string | undefined]> = [
+      ["GET", "/api/v1/console-sidebar/unknown", undefined],
+      ["POST", "/api/v1/console-sidebar/unknown", "{}"],
+      ["POST", "/api/v1/console-sidebar/computerUse", "{}"],
+      ["POST", "/api/v1/console-sidebar/objective", "{}"],
+      ["GET", "/api/v1/console-sidebar/evidence", undefined],
+      ["GET", "/api/v1/console-sidebar/runtime/extra", undefined],
+      ["GET", "/api/v1/console-sidebar/runtime/", undefined],
+      ["GET", "/api/v1/console-sidebar/%72untime", undefined],
+      ["GET", "//api/v1/console-sidebar/runtime", undefined],
+      ["GET", "//127.0.0.1/api/v1/console-sidebar/runtime", undefined],
+      ["GET", "/api/v1/console-sidebar//runtime", undefined],
+      ["GET", "/api/v1/console-sidebar/Runtime", undefined],
+      ["GET", "/API/v1/console-sidebar/runtime", undefined],
+      ["GET", "/api/v1/console-sidebar/foo/../runtime", undefined],
+      ["GET", "/api/v1/console-sidebar/./runtime", undefined],
+      ["GET", "/api/v1/console-sidebar/alias", undefined],
+      ["POST", "/api/v1/console-sidebar/runtime", "{}"],
+      ["GET", "/api/v1/console-roster/runtime", undefined],
+      ["GET", "/api/v1/console-roster/changes", undefined],
+      ["POST", "/api/v1/console-roster/preferences", "{}"],
+      ["GET", "/api/v1/console-roster/extra", undefined],
+      ["GET", "/api/v1/console-roster/", undefined],
+      ["GET", "//127.0.0.1/api/v1/console-roster", undefined],
+      ["GET", "/api/v1/foo/../console-roster", undefined],
+      ["GET", "/api/v1/status", undefined],
+      ["GET", "/api/v1/objectives/records", undefined],
+    ];
+    for (const [method, targetPath, body] of deniedForPairingOnly) {
+      const response = await remoteRequest(fixture, method, targetPath, body, pairingOnly, originHeaders);
+      expect(response.status, `${method} ${targetPath}`).toBe(401);
+      expect(JSON.parse(response.body), `${method} ${targetPath}`).toEqual({ error: "unauthorized" });
+    }
+
+    // 살아 있는 full 세션에서도 console-roster 하위 3개 핸들러가 접두 일치로 /extra를 받지 않아야 한다.
+    for (const [method, targetPath, body] of [
+      ["GET", "/api/v1/console-roster/runtime/extra", undefined],
+      ["GET", "/api/v1/console-roster/changes/extra", undefined],
+      ["POST", "/api/v1/console-roster/preferences/extra", "{}"],
+    ] as const) {
+      expect((await remoteRequest(fixture, method, targetPath, body, fullSession, originHeaders)).status, `${method} ${targetPath}`).toBe(404);
+    }
+  });
+
+  it("matches the frozen 18 sidebar routes exactly against protocol SIDEBAR_OPERATIONS", () => {
+    const protocolEntries = Object.entries(SIDEBAR_OPERATIONS);
+    expect(FROZEN_SIDEBAR_ROUTES.size).toBe(18);
+    expect(FROZEN_LEGACY_ROSTER_PATH).toBe(CONSOLE_ROSTER_PATH);
+    expect(protocolEntries.map(([op]) => `${CONSOLE_SIDEBAR_PATH}${op}`).sort()).toEqual([...FROZEN_SIDEBAR_ROUTES.keys()].sort());
+    for (const [operation, spec] of protocolEntries) {
+      const frozen = FROZEN_SIDEBAR_ROUTES.get(`${CONSOLE_SIDEBAR_PATH}${operation}`);
+      expect(frozen, operation).toEqual({
+        operation,
+        method: spec.method,
+        targetPath: `/api/v1/${spec.path}`,
+        read: spec.read,
+      });
     }
   });
 });
