@@ -34,8 +34,8 @@ export interface PairedDeviceGrant {
 export interface PairedDeviceStore {
   list(audience: AccessAudience): readonly PairedDevice[];
   find(id: string): PairedDevice | null;
-  /** 새 페어링과 그 비밀값. 상한에 닿으면 null을 돌려주고 조용히 밀어내지 않는다. */
-  pair(input: { readonly audience: AccessAudience; readonly access: AccessClass; readonly device: string | null }): PairedDeviceGrant | null;
+  /** 새 페어링과 그 비밀값. `replaceId`가 있으면 같은 audience의 기존 항목을 원자적으로 교체하며 상한(64)에서도 허용한다. */
+  pair(input: { readonly audience: AccessAudience; readonly access: AccessClass; readonly device: string | null; readonly replaceId?: string }): PairedDeviceGrant | null;
   /** 비밀값을 대조하되 접속 시각과 디스크를 갱신하지 않는다. 세션 거절의 사유 조회에 쓴다. */
   peek(secret: string | null, audience: AccessAudience): PairedDevice | null;
   /** 조인한 비밀값을 그 페어링으로 되돌리고 접속 시각을 갱신한다. */
@@ -95,8 +95,8 @@ export function createPairedDeviceStore(consoleDir: string, deps: PairedDeviceSt
     }
   }
 
-  function write(): void {
-    const body: StoredFile = { version: STORE_VERSION, devices };
+  function write(nextDevices: StoredDevice[] = devices): void {
+    const body: StoredFile = { version: STORE_VERSION, devices: nextDevices };
     storage.write(DEVICES_FILE, `${JSON.stringify(body, null, 2)}\n`);
     flushedAt = now();
   }
@@ -122,7 +122,10 @@ export function createPairedDeviceStore(consoleDir: string, deps: PairedDeviceSt
     },
 
     pair(input) {
-      if (devices.length >= MAX_DEVICES) return null;
+      const replacing = input.replaceId
+        ? devices.find((entry) => entry.id === input.replaceId && entry.audience === input.audience) ?? null
+        : null;
+      if (!replacing && devices.length >= MAX_DEVICES) return null;
       const secret = randomSecret();
       const paired = now();
       const entry: StoredDevice = {
@@ -134,8 +137,12 @@ export function createPairedDeviceStore(consoleDir: string, deps: PairedDeviceSt
         pairedAt: paired,
         lastSeenAt: paired,
       };
-      devices = [entry, ...devices];
-      write();
+      const nextDevices = replacing
+        ? [entry, ...devices.filter((candidate) => candidate.id !== replacing.id)]
+        : [entry, ...devices];
+      // 디스크에 원자적으로 기록한 뒤에만 메모리를 갱신한다 — 쓰기 실패 시 기존 페어링이 온전히 남는다.
+      write(nextDevices);
+      devices = nextDevices;
       return { device: publish(entry), secret };
     },
 
@@ -165,6 +172,7 @@ export function createPairedDeviceStore(consoleDir: string, deps: PairedDeviceSt
     revoke(id) {
       const target = devices.find((entry) => entry.id === id);
       if (!target) return null;
+      // 해지는 즉시 차단이 우선이다 — 디스크 쓰기가 실패해도 메모리에서 먼저 지워 그 프로세스에서 다시 붙지 못하게 한다.
       devices = devices.filter((entry) => entry.id !== id);
       write();
       return publish(target);
